@@ -498,6 +498,18 @@ void() worldspawn = { precache_model(\"progs/player.mdl\"); };
             self.vector("origin")
         }
 
+        /// The player's float field `name` on the server.
+        pub(super) fn float(&self, name: &str) -> f32 {
+            let game = &self.world.game;
+            let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
+            let fields = game.world().edict_fields(&progs, 1).unwrap();
+            let field = fields.iter().find(|f| f.name == name).unwrap();
+            match field.value {
+                qs_sim::QcValue::Float(f) => f,
+                ref other => panic!("{name} is {other:?}"),
+            }
+        }
+
         pub(super) fn vector(&self, name: &str) -> [f32; 3] {
             let game = &self.world.game;
             let progs = qc_progs::Progs::read_with(game.progs(), game.read_options()).unwrap();
@@ -1021,16 +1033,19 @@ void() monster_thing = {
         ended["state"].clone()
     }
 
-    // spec AGPLAY-2.2, AGPLAY-2.3: the digest an advance ends with says dead once the player
-    // is killed, intermission once a trigger_changelevel sends the level's end, and finale once
-    // the game's end is sent, in Quake, the rerelease, each mission pack, QuakeWorld and
-    // Hexen II
+    // spec AGPLAY-2.2, AGPLAY-2.3, AGPLAY-3.10: the digest an advance ends with says dead once
+    // the player is killed, intermission once a trigger_changelevel sends the level's end, and
+    // finale once the game's end is sent, the advance ending `death`, `level_end` and
+    // `level_end`, in Quake, the rerelease, each mission pack, QuakeWorld and Hexen II
     #[test]
     fn the_digest_says_dead_intermission_and_finale() {
         for (name, spec) in DIGEST_GAMES {
             let mut host = settled_as(spec);
             host.call("console", &json!({ "command": "kill" }));
-            let dead = advanced_state(&mut host, 10);
+            // AGPLAY-3.10: the death ends the advance.
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "death", "{name}: {ended}");
+            let dead = &ended["state"];
             assert_eq!(dead["player"], "dead", "{name}: {dead}");
 
             let mut host = settled_as(spec);
@@ -1038,12 +1053,17 @@ void() monster_thing = {
                 "entity/spawn",
                 &json!({ "classname": "trigger_changelevel" }),
             );
-            let ended = advanced_state(&mut host, 10);
+            // AGPLAY-3.10: the level's end ends the advance.
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "level_end", "{name}: {ended}");
+            let ended = &ended["state"];
             assert_eq!(ended["player"], "intermission", "{name}: {ended}");
 
             let mut host = settled_as(spec);
             host.call("entity/spawn", &json!({ "classname": "trigger_finale" }));
-            let finale = advanced_state(&mut host, 10);
+            let (ended, _) = host.call("advance", &json!({ "frames": 10 }));
+            assert_eq!(ended["end"], "level_end", "{name}: {ended}");
+            let finale = &ended["state"];
             assert_eq!(finale["player"], "finale", "{name}: {finale}");
         }
     }
@@ -1060,6 +1080,8 @@ void() monster_thing = {
             assert_eq!(still["velocity"], json!([0.0, 0.0, 0.0]), "{game:?}");
             assert_eq!(still["on_ground"], true, "{game:?}");
             assert_eq!(still["water_level"], 0.0, "{game:?}");
+            // spec AGPLAY-2.8: out of a liquid, its liquid is null
+            assert_eq!(still["liquid"], Value::Null, "{game:?}");
             let input = json!({ "buttons": ["forward"], "turn": { "to": [0, 90] } });
             host.call("input", &input);
             let moving = advanced_state(&mut host, 10);
@@ -1094,6 +1116,7 @@ void() monster_thing = {
         }
     }
 
+    // spec AGPLAY-2.10: each distance is to the entity's box, no farther than its origin
     // spec AGPLAY-2.6: the digest lists the entities the client was last sent within the
     // radius of the player, the player left out, each with its edict, the server's classname
     // and health, and the client's origin and model, nearest first
@@ -1115,8 +1138,14 @@ void() monster_thing = {
                 assert_eq!(entity["health"], 30.0, "{name}");
                 assert_eq!(entity["model"], "progs/player.mdl", "{name}");
                 assert_eq!(entity["origin"], json!([x, 0.0, -6.0]), "{name}");
-                let away = ((x - player[0]).powi(2) + (-6.0 - player[2]).powi(2)).sqrt();
-                assert!((entity["distance"].as_f64().unwrap() - f64::from(away)).abs() < 1e-3);
+                // AGPLAY-2.10: the distance is to the monster's box, which each game's
+                // `setmodel` sizes its own way, at most 32 units across from its origin.
+                let away = f64::from(((x - player[0]).powi(2) + (-6.0 - player[2]).powi(2)).sqrt());
+                let distance = entity["distance"].as_f64().unwrap();
+                assert!(
+                    distance <= away + 1e-3 && distance >= away - 32.0,
+                    "{name}: {distance} from a box whose origin is {away} away"
+                );
                 assert_ne!(entity["edict"], 1, "{name}: the player is left out");
             }
             let close = host.call("state", &json!({ "radius": 200 })).0;
@@ -1124,6 +1153,7 @@ void() monster_thing = {
         }
     }
 
-    mod go_to;
+    mod goto;
     mod until;
+    mod view;
 }

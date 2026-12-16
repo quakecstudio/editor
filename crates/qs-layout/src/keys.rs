@@ -1172,7 +1172,7 @@ pub const UNKEYED: [(&str, Unkeyed); 211] = [
     ("game.act", Unkeyed::Typed),
     ("game.add_bot", Unkeyed::Menu),
     ("game.checkpoint", Unkeyed::Typed),
-    ("game.go_to", Unkeyed::Typed),
+    ("game.goto", Unkeyed::Typed),
     ("game.remove_bot", Unkeyed::Menu),
     ("game.restore", Unkeyed::Typed),
     ("game.state", Unkeyed::Typed),

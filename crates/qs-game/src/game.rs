@@ -45,7 +45,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 /// A screen fraction's default, the middle.
 const SCREEN_CENTRE: f32 = 0.5;
 
-/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.2).
+/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphMaking {
     /// It is not: made, or never asked for.
@@ -80,7 +80,7 @@ const COMMANDS: [&str; 23] = [
     "state",
     "checkpoint",
     "restore",
-    "go_to",
+    "goto",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -360,8 +360,11 @@ pub(crate) struct Game {
     /// The bots' minds (BOT-9.1), and the graph being made for them beside the game.
     bots: Bots,
     bot_graph: Option<Receiver<Result<Graph, BotError>>>,
+    /// Why the bots' graph of the level's map was not made, once making it failed: it is not
+    /// made again for that map (AGPLAY-5.1).
+    bot_graph_failed: Option<BotError>,
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
-    /// bots first needs it for an agent's walk (AGPLAY-4.2).
+    /// bots first needs it for an agent's walk (AGPLAY-4.9).
     map_bsp: Vec<u8>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
@@ -410,6 +413,7 @@ impl Game {
             swap: None,
             bots: Bots::default().with_weapons(weapons),
             bot_graph: None,
+            bot_graph_failed: None,
             map_bsp: Vec::new(),
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
@@ -419,9 +423,10 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: a game with room for bots, or one whose graph
-    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.2).
+    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
+        self.bot_graph_failed = None;
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
             || self.bot_graph.is_some()
@@ -444,7 +449,7 @@ impl Game {
         self.bot_graph = Some(receive);
     }
 
-    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.2), and whether it is still being
+    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.9), and whether it is still being
     /// made.
     fn take_bot_graph(&mut self) -> GraphMaking {
         let Some(receive) = &self.bot_graph else {
@@ -454,11 +459,14 @@ impl Game {
             Ok(Ok(graph)) => {
                 self.bots.set_graph(graph);
                 self.bot_graph = None;
+                self.agent.graph_made();
                 GraphMaking::Idle
             }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "the bots have no graph and stand where they are");
                 self.bot_graph = None;
+                self.bots.drop_graph();
+                self.bot_graph_failed = Some(error);
                 GraphMaking::Failed
             }
             Err(TryRecvError::Empty) => GraphMaking::Busy,
@@ -470,13 +478,20 @@ impl Game {
     }
 
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.2).
+    /// frame after it asked, whatever the thread's speed (AGPLAY-4.9).
     #[cfg(test)]
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {
             match receive.recv() {
-                Ok(Ok(graph)) => self.bots.set_graph(graph),
-                Ok(Err(error)) => tracing::warn!(%error, "the bots have no graph"),
+                Ok(Ok(graph)) => {
+                    self.bots.set_graph(graph);
+                    self.agent.graph_made();
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "the bots have no graph");
+                    self.bots.drop_graph();
+                    self.bot_graph_failed = Some(error);
+                }
                 Err(_) => {}
             }
         }
@@ -1692,8 +1707,8 @@ impl Host for Game {
                 Err(error) => Answer::Now(Err(error)),
             };
         }
-        if method == "go_to" {
-            return match self.ask_go_to(id, params) {
+        if method == "goto" {
+            return match self.ask_goto(id, params) {
                 Ok(()) => Answer::Later,
                 Err(error) => Answer::Now(Err(error)),
             };

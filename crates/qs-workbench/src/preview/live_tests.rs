@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
 use crate::preview::engine::{
-    GAME_ACT, GAME_CHECKPOINT, GAME_GO_TO, GAME_RESTORE, GAME_STATE, register_engine,
+    GAME_ACT, GAME_CHECKPOINT, GAME_GOTO, GAME_RESTORE, GAME_STATE, register_engine,
 };
 use crate::preview::{HasPreview, PreviewConfig, PreviewError};
 use crate::vm_run::tests::{system_defs, system_defs_of};
@@ -73,7 +73,7 @@ impl Host for Recording {
             "state",
             "checkpoint",
             "restore",
-            "go_to",
+            "goto",
         ])
     }
 
@@ -94,7 +94,7 @@ impl Host for Recording {
         }
         Answer::Now(Ok(match method {
             "entity/spawn" => json!({ "edict": 9 }),
-            "advance" | "go_to" => json!({
+            "advance" | "goto" => json!({
                 "frames": params["frames"],
                 "end": "done",
                 "time": 1.5,
@@ -1442,9 +1442,10 @@ fn game_checkpoint_and_restore_send_the_name() {
     );
 }
 
-// spec AGPLAY-4.6: game.go_to sends go_to with the point or the edict and the frames, none when
+// spec AGPLAY-4.19: game.goto sends goto with the point or the edict and the frames, none when
 // absent, and answers its answer; both places, neither, a point that is not finite and frames
 // out of range are refused before anything is sent
+// spec AGPLAY-4.11: game.goto sends wading only when it is dry, and refuses another word
 #[test]
 fn game_go_to_sends_the_place() {
     let (preview, seen) = playing_test();
@@ -1457,14 +1458,21 @@ fn game_go_to_sends_the_place() {
     let mut session = Session::new(context, registry);
     let walked = session
         .execute(
-            GAME_GO_TO,
+            GAME_GOTO,
             json!({ "point": [64, -32, 24.5], "frames": 300 }),
         )
         .unwrap();
     assert_eq!(walked["frames"], 300);
     assert_eq!(walked["state"]["player"], "no_level");
-    session.execute(GAME_GO_TO, json!({ "edict": 12 })).unwrap();
+    session.execute(GAME_GOTO, json!({ "edict": 12 })).unwrap();
+    session
+        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "through" }))
+        .unwrap();
+    session
+        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "dry" }))
+        .unwrap();
     for params in [
+        json!({ "edict": 12, "wading": "swim" }),
         json!({ "point": [0, 0, 0], "edict": 12 }),
         json!({}),
         json!({ "point": [0, 0, 1e39] }),
@@ -1472,19 +1480,28 @@ fn game_go_to_sends_the_place() {
         json!({ "edict": 12, "frames": 721 }),
     ] {
         assert!(
-            session.execute(GAME_GO_TO, params.clone()).is_err(),
+            session.execute(GAME_GOTO, params.clone()).is_err(),
             "{params}"
         );
     }
+    let neither = session.execute(GAME_GOTO, json!({})).unwrap_err();
+    assert!(
+        neither
+            .to_string()
+            .contains("point takes a list of three finite numbers, or an edict in its place"),
+        "{neither}"
+    );
     let sent = seen.lock().unwrap();
     assert_eq!(
         *sent,
         [
             (
-                "go_to".to_owned(),
+                "goto".to_owned(),
                 json!({ "point": [64.0, -32.0, 24.5], "frames": 300 })
             ),
-            ("go_to".to_owned(), json!({ "edict": 12 })),
+            ("goto".to_owned(), json!({ "edict": 12 })),
+            ("goto".to_owned(), json!({ "edict": 12 })),
+            ("goto".to_owned(), json!({ "edict": 12, "wading": "dry" })),
         ]
     );
 }

@@ -17,8 +17,8 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::{
-    Aim, Ammo, BotRng, Bots, Graph, Mind, Mode, Progress, Reach, View, Walk, Weapons, choose,
-    follow_need,
+    Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, Swim, View, Walk,
+    Weapons, choose, follow_need,
 };
 
 mod hexen2;
@@ -30,6 +30,8 @@ const SLOT: usize = 1;
 /// `FL_CLIENT` and `FL_MONSTER`.
 const CLIENT: f32 = 8.0;
 const MONSTER: f32 = 32.0;
+/// `FL_ONGROUND`.
+const ON_GROUND: f32 = 512.0;
 /// `IT_SHOTGUN`, `IT_SUPER_SHOTGUN`, `IT_ROCKET_LAUNCHER` and `IT_AXE`.
 const SHOTGUN: f32 = 1.0;
 const SUPER_SHOTGUN: f32 = 2.0;
@@ -126,7 +128,35 @@ fn compiled(map: &[u8]) -> Vec<u8> {
         .bsp
 }
 
-// spec BOT-2.1, BOT-2.3: the route from the start passes the door, rides the lift and ends on
+// spec BOT-2.4: the bots' graph takes an entity of a class the playability check does not follow
+// to fire its target once seen, so a route from the start passes a door only it opens
+#[test]
+fn a_route_passes_a_door_an_unjudged_entity_opens() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_damagethreshold",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-280.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let (start, beyond) = (
+        graph.nearest([-400.0, 0.0, 24.0]).unwrap(),
+        graph.nearest([100.0, 0.0, 24.0]).unwrap(),
+    );
+    assert!(graph.route(start, beyond).is_some());
+}
+
+// spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on
 // the high floor; no route leads back down the lift's shaft to the start from the high floor
 // other than the fall, and a route to the start itself is the start alone
 #[test]
@@ -179,7 +209,7 @@ fn a_points_place_is_the_nearest() {
     assert!(!graph.is_empty());
 }
 
-// spec BOT-2.1: a spawn that is not reached adds its own places; none for a map with no
+// spec BOT-2.4: a spawn that is not reached adds its own places; none for a map with no
 // spawns, and an unreadable map is an error
 #[test]
 fn the_graph_starts_from_the_spawns() {
@@ -204,7 +234,8 @@ const fn quake(deathmatch: Deathmatch) -> Inhibit {
     }
 }
 
-/// A living client's edict `n` at `origin`, looking east, with the shotgun and the axe.
+/// A living client's edict `n` on the ground at `origin`, looking east, with the shotgun and
+/// the axe.
 fn body(n: usize, origin: [f32; 3]) -> Body {
     let [x, y, z] = origin;
     Body {
@@ -222,7 +253,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         weapon: SHOTGUN,
         ammo: [25.0, 0.0, 0.0, 0.0],
         deadflag: 0.0,
-        flags: CLIENT,
+        flags: CLIENT + ON_GROUND,
         solid: 3.0,
         takedamage: 2.0,
         frags: 0.0,
@@ -713,9 +744,18 @@ fn steered(me: &Body, route: Vec<[f32; 3]>) -> UserCmd {
     mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id())
 }
 
-// spec BOT-4.4: a bot takes the next place once within 24 across and 48 up or down; it jumps
-// onto a ledge up to 48 above within 64 across and along a move past 40 across; it waits under a
-// place more than 48 above it within 24 across; it swims up in water toward a place above
+/// `body` running east at `sv_maxspeed`.
+fn running(body: Body) -> Body {
+    Body {
+        velocity: [320.0, 0.0, 0.0],
+        ..body
+    }
+}
+
+// spec BOT-4.8: a bot takes the next place once within 24 across and 48 up or down; it jumps
+// onto a ledge up to 48 above within 64 across and, running, along a move past 40 across; it
+// waits under a place more than 48 above it within 24 across; it swims up in water toward a
+// place above and down toward one below
 #[test]
 fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     let me = body(2, [0.0, 0.0, 24.0]);
@@ -730,7 +770,10 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     assert_eq!(ledge.buttons & 2, 2, "36 up, 30 across");
     let step = steered(&me, vec![[30.0, 0.0, 40.0]]);
     assert_eq!(step.buttons & 2, 0, "16 up is a step");
-    let gap = steered(&me, vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
+    let gap = steered(
+        &running(me.clone()),
+        vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]],
+    );
     assert_eq!(gap.buttons & 2, 2, "a move of 90 across is a leap");
     let far = steered(&me, vec![[90.0, 0.0, 24.0]]);
     assert_eq!(
@@ -746,6 +789,11 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     };
     assert_eq!(steered(&wet, vec![[60.0, 0.0, 40.0]]).up, 200.0);
     assert_eq!(
+        steered(&wet, vec![[60.0, 0.0, 8.0]]).up,
+        -200.0,
+        "down to a place below"
+    );
+    assert_eq!(
         steered(&me, vec![[60.0, 0.0, 40.0]]).up,
         0.0,
         "out of water"
@@ -755,6 +803,358 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
         south.forward.abs() < 40.0 && south.side > 395.0,
         "to the right: {south:?}"
     );
+}
+
+// spec BOT-4.8: a bot still on the ground runs along its stride's heading, as an agent's walk
+// does: straight at its place for 4 strides, then 45 degrees aside
+#[test]
+fn a_bot_runs_along_its_strides_heading() {
+    let me = body(2, [0.0, 0.0, 24.0]);
+    let bodies = [me];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    mind.follow(vec![[200.0, 0.0, 24.0]], 0.0);
+    let cmds: Vec<UserCmd> = (0..5)
+        .map(|_| mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id()))
+        .collect();
+    assert!(cmds[..4].iter().all(|cmd| cmd.side.abs() < 1.0), "{cmds:?}");
+    assert!(cmds[4].side.abs() > 200.0, "aside: {:?}", cmds[4]);
+}
+
+// spec BOT-4.7: the jump is pressed on the ground for one place and held in the air; it is let
+// go when the place changes, by coming to it or by a new route, and when the bot lands short
+#[test]
+fn a_bot_lets_go_of_its_jump_between_leaps() {
+    let jumps = |stride: Option<Stride>| match stride {
+        Some(Stride::Run { leap, .. }) => leap,
+        Some(Stride::Wait) | None => Leap::Run,
+    };
+    let me = running(body(2, [0.0, 0.0, 24.0]));
+    let aloft = |body: &Body| Body {
+        flags: CLIENT,
+        ..body.clone()
+    };
+    let route = vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0], [180.0, 0.0, 24.0]];
+    let mut walk = Walk::new(route);
+    walk.advance(&me);
+    assert_eq!(
+        jumps(walk.stride(&aloft(&me))),
+        Leap::Run,
+        "not pressed in the air"
+    );
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "pressed on the ground");
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "held on the ground");
+    assert_eq!(
+        jumps(walk.stride(&aloft(&me))),
+        Leap::Jump,
+        "held in the air"
+    );
+    assert_eq!(jumps(walk.stride(&me)), Leap::Run, "let go landing short");
+    assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "and jumped again");
+    let landed = running(body(2, [90.0, 0.0, 24.0]));
+    walk.advance(&landed);
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Run,
+        "let go for the next place"
+    );
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Jump,
+        "pressed for it anew"
+    );
+    walk.follow(vec![[90.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
+    walk.advance(&landed);
+    assert_eq!(
+        jumps(walk.stride(&landed)),
+        Leap::Run,
+        "a new route lets it go"
+    );
+    assert_eq!(jumps(walk.stride(&landed)), Leap::Jump);
+    let mut level = Walk::new(vec![
+        [0.0, 0.0, 24.0],
+        [90.0, 0.0, 24.0],
+        [130.0, 0.0, 24.0],
+    ]);
+    level.advance(&me);
+    assert_eq!(jumps(level.stride(&me)), Leap::Jump);
+    level.advance(&landed);
+    assert_eq!(jumps(level.stride(&landed)), Leap::Run, "a run lets it go");
+    level.follow(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
+    level.advance(&me);
+    assert_eq!(
+        jumps(level.stride(&me)),
+        Leap::Jump,
+        "nothing held, so pressed at once"
+    );
+}
+
+// spec BOT-4.8: waist deep in water, a place 19 below is not come to but dived to, and one 18
+// below is; out of the water a place 48 below is come to
+#[test]
+fn a_swimmer_dives_to_a_place_below() {
+    let wet = Body {
+        waterlevel: 2.0,
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut deep = Walk::new(vec![[0.0, 0.0, 5.0]]);
+    deep.advance(&wet);
+    assert!(!deep.is_done(), "19 below is not come to waist deep");
+    let swim = match deep.stride(&wet) {
+        Some(Stride::Run { swim, .. }) => Some(swim),
+        Some(Stride::Wait) | None => None,
+    };
+    assert_eq!(swim, Some(Swim::Down));
+    let mut near = Walk::new(vec![[0.0, 0.0, 6.0]]);
+    near.advance(&wet);
+    assert!(near.is_done(), "18 below is come to waist deep");
+    let mut dry = Walk::new(vec![[0.0, 0.0, -24.0]]);
+    dry.advance(&body(2, [0.0, 0.0, 24.0]));
+    assert!(dry.is_done(), "48 below is come to out of the water");
+}
+
+// spec BOT-4.8: out of the water and off the ground, a ledge's place, whose move climbs more
+// than a step, is not come to, below it or above it beside its edge; on the ground a step under
+// it, it is; and in the air a place whose move climbs less is come to as on the ground
+#[test]
+fn a_ledge_is_come_to_only_once_landed() {
+    let route = vec![[0.0, 0.0, 24.0], [16.0, 0.0, 62.0], [16.0, -64.0, 70.0]];
+    let aloft = |z: f32| Body {
+        flags: CLIENT,
+        ..body(2, [4.0, 0.0, z])
+    };
+    let mut jumping = Walk::new(route.clone());
+    for z in [50.0, 62.0, 80.0] {
+        jumping.advance(&aloft(z));
+        assert_eq!(
+            jumping.next_place(),
+            Some([16.0, 0.0, 62.0]),
+            "aloft at {z}"
+        );
+    }
+    let mut landed = Walk::new(route);
+    landed.advance(&body(2, [4.0, 0.0, 50.0]));
+    assert_eq!(
+        landed.next_place(),
+        Some([16.0, -64.0, 70.0]),
+        "a step under it on the ground"
+    );
+    let mut level = Walk::new(vec![
+        [0.0, 0.0, 24.0],
+        [16.0, 0.0, 40.0],
+        [16.0, -64.0, 40.0],
+    ]);
+    level.advance(&aloft(30.0));
+    assert_eq!(
+        level.next_place(),
+        Some([16.0, -64.0, 40.0]),
+        "a climb of less than a step, aloft"
+    );
+}
+
+// spec BOT-4.8: on the ground past the far side of a leap, along its line, the leap's place is
+// come to, though more than 24 across from it; not beside the line, nor in the air, nor past a
+// move no longer than a gap
+#[test]
+fn a_leap_overshot_is_come_to() {
+    let leap = vec![[0.0, 0.0, 24.0], [200.0, 0.0, 24.0], [200.0, 200.0, 24.0]];
+    let taken = |route: &[[f32; 3]], me: &Body| {
+        let mut walk = Walk::new(route.to_vec());
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        walk.advance(me);
+        walk.next_place()
+    };
+    let past = body(2, [240.0, 10.0, 24.0]);
+    assert_eq!(taken(&leap, &past), Some([200.0, 200.0, 24.0]), "past it");
+    let aside = body(2, [240.0, 40.0, 24.0]);
+    assert_eq!(
+        taken(&leap, &aside),
+        Some([200.0, 0.0, 24.0]),
+        "beside the line"
+    );
+    let aloft = Body {
+        flags: CLIENT,
+        ..past
+    };
+    assert_eq!(taken(&leap, &aloft), Some([200.0, 0.0, 24.0]), "in the air");
+    let pace = vec![[0.0, 0.0, 24.0], [32.0, 0.0, 24.0], [32.0, 200.0, 24.0]];
+    let beyond = body(2, [72.0, 0.0, 24.0]);
+    assert_eq!(
+        taken(&pace, &beyond),
+        Some([32.0, 0.0, 24.0]),
+        "past a short move"
+    );
+}
+
+// spec BOT-4.8: waist deep in water, a bot under a place more than 48 above it swims up toward
+// it, not waiting as on a lift, facing along the move to it from the place before
+#[test]
+fn a_swimmer_climbs_out_facing_the_rim() {
+    let wet = Body {
+        waterlevel: 2.0,
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
+    walk.advance(&wet);
+    let run = match walk.stride(&wet) {
+        Some(Stride::Run { yaw, swim, .. }) => Some((yaw, swim)),
+        Some(Stride::Wait) | None => None,
+    };
+    let (yaw, swim) = run.unwrap();
+    assert_eq!(swim, Swim::Up, "swims, does not wait");
+    assert!(
+        (yaw - 75.96).abs() < 0.01,
+        "along the move, not from the origin: {yaw}"
+    );
+    let dry = body(2, [0.0, 0.0, 24.0]);
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
+    walk.advance(&dry);
+    assert_eq!(
+        walk.stride(&dry),
+        Some(Stride::Wait),
+        "out of water it waits"
+    );
+}
+
+// spec BOT-4.8: a leap whose far side is so far below that running off the edge at 200 crosses
+// it while falling there (sv_gravity 800) is run off, with no run-up and no jump, even from a
+// standstill; one a unit longer across is a gap, run up to
+#[test]
+fn a_deep_drop_is_run_off_not_leapt() {
+    // Falling 208 takes sqrt(2 * 208 / 800) seconds, in which 200 a second goes 144.2 across.
+    let stride = |across: f32| {
+        let standing = body(2, [0.0, 0.0, 24.0]);
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, -184.0]]);
+        walk.advance(&standing);
+        match walk.stride(&standing) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward, leap)),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(
+        stride(144.0),
+        Some(([144.0, 0.0, -184.0], Leap::Run)),
+        "run off"
+    );
+    assert_eq!(
+        stride(145.0),
+        Some(([-64.0, 0.0, 24.0], Leap::Run)),
+        "a gap: back to run up"
+    );
+}
+
+// spec BOT-4.8: at a short gap's near side, slower than 200 toward its far side, a bot goes back
+// 64 from the near side and runs up from there; it jumps the gap only at the near side or past it
+#[test]
+fn a_bot_runs_up_to_a_gap() {
+    let stride = |walk: &mut Walk, me: &Body| {
+        let run = match walk.stride(me) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward, leap)),
+            Some(Stride::Wait) | None => None,
+        };
+        run.unwrap()
+    };
+    let route = vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]];
+    let standing = body(2, [0.0, 0.0, 24.0]);
+    let mut walk = Walk::new(route.clone());
+    walk.advance(&standing);
+    assert_eq!(
+        stride(&mut walk, &standing),
+        ([-64.0, 0.0, 24.0], Leap::Run),
+        "standing at the edge, it goes back"
+    );
+    let backing = Body {
+        velocity: [-320.0, 0.0, 0.0],
+        ..body(2, [-40.0, 0.0, 24.0])
+    };
+    assert_eq!(
+        stride(&mut walk, &backing).0,
+        [-64.0, 0.0, 24.0],
+        "until 64 back"
+    );
+    let back = body(2, [-64.0, 0.0, 24.0]);
+    assert_eq!(
+        stride(&mut walk, &back),
+        ([90.0, 0.0, 24.0], Leap::Run),
+        "then runs at the gap"
+    );
+    let short = running(body(2, [-30.0, 0.0, 24.0]));
+    assert_eq!(
+        stride(&mut walk, &short).1,
+        Leap::Run,
+        "not jumped 30 short"
+    );
+    let near = running(body(2, [-1.0, 0.0, 24.0]));
+    assert_eq!(
+        stride(&mut walk, &near).1,
+        Leap::Run,
+        "not jumped 1 short of the place before"
+    );
+    let edge = running(body(2, [0.0, 0.0, 24.0]));
+    assert_eq!(
+        stride(&mut walk, &edge).1,
+        Leap::Jump,
+        "jumped at the place before, running"
+    );
+    let slow = Body {
+        velocity: [199.0, 0.0, 0.0],
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut walk = Walk::new(route.clone());
+    walk.advance(&slow);
+    assert_eq!(stride(&mut walk, &slow).1, Leap::Run, "199 is too slow");
+    let fast = Body {
+        velocity: [200.0, 0.0, 0.0],
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut walk = Walk::new(route);
+    walk.advance(&fast);
+    assert_eq!(stride(&mut walk, &fast).1, Leap::Jump, "200 jumps");
+}
+
+// spec BOT-4.8: a bot going back to run up to a gap that stays still on the ground for four
+// strides, as against a wall behind it, gives up the run-up and leaps from where it stands
+#[test]
+fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
+    let standing = body(2, [0.0, 0.0, 24.0]);
+    walk.advance(&standing);
+    let mut strides = Vec::new();
+    for _ in 0..6 {
+        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(&standing) {
+            strides.push((toward, leap));
+        }
+    }
+    let back = ([-64.0, 0.0, 24.0], Leap::Run);
+    assert_eq!(
+        strides[..4],
+        [back; 4],
+        "back, until still for four strides"
+    );
+    assert_eq!(strides[4], ([90.0, 0.0, 24.0], Leap::Jump), "then leaps");
+}
+
+// spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of
+// 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up
+#[test]
+fn a_longer_gap_needs_a_faster_run() {
+    let leaps = |across: f32, speed: f32| {
+        let me = Body {
+            velocity: [speed, 0.0, 0.0],
+            ..body(2, [0.0, 0.0, 24.0])
+        };
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0]]);
+        walk.advance(&me);
+        let leap = match walk.stride(&me) {
+            Some(Stride::Run { leap, .. }) => Some(leap),
+            Some(Stride::Wait) | None => None,
+        };
+        leap.unwrap()
+    };
+    assert_eq!(leaps(240.0, 287.0), Leap::Run, "287 is too slow for 240");
+    assert_eq!(leaps(240.0, 288.0), Leap::Jump, "288 leaps 240");
+    assert_eq!(leaps(400.0, 288.0), Leap::Jump, "288 is the most asked");
+    assert_eq!(leaps(180.0, 239.0), Leap::Run, "239 is too slow for 180");
+    assert_eq!(leaps(180.0, 240.0), Leap::Jump, "240 leaps 180");
 }
 
 // spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds
@@ -963,7 +1363,7 @@ fn a_dead_bot_keeps_its_view() {
     assert_eq!(cmd.angles, [10.0, 45.0, 0.0]);
 }
 
-// spec BOT-4.4: at each bound exactly: a step of 18 is walked and a ledge of 48 jumped, not
+// spec BOT-4.8: at each bound exactly: a step of 18 is walked and a ledge of 48 jumped, not
 // waited under; a move of 40 is walked; a swimmer level with the next place does not swim up
 #[test]
 fn the_route_bounds_are_exact() {
@@ -1247,4 +1647,34 @@ fn a_walks_first_check_measures_nothing() {
     assert_eq!(walk.progress(2.0, &me), Progress::Moving, "its first check");
     assert_eq!(walk.progress(3.9, &me), Progress::Moving);
     assert_eq!(walk.progress(4.0, &me), Progress::Stuck);
+}
+
+// spec BOT-4.8: a bot still on the ground for 4 strides running toward its place turns 45
+// degrees aside for 4 strides, to the left, and the next time to the right; a moving one runs
+// straight at it
+#[test]
+fn a_bot_caught_on_a_corner_runs_aside() {
+    let yaws = |me: &Body| {
+        let mut walk = Walk::new(vec![[200.0, 0.0, 24.0]]);
+        (0..16)
+            .map(|_| match walk.stride(me) {
+                Some(Stride::Run { yaw, .. }) => yaw.round(),
+                Some(Stride::Wait) | None => f32::NAN,
+            })
+            .collect::<Vec<f32>>()
+    };
+    let caught = body(2, [0.0, 0.0, 24.0]);
+    let straight = [0.0; 4];
+    let left = [45.0; 4];
+    let right = [-45.0; 4];
+    assert_eq!(
+        yaws(&caught),
+        [straight, left, straight, right].concat(),
+        "aside after 4 still strides"
+    );
+    let moving = Body {
+        velocity: [10.0, 0.0, 0.0],
+        ..caught
+    };
+    assert_eq!(yaws(&moving), [0.0; 16], "10 a second is moving");
 }

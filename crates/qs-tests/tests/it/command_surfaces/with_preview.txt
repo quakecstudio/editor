@@ -32,7 +32,7 @@ files.changed
 game.act
 game.add_bot
 game.checkpoint
-game.go_to
+game.goto
 game.remove_bot
 game.restore
 game.state

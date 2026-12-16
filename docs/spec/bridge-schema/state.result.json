@@ -159,8 +159,43 @@
         "null"
       ]
     },
+    "liquid": {
+      "description": "The liquid the player's feet are in, its watertype (AGPLAY-2.8)",
+      "enum": [
+        "water",
+        "slime",
+        "lava",
+        null
+      ]
+    },
+    "heard": {
+      "description": "The lines the player's client read since the last digest, oldest first (AGPLAY-2.12)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "shown": { "enum": ["console", "centre"] },
+          "text": { "type": "string" }
+        },
+        "required": ["shown", "text"]
+      }
+    },
+    "hurt": {
+      "description": "The svc_damage messages the player's client read since the last digest, oldest first (AGPLAY-2.14)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "armor": { "type": "integer" },
+          "blood": { "type": "integer" },
+          "from": { "$ref": "#/$defs/vector" },
+          "distance": { "type": ["number", "null"], "minimum": 0 }
+        },
+        "required": ["armor", "blood", "from", "distance"]
+      }
+    },
     "entities": {
-      "description": "The entities the client was last sent near the player, nearest first (AGPLAY-2.6)",
+      "description": "The entities the client was last sent near the player that the player could see, nearest first (AGPLAY-2.6, AGPLAY-2.9)",
       "type": "array",
       "items": {
         "type": "object",
@@ -178,6 +213,14 @@
           "origin": {
             "$ref": "#/$defs/vector"
           },
+          "middle": {
+            "description": "The middle of its box, origin plus mins to origin plus maxs (AGPLAY-2.10)",
+            "$ref": "#/$defs/vector"
+          },
+          "frame": {
+            "description": "The frame the client draws it with; a brush model's 1 is its alternate textures (AGPLAY-2.13)",
+            "type": "integer"
+          },
           "model": {
             "type": [
               "string",
@@ -185,17 +228,121 @@
             ]
           },
           "distance": {
+            "description": "From the player's origin to the nearest point of its box (AGPLAY-2.10)",
             "type": "number",
             "minimum": 0
-          }
+          },
+          "shot": {
+            "description": "For what takes damage, whether a shot from the player's gun reaches it (AGPLAY-2.15)",
+            "oneOf": [{ "enum": ["clear", "blocked"] }, { "type": "null" }]
+          },
+          "aim": { "$ref": "#/$defs/aim" }
         },
         "required": [
           "edict",
           "origin",
+          "middle",
           "model",
+          "frame",
           "distance"
         ]
       }
+    },
+    "view": {
+      "description": "What the player sees (AGPLAY-5.1): null while the bots' graph of the map is being made or when the map gives none",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "places": {
+              "description": "The cubes of the graph's places in sight, nearest first (AGPLAY-5.2, AGPLAY-5.3)",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "point": {
+                    "$ref": "#/$defs/vector"
+                  },
+                  "distance": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "visited": {
+                    "type": "boolean"
+                  },
+                  "hurts": {
+                    "description": "Whether a player standing there is in slime or lava (BOT-2.4)",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "point",
+                  "distance",
+                  "visited",
+                  "hurts"
+                ]
+              }
+            },
+            "surfaces": {
+              "description": "The turbulent surfaces in sight, nearest first (AGPLAY-5.4)",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "teleport",
+                      "lava",
+                      "slime",
+                      "water"
+                    ]
+                  },
+                  "point": {
+                    "$ref": "#/$defs/vector"
+                  },
+                  "distance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "point",
+                  "distance"
+                ]
+              }
+            },
+            "foes": {
+              "description": "The foes in the player's sight, in edict order (AGPLAY-5.5)",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "edict": { "type": "integer", "minimum": 1 },
+                  "classname": { "type": "string" },
+                  "health": { "type": "number" },
+                  "middle": { "$ref": "#/$defs/vector" },
+                  "distance": { "type": "number", "minimum": 0 },
+                  "shot": {
+                    "description": "Whether a shot from the player's gun reaches it (AGPLAY-5.6)",
+                    "oneOf": [{ "enum": ["clear", "blocked"] }, { "type": "null" }]
+                  },
+                  "aim": { "$ref": "#/$defs/aim" }
+                },
+                "required": ["edict", "classname", "health", "middle", "distance", "shot", "aim"]
+              }
+            }
+          },
+          "required": [
+            "places",
+            "surfaces",
+            "foes"
+          ]
+        }
+      ]
     }
   },
   "required": [
@@ -203,6 +350,13 @@
     "player"
   ],
   "$defs": {
+    "aim": {
+      "description": "The pitch and yaw, whole degrees, a turn to sets that point the player's gun nearest the middle of its box once a move carries them (AGPLAY-5.7)",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
     "vector": {
       "type": "array",
       "items": {

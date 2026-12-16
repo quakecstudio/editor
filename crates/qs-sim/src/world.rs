@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::quakeworld::{KeptClients, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
-use crate::client::UserCmd;
+use crate::client::{UserCmd, move_angle};
 use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
 use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
@@ -202,7 +202,7 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
-    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.1).
+    /// What the map's spawn frees by the settings, kept for the bots' graph (BOT-2.4).
     inhibit: Inhibit,
     /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
     map_text: Vec<u8>,
@@ -2079,6 +2079,14 @@ impl World {
         }
     }
 
+    /// The view angles `angles` of a player's move as the server reads them into `v_angle`
+    /// (`SV_ReadClientMove`, PHYS-9.6, H2-17.9).
+    #[must_use]
+    pub fn move_angles(&self, angles: [f32; 3]) -> [f32; 3] {
+        let game = self.game();
+        angles.map(|f| move_angle(game, f))
+    }
+
     /// The system definitions of the progs' game (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
         self.machine.edicts().layout().system_defs()
@@ -2091,7 +2099,7 @@ impl World {
     }
 
     /// What the map's spawn frees by the game's settings (EDICT-8.4, QW-7.2, H2-13.8), which the
-    /// bots' graph keeps to (BOT-2.1).
+    /// bots' graph keeps to (BOT-2.4).
     #[must_use]
     pub const fn inhibit(&self) -> Inhibit {
         self.inhibit

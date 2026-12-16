@@ -145,7 +145,7 @@ pub struct Mind {
     skill: BotSkill,
     aim: Aim,
     rng: BotRng,
-    /// The route it walks, and the place of it it goes to next (BOT-4.4).
+    /// The route it walks, and the place of it it goes to next (BOT-4.8).
     walk: Walk,
     goal: Option<Goal>,
     /// When it chose.
@@ -263,7 +263,10 @@ impl Mind {
         // The move asked for is where it goes, from where it now looks (BOT-7.1): straight at
         // the foe it chases once it is close and level (BOT-6.4), else along its route.
         match chase.filter(|foe| graph.is_some() && is_close(me, foe)) {
-            Some(foe) => run_toward(me, yaw, foe.origin, &mut cmd),
+            Some(foe) => {
+                let [_, toward] = angles_to(me.origin, foe.origin);
+                run_along(yaw, toward, &mut cmd);
+            }
             None => self.steer(me, yaw, &mut cmd),
         }
         // Fire (BOT-5.3).
@@ -337,7 +340,7 @@ impl Mind {
     }
 
     /// Walks its route, choosing a goal and a route to it when it needs one (BOT-4.1,
-    /// BOT-4.4).
+    /// BOT-4.8).
     fn walk(
         &mut self,
         view: &View<'_>,
@@ -500,25 +503,26 @@ impl Mind {
         view.bodies.iter().find(|body| body.number == foe)
     }
 
-    /// The speeds, jump and swim of its move toward the next place of its route, from where it
-    /// looks at `yaw` (BOT-4.4, BOT-7.1).
-    fn steer(&self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
+    /// The speeds, jump and swim of its stride toward the next place of its route, along the
+    /// stride's heading, from where it looks at `yaw` (BOT-4.8, BOT-7.1).
+    fn steer(&mut self, me: &Body, yaw: f32, cmd: &mut UserCmd) {
         let Some(Stride::Run {
-            toward,
-            yaw: _,
+            toward: _,
+            yaw: heading,
             leap,
             swim,
         }) = self.walk.stride(me)
         else {
             return;
         };
-        run_toward(me, yaw, toward, cmd);
+        run_along(yaw, heading, cmd);
         match leap {
             Leap::Jump => cmd.buttons |= JUMP,
             Leap::Run => {}
         }
         match swim {
             Swim::Up => cmd.up = SWIM_UP,
+            Swim::Down => cmd.up = -SWIM_UP,
             Swim::Level => {}
         }
     }
@@ -531,22 +535,22 @@ fn is_close(me: &Body, foe: &Body) -> bool {
     across <= CLOSE_IN && up.abs() <= STEP
 }
 
-/// The forward and side speeds of a run from `me` toward `point`, from where it looks at `yaw`
-/// (BOT-7.1).
-fn run_toward(me: &Body, yaw: f32, point: [f32; 3], cmd: &mut UserCmd) {
-    let [_, toward] = angles_to(me.origin, point);
-    let off = angle_between(yaw, toward).to_radians();
+/// The forward and side speeds of a run along `heading`, from where it looks at `yaw`
+/// (BOT-7.1): its stride's heading along its route (BOT-4.8), or straight at a foe it chases.
+fn run_along(yaw: f32, heading: f32, cmd: &mut UserCmd) {
+    let off = angle_between(yaw, heading).to_radians();
     cmd.forward = RUN * off.cos();
     // `side` is to the right, a negative angle from the view.
     cmd.side = -RUN * off.sin();
 }
 
-/// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
+/// `FL_CLIENT`, `FL_MONSTER` and `FL_ONGROUND` (`defs.qc`).
 const FL_CLIENT: u32 = 8;
 const FL_MONSTER: u32 = 32;
+pub(crate) const FL_ONGROUND: u32 = 512;
 
 /// Whether `body`'s `flags` hold `flag`.
-fn has_flag(body: &Body, flag: u32) -> bool {
+pub(crate) fn has_flag(body: &Body, flag: u32) -> bool {
     u32::try_from(float_to_int(body.flags)).is_ok_and(|flags| flags & flag != 0)
 }
 

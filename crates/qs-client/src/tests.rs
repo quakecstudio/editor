@@ -4436,3 +4436,137 @@ fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
     assert_eq!(r.byte(), i32::from(b'x'));
     assert_eq!(r.byte(), 0);
 }
+
+// spec AGPLAY-2.12: the lines read after the first `since` are given, oldest first, of the last
+// HEARD_KEPT, an empty one not kept; a count past what was read gives none, and the oldest go once more are read
+#[test]
+fn the_lines_heard_since_a_count() {
+    use crate::client::Heard;
+    use crate::{HEARD_KEPT, Shown};
+    let mut heard = Heard::default();
+    assert_eq!(heard.since(0), (Vec::new(), 0));
+    heard.read(Shown::Console, b"");
+    assert_eq!(heard.since(0), (Vec::new(), 0), "an empty line is no line");
+    heard.read(Shown::Console, b"one");
+    heard.read(Shown::Centre, b"two");
+    let (lines, read) = heard.since(1);
+    assert_eq!(read, 2);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (lines[0].shown, lines[0].text.as_slice()),
+        (Shown::Centre, b"two".as_slice())
+    );
+    assert!(heard.since(2).0.is_empty());
+    assert!(heard.since(9).0.is_empty());
+    for n in 0..HEARD_KEPT {
+        heard.read(Shown::Console, n.to_string().as_bytes());
+    }
+    let total = u64::try_from(HEARD_KEPT).unwrap() + 2;
+    let (lines, read) = heard.since(0);
+    assert_eq!(read, total);
+    assert_eq!(lines.len(), HEARD_KEPT);
+    assert_eq!(lines[0].text, b"0");
+    assert_eq!(
+        heard.since(total - 1).0[0].text,
+        (HEARD_KEPT - 1).to_string().as_bytes()
+    );
+}
+
+// spec AGPLAY-2.12: a new level keeps the lines read and their count, so a line printed as a
+// level loads is still given after it
+#[test]
+fn a_new_level_keeps_the_lines_heard() {
+    let mut client = connected();
+    let (_, given) = client.heard_since(0);
+    let mut m = msg();
+    m.write_byte(8);
+    m.write_string(b"before");
+    client
+        .frame(1.0, &[m.take()], &mut TestModels, &mut Fixed(vec![]))
+        .unwrap();
+    client
+        .frame(
+            2.0,
+            &[serverinfo(&MODELS, &[])],
+            &mut TestModels,
+            &mut Fixed(vec![]),
+        )
+        .unwrap();
+    let (lines, read) = client.heard_since(given);
+    assert_eq!(lines[0].text, b"before", "{lines:?}");
+    assert_eq!(
+        read,
+        given + u64::try_from(lines.len()).unwrap(),
+        "the count runs on"
+    );
+}
+
+// spec AGPLAY-2.14: the hits read after a count are given oldest first, of the last HITS_KEPT,
+// with each one's bytes and point; a count already read gives none; a new level keeps them
+#[test]
+fn the_hits_read_since_a_count() {
+    use crate::{Damage, HITS_KEPT};
+    let mut view = ViewState::default();
+    let settings = ViewSettings::default();
+    assert!(view.hits_since(0).is_empty());
+    view.damage(
+        1.0,
+        &hit(2, 8, [5.0, 6.0, 7.0], [0.0; 3], [0.0; 3]),
+        Dialect::Quake,
+        &settings,
+    );
+    let first = Damage {
+        armor: 2,
+        blood: 8,
+        from: [5.0, 6.0, 7.0],
+    };
+    assert_eq!(view.hits_since(0), vec![first]);
+    assert!(view.hits_since(1).is_empty());
+    for n in 0..HITS_KEPT {
+        let from = [f32::from(u16::try_from(n).unwrap()), 0.0, 0.0];
+        view.damage(
+            2.0,
+            &hit(0, 1, from, [0.0; 3], [0.0; 3]),
+            Dialect::Quake,
+            &settings,
+        );
+    }
+    let all = view.hits_since(0);
+    assert_eq!(all.len(), HITS_KEPT);
+    assert_eq!(all[0].from, [0.0; 3], "the oldest kept, the first gone");
+    let last = view.hits_since(view.damage_read().wrapping_sub(1));
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].from[0], 15.0);
+    let cleared = view.cleared();
+    assert_eq!(
+        cleared.damage_read(),
+        view.damage_read(),
+        "a new level keeps the count"
+    );
+    assert_eq!(cleared.hits_since(0), all, "and the hits");
+}
+
+// spec AGPLAY-2.12: a line is read as plain text: a console print's colour mark dropped, the top
+// bits cleared, a rule drawn as hyphens and other control bytes dropped; a centre print keeps a
+// first byte of 2 as any other control byte, dropped
+#[test]
+fn a_line_heard_reads_as_plain_text() {
+    use crate::{HeardLine, Shown};
+    let line = |shown, text: &[u8]| {
+        HeardLine {
+            shown,
+            text: text.to_vec(),
+        }
+        .plain()
+    };
+    assert_eq!(
+        line(Shown::Console, b"\x02The Pumping Station\n"),
+        "The Pumping Station\n"
+    );
+    assert_eq!(line(Shown::Console, b"\x01hi"), "hi");
+    assert_eq!(line(Shown::Console, b"\x1d\x1e\x1e\x1f\n"), "----\n");
+    assert_eq!(line(Shown::Console, &[b'A' | 0x80, b'\t', b'b']), "Ab");
+    assert_eq!(line(Shown::Centre, b"\x02x\x02"), "x");
+    assert_eq!(line(Shown::Console, b""), "");
+    assert_eq!(line(Shown::Console, b"a\x02"), "a");
+}

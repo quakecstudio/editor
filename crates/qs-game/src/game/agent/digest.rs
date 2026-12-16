@@ -14,9 +14,17 @@ use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
 use super::until::{box_distance, vector};
+use super::view::GUN_HEIGHT;
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
+
+/// How far each corner of an entity's box is moved toward its middle before the line from the
+/// player's eye to it is traced (AGPLAY-2.9), so a corner on a wall's face is not inside it.
+const CORNER_IN: f32 = 1.0;
+
+/// The corners of a box.
+const CORNERS: usize = 8;
 
 /// Whether the player plays (AGPLAY-2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +53,25 @@ impl PlayerStatus {
             Self::Finale => "finale",
             Self::Loading => "loading",
             Self::NoLevel => "no_level",
+        }
+    }
+}
+
+/// How the player stopped playing under an `advance` (AGPLAY-3.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// It died.
+    Death,
+    /// A level's or the game's end shows.
+    LevelEnd,
+}
+
+impl Stop {
+    /// The `end` it gives, named as the condition that waits for it (AGPLAY-3.3).
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Death => "death",
+            Self::LevelEnd => "level_end",
         }
     }
 }
@@ -101,11 +128,28 @@ impl BarJson for PlayerReading {
 }
 
 /// The float `value` holds, `None` for another type.
-const fn float(value: Option<&QcValue>) -> Option<f32> {
+pub(super) const fn float(value: Option<&QcValue>) -> Option<f32> {
     match value {
         Some(QcValue::Float(f)) => Some(*f),
         _ => None,
     }
+}
+
+/// The liquids by `watertype`, `CONTENTS_WATER`, `CONTENTS_SLIME` and `CONTENTS_LAVA`
+/// (BSP-12.2), as the digest names them (AGPLAY-2.8).
+const LIQUIDS: [(f32, &str); 3] = [(-3.0, "water"), (-4.0, "slime"), (-5.0, "lava")];
+
+/// The liquid of a `watertype`, `None` out of one (AGPLAY-2.8).
+#[expect(
+    clippy::float_cmp,
+    reason = "AGPLAY-2.8: watertype holds a contents number, a whole float"
+)]
+fn liquid(watertype: Option<f32>) -> Option<&'static str> {
+    let watertype = watertype?;
+    LIQUIDS
+        .iter()
+        .find(|(contents, _)| *contents == watertype)
+        .map(|(_, name)| *name)
 }
 
 impl Game {
@@ -129,6 +173,19 @@ impl Game {
         }
     }
 
+    /// How the player stopped playing (AGPLAY-3.10): dead, or at a level's or the game's end,
+    /// after the frame before it played; `None` when it plays on or did not play.
+    pub(super) fn stopped_playing(&self, client: &Client) -> Option<Stop> {
+        if self.agent.seen.status != Some(PlayerStatus::Alive) {
+            return None;
+        }
+        match self.player_status(client) {
+            PlayerStatus::Dead => Some(Stop::Death),
+            PlayerStatus::Intermission | PlayerStatus::Finale => Some(Stop::LevelEnd),
+            PlayerStatus::Alive | PlayerStatus::Loading | PlayerStatus::NoLevel => None,
+        }
+    }
+
     /// The player's origin on the server (AGPLAY-2.5), `None` with no player edict in use.
     pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
         vector(
@@ -138,9 +195,9 @@ impl Game {
         )
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6), reading `client` as it read the last
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the last
     /// frame's messages, listing the entities it was sent within `radius` of the player.
-    pub(super) fn digest(&self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
+    pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
         let status = self.player_status(client);
         let level = json!({
             "map": self.world.map(),
@@ -157,43 +214,105 @@ impl Game {
             | PlayerStatus::Intermission
             | PlayerStatus::Finale => {}
         }
+        let view = self.view(progs, client, radius);
         let reading = client.reading();
         let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());
-        let entities =
-            origin.map_or_else(Vec::new, |origin| self.near(progs, client, origin, radius));
+        let eye = origin
+            .zip(vector(player("view_ofs").as_ref()))
+            .map(|(origin, view_ofs)| {
+                [
+                    origin[0] + view_ofs[0],
+                    origin[1] + view_ofs[1],
+                    origin[2] + view_ofs[2],
+                ]
+            });
+        let velocity = vector(player("velocity").as_ref());
+        let water_level = float(player("waterlevel").as_ref());
+        let liquid = liquid(float(player("watertype").as_ref()));
+        let entities = origin.zip(eye).map_or_else(Vec::new, |(origin, eye)| {
+            self.near(progs, client, (origin, eye), radius)
+        });
+        // AGPLAY-2.12: a client made afresh has read fewer lines than were given.
+        let (_, total) = client.heard_since(u64::MAX);
+        let since = if total < self.agent.heard {
+            0
+        } else {
+            self.agent.heard
+        };
+        let (lines, read) = client.heard_since(since);
+        let heard: Vec<Value> = lines
+            .into_iter()
+            .map(|line| json!({ "shown": line.shown.name(), "text": line.plain() }))
+            .collect();
+        self.agent.heard = read;
+        // AGPLAY-2.14: a client made afresh has read fewer hits than were given.
+        let since = if client.damage_read() < self.agent.hurt {
+            0
+        } else {
+            self.agent.hurt
+        };
+        let hurt: Vec<Value> = client
+            .hits_since(since)
+            .into_iter()
+            .map(|hit| {
+                let away = origin.map(|origin| {
+                    let d: Vec<f32> = origin.iter().zip(hit.from).map(|(a, b)| b - a).collect();
+                    d.iter().map(|axis| axis * axis).sum::<f32>().sqrt()
+                });
+                json!({
+                    "armor": hit.armor,
+                    "blood": hit.blood,
+                    "from": hit.from,
+                    "distance": away,
+                })
+            })
+            .collect();
+        self.agent.hurt = client.damage_read();
         json!({
             "level": level,
             "player": status.name(),
+            "heard": heard,
+            "hurt": hurt,
             "bar": reading.to_json(),
             "origin": origin,
-            "velocity": vector(player("velocity").as_ref()),
+            "velocity": velocity,
             "angles": client.viewangles(),
             "on_ground": self.world.on_ground(CLIENT_EDICT),
-            "water_level": float(player("waterlevel").as_ref()),
+            "water_level": water_level,
+            "liquid": liquid,
             "entities": entities,
+            "view": view,
         })
     }
 
     /// The entities the client was last sent within `radius` of `origin`, the player left
-    /// out, nearest first (AGPLAY-2.6).
+    /// out, that the player's `eye` sees, nearest first by the distance to their boxes
+    /// (AGPLAY-2.6, AGPLAY-2.9, AGPLAY-2.10).
     fn near(
-        &self,
+        &mut self,
         progs: &Progs<'_>,
         client: &Client,
-        origin: [f32; 3],
+        (origin, eye): ([f32; 3], [f32; 3]),
         radius: f64,
     ) -> Vec<Value> {
-        let mut near: Vec<(f32, SentEntity)> = client
-            .sent_entities()
-            .into_iter()
-            .filter(|sent| sent.number != CLIENT_EDICT)
-            .map(|sent| (box_distance(origin, sent.origin, sent.origin), sent))
-            .filter(|(away, _)| f64::from(*away) <= radius)
-            .collect();
+        let sent = client.sent_entities();
+        let gun = [origin[0], origin[1], origin[2] + GUN_HEIGHT];
+        let mut near: Vec<(f32, SentEntity, [[f32; 3]; 2])> = Vec::new();
+        for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
+            let (min, max) = self.sight_box(progs, &sent);
+            let away = box_distance(origin, min, max);
+            if f64::from(away) <= radius && self.sees(progs, eye, sent.number, (min, max)) {
+                near.push((away, sent, [min, max]));
+            }
+        }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));
+        // AGPLAY-4.13.
+        self.agent
+            .listed
+            .extend(near.iter().map(|(_, sent, _)| sent.number));
         near.into_iter()
-            .map(|(away, sent)| {
+            .map(|(away, sent, [min, max])| {
                 let mut entity = Map::new();
                 entity.insert("edict".to_owned(), json!(sent.number));
                 if self.world.in_use(sent.number) {
@@ -207,10 +326,102 @@ impl Game {
                     }
                 }
                 entity.insert("origin".to_owned(), json!(sent.origin));
+                let [[x, y, z], [a, b, c]] = [min, max];
+                let middle = [(x + a) / 2.0, (y + b) / 2.0, (z + c) / 2.0];
+                entity.insert("middle".to_owned(), json!(middle));
+                // AGPLAY-2.15: what a shot does to it, for what takes damage.
+                let takedamage = self.world.edict_field(progs, sent.number, "takedamage");
+                if float(takedamage.as_ref()).is_some_and(|takes| takes > 0.0) {
+                    let (shot, aim) = self.gun_on(progs, (CLIENT_EDICT, gun), sent.number, middle);
+                    entity.insert("shot".to_owned(), json!(shot));
+                    entity.insert("aim".to_owned(), json!(aim));
+                }
                 entity.insert("model".to_owned(), json!(client.model_name(sent.model)));
+                entity.insert("frame".to_owned(), json!(sent.frame));
                 entity.insert("distance".to_owned(), json!(away));
                 Value::Object(entity)
             })
             .collect()
+    }
+
+    /// The box of an entity the client was sent, which the player sees and the digest measures
+    /// (AGPLAY-2.10): the model's own size, not `absmin` and `absmax`, which Hexen II widens round
+    /// a brush model to hold it however it turns; the point where it was sent without one.
+    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> ([f32; 3], [f32; 3]) {
+        let field = |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
+        match (field("origin"), field("mins"), field("maxs")) {
+            (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
+                ([x + a, y + b, z + c], [x + d, y + e, z + f])
+            }
+            _ => (sent.origin, sent.origin),
+        }
+    }
+
+    /// Whether the player, its eye at `eye`, sees edict `number` by looking round (AGPLAY-2.9):
+    /// the client was sent it and a sight line reaches its box.
+    pub(super) fn player_sees(
+        &mut self,
+        progs: &Progs<'_>,
+        client: &Client,
+        eye: [f32; 3],
+        number: usize,
+    ) -> bool {
+        let sent = client.sent_entities();
+        let Some(sent) = sent.iter().find(|sent| sent.number == number) else {
+            return false;
+        };
+        let bounds = self.sight_box(progs, sent);
+        self.sees(progs, eye, number, bounds)
+    }
+
+    /// Whether a line from `eye` to the middle of edict `number`'s box from `min` to `max`, or
+    /// to one of its corners moved `CORNER_IN` toward the middle, meets nothing on the way or
+    /// meets that edict first (AGPLAY-2.9).
+    fn sees(
+        &mut self,
+        progs: &Progs<'_>,
+        eye: [f32; 3],
+        number: usize,
+        (min, max): ([f32; 3], [f32; 3]),
+    ) -> bool {
+        let middle: [f32; 3] = std::array::from_fn(|axis| {
+            let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
+            low.zip(high).map_or(0.0, |(low, high)| (low + high) / 2.0)
+        });
+        let corner = |bits: usize| -> [f32; 3] {
+            std::array::from_fn(|axis| {
+                let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
+                let (low, high) = low.zip(high).unwrap_or_default();
+                let inward = CORNER_IN.min((high - low) / 2.0);
+                if (bits >> axis) & 1 == 0 {
+                    low + inward
+                } else {
+                    high - inward
+                }
+            })
+        };
+        let corners = (0..CORNERS).map(corner);
+        std::iter::once(middle).chain(corners).any(|point| {
+            self.world.sight_line(progs, eye, point).is_ok_and(|hit| {
+                hit.point.is_none() || hit.edict.is_some_and(|hit| hit.index() == number)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::liquid;
+
+    // spec AGPLAY-2.8: a watertype of water, slime or lava names its liquid; empty, solid,
+    // sky and none name none
+    #[test]
+    fn a_watertype_names_its_liquid() {
+        assert_eq!(liquid(Some(-3.0)), Some("water"));
+        assert_eq!(liquid(Some(-4.0)), Some("slime"));
+        assert_eq!(liquid(Some(-5.0)), Some("lava"));
+        for none in [Some(-1.0), Some(-2.0), Some(-6.0), Some(0.0), None] {
+            assert_eq!(liquid(none), None, "{none:?}");
+        }
     }
 }

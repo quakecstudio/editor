@@ -55,6 +55,19 @@ fn cmd(forward: f32, side: f32, up: f32) -> UserCmd {
     }
 }
 
+// spec H2-17.9: a Hexen II move's angles are rounded to the nearest of 256 steps, not cut to
+// whole degrees and then the step below as Quake's are
+#[test]
+fn hexen2_rounds_the_view_angles() {
+    let mut run = hexen2_mover(&hexen2_ledge(), Progs::V111, "", "");
+    let turned = UserCmd {
+        angles: [6.6, -6.6, 100.7],
+        ..UserCmd::default()
+    };
+    let w = moved(&mut run, turned, 1, 0.1);
+    assert_eq!(w.vector(P, "v_angle"), [7.031_25, -7.031_25, 101.25]);
+}
+
 // spec H2-17.6: the third button sets FL2_CROUCHED in flags2 and clears it when released,
 // keeping the other bits; the move's light level is the player's; a selected inventory slot is
 // set once, and a move with none leaves the field

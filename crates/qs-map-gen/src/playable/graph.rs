@@ -5,14 +5,34 @@
 //! player has opened, and each move between two places, weighted by how far it goes.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::{CLIMB, Cell, Ground, PACE, Search, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
+/// How many times a move into a place that hurts the player counts against its length
+/// (BOT-2.4): a route wades through slime or lava only when no way round is within 64 times
+/// as far, as a person keeps out of it unless it is the only way.
+const HURT_WEIGHT: f32 = 64.0;
+/// How many times a move onto the brink of such a place, one with a move into it, or onto the
+/// edge of a drop, counts against its length (BOT-2.4): a route keeps a place back from the edge
+/// of a pool of slime or lava, or of a ledge, where it can, as a walker off its line by a little,
+/// or carried on by its speed at a turn, falls in or off from the brink itself.
+const BRINK_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
+
+/// Whether a route may go through places that hurt a player standing there (BOT-2.4,
+/// AGPLAY-4.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wading {
+    /// Through them, at their weight, as a bot goes.
+    #[default]
+    Through,
+    /// Keeping out of them: no move into one.
+    Dry,
+}
 
 /// A place of a [`Graph`], by its index in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,7 +67,7 @@ impl Route {
     }
 }
 
-/// The places a player reaches and the moves between them (BOT-2.1).
+/// The places a player reaches and the moves between them (BOT-2.4).
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     /// Each place's point, a player's origin there.
@@ -56,6 +76,8 @@ pub struct Graph {
     moves: Vec<Vec<(u32, f32)>>,
     /// The places by the square of [`BUCKET`] their point is over.
     buckets: HashMap<[i32; 2], Vec<u32>>,
+    /// The places that hurt a player standing there (BOT-2.4).
+    hurting: HashSet<u32>,
 }
 
 /// The square of the index `at` is over.
@@ -72,6 +94,32 @@ fn bucket(at: [f32; 3]) -> [i32; 2] {
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     let [dx, dy, dz] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// Whether the line from `a` to `b` meets the box `min` to `max`, its faces included.
+fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for (((from, to), low), high) in a.into_iter().zip(b).zip(min).zip(max) {
+        let along = to - from;
+        if along == 0.0 {
+            if from < low || from > high {
+                return false;
+            }
+            continue;
+        }
+        let (near, far) = ((low - from) / along, (high - from) / along);
+        enter = enter.max(near.min(far));
+        leave = leave.min(near.max(far));
+        if enter > leave {
+            return false;
+        }
+    }
+    true
+}
+
+/// The dot product of `a` and `b`.
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 impl Graph {
@@ -103,18 +151,19 @@ impl Graph {
         self.places.get(place.index()).copied()
     }
 
+    /// Whether `place` hurts a player standing there: its feet in slime or lava (BOT-2.4).
+    #[must_use]
+    pub fn hurts(&self, place: Place) -> bool {
+        self.hurting.contains(&place.0)
+    }
+
     /// The place nearest `at` (BOT-2.2): among those over the squares around it, else among
     /// all; a height apart counts twice, so a floor above or below is farther than one beside.
     #[must_use]
     pub fn nearest(&self, at: [f32; 3]) -> Option<Place> {
         let weighed = |n: u32| {
             let point = self.places.get(usize::try_from(n).ok()?)?;
-            let [dx, dy, dz] = [
-                point[0] - at[0],
-                point[1] - at[1],
-                (point[2] - at[2]) * HEIGHT_WEIGHT,
-            ];
-            Some((dx * dx + dy * dy + dz * dz, n))
+            Some((weighed_distance(*point, at), n))
         };
         let [x, y] = bucket(at);
         let mut best: Option<(f32, u32)> = None;
@@ -133,10 +182,81 @@ impl Graph {
         best.map(|(_, n)| Place(n))
     }
 
+    /// The places whose points `keep` keeps, nearest `at` first as [`Graph::nearest`] weighs
+    /// them (BOT-2.2), then by index.
+    #[must_use]
+    pub fn nearest_kept(&self, at: [f32; 3], mut keep: impl FnMut([f32; 3]) -> bool) -> Vec<Place> {
+        let mut kept: Vec<(f32, u32)> = (0..u32::try_from(self.places.len()).unwrap_or(u32::MAX))
+            .filter_map(|n| {
+                let point = *self.places.get(usize::try_from(n).ok()?)?;
+                keep(point).then(|| (weighed_distance(point, at), n))
+            })
+            .collect();
+        kept.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        kept.into_iter().map(|(_, n)| Place(n)).collect()
+    }
+
     /// The shortest route from `from` to each of `to` (BOT-2.3), `None` for one not reached:
     /// one search, which ends once every place of `to` is reached.
     #[must_use]
     pub fn routes(&self, from: Place, to: &[Place]) -> Vec<Option<Route>> {
+        self.search(from, to, &[], Wading::Through)
+    }
+
+    /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
+    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8), and wading as `wading` lets it
+    /// (AGPLAY-4.11).
+    #[must_use]
+    pub fn route_avoiding(
+        &self,
+        from: Place,
+        to: Place,
+        avoid: &[(Place, Place)],
+        wading: Wading,
+    ) -> Option<Route> {
+        self.search(from, &[to], avoid, wading)
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
+    /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
+    /// move whose direction makes less than a right angle with it (AGPLAY-4.8): every way
+    /// through where a walk was stuck going that way, and none back from it.
+    #[must_use]
+    pub fn moves_through(
+        &self,
+        min: [f32; 3],
+        max: [f32; 3],
+        heading: [f32; 3],
+    ) -> Vec<(Place, Place)> {
+        let mut through = Vec::new();
+        for (from, (&a, moves)) in self.places.iter().zip(&self.moves).enumerate() {
+            let Ok(from) = u32::try_from(from) else {
+                continue;
+            };
+            for &(to, _) in moves {
+                let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
+                    continue;
+                };
+                let way = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                if dot(way, heading) > 0.0 && line_meets_box(a, b, min, max) {
+                    through.push((Place(from), Place(to)));
+                }
+            }
+        }
+        through
+    }
+
+    /// The shortest routes from `from` to each of `to`, by no move of `avoid`, wading as
+    /// `wading` lets them.
+    fn search(
+        &self,
+        from: Place,
+        to: &[Place],
+        avoid: &[(Place, Place)],
+        wading: Wading,
+    ) -> Vec<Option<Route>> {
         let count = self.places.len();
         let mut best = vec![f32::INFINITY; count];
         let mut came: Vec<Option<u32>> = vec![None; count];
@@ -157,6 +277,13 @@ impl Graph {
                 break;
             }
             for &(next, length) in self.moves.get(here).into_iter().flatten() {
+                if avoid.contains(&(Place(n), Place(next))) {
+                    continue;
+                }
+                match wading {
+                    Wading::Dry if self.hurting.contains(&next) => continue,
+                    Wading::Dry | Wading::Through => {}
+                }
                 let further = so_far + length;
                 let there = usize::try_from(next).unwrap_or(usize::MAX);
                 if let Some(slot) = best.get_mut(there)
@@ -213,6 +340,17 @@ impl Graph {
     }
 }
 
+/// The square of how far `point` is from `at`, a height apart counting `HEIGHT_WEIGHT` times
+/// (BOT-2.2).
+fn weighed_distance(point: [f32; 3], at: [f32; 3]) -> f32 {
+    let [dx, dy, dz] = [
+        point[0] - at[0],
+        point[1] - at[1],
+        (point[2] - at[2]) * HEIGHT_WEIGHT,
+    ];
+    dx * dx + dy * dy + dz * dz
+}
+
 /// The nearer of two weighed places.
 fn nearer(best: Option<(f32, u32)>, next: Option<(f32, u32)>) -> Option<(f32, u32)> {
     match (best, next) {
@@ -230,18 +368,21 @@ impl Ground<'_> {
         &self.spawns
     }
 
-    /// The graph of every place reached from each of `starts` (BOT-2.1), a place a cell
+    /// The graph of every place reached from each of `starts` (BOT-2.4), a place a cell
     /// whatever has been opened there, and a move from one to another wherever a player makes
-    /// it in some state; `None` when a search passes `super::MOST_PLACES`.
+    /// it in some state, a place searched with all that any way to it opened; `None` when a
+    /// search passes `super::MOST_PLACES`.
     #[must_use]
     pub fn graph(&self, starts: &[[f32; 3]]) -> Option<Graph> {
         let mut graph = Graph::default();
         let mut cells: HashMap<Cell, u32> = HashMap::new();
+        let mut drops: HashSet<u32> = HashSet::new();
         for &start in starts {
             // A start a search already reached adds nothing: what it reaches was searched. The
             // places are a pace apart from the first start, so one within a pace across and a
             // step up or down of where another lands is where it stands.
-            let landed = self.fall(super::Held::default(), start).at;
+            let held = super::Held::default();
+            let landed = self.fall(held, self.on_lattice(held, start)).at;
             let reached = graph.nearest(landed).and_then(|place| graph.point(place));
             if reached.is_some_and(|[x, y, z]| {
                 (x - landed[0]).abs() <= PACE
@@ -250,10 +391,17 @@ impl Ground<'_> {
             }) {
                 continue;
             }
-            let explored = self.explore(start, Search::Covering)?;
+            let explored = self.explore(start, Search::Merged)?;
             let mut ids = Vec::with_capacity(explored.nodes.len());
-            for &(_, at) in &explored.nodes {
-                ids.push(graph.place_of(&mut cells, at)?);
+            for &((_, held), at) in &explored.nodes {
+                let n = graph.place_of(&mut cells, at)?;
+                if self.hurts(at) {
+                    graph.hurting.insert(n);
+                }
+                if self.at_a_drop(held, at) {
+                    drops.insert(n);
+                }
+                ids.push(n);
             }
             for &(to, from) in &explored.moves {
                 let (Some(&to), Some(&from)) = (
@@ -271,12 +419,32 @@ impl Ground<'_> {
                 ) else {
                     continue;
                 };
-                let length = distance(*a, *b);
+                let length = if graph.hurting.contains(&to) {
+                    distance(*a, *b) * HURT_WEIGHT
+                } else {
+                    distance(*a, *b)
+                };
                 let Some(out) = graph.moves.get_mut(usize::try_from(from).ok()?) else {
                     continue;
                 };
                 if !out.iter().any(|&(next, _)| next == to) {
                     out.push((to, length));
+                }
+            }
+        }
+        let brinks: HashSet<u32> = (0..u32::try_from(graph.moves.len()).ok()?)
+            .zip(&graph.moves)
+            .filter(|(n, out)| {
+                !graph.hurting.contains(n)
+                    && out.iter().any(|(next, _)| graph.hurting.contains(next))
+            })
+            .map(|(n, _)| n)
+            .chain(drops)
+            .collect();
+        for out in &mut graph.moves {
+            for (next, length) in out.iter_mut() {
+                if brinks.contains(next) {
+                    *length *= BRINK_WEIGHT;
                 }
             }
         }
@@ -302,7 +470,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Graph, Place, bucket, distance, nearer};
+    use super::{Graph, Place, Wading, bucket, distance, nearer};
 
     /// A graph of `points` and one way `moves`, each its length.
     fn graph(points: &[[f32; 3]], moves: &[(u32, u32)]) -> Graph {
@@ -326,13 +494,31 @@ mod tests {
         graph
     }
 
-    // spec BOT-2.1: a move's length is the straight distance; a point's square is 64 across
+    // spec BOT-2.4: a move's length is the straight distance; a point's square is 64 across
     #[test]
     fn lengths_and_squares() {
         assert_eq!(distance([1.0, 2.0, 3.0], [4.0, 6.0, 15.0]), 13.0);
         assert_eq!(bucket([0.0, 63.9, 0.0]), [0, 0]);
         assert_eq!(bucket([64.0, -0.1, 0.0]), [1, -1]);
         assert_eq!(bucket([-130.0, 200.0, 0.0]), [-3, 3]);
+    }
+
+    // spec BOT-2.2, AGPLAY-4.9: the places kept, nearest first, a height counting twice, the
+    // first of two as near first
+    #[test]
+    fn the_places_kept_nearest_first() {
+        let g = graph(
+            &[
+                [30.0, 0.0, 0.0],
+                [0.0, 0.0, 20.0],
+                [-30.0, 0.0, 0.0],
+                [500.0, 0.0, 0.0],
+            ],
+            &[],
+        );
+        let kept = g.nearest_kept([0.0, 0.0, 0.0], |point| point[0] < 100.0);
+        assert_eq!(kept, [Place(0), Place(2), Place(1)]);
+        assert!(g.nearest_kept([0.0; 3], |_| false).is_empty());
     }
 
     // spec BOT-2.2: the nearest place among the squares around a point, a height counting
@@ -382,6 +568,115 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
+    // spec AGPLAY-4.8: a route makes none of the moves to avoid, going round where the graph
+    // allows, and is none where it does not
+    #[test]
+    fn a_route_goes_round_the_moves_avoided() {
+        let g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [10.0, 0.0, 100.0],
+            ],
+            &[(0, 1), (1, 2), (0, 3), (3, 2)],
+        );
+        let round = g
+            .route_avoiding(Place(0), Place(2), &[(Place(1), Place(2))], Wading::Through)
+            .unwrap();
+        assert_eq!(
+            round.points(),
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+        );
+        assert_eq!(
+            g.route_avoiding(Place(0), Place(2), &[(Place(2), Place(1))], Wading::Through),
+            g.route(Place(0), Place(2)),
+            "a move is avoided only in its own direction"
+        );
+        assert!(
+            g.route_avoiding(
+                Place(0),
+                Place(2),
+                &[(Place(1), Place(2)), (Place(3), Place(2))],
+                Wading::Through
+            )
+            .is_none()
+        );
+    }
+
+    // spec AGPLAY-4.11: a dry route makes no move into a place that hurts, going round where the
+    // graph allows and none where it does not; one wading goes through it, the shorter way
+    #[test]
+    fn a_dry_route_keeps_out_of_what_hurts() {
+        let mut g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [10.0, 0.0, 100.0],
+            ],
+            &[(0, 1), (1, 2), (0, 3), (3, 2)],
+        );
+        g.hurting.insert(1);
+        let dry = g
+            .route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+            .unwrap();
+        assert_eq!(
+            dry.points(),
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+        );
+        let wading = g
+            .route_avoiding(Place(0), Place(2), &[], Wading::Through)
+            .unwrap();
+        assert_eq!(wading.points()[1], [10.0, 0.0, 0.0]);
+        g.hurting.insert(3);
+        assert!(
+            g.route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+                .is_none()
+        );
+        assert!(
+            g.route_avoiding(Place(0), Place(1), &[], Wading::Dry)
+                .is_none(),
+            "a place that hurts is not gone to dry"
+        );
+    }
+
+    // spec AGPLAY-4.8: the moves through a box stuck at are those whose line meets it the way
+    // the walk was going, through it or ending in it, and none going back or passing by
+    #[test]
+    fn the_moves_through_a_box_go_its_way() {
+        let g = graph(
+            &[
+                [0.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [0.0, 20.0, 0.0],
+                [100.0, 20.0, 0.0],
+                [0.0, 200.0, 0.0],
+                [100.0, 200.0, 0.0],
+                [0.0, 30.0, 0.0],
+            ],
+            &[(0, 1), (1, 0), (2, 3), (4, 5), (0, 6)],
+        );
+        let wall = ([40.0, -30.0, -10.0], [60.0, 30.0, 10.0]);
+        let mut through = g.moves_through(wall.0, wall.1, [1.0, 0.0, 0.0]);
+        through.sort();
+        assert_eq!(through, [(Place(0), Place(1)), (Place(2), Place(3))]);
+        let mut back = g.moves_through(wall.0, wall.1, [-1.0, 0.0, 0.0]);
+        back.sort();
+        assert_eq!(back, [(Place(1), Place(0))]);
+        assert_eq!(
+            g.moves_through([90.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0]),
+            [(Place(0), Place(1))],
+            "a move ending in the box"
+        );
+        assert!(
+            g.moves_through([110.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0])
+                .is_empty(),
+            "the box past a move's end"
+        );
+        assert!(g.moves_through(wall.0, wall.1, [0.0, 0.0, 0.0]).is_empty());
+    }
+
     #[test]
     fn the_shortest_routes() {
         // 0 -> 1 -> 2 is 20; 0 -> 2 straight is 30 but goes up a long way round (3).

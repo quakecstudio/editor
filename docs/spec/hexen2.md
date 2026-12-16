@@ -1622,7 +1622,8 @@ levels are grouped in units: leaving a level for another of its unit writes the 
 
 **Source:** `engine/hexen2/sv_user.c`, `SV_ClientThink`, `SV_NoclipMove`, `SV_FlightMove`,
 `SV_WaterMove`, `SV_UserFriction`, `SV_ReadClientMove`, `SV_ReadClientMessage`;
-`engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/r_main.c`, `R_DrawViewModel`
+`engine/hexen2/cl_input.c`, `CL_SendMove`; `engine/hexen2/r_main.c`, `R_DrawViewModel`;
+`engine/h2shared/msg_io.c`, `MSG_WriteAngle`, `MSG_ReadAngle`
 (sezero/uhexen2@`cdf6788628638b30fc5be9f739df5e547b381a03`). Hexen II moves the player as
 Quake does (PHYS-9) but for the differences below.
 
@@ -1682,6 +1683,11 @@ Quake does (PHYS-9) but for the differences below.
   so a client that sends 0 is invisible to them until it attacks. It is measured only on a
   frame that is drawn, so a headless host that draws no frame sends the last level it
   measured, 0 before its first. Quake's client has no light level.
+- **H2-17.9** `CL_SendMove` sends each view angle with "`MSG_WriteAngle (&buf, cl.viewangles[i]);`",
+  Hexen II's `MSG_WriteAngle` of H2-13.1, which rounds to the nearest of 256 steps ("`LordHavoc:
+  round to nearest value, rather than rounding toward zero`"), and `SV_ReadClientMove` reads each
+  back as "`MSG_ReadChar() * (360.0f/256.0f)`" into `v_angle`; where Quake's move cuts the angle
+  to whole degrees, then to the step below (PHYS-9.6), Hexen II's 6.6 degrees arrive as 7.03125.
 
 ### Constants
 

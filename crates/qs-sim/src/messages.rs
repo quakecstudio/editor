@@ -660,6 +660,13 @@ impl ServerMessages {
 }
 
 impl SimCall<'_, '_, '_> {
+    /// Whether edict `e` has a model a client could draw, a `modelindex` and a `model` text:
+    /// `SV_WriteEntitiesToClient` sends no other edict but the client's own (NET-3.2).
+    pub(crate) fn has_model(&self, e: usize) -> bool {
+        self.float(e, "modelindex") != 0.0
+            && !self.string_text(self.entity_raw(e, "model")).is_empty()
+    }
+
     /// The text of a QuakeC string value: a progs string, or an engine string.
     pub(crate) fn string_text(&self, value: i32) -> Vec<u8> {
         if value >= 0 {
@@ -1752,9 +1759,7 @@ impl SimCall<'_, '_, '_> {
         };
         for e in 1..count {
             if e != client {
-                if self.float(e, "modelindex") == 0.0
-                    || self.string_text(self.entity_raw(e, "model")).is_empty()
-                {
+                if !self.has_model(e) {
                     continue;
                 }
                 // NET-6.3: "don't send model>255 entities if protocol is 15".

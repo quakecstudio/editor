@@ -682,6 +682,23 @@ pub struct ViewState {
     right: [f32; 3],
     /// The `svc_damage` messages read, wrapping, for an agent waiting for damage (AGPLAY-3.3).
     damage_read: u32,
+    /// The last [`HITS_KEPT`] of them, oldest first (AGPLAY-2.14).
+    hits: std::collections::VecDeque<Damage>,
+}
+
+/// How many of the last `svc_damage` messages [`ViewState::hits_since`] keeps (AGPLAY-2.14).
+pub const HITS_KEPT: usize = 16;
+
+/// What a `svc_damage` told the player: the damage its armour took, the damage its health took,
+/// and the point it came from (VIEW-4.1, AGPLAY-2.14).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damage {
+    /// The armor byte.
+    pub armor: i32,
+    /// The blood byte.
+    pub blood: i32,
+    /// Where it came from.
+    pub from: [f32; 3],
 }
 
 impl Default for ViewState {
@@ -705,6 +722,7 @@ impl Default for ViewState {
             bob: 0.0,
             right: [0.0; AXES],
             damage_read: 0,
+            hits: std::collections::VecDeque::new(),
         }
     }
 }
@@ -910,8 +928,18 @@ impl ViewState {
         self.damage_read
     }
 
+    /// The `svc_damage` messages read after the count [`Self::damage_read`] was `since`, of the
+    /// last [`HITS_KEPT`], oldest first (AGPLAY-2.14).
+    #[must_use]
+    pub fn hits_since(&self, since: u32) -> Vec<Damage> {
+        let new = usize::try_from(self.damage_read.wrapping_sub(since)).unwrap_or(usize::MAX);
+        let skip = self.hits.len().saturating_sub(new);
+        self.hits.iter().skip(skip).copied().collect()
+    }
+
     /// The state a new level starts with, `CL_ClearState`'s `memset (&cl, 0, sizeof(cl))`:
-    /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9).
+    /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9), and the hits an
+    /// agent reads (AGPLAY-2.14) kept.
     #[must_use]
     pub fn cleared(&self) -> Self {
         Self {
@@ -923,6 +951,9 @@ impl ViewState {
             empty: self.empty,
             bobtime: self.bobtime,
             bob: self.bob,
+            // AGPLAY-2.14: the hits read are the client's run's, which an agent reads across levels.
+            damage_read: self.damage_read,
+            hits: self.hits.clone(),
             ..Self::default()
         }
     }
@@ -1031,6 +1062,14 @@ impl ViewState {
     /// `cl.simangles`).
     pub fn damage(&mut self, time: f32, hit: &Hit, dialect: Dialect, settings: &ViewSettings) {
         self.damage_read = self.damage_read.wrapping_add(1);
+        if self.hits.len() >= HITS_KEPT {
+            self.hits.pop_front();
+        }
+        self.hits.push_back(Damage {
+            armor: hit.armor,
+            blood: hit.blood,
+            from: hit.from,
+        });
         let Hit {
             armor,
             blood,

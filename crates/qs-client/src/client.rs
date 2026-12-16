@@ -217,6 +217,9 @@ pub struct SentEntity {
     pub origin: [f32; 3],
     /// Its model ([`Client::model_name`]).
     pub model: ModelIndex,
+    /// The frame it is drawn with: a brush model's 1 is its alternate textures, as a pressed
+    /// button's (AGPLAY-2.13).
+    pub frame: i32,
 }
 
 /// Which intermission `cl.intermission` shows (AGPLAY-2.3).
@@ -666,6 +669,102 @@ pub enum SoundRef {
     Name(&'static str),
 }
 
+/// How many of the last lines the player read [`Client::heard_since`] keeps (AGPLAY-2.12).
+pub const HEARD_KEPT: usize = 32;
+
+/// Where a line the player read was shown (AGPLAY-2.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Printed to the console and its notify lines (`svc_print`).
+    Console,
+    /// Centred on the screen (`svc_centerprint`, the finale's text).
+    Centre,
+}
+
+impl Shown {
+    /// Its name, as the digest gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Console => "console",
+            Self::Centre => "centre",
+        }
+    }
+}
+
+/// A line the player read: where it was shown and its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeardLine {
+    /// Where it was shown.
+    pub shown: Shown,
+    /// Its text as the message held it.
+    pub text: Vec<u8>,
+}
+
+/// The bits of a printed byte plain text keeps: the top bit, which draws a character in the
+/// other colour, is cleared (AGPLAY-2.12).
+const ASCII: u8 = 0x7F;
+
+/// The first bytes of a console print that colour the rest and are not printed (CON-1.2).
+const COLOUR_MARKS: [u8; 2] = [1, 2];
+
+/// The characters of the console font that draw a rule across a line: its left end, middle and
+/// right end (AGPLAY-2.12).
+const RULE: std::ops::RangeInclusive<u8> = 0x1D..=0x1F;
+
+impl HeardLine {
+    /// Its text as a player reads it (AGPLAY-2.12): a console print's first byte of 1 or 2
+    /// dropped (CON-1.2), each byte's top bit cleared, a rule's characters as `-`, and every
+    /// other byte below a space but a line's end dropped.
+    #[must_use]
+    pub fn plain(&self) -> String {
+        let text = match (self.shown, self.text.split_first()) {
+            (Shown::Console, Some((first, rest))) if COLOUR_MARKS.contains(first) => rest,
+            _ => self.text.as_slice(),
+        };
+        let plain: Vec<u8> = text
+            .iter()
+            .map(|byte| byte & ASCII)
+            .filter_map(|byte| match byte {
+                b'\n' => Some(byte),
+                _ if RULE.contains(&byte) => Some(b'-'),
+                _ if byte < b' ' => None,
+                _ => Some(byte),
+            })
+            .collect();
+        String::from_utf8_lossy(&plain).into_owned()
+    }
+}
+
+/// The last [`HEARD_KEPT`] lines the player read, and how many it has read in all.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Heard {
+    lines: std::collections::VecDeque<HeardLine>,
+    read: u64,
+}
+
+impl Heard {
+    pub(crate) fn read(&mut self, shown: Shown, text: &[u8]) {
+        if text.is_empty() {
+            return;
+        }
+        if self.lines.len() >= HEARD_KEPT {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(HeardLine {
+            shown,
+            text: text.to_vec(),
+        });
+        self.read = self.read.saturating_add(1);
+    }
+
+    pub(crate) fn since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
+        let new = usize::try_from(self.read.saturating_sub(since)).unwrap_or(usize::MAX);
+        let skip = self.lines.len().saturating_sub(new);
+        (self.lines.iter().skip(skip).collect(), self.read)
+    }
+}
+
 /// What a message told the client that someone else acts on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -1049,6 +1148,8 @@ pub struct Client {
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
+    /// The last lines printed to the console or centred on the screen (AGPLAY-2.12).
+    heard: Heard,
     /// The 2D layout the host draws in (REND-13.10).
     layout: Layout,
     /// `+showscores` (HUD-1.1).
@@ -1145,6 +1246,7 @@ impl Client {
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
+            heard: Heard::default(),
             layout: Layout::GlQuake,
             showscores: Scores::Hidden,
             showteamscores: Scores::Hidden,
@@ -1174,6 +1276,8 @@ impl Client {
         // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
         let scores = (self.showscores, self.showteamscores);
         let dev_warnings = core::mem::take(&mut self.dev_warnings);
+        // AGPLAY-2.12: the lines read are the client's run's, which an agent reads across levels.
+        let heard = core::mem::take(&mut self.heard);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -1195,6 +1299,7 @@ impl Client {
         self.teamplay = teamplay;
         (self.showscores, self.showteamscores) = scores;
         self.dev_warnings = dev_warnings;
+        self.heard = heard;
         self.particles.clear();
     }
 
@@ -1382,6 +1487,7 @@ impl Client {
                     number,
                     origin: entity.msg_origins[0],
                     model: ModelIndex::new(entity.model),
+                    frame: entity.frame,
                 })
                 .collect(),
         }
@@ -1683,6 +1789,21 @@ impl Client {
     #[must_use]
     pub const fn damage_read(&self) -> u32 {
         self.view.damage_read()
+    }
+
+    /// The `svc_damage` messages read since the count [`Self::damage_read`] was `since`, of the
+    /// last [`crate::HITS_KEPT`] (AGPLAY-2.14).
+    #[must_use]
+    pub fn hits_since(&self, since: u32) -> Vec<crate::Damage> {
+        self.view.hits_since(since)
+    }
+
+    /// The lines printed to the console or centred on the screen after the first `since` the
+    /// client has read, of the last [`HEARD_KEPT`], and how many it has read in all
+    /// (AGPLAY-2.12).
+    #[must_use]
+    pub fn heard_since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
+        self.heard.since(since)
     }
 
     /// `cl.stats`.
@@ -2004,9 +2125,14 @@ impl Client {
         }
         self.update_palette();
         for event in events.iter() {
-            if let Event::CenterPrint(text) = event {
-                self.center
-                    .set(text, self.time, self.screen_settings.centertime);
+            match event {
+                Event::CenterPrint(text) => {
+                    self.center
+                        .set(text, self.time, self.screen_settings.centertime);
+                    self.heard.read(Shown::Centre, text);
+                }
+                Event::Print(text) => self.heard.read(Shown::Console, text),
+                _ => {}
             }
         }
         // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).

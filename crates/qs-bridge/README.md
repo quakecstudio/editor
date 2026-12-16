@@ -25,5 +25,5 @@ P3-02) serves it; the IDE's bridge client (`qs-engine`, P3-06) speaks it.
 - `ErrorCode` and `RpcError`: the errors of BRIDGE-7.
 - `PlayerInput`, `PlayerButton`, `ViewTurn` and `InventoryKey`: an agent's `input`
   (AGPLAY-1); `Until`, `Place` and `FieldValue`: the conditions an `advance` waits on, read
-  with `Until::list` (AGPLAY-3.1 to AGPLAY-3.4); `Place` is also where `go_to` walks
-  (AGPLAY-4.1).
+  with `Until::list` (AGPLAY-3.1 to AGPLAY-3.4); `Place` is also where `goto` walks
+  (AGPLAY-4.17).

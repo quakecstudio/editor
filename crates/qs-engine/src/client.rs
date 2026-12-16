@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.18).
+//! out (BRIDGE-2.20).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -18,7 +18,7 @@ use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
     Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, Place, PlayerInput,
-    Until, is_flagged, read_frame, write_frame,
+    Until, Wading, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.18).
+    /// The host's capabilities leave the command out (BRIDGE-2.20).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -155,6 +155,15 @@ const PUMP_WAIT: Duration = Duration::from_millis(1);
 /// How long [`Client::request`] waits for its response.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
+/// The requests whose answer waits for the bots' graph of the level's map to be made
+/// (AGPLAY-5.1).
+const MAKE_GRAPH: [&str; 3] = ["state", "restore", "goto"];
+
+/// How many times [`ANSWER_WITHIN`] a request of [`MAKE_GRAPH`] waits (AGPLAY-5.1): ten
+/// minutes. The graph's search stops at 4,000,000 places and states, which r1m1 reached in 180
+/// seconds of a release build before its places shared one lattice; a debug build is slower.
+const GRAPH_WAITS: u32 = 20;
+
 /// The entity an edit or a removal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityTarget {
@@ -233,6 +242,17 @@ impl Client {
         }
     }
 
+    /// How long it waits for the answer to `method`: [`GRAPH_WAITS`] times as long for a request
+    /// that may make the bots' graph (AGPLAY-5.1).
+    #[must_use]
+    pub fn waits_for(&self, method: &str) -> Duration {
+        if MAKE_GRAPH.contains(&method) {
+            self.answer_within.saturating_mul(GRAPH_WAITS)
+        } else {
+            self.answer_within
+        }
+    }
+
     /// Waits `within` for each answer from now on instead of the default, as a test of a host
     /// that does not answer waits for none.
     pub const fn answer_within(&mut self, within: Duration) {
@@ -272,7 +292,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.18): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.20): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -318,7 +338,7 @@ impl Client {
             params,
         };
         write_frame(&mut self.write, &message.to_bytes()).map_err(ClientError::Io)?;
-        let deadline = deadline_after(self.answer_within);
+        let deadline = deadline_after(self.waits_for(method));
         loop {
             let message = match self.next_message(deadline) {
                 Ok(message) => message,
@@ -777,19 +797,32 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `go_to` (AGPLAY-4.1 to AGPLAY-4.5): the player walked along the bots' route to `to`,
-    /// for at most `frames` host frames, the host's own most when `None`; the frames run, how
-    /// the walk ended, the server's time and the state digest.
+    /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`,
+    /// wading as `wading` lets it, for at most `frames` host frames, the host's own most when
+    /// `None`; the frames run, how the walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
-    pub fn go_to(&mut self, to: Place, frames: Option<u32>) -> Result<Value, ClientError> {
+    pub fn goto(
+        &mut self,
+        to: Place,
+        frames: Option<u32>,
+        wading: Wading,
+    ) -> Result<Value, ClientError> {
         let mut params = serde_json::to_value(to).map_err(|_| ClientError::Unreadable("to"))?;
-        if let (Some(frames), Some(object)) = (frames, params.as_object_mut()) {
-            object.insert("frames".to_owned(), json!(frames));
+        if let Some(object) = params.as_object_mut() {
+            if let Some(frames) = frames {
+                object.insert("frames".to_owned(), json!(frames));
+            }
+            match wading {
+                Wading::Through => {}
+                Wading::Dry => {
+                    object.insert("wading".to_owned(), json!(wading));
+                }
+            }
         }
-        self.request("go_to", params)
+        self.request("goto", params)
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

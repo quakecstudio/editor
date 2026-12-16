@@ -13,7 +13,7 @@ use std::time::Duration;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
     BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use schemars::JsonSchema;
@@ -51,7 +51,7 @@ pub(crate) const GAME_CHECKPOINT: &str = "game.checkpoint";
 pub(crate) const GAME_RESTORE: &str = "game.restore";
 
 /// The id of the command that walks the player to a place.
-pub(crate) const GAME_GO_TO: &str = "game.go_to";
+pub(crate) const GAME_GOTO: &str = "game.goto";
 
 /// How long `engine.console` waits for the first line a command prints.
 pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
@@ -135,12 +135,15 @@ pub(crate) struct GameAddBotParams {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameActParams {
-    /// The buttons held from now on, every other let go; the buttons stay as they are when
-    /// absent.
+    /// The buttons held from now on, every other let go; `[]` lets every button go, and the
+    /// buttons held before stay held when absent, so a call that only turns or sends an
+    /// impulse after one that held `attack` goes on firing.
     #[serde(default)]
     pub buttons: Option<Vec<PlayerButton>>,
     /// How the view turns before the first frame's move: `{"by": [pitch, yaw]}` from where it
-    /// looks or `{"to": [pitch, yaw]}`, in degrees; the view stays as it is when absent.
+    /// looks or `{"to": [pitch, yaw]}`, in degrees; the view stays as it is when absent. A turn
+    /// holds its pitch until the player walks forward again; `game.state`'s `aim` is the `to`
+    /// that points the gun at what takes damage.
     #[serde(default)]
     pub turn: Option<ViewTurn>,
     /// An impulse to send, from 1 to 255, such as a weapon's number; none is sent when absent.
@@ -171,26 +174,30 @@ pub(crate) struct GameCheckpointParams {
     pub name: String,
 }
 
-/// The parameters of `game.go_to` (AGPLAY-4.6).
+/// The parameters of `game.goto` (AGPLAY-4.19).
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GameGoToParams {
+pub(crate) struct GameGotoParams {
     /// The point to walk to, `[x, y, z]` in map units; give this or `edict`, which is walked
     /// to when absent.
     #[serde(default)]
     pub point: Option<[f32; 3]>,
-    /// The edict to walk to, where a player stands on it; give this or `point`, which is walked
-    /// to when absent.
+    /// The edict to walk to, where a player stands on it, one `game.state` has listed on the
+    /// level; give this or `point`, which is walked to when absent.
     #[serde(default)]
     pub edict: Option<Edict>,
     /// The most whole host frames the walk runs, from 1 to 720; 720 when absent.
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
+    /// Whether the route may go through slime and lava: `through` (the default), as a bot
+    /// goes where no dry way is shorter by far, or `dry`, keeping out of them.
+    #[serde(default)]
+    pub wading: Wading,
 }
 
-impl GameGoToParams {
-    /// The place to walk to (AGPLAY-4.1).
+impl GameGotoParams {
+    /// The place to walk to (AGPLAY-4.17).
     ///
     /// # Errors
     ///
@@ -199,7 +206,7 @@ impl GameGoToParams {
     fn place(&self) -> Result<Place, PreviewError> {
         let bad = || PreviewError::BadValue {
             field: "point".to_owned(),
-            kind: "three finite numbers, or an edict in its place".to_owned(),
+            kind: "list of three finite numbers, or an edict in its place".to_owned(),
         };
         match (self.point, self.edict) {
             (Some(point), None) if point.iter().all(|axis| axis.is_finite()) => {
@@ -212,7 +219,7 @@ impl GameGoToParams {
         }
     }
 
-    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.1).
+    /// The most frames the walk runs, the host's own when absent (AGPLAY-4.17).
     ///
     /// # Errors
     ///
@@ -668,16 +675,18 @@ struct GameAct;
 
 impl<C: HasPreview + 'static> Command<C> for GameAct {
     const ID: &'static str = GAME_ACT;
-    const SUMMARY: &'static str = "Plays the running game as its player: holds the buttons \
-        given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, \
-        and Hexen II's crouch) and lets go the rest, turns the view, sends an impulse or Hexen \
-        II's inventory key, then runs that many frames of 1/72 s on the stopped clock and \
-        answers once they have run: the frames run, how they ended (done, error, breakpoint, \
-        no_level, or the until condition that held first, its place in met), the server's \
-        time and the state digest after the last frame, as game.state answers it. With until \
-        the frames stop on the first frame one of its conditions holds: death, damage, \
-        level_change, level_end, near a point or an edict, an edict removed, or an edict's \
-        field holding a value. The game stays paused between calls until preview.resume.";
+    const SUMMARY: &'static str = "Plays the running game as its player: holds the buttons given \
+        (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen \
+        II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] \
+        lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that \
+        many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, \
+        how they ended (done, error, breakpoint, no_level, death when the player died or \
+        level_end when the level's end showed, the buttons let go, or the until condition that \
+        held first, its place in met), the \
+        server's time and the state digest after the last frame, as game.state answers it. With \
+        until the frames stop on the first frame one of its conditions holds: death, damage, \
+        level_change, level_end, near a point or an edict, an edict removed, or an edict's field \
+        holding a value. The game stays paused between calls until preview.resume.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameActParams;
     type Output = Value;
@@ -705,8 +714,15 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and \
         items, or Hexen II's class, health, armour class, mana, level and inventory); the \
         player's origin, velocity, view angles, footing and water level; and the entities the \
-        player's client was sent within the radius, nearest first, each with its edict, \
-        classname, health, origin, model and distance.";
+        player's client was sent within the radius that the player could see, nearest first, \
+        each with its edict, classname, health, origin, model and distance, and, for what \
+        takes damage, whether a shot from the gun reaches it and the turn that aims the gun at \
+        it; and what the player sees, to explore by: \
+        the places of the level's routes in sight within the radius, one to each cube of 128 \
+        units, each visited or not and whether it is in slime or lava, and the teleport, lava, \
+        slime and water surfaces in sight, and the foes in sight, each with the shot and the \
+        aim. This waits while the level's routes are made, up to ten minutes on a large map; \
+        the view is null when the map gives none.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameStateParams;
     type Output = Value;
@@ -772,32 +788,42 @@ impl<C: HasPreview + 'static> Command<C> for GameRestore {
     }
 }
 
-/// `game.go_to`: walks the player to a place (AGPLAY-4.6).
-struct GameGoTo;
+/// `game.goto`: walks the player to a place (AGPLAY-4.19).
+struct GameGoto;
 
-impl<C: HasPreview + 'static> Command<C> for GameGoTo {
-    const ID: &'static str = GAME_GO_TO;
+impl<C: HasPreview + 'static> Command<C> for GameGoto {
+    const ID: &'static str = GAME_GOTO;
     const SUMMARY: &'static str = "Walks the player to a point or an edict along the route \
         the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims \
         and waits on lifts, for at most the frames given, and pauses the game first. The walk \
-        stops at the first of: a level loaded (level_change), damage taken (damage), a foe in \
-        sight (foe), the place reached (arrived), no progress in two seconds (stuck), or every \
-        frame run (done); with no route it runs no frame (no_route). Answers as game.act does: \
-        the frames run, the end, the server's time and the state digest.";
+        stops at the first of: the player died (death) or the level's end showed (level_end), \
+        a level loaded (level_change), damage taken (damage), a foe the state has not \
+        listed coming into sight (foe), the place reached or the edict touched (arrived), no progress in two seconds \
+        (stuck), or every frame run (done); with no route it runs no frame (no_route). The \
+        next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
+        until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict \
+        is taken only once the state has listed it on the level, in entities or view.foes. With \
+        wading dry the route keeps out of slime and lava. Answers as game.act does: the frames \
+        run, the end, the server's time and the state digest, and with a route its length, the \
+        straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
-    type Params = GameGoToParams;
+    type Params = GameGotoParams;
     type Output = Value;
     type Error = PreviewError;
 
     fn run(
         &self,
         context: &mut C,
-        params: GameGoToParams,
+        params: GameGotoParams,
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let to = params.place()?;
         let frames = params.frames()?;
         let (_, preview) = context.workbench_and_preview();
-        Ok(Outcome::outside_history(preview.go_to(to, frames)?))
+        Ok(Outcome::outside_history(preview.goto(
+            to,
+            frames,
+            params.wading,
+        )?))
     }
 }
 
@@ -847,7 +873,7 @@ pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry.register(GameStateCommand)?;
     registry.register(GameCheckpoint)?;
     registry.register(GameRestore)?;
-    registry.register(GameGoTo)
+    registry.register(GameGoto)
 }
 
 #[cfg(test)]

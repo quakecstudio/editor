@@ -23,6 +23,7 @@ use qc_vm::{ErrorKind, RunError};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
 use crate::physics::MoveType;
+use crate::protocol::Protocol;
 use crate::settings::Setting;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
@@ -109,6 +110,29 @@ pub(crate) fn wire_angle(f: f32) -> f32 {
     double_to_float(f64::from(signed) * (360.0 / 256.0))
 }
 
+/// The angle `f` of a move as the server reads it in `game`: Quake's and Hexen II's
+/// `SV_ReadClientMove` (PHYS-9.6, H2-17.9), and QuakeWorld's `MSG_WriteDeltaUsercmd`, whose
+/// `MSG_WriteShort (sb, (int)(f*65536/360) & 65535);` in float `MSG_ReadAngle16` reads back as
+/// `MSG_ReadShort() * (360.0/65536)` (QW-11.5).
+pub(crate) fn move_angle(game: Game, f: f32) -> f32 {
+    match game {
+        Game::Hexen2 => Protocol::HEXEN2.wire_angle(f),
+        Game::Quake => wire_angle(f),
+        Game::QuakeWorld => {
+            let [low, high, ..] =
+                (float_to_int(f * ANGLE16_STEPS / DEGREES) & ANGLE16_MASK).to_le_bytes();
+            double_to_float(
+                f64::from(i16::from_le_bytes([low, high])) * f64::from(DEGREES / ANGLE16_STEPS),
+            )
+        }
+    }
+}
+
+/// QuakeWorld's move angle: `65536` steps in `360` degrees, kept to 16 bits (QW-11.5).
+const ANGLE16_STEPS: f32 = 65536.0;
+const DEGREES: f32 = 360.0;
+const ANGLE16_MASK: i32 = 65535;
+
 /// A move as `MSG_WriteShort` sends it: the float to an int, kept to 16 bits (PHYS-9.6).
 fn wire_short(f: f32) -> f32 {
     let bytes = float_to_int(f).to_le_bytes();
@@ -186,10 +210,11 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_ReadClientMove`: the command as it arrives, its angles through `MSG_WriteAngle`
     /// and its moves through `MSG_WriteShort`, then `v_angle`, the buttons and the impulse
-    /// (PHYS-9.6).
+    /// (PHYS-9.6); a Hexen II client's angles through Hexen II's `MSG_WriteAngle` (H2-17.9).
     pub(crate) fn read_move(&mut self, ent: usize, cmd: &UserCmd) -> UserCmd {
+        let game = self.game();
         let cmd = UserCmd {
-            angles: cmd.angles.map(wire_angle),
+            angles: cmd.angles.map(|f| move_angle(game, f)),
             forward: wire_short(cmd.forward),
             side: wire_short(cmd.side),
             up: wire_short(cmd.up),

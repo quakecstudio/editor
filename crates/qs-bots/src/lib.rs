@@ -34,7 +34,7 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, standing};
-pub use qs_map_gen::playable::Graph;
+pub use qs_map_gen::playable::{Graph, Place, Wading};
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
@@ -123,13 +123,19 @@ impl Bots {
         self.graph = Some(graph);
     }
 
+    /// The bots have no graph from now on, their map giving none: they stand where they are
+    /// (BOT-7.2), rather than route along the last map's.
+    pub fn drop_graph(&mut self) {
+        self.graph = None;
+    }
+
     /// The graph they route along, `None` until one is set (BOT-2).
     #[must_use]
     pub const fn graph(&self) -> Option<&Graph> {
         self.graph.as_ref()
     }
 
-    /// The graph of the compiled map `bsp` of `format` (BOT-2.1, BOT-10.6), with the entities a
+    /// The graph of the compiled map `bsp` of `format` (BOT-2.4, BOT-10.6), with the entities a
     /// game that frees those `inhibit` names keeps, from its spawns, with a player's moves.
     ///
     /// # Errors
@@ -138,7 +144,8 @@ impl Bots {
     pub fn graph_of(bsp: &[u8], format: BspFormat, inhibit: Inhibit) -> Result<Graph, BotError> {
         let bsp = Bsp::read_format(bsp, BspLoader::default(), format, &[])
             .map_err(|e| BotError::Bsp(e.to_string()))?;
-        let ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
+        let mut ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
+        ground.fire_unjudged();
         ground.graph(ground.spawns()).ok_or(BotError::TooLarge)
     }
 

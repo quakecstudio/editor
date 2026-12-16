@@ -71,13 +71,8 @@ opens them.
 
 ### Behaviour
 
-- **BOT-2.1** A map's graph is every place a player reaches from its spawns, each
-  `info_player_start`, `info_player_coop` and `info_player_deathmatch` the game keeps at its
-  skill and deathmatch setting (EDICT-8.4), a place a cell of the playability check's search
-  whatever the player has opened there; and a move from one place to another wherever a
-  player makes it in some state, its length the straight distance between them. A spawn a
-  search already reached adds nothing. A move is one way: a fall or a teleporter is not walked
-  back.
+- **BOT-2.1** **Withdrawn** 2026-12-14: a move's length was always the straight distance, so
+  routes waded through slime and lava; replaced by BOT-2.4.
 - **BOT-2.2** The place of a point is the graph's place nearest it, a height apart counting
   twice: first among the places over the 64-unit squares around the point, else among all.
 - **BOT-2.3** A route from one place to others is the shortest along the moves, by the sum of
@@ -86,6 +81,42 @@ opens them.
   place alone, of length 0. A path from one point to another is the route along the graph
   reached from the first, from its place to the place nearest the second, which is on the
   first's side of a wall when nothing leads past it.
+- **BOT-2.4** A map's graph is every place a player reaches from its spawns, each
+  `info_player_start`, `info_player_coop` and `info_player_deathmatch` the game keeps at its
+  skill and deathmatch setting (EDICT-8.4), a place a cell of the playability check's search
+  whatever the player has opened there; and a move from one place to another wherever a
+  player makes it in some state. Every place is on one lattice, a pace (16 units) apart across
+  from the map's origin: a spawn, a teleporter's destination and a train's stop put the player
+  at the nearest point of it, of the four around, that the player's box fits at that height, so
+  a pace links each place to its neighbours, whichever way the search came to them. A place on
+  the ground bears the player only where, with its box moved 8 units across either way along
+  either axis, something is under it within a step (18) down or it meets a wall, or on a lift at
+  its top or a plat at its bottom: a walker comes near a place and not onto it, so the edge of a ledge the box overhangs
+  by less than that is none. A move that lands there slips off it, falling from a pace that way,
+  and lands where that stands; a leap goes on past it to the ground beyond. A fall over a
+  plat (`func_plat`) lands on it at its bottom, where it waits (`plats.qc`: `setorigin (self,
+  self.pos2)`) and goes back after a ride (`plat_hit_top`), once one waiting at its top has
+  been fired, and not in its shaft below. A swimmer strokes a pace across at its own depth,
+  or, where its box does not fit there, at the highest depth within a step (18) below that it
+  fits, as it swims down along a ceiling that slopes or steps down ahead (`SV_FlyMove`, "slides
+  along multiple planes"), so a flooded tunnel barely a box high is swum. A spawn a
+  search already reached adds nothing. A move is one
+  way: a fall or a teleporter is not walked back. A place hurts when a player standing there
+  has slime or lava 1 unit above its feet, its `watertype` (PHYS-8.4), which id's `WaterMove`
+  hurts every second, `T_Damage (self, world, world, 4*self.waterlevel)` in slime and
+  `10*self.waterlevel` in lava (`client.qc`, `qcc/v101qc`); a move's length is the straight
+  distance between its places, 64 times that when the place it goes to hurts,
+  so a route goes round a pool of slime or lava when the way round is less than that many
+  times as long; a move onto the brink of a place that hurts, a place with a move into one, or
+  onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
+  way along an axis has nothing under it within a step down and meets no wall, counts 4 times
+  its distance, so a route keeps back from the edge where it can, as a walker carried on by its
+  speed at a turn would go over it. No leap lands
+  on a place that hurts: the player steps or falls in. An entity of a class the playability
+  check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
+  that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
+  is, so a door only it opens, through any relays, opens in the graph; the check itself takes
+  no such entity to fire, and lists it.
 
 ## BOT-3 What a bot sees
 
@@ -129,19 +160,51 @@ opens them.
   or `item_artifact_envirosuit`), 60. Anything else, nothing.
 - **BOT-4.3** In coop, a bot that is more than 256 units from its nearest friend needs to go to
   that friend, 100, plus 1 for each unit past 256, so that it follows the player.
-- **BOT-4.4** A bot walks its route a place at a time: it moves toward the next place of its
-  route, and takes the one after once it is within 24 units of it across and at most 48 below it or 18,
-  a step, above it.
-  It jumps when the next place is more than 18 and at most 48 above it and within 64 across, or
-  when the move to it from the place before is more than 40 across, a leap over a gap; it waits when the next place is more than 48 above
-  it and within 24 across, as on a lift going up; it swims up when it is in water and the next
-  place is above it.
+- **BOT-4.4** **Withdrawn** 2026-12-14: a bot in water waited under a place it had to swim
+  up to, and jumped gaps from a standstill; replaced by BOT-4.8.
 - **BOT-4.5** An item a bot comes within 48 units of across, and 48 up or down, is passed over
   as a goal for ten seconds, so that one it cannot take, as a weapon it holds in coop, does
   not hold it there.
 - **BOT-4.6** An item a bot goes for and is stuck short of, when it has moved less than 32
   units in two seconds (BOT-4.1), is passed over as a goal for ten seconds, as one it reached
   is (BOT-4.5), so that one it cannot reach, as behind a window, does not hold it there.
+- **BOT-4.7** A bot's jump (BOT-4.8) is pressed for one place of its route at a time, and only
+  while `flags` has `FL_ONGROUND`, 512; it is held for that place in the air. It is let go when
+  the place it jumps for changes, to the next place or to a new route, and when the bot lands
+  short of the place, so a later stride presses it anew and a jump that fell short is jumped
+  again. id's `PlayerJump` (`client.qc`) jumps only when the button was let go since the last
+  jump, "`if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo stick`", and
+  QuakeWorld's `JumpButton` not while it was held the command before (QW-10.7), so a jump held
+  from one leap into the next is no jump.
+- **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its route,
+  and takes the one after once it is within 24 units of it across and at most 48 below it, 18 waist
+  deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
+  rather than taking it from the surface; out of water and off the ground, not a place whose move
+  from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place only
+  once it lands, and not beside the ledge's edge at its height. On the ground past the far side of a
+  leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
+  leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps
+  when the next place is more than 18 and at most 48 above it and within 64 across, and the move to
+  it from the place before, if any, climbs more than 18: up a slope, where each move climbs less, it
+  runs. A move more than 40 across whose far side is so far below that running off the edge at 200
+  units a second crosses it in the time it falls there (`sv_gravity`, 800, `sv_phys.c`) is no gap:
+  the walker runs off, with no run-up and no jump. When the move to the next place from the place
+  before is more than 40 across, a leap over a gap, it jumps once at the place before, across along
+  the move, or past it, where the graph measured the leap from. Within 24 of the place before or
+  past it, on the ground within 18 of its height, with no jump held and running toward the next
+  place slower than it must, it goes back 64 from the place before along the move and runs up from
+  there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
+  which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
+  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it,
+  it gives the run-up up and jumps from where it stands. Out of water it waits when the next place is more than 48 above it and within 24
+  across, as on a lift going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place
+  above it and down toward one below. A place within 24 across is faced along the move to it from
+  the place before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of
+  the view, QW-10.11). Farther off, unless it jumps a gap, it keeps to the move's line, as along a
+  beam: it runs at the point of the move 32 units past the one beside it, and at most the place.
+  Still on the ground and out of water, slower than 10 units a second for 4 strides in a row, it
+  runs 45 degrees aside for 4 strides, to the left and the next time to the right, as off a corner
+  it is caught on.
 
 ## BOT-5 Aim
 
@@ -289,9 +352,9 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
 - **BOT-10.6** The graph is read from the map in its game's format (`World::bsp_format`):
   Hexen II's models have eight hull head nodes (H2-10.1), so a Hexen II map read as Quake's, or
   a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
-  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.1): Hexen II's by its
+  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.4): Hexen II's by its
   own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
-- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.4) from its
+- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.8) from its
   feet: its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -= 1;`"),
   and 24 above them, where a Quake player's origin is and the graph's places are. A Hexen II
   player's box starts at its origin, "`setsize (self, '-16 -16 0', '16 16 56');`"

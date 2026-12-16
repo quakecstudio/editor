@@ -10,8 +10,9 @@
 //! PHYS-8.3), and fall, which is one way; ride a lift (`func_plat`) up from its bottom, which
 //! carries the player up at once, and walk off its edge at its top, where it stays up under the
 //! player; are sent by a teleporter to its destination (`teleport_touch`), one way; swim in any
-//! direction in a liquid, and climb out over a rim at most [`crate::CLIMB_OUT`] above its
-//! surface (`CheckWaterJump`). The generator's moves stop there, so a level made to pass them
+//! direction in a liquid, out of which they fall back, and climb out over a rim at most
+//! [`crate::CLIMB_OUT`] above its surface whose wall reaches down to a swimmer's waist under it,
+//! as a bridge with water under it does not (`CheckWaterJump`). The generator's moves stop there, so a level made to pass them
 //! holds no trap a jump would hide; a player's also jump onto a ledge up to [`JUMP`] higher,
 //! measured from id's `PlayerJump` in `qs-sim`. Lava kills before a player climbs out
 //! (`client.qc`, `WaterMove`): a player who reaches it is dead, not trapped.
@@ -60,7 +61,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod graph;
-pub use graph::{Graph, Place, Route};
+pub use graph::{Graph, Place, Route, Wading};
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
 /// game keeps (EDICT-8.4).
@@ -109,6 +110,11 @@ impl Skill {
 /// `qs-sim` against ledges of each height (the jump test of `qs-tests`).
 pub const JUMP: f32 = 43.0;
 
+/// How high a ledge a QuakeWorld player gets onto with a jump, in map units: `PM_PlayerMove`'s
+/// `JumpButton` run in `qs-sim` against ledges of each height (the QuakeWorld jump test of
+/// `qs-game`'s agent walks).
+pub const QW_JUMP: f32 = 40.0;
+
 /// How wide a gap a running jump clears, in map units, edge to edge: id's `PlayerJump` run in
 /// `qs-sim` by a player running at `sv_maxspeed` (the jump test of `qs-tests`).
 pub const LEAP: f32 = 240.0;
@@ -117,9 +123,10 @@ pub const LEAP: f32 = 240.0;
 /// id or LibreQuake map would pass.
 pub(crate) const MOST_PLACES: usize = 4_000_000;
 
-/// `CONTENTS_WATER` and `CONTENTS_LAVA` (BSP-10.2): the liquids are water, slime and lava, -3
+/// `CONTENTS_WATER` and `CONTENTS_LAVA` (BSP-12.2): the liquids are water, slime and lava, -3
 /// to -5.
 const WATER: i32 = -3;
+const SLIME: i32 = -4;
 const LAVA: i32 = -5;
 const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 /// How far apart a walk's paces are, the height a pace climbs (`STEPSIZE`, PHYS-8.3), and how
@@ -134,6 +141,12 @@ const FEET: f32 = 24.0;
 const HALF: f32 = 16.0;
 const HEAD: f32 = 32.0;
 const WAIST: f32 = 4.0;
+/// How far ahead `CheckWaterJump` looks for a wall, and how high above the origin it looks
+/// for one and for room over it (`start_z = start_z + 8;`, `end = start + v_forward*24;`,
+/// `start_z = start_z + self.maxs_z - 8;`; QW-10.11).
+const WATER_JUMP_AHEAD: f32 = 24.0;
+const WATER_JUMP_WAIST: f32 = 8.0;
+const WATER_JUMP_HEAD: f32 = 32.0;
 /// How high the player's eye is above its origin (`view_ofs`, `PutClientInServer`).
 const EYE: f32 = 22.0;
 /// How far `PlaceItem` raises an item before dropping it, and how far `droptofloor` drops it
@@ -157,6 +170,9 @@ const PLAT_LIP: f32 = 8.0;
 /// How far above its origin an `info_teleport_destination` puts a player (`triggers.qc`:
 /// `self.origin = self.origin + '0 0 27'`).
 const DESTINATION_LIFT: f32 = 27.0;
+/// How far across, each way, the ground under a place still bears the player: a walker comes
+/// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
+const FOOTING: f32 = 8.0;
 /// How many times a fall's last fine step is halved to find the floor: to a 64th of a unit.
 const REST_HALVINGS: u32 = 7;
 /// The height of a cell of the search, in units.
@@ -372,6 +388,11 @@ enum Search {
     /// found this way is a place no state leads out of: one that holds only for a player who
     /// comes there before opening what leads out is not found.
     Covering,
+    /// One state at a place, all that has been opened by any way there, searched again each
+    /// time that grows: every place reached and every move made in some state, as the bots'
+    /// graph needs, with at most a state per place for each door, where the states of
+    /// [`Search::Covering`] grow as the doors' combinations do.
+    Merged,
 }
 
 /// Where a player sets a firing off.
@@ -496,9 +517,32 @@ struct Lift {
     max: [f32; 2],
     top: f32,
     bottom: f32,
+    /// How far under its bottom a player is still on it: a door's height, as the check takes a
+    /// door that moves as open where it passes, so a player there stands on the floor under it;
+    /// 0 for a plat.
+    depth: f32,
+}
+
+/// What a lift is built from, which says whether a player at its bottom can only be carried
+/// up or may walk on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bears {
+    /// A `func_plat`: whoever stands on it at its bottom is taken up at once.
+    Plat,
+    /// A `func_door` that moves up or down, with depth: the place under it is its doorway too.
+    Door,
 }
 
 impl Lift {
+    /// What it is built from: a plat has no depth, a door has its height.
+    fn bears(&self) -> Bears {
+        if self.depth > 0.0 {
+            Bears::Door
+        } else {
+            Bears::Plat
+        }
+    }
+
     /// Whether a player's middle at `at` is over the lift.
     fn holds(&self, at: [f32; 3]) -> bool {
         (self.min[0]..=self.max[0]).contains(&at[0]) && (self.min[1]..=self.max[1]).contains(&at[1])
@@ -513,7 +557,7 @@ impl Lift {
     /// at most a step below its top, from where a player steps onto it.
     fn at_bottom(&self, at: [f32; 3]) -> bool {
         let on = self.bottom + FEET;
-        self.holds(at) && (on - CLIMB..=on + FINE).contains(&at[2])
+        self.holds(at) && (on - CLIMB - self.depth..=on + FINE).contains(&at[2])
     }
 }
 
@@ -629,7 +673,7 @@ impl Queue {
     fn push(&mut self, id: u32, node: Node, search: Search) {
         let rank = match search {
             Search::Whole => 0,
-            Search::Covering => node.1.0.count_ones(),
+            Search::Covering | Search::Merged => node.1.0.count_ones(),
         };
         self.by_opened.entry(rank).or_default().push_back(id);
     }
@@ -852,6 +896,8 @@ pub struct Ground<'a> {
     hulls: HullSet,
     bsp: &'a Bsp<'a>,
     moves: Moves,
+    /// How high a jump climbs, if the moves have one: [`JUMP`], or [`QW_JUMP`] in QuakeWorld.
+    jump: Option<f32>,
     doors: Vec<Door>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
@@ -872,9 +918,19 @@ pub struct Ground<'a> {
     wanted: Vec<Wanted>,
     /// The entities not judged, by place in the lump, with their classnames.
     unjudged: Vec<(usize, String)>,
+    /// What each entity not judged that names a `target` fires, as though it fired once a
+    /// player sees it; kept apart until [`Ground::fire_unjudged`].
+    unjudged_firings: Vec<Firing>,
 }
 
 impl<'a> Ground<'a> {
+    /// Takes each entity not judged that names a `target` to fire it once a player sees it, as a
+    /// monster with a `target` is (BOT-2.4): a door only it opens, through any relays, opens
+    /// then. The check itself never does, so what it finds stays what it follows.
+    pub fn fire_unjudged(&mut self) {
+        self.firings.append(&mut self.unjudged_firings);
+    }
+
     /// The ground of `bsp`, from its entity lump as a single player game at `skill` spawns it,
     /// for a player with `moves`.
     ///
@@ -935,6 +991,10 @@ impl<'a> Ground<'a> {
             hulls: HullSet::new(bsp),
             bsp,
             moves,
+            jump: moves.jump().map(|jump| match inhibit {
+                Inhibit::QuakeWorld => QW_JUMP,
+                Inhibit::Quake { .. } | Inhibit::Hexen2 { .. } => jump,
+            }),
             doors: Vec::new(),
             walls: Vec::new(),
             firings: Vec::new(),
@@ -947,6 +1007,7 @@ impl<'a> Ground<'a> {
             exits: Vec::new(),
             wanted: Vec::new(),
             unjudged: Vec::new(),
+            unjudged_firings: Vec::new(),
         };
         // The doors, linked, each group a bit, and the names that fire them.
         let mut chains = Chains::default();
@@ -1023,6 +1084,21 @@ impl<'a> Ground<'a> {
                 }
                 Some(_) | None => None,
             };
+            // A door that moves up or down carries a player standing on it, as a lift does:
+            // from the lower of its tops to the higher, once whatever opens it has.
+            if let [0.0, 0.0, up] = way.map(|w| w * (along - lip))
+                && up != 0.0
+            {
+                let drawn = volume.max[2] - SPREAD;
+                ground.lifts.push(Lift {
+                    opener,
+                    min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
+                    max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
+                    top: drawn.max(drawn + up),
+                    bottom: drawn.min(drawn + up),
+                    depth: volume.max[2] - volume.min[2],
+                });
+            }
             if let Some(model) = r.model {
                 let starts = if flags & DOOR_START_OPEN == 0 {
                     Starts::Shut
@@ -1288,6 +1364,7 @@ impl<'a> Ground<'a> {
                         max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
                         top,
                         bottom: top - height,
+                        depth: 0.0,
                     });
                 }
                 ("trigger_teleport", Some(volume)) => {
@@ -1424,6 +1501,12 @@ impl<'a> Ground<'a> {
             }
             if Class::of(class) == Class::Unjudged {
                 ground.unjudged.push((place, r.classname.clone()));
+                if r.text(b"target").is_some() {
+                    ground.unjudged_firings.push(Firing {
+                        at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.middle())),
+                        opens: fires(r),
+                    });
+                }
             }
         }
         for (bit, volume) in shot {
@@ -1541,6 +1624,17 @@ impl<'a> Ground<'a> {
         LIQUIDS.contains(&self.contents([at[0], at[1], at[2] + WAIST]))
     }
 
+    /// Whether a player whose origin is at `at` is hurt where it stands: the contents 1 above
+    /// its feet, its `watertype` (PHYS-8.4), are slime or lava, which `WaterMove` hurts
+    /// (`client.qc`: `T_Damage (self, world, world, 10*self.waterlevel)` in lava,
+    /// `4*self.waterlevel` in slime) (BOT-2.4).
+    pub(crate) fn hurts(&self, at: [f32; 3]) -> bool {
+        matches!(
+            self.contents([at[0], at[1], at[2] - FEET + 1.0]),
+            SLIME | LAVA
+        )
+    }
+
     /// Whether any of the player's box at `at` is in lava, from the feet up.
     fn in_lava(&self, at: [f32; 3]) -> bool {
         let mut z = at[2] - FEET + 1.0;
@@ -1566,9 +1660,38 @@ impl<'a> Ground<'a> {
             && trace.fraction >= 1.0
     }
 
-    /// Where the box at `[x, y, z]` comes to rest falling from there: on a floor, or at the
-    /// first height in a liquid it falls into, since a swimmer is then held up.
-    fn rest(&self, held: Held, [x, y, mut z]: [f32; 3]) -> [f32; 3] {
+    /// Where the box at `[x, y, z]` comes to rest falling from there: on a floor, on a plat at
+    /// its bottom, or at the first height in a liquid it falls into, since a swimmer is then
+    /// held up.
+    fn rest(&self, held: Held, at: [f32; 3]) -> [f32; 3] {
+        let below = self.rest_in_world(held, at);
+        let [x, y, z] = at;
+        self.plats_down(held, at)
+            .map(|lift| lift.bottom + FEET)
+            .filter(|&on| (below[2]..=z + FINE).contains(&on))
+            .max_by(f32::total_cmp)
+            .map_or(below, |on| [x, y, on])
+    }
+
+    /// The plats that stand at their bottom under a player at `at` holding `held`: a plat waits
+    /// there (`plats.qc`: `setorigin (self, self.pos2)`), and goes back there after a ride
+    /// (`plat_hit_top`), once one waiting at its top has been fired; a door, a lift with depth,
+    /// is open where it passes.
+    fn plats_down(&self, held: Held, at: [f32; 3]) -> impl Iterator<Item = &Lift> {
+        self.lifts.iter().filter(move |lift| {
+            lift.depth == 0.0 && lift.holds(at) && lift.opener.is_none_or(|opener| held.has(opener))
+        })
+    }
+
+    /// Whether a player at `at` holding `held` stands on a plat at its bottom.
+    fn on_plat_down(&self, held: Held, at: [f32; 3]) -> bool {
+        self.plats_down(held, at)
+            .any(|lift| (at[2] - (lift.bottom + FEET)).abs() < FINE)
+    }
+
+    /// Where the box at `[x, y, z]` comes to rest falling from there through the world and its
+    /// doors: on a floor, or at the first height in a liquid it falls into.
+    fn rest_in_world(&self, held: Held, [x, y, mut z]: [f32; 3]) -> [f32; 3] {
         // A pace at a time, then finely: a floor in the player's hull is at least its height
         // thick, so a pace does not step over one.
         while !self.blocked(held, [x, y, z - PACE]) && !self.swimming([x, y, z - PACE]) {
@@ -1591,6 +1714,74 @@ impl<'a> Ground<'a> {
             }
         }
         [x, y, z]
+    }
+
+    /// Where a player put at `at` by something other than a pace, a spawn, a teleporter or a
+    /// train, is searched from: the nearest point of the lattice a pace apart from the map's
+    /// origin, across, that the player's box fits at that height, so that every place is on one
+    /// lattice and a pace links it to its neighbours; `at` itself when none of the four around
+    /// it fits.
+    fn on_lattice(&self, held: Held, at: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = at;
+        let (low_x, low_y) = ((x / PACE).floor() * PACE, (y / PACE).floor() * PACE);
+        let mut corners = [
+            [low_x, low_y, z],
+            [low_x + PACE, low_y, z],
+            [low_x, low_y + PACE, z],
+            [low_x + PACE, low_y + PACE, z],
+        ];
+        let across = |corner: &[f32; 3]| (corner[0] - x).hypot(corner[1] - y);
+        corners.sort_by(|a, b| across(a).total_cmp(&across(b)));
+        corners
+            .into_iter()
+            .find(|&corner| !self.blocked(held, corner))
+            .unwrap_or(at)
+    }
+
+    /// The way a player standing at `at` slips off the edge of a ledge, if any: the first of
+    /// the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
+    /// it within a step down, as on a slope, and it meets no wall. A walker comes near a place
+    /// and not onto it, so a ledge the box overhangs by less than that does not bear it.
+    fn slips_toward(&self, held: Held, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+        [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+            .into_iter()
+            .find(|[dx, dy]| !self.blocked(held, [x + dx * FOOTING, y + dy * FOOTING, z - CLIMB]))
+    }
+
+    /// Whether a player standing at `at` is at the edge of a drop (BOT-2.4): out of a liquid,
+    /// with its box moved a pace across one of the four ways along the axes, nothing is under it
+    /// within a step down and it meets no wall.
+    fn at_a_drop(&self, held: Held, [x, y, z]: [f32; 3]) -> bool {
+        !self.swimming([x, y, z])
+            && [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]]
+                .into_iter()
+                .any(|[dx, dy]| !self.blocked(held, [x + dx, y + dy, z - CLIMB]))
+    }
+
+    /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
+    /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that way and stands where that
+    /// lands when it slips no further; `None` when it does.
+    fn footing(&self, held: Held, landing: Landing) -> Option<Landing> {
+        // A lift at its top, or a plat at its bottom, bears a player at its edge as the ground
+        // beside it does.
+        if self.riding(landing.at).is_some() || self.on_plat_down(held, landing.at) {
+            return Some(landing);
+        }
+        let Some([dx, dy]) = self.slips_toward(held, landing.at) else {
+            return Some(landing);
+        };
+        let [x, y, z] = landing.at;
+        let past = [x + dx * PACE, y + dy * PACE, z];
+        if self.blocked(held, past) {
+            return None;
+        }
+        let slipped = self.fall(held, past);
+        (self.swimming(slipped.at) || self.slips_toward(held, slipped.at).is_none()).then(|| {
+            Landing {
+                at: slipped.at,
+                crossed: landing.crossed.with(slipped.crossed),
+            }
+        })
     }
 
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
@@ -1616,7 +1807,7 @@ impl<'a> Ground<'a> {
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
         let at = match teleport {
-            Some(teleport) if top[2] > z => self.rest(held, teleport.to),
+            Some(teleport) if top[2] > z => self.rest(held, self.on_lattice(held, teleport.to)),
             Some(_) | None => [x, y, z],
         };
         Landing { at, crossed }
@@ -1646,10 +1837,13 @@ impl<'a> Ground<'a> {
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap: up to [`JUMP`] high, on
     /// ground across a gap whose sides, as the player's box meets them, are at most [`LEAP`]
     /// less the box's width apart, and not more than [`LEAP`] below; none for the generator's
-    /// moves, which take no jump.
+    /// moves, which take no jump. It lands only past what a walker along `step` does not pass,
+    /// a gap, a ledge or a wall, up to the first ground past it about as high as it began or
+    /// higher, and in a liquid or on ground below before that: over level ground a player runs,
+    /// and a jump there would carry it on past the place it is for.
     fn leaps(&self, held: Held, at: [f32; 3], [dx, dy]: [f32; 2]) -> Vec<Landing> {
         let mut landed = Vec::new();
-        let Some(jump) = self.moves.jump() else {
+        let Some(jump) = self.jump else {
             return landed;
         };
         let mut top = at[2] + jump;
@@ -1664,13 +1858,36 @@ impl<'a> Ground<'a> {
         let pace = dx.hypot(dy);
         let mut over = [at[0], at[1], top];
         let mut across = pace;
+        // Where a walker along `step` has come to, while the ground under the leap is level.
+        let mut walker = Some(at);
         while across <= LEAP - HALF - HALF {
             over = [over[0] + dx, over[1] + dy, top];
             if self.blocked(held, over) {
                 break;
             }
-            if self.floor_above(held, over, lowest) {
-                landed.push(self.fall(held, over));
+            walker = walker.and_then(|from| {
+                let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
+                let level = (walked[0] - (from[0] + dx)).abs() <= FINE
+                    && (walked[1] - (from[1] + dy)).abs() <= FINE
+                    && walked[2] >= from[2] - CLIMB;
+                level.then_some(walked)
+            });
+            if walker.is_none() && self.floor_above(held, over, lowest) {
+                let landing = self.fall(held, over);
+                let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
+                // The edge of the ground across the gap, which the box only just overhangs,
+                // does not bear the player (BOT-2.4): the leap carries it on past.
+                let on_edge = across_the_gap && self.slips_toward(held, landing.at).is_some();
+                // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
+                if !self.hurts(landing.at) && !on_edge {
+                    landed.push(landing);
+                }
+                // The first ground across the gap, about as high as the leap began or higher,
+                // ends the leap: on from there the player runs. Ground below, as a pit's
+                // bottom, is fallen to, and the leap goes on over it.
+                if across_the_gap && !on_edge {
+                    break;
+                }
             }
             across += pace;
         }
@@ -1698,6 +1915,63 @@ impl<'a> Ground<'a> {
         z
     }
 
+    /// Whether a swimmer at `at` jumps out of the water along `step` (`CheckWaterJump`,
+    /// QW-10.11): swum up to the highest it is waist deep and pressed to what is ahead, a wall
+    /// is 24 ahead at 8 above its origin, and nothing is in the 24 ahead at 32 above it. A wall
+    /// with water under it, as a bridge's side, meets neither the trace nor the point.
+    fn jumps_out(&self, held: Held, at: [f32; 3], step: [f32; 2]) -> bool {
+        let length = step[0].hypot(step[1]);
+        if length <= 0.0 {
+            return false;
+        }
+        let ahead = [step[0] / length, step[1] / length];
+        // The highest a swimmer is waist deep: `waterlevel` 2 holds while the middle of its box,
+        // `WAIST` above its origin, is under the surface (PHYS-8.4).
+        let z = self.surface(at) - WAIST;
+        let mut pressed = [at[0], at[1], z];
+        let mut swum = 0.0;
+        while swum < PACE {
+            let next = [
+                pressed[0] + ahead[0] * FINE,
+                pressed[1] + ahead[1] * FINE,
+                z,
+            ];
+            if self.blocked(held, next) {
+                break;
+            }
+            pressed = next;
+            swum += FINE;
+        }
+        let point = |along: f32, up: f32| {
+            [
+                pressed[0] + ahead[0] * along,
+                pressed[1] + ahead[1] * along,
+                z + up,
+            ]
+        };
+        let wall = self.contents(point(WATER_JUMP_AHEAD, WATER_JUMP_WAIST)) == CONTENTS_SOLID;
+        let mut along = 0.0;
+        let mut open = true;
+        while open && along <= WATER_JUMP_AHEAD {
+            open = self.contents(point(along, WATER_JUMP_HEAD)) != CONTENTS_SOLID;
+            along += FINE;
+        }
+        wall && open
+    }
+
+    /// Where a lift of `bears` carries a player at its bottom at `at` holding `held`, if one
+    /// does: to its top, once whatever opens it has, where the player's box fits.
+    fn carried_up(&self, held: Held, at: [f32; 3], bears: Bears) -> Option<[f32; 3]> {
+        self.lifts.iter().find_map(|lift| {
+            let up = [at[0], at[1], lift.top + FEET];
+            (lift.bears() == bears
+                && lift.at_bottom(at)
+                && lift.opener.is_none_or(|opener| held.has(opener))
+                && !self.blocked(held, up))
+            .then_some(up)
+        })
+    }
+
     /// The lift whose top `at` stands on, if any.
     fn riding(&self, at: [f32; 3]) -> Option<&Lift> {
         self.lifts.iter().find(|lift| lift.at_top(at))
@@ -1711,30 +1985,42 @@ impl<'a> Ground<'a> {
             .iter()
             .find(|t| t.works(held) && t.volume.touched(at, 0.0))
         {
-            return vec![self.fall(held, teleport.to)];
+            return vec![self.fall(held, self.on_lattice(held, teleport.to))];
         }
         let mut next = Vec::new();
         let flat = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
         if self.swimming(at) {
             // A swimmer climbs out onto ground whose top is at most CLIMB_OUT above the
-            // surface: a box standing there has its origin FEET above that.
+            // surface, where it jumps out of the water (`CheckWaterJump`): a box standing there
+            // has its origin FEET above that. Anywhere else it steps out as a walker does.
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "the game holds heights in single precision"
             )]
             let reach = self.surface(at) + crate::CLIMB_OUT as f32 + FEET - at[2];
             for step in flat {
-                next.extend(self.paced(held, at, step, reach.max(0.0)));
-                // A stroke at the swimmer's own depth, as along a flooded tunnel.
-                let level = [at[0] + step[0], at[1] + step[1], at[2]];
+                let climb = if self.jumps_out(held, at, step) {
+                    reach.max(CLIMB)
+                } else {
+                    CLIMB
+                };
+                next.extend(self.paced(held, at, step, climb));
+                // A stroke at the swimmer's own depth, as along a flooded tunnel, or where its
+                // box does not fit there at the highest depth within a step below that it does,
+                // as it swims down along a ceiling that slopes or steps down ahead (BOT-2.4).
+                // Out of the liquid, the player falls back to where it rests.
+                let mut level = [at[0] + step[0], at[1] + step[1], at[2]];
+                while self.blocked(held, level) && level[2] > at[2] - CLIMB {
+                    level[2] -= FINE;
+                }
                 if !self.blocked(held, level) {
-                    next.push(Landing::still(level));
+                    next.push(self.fall(held, level));
                 }
             }
             for dz in [PACE, -PACE] {
                 let to = [at[0], at[1], at[2] + dz];
                 if !self.blocked(held, to) {
-                    next.push(Landing::still(to));
+                    next.push(self.fall(held, to));
                 }
             }
         } else if let Some(lift) = self.riding(at) {
@@ -1750,15 +2036,16 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }
             }
-        } else if let Some(lift) = self
-            .lifts
-            .iter()
-            .find(|lift| lift.at_bottom(at) && lift.opener.is_none_or(|opener| held.has(opener)))
-        {
-            // On a lift at its bottom: it takes the player up at once (`plat_center_touch`),
+        } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
+            // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
             // so the player is taken to be carried up, and not to walk off it while it rises.
-            next.push(Landing::still([at[0], at[1], lift.top + FEET]));
+            next.push(Landing::still(up));
         } else {
+            // On a door that moves up or down, at its lower top, the player is carried up as by
+            // a plat once it opens; but the door is taken as open where it passes, so the player
+            // may as well stand under it, in its doorway, and walk on. A door in a doorway,
+            // whose top is in the wall over it, carries no one.
+            next.extend(self.carried_up(held, at, Bears::Door).map(Landing::still));
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
             for step in flat {
@@ -1779,24 +2066,8 @@ impl<'a> Ground<'a> {
                     next.extend(self.leaps(held, at, step));
                 }
                 next.extend(walked);
-                if let Some(jump) = self.moves.jump() {
+                if let Some(jump) = self.jump {
                     next.extend(self.paced(held, at, step, jump));
-                }
-            }
-            // On a train, it carries the player round its corners (`train_next`).
-            for train in &self.trains {
-                let Some(on) = train.boarded(at, held) else {
-                    continue;
-                };
-                let Some(&[ox, oy, oz]) = train.stops.get(on) else {
-                    continue;
-                };
-                let top = train.volume.max[2] - SPREAD + oz + FEET;
-                for &[sx, sy, sz] in &train.stops {
-                    let to = [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz];
-                    if !self.blocked(held, to) {
-                        next.push(Landing::still(to));
-                    }
                 }
             }
             // Across a corner, as a running player cuts it: a diagonal leap wherever either of
@@ -1807,6 +2078,34 @@ impl<'a> Ground<'a> {
                         level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
                     if !corner {
                         next.extend(self.leaps(held, at, [dx, dy]));
+                    }
+                }
+            }
+            // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
+            next = next
+                .into_iter()
+                .filter_map(|landing| {
+                    if self.swimming(landing.at) {
+                        Some(landing)
+                    } else {
+                        self.footing(held, landing)
+                    }
+                })
+                .collect();
+            // On a train, it carries the player round its corners (`train_next`).
+            for train in &self.trains {
+                let Some(on) = train.boarded(at, held) else {
+                    continue;
+                };
+                let Some(&[ox, oy, oz]) = train.stops.get(on) else {
+                    continue;
+                };
+                let top = train.volume.max[2] - SPREAD + oz + FEET;
+                for &[sx, sy, sz] in &train.stops {
+                    let to =
+                        self.on_lattice(held, [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz]);
+                    if !self.blocked(held, to) {
+                        next.push(Landing::still(to));
                     }
                 }
             }
@@ -1841,7 +2140,8 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: [f32; 3]| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let Landing { at: first, crossed } = self.fall(Held::default(), start);
+        let Landing { at: first, crossed } =
+            self.fall(Held::default(), self.on_lattice(Held::default(), start));
         let start: Node = (cell(first), opened_at(first).with(crossed));
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
@@ -1870,13 +2170,23 @@ impl<'a> Ground<'a> {
             }
             for Landing { at: to, crossed } in self.moves(held, at) {
                 let mut next: Node = (cell(to), held.with(opened_at(to)).with(crossed));
-                if search == Search::Covering {
-                    let there = held_at.entry(next.0).or_default();
-                    // A state the place already has one covering is taken as that one.
-                    if let Some(&covering) = there.iter().find(|h| h.covers(next.1)) {
-                        next.1 = covering;
-                    } else {
-                        there.push(next.1);
+                match search {
+                    Search::Whole => {}
+                    Search::Covering => {
+                        let there = held_at.entry(next.0).or_default();
+                        // A state the place already has one covering is taken as that one.
+                        if let Some(&covering) = there.iter().find(|h| h.covers(next.1)) {
+                            next.1 = covering;
+                        } else {
+                            there.push(next.1);
+                        }
+                    }
+                    Search::Merged => {
+                        let there = held_at.entry(next.0).or_default();
+                        let merged = there.iter().fold(next.1, |all, h| all.with(*h));
+                        there.clear();
+                        there.push(merged);
+                        next.1 = merged;
                     }
                 }
                 let next_id = match ids.entry(next) {

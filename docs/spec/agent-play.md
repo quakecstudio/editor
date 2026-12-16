@@ -11,9 +11,9 @@ number of frames of a frozen game, ViZDoom's `make_action(buttons, tics)` in its
 `PLAYER` mode runs the tics asked for and stops, and godot-mcp rides input inside a stepped
 slice of a frozen clock; godot-mcp's `step_until` steps until a condition holds, and Exo's
 `save_checkpoint` and `load_checkpoint` rewind. Implemented by `qs-game` (the host's `input`,
-`advance`, `state`, `checkpoint` and `restore`), `qs-client` (what the status bar shows, the
+`advance`, `state`, `checkpoint`, `restore`, `goto` and the view), `qs-client` (what the status bar shows, the
 entities the client was sent and the damage it read), `qs-sim` (the world's fields), `qs-bridge`
-(the commands, BRIDGE-2.18, and the conditions), `qs-engine` (the bridge client) and
+(the commands, BRIDGE-2.20, and the conditions), `qs-engine` (the bridge client) and
 `qs-workbench` (`game.act`, `game.state`, `game.checkpoint` and `game.restore`).
 
 The buttons are id's, from `WinQuake/cl_input.c` at
@@ -90,6 +90,20 @@ its hands on the keys and the clock in its control.
 - **AGPLAY-1.10** The `field/set` and `entity/edit` edits held while the game is paused
   (BRIDGE-4.4) apply when an `advance` starts, before its first frame, as `resume` applies them,
   so the frames play with them and the game stays paused.
+- **AGPLAY-1.11** A game in the IDE's own Game tab, whose thread waits for an answer and draws
+  nothing meanwhile, runs a frame drawn nowhere each time the waiting client lets it answer
+  while a request's answer is pending on a frame: an `advance` running (AGPLAY-1.5), a
+  `state`, `checkpoint` or `restore` answered once the client has read a frame (AGPLAY-2.1,
+  AGPLAY-3.7), or a `goto` waiting for the bots' graph (AGPLAY-4.9). A paused game's frame
+  runs no server frame, so the clock stays stopped; without it, those answers would wait for a
+  frame the waiting thread never draws.
+- **AGPLAY-1.12** A `turn` stops the view's pitch drift (VIEW-2.1) as it turns the view, as a
+  look key does: id's `CL_AdjustAngles` (`cl_input.c`) calls `V_StopPitchDrift ();` once
+  `lookup` or `lookdown` moved the pitch, and `V_StopPitchDrift` (`view.c`) sets
+  `cl.nodrift = true;`. Without it a player on the ground whose freelook is off has its pitch
+  drift back toward `idealpitch` (VIEW-2.2) after the turn, and a shot aimed up lands low. The
+  drift starts again as it would after a look key: after the player has walked forward at
+  `cl_forwardspeed` for `v_centermove` seconds.
 
 ### Constants
 
@@ -153,12 +167,77 @@ from the server what the client does not hold, so an agent's reading agrees with
   optional `radius`, sends `state` and answers the digest; with no game running it is refused as
   every game command is (its precondition). `game.act`'s answer holds the digest as `advance`'s
   does.
+- **AGPLAY-2.8** The digest's `liquid` is the liquid the player's feet are in, by its edict's
+  `watertype` (PHYS-8.4): `water` for `CONTENTS_WATER` (-3), `slime` for `CONTENTS_SLIME` (-4),
+  `lava` for `CONTENTS_LAVA` (-5), and `null` for any other, as out of a liquid; so an agent
+  knows the damage it takes there is the liquid's (BOT-2.4), as a player sees the screen
+  tinted.
+- **AGPLAY-2.9** Of the entities of AGPLAY-2.6, the digest lists only those the player could see
+  by looking round: a line from the player's eye (its `origin` plus `view_ofs`) to the middle of
+  the edict's box (`absmin` to `absmax`), or to one of its eight corners moved
+  `AGPLAY_CORNER_IN` toward the middle, traced through the world and its brush models alone
+  (`MOVE_NOMONSTERS`, as AGPLAY-5.2 traces), meets nothing, or meets that edict first. The
+  server sends a client the entities in the potentially visible set of where it stands, which
+  holds rooms behind doors and round corners; an agent playing by discovery knows only what the
+  player sees, so a monster behind a closed door is not listed until the door opens.
+- **AGPLAY-2.10** Each entity listed has `middle`, the middle of its box, the edict's `origin`
+  plus `mins` to `origin` plus `maxs` (the model's own size; Hexen II widens `absmin` and
+  `absmax` round a brush model to hold it however it turns), and its `distance` is from the
+  player's origin to the nearest point of that box, which the radius and the order are measured
+  by. A door or a button is a brush model whose `origin` is `0 0 0` until it moves, so its
+  client origin says nothing of where it is; its box does.
+- **AGPLAY-2.11** A sight line (AGPLAY-2.9, AGPLAY-5.2) goes on through a brush model the
+  player is never shown: one whose `modelindex` is 0 or whose `model` text is empty, which
+  `SV_WriteEntitiesToClient` does not send (NET-3.2). It goes on from where it met it, that edict
+  passed through, through up to `AGPLAY_SIGHT_THROUGH` of them, and stops at the next. Hipnotic's
+  `func_togglewall` is such a wall: `hip_part.qc` runs `setmodel (self, self.model);` then
+  `self.solid = SOLID_BSP; self.model = string_null;` ("Creates a invisible wall"); it blocks
+  the player, and the player sees what stands behind it.
+
+- **AGPLAY-2.12** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `heard`: the lines the player's
+  client read since the last digest given, oldest first, of the last `AGPLAY_HEARD_KEPT` it
+  read, an empty one not counted: each with `shown`, `console` for a `svc_print` and `centre`
+  for a `svc_centerprint` or the finale's text (HUD-3), and its `text` as a player reads it: a
+  console line's first byte of 1 or 2, which colours the rest and is not printed (CON-1.2),
+  dropped; each byte's top bit cleared; the console font's rule characters, 0x1D to 0x1F (the
+  left end, middle and right end of the line a level's name is printed under), as `-`; and
+  every other byte below a space but a line's end dropped. A player reads a hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
+  reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
+  they are given by the next that does. A new level clears neither the lines nor their count,
+  which are the client's run's, not `CL_ClearState`'s level state: a line read as a level loads,
+  before the next digest, is given by it.
+
+- **AGPLAY-2.13** Each entity listed has `frame`, the frame its client was sent with it, which
+  it is drawn with. A brush model's frame 1 draws its alternate textures: id's `button_wait` sets
+  `self.frame = 1;` ("use alternate textures") as a button is pressed, and `button_return` sets
+  it back to 0 (`buttons.qc`), so an agent sees a shot or touched button light up as a player
+  does.
+
+- **AGPLAY-2.14** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `hurt`: the `svc_damage` messages
+  the player's client read since the last digest given, oldest first, of the last
+  `AGPLAY_HITS_KEPT` it read: each with its `armor` and `blood` bytes, its `from` point (VIEW-4.1)
+  and the `distance` from the player's origin to it. A player sees the screen flash red and the
+  view kick away from where a shot came; an agent reads where it came from here, so it can turn
+  to a foe it has not seen. The point is id's: `SV_WriteClientdataToMessage` (`sv_main.c`) writes
+  `other->v.origin[i] + 0.5*(other->v.mins[i] + other->v.maxs[i])` for the edict in
+  `dmg_inflictor`, and `ED_Free` (`pr_edict.c`) has set a freed edict's origin to `vec3_origin`,
+  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is `from`
+  `[0, 0, 0]`, the world's origin. A hit from such a point says only that the player was hit.
+  A new level clears neither the hits nor their count, as AGPLAY-2.12's lines.
+- **AGPLAY-2.15** Each entity listed whose `takedamage` is above 0 (`DAMAGE_YES` or
+  `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of
+  its box (AGPLAY-2.10); another has neither. A shootable button, a box that explodes or a
+  monster not yet a foe (one that has not seen the player) is aimed at as a foe is.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_HITS_KEPT` | 16 | this design: more hits than a fight's few seconds deal, and few enough to read |
+| `AGPLAY_HEARD_KEPT` | 32 | this design: more lines than a few frames print, and few enough that an agent away for long reads the last of them |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
+| `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |
+| `AGPLAY_SIGHT_THROUGH` | 8 | this design: a wall seen through is rare and a row of them rarer; the limit keeps a sight line's traces few |
 
 ## AGPLAY-3 Waiting and checkpoints
 
@@ -237,6 +316,17 @@ checkpoint keeps the whole game to go back to.
   runs at most `AGPLAY_MOST_FRAMES`. `game.checkpoint` and `game.restore` are commands of the
   registry, for the CLI and MCP: each takes the `name`, sends its bridge command and answers its
   answer; with no game running each is refused as every game command is (its precondition).
+- **AGPLAY-3.10** An `advance` whose conditions hold on none of its frames (AGPLAY-3.2), one
+  with no `until`, and a walk (AGPLAY-4.16) end on the frame after which the player stops
+  playing: the digest's `player` (AGPLAY-2.3) is `dead`, `intermission` or `finale` when it was
+  `alive` after the frame before. The `end` is `death` for `dead` and `level_end` for the other
+  two, as the conditions of those names are called (AGPLAY-3.3); the frame is counted, with no
+  `met`, and every button held is let go as it ends, as a walk's are (AGPLAY-4.10). A walk checks
+  this before any of AGPLAY-4.10's ends. A player's button pressed while dead respawns it, which
+  in single player restarts the level (`respawn`, `client.qc`: `localcmd ("restart\n")`), so an
+  agent learns of the death before any held button does that; a walk across a level's exit would
+  otherwise run on with the player moved to the intermission's camera. An `advance` that starts
+  with the player not playing runs its frames.
 
 ### Constants
 
@@ -249,16 +339,17 @@ checkpoint keeps the whole game to go back to.
 ## AGPLAY-4 Walking to a place
 
 **Source:** this design, over BOT-2 (the bots' graph and routes), BOT-3.2 (what a bot sees),
-BOT-4.1 and BOT-4.4 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
+BOT-4.1 and BOT-4.8 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
-Steering a level one button at a time costs an agent hundreds of calls a room. `go_to` walks the
+Steering a level one button at a time costs an agent hundreds of calls a room. `goto` walks the
 player there as a bot walks, holding the player's own buttons, so its moves reach the server
 through each game's own client and networking; it never moves the player itself.
 
 ### Behaviour
 
-- **AGPLAY-4.1** `go_to` is a bridge command flagged by a capability (BRIDGE-2.18) that takes
+- **AGPLAY-4.1** **Withdrawn** 2026-12-15: the command was named `go_to`; replaced by AGPLAY-4.17.
+- **AGPLAY-4.17** `goto` is a bridge command flagged by a capability (BRIDGE-2.20) that takes
   either a `point`, three numbers, or an `edict` in use, and `frames`, a whole number from 1 to
   `AGPLAY_MOST_FRAMES`, `AGPLAY_MOST_FRAMES` when absent. Both a point and an edict, neither,
   an edict not in use, a point that is not finite, `frames` out of range, no level running, a
@@ -266,45 +357,207 @@ through each game's own client and networking; it never moves the player itself.
   `checkpoint` or `restore` waiting are answered with `-32602` (invalid params) and nothing
   changes; while a frame is stopped at a statement it is answered with `-32008` (stopped in
   frame). It pauses a running game as `advance` does (AGPLAY-1.5).
-- **AGPLAY-4.2** The walk goes along the bots' graph of the level's map (BOT-2.1): a game with
+- **AGPLAY-4.2** **Withdrawn** 2026-12-14: an edict's place had to be within reach of its
+  middle, so a wide door had none; replaced by AGPLAY-4.9.
+- **AGPLAY-4.3** **Withdrawn** 2026-12-15: it named only `moveup` in water, though a walk
+  dives to a place below it; replaced by AGPLAY-4.16.
+- **AGPLAY-4.4** **Withdrawn** 2026-12-14: a walk to a solid edict arrived only at the graph's
+  place nearest it, which can be inside it; replaced by AGPLAY-4.10.
+- **AGPLAY-4.5** **Withdrawn** 2026-12-15: the command was named `go_to`; replaced by AGPLAY-4.18.
+- **AGPLAY-4.18** `goto` is answered once the walk ends with the frames run, the `end`, the
+  server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
+- **AGPLAY-4.6** **Withdrawn** 2026-12-15: the commands were named `game.go_to` and `go_to`;
+  replaced by AGPLAY-4.19.
+- **AGPLAY-4.19** `game.goto` is a command of the registry, for the CLI and MCP, taking the
+  `point` or the `edict` and `frames`; it sends `goto` and answers its answer. With no game
+  running it is refused as every game command is (its precondition).
+- **AGPLAY-4.7** Where a bot would press `jump` (BOT-4.7), the walk holds it only while the
+  player's `flags` has `FL_JUMPRELEASED` (4096) set, and lets it go while it is clear. The game
+  decides a jump by that flag, not by `button2`: id's `PlayerPreThink` (`client.qc`, Quake and
+  QuakeWorld) runs `if (self.button2) { PlayerJump (); } else self.flags = self.flags |
+  FL_JUMPRELEASED;`, and Hexen II's (`client.hc`) the same with `self.flags(+)FL_JUMPRELEASED`;
+  each `PlayerJump` returns at `if ( !(self.flags & FL_JUMPRELEASED) ) return; // don't pogo
+  stick`, then clears the flag and sets `self.button2 = 0;` as the player jumps, so `button2`
+  reads 0 straight after a jump while the button is still held. The client sends a move on its own frames, which in QuakeWorld are fewer
+  than the host's (QW-14.9), so a button let go for one host frame alone may reach no move;
+  waiting for the flag waits for a move without jump to have been read.
+- **AGPLAY-4.8** A walk that ends `stuck` notes a box and the way the move of its route it was
+  making goes, from the place it came to last to the place it walked to next. The box is that of
+  the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
+  box touches the player's, widened by the player's own box about its origin, so it holds every
+  origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
+  where the player stands. Until a walk to an edict next ends `arrived` (the button, door or item
+  reached may open what it was stuck on), a level loads or a checkpoint is restored, the routes
+  of later walks make none of the moves of the graph whose line meets a box noted going its way,
+  less than a right angle from it. So a door that stays shut, or a corner a walk is caught on, is
+  gone round where the graph allows, by none of the moves through it, while the way back stays
+  open; a place only through it has no route.
+
+- **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
   even while it is being made, and the walk waits for the new map's. While it is made no frame
-  runs; a map the graph cannot be made of answers `go_to` with `-32603` (internal error), and a
-  level loaded while it is made answers it after no frame with `end` `level_change`. An edict's place is the middle of its box across, 24 units above
-  the bottom of its box, where a player's origin is when it stands where the edict stands
-  (BOT-10.7). The route is the shortest from the graph's place nearest where the player stands
-  to its place nearest the place gone to (BOT-2.3), which is within `AGPLAY_PLACE_REACH` of
-  it; with no such place, or no route, `go_to` is answered at once, after no frame, with `end`
-  `no_route`.
-- **AGPLAY-4.3** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
-  client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
-  to and makes its stride toward the next as a bot does (BOT-4.4): it turns the player's view to
-  face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
-  gap, `moveup` waist deep in water below the place, and nothing while it waits on a lift going
-  up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
-  before its first frame; a walk that would end then (AGPLAY-4.4), at its place already or a foe
-  in sight, ends after no frame.
-- **AGPLAY-4.4** The walk ends, after a frame's read, on the first of these that holds, in this
-  order: a level was loaded (`level_change`); the player's client read a `svc_damage`
-  (`damage`, AGPLAY-3.3); a foe is in the player's sight as a bot's sight sees one (BOT-3.2): a
-  monster in coop or single player, another player in deathmatch, alive, within 2048 units and
-  90 degrees of where the player looks, and the line from the player's eye to the middle of its
-  box clear (`foe`); every place of the route was come to (`arrived`); the player moved less
-  than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked for ran (`done`).
-  A frame that stops ends it as `advance` ends (`error`, `breakpoint`, `no_level`,
-  AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
+  runs; a map the graph cannot be made of answers `goto` with `-32603` (internal error), and a
+  level loaded while it is made answers it after no frame with `end` `level_change`. An edict's
+  place is the middle of its box across, 24 units above the bottom of its box, where a player's
+  origin is when it stands where the edict stands (BOT-10.7). The route is the shortest from the
+  graph's place nearest where the player stands to its place nearest the place gone to (BOT-2.3),
+  which is within `AGPLAY_PLACE_REACH` of it, or of an edict's box (its `absmin` to `absmax`), so
+  a door wider or taller than a player is reached from the floor before it, and in line with it: a
+  sight line (AGPLAY-2.9) from the place to the point meets nothing or stops within
+  `AGPLAY_SURFACE_REACH` of it, and one to the middle of the edict's box meets nothing or that
+  edict. Of those, the route goes to the nearest (BOT-2.2) that it leads to, so a place beside a
+  wall is not gone to for a point behind it. With no such place, or no route, `goto` is answered
+  at once, after no frame, with `end` `no_route`.
+- **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
+  order: a level was loaded (`level_change`); the player's client read a `svc_damage` (`damage`,
+  AGPLAY-3.3); a foe comes into the player's sight, as `foes` lists one (AGPLAY-5.5): a monster in
+  coop or single player, another player in deathmatch, alive, within 2048 units and 90 degrees of
+  where the player looks, and the line from the player's eye to the middle of its box clear, that
+  the player sees by looking round (AGPLAY-2.9), that no digest has listed on the level
+  (AGPLAY-4.13) or that is within `AGPLAY_KNOWN_FOE_NEAR` of the player's origin, the nearest
+  point of its box, and that was not so after the frame before, or before the first frame
+  (`foe`), so a foe already in sight, however far, does not stop a walk away from it, a known one
+  going in and out of sight far off stops none, and one coming back near does; every place of the
+  route was come to, or the player's box touches the box of the edict gone to (`arrived`); the
+  player moved less than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked
+  for ran (`done`). A frame that stops ends it as `advance` ends (`error`, `breakpoint`,
+  `no_level`, AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
   statement, or under a load a stop in a spawn function holds, they are let go once that has
-  ended, before any other `input` is held, so the console runs nothing in the middle of a
-  frame.
-- **AGPLAY-4.5** `go_to` is answered once the walk ends with the frames run, the `end`, the
-  server's `time` and the state digest (AGPLAY-2.2), as `advance` is; the game stays paused.
-- **AGPLAY-4.6** `game.go_to` is a command of the registry, for the CLI and MCP, taking the
-  `point` or the `edict` and `frames`; it sends `go_to` and answers its answer. With no game
-  running it is refused as every game command is (its precondition).
+  ended, before any other `input` is held, so the console runs nothing in the middle of a frame.
+- **AGPLAY-4.11** `goto` takes `wading`, `through` (the default, when it is absent or null) or
+  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route
+  makes no move onto a place that hurts a player standing there (BOT-2.4: slime or lava), so a
+  place reached only through one has no route (`no_route`, AGPLAY-4.9); a route through goes
+  through what hurts where that is shorter for its weight. `game.goto` sends `wading` only when
+  it is `dry`.
+- **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`: its `length`,
+  from the player's origin as the walk started through each place of the route, the `straight`
+  distance from that origin to the place or the edict's box gone to, and how far from it the
+  player's origin is as the walk ends, `left` (`null` with no player). A person sees a long way
+  round and how near they got; a `length` far above `straight` says the route goes round, and a
+  `left` far above the place's reach says the walk stopped short.
+- **AGPLAY-4.13** `goto` takes an `edict` only when a digest has listed it on the level, in its
+  `entities` (AGPLAY-2.9) or its view's `foes` (AGPLAY-5.5); another edict is refused with
+  `-32602` (invalid params) before any frame. What has been listed is kept with a checkpoint,
+  put back with it, and forgotten when a level loads. A player knows only what it has seen, so a
+  walk to an edict never leads to a key, a door or an exit the player has not found.
+- **AGPLAY-4.14** An end of AGPLAY-4.10 other than `level_change` that holds after a frame in
+  which the player is in the air, neither on the ground nor in water (`waterlevel` 0), does not
+  end the walk then: the first such end is kept, the walk going on with its stride, and the walk
+  ends with it after the first frame in which the player has landed, unless a `level_change`
+  ends it first, or after the walk's last frame if the player is still in the air, instead of
+  `done`. While an end is kept no other is looked for, so no later end changes what the walk
+  goes round or remembers (AGPLAY-4.8). A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
+  the player falling leaves it to land wherever its leap carries it, and the next walk to start
+  from a place it was never at.
+- **AGPLAY-4.15** A walk asked for while the player is in the air, neither on the ground nor in
+  water, starts its route (AGPLAY-4.9) from the graph's place nearest where the player will
+  land: the point where it stands moved down by how far a line traced straight down from its
+  origin, through `AGPLAY_LANDING_DEPTH` units, passing through the player and meeting the
+  world, a brush model or another edict, finds the floor below the bottom of its box. With no
+  floor met, or a trace that fails, it starts from where the player stands, as on the ground.
+- **AGPLAY-4.16** Each frame of the walk is a frame of an `advance` (AGPLAY-1.5): once the player's
+  client has read it (AGPLAY-3.7), the walk takes the places of its route the player has come
+  to and makes its stride toward the next as a bot does (BOT-4.8): it turns the player's view to
+  face the place, level (AGPLAY-1.3), and holds `forward` and `speed`, `jump` for a ledge or a
+  gap, `moveup` waist deep in water below the place and `movedown` waist deep above it, and nothing while it waits on a lift going
+  up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
+  before its first frame; a walk that would end then (AGPLAY-4.10), at its place already or a foe
+  in sight, ends after no frame.
 
 ### Constants
 
 | Name | Value | Source |
 | --- | --- | --- |
+| `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
+| `AGPLAY_LANDING_DEPTH` | 4096 | this design: deeper than any fall a level holds below a jump the graph makes, and the world's size in id's maps |
+| `AGPLAY_KNOWN_FOE_NEAR` | 256 | this design: a monster this near reaches the player within a second or so (a knight runs at about 300 units a second), so a walk stops to fight it before it strikes, while one listed farther off ends no walk as it weaves in and out of sight |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
+
+## AGPLAY-5 What the player sees
+
+**Source:** this design, over BOT-2 (the bots' graph), AGPLAY-2 (the state digest) and
+AGPLAY-4.9 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
+level by discovery, from what the player sees, never from the map's entities. The prior art is
+the frontier exploration of robot mapping (Yamauchi, 1997): go to the nearest edge between what
+has been seen and what has not.
+
+The entities the client was sent (AGPLAY-2.6) show monsters, items, keys and doors, but not
+where the level goes on, and an exit's trigger is never sent. The view lists the places the
+player can see and whether it has been there, so an agent explores the nearest it has not, and
+the turbulent surfaces it can see, whose look marks slipgates and liquids.
+
+### Behaviour
+
+- **AGPLAY-5.1** The digest of a level that plays, whose player is alive, dead, at an
+  intermission or at the finale (AGPLAY-2.3), has a `view`: `null` while the bots' graph of
+  the level's map is being made, or when the map gives none (AGPLAY-4.9); otherwise an object
+  of `places`, `surfaces` and `foes`. `state`, and a `restore` that put its copy back (AGPLAY-3.6), have
+  the graph made as a walk does when the game has none, and are answered once it is made or
+  could not be, what was asked after them waiting behind them; a `restore` refused is answered
+  as before. A map whose graph could not be made has none made again until a map loads, so the
+  next `state` is answered at once with a `null` view, and a walk is answered with `-32603`
+  (internal error, AGPLAY-4.9) without waiting on one.
+  The bridge client waits `AGPLAY_GRAPH_WAITS` times as long as for another request for the
+  answer to a `state`, a `restore` or a `goto`, so a large map's graph is made before it gives up.
+- **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the
+  map's origin. A cube holding a place of the graph is seen by the place of the graph in it
+  nearest its middle, among those that do not hurt a player standing there (BOT-2.4) when it
+  has any, else among those that do. `places` lists the cubes whose place is within the digest's radius of the
+  player's origin and in sight: the line from the player's eye, its origin raised by its
+  `view_ofs`, to the place raised by the same, meets nothing in the world or its brush models
+  (`MOVE_NOMONSTERS`, WORLD-8.4), so a closed door hides what is behind it. Each has its
+  `point`, its `distance` from the player's origin, whether it is `visited` and whether it
+  `hurts` (BOT-2.4); nearest first, then by point.
+- **AGPLAY-5.3** A cube is visited once the player's origin was in it after a frame's read
+  while the graph was made, from the frame the graph came on. What was visited is kept with a
+  checkpoint and put back by its restore (AGPLAY-3.6), and forgotten when a level loads.
+- **AGPLAY-5.4** `surfaces` lists the world's faces whose texture name begins with `*`, by
+  `kind`: `teleport` when it begins with `*tele`, `lava` with `*lava`, `slime` with `*slime`
+  and `water` otherwise. For each kind, a cube holding the middle of such faces is seen by the
+  face whose middle is nearest the cube's middle; it is listed when that middle is within the
+  radius and in sight: the line from the player's eye to it meets nothing, or stops within
+  `AGPLAY_SURFACE_REACH` units of it. Each has its `kind`, `point` and `distance`; nearest
+  first, then by point.
+- **AGPLAY-5.5** `foes` lists, in edict order, the foes the player sees as a walk sees one
+  (AGPLAY-4.10, BOT-3.2): a monster in coop or single player, another player in deathmatch,
+  alive, within 2048 units and 90 degrees of where the player looks, and the line from its eye
+  to the middle of the foe's box clear, that the player also sees by looking round
+  (AGPLAY-2.9): its client was sent it and a sight line reaches its box. So `foes` lists no foe
+  that `entities` would not list within its radius. Each has its `edict`, `classname`, `health`, the
+  `middle` of its box in the world (`absmin` to `absmax`) and its `distance`, from the player's
+  origin to the nearest point of that box, whatever the digest's radius; so the `foe` that ended
+  a walk is named and found, as far off as it is seen.
+- **AGPLAY-5.6** Each foe of AGPLAY-5.5 has `shot`: `clear` when the line from the player's
+  gun, its origin raised `AGPLAY_GUN_HEIGHT`, to the middle of the foe's box, traced through
+  the world, its brush models and every body but the player's (`MOVE_NORMAL`, as BOT-1.6
+  traces), meets nothing or that foe first, and `blocked` when it meets anything else first;
+  `null` when the line could not be traced. A player sees a monster over a ledge from the
+  eye, 22 units up (`client.qc`'s `self.view_ofs = '0 0 22';`), while the gun fires from lower: the rerelease's `weapons.qc` launches
+  nails from `self.origin + '0 0 16'` and rockets from
+  `self.origin + v_forward*8 + '0 0 16'`, and the shotgun's pellets from
+  `src_z = self.absmin_z + self.size_z * 0.7;`, 15.2 units up for a player's box; so a foe
+  seen but `blocked` takes no shot until the player moves.
+- **AGPLAY-5.7** Each foe of AGPLAY-5.5 has `aim`: the pitch and yaw, in whole degrees, that a
+  `turn` `to` (AGPLAY-1.3) sets to point the player's gun, its origin raised
+  `AGPLAY_GUN_HEIGHT`, nearest the middle of the foe's box once the move carries them, the yaw
+  from 0 up to 360. Of the whole degrees within `AGPLAY_AIM_SEARCH` of the line's own angle, it
+  is the one whose angle as the server reads it is nearest the line's, the first of those
+  nearest from the lowest: the client keeps the yaw with `anglemod` (INPUT-2.3), and Quake's
+  move carries an angle as `MSG_WriteAngle` writes it, `MSG_WriteByte (sb, ((int)f*256/360) &
+  255);` (`common.c`): whole degrees cut toward 0, then a step of 360/256 cut toward 0
+  (PHYS-9.6); Hexen II's to the nearest step (H2-17.9); QuakeWorld's in 65536 steps (QW-11.5).
+  A line 6.6 degrees up in Quake arrives as 5.625, so a shot aimed along the line from the eye,
+  22 units above the origin (`client.qc`'s `self.view_ofs = '0 0 22';`), lands low twice over:
+  the gun is below the eye, and the move's angle is cut toward level.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `AGPLAY_GRAPH_WAITS` | 20 | this design: ten minutes of the client's 30 seconds; the graph's search stops at 4,000,000 places and states, which r1m1 reached in 180 seconds of a release build before its places shared one lattice |
+| `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
+| `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
+| `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
+| `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |

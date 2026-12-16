@@ -11,8 +11,8 @@ use super::{Host, HostSpec, advanced_state, settled_as, state};
 /// The QuakeC the conditions wait on: each entity's think comes 0.3 seconds after it spawns,
 /// so the condition first holds some frames into an `advance`. `pain` hurts the player every
 /// quarter second, `doom` kills it, `ender` writes the game's `svc_intermission`
-/// (`$intermission`), `changer` loads the floor again, `vanish` removes itself and `flipper`
-/// sets its `frame` to 3.
+/// (`$intermission`), `changer` loads the floor again, `vanish` removes itself, `flipper`
+/// sets its `frame` to 3 and `speaker` centre-prints to the player.
 macro_rules! until_setup {
     ($intermission:literal) => {
         concat!(
@@ -43,6 +43,9 @@ void() vanish_think = { remove(self); };
 void() vanish = { self.think = vanish_think; self.nextthink = time + 0.3; };
 void() flipper_think = { self.frame = 3; };
 void() flipper = { self.think = flipper_think; self.nextthink = time + 0.3; };
+void(entity client, string s) centerprint = #73;
+void() speaker_think = { centerprint(the_player, \"A rocket should fit\"); };
+void() speaker = { self.think = speaker_think; self.nextthink = time + 0.3; };
 void() monster_thing = {
     self.solid = 2;
     self.health = 30;
@@ -125,7 +128,8 @@ fn first_holds(name: &str, spec: HostSpec, case: &Case) -> u64 {
         !(case.holds)(&mut again, &condition),
         "{name}: {condition} held a frame early: {before}"
     );
-    let on = advanced_state(&mut again, 1);
+    // The frame a death holds on ends an advance with no `until` too (AGPLAY-3.10).
+    let (on, _) = again.call("advance", &json!({ "frames": 1 }));
     assert!(
         (case.holds)(&mut again, &condition),
         "{name}: {condition} did not hold: {on}"
@@ -185,6 +189,74 @@ fn until_death_stops_on_the_frame_the_player_dies() {
     };
     for (name, spec) in GAMES {
         first_holds(name, spec, &case);
+    }
+}
+
+// spec AGPLAY-3.10: an advance with no `until` ends `death` on the frame the player dies, and the
+// button held is let go, so it does not go on into a respawn, in Quake, QuakeWorld and Hexen II
+#[test]
+fn an_advance_ends_when_the_player_dies() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        spawned(&mut host, "doom", [0.0; 3]);
+        host.call("input", &json!({ "buttons": ["jump"] }));
+        let (ended, _) = host.call("advance", &json!({ "frames": MOST_FRAMES }));
+        assert_eq!(ended["end"], "death", "{name}: {ended}");
+        assert_eq!(ended.get("met"), None, "{name}: {ended}");
+        assert!(
+            ended["frames"].as_u64().unwrap() < u64::from(MOST_FRAMES),
+            "{name}"
+        );
+        assert_eq!(ended["state"]["player"], "dead", "{name}: {ended}");
+        // QuakeWorld's server reads the client's moves some frames late.
+        advanced_state(&mut host, 20);
+        assert_eq!(
+            float_field(&host, &json!(1), "button2"),
+            0.0,
+            "{name}: jump still held"
+        );
+        // Dead from the start, a second advance runs its frames.
+        let (rest, _) = host.call("advance", &json!({ "frames": 10 }));
+        assert_eq!(rest["end"], "done", "{name}: {rest}");
+    }
+}
+
+// spec AGPLAY-2.12: a centre print is in the digest's heard once, in the first digest after the
+// client read it, and not in the next, in Quake, QuakeWorld and Hexen II
+#[test]
+fn a_centre_print_is_heard_once() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        let quiet = state(&mut host);
+        assert_eq!(quiet["heard"], json!([]), "{name}: {quiet}");
+        spawned(&mut host, "speaker", [0.0; 3]);
+        let heard = advanced_state(&mut host, 72);
+        let line = json!({ "shown": "centre", "text": "A rocket should fit" });
+        assert_eq!(heard["heard"], json!([line]), "{name}: {heard}");
+        let again = state(&mut host);
+        assert_eq!(again["heard"], json!([]), "{name}: {again}");
+    }
+}
+
+// spec AGPLAY-2.14: the damage read is in the digest's hurt once, with the damage its health
+// took and the point it came from, the entity that dealt it, in Quake, QuakeWorld and Hexen II
+#[test]
+fn damage_is_heard_with_where_it_came_from() {
+    for (name, spec) in GAMES {
+        let mut host = settled_as(spec);
+        assert_eq!(state(&mut host)["hurt"], json!([]), "{name}");
+        spawned(&mut host, "pain", [64.0, 32.0, 24.0]);
+        let until = json!([{ "on": "damage" }]);
+        let (ended, _) = host.call("advance", &json!({ "frames": MOST_FRAMES, "until": until }));
+        let hurt = &ended["state"]["hurt"];
+        assert_eq!(hurt.as_array().map(Vec::len), Some(1), "{name}: {ended}");
+        assert_eq!(hurt[0]["from"], json!([64.0, 32.0, 24.0]), "{name}: {hurt}");
+        assert_eq!(hurt[0]["blood"], 10, "{name}: {hurt}");
+        assert!(
+            hurt[0]["distance"].as_f64().unwrap() > 0.0,
+            "{name}: {hurt}"
+        );
+        assert_eq!(state(&mut host)["hurt"], json!([]), "{name}");
     }
 }
 
@@ -410,7 +482,12 @@ fn a_checkpoint_of_another_level_loads_it_first() {
         host.call("console", &json!({ "command": "map floor2" }));
         let loaded = advanced_state(&mut host, 72);
         assert_eq!(loaded["level"]["map"], "floor2", "{name}: {loaded}");
-        let (restored, _) = host.call("restore", &json!({ "name": "floor" }));
+        let (mut restored, _) = host.call("restore", &json!({ "name": "floor" }));
+        // What was heard depends on when each digest was asked for, not on the game.
+        let mut at_checkpoint = at_checkpoint;
+        for digest in [&mut restored, &mut at_checkpoint] {
+            digest.as_object_mut().unwrap().remove("heard");
+        }
         assert_eq!(restored, at_checkpoint, "{name}");
         assert_eq!(host.world.game.world().map(), "floor", "{name}");
         let after = advanced_state(&mut host, 10);

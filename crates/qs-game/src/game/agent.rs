@@ -16,11 +16,11 @@ use qs_bridge::{
 };
 use serde_json::{Value, json};
 
-use super::{Game, Reason, Server, State};
+use super::{Game, GraphMaking, Reason, Server, State};
 use checkpoint::{Checkpoint, LevelAsked};
 pub(crate) use checkpoint::{PlayerCopy, PlayerSide};
-use go_to::WalkEnd;
-use qs_bots::Walk;
+use digest::{PlayerStatus, Stop};
+use goto::{WalkEnd, Walking};
 
 /// How an `advance` ended (AGPLAY-1.6, AGPLAY-3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,13 +35,16 @@ pub(crate) enum AdvanceEnd {
     NoLevel,
     /// The condition at this place in `until` held (AGPLAY-3.2).
     Met(usize),
-    /// A walk ended before its frames ran (AGPLAY-4.4).
+    /// A walk ended before its frames ran (AGPLAY-4.10).
     Walked(WalkEnd),
+    /// The player stopped playing, dead or at a level's or the game's end, under an `advance`
+    /// with no condition that held (AGPLAY-3.10).
+    Stopped(Stop),
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
-/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `go_to` the walk
-/// (AGPLAY-4.3).
+/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `goto` the walk
+/// (AGPLAY-4.16).
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
@@ -49,15 +52,16 @@ pub(crate) struct Advance {
     ran: u32,
     checked: u32,
     until: Vec<Until>,
-    walk: Option<Walk>,
+    walk: Option<Walking>,
 }
 
-/// What the last check after a frame's read saw (AGPLAY-3.3): the `svc_damage` messages the
-/// player's client had read and the levels loaded.
+/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10): the `svc_damage`
+/// messages the player's client had read, the levels loaded and whether the player played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Seen {
     damage: u32,
     levels: u32,
+    status: Option<PlayerStatus>,
 }
 
 /// A request answered once the client has read the frame's messages (AGPLAY-2.1, AGPLAY-2.2,
@@ -88,16 +92,30 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
-    /// A `go_to` waiting for the bots' graph (AGPLAY-4.2).
-    routing: Option<go_to::Routing>,
-    /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.4).
+    /// A `goto` waiting for the bots' graph (AGPLAY-4.9).
+    routing: Option<goto::Routing>,
+    /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.10).
     let_go: LetGo,
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
+    /// The places and surfaces of the level's graph, made once the graph is (AGPLAY-5.2).
+    sights: Option<view::Sights>,
+    /// The cubes the player has been in on the level (AGPLAY-5.3).
+    visited: view::Visited,
+    /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
+    listed: BTreeSet<usize>,
+    /// Where walks were stuck since one last arrived at an edict, and the way each was going,
+    /// which routes go round (AGPLAY-4.8).
+    avoided: Vec<goto::Stuck>,
+    /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
+    heard: u64,
+    /// How many `svc_damage` the player's client had read when a digest last gave them
+    /// (AGPLAY-2.14).
+    hurt: u32,
 }
 
-/// Whether the buttons a walk held are let go yet (AGPLAY-4.4): a walk that ends in a frame
+/// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
 /// stopped at a statement, or under a load a spawn function holds, lets them go once the frame
 /// has ended, as the console runs nothing in the middle of one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,11 +127,30 @@ enum LetGo {
     Owed,
 }
 
+impl Waiting {
+    /// Whether its answer is a digest that waits for its view (AGPLAY-5.1).
+    const fn shows_view(&self) -> bool {
+        match self {
+            Self::State { .. } => true,
+            Self::Advance { .. } | Self::Checkpoint { .. } | Self::Restore { .. } => false,
+        }
+    }
+}
+
 impl AgentPlay {
     /// A level was loaded, and the copies and what was asked go on to it (AGPLAY-1.5,
     /// AGPLAY-3.3, AGPLAY-3.8).
-    pub(crate) const fn level_loaded(&mut self) {
+    pub(crate) fn level_loaded(&mut self) {
         self.levels = self.levels.wrapping_add(1);
+        self.visited.forget();
+        self.listed.clear();
+        self.avoided.clear();
+    }
+
+    /// The bots' graph was made, of the map the level runs now: the sights are made of it
+    /// again (AGPLAY-5.2).
+    pub(crate) fn graph_made(&mut self) {
+        self.sights = None;
     }
 
     /// The copies are dropped: the progs they ran were replaced (AGPLAY-3.8).
@@ -121,7 +158,7 @@ impl AgentPlay {
         self.checkpoints.clear();
     }
 
-    /// Whether a `checkpoint` or `restore` waits to be carried out (AGPLAY-3.8, AGPLAY-4.1).
+    /// Whether a `checkpoint` or `restore` waits to be carried out (AGPLAY-3.8, AGPLAY-4.17).
     fn copying(&self) -> bool {
         self.waiting.iter().any(|waiting| match waiting {
             Waiting::Checkpoint { .. } | Waiting::Restore { .. } => true,
@@ -162,7 +199,7 @@ impl Game {
         params: &Value,
     ) -> Result<Value, RpcError> {
         self.require_between_frames()?;
-        // AGPLAY-4.4: an ended walk's buttons are let go before these are held.
+        // AGPLAY-4.10: an ended walk's buttons are let go before these are held.
         match self.agent.let_go {
             LetGo::Owed if !self.loading.holds() => {
                 self.agent.let_go = LetGo::Settled;
@@ -239,14 +276,14 @@ impl Game {
         self.report_console();
     }
 
-    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.3).
+    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.16).
     fn hold(&mut self, progs: &qc_progs::Progs<'_>, held: &BTreeSet<PlayerButton>) {
         let lines = self.hold_lines(held);
         self.run_lines(progs, lines);
     }
 
     /// The buttons an ended walk held let go, once between frames with no load held
-    /// (AGPLAY-4.4).
+    /// (AGPLAY-4.10).
     pub(super) fn settle_let_go(&mut self) {
         match self.agent.let_go {
             LetGo::Settled => return,
@@ -329,6 +366,13 @@ impl Game {
         self.agent.advance.is_some()
     }
 
+    /// Whether a request waits on a host frame for its answer (AGPLAY-1.11): an `advance`
+    /// running, a request answered once the client has read a frame, or a walk waiting for the
+    /// bots' graph.
+    pub(crate) const fn answer_pending(&self) -> bool {
+        self.advancing() || !self.agent.waiting.is_empty() || self.agent.routing.is_some()
+    }
+
     /// Counts a host frame of the running `advance` that ended as `end`, answering it at once
     /// when the frame stopped (AGPLAY-1.6); a frame that ran is checked once the client has
     /// read it (AGPLAY-3.2).
@@ -343,7 +387,8 @@ impl Game {
             | AdvanceEnd::Breakpoint
             | AdvanceEnd::NoLevel
             | AdvanceEnd::Met(_)
-            | AdvanceEnd::Walked(_) => {
+            | AdvanceEnd::Walked(_)
+            | AdvanceEnd::Stopped(_) => {
                 self.end_advance(end);
             }
         }
@@ -362,9 +407,10 @@ impl Game {
             AdvanceEnd::NoLevel => "no_level",
             AdvanceEnd::Met(at) => advance.until.get(at).map_or("done", Until::name),
             AdvanceEnd::Walked(end) => end.name(),
+            AdvanceEnd::Stopped(stop) => stop.name(),
         };
-        // AGPLAY-4.4: a walk lets go every button as it ends.
-        if advance.walk.is_some() {
+        // AGPLAY-4.10: a walk lets go every button as it ends; AGPLAY-3.10: so does a stop.
+        if advance.walk.is_some() || matches!(end, AdvanceEnd::Stopped(_)) {
             self.agent.let_go = LetGo::Owed;
             self.settle_let_go();
         }
@@ -375,6 +421,15 @@ impl Game {
         });
         if let (AdvanceEnd::Met(at), Some(ended)) = (end, ended.as_object_mut()) {
             ended.insert("met".to_owned(), json!(at));
+        }
+        // AGPLAY-4.12.
+        if let (Some(walk), Some(ended)) = (&advance.walk, ended.as_object_mut()) {
+            let me = self
+                .with_progs(|game, progs| game.world.bodies(progs))
+                .unwrap_or_default()
+                .into_iter()
+                .find(|body| body.number == qs_sim::CLIENT_EDICT);
+            ended.insert("route".to_owned(), walk.answer(me.as_ref()));
         }
         self.agent.waiting.push(Waiting::Advance {
             id: advance.id,
@@ -409,10 +464,29 @@ impl Game {
         self.settle_let_go();
         self.check_advance(side);
         self.start_walk(side.client());
+        let mut making = self.take_bot_graph();
+        // AGPLAY-5.1: a view waited for needs the bots' graph, made as a walk has it made.
+        if making != GraphMaking::Busy
+            && self.bots.graph().is_none()
+            && self.bot_graph_failed.is_none()
+            && !self.map_bsp.is_empty()
+            && self.agent.waiting.iter().any(Waiting::shows_view)
+        {
+            self.make_bot_graph();
+            making = GraphMaking::Busy;
+        }
+        self.mark_visited();
         let waiting = core::mem::take(&mut self.agent.waiting);
         let mut left = waiting.into_iter();
         while let Some(waiting) = left.next() {
             let answered = match waiting {
+                // AGPLAY-5.1: `state` waits for the graph its view is made of, and what was
+                // asked after it waits behind it.
+                Waiting::State { id, radius } if making == GraphMaking::Busy => {
+                    self.agent.waiting.push(Waiting::State { id, radius });
+                    self.agent.waiting.extend(left);
+                    break;
+                }
                 Waiting::State { id, radius } => {
                     let digest =
                         self.with_progs(|game, progs| game.digest(progs, side.client(), radius));
@@ -434,6 +508,19 @@ impl Game {
                 }
                 Waiting::Restore { id, name, asked } => {
                     match self.restore_checkpoint(&name, asked, side) {
+                        // AGPLAY-5.1: a copy put back answers its digest once the graph of its
+                        // level is made, as `state` does; the rest waits behind it.
+                        checkpoint::Restored::Done(Ok(_))
+                            if self.bot_graph.is_some()
+                                || (self.bots.graph().is_none() && !self.map_bsp.is_empty()) =>
+                        {
+                            self.agent.waiting.push(Waiting::State {
+                                id,
+                                radius: digest::DEFAULT_RADIUS,
+                            });
+                            self.agent.waiting.extend(left);
+                            break;
+                        }
                         checkpoint::Restored::Done(outcome) => (id, outcome),
                         // AGPLAY-3.6: the copy's level loads first; the rest waits behind it.
                         checkpoint::Restored::Loading => {
@@ -453,6 +540,7 @@ impl Game {
         self.agent.seen = Seen {
             damage: side.client().damage_read(),
             levels: self.agent.levels,
+            status: Some(self.player_status(side.client())),
         };
     }
 
@@ -471,13 +559,16 @@ impl Game {
         let ended = self
             .with_progs(|game, progs| {
                 if walks {
-                    // AGPLAY-4.3, AGPLAY-4.4.
+                    // AGPLAY-4.16, AGPLAY-4.10.
                     game.walk_frame(progs, side.client(), ran, asked)
                 } else {
-                    match game.met(progs, side.client(), &until) {
-                        Some(at) => Some(AdvanceEnd::Met(at)),
-                        None if ran >= asked => Some(AdvanceEnd::Done),
-                        None => None,
+                    let stopped = game.stopped_playing(side.client());
+                    match (game.met(progs, side.client(), &until), stopped) {
+                        (Some(at), _) => Some(AdvanceEnd::Met(at)),
+                        // AGPLAY-3.10.
+                        (None, Some(stop)) => Some(AdvanceEnd::Stopped(stop)),
+                        (None, None) if ran >= asked => Some(AdvanceEnd::Done),
+                        (None, None) => None,
                     }
                 }
             })
@@ -502,7 +593,8 @@ fn refused(why: &str) -> RpcError {
 
 mod checkpoint;
 mod digest;
-mod go_to;
+mod goto;
 #[cfg(test)]
 mod tests;
 mod until;
+mod view;

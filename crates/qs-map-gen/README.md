@@ -6,7 +6,8 @@ monsters and weapons, and no trap a player cannot leave. One seed gives one leve
 playability check (`playable`, L-77) tells whether any compiled map can be finished, and its
 graph (`playable::Graph`, `Ground::graph` and `Ground::path`, BOT-2 of
 [`bots.md`](../../docs/spec/bots.md)) is the places a player reaches and the moves between
-them, which the bots of `qs-bots` route along.
+them, which the bots of `qs-bots` route along, with `Ground::fire_unjudged` taking an entity the
+check does not follow to fire its target once seen.
 
 - **The plan** (`layout`): rooms on a grid of columns, each on a storey 128 apart, joined into
   a path from the start to the exit. The path hooks back onto an atrium's balcony, a place
@@ -49,7 +50,9 @@ them, which the bots of `qs-bots` route along.
   for doors, plats, trains, buttons, triggers, relays, counters, keys, secrets and items, and
   the engine for what a skill removes (EDICT-8.4). The player's moves are the generator's (no
   jump) or a player's, whose jump onto a ledge (`JUMP`, 43) and across a gap (`LEAP`, 240) are
-  measured from id's `PlayerJump` in `qs-sim` (`crates/qs-tests/tests/it/jump_ledge.rs`).
+  measured from id's `PlayerJump` in `qs-sim` (`crates/qs-tests/tests/it/jump_ledge.rs`); in
+  QuakeWorld, whose `JumpButton` climbs less, the ledge is `QW_JUMP`, 40, measured by a player
+  of `qs-game`'s QuakeWorld host.
   `map.playability` in `qs-workbench` runs it on the open map; `cargo xtask entity-corpus
   --playable` on a corpus's maps.
 - **The textures** (`theme`) are a theme's, chosen from the names the game has: themes for

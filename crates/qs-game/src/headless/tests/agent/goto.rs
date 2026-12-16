@@ -1,0 +1,1416 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `goto` through the headless host's own loop (AGPLAY-4), in Quake, QuakeWorld and Hexen II,
+//! on a course of a gap, a pool and a lift compiled for each.
+
+use qc_progs::Game as GameKind;
+use qs_bridge::{Answer, ErrorCode, Host as _, Id, check_schema};
+use qs_bsp::BspFormat;
+use qs_map::geometry::plane;
+use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_map_gen::playable::{JUMP, QW_JUMP};
+use serde_json::{Value, json};
+
+use super::{Host, HostSpec, settled_as};
+
+/// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
+/// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
+/// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
+/// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall` a
+/// box that fills the corridor and `slab` one 192 thick, the item and the slab with a model so
+/// the client is sent them; `pain` hurts the player every quarter second from 0.3 seconds after
+/// it spawns, `ambush` hurts it once then and is a monster from then on,
+/// `changer` loads the course again then, `doom` kills the player then with no damage sent, and
+/// `ender` writes the game's `svc_intermission` (`$intermission`) then.
+macro_rules! course_setup {
+    ($jump:expr, $intermission:literal) => {
+        concat!(
+            $jump,
+            "void(entity e, string m) setmodel = #3;
+void(string s) localcmd = #46;
+void(float to, float f) WriteByte = #52;
+void(float to, float f) WriteCoord = #56;
+void(float to, float f) WriteAngle = #57;
+.vector pos1, pos2;
+.float state;
+entity the_player;
+void() setup = { the_player = self; setorigin(self, '-448 0 24'); };
+void() item_thing = {
+    self.solid = 1;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-16 -16 0', '16 16 32');
+    setorigin(self, self.origin);
+};
+void() monster_thing = {
+    self.solid = 2;
+    self.health = 30;
+    self.takedamage = 1;
+    self.flags = 32;
+    setmodel(self, \"progs/player.mdl\");
+    setorigin(self, self.origin);
+};
+void() wall = {
+    self.solid = 2;
+    setsize(self, '-8 -128 0', '8 128 256');
+    setorigin(self, self.origin);
+};
+void() slab = {
+    self.solid = 2;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-96 -128 0', '96 128 256');
+    setorigin(self, self.origin);
+};
+void() pain_think = {
+    the_player.dmg_take = 10;
+    the_player.dmg_inflictor = self;
+    the_player.health = the_player.health - 10;
+    self.nextthink = time + 0.25;
+};
+void() pain = { self.think = pain_think; self.nextthink = time + 0.3; };
+void() ambush_think = {
+    pain_think();
+    self.solid = 2;
+    self.health = 30;
+    self.takedamage = 1;
+    self.flags = 32;
+    setmodel(self, \"progs/player.mdl\");
+    setorigin(self, self.origin);
+};
+void() ambush = { self.think = ambush_think; self.nextthink = time + 0.3; };
+void() changer_think = { localcmd(\"map course\\n\"); };
+void() changer = { self.think = changer_think; self.nextthink = time + 0.3; };
+void() doom_think = { the_player.health = 0; };
+void() doom = { self.think = doom_think; self.nextthink = time + 0.3; };
+void() ender_think = { ",
+            $intermission,
+            " };
+void() ender = { self.think = ender_think; self.nextthink = time + 0.3; };
+void() plat_go_down;
+void() plat_hit_top = {
+    self.velocity = '0 0 0';
+    setorigin(self, self.pos1);
+    self.state = 1;
+    self.think = plat_go_down;
+    self.nextthink = self.ltime + 3;
+};
+void() plat_hit_bottom = {
+    self.velocity = '0 0 0';
+    setorigin(self, self.pos2);
+    self.state = 0;
+};
+void() plat_go_down = {
+    self.state = 2;
+    self.velocity = '0 0 -128';
+    self.think = plat_hit_bottom;
+    self.nextthink = self.ltime + 1;
+};
+void() plat_go_up = {
+    self.state = 3;
+    self.velocity = '0 0 128';
+    self.think = plat_hit_top;
+    self.nextthink = self.ltime + 1;
+};
+void() plat_touch = {
+    if (other.classname != \"player\")
+        return;
+    if (self.state == 0)
+        plat_go_up();
+};
+void() func_plat = {
+    self.solid = 4;
+    self.movetype = 7;
+    setmodel(self, self.model);
+    self.pos1 = self.origin;
+    self.pos2 = self.origin - '0 0 128';
+    setorigin(self, self.pos2);
+    self.touch = plat_touch;
+};
+"
+        )
+    };
+}
+
+/// Quake's and Hexen II's jump, which their QuakeC makes as id's `PlayerJump` does
+/// (`client.qc`, Hexen II's `client.hc`): jump held on the ground (`FL_ONGROUND`, 512) while
+/// `FL_JUMPRELEASED` (4096) is set clears it and `button2` and leaves the ground upward at 270
+/// units a second, and a move without jump sets it again.
+macro_rules! jump {
+    () => {
+        "\
+.float pogo;
+void() PlayerPreThink = {
+    if (!self.button2) {
+        self.flags = self.flags | 4096;
+        return;
+    }
+    if (!(self.flags & 4096))
+        self.pogo = self.pogo + 1;
+    if ((self.flags & 512) && (self.flags & 4096)) {
+        self.flags = self.flags - 512 - 4096;
+        self.button2 = 0;
+        self.velocity_z = self.velocity_z + 270;
+    }
+};
+"
+    };
+}
+
+/// QuakeWorld's jump: its player move jumps in the engine (QW-11), and its QuakeC keeps
+/// `FL_JUMPRELEASED` as id's `PlayerPreThink` and `PlayerJump` do (`client.qc`), clearing it and
+/// `button2` as the player jumps.
+macro_rules! released {
+    () => {
+        "\
+.float pogo;
+void() PlayerPreThink = {
+    if (!self.button2) {
+        self.flags = self.flags | 4096;
+        return;
+    }
+    if (!(self.flags & 4096))
+        self.pogo = self.pogo + 1;
+    if ((self.flags & 512) && (self.flags & 4096)) {
+        self.flags = self.flags - 4096;
+        self.button2 = 0;
+    }
+};
+"
+    };
+}
+
+/// The course of each game, with its setup.
+const COURSES: [HostSpec; 3] = [
+    HostSpec {
+        game: GameKind::Quake,
+        pack: None,
+        setup: course_setup!(jump!(), "WriteByte(2, 30);"),
+    },
+    HostSpec {
+        game: GameKind::QuakeWorld,
+        pack: None,
+        setup: course_setup!(
+            released!(),
+            "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
+    WriteAngle(2, 0); WriteAngle(2, 0); WriteAngle(2, 0);"
+        ),
+    },
+    HostSpec {
+        game: GameKind::Hexen2,
+        pack: None,
+        setup: course_setup!(jump!(), "WriteByte(2, 30); WriteByte(2, 1);"),
+    },
+];
+
+/// The far end of its high floor past the lift.
+const FAR: [f32; 3] = [1216.0, 0.0, 152.0];
+
+/// How near a listed foe comes to end a walk again (`AGPLAY_KNOWN_FOE_NEAR`, AGPLAY-4.10).
+const KNOWN_FOE_NEAR: f64 = 256.0;
+
+/// The bottom of the pit, from which no route leads out.
+const PIT: [f32; 3] = [48.0, 0.0, -168.0];
+
+/// The `waterlevel` at which the player swims rather than walks, `waterlevel >= 2` in
+/// `SV_ClientThink` and `PlayerMove` (PHYS-9.1, QW-10.1, H2-17.1).
+const SWIMMING: f32 = 2.0;
+
+pub(super) fn surface(texture: &str) -> Surface {
+    Surface {
+        texture: texture.as_bytes().to_vec(),
+        texdef: TexDef::Standard {
+            shift: [0.0; 2],
+            rotate: 0.0,
+            scale: [1.0; 2],
+        },
+    }
+}
+
+pub(super) fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
+    Brush::cuboid(min, max, &surface("rock")).unwrap()
+}
+
+pub(super) fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entity {
+    let mut entity = Entity::new();
+    entity.set(b"classname", classname.as_bytes()).unwrap();
+    for (key, value) in pairs {
+        entity.set(key.as_bytes(), value.as_bytes()).unwrap();
+    }
+    entity.items.extend(brushes.into_iter().map(Item::Brush));
+    entity
+}
+
+/// A sealed course from x -512 to 1280 along a corridor 256 wide: the start's floor, a pit 96
+/// across to jump, a floor, a pool 256 long to swim with steps up out of its far end, a floor,
+/// a lift (`func_plat`) that rises 128, and the high floor at the far end.
+fn course() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 1280.0, 128.0, 384.0, 16.0);
+    let bottom = -320.0;
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let mut brushes = vec![
+        // The shell.
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        // The start's floor, the pit's bottom, the floor past it, the pool's bottom, the floor
+        // past the pool, the lift's shaft and the high floor.
+        floor(west, 0.0, 0.0),
+        floor(0.0, 96.0, -192.0),
+        floor(96.0, 352.0, 0.0),
+        floor(352.0, 736.0, -128.0),
+        floor(736.0, 864.0, 0.0),
+        floor(864.0, 992.0, -16.0),
+        floor(992.0, east, 128.0),
+    ];
+    // Steps up out of the pool's far end, each 16 higher and 16 deep, under the water.
+    for step in 1..8_u8 {
+        let from = 608.0 + 16.0 * f64::from(step - 1);
+        brushes.push(floor(from, from + 16.0, -128.0 + 16.0 * f64::from(step)));
+    }
+    let water = Brush::cuboid(
+        [352.0, -wide, -128.0],
+        [736.0, wide, -8.0],
+        &surface("*water"),
+    )
+    .unwrap();
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity("func_group", &[], vec![water]));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "func_plat",
+        &[("height", "128")],
+        vec![cuboid([864.0, -wide, 120.0], [992.0, wide, 128.0])],
+    ));
+    file
+}
+
+/// `map` compiled for `game`.
+pub(super) fn compiled(game: GameKind, map: &MapFile) -> Vec<u8> {
+    qs_map_bsp::Compiler::default()
+        .for_game(BspFormat::from(game))
+        .compile(&map.to_bytes(), None)
+        .unwrap()
+        .bsp
+}
+
+/// A sealed run from x -512 to 1024 along a corridor 256 wide: the start's floor, then three pits
+/// 96 across with a floor 128 long between each and the next, so the player jumps again as soon
+/// as it lands, and the far floor.
+fn leaps() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 1024.0, 128.0, 256.0, 16.0);
+    let bottom = -256.0;
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let mut brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        floor(west, 0.0, 0.0),
+    ];
+    for pit in 0..3_u8 {
+        let from = 224.0 * f64::from(pit);
+        brushes.push(floor(from, from + 96.0, -192.0));
+        let next = if pit == 2 { east } else { from + 224.0 };
+        brushes.push(floor(from + 96.0, next, 0.0));
+    }
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// Two rooms with no way between them: the start's, from x -512 to 0, and one past a wall 16
+/// thick, from x 16 to 512, each 256 wide and 256 high.
+fn halves() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        cuboid([0.0, -wide, 0.0], [wall, wide, high]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
+/// to one past it (`playable::LEAP`), with the player's start in the west half.
+fn chasm() -> MapFile {
+    let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        floor(west, 0.0, 0.0),
+        floor(216.0, east, 0.0),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// A room with a ledge `height` high across its east half, from x 0, and the player's start in
+/// its west half.
+fn ledged(height: f64) -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        cuboid([0.0, -wide, 0.0], [east, wide, height]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// A room cut across by a pit from x -`half` to `half`, with a beam 48 wide along its middle,
+/// y -24 to 24, across it: wider than any leap at 192, the beam the only way over; narrower,
+/// leapt from the beam's side to the far floor.
+fn beamed(half: f64) -> MapFile {
+    let (west, east, wide, high, wall, bottom) = (-512.0, 512.0, 256.0, 256.0, 16.0, -256.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        cuboid([west, -wide, bottom], [-half, wide, 0.0]),
+        cuboid([half, -wide, bottom], [east, wide, 0.0]),
+        cuboid([-half, -24.0, bottom], [half, 24.0, 0.0]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// How far a ramp of [`ramped`] rises along x for each unit across.
+const RAMP_SLOPE: f32 = 0.5;
+/// Where the ramp of [`ramped`] ends, at x, and its top and the plateau past it begin.
+const RAMP_END: f32 = 384.0;
+
+/// A room with a ramp 128 wide, y -64 to 64, rising [`RAMP_SLOPE`] a unit from the floor at x 0
+/// to a plateau 192 high from x 384 to the east wall, and the player's start west of it: each
+/// pace up the ramp climbs less than a step, and a place 40 ahead more than one.
+fn ramped() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 640.0, 256.0, 320.0, 16.0);
+    let top = f64::from(RAMP_END * RAMP_SLOPE);
+    let block = cuboid([0.0, -64.0, 0.0], [f64::from(RAMP_END), 64.0, top]);
+    let slant = plane([
+        [0.0, 0.0, 0.0],
+        [f64::from(RAMP_END), 0.0, top],
+        [0.0, 64.0, 0.0],
+    ])
+    .unwrap();
+    let (one, other) = block.split(slant, &surface("rock")).unwrap();
+    // The part under the slant: none of its corners over the ramp's foot is above the floor.
+    let ramp = [one, other]
+        .into_iter()
+        .flatten()
+        .find(|part| !part.vertices().iter().any(|v| v[0] < 1.0 && v[2] > 1.0))
+        .unwrap();
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -wall],
+            [east + wall, wide + wall, 0.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid([west - wall, -wide - wall, 0.0], [west, wide + wall, high]),
+        cuboid([east, -wide - wall, 0.0], [east + wall, wide + wall, high]),
+        cuboid([west, -wide - wall, 0.0], [east, -wide, high]),
+        cuboid([west, wide, 0.0], [east, wide + wall, high]),
+        ramp,
+        cuboid([f64::from(RAMP_END), -64.0, 0.0], [east, 64.0, top]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file
+}
+
+/// A settled host of `spec` with the course in place of the floor, the player at its start.
+fn on_course(spec: HostSpec) -> Host {
+    on_map(spec, "course", &course())
+}
+
+/// A settled host of `spec` with `map` compiled as `name` in place of the floor, the player at
+/// its start.
+fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
+    let mut host = settled_as(spec);
+    let base = match spec.game {
+        GameKind::Hexen2 => "data1",
+        GameKind::Quake | GameKind::QuakeWorld => "id1",
+    };
+    std::fs::write(
+        host._install.0.join(format!("{base}/maps/{name}.bsp")),
+        compiled(spec.game, map),
+    )
+    .unwrap();
+    // QuakeWorld's server plays deathmatch unless told otherwise (`deathmatch` is 1 in
+    // `sv_main.c`), where a monster is no foe (AGPLAY-4.10).
+    host.call("console", &json!({ "command": "deathmatch 0" }));
+    host.call("console", &json!({ "command": format!("map {name}") }));
+    super::advanced_state(&mut host, 72);
+    host
+}
+
+/// `goto` with `params` in `host`, the graph waited for: its answer, checked against its
+/// schema, and the player's origin and `waterlevel` after each frame.
+fn walked(host: &mut Host, params: &Value) -> (Value, Vec<([f32; 3], f32)>) {
+    walked_with(host, params, |_| {})
+}
+
+/// [`walked`], with `each` run on `host` after each frame the walk has not ended on.
+fn walked_with(
+    host: &mut Host,
+    params: &Value,
+    mut each: impl FnMut(&mut Host),
+) -> (Value, Vec<([f32; 3], f32)>) {
+    let id = Id::Number(7000);
+    let asked = host.world.game.call(&id, "goto", params);
+    assert!(matches!(asked, Answer::Later), "{params}");
+    // AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered.
+    assert!(host.world.game.answer_pending(), "{params}");
+    host.world.game.wait_for_bot_graph();
+    let mut origins = Vec::new();
+    while origins.len() < 2000 {
+        host.frame();
+        origins.push((host.origin(), host.float("waterlevel")));
+        let responses = host.world.game.take_responses();
+        if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
+            let ended = outcome.unwrap();
+            check_schema("goto.result", &ended).unwrap();
+            assert!(!host.world.game.answer_pending(), "{ended}");
+            return (ended, origins);
+        }
+        each(host);
+    }
+    panic!("goto was never answered");
+}
+
+/// An entity of `classname` spawned at `origin` in `host`, and its edict.
+pub(super) fn spawned(host: &mut Host, classname: &str, origin: [f32; 3]) -> u64 {
+    let [x, y, z] = origin;
+    let keyvalues = json!([{ "key": "origin", "value": format!("{x} {y} {z}") }]);
+    let params = json!({ "classname": classname, "keyvalues": keyvalues });
+    let (result, _) = host.call("entity/spawn", &params);
+    result["edict"].as_u64().unwrap()
+}
+
+/// Frames enough for a spawned edict to reach the client, which QuakeWorld's server sends
+/// fewer packets than the host runs frames.
+pub(super) const SENDS: u32 = 10;
+
+/// Edict `edict` listed by a digest of `host` once the client has been sent it and the graph
+/// a view is made of waited for, so a walk may go to it (AGPLAY-4.13).
+fn listed(host: &mut Host, edict: u64) {
+    let (ended, _) = host.call("advance", &json!({ "frames": SENDS }));
+    assert_eq!(ended["end"], "done", "{ended}");
+    let state = super::view::state(host, Some(4096.0));
+    let entities = state["entities"].as_array().unwrap();
+    assert!(
+        entities.iter().any(|entity| entity["edict"] == edict),
+        "edict {edict} is not in sight: {state}"
+    );
+}
+
+/// The distance from `a` to `b`.
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f32>()
+        .sqrt()
+}
+
+// spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
+// spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
+// spec AGPLAY-4.9, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
+// across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
+// buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
+// game paused, in Quake, QuakeWorld and Hexen II
+#[test]
+fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (ended, origins) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let frames = ended["frames"].as_u64().unwrap();
+        assert!(
+            (frames..=frames + 1).contains(&(origins.len() as u64)),
+            "{game:?}: {frames} frames ran in {} host frames",
+            origins.len()
+        );
+        assert!(ended["time"].is_number() && ended["state"]["player"] == "alive");
+        let deepest = origins.iter().map(|o| o.1).fold(0.0, f32::max);
+        assert!(deepest >= SWIMMING, "{game:?}: it never swam: {deepest}");
+        let [x, _, z] = host.origin();
+        assert!(x > 1100.0 && z > 150.0, "{game:?}: {:?}", host.origin());
+        assert!(host.world.game.paused(), "{game:?}");
+        assert!(
+            origins
+                .iter()
+                .all(|(o, _)| o[0] < 0.0 || o[0] > 96.0 || o[2] > -64.0),
+            "{game:?}: it fell into the pit"
+        );
+        assert_eq!(
+            host.float("pogo"),
+            0.0,
+            "{game:?}: jump held while not let go"
+        );
+    }
+}
+
+// spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it
+// lands, and no move reaches the game with jump held while FL_JUMPRELEASED is clear, though in
+// QuakeWorld the client sends fewer moves than the host runs frames, in Quake and QuakeWorld
+#[test]
+fn the_player_jumps_pit_after_pit() {
+    // Hexen II's jump carries the player past the end of a floor 128 long.
+    for spec in COURSES
+        .into_iter()
+        .filter(|spec| spec.game != GameKind::Hexen2)
+    {
+        let game = spec.game;
+        let mut host = on_map(spec, "leaps", &leaps());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [960.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(
+            origins.iter().all(|(o, _)| o[2] > -64.0),
+            "{game:?}: it fell into a pit"
+        );
+        assert_eq!(
+            host.float("pogo"),
+            0.0,
+            "{game:?}: jump held while not let go"
+        );
+    }
+}
+
+// spec AGPLAY-4.17, AGPLAY-4.9, AGPLAY-4.10: an edict is walked toward where a player stands on
+// it until the player touches it, and a second walk takes the graph the first made without
+// waiting, in each game
+#[test]
+fn the_player_walks_to_an_edict() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let item = spawned(&mut host, "item_thing", [1216.0, 64.0, 129.0]);
+        listed(&mut host, item);
+        let (ended, _) = walked(&mut host, &json!({ "edict": item }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let place = [1216.0, 64.0, 129.0 + 1.0 + 24.0];
+        assert!(
+            distance(host.origin(), place) < TOUCHING,
+            "{game:?}: {:?}",
+            host.origin()
+        );
+        let (back, _) = host.call("goto", &json!({ "point": [800.0, 0.0, 24.0] }));
+        assert_eq!(back["end"], "arrived", "{game:?}: {back}");
+    }
+}
+
+// spec AGPLAY-4.9, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// any place, a slab across the corridor, is walked to until the player touches its box
+#[test]
+fn the_player_walks_to_a_wide_edict() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let slab = spawned(&mut host, "slab", [-200.0, 0.0, 0.0]);
+        listed(&mut host, slab);
+        let (ended, _) = walked(&mut host, &json!({ "edict": slab }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, _, _] = host.origin();
+        assert!(
+            (-330.0..-296.0).contains(&x),
+            "{game:?}: {:?}",
+            host.origin()
+        );
+    }
+}
+
+// spec AGPLAY-4.13: a walk to an edict no digest has listed is refused with -32602 before any
+// frame, taken once a state lists it, refused again after a checkpoint from before it was listed
+// is put back and after the level loads again, in each game
+#[test]
+fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        let refused = |host: &mut Host| {
+            let id = Id::Number(7002);
+            let asked = host.world.game.call(&id, "goto", &json!({ "edict": item }));
+            let Answer::Now(Err(refused)) = asked else {
+                panic!("{game:?}: a walk to an unseen edict was not refused");
+            };
+            assert_eq!(refused.code, ErrorCode::InvalidParams, "{game:?}");
+        };
+        refused(&mut host);
+        host.call("checkpoint", &json!({ "name": "unseen" }));
+        listed(&mut host, item);
+        let (ended, _) = walked(&mut host, &json!({ "edict": item }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        host.call("restore", &json!({ "name": "unseen" }));
+        refused(&mut host);
+        listed(&mut host, item);
+        host.call("console", &json!({ "command": "map course" }));
+        super::advanced_state(&mut host, 72);
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        let id = Id::Number(7003);
+        let asked = host.world.game.call(&id, "goto", &json!({ "edict": item }));
+        let Answer::Now(Err(refused)) = asked else {
+            panic!("{game:?}: a walk to an edict listed before the load was taken");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams, "{game:?}");
+    }
+}
+
+/// How far a player's origin is from where it would stand on a 32-unit item it touches: their
+/// half widths, 16 each, and the unit each box is widened by, with room for a stride.
+const TOUCHING: f32 = 48.0;
+
+// spec AGPLAY-4.8: where a walk was stuck, a wall across the only corridor, every move through it
+// stays out of the routes, while the way back is open and after a walk to a point before it
+// arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
+// each game
+#[test]
+fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        spawned(&mut host, "wall", [224.0, 0.0, 1.0]);
+        let far = json!({ "point": FAR });
+        let ends = |host: &mut Host, params: &Value| walked(host, params).0["end"].clone();
+        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+        let back = json!({ "point": [128.0, -64.0, 24.0] });
+        assert_eq!(ends(&mut host, &back), "arrived", "{game:?}");
+        assert_eq!(ends(&mut host, &far), "no_route", "{game:?}");
+        let item = spawned(&mut host, "item_thing", [160.0, 64.0, 1.0]);
+        listed(&mut host, item);
+        assert_eq!(
+            ends(&mut host, &json!({ "edict": item })),
+            "arrived",
+            "{game:?}"
+        );
+        assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+    }
+}
+
+/// The end of a walk to the far point in a host of `spec` set up by `prepare`.
+fn ended_as(spec: HostSpec, prepare: fn(&mut Host), params: &Value) -> Value {
+    let mut host = on_course(spec);
+    prepare(&mut host);
+    walked(&mut host, params).0
+}
+
+/// An end of a walk, what sets it up and the walk's parameters.
+type Ending = (&'static str, fn(&mut Host), Value);
+
+// spec AGPLAY-4.10: a walk ends with `done` once its frames ran, `damage` when the client reads a
+// svc_damage, `foe` when a monster in the pit, hidden by the start's floor, comes into sight,
+// `level_change` when a level loads and `stuck` when the player moves less than 32 units in two
+// seconds, in each game
+#[test]
+fn a_walk_ends_on_the_first_of_its_ends() {
+    let far = json!({ "point": FAR });
+    let cases: [Ending; 5] = [
+        ("done", |_| {}, json!({ "point": FAR, "frames": 10 })),
+        (
+            "damage",
+            |host| {
+                spawned(host, "pain", [-128.0, 0.0, 24.0]);
+            },
+            far.clone(),
+        ),
+        (
+            "foe",
+            |host| {
+                spawned(host, "monster_thing", PIT);
+            },
+            far.clone(),
+        ),
+        (
+            "level_change",
+            |host| {
+                spawned(host, "changer", [-448.0, 0.0, 64.0]);
+            },
+            far.clone(),
+        ),
+        (
+            "stuck",
+            |host| {
+                spawned(host, "wall", [224.0, 0.0, 1.0]);
+            },
+            far,
+        ),
+    ];
+    for spec in COURSES {
+        for (end, prepare, params) in &cases {
+            let ended = ended_as(spec, *prepare, params);
+            assert_eq!(ended["end"], *end, "{:?}: {ended}", spec.game);
+        }
+    }
+}
+
+// spec AGPLAY-4.14: a monster spawned in the pit as the player leaps it comes into sight in
+// the air, and the walk ends `foe` once the player has landed on the far side, not over the
+// pit, in each game
+#[test]
+fn a_walk_ends_once_the_player_lands() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let mut foe = None;
+        let (ended, _) = walked_with(&mut host, &json!({ "point": FAR }), |host| {
+            let [x, _, z] = host.origin();
+            if foe.is_none() && x > 0.0 && z > 40.0 {
+                foe = Some(spawned(host, "monster_thing", PIT));
+            }
+        });
+        assert!(foe.is_some(), "{game:?}: the player never leapt: {ended}");
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        assert_eq!(ended["state"]["on_ground"], true, "{game:?}: {ended}");
+        let x = ended["state"]["origin"][0].as_f64().unwrap();
+        assert!(x > 96.0, "{game:?}: it ended over the pit: {ended}");
+    }
+}
+
+// spec AGPLAY-4.14: a walk whose frames run out with the player still in the air after the
+// monster spawned in the pit came into sight ends `foe`, not `done`, in each game
+#[test]
+fn a_walk_out_of_frames_in_the_air_ends_with_the_end_kept() {
+    let leapt = |host: &mut Host, frames: &mut u32, foe: &mut bool| {
+        *frames += 1;
+        let [x, _, z] = host.origin();
+        if !*foe && x > 0.0 && z > 40.0 {
+            spawned(host, "monster_thing", PIT);
+            *foe = true;
+        }
+    };
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (mut frames, mut foe) = (0, false);
+        let mut at_spawn = None;
+        walked_with(&mut host, &json!({ "point": FAR }), |host| {
+            leapt(host, &mut frames, &mut foe);
+            if foe && at_spawn.is_none() {
+                at_spawn = Some(frames);
+            }
+        });
+        let asked = at_spawn.unwrap() + SENDS;
+        let mut host = on_course(spec);
+        let (mut frames, mut foe) = (0, false);
+        let (ended, _) = walked_with(
+            &mut host,
+            &json!({ "point": FAR, "frames": asked }),
+            |host| leapt(host, &mut frames, &mut foe),
+        );
+        assert_eq!(ended["frames"], asked, "{game:?}: {ended}");
+        assert_eq!(ended["state"]["on_ground"], false, "{game:?}: {ended}");
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.16: a player swimming in the pool, 31 above the graph's place under the water,
+// dives to it, holding `movedown`, rather than taking it from where it swims, in each game
+#[test]
+fn a_walk_dives_to_a_place_under_water() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let swimming = json!({ "origin": [576.0, 64.0, -30.0], "angles": [0, 0, 0] });
+        host.call("player/spawn_at", &swimming);
+        host.call("advance", &json!({ "frames": SENDS }));
+        let (ended, _) = walked(&mut host, &json!({ "point": [576.0, 64.0, -61.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let z = ended["state"]["origin"][2].as_f64().unwrap();
+        assert!(z < -43.0, "{game:?}: it stayed up at {z}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.15: a player falling into the pit walks from where it lands, the pit's
+// bottom, so a walk back to the start, which no route leads out of the pit to, has none, though
+// the start's floor is nearer the player as it falls than the pit's bottom, in each game
+#[test]
+fn a_walk_starts_where_a_falling_player_lands() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let over = json!({ "origin": [48.0, 0.0, 120.0], "angles": [0, 0, 0] });
+        host.call("player/spawn_at", &over);
+        host.call("advance", &json!({ "frames": SENDS }));
+        assert!(host.origin()[2] > 64.0, "{game:?}: the player landed");
+        let (ended, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.10: a foe a digest has listed ends a walk as it comes back into sight only
+// within AGPLAY_KNOWN_FOE_NEAR: the monster in the pit is listed while the player stands beside
+// it, and once the player is back at the start, where the floor hides it, the walk past it ends
+// on it as the pit's edge shows it, near, in each game
+#[test]
+fn a_foe_listed_before_ends_a_walk_as_it_comes_back_near() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let foe = spawned(&mut host, "monster_thing", PIT);
+        let to = |host: &mut Host, origin: [f32; 3]| {
+            let at = json!({ "origin": origin, "angles": [0, 0, 0] });
+            host.call("player/spawn_at", &at);
+            host.call("advance", &json!({ "frames": SENDS }));
+        };
+        to(&mut host, [16.0, 64.0, -168.0]);
+        let beside = super::view::state(&mut host, None);
+        assert_eq!(
+            beside["view"]["foes"][0]["edict"], foe,
+            "{game:?}: {beside}"
+        );
+        to(&mut host, [-448.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        let near = ended["state"]["view"]["foes"][0]["distance"]
+            .as_f64()
+            .unwrap();
+        assert!(near <= KNOWN_FOE_NEAR, "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-3.10: a walk ends with `death` when the player dies with no damage sent, and
+// with `level_end` when the level's end shows, the player having walked on toward the far point
+// until then, in each game
+#[test]
+fn a_walk_ends_when_the_player_stops_playing() {
+    let cases: [Ending; 2] = [
+        (
+            "death",
+            |host| {
+                spawned(host, "doom", [-448.0, 0.0, 64.0]);
+            },
+            json!({ "point": FAR }),
+        ),
+        (
+            "level_end",
+            |host| {
+                spawned(host, "ender", [-448.0, 0.0, 64.0]);
+            },
+            json!({ "point": FAR }),
+        ),
+    ];
+    for spec in COURSES {
+        for (end, prepare, params) in &cases {
+            let mut host = on_course(spec);
+            prepare(&mut host);
+            let (ended, origins) = walked(&mut host, params);
+            assert_eq!(ended["end"], *end, "{:?}: {ended}", spec.game);
+            assert!(
+                ended["frames"].as_u64().unwrap() > 1,
+                "{:?}: {ended}",
+                spec.game
+            );
+            assert!(
+                origins.len() < 72,
+                "{:?}: ran on {}",
+                spec.game,
+                origins.len()
+            );
+            assert!(ended["route"].is_object(), "{:?}: {ended}", spec.game);
+        }
+    }
+}
+
+// spec AGPLAY-4.10: a foe in sight when the walk begins, far off, does not end it until it comes
+// within AGPLAY_KNOWN_FOE_NEAR: the walk toward the far point goes on to the monster in its way
+// and ends on it there, at that distance and not before, in each game
+#[test]
+fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
+    // How far a walk goes in two frames, at 320 units a second and 72 frames a second:
+    // QuakeWorld's server sends its client a foe's place every other frame or so.
+    const FRAME_STRIDE: f64 = 10.0;
+    for spec in COURSES {
+        let mut host = on_course(spec);
+        let foe = spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        // AGPLAY-5.5: in sight once the client has been sent it.
+        host.call("advance", &json!({ "frames": SENDS }));
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        let foes = &ended["state"]["view"]["foes"];
+        assert_eq!(foes[0]["edict"], foe, "{:?}: {ended}", spec.game);
+        assert_eq!(ended["end"], "foe", "{:?}: {ended}", spec.game);
+        let near = foes[0]["distance"].as_f64().unwrap();
+        assert!(
+            (KNOWN_FOE_NEAR - FRAME_STRIDE..=KNOWN_FOE_NEAR).contains(&near),
+            "{:?}: {ended}",
+            spec.game
+        );
+    }
+}
+
+// spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
+// distance from where it started, and how far from the place it ended: near once arrived, far
+// once stopped by a monster in the way coming near; one with no route gives none, in each game
+#[test]
+fn a_walk_says_how_long_its_route_was_and_how_near_it_got() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let start = host.origin();
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        let route = &ended["route"];
+        let number = |key: &str| route[key].as_f64().unwrap() as f32;
+        let straight = start
+            .iter()
+            .zip(FAR)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f32>()
+            .sqrt();
+        assert!(
+            (number("straight") - straight).abs() < 0.5,
+            "{game:?}: {ended}"
+        );
+        assert!(number("length") >= straight, "{game:?}: {ended}");
+        assert!(number("left") < 64.0, "{game:?}: {ended}");
+        let mut host = on_course(spec);
+        spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        host.call("advance", &json!({ "frames": SENDS }));
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        assert!(
+            ended["route"]["left"].as_f64().unwrap() > 512.0,
+            "{game:?}: {ended}"
+        );
+        // Far outside the level, with no place of the graph near it.
+        let (ended, _) = walked(&mut host, &json!({ "point": [4096.0, 4096.0, 4096.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        assert!(ended.get("route").is_none(), "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.10: damage read on the frame a foe comes into sight ends the walk with `damage`,
+// in Quake and Hexen II; QuakeWorld's client reads the damage some frames after the server
+// deals it, from the server's next packet to it, so the two never hold on one frame there
+#[test]
+fn damage_comes_before_a_foe_seen_on_the_same_frame() {
+    for spec in COURSES {
+        match spec.game {
+            GameKind::Quake | GameKind::Hexen2 => {}
+            GameKind::QuakeWorld => continue,
+        }
+        let ended = ended_as(
+            spec,
+            |host| {
+                spawned(host, "ambush", [-128.0, 0.0, 24.0]);
+            },
+            &json!({ "point": FAR }),
+        );
+        assert_eq!(ended["end"], "damage", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec AGPLAY-4.9: a graph a walk made is made again from the next compiled map the level
+// runs, as map/swap gives it: with the lift gone, no route leads to the high floor, in each game
+#[test]
+fn the_graph_is_made_again_from_the_next_map() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (ended, _) = walked(&mut host, &json!({ "point": [160.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let mut no_lift = course();
+        no_lift
+            .entities
+            .retain(|entity| entity.value(b"classname") != Some(b"func_plat".as_slice()));
+        host.world.game.set_map_bsp(compiled(game, &no_lift));
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.9: a map given while the graph is made is made again, so the walk routes on
+// it; spec AGPLAY-4.10: a level loaded while the graph is made ends the walk after no frame with
+// `level_change`, in each game
+#[test]
+fn a_walk_waiting_for_its_graph_follows_the_level() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let asked = host
+            .world
+            .game
+            .call(&Id::Number(1), "goto", &json!({ "point": FAR }));
+        assert!(matches!(asked, Answer::Later));
+        let mut no_lift = course();
+        no_lift
+            .entities
+            .retain(|entity| entity.value(b"classname") != Some(b"func_plat".as_slice()));
+        host.world.game.set_map_bsp(compiled(game, &no_lift));
+        host.world.game.wait_for_bot_graph();
+        host.frame();
+        let responses = host.world.game.take_responses();
+        let ended = responses[0].1.as_ref().unwrap();
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+
+        let mut host = on_course(spec);
+        let asked = host
+            .world
+            .game
+            .call(&Id::Number(2), "goto", &json!({ "point": FAR }));
+        assert!(matches!(asked, Answer::Later));
+        host.call("console", &json!({ "command": "map course" }));
+        let ended = (0..72)
+            .find_map(|_| {
+                host.frame();
+                host.world.game.take_responses().into_iter().next()
+            })
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(ended["end"], "level_change", "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0);
+    }
+}
+
+// spec AGPLAY-4.16, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
+// runs no frame and lets go the buttons held before it, in each game
+#[test]
+fn a_walk_at_its_place_already_runs_no_frame() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        host.call("input", &json!({ "buttons": ["forward"] }));
+        let at = host.origin();
+        let (ended, _) = walked(&mut host, &json!({ "point": at }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0);
+        host.call("advance", &json!({ "frames": 36 }));
+        assert!(
+            distance(at, host.origin()) < 1.0,
+            "{game:?}: forward was still held"
+        );
+    }
+}
+
+// spec AGPLAY-4.9: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
+// from where the player stands to it, `goto` is answered after no frame with `no_route`;
+// spec AGPLAY-4.10: every button is let go as a walk ends, in each game
+#[test]
+fn a_walk_with_no_route_runs_no_frame() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (ended, _) = walked(&mut host, &json!({ "point": [-448.0, 0.0, 300.0] }));
+        assert_eq!(
+            ended["end"], "no_route",
+            "{game:?}: high in the air: {ended}"
+        );
+        let (ended, _) = walked(&mut host, &json!({ "point": PIT }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let (rested, _) = host.call("advance", &json!({ "frames": 144 }));
+        let before = host.origin();
+        host.call("advance", &json!({ "frames": 72 }));
+        assert!(
+            distance(before, host.origin()) < 1.0,
+            "{game:?}: a button was still held: {rested}"
+        );
+        let (ended, origins) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        assert_eq!(ended["frames"], 0);
+        assert!(origins.len() <= 1, "{game:?}");
+    }
+}
+
+// spec AGPLAY-4.9: a point past a wall, though places of the start's room are within
+// AGPLAY_PLACE_REACH of it, has no place in line with it, so `goto` is answered after no frame
+// with `no_route`, while a point on the start's side of the wall is walked to, in each game
+#[test]
+fn a_place_behind_a_wall_is_not_gone_to() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "halves", &halves());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [20.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        assert!(origins.len() <= 1, "{game:?}");
+        let (ended, _) = walked(&mut host, &json!({ "point": [-24.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walk to a chasm as wide as the graph leaps jumps it from the place at its
+// edge, not before it, and clears it, in each game
+#[test]
+fn a_wide_chasm_is_leapt_from_its_edge() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "chasm", &chasm());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, 224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell into the chasm: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker going to a point off the end of a beam as wide as a place's footing
+// keeps to the line of the route along it and crosses it without falling, in each game
+#[test]
+fn a_narrow_beam_is_walked_along_its_line() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "beamed", &beamed(192.0));
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, -224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell off the beam: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker jumps for a ledge only where the graph's move climbs more than a step:
+// up a ramp, where a place ahead is more than a step above it, it runs on the slope, in each game
+#[test]
+fn a_ramp_is_run_up_not_jumped() {
+    // How far above the slope a runner's origin rises at most, over the FEET it stands at, while
+    // it is over the slope; past the top, its speed carries it up off the plateau a moment, as
+    // the engine moves a runner off a slope, jump or none.
+    const OVER_THE_SLOPE: f32 = 16.0;
+    // Half the player's box across: it stands on the slope under the front of its box.
+    const HALF: f32 = 16.0;
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "ramped", &ramped());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [560.0, 0.0, 216.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        for ([x, _, z], _) in origins.into_iter().filter(|([x, _, _], _)| *x < RAMP_END) {
+            let slope = (x + HALF).clamp(0.0, RAMP_END) * RAMP_SLOPE + 24.0;
+            assert!(
+                z <= slope + OVER_THE_SLOPE,
+                "{game:?}: {z} over {slope} at x {x}"
+            );
+        }
+    }
+}
+
+// spec BOT-4.8: a walker that leaps from a beam's side to the far floor and lands past the
+// leap's place walks on, rather than turning back for the place into the pit, in each game
+#[test]
+fn a_leap_landed_past_its_place_walks_on() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "beamed", &beamed(128.0));
+        let (ended, origins) = walked(&mut host, &json!({ "point": [448.0, -224.0, 24.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -40.0, "{game:?}: it fell into the pit: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+/// The highest ledge the graph takes a jump to reach in `game` (`playable::JUMP`,
+/// `playable::QW_JUMP`).
+const fn highest_jump(game: GameKind) -> f32 {
+    match game {
+        GameKind::QuakeWorld => QW_JUMP,
+        GameKind::Quake | GameKind::Hexen2 => JUMP,
+    }
+}
+
+// spec BOT-4.8: a walk climbs a ledge as high as the graph takes a jump to reach with a jump,
+// and has no route onto one a unit higher, in each game
+#[test]
+fn a_walk_jumps_onto_the_highest_ledge() {
+    for spec in COURSES {
+        let game = spec.game;
+        let highest = highest_jump(game);
+        for (height, end) in [(highest, "arrived"), (highest + 1.0, "no_route")] {
+            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
+            let point = json!({ "point": [200.0, 0.0, height + 24.0] });
+            let (ended, _) = walked(&mut host, &point);
+            assert_eq!(ended["end"], end, "{game:?}, {height} high: {ended}");
+        }
+    }
+}
+
+// No spec statement: L-77, a player running into a ledge with jump held gets onto one as high as
+// the graph takes a jump to reach, and not onto one a unit higher, in each game: the measure of
+// `playable::QW_JUMP` for QuakeWorld's own `JumpButton`
+#[test]
+fn a_jump_reaches_the_graphs_jump_and_no_higher() {
+    for spec in COURSES {
+        let game = spec.game;
+        let highest = highest_jump(game);
+        for (height, onto) in [(highest, true), (highest + 1.0, false)] {
+            let mut host = on_map(spec, "ledged", &ledged(f64::from(height)));
+            let at = json!({ "origin": [-40.0, 0.0, 24.0], "angles": [0, 0, 0] });
+            host.call("player/spawn_at", &at);
+            host.call("advance", &json!({ "frames": SENDS }));
+            host.call("input", &json!({ "buttons": ["forward"] }));
+            host.call("advance", &json!({ "frames": 5 }));
+            host.call("input", &json!({ "buttons": ["forward", "jump"] }));
+            host.call("advance", &json!({ "frames": 150 }));
+            let [x, _, _] = host.origin();
+            assert_eq!(x > 0.0, onto, "{game:?}: a ledge {height} high");
+        }
+    }
+}
+
+// spec AGPLAY-4.17: a second walk or an advance while a walk runs, and a walk while a checkpoint
+// waits, are refused with -32602; spec AGPLAY-3.8: so is a checkpoint while a walk waits for its
+// graph, in each game
+#[test]
+fn a_walk_is_refused_while_another_runs() {
+    for spec in COURSES {
+        let mut host = on_course(spec);
+        let game = &mut host.world.game;
+        assert!(matches!(
+            game.call(&Id::Number(1), "goto", &json!({ "point": FAR })),
+            Answer::Later
+        ));
+        for (method, params) in [
+            ("goto", json!({ "point": FAR })),
+            ("advance", json!({ "frames": 1 })),
+        ] {
+            let Answer::Now(Err(refused)) = game.call(&Id::Number(2), method, &params) else {
+                panic!("{method} was not refused");
+            };
+            assert_eq!(refused.code, ErrorCode::InvalidParams, "{method}");
+        }
+        let Answer::Now(Err(refused)) =
+            game.call(&Id::Number(5), "checkpoint", &json!({ "name": "a" }))
+        else {
+            panic!("checkpoint was not refused while a walk waits for its graph");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams);
+        let mut copying = on_course(spec);
+        let game = &mut copying.world.game;
+        assert!(matches!(
+            game.call(&Id::Number(3), "checkpoint", &json!({ "name": "a" })),
+            Answer::Later
+        ));
+        let Answer::Now(Err(refused)) = game.call(&Id::Number(4), "goto", &json!({ "point": FAR }))
+        else {
+            panic!("goto was not refused while a copy waits");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams);
+    }
+}

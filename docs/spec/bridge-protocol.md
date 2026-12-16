@@ -95,24 +95,29 @@ is required."
   (AGPLAY-4); replaced by BRIDGE-2.18.
 - **BRIDGE-2.17** **Withdrawn** 2026-12-14: the version this document describes is `1.8`; replaced
   by BRIDGE-2.19.
-- **BRIDGE-2.18** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
+- **BRIDGE-2.18** **Withdrawn** 2026-12-15: the capability-flagged walk was named `go_to`; replaced
+  by BRIDGE-2.20.
+- **BRIDGE-2.20** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
   every command but `initialize`, `shutdown` and `inspect`, so a host built without reload
   (P3-03), debugging (P3-04), an ENG-14 command or an agent's play (AGPLAY-1 to AGPLAY-4) says so:
   `reload`, `breakpoint/set`, `breakpoint/clear`, `step`, `console`, `pause`, `resume`,
   `field/set`, `pick`, `entity/spawn`, `entity/remove`, `entity/edit`, `player/spawn_at`,
   `screenshot`, `evaluate`, `window/place`, `map/swap`, `input`, `advance`, `state`,
-  `checkpoint`, `restore` and `go_to`. A command whose flag is absent or `false` is answered with
+  `checkpoint`, `restore` and `goto`. A command whose flag is absent or `false` is answered with
   `-32005` (unsupported); the client shows it disabled.
-- **BRIDGE-2.19** A protocol version is `major.minor` in decimal. The host accepts a client whose
+- **BRIDGE-2.19** **Withdrawn** 2026-12-15: `1.8` added the walk as `go_to`; replaced by
+  BRIDGE-2.21.
+- **BRIDGE-2.21** A protocol version is `major.minor` in decimal. The host accepts a client whose
   `major` is its own and answers with its own version; a different `major` is answered with
   `-32001` (incompatible version) and the host closes the connection. A client reading a higher
   `minor` than it knows proceeds; it ignores what it does not know (BRIDGE-6). This document
-  describes version `1.8`: `1.1` added `window/place` (BRIDGE-6.3), `1.2` spawns an entity in play
+  describes version `2.0`: `1.1` added `window/place` (BRIDGE-6.3), `1.2` spawns an entity in play
   as at the map's load (BRIDGE-4.12), `1.3` added `map/swap` (BRIDGE-4.14), `1.4` gave
   `player/spawn_at` its `room` member and its result's `origin` (BRIDGE-4.19), `1.5` added
   `input` and `advance` (AGPLAY-1), `1.6` added `state` and the state digest in `advance`'s
   result (AGPLAY-2), `1.7` added `advance`'s `until`, `checkpoint` and `restore` (AGPLAY-3)
-  and `1.8` added `go_to` (AGPLAY-4).
+  `1.8` added the walk as `go_to` (AGPLAY-4), and `2.0` renamed it `goto` (AGPLAY-4.17) and gave
+  it `wading` (AGPLAY-4.11), so a `1.8` client, which asks for `go_to`, is refused.
 
 ## BRIDGE-3 Events
 
@@ -240,10 +245,10 @@ A command is a request from the client, answered with a result on success or an 
   | swap map | `map/swap` | yes | puts a new build of the running map's BSP in place of the old, keeping every edict and global, each brush entity of the map given its model in the new build (BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.17, BRIDGE-4.18, MAP-14) |
 | hold buttons, turn | `input` | yes | holds the player's buttons as their keys' `+` and `-` commands do, turns the view, and sends an impulse or Hexen II's inventory key (AGPLAY-1.1 to AGPLAY-1.4) |
 | advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, until one of its `until` conditions holds, and answers once they have run, with the state digest (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2, AGPLAY-3.1) |
-| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is and the entities near it (AGPLAY-2) |
+| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is, the entities near it (AGPLAY-2) and what the player sees (AGPLAY-5) |
 | keep a checkpoint | `checkpoint` | yes | keeps a named copy of the running game, its world, its clients and their links, until the game stops (AGPLAY-3.5) |
 | restore a checkpoint | `restore` | yes | puts a named copy back in place of the running game, paused, and answers with the state digest (AGPLAY-3.6) |
-| walk to a place | `go_to` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4.1 to AGPLAY-4.5) |
+| walk to a place | `goto` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4) |
 
 - **BRIDGE-4.10** `window/place` takes the window's outer frame as `x`, `y`, `width` and
   `height` in the desktop's logical points, from the top left of the main display, and

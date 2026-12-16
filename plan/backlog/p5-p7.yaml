@@ -6445,7 +6445,7 @@ groups:
 
       The walk holds the player's own buttons, as L-199's input does, so it reaches the server through each game's client and networking; it never moves the player itself.
     deliverable:
-    - '`game.go_to`: a point or an entity; the player walks the bots'' route to it by holding its buttons, and stops when it arrives, when no route leads there, when it is stuck, when it takes damage or a foe comes into sight, or after a frame limit; the answer says which, with the state digest'
+    - '`game.goto`: a point or an entity; the player walks the bots'' route to it by holding its buttons, and stops when it arrives, when no route leads there, when it is stuck, when it takes damage or a foe comes into sight, or after a frame limit; the answer says which, with the state digest'
     - 'the steering shared with the bots, not copied (qs-bots)'
     - 'docs/spec/agent-play.md, section AGPLAY-4, with tests citing it'
     acceptance:
@@ -6454,7 +6454,7 @@ groups:
     verify:
     - cargo nextest run -p qs-bots -p qs-game -p qs-workbench
   - key: L-203
-    title: An agent finishes a level in every game, then one it built, without dying
+    title: An agent plays a level by discovery and records what it finds
     labels:
     - L6-agent
     - area:agent
@@ -6470,16 +6470,164 @@ groups:
     summary: |
       Asked for by Justin on 2026-12-13: play testing rounds should get as far as a player does. Round 6 started the game in every game but could not move in it, so movement, fighting, doors, triggers and level exits were never played.
 
-      The CI part drives the tools with a script, not a model (no live evals); the agent runs are recorded results of a play test round.
+      The agent plays: it decides every move from what the player sees, over MCP, in a session (Justin, 2026-12-14). Nothing plays a level in CI, which stays fast; the game commands it uses are tested in their crates, and its runs are recorded results of a play test round.
+
+      This issue gives the agent what a player sees and plays the first level, hip1m1, to its exit, fixing what that run found. The other games' levels, the deathmatches and the built levels are L-204 to L-207; what the runs found and this issue did not fix is L-208 to L-210 (Justin, 2026-12-15: one issue for each thing left, so it can be counted).
     deliverable:
-    - 'a cross-crate test (crates/qs-tests/tests/it/) that drives `game.go_to`, `game.act` and `until` with a script through the first level of LibreQuake and of a generated level in Quake, QuakeWorld and Hexen II, to the level''s end with the player alive'
-    - 'docs/agents/play-testing.md: how a play test round drives the game over MCP, what each answer means, and what is recorded'
-    - 'recorded results of an agent''s runs in a play test round, in docs/play-tests/'
+    - 'what the player sees in `game.state`, so an agent plays by discovery (Justin, 2026-12-14): a `view` in the state digest listing the places on the bots'' route the player can see from its eye, each marked visited or not, and the teleport and liquid surfaces in sight; spec AGPLAY-5 in docs/spec/agent-play.md, qs-game, the bridge''s schema'
+    - '`game.state` lists only the entities the player could see (AGPLAY-2.9), so the digest tells an agent no more than a player knows'
+    - 'docs/agents/play-testing.md: how a play test round drives the game over MCP by discovery, what each answer means, and what is recorded'
+    - 'a recorded result of an agent''s run of hip1m1 in a play test round, in docs/play-tests/, with every finding fixed with a test, checked and found not a bug, or filed as its own issue'
     acceptance:
-    - 'The cross-crate test passes in cargo xtask ci for Quake, QuakeWorld and Hexen II'
-    - 'Recorded result: an agent finishes the first level of the original game (e1m1), the rerelease, each mission pack (hip1m1, r1m1), LibreQuake, Arcane Dimensions, Copper and progs_dump, each on its own engine settings, and Hexen II''s first level and Portal of Praevus'' (keep1), each to its exit'
-    - 'Recorded result: in QuakeWorld and in Team Fortress, which have no single player level, the agent plays a deathmatch with bots and reaches the frag limit'
-    - 'Recorded result: in a new Quake, QuakeWorld and Hexen II project, the agent builds a level from an empty map with the map tools (rooms, a door and its key, monsters, an exit), `map.playability` finds it can be finished, and the agent plays it from start to exit without the player dying'
+    - 'The view and the entities of `game.state` hold only what is in sight from the player''s eye, tested in qs-game in Quake, QuakeWorld and Hexen II'
+    - 'Recorded result: an agent finishes hip1m1 (Scourge of Armagon) to its exit, by discovery'
+    - 'Each finding of the record is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
     verify:
-    - cargo nextest run -p qs-tests
+    - cargo nextest run -p qs-game -p qs-bots -p qs-map-gen
+    - the recorded result in docs/play-tests/
+  - key: L-204
+    title: An agent finishes the first level of every Quake codebase by discovery
+    labels:
+    - L6-agent
+    - area:agent
+    - type:test
+    size: L
+    reqs:
+    - AGT-11
+    depends:
+    - L-203
+    summary: |
+      Split from L-203 on 2026-12-15, which played hip1m1 to its exit. The agent plays each level over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue. r1m1 was started in the 2026-12-14 round (findings 38 to 48). e1m1 is played last: its layout is known from earlier rounds, so its run says so.
+    deliverable:
+    - 'recorded results in docs/play-tests/ of an agent''s runs of r1m1 (Dissolution of Eternity), the rerelease''s first level, LibreQuake''s first level, Arcane Dimensions'', Copper''s and progs_dump''s, and e1m1, each on its own engine settings'
+    acceptance:
+    - 'Recorded result: an agent finishes each of the seven levels to its exit, by discovery, each on its own engine settings'
+    - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
+    verify:
     - the recorded results in docs/play-tests/
+  - key: L-205
+    title: An agent finishes Hexen II's first level and keep1 by discovery
+    labels:
+    - L6-agent
+    - area:agent
+    - type:test
+    size: M
+    reqs:
+    - AGT-11
+    depends:
+    - L-203
+    summary: |
+      Split from L-203 on 2026-12-15. The agent plays Hexen II's first level and Portal of Praevus' first level (keep1) over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue.
+    deliverable:
+    - 'recorded results in docs/play-tests/ of an agent''s runs of Hexen II''s first level and keep1'
+    acceptance:
+    - 'Recorded result: an agent finishes Hexen II''s first level and keep1, each to its exit, by discovery'
+    - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
+    verify:
+    - the recorded results in docs/play-tests/
+  - key: L-206
+    title: An agent plays QuakeWorld and Team Fortress deathmatch to the frag limit
+    labels:
+    - L6-agent
+    - area:agent
+    - type:test
+    size: M
+    reqs:
+    - AGT-11
+    depends:
+    - L-203
+    summary: |
+      Split from L-203 on 2026-12-15. QuakeWorld and Team Fortress have no single player level, so the agent plays a deathmatch against bots over MCP, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue.
+    deliverable:
+    - 'recorded results in docs/play-tests/ of an agent''s deathmatch with bots in QuakeWorld and in Team Fortress'
+    acceptance:
+    - 'Recorded result: in QuakeWorld and in Team Fortress the agent plays a deathmatch with bots and reaches the frag limit'
+    - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
+    verify:
+    - the recorded results in docs/play-tests/
+  - key: L-207
+    title: An agent builds a level in Quake, QuakeWorld and Hexen II and plays it
+    labels:
+    - L6-agent
+    - area:agent
+    - type:test
+    size: L
+    reqs:
+    - AGT-11
+    - MAP-29
+    - MAP-36
+    depends:
+    - L-203
+    summary: |
+      Split from L-203 on 2026-12-15. In a new project of each game the agent builds a level from an empty map with the map tools, checks it with `map.playability`, and plays it over MCP from start to exit as a player does, with no cheats; what a run finds is fixed with a test or filed as its own issue.
+    deliverable:
+    - 'recorded results in docs/play-tests/ of an agent building and playing a level in a new Quake, QuakeWorld and Hexen II project'
+    acceptance:
+    - 'Recorded result: in a new Quake, QuakeWorld and Hexen II project, the agent builds a level from an empty map with the map tools (rooms, a door and its key, monsters, an exit), `map.playability` finds it can be finished, and the agent plays it from start to exit by discovery without the player dying'
+    - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
+    verify:
+    - the recorded results in docs/play-tests/
+  - key: L-208
+    title: The bots' route ignores Rogue's func_new_plat
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - AGT-11
+    - MAP-36
+    summary: |
+      Found in the 2026-12-14 play test round on r1m1, finding 48 of docs/play-tests/2026-12-14.md. The bots' graph (crates/qs-map-gen/src/playable/graph.rs) models id's `func_plat` but not Dissolution of Eternity's `func_new_plat` (the rerelease's rogue codebase, newplats.qc), whose kinds (a plat that waits at its top, a toggled plat, an elevator, a plat that starts at its top, PLAT2) move differently. r1m1's plat *88, a PLAT2 that starts at its top, is routed through as if it were not there: the route leaps down its empty shaft. The walk now steps onto the plat and is carried down, but the route, the playability check and the bots know nothing of it.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch test/1395-agent-plays-levels at 7e65d890; the Quake rerelease (GOG) with the rogue codebase built with our compiler
+    deliverable:
+    - 'the bots'' graph models each kind of `func_new_plat` as newplats.qc moves it, cited in docs/spec/bots.md, in crates/qs-map-gen/src/playable/'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-209
+    title: Walks to a nearby item end stuck where steering straight arrives
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-14 play test round on hip1m1, finding 5 of docs/play-tests/2026-12-14.md: in the upper east room a `game.goto` to a health box ran all 720 frames without arriving, and a walk to the Ring of Shadows ended `stuck`, where steering straight at them with `game.act` arrived in a few steps; a ledge one jump high (32 units) was climbed by no walk. Later fixes on the same branch (BOT-2.4, BOT-4.8, AGPLAY-4) may have fixed it; it has not been reproduced since and is not known to be fixed.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch test/1395-agent-plays-levels at a19cb461; the Quake rerelease (GOG) with the hipnotic codebase built with our compiler
+    deliverable:
+    - 'the walks of finding 5 replayed on hip1m1 in the headless host; what still fails fixed in qs-bots or qs-map-gen'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix, or the replay arrives on every walk and a test pins the 32 unit ledge climbed by a walk
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
+  - key: L-210
+    title: The rocket launcher did not fire right after it was picked up in play
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-14 play test round on hip1m1, finding 30 of docs/play-tests/2026-12-14.md: attack held with `game.act` for 3, 12 and 12 frames, at once and after `impulse 7`, fired no rocket (rockets stayed at 36); after the nailgun fired and `impulse 7` with 30 frames' wait, it fired. In the headless host on the real hip1m1, the player put on the launcher picks it up and the first frame with attack held fires (rockets 41 to 40), so what differed in play is not known: `attack_finished`, the weapon change's frames, or the buttons `game.act` held across calls are the suspects.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch test/1395-agent-plays-levels at a19cb461, the game in the desktop app's Game tab over MCP; the Quake rerelease (GOG) with the hipnotic codebase built with our compiler
+    deliverable:
+    - 'the play''s sequence (a nailgun fired, the launcher picked up, `impulse 7`, attack held) replayed through `game.act` in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - A test reproduces the problem and fails before the fix, or a test pins that the replayed sequence fires on its first frame with attack held
+    - The test passes after the fix
+    verify:
+    - The regression test runs in cargo xtask ci
