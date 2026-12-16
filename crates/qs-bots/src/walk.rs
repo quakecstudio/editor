@@ -438,7 +438,7 @@ impl Walk {
         let now = self.now?;
         let stage = self.call.as_ref().map(|call| call.stage);
         match stage {
-            Some(CallStage::Clear { back, until }) => self.step_clear(me, back, now < until),
+            Some(CallStage::Clear { back, until }) => self.step_clear(me, back, until),
             Some(CallStage::Down)
                 if self.call.as_ref().map(|call| call.to) == self.next_place() =>
             {
@@ -477,8 +477,9 @@ impl Walk {
     }
 
     /// The stride back to the place `back` of the trail from under a called plat and on to its
-    /// last, where the walker waits while it is `early`; then the route is walked from there.
-    fn step_clear(&mut self, me: &Body, back: usize, early: bool) -> Option<Stride> {
+    /// last, where the walker waits till `until`; then the route is walked from there.
+    fn step_clear(&mut self, me: &Body, back: usize, until: f64) -> Option<Stride> {
+        let early = self.now? < until;
         let call = self.call.as_mut()?;
         let to = call.trail.get(back).copied();
         if !early {
@@ -523,6 +524,10 @@ impl Walk {
 
     /// The places back along the route from `under`, to the first [`CLEAR_OF_PLAT`] across from
     /// `top`; those of the plat's last call when the route starts nearer, as one chosen under it.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the same place of the graph, its coordinates copied and not computed"
+    )]
     fn trail(&self, under: usize, top: [f32; 3], to: [f32; 3]) -> Vec<[f32; 3]> {
         let mut trail = Vec::new();
         for &place in self.route.iter().take(under).rev() {

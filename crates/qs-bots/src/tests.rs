@@ -1051,10 +1051,11 @@ fn a_walker_under_a_plat_calls_it_down_and_steps_clear() {
 fn stride_at(walk: &mut Walk, time: f64, me: &Body) -> Option<[f32; 3]> {
     walk.advance(me);
     assert_eq!(walk.progress(time, me), Progress::Moving, "at {time}");
-    match walk.stride(me) {
+    let stride = walk.stride(me);
+    assert_ne!(stride, None, "the walk is done at {time}");
+    match stride {
         Some(Stride::Run { toward, .. }) => Some(toward),
-        Some(Stride::Wait) => None,
-        None => panic!("the walk is done at {time}"),
+        Some(Stride::Wait) | None => None,
     }
 }
 

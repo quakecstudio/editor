@@ -4521,7 +4521,7 @@ fn sound_at(index: i32, origin: [f32; 3]) -> Vec<u8> {
 fn a_new_level_keeps_the_sounds_heard() {
     use crate::SOUNDS_KEPT;
     let mut client = Client::new(MissionPacks::Standard);
-    let mut read = |client: &mut Client, message: Vec<u8>| {
+    let read = |client: &mut Client, message: Vec<u8>| {
         client
             .frame(0.1, &[message], &mut TestModels, &mut Fixed(vec![]))
             .unwrap();
