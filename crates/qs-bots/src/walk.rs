@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{Graph, LEAP};
+use qs_map_gen::playable::{Graph, LEAP, QW_JUMP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
@@ -25,6 +25,9 @@ pub(crate) const STEP: f32 = 18.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
+/// How far below the place a ledge is jumped from a walker may stand and still jump for it
+/// (BOT-4.8): more than a floor's height is known to.
+const JUMPED_BELOW: f32 = 1.0;
 /// A move of the graph longer than a pace or two across is a leap across a gap (BOT-4.8).
 const GAP: f32 = 40.0;
 /// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.8).
@@ -351,15 +354,25 @@ impl Walk {
     /// step: a jump for one comes to it only once it lands, and not beside it at its height. On
     /// the ground past the far side of a leap, the leap's place is come to wherever the walker
     /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
-    /// walker on past where it lands.
+    /// walker on past where it lands. A place a ledge is jumped from is not come to from too
+    /// far below to make the jump, and is walked to again by a walker that is.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP
         } else {
             REACHED_HEIGHT
         };
-        let aloft = !has_flag(me, FL_ONGROUND) && me.waterlevel <= 0.0;
+        let dry = me.waterlevel <= 0.0;
+        let aloft = !has_flag(me, FL_ONGROUND) && dry;
         let at = standing(me);
+        if dry
+            && !aloft
+            && self
+                .move_made()
+                .is_some_and(|(from, to)| too_low_to_jump(from, to, at))
+        {
+            self.next = self.next.saturating_sub(1);
+        }
         while let Some(point) = self.next_place() {
             let before = self
                 .next
@@ -368,8 +381,14 @@ impl Walk {
                 .copied();
             let ledge = before.is_some_and(|from| point[2] - from[2] > STEP);
             let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
+            let too_low = dry
+                && self
+                    .route
+                    .get(self.next.saturating_add(1))
+                    .is_some_and(|&ledge| too_low_to_jump(point, ledge, at));
             let (across, up) = apart(at, point);
             if (across <= REACHED_ACROSS || past)
+                && !too_low
                 && (-below..=STEP).contains(&up)
                 && !(aloft && ledge)
             {
@@ -751,6 +770,16 @@ impl Walk {
 pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
     let (across, up) = apart(from, to);
     across <= GAP && up.abs() <= STEP
+}
+
+/// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
+/// from `from` (BOT-4.8): below `from`, with `to` farther up than any player's jump reaches.
+fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+    let climb = to[2] - from[2];
+    climb > STEP
+        && climb <= JUMP_HEIGHT
+        && from[2] - at[2] > JUMPED_BELOW
+        && to[2] - at[2] > QW_JUMP
 }
 
 /// The way across from `from` to `to`, a unit long; `None` straight up or down.

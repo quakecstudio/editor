@@ -302,7 +302,7 @@ fn a_walk_asked_again_long_after_calls_the_plat_again() {
     let (soon, mut soon_walk) = again(&walk, 2.5);
     assert_eq!(soon, None, "it waits on");
     assert_eq!(stride_at(&mut soon_walk, 2.5, &under), Some(clear));
-    for (before, time) in [(&walk, 2.6), (&walk, 8.0), (&standing, 0.4)] {
+    for (before, time) in [(&walk, 0.3 + 2.0 + 0.3), (&walk, 8.0), (&standing, 0.4)] {
         let (stride, mut walk) = again(before, time);
         assert_eq!(stride, None, "it calls it again at {time}");
         assert_eq!(stride_at(&mut walk, time + 0.2, &under), None);
@@ -317,6 +317,47 @@ fn a_walk_asked_again_long_after_calls_the_plat_again() {
     let (stride, mut gone) = again(&gone, 1.0);
     assert_eq!(stride, None);
     assert_eq!(stride_at(&mut gone, 1.2, &under), None, "under it anew");
+}
+
+// spec BOT-4.8: the place a ledge is jumped from, a step up, is not come to from the floor below
+// it, from where the ledge is higher than a jump reaches, and is gone back to by a walker that
+// fell there; from a floor the jump reaches from, in the air, in water, and for a move that is
+// no jump, it is come to as any place
+#[test]
+fn a_ledge_is_jumped_for_from_the_step_before_it() {
+    let next = |climb: f32, at: f32, below: f32, flags: f32, waterlevel: f32| {
+        let step = [0.0, 0.0, 24.0];
+        let mut walk = Walk::new(vec![[-64.0, 0.0, 16.0], step, [0.0, 32.0, 24.0 + climb]]);
+        walk.advance(&body(2, [-64.0, 0.0, 16.0]));
+        let me = |x: f32, z: f32| Body {
+            flags,
+            waterlevel,
+            ..body(2, [x, 0.0, z])
+        };
+        walk.advance(&me(at, 24.0 - below));
+        let first = walk.next_place().unwrap()[1];
+        walk.advance(&body(2, step));
+        walk.advance(&me(at, 24.0 - below));
+        (first, walk.next_place().unwrap()[1])
+    };
+    let ground = body(2, [0.0; 3]).flags;
+    let (step, ledge) = ((0.0, 0.0), (32.0, 32.0));
+    assert_eq!(next(40.0, -16.0, 8.0, ground, 0.0), step);
+    assert_eq!(next(48.0, -16.0, 8.0, ground, 0.0), step);
+    assert_eq!(next(40.0, -16.0, 1.5, ground, 0.0), step);
+    assert_eq!(next(40.0, -16.0, 1.0, ground, 0.0), ledge, "as high");
+    assert_eq!(next(32.0, -16.0, 8.0, ground, 0.0), ledge, "in reach");
+    assert_eq!(next(33.0, -16.0, 8.0, ground, 0.0), step);
+    let no_jump = next(18.0, -16.0, 30.0, ground, 0.0);
+    assert_eq!(no_jump, (0.0, 32.0), "a step, no jump");
+    assert_eq!(
+        next(49.0, -16.0, 8.0, ground, 0.0),
+        ledge,
+        "no jump reaches it"
+    );
+    assert_eq!(next(40.0, -16.0, 8.0, ground, 1.0), ledge, "in water");
+    // In the air it jumps on, once it has begun.
+    assert_eq!(next(40.0, -16.0, 8.0, 0.0, 0.0), (0.0, 32.0));
 }
 
 /// The yaw, from 0 to 360, a walker faces at `at` on its way from the origin to `to`, the whole
