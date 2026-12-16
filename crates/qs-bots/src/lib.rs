@@ -229,7 +229,7 @@ impl Bots {
                 time,
                 frametime,
             };
-            mind.watch_behind(world, progs, me)?;
+            mind.watch_floor(world, progs, me)?;
             let cmd = mind.decide(&view, self.graph.as_ref(), &self.weapons);
             world.set_command(*id, cmd);
         }

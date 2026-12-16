@@ -880,7 +880,7 @@ impl Game {
             }
             return held;
         }
-        if let Err(error) = walking.route.watch_behind(&mut self.world, progs, me) {
+        if let Err(error) = walking.route.watch_floor(&mut self.world, progs, me) {
             tracing::warn!(%error, "the floor behind the player was not traced");
         }
         match walking.route.stride(me) {

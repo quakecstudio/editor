@@ -17,7 +17,7 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
-use crate::walk::{REACHED_ACROSS, behind, is_walked};
+use crate::walk::{REACHED_ACROSS, is_walked, under};
 use crate::{
     Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, Swim, View, Walk,
     Weapons, choose, follow_need,
@@ -479,14 +479,25 @@ fn a_drift_is_taken_off_in_the_air() {
 // spec BOT-4.8: the floor a walker goes back on to run up is looked for 24 behind it along the
 // move, from its origin to 18 under its feet
 #[test]
-fn the_floor_behind_is_looked_for_along_the_move() {
+fn the_floor_run_up_on_is_looked_for_along_the_move() {
     let me = body(2, [10.0, 20.0, 124.0]);
     let from = [0.0, 0.0, 24.0];
     let line = |x: f32, y: f32| Some([[x, y, 124.0], [x, y, 81.0]]);
-    assert_eq!(behind(from, [90.0, 0.0, 24.0], &me), line(-14.0, 20.0));
-    assert_eq!(behind(from, [0.0, 90.0, 24.0], &me), line(10.0, -4.0));
-    assert_eq!(behind(from, [0.0, -90.0, 24.0], &me), line(10.0, 44.0));
-    assert_eq!(behind(from, [0.0, 0.0, 90.0], &me), None, "straight up");
+    assert_eq!(
+        under(from, [90.0, 0.0, 24.0], &me, -24.0),
+        line(-14.0, 20.0)
+    );
+    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, -24.0), line(10.0, -4.0));
+    assert_eq!(
+        under(from, [0.0, -90.0, 24.0], &me, -24.0),
+        line(10.0, 44.0)
+    );
+    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, 16.0), line(10.0, 36.0));
+    assert_eq!(
+        under(from, [0.0, 0.0, 90.0], &me, 16.0),
+        None,
+        "straight up"
+    );
 }
 
 // spec BOT-4.8: a way clear of a plat is walked, over moves at most 40 across and 18 up or down
@@ -1717,15 +1728,26 @@ fn a_bot_runs_up_to_a_gap() {
 }
 
 // spec BOT-4.8: a bot going back to run up to a gap that stays still on the ground for four
-// strides, as against a wall behind it, gives up the run-up and leaps from where it stands
+// strides, as against a wall behind it, gives up the run-up, runs up from where it stands and
+// leaps once it is fast enough
 #[test]
-fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
+fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
     let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
     let standing = body(2, [0.0, 0.0, 24.0]);
     walk.advance(&standing);
     let mut strides = Vec::new();
-    for _ in 0..6 {
-        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(&standing) {
+    let slow = Body {
+        velocity: [199.0, 0.0, 0.0],
+        ..standing.clone()
+    };
+    let fast = Body {
+        velocity: [200.0, 0.0, 0.0],
+        ..standing.clone()
+    };
+    for me in [
+        &standing, &standing, &standing, &standing, &standing, &slow, &fast,
+    ] {
+        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(me) {
             strides.push((toward, leap));
         }
     }
@@ -1735,7 +1757,32 @@ fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
         [back; 4],
         "back, until still for four strides"
     );
-    assert_eq!(strides[4], ([90.0, 0.0, 24.0], Leap::Jump), "then leaps");
+    let on = |leap: Leap| ([90.0, 0.0, 24.0], leap);
+    assert_eq!(
+        strides[4..],
+        [on(Leap::Run), on(Leap::Run), on(Leap::Jump)],
+        "then on, and leaps"
+    );
+}
+
+// spec BOT-4.8: a walker that came down on floor the leap goes over, more than 40 past the place
+// before it, runs on there however fast it is
+#[test]
+fn a_leap_that_came_down_on_the_way_is_run_on() {
+    let leaps = |x: f32| {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        let me = Body {
+            velocity: [320.0, 0.0, 0.0],
+            ..body(2, [x, 0.0, 24.0])
+        };
+        match walk.stride(&me) {
+            Some(Stride::Run { leap, .. }) => Some(leap),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(leaps(40.0), Some(Leap::Jump));
+    assert_eq!(leaps(41.0), Some(Leap::Run));
 }
 
 // spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of

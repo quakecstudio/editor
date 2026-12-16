@@ -243,9 +243,12 @@ opens them.
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
   240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it, it
-  gives the run-up up and jumps from where it stands; with no floor within 18 under its feet 24
+  gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
-  up from there. In the air on its way across such a gap or up a ledge, faster than 30 toward the
+  up from there. Such a run-up goes on across the floor there is until it is fast enough, and the
+  walker jumps at its end however slow it is, once no floor is within 18 under its feet under its
+  middle nor 16 ahead of it. On the ground more than 40 past the place before, on floor the leap
+  goes over, it runs on across that however fast it is, and jumps at its end the same way. In the air on its way across such a gap or up a ledge, faster than 30 toward the
   place, when its speed carries it more than 8 wide of the move's line by the time it is at the
   place, or in 0.675 seconds, a standing jump's time, it runs square across the line against the
   drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the

@@ -45,6 +45,9 @@ const RUN_UP: f32 = 64.0;
 /// (BOT-4.8): more than it slides on as it turns round, and short of where its box, 16 each way,
 /// would be off the floor.
 const FLOOR_BEHIND: f32 = 24.0;
+/// How far ahead of its middle a walker running up from where it stands has floor while it runs on
+/// (BOT-4.8): half its width, so one whose back overhangs the floor's near edge runs across it.
+const FLOOR_AHEAD: f32 = 16.0;
 /// How far wide of a jump's line a walker in the air may come down before it steers across the
 /// line, and for how long at most it is taken to fly on (BOT-4.8): a third of the reach a place
 /// is come to in, and a standing jump's time, 270 up at 800 a second each second.
@@ -143,8 +146,12 @@ enum Held {
     /// route, to run up to it (BOT-4.8).
     RunUp(usize),
     /// The walker going back to run up to this place of the route was still, as against a wall
-    /// behind it, or had no floor behind it: it runs up from where it stands (BOT-4.8).
+    /// behind it, or had no floor behind it, or it is on floor the leap there goes over: it runs up
+    /// from where it stands (BOT-4.8).
     RunUpBlocked(usize),
+    /// The walker running up from there has come to the end of its floor (BOT-4.8): it leaps
+    /// however slow it is.
+    RunUpSpent(usize),
 }
 
 /// Whether a walker's run moves it (BOT-4.8).
@@ -261,7 +268,9 @@ impl Walk {
         self.next = 0;
         self.keep_call(time);
         self.held = match self.held {
-            Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) => Held::Nothing,
+            Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
+                Held::Nothing
+            }
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
     }
@@ -474,18 +483,25 @@ impl Walk {
                 swim: Swim::Level,
             });
         }
-        let gap = gap.is_some_and(|gap| gap.along >= 0.0);
+        // One that could not go back, or is on floor farther over, runs across it before it leaps.
+        let running_up = self.held == Held::RunUpBlocked(self.next);
+        let gap = gap.is_some_and(|gap| {
+            gap.along >= 0.0 && (!running_up || (gap.along <= GAP && gap.speed >= gap.needs))
+        });
         let leap = if ledge || gap {
             self.press_jump(me)
         } else {
             self.held = match self.held {
-                Held::RunUpBlocked(place) if place == self.next => self.held,
+                Held::RunUpBlocked(place) | Held::RunUpSpent(place) if place == self.next => {
+                    self.held
+                }
                 Held::Nothing
                 | Held::JumpFor(_)
                 | Held::FlownFor(_)
                 | Held::JumpBefore
                 | Held::RunUp(_)
-                | Held::RunUpBlocked(_) => Held::Nothing,
+                | Held::RunUpBlocked(_)
+                | Held::RunUpSpent(_) => Held::Nothing,
             };
             Leap::Run
         };
@@ -514,29 +530,41 @@ impl Walk {
         })
     }
 
-    /// Looks for floor behind a walker that goes back to run up to a gap (BOT-4.8), as the world
-    /// is now: with none [`FLOOR_BEHIND`] it, it runs up from where it stands. Called before each
-    /// stride.
+    /// Looks for the floor a walker runs up to a gap on (BOT-4.8), as the world is now: with none
+    /// [`FLOOR_BEHIND`] it on its way back, it runs up from where it stands, and with none under
+    /// its middle or [`FLOOR_AHEAD`] of it then, it leaps. Called before each stride.
     ///
     /// # Errors
     ///
     /// [`WorldError::Frame`] when the trace stops the engine.
-    pub fn watch_behind(
+    pub fn watch_floor(
         &mut self,
         world: &mut World,
         progs: &Progs<'_>,
         me: &Body,
     ) -> Result<(), WorldError> {
-        let (Held::RunUp(place), Some((from, to))) = (self.held, self.move_made()) else {
+        let Some((from, to)) = self.move_made() else {
             return Ok(());
         };
-        let Some([above, below]) = behind(from, to, me) else {
-            return Ok(());
+        let (looks, without) = match self.held {
+            Held::RunUp(place) => (&[-FLOOR_BEHIND][..], Held::RunUpBlocked(place)),
+            Held::RunUpBlocked(place) => (&[0.0, FLOOR_AHEAD][..], Held::RunUpSpent(place)),
+            Held::Nothing
+            | Held::JumpFor(_)
+            | Held::FlownFor(_)
+            | Held::JumpBefore
+            | Held::RunUpSpent(_) => return Ok(()),
         };
-        let floor = world.trace_line_past(progs, above, below, me.number)?;
-        if floor.point.is_none() {
-            self.held = Held::RunUpBlocked(place);
+        for &along in looks {
+            let Some([above, below]) = under(from, to, me, along) else {
+                return Ok(());
+            };
+            let floor = world.trace_line_past(progs, above, below, me.number)?;
+            if floor.point.is_some() {
+                return Ok(());
+            }
         }
+        self.held = without;
         Ok(())
     }
 
@@ -714,9 +742,14 @@ impl Walk {
                     Some(gap.back)
                 }
             }
-            Held::RunUpBlocked(place) if place == self.next => None,
-            Held::RunUp(_) | Held::RunUpBlocked(_) => {
+            Held::RunUpBlocked(place) | Held::RunUpSpent(place) if place == self.next => None,
+            Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
                 self.held = Held::Nothing;
+                None
+            }
+            // On floor the leap goes over, as where it came down on it, it runs on.
+            Held::Nothing if has_flag(me, FL_ONGROUND) && gap.along > GAP => {
+                self.held = Held::RunUpBlocked(self.next);
                 None
             }
             Held::Nothing
@@ -749,7 +782,9 @@ impl Walk {
                 self.held = Held::JumpFor(self.next);
                 Leap::Jump
             }
-            Held::RunUpBlocked(place) if place == self.next && grounded => {
+            Held::RunUpBlocked(place) | Held::RunUpSpent(place)
+                if place == self.next && grounded =>
+            {
                 self.held = Held::JumpFor(place);
                 Leap::Jump
             }
@@ -758,7 +793,8 @@ impl Walk {
             | Held::FlownFor(_)
             | Held::JumpBefore
             | Held::RunUp(_)
-            | Held::RunUpBlocked(_) => {
+            | Held::RunUpBlocked(_)
+            | Held::RunUpSpent(_) => {
                 self.held = Held::Nothing;
                 Leap::Run
             }
@@ -798,13 +834,13 @@ fn way_to(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
     way.iter().all(|part| part.is_finite()).then_some(way)
 }
 
-/// The line down [`FLOOR_BEHIND`] behind `me`, who goes back from a move from `from` to `to`, in
-/// which there is floor to go back on: from its origin's height to a step under its feet
+/// The line down `along` from `me` the way of a move from `from` to `to`, behind it when below 0,
+/// in which there is floor to run on: from its origin's height to a step under its feet
 /// (BOT-4.8).
-pub(crate) fn behind(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<[[f32; 3]; 2]> {
+pub(crate) fn under(from: [f32; 3], to: [f32; 3], me: &Body, along: f32) -> Option<[[f32; 3]; 2]> {
     let [way_x, way_y] = way_to(from, to)?;
     let [x, y, z] = me.origin;
-    let (x, y) = (x - way_x * FLOOR_BEHIND, y - way_y * FLOOR_BEHIND);
+    let (x, y) = (x + way_x * along, y + way_y * along);
     Some([[x, y, z], [x, y, me.absmin[2] - STEP]])
 }
 

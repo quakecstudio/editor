@@ -541,13 +541,13 @@ impl Mind {
     /// # Errors
     ///
     /// [`WorldError::Frame`] when the trace stops the engine.
-    pub(crate) fn watch_behind(
+    pub(crate) fn watch_floor(
         &mut self,
         world: &mut World,
         progs: &Progs<'_>,
         me: &Body,
     ) -> Result<(), WorldError> {
-        self.walk.watch_behind(world, progs, me)
+        self.walk.watch_floor(world, progs, me)
     }
 
     /// The speeds, jump and swim of its stride toward the next place of its route, along the
