@@ -70,6 +70,15 @@ void() slab = {
     setsize(self, '-96 -128 0', '96 128 256');
     setorigin(self, self.origin);
 };
+.float pressed;
+void() button_touch = { other.pressed = other.pressed + 1; };
+void() button = {
+    self.solid = 2;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-8 -32 0', '8 32 64');
+    setorigin(self, self.origin);
+    self.touch = button_touch;
+};
 void() pain_think = {
     the_player.dmg_take = 10;
     the_player.dmg_inflictor = self;
@@ -736,6 +745,44 @@ fn the_player_walks_to_an_edict() {
         );
         let (back, _) = host.call("goto", &json!({ "point": [800.0, 0.0, 24.0] }));
         assert_eq!(back["end"], "arrived", "{game:?}: {back}");
+    }
+}
+
+// spec AGPLAY-4.10: a walk to a button, an edict that stops the player, ends once the player's move
+// has run its touch, from wherever it starts and from against it, in each game
+#[test]
+fn a_walk_to_a_button_presses_it() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let button = spawned(&mut host, "button", [-200.0, 0.0, 1.0]);
+        listed(&mut host, button);
+        for from in [-300.0, -301.0, -302.0, -303.0, -304.0] {
+            walked(&mut host, &json!({ "point": [from, 0.0, 24.0] }));
+            for start in ["away", "against it"] {
+                let before = host.float("pressed");
+                let (ended, _) = walked(&mut host, &json!({ "edict": button }));
+                assert_eq!(ended["end"], "arrived", "{game:?} {from} {start}: {ended}");
+                let pressed = host.float("pressed") > before;
+                assert!(pressed, "{game:?} {from} {start}: {:?}", host.origin());
+            }
+        }
+    }
+}
+
+// spec AGPLAY-4.10: a walk to an edict over a pit stops at the pit's edge, in each game
+#[test]
+fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let over = spawned(&mut host, "button", [48.0, 0.0, 1.0]);
+        listed(&mut host, over);
+        let (ended, origins) = walked(&mut host, &json!({ "edict": over }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, _, z] = host.origin();
+        assert!(x < 16.0 && z > -8.0, "{game:?}: {:?}", host.origin());
+        assert!(origins.len() < 720, "{game:?}: {} frames", origins.len());
     }
 }
 

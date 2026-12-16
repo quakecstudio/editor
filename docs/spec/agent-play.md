@@ -443,7 +443,13 @@ through each game's own client and networking; it never moves the player itself.
   point of its box, and that was not so after the frame before, or before the first frame
   (`foe`), so a foe already in sight, however far, does not stop a walk away from it, a known one
   going in and out of sight far off stops none, and one coming back near does; every place of the
-  route was come to, or the player's box touches the box of the edict gone to (`arrived`); the
+  route was come to, or the player's box touches the box of the edict gone to (`arrived`, but for an
+  edict that stops a player, `SOLID_BBOX` or `SOLID_BSP`, neither over nor under the player, only
+  once it has run at the nearest point of the edict's box: for at least `AGPLAY_PRESS_LEAST` until its
+  speed toward it is below `AGPLAY_PRESS_STOPPED`, until the box moves, until there is no floor
+  ahead within a step of its feet, or for `AGPLAY_PRESS_MOST`, so a button walked to is pressed: an
+  edict's box is a unit larger each way than what stops the player, whose move against it runs its
+  `touch`); the
   player moved less than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked
   for ran (`done`). A frame that stops ends it as `advance` ends (`error`, `breakpoint`,
   `no_level`, AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
@@ -507,6 +513,9 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
 | `AGPLAY_LANDING_DEPTH` | 4096 | this design: deeper than any fall a level holds below a jump the graph makes, and the world's size in id's maps |
 | `AGPLAY_KNOWN_FOE_NEAR` | 256 | this design: a monster this near reaches the player within a second or so (a knight runs at about 300 units a second), so a walk stops to fight it before it strikes, while one listed farther off ends no walk as it weaves in and out of sight |
+| `AGPLAY_PRESS_LEAST` | 0.1 | this design: the seconds a move made takes to reach the server and run, so a player already against a button presses it |
+| `AGPLAY_PRESS_MOST` | 1 | this design: the seconds in which a running player crosses `AGPLAY_PLACE_REACH` several times over, so one that is not stopped by then is held off by something else |
+| `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

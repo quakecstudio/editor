@@ -52,6 +52,25 @@ const WORLD: usize = 0;
 /// brush model; not a monster's or a player's `SOLID_SLIDEBOX` (AGPLAY-4.21).
 const STOPS: [f32; 2] = [2.0, 4.0];
 
+/// How long at least, so a move made toward it has run, and at most a walk come to an edict that
+/// stops a player runs at it, `AGPLAY_PRESS_LEAST` and `AGPLAY_PRESS_MOST` (AGPLAY-4.10).
+const PRESS_LEAST: f64 = 0.1;
+const PRESS_MOST: f64 = 1.0;
+
+/// The speed toward an edict below which a player running at it is stopped by it,
+/// `AGPLAY_PRESS_STOPPED` (AGPLAY-4.10).
+const PRESS_STOPPED: f32 = 10.0;
+
+/// The unit `SV_LinkEdict` grows an edict's box by each way (WORLD-6.2).
+const GROWN: f32 = 1.0;
+
+/// How far ahead of a player running at an edict there has to be floor, within a step under its
+/// feet (AGPLAY-4.10).
+const FLOOR_AHEAD: f32 = 24.0;
+
+/// The highest step a player walks down (`STEPSIZE`, PHYS-6).
+const STEP: f32 = 18.0;
+
 /// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkEnd {
@@ -200,6 +219,29 @@ pub(super) struct Walking {
     /// The end that held while the player was in the air, which ends the walk once it lands
     /// (AGPLAY-4.14).
     held: Option<WalkEnd>,
+    /// The run at the edict gone to, once the walk has come to it (AGPLAY-4.10).
+    press: Option<Press>,
+}
+
+/// A run at an edict that stops a player (AGPLAY-4.10): since when, and the edict's `absmin` then.
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    since: f64,
+    absmin: [f32; 3],
+}
+
+/// The nearest point of `body`'s box across from `me`, at `me`'s height, and how far it is; `None`
+/// when `me` is over or under the box.
+fn nearest_across(me: &Body, body: &Body) -> Option<([f32; 3], f32)> {
+    let [x, y, z] = me.origin;
+    let ([low_x, low_y, _], [high_x, high_y, _]) = (body.absmin, body.absmax);
+    let at = [
+        x.clamp(low_x + GROWN, (high_x - GROWN).max(low_x + GROWN)),
+        y.clamp(low_y + GROWN, (high_y - GROWN).max(low_y + GROWN)),
+        z,
+    ];
+    let away = box_distance(me.origin, at, at);
+    (away > 0.0).then_some((at, away))
 }
 
 impl Walking {
@@ -217,7 +259,46 @@ impl Walking {
             length,
             straight: to.distance(from),
             held: None,
+            press: None,
         }
+    }
+
+    /// The edict of `bodies` the walk goes to, when it stops a player and is not over or under
+    /// `me`, with the point of its box nearest across and how far that is (AGPLAY-4.10).
+    fn ahead<'a>(&self, me: &Body, bodies: &'a [Body]) -> Option<(&'a Body, [f32; 3], f32)> {
+        let Goal::Edict { number, .. } = self.to else {
+            return None;
+        };
+        let body = bodies
+            .iter()
+            .find(|body| body.number == number && STOPS.contains(&body.solid))?;
+        let (at, away) = nearest_across(me, body)?;
+        Some((body, at, away))
+    }
+
+    /// Whether the walk, come to its goal, goes on at `time` running at the edict there
+    /// (AGPLAY-4.10): until the edict stops `me` or moves, for no longer than [`PRESS_MOST`].
+    fn presses(&mut self, time: f64, me: &Body, bodies: &[Body]) -> bool {
+        let Some((body, at, away)) = self.ahead(me, bodies) else {
+            return false;
+        };
+        let Some(press) = self.press else {
+            self.press = Some(Press {
+                since: time,
+                absmin: body.absmin,
+            });
+            return true;
+        };
+        let ran = time - press.since;
+        let toward: f32 = me
+            .velocity
+            .iter()
+            .zip(at.iter().zip(&me.origin))
+            .map(|(speed, (to, from))| speed * (to - from) / away)
+            .sum();
+        let stopped = ran >= PRESS_LEAST && toward < PRESS_STOPPED;
+        let moved = box_distance(body.absmin, press.absmin, press.absmin) > 0.0;
+        ran < PRESS_MOST && !stopped && !moved
     }
 
     /// The plat it called is of a level gone (BOT-4.8).
@@ -250,6 +331,16 @@ impl Walking {
         self.in_sight = Some(seen);
         came
     }
+}
+
+/// The line down [`FLOOR_AHEAD`] toward `at`, `away` across from `me`, or just short of it when it
+/// is nearer, in which there is floor to run on: from `me`'s origin's height to a step under its
+/// feet (AGPLAY-4.10).
+fn floor_ahead(me: &Body, at: [f32; 3], away: f32) -> [[f32; 3]; 2] {
+    let part = (FLOOR_AHEAD.min(away - GROWN) / away).max(0.0);
+    let [x, y, z] = me.origin;
+    let (x, y) = (x + (at[0] - x) * part, y + (at[1] - y) * part);
+    [[x, y, z], [x, y, me.absmin[2] - STEP]]
 }
 
 /// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
@@ -729,9 +820,21 @@ impl Game {
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),
         }
         let time = self.world.time();
-        let walk = &mut walking.route;
-        walk.advance(me);
-        if walk.is_done() || walking.to.touched_by(me) {
+        walking.route.advance(me);
+        if walking.press.is_some() || walking.route.is_done() || walking.to.touched_by(me) {
+            if walking.presses(time, me, &bodies) {
+                let floor = walking.ahead(me, &bodies).map(|(_, at, away)| {
+                    let [above, below] = floor_ahead(me, at, away);
+                    self.world.trace_line_past(progs, above, below, me.number)
+                });
+                match floor {
+                    Some(Ok(floor)) if floor.point.is_some() => return None,
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "the floor before the edict was not traced");
+                    }
+                    Some(Ok(_)) | None => {}
+                }
+            }
             // AGPLAY-4.21: an edict reached may have opened what a walk was stuck on.
             match walking.to {
                 Goal::Edict { .. } => self.agent.avoided.clear(),
@@ -739,9 +842,9 @@ impl Game {
             }
             return Some(WalkEnd::Arrived);
         }
-        match walk.progress(time, me) {
+        match walking.route.progress(time, me) {
             Progress::Stuck => {
-                let stuck_on = walk.move_made().map(|(a, b)| {
+                let stuck_on = walking.route.move_made().map(|(a, b)| {
                     let heading = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
                     stuck_at(me, &bodies, heading)
                 });
@@ -763,6 +866,16 @@ impl Game {
         let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
+        // AGPLAY-4.10: come to an edict that stops it, the player runs at it.
+        if walking.press.is_some() {
+            if let Some((_, at, _)) = walking.ahead(me, &bodies) {
+                let yaw = (at[1] - me.origin[1]).atan2(at[0] - me.origin[0]);
+                self.agent.turn = Some(ViewTurn::To([0.0, yaw.to_degrees()]));
+                held.insert(PlayerButton::Forward);
+                held.insert(PlayerButton::Speed);
+            }
+            return held;
+        }
         if let Err(error) = walking.route.watch_behind(&mut self.world, progs, me) {
             tracing::warn!(%error, "the floor behind the player was not traced");
         }
@@ -804,5 +917,77 @@ impl Game {
             }
         }
         held
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qs_bots::Walk;
+    use qs_sim::{Body, GameBody};
+
+    use super::{Goal, Walking};
+
+    /// A brush model across the x axis from 8 to 24 that stops a player.
+    fn button() -> Body {
+        Body {
+            number: 5,
+            classname: b"func_button".to_vec(),
+            origin: [0.0; 3],
+            velocity: [0.0; 3],
+            absmin: [7.0, -33.0, -1.0],
+            absmax: [25.0, 33.0, 65.0],
+            view_ofs: [0.0; 3],
+            v_angle: [0.0; 3],
+            health: 0.0,
+            armorvalue: 0.0,
+            items: 0.0,
+            weapon: 0.0,
+            ammo: [0.0; 4],
+            deadflag: 0.0,
+            flags: 0.0,
+            solid: 4.0,
+            takedamage: 0.0,
+            frags: 0.0,
+            team: 0.0,
+            modelindex: 1.0,
+            waterlevel: 0.0,
+            game: GameBody::Quake,
+        }
+    }
+
+    /// Whether a walk come to the button at time 1 runs at it still `ran` seconds later, the
+    /// player moving at `velocity` and the button moved by `moved`.
+    fn presses(ran: f64, velocity: [f32; 3], moved: f32) -> bool {
+        let (me, button) = (
+            Body {
+                number: 1,
+                origin: [-32.0, 0.0, 24.0],
+                velocity,
+                ..button()
+            },
+            button(),
+        );
+        let goal = Goal::box_of(&button);
+        let mut walking = Walking::new(me.origin, &[], goal, Walk::new(Vec::new()));
+        assert!(walking.presses(1.0, &me, std::slice::from_ref(&button)));
+        let mut later = button;
+        later.absmin[0] += moved;
+        walking.presses(1.0 + ran, &me, &[later])
+    }
+
+    // spec AGPLAY-4.10: a walk come to an edict that stops the player runs at it for at least
+    // AGPLAY_PRESS_LEAST, until it runs slower than AGPLAY_PRESS_STOPPED toward it, the edict
+    // moves or AGPLAY_PRESS_MOST went by
+    #[test]
+    fn an_edict_is_run_at_until_it_stops_the_player() {
+        let runs = [320.0, 0.0, 0.0];
+        assert!(presses(0.5, runs, 0.0));
+        assert!(!presses(0.5, runs, 1.0), "it moved");
+        assert!(presses(0.0625, [0.0; 3], 0.0), "not begun to run");
+        assert!(!presses(0.125, [0.0; 3], 0.0), "stopped");
+        assert!(!presses(0.125, [9.0, 300.0, 0.0], 0.0), "slides along it");
+        assert!(presses(0.125, [10.0, 0.0, 0.0], 0.0));
+        assert!(presses(0.9375, runs, 0.0));
+        assert!(!presses(1.0, runs, 0.0), "held off");
     }
 }

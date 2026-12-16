@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{Graph, LEAP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
@@ -355,7 +355,8 @@ impl Walk {
     /// the ground past the far side of a leap, the leap's place is come to wherever the walker
     /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
     /// walker on past where it lands. A place a ledge is jumped from is not come to from too
-    /// far below to make the jump, and is walked to again by a walker that is.
+    /// far below to make the jump, and is walked to again by a walker that is, or that stands
+    /// below the ledge out of reach of that place, as where a jump that fell short came down.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP
@@ -369,7 +370,7 @@ impl Walk {
             && !aloft
             && self
                 .move_made()
-                .is_some_and(|(from, to)| too_low_to_jump(from, to, at))
+                .is_some_and(|(from, to)| too_low_to_jump(from, to, at) || strayed(from, to, at))
         {
             self.next = self.next.saturating_sub(1);
         }
@@ -773,13 +774,21 @@ pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
 }
 
 /// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
-/// from `from` (BOT-4.8): below `from`, with `to` farther up than any player's jump reaches.
+/// from `from` (BOT-4.8): below `from`, where the ledge may be out of a jump's reach.
 fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
     let climb = to[2] - from[2];
-    climb > STEP
+    climb > STEP && climb <= JUMP_HEIGHT && from[2] - at[2] > JUMPED_BELOW
+}
+
+/// Whether a walker on the ground at `at`, still below the ledge `to`, is out of reach of the
+/// place `from` the graph jumps it from (BOT-4.8): a ledge's edge may be higher there.
+fn strayed(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+    let (across, climb) = apart(from, to);
+    across <= GAP
+        && climb > STEP
         && climb <= JUMP_HEIGHT
-        && from[2] - at[2] > JUMPED_BELOW
-        && to[2] - at[2] > QW_JUMP
+        && to[2] - at[2] > STEP
+        && apart(from, at).0 > REACHED_ACROSS
 }
 
 /// The way across from `from` to `to`, a unit long; `None` straight up or down.

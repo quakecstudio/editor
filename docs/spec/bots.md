@@ -216,9 +216,11 @@ opens them.
   rather than taking it from the surface; out of water and off the ground, not a place whose move
   from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place only
   once it lands, and not beside the ledge's edge at its height. The place a ledge is jumped from is
-  not come to from more than 1 below it on the ground, out of water, where the ledge is more than
-  40 up, the highest a jump reaches in every game (`QW_JUMP`), as from the foot of the step it is
-  on; a walker that stands so low once it came to that place goes back to it. On the ground past the far side of a
+  not come to from more than 1 below it on the ground, out of water, as from the foot of the step it
+  is on, where the ledge may be out of a jump's reach; a walker that stands so low once it came to that place goes back to it, and so does one on the
+  ground more than 18 below a ledge whose move is at most 40 across, and more than 24 across from
+  that place, as where a jump that fell short slid along the ledge, whose edge may be higher there.
+  On the ground past the far side of a
   leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
   leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps
   when the next place is more than 18 and at most 48 above it and within 64 across, and the move to
