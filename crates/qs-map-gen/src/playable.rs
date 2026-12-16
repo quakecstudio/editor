@@ -868,16 +868,27 @@ impl Read<'_> {
             .and_then(|text| text.trim().parse::<f32>().ok())
     }
 
+    /// The vector `key` holds, 0 for each part that is missing or no number.
+    fn vector(&self, key: &[u8]) -> Option<[f32; 3]> {
+        let text = self.text(key)?;
+        let mut parts = text
+            .split_whitespace()
+            .map(|p| p.parse::<f32>().unwrap_or(0.0));
+        let mut next = || parts.next().unwrap_or(0.0);
+        Some([next(), next(), next()])
+    }
+
+    /// How far the entity moves by its `movedir` key (BOT-2.9), which the rerelease's add-ons
+    /// take for a door in place of the way of its `angles`; `None` with none, or one of 0.
+    fn movedir(&self) -> Option<[f32; 3]> {
+        self.vector(b"movedir")
+            .filter(|way| way.iter().any(|part| part.abs() > 0.0))
+    }
+
     /// The entity's `angles`, or its `angle` as the yaw, as `ED_ParseEdict` reads it.
     fn angles(&self) -> [f32; 3] {
-        if let Some(text) = self.text(b"angles") {
-            let mut parts = text
-                .split_whitespace()
-                .map(|p| p.parse::<f32>().unwrap_or(0.0));
-            let mut next = || parts.next().unwrap_or(0.0);
-            return [next(), next(), next()];
-        }
-        [0.0, self.float(b"angle").unwrap_or(0.0), 0.0]
+        self.vector(b"angles")
+            .unwrap_or_else(|| [0.0, self.float(b"angle").unwrap_or(0.0), 0.0])
     }
 
     /// Whether a key holds a number other than 0, as QuakeC's `if (self.health)` reads it.
@@ -1191,16 +1202,19 @@ impl<'a> Ground<'a> {
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             // `pos2 = pos1 + movedir*(fabs(movedir*size) - lip)`.
-            let way = movedir(r.angles());
-            let size = [0, 1, 2].map(|axis| {
-                volume.max.get(axis).unwrap_or(&0.0) - volume.min.get(axis).unwrap_or(&0.0)
+            let offset = r.movedir().unwrap_or_else(|| {
+                let way = movedir(r.angles());
+                let size = [0, 1, 2].map(|axis| {
+                    volume.max.get(axis).unwrap_or(&0.0) - volume.min.get(axis).unwrap_or(&0.0)
+                });
+                let along = (way[0] * size[0] + way[1] * size[1] + way[2] * size[2]).abs();
+                let lip = r
+                    .float(b"lip")
+                    .filter(|lip| *lip != 0.0)
+                    .unwrap_or(DOOR_LIP);
+                way.map(|w| w * (along - lip))
             });
-            let along = (way[0] * size[0] + way[1] * size[1] + way[2] * size[2]).abs();
-            let lip = r
-                .float(b"lip")
-                .filter(|lip| *lip != 0.0)
-                .unwrap_or(DOOR_LIP);
-            let open = Open::By(way.map(|w| w * (along - lip)));
+            let open = Open::By(offset);
             // `if (!self.wait) self.wait = 3`, and `if (self.items) self.wait = -1`.
             // A toggle door is moved back by its next firing, so it is either place.
             let stays = if flags & DOOR_TOGGLE == 0
@@ -1225,7 +1239,7 @@ impl<'a> Ground<'a> {
             };
             // A door that moves up or down carries a player standing on it, as a lift does:
             // from the lower of its tops to the higher, once whatever opens it has.
-            if let [0.0, 0.0, up] = way.map(|w| w * (along - lip))
+            if let [0.0, 0.0, up] = offset
                 && up != 0.0
             {
                 let drawn = volume.max[2] - SPREAD;

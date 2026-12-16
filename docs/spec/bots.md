@@ -169,6 +169,10 @@ opens them.
   to the higher of its two places, across and down, and goes against a push when the player's box
   touches it on one of those with any part of that way opposite the push's. Where a push carries
   a player it could not go itself is not followed.
+- **BOT-2.9** A `func_door` with a `movedir` key of its own opens by that much, as the rerelease's
+  add-ons take it ("`self.pos2 = self.pos1 + self.movedir;`", Dimension of the Machine's
+  `doors.qc`, `func_door`), whatever its `angles`, size and `lip`. id's own `SetMovedir` sets
+  `movedir` from `angles`, so no map for id's games gives the key.
 
 ## BOT-3 What a bot sees
 

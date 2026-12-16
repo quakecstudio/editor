@@ -880,6 +880,28 @@ fn a_door_only_an_unjudged_entity_fires_opens_for_the_graph() {
     assert!(past(&ground), "the door opens");
 }
 
+// spec BOT-2.9: a door with a `movedir` opens by that much, whatever its angle: far enough up it
+// lets a player by, and not when it moves less than leaves room, or with a `movedir` of 0
+#[test]
+fn a_door_opens_by_its_movedir() {
+    let exit = |movedir: &str| {
+        let (wall, mut door) = walled(&[("movedir", movedir), ("wait", "-1")]);
+        door.set(b"angle", b"0").unwrap();
+        door.set(b"lip", b"16").unwrap();
+        let found = Room {
+            world: wall,
+            entities: vec![door],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap();
+        found.exit
+    };
+    assert_eq!(exit("0 0 80"), ExitReach::Reached);
+    assert_eq!(exit("0 0 40"), ExitReach::NotReached);
+    assert_eq!(exit("0 0 0"), ExitReach::NotReached, "its angle and lip");
+}
+
 // spec BOT-2.4: a wall only an entity of a class the check does not follow removes, as a chain of
 // the rerelease's trigger_explosion does its last link's `killtarget`, is passed in the graph and
 // not by the check
