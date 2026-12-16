@@ -5,7 +5,8 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, COM_InitFilesystem, COM_Gamedir, COM_CheckRegistered
 
 //! QuakeWorld's search path (QW-15.1, QW-15.2): `id1` and `qw` under the base directory, then
-//! the game directory `COM_Gamedir` sets, which the server's `gamedir` command chooses.
+//! the folders the mod is built on (QW-15.13), then the game directory `COM_Gamedir` sets,
+//! which the server's `gamedir` command chooses.
 
 use std::path::PathBuf;
 
@@ -32,7 +33,10 @@ impl<H: HostFs> Vfs<H> {
     /// server (`SERVERONLY`) runs it. `default_basedir` is the base directory with no
     /// `-basedir`.
     ///
-    /// Implements QW-15.1 and QW-15.2.
+    /// Every `-game` but the last names a folder the mod is built on, searched after the mod and
+    /// before `qw` whatever `gamedir` is; the last is the host's to set with `gamedir`.
+    ///
+    /// Implements QW-15.1, QW-15.2 and QW-15.13.
     ///
     /// # Errors
     ///
@@ -65,6 +69,17 @@ impl<H: HostFs> Vfs<H> {
         };
         vfs.com_add_game_directory(&basedir, FS_GAMENAME)?;
         vfs.com_add_game_directory(&basedir, QW_GAMENAME)?;
+        let games: Vec<&str> = args
+            .iter()
+            .enumerate()
+            .filter(|&(_, &arg)| arg == "-game")
+            .filter_map(|(index, _)| value(&args, index))
+            .collect();
+        if let Some((_, bases)) = games.split_last() {
+            for base in bases {
+                vfs.com_gamedir(&basedir, base)?;
+            }
+        }
         if let Some(dir) = gamedir {
             vfs.com_gamedir(&basedir, dir)?;
         }

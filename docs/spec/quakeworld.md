@@ -1413,6 +1413,11 @@ these as id's server and client do.
   `Cmd_TokenizeString` splits every console line, stuffed text, client command and
   out-of-band packet with it, and `ED_LoadFromFile` the entity lump; an address such as
   `127.0.0.1:27500` is one word.
+- **QW-15.13** Not id's, which reads no `-game` (QW-15.1) and has one game directory at a time
+  (QW-15.2): the preview host given several, as a project with a `base` is (PRJ-2.14), adds
+  every one but the last after `id1` and `qw`, in order, each with its packs, and the last is
+  the one `gamedir` is run with (QW-15.8), so a mod's files are searched first, then those of
+  the folder it is built on, then `qw`'s. They stay when `gamedir` changes the game directory.
 
 ## QW-16 The status bar and the scoreboards
 

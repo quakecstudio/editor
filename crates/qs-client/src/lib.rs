@@ -46,7 +46,7 @@ pub use client::{
     LerpSettings, LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
     QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
     SOUNDS_KEPT, Score, Scores, SentEntity, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage,
-    Stream, StreamKind, StreamOwner, StringLine, stat,
+    Standing, Stream, StreamKind, StreamOwner, StringLine, Whose, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,

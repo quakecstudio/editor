@@ -1041,6 +1041,26 @@ fn quake_world_gamedir_adds_one_directory() {
     }
 }
 
+// spec QW-15.13: each `-game` but the last is a folder the mod is built on, searched after the
+// game directory and before `qw`, and it stays when `gamedir` changes
+#[test]
+fn quake_world_searches_the_folder_a_mod_is_built_on() {
+    let tree = || {
+        quake_world_tree(".")
+            .file("./mymod/progs.txt", b"mymod")
+            .file("./fortress/b.txt", b"fortress-b")
+    };
+    let words = ["-game", "fortress", "-game", "mymod"];
+    let mine = Vfs::quake_world(tree(), &words, ".", Some("mymod")).unwrap();
+    assert_eq!(
+        path_names(&mine)[..3],
+        ["./mymod", "./fortress", "./qw/pak0.pak"]
+    );
+    assert_eq!(lookup(&mine, "b.txt").as_deref(), Some("fortress-b"));
+    let other = Vfs::quake_world(tree(), &words, ".", Some("qw")).unwrap();
+    assert_eq!(path_names(&other)[..2], ["./fortress", "./qw/pak0.pak"]);
+}
+
 // spec BSP-18.4: each game directory added doubles the path id, the first 1, and its archives
 // share it, so a later, higher-priority directory has the larger id
 #[test]

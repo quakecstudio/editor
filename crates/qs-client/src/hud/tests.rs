@@ -602,3 +602,33 @@ fn the_reading_names_each_games_axe() {
     assert_eq!(weapon(MissionPacks::Rogue, 4096), Some("r_lava"));
     assert_eq!(weapon(MissionPacks::Standard, 2048), None);
 }
+
+// spec AGPLAY-2.4: the weapons held are those the inventory row draws, and the axe, which it
+// does not, is left out; Hipnotic's own follow, its grenade launcher named once
+#[test]
+fn the_reading_names_the_weapons_held() {
+    let weapons = |game: MissionPacks, items: i32| {
+        Bar {
+            game,
+            items,
+            ..Bar::default()
+        }
+        .reading()
+        .weapons
+    };
+    let shotgun_rockets_axe = 1 | 32 | 4096;
+    assert_eq!(
+        weapons(MissionPacks::Standard, shotgun_rockets_axe),
+        ["shotgun", "srlaunch"]
+    );
+    assert!(weapons(MissionPacks::Standard, 4096).is_empty());
+    let hipnotic = 1 | 16 | 1 << 7 | 1 << 16 | 1 << 23;
+    assert_eq!(
+        weapons(MissionPacks::Standard, hipnotic),
+        ["shotgun", "rlaunch"]
+    );
+    assert_eq!(
+        weapons(MissionPacks::Hipnotic, hipnotic),
+        ["shotgun", "rlaunch", "laser", "mjolnir", "prox"]
+    );
+}

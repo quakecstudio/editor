@@ -738,18 +738,24 @@ impl HeardLine {
             (Shown::Console, Some((first, rest))) if COLOUR_MARKS.contains(first) => rest,
             _ => self.text.as_slice(),
         };
-        let plain: Vec<u8> = text
-            .iter()
-            .map(|byte| byte & ASCII)
-            .filter_map(|byte| match byte {
-                b'\n' => Some(byte),
-                _ if RULE.contains(&byte) => Some(b'-'),
-                _ if byte < b' ' => None,
-                _ => Some(byte),
-            })
-            .collect();
-        String::from_utf8_lossy(&plain).into_owned()
+        plain_text(text)
     }
+}
+
+/// `text` as an agent reads it, its colour marks gone: each byte's top bit cleared, a rule's
+/// characters as `-`, and every other byte below a space but a line's end dropped.
+fn plain_text(text: &[u8]) -> String {
+    let plain: Vec<u8> = text
+        .iter()
+        .map(|byte| byte & ASCII)
+        .filter_map(|byte| match byte {
+            b'\n' => Some(byte),
+            _ if RULE.contains(&byte) => Some(b'-'),
+            _ if byte < b' ' => None,
+            _ => Some(byte),
+        })
+        .collect();
+    String::from_utf8_lossy(&plain).into_owned()
 }
 
 /// How many of the last sounds the player heard [`Client::sounds_since`] keeps (AGPLAY-2.16).
@@ -1031,6 +1037,34 @@ pub struct Score {
     pub frags: i32,
     /// The colours byte: shirt high, trousers low (CLIENT-1.6).
     pub colors: i32,
+}
+
+/// One player's row of the frags list (AGPLAY-2.18).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// The player's name.
+    pub name: Vec<u8>,
+    /// The frags.
+    pub frags: i32,
+    /// Whose row it is.
+    pub whose: Whose,
+}
+
+impl Standing {
+    /// The name in plain characters, as [`HeardLine::plain`] writes a line.
+    #[must_use]
+    pub fn plain_name(&self) -> String {
+        plain_text(&self.name)
+    }
+}
+
+/// Whose row of the frags list, which the bar brackets for the player's own (HUD-1.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// The client's own player's.
+    Own,
+    /// Another player's.
+    Another,
 }
 
 /// A dynamic light, `dlight_t` (CLIENT-5.7).
@@ -1962,6 +1996,35 @@ impl Client {
     #[must_use]
     pub fn scores(&self) -> &[Score] {
         &self.scores
+    }
+
+    /// The frags list the player's screen shows (AGPLAY-2.18): each player with a name, most
+    /// frags first, ties in slot order (HUD-1.5, QW-16.5), a QuakeWorld spectator not among
+    /// them; empty in a game of one, where no frags are drawn.
+    #[must_use]
+    pub fn standings(&self) -> Vec<Standing> {
+        let (own, scores) = match &self.state {
+            GameState::QuakeWorld(qw) => (Some(qw.playernum().index()), qw.playing(&self.scores)),
+            GameState::Quake | GameState::Hexen2(_) if self.maxclients > 1 => {
+                (self.viewentity.checked_sub(1), self.scores.clone())
+            }
+            GameState::Quake | GameState::Hexen2(_) => (None, Vec::new()),
+        };
+        crate::sort_frags(&scores)
+            .into_iter()
+            .filter_map(|slot| {
+                let score = scores.get(slot)?;
+                Some(Standing {
+                    name: score.name.clone(),
+                    frags: score.frags,
+                    whose: if own == Some(slot) {
+                        Whose::Own
+                    } else {
+                        Whose::Another
+                    },
+                })
+            })
+            .collect()
     }
 
     /// `cl.viewentity`.

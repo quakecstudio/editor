@@ -160,6 +160,8 @@ void() PutClientInServer = {
         pub(super) game: GameKind,
         /// `-hipnotic` or `-rogue`, if either.
         pub(super) pack: Option<&'static str>,
+        /// `-listen`'s client slots, when the game is one of several players.
+        pub(super) listen: Option<&'static str>,
         /// The definition of `setup`, which `PutClientInServer` runs last, and any other
         /// definitions it needs; the names it defines get no empty entry point.
         pub(super) setup: &'static str,
@@ -170,6 +172,7 @@ void() PutClientInServer = {
             Self {
                 game: GameKind::Quake,
                 pack: None,
+                listen: None,
                 setup: NO_SETUP,
             }
         }
@@ -400,6 +403,7 @@ void() worldspawn = {
             ]
             .into_iter()
             .chain(pack.as_deref())
+            .chain(spec.listen.into_iter().flat_map(|slots| ["-listen", slots]))
             .chain(["floor"])
             .map(str::to_owned);
             <Args as clap::Parser>::try_parse_from(engine_style(line)).unwrap()
@@ -872,6 +876,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::Quake,
                 pack: None,
+                listen: None,
                 setup: QUAKE_SETUP,
             },
         ),
@@ -880,6 +885,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::Quake,
                 pack: None,
+                listen: None,
                 setup: RERELEASE_SETUP,
             },
         ),
@@ -888,6 +894,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::Quake,
                 pack: Some("hipnotic"),
+                listen: None,
                 setup: HIPNOTIC_SETUP,
             },
         ),
@@ -896,6 +903,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::Quake,
                 pack: Some("rogue"),
+                listen: None,
                 setup: ROGUE_SETUP,
             },
         ),
@@ -904,6 +912,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::QuakeWorld,
                 pack: None,
+                listen: None,
                 setup: QUAKEWORLD_SETUP,
             },
         ),
@@ -912,6 +921,7 @@ void() monster_thing = {
             HostSpec {
                 game: GameKind::Hexen2,
                 pack: None,
+                listen: None,
                 setup: HEXEN2_SETUP,
             },
         ),
@@ -1021,6 +1031,44 @@ void() monster_thing = {
             assert_eq!(digest["player"], "alive", "{name}");
             assert_eq!(digest["level"]["map"], "floor", "{name}");
         }
+    }
+
+    /// Ash scores once it has joined: QuakeWorld's `SV_UpdateToReliableMessages` sends the frags
+    /// of a joining client's first frame before its full update, which holds the count of before.
+    const SCORES_LATER: &str = "\
+void() setup = {};
+void() PlayerPreThink = {
+    if (self.netname == \"Ash\" && time > 5)
+        self.frags = 3;
+};
+";
+
+    // spec AGPLAY-2.18: the digest lists each player's frags, most first, the player's own
+    // marked, and in a game of one none; nothing else of another player is told
+    #[test]
+    fn the_digest_lists_the_frags() {
+        for game in [GameKind::Quake, GameKind::QuakeWorld, GameKind::Hexen2] {
+            let mut host = settled_as(HostSpec {
+                game,
+                listen: Some("4"),
+                setup: SCORES_LATER,
+                ..HostSpec::default()
+            });
+            host.world.game.world_mut().console("addbot 1 Ash\n");
+            host.call("advance", &json!({ "frames": 432 }));
+            let scores = state(&mut host)["scores"].clone();
+            let rows = scores.as_array().unwrap();
+            assert_eq!(rows.len(), 2, "{game:?}: {scores}");
+            assert_eq!(
+                rows[0],
+                json!({ "name": "Ash", "frags": 3, "you": false }),
+                "{game:?}"
+            );
+            assert_eq!(rows[1]["frags"], 0, "{game:?}: {scores}");
+            assert_eq!(rows[1]["you"], true, "{game:?}: {scores}");
+        }
+        let alone = state(&mut settled_as(HostSpec::default()))["scores"].clone();
+        assert_eq!(alone, json!([]));
     }
 
     /// `spec`'s host settled on the floor and paused.

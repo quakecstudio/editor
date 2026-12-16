@@ -40,33 +40,33 @@ fn a_listing_matches_ids() {
     assert_eq!(
         compiled.print_function("main").unwrap(),
         r#"Statements for main:
-   9 :   11 : STORE_S    50("hi\n\"there\"") 36(s)            
-  10 :   12 : STORE_V    51('  1.0   2.0   3.0') 37(v_x)          
-  11 :   13 : ADDRESS    28(self)         29(frame)        54(???)          
-  12 :   13 : STOREP_F   55(  3.0)        54(???)          
-  13 :   14 : INDIRECT   28(self)         30(origin)       56(???)          
-  14 :   14 : STORE_V    56(???)          37(v_x)          
-  15 :   15 : LT         37(v_x)          59(  4.0)        60(???)          
+   9 :   11 : STORE_S    50("hi\n\"there\"") 36(s)
+  10 :   12 : STORE_V    51('  1.0   2.0   3.0') 37(v_x)
+  11 :   13 : ADDRESS    28(self)         29(frame)        54(???)
+  12 :   13 : STOREP_F   55(  3.0)        54(???)
+  13 :   14 : INDIRECT   28(self)         30(origin)       56(???)
+  14 :   14 : STORE_V    56(???)          37(v_x)
+  15 :   15 : LT         37(v_x)          59(  4.0)        60(???)
   16 :   15 : IFNOT      60(???)          branch 4
-  17 :   15 : ADD_F      37(v_x)          46(  1.0)        61(???)          
-  18 :   15 : STORE_F    61(???)          37(v_x)          
+  17 :   15 : ADD_F      37(v_x)          46(  1.0)        61(???)
+  18 :   15 : STORE_F    61(???)          37(v_x)
   19 :   15 : GOTO       branch -4
-  20 :   16 : STORE_V    62(  5.0)        4(temp)          
-  21 :   16 : CALL1      41(g)            
-  22 :   17 : STORE_FNC  49(main)         40(other)        
-  23 :   17 : DONE       
+  20 :   16 : STORE_V    62(  5.0)        4(temp)
+  21 :   16 : CALL1      41(g)
+  22 :   17 : STORE_FNC  49(main)         40(other)
+  23 :   17 : DONE
 "#
     );
     assert_eq!(
         compiled.print_function("g").unwrap(),
         r#"Statements for g:
-   2 :    9 : MUL_F      42(x)            44(  2.0)        45(???)          
-   3 :    9 : STORE_F    45(???)          43(y)            
+   2 :    9 : MUL_F      42(x)            44(  2.0)        45(???)
+   3 :    9 : STORE_F    45(???)          43(y)
    4 :    9 : IFNOT      43(y)            branch 3
-   5 :    9 : ADD_F      43(y)            46(  1.0)        47(???)          
-   6 :    9 : RETURN     47(???)          
-   7 :    9 : RETURN     48(  0.0)        
-   8 :    9 : DONE       
+   5 :    9 : ADD_F      43(y)            46(  1.0)        47(???)
+   6 :    9 : RETURN     47(???)
+   7 :    9 : RETURN     48(  0.0)
+   8 :    9 : DONE
 "#
     );
 }
@@ -97,10 +97,10 @@ void() main = {
     assert_eq!(
         compiled.print_function("main").unwrap(),
         r#"Statements for main:
-   1 :    4 : STORE_S    31("012345678901234567890123456789012345678901234567890123456789...") 28(s)            
-   2 :    5 : STORE_S    32("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n...") 28(s)            
-   3 :    6 : STORE_S    33("012345678901234567890123456789012345678901234567890123456789...") 28(s)            
-   4 :    6 : DONE       
+   1 :    4 : STORE_S    31("012345678901234567890123456789012345678901234567890123456789...") 28(s)
+   2 :    5 : STORE_S    32("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n...") 28(s)
+   3 :    6 : STORE_S    33("012345678901234567890123456789012345678901234567890123456789...") 28(s)
+   4 :    6 : DONE
 "#
     );
 }

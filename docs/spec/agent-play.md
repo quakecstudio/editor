@@ -150,7 +150,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   under the pentagram, as it draws), the ammunition number, the active weapon by the name of
   the picture the bar marks it with (`axe` for the axe, which has none: `IT_AXE`, and under
   Rogue `RIT_AXE`, 2048, since Rogue's lava nailgun, `RIT_LAVA_NAILGUN`, has `IT_AXE`'s bit,
-  4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), the shells, nails, rockets and cells, and the items it draws by their
+  4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), `weapons`, the
+  player's own weapons its inventory row draws (HUD-1.4, HUD-4.2) by the same names, the axe not
+  among them as it has no picture, the shells, nails, rockets and cells, and the items it draws by their
   pictures' names; in Hexen II the class, the health (-99 at the least, as it draws), the armour
   class `CalcAC` reckons for the class, the blue and green mana (at most the maximum, as it
   draws), the level and each artifact carried with its count.
@@ -244,6 +246,12 @@ from the server what the client does not hold, so an agent's reading agrees with
 - **AGPLAY-2.17** How much of `heard`, `hurt` and `sounds` a digest has given is kept with a
   checkpoint and put back by its restore (AGPLAY-3.6), so the digest a `restore` answers gives
   again only what no digest had given when the checkpoint was made.
+- **AGPLAY-2.18** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `scores`, the frags list the
+  player's screen draws with more than one client (HUD-1.5, HUD-2.2, QW-16.5, H2-24): each
+  player with a name, most frags first, ties in slot order, with its `name`, its `frags` and
+  `you`, true for the player's own, which the bar brackets; a QuakeWorld spectator is not in it.
+  In a game of one, where no frags are drawn, it is empty. It tells nothing else of another
+  player: no screen shows what another holds.
 
 ### Constants
 

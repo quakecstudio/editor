@@ -949,4 +949,3 @@ first, with `-std=gmqcc` and the options it names.
   when the included file had a line of no setting and no setting.
 - **GMQ-35.5** Divergence: a file that includes one being read makes GMQCC read it again without
   end; we read nothing more of it.
-
