@@ -16,8 +16,8 @@ use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, Moves, Open,
-    PlayError, Playability, SPREAD, Search, Skill, Sought, Starts, Stays, Train, Volume, Wading,
-    leap_onto,
+    PlayError, Playability, Push, SPREAD, Search, Skill, Sought, Starts, Stays, Train, Volume,
+    Wading, leap_onto,
 };
 
 mod new_plat;
@@ -898,6 +898,7 @@ fn a_door_opens_by_its_movedir() {
         found.exit
     };
     assert_eq!(exit("0 0 80"), ExitReach::Reached);
+    assert_eq!(exit("1 1 80"), ExitReach::Reached, "no part 0");
     assert_eq!(exit("0 0 40"), ExitReach::NotReached);
     assert_eq!(exit("0 0 0"), ExitReach::NotReached, "its angle and lip");
 }
@@ -1438,6 +1439,44 @@ fn a_push_is_not_gone_against() {
     assert!(
         !goes(&[against, ("spawnflags", "256")], east, 0.0),
         "in easy not"
+    );
+}
+
+// spec BOT-2.8: a move is against a push where it goes back along its way by any part, and the
+// player's box touches its volume at any pace of the move, or at its end
+#[test]
+fn a_move_is_stopped_by_a_push_anywhere_on_it() {
+    let stops = |way: [f32; 3], from: [f32; 3], to: [f32; 3]| {
+        let volume = Volume {
+            min: [100.0, 200.0, 300.0],
+            max: [104.0, 204.0, 304.0],
+        };
+        Push { volume, way }.stops(from, to)
+    };
+    let west = [-1.0, 0.0, 0.0];
+    let at = |x: f32, y: f32, z: f32| [100.0 + x, 200.0 + y, 300.0 + z];
+    // Over it halfway along each axis, beside it at both ends.
+    assert!(stops(west, at(-70.0, 0.0, 0.0), at(70.0, 0.0, 0.0)));
+    assert!(!stops(west, at(70.0, 0.0, 0.0), at(-70.0, 0.0, 0.0)));
+    assert!(stops(
+        [0.0, -1.0, 0.0],
+        at(0.0, -70.0, 0.0),
+        at(0.0, 70.0, 0.0)
+    ));
+    assert!(stops(
+        [0.0, 0.0, -1.0],
+        at(0.0, 0.0, -90.0),
+        at(0.0, 0.0, 90.0)
+    ));
+    assert!(stops(west, at(-70.0, -70.0, -90.0), at(70.0, 70.0, 90.0)));
+    // At its end alone, and short of it or past it all the way.
+    assert!(stops(west, at(-40.0, 0.0, 0.0), at(-16.0, 0.0, 0.0)));
+    assert!(!stops(west, at(-140.0, 0.0, 0.0), at(-30.0, 0.0, 0.0)));
+    assert!(!stops(west, at(-70.0, 60.0, 0.0), at(70.0, 60.0, 0.0)));
+    assert!(!stops(west, at(-70.0, 0.0, 90.0), at(70.0, 0.0, 90.0)));
+    assert!(
+        !stops(west, at(0.0, -70.0, 0.0), at(0.0, 70.0, 0.0)),
+        "across it"
     );
 }
 

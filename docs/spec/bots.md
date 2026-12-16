@@ -257,7 +257,9 @@ opens them.
   place slower than it must, it goes back 64 from the place before along the move and runs up from
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
-  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it, it
+  240, over how many times as long a jump (`client.qc`: "`self.velocity_z = self.velocity_z +
+  270;`") is in the air to the far side's height as to its own, up to 288. Still on the ground for
+  4 strides on its way back, as against a wall behind it, it
   gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
   up from there. Such a run-up goes on across the floor there is until it is fast enough, and the

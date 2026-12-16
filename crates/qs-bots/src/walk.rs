@@ -34,8 +34,9 @@ const GAP: f32 = 40.0;
 const WAIST_DEEP: f32 = 2.0;
 /// How fast a walker runs toward a gap's far side before it jumps it, and how far back from
 /// the near side it goes to run up when slower (BOT-4.8): at least [`LEAP_SPEED`], and for a
-/// longer gap its share of [`RUN_SPEED`] as the graph's [`LEAP`] is of the move across it, up
-/// to [`MOST_LEAP_SPEED`]. A player runs at `sv_maxspeed`, 320, the speed [`LEAP`] was measured
+/// longer gap its share of [`RUN_SPEED`] as the graph's [`LEAP`] is of the move across it, less for
+/// a lower landing, which it is in the air for longer, and more for a higher, up to
+/// [`MOST_LEAP_SPEED`]. A player runs at `sv_maxspeed`, 320, the speed [`LEAP`] was measured
 /// at, and reaches [`MOST_LEAP_SPEED`] in less than a pace.
 const LEAP_SPEED: f32 = 200.0;
 const RUN_SPEED: f32 = 320.0;
@@ -53,6 +54,8 @@ const FLOOR_AHEAD: f32 = 16.0;
 /// is come to in, and a standing jump's time, 270 up at 800 a second each second.
 const WIDE: f32 = 8.0;
 const FLIGHT: f32 = 0.675;
+/// How fast a jump takes a player up (`client.qc`: `self.velocity_z = self.velocity_z + 270;`).
+const JUMP_SPEED: f32 = 270.0;
 /// The most a run speeds a player up to in the air (PHYS-9.4): a walker in the air slower than that
 /// toward the place, as against the face of a ledge, runs at it (BOT-4.8).
 const AIR_SPEED: f32 = 30.0;
@@ -1007,14 +1010,20 @@ struct Gap {
 
 impl Gap {
     fn of(from: [f32; 3], point: [f32; 3], me: &Body) -> Self {
-        let (across, _) = apart(from, point);
+        let (across, up) = apart(from, point);
         let way = [(point[0] - from[0]) / across, (point[1] - from[1]) / across];
         let at = standing(me);
+        // How many times as long as over a level gap it flies, landing lower or higher.
+        let flies = 1.0_f32.midpoint(
+            (1.0 - 2.0 * GRAVITY * up / (JUMP_SPEED * JUMP_SPEED))
+                .max(0.0)
+                .sqrt(),
+        );
         Self {
             rise: from[2] - at[2],
             along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
             speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
-            needs: (across / LEAP * RUN_SPEED).clamp(LEAP_SPEED, MOST_LEAP_SPEED),
+            needs: (across / LEAP * RUN_SPEED / flies).clamp(LEAP_SPEED, MOST_LEAP_SPEED),
             back: [
                 from[0] - way[0] * RUN_UP,
                 from[1] - way[1] * RUN_UP,
