@@ -60,7 +60,7 @@ pub use demo::{
 
 use self::quakeworld::SimulatedView;
 use crate::console::KeyDest;
-use crate::devstats::{DevStat, DevStats};
+use crate::devstats::{DevStat, DevStats, PrecacheWarning};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
     CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed,
@@ -87,10 +87,11 @@ use qs_sim::collision::Collision;
 use qs_sim::keys::K_ESCAPE;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
-    Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
-    SU_EXTEND1, SU_EXTEND2, SU_NAILS2, SU_ROCKETS2, SU_SHELLS2, SU_WEAPON2, SU_WEAPONALPHA,
-    SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
-    U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
+    Protocol, ProtocolFlags, ProtocolVersion, QUAKESPASM_MAX_EDICTS, QUAKESPASM_MAX_MODELS,
+    QUAKESPASM_MAX_SOUNDS, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2, SU_EXTEND1, SU_EXTEND2,
+    SU_NAILS2, SU_ROCKETS2, SU_SHELLS2, SU_WEAPON2, SU_WEAPONALPHA, SU_WEAPONFRAME2,
+    SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT, U_ALPHA, U_EXTEND1,
+    U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
 use qs_sim::{GameKind, ParseRules, ServerCounts, Words, next_line, tokenize};
 
@@ -140,10 +141,16 @@ pub const CLIENT_BEAM_TIME: f32 = 0.2;
 pub const CLIENT_BEAM_STEP: f32 = 30.0;
 /// `DEFAULT_VIEWHEIGHT` (CLIENT-3.1).
 pub const CLIENT_DEFAULT_VIEWHEIGHT: f32 = 22.0;
-/// How many static entities, visible entities, dynamic lights, beams and temporary entities a
-/// client keeps (CLIENT-8): QuakeSpasm's by default, id's in the WinQuake mode.
+/// How many entities, models, sounds, static entities, visible entities, dynamic lights, beams
+/// and temporary entities a client keeps (CLIENT-8): QuakeSpasm's by default, id's in the WinQuake mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientLimits {
+    /// Entities a message names (CLIENT-1.2).
+    pub edicts: usize,
+    /// The model list's entries, entry 0 among them (CLIENT-1.1).
+    pub models: usize,
+    /// The sound list's entries, entry 0 among them (CLIENT-1.1).
+    pub sounds: usize,
     /// Static entities (CLIENT-1.3).
     pub statics: usize,
     /// Entities drawn in a frame (CLIENT-5.6).
@@ -159,6 +166,9 @@ pub struct ClientLimits {
 impl ClientLimits {
     /// id's, `WinQuake/client.h` (CLIENT-8.2).
     pub const WINQUAKE: Self = Self {
+        edicts: CLIENT_MAX_EDICTS,
+        models: CLIENT_MAX_MODELS,
+        sounds: CLIENT_MAX_SOUNDS,
         statics: CLIENT_MAX_STATIC_ENTITIES,
         visedicts: CLIENT_MAX_VISEDICTS,
         dlights: CLIENT_MAX_DLIGHTS,
@@ -167,8 +177,12 @@ impl ClientLimits {
     };
     /// QuakeSpasm's, `Quake/client.h` at sezero/quakespasm@c9c8ee98 (CLIENT-8.1):
     /// `MAX_STATIC_ENTITIES 4096`, `MAX_VISEDICTS 4096`, `MAX_DLIGHTS 64`, `MAX_BEAMS 32`,
-    /// `MAX_TEMP_ENTITIES 256`.
+    /// `MAX_TEMP_ENTITIES 256`; and `Quake/quakedef.h`'s `MAX_EDICTS 32000`, `MAX_MODELS 4096`
+    /// and `MAX_SOUNDS 2048`.
     pub const QUAKESPASM: Self = Self {
+        edicts: QUAKESPASM_MAX_EDICTS,
+        models: QUAKESPASM_MAX_MODELS,
+        sounds: QUAKESPASM_MAX_SOUNDS,
         statics: 4096,
         visedicts: 4096,
         dlights: 64,
@@ -2113,7 +2127,7 @@ impl Client {
     fn entity_num(&mut self, num: i32) -> Result<usize, ParseError> {
         let n = usize::try_from(num)
             .ok()
-            .filter(|&n| n < CLIENT_MAX_EDICTS)
+            .filter(|&n| n < self.limits.edicts)
             .ok_or(ParseError::EntityNumber(num))?;
         while self.entities.len() <= n {
             self.entities.push(Entity::new());
@@ -2885,7 +2899,7 @@ impl Client {
                 SVC_SPAWNBASELINE | SVC_SPAWNBASELINE2 => {
                     let i = r.short();
                     let n = self.entity_num(i)?;
-                    let baseline = r.baseline(BaselineForm::of(cmd))?;
+                    let baseline = r.baseline(BaselineForm::of(cmd), self.limits.models)?;
                     if let Some(entity) = self.entities.get_mut(n) {
                         entity.baseline = baseline;
                     }
@@ -2971,7 +2985,7 @@ impl Client {
                     };
                     let sound = usize::try_from(sound)
                         .ok()
-                        .filter(|&s| s < CLIENT_MAX_SOUNDS)
+                        .filter(|&s| s < self.limits.sounds)
                         .ok_or(ParseError::LocalSound(sound))?;
                     events.push(Event::LocalSound(sound));
                 }
@@ -3060,11 +3074,24 @@ impl Client {
         self.levelname = r.string();
         self.print_level(events);
         let model_names = r
-            .precache_names(CLIENT_MAX_MODELS)
+            .precache_names(self.limits.models)
             .ok_or(ParseError::TooManyPrecaches)?;
         let sound_names = r
-            .precache_names(CLIENT_MAX_SOUNDS)
+            .precache_names(self.limits.sounds)
             .ok_or(ParseError::TooManyPrecaches)?;
+        // CLIENT-8.3: entry 0 is counted.
+        for warning in [
+            PrecacheWarning::models(model_names.len().saturating_add(1), self.limits.models),
+            PrecacheWarning::sounds(sound_names.len().saturating_add(1), self.limits.sounds),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            match warning {
+                PrecacheWarning::Always(text) => events.push(Event::Print(text)),
+                PrecacheWarning::Developer(text) => self.dev_warnings.push(text),
+            }
+        }
         self.load_precaches(models, model_names, sound_names, events)
     }
 
@@ -3166,7 +3193,7 @@ impl Client {
             let modnum = r.byte();
             usize::try_from(modnum)
                 .ok()
-                .filter(|&m| m < CLIENT_MAX_MODELS)
+                .filter(|&m| m < self.limits.models)
                 .ok_or(ParseError::BadModel(modnum))?
         } else {
             ent.baseline.modelindex
@@ -3388,7 +3415,7 @@ impl Client {
         if self.statics.len() >= self.limits.statics {
             return Err(ParseError::TooManyStatics);
         }
-        let baseline = r.baseline(form)?;
+        let baseline = r.baseline(form, self.limits.models)?;
         let mut ent = Entity::new();
         ent.baseline = baseline;
         ent.model = baseline.modelindex;
@@ -3432,10 +3459,10 @@ impl Client {
             r.byte()
         };
         // "if (sound_num >= MAX_SOUNDS)", a signed comparison.
-        if usize::try_from(sound_num).is_ok_and(|n| n >= CLIENT_MAX_SOUNDS) {
+        if usize::try_from(sound_num).is_ok_and(|n| n >= self.limits.sounds) {
             return Err(ParseError::SoundNumber(sound_num));
         }
-        if usize::try_from(ent).unwrap_or(usize::MAX) > CLIENT_MAX_EDICTS {
+        if usize::try_from(ent).unwrap_or(usize::MAX) > self.limits.edicts {
             return Err(ParseError::SoundEntity(ent));
         }
         let origin = [r.coord(), r.coord(), r.coord()];
@@ -4089,8 +4116,8 @@ impl BaselineForm {
 impl Reader<'_> {
     /// `CL_ParseBaseline (ent, version)` (CLIENT-1.3, CLIENT-9.4): a baseline's model, frame,
     /// colormap, skin, origin and angles, with FitzQuake's bits first and its alpha and scale
-    /// last in the second form.
-    fn baseline(&mut self, form: BaselineForm) -> Result<Baseline, ParseError> {
+    /// last in the second form. A model past a list of `models` entries is refused.
+    fn baseline(&mut self, form: BaselineForm, models: usize) -> Result<Baseline, ParseError> {
         let bits = match form {
             BaselineForm::Fitz => self.byte(),
             BaselineForm::Id => 0,
@@ -4102,7 +4129,7 @@ impl Reader<'_> {
         };
         let modelindex = usize::try_from(model)
             .ok()
-            .filter(|&m| m < CLIENT_MAX_MODELS || bits & B_LARGEMODEL == 0)
+            .filter(|&m| m < models)
             .ok_or(ParseError::BadModel(model))?;
         let frame = if bits & B_LARGEFRAME != 0 {
             self.short() & SHORT_BITS

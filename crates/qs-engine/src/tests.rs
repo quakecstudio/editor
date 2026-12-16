@@ -317,7 +317,7 @@ fn a_hexen2_mod_on_the_mission_pack_is_launched_with_portals() {
     base.game_dirs.push(GameDir {
         name: "Portals".to_owned(),
         path: portals.clone(),
-        pak0: portals.join("pak3.pak"),
+        pak0: Some(portals.join("pak3.pak")),
     });
     let project = dir.0.join("project");
     let root = prepare_run_root(
@@ -345,7 +345,7 @@ fn a_hexen2_mod_on_another_add_on_is_refused() {
     base.game_dirs.push(GameDir {
         name: "siege".to_owned(),
         path: siege.clone(),
-        pak0: siege.join("pak0.pak"),
+        pak0: Some(siege.join("pak0.pak")),
     });
     let project = dir.0.join("project");
     let error =
@@ -374,7 +374,7 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
     base.game_dirs.push(GameDir {
         name: "MG3".to_owned(),
         path: addon.clone(),
-        pak0: addon.join("pak0.pak"),
+        pak0: Some(addon.join("pak0.pak")),
     });
     let project = dir.0.join("project");
     let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", Some("mg3")).unwrap();
@@ -402,7 +402,7 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
     assert_eq!(
         missing.to_string(),
         format!(
-            "the project is built on \"rogue\", and {} has no rogue/pak0.pak",
+            "the project is built on \"rogue\", and {} has no game folder rogue",
             base.path.display()
         )
     );
@@ -967,7 +967,7 @@ fn a_mod_named_like_an_install_folder_is_refused() {
     base.game_dirs.push(GameDir {
         name: "hipnotic".to_owned(),
         path: hipnotic.clone(),
-        pak0: hipnotic.join("pak0.pak"),
+        pak0: Some(hipnotic.join("pak0.pak")),
     });
     fs::create_dir_all(base.path.join("qw")).unwrap();
     let project = dir.0.join("project");

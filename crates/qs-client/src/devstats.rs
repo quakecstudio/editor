@@ -123,8 +123,50 @@ impl DevStat {
     }
 }
 
-/// `Con_DWarning`'s "`Con_SafePrintf ("\x02Warning: ");`": the 2 colours the line.
+/// `Con_Warning`'s and `Con_DWarning`'s "`Con_SafePrintf ("\x02Warning: ");`": the 2 colours the
+/// line.
 const WARNING: &[u8] = b"\x02Warning: ";
+
+/// "`if (nummodels >= 2048) Con_Warning (...);`" (CLIENT-8.3).
+const QUAKESPASM_OLD_MODELS: usize = 2048;
+/// "`else if (nummodels >= 256)`" and "`if (numsounds >= 256)`" (CLIENT-8.3).
+const STANDARD_PRECACHES: usize = 256;
+
+/// What `CL_ParseServerInfo` warns of a precache list (CLIENT-8.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PrecacheWarning {
+    /// `Con_Warning`, which always prints.
+    Always(Vec<u8>),
+    /// `Con_DWarning`, which prints with `developer` set.
+    Developer(Vec<u8>),
+}
+
+impl PrecacheWarning {
+    /// The warning for `count` models, entry 0 among them, in a list of `max`.
+    pub(crate) fn models(count: usize, max: usize) -> Option<Self> {
+        if count >= QUAKESPASM_OLD_MODELS {
+            let limit = format!("models exceeds QS limit of {QUAKESPASM_OLD_MODELS}");
+            return Some(Self::Always(Self::text(count, &limit, max)));
+        }
+        Self::standard(count, "models", max)
+    }
+
+    /// The warning for `count` sounds, entry 0 among them, in a list of `max`.
+    pub(crate) fn sounds(count: usize, max: usize) -> Option<Self> {
+        Self::standard(count, "sounds", max)
+    }
+
+    fn standard(count: usize, what: &str, max: usize) -> Option<Self> {
+        let limit = format!("{what} exceeds standard limit of {STANDARD_PRECACHES}");
+        (count >= STANDARD_PRECACHES).then(|| Self::Developer(Self::text(count, &limit, max)))
+    }
+
+    fn text(count: usize, limit: &str, max: usize) -> Vec<u8> {
+        let mut out = WARNING.to_vec();
+        out.extend(format!("{count} {limit} (max = {max}).\n").into_bytes());
+        out
+    }
+}
 
 /// Every count once, `devstats_t` (VIEW-7.10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -193,6 +235,33 @@ impl DevStats {
 #[cfg(test)]
 mod tests {
     use super::{DevStat, DevStats};
+
+    // spec CLIENT-8.3: 256 models or sounds give a developer's warning, 2048 models one that
+    // always prints, and fewer none
+    #[test]
+    fn precaches_past_the_standard_limit_warn() {
+        use super::PrecacheWarning;
+        assert_eq!(PrecacheWarning::models(255, 4096), None);
+        assert_eq!(PrecacheWarning::sounds(255, 2048), None);
+        assert_eq!(
+            PrecacheWarning::models(256, 4096),
+            Some(PrecacheWarning::Developer(
+                b"\x02Warning: 256 models exceeds standard limit of 256 (max = 4096).\n".to_vec()
+            ))
+        );
+        assert_eq!(
+            PrecacheWarning::models(2048, 4096),
+            Some(PrecacheWarning::Always(
+                b"\x02Warning: 2048 models exceeds QS limit of 2048 (max = 4096).\n".to_vec()
+            ))
+        );
+        assert_eq!(
+            PrecacheWarning::sounds(2048, 2048),
+            Some(PrecacheWarning::Developer(
+                b"\x02Warning: 2048 sounds exceeds standard limit of 256 (max = 2048).\n".to_vec()
+            ))
+        );
+    }
 
     // spec VIEW-7.10: a count is kept as taken and its peak as the largest taken
     #[test]

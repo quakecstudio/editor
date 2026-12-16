@@ -217,7 +217,7 @@ fn a_broken_block_is_refused() {
         Ok(()),
         "an unknown global is passed over"
     );
-    let many = "{\n}\n".repeat(700);
+    let many = "{\n}\n".repeat(8192);
     assert_eq!(
         with(format!("{{\n}}\n{many}").as_bytes()),
         Err(SaveError::TooManyEdicts)

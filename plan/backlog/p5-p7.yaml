@@ -6824,3 +6824,26 @@ groups:
     verify:
     - 'cargo nextest run -p qs-map-gen -p qs-bots -p qs-game'
     - 'The regression test runs in cargo xtask ci'
+  - key: L-220
+    title: The preview host plays mods past id's counts and mods of loose files
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: M
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round, findings 28 and 29 of docs/play-tests/2026-12-15.md. The preview host speaks QuakeSpasm's protocol 666 with its buffers, but kept id's counts: 600 edicts and 256 entries in each precache list. Arcane Dimensions' `start` stops as it loads, `PF_precache_model: overflow, in misc_drip at misc.qc:913`. A project with `base = "progs_dump"` is not played at all: an install's folder counts as a game directory only with a `pak0.pak`, and progs_dump ships loose files.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch fix/1412-walks-as-the-level-is, the game in the headless preview host over MCP; Arcane Dimensions 1.80p1, Copper 1.30 with Underdark Overbright, progs_dump's devkit
+    deliverable:
+    - 'QuakeSpasm''s counts for a Quake server under protocols 666 and 999 in `crates/qs-sim/src/world.rs` and `protocol.rs`, its `max_edicts` setting, and the client''s in `crates/qs-client/src/client.rs`; NET-6.12 and CLIENT-8.3'
+    - 'Ironwail''s rule for a mod''s folder in `crates/qs-install/src/lib.rs`; FS-6.1'
+    acceptance:
+    - 'A test: a map that precaches and spawns more than id''s counts loads under 666 and 999, in an array of `max_edicts`, and stops under 15'
+    - 'A test: a folder of loose files is one of an install''s game directories, so a project can be built on it'
+    - 'Recorded: a map each of Arcane Dimensions, Copper and progs_dump loads and runs in the preview host'
+    verify:
+    - 'cargo nextest run -p qc-edict -p qs-sim -p qs-client -p qs-install -p qs-engine -p qs-game'
+    - 'The regression tests run in cargo xtask ci'

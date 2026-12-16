@@ -377,7 +377,8 @@ behaviour the option, `r_lerpmodels 0` and `r_lerpmove 0`). The flags: `LERP_MOV
 sezero/quakespasm@`c9c8ee98`: "#define MAX_DLIGHTS 64 //johnfitz -- was 32", "#define MAX_BEAMS
 32 //johnfitz -- was 24", "#define MAX_TEMP_ENTITIES 256 //johnfitz -- was 64", "#define
 MAX_STATIC_ENTITIES 4096 //ericw -- was 512 //johnfitz -- was 128" and "#define MAX_VISEDICTS
-4096 // larger, now we support BSP2".
+4096 // larger, now we support BSP2"; `Quake/quakedef.h` and `Quake/cl_parse.c`,
+`CL_ParseServerInfo`, at the same commit.
 
 A deliberate divergence from id's client: the 2021 rerelease's maps exceed id's limits (the
 start map of Dimension of the Machine, `mg1/maps/hub.bsp`, holds more static entities than 128,
@@ -394,6 +395,17 @@ are of the FitzQuake lineage. id's limits are kept as a mode, as the BSP loader 
 - **CLIENT-8.2** A caller that asks for id's limits (`ClientLimits::WINQUAKE`) gets them, the
   constants of CLIENT-1 to CLIENT-6, as those statements say: a compatibility mode a caller
   chooses, as ADR-0012 keeps `BspLoader::WinQuake`.
+- **CLIENT-8.3** The default limits are QuakeSpasm's for what a message names too
+  (`Quake/quakedef.h`): the model list has "`MAX_MODELS 4096`" entries and the sound list
+  "`MAX_SOUNDS 2048`" in place of CLIENT-1.1's 256, and an entity's number is below
+  "`MAX_EDICTS 32000`" in place of CLIENT-1.2's 600. QuakeSpasm's client stops at its own
+  `max_edicts` (NET-6.12), which is at most that; ours does not read the setting, so a demo or
+  another server with more plays. `CL_ParseServerInfo` (`Quake/cl_parse.c`) warns of a long
+  list, entry 0 counted: from 2048 models "`Con_Warning ("%i models exceeds QS limit of 2048
+  (max = %d).\n", nummodels, MAX_MODELS);`", which always prints; else from 256 models or
+  sounds "`Con_DWarning ("%i models exceeds standard limit of 256 (max = %d).\n", nummodels,
+  MAX_MODELS);`" and the same of "`sounds`" with `MAX_SOUNDS`, which print with `developer` set
+  (VIEW-7.13).
 
 ## CLIENT-9 Reading FitzQuake's 666 and RMQ's 999
 

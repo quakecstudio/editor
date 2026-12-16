@@ -162,7 +162,7 @@ command = "+hook"
   alone. One base is all a project has: an add-on built on another is not expressed.
 - **PRJ-2.14** A project with a `base` is played, by Play and by a scenario, in a run root
   (ADR-0008) that also links the install's directory of that name, found whatever its case
-  (FS-3.7) among the install's directories that hold a `pak0.pak` and linked under the name it
+  (FS-3.7) among the install's game directories (FS-6.1, H2-9.1) and linked under the name it
   has on disk, and the host is given a `-game` for it before the mod's, so the mod's files
   are searched first, then the add-on's, then `id1`'s (FS-1.11). Where several installs are
   found, the first that has the add-on is the one played over. With none that has it the

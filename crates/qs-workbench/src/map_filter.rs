@@ -88,8 +88,9 @@ pub(crate) struct MapSpawn {
     places: Vec<usize>,
     path: PathBuf,
     root: Option<PathBuf>,
-    /// Room past id's limits (EDICT-1.10, LIMIT-6.3): id's unless `map.budget` gives more.
-    room: Room,
+    /// The room `map.budget` gives, to count the map past an engine's limits (BUDGET-2.4);
+    /// `None` for the game's own (NET-6.12).
+    room: Option<Room>,
     /// The played game: the format its maps are in (H2-31.4) and the header its programs
     /// have (H2-1.1).
     game: GameName,
@@ -103,7 +104,7 @@ impl MapSpawn {
 
     /// This spawn with `room` past id's limits (BUDGET-2.4).
     pub(crate) const fn with_room(mut self, room: Room) -> Self {
-        self.room = room;
+        self.room = Some(room);
         self
     }
 
@@ -274,7 +275,7 @@ impl<L: crate::Loader> Workbench<L> {
             places,
             path,
             root,
-            room: Room::default(),
+            room: None,
             game,
         })
     }

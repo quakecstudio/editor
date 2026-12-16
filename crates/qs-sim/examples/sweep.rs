@@ -141,7 +141,7 @@ fn run(
         protocol: ProtocolVersion::default(),
         startup: Vec::new(),
         command_line: CommandLine::default(),
-        room: qs_sim::Room::default(),
+        room: None,
         maxplayers: qs_sim::MaxPlayers::SINGLE,
         profile: qs_sim::EngineProfile::Id,
         basedir: String::new(),

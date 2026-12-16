@@ -190,17 +190,23 @@ pub enum Source {
     Folder,
 }
 
-/// A game directory beside `id1` that holds a `pak0.pak`: a mission pack, an episode, or a
-/// mod.
+/// The programs either of which makes a folder a game directory (FS-6.1).
+const LOOSE_PROGRAMS: [&str; 2] = ["progs.dat", "csprogs.dat"];
+
+/// The folders any of which, with something in it, makes the folder holding it a game
+/// directory (FS-6.1): `Modlist_Check`'s `assetdirs`.
+const LOOSE_ASSET_DIRS: [&str; 4] = ["maps", "progs", "gfx", "sound"];
+
+/// A game directory beside `id1`: a mission pack, an episode, or a mod (FS-6.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GameDir {
     /// Its name on disk, as `-game` takes it.
     pub name: String,
     /// The directory.
     pub path: PathBuf,
-    /// Its `pak0.pak`; for Hexen II the first of `pak0.pak` to `pak9.pak` it holds, as
-    /// the mission pack's `portals` holds only `pak3.pak` (H2-9.1).
-    pub pak0: PathBuf,
+    /// Its `pak0.pak`, `None` for a mod of loose files; for Hexen II the first of `pak0.pak`
+    /// to `pak9.pak` it holds, as the mission pack's `portals` holds only `pak3.pak` (H2-9.1).
+    pub pak0: Option<PathBuf>,
 }
 
 /// A base directory, the folder an engine is given with `-basedir` (FS-1.2, FS-6.1).
@@ -214,7 +220,7 @@ pub struct GameBase {
     pub pak0: PathBuf,
     /// `id1/pak1.pak`, if there is one.
     pub pak1: Option<PathBuf>,
-    /// Its other game directories that hold a `pak0.pak`, by name.
+    /// Its other game directories, by name.
     pub game_dirs: Vec<GameDir>,
     /// `QuakeEX.kpf`, if there is one (FS-5.3).
     pub kpf: Option<PathBuf>,
@@ -321,8 +327,8 @@ impl Install {
         if let Some(base) = &self.original {
             let pak0 = check(&base.pak0);
             let pak1 = base.pak1.as_deref().map(&mut check);
-            for dir in &base.game_dirs {
-                check(&dir.pak0);
+            for pak0 in base.game_dirs.iter().filter_map(|dir| dir.pak0.as_ref()) {
+                check(pak0);
             }
             registered =
                 matches!(pak1, Some(FileStatus::Known(known)) if known.is_registered_pak1());
@@ -334,8 +340,8 @@ impl Install {
             if let Some(pak1) = &base.pak1 {
                 check(pak1);
             }
-            for dir in &base.game_dirs {
-                check(&dir.pak0);
+            for pak0 in base.game_dirs.iter().filter_map(|dir| dir.pak0.as_ref()) {
+                check(pak0);
             }
             rerelease = !matches!(pak0, FileStatus::Unusable(_));
         }
@@ -450,7 +456,7 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
     /// resolved, or for the `id1` of an install's `rerelease` folder the folder above that.
     fn examine_above(&self, folder: &Path) -> Option<Install> {
         let folder = self.fs.canonical(folder);
-        self.game_pak(&folder)?;
+        self.game_dir(folder.clone())?;
         let above = folder.parent()?;
         let is_rerelease = above
             .file_name()
@@ -537,13 +543,7 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
                 continue;
             }
             let path = base.join(name);
-            if let Some(pak0) = self.game_pak(&path) {
-                game_dirs.push(GameDir {
-                    name: name.to_owned(),
-                    path,
-                    pak0,
-                });
-            }
+            game_dirs.extend(self.game_dir(path));
         }
         game_dirs.sort_by(|a, b| a.name.cmp(&b.name));
         Some(GameBase {
@@ -556,13 +556,35 @@ impl<'a, F: InstallFs + ?Sized, R: Registry + ?Sized> Finder<'a, F, R> {
         })
     }
 
-    /// The pak that makes `dir` a game directory: `pak0.pak` for Quake (FS-6.1), the first
-    /// of `pak0.pak` to `pak9.pak` for Hexen II (H2-9.1).
-    fn game_pak(&self, dir: &Path) -> Option<PathBuf> {
-        match self.title {
-            Title::Quake => self.child(dir, "pak0.pak", EntryKind::File),
-            Title::Hexen2 => hexen2::first_pak(self.fs, dir),
-        }
+    /// The folder `path` as a game directory, or `None` when it is not one: for Quake
+    /// a `pak0.pak` or the loose files Ironwail's `Modlist_Check` looks for make it one
+    /// (FS-6.1), for Hexen II one of `pak0.pak` to `pak9.pak` (H2-9.1).
+    fn game_dir(&self, path: PathBuf) -> Option<GameDir> {
+        let name = path.file_name()?.to_str()?.to_owned();
+        let pak0 = match self.title {
+            Title::Quake => {
+                let pak0 = self.child(&path, "pak0.pak", EntryKind::File);
+                if pak0.is_none() && !self.holds_loose_mod(&path) {
+                    return None;
+                }
+                pak0
+            }
+            Title::Hexen2 => Some(hexen2::first_pak(self.fs, &path)?),
+        };
+        Some(GameDir { name, path, pak0 })
+    }
+
+    /// Whether `dir` holds a mod's loose files: a program, or an asset folder with something
+    /// in it (FS-6.1).
+    fn holds_loose_mod(&self, dir: &Path) -> bool {
+        LOOSE_PROGRAMS
+            .iter()
+            .any(|name| self.child(dir, name, EntryKind::File).is_some())
+            || LOOSE_ASSET_DIRS.iter().any(|name| {
+                self.child(dir, name, EntryKind::Dir)
+                    .and_then(|assets| self.fs.read_dir(&assets).ok())
+                    .is_some_and(|entries| !entries.is_empty())
+            })
     }
 
     /// The entry `name` of the directory `dir` of kind `kind`, as FS-3.7 matches game

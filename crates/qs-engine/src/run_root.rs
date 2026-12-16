@@ -135,8 +135,8 @@ pub enum RunRootError {
     /// A Hexen II project is built on an add-on other than the mission pack: Hexen II plays one
     /// `-game` folder, the mod's, and adds the mission pack only with `-portals` (H2-8.12).
     Hexen2Base(String),
-    /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
-    /// is built on (PRJ-2.14) is not there to play over.
+    /// The install has no game directory of this name (FS-6.1), so the add-on the project is
+    /// built on (PRJ-2.14) is not there to play over.
     NoBase {
         /// The add-on's name.
         base: String,
@@ -196,7 +196,7 @@ impl fmt::Display for RunRootError {
             }
             Self::NoBase { base, install } => write!(
                 f,
-                "the project is built on {base:?}, and {} has no {base}/pak0.pak",
+                "the project is built on {base:?}, and {} has no game folder {base}",
                 install.display()
             ),
             Self::Link(error) => write!(f, "{error}"),
@@ -330,9 +330,9 @@ pub fn prepare_run_root(
 /// Whether an install's folder is a game directory a project can be built on (PRJ-2.14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Buildable {
-    /// It holds the game's first pak.
+    /// It is one (FS-6.1, H2-9.1).
     Yes,
-    /// It does not.
+    /// It is not.
     No,
 }
 
