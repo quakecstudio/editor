@@ -19,7 +19,7 @@ use std::rc::Rc;
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile};
-use qs_map_gen::playable::{JUMP, LEAP};
+use qs_map_gen::playable::{JUMP, LEAP, leap_onto};
 use qs_sim::{LoadOptions, UserCmd, World};
 
 use crate::shape_stairs::{EYE, FRAME};
@@ -123,9 +123,9 @@ const RUN_UP: f64 = 256.0;
 const GAPS: std::ops::RangeInclusive<u32> = 32..=64;
 const GAP_STEP: f64 = 4.0;
 
-/// A floor with a gap `width` wide across it, a pit below, its near edge at x 0 and the player
-/// start [`RUN_UP`] back from it.
-fn gap(width: f64) -> Vec<u8> {
+/// A floor with a gap `width` wide across it, a pit below, its near edge at x 0, the player
+/// start [`RUN_UP`] back from it and its far side `rise` higher.
+fn gap(width: f64, rise: f64) -> Vec<u8> {
     let mut file = MapFile::parse(
         format!(
             "{{\n\"classname\" \"worldspawn\"\n}}\n\
@@ -140,7 +140,7 @@ fn gap(width: f64) -> Vec<u8> {
     let brushes = [
         cuboid([-512.0, -128.0, -528.0], [512.0 + width, 128.0, -512.0]),
         cuboid([-512.0, -128.0, -16.0], [0.0, 128.0, 0.0]),
-        cuboid([width, -128.0, -16.0], [512.0 + width, 128.0, 0.0]),
+        cuboid([width, -128.0, -16.0], [512.0 + width, 128.0, rise]),
     ];
     file.entities[0]
         .items
@@ -149,10 +149,10 @@ fn gap(width: f64) -> Vec<u8> {
 }
 
 /// Whether a player running at a gap `width` wide, and jumping as its box's middle reaches the
-/// edge, lands on the far side.
-fn leaps(width: f64) -> bool {
+/// edge, lands on the far side, `rise` higher.
+fn leaps(width: f64, rise: f32) -> bool {
     let compiled = qs_map_bsp::Compiler::default()
-        .compile(&gap(width), None)
+        .compile(&gap(width, f64::from(rise)), None)
         .unwrap();
     let bytes: &'static [u8] = Box::leak(compiled.bsp.into_boxed_slice());
     let bsp = Bsp::read(bytes, BspLoader::default()).unwrap();
@@ -186,7 +186,7 @@ fn leaps(width: f64) -> bool {
         );
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if f64::from(eye[0]) > width + 16.0 && eye[2] > 24.0 + EYE - 1.0 {
+        if f64::from(eye[0]) > width + 16.0 && eye[2] > rise + 24.0 + EYE - 1.0 {
             return true;
         }
         if eye[2] < 0.0 {
@@ -200,7 +200,9 @@ fn leaps(width: f64) -> bool {
 // sv_gravity 800, PHYS-9.2, PHYS-6.4) clears a gap up to LEAP wide and not one wider
 #[test]
 fn a_running_jump_clears_a_gap_up_to_leap_and_not_wider() {
-    let cleared: Vec<u32> = GAPS.filter(|&g| leaps(f64::from(g) * GAP_STEP)).collect();
+    let cleared: Vec<u32> = GAPS
+        .filter(|&g| leaps(f64::from(g) * GAP_STEP, 0.0))
+        .collect();
     let widest = cleared.iter().copied().max().unwrap();
     assert_eq!(
         f64::from(widest) * GAP_STEP,
@@ -212,4 +214,19 @@ fn a_running_jump_clears_a_gap_up_to_leap_and_not_wider() {
         (*GAPS.start()..=widest).collect::<Vec<_>>(),
         "every narrower gap is cleared too"
     );
+}
+
+// spec BOT-2.4: a running jump clears a gap as wide as `leap_onto` says onto a far side 8 to 40
+// higher, and not one 8 wider; none is leapt onto a ledge higher than a jump gets onto
+#[test]
+fn a_running_jump_onto_higher_ground_clears_less() {
+    assert_eq!(leap_onto(0.0), Some(LEAP));
+    assert_eq!(leap_onto(-200.0), Some(LEAP), "no farther down");
+    assert_eq!(leap_onto(JUMP + 1.0), None);
+    for rise in [8.0, 16.0, 24.0, 32.0, 40.0] {
+        let widest = f64::from(leap_onto(rise).unwrap());
+        let cleared = (widest / GAP_STEP).floor() * GAP_STEP;
+        assert!(leaps(cleared, rise), "{rise} up: {cleared}");
+        assert!(!leaps(cleared + 8.0, rise), "{rise} up: {cleared} and 8");
+    }
 }

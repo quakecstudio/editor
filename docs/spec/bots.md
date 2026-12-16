@@ -112,7 +112,9 @@ opens them.
   onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
   way along an axis has nothing under it within a step down and meets no wall, counts 4 times
   its distance, so a route keeps back from the edge where it can, as a walker carried on by its
-  speed at a turn would go over it. No leap lands
+  speed at a turn would go over it. A leap onto higher ground clears less than `LEAP`, 240 edge to
+  edge, as the jump is over its landing for a shorter time: the player's box, 32 wide, flies
+  208 times (1 + sqrt (1 - rise / `JUMP`)) / 2, as measured in `qs-sim`. No leap lands
   on a place that hurts: the player steps or falls in. An entity of a class the playability
   check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`

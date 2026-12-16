@@ -127,6 +127,18 @@ pub const QW_JUMP: f32 = 40.0;
 /// `qs-sim` by a player running at `sv_maxspeed` (the jump test of `qs-tests`).
 pub const LEAP: f32 = 240.0;
 
+/// How wide a gap a running jump clears, in map units, edge to edge, onto ground `rise` above
+/// where it began (BOT-2.4): [`LEAP`] when it is no higher, less when it is, as the jump is over
+/// its landing for a shorter time on its way down; `None` higher than [`JUMP`].
+#[must_use]
+pub fn leap_onto(rise: f32) -> Option<f32> {
+    let left = 1.0 - rise.max(0.0) / JUMP;
+    (left >= 0.0).then(|| {
+        let aloft = left.sqrt().midpoint(1.0);
+        (LEAP - HALF - HALF) * aloft + HALF + HALF
+    })
+}
+
 /// The most places and states a check visits before it stops, which a map larger than any
 /// id or LibreQuake map would pass.
 pub(crate) const MOST_PLACES: usize = 4_000_000;
@@ -1981,8 +1993,10 @@ impl<'a> Ground<'a> {
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
                 let on_edge = across_the_gap && self.slips_toward(held, landing.at).is_some();
+                let reached = leap_onto(landing.at[2] - at[2])
+                    .is_some_and(|widest| across <= widest - HALF - HALF);
                 // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
-                if !self.hurts(landing.at) && !on_edge {
+                if !self.hurts(landing.at) && !on_edge && reached {
                     landed.push(landing);
                 }
                 // The first ground across the gap, about as high as the leap began or higher,

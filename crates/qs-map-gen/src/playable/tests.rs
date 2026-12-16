@@ -1186,3 +1186,30 @@ fn a_gap_is_leapt_from_either_side() {
         }
     }
 }
+
+// spec BOT-2.4: a gap is leapt onto a higher far side only as wide as a jump still clears onto it
+#[test]
+fn a_gap_is_leapt_onto_higher_ground_when_narrower() {
+    let leapt = |wide: f64, rise: f64| {
+        let half = wide / 2.0;
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-half, WIDE, 0.0]),
+                cuboid([half, -WIDE, -HIGH], [LONG, WIDE, rise]),
+                cuboid([-half, -WIDE, -HIGH], [half, WIDE, -HIGH + 16.0]),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let route = ground
+            .path([-200.0, 0.0, 24.0], [300.0, 0.0, 64.0])
+            .unwrap();
+        f64::from(route.points().last().unwrap()[0]) > half
+    };
+    assert!(leapt(120.0, 32.0), "a narrow one");
+    assert!(leapt(180.0, 0.0), "a wide one, level");
+    assert!(!leapt(180.0, 32.0), "a wide one, higher");
+}
