@@ -34,7 +34,7 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, away, route_start, standing};
-pub use qs_map_gen::playable::{Avoid, Graph, LiftTravel, Place, Wading};
+pub use qs_map_gen::playable::{Avoid, Graph, LiftTravel, LiftTrigger, Place, Wading};
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
@@ -47,7 +47,7 @@ pub(crate) const DEFAULT_SEED: u64 = 1996;
 pub struct InPlay {
     /// Where a player has stood that the spawns do not lead to (AGPLAY-4.22).
     pub stood: Vec<[f32; 3]>,
-    /// Where the mod's QuakeC moves each lift (BOT-2.11).
+    /// Where the mod's QuakeC moves each lift, and from where it sends it up (BOT-2.11, BOT-2.13).
     pub lifts: Vec<LiftTravel>,
 }
 
@@ -55,6 +55,22 @@ impl InPlay {
     /// `world`'s level, where a player has stood at `stood`.
     #[must_use]
     pub fn of(world: &World, progs: &Progs<'_>, stood: Vec<[f32; 3]>) -> Self {
+        let mut triggers = BTreeMap::new();
+        for body in world.bodies(progs) {
+            if body.solid.to_bits() == goals::SOLID_TRIGGER.to_bits()
+                && let Some(QcValue::Entity(plat)) = world.edict_field(progs, body.number, "enemy")
+                && plat != 0
+            {
+                let ([min_x, min_y, _], [max_x, max_y, _]) = (body.absmin, body.absmax);
+                triggers.insert(
+                    plat,
+                    LiftTrigger {
+                        min: [min_x, min_y],
+                        max: [max_x, max_y],
+                    },
+                );
+            }
+        }
         let mut lifts = Vec::new();
         for n in 0..world.num_edicts() {
             let field = |name| world.edict_field(progs, n, name);
@@ -72,7 +88,13 @@ impl InPlay {
                 && let Some(QcValue::Vector([_, _, down])) = field("pos2")
                 && up > down
             {
-                lifts.push(LiftTravel { model, up, down });
+                let trigger = triggers.get(&n).copied();
+                lifts.push(LiftTravel {
+                    model,
+                    up,
+                    down,
+                    trigger,
+                });
             }
         }
         Self { stood, lifts }

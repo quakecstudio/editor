@@ -15,9 +15,9 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
 use super::{
-    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, Moves, Open,
-    PlayError, Playability, Push, SPREAD, Search, Skill, Sought, Starts, Stays, Train, Volume,
-    Wading, leap_onto,
+    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, LiftTrigger,
+    Moves, Open, PlayError, Playability, Push, SPREAD, Search, Skill, Sought, Starts, Stays, Train,
+    Volume, Wading, leap_onto,
 };
 
 mod new_plat;
@@ -225,6 +225,35 @@ fn a_toggled_wall_blocks_until_fired() {
             exit(&[("spawnflags", "1"), named], pressed),
             ExitReach::Reached
         );
+    }
+}
+
+// spec BOT-2.12: a button fires a mod's target2, target3 and target4 as it fires its target
+#[test]
+fn a_mods_further_targets_are_fired() {
+    for (key, exit) in [
+        ("target2", ExitReach::Reached),
+        ("target3", ExitReach::Reached),
+        ("target4", ExitReach::Reached),
+        ("target5", ExitReach::NotReached),
+    ] {
+        let wall = entity(
+            "func_togglewall",
+            &[("targetname", "field")],
+            vec![cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, HIGH])],
+        );
+        let button = entity(
+            "func_button",
+            &[("target", "other"), (key, "field")],
+            vec![cuboid([-300.0, -WIDE, 0.0], [-284.0, -WIDE + 8.0, 64.0])],
+        );
+        let found = Room {
+            entities: vec![wall, button],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap();
+        assert_eq!(found.exit, exit, "{key}");
     }
 }
 
@@ -691,6 +720,27 @@ fn shaft_plat(height: &str) -> ExitReach {
     .checked(Moves::Player)
     .unwrap()
     .exit
+}
+
+// spec BOT-2.13: a plat's trigger is 25 within its edge, or a unit wide in its middle when it is 50
+// wide or less, and sends it up for a player within 4 of a place where its box touches it
+#[test]
+fn a_plat_is_sent_up_from_within_its_trigger() {
+    let touched = |width: f32, x: f32| {
+        LiftTrigger::of_plat([0.0, 0.0], [width, 200.0]).touched_near([x, 100.0, 24.0])
+    };
+    for (x, sent) in [(12.0, false), (13.0, true), (187.0, true), (188.0, false)] {
+        assert_eq!(touched(200.0, x), sent, "{x}");
+    }
+    for (x, sent) in [(12.0, false), (13.0, true), (38.0, true), (39.0, false)] {
+        assert_eq!(touched(50.0, x), sent, "narrow, {x}");
+    }
+    let aside =
+        |y: f32| LiftTrigger::of_plat([0.0, 0.0], [200.0, 200.0]).touched_near([100.0, y, 24.0]);
+    assert_eq!(
+        [12.0, 13.0, 187.0, 188.0].map(aside),
+        [false, true, true, false]
+    );
 }
 
 // spec BOT-2.4: a fall over a plat lands on it at its bottom, where it waits (plats.qc:

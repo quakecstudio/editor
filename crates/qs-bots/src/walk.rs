@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
@@ -485,7 +485,17 @@ impl Walk {
         let (across, up) = apart(standing(me), point);
         let swimming = me.waterlevel >= WAIST_DEEP;
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS && !swimming {
-            return Some(Stride::Wait);
+            // Beside a lift's place it may not touch the trigger that sends the lift up.
+            if across <= ABOARD || !has_flag(me, FL_ONGROUND) {
+                return Some(Stride::Wait);
+            }
+            let [_, yaw] = angles_to(me.origin, point);
+            return Some(Stride::Run {
+                toward: point,
+                yaw,
+                leap: Leap::Run,
+                swim: Swim::Level,
+            });
         }
         let before = self
             .next

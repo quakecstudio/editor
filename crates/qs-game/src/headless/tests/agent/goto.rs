@@ -16,7 +16,7 @@ use super::{Host, HostSpec, settled_as};
 /// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
-/// own. `shove` adds its `origin` to the player's velocity, `item_thing` is an item to walk to,
+/// own, or, with `spawnflags` 32, when one touches a trigger over the far 32 of its length. `shove` adds its `origin` to the player's velocity, `item_thing` is an item to walk to,
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
 /// and `slab` one 192 thick, the item and the slab with a model so the client is sent them; `pain`
@@ -29,6 +29,7 @@ macro_rules! course_setup {
         concat!(
             $jump,
             "void(entity e, string m) setmodel = #3;
+entity() spawn = #14;
 void(string s) localcmd = #46;
 void(entity e) remove = #15;
 void(float to, float f) WriteByte = #52;
@@ -158,6 +159,12 @@ void() plat_touch = {
     if (self.state == 0)
         plat_go_up();
 };
+void() far_touch = {
+    if (other.classname == \"player\" && self.enemy.state == 0) {
+        self = self.enemy;
+        plat_go_up();
+    }
+};
 void() func_plat = {
     self.solid = 4;
     self.movetype = 7;
@@ -167,7 +174,16 @@ void() func_plat = {
     self.pos1 = self.origin;
     self.pos2 = self.origin - '0 0 128';
     setorigin(self, self.pos2);
-    self.touch = plat_touch;
+    if (self.spawnflags != 32) {
+        self.touch = plat_touch;
+        return;
+    }
+    local entity far;
+    far = spawn();
+    far.solid = 1;
+    far.enemy = self;
+    far.touch = far_touch;
+    setsize(far, self.mins + '96 0 -128', self.maxs + '0 0 8');
 };
 "
         )
@@ -1483,6 +1499,23 @@ fn a_walk_rides_a_lift_drawn_at_its_bottom() {
             }
         }
         let mut host = on_map(spec, "low", &low);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec BOT-2.13, BOT-4.8: a lift with a trigger of its own, over the far 32 of its 128 alone, as
+// Copper's plats may name one, is ridden from where the player touches that, in each game
+#[test]
+fn a_walk_rides_a_lift_from_its_own_trigger() {
+    for spec in COURSES {
+        let mut far = course();
+        for entity in &mut far.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                entity.set(b"spawnflags", b"32").unwrap();
+            }
+        }
+        let mut host = on_map(spec, "far", &far);
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
     }

@@ -1415,7 +1415,7 @@ fn running(body: Body) -> Body {
 
 // spec BOT-4.8: a bot takes the next place once within 24 across and 48 up or down; it jumps
 // onto a ledge up to 48 above within 64 across and, running, along a move past 40 across; it
-// waits under a place more than 48 above it within 24 across; it swims up in water toward a
+// waits under a place more than 48 above it within 4 across, and runs to one within 24; it swims up in water toward a
 // place above and down toward one below
 #[test]
 fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
@@ -1442,8 +1442,10 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
         0,
         "far from the route's start, but no leap"
     );
-    let lift = steered(&me, vec![[10.0, 0.0, 24.0], [10.0, 0.0, 152.0]]);
+    let lift = steered(&me, vec![[4.0, 0.0, 24.0], [4.0, 0.0, 152.0]]);
     assert_eq!((lift.forward, lift.side), (0.0, 0.0), "waits for the lift");
+    let beside = steered(&me, vec![[10.0, 0.0, 24.0], [10.0, 0.0, 152.0]]);
+    assert!(beside.forward > 0.0, "comes to its place on the lift");
     let wet = Body {
         waterlevel: 3.0,
         ..me.clone()
@@ -1666,7 +1668,7 @@ fn a_swimmer_climbs_out_facing_the_rim() {
         (yaw - 75.96).abs() < 0.01,
         "along the move, not from the origin: {yaw}"
     );
-    let dry = body(2, [0.0, 0.0, 24.0]);
+    let dry = body(2, [4.0, 16.0, 24.0]);
     let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
     walk.advance(&dry);
     assert_eq!(

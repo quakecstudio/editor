@@ -38,6 +38,7 @@
 //!   picked up; a monster when it dies, which it is taken to do once a player sees it, or, for
 //!   one whose `targetname` something's `target` names, which waits in a closet until fired,
 //!   once it is fired.
+//! - a mod's `target2`, `target3` and `target4` are fired as `target` is (BOT-2.12).
 //! - a relay, a counter, a trigger, a button or a door that is fired fires its own targets (a
 //!   counter is taken to fire at its first firing: the check does not count).
 //! - a `func_wall` and a `func_bossgate` are solid; a `func_episodegate` is not in a new game
@@ -163,6 +164,12 @@ const FINE: f32 = 2.0;
 /// (PHYS-8.4).
 const FEET: f32 = 24.0;
 const HALF: f32 = 16.0;
+/// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
+/// '25 25 0';`").
+const TRIGGER_INSET: f32 = 25.0;
+/// How near across a walker comes to its place on a lift that is to carry it up, and waits there
+/// (BOT-4.8): the graph rides a plat only from a place so far within its trigger's reach.
+pub const ABOARD: f32 = 4.0;
 const HEAD: f32 = 32.0;
 const WAIST: f32 = 4.0;
 /// How far ahead `CheckWaterJump` looks for a wall, and how high above the origin it looks
@@ -227,6 +234,9 @@ const DOWN_ANGLE: f32 = -2.0;
 const DOOR_LIP: f32 = 8.0;
 /// Where a door is from where it is drawn before it opens: there.
 const NOT_MOVED: [f32; 3] = [0.0, 0.0, 0.0];
+/// The keys a mod's entity names more targets by, which its `SUB_UseTargets` or its buttons fire as
+/// `target` (BOT-2.12). Id's and the add-ons' programs have no such fields.
+const MORE_TARGETS: [&[u8]; 3] = [b"target2", b"target3", b"target4"];
 /// The most corners a train's path is followed round.
 const MOST_STOPS: usize = 64;
 /// The most doors a check follows; one past them is taken as open and listed as not judged.
@@ -580,6 +590,44 @@ struct Lift {
     /// door that moves as open where it passes, so a player there stands on the floor under it;
     /// 0 for a plat.
     depth: f32,
+    /// What sends a plat up (BOT-2.13); a door has none.
+    trigger: Option<LiftTrigger>,
+}
+
+/// The box across of the trigger that sends a plat up from its bottom (BOT-2.13).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiftTrigger {
+    /// Its least x and y.
+    pub min: [f32; 2],
+    /// Its greatest x and y.
+    pub max: [f32; 2],
+}
+
+impl LiftTrigger {
+    /// Id's, of a plat from `min` to `max`: [`TRIGGER_INSET`] within its edge, or a unit wide in its
+    /// middle along an axis where that leaves nothing (`plat_spawn_inside_trigger`).
+    fn of_plat([min_x, min_y]: [f32; 2], [max_x, max_y]: [f32; 2]) -> Self {
+        let along = |min: f32, max: f32| {
+            if max - min <= 2.0 * TRIGGER_INSET {
+                let middle = min.midpoint(max);
+                (middle, middle + 1.0)
+            } else {
+                (min + TRIGGER_INSET, max - TRIGGER_INSET)
+            }
+        };
+        let ((low_x, high_x), (low_y, high_y)) = (along(min_x, max_x), along(min_y, max_y));
+        Self {
+            min: [low_x, low_y],
+            max: [high_x, high_y],
+        }
+    }
+
+    /// Whether the box of a player anywhere within [`ABOARD`] of `[x, y, _]` touches it.
+    fn touched_near(&self, [x, y, _]: [f32; 3]) -> bool {
+        let reach = HALF - ABOARD;
+        let ([min_x, min_y], [max_x, max_y]) = (self.min, self.max);
+        (min_x - reach..=max_x + reach).contains(&x) && (min_y - reach..=max_y + reach).contains(&y)
+    }
 }
 
 /// How far above where it is drawn a running game's `func_plat` stands up and down, its `pos1_z`
@@ -592,6 +640,8 @@ pub struct LiftTravel {
     pub up: f32,
     /// When down, its `height` below 0 for id's plat.
     pub down: f32,
+    /// The trigger that sends it up, when the game has one of its own for it (BOT-2.13).
+    pub trigger: Option<LiftTrigger>,
 }
 
 /// What a lift is built from, which says whether a player at its bottom can only be carried
@@ -617,6 +667,12 @@ impl Lift {
     /// Whether a player's middle at `at` is over the lift.
     fn holds(&self, at: [f32; 3]) -> bool {
         (self.min[0]..=self.max[0]).contains(&at[0]) && (self.min[1]..=self.max[1]).contains(&at[1])
+    }
+
+    /// Whether a player that stands at `at`, or up to [`ABOARD`] from it, sends the lift up from its
+    /// bottom (BOT-2.13): one that touches a plat's trigger, and any on a door.
+    fn sends_up(&self, at: [f32; 3]) -> bool {
+        self.trigger.is_none_or(|trigger| trigger.touched_near(at))
     }
 
     /// Whether a player at `at` stands on the lift up.
@@ -898,11 +954,17 @@ impl Read<'_> {
             .unwrap_or(0)
     }
 
-    /// What firing the entity fires: its `target`, and its `killtarget` removed
+    /// The names firing the entity fires: its `target`, and a mod's [`MORE_TARGETS`] (BOT-2.12).
+    fn targets(&self) -> impl Iterator<Item = String> {
+        std::iter::once(&b"target"[..])
+            .chain(MORE_TARGETS)
+            .filter_map(|key| self.text(key))
+    }
+
+    /// What firing the entity fires: its `target`s, and its `killtarget` removed
     /// (`SUB_UseTargets`).
     fn fired(&self) -> Vec<Event> {
-        let mut fired = Vec::new();
-        fired.extend(self.text(b"target").map(Event::Name));
+        let mut fired: Vec<Event> = self.targets().map(Event::Name).collect();
         // `elvtr_use` moves an elevator by the button that fires it (`elvButnDir`, `btnPos`).
         if self.classname == "func_elvtr_button" {
             fired.extend(self.text(b"target").map(Event::Floor));
@@ -954,7 +1016,7 @@ impl Read<'_> {
         for _ in all {
             let mut firers = all
                 .iter()
-                .filter(|r| r.text(b"target").as_deref() == Some(&name));
+                .filter(|r| r.targets().any(|target| target == name));
             let (Some(firer), None) = (firers.next(), firers.next()) else {
                 return false;
             };
@@ -1165,8 +1227,8 @@ impl<'a> Ground<'a> {
         self.firings.append(&mut self.unjudged_firings);
     }
 
-    /// Takes each lift of `travels` to go between where the running game has it up and down, in
-    /// place of where its `height` puts it as id's `func_plat` reads it: a mod's may be drawn at
+    /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
+    /// (BOT-2.13), and to go between where it has it up and down, in place of where its `height` puts it as id's `func_plat` reads it: a mod's may be drawn at
     /// its bottom (BOT-2.11).
     pub fn lifts_travel(&mut self, travels: &[LiftTravel]) {
         for lift in &mut self.lifts {
@@ -1180,6 +1242,7 @@ impl<'a> Ground<'a> {
             let drawn = lift.top;
             lift.top = drawn + travel.up;
             lift.bottom = drawn + travel.down;
+            lift.trigger = travel.trigger.or(lift.trigger);
         }
     }
 
@@ -1374,6 +1437,7 @@ impl<'a> Ground<'a> {
                     top: drawn.max(drawn + up),
                     bottom: drawn.min(drawn + up),
                     depth: volume.max[2] - volume.min[2],
+                    trigger: None,
                 });
             }
             if let Some(model) = r.model {
@@ -1446,7 +1510,7 @@ impl<'a> Ground<'a> {
             "func_elvtr_button",
         ];
         // The names something fires (`target`), as against only removes (`killtarget`).
-        let targeted: BTreeSet<String> = read.iter().filter_map(|r| r.text(b"target")).collect();
+        let targeted: BTreeSet<String> = read.iter().flat_map(Read::targets).collect();
         for r in &read {
             // A monster whose `targetname` something fires comes to the player then, out of a
             // closet or teleported in, and is taken to be killed, so its death fires its
@@ -1700,14 +1764,17 @@ impl<'a> Ground<'a> {
                         .and_then(|text| text.trim().parse::<f32>().ok())
                         .filter(|height| *height != 0.0)
                         .unwrap_or(volume.max[2] - volume.min[2] - PLAT_LIP);
+                    let min = [volume.min[0] + SPREAD, volume.min[1] + SPREAD];
+                    let max = [volume.max[0] - SPREAD, volume.max[1] - SPREAD];
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
                         plat: r.model,
-                        min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
-                        max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
+                        min,
+                        max,
                         top,
                         bottom: top - height,
                         depth: 0.0,
+                        trigger: Some(LiftTrigger::of_plat(min, max)),
                     });
                 }
                 ("trigger_teleport", Some(volume)) => {
@@ -1839,7 +1906,7 @@ impl<'a> Ground<'a> {
                 // once fired (the relays); any other, a name only a `killtarget` uses included,
                 // once a player sees it.
                 _ if class.starts_with("monster_")
-                    && r.text(b"target").is_some()
+                    && r.targets().next().is_some()
                     && !r
                         .text(b"targetname")
                         .is_some_and(|name| targeted.contains(&name)) =>
@@ -2431,6 +2498,7 @@ impl<'a> Ground<'a> {
             let up = [at[0], at[1], lift.top + FEET];
             (lift.bears() == bears
                 && lift.at_bottom(at)
+                && lift.sends_up(at)
                 && lift.opener.is_none_or(|opener| held.has(opener))
                 && !self.blocked(held, up))
             .then_some(up)

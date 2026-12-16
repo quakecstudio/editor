@@ -195,6 +195,20 @@ opens them.
   is drawn and `height` below. The two agree for id's plats. A mod's may not: Arcane Dimensions' with
   `spawnflags` 16 is drawn at its bottom, so "`self.origin_z = self.origin_z + self.height;`" comes
   first. The playability check, which has no running game, takes every plat as id's.
+- **BOT-2.12** An entity's `target2`, `target3` and `target4` are fired as its `target` is, in the graph
+  and in the playability check. Copper, Arcane Dimensions and progs_dump declare the three fields
+  (`defs.qc`, `defscustom.qc`), and fire them with or after `target`: Copper's button `target2` once it
+  is pressed in ("`if (!SUB_UseTargetsAlt(target2))`", `button_wait`), `target3` as it comes back and
+  `target4` once it is back. Id's and the add-ons' programs have no such fields, so no map of theirs
+  opens anything by them.
+- **BOT-2.13** A player is carried up by a plat at its bottom only from a place where its box touches the
+  plat's trigger though it stands up to 4 units off the place (BOT-4.8): the trigger is 25 within the
+  plat's edge ("`tmin = self.mins + '25 25 0';`", "`tmax = self.maxs - '25 25 -8';`",
+  `plat_spawn_inside_trigger`), and along an axis where it is 50 wide or less a unit wide in its
+  middle ("`tmin_x = (self.mins_x + self.maxs_x) / 2;`", "`tmax_x = tmin_x + 1;`"). Nearer its edge the
+  player walks on it as on a floor, for nothing sends it up. In a running game the trigger is the edict
+  with `solid` 1 whose `enemy` is the plat ("`trigger.enemy = self;`"), where there is one: Copper's plat
+  with a `target` takes the trigger of that name in place of its own (`plat_try_find_trigger`).
 
 ## BOT-3 What a bot sees
 
@@ -304,7 +318,10 @@ opens them.
   frame as a game runs at, so a leap onto a short ledge comes
   down on it and not over it, nor short of the place. Past the far side of a gap and still in the
   air otherwise it runs on along the line, and does not turn back over the gap. Out of water it waits
-  when the next place is more than 48 above it and within 24 across, as on a lift going up. When the
+  when the next place is more than 48 above it and within 24 across, as on a lift going up; on the
+  ground it first comes within 4 across of it, for a player beside the lift's place may not touch the
+  trigger that sends it up, 25 within the lift's edge ("`tmin = self.mins + '25 25 0';`",
+  `plat_spawn_inside_trigger`). When the
   place before is the lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so
   the walker stands on the ground more than 2 below that place, it waits 0.3 seconds, past the tenth
   of a second the plat does ("`self.plat2GoTime = time + 0.1;`"), then goes back along its route to
