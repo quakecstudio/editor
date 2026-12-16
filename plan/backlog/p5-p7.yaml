@@ -6741,7 +6741,7 @@ groups:
     - 'cargo nextest run -p qs-game'
     - 'The regression test runs in cargo xtask ci'
   - key: L-216
-    title: A jump onto a ledge is made while the walker runs another way
+    title: A jump is made while the walker still drifts sideways
     labels:
     - L4-bridges
     - area:agent
@@ -6750,13 +6750,13 @@ groups:
     reqs:
     - AGT-11
     summary: |
-      Found in the 2026-12-15 play test round on r1m1, finding 5 of docs/play-tests/2026-12-15.md. The jump from (1216, 2688, 184) up to (1248, 2656, 216) was made while the player still ran east from the turn before, and flew past the ledge: it fell twice and landed the third time. For a ledge `Walk::stride` presses jump as soon as the walker is on the ground (`press_jump` in `crates/qs-bots/src/walk.rs`), whatever way it moves; only a gap's run-up looks at its speed toward the place.
+      Found in the 2026-12-15 play test round on r1m1, finding 5 of docs/play-tests/2026-12-15.md. The jump from (1216, 2688, 184) up to (1248, 2656, 216) was made while the player still ran east from the turn before, and flew past the ledge: it fell twice and landed the third time. For a ledge `Walk::stride` presses jump as soon as the walker is on the ground (`press_jump` in `crates/qs-bots/src/walk.rs`), whatever way it moves. A gap's run-up looks only at the speed toward the place (`Gap::of`), not across it: a leap east from (272, 187, -48) to (352, 192, -48), made straight after a turn with 103 a second sideways, passed 28 beside the place, and the walker turned back in the air and fell into the gap.
     environment: |
       macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
     deliverable:
-    - 'a walker jumps for a ledge only once its speed does not carry it past the place, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
+    - 'a walker jumps for a ledge or across a gap only once its speed does not carry it past the place or wide of it, and one that flew past does not turn back over the gap, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
     acceptance:
-    - 'A test: a walker running across the way to a ledge slows or turns before it jumps, and lands on it; it fails before the fix'
+    - 'A test for a ledge and one for a gap: a walker running across the way to it slows or turns before it jumps, and lands on it; each fails before the fix'
     - 'The jumps the tests of BOT-4.7 and BOT-4.8 pin are unchanged'
     verify:
     - 'cargo nextest run -p qs-bots -p qs-game'
