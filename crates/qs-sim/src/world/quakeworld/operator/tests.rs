@@ -451,6 +451,25 @@ fn a_bot_runs_what_it_is_stuffed() {
     );
 }
 
+// spec BOT-1.9: the text `centerprint` shows a bot is kept for its mind, the last one, and read
+// once
+#[test]
+fn a_bots_centre_print_is_kept_for_its_mind() {
+    let rest = "void(entity e, string s) centerprint = #73;\n\
+                void() PutClientInServer = { centerprint(self, \"one\"); \
+                centerprint(self, \"two\"); };";
+    let bytes = quake_world_progs_with("", rest);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    let bot = world
+        .add_bot(&progs, BotSkill::from_setting(1.0), None)
+        .unwrap()
+        .unwrap();
+    frames(&mut world, &progs, REPLY_FRAMES);
+    assert_eq!(world.take_centre_print(bot), Some(b"two".to_vec()));
+    assert_eq!(world.take_centre_print(bot), None);
+}
+
 // spec QW-16.1: QuakeWorld's client registers cl_sbar and cl_hudswap at 0 and archives them
 // spec QW-17.1: and r_netgraph at 0, which it does not archive
 // spec QW-16.8: +showteamscores and -showteamscores are its client's commands, beside Quake's

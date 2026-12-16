@@ -1001,6 +1001,19 @@ impl Game {
         }
     }
 
+    /// [`Game::set_setting`] for local player `loopback`'s own view (NET-7.12).
+    pub(crate) fn set_setting_of(&mut self, loopback: Loopback, name: &str, value: f32) {
+        let set = self.with_progs(|game, progs| {
+            let set = game.world.set_setting_of(progs, loopback.id(), name, value);
+            if let Err(error) = set {
+                game.fail(Some(progs), &error);
+            }
+        });
+        if let Err(error) = set {
+            self.fail(None, &WorldError::Progs(error.message));
+        }
+    }
+
     /// A setting's text, `Cvar_Set`, as a texture manager's callback writes it back
     /// (REND-13.16, REND-13.17); a failure stops the game as a frame's does (BRIDGE-3.3).
     pub(crate) fn set_setting_text(&mut self, name: &str, text: &str) {

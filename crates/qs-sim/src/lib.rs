@@ -20,6 +20,7 @@ mod messages;
 mod movement;
 mod offsets;
 mod physics;
+mod plain;
 mod pmove;
 pub mod protocol;
 pub mod quakeworld_client;
@@ -51,6 +52,7 @@ pub use messages::{
 };
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
+pub use plain::plain_text;
 pub use protocol::NET_PROTOCOL_VERSION;
 pub use qc_builtins::hexen2_strings;
 pub use qc_builtins::localization;

@@ -357,6 +357,13 @@ impl World {
             .collect()
     }
 
+    /// The text `centerprint` last showed the bot in slot `id`, once: `None` when it has been
+    /// shown none since this was last asked (BOT-1.9).
+    pub fn take_centre_print(&mut self, id: ClientId) -> Option<Vec<u8>> {
+        let slot = self.builtins.messages.clients.get_mut(id)?;
+        slot.centre.take()
+    }
+
     /// Slot `id`'s name, `None` for a slot not active.
     #[must_use]
     pub fn client_name(&self, id: ClientId) -> Option<Vec<u8>> {

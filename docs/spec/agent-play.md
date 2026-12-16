@@ -201,7 +201,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   read, an empty one not counted: each with `shown`, `console` for a `svc_print` and `centre`
   for a `svc_centerprint` or the finale's text (HUD-3), and its `text` as a player reads it: a
   console line's first byte of 1 or 2, which colours the rest and is not printed (CON-1.2),
-  dropped; each byte's top bit cleared; the console font's rule characters, 0x1D to 0x1F (the
+  dropped; each byte's top bit cleared; the console font's small yellow digits, 0x12 to 0x1B
+  (HUD-1.4), and brackets, 0x10 and 0x11 (HUD-1.5), as the digits and `[` and `]`, so a menu's
+  numbered choices keep their numbers; the font's rule characters, 0x1D to 0x1F (the
   left end, middle and right end of the line a level's name is printed under), as `-`; and
   every other byte below a space but a line's end dropped. A player reads a hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
   reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and

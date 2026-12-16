@@ -11,6 +11,7 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
+use crate::menu;
 use crate::rng::BotRng;
 use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, STEP, Stride, Swim, Walk};
 use crate::weapons::{Reach, Weapons};
@@ -237,6 +238,8 @@ pub struct Mind {
     error: ([f32; 2], f64),
     /// When it last sent a weapon's impulse.
     impulse_at: f64,
+    /// The impulse of the menu's choice it took and has not yet sent (BOT-7.3).
+    choice: Option<u8>,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
     /// The items it reached, each with when (BOT-4.5).
@@ -294,6 +297,7 @@ impl Mind {
             foe: None,
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
+            choice: None,
             pressed: false,
             visited: Vec::new(),
             stale: true,
@@ -311,6 +315,15 @@ impl Mind {
     #[must_use]
     pub const fn skill(&self) -> BotSkill {
         self.skill
+    }
+
+    /// Reads the `text` a `centerprint` shows it: of a menu it takes one choice at random, which
+    /// its next move that may send an impulse sends (BOT-7.3).
+    pub fn read(&mut self, text: &[u8]) {
+        let choices = menu::choices(text);
+        if !choices.is_empty() {
+            self.choice = choices.get(self.rng.below(choices.len())).copied();
+        }
     }
 
     /// The move it sends this frame (BOT-3 to BOT-7).
@@ -359,9 +372,11 @@ impl Mind {
                 cmd.buttons |= ATTACK;
             }
         }
-        // A flask (BOT-10.5), else the weapon (BOT-6.2).
+        // A menu's choice (BOT-7.3), else a flask (BOT-10.5), else the weapon (BOT-6.2).
         if view.time - self.impulse_at >= IMPULSE_TIME {
-            let impulse = if drinks(me) {
+            let impulse = if let Some(choice) = self.choice.take() {
+                Some(choice)
+            } else if drinks(me) {
                 Some(IMPULSE_FLASK)
             } else {
                 weapons

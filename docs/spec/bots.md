@@ -61,7 +61,11 @@ bits `IT_SHOTGUN` 1 to `IT_LIGHTNING` 64 and `IT_AXE` 4096.
   and runs at the start of the next frame, so a mod that has its clients set their colours or
   team (`color`, QW-15.9) sees the bot do so. What the console itself prints, and a command it
   would send as a client's input, go nowhere: the bot has no screen and its mind sends its
-  moves. What the server prints while the console runs is the server's and is kept.
+  moves. What the server prints while the console runs is the server's and is kept. A setting
+  or an alias it is stuffed is its own (NET-7.12): Team Fortress stops a client with
+  `cl_forwardspeed 0`, which stops no other player.
+- **BOT-1.9** The text `centerprint` shows a bot the host drives is kept for its mind, which
+  reads each once; a later one takes the place of one not read. No screen draws it.
 
 ## BOT-2 The ground as a graph
 
@@ -416,6 +420,14 @@ cell).
   speeds from the angle between where it moves and where it looks, which `sv_maxspeed` then
   limits; it does not move while it waits.
 - **BOT-7.2** A bot with no graph stands where it is and still fights and respawns.
+- **BOT-7.3** A bot that a `centerprint` (BOT-1.9) shows a menu takes one of its choices at
+  random, with its own random numbers, and sends the choice's number as its impulse, as
+  `default.cfg`'s `bind 1 "impulse 1"` has a person's key do, when it may next send one
+  (BOT-6.2), before a weapon's or a flask's. A text is a menu when two or more of its lines
+  start with a number from 1 to 9 of their own, plain or in the font's yellow digits, in
+  brackets or before a space, `.`, `:`, `)` or `-`, followed by words: Team Fortress's
+  `Menu_Team` (`MENU.QC`) lists "Team One", "Team Two" and "Auto Team" so, and a player who
+  takes none stays an observer. A menu shown again is chosen from again.
 
 ## BOT-8 Random numbers
 

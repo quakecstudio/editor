@@ -340,7 +340,10 @@ impl SeatView {
                 let _printed = self.input.press(*button, *key);
             }
             ClientCommand::Release(button, key) => {
-                let lookspring = game.world().setting("lookspring").unwrap_or(0.0);
+                let lookspring = game
+                    .world()
+                    .setting_of(self.seat.player().loopback.id(), "lookspring")
+                    .unwrap_or(0.0);
                 if self.input.release(*button, *key, lookspring).start {
                     self.seat.client_mut().start_pitch_drift();
                 }
@@ -376,7 +379,8 @@ impl SeatView {
     /// `IN_MouseMove` make it, sent through its connection.
     fn steer(&mut self, game: &mut Game, seconds: f32) {
         let world = game.world();
-        let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
+        let id = self.seat.player().loopback.id();
+        let settings = MoveSettings::read(&|name| world.setting_of(id, name).unwrap_or(0.0));
         let client = self.seat.client_mut();
         let [pitch, yaw, _] = client.viewangles();
         let mut angles = [pitch, yaw, 0.0];
@@ -398,11 +402,15 @@ impl SeatView {
     /// Its client's view in `rect`, with its status bar and its notify lines at `realtime`.
     fn draw(&mut self, ui: &egui::Ui, rect: egui::Rect, shared: &mut Shared<'_>, realtime: f64) {
         let aspect = rect.width() / rect.height().max(1.0);
-        let read = HostSettings::read(|name| shared.game.world().setting(name), shared.mesh.look);
+        let loopback = self.seat.player().loopback;
+        let read = HostSettings::read(
+            |name| shared.game.world().setting_of(loopback.id(), name),
+            shared.mesh.look,
+        );
         let client = self.seat.client_mut();
         // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
         for (name, value) in client.set_view_settings(read.view) {
-            shared.game.set_setting(name, value);
+            shared.game.set_setting_of(loopback, name, value);
         }
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);

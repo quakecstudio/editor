@@ -31,6 +31,7 @@ use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
 use qc_edict::SoundEntity;
+use qs_sim::plain_text;
 use qs_sound::{Listener, Volumes};
 
 mod demo;
@@ -717,21 +718,12 @@ pub struct HeardLine {
     pub text: Vec<u8>,
 }
 
-/// The bits of a printed byte plain text keeps: the top bit, which draws a character in the
-/// other colour, is cleared (AGPLAY-2.12).
-const ASCII: u8 = 0x7F;
-
 /// The first bytes of a console print that colour the rest and are not printed (CON-1.2).
 const COLOUR_MARKS: [u8; 2] = [1, 2];
 
-/// The characters of the console font that draw a rule across a line: its left end, middle and
-/// right end (AGPLAY-2.12).
-const RULE: std::ops::RangeInclusive<u8> = 0x1D..=0x1F;
-
 impl HeardLine {
     /// Its text as a player reads it (AGPLAY-2.12): a console print's first byte of 1 or 2
-    /// dropped (CON-1.2), each byte's top bit cleared, a rule's characters as `-`, and every
-    /// other byte below a space but a line's end dropped.
+    /// dropped (CON-1.2) and the rest [`plain_text`]'s.
     #[must_use]
     pub fn plain(&self) -> String {
         let text = match (self.shown, self.text.split_first()) {
@@ -740,22 +732,6 @@ impl HeardLine {
         };
         plain_text(text)
     }
-}
-
-/// `text` as an agent reads it, its colour marks gone: each byte's top bit cleared, a rule's
-/// characters as `-`, and every other byte below a space but a line's end dropped.
-fn plain_text(text: &[u8]) -> String {
-    let plain: Vec<u8> = text
-        .iter()
-        .map(|byte| byte & ASCII)
-        .filter_map(|byte| match byte {
-            b'\n' => Some(byte),
-            _ if RULE.contains(&byte) => Some(b'-'),
-            _ if byte < b' ' => None,
-            _ => Some(byte),
-        })
-        .collect();
-    String::from_utf8_lossy(&plain).into_owned()
 }
 
 /// How many of the last sounds the player heard [`Client::sounds_since`] keeps (AGPLAY-2.16).

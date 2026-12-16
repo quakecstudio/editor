@@ -568,12 +568,12 @@ impl World {
     /// `Cbuf_Execute` on local client `id`'s console: its buffer and its client's commands
     /// stand in for the host's while it runs, then go back to it.
     fn execute_local_console(&mut self, progs: &Progs<'_>, id: ClientId) {
-        let console = self.local_consoles.remove(&id).unwrap_or_default();
-        let host_buffer = core::mem::replace(
-            &mut self.builtins.mock.engine_mut().command_buffer,
-            console.buffer,
-        );
-        let host_commands = core::mem::replace(&mut self.client_commands, console.commands);
+        let console = self.local_consoles.entry(id).or_default();
+        let buffer = core::mem::take(&mut console.buffer);
+        let commands = core::mem::take(&mut console.commands);
+        let host_buffer =
+            core::mem::replace(&mut self.builtins.mock.engine_mut().command_buffer, buffer);
+        let host_commands = core::mem::replace(&mut self.client_commands, commands);
         let kind = if self.slot_kind(id) == Some(SlotKind::HostBot) {
             ConsoleKind::Bot
         } else {
@@ -599,8 +599,33 @@ impl World {
             }
             ConsoleKind::Client | ConsoleKind::Host => {}
         }
-        self.local_consoles
-            .insert(id, LocalConsole { buffer, commands });
+        let console = self.local_consoles.entry(id).or_default();
+        console.buffer = buffer;
+        console.commands = commands;
+    }
+
+    /// The running console's own settings and aliases (NET-7.12): another local player's or a
+    /// bot's; `None` for the host's and the first player's, which are the host's.
+    fn own_console(&mut self) -> Option<&mut LocalConsole> {
+        match self.console_kind {
+            ConsoleKind::Host => None,
+            ConsoleKind::Client if self.console_client == ClientId::FIRST => None,
+            ConsoleKind::Client | ConsoleKind::Bot => {
+                Some(self.local_consoles.entry(self.console_client).or_default())
+            }
+        }
+    }
+
+    /// `Cvar_Set` from the running console: in its own settings when it has them, else the
+    /// host's, whose overflow it reports (QW-9.4).
+    fn set_from_console(&mut self, progs: &Progs<'_>, name: &str, value: String) {
+        if let Some(console) = self.own_console() {
+            console.settings.insert(name.to_owned(), value);
+            return;
+        }
+        if let Err(WorldError::Frame(error)) = self.cvar_set(progs, name, &value) {
+            self.print(format!("{}\n", error.message()));
+        }
     }
 
     /// The client's commands local client `id`'s console met since the last call, in order
@@ -926,13 +951,16 @@ impl World {
     fn alias(&mut self, words: &Words) {
         let Some(name) = words.argv.get(1) else {
             self.print("Current alias commands:\n");
-            let list: Vec<String> = self
-                .aliases
-                .iter()
-                .map(|(name, value)| format!("{name} : {value}\n"))
-                .collect();
-            for line in list {
-                self.print(line);
+            let mut list = self
+                .own_console()
+                .map_or_default(|console| console.aliases.clone());
+            for (name, value) in &self.aliases {
+                if list.iter().all(|(own, _)| own != name) {
+                    list.push((name.clone(), value.clone()));
+                }
+            }
+            for (name, value) in list {
+                self.print(format!("{name} : {value}\n"));
             }
             return;
         };
@@ -948,9 +976,13 @@ impl World {
         }
         value.push('\n');
         // A new alias goes first in the list, as id's `cmd_alias` puts it.
-        match self.aliases.iter_mut().find(|(n, _)| *n == name) {
+        let aliases = match self.own_console() {
+            Some(console) => &mut console.aliases,
+            None => &mut self.aliases,
+        };
+        match aliases.iter_mut().find(|(n, _)| *n == name) {
             Some(entry) => entry.1 = value,
-            None => self.aliases.insert(0, (name, value)),
+            None => aliases.insert(0, (name, value)),
         }
     }
 
@@ -996,17 +1028,21 @@ impl World {
     /// "Unknown command" (PHYS-13.3).
     fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, first: &[u8]) {
         let name = String::from_utf8_lossy(first).into_owned();
-        if let Some((_, value)) = self
-            .aliases
-            .iter()
-            .find(|(alias, _)| alias.eq_ignore_ascii_case(&name))
-        {
-            let value = value.clone();
+        let find = |aliases: &[(String, String)]| {
+            aliases
+                .iter()
+                .find(|(alias, _)| alias.eq_ignore_ascii_case(&name))
+                .map(|(_, value)| value.clone())
+        };
+        let own = self.own_console();
+        let own_alias = own.as_ref().and_then(|console| find(&console.aliases));
+        let own_text = own.and_then(|console| console.settings.get(&name).cloned());
+        if let Some(value) = own_alias.or_else(|| find(&self.aliases)) {
             self.insert_text(value.as_bytes());
             return;
         }
         let cvars = &self.builtins.mock.engine().cvars;
-        let Some(text) = cvars.text(&name).map(str::to_owned) else {
+        let Some(text) = own_text.or_else(|| cvars.text(&name).map(str::to_owned)) else {
             if self.warns() {
                 self.print(format!("Unknown command \"{name}\"\n"));
             }
@@ -1016,13 +1052,10 @@ impl World {
             None => self.print(format!("\"{name}\" is \"{text}\"\n")),
             Some(value) => {
                 let value = String::from_utf8_lossy(value).into_owned();
-                // QW-9.4: `Cvar_Set`, whose overflow the console reports.
-                if let Err(WorldError::Frame(error)) = self.cvar_set(progs, &name, &value) {
-                    self.print(format!("{}\n", error.message()));
-                }
+                let changed = value != text;
+                self.set_from_console(progs, &name, value);
                 // NET-6.12: `Max_Edicts_f`, which a set that changes the value calls.
-                if name == MAX_EDICTS && value != text && self.builtins.mock.engine().server_active
-                {
+                if name == MAX_EDICTS && changed && self.builtins.mock.engine().server_active {
                     self.print(MAX_EDICTS_LATER);
                 }
             }
@@ -1224,15 +1257,9 @@ impl World {
     /// view (VIEW-6.1).
     fn size_view(&mut self, progs: &Progs<'_>, step: f32) {
         let size = self
-            .builtins
-            .mock
-            .engine()
-            .cvars
-            .value("viewsize")
+            .setting_of(self.console_client, "viewsize")
             .unwrap_or(0.0);
-        if let Err(WorldError::Frame(error)) = self.set_setting(progs, "viewsize", size + step) {
-            self.print(format!("{}\n", error.message()));
-        }
+        self.set_from_console(progs, "viewsize", format!("{:.6}", size + step));
     }
 
     /// `Host_Status_f` on the server's console (PHYS-13.10, NET-7.6).

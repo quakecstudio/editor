@@ -87,7 +87,7 @@ impl Loopback {
         let rate = q_atof(&String::from_utf8_lossy(
             &world.local_userinfo_value(self.0, b"rate"),
         ));
-        QuakeWorldSettings::read(&|name| world.setting(name), rate)
+        QuakeWorldSettings::read(&|name| world.setting_of(self.0, name), rate)
     }
 
     /// `Host_Frame` of the slot's QuakeWorld client for `time` seconds of the host's (QW-14.9):
@@ -290,8 +290,9 @@ impl Seat {
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, qs_client::ParseError> {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
+        let id = self.player.loopback.id();
         self.client
-            .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
+            .set_center_wrap(HostSettings::center_wrap(|name| world.setting_of(id, name)));
         let events = if match self.client.game_state() {
             GameState::QuakeWorld(_) => true,
             GameState::Quake | GameState::Hexen2(_) => false,

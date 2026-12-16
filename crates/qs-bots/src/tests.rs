@@ -1174,6 +1174,39 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
     );
 }
 
+// spec BOT-7.3: a bot shown a menu sends one of its numbers at its next impulse, ahead of a
+// weapon's, once each time it is shown, not always the same one; another text changes nothing
+#[test]
+fn a_bot_takes_a_menus_choice() {
+    let weapons = Weapons::id();
+    let bodies = [Body {
+        items: SHOTGUN + AXE,
+        weapon: AXE,
+        ammo: [10.0, 0.0, 0.0, 0.0],
+        ..body(2, [0.0; 3])
+    }];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let impulse = |mind: &mut Mind, time: f64| {
+        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+            .impulse
+    };
+    let menu = b"Choose\n\x90\x95\x91 Red\n\x90\x96\x91 Blue\n";
+    let mut taken = Vec::new();
+    for round in 1..=16 {
+        let time = f64::from(2 * round);
+        mind.read(menu);
+        taken.push(impulse(&mut mind, time));
+        assert_eq!(impulse(&mut mind, time + 0.6), 2, "then its weapon's");
+    }
+    assert!(
+        taken.iter().all(|choice| [3, 4].contains(choice)),
+        "{taken:?}"
+    );
+    assert!(taken.contains(&3) && taken.contains(&4), "{taken:?}");
+    mind.read(b"You need the gold key");
+    assert_eq!(impulse(&mut mind, 40.0), 2);
+}
+
 // spec BOT-6.1, BOT-6.2: id's table is best first with W_ChangeWeapon's impulses; a bot sends
 // the impulse of the best weapon it can fire, at most every half second, none when in hand
 #[test]

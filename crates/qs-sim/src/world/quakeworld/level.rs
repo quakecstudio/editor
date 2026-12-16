@@ -20,7 +20,7 @@ use crate::builtins::SimCall;
 use crate::clients::{ClientId, ClientSlot, Lifecycle, NUM_SPAWN_PARMS};
 use crate::console::Flow;
 use crate::host_commands::Words;
-use crate::world::{HostCommand, KeptLevel, LocalConsole, SpawnParms};
+use crate::world::{HostCommand, KeptLevel, SpawnParms};
 
 /// What a QuakeWorld server keeps over a level change besides the parms (QW-22.4): every
 /// slot of `svs.clients`, and what the world's own clients keep of their own, as id's client
@@ -29,7 +29,6 @@ use crate::world::{HostCommand, KeptLevel, LocalConsole, SpawnParms};
 pub(crate) struct KeptClients {
     slots: Vec<ClientSlot>,
     local_userinfo: BTreeMap<ClientId, InfoString>,
-    local_consoles: BTreeMap<ClientId, LocalConsole>,
 }
 
 /// Whether the level tells the clients it kept to sign on again once it has spawned
@@ -127,7 +126,6 @@ impl World {
         let kept = KeptClients {
             slots: self.builtins.messages.clients.kept(),
             local_userinfo: self.local_userinfo.clone(),
-            local_consoles: self.local_consoles.clone(),
         };
         Ok(SpawnParms {
             serverflags,
@@ -142,13 +140,11 @@ impl World {
         let KeptClients {
             slots,
             local_userinfo,
-            local_consoles,
         } = kept;
         self.builtins.messages.clients.keep(slots);
         let active = self.builtins.messages.clients.active();
         self.builtins.mock.engine_mut().clients_active = active;
         self.local_userinfo = local_userinfo;
-        self.local_consoles = local_consoles;
         self.reconnect = Reconnect::Due;
     }
 
