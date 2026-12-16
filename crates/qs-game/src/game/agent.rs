@@ -108,6 +108,9 @@ pub(crate) struct AgentPlay {
     visited: view::Visited,
     /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
     listed: BTreeSet<usize>,
+    /// The edicts a digest has told a sound of on the level, each with how near the nearest of
+    /// its sounds told was, which end no walk again (AGPLAY-4.20).
+    heard: BTreeMap<usize, until::Heard>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.21).
     avoided: Vec<goto::Stuck>,
@@ -157,6 +160,7 @@ impl AgentPlay {
         self.levels = self.levels.wrapping_add(1);
         self.visited.forget();
         self.listed.clear();
+        self.heard.clear();
         self.avoided.clear();
         self.walked = Walk::default();
     }

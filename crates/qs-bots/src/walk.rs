@@ -515,9 +515,8 @@ impl Walk {
         let to = self.next_place()?;
         let under = self.next.checked_sub(1)?;
         let top = *self.route.get(under)?;
-        let (across, up) = apart(at, to);
         let carried = to[2] - top[2] > JUMP_HEIGHT;
-        let overhead = across <= REACHED_ACROSS && up > JUMP_HEIGHT;
+        let overhead = apart(at, to).0 <= REACHED_ACROSS;
         let below = top[2] - at[2] > UNDER_PLAT && apart(top, to).0 <= REACHED_ACROSS;
         (carried && overhead && below && has_flag(me, FL_ONGROUND)).then_some((under, top, to))
     }

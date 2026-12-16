@@ -180,3 +180,31 @@ fn a_walk_ends_on_the_sound_of_a_foe_out_of_sight() {
         }
     }
 }
+
+// spec AGPLAY-4.20: a monster out of sight that growls on and on ends a walk once where it is
+// first heard and once as it is first heard within 256 units, and no other; a restore forgets what
+// was told since its checkpoint, in each game
+#[test]
+fn a_foe_told_ends_no_walk_again_until_it_is_near() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = single_player(spec);
+        // In the far room behind the wall, over 256 from the first place and under it from the
+        // second.
+        spawned(&mut host, "growler", [40.0, 220.0, 24.0]);
+        let walks = |host: &mut Host, point: [f32; 3]| {
+            (0..8)
+                .map(|_| host.call("goto", &json!({ "point": point })).0["end"].clone())
+                .take_while(|end| end != "arrived")
+                .collect::<Vec<_>>()
+        };
+        host.call("checkpoint", &json!({ "name": "unheard" }));
+        let (far, near) = ([-240.0, 128.0, 24.0], [-64.0, 200.0, 24.0]);
+        assert_eq!(walks(&mut host, far), ["sound"], "{game:?}");
+        assert_eq!(walks(&mut host, near), ["sound"], "{game:?}");
+        assert!(walks(&mut host, far).is_empty(), "{game:?}");
+        assert!(walks(&mut host, near).is_empty(), "{game:?}");
+        host.call("restore", &json!({ "name": "unheard" }));
+        assert_eq!(walks(&mut host, far), ["sound"], "{game:?}: restored");
+    }
+}

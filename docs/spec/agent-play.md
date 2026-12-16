@@ -490,7 +490,11 @@ through each game's own client and networking; it never moves the player itself.
   in sight, ends after no frame.
 - **AGPLAY-4.20** A walk ends `sound` when `sound` would hold (AGPLAY-3.11) for a foe the player
   does not see as `foes` lists one (AGPLAY-5.5), whether a digest has listed it or not: a
-  monster that wakes or attacks behind the player or round a corner. It is checked after `foe`
+  monster that wakes or attacks behind the player or round a corner. A foe whose sound a digest
+  has told on the level (AGPLAY-2.16) is known: it ends a walk again only with a sound from within
+  `AGPLAY_KNOWN_FOE_NEAR` of the player's origin when none told was from so near, so that the
+  idle sounds of one monster do not end every walk. What was told is kept with a checkpoint, put
+  back with it, and forgotten when a level loads. It is checked after `foe`
   and before `arrived` in AGPLAY-4.10's order, and is kept in the air as AGPLAY-4.14 keeps an end.
 
 ### Constants

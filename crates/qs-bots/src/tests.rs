@@ -16,6 +16,8 @@ use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
+use crate::mind::apart;
+use crate::walk::REACHED_ACROSS;
 use crate::{
     Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, Swim, View, Walk,
     Weapons, choose, follow_need,
@@ -441,7 +443,6 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
 // monsters that can be hurt, and never the bot itself or the dead
 #[test]
 fn foes_in_each_kind_of_game() {
-    use crate::mind::is_foe;
     let me = body(2, [0.0; 3]);
     let other = body(3, [0.0; 3]);
     let monster = Body {
@@ -461,14 +462,14 @@ fn foes_in_each_kind_of_game() {
         takedamage: 0.0,
         ..monster.clone()
     };
-    assert!(is_foe(&me, &other, Mode::Deathmatch));
-    assert!(!is_foe(&me, &monster, Mode::Deathmatch));
-    assert!(!is_foe(&me, &me, Mode::Deathmatch));
-    assert!(!is_foe(&me, &dead, Mode::Deathmatch));
-    assert!(!is_foe(&me, &unseen, Mode::Deathmatch));
-    assert!(is_foe(&me, &monster, Mode::Coop));
-    assert!(!is_foe(&me, &other, Mode::Coop));
-    assert!(!is_foe(&me, &hardy, Mode::Coop));
+    assert!(Mode::Deathmatch.is_foe(&me, &other));
+    assert!(!Mode::Deathmatch.is_foe(&me, &monster));
+    assert!(!Mode::Deathmatch.is_foe(&me, &me));
+    assert!(!Mode::Deathmatch.is_foe(&me, &dead));
+    assert!(!Mode::Deathmatch.is_foe(&me, &unseen));
+    assert!(Mode::Coop.is_foe(&me, &monster));
+    assert!(!Mode::Coop.is_foe(&me, &other));
+    assert!(!Mode::Coop.is_foe(&me, &hardy));
 }
 
 // spec BOT-3.2: a foe is in sight within 2048 and 90 degrees of the view; the bot fights the
@@ -1111,6 +1112,116 @@ fn a_plat_that_does_not_come_leaves_the_walker_stuck() {
     );
 }
 
+// spec BOT-4.8: a plat is called by a walker on the ground under both its lowered top, more than 2
+// above it, and the next place, more than 48 above that top
+#[test]
+fn a_plat_is_called_only_from_under_it() {
+    let back = [0.0, 0.0, 24.0];
+    let called = |top: [f32; 3], up: [f32; 3], flags: f32| {
+        let under = Body {
+            flags,
+            ..body(2, [200.0, 0.0, 24.0])
+        };
+        let mut walk = Walk::new(vec![back, under.origin, top, up]);
+        walk.advance(&body(2, back));
+        walk.advance(&body(2, under.origin));
+        for time in [1.0, 1.5, 1.5] {
+            let _moving = walk.progress(time, &under);
+            let _waits = walk.stride(&under);
+        }
+        walk.progress(1.6, &under);
+        matches!(walk.stride(&under), Some(Stride::Run { toward, .. }) if apart(toward, back).0 < 1.0)
+    };
+    let (top, up) = ([200.0, 0.0, 38.0], [200.0, 0.0, 338.0]);
+    let ground = body(2, back).flags;
+    assert!(called(top, up, ground));
+    assert!(!called(top, up, 0.0), "in the air");
+    assert!(!called(top, [200.0, 0.0, 86.0], ground), "48 over its top");
+    assert!(called(top, [200.0, 0.0, 86.5], ground));
+    assert!(!called([200.0, 0.0, 26.0], up, ground), "stood on");
+    assert!(called([200.0, 0.0, 26.5], up, ground));
+    assert!(!called(top, [240.0, 0.0, 338.0], ground), "beside it");
+}
+
+// spec BOT-4.8: called 0.3 seconds, the plat is left to come down for exactly the time its way
+// takes and 0.3 more; a walker within reach of a place of the way back goes on to the next
+#[test]
+fn a_called_plat_is_waited_for_to_the_tick() {
+    let (clear, floor) = ([0.0, 0.0, 24.0], [160.0, 0.0, 24.0]);
+    let (top, up) = ([160.0, 0.0, 38.0], [160.0, 0.0, 338.0]);
+    let under = body(2, floor);
+    let mut walk = Walk::new(vec![clear, floor, top, up]);
+    walk.advance(&body(2, clear));
+    assert_eq!(stride_at(&mut walk, 0.0, &under), None, "it calls the plat");
+    assert_eq!(stride_at(&mut walk, 0.3, &under), None, "called");
+    assert_eq!(stride_at(&mut walk, 0.3, &under), None, "from under it");
+    assert_eq!(stride_at(&mut walk, 0.3, &under), Some(clear), "back");
+    let near = body(2, [REACHED_ACROSS, 0.0, 24.0]);
+    let until = 0.3 + 2.0 + 0.3;
+    assert_eq!(stride_at(&mut walk, 2.0, &near), None, "clear of it");
+    assert_eq!(stride_at(&mut walk, until, &near), Some(clear), "down");
+    stride_at(&mut walk, until, &body(2, clear));
+    // It did not come: the walker waits under it and does not call it a second time.
+    for time in [3.0, 3.4, 3.4, 3.4] {
+        assert_eq!(
+            stride_at(&mut walk, time, &under),
+            None,
+            "under it at {time}"
+        );
+    }
+}
+
+// spec BOT-4.8: each plat of a route is called in its turn, and one called before does not lend
+// its way back to another
+#[test]
+fn a_second_plat_is_called_after_the_first() {
+    let first = [[0.0, 0.0, 24.0], [160.0, 0.0, 24.0], [160.0, 0.0, 38.0]];
+    let up = [160.0, 0.0, 338.0];
+    let second = [
+        [320.0, 0.0, 338.0],
+        [480.0, 0.0, 338.0],
+        [480.0, 0.0, 352.0],
+    ];
+    let top = [480.0, 0.0, 652.0];
+    let mut route = first.to_vec();
+    route.push(up);
+    route.extend(second);
+    route.push(top);
+    let mut walk = Walk::new(route);
+    let [clear, floor, lowered] = first;
+    walk.advance(&body(2, clear));
+    for time in [0.0, 0.4, 0.5] {
+        assert_eq!(stride_at(&mut walk, time, &body(2, floor)), None);
+    }
+    assert_eq!(stride_at(&mut walk, 0.5, &body(2, clear)), None);
+    assert_eq!(stride_at(&mut walk, 3.0, &body(2, clear)), Some(clear));
+    for (time, at) in [
+        (3.0, clear),
+        (3.1, floor),
+        (3.2, lowered),
+        (3.3, up),
+        (3.4, second[0]),
+    ] {
+        stride_at(&mut walk, time, &body(2, at));
+    }
+    assert_eq!(stride_at(&mut walk, 3.5, &body(2, second[1])), None);
+    // Under the first again, with no way back of its own.
+    let again = vec![floor, lowered, up, second[1], second[2], top];
+    let mut under = Walk::after(walk.clone(), again);
+    for time in [3.6, 3.9, 3.9, 4.0] {
+        assert_eq!(
+            stride_at(&mut under, time, &body(2, floor)),
+            None,
+            "at {time}"
+        );
+    }
+    for time in [3.9, 3.9] {
+        assert_eq!(stride_at(&mut walk, time, &body(2, second[1])), None);
+    }
+    let to = stride_at(&mut walk, 4.0, &body(2, second[1]));
+    assert_eq!(to, Some(second[0]), "back from the second");
+}
+
 // spec BOT-4.8: a leap whose far side is so far below that running off the edge at 200 crosses
 // it while falling there (sv_gravity 800) is run off, with no run-up and no jump, even from a
 // standstill; one a unit longer across is a gap, run up to
@@ -1499,13 +1610,13 @@ fn the_route_bounds_are_exact() {
 // spec BOT-3.1, BOT-3.2: health 0 is dead; a foe 2048 away is in range
 #[test]
 fn the_sight_bounds_are_exact() {
-    use crate::mind::{in_sight, is_foe};
+    use crate::mind::in_sight;
     let me = body(2, [0.0, 0.0, 24.0]);
     let none = Body {
         health: 0.0,
         ..body(3, [0.0; 3])
     };
-    assert!(!is_foe(&me, &none, Mode::Deathmatch));
+    assert!(!Mode::Deathmatch.is_foe(&me, &none));
     let edge = Body {
         absmin: [2048.0, 0.0, 46.0],
         absmax: [2048.0, 0.0, 46.0],

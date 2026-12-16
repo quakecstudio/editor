@@ -44,7 +44,7 @@ give the same game.
 | Call | What it does | What to read in the answer |
 | --- | --- | --- |
 | `game.state` with a `radius` | The state digest: the player, what the status bar shows, the entities the client was sent, and the `view` | `player` (alive, dead, intermission, loading), `bar`, `entities`, `view.places`, `view.surfaces`, `view.foes` |
-| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `sound` (a foe heard that the player does not see), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
+| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `sound` (a foe heard that the player does not see, whose sound no digest has told yet or that is now near), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
 | `game.act` with `buttons`, `turn`, `impulse`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` (`done`, `death`, `level_end`, or the condition) and `met`; the digest |
 | `game.checkpoint`, `game.restore` | Keeps a copy of the game and puts it back | Used to retry a fight or a jump without dying for good |
 

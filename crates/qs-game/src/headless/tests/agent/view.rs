@@ -73,6 +73,8 @@ void() wakes = { sound(self, 2, \"ogre/ogwake.wav\", 1, 1); };
 void() whispers = { sound(self, 2, \"ogre/ogwake.wav\", 1, 3); };
 void() shoots = { sound(nextent(world), 1, \"ogre/ogwake.wav\", 1, 1); };
 void() waker = { monster_thing(); self.think = wakes; self.nextthink = time + 0.3; };
+void() growls = { wakes(); self.nextthink = time + 0.3; };
+void() growler = { monster_thing(); self.think = growls; self.nextthink = time + 0.3; };
 void() whisperer = { monster_thing(); self.think = whispers; self.nextthink = time + 0.3; };
 void() knocker = { mark(); self.think = wakes; self.nextthink = time + 0.3; };
 void() shooter = { self.think = shoots; self.nextthink = time + 0.3; };

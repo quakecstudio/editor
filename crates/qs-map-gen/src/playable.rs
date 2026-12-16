@@ -2114,7 +2114,12 @@ impl<'a> Ground<'a> {
             for [dx, dy] in flat {
                 let to = [at[0] + dx, at[1] + dy, at[2]];
                 if lift.holds(to) {
-                    next.push(Landing::still(to));
+                    // Its top may reach under a wall beside its shaft, or stand a little lower
+                    // than a floor there.
+                    if !self.blocked(held, to) || !self.blocked(held, [to[0], to[1], to[2] + FINE])
+                    {
+                        next.push(Landing::still(to));
+                    }
                 } else {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }

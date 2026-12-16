@@ -6,7 +6,8 @@
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Surface};
 
-use super::super::MOST_DOORS;
+use super::super::new_plat::{Moved, NewPlat};
+use super::super::{Held, MOST_DOORS, Volume};
 use super::{ExitReach, HIGH, LONG, Moves, Playability, Room, Skill, WIDE, cuboid, entity, rock};
 use crate::playable::Ground;
 
@@ -311,4 +312,125 @@ fn a_plat_past_the_most_doors_is_not_judged() {
     .unwrap();
     assert_eq!(found.not_judged.len(), 1);
     assert_eq!(found.not_judged[0].classname, "func_new_plat");
+}
+
+/// What fires the plat of [`plat`], and what is held while it is away.
+const FIRED: Held = Held(1);
+const AWAY: Held = Held(2);
+
+/// A plat 2 `half` wide whose top is at 0 where it is drawn, stopping at `stops`: the height
+/// its model is read at is a unit out (BSP-15.4).
+fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
+    NewPlat {
+        model: 0,
+        volume: Volume {
+            min: [-half - 1.0, -half - 1.0, -9.0],
+            max: [half + 1.0, half + 1.0, 1.0],
+        },
+        stops: stops.to_vec(),
+        moved,
+    }
+}
+
+// spec BOT-2.5: a plat bears a player whose middle is over it and whose feet are on its top at a
+// stop it may be at, and catches one that falls from over it
+#[test]
+fn a_plat_bears_and_catches_at_its_stops() {
+    let fired = plat(64.0, [0.0, -96.0], Moved::Fired(FIRED));
+    assert!(fired.bears(Held(0), [64.0, -64.0, 24.0]));
+    assert!(!fired.bears(Held(0), [64.5, 0.0, 24.0]), "beside it");
+    assert!(!fired.bears(Held(0), [0.0, -64.5, 24.0]), "beside it");
+    assert!(fired.bears(Held(0), [0.0, 0.0, 25.9]));
+    assert!(!fired.bears(Held(0), [0.0, 0.0, 26.0]), "over it");
+    assert!(!fired.bears(Held(0), [0.0, 0.0, -72.0]), "not fired");
+    assert!(fired.bears(FIRED, [0.0, 0.0, -72.0]), "fired");
+    assert!(fired.bears(FIRED, [0.0, 0.0, 24.0]), "and back");
+    assert_eq!(fired.catches(Held(0), [0.0, 0.0, 22.0]), Some(24.0));
+    assert_eq!(fired.catches(Held(0), [0.0, 0.0, 21.9]), None);
+    assert_eq!(fired.catches(FIRED, [0.0, 0.0, 21.9]), Some(-72.0));
+    assert_eq!(fired.catches(FIRED, [0.0, 65.0, 100.0]), None);
+}
+
+// spec BOT-2.5: a PLAT2's trigger is 25 units in from its sides, a unit across when it is 50
+// wide or less, and a player in it by 8 units at least calls the plat
+#[test]
+fn a_plat2_is_called_from_its_trigger() {
+    let map = over_a_pit(&[], Vec::new());
+    with_ground(&map, |ground| {
+        let called = |half: f32, x: f32, y: f32| {
+            let touched = Moved::Touched {
+                enabled: None,
+                away: AWAY,
+            };
+            // In the open room over the floor west of the pit.
+            let mut plat = plat(half, [96.0, 0.0], touched);
+            plat.volume.min[0] -= 300.0;
+            plat.volume.max[0] -= 300.0;
+            plat.volume.max[2] += 14.0;
+            !plat.rides(ground, Held(0), [x - 300.0, y, 24.0]).is_empty()
+        };
+        for (half, least, most) in [(64.0, -47.0, 47.0), (20.0, -8.0, 9.0), (25.0, -8.0, 9.0)] {
+            for at in [least, most] {
+                assert!(called(half, at, 0.0), "{half}: x {at}");
+                assert!(called(half, 0.0, at), "{half}: y {at}");
+            }
+            for out in [least - 0.5, most + 0.5] {
+                assert!(!called(half, out, 0.0), "{half}: x {out}");
+                assert!(!called(half, 0.0, out), "{half}: y {out}");
+            }
+        }
+    });
+}
+
+// spec BOT-2.5: a plat carries a player on it to its other stops; a PLAT2 at its top also comes
+// down to a player at most a step below its top there, and one at its bottom to no one over it
+#[test]
+fn a_plat_rides_from_where_the_player_stands() {
+    let map = over_a_pit(&[], Vec::new());
+    with_ground(&map, |ground| {
+        let rides = |moved: Moved, stops: [f32; 2], held: Held, z: f32| {
+            let mut plat = plat(64.0, stops, moved);
+            plat.volume.min[0] -= 300.0;
+            plat.volume.max[0] -= 300.0;
+            plat.volume.max[2] += 14.0;
+            plat.rides(ground, held, [-300.0, 0.0, z]).len()
+        };
+        // Its top is 14 over the floor at its lower stop: a player on it has its origin at 38.
+        let fired = Moved::Fired(FIRED);
+        assert_eq!(rides(fired, [0.0, 96.0], FIRED, 38.0), 1, "up alone");
+        assert_eq!(rides(fired, [0.0, 96.0], FIRED, 36.0), 0, "not on it");
+        assert_eq!(rides(fired, [0.0, 96.0], Held(0), 38.0), 0, "not fired");
+        assert_eq!(rides(fired, [0.0, 16.0], FIRED, 38.0), 1, "a short way");
+        assert_eq!(rides(fired, [0.0, 2.0], FIRED, 38.0), 0, "no way");
+        let touched = Moved::Touched {
+            enabled: Some(FIRED),
+            away: AWAY,
+        };
+        let top = [96.0, 0.0];
+        assert_eq!(rides(touched, top, FIRED, 24.0), 1, "called");
+        assert_eq!(rides(touched, top, Held(0), 24.0), 0, "not enabled");
+        assert_eq!(rides(touched, top, FIRED, 20.0), 1, "a step below");
+        assert_eq!(rides(touched, top, FIRED, 19.5), 0, "farther below");
+        assert_eq!(rides(touched, top, FIRED, 38.5), 0, "over it");
+        assert_eq!(
+            rides(touched, [0.0, 96.0], FIRED, 124.0),
+            0,
+            "from its bottom"
+        );
+        assert_eq!(rides(touched, [0.0, 0.0], FIRED, 24.0), 0, "it stays");
+    });
+}
+
+// spec BOT-2.5: a place is over a box grown by a margin on every side
+#[test]
+fn a_box_reaches_across_by_its_margin() {
+    let volume = Volume {
+        min: [0.0; 3],
+        max: [64.0; 3],
+    };
+    for (at, reached) in [(-16.0, true), (-16.5, false), (80.0, true), (80.5, false)] {
+        for place in [[at, 32.0, 500.0], [32.0, at, 500.0]] {
+            assert_eq!(volume.reaches_across(place, 16.0), reached, "{place:?}");
+        }
+    }
 }

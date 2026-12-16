@@ -6,7 +6,7 @@
 //!
 //! Implements AGPLAY-3.5 to AGPLAY-3.8.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qs_bots::{BotMinds, Walk};
 use qs_bridge::{ErrorCode, Id, PlayerButton, RpcError};
@@ -16,6 +16,7 @@ use qs_sim::input::Input;
 use serde_json::{Value, json};
 
 use super::super::{Game, Reason, Server, State};
+use super::until::Heard;
 use super::view::Visited;
 use super::{Told, Waiting, digest, refused};
 use crate::load::Rand;
@@ -83,6 +84,8 @@ pub(super) struct Checkpoint {
     visited: Visited,
     /// The edicts listed on the level (AGPLAY-4.13).
     listed: BTreeSet<usize>,
+    /// The edicts whose sounds were told on the level (AGPLAY-4.20).
+    heard: BTreeMap<usize, Heard>,
     /// How much of what was heard the digests had given (AGPLAY-2.17).
     told: Told,
     bots: BotMinds,
@@ -230,6 +233,7 @@ impl Game {
             held: self.agent.held.clone(),
             visited: self.agent.visited.clone(),
             listed: self.agent.listed.clone(),
+            heard: self.agent.heard.clone(),
             told: self.agent.told,
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
@@ -293,6 +297,7 @@ impl Game {
         self.agent.held = checkpoint.held.clone();
         self.agent.visited = checkpoint.visited.clone();
         self.agent.listed = checkpoint.listed.clone();
+        self.agent.heard = checkpoint.heard.clone();
         self.agent.told = checkpoint.told;
         self.agent.avoided.clear();
         self.agent.walked = Walk::default();

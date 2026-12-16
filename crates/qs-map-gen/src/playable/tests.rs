@@ -255,6 +255,34 @@ fn a_door_that_rises_is_a_lift() {
     assert_eq!(shelf("0").unreached.len(), 1);
 }
 
+// No spec statement: L-77, the top of a lift that reaches under a wall beside its shaft is not a
+// way through the wall: the shelf's health box is past a wall that the door goes under
+#[test]
+fn a_lift_under_a_wall_is_no_way_through_it() {
+    let found = |walled: &[qs_map::Brush]| {
+        let door = entity(
+            "func_door",
+            &[("angle", "-1"), ("lip", "-16")],
+            vec![cuboid([-32.0, -WIDE, 0.0], [160.0, WIDE, 64.0])],
+        );
+        let health = entity("item_health", &[("origin", "200 0 160")], Vec::new());
+        let mut world = vec![cuboid([160.0, -WIDE, 0.0], [300.0, WIDE, 136.0])];
+        world.extend(walled.iter().cloned());
+        Room {
+            world,
+            entities: vec![door, health],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .unreached
+        .len()
+    };
+    assert_eq!(found(&[]), 0);
+    let wall = cuboid([64.0, -WIDE, 144.0], [136.0, WIDE, HIGH]);
+    assert_eq!(found(&[wall]), 1);
+}
+
 // No spec statement: L-77, a door 64 deep that rises into the wall over its doorway carries no
 // one up into the wall: the player walks through it to the exit
 #[test]

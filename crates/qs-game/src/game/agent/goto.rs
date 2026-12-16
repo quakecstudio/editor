@@ -43,7 +43,7 @@ const STUCK_REACH: f32 = 16.0;
 
 /// How near the player a foe a digest has listed comes, in sight, to end a walk again,
 /// `AGPLAY_KNOWN_FOE_NEAR` (AGPLAY-4.10): from its origin to the nearest point of the foe's box.
-const KNOWN_FOE_NEAR: f32 = 256.0;
+pub(super) const KNOWN_FOE_NEAR: f32 = 256.0;
 
 /// The world's edict, whose box is the whole map: what a walk is stuck on when no edict is.
 const WORLD: usize = 0;
@@ -687,12 +687,15 @@ impl Game {
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         let seen = self.foes_in_sight(progs, client, me, &bodies);
         let heard = self.foes_heard(progs, client);
-        let listed = &self.agent.listed;
+        let (listed, told) = (&self.agent.listed, &self.agent.heard);
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         match seen {
             Ok(seen) => {
-                // AGPLAY-4.20: a foe heard and not seen, whether a digest has listed it or not.
-                let unseen = heard.iter().any(|foe| !seen.contains(foe));
+                // AGPLAY-4.20: a foe heard and not seen, whether a digest has listed it or not,
+                // unless one told a sound it made as near.
+                let unseen = heard
+                    .iter()
+                    .any(|(foe, at)| !seen.contains(foe) && told.get(foe) < Some(at));
                 // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back,
                 // until it comes near.
                 let near = |foe: &usize| {

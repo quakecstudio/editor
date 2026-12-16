@@ -67,7 +67,13 @@ impl Mode {
     /// Whether `body` is a foe of `me` in this kind of game (BOT-3.1).
     #[must_use]
     pub fn is_foe(self, me: &Body, body: &Body) -> bool {
-        is_foe(me, body, self)
+        if body.number == me.number || !alive(body) {
+            return false;
+        }
+        match self {
+            Self::Deathmatch => is_client(body) && body.modelindex != 0.0,
+            Self::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
+        }
     }
 
     /// The foes among `bodies` that `me` sees in this kind of game (BOT-3.2): within its sight,
@@ -84,7 +90,7 @@ impl Mode {
         bodies: &[Body],
     ) -> Result<Vec<usize>, WorldError> {
         let mut seen = Vec::new();
-        for body in bodies.iter().filter(|b| is_foe(me, b, self)) {
+        for body in bodies.iter().filter(|b| self.is_foe(me, b)) {
             let Some((from, to)) = in_sight(me, body) else {
                 continue;
             };
@@ -570,18 +576,6 @@ pub(crate) fn is_client(body: &Body) -> bool {
 #[must_use]
 pub(crate) fn alive(body: &Body) -> bool {
     body.deadflag == 0.0 && body.health > 0.0
-}
-
-/// Whether `body` is a foe of `me` in `mode` (BOT-3.1).
-#[must_use]
-pub(crate) fn is_foe(me: &Body, body: &Body, mode: Mode) -> bool {
-    if body.number == me.number || !alive(body) {
-        return false;
-    }
-    match mode {
-        Mode::Deathmatch => is_client(body) && body.modelindex != 0.0,
-        Mode::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
-    }
 }
 
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of

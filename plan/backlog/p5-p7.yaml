@@ -6677,3 +6677,108 @@ groups:
     - 'qs-game tests in Quake, QuakeWorld and Hexen II: an `advance` with `until` `sound` ends on the frame a monster behind the player makes its sight sound; a walk ends `sound` the same way; a sound from the player''s own weapon or a door ends neither'
     verify:
     - cargo nextest run -p qs-game
+  - key: L-213
+    title: Walks step onto a bridge or a boat that is away
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: M
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on r1m1, finding 1 of docs/play-tests/2026-12-15.md. A walk across the first hall goes onto the floor of a bridge, a `func_door` with START_OPEN, that has not been brought in yet, and falls into the slime under it. The bots' graph takes a door that opens as passable and as floor where it is drawn (`START_OPEN` is read at `crates/qs-map-gen/src/playable.rs`, `DOOR_START_OPEN`), which `map.playability` needs, and a walk drops only the moves it was stuck on (`Graph::moves_through`, AGPLAY-4.21), so nothing tells it that the bridge is away now. A boat, a `func_train`, is the same (finding 7): the graph joins every stop it makes (`Train::boarded` in the same file), so a walk asked for on the boat as it moved went onto its deck at another stop and into the slime, `dry` or not.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
+    deliverable:
+    - 'routes of `goto` and of the bots make no move onto the top of a door that is away from where the map draws it while the game has it there, nor onto or off a train''s deck at a stop the train is not at, in `crates/qs-map-gen/src/playable/graph.rs`, `crates/qs-game/src/game/agent/goto.rs` and `crates/qs-bots`; a spec statement in docs/spec/agent-play.md'
+    acceptance:
+    - 'A test with a START_OPEN door as the only bridge over a gap: `goto` across answers `no_route` while it is away and arrives once it is fired; it fails before the fix'
+    - 'With another way round, the walk takes it while the bridge is away'
+    - 'A test with a train: a `goto` from its deck between two stops makes no move off it into what is under it; it fails before the fix'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-bots -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-214
+    title: The digest places a hit from a removed missile at the world's origin
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on r1m1, finding 3 of docs/play-tests/2026-12-15.md. `hurt` gives `from` `[0, 0, 0]` and a `distance` of 2919 for a spike or a grenade: the game removes it as it hits, and `ED_Free` zeroes its origin before `svc_damage` is written, as AGPLAY-2.14 records. Slime, whose inflictor is the world, reads the same. The place is not known, but the digest states one, and an agent turns toward it.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
+    deliverable:
+    - '`from` and `distance` are null in `hurt` for a hit whose place is not known, in `crates/qs-game/src/game/agent/digest.rs`, the bridge''s state schema and AGPLAY-2.14; `svc_damage` itself is unchanged'
+    acceptance:
+    - 'A qs-game test in Quake, QuakeWorld and Hexen II: a hit by a missile removed as it hits and one by the world have null `from` and `distance`, and one by a monster still has its place; it fails before the fix'
+    verify:
+    - 'cargo nextest run -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-215
+    title: A walk to a button ends beside it without pressing it
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on r1m1, finding 4 of docs/play-tests/2026-12-15.md. `goto` a `func_button` (edict 235) ended `arrived` and the button was not pressed. The walk ends once the player's and the edict's `absmin` to `absmax` boxes touch (`Goal::touched_by` in `crates/qs-game/src/game/agent/goto.rs`, AGPLAY-4.10), and `SV_LinkEdict` grows those boxes by 1 on each side, so it can stop up to 2 units short of the contact that runs the button's `touch`.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
+    deliverable:
+    - 'a walk to a `SOLID_BSP` edict goes on against it until the player''s move is stopped by it, then ends `arrived`, in `crates/qs-game/src/game/agent/goto.rs`; AGPLAY-4.10 in docs/spec/agent-play.md'
+    acceptance:
+    - 'A qs-game test in Quake, QuakeWorld and Hexen II: a `goto` to a button ends `arrived` with the button''s `touch` run; it fails before the fix'
+    - 'A walk to an item and to a door still ends `arrived`'
+    verify:
+    - 'cargo nextest run -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-216
+    title: A jump onto a ledge is made while the walker runs another way
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on r1m1, finding 5 of docs/play-tests/2026-12-15.md. The jump from (1216, 2688, 184) up to (1248, 2656, 216) was made while the player still ran east from the turn before, and flew past the ledge: it fell twice and landed the third time. For a ledge `Walk::stride` presses jump as soon as the walker is on the ground (`press_jump` in `crates/qs-bots/src/walk.rs`), whatever way it moves; only a gap's run-up looks at its speed toward the place.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
+    deliverable:
+    - 'a walker jumps for a ledge only once its speed does not carry it past the place, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
+    acceptance:
+    - 'A test: a walker running across the way to a ledge slows or turns before it jumps, and lands on it; it fails before the fix'
+    - 'The jumps the tests of BOT-4.7 and BOT-4.8 pin are unchanged'
+    verify:
+    - 'cargo nextest run -p qs-bots -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-217
+    title: A run-up for a leap backs off the floor behind the walker
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on r1m1, finding 8 of docs/play-tests/2026-12-15.md. On a boat docked 160 from the bank, with its far edge 40 behind the player, every walk to the bank went back off the boat into the slime: slower than the leap needs, `Walk::run_up` (`crates/qs-bots/src/walk.rs`) goes 64 back along the move's line and only a wall behind the walker, which stops it, ends that. Nothing looks for floor there.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch feat/1409-agent-hears-sounds at 5438eb43, the game in the headless preview host over MCP; the Quake rerelease (GOG) with the rerelease's rogue codebase built with our compiler, map r1m1
+    deliverable:
+    - 'a run-up goes back no farther than there is floor along its line, and is given up where that is too short, in `crates/qs-bots/src/walk.rs`; BOT-4.8 in docs/spec/bots.md'
+    acceptance:
+    - 'A test: a walker at a gap with a drop 40 behind it does not go over it, and leaps; it fails before the fix'
+    - The run-ups the tests of BOT-4.8 pin are unchanged
+    verify:
+    - cargo nextest run -p qs-bots -p qs-game
+    - The regression test runs in cargo xtask ci

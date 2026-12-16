@@ -31,7 +31,7 @@ const TRIGGER_LEAST: f32 = 50.0;
 
 /// What moves a plat.
 #[derive(Clone, Copy, Debug)]
-enum Moved {
+pub(super) enum Moved {
     /// Nothing: it stays where it spawns.
     Never,
     /// Something fires it, and it goes to another of its stops.
@@ -47,12 +47,12 @@ enum Moved {
 /// A `func_new_plat`.
 #[derive(Clone, Debug)]
 pub(super) struct NewPlat {
-    model: usize,
+    pub(super) model: usize,
     /// Its sides, as `setmodel` gives them.
-    volume: Volume,
+    pub(super) volume: Volume,
     /// How far above where it is drawn it stops, where it spawns first.
-    stops: Vec<f32>,
-    moved: Moved,
+    pub(super) stops: Vec<f32>,
+    pub(super) moved: Moved,
 }
 
 impl NewPlat {

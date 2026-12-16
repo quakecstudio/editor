@@ -13,6 +13,26 @@ use qs_sim::{CLIENT_EDICT, QcValue};
 
 use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
+use super::goto::KNOWN_FOE_NEAR;
+
+/// How near the player something made a sound it heard (AGPLAY-4.20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Heard {
+    Far,
+    /// Within [`KNOWN_FOE_NEAR`].
+    Near,
+}
+
+impl Heard {
+    /// A sound from `origin` as a player at `me` hears it.
+    pub(super) fn at(me: [f32; 3], origin: [f32; 3]) -> Self {
+        if box_distance(me, origin, origin) <= KNOWN_FOE_NEAR {
+            Self::Near
+        } else {
+            Self::Far
+        }
+    }
+}
 
 /// The distance from `point` to the box `min` to `max`: 0 inside it, and to a point the
 /// box of that point alone.
@@ -74,7 +94,7 @@ impl Game {
 
     /// The foes whose sounds the player heard start since the last check, as the player's client
     /// read them (AGPLAY-3.11).
-    pub(super) fn foes_heard(&self, progs: &Progs<'_>, client: &Client) -> Vec<usize> {
+    pub(super) fn foes_heard(&self, progs: &Progs<'_>, client: &Client) -> Vec<(usize, Heard)> {
         let (sounds, _) = client.sounds_since(self.agent.seen.sounds);
         if sounds.is_empty() {
             return Vec::new();
@@ -86,8 +106,11 @@ impl Game {
         let mode = Mode::of(&self.world);
         sounds
             .into_iter()
-            .filter_map(|sound| usize::try_from(sound.entity.get()).ok())
-            .filter(|edict| {
+            .filter_map(|sound| {
+                let edict = usize::try_from(sound.entity.get()).ok()?;
+                Some((edict, Heard::at(me.origin, sound.origin)))
+            })
+            .filter(|(edict, _)| {
                 bodies
                     .iter()
                     .any(|body| body.number == *edict && mode.is_foe(me, body))

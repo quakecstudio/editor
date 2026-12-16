@@ -13,7 +13,7 @@ use qs_sim::{CLIENT_EDICT, ClientId, QcValue};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
-use super::until::{box_distance, vector};
+use super::until::{Heard, box_distance, vector};
 use super::view::GUN_HEIGHT;
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
@@ -297,6 +297,14 @@ impl Game {
         };
         self.agent.told.sounds = total;
         let (sounds, _) = client.sounds_since(since);
+        // AGPLAY-4.20.
+        for sound in &sounds {
+            if let (Some(me), Ok(edict)) = (origin, usize::try_from(sound.entity.get())) {
+                let at = Heard::at(me, sound.origin);
+                let told = self.agent.heard.entry(edict).or_insert(at);
+                *told = at.max(*told);
+            }
+        }
         sounds
             .into_iter()
             .map(|sound| {
