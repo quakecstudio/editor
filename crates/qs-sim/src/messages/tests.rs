@@ -18,7 +18,7 @@ use qs_bytes::crc::crc_block;
 
 use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
 use crate::UserCmd;
-use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec};
+use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp};
 use crate::protocol::{Protocol, ProtocolVersion};
 use crate::world::tests::{
     PLAYER_SIZE, Running, compile, entity, ledge, ledge_over, moved, player, run_on, running_from,
@@ -1643,8 +1643,8 @@ fn crowded(
          s = ftos(n); precache_model(s); precache_sound(s); spawn(); n = n + 1; }} }};\n"
     );
     let progs_bytes = compile(&source);
-    let progs = Progs::read(&progs_bytes).unwrap();
-    let mut map = crate::fixtures::bsp(&ledge());
+    let progs = Progs::read(&progs_bytes).map_err(|e| crate::WorldError::Progs(e.to_string()))?;
+    let mut map = bsp(&ledge());
     map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
     let files = std::rc::Rc::new(|_: &str| None);
     crate::World::load(&progs, "test", &map, files, starting(startup, protocol))
