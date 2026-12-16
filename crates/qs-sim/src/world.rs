@@ -2411,7 +2411,7 @@ pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
 }
 
 mod bots;
-pub use bots::{BOT_NAMES, Body, BotChange, BotSkill, GameBody, Hexen2Body};
+pub use bots::{BOT_NAMES, Body, BotChange, BotSkill, GameBody, Hexen2Body, Team};
 mod changes;
 mod edit;
 mod evaluate;

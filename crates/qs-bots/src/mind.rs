@@ -48,22 +48,28 @@ const WANDER_TRIES: usize = 4;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 
-/// Which kind of game a bot plays, from the `deathmatch` setting (BOT-3.1).
+/// Which kind of game a bot plays, from the `deathmatch` and `teamplay` settings (BOT-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// `deathmatch` is not 0: every other player is a foe.
     Deathmatch,
+    /// `deathmatch` and `teamplay` are not 0: every player not on the bot's own team is a foe.
+    Teamplay,
     /// Coop or single player: monsters are foes and players friends.
     Coop,
 }
 
 impl Mode {
-    /// The kind of game `world` plays, from its `deathmatch` setting (BOT-3.1).
+    /// The kind of game `world` plays, from its `deathmatch` and `teamplay` settings (BOT-3.1).
     #[must_use]
     pub fn of(world: &World) -> Self {
-        match world.setting("deathmatch") {
-            Some(value) if value != 0.0 => Self::Deathmatch,
-            Some(_) | None => Self::Coop,
+        let on = |name| world.setting(name).is_some_and(|value| value != 0.0);
+        if !on("deathmatch") {
+            Self::Coop
+        } else if on("teamplay") {
+            Self::Teamplay
+        } else {
+            Self::Deathmatch
         }
     }
 
@@ -73,8 +79,10 @@ impl Mode {
         if body.number == me.number || !alive(body) {
             return false;
         }
+        let rival = is_client(body) && body.modelindex != 0.0;
         match self {
-            Self::Deathmatch => is_client(body) && body.modelindex != 0.0,
+            Self::Deathmatch => rival,
+            Self::Teamplay => rival && !me.team.is_with(&body.team),
             Self::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
         }
     }

@@ -809,6 +809,23 @@ fn a_host_bot_moves_by_the_hosts_command() {
     );
 }
 
+// spec BOT-3.1: a Quake player's team is its `team` field, its trousers' colour and 1, and an
+// edict with none is on no team
+#[test]
+fn a_bodys_team_is_its_field() {
+    let mut run = players(4, 2, "", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    run.world.execute_console_as(&progs, id(1), "color 4 5");
+    run.frames(1, FRAME).unwrap();
+    let bodies = run.world.bodies(&progs);
+    let team = |n: usize| &bodies.iter().find(|b| b.number == n).unwrap().team;
+    assert_eq!(*team(id(1).edict()), crate::Team::Number(6.0));
+    assert!(team(id(1).edict()).is_with(&crate::Team::Number(6.0)));
+    assert_eq!(*team(0), crate::Team::None);
+    assert!(!team(0).is_with(team(0)), "no team is nobody's");
+}
+
 // spec BOT-1.2, BOT-1.3: a slot's kind and name are read while it is active, and none after
 #[test]
 fn a_bots_slot_tells_its_kind_and_name() {

@@ -15,7 +15,7 @@ use super::super::tests::{
 use crate::World;
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::SVC_SERVERINFO;
-use crate::world::{BotSkill, LoadOptions};
+use crate::world::{BotSkill, LoadOptions, Team};
 use std::rc::Rc;
 
 /// The lines `text` prints run on the host's console, each without its line feed.
@@ -449,6 +449,23 @@ fn a_bot_runs_what_it_is_stuffed() {
             .any(|line| line.starts_with(b"Unknown command")),
         "{printed:?}"
     );
+}
+
+// spec BOT-3.1: a QuakeWorld player's team is its userinfo's `team`, none while it is empty
+#[test]
+fn a_bodys_team_is_its_userinfos() {
+    let bytes = quake_world_progs_with("", "");
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    sign_on(&mut world, &progs, first(), "\\name\\alice\\team\\blue");
+    sign_on(&mut world, &progs, second(), "\\name\\bob");
+    let bodies = world.bodies(&progs);
+    let team = |id: ClientId| {
+        let body = bodies.iter().find(|body| body.number == id.edict());
+        body.unwrap().team.clone()
+    };
+    assert_eq!(team(first()), Team::Name(b"blue".to_vec()));
+    assert_eq!(team(second()), Team::None);
 }
 
 // spec BOT-1.9: the text `centerprint` shows a bot is kept for its mind, the last one, and read

@@ -6,6 +6,7 @@
 //! host's (`qs-bots`); the server runs a bot as any other client, so the mod's own player
 //! QuakeC plays it.
 
+use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 
 use super::{Signon, World, WorldError};
@@ -147,14 +148,38 @@ pub struct Body {
     pub takedamage: f32,
     /// `frags`.
     pub frags: f32,
-    /// `team`.
-    pub team: f32,
+    /// The team it plays for.
+    pub team: Team,
     /// `modelindex`: 0 for nothing drawn.
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
     /// What its game keeps of it besides (BOT-10.2).
     pub game: GameBody,
+}
+
+/// The team a player is on, as its game tells one from another (BOT-3.1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Team {
+    /// No team, as a monster, an item or a player that has not joined one.
+    #[default]
+    None,
+    /// Quake's and Hexen II's: the `team` field, above 0.
+    Number(f32),
+    /// QuakeWorld's: the `team` of the player's userinfo.
+    Name(Vec<u8>),
+}
+
+impl Team {
+    /// Whether a player of this team and one of `other` are on the same one: never when either
+    /// has none.
+    #[must_use]
+    pub fn is_with(&self, other: &Self) -> bool {
+        match self {
+            Self::None => false,
+            Self::Number(_) | Self::Name(_) => self == other,
+        }
+    }
 }
 
 /// What a [`Body`] holds for its game alone (BOT-10.2).
@@ -433,6 +458,30 @@ impl World {
                 armour: [a, b, c, d],
             })
         };
+        let team = |n: usize| match self.game() {
+            Game::Quake | Game::Hexen2 => {
+                let number = float(n, "team");
+                if number > 0.0 {
+                    Team::Number(number)
+                } else {
+                    Team::None
+                }
+            }
+            Game::QuakeWorld => self
+                .builtins
+                .messages
+                .clients
+                .max()
+                .ids()
+                .find(|id| id.edict() == n)
+                .map(|id| {
+                    let info = self.builtins.mock.engine().cvars.info();
+                    let userinfo = info.table(InfoTable::User(id.info_slot()));
+                    userinfo.value_for_key(b"team")
+                })
+                .filter(|name| !name.is_empty())
+                .map_or(Team::None, Team::Name),
+        };
         (0..self.num_edicts())
             .filter(|&n| self.in_use(n))
             .map(|n| Body {
@@ -462,7 +511,7 @@ impl World {
                 solid: float(n, "solid"),
                 takedamage: float(n, "takedamage"),
                 frags: float(n, "frags"),
-                team: float(n, "team"),
+                team: team(n),
                 modelindex: float(n, "modelindex"),
                 waterlevel: float(n, "waterlevel"),
                 game: match self.game() {

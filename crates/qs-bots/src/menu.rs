@@ -25,6 +25,9 @@ pub(crate) fn choices(text: &[u8]) -> Vec<u8> {
     found
 }
 
+/// A choice's number is written in base ten.
+const DECIMAL: u32 = 10;
+
 /// The number, 1 to 9, `line` starts with: one digit, in brackets or not, and then a space, a
 /// point, a colon or a bracket, and the choice's words.
 fn numbered(line: &str) -> Option<u8> {
@@ -33,7 +36,7 @@ fn numbered(line: &str) -> Option<u8> {
     let mut characters = line.chars();
     let number = characters
         .next()
-        .and_then(|digit| digit.to_digit(10))
+        .and_then(|digit| digit.to_digit(DECIMAL))
         .and_then(|digit| u8::try_from(digit).ok())
         .filter(|&digit| digit != 0)?;
     let rest = characters.as_str();

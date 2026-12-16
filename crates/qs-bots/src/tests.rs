@@ -13,7 +13,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill};
 use qs_sim::spawn::{Deathmatch, Inhibit};
-use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, Team, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -920,7 +920,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         solid: 3.0,
         takedamage: 2.0,
         frags: 0.0,
-        team: 0.0,
+        team: Team::None,
         modelindex: 1.0,
         waterlevel: 0.0,
         game: GameBody::Quake,
@@ -1129,6 +1129,16 @@ fn foes_in_each_kind_of_game() {
     assert!(!Mode::Deathmatch.is_foe(&me, &dead));
     assert!(!Mode::Deathmatch.is_foe(&me, &unseen));
     assert!(Mode::Coop.is_foe(&me, &monster));
+    let on = |number, team: &Team| Body {
+        team: team.clone(),
+        ..body(number, [0.0; 3])
+    };
+    let (blue, red) = (Team::Name(b"blue".to_vec()), Team::Name(b"red".to_vec()));
+    assert!(!Mode::Teamplay.is_foe(&on(2, &blue), &on(3, &blue)));
+    assert!(Mode::Teamplay.is_foe(&on(2, &blue), &on(3, &red)));
+    assert!(Mode::Deathmatch.is_foe(&on(2, &blue), &on(3, &blue)));
+    assert!(!Mode::Teamplay.is_foe(&on(2, &Team::Number(5.0)), &on(3, &Team::Number(5.0))));
+    assert!(Mode::Teamplay.is_foe(&me, &other), "neither is on a team");
     assert!(!Mode::Coop.is_foe(&me, &other));
     assert!(!Mode::Coop.is_foe(&me, &hardy));
 }

@@ -66,6 +66,6 @@ pub use world::{
     GamestateScope, Hexen2Body, Hexen2Save, HostCommand, HostState, Hub, KeyFocus, LineHit,
     LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, ObjectiveMasks, QcValue, RawState,
     Reason, RestartFrom, RestoreMode, Room, SAVEGAME_VERSION, SaveError, SaveGame, SaveStamp,
-    SavedLevel, ServerFiles, Signon, SpawnParms, State, SwapError, TraceEnd, TraceEvent, Tracking,
-    World, WorldError, command_words, read_state,
+    SavedLevel, ServerFiles, Signon, SpawnParms, State, SwapError, Team, TraceEnd, TraceEvent,
+    Tracking, World, WorldError, command_words, read_state,
 };

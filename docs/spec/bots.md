@@ -226,9 +226,12 @@ opens them.
 ### Behaviour
 
 - **BOT-3.1** A bot's foes are, in deathmatch, every other client edict that is alive
-  (`deadflag` 0, `health` above 0) and drawn (`modelindex` not 0), and in coop every edict that
-  is a monster (`flags & FL_MONSTER`), alive and can be hurt (`takedamage` not 0). Its friends,
-  in coop, are the other clients that are alive.
+  (`deadflag` 0, `health` above 0) and drawn (`modelindex` not 0), but with `teamplay` not 0
+  none of its own team: in Quake and Hexen II the same `team` above 0, as `PF_aim` tells them
+  (WORLD-8.8), and in QuakeWorld the same `team` in their userinfo, not empty, as the scoreboard
+  does (QW-16.8). In coop its foes are every edict that is a monster (`flags & FL_MONSTER`),
+  alive and can be hurt (`takedamage` not 0). Its friends, in coop, are the other clients that
+  are alive.
 - **BOT-3.2** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
   of where the bot looks, side to side, when a line from the bot's eye to that middle meets
   nothing before the foe. Of the foes it sees, it fights the nearest, and keeps fighting the
