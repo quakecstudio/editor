@@ -53,9 +53,12 @@
 //!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
 //!   and is the one thing that moves an elevator.
 //!
-//! An entity of any other class, a mod's or id's `misc_teleporttrain` and `trigger_push`,
-//! which move a player in ways the check does not follow, is listed as not judged (PRIN-8), and
-//! so is a train, whose rides between corners the check does not follow.
+//! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.8).
+//!
+//! An entity of any other class, a mod's or id's `misc_teleporttrain`, which moves a player in
+//! ways the check does not follow, is listed as not judged (PRIN-8), and so is a train, whose
+//! rides between corners the check does not follow, and a `trigger_push`, which may carry a
+//! player where it could not go itself.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -513,6 +516,27 @@ impl Door {
             (Starts::Shut | Starts::Open, true, Stays::Returns) => drawn() && moved(),
         }
     }
+
+    /// Where a door that something fires, and that then stays, may stand with `held`, each as how
+    /// far it is from where it is drawn (BOT-2.7): where it starts, and once fired where that
+    /// moves it; `None` for any other door.
+    fn stands(&self, held: Held) -> Option<Vec<[f32; 3]>> {
+        let fired = held.has(self.opener?);
+        let (Stays::Open, Open::By([dx, dy, dz])) = (self.stays, self.open) else {
+            return None;
+        };
+        let [x, y, z] = self.from;
+        let moved = [x + dx, y + dy, z + dz];
+        let (first, then) = match self.starts {
+            Starts::Shut => (self.from, moved),
+            Starts::Open => (moved, self.from),
+        };
+        let mut stands = vec![first];
+        if fired {
+            stands.push(then);
+        }
+        Some(stands)
+    }
 }
 
 /// `SetMovedir` (`subs.qc`): the way an entity of `angles` moves, `'0 -1 0'` up and `'0 -2 0'`
@@ -618,18 +642,22 @@ struct Train {
 }
 
 impl Train {
-    /// The stop at which a player at `at` stands on the train, or on the floor at most a step
-    /// below its top there, from where a player steps onto it.
-    fn boarded(&self, at: [f32; 3], held: Held) -> Option<usize> {
+    /// The stops, in order, at which a player at `at` stands on the train, or on the floor at
+    /// most a step below its top there, from where a player steps onto it.
+    fn boarded(&self, at: [f32; 3], held: Held) -> impl Iterator<Item = usize> {
         let moving = self.opener.is_none_or(|opener| held.has(opener));
         let stops = if moving { self.stops.len() } else { 1 };
-        self.stops.iter().take(stops).position(|&[dx, dy, dz]| {
-            let on = self.volume.max[2] - SPREAD + dz + FEET;
-            (self.volume.min[0] + SPREAD + dx..=self.volume.max[0] - SPREAD + dx).contains(&at[0])
-                && (self.volume.min[1] + SPREAD + dy..=self.volume.max[1] - SPREAD + dy)
-                    .contains(&at[1])
-                && (on - CLIMB..=on + FINE).contains(&at[2])
-        })
+        (0..)
+            .zip(self.stops.iter().take(stops))
+            .filter_map(move |(stop, &[dx, dy, dz])| {
+                let on = self.volume.max[2] - SPREAD + dz + FEET;
+                ((self.volume.min[0] + SPREAD + dx..=self.volume.max[0] - SPREAD + dx)
+                    .contains(&at[0])
+                    && (self.volume.min[1] + SPREAD + dy..=self.volume.max[1] - SPREAD + dy)
+                        .contains(&at[1])
+                    && (on - CLIMB..=on + FINE).contains(&at[2]))
+                .then_some(stop)
+            })
     }
 }
 
@@ -639,6 +667,66 @@ impl Train {
 struct Bearer {
     model: usize,
     moved: [f32; 3],
+}
+
+/// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
+#[derive(Clone, Copy, Debug)]
+struct Push {
+    volume: Volume,
+    way: [f32; 3],
+}
+
+impl Push {
+    /// The flags of a `trigger_push`: `PUSH_ONCE` (1), after which it is gone, and those the
+    /// mods add, some of which turn it off or let a player go against it. Those above are the
+    /// skills and modes it is in.
+    const FLAGS: u32 = 0xff;
+    /// How fast one with no `speed` pushes, a tenth of it: "`if (!self.speed) self.speed =
+    /// 1000;`".
+    const SPEED: f32 = 1000.0;
+    /// The `speed` at which its speed, ten times that, is more than a player gets back in a
+    /// frame: `sv_accelerate` 10 times `sv_maxspeed` 320 in 1/72 s is 44, its friction less.
+    const LEAST: f32 = 10.0;
+
+    /// The push `r` makes; `None` when a firing or a flag may turn it off, or a player may go
+    /// against it.
+    fn new(r: &Read<'_>, volume: Volume) -> Option<Self> {
+        let off = r.number(b"spawnflags") & Self::FLAGS != 0
+            || r.text(b"targetname").is_some()
+            || r.text(b"target").is_some();
+        // `InitTrigger`: "`if (self.angles != '0 0 0') SetMovedir ();`".
+        let turned = r.angles().iter().any(|angle| angle.abs() > 0.0);
+        let speed = r.float(b"speed").filter(|speed| speed.abs() > 0.0);
+        (!off && turned && speed.unwrap_or(Self::SPEED) > Self::LEAST).then(|| Self {
+            volume,
+            way: movedir(r.angles()),
+        })
+    }
+
+    /// Whether a player going straight from `from` to `to` touches it, going against it:
+    /// "`other.velocity = self.speed * self.movedir * 10;`" each time it does.
+    fn stops(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let by = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let along: f32 = by.iter().zip(self.way).map(|(by, way)| by * way).sum();
+        if along > -FINE {
+            return false;
+        }
+        let length = by.iter().map(|by| by.abs()).fold(0.0, f32::max);
+        let mut gone = 0.0;
+        while gone < length {
+            let part = gone / length;
+            let at = [
+                from[0] + by[0] * part,
+                from[1] + by[1] * part,
+                from[2] + by[2] * part,
+            ];
+            if self.volume.touched(at, 0.0) {
+                return true;
+            }
+            gone += PACE;
+        }
+        self.volume.touched(to, 0.0)
+    }
 }
 
 /// A teleporter: its volume and where it sends a player.
@@ -952,6 +1040,7 @@ pub struct Ground<'a> {
     new_plats: Vec<NewPlat>,
     trains: Vec<Train>,
     teleports: Vec<Teleport>,
+    pushes: Vec<Push>,
     /// The world's bounds: past its sides and under its bottom is the void, as good as solid
     /// to a walker.
     bounds: Volume,
@@ -965,13 +1054,14 @@ pub struct Ground<'a> {
     wanted: Vec<Wanted>,
     /// The entities not judged, by place in the lump, with their classnames.
     unjudged: Vec<(usize, String)>,
-    /// What each entity not judged that names a `target` fires, as though it fired once a
+    /// What each entity not judged that names a `target` or a `killtarget` fires, as though it fired once a
     /// player sees it; kept apart until [`Ground::fire_unjudged`].
     unjudged_firings: Vec<Firing>,
 }
 
 impl<'a> Ground<'a> {
-    /// Takes each entity not judged that names a `target` to fire it once a player sees it, as a
+    /// Takes each entity not judged that names a `target` or a `killtarget` to fire it, or remove
+    /// what it names, once a player sees it, as a
     /// monster with a `target` is (BOT-2.4): a door only it opens, through any relays, opens
     /// then. The check itself never does, so what it finds stays what it follows.
     pub fn fire_unjudged(&mut self) {
@@ -1049,6 +1139,7 @@ impl<'a> Ground<'a> {
             new_plats: Vec::new(),
             trains: Vec::new(),
             teleports: Vec::new(),
+            pushes: Vec::new(),
             bounds: world,
             start: None,
             spawns: Vec::new(),
@@ -1382,6 +1473,12 @@ impl<'a> Ground<'a> {
                     });
                     next_bit = next_bit.saturating_add(1);
                 }
+                "trigger_push" => {
+                    let volume = Volume::of_model(bsp, model);
+                    ground
+                        .pushes
+                        .extend(volume.and_then(|volume| Push::new(r, volume)));
+                }
                 "func_train" => {
                     // Its corners in the order it goes round them (`train_next`), each as how
                     // far it is from where it is drawn: `targ.origin - self.mins`.
@@ -1605,7 +1702,7 @@ impl<'a> Ground<'a> {
             }
             if Class::of(class) == Class::Unjudged {
                 ground.unjudged.push((place, r.classname.clone()));
-                if r.text(b"target").is_some() {
+                if !r.fired().is_empty() {
                     ground.unjudged_firings.push(Firing {
                         at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.middle())),
                         opens: fires(r),
@@ -1863,35 +1960,44 @@ impl<'a> Ground<'a> {
             .find(|[dx, dy]| !self.blocked(held, [x + dx * FOOTING, y + dy * FOOTING, z - CLIMB]))
     }
 
-    /// What bears a player standing at `at`, when it is a door that something fires, or a train
-    /// at one of its stops, and nothing else is under it (BOT-2.7).
-    fn bearer(&self, held: Held, at: [f32; 3]) -> Option<Bearer> {
+    /// What bears a player standing at `at` (BOT-2.7): each place in which a door that something
+    /// fires, or a train at one of its stops, is under it; `None` when a floor that does not go,
+    /// or a liquid, does. A place kept with what several ways to it opened (BOT-2.1) is borne by a
+    /// door both as it starts and as it is then.
+    fn bearers(&self, held: Held, at: [f32; 3]) -> Option<Vec<Bearer>> {
         let under = [at[0], at[1], at[2] - FINE];
         let solid = |model: &usize| self.solid_in(PLAYER_HULL, *model, under);
         if self.swimming(at) || solid(&0) || self.walls.iter().any(solid) {
             return None;
         }
-        let Some(door) = self.doors.iter().find(|door| door.holds(self, held, under)) else {
-            return self.trains.iter().find_map(|train| {
-                let stop = train.boarded(at, held)?;
-                Some(Bearer {
+        let mut bearers = Vec::new();
+        for door in &self.doors {
+            let Some(stands) = door.stands(held) else {
+                if door.holds(self, held, under) {
+                    return None;
+                }
+                continue;
+            };
+            for moved in stands {
+                let [x, y, z] = under;
+                let [dx, dy, dz] = moved;
+                if self.solid_in(PLAYER_HULL, door.model, [x - dx, y - dy, z - dz]) {
+                    bearers.push(Bearer {
+                        model: door.model,
+                        moved,
+                    });
+                }
+            }
+        }
+        for train in &self.trains {
+            for stop in train.boarded(at, held) {
+                bearers.extend(train.stops.get(stop).map(|&moved| Bearer {
                     model: train.model,
-                    moved: *train.stops.get(stop)?,
-                })
-            });
-        };
-        let fired = held.has(door.opener?);
-        let by = match (door.starts, door.stays, door.open) {
-            (_, _, Open::Gone) | (_, Stays::Returns, _) => return None,
-            (Starts::Shut, Stays::Open, Open::By(by)) => fired.then_some(by),
-            (Starts::Open, Stays::Open, Open::By(by)) => (!fired).then_some(by),
-        };
-        let by = by.unwrap_or(NOT_MOVED);
-        Some(Bearer {
-            model: door.model,
-            moved: [0, 1, 2]
-                .map(|axis| door.from.get(axis).unwrap_or(&0.0) + by.get(axis).unwrap_or(&0.0)),
-        })
+                    moved,
+                }));
+            }
+        }
+        Some(bearers)
     }
 
     /// Whether a player standing at `at` is at the edge of a drop (BOT-2.4): out of a liquid,
@@ -2185,6 +2291,7 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
+            next.retain(|landing| !self.pushed_back(at, landing.at));
         } else if let Some(lift) = self.riding(at) {
             // On a lift at its top: across it at its height, or off it as from a floor. It
             // stays up while the player stands on it (`plat_center_touch`: "delay going down"),
@@ -2256,10 +2363,11 @@ impl<'a> Ground<'a> {
             next = next
                 .into_iter()
                 .filter_map(|landing| self.stands(held, landing))
+                .filter(|landing| !self.pushed_back(at, landing.at))
                 .collect();
             // On a train, it carries the player round its corners (`train_next`).
             for train in &self.trains {
-                let Some(on) = train.boarded(at, held) else {
+                let Some(on) = train.boarded(at, held).next() else {
                     continue;
                 };
                 let Some(&[ox, oy, oz]) = train.stops.get(on) else {
@@ -2280,6 +2388,16 @@ impl<'a> Ground<'a> {
             next.extend(plat.rides(self, held, at));
         }
         next
+    }
+
+    /// Whether a push stops a player that goes from `from` to `to` (BOT-2.8): up to the higher
+    /// of the two, across, and down.
+    fn pushed_back(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let top = from[2].max(to[2]);
+        let (up, over) = ([from[0], from[1], top], [to[0], to[1], top]);
+        self.pushes
+            .iter()
+            .any(|push| push.stops(from, up) || push.stops(up, over) || push.stops(over, to))
     }
 
     /// What a player at `at` opens there, whatever it holds.

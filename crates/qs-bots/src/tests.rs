@@ -1801,6 +1801,19 @@ fn a_place_below_and_behind_is_turned_to() {
     assert_eq!(faces(90.0, 80.0), Some(0.0), "before it");
     assert_eq!(faces(100.0, 80.0), Some(0.0), "over it");
     assert_eq!(faces(110.0, 0.0), Some(0.0), "under it");
+    // A move of 3 across to 4 up the map from a place off its middle, the line square to it
+    // through the place it ends in 1 before that place, through it and 1 past it.
+    let along = |past: f32| {
+        let (from, to) = ([20.0, 30.0, 24.0], [80.0, 110.0, 24.0]);
+        let mut walk = Walk::new(vec![from, to]);
+        walk.advance(&body(2, from));
+        let (x, y) = (to[0] + past * 0.6 + 8.0, to[1] + past * 0.8 - 6.0);
+        match walk.stride(&body(2, [x, y, 80.0])) {
+            Some(Stride::Run { yaw, .. }) => (yaw - 53.13).abs() < 0.1,
+            Some(Stride::Wait) | None => false,
+        }
+    };
+    assert!(along(-1.0) && !along(1.0));
 }
 
 // spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of

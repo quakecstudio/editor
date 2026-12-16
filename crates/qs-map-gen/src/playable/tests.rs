@@ -15,8 +15,9 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
 use super::{
-    ExitReach, Explored, FINE, Graph, Ground, JUMP, Moves, PlayError, Playability, Search, Skill,
-    Sought,
+    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, Moves, Open,
+    PlayError, Playability, SPREAD, Search, Skill, Sought, Starts, Stays, Train, Volume, Wading,
+    leap_onto,
 };
 
 mod new_plat;
@@ -879,6 +880,39 @@ fn a_door_only_an_unjudged_entity_fires_opens_for_the_graph() {
     assert!(past(&ground), "the door opens");
 }
 
+// spec BOT-2.4: a wall only an entity of a class the check does not follow removes, as a chain of
+// the rerelease's trigger_explosion does its last link's `killtarget`, is passed in the graph and
+// not by the check
+#[test]
+fn a_wall_only_an_unjudged_entity_removes_is_passed_in_the_graph() {
+    let wall = entity("func_wall", &[("targetname", "fan")], split());
+    let explosion = entity(
+        "trigger_explosion",
+        &[
+            ("targetname", "chain"),
+            ("killtarget", "fan"),
+            ("origin", "-64 0 64"),
+        ],
+        Vec::new(),
+    );
+    let map = Room {
+        entities: vec![wall, explosion],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let past = |ground: &Ground<'_>| {
+        let reached = ground.reached(start).unwrap();
+        reached.iter().any(|[x, _, _]| *x > 16.0)
+    };
+    assert!(!past(&ground), "the check");
+    ground.fire_unjudged();
+    assert!(past(&ground), "the graph");
+}
+
 // spec BOT-2.4: the graph's search takes a place once for all that any way there opened: in a
 // room of six triggers, each firing a door of its own, it reaches the places a search of every
 // covering state does, and each state it takes at a place opens all the ones before it there
@@ -1212,4 +1246,241 @@ fn a_gap_is_leapt_onto_higher_ground_when_narrower() {
     assert!(leapt(120.0, 32.0), "a narrow one");
     assert!(leapt(180.0, 0.0), "a wide one, level");
     assert!(!leapt(180.0, 32.0), "a wide one, higher");
+}
+
+// spec BOT-2.4: a jump clears LEAP onto level or lower ground, less onto higher, and nothing above
+// JUMP: three quarters of the way its box flies where it has a quarter of the jump's height left
+#[test]
+fn a_leap_is_as_wide_as_the_time_over_its_landing() {
+    let near = |rise: f32, wide: f32| {
+        let leapt = leap_onto(rise).unwrap();
+        assert!((leapt - wide).abs() < FINE, "{rise}: {leapt}, not {wide}");
+    };
+    near(0.0, LEAP);
+    near(-40.0, LEAP);
+    near(JUMP * 0.75, (LEAP - 32.0) * 0.75 + 32.0);
+    near(JUMP, (LEAP - 32.0) * 0.5 + 32.0);
+    assert_eq!(leap_onto(JUMP + 1.0), None);
+}
+
+// spec BOT-2.7: the far side of a pit is gone to over a bridge only while it is where it bears a
+// player: drawn there or moved there, from the start or once fired, and over a train's deck only
+// while it is at a stop, in each case as `away` finds its model's entity
+#[test]
+fn a_pit_is_crossed_only_while_its_bridge_is_in() {
+    const WEST: f64 = -500.0;
+    const EAST: f64 = 300.0;
+    let deck = |x: [f64; 2], z: f64| cuboid([x[0], -64.0, z - 16.0], [x[1], 64.0, z]);
+    let door = |flags: &str, angle: &str, z: f64, button: f64| {
+        let pairs = [
+            ("targetname", "bridge"),
+            ("spawnflags", flags),
+            ("angle", angle),
+            ("lip", "-48"),
+            ("wait", "-1"),
+        ];
+        let button = cuboid([button, 120.0, 0.0], [button + 20.0, 128.0, 40.0]);
+        vec![
+            entity("func_door", &pairs, vec![deck([-128.0, 128.0], z)]),
+            entity("func_button", &[("target", "bridge")], vec![button]),
+        ]
+    };
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let train = vec![
+        entity(
+            "func_train",
+            &[("target", "near")],
+            vec![deck([-100.0, 100.0], 64.0)],
+        ),
+        corner("near", "far", "-140 -64 -16"),
+        corner("far", "near", "-60 -64 -16"),
+    ];
+    let (drawn, up, down) = ([0.0; 3], [0.0, 0.0, 64.0], [0.0, 0.0, -64.0]);
+    let (near, far) = ([-40.0, 0.0, -64.0], [40.0, 0.0, -64.0]);
+    let onto = ([-200.0, 0.0, 24.0], [0.0, 0.0, 24.0]);
+    let off = ([0.0, 0.0, 24.0], [200.0, 0.0, 24.0]);
+    let cases = [
+        (
+            "fired in to where it is drawn",
+            door("1", "-2", 0.0, WEST),
+            drawn,
+            down,
+            onto,
+        ),
+        (
+            "fired in from below",
+            door("0", "-1", -64.0, WEST),
+            up,
+            drawn,
+            onto,
+        ),
+        (
+            "drawn in, fired away",
+            door("0", "-1", 0.0, EAST),
+            drawn,
+            up,
+            onto,
+        ),
+        (
+            "starts in, fired away",
+            door("1", "-1", -64.0, EAST),
+            up,
+            drawn,
+            onto,
+        ),
+        (
+            "a train boarded at its first stop",
+            train.clone(),
+            near,
+            far,
+            onto,
+        ),
+        ("a train left at its second", train, far, drawn, off),
+    ];
+    for (case, entities, there, elsewhere, (from, to)) in cases {
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-128.0, WIDE, 0.0]),
+                cuboid([128.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            entities,
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
+        let place = |at: [f32; 3]| graph.nearest(at).unwrap();
+        // The exit's trigger is the first brush model, the bridge the second.
+        let goes = |at: Option<[f32; 3]>| {
+            let away = graph.away(|model| at.filter(|_| model == 2));
+            graph
+                .route_avoiding(place(from), place(to), &away, Wading::Through)
+                .is_some()
+        };
+        assert_eq!(
+            (goes(Some(there)), goes(Some(elsewhere)), goes(None)),
+            (true, false, false),
+            "{case}: in, elsewhere, gone"
+        );
+    }
+}
+
+// spec BOT-2.8: a push that is always on lets a player by one way only, a fan's wind in a corridor
+// as one leapt from in the air, and one that may be off, that is weak, or whose way is across
+// stops none
+#[test]
+fn a_push_is_not_gone_against() {
+    let goes = |pairs: &[(&str, &str)], [from, to]: [f32; 2], deep: f64| {
+        let wind = cuboid([-9.0, -WIDE, deep], [9.0, WIDE, HIGH]);
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-48.0, WIDE, 0.0]),
+                cuboid([48.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+                cuboid([-48.0, -WIDE, -HIGH], [48.0, WIDE, deep]),
+            ],
+            entities: vec![entity("trigger_push", pairs, vec![wind])],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let reached = ground.reached([from, 0.0, 24.0]).unwrap();
+        reached.iter().any(|at| (at[0] - to).abs() < 16.0)
+    };
+    let (east, west) = ([-200.0, 200.0], [200.0, -200.0]);
+    let against = ("angle", "180");
+    for deep in [0.0, -200.0] {
+        assert!(!goes(&[against, ("speed", "30")], east, deep), "{deep}");
+        assert!(
+            goes(&[against, ("speed", "30")], west, deep),
+            "{deep}: with it"
+        );
+        assert!(!goes(&[against], east, deep), "{deep}: 1000");
+    }
+    for passed in [
+        [against, ("speed", "10")],
+        [against, ("spawnflags", "2")],
+        [against, ("targetname", "fan")],
+        [against, ("target", "way")],
+        [("angle", "90"), ("speed", "30")],
+        [("angle", "0"), ("speed", "30")],
+    ] {
+        assert!(goes(&passed, east, 0.0), "{passed:?}");
+    }
+    assert!(
+        !goes(&[against, ("spawnflags", "256")], east, 0.0),
+        "in easy not"
+    );
+}
+
+// spec BOT-2.7: a door that stays stands where it starts, and once fired also where that moves it,
+// each from where it is drawn; one nothing fires and one that comes back stand nowhere known
+#[test]
+fn a_door_stands_where_it_starts_and_where_it_goes() {
+    let fired = Held::door(3);
+    let door = Door {
+        model: 1,
+        from: [1.0, 2.0, 3.0],
+        opener: Some(fired),
+        open: Open::By([10.0, 20.0, 30.0]),
+        stays: Stays::Open,
+        starts: Starts::Shut,
+    };
+    let (drawn, moved) = ([1.0, 2.0, 3.0], [11.0, 22.0, 33.0]);
+    let shut = Held::default();
+    assert_eq!(door.stands(shut), Some(vec![drawn]));
+    assert_eq!(door.stands(fired), Some(vec![drawn, moved]));
+    let starts = Starts::Open;
+    assert_eq!(Door { starts, ..door }.stands(shut), Some(vec![moved]));
+    let stays = Stays::Returns;
+    assert_eq!(Door { stays, ..door }.stands(fired), None);
+    let open = Open::Gone;
+    assert_eq!(Door { open, ..door }.stands(fired), None);
+    let opener = None;
+    assert_eq!(Door { opener, ..door }.stands(fired), None);
+}
+
+// spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
+// the model's less what its bounds are spread by, from a step below its top up; one that waits to
+// be fired, only at its first
+#[test]
+fn a_train_is_boarded_at_each_stop_the_player_is_over() {
+    let fired = Held::door(3);
+    let train = Train {
+        model: 1,
+        volume: Volume {
+            min: [100.0, 200.0, 0.0],
+            max: [200.0, 400.0, 64.0],
+        },
+        stops: vec![[10.0, 20.0, 30.0], [50.0, 60.0, 30.0], [10.0, 20.0, 300.0]],
+        opener: Some(fired),
+    };
+    let on = |at: [f32; 3], held: Held| train.boarded(at, held).collect::<Vec<usize>>();
+    let top = 64.0 - SPREAD + 30.0 + FEET;
+    assert_eq!(on([180.0, 300.0, top], fired), vec![0, 1]);
+    assert_eq!(on([180.0, 300.0, top], Held::default()), vec![0]);
+    let (west, east) = (110.0 + SPREAD, 210.0 - SPREAD);
+    let (south, north) = (220.0 + SPREAD, 420.0 - SPREAD);
+    for at in [[west, south, top], [west, south, top - CLIMB]] {
+        assert_eq!(on(at, fired), vec![0], "{at:?}");
+    }
+    assert_eq!(on([east, 230.0, top + FINE], fired), vec![0]);
+    assert_eq!(on([120.0, north, top], fired), vec![0]);
+    for at in [
+        [west - 0.5, south, top],
+        [west, south - 0.5, top],
+        [120.0, north + 0.5, top],
+        [east + 0.5, 230.0, top],
+        [west, south, top - CLIMB - 0.5],
+        [west, south, top + FINE + 0.5],
+    ] {
+        assert_eq!(on(at, fired), Vec::<usize>::new(), "{at:?}");
+    }
+    assert_eq!(on([180.0, 300.0, top + 270.0], fired), vec![2]);
 }

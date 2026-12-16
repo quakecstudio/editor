@@ -485,13 +485,19 @@ impl Ground<'_> {
                 if self.hurts(at) {
                     graph.hurting.insert(n);
                 }
-                if let Some(bearer) = self.bearer(held, at) {
-                    let bearers = graph.borne.entry(n).or_default();
-                    if !bearers.contains(&bearer) {
-                        bearers.push(bearer);
+                match self.bearers(held, at) {
+                    None => {
+                        floored.insert(n);
                     }
-                } else {
-                    floored.insert(n);
+                    Some(bearers) if bearers.is_empty() => {}
+                    Some(bearers) => {
+                        let borne = graph.borne.entry(n).or_default();
+                        for bearer in bearers {
+                            if !borne.contains(&bearer) {
+                                borne.push(bearer);
+                            }
+                        }
+                    }
                 }
                 if self.at_a_drop(held, at) {
                     drops.insert(n);

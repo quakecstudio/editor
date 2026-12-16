@@ -118,7 +118,8 @@ opens them.
   on a place that hurts: the player steps or falls in. An entity of a class the playability
   check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
-  is, so a door only it opens, through any relays, opens in the graph; the check itself takes
+  is, and one that names a `killtarget` to remove what has that name, so a door only it opens,
+  through any relays, and a wall only it removes, are passed in the graph; the check itself takes
   no such entity to fire, and lists it.
 - **BOT-2.5** Dissolution of Eternity's plats (`func_new_plat`, the rerelease's
   `rogue/newplats.qc`) are in the graph, and in the playability check, as each kind moves. The
@@ -159,6 +160,15 @@ opens them.
   train is boarded where it is and left where it has come to, and a route over a bridge is found
   once the bridge is in. A door that opens when touched, and one that comes back by itself, is
   taken as BOT-2.4 has it.
+- **BOT-2.8** No move goes against a `trigger_push` that is always on: one with no `targetname`,
+  no `target` and none of the first eight `spawnflags`, by which a mod's turns off or only adds
+  to a player's speed, whose `speed`, 1000 when it has none, is above 10, and which has `angles`.
+  Each touch sets the player's velocity ("`other.velocity = self.speed * self.movedir * 10;`",
+  `triggers.qc`, `trigger_push_touch`), which a player running at it takes back no more than 44 of
+  in a frame (PHYS-9.4), so a walk into a fan's wind ends where it began. A move is taken to go up
+  to the higher of its two places, across and down, and goes against a push when the player's box
+  touches it on one of those with any part of that way opposite the push's. Where a push carries
+  a player it could not go itself is not followed.
 
 ## BOT-3 What a bot sees
 
