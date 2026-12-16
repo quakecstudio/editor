@@ -17,7 +17,7 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
-use crate::walk::{REACHED_ACROSS, behind, is_walked};
+use crate::walk::{REACHED_ACROSS, is_walked, under};
 use crate::{
     Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, Swim, View, Walk,
     Weapons, choose, follow_need,
@@ -320,9 +320,8 @@ fn a_walk_asked_again_long_after_calls_the_plat_again() {
 }
 
 // spec BOT-4.8: the place a ledge is jumped from, a step up, is not come to from the floor below
-// it, from where the ledge is higher than a jump reaches, and is gone back to by a walker that
-// fell there; from a floor the jump reaches from, in the air, in water, and for a move that is
-// no jump, it is come to as any place
+// it and is gone back to by a walker that fell there; from as high as it, in the air, in water and
+// for a move that is no jump, it is come to as any place
 #[test]
 fn a_ledge_is_jumped_for_from_the_step_before_it() {
     let next = |climb: f32, at: f32, below: f32, flags: f32, waterlevel: f32| {
@@ -346,8 +345,7 @@ fn a_ledge_is_jumped_for_from_the_step_before_it() {
     assert_eq!(next(48.0, -16.0, 8.0, ground, 0.0), step);
     assert_eq!(next(40.0, -16.0, 1.5, ground, 0.0), step);
     assert_eq!(next(40.0, -16.0, 1.0, ground, 0.0), ledge, "as high");
-    assert_eq!(next(32.0, -16.0, 8.0, ground, 0.0), ledge, "in reach");
-    assert_eq!(next(33.0, -16.0, 8.0, ground, 0.0), step);
+    assert_eq!(next(19.0, -16.0, 8.0, ground, 0.0), step);
     let no_jump = next(18.0, -16.0, 30.0, ground, 0.0);
     assert_eq!(no_jump, (0.0, 32.0), "a step, no jump");
     assert_eq!(
@@ -355,9 +353,62 @@ fn a_ledge_is_jumped_for_from_the_step_before_it() {
         ledge,
         "no jump reaches it"
     );
+    // A little below it, as beside it on a slope, a ledge any jump reaches is jumped for.
+    assert_eq!(next(36.0, -16.0, 4.0, ground, 0.0), ledge, "in reach");
+    assert_eq!(next(37.0, -16.0, 4.0, ground, 0.0), step, "out of it");
+    assert_eq!(next(32.0, -16.0, 4.5, ground, 0.0), step, "lower");
     assert_eq!(next(40.0, -16.0, 8.0, ground, 1.0), ledge, "in water");
     // In the air it jumps on, once it has begun.
     assert_eq!(next(40.0, -16.0, 8.0, 0.0, 0.0), (0.0, 32.0));
+}
+
+// spec BOT-4.8: a walker beside the place a ledge is jumped from, too far below it, as on a slope
+// across the move there, runs at the place and not along the move; as high as it, along the move
+#[test]
+fn a_walker_below_its_jump_runs_at_its_place() {
+    let faces = |below: f32| {
+        let step = [0.0, 0.0, 24.0];
+        let mut walk = Walk::new(vec![[-64.0, 0.0, 24.0], step, [32.0, 0.0, 56.0]]);
+        walk.advance(&body(2, [-64.0, 0.0, 24.0]));
+        match walk.stride(&body(2, [0.0, -10.0, 24.0 - below])) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(faces(8.0), Some(90.0), "up the slope to it");
+    assert_eq!(faces(0.0), Some(0.0), "along the move");
+}
+
+// spec BOT-4.8: a walker whose jump for a ledge came down more than 24 across from the place it is
+// jumped from goes back there; nearer, on the ledge, in the air, in water and for a step or a leap
+// it goes on
+#[test]
+fn a_jump_that_fell_short_is_made_again_from_its_place() {
+    let goes_on = |to: [f32; 3], at: [f32; 3], flags: f32, waterlevel: f32| {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], to, [0.0, 300.0, 24.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        assert_eq!(walk.next_place(), Some(to));
+        walk.advance(&Body {
+            flags,
+            waterlevel,
+            ..body(2, at)
+        });
+        walk.next_place() == Some(to)
+    };
+    let ground = body(2, [0.0; 3]).flags;
+    let ledge = [0.0, 32.0, 56.0];
+    assert!(
+        !goes_on(ledge, [-30.0, 0.0, 24.0], ground, 0.0),
+        "beside it"
+    );
+    assert!(goes_on(ledge, [-24.0, 0.0, 24.0], ground, 0.0), "near it");
+    assert!(goes_on(ledge, [-30.0, 20.0, 38.0], ground, 0.0), "a step");
+    assert!(!goes_on(ledge, [-30.0, 20.0, 37.0], ground, 0.0), "more");
+    assert!(goes_on(ledge, [-30.0, 0.0, 24.0], 0.0, 0.0), "in the air");
+    assert!(goes_on(ledge, [-30.0, 0.0, 24.0], ground, 1.0), "in water");
+    assert!(goes_on([0.0, 32.0, 42.0], [-30.0, 0.0, 18.0], ground, 0.0));
+    assert!(goes_on([0.0, 32.0, 73.0], [-30.0, 0.0, 24.0], ground, 0.0));
+    assert!(goes_on([0.0, 100.0, 56.0], [-30.0, 0.0, 24.0], ground, 0.0));
 }
 
 /// The yaw, from 0 to 360, a walker faces at `at` on its way from the origin to `to`, the whole
@@ -386,8 +437,7 @@ fn faces(to: [f32; 3], at: [f32; 3], velocity: [f32; 2], flags: f32, turns: u8) 
 
 // spec BOT-4.8: in the air over a leap or on the way up to a ledge, a walker whose drift carries it
 // more than 8 wide of the move's line turns square across the line, against the drift; near enough
-// the line, on the ground, at 30 or less, or on a move that is no jump, it faces as it walks; past
-// a gap's far side it runs on
+// the line, on the ground, at 30 or less, or on a move that is no jump, it faces as it walks
 #[test]
 fn a_drift_is_taken_off_in_the_air() {
     /// What it does about its drift.
@@ -414,11 +464,15 @@ fn a_drift_is_taken_off_in_the_air() {
     };
     let (gap, ground) = ([200.0, 0.0, 24.0], body(2, [0.0; 3]).flags);
     let over = [100.0, 0.0, 60.0];
-    // 100 on at 200 a second takes half a second, in which 17 goes 8.5 across, 16 8 and 15 7.5.
-    assert_eq!(turn(gap, over, [200.0, 17.0], 0.0), Turn::Right);
-    assert_eq!(turn(gap, over, [200.0, -17.0], 0.0), Turn::Left);
-    assert_eq!(turn(gap, over, [200.0, 15.0], 0.0), Turn::Ahead);
-    assert_eq!(turn(gap, over, [200.0, -15.0], 0.0), Turn::Ahead);
+    // 36 up it falls for 0.3 seconds, in which 28 goes 8.4 across and 25 7.5.
+    assert_eq!(turn(gap, over, [200.0, 28.0], 0.0), Turn::Right);
+    assert_eq!(turn(gap, over, [200.0, -28.0], 0.0), Turn::Left);
+    assert_eq!(turn(gap, over, [200.0, 25.0], 0.0), Turn::Ahead);
+    assert_eq!(turn(gap, over, [200.0, -25.0], 0.0), Turn::Ahead);
+    // Past the place, over floor it comes down on farther along, it drifts as long.
+    let beyond = [210.0, 0.0, 60.0];
+    assert_eq!(turn(gap, beyond, [100.0, 28.0], 0.0), Turn::Right);
+    assert_eq!(turn(gap, beyond, [100.0, 25.0], 0.0), Turn::Ahead);
     for exactly in [8.0, -8.0] {
         let yaw = faces(gap, [100.0, exactly, 60.0], [200.0, 0.0], 0.0, 0);
         assert!(yaw.min(360.0 - yaw) < 45.0, "8 wide is near enough: {yaw}");
@@ -427,16 +481,17 @@ fn a_drift_is_taken_off_in_the_air() {
     // Wide of the line already, and drifting back to it.
     let wide = [100.0, 20.0, 60.0];
     assert_eq!(turn(gap, wide, [200.0, 0.0], 0.0), Turn::Right);
-    assert_eq!(turn(gap, wide, [200.0, -40.0], 0.0), Turn::Ahead);
-    // Slow toward the place it has 0.675 seconds in the air; at 30 or less, as against a ledge's
-    // face, it runs at the place, however it drifts.
-    assert_eq!(turn(gap, over, [31.0, 12.1], 0.0), Turn::Right);
-    assert_eq!(turn(gap, over, [31.0, 11.5], 0.0), Turn::Ahead);
+    assert_eq!(turn(gap, wide, [200.0, -60.0], 0.0), Turn::Ahead);
+    // Under the place it has 0.675 seconds in the air; at 30 or less toward it, as against a
+    // ledge's face, it runs at the place, however it drifts.
+    let under = [100.0, 0.0, 20.0];
+    assert_eq!(turn(gap, under, [31.0, 12.1], 0.0), Turn::Right);
+    assert_eq!(turn(gap, under, [31.0, 11.5], 0.0), Turn::Ahead);
     assert_eq!(turn(gap, over, [30.0, 60.0], 0.0), Turn::Ahead);
     // Past the far side of a gap, and of a ledge near by or 40 across, whose place it turns back
     // to.
     let past = |to: [f32; 3], by: f32| turn(to, [to[0] + by, 0.0, 80.0], [200.0, 60.0], 0.0);
-    assert_eq!(past(gap, 30.0), Turn::Ahead);
+    assert_eq!(past(gap, 30.0), Turn::Back, "its floor may end there");
     assert_eq!(past([32.0, 0.0, 64.0], 30.0), Turn::Back);
     assert_eq!(past([40.0, 0.0, 64.0], 30.0), Turn::Back);
     // Up a ledge, and not on a move as near that climbs a step or less.
@@ -446,17 +501,162 @@ fn a_drift_is_taken_off_in_the_air() {
     assert_eq!(turn([40.0, 0.0, 24.0], up, [50.0, 60.0], 0.0), Turn::Ahead);
 }
 
+// spec BOT-4.8: a walker in the air whose speed carries it past a leap's place, farther than its
+// route walks straight on from there, by more than 160 a second less takes off that, runs back
+// along the line, and does not come to the place on the way over it; else it runs on
+#[test]
+fn a_leap_past_the_floor_there_is_is_braked() {
+    /// The place next and the yaw, of a walker of `flags` on its way from the origin to a place 200
+    /// on, and then to `places`, the whole scene turned and moved as for [`faces`].
+    fn after(
+        places: &[[f32; 3]],
+        at: [f32; 3],
+        velocity: [f32; 3],
+        flags: f32,
+        turns: u8,
+    ) -> (Option<[f32; 3]>, f32) {
+        let turned = |[x, y]: [f32; 2]| (0..turns).fold([x, y], |[x, y], _| [-y, x]);
+        let moved = |[x, y, z]: [f32; 3]| {
+            let [x, y] = turned([x, y]);
+            [x + 300.0, y - 700.0, z]
+        };
+        let start = moved([0.0, 0.0, 24.0]);
+        let places = places.iter().copied().map(moved);
+        let mut walk = Walk::new([start, moved(PLACE)].into_iter().chain(places).collect());
+        walk.advance(&body(2, start));
+        let [speed_x, speed_y] = turned([velocity[0], velocity[1]]);
+        let me = Body {
+            velocity: [speed_x, speed_y, velocity[2]],
+            flags,
+            ..body(2, moved(at))
+        };
+        walk.advance(&me);
+        let yaw = match walk.stride(&me) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw),
+            Some(Stride::Wait) | None => None,
+        };
+        let yaw = (yaw.unwrap() - 90.0 * f32::from(turns)).rem_euclid(360.0);
+        (walk.next_place(), yaw)
+    }
+    /// The leap's place.
+    const PLACE: [f32; 3] = [200.0, 0.0, 24.0];
+    /// 36 up it falls in 0.3 seconds, in which 293 a second goes 88 on, 48 past the place from 40
+    /// before it, and 160 a second goes 48.
+    const AT: [f32; 3] = [160.0, 0.0, 60.0];
+    let ground = body(2, [0.0; 3]).flags;
+    for turns in 0..4 {
+        let back = |places: &[[f32; 3]], at: [f32; 3], velocity: [f32; 3], flags: f32| {
+            let (_, yaw) = after(places, at, velocity, flags, turns);
+            (90.0..270.0).contains(&yaw)
+        };
+        let brakes = |places: &[[f32; 3]], speed: f32| back(places, AT, [speed, 0.0, 0.0], 0.0);
+        assert!(!brakes(&[], 265.0), "{turns}");
+        assert!(brakes(&[], 268.0), "{turns}");
+        assert!(!back(&[], AT, [295.0, 0.0, 0.0], ground), "{turns}");
+        // 48 more of floor straight on, up to 8 aside; none farther aside, past a gap or up a
+        // ledge.
+        for aside in [0.0, 8.0, -8.0] {
+            let on = [16.0, 32.0, 48.0].map(|x| [200.0 + x, aside, 24.0]);
+            assert!(!brakes(&on, 425.0), "{turns}, {aside}");
+            assert!(brakes(&on, 428.0), "{turns}, {aside}");
+        }
+        for aside in [
+            [216.0, 9.0, 24.0],
+            [216.0, -9.0, 24.0],
+            [250.0, 0.0, 24.0],
+            [216.0, 0.0, 50.0],
+        ] {
+            assert!(brakes(&[aside], 295.0), "{turns}, {aside:?}");
+        }
+        // Rising it is longer in the air, falling shorter; under the place and falling, it does
+        // not come up to it.
+        assert!(!brakes(&[], 240.0), "{turns}");
+        assert!(back(&[], AT, [240.0, 0.0, 200.0], 0.0), "{turns}");
+        assert!(!back(&[], AT, [386.0, 0.0, -200.0], 0.0), "{turns}");
+        assert!(back(&[], AT, [390.0, 0.0, -200.0], 0.0), "{turns}");
+        let under = [160.0, 0.0, 20.0];
+        assert!(!back(&[], under, [400.0, 0.0, 0.0], 0.0), "{turns}");
+    }
+
+    // 20 before the place and 36 over it, it has come to it at 60 a second, not at 80.
+    let aside = [200.0, 16.0, 24.0];
+    let next = |speed: f32| after(&[aside], [180.0, 0.0, 60.0], [speed, 0.0, 0.0], 0.0, 0).0;
+    assert_eq!(next(60.0), Some([500.0, -684.0, 24.0]));
+    assert_eq!(next(80.0), Some([500.0, -700.0, 24.0]));
+}
+
+// spec BOT-4.8: a walker fast enough at a leap's near side but more than 8 off its line, as one
+// that cut the corner before it, runs up to it first, along the line, and where it cannot go back
+// comes on to the line at the near side
+#[test]
+fn a_leap_is_made_along_its_line() {
+    for turns in 0..4 {
+        let turned = |[x, y]: [f32; 2]| (0..turns).fold([x, y], |[x, y], _| [-y, x]);
+        let moved = |[x, y]: [f32; 2]| {
+            let [x, y] = turned([x, y]);
+            [x + 300.0, y - 700.0, 24.0]
+        };
+        let leap = |aside: f32| {
+            let [speed_x, speed_y] = turned([300.0, 0.0]);
+            let me = Body {
+                velocity: [speed_x, speed_y, 0.0],
+                ..body(2, moved([0.0, aside]))
+            };
+            let mut walk = Walk::new(vec![moved([0.0, 0.0]), moved([120.0, 0.0])]);
+            walk.advance(&me);
+            match walk.stride(&me) {
+                Some(Stride::Run { leap, toward, .. }) => Some((leap, toward)),
+                Some(Stride::Wait) | None => None,
+            }
+        };
+        for near in [0.0, 8.0, -8.0] {
+            assert_eq!(
+                leap(near),
+                Some((Leap::Jump, moved([120.0, 0.0]))),
+                "{near}"
+            );
+        }
+        for wide in [9.0, -9.0] {
+            assert_eq!(leap(wide), Some((Leap::Run, moved([-64.0, 0.0]))), "{wide}");
+        }
+        // Still for four strides, as against a wall behind it.
+        let towards = |aside: f32| {
+            let me = body(2, moved([0.0, aside]));
+            let mut walk = Walk::new(vec![moved([0.0, 0.0]), moved([120.0, 0.0])]);
+            walk.advance(&me);
+            let strides = [(); 5].map(|()| match walk.stride(&me) {
+                Some(Stride::Run { toward, .. }) => Some(toward),
+                Some(Stride::Wait) | None => None,
+            });
+            strides[4]
+        };
+        assert_eq!(towards(9.0), Some(moved([0.0, 0.0])), "{turns}");
+        assert_eq!(towards(8.0), Some(moved([120.0, 0.0])), "{turns}");
+    }
+}
+
 // spec BOT-4.8: the floor a walker goes back on to run up is looked for 24 behind it along the
 // move, from its origin to 18 under its feet
 #[test]
-fn the_floor_behind_is_looked_for_along_the_move() {
+fn the_floor_run_up_on_is_looked_for_along_the_move() {
     let me = body(2, [10.0, 20.0, 124.0]);
     let from = [0.0, 0.0, 24.0];
     let line = |x: f32, y: f32| Some([[x, y, 124.0], [x, y, 81.0]]);
-    assert_eq!(behind(from, [90.0, 0.0, 24.0], &me), line(-14.0, 20.0));
-    assert_eq!(behind(from, [0.0, 90.0, 24.0], &me), line(10.0, -4.0));
-    assert_eq!(behind(from, [0.0, -90.0, 24.0], &me), line(10.0, 44.0));
-    assert_eq!(behind(from, [0.0, 0.0, 90.0], &me), None, "straight up");
+    assert_eq!(
+        under(from, [90.0, 0.0, 24.0], &me, -24.0),
+        line(-14.0, 20.0)
+    );
+    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, -24.0), line(10.0, -4.0));
+    assert_eq!(
+        under(from, [0.0, -90.0, 24.0], &me, -24.0),
+        line(10.0, 44.0)
+    );
+    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, 16.0), line(10.0, 36.0));
+    assert_eq!(
+        under(from, [0.0, 0.0, 90.0], &me, 16.0),
+        None,
+        "straight up"
+    );
 }
 
 // spec BOT-4.8: a way clear of a plat is walked, over moves at most 40 across and 18 up or down
@@ -591,6 +791,77 @@ fn the_graph_starts_from_the_spawns() {
         "the high floor falls back down"
     );
     assert!(Bots::graph_of(b"not a bsp", BspFormat::Quake, quake(Deathmatch::Off)).is_err());
+}
+
+// spec BOT-2.7: a walker on firm ground beside a bridge that is not in starts its route from the
+// ground, though a place of the bridge is nearer; one on the bridge as it moves, from that place
+#[test]
+fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
+    let name = |key: &'static str| ("targetname", key);
+    let wall = 16.0;
+    let mut file = MapFile::new();
+    let brushes = vec![
+        cuboid([-272.0, -80.0, -272.0], [272.0, 80.0, -256.0]),
+        cuboid([-272.0, -80.0, 256.0], [272.0, 80.0, 256.0 + wall]),
+        cuboid([-272.0, -80.0, -256.0], [-256.0, 80.0, 256.0]),
+        cuboid([256.0, -80.0, -256.0], [272.0, 80.0, 256.0]),
+        cuboid([-256.0, -80.0, -256.0], [256.0, -64.0, 256.0]),
+        cuboid([-256.0, 64.0, -256.0], [256.0, 80.0, 256.0]),
+        cuboid([-256.0, -64.0, -256.0], [0.0, 64.0, 0.0]),
+        cuboid([128.0, -64.0, -256.0], [256.0, 64.0, 0.0]),
+    ];
+    file.push_entity(entity("worldspawn", &[], brushes));
+    let origin = [("origin", "-200 0 24")];
+    file.push_entity(entity("info_player_start", &origin, Vec::new()));
+    let deck = vec![cuboid([0.0, -64.0, -16.0], [128.0, 64.0, 0.0])];
+    let keys = [name("bridge"), ("wait", "-1"), ("angle", "-2")];
+    file.push_entity(entity("func_door", &keys, deck));
+    let button = vec![cuboid([200.0, 60.0, 0.0], [220.0, 64.0, 40.0])];
+    let fires = [("target", "bridge")];
+    file.push_entity(entity("func_button", &fires, button));
+    let bsp = compiled(&file.to_bytes());
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    // The map's first brush model, as the game has it `down` below where it is drawn.
+    let bridge = |down: f32| Body {
+        modelindex: 2.0,
+        absmin: [-1.0, -65.0, -17.0 - down],
+        absmax: [129.0, 65.0, 1.0 - down],
+        origin: [0.0, 0.0, -down],
+        ..body(9, [0.0; 3])
+    };
+    let starts = |down: f32, at: [f32; 3]| {
+        let bodies = [bridge(down)];
+        let away = crate::away(&graph, &bodies);
+        let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
+        graph.point(place).unwrap()
+    };
+    let lip = [14.0, 0.0, 24.0];
+    assert!(starts(0.0, lip)[0] > 8.0, "in: {:?}", starts(0.0, lip));
+    assert!(
+        starts(200.0, lip)[0] < 8.0,
+        "away: {:?}",
+        starts(200.0, lip)
+    );
+    let borne = [64.0, 0.0, 24.0 - 20.0];
+    for on in [[64.0, 0.0, 4.0], [-15.0, 0.0, 4.0], [64.0, -79.0, 4.0]] {
+        let [x, ..] = starts(20.0, on);
+        assert!((8.0..112.0).contains(&x), "on it, moving, {on:?}: {x}");
+    }
+    let other = Body {
+        modelindex: 3.0,
+        ..bridge(20.0)
+    };
+    let away = crate::away(&graph, std::slice::from_ref(&other));
+    let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
+    assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[0]));
+    for (beside, at) in [
+        ("past it", [145.0, 0.0, 4.0]),
+        ("over it", [64.0, 0.0, 8.0]),
+        ("beside it", [64.0, 81.0, 4.0]),
+    ] {
+        let [x, ..] = starts(20.0, at);
+        assert!(!(8.0..112.0).contains(&x), "{beside}: {x}");
+    }
 }
 
 /// Quake's rule for what a map's spawn frees, at normal skill.
@@ -1687,15 +1958,26 @@ fn a_bot_runs_up_to_a_gap() {
 }
 
 // spec BOT-4.8: a bot going back to run up to a gap that stays still on the ground for four
-// strides, as against a wall behind it, gives up the run-up and leaps from where it stands
+// strides, as against a wall behind it, gives up the run-up, runs up from where it stands and
+// leaps once it is fast enough
 #[test]
-fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
+fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
     let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
     let standing = body(2, [0.0, 0.0, 24.0]);
     walk.advance(&standing);
     let mut strides = Vec::new();
-    for _ in 0..6 {
-        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(&standing) {
+    let slow = Body {
+        velocity: [199.0, 0.0, 0.0],
+        ..standing.clone()
+    };
+    let fast = Body {
+        velocity: [200.0, 0.0, 0.0],
+        ..standing.clone()
+    };
+    for me in [
+        &standing, &standing, &standing, &standing, &standing, &slow, &fast,
+    ] {
+        if let Some(Stride::Run { toward, leap, .. }) = walk.stride(me) {
             strides.push((toward, leap));
         }
     }
@@ -1705,19 +1987,79 @@ fn a_run_up_blocked_behind_leaps_from_where_it_stands() {
         [back; 4],
         "back, until still for four strides"
     );
-    assert_eq!(strides[4], ([90.0, 0.0, 24.0], Leap::Jump), "then leaps");
+    let on = |leap: Leap| ([90.0, 0.0, 24.0], leap);
+    assert_eq!(
+        strides[4..],
+        [on(Leap::Run), on(Leap::Run), on(Leap::Jump)],
+        "then on, and leaps"
+    );
+}
+
+// spec BOT-4.8: a walker that came down on floor the leap goes over, more than 40 past the place
+// before it, runs on there however fast it is; one that came down more than a step below, as in a
+// trench, jumps again
+#[test]
+fn a_leap_that_came_down_on_the_way_is_run_on() {
+    let leaps = |x: f32, z: f32| {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        let me = Body {
+            velocity: [320.0, 0.0, 0.0],
+            ..body(2, [x, 0.0, z])
+        };
+        match walk.stride(&me) {
+            Some(Stride::Run { leap, .. }) => Some(leap),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(leaps(40.0, 24.0), Some(Leap::Jump));
+    assert_eq!(leaps(41.0, 24.0), Some(Leap::Run));
+    assert_eq!(leaps(80.0, 6.0), Some(Leap::Run), "a step down");
+    assert_eq!(leaps(80.0, -16.0), Some(Leap::Jump), "out of a trench");
+}
+
+// spec BOT-4.8: a walker within 24 across of its next place faces along the move there, and once
+// it is past one below it, as on a lip over where a leap lands, back to it
+#[test]
+fn a_place_below_and_behind_is_turned_to() {
+    let faces = |x: f32, z: f32| {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [100.0, 0.0, 24.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        match walk.stride(&body(2, [x, 0.0, z])) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw.abs()),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(faces(110.0, 80.0), Some(180.0), "past it");
+    assert_eq!(faces(90.0, 80.0), Some(0.0), "before it");
+    assert_eq!(faces(100.0, 80.0), Some(0.0), "over it");
+    assert_eq!(faces(110.0, 0.0), Some(0.0), "under it");
+    // A move of 3 across to 4 up the map from a place off its middle, the line square to it
+    // through the place it ends in 1 before that place, through it and 1 past it.
+    let along = |past: f32| {
+        let (from, to) = ([20.0, 30.0, 24.0], [80.0, 110.0, 24.0]);
+        let mut walk = Walk::new(vec![from, to]);
+        walk.advance(&body(2, from));
+        let (x, y) = (to[0] + past * 0.6 + 8.0, to[1] + past * 0.8 - 6.0);
+        match walk.stride(&body(2, [x, y, 80.0])) {
+            Some(Stride::Run { yaw, .. }) => (yaw - 53.13).abs() < 0.1,
+            Some(Stride::Wait) | None => false,
+        }
+    };
+    assert!(along(-1.0) && !along(1.0));
 }
 
 // spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of
-// 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up
+// 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up; a gap whose
+// far side is lower needs less and one whose far side is higher more
 #[test]
 fn a_longer_gap_needs_a_faster_run() {
-    let leaps = |across: f32, speed: f32| {
+    let leaps_to = |[across, up]: [f32; 2], speed: f32| {
         let me = Body {
             velocity: [speed, 0.0, 0.0],
             ..body(2, [0.0, 0.0, 24.0])
         };
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0]]);
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0 + up]]);
         walk.advance(&me);
         let leap = match walk.stride(&me) {
             Some(Stride::Run { leap, .. }) => Some(leap),
@@ -1725,11 +2067,19 @@ fn a_longer_gap_needs_a_faster_run() {
         };
         leap.unwrap()
     };
+    let leaps = |across: f32, speed: f32| leaps_to([across, 0.0], speed);
     assert_eq!(leaps(240.0, 287.0), Leap::Run, "287 is too slow for 240");
     assert_eq!(leaps(240.0, 288.0), Leap::Jump, "288 leaps 240");
     assert_eq!(leaps(400.0, 288.0), Leap::Jump, "288 is the most asked");
     assert_eq!(leaps(180.0, 239.0), Leap::Run, "239 is too slow for 180");
     assert_eq!(leaps(180.0, 240.0), Leap::Jump, "240 leaps 180");
+    // 57 down a jump is in the air 1.25 times as long, and 34 up 0.75 times.
+    let down = -56.953_125;
+    assert_eq!(leaps_to([240.0, down], 255.0), Leap::Run, "240, 57 down");
+    assert_eq!(leaps_to([240.0, down], 257.0), Leap::Jump, "240, 57 down");
+    let up = 34.171_875;
+    assert_eq!(leaps_to([150.0, up], 265.0), Leap::Run, "150, 34 up");
+    assert_eq!(leaps_to([150.0, up], 268.0), Leap::Jump, "150, 34 up");
 }
 
 // spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds

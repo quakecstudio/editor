@@ -112,11 +112,17 @@ opens them.
   onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
   way along an axis has nothing under it within a step down and meets no wall, counts 4 times
   its distance, so a route keeps back from the edge where it can, as a walker carried on by its
-  speed at a turn would go over it. No leap lands
+  speed at a turn would go over it. A leap more than 40 across that
+  scrapes by something counts 4 times its distance too: one on which the player's box, flown 8 to
+  one side of the line where it fits at the start, meets something that it passes on the line, as a
+  player that takes off a little off the line is stopped by it and falls. A leap onto higher ground clears less than `LEAP`, 240 edge to
+  edge, as the jump is over its landing for a shorter time: the player's box, 32 wide, flies
+  208 times (1 + sqrt (1 - rise / `JUMP`)) / 2, as measured in `qs-sim`. No leap lands
   on a place that hurts: the player steps or falls in. An entity of a class the playability
   check does not follow (L-77's classes not judged, as Hipnotic's `trigger_damagethreshold`)
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
-  is, so a door only it opens, through any relays, opens in the graph; the check itself takes
+  is, and one that names a `killtarget` to remove what has that name, so a door only it opens,
+  through any relays, and a wall only it removes, are passed in the graph; the check itself takes
   no such entity to fire, and lists it.
 - **BOT-2.5** Dissolution of Eternity's plats (`func_new_plat`, the rerelease's
   `rogue/newplats.qc`) are in the graph, and in the playability check, as each kind moves. The
@@ -149,6 +155,40 @@ opens them.
   where it is drawn until something fires its `targetname`, which puts it "`'8000 8000 8000'`"
   away, or with `START_OFF` (1) away until then. Each firing toggles it, so once fired a player
   passes. With no `targetname` it stays as it spawns.
+- **BOT-2.7** A place where nothing but a door that something fires and that stays where it goes, or
+  a train at one of its stops, is under the player, as a bridge brought in by a button or a boat's
+  deck, is kept with each such door's or train's brush model and how far from where it is drawn it
+  bears a player there. A route makes no move to or from one while none of them is within 8 units of
+  there as the game has it: a bot that walked on would fall into what is under the bridge. So a
+  train is boarded where it is and left where it has come to, and a route over a bridge is found
+  once the bridge is in. A walker beside such a bridge while it is away starts its route from the
+  nearest place that is not kept out of; one on a door or a train that bears a player somewhere, its
+  feet at the top of its box, from the nearest of all, so from a boat between its stops no route
+  leads. A door that opens when touched, and one that comes back by itself, is
+  taken as BOT-2.4 has it.
+- **BOT-2.8** No move goes against a `trigger_push` that is always on: one with no `targetname`,
+  no `target` and none of the first eight `spawnflags`, by which a mod's turns off or only adds
+  to a player's speed, whose `speed`, 1000 when it has none, is above 10, and which has `angles`.
+  Each touch sets the player's velocity ("`other.velocity = self.speed * self.movedir * 10;`",
+  `triggers.qc`, `trigger_push_touch`), which a player running at it takes back no more than 44 of
+  in a frame (PHYS-9.4), so a walk into a fan's wind ends where it began. A move is taken to go up
+  to the higher of its two places, across and down, and goes against a push when the player's box
+  touches it on one of those with any part of that way opposite the push's; a move into a teleporter
+  goes only as far as the teleporter. Where a push carries
+  a player it could not go itself is not followed.
+- **BOT-2.9** A `func_door` with a `movedir` key of its own opens by that much, as the rerelease's
+  add-ons take it ("`self.pos2 = self.pos1 + self.movedir;`", Dimension of the Machine's
+  `doors.qc`, `func_door`), whatever its `angles`, size and `lip`. id's own `SetMovedir` sets
+  `movedir` from `angles`, so no map for id's games gives the key.
+- **BOT-2.10** A `func_door` with `DOOR_TOGGLE` (32) does not come back by itself ("`if
+  (self.spawnflags & DOOR_TOGGLE) return;		// don't come down automatically`", `doors.qc`,
+  `door_hit_top`), so one fired once at most in a game stays where that takes it, and is taken as a
+  door with a `wait` of -1: solid there, and a floor (BOT-2.7). That is one with a `targetname`, no
+  key, no `health` and no other named door linked to it, which one entity alone targets: a
+  `trigger_counter`, `trigger_once` or `trigger_secret`, each of which sets its own `wait` to -1
+  (`triggers.qc`); a `func_button`, `trigger_multiple` or `func_door` that does not toggle, with a
+  `wait` below 0; a monster, which dies once; or a `trigger_relay` itself fired once at most. Any
+  other is, once fired, at either place, and a player passes where one of them leaves room.
 
 ## BOT-3 What a bot sees
 
@@ -213,11 +253,16 @@ opens them.
   deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
   rather than taking it from the surface; out of water and off the ground, not a place whose move
   from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place only
-  once it lands, and not beside the ledge's edge at its height. The place a ledge is jumped from is
-  not come to from more than 1 below it on the ground, out of water, where the ledge is more than
-  40 up, the highest a jump reaches in every game (`QW_JUMP`), as from the foot of the step it is
-  on; a walker that stands so low once it came to that place goes back to it. On the ground past the far side of a
-  leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
+  once it lands, and not beside the ledge's edge at its height, nor the place of a leap, more than 40
+  across, while the walker's speed carries it past the floor there. The place a ledge is jumped from is
+  not come to from more than 1 below it on the ground, out of water, as from the foot of the step it
+  is on, where the ledge may be out of a jump's reach, but from up to 4 below it, as beside it on a
+  slope, where the ledge is at most 40 up from the walker, which a jump reaches in every game
+  (`QW_JUMP`). A walker too low within 24 across of that place runs at the place itself; one that
+  stands so low once it came to it goes back to it, and so does one on the ground more than 18 below
+  a ledge whose move is at most 40 across, and more than 24 across from that place, as where a jump
+  that fell short slid along the ledge, whose edge may be higher there. On the ground past the far
+  side of a leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
   leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps
   when the next place is more than 18 and at most 48 above it and within 64 across, and the move to
   it from the place before, if any, climbs more than 18: up a slope, where each move climbs less, it
@@ -227,18 +272,30 @@ opens them.
   before is more than 40 across, a leap over a gap, it jumps once at the place before, across along
   the move, or past it, where the graph measured the leap from. Within 24 of the place before or
   past it, on the ground within 18 of its height, with no jump held and running toward the next
-  place slower than it must, it goes back 64 from the place before along the move and runs up from
+  place slower than it must, or more than 8 off the move's line, along which alone the graph knows
+  the leap to be clear, it goes back 64 from the place before along the move and runs up from
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
-  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it, it
-  gives the run-up up and jumps from where it stands; with no floor within 18 under its feet 24
+  240, over how many times as long a jump (`client.qc`: "`self.velocity_z = self.velocity_z +
+  270;`") is in the air to the far side's height as to its own, up to 288. Still on the ground for
+  4 strides on its way back, as against a wall behind it, it
+  gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
-  up from there. In the air on its way across such a gap or up a ledge, faster than 30 toward the
-  place, when its speed carries it more than 8 wide of the move's line by the time it is at the
-  place, or in 0.675 seconds, a standing jump's time, it runs square across the line against the
+  up from there, once it has come on to the line within 8 at the place before. Such a run-up goes on across the floor there is until it is fast enough, and the
+  walker jumps at its end however slow it is, once no floor is within 18 under its feet under its
+  middle nor 16 ahead of it. On the ground more than 40 past the place before, on floor the leap
+  goes over within a step of the far side's height, it runs on across that however fast it is, and jumps at its end the same way. In the air on its way across such a gap or up a ledge, faster than 30 toward the
+  place, when its speed carries it more than 8 wide of the move's line by the time it comes down to the
+  place's height, or while it is under it in 0.675 seconds, a standing jump's time, it runs square across the line against the
   drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the
-  place, as fast as it flies there already, takes no drift off. Past the far side of a gap and still
-  in the air it runs on along the line, and does not turn back over the gap. Out of water it waits
+  place, as fast as it flies there already, takes no drift off. In the air on its way across a move
+  more than 40 across or up a ledge, when its speed carries it past the place by the time it falls to the
+  place's height, farther than its route walks straight on from there, by more than 160 units
+  a second less would take off that from a twentieth of a second on, it runs back along the line: in
+  the air that takes 160 a second off its speed in a twentieth of a second (`sv_accelerate`, 10, times 320, PHYS-9.4), as long a
+  frame as a game runs at, so a leap onto a short ledge comes
+  down on it and not over it, nor short of the place. Past the far side of a gap and still in the
+  air otherwise it runs on along the line, and does not turn back over the gap. Out of water it waits
   when the next place is more than 48 above it and within 24 across, as on a lift going up. When the
   place before is the lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so
   the walker stands on the ground more than 2 below that place, it waits 0.3 seconds, past the tenth
@@ -253,7 +310,9 @@ opens them.
   hurts, and the walker goes back along that. A level loaded ends every call. Waist deep
   (`waterlevel` 2) or deeper it swims up toward a place above it and down toward one below. A place
   within 24 across is faced along the move to it from the place before, as a swimmer faces the rim
-  it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11). Farther off, unless it
+  it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11), and once the walker is past
+  it along the move and above it, as on a lip over where a leap lands, the walker turns back to it.
+  Farther off, unless it
   jumps a gap, it keeps to the move's line, as along a beam: it runs at the point of the move 32
   units past the one beside it, and at most the place. Still on the ground and out of water, slower
   than 10 units a second for 4 strides in a row, it runs 45 degrees aside for 4 strides, to the left

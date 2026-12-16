@@ -221,8 +221,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   to a foe it has not seen. The point is id's: `SV_WriteClientdataToMessage` (`sv_main.c`) writes
   `other->v.origin[i] + 0.5*(other->v.mins[i] + other->v.maxs[i])` for the edict in
   `dmg_inflictor`, and `ED_Free` (`pr_edict.c`) has set a freed edict's origin to `vec3_origin`,
-  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is `from`
-  `[0, 0, 0]`, the world's origin. A hit from such a point says only that the player was hit.
+  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is sent as
+  from 0, 0, 0, the world's origin, and so is a hit by the world, as slime's and a fall's. Where
+  such a hit came from is not known: its `from` and `distance` are null. `svc_damage` is as id's.
   A new level clears neither the hits nor their count, as AGPLAY-2.12's lines.
 - **AGPLAY-2.15** Each entity listed whose `takedamage` is above 0 (`DAMAGE_YES` or
   `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of
@@ -408,7 +409,8 @@ through each game's own client and networking; it never moves the player itself.
   the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
   box touches the player's, widened by the player's own box about its origin, so it holds every
   origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
-  where the player stands. Until that edict moves more than `AGPLAY_STUCK_REACH`, stops being
+  where the player is and from the point of that move nearest it, so it holds the move though the
+  player is in the air, at a jump that cannot be made. Until that edict moves more than `AGPLAY_STUCK_REACH`, stops being
   solid or is removed, as a door that opens or a wall switched off does, or until a walk to an
   edict next ends `arrived` (the button, door or item
   reached may open what it was stuck on), a level loads or a checkpoint is restored, the routes
@@ -417,6 +419,16 @@ through each game's own client and networking; it never moves the player itself.
   gone round where the graph allows, by none of the moves through it, while the way back stays
   open; a place only through it has no route until it opens.
 
+- **AGPLAY-4.22** When a walk starts, or a `state` is answered, with the player on the world or in a
+  liquid, not on an entity, which may not stay where it is, and the graph has places but none
+  within `AGPLAY_PLACE_REACH` of where the player stands, the graph is made again from the spawns
+  and from there (BOT-2.4), and the walk or the answer waits for it as for the first (AGPLAY-4.9,
+  AGPLAY-5.1). So a floor the moves of BOT-2.4 do
+  not lead to, as one stepped on to from a lift partway up, is walked on once the player has got
+  there. The places it was made from are kept until another map is put in, none is asked for twice,
+  and one the graph cannot be made from, for the map has too many places with it, leaves the graph
+  as it was and is not one the next is made from. A player off the ground is on no entity, whatever
+  its `groundentity` says, which the game leaves as it was.
 - **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,
@@ -443,7 +455,13 @@ through each game's own client and networking; it never moves the player itself.
   point of its box, and that was not so after the frame before, or before the first frame
   (`foe`), so a foe already in sight, however far, does not stop a walk away from it, a known one
   going in and out of sight far off stops none, and one coming back near does; every place of the
-  route was come to, or the player's box touches the box of the edict gone to (`arrived`); the
+  route was come to, or the player's box touches the box of the edict gone to (`arrived`, but for an
+  edict that stops a player, `SOLID_BBOX` or `SOLID_BSP`, neither over nor under the player, only
+  once it has run at the nearest point of the edict's box: for at least `AGPLAY_PRESS_LEAST` until its
+  speed toward it is below `AGPLAY_PRESS_STOPPED`, until the box moves, until there is no floor
+  ahead within a step of its feet, or for `AGPLAY_PRESS_MOST`, so a button walked to is pressed: an
+  edict's box is a unit larger each way than what stops the player, whose move against it runs its
+  `touch`); the
   player moved less than 32 units in the last two seconds (`stuck`, BOT-4.1); every frame asked
   for ran (`done`). A frame that stops ends it as `advance` ends (`error`, `breakpoint`,
   `no_level`, AGPLAY-1.6). Every button is let go as it ends; when it ends in a frame stopped at a
@@ -475,6 +493,12 @@ through each game's own client and networking; it never moves the player itself.
   goes round or remembers (AGPLAY-4.8). A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
   the player falling leaves it to land wherever its leap carries it, and the next walk to start
   from a place it was never at.
+- **AGPLAY-4.23** A walk that would end on an end of AGPLAY-4.10 but `level_change`, or as
+  AGPLAY-4.20 says, with the player on the ground running across at `AGPLAY_STOPPED` or faster goes
+  on until it is slower, for `AGPLAY_STOP_MOST` seconds at most, and ends with that end then, or
+  after its last frame: its view faces the way it moves, and it holds `back` and `speed`. While it stops no other end is looked for, as in AGPLAY-4.14. A player let go at a
+  full run, 320, slides about 70 units on, off the ledge it was to stand on; stopped so it goes
+  about 15.
 - **AGPLAY-4.15** A walk asked for while the player is in the air, neither on the ground nor in
   water, starts its route (AGPLAY-4.9) from the graph's place nearest where the player will
   land: the point where it stands moved down by how far a line traced straight down from its
@@ -507,6 +531,11 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_STUCK_REACH` | 16 | this design: half a player's width (`VEC_HULL_MIN` to `VEC_HULL_MAX`, 32 units across), so a box about where a player was stuck on the world is as wide as the player |
 | `AGPLAY_LANDING_DEPTH` | 4096 | this design: deeper than any fall a level holds below a jump the graph makes, and the world's size in id's maps |
 | `AGPLAY_KNOWN_FOE_NEAR` | 256 | this design: a monster this near reaches the player within a second or so (a knight runs at about 300 units a second), so a walk stops to fight it before it strikes, while one listed farther off ends no walk as it weaves in and out of sight |
+| `AGPLAY_PRESS_LEAST` | 0.1 | this design: the seconds a move made takes to reach the server and run, so a player already against a button presses it |
+| `AGPLAY_PRESS_MOST` | 1 | this design: the seconds in which a running player crosses `AGPLAY_PLACE_REACH` several times over, so one that is not stopped by then is held off by something else |
+| `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
+| `AGPLAY_STOPPED` | 100 | `sv_stopspeed` (`sv_phys.c`: `{"sv_stopspeed","100"}`), below which `SV_UserFriction` takes a fixed 400 a second off, which stops a player within 13 units |
+| `AGPLAY_STOP_MOST` | 0.25 | this design: twice as long as a player at 320 takes to stop, so one that a push or a slope keeps moving is let go |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

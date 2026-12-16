@@ -195,8 +195,8 @@ impl Game {
         )
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the last
-    /// frame's messages, listing the entities it was sent within `radius` of the player.
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the
+    /// last frame's messages, listing the entities it was sent within `radius` of the player.
     pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
         let status = self.player_status(client);
         let level = json!({
@@ -256,11 +256,19 @@ impl Game {
             .hits_since(since)
             .into_iter()
             .map(|hit| {
-                let away = origin.map(|origin| box_distance(origin, hit.from, hit.from));
+                // The world's origin is where `svc_damage` places a missile removed as it hit.
+                let from = hit
+                    .from
+                    .iter()
+                    .any(|axis| axis.abs() > 0.0)
+                    .then_some(hit.from);
+                let away = origin
+                    .zip(from)
+                    .map(|(origin, from)| box_distance(origin, from, from));
                 json!({
                     "armor": hit.armor,
                     "blood": hit.blood,
-                    "from": hit.from,
+                    "from": from,
                     "distance": away,
                 })
             })

@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
-use super::{CLIMB, Cell, Ground, PACE, Search, cell};
+use super::{Bearer, CLIMB, Cell, Ground, PACE, Search, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
@@ -20,6 +20,9 @@ const HURT_WEIGHT: f32 = 64.0;
 /// of a pool of slime or lava, or of a ledge, where it can, as a walker off its line by a little,
 /// or carried on by its speed at a turn, falls in or off from the brink itself.
 const BRINK_WEIGHT: f32 = 4.0;
+/// How many times a leap that scrapes by a corner counts against its length (BOT-2.4): one flown a
+/// little off its line meets it and falls short, so a route leaps clear of it where it can.
+const SCRAPE_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
 
@@ -32,6 +35,36 @@ pub enum Wading {
     Through,
     /// Keeping out of them: no move into one.
     Dry,
+}
+
+/// How far from where the graph has it a door or a train still bears a player there (BOT-2.7).
+const BEARS_WITHIN: f32 = 8.0;
+
+/// What a route keeps out of (AGPLAY-4.21, BOT-2.7): moves, each a place and the place it moves
+/// to, and places, which it makes no move to or from.
+#[derive(Clone, Debug, Default)]
+pub struct Avoid {
+    moves: HashSet<(Place, Place)>,
+    places: HashSet<Place>,
+}
+
+impl Avoid {
+    /// It with `moves` kept out of too.
+    #[must_use]
+    pub fn and_moves(mut self, moves: impl IntoIterator<Item = (Place, Place)>) -> Self {
+        self.moves.extend(moves);
+        self
+    }
+
+    /// Whether a route makes no move to or from `place`.
+    fn keeps_out(&self, place: Place) -> bool {
+        self.places.contains(&place)
+    }
+
+    /// Whether a route makes the move from `from` to `to`.
+    fn allows(&self, from: Place, to: Place) -> bool {
+        !self.keeps_out(from) && !self.keeps_out(to) && !self.moves.contains(&(from, to))
+    }
 }
 
 /// A place of a [`Graph`], by its index in it.
@@ -78,6 +111,8 @@ pub struct Graph {
     buckets: HashMap<[i32; 2], Vec<u32>>,
     /// The places that hurt a player standing there (BOT-2.4).
     hurting: HashSet<u32>,
+    /// The places only a door or a train bears a player at, with each that does (BOT-2.7).
+    borne: HashMap<u32, Vec<Bearer>>,
 }
 
 /// The square of the index `at` is over.
@@ -161,7 +196,17 @@ impl Graph {
     /// all; a height apart counts twice, so a floor above or below is farther than one beside.
     #[must_use]
     pub fn nearest(&self, at: [f32; 3]) -> Option<Place> {
+        self.nearest_not_in(at, &Avoid::default())
+    }
+
+    /// The nearest place `avoid` does not keep routes out of, as [`Graph::nearest`] weighs them
+    /// (BOT-2.7).
+    #[must_use]
+    pub fn nearest_not_in(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
         let weighed = |n: u32| {
+            if avoid.keeps_out(Place(n)) {
+                return None;
+            }
             let point = self.places.get(usize::try_from(n).ok()?)?;
             Some((weighed_distance(*point, at), n))
         };
@@ -196,22 +241,46 @@ impl Graph {
         kept.into_iter().map(|(_, n)| Place(n)).collect()
     }
 
-    /// The shortest route from `from` to each of `to` (BOT-2.3), `None` for one not reached:
-    /// one search, which ends once every place of `to` is reached.
-    #[must_use]
-    pub fn routes(&self, from: Place, to: &[Place]) -> Vec<Option<Route>> {
-        self.search(from, to, &[], Wading::Through)
+    /// The brush models of the doors and trains that bear a player somewhere (BOT-2.7), one as
+    /// often as it does.
+    pub fn bearers(&self) -> impl Iterator<Item = usize> {
+        self.borne.values().flatten().map(|bearer| bearer.model)
     }
 
-    /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
-    /// place and the place it moves to (BOT-2.3, AGPLAY-4.21), and wading as `wading` lets it
-    /// (AGPLAY-4.11).
+    /// The places whose door or train is away (BOT-2.7): none of those that bear a player there
+    /// is where it does, by `origin`, which gives where the entity of a brush model is now, `None`
+    /// when there is none.
+    #[must_use]
+    pub fn away(&self, origin: impl Fn(usize) -> Option<[f32; 3]>) -> Avoid {
+        let there = |bearer: &Bearer| {
+            origin(bearer.model).is_some_and(|at| distance(at, bearer.moved) <= BEARS_WITHIN)
+        };
+        Avoid {
+            moves: HashSet::new(),
+            places: self
+                .borne
+                .iter()
+                .filter(|(_, bearers)| !bearers.iter().any(there))
+                .map(|(&n, _)| Place(n))
+                .collect(),
+        }
+    }
+
+    /// The shortest route from `from` to each of `to` (BOT-2.3) that keeps out of `avoid`, `None`
+    /// for one not reached: one search, which ends once every place of `to` is reached.
+    #[must_use]
+    pub fn routes(&self, from: Place, to: &[Place], avoid: &Avoid) -> Vec<Option<Route>> {
+        self.search(from, to, avoid, Wading::Through)
+    }
+
+    /// The shortest route from `from` to `to` that keeps out of `avoid` (BOT-2.3, AGPLAY-4.21),
+    /// wading as `wading` lets it (AGPLAY-4.11).
     #[must_use]
     pub fn route_avoiding(
         &self,
         from: Place,
         to: Place,
-        avoid: &[(Place, Place)],
+        avoid: &Avoid,
         wading: Wading,
     ) -> Option<Route> {
         self.search(from, &[to], avoid, wading)
@@ -248,13 +317,13 @@ impl Graph {
         through
     }
 
-    /// The shortest routes from `from` to each of `to`, by no move of `avoid`, wading as
+    /// The shortest routes from `from` to each of `to`, keeping out of `avoid`, wading as
     /// `wading` lets them.
     fn search(
         &self,
         from: Place,
         to: &[Place],
-        avoid: &[(Place, Place)],
+        avoid: &Avoid,
         wading: Wading,
     ) -> Vec<Option<Route>> {
         let count = self.places.len();
@@ -277,7 +346,7 @@ impl Graph {
                 break;
             }
             for &(next, length) in self.moves.get(here).into_iter().flatten() {
-                if avoid.contains(&(Place(n), Place(next))) {
+                if !avoid.allows(Place(n), Place(next)) {
                     continue;
                 }
                 match wading {
@@ -362,7 +431,7 @@ impl Graph {
     /// The shortest route from `from` to `to` (BOT-2.3).
     #[must_use]
     pub fn route(&self, from: Place, to: Place) -> Option<Route> {
-        self.routes(from, &[to]).into_iter().next().flatten()
+        self.route_avoiding(from, to, &Avoid::default(), Wading::Through)
     }
 
     /// The place of `at`'s cell, added when it has none.
@@ -416,6 +485,7 @@ impl Ground<'_> {
         let mut graph = Graph::default();
         let mut cells: HashMap<Cell, u32> = HashMap::new();
         let mut drops: HashSet<u32> = HashSet::new();
+        let mut floored: HashSet<u32> = HashSet::new();
         for &start in starts {
             // A start a search already reached adds nothing: what it reaches was searched. The
             // places are a pace apart from the first start, so one within a pace across and a
@@ -437,12 +507,31 @@ impl Ground<'_> {
                 if self.hurts(at) {
                     graph.hurting.insert(n);
                 }
+                match self.bearers(held, at) {
+                    None => {
+                        floored.insert(n);
+                    }
+                    Some(bearers) if bearers.is_empty() => {}
+                    Some(bearers) => {
+                        let borne = graph.borne.entry(n).or_default();
+                        for bearer in bearers {
+                            if !borne.contains(&bearer) {
+                                borne.push(bearer);
+                            }
+                        }
+                    }
+                }
                 if self.at_a_drop(held, at) {
                     drops.insert(n);
                 }
                 ids.push(n);
             }
             for &(to, from) in &explored.moves {
+                let leapt = explored.leapt.contains(&(to, from));
+                let held = usize::try_from(from)
+                    .ok()
+                    .and_then(|from| explored.nodes.get(from))
+                    .map_or(held, |&((_, held), _)| held);
                 let (Some(&to), Some(&from)) = (
                     ids.get(usize::try_from(to).ok()?),
                     ids.get(usize::try_from(from).ok()?),
@@ -458,19 +547,23 @@ impl Ground<'_> {
                 ) else {
                     continue;
                 };
-                let length = if graph.hurting.contains(&to) {
-                    distance(*a, *b) * HURT_WEIGHT
-                } else {
-                    distance(*a, *b)
-                };
                 let Some(out) = graph.moves.get_mut(usize::try_from(from).ok()?) else {
                     continue;
                 };
-                if !out.iter().any(|&(next, _)| next == to) {
-                    out.push((to, length));
+                if out.iter().any(|&(next, _)| next == to) {
+                    continue;
                 }
+                let mut length = distance(*a, *b);
+                if graph.hurting.contains(&to) {
+                    length *= HURT_WEIGHT;
+                }
+                if leapt && self.scrapes(held, *a, *b) {
+                    length *= SCRAPE_WEIGHT;
+                }
+                out.push((to, length));
             }
         }
+        graph.borne.retain(|n, _| !floored.contains(n));
         let brinks: HashSet<u32> = (0..u32::try_from(graph.moves.len()).ok()?)
             .zip(&graph.moves)
             .filter(|(n, out)| {
@@ -509,7 +602,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Graph, Place, Wading, bucket, distance, nearer};
+    use super::{Avoid, Bearer, Graph, Place, Wading, bucket, distance, nearer};
 
     /// A graph of `points` and one way `moves`, each its length.
     fn graph(points: &[[f32; 3]], moves: &[(u32, u32)]) -> Graph {
@@ -621,14 +714,24 @@ mod tests {
             &[(0, 1), (1, 2), (0, 3), (3, 2)],
         );
         let round = g
-            .route_avoiding(Place(0), Place(2), &[(Place(1), Place(2))], Wading::Through)
+            .route_avoiding(
+                Place(0),
+                Place(2),
+                &Avoid::default().and_moves([(Place(1), Place(2))]),
+                Wading::Through,
+            )
             .unwrap();
         assert_eq!(
             round.points(),
             [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
         );
         assert_eq!(
-            g.route_avoiding(Place(0), Place(2), &[(Place(2), Place(1))], Wading::Through),
+            g.route_avoiding(
+                Place(0),
+                Place(2),
+                &Avoid::default().and_moves([(Place(2), Place(1))]),
+                Wading::Through
+            ),
             g.route(Place(0), Place(2)),
             "a move is avoided only in its own direction"
         );
@@ -636,11 +739,41 @@ mod tests {
             g.route_avoiding(
                 Place(0),
                 Place(2),
-                &[(Place(1), Place(2)), (Place(3), Place(2))],
+                &Avoid::default().and_moves([(Place(1), Place(2)), (Place(3), Place(2))]),
                 Wading::Through
             )
             .is_none()
         );
+    }
+
+    // spec BOT-2.7: a place borne by a door or a train is gone to only while one that bears a
+    // player there is within 8 of where it does, and is not left while none is
+    #[test]
+    fn a_place_whose_bridge_is_away_is_kept_out_of() {
+        let mut g = graph(
+            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]],
+            &[(0, 1), (1, 2)],
+        );
+        let bearer = |model: usize, x: f32| Bearer {
+            model,
+            moved: [x, 0.0, 0.0],
+        };
+        g.borne.insert(1, vec![bearer(3, 0.0), bearer(4, 100.0)]);
+        let goes = |from: u32, third: Option<f32>, fourth: Option<f32>| {
+            let away = g.away(|model| {
+                let x = if model == 3 { third } else { fourth };
+                x.map(|x| [x, 0.0, 0.0])
+            });
+            g.route_avoiding(Place(from), Place(2), &away, Wading::Through)
+                .is_some()
+        };
+        assert!(goes(0, Some(0.0), None));
+        assert!(goes(0, Some(8.0), None));
+        assert!(!goes(0, Some(8.5), None));
+        assert!(goes(0, None, Some(100.0)), "the other bears it");
+        assert!(!goes(0, None, None), "both gone");
+        assert!(!goes(1, Some(50.0), Some(50.0)), "on it, on its way");
+        assert!(goes(1, Some(0.0), Some(50.0)));
     }
 
     // spec AGPLAY-4.11: a dry route makes no move into a place that hurts, going round where the
@@ -658,23 +791,23 @@ mod tests {
         );
         g.hurting.insert(1);
         let dry = g
-            .route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+            .route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Dry)
             .unwrap();
         assert_eq!(
             dry.points(),
             [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
         );
         let wading = g
-            .route_avoiding(Place(0), Place(2), &[], Wading::Through)
+            .route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Through)
             .unwrap();
         assert_eq!(wading.points()[1], [10.0, 0.0, 0.0]);
         g.hurting.insert(3);
         assert!(
-            g.route_avoiding(Place(0), Place(2), &[], Wading::Dry)
+            g.route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Dry)
                 .is_none()
         );
         assert!(
-            g.route_avoiding(Place(0), Place(1), &[], Wading::Dry)
+            g.route_avoiding(Place(0), Place(1), &Avoid::default(), Wading::Dry)
                 .is_none(),
             "a place that hurts is not gone to dry"
         );
@@ -739,7 +872,7 @@ mod tests {
             "nothing leads to 3 but from 0"
         );
         assert!(g.route(Place(2), Place(0)).is_none(), "one way");
-        let both = g.routes(Place(0), &[Place(3), Place(1)]);
+        let both = g.routes(Place(0), &[Place(3), Place(1)], &Avoid::default());
         assert_eq!(
             both[0].as_ref().unwrap().length(),
             distance([0.0; 3], [10.0, 0.0, 100.0])

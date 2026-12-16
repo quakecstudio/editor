@@ -33,8 +33,8 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View, standing};
-pub use qs_map_gen::playable::{Graph, Place, Wading};
+pub use mind::{Mind, Mode, View, away, route_start, standing};
+pub use qs_map_gen::playable::{Avoid, Graph, Place, Wading};
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
@@ -142,11 +142,28 @@ impl Bots {
     ///
     /// [`BotError`] when the map does not read or is too large.
     pub fn graph_of(bsp: &[u8], format: BspFormat, inhibit: Inhibit) -> Result<Graph, BotError> {
+        Self::graph_from(bsp, format, inhibit, &[])
+    }
+
+    /// [`Bots::graph_of`], and from each place of `stood`, where a player has stood that the
+    /// spawns do not lead to (AGPLAY-4.22).
+    ///
+    /// # Errors
+    ///
+    /// [`BotError`] when the map does not read or is too large.
+    pub fn graph_from(
+        bsp: &[u8],
+        format: BspFormat,
+        inhibit: Inhibit,
+        stood: &[[f32; 3]],
+    ) -> Result<Graph, BotError> {
         let bsp = Bsp::read_format(bsp, BspLoader::default(), format, &[])
             .map_err(|e| BotError::Bsp(e.to_string()))?;
         let mut ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
         ground.fire_unjudged();
-        ground.graph(ground.spawns()).ok_or(BotError::TooLarge)
+        let mut starts = ground.spawns().to_vec();
+        starts.extend_from_slice(stood);
+        ground.graph(&starts).ok_or(BotError::TooLarge)
     }
 
     /// The skill of the bot in slot `id`, `None` for a slot with no mind.
@@ -229,7 +246,7 @@ impl Bots {
                 time,
                 frametime,
             };
-            mind.watch_behind(world, progs, me)?;
+            mind.watch_floor(world, progs, me)?;
             let cmd = mind.decide(&view, self.graph.as_ref(), &self.weapons);
             world.set_command(*id, cmd);
         }

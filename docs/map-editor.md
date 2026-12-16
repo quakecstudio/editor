@@ -93,8 +93,8 @@ it too.
   killed and relays, as id's QuakeC does. It answers whether an exit (`trigger_changelevel`)
   is reached; each key, weapon, item and secret never reached; each place a player can come to
   and not leave, with a point inside it; and each entity whose effect on a player it does not
-  follow, such as a `trigger_push`, a mod's class or a train between its corners, which may
-  make its answer wrong. The findings join the issue browser's until the map changes, and the
+  follow, such as where a `trigger_push` carries a player (it goes against none that is always
+  on), a mod's class or a train between its corners, which may make its answer wrong. The findings join the issue browser's until the map changes, and the
   entities the game removes at the skill chosen (normal when none is) are left out.
 
   In the window, Check for leaks and a compile profile's run also run it: the Properties panel

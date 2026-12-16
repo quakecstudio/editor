@@ -54,7 +54,7 @@ goes on firing, and the weapon changes once the gun stops. Send `"buttons": []` 
 
 Besides the player, the digest says what the player read on the screen since the last digest
 (`heard`: centre prints such as a locked door's message or a level's hint, and console
-prints), the hits taken since then and where each came from (`hurt`), the sounds the player
+prints), the hits taken since then and where each came from (`hurt`, null when the game no longer knew), the sounds the player
 heard start since then (`sounds`: the edict each came from, where, and how loud it was on the
 `left` and the `right`, so a monster that wakes or walks behind the player is turned to before it
 strikes), and each entity's `frame`, which a pressed button sets to 1. An entity that takes damage, as a foe, has `shot` and
