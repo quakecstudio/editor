@@ -99,7 +99,7 @@ pub struct Starters {
 impl Starters {
     /// What `folder` offers, or with `None` the installs found on this machine, each looked
     /// for once. An add-on is offered when a rerelease holds its game directory with a
-    /// `pak0.pak`, whatever its case on disk (FS-3.7): with no folder any install's, as a
+    /// `pak0.pak`, whatever its case on disk (FS-6.8): with no folder any install's, as a
     /// project built on one is played over the first install that has it (PRJ-2.14).
     #[must_use]
     pub fn check(folder: Option<&Path>) -> Self {
@@ -111,8 +111,7 @@ impl Starters {
             installs
                 .iter()
                 .filter_map(|install| install.rerelease.as_ref())
-                .flat_map(|rerelease| &rerelease.game_dirs)
-                .any(|dir| dir.name.eq_ignore_ascii_case(base))
+                .any(|rerelease| rerelease.add_on(base).is_some())
         };
         Self {
             games: installs.first().map_or(Games::None, Games::of),
@@ -139,8 +138,8 @@ impl GameFiles {
     /// What `folder` holds, or with `None` the first install found on this machine, of the
     /// game a project for `flavour` built on the add-on `built_on` plays over (ADR-0008, H2-9,
     /// PRJ-2.14): its base folder's two PAKs missing when there is none, and the add-on's pak
-    /// when the install lacks it. With no folder an install with the add-on is taken first,
-    /// as Play takes it.
+    /// or folder when the install lacks it. With no folder an install with the add-on is taken
+    /// first, as Play takes it.
     #[must_use]
     pub fn check(folder: Option<&Path>, flavour: Flavour, built_on: Option<&str>) -> Self {
         let title = flavour.title();
@@ -166,7 +165,7 @@ impl GameFiles {
     }
 
     /// The game directory of the add-on `name` in the base `install` plays a project for
-    /// `flavour` over, whatever its case (FS-3.7).
+    /// `flavour` over (FS-6.8).
     fn add_on_dir<'a>(
         install: &'a Install,
         flavour: Flavour,
@@ -176,14 +175,12 @@ impl GameFiles {
             Flavour::Rerelease => install.rerelease.as_ref().or(install.original.as_ref()),
             Flavour::Original | Flavour::Hexen2 => install.original.as_ref(),
         }?;
-        base.game_dirs
-            .iter()
-            .find(|dir| dir.name.eq_ignore_ascii_case(name))
+        base.add_on(name)
     }
 
-    /// These files with the add-on `built_on`'s pak missing when `install` lacks it, the
-    /// game's base being there (PRJ-2.14): Hexen II's mission pack's `pak3.pak` (H2-9.1),
-    /// else `pak0.pak`.
+    /// These files with the add-on `built_on` missing when `install` lacks it, the game's base
+    /// being there (PRJ-2.14): Hexen II's mission pack's `pak3.pak` (H2-9.1), a published
+    /// add-on's `pak0.pak`, else the folder of a mod that may be of loose files (FS-6.8).
     fn with_add_on(mut self, install: &Install, flavour: Flavour, built_on: Option<&str>) -> Self {
         let Some(name) = built_on else {
             return self;
@@ -191,12 +188,17 @@ impl GameFiles {
         if Self::add_on_dir(install, flavour, name).is_some() || !self.state.holds_game() {
             return self;
         }
-        let pak = match flavour {
-            Flavour::Hexen2 if name.eq_ignore_ascii_case(H2_MISSION_PACK) => "pak3.pak",
-            Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease => "pak0.pak",
+        let missing = match flavour {
+            Flavour::Hexen2 if name.eq_ignore_ascii_case(H2_MISSION_PACK) => {
+                format!("{name}/pak3.pak")
+            }
+            Flavour::Original | Flavour::Rerelease if !qs_install::is_published(name) => {
+                name.to_owned()
+            }
+            Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease => format!("{name}/pak0.pak"),
         };
         self.state = GameState::BaseMissing;
-        self.missing.push(format!("{name}/{pak}"));
+        self.missing.push(missing);
         self
     }
 

@@ -68,7 +68,8 @@ struct Edict {
     /// Hexen II's `edict_t.alloctime`: the server time a temporary edict was taken, rounded to
     /// `f32`, -1 once freed (H2-5.2); 0 for Quake and QuakeWorld, which have none.
     alloctime: f32,
-    /// The `entityfields` field slots, id's `edict_t.v` (EDICT-1.1).
+    /// The `entityfields` field slots, id's `edict_t.v` (EDICT-1.1); empty while an edict past
+    /// the game's own array has not been written, its slots then the store's `blank` ones.
     fields: Box<[Slot]>,
     /// How many times [`EdictStore::clear_edict`] cleared it (H2-5.4).
     clearings: Clearings,
@@ -141,6 +142,21 @@ impl Edict {
             fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             changed: true,
         }
+    }
+
+    /// [`Self::zeroed`] without its slots, for an edict of a larger array (EDICT-1.10): most of
+    /// those are never used, and a copy of the store need not copy them.
+    fn unwritten() -> Self {
+        Self::zeroed(0)
+    }
+
+    /// The field slots for writing, `entityfields` of them, made when there are none yet.
+    fn written(&mut self, entityfields: usize) -> &mut [Slot] {
+        self.changed = true;
+        if self.fields.len() != entityfields {
+            self.fields = vec![Slot::ZERO; entityfields].into_boxed_slice();
+        }
+        &mut self.fields
     }
 }
 
@@ -283,6 +299,8 @@ impl EdictCapacity {
 pub struct EdictStore {
     layout: EdictLayout,
     edicts: Vec<Edict>,
+    /// The field slots of every edict that has not been written, all zero (EDICT-1.8).
+    blank: Box<[Slot]>,
     num_edicts: usize,
     maxclients: usize,
     /// What has happened to the edicts since tracking began, `None` when it is off.
@@ -307,6 +325,7 @@ impl Clone for EdictStore {
         Self {
             layout: self.layout,
             edicts: self.edicts.clone(),
+            blank: self.blank.clone(),
             num_edicts: self.num_edicts,
             maxclients: self.maxclients,
             events: self.events.clone(),
@@ -317,12 +336,14 @@ impl Clone for EdictStore {
         let Self {
             layout,
             edicts,
+            blank,
             num_edicts,
             maxclients,
             events,
         } = source;
         self.layout = *layout;
         self.edicts.clone_from(edicts);
+        self.blank.clone_from(blank);
         self.num_edicts = *num_edicts;
         self.maxclients = *maxclients;
         self.events.clone_from(events);
@@ -386,10 +407,8 @@ impl EdictStore {
         if maxclients > most {
             return Err(EdictError::BadMaxclients { maxclients, most });
         }
-        // EDICT-1.10, QW-2.1: never fewer edicts than the game's own array.
-        let capacity = capacity.max(EdictCapacity::of(layout.game()));
         let entityfields = layout.entityfields();
-        let mut edicts = vec![Edict::zeroed(entityfields); capacity.get()];
+        let mut edicts = vec![Edict::zeroed(entityfields); EdictCapacity::of(layout.game()).get()];
         // EDICT-1.8, QW-2.1: the world and the client slots; H2-5.1: then Hexen II's temporary
         // edicts, each free with a freetime of -999.
         let clients_end = layout.game().client_slots(maxclients).saturating_add(1);
@@ -398,13 +417,25 @@ impl EdictStore {
             edict.free = true;
             edict.freetime = H2_TEMP_EDICT_FREETIME;
         }
-        Ok(Self {
+        let mut store = Self {
             layout,
             edicts,
+            blank: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             num_edicts,
             maxclients,
             events: None,
-        })
+        };
+        store.grow(capacity);
+        Ok(store)
+    }
+
+    /// Makes the array `capacity` edicts, the new ones zero-filled and in use as a fresh store's
+    /// are (EDICT-1.10, NET-6.12). An array that has as many keeps them: it never shrinks, so it
+    /// is never smaller than the game's own (QW-2.1).
+    pub fn grow(&mut self, capacity: EdictCapacity) {
+        if capacity.get() > self.edicts.len() {
+            self.edicts.resize(capacity.get(), Edict::unwritten());
+        }
     }
 
     /// This store's edicts with the field slots of `layout`, all zero, for a progs loaded
@@ -431,13 +462,18 @@ impl EdictStore {
                 freetime: edict.freetime,
                 alloctime: edict.alloctime,
                 clearings: edict.clearings,
-                fields: vec![Slot::ZERO; entityfields].into_boxed_slice(),
+                fields: if edict.fields.is_empty() {
+                    Box::default()
+                } else {
+                    vec![Slot::ZERO; entityfields].into_boxed_slice()
+                },
                 changed: true,
             })
             .collect();
         Ok(Self {
             layout,
             edicts,
+            blank: vec![Slot::ZERO; entityfields].into_boxed_slice(),
             num_edicts: self.num_edicts,
             maxclients: self.maxclients,
             events: self.events.as_ref().map(|_| Vec::new()),
@@ -544,7 +580,13 @@ impl EdictStore {
     /// (EDICT-1.9, EDICT-7.2).
     #[must_use]
     pub fn fields(&self, number: EdictNumber) -> Option<&[Slot]> {
-        self.edicts.get(number.index()).map(|edict| &*edict.fields)
+        self.edicts.get(number.index()).map(|edict| {
+            if edict.fields.is_empty() {
+                &*self.blank
+            } else {
+                &*edict.fields
+            }
+        })
     }
 
     /// Edict `number`'s field slots for writing.
@@ -552,10 +594,10 @@ impl EdictStore {
     /// Returns `None` for a number the array does not hold.
     #[must_use]
     pub fn fields_mut(&mut self, number: EdictNumber) -> Option<&mut [Slot]> {
-        self.edicts.get_mut(number.index()).map(|edict| {
-            edict.changed = true;
-            &mut *edict.fields
-        })
+        let entityfields = self.blank.len();
+        self.edicts
+            .get_mut(number.index())
+            .map(|edict| edict.written(entityfields))
     }
 
     /// Field slot `field` of edict `number`, read by offset.
@@ -564,9 +606,7 @@ impl EdictStore {
     /// Returns `None` when the edict or the slot does not exist.
     #[must_use]
     pub fn field(&self, number: EdictNumber, field: usize) -> Option<Slot> {
-        self.edicts
-            .get(number.index())
-            .and_then(|edict| edict.fields.get(field).copied())
+        self.fields(number)?.get(field).copied()
     }
 
     /// Sets field slot `field` of edict `number`, written by offset.
@@ -582,12 +622,9 @@ impl EdictStore {
         field: usize,
         value: Slot,
     ) -> Result<(), EdictError> {
-        let edict = self.edicts.get_mut(number.index());
-        let slot = edict
-            .and_then(|edict| {
-                edict.changed = true;
-                edict.fields.get_mut(field)
-            })
+        let slot = self
+            .fields_mut(number)
+            .and_then(|fields| fields.get_mut(field))
             .ok_or(EdictError::NoField { number, field })?;
         *slot = value;
         self.record(EdictEvent::Written(number, field));
@@ -660,9 +697,8 @@ impl EdictStore {
     pub fn clear_edict(&mut self, number: EdictNumber) {
         if let Some(edict) = self.edicts.get_mut(number.index()) {
             edict.clearings = edict.clearings.next();
-            edict.fields.fill(Slot::ZERO);
+            edict.written(self.blank.len()).fill(Slot::ZERO);
             edict.free = false;
-            edict.changed = true;
         }
     }
 
@@ -808,7 +844,7 @@ impl EdictStore {
             return;
         };
         edict.free = true;
-        edict.changed = true;
+        let fields = edict.written(self.blank.len());
         // EDICT-7.1: ed->v.model = 0, takedamage = 0, modelindex = 0, colormap = 0, skin = 0,
         // frame = 0, solid = 0, origin = 0 0 0, angles = 0 0 0, nextthink = -1.
         for field in FREE_ZEROED {
@@ -816,7 +852,7 @@ impl EdictStore {
                 continue;
             };
             for slot in start..start.saturating_add(field.var().etype.slot_count()) {
-                if let Some(cell) = edict.fields.get_mut(slot) {
+                if let Some(cell) = fields.get_mut(slot) {
                     *cell = Slot::ZERO;
                 }
             }
@@ -824,7 +860,7 @@ impl EdictStore {
         // nextthink to -1, not 0.
         if let Some(cell) = defs
             .field_slot(SysField::Nextthink)
-            .and_then(|slot| edict.fields.get_mut(slot))
+            .and_then(|slot| fields.get_mut(slot))
         {
             *cell = Slot::from_f32(EDICT_FREED_NEXTTHINK);
         }

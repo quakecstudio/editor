@@ -6,11 +6,16 @@
 
 use qc_progs::Game;
 
+/// QuakeSpasm's setting for the edicts the next map has room for (NET-6.12).
+pub(crate) const MAX_EDICTS: &str = "max_edicts";
+
 /// Every setting `SV_Init` and `Host_InitLocal` register that the server reads, and the
 /// default each is declared with (`WinQuake/sv_main.c`, `sv_phys.c`, `sv_user.c`,
 /// `pr_cmds.c`, `pr_edict.c`, `host.c`, `net_main.c`, `cl_main.c`); `skill`, `deathmatch`, `coop`
 /// and `teamplay` the engine already has.
-pub(crate) const SERVER_SETTINGS: [(&str, &str); 35] = [
+pub(crate) const SERVER_SETTINGS: [(&str, &str); 36] = [
+    // NET-6.12: QuakeSpasm's "`{"max_edicts", "8192", CVAR_NONE}`" (`Quake/host.c`).
+    (MAX_EDICTS, "8192"),
     ("hostname", "UNNAMED"),
     ("_cl_name", "player"),
     ("_cl_color", "0"),

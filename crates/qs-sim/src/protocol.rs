@@ -13,6 +13,8 @@
 //! FitzQuake's 666, RMQ's 999 and Hexen II's 19 (H2-13.1), and how each sends a coordinate and
 //! an angle.
 
+use qc_builtins::PrecacheRoom;
+use qc_edict::EdictCapacity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
 
 /// `PROTOCOL_NETQUAKE`, id's `PROTOCOL_VERSION` (NET-2.2).
@@ -216,6 +218,14 @@ const RAVEN_SHORT_STEPS: f32 = 65536.0;
 const RAVEN_TURN: f32 = 360.0;
 const RAVEN_HALF: f32 = 0.5;
 
+/// QuakeSpasm's `MAX_MODELS`, "`4096 // johnfitz -- was 256`" (`Quake/quakedef.h`, NET-6.12).
+pub const QUAKESPASM_MAX_MODELS: usize = 4096;
+/// QuakeSpasm's `MAX_SOUNDS`, "`2048 // johnfitz -- was 256`" (`Quake/quakedef.h`, NET-6.12).
+pub const QUAKESPASM_MAX_SOUNDS: usize = 2048;
+/// QuakeSpasm's `MAX_EDICTS`, 32000, the "highest allowed value for max_edicts cvar"
+/// (`Quake/quakedef.h`, NET-6.12).
+pub const QUAKESPASM_MAX_EDICTS: usize = 32_000;
+
 /// Which protocol a server speaks, `sv.protocol` (NET-6.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProtocolVersion {
@@ -240,6 +250,33 @@ impl ProtocolVersion {
             Self::FitzQuake => PROTOCOL_FITZQUAKE,
             Self::Rmq => PROTOCOL_RMQ,
             Self::Hexen2 => H2_PROTOCOL_VERSION,
+        }
+    }
+
+    /// The most models and sounds a Quake server speaking this protocol precaches (NET-6.12):
+    /// QuakeSpasm's under its own protocols, `None` for the engine profile's.
+    #[must_use]
+    pub const fn precache_room(self) -> Option<PrecacheRoom> {
+        match self {
+            Self::FitzQuake | Self::Rmq => Some(PrecacheRoom {
+                models: QUAKESPASM_MAX_MODELS,
+                sounds: QUAKESPASM_MAX_SOUNDS,
+            }),
+            Self::NetQuake | Self::Hexen2 => None,
+        }
+    }
+
+    /// The edict array of a Quake server speaking this protocol while the setting `max_edicts`
+    /// is `max_edicts` (NET-6.12): "`CLAMP (MIN_EDICTS,(int)max_edicts.value,MAX_EDICTS)`"
+    /// under QuakeSpasm's own protocols, but never fewer than id's, and id's under the others.
+    #[must_use]
+    pub fn edict_room(self, max_edicts: f32) -> EdictCapacity {
+        match self {
+            Self::FitzQuake | Self::Rmq => {
+                let most = usize::try_from(float_to_int(max_edicts)).unwrap_or(0);
+                EdictCapacity::at_least_ids(most.min(QUAKESPASM_MAX_EDICTS))
+            }
+            Self::NetQuake | Self::Hexen2 => EdictCapacity::ID,
         }
     }
 

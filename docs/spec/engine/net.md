@@ -365,6 +365,20 @@ three (DIFF-16).
   `sv_protocol`, run before the first map (INPUT-3.7), takes the first map, and a change at the
   console the next. It is not a setting: `cvarlist` and the progs' `cvar` do not see it, as
   they do not in QuakeSpasm.
+- **NET-6.12** A Quake server has room for what its protocol's engine has. Under 666 and 999 it
+  takes QuakeSpasm's counts in place of EDICT-1.4's and LIMIT-6.2's (`Quake/quakedef.h`):
+  "`#define MAX_MODELS 4096 // johnfitz -- was 256`" and "`#define MAX_SOUNDS 2048 // johnfitz
+  -- was 256`" entries of the precache lists, and "`sv.max_edicts = CLAMP
+  (MIN_EDICTS,(int)max_edicts.value,MAX_EDICTS);`" edicts (`Quake/sv_main.c`,
+  `SV_SpawnServer`), with "`#define MIN_EDICTS 256`", "`#define MAX_EDICTS 32000`" and the
+  setting "`max_edicts = {"max_edicts", "8192", CVAR_NONE}`" (`Quake/host.c`) as the map loads,
+  after the startup text and the launch settings. Setting it to another value at the console
+  while a map runs prints `Max_Edicts_f`'s "`Changes to max_edicts will not take effect until
+  the next time a map is loaded.\n`". The array is never smaller than id's 600 (EDICT-1.10),
+  where QuakeSpasm's goes down to 256. Under 15 the counts stay id's, the engine the protocol
+  is id's own for; QuakeSpasm keeps its own there too. A QuakeWorld or Hexen II server's are
+  its game's (QW-2.1, H2-4.8) whatever the setting. A server whose builtins are vkQuake's keeps
+  vkQuake's precache lists (BUILTIN-18.3).
 
 ## NET-7 Several clients
 

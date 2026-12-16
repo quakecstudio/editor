@@ -3074,7 +3074,7 @@ fn a_frame_gives_the_developer_counts() {
         .filter(|&n| run.world.in_use(n))
         .count();
     assert_eq!(counts.edicts, Some(i32::try_from(in_use).unwrap()));
-    assert_eq!(counts.max_edicts, 600);
+    assert_eq!(counts.max_edicts, 8192);
     assert_eq!(counts.packets.len(), 1, "one local client, one datagram");
     let packet = counts.packets[0];
     // The message's own largest size, as its protocol has it.

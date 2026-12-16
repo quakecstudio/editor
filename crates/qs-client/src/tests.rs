@@ -374,17 +374,6 @@ fn the_serverinfo_starts_a_map() {
         ),
         Err(ParseError::ModelNotFound("progs/nope.mdl".to_owned()))
     );
-    let many: Vec<String> = (0..256).map(|i| format!("maps/test.bsp{i}")).collect();
-    let names: Vec<&str> = many.iter().map(String::as_str).collect();
-    assert_eq!(
-        Client::new(MissionPacks::Standard).frame(
-            0.0,
-            &[serverinfo(&names, &[])],
-            &mut TestModels,
-            &mut Fixed(vec![])
-        ),
-        Err(ParseError::TooManyPrecaches)
-    );
     assert_eq!(
         ParseError::Version(1).to_string(),
         "Server returned version 1, not 15 or 666 or 999"
@@ -466,6 +455,65 @@ fn quakespasm_limits_are_the_default() {
     // spec CLIENT-8.2: the WinQuake mode keeps id's
     assert_eq!(ClientLimits::WINQUAKE.statics, CLIENT_MAX_STATIC_ENTITIES);
     assert_eq!(ClientLimits::WINQUAKE.dlights, CLIENT_MAX_DLIGHTS);
+}
+
+// spec CLIENT-1.1, CLIENT-1.2, CLIENT-8.2, CLIENT-8.3: a precache list of one entry less than
+// the limit, with entry 0, is read and a longer one refused, as an entity numbered at the limit
+// is: QuakeSpasm's counts by default, id's when asked for
+#[test]
+fn what_a_message_names_is_held_to_the_limits() {
+    for (limits, counts) in [
+        (ClientLimits::QUAKESPASM, [32_000, 4096, 2048]),
+        (ClientLimits::WINQUAKE, [600, 256, 256]),
+    ] {
+        let [edicts, models, sounds] = counts;
+        assert_eq!([limits.edicts, limits.models, limits.sounds], counts);
+        let read = |models: usize, sounds: usize, entity: usize| {
+            let info = serverinfo(&vec![MODELS[0]; models], &vec!["a.wav"; sounds]);
+            let entity = baseline(i32::try_from(entity).unwrap(), 1, [0.0; 3], [0.0; 3]);
+            Client::with_limits(MissionPacks::Standard, limits)
+                .frame(0.0, &[info, entity], &mut TestModels, &mut Fixed(vec![]))
+                .map(|_| ())
+        };
+        assert_eq!(read(models - 1, sounds - 1, edicts - 1), Ok(()));
+        assert_eq!(read(models, 1, 1), Err(ParseError::TooManyPrecaches));
+        assert_eq!(read(1, sounds, 1), Err(ParseError::TooManyPrecaches));
+        assert_eq!(
+            read(1, 1, edicts),
+            Err(ParseError::EntityNumber(i32::try_from(edicts).unwrap()))
+        );
+    }
+}
+
+// spec CLIENT-8.3: a list past id's 256 warns a developer, and one of 2048 models anyone
+#[test]
+fn long_precache_lists_warn() {
+    let printed = |models: usize, developer: f32| {
+        let mut client = Client::new(MissionPacks::Standard);
+        client.set_screen_settings(ScreenSettings {
+            developer,
+            ..ScreenSettings::default()
+        });
+        let info = serverinfo(&vec![MODELS[0]; models], &["a.wav"; 255]);
+        let events = frame(&mut client, 0.0, &[info]);
+        let mut warnings = Vec::new();
+        for event in events {
+            if let Event::Print(text) = event
+                && text.starts_with(b"\x02Warning: ")
+            {
+                warnings.push(String::from_utf8(text[10..].to_vec()).unwrap());
+            }
+        }
+        warnings
+    };
+    let always = "2048 models exceeds QS limit of 2048 (max = 4096).\n";
+    let models = "256 models exceeds standard limit of 256 (max = 4096).\n";
+    let sounds = "256 sounds exceeds standard limit of 256 (max = 2048).\n";
+    assert_eq!(printed(254, 0.0), Vec::<String>::new());
+    assert_eq!(printed(255, 0.0), Vec::<String>::new());
+    assert_eq!(printed(254, 1.0), [sounds]);
+    assert_eq!(printed(255, 1.0), [models, sounds]);
+    assert_eq!(printed(2047, 0.0), [always]);
 }
 
 /// A message of `svc_stufftext` strings, then, when `disconnect`, `svc_disconnect`.

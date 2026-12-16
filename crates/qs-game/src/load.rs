@@ -34,8 +34,8 @@ use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{
-    Arrival, ClientId, Hexen2Save, HostState, LoadOptions, ObjectiveMasks, Room, SaveGame,
-    SavedLevel, SpawnParms, World, WorldError,
+    Arrival, ClientId, Hexen2Save, HostState, LoadOptions, ObjectiveMasks, SaveGame, SavedLevel,
+    SpawnParms, World, WorldError,
 };
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, MissionPack, QW_GAMENAME, StdFs, Vfs};
@@ -1397,8 +1397,8 @@ impl Args {
             startup,
             // PHYS-13.13: the words `stuffcmds` reads.
             command_line: qs_sim::CommandLine::new(engine.clone()),
-            // EDICT-1.10, LIMIT-6.3: the game has id's limits.
-            room: Room::default(),
+            // NET-6.12: what the protocol the map is played under gives.
+            room: None,
             maxplayers,
             profile: qs_sim::EngineProfile::Id,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.

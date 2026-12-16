@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
-    BridgeEvent, Client, ClientError, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
+    BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
     MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
@@ -195,6 +195,10 @@ pub(crate) struct GameGotoParams {
     /// goes where no dry way is shorter by far, or `dry`, keeping out of them.
     #[serde(default)]
     pub wading: Wading,
+    /// What the walk does about the foes it meets: `stop` (the default), ending at `foe`,
+    /// `sound` and `damage`, or `pass`, running on past them and through damage.
+    #[serde(default)]
+    pub foes: Foes,
 }
 
 impl GameGotoParams {
@@ -807,7 +811,8 @@ impl<C: HasPreview + 'static> Command<C> for GameGoto {
         next walks' routes go round the door or wall a walk was stuck on, the way it was going, \
         until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict \
         is taken only once the state has listed it on the level, in entities or view.foes. With \
-        wading dry the route keeps out of slime and lava. Answers as game.act does: the frames \
+        wading dry the route keeps out of slime and lava; with foes pass the walk runs on past \
+        foes and through damage. Answers as game.act does: the frames \
         run, the end, the server's time and the state digest, and with a route its length, the \
         straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
@@ -827,6 +832,7 @@ impl<C: HasPreview + 'static> Command<C> for GameGoto {
             to,
             frames,
             params.wading,
+            params.foes,
         )?))
     }
 }

@@ -89,6 +89,8 @@ What it may know is what the player knows:
 - A `game.goto` goes only to a place or an edict the agent has seen; an edict no
   `game.state` has listed on the level is refused (AGPLAY-4.13). With `"wading": "dry"`
   it keeps out of slime and lava (AGPLAY-4.11); a walk through them is the agent's choice.
+  With `"foes": "pass"` it runs on past foes and through damage (AGPLAY-4.24), for leaving a
+  crowd; ask for few `frames`, since nothing but death then stops it.
 - Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and
   never a cheat (`god`, `notarget`, `noclip`, `give`, `impulse 9`).
 

@@ -104,7 +104,7 @@ fn linux_steam_library_from_libraryfolders_vdf() {
     assert_eq!(names(install, true), ["dopa", "hipnotic", "mg1", "rogue"]);
     assert_eq!(
         rerelease.game_dirs[1].pak0,
-        quake.join("rerelease/hipnotic/pak0.pak")
+        Some(quake.join("rerelease/hipnotic/pak0.pak"))
     );
 }
 
@@ -584,6 +584,64 @@ fn linked_game_folders_are_found() {
     assert_eq!(base.id1, root.join("id1"));
     let names: Vec<&str> = base.game_dirs.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["ad"]);
+}
+
+// spec FS-6.8: an add-on's folder is found whatever its case; a published add-on's only with its
+// pak0.pak, and any other mod's with loose files alone
+#[test]
+fn a_published_add_on_is_found_by_its_pak() {
+    let dir = TempDir::new("published");
+    let id1 = stand_in_install(&dir);
+    let root = id1.parent().unwrap();
+    for file in ["hipnotic/progs.dat", "Mine/progs.dat", "Rogue/pak0.pak"] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    let install = Title::Quake.examine_folder(root).unwrap();
+    let base = install.original.as_ref().unwrap();
+    let found = |name: &str| base.add_on(name).map(|dir| dir.name.as_str());
+    assert_eq!(found("hipnotic"), None);
+    assert_eq!(found("mine"), Some("Mine"));
+    assert_eq!(found("rogue"), Some("Rogue"));
+    assert_eq!(found("mg1"), None);
+}
+
+// spec FS-6.1: a folder of loose files is a game directory when it has a program or an asset
+// folder with something in it, whatever their case, and no pak is checked for it; a folder with
+// neither, an empty asset folder among them, is not
+#[test]
+fn a_mod_of_loose_files_is_a_game_directory() {
+    let dir = TempDir::new("loose");
+    let id1 = stand_in_install(&dir);
+    let root = id1.parent().unwrap();
+    for file in [
+        "program/Progs.dat",
+        "client/csprogs.dat",
+        "levels/Maps/start.bsp",
+        "models/progs/a.mdl",
+        "pictures/gfx/a.lmp",
+        "noises/sound/a.wav",
+        "notes/readme.txt",
+        "notes/docs/maps.txt",
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    fs::create_dir_all(root.join("empty/maps")).unwrap();
+    let install = Title::Quake.examine_folder(root).unwrap();
+    let base = install.original.as_ref().unwrap();
+    let names: Vec<&str> = base.game_dirs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "client", "levels", "models", "noises", "pictures", "program"
+        ]
+    );
+    assert!(base.game_dirs.iter().all(|dir| dir.pak0.is_none()));
+    let files = install.validate(&StdFs).files;
+    assert!(files.iter().all(|file| file.path.starts_with(&base.id1)));
 }
 
 #[test]

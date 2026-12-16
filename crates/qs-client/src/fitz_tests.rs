@@ -385,10 +385,10 @@ fn large_sounds_are_read() {
     m.write_byte(6);
     m.write_byte(1 << 4);
     m.write_short(8);
-    m.write_short(256);
+    m.write_short(2048);
     assert_eq!(
         client.frame(0.0, &[m.take()], &mut TestModels, &mut NoRandom),
-        Err(ParseError::SoundNumber(256))
+        Err(ParseError::SoundNumber(2048))
     );
     let mut m = msg(p);
     m.write_byte(44);

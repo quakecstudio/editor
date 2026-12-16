@@ -136,6 +136,9 @@ impl ClientLimits {
     /// `MAX_VISEDICTS 256`, `MAX_DLIGHTS 32`; Quake's beams and temporary entities, which no
     /// Hexen II message starts.
     pub const HEXEN2: Self = Self {
+        edicts: CLIENT_MAX_EDICTS,
+        models: H2_MAX_MODELS,
+        sounds: H2_MAX_SOUNDS,
         statics: H2_MAX_STATIC_ENTITIES,
         visedicts: super::CLIENT_MAX_VISEDICTS,
         dlights: CLIENT_MAX_DLIGHTS,

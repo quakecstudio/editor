@@ -18,7 +18,7 @@ use qs_bytes::crc::crc_block;
 
 use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
 use crate::UserCmd;
-use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec};
+use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp};
 use crate::protocol::{Protocol, ProtocolVersion};
 use crate::world::tests::{
     PLAYER_SIZE, Running, compile, entity, ledge, ledge_over, moved, player, run_on, running_from,
@@ -1619,35 +1619,110 @@ fn sv_protocol_chooses_the_maps_protocol() {
     assert!(lines.is_empty(), "no map is running yet: {lines:?}");
 }
 
+/// What the console prints for `text` while the map runs.
+fn typed(run: &mut Running, text: &str) -> Vec<String> {
+    run.world.console(text);
+    run.world.execute_console(&Progs::read(&run.progs).unwrap());
+    run.world
+        .take_console_output()
+        .iter()
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect()
+}
+
+/// A world under `protocol` whose worldspawn precaches `count` models and as many sounds, and
+/// spawns `count` edicts; `startup` runs before it.
+fn crowded(
+    count: usize,
+    protocol: ProtocolVersion,
+    startup: &str,
+) -> Result<crate::World, crate::WorldError> {
+    let source = format!(
+        "string(float f) ftos = #26;\n\
+         void() worldspawn = {{ local float n; local string s; n = 0; while (n < {count}) {{ \
+         s = ftos(n); precache_model(s); precache_sound(s); spawn(); n = n + 1; }} }};\n"
+    );
+    let progs_bytes = compile(&source);
+    let progs = Progs::read(&progs_bytes).map_err(|e| crate::WorldError::Progs(e.to_string()))?;
+    let mut map = bsp(&ledge());
+    map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
+    let files = std::rc::Rc::new(|_: &str| None);
+    crate::World::load(&progs, "test", &map, files, starting(startup, protocol))
+}
+
+// spec NET-6.12, EDICT-1.10, LIMIT-6.3: under QuakeSpasm's protocols a map past id's counts is
+// spawned, in an array of `max_edicts`, from 600 to 32000; under 15 the counts are id's
+#[test]
+fn the_protocol_gives_the_counts() {
+    for protocol in [ProtocolVersion::FitzQuake, ProtocolVersion::Rmq] {
+        let capacity = |startup: &str| {
+            let world = crowded(1, protocol, startup).unwrap();
+            world.machine().edicts().capacity().get()
+        };
+        assert_eq!(capacity(""), 8192);
+        assert_eq!(capacity("max_edicts 1000"), 1000);
+        assert_eq!(capacity("max_edicts 256"), 600);
+        assert_eq!(capacity("max_edicts -1"), 600);
+        assert_eq!(capacity("max_edicts 99999"), 32_000);
+        let world = crowded(700, protocol, "").unwrap();
+        assert!(world.num_edicts() > 700);
+        assert_eq!(
+            world.builtins.mock.engine().precache_room,
+            Some(qc_builtins::PrecacheRoom {
+                models: 4096,
+                sounds: 2048
+            })
+        );
+        let full = crowded(700, protocol, "max_edicts 650").err().unwrap();
+        assert!(full.to_string().contains("no free edicts"), "{full}");
+        let full = crowded(2048, protocol, "").err().unwrap();
+        assert!(
+            full.to_string().contains("PF_precache_sound: overflow"),
+            "{full}"
+        );
+    }
+    let full = crowded(300, ProtocolVersion::NetQuake, "").err().unwrap();
+    assert!(full.to_string().contains("overflow"), "{full}");
+    let id = crowded(1, ProtocolVersion::NetQuake, "max_edicts 9000").unwrap();
+    assert_eq!(
+        id.machine().edicts().capacity(),
+        qc_edict::EdictCapacity::ID
+    );
+}
+
+// spec NET-6.12: Max_Edicts_f's message, for a set that changes the value while a map runs
+#[test]
+fn max_edicts_changes_on_the_next_map() {
+    let (mut run, lines) = loaded(starting("max_edicts 1000", ProtocolVersion::default()));
+    assert!(lines.is_empty(), "no map is running yet: {lines:?}");
+    assert!(typed(&mut run, "max_edicts 1000\n").is_empty());
+    assert_eq!(
+        typed(&mut run, "max_edicts 2000\n"),
+        ["Changes to max_edicts will not take effect until the next time a map is loaded."]
+    );
+    assert_eq!(run.world.machine().edicts().capacity().get(), 1000);
+}
+
 // spec NET-6.11: SV_Protocol_f's answers: the value with no argument, the usage with more than
 // one, a change while a map runs taking the next level, which the host state carries; it is
 // no setting
 #[test]
 fn sv_protocol_answers_as_quakespasm_does() {
     let (mut run, _) = loaded(starting("", ProtocolVersion::default()));
-    let say = |run: &mut Running, text: &str| -> Vec<String> {
-        run.world.console(text);
-        run.world.execute_console(&Progs::read(&run.progs).unwrap());
-        run.world
-            .take_console_output()
-            .iter()
-            .map(|line| String::from_utf8_lossy(line).into_owned())
-            .collect()
-    };
     assert_eq!(
-        say(&mut run, "sv_protocol\n"),
+        typed(&mut run, "sv_protocol\n"),
         ["\"sv_protocol\" is \"666\""]
     );
     assert_eq!(
-        say(&mut run, "sv_protocol 15 999\n"),
+        typed(&mut run, "sv_protocol 15 999\n"),
         ["usage: sv_protocol <protocol>"]
     );
     assert_eq!(
-        say(&mut run, "sv_protocol 15\n"),
+        typed(&mut run, "sv_protocol 15\n"),
         ["changes will not take effect until the next level load."]
     );
     assert_eq!(
-        say(&mut run, "sv_protocol\n"),
+        typed(&mut run, "sv_protocol\n"),
         ["\"sv_protocol\" is \"15\""]
     );
     assert_eq!(run.world.setting("sv_protocol"), None);

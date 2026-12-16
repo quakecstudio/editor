@@ -55,8 +55,8 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, HEXEN2_ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION,
-    registered_settings, server_settings,
+    ARCHIVED, HEXEN2_ARCHIVED, MAX_EDICTS, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO,
+    QUAKEWORLD_VERSION, registered_settings, server_settings,
 };
 use qc_builtins::hexen2_strings::HostStrings;
 use qc_builtins::localization::Localization;
@@ -275,9 +275,10 @@ pub struct LoadOptions {
     pub startup: Vec<u8>,
     /// The host's command line, whose `+` commands `stuffcmds` runs (PHYS-13.13).
     pub command_line: CommandLine,
-    /// Room past id's limits for counting a map that passes them: more edicts (EDICT-1.10) and
-    /// longer precache lists (LIMIT-6.3); id's by default.
-    pub room: Room,
+    /// The edicts (EDICT-1.10), precache lists (LIMIT-6.3) and light styles (LIMIT-6.4) the
+    /// world has room for, to count a map past an engine's limits; `None`, the default, for
+    /// what the game and the protocol it is played under give (NET-6.12).
+    pub room: Option<Room>,
     /// The client slots, `svs.maxclients` (NET-7.1); one by default, single player.
     pub maxplayers: MaxPlayers,
     /// The game's files the search path finds first in a pack, lowercase, for which
@@ -325,8 +326,8 @@ impl LoadOptions {
     }
 }
 
-/// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
-/// LIMIT-6.3). The default is id's: 600 edicts and the profile's precache lists.
+/// What a world has room for (EDICT-1.10, LIMIT-6.3, LIMIT-6.4). The default is id's: 600
+/// edicts, the profile's precache lists and 64 light styles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     /// The edict array's size.
@@ -764,8 +765,8 @@ impl World {
         options: LoadOptions,
     ) -> Result<Self, WorldError> {
         let maxplayers = options.maxplayers;
-        let machine = Machine::with_capacity(progs, maxplayers.get(), options.room.edicts)
-            .map_err(|e| WorldError::Progs(e.to_string()))?;
+        let machine =
+            Machine::new(progs, maxplayers.get()).map_err(|e| WorldError::Progs(e.to_string()))?;
         let game = machine.edicts().layout().game();
         let submodels = bsp.models.len().saturating_sub(1);
         // MOVE-6.1: the random source starts at state 1, or at a scenario's seed (SCN-1.3).
@@ -826,10 +827,6 @@ impl World {
                     engine.cvars.create(name, value);
                 }
             }
-        }
-        engine.precache_room = options.room.precaches;
-        if let Some(styles) = options.room.light_styles {
-            engine.set_lightstyle_room(styles);
         }
         engine.clock = MAP_START_TIME;
         engine.server_active = false;
@@ -986,6 +983,14 @@ impl World {
             Game::Quake | Game::QuakeWorld => Protocol::new(world.protocol, Protocol::RMQ.flags()),
         };
         world.builtins.messages.set_protocol(protocol);
+        // EDICT-1.10, LIMIT-6.3: nothing has been spawned or precached yet.
+        let room = options.room.unwrap_or_else(|| world.engine_room());
+        world.machine.edicts_mut().grow(room.edicts);
+        let engine = world.builtins.mock.engine_mut();
+        engine.precache_room = room.precaches;
+        if let Some(styles) = room.light_styles {
+            engine.set_lightstyle_room(styles);
+        }
         // H2-13.6: whether the Demoness may be chosen.
         world.builtins.messages.hexen2.mission_pack = options.edition.mission_pack();
         // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
@@ -1807,6 +1812,26 @@ impl World {
         SimCall::frame(&mut self.machine, progs, &mut self.builtins)
             .cvar_set(name, value)
             .map_err(WorldError::Frame)
+    }
+
+    /// What the game and the protocol this world is played under have room for (NET-6.12): a
+    /// Quake server speaking one of QuakeSpasm's protocols has QuakeSpasm's counts, any other
+    /// its own engine's (EDICT-1.4, LIMIT-6.2, QW-2.1, H2-4.8).
+    fn engine_room(&self) -> Room {
+        let engine = self.builtins.mock.engine();
+        match self.game() {
+            Game::Quake => Room {
+                edicts: self
+                    .protocol
+                    .edict_room(engine.cvars.value(MAX_EDICTS).unwrap_or(0.0)),
+                precaches: match engine.profile {
+                    EngineProfile::Id => self.protocol.precache_room(),
+                    EngineProfile::VkQuake => None,
+                },
+                light_styles: None,
+            },
+            Game::QuakeWorld | Game::Hexen2 => Room::default(),
+        }
     }
 
     /// The map's name, `sv.name`, which `restart` spawns again (PHYS-10.6).

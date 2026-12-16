@@ -119,8 +119,8 @@ impl Install {
         let pak0 = md5(&base.pak0);
         let pak1 = base.pak1.as_deref().and_then(&mut md5);
         let pak2 = pak2.as_deref().and_then(&mut md5);
-        for dir in &base.game_dirs {
-            md5(&dir.pak0);
+        for pak0 in base.game_dirs.iter().filter_map(|dir| dir.pak0.as_ref()) {
+            md5(pak0);
         }
         let edition = editions
             .iter()

@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
-use super::{Bearer, CLIMB, Cell, Ground, PACE, Search, cell};
+use super::{Bearer, CLIMB, Cell, Ground, Mover, PACE, Search, Stays, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
@@ -157,6 +157,22 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+impl Bearer {
+    /// Whether it bears a player at its place as `mover` has it now.
+    fn bears(&self, mover: Mover) -> bool {
+        distance(mover.origin, self.moved) <= BEARS_WITHIN
+    }
+
+    /// Whether, as `mover` has it now, it comes back to its place by itself: a plat that does
+    /// something next, which one not yet fired does not.
+    fn comes(&self, mover: Mover) -> bool {
+        match self.stays {
+            Stays::Open => false,
+            Stays::Returns => mover.nextthink > 0.0,
+        }
+    }
+}
+
 impl Graph {
     /// How many places it has.
     #[must_use]
@@ -248,12 +264,12 @@ impl Graph {
     }
 
     /// The places whose door or train is away (BOT-2.7): none of those that bear a player there
-    /// is where it does, by `origin`, which gives where the entity of a brush model is now, `None`
-    /// when there is none.
+    /// is where it does, or on its way back there by itself, by `now`, which gives where the
+    /// entity of a brush model is now, `None` when there is none.
     #[must_use]
-    pub fn away(&self, origin: impl Fn(usize) -> Option<[f32; 3]>) -> Avoid {
+    pub fn away(&self, now: impl Fn(usize) -> Option<Mover>) -> Avoid {
         let there = |bearer: &Bearer| {
-            origin(bearer.model).is_some_and(|at| distance(at, bearer.moved) <= BEARS_WITHIN)
+            now(bearer.model).is_some_and(|mover| bearer.bears(mover) || bearer.comes(mover))
         };
         Avoid {
             moves: HashSet::new(),
@@ -264,6 +280,26 @@ impl Graph {
                 .map(|(&n, _)| Place(n))
                 .collect(),
         }
+    }
+
+    /// The brush model of the plat on its way back to the place nearest `at`, when none that
+    /// bears a player there is where it does (BOT-4.9), by `now` as [`Graph::away`] has it.
+    #[must_use]
+    pub fn coming(&self, at: [f32; 3], now: impl Fn(usize) -> Option<Mover>) -> Option<usize> {
+        let Place(place) = self.nearest(at)?;
+        let mut comes = None;
+        for bearer in self.borne.get(&place)? {
+            let Some(mover) = now(bearer.model) else {
+                continue;
+            };
+            if bearer.bears(mover) {
+                return None;
+            }
+            if bearer.comes(mover) {
+                comes = Some(bearer.model);
+            }
+        }
+        comes
     }
 
     /// The shortest route from `from` to each of `to` (BOT-2.3) that keeps out of `avoid`, `None`
@@ -602,7 +638,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Avoid, Bearer, Graph, Place, Wading, bucket, distance, nearer};
+    use super::{Avoid, Bearer, Graph, Mover, Place, Stays, Wading, bucket, distance, nearer};
 
     /// A graph of `points` and one way `moves`, each its length.
     fn graph(points: &[[f32; 3]], moves: &[(u32, u32)]) -> Graph {
@@ -757,12 +793,17 @@ mod tests {
         let bearer = |model: usize, x: f32| Bearer {
             model,
             moved: [x, 0.0, 0.0],
+            stays: Stays::Open,
         };
         g.borne.insert(1, vec![bearer(3, 0.0), bearer(4, 100.0)]);
         let goes = |from: u32, third: Option<f32>, fourth: Option<f32>| {
             let away = g.away(|model| {
                 let x = if model == 3 { third } else { fourth };
-                x.map(|x| [x, 0.0, 0.0])
+                // What stays where it goes is away while it moves.
+                x.map(|x| Mover {
+                    origin: [x, 0.0, 0.0],
+                    nextthink: 1.0,
+                })
             });
             g.route_avoiding(Place(from), Place(2), &away, Wading::Through)
                 .is_some()
@@ -774,6 +815,44 @@ mod tests {
         assert!(!goes(0, None, None), "both gone");
         assert!(!goes(1, Some(50.0), Some(50.0)), "on it, on its way");
         assert!(goes(1, Some(0.0), Some(50.0)));
+    }
+
+    // spec BOT-2.7, BOT-4.9: a plat not at its bottom is away while it has no nextthink, as one not
+    // yet fired, and not while it has one, for it comes back down by itself
+    #[test]
+    fn a_plat_on_its_way_back_is_not_away() {
+        let mut g = graph(&[[0.0; 3], [10.0, 0.0, 0.0]], &[(0, 1)]);
+        let bearer = Bearer {
+            model: 3,
+            moved: [0.0, 0.0, -128.0],
+            stays: Stays::Returns,
+        };
+        g.borne.insert(1, vec![bearer]);
+        let goes = |z: f32, nextthink: f32| {
+            let away = g.away(|_| {
+                Some(Mover {
+                    origin: [0.0, 0.0, z],
+                    nextthink,
+                })
+            });
+            g.route_avoiding(Place(0), Place(1), &away, Wading::Through)
+                .is_some()
+        };
+        assert!(!goes(0.0, 0.0), "not yet fired");
+        assert!(goes(0.0, 2.5), "waiting at its top");
+        assert!(goes(-128.0, 0.0), "at its bottom");
+        let coming = |x: f32, z: f32, nextthink: f32| {
+            g.coming([x, 0.0, 0.0], |_| {
+                Some(Mover {
+                    origin: [0.0, 0.0, z],
+                    nextthink,
+                })
+            })
+        };
+        assert_eq!(coming(10.0, 0.0, 2.5), Some(3));
+        assert_eq!(coming(10.0, 0.0, 0.0), None, "not yet fired");
+        assert_eq!(coming(10.0, -128.0, 1.0), None, "there, about to rise");
+        assert_eq!(coming(0.0, 0.0, 2.5), None, "a place it does not bear");
     }
 
     // spec AGPLAY-4.11: a dry route makes no move into a place that hurts, going round where the

@@ -155,11 +155,15 @@ opens them.
   where it is drawn until something fires its `targetname`, which puts it "`'8000 8000 8000'`"
   away, or with `START_OFF` (1) away until then. Each firing toggles it, so once fired a player
   passes. With no `targetname` it stays as it spawns.
-- **BOT-2.7** A place where nothing but a door that something fires and that stays where it goes, or
-  a train at one of its stops, is under the player, as a bridge brought in by a button or a boat's
-  deck, is kept with each such door's or train's brush model and how far from where it is drawn it
+- **BOT-2.7** A place where nothing but a door that something fires and that stays where it goes,
+  a train at one of its stops, or a plat with a `targetname` at its bottom, which waits at its top until
+  it is fired ("`self.state = STATE_UP;`", `plats.qc`), is under the player, as a bridge brought in by
+  a button or a boat's deck, is kept with each such door's, train's or plat's brush model and how far from where it is drawn it
   bears a player there. A route makes no move to or from one while none of them is within 8 units of
-  there as the game has it: a bot that walked on would fall into what is under the bridge. So a
+  there as the game has it, or is a plat with a `nextthink`: one fired comes back down by itself, and
+  has one while it moves ("`self.nextthink = self.ltime + traveltime;`", `subs.qc`, `SUB_CalcMove`)
+  and while it waits at its top ("`self.nextthink = self.ltime + 3;`", `plat_hit_top`), and one not
+  yet fired has none. Otherwise a bot that walked on would fall into what is under the bridge. So a
   train is boarded where it is and left where it has come to, and a route over a bridge is found
   once the bridge is in. A walker beside such a bridge while it is away starts its route from the
   nearest place that is not kept out of; one on a door or a train that bears a player somewhere, its
@@ -189,6 +193,27 @@ opens them.
   (`triggers.qc`); a `func_button`, `trigger_multiple` or `func_door` that does not toggle, with a
   `wait` below 0; a monster, which dies once; or a `trigger_relay` itself fired once at most. Any
   other is, once fired, at either place, and a player passes where one of them leaves room.
+- **BOT-2.11** In a running game a `func_plat` goes between its `pos1` and `pos2`, which its spawn
+  function sets ("`self.pos1 = self.origin;`", "`self.pos2_z = self.origin_z - self.height;`",
+  `plats.qc`), where those are fields of the progs and the first is the higher, not between where it
+  is drawn and `height` below. The two agree for id's plats. A mod's may not: Arcane Dimensions' with
+  `spawnflags` 16 is drawn at its bottom, so "`self.origin_z = self.origin_z + self.height;`" comes
+  first. One that also waits to be fired stands at that top until it is. The playability check, which has no running game, takes every plat as id's.
+- **BOT-2.12** An entity's `target2`, `target3` and `target4` are fired as its `target` is, in the graph
+  and in the playability check. Copper, Arcane Dimensions and progs_dump declare the three fields
+  (`defs.qc`, `defscustom.qc`), and fire them with or after `target`: Copper's button `target2` once it
+  is pressed in ("`if (!SUB_UseTargetsAlt(target2))`", `button_wait`), `target3` as it comes back and
+  `target4` once it is back. Id's and the add-ons' programs have no such fields, so no map of theirs
+  opens anything by them.
+- **BOT-2.13** A player is carried up by a plat at its bottom only from a place where its box touches the
+  plat's trigger though it stands up to 4 units off the place (BOT-4.8): the trigger is 25 within the
+  plat's `mins` and `maxs` ("`tmin = self.mins + '25 25 0';`", "`tmax = self.maxs - '25 25 -8';`",
+  `plat_spawn_inside_trigger`), and along an axis where its `size` is 50 or less a unit wide in its
+  middle ("`tmin_x = (self.mins_x + self.maxs_x) / 2;`", "`tmax_x = tmin_x + 1;`"). Nearer its edge the
+  player walks on it as on a floor, for nothing sends it up. In a running game the trigger is the edict
+  with `solid` 1 whose `enemy` is the plat ("`trigger.enemy = self;`"), where there is one: Copper's plat
+  with a `target` takes the trigger of that name in place of its own (`plat_try_find_trigger`). The
+  `mins`, `maxs` and `size` are the engine's, which spreads the file's a unit a side (BSP-15.4).
 
 ## BOT-3 What a bot sees
 
@@ -279,7 +304,9 @@ opens them.
   240, over how many times as long a jump (`client.qc`: "`self.velocity_z = self.velocity_z +
   270;`") is in the air to the far side's height as to its own, up to 288. Still on the ground for
   4 strides on its way back, as against a wall behind it, it
-  gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
+  gives the run-up up and runs up from where it stands, and so does one that has gone back for this
+  gap once and comes to it too slow or off the line again, as where a wall beside the way back slid
+  it aside; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
   up from there, once it has come on to the line within 8 at the place before. Such a run-up goes on across the floor there is until it is fast enough, and the
   walker jumps at its end however slow it is, once no floor is within 18 under its feet under its
@@ -296,7 +323,10 @@ opens them.
   frame as a game runs at, so a leap onto a short ledge comes
   down on it and not over it, nor short of the place. Past the far side of a gap and still in the
   air otherwise it runs on along the line, and does not turn back over the gap. Out of water it waits
-  when the next place is more than 48 above it and within 24 across, as on a lift going up. When the
+  when the next place is more than 48 above it and within 24 across, as on a lift going up; on the
+  ground it first comes within 4 across of it, for a player beside the lift's place may not touch the
+  trigger that sends it up, 25 within the lift's edge ("`tmin = self.mins + '25 25 0';`",
+  `plat_spawn_inside_trigger`). When the
   place before is the lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so
   the walker stands on the ground more than 2 below that place, it waits 0.3 seconds, past the tenth
   of a second the plat does ("`self.plat2GoTime = time + 0.1;`"), then goes back along its route to
@@ -317,6 +347,13 @@ opens them.
   units past the one beside it, and at most the place. Still on the ground and out of water, slower
   than 10 units a second for 4 strides in a row, it runs 45 degrees aside for 4 strides, to the left
   and the next time to the right, as off a corner it is caught on.
+- **BOT-4.9** A walker whose route has ahead, within 96 across and neither more than 18 below it nor
+  more than 48 above, a place that a plat with a `targetname` on its way back down will bear it at
+  (BOT-2.7) stands clear of it, so it is not under the plat when it comes: a plat that meets a player
+  turns back ("`plat_go_up ();`", `plats.qc`, `plat_crush`), so a walker that went under would hold
+  it up for good. Nearer than 40 across to such a place it goes back along its route to the last
+  place that is not, and there it waits, not stuck, until the plat is down; then it walks on. One
+  on the plat rides it, and one whose route has no place clear of it walks on.
 
 ## BOT-5 Aim
 

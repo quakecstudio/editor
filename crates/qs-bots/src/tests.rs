@@ -695,6 +695,30 @@ fn a_run_up_given_up_is_not_gone_back_to() {
     assert_eq!(at(125.0), Some((165.0, Leap::Jump)));
 }
 
+// spec BOT-4.8: a walker that has gone back once for a gap and comes to it off the leap's line
+// again, as slid aside by a wall beside its way back, goes back no more: it comes on to the line at
+// the near side and leaps
+#[test]
+fn a_run_up_is_made_once_for_a_gap() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [120.0, 0.0, 24.0]]);
+    walk.advance(&body(2, [0.0, 0.0, 24.0]));
+    let run = |walk: &mut Walk, at: [f32; 3], speed: f32| {
+        let mut me = body(2, at);
+        me.velocity = [speed, 0.0, 0.0];
+        match walk.stride(&me) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    let aside = [-10.0, 20.0, 24.0];
+    assert_eq!(run(&mut walk, aside, 250.0), Some((-64.0, Leap::Run)));
+    let back = [-70.0, 20.0, 24.0];
+    assert_eq!(run(&mut walk, back, 0.0), Some((120.0, Leap::Run)));
+    assert_eq!(run(&mut walk, aside, 250.0), Some((0.0, Leap::Run)));
+    let near = [0.0, 0.0, 24.0];
+    assert_eq!(run(&mut walk, near, 250.0), Some((120.0, Leap::Jump)));
+}
+
 // spec BOT-2.4: the bots' graph takes an entity of a class the playability check does not follow
 // to fire its target once seen, so a route from the start passes a door only it opens
 #[test]
@@ -881,6 +905,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         classname: b"player".to_vec(),
         origin,
         velocity: [0.0; 3],
+        nextthink: 0.0,
         absmin: [x - 17.0, y - 17.0, z - 25.0],
         absmax: [x + 17.0, y + 17.0, z + 33.0],
         view_ofs: [0.0, 0.0, 22.0],
@@ -1391,8 +1416,8 @@ fn running(body: Body) -> Body {
 
 // spec BOT-4.8: a bot takes the next place once within 24 across and 48 up or down; it jumps
 // onto a ledge up to 48 above within 64 across and, running, along a move past 40 across; it
-// waits under a place more than 48 above it within 24 across; it swims up in water toward a
-// place above and down toward one below
+// waits under a place more than 48 above it within 4 across, and runs to one within 24; it swims
+// up in water toward a place above and down toward one below
 #[test]
 fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     let me = body(2, [0.0, 0.0, 24.0]);
@@ -1418,8 +1443,10 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
         0,
         "far from the route's start, but no leap"
     );
-    let lift = steered(&me, vec![[10.0, 0.0, 24.0], [10.0, 0.0, 152.0]]);
+    let lift = steered(&me, vec![[4.0, 0.0, 24.0], [4.0, 0.0, 152.0]]);
     assert_eq!((lift.forward, lift.side), (0.0, 0.0), "waits for the lift");
+    let beside = steered(&me, vec![[10.0, 0.0, 24.0], [10.0, 0.0, 152.0]]);
+    assert!(beside.forward > 0.0, "comes to its place on the lift");
     let wet = Body {
         waterlevel: 3.0,
         ..me.clone()
@@ -1642,7 +1669,7 @@ fn a_swimmer_climbs_out_facing_the_rim() {
         (yaw - 75.96).abs() < 0.01,
         "along the move, not from the origin: {yaw}"
     );
-    let dry = body(2, [0.0, 0.0, 24.0]);
+    let dry = body(2, [4.0, 16.0, 24.0]);
     let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
     walk.advance(&dry);
     assert_eq!(

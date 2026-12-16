@@ -47,7 +47,7 @@ fn game_dirs(install: &Install) -> Vec<(String, PathBuf)> {
         .unwrap()
         .game_dirs
         .iter()
-        .map(|dir| (dir.name.clone(), dir.pak0.clone()))
+        .map(|dir| (dir.name.clone(), dir.pak0.clone().unwrap()))
         .collect()
 }
 

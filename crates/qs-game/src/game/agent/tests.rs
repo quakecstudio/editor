@@ -739,6 +739,26 @@ fn a_walk_wades_through_or_keeps_dry() {
     }
 }
 
+// spec AGPLAY-4.24: goto with foes neither stop nor pass is refused with -32602 and nothing runs;
+// stop and pass are taken
+#[test]
+fn a_walk_stops_at_foes_or_passes_them() {
+    let (mut game, _session) = game_with("");
+    for foes in [json!("fight"), json!(true), json!(1)] {
+        let params = json!({ "point": [0, 0, 0], "foes": foes });
+        let answer = game.call(&Id::Number(1), "goto", &params);
+        assert_eq!(refusal(answer), ErrorCode::InvalidParams, "{params}");
+    }
+    assert!(!game.paused(), "a refused walk does not pause the game");
+    for foes in [json!("stop"), json!("pass"), Value::Null] {
+        let (mut game, _session) = game_with("");
+        let params = json!({ "point": [0, 0, 0], "foes": foes });
+        // With no map to make a graph of, a walk taken is answered with an internal error.
+        let answer = game.call(&Id::Number(1), "goto", &params);
+        assert_eq!(refusal(answer), ErrorCode::InternalError, "{params}");
+    }
+}
+
 // spec AGPLAY-4.9: a game with no map to make the bots' graph of answers goto with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {

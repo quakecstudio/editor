@@ -18,7 +18,7 @@ use qs_sim::{
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use qs_bots::{BotError, Bots, Graph, Weapons};
+use qs_bots::{BotError, Bots, Graph, InPlay, Weapons};
 use qs_sim::{BotSkill, ClientId};
 
 use qs_sim::ClientCommand;
@@ -451,11 +451,13 @@ impl Game {
         let bsp = self.map_bsp.clone();
         let inhibit = self.world.inhibit();
         let format = self.world.bsp_format();
-        let stood = self.stood.clone();
+        let in_play = self
+            .with_progs(|game, progs| InPlay::of(&game.world, progs, game.stood.clone()))
+            .unwrap_or_default();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_from(&bsp, format, inhibit, &stood)));
+            drop(send.send(Bots::graph_from(&bsp, format, inhibit, &in_play)));
         });
         self.bot_graph = Some(receive);
     }

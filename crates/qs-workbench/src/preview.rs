@@ -16,9 +16,9 @@ use qc_ide::{ModuleBuild, Precached};
 use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
-    Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, InspectWhat,
-    LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until, Wading,
-    WindowPlacement, locate_host, prepare_run_root,
+    Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, Foes,
+    InspectWhat, LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until,
+    Wading, WindowPlacement, locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1231,8 +1231,9 @@ impl Preview {
         to: Place,
         frames: Option<u32>,
         wading: Wading,
+        foes: Foes,
     ) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.goto(to, frames, wading)?;
+        let answer = self.live_client()?.goto(to, frames, wading, foes)?;
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)
@@ -2192,20 +2193,15 @@ pub(crate) fn game_base(
 }
 
 /// The base directory to play over of `bases`, in the order the installs were found: the first
-/// that holds the add-on `built_on`, whatever its case (FS-3.7), else the first, which a
+/// that holds the add-on `built_on`, as FS-6.8 finds it, else the first, which a
 /// project built on no add-on takes and one whose add-on no install has is refused on
 /// (PRJ-2.14).
 fn base_with<'a>(
     bases: &[&'a qs_install::GameBase],
     built_on: Option<&str>,
 ) -> Option<&'a qs_install::GameBase> {
-    let holds = |base: &&qs_install::GameBase| {
-        built_on.is_some_and(|name| {
-            base.game_dirs
-                .iter()
-                .any(|dir| dir.name.eq_ignore_ascii_case(name))
-        })
-    };
+    let holds =
+        |base: &&qs_install::GameBase| built_on.is_some_and(|name| base.add_on(name).is_some());
     bases
         .iter()
         .copied()

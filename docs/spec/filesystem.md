@@ -395,7 +395,10 @@ layout and runs on Windows and Linux were not checked.
   `PAK0.PAK`). A base directory that holds `QuakeEX.kpf` (FS-5.3) is a rerelease;
   otherwise it is the original game, and its `rerelease` folder, when that is a base
   directory, is the rerelease of the same install (FS-5.1). Every other directory of a base
-  that holds `pak0.pak` is one of its game directories. A folder the user chooses is also
+  that holds `pak0.pak`, `progs.dat` or `csprogs.dat`, or a `maps`, `progs`, `gfx` or `sound`
+  folder with something in it, is one of its game directories, so a mod of loose files is one:
+  Ironwail's rule for its Mods menu, `Modlist_Check` in `Quake/host_cmd.c`
+  (andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd). A folder the user chooses is also
   accepted when its `app` folder is a base directory, which is where innoextract writes a
   GOG installer's files, and it is a steamcmd download when it holds
   `steamapps/appmanifest_2310.acf`.
@@ -425,16 +428,21 @@ layout and runs on Windows and Linux were not checked.
   published source gives this layout; it was read from Justin's GOG install on 2026-10-16,
   [#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6221264809).
 - **FS-6.7** A folder the user chooses that FS-6.1 does not accept, and that holds
-  `pak0.pak` (matched as FS-3.7 matches names), is taken as a game directory, and the folder
+  what makes a game directory (FS-6.1), is taken as one, and the folder
   above it is examined in its place by FS-6.1: choosing `id1`, or a mission pack's folder,
   finds the install it belongs to. The folder above is found with links resolved. When it
   is named `rerelease` (matched as FS-3.7 matches names) and the folder above that is
   accepted by FS-6.1, that folder is the install, so the `id1` of a Steam install's
   `rerelease` finds the original game too (FS-5.1). No other folder is looked at, and only
-  a folder holding `pak0.pak` is looked above. This is this project's own rule; id's engine is given its base
+  such a folder is looked above. This is this project's own rule; id's engine is given its base
   directory and never asked to find one. It was added on 2026-11-20 because the system's
   folder dialog opens where the last one was left, which after a project is made beside the
   game is often inside `id1`.
+- **FS-6.8** An add-on a project names (PRJ-2.14) is the base's game directory of that name, matched
+  as FS-3.7 matches it. One of the add-ons published in a `pak0.pak`, `hipnotic`, `rogue`, `dopa`,
+  `mg1`, `mg3`, `ctf` and `q64`, is found only with its `pak0.pak`: a folder of that name with loose
+  files alone (FS-6.1) holds what some mod left there, not the add-on. This is this project's own
+  rule.
 
 ### Constants
 

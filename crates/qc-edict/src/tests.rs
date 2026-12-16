@@ -1234,6 +1234,24 @@ fn a_store_with_more_edicts() {
         store.num_for_edict(EntityRef::from_bits(650 * size)),
         Ok(EdictNumber::new(650))
     );
+    // An edict never written reads as zeroes of every field, and one written keeps the write.
+    let mut grown = EdictStore::new(layout_105(), 1).unwrap();
+    grown.grow(capacity);
+    assert_eq!(grown.capacity(), capacity);
+    grown.grow(crate::EdictCapacity::ID);
+    assert_eq!(grown.capacity(), capacity, "an array never shrinks");
+    let last = EdictNumber::new(699);
+    assert_eq!(grown.fields(last).unwrap(), [Slot::ZERO; FIELDS_105]);
+    assert_eq!(grown.field(last, FIELDS_105 - 1), Some(Slot::ZERO));
+    assert_eq!(grown.field(last, FIELDS_105), None);
+    grown.set_field(last, 3, Slot::from_f32(2.0)).unwrap();
+    let copy = grown.clone();
+    assert_eq!(copy.field(last, 3), Some(Slot::from_f32(2.0)));
+    assert_eq!(copy.fields(last).unwrap().len(), FIELDS_105);
+    assert_eq!(
+        copy.fields(EdictNumber::new(698)).unwrap().len(),
+        FIELDS_105
+    );
     // The default store keeps id's 600.
     let ids = EdictStore::new(layout_105(), 1).unwrap();
     assert_eq!(ids.capacity(), crate::EdictCapacity::ID);

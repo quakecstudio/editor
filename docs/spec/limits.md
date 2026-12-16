@@ -141,7 +141,7 @@ Code uses these names, never the bare numbers. Implemented by `qc-progs` (LIMIT-
   including the world model in entry 1 and its submodels after it.
 - **LIMIT-6.3** Not id's: the mock engine may be given precache lists of more entries than
   its profile's (`PrecacheRoom`), an engine's (ENGT-5.8), so that a map past id's 255 models
-  or sounds is spawned and its precaches counted (BUDGET-2). LIMIT-6.2 then holds with those
+  or sounds is played (NET-6.12), or spawned and its precaches counted (BUDGET-2). LIMIT-6.2 then holds with those
   entries; entry 0 stays the empty string.
 - **LIMIT-6.4** Not id's: the mock engine's light style array may likewise be given more
   entries than `LIMIT_MAX_LIGHTSTYLES`, an engine's (ENGT-5.8); BUILTIN-12.6's range is then

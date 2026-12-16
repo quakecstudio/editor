@@ -1020,7 +1020,7 @@ impl Client {
                 }
                 SVC_SPAWNBASELINE => {
                     let i = r.short();
-                    let baseline = r.baseline(BaselineForm::Id)?;
+                    let baseline = r.baseline(BaselineForm::Id, self.limits.models)?;
                     let slot = usize::try_from(i)
                         .ok()
                         .and_then(|i| self.qw_mut()?.baselines.get_mut(i))

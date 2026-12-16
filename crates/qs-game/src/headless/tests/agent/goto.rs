@@ -15,8 +15,12 @@ use super::{Host, HostSpec, settled_as};
 
 /// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
-/// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
-/// own. `shove` adds its `origin` to the player's velocity, `item_thing` is an item to walk to,
+/// and comes back down, or turns back where a player is in its way (`plat_crush`), as id's
+/// `func_plat` moves (`plats.qc`) with no trigger field of its
+/// own, or, with `spawnflags` 32, when one touches a trigger over the far 32 of its length; with
+/// 16 it is drawn at its bottom and with 64 it waits at its top until `lift_down` puts it at its
+/// bottom or `lift_up` sends it up from there. `shove` adds its `origin` to the player's velocity,
+/// `item_thing` is an item to walk to,
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
 /// and `slab` one 192 thick, the item and the slab with a model so the client is sent them; `pain`
@@ -29,6 +33,7 @@ macro_rules! course_setup {
         concat!(
             $jump,
             "void(entity e, string m) setmodel = #3;
+entity() spawn = #14;
 void(string s) localcmd = #46;
 void(entity e) remove = #15;
 void(float to, float f) WriteByte = #52;
@@ -87,6 +92,18 @@ void() func_train = {
 };
 entity(entity start, .string fld, string match) find = #18;
 .string classname;
+void() lift_down = {
+    local entity lift;
+    lift = find(world, classname, \"func_plat\");
+    lift.state = 0;
+    setorigin(lift, lift.pos2);
+};
+void() plat_go_up;
+void() lift_up = {
+    lift_down();
+    self = find(world, classname, \"func_plat\");
+    plat_go_up();
+};
 void() bridge_in = { setorigin(find(world, classname, \"func_door\"), '0 0 0'); };
 void() boat_on = {
     setorigin(the_player, the_player.origin + '128 0 0');
@@ -144,13 +161,19 @@ void() plat_go_down = {
     self.state = 2;
     self.velocity = '0 0 -128';
     self.think = plat_hit_bottom;
-    self.nextthink = self.ltime + 1;
+    self.nextthink = self.ltime + (self.origin_z - self.pos2_z) / 128;
 };
 void() plat_go_up = {
     self.state = 3;
     self.velocity = '0 0 128';
     self.think = plat_hit_top;
-    self.nextthink = self.ltime + 1;
+    self.nextthink = self.ltime + (self.pos1_z - self.origin_z) / 128;
+};
+void() plat_crush = {
+    if (self.state == 3)
+        plat_go_down();
+    else if (self.state == 2)
+        plat_go_up();
 };
 void() plat_touch = {
     if (other.classname != \"player\")
@@ -158,14 +181,36 @@ void() plat_touch = {
     if (self.state == 0)
         plat_go_up();
 };
+void() far_touch = {
+    if (other.classname == \"player\" && self.enemy.state == 0) {
+        self = self.enemy;
+        plat_go_up();
+    }
+};
 void() func_plat = {
     self.solid = 4;
     self.movetype = 7;
     setmodel(self, self.model);
+    if (self.spawnflags & 16)
+        setorigin(self, self.origin + '0 0 128');
+    self.blocked = plat_crush;
     self.pos1 = self.origin;
     self.pos2 = self.origin - '0 0 128';
     setorigin(self, self.pos2);
-    self.touch = plat_touch;
+    if (self.spawnflags & 64) {
+        self.state = 1;
+        setorigin(self, self.pos1);
+    }
+    if (!(self.spawnflags & 32)) {
+        self.touch = plat_touch;
+        return;
+    }
+    local entity far;
+    far = spawn();
+    far.solid = 1;
+    far.enemy = self;
+    far.touch = far_touch;
+    setsize(far, self.mins + '96 0 -128', self.maxs + '0 0 8');
 };
 "
         )
@@ -1365,6 +1410,28 @@ fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
     }
 }
 
+// spec AGPLAY-4.24: with `foes` `pass` a walk goes on past a monster coming into sight, which
+// ends one without, to its place, and through damage after damage until the player dies, in each
+// game
+#[test]
+fn a_walk_passes_foes_and_goes_through_damage() {
+    for spec in COURSES {
+        let game = spec.game;
+        let pass = json!({ "point": FAR, "foes": "pass" });
+        let mut host = on_course(spec);
+        spawned(&mut host, "monster_thing", PIT);
+        let (ended, _) = walked(&mut host, &pass);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        // It hurts the player again and again, until it dies.
+        let mut host = on_course(spec);
+        spawned(&mut host, "pain", [-128.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &pass);
+        assert_eq!(ended["end"], "death", "{game:?}: {ended}");
+        let hurt = ended["state"]["hurt"].as_array().map_or(0, Vec::len);
+        assert!(hurt > 1, "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
 // distance from where it started, and how far from the place it ended: near once arrived, far
 // once stopped by a monster in the way coming near; one with no route gives none, in each game
@@ -1442,6 +1509,95 @@ fn the_graph_is_made_again_from_the_next_map() {
         host.world.game.set_map_bsp(compiled(game, &no_lift));
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-2.11: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
+// with spawnflags 16, is ridden from there to 128 above, in each game
+#[test]
+fn a_walk_rides_a_lift_drawn_at_its_bottom() {
+    for spec in COURSES {
+        let mut low = course();
+        for entity in &mut low.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                let deck = cuboid([864.0, -128.0, -8.0], [992.0, 128.0, 0.0]);
+                let keys = [("height", "128"), ("spawnflags", "16")];
+                *entity = self::entity("func_plat", &keys, vec![deck]);
+            }
+        }
+        let mut host = on_map(spec, "low", &low);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec BOT-2.13, BOT-4.8: a lift with a trigger of its own, over the far 32 of its 128 alone, as
+// Copper's plats may name one, is ridden from where the player touches that, in each game
+#[test]
+fn a_walk_rides_a_lift_from_its_own_trigger() {
+    for spec in COURSES {
+        let mut far = course();
+        for entity in &mut far.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                entity.set(b"spawnflags", b"32").unwrap();
+            }
+        }
+        let mut host = on_map(spec, "far", &far);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec BOT-2.7: a lift that waits at its top until something fires it is not walked under, so there
+// is no route up by it until it is down, in each game
+#[test]
+fn a_walk_waits_for_a_lift_to_be_fired() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut waits = course();
+        for entity in &mut waits.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                entity.set(b"spawnflags", b"64").unwrap();
+                entity.set(b"targetname", b"lift").unwrap();
+            }
+        }
+        let firer = [("target", "lift"), ("origin", "-400 0 24")];
+        waits.push_entity(entity("misc_firer", &firer, Vec::new()));
+        let mut host = on_map(spec, "waits", &waits);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        spawned(&mut host, "lift_down", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-2.7, BOT-4.9: a lift once fired comes back down by itself, so a walk asked for while it
+// rises, or while it waits at its top, waits clear of it and rides it, in each game
+#[test]
+fn a_walk_waits_for_a_fired_lift_to_come_back() {
+    for spec in COURSES {
+        for risen in [1, 100] {
+            let game = spec.game;
+            let mut waits = course();
+            for entity in &mut waits.entities {
+                if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                    entity.set(b"spawnflags", b"64").unwrap();
+                    entity.set(b"targetname", b"lift").unwrap();
+                }
+            }
+            let firer = [("target", "lift"), ("origin", "-400 0 24")];
+            waits.push_entity(entity("misc_firer", &firer, Vec::new()));
+            let mut host = on_map(spec, "waits", &waits);
+            spawned(&mut host, "lift_up", [0.0; 3]);
+            host.call("advance", &json!({ "frames": risen }));
+            // The way there and the wait take Hexen II's slower player more than a walk's frames.
+            let (mut ended, _) = walked(&mut host, &json!({ "point": FAR }));
+            if ended["end"] == "done" {
+                (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+            }
+            assert_eq!(ended["end"], "arrived", "{game:?}, {risen}: {ended}");
+        }
     }
 }
 

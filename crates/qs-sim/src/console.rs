@@ -33,7 +33,7 @@ use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
-use crate::settings::{QUAKEWORLD_SERVER_SETTINGS, registered_settings};
+use crate::settings::{MAX_EDICTS, QUAKEWORLD_SERVER_SETTINGS, registered_settings};
 use crate::spawn::ParseRules;
 use crate::world::LocalConsole;
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
@@ -55,6 +55,9 @@ pub(crate) enum ConsoleKind {
 }
 /// `SCR_SizeUp_f`'s and `SCR_SizeDown_f`'s step of `viewsize` (VIEW-6.5).
 const VIEWSIZE_STEP: f32 = 10.0;
+/// What `Max_Edicts_f` prints while a map runs (NET-6.12).
+const MAX_EDICTS_LATER: &str =
+    "Changes to max_edicts will not take effect until the next time a map is loaded.\n";
 /// `MAX_ALIAS_NAME` (`WinQuake/cmd.c`).
 const MAX_ALIAS_NAME: usize = 32;
 
@@ -1016,6 +1019,11 @@ impl World {
                 // QW-9.4: `Cvar_Set`, whose overflow the console reports.
                 if let Err(WorldError::Frame(error)) = self.cvar_set(progs, &name, &value) {
                     self.print(format!("{}\n", error.message()));
+                }
+                // NET-6.12: `Max_Edicts_f`, which a set that changes the value calls.
+                if name == MAX_EDICTS && value != text && self.builtins.mock.engine().server_active
+                {
+                    self.print(MAX_EDICTS_LATER);
                 }
             }
         }

@@ -9,7 +9,7 @@ use qs_sim::{Body, GameBody};
 use crate::weapons::{Ammo, Weapons};
 
 /// `SOLID_TRIGGER` (`defs.qc`): an item that lies where it can be picked up.
-const SOLID_TRIGGER: f32 = 1.0;
+pub(crate) const SOLID_TRIGGER: f32 = 1.0;
 /// How far a route's length halves a need (BOT-4.1).
 const HALF_WEIGHT_LENGTH: f32 = 256.0;
 /// What a bot needs a weapon it holds, for its ammunition.
