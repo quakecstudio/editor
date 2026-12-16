@@ -695,6 +695,30 @@ fn a_run_up_given_up_is_not_gone_back_to() {
     assert_eq!(at(125.0), Some((165.0, Leap::Jump)));
 }
 
+// spec BOT-4.8: a walker that has gone back once for a gap and comes to it off the leap's line
+// again, as slid aside by a wall beside its way back, goes back no more: it comes on to the line at
+// the near side and leaps
+#[test]
+fn a_run_up_is_made_once_for_a_gap() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [120.0, 0.0, 24.0]]);
+    walk.advance(&body(2, [0.0, 0.0, 24.0]));
+    let run = |walk: &mut Walk, at: [f32; 3], speed: f32| {
+        let mut me = body(2, at);
+        me.velocity = [speed, 0.0, 0.0];
+        match walk.stride(&me) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    let aside = [-10.0, 20.0, 24.0];
+    assert_eq!(run(&mut walk, aside, 250.0), Some((-64.0, Leap::Run)));
+    let back = [-70.0, 20.0, 24.0];
+    assert_eq!(run(&mut walk, back, 0.0), Some((120.0, Leap::Run)));
+    assert_eq!(run(&mut walk, aside, 250.0), Some((0.0, Leap::Run)));
+    let near = [0.0, 0.0, 24.0];
+    assert_eq!(run(&mut walk, near, 250.0), Some((120.0, Leap::Jump)));
+}
+
 // spec BOT-2.4: the bots' graph takes an entity of a class the playability check does not follow
 // to fire its target once seen, so a route from the start passes a door only it opens
 #[test]

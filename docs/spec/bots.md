@@ -285,7 +285,9 @@ opens them.
   240, over how many times as long a jump (`client.qc`: "`self.velocity_z = self.velocity_z +
   270;`") is in the air to the far side's height as to its own, up to 288. Still on the ground for
   4 strides on its way back, as against a wall behind it, it
-  gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
+  gives the run-up up and runs up from where it stands, and so does one that has gone back for this
+  gap once and comes to it too slow or off the line again, as where a wall beside the way back slid
+  it aside; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
   up from there, once it has come on to the line within 8 at the place before. Such a run-up goes on across the floor there is until it is fast enough, and the
   walker jumps at its end however slow it is, once no floor is within 18 under its feet under its

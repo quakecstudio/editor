@@ -159,9 +159,14 @@ enum Held {
     /// The jump is let go, and the walker goes back from the gap before this place of the
     /// route, to run up to it (BOT-4.8).
     RunUp(usize),
+    /// The walker has gone back once to run up to this place of the route, and runs at it: it goes
+    /// back no second time, as where the way back slides it along a wall off the leap's line
+    /// (BOT-4.8).
+    RanUp(usize),
     /// The walker going back to run up to this place of the route was still, as against a wall
-    /// behind it, or had no floor behind it, or it is on floor the leap there goes over: it runs up
-    /// from where it stands (BOT-4.8).
+    /// behind it, or had no floor behind it, or it is on floor the leap there goes over, or it has
+    /// run up once and is slow or off the line all the same: it runs up from where it stands
+    /// (BOT-4.8).
     RunUpBlocked(usize),
     /// The walker running up from there has come to the end of its floor (BOT-4.8): it leaps
     /// however slow it is.
@@ -282,9 +287,11 @@ impl Walk {
         self.next = 0;
         self.keep_call(time);
         self.held = match self.held {
-            Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
-                Held::Nothing
-            }
+            Held::Nothing
+            | Held::RunUp(_)
+            | Held::RanUp(_)
+            | Held::RunUpBlocked(_)
+            | Held::RunUpSpent(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
     }
@@ -517,7 +524,9 @@ impl Walk {
             self.press_jump(me)
         } else {
             self.held = match self.held {
-                Held::RunUpBlocked(place) | Held::RunUpSpent(place) if place == self.next => {
+                Held::RanUp(place) | Held::RunUpBlocked(place) | Held::RunUpSpent(place)
+                    if place == self.next =>
+                {
                     self.held
                 }
                 Held::Nothing
@@ -525,6 +534,7 @@ impl Walk {
                 | Held::FlownFor(_)
                 | Held::JumpBefore
                 | Held::RunUp(_)
+                | Held::RanUp(_)
                 | Held::RunUpBlocked(_)
                 | Held::RunUpSpent(_) => Held::Nothing,
             };
@@ -607,6 +617,7 @@ impl Walk {
             | Held::JumpFor(_)
             | Held::FlownFor(_)
             | Held::JumpBefore
+            | Held::RanUp(_)
             | Held::RunUpSpent(_) => return Ok(()),
         };
         for &along in looks {
@@ -777,7 +788,8 @@ impl Walk {
 
     /// Where a walker short of speed at `gap` goes back to, to run up to it (BOT-4.8): on its
     /// near side, within a step of its height, on the ground with nothing held, it goes back
-    /// [`RUN_UP`], then runs at it. Still for [`STALL_STRIDES`] strides on the way back, as
+    /// [`RUN_UP`], then runs at it; once for each gap, so one slow or off its line again leaps from
+    /// where it stands. Still for [`STALL_STRIDES`] strides on the way back, as
     /// against a wall behind it, it gives the run-up up and leaps from where it stands.
     fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
         match self.held {
@@ -799,28 +811,44 @@ impl Walk {
             }
             Held::RunUpBlocked(place) if place == self.next => gap.onto_line(),
             Held::RunUpSpent(place) if place == self.next => None,
+            Held::RunUp(place) if place == self.next => {
+                self.held = Held::RanUp(place);
+                None
+            }
             Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
+                self.held = Held::Nothing;
+                None
+            }
+            Held::RanUp(place) if place != self.next => {
                 self.held = Held::Nothing;
                 None
             }
             // On floor the leap goes over, as where it came down on it, it runs on. Lower, as in
             // a trench, it jumps again.
-            Held::Nothing
+            Held::Nothing | Held::RanUp(_)
                 if has_flag(me, FL_ONGROUND) && gap.along > GAP && gap.rise.abs() <= STEP =>
             {
                 self.held = Held::RunUpBlocked(self.next);
                 None
             }
-            Held::Nothing
+            Held::Nothing | Held::RanUp(_)
                 if has_flag(me, FL_ONGROUND)
                     && gap.rise.abs() <= STEP
                     && gap.along >= -REACHED_ACROSS
                     && (gap.speed < gap.needs || gap.aside > WIDE) =>
             {
+                if self.held == Held::RanUp(self.next) {
+                    self.held = Held::RunUpBlocked(self.next);
+                    return gap.onto_line();
+                }
                 self.held = Held::RunUp(self.next);
                 Some(gap.back)
             }
-            Held::Nothing | Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => None,
+            Held::Nothing
+            | Held::RanUp(_)
+            | Held::JumpFor(_)
+            | Held::FlownFor(_)
+            | Held::JumpBefore => None,
         }
     }
 
@@ -841,7 +869,7 @@ impl Walk {
                 self.held = Held::JumpFor(self.next);
                 Leap::Jump
             }
-            Held::RunUpBlocked(place) | Held::RunUpSpent(place)
+            Held::RanUp(place) | Held::RunUpBlocked(place) | Held::RunUpSpent(place)
                 if place == self.next && grounded =>
             {
                 self.held = Held::JumpFor(place);
@@ -852,6 +880,7 @@ impl Walk {
             | Held::FlownFor(_)
             | Held::JumpBefore
             | Held::RunUp(_)
+            | Held::RanUp(_)
             | Held::RunUpBlocked(_)
             | Held::RunUpSpent(_) => {
                 self.held = Held::Nothing;
