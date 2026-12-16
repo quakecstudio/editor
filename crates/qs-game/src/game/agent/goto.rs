@@ -37,7 +37,7 @@ const LANDING_DEPTH: f32 = 4096.0;
 /// (AGPLAY-4.9).
 const PLACE_REACH: f32 = 64.0;
 
-/// How slow across a player come to its place is let go, and for how many seconds at most it
+/// How slow across a player is let go at a walk's end, and for how many seconds at most it
 /// stops, `AGPLAY_STOPPED` and `AGPLAY_STOP_MOST` (AGPLAY-4.23).
 const STOPPED: f32 = 100.0;
 const STOP_MOST: f64 = 0.25;
@@ -222,9 +222,9 @@ pub(super) struct Walking {
     length: f32,
     straight: f32,
     /// The end that held while the player was in the air, which ends the walk once it lands
-    /// (AGPLAY-4.14), or `Arrived` while the player stops there (AGPLAY-4.23).
+    /// (AGPLAY-4.14), and once it stands still (AGPLAY-4.23).
     held: Option<WalkEnd>,
-    /// Since when the player has been stopping at its place (AGPLAY-4.23).
+    /// Since when the player has been stopping, its walk at an end (AGPLAY-4.23).
     stopping: Option<f64>,
     /// The run at the edict gone to, once the walk has come to it (AGPLAY-4.10).
     press: Option<Press>,
@@ -271,8 +271,7 @@ impl Walking {
         }
     }
 
-    /// Whether the walk, come to its place, goes on while `me`, on the ground, stops there
-    /// at `time` (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
+    /// Whether the walk, come to an end, goes on while `me`, on the ground, stops at `time` (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
     fn stops(&mut self, time: f64, me: &Body) -> bool {
         let [x, y, _] = me.velocity;
         let since = *self.stopping.get_or_insert(time);
@@ -808,8 +807,8 @@ impl Game {
 
     /// The end a walk ends with after a frame (AGPLAY-4.14): `ended`, the end that holds now,
     /// kept while the player is in the air, neither on the ground nor in water, and the first
-    /// kept once it lands; a level loaded ends it at once, and `arrived` is kept while the player
-    /// stops (AGPLAY-4.23).
+    /// kept once it lands, and while the player stops (AGPLAY-4.23); a level loaded ends it at
+    /// once.
     fn landed_end(&mut self, progs: &Progs<'_>, ended: Option<WalkEnd>) -> Option<WalkEnd> {
         if ended == Some(WalkEnd::LevelChange) {
             return ended;
@@ -826,7 +825,7 @@ impl Game {
         }
         let end = walking.held.take().or(ended);
         // AGPLAY-4.23.
-        if end == Some(WalkEnd::Arrived)
+        if end.is_some()
             && bodies
                 .iter()
                 .find(|body| body.number == CLIENT_EDICT)
@@ -939,7 +938,7 @@ impl Game {
         let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
-        // AGPLAY-4.23: come to its place, the player runs back against its speed.
+        // AGPLAY-4.23: at the walk's end the player runs back against its speed.
         if walking.stopping.is_some() {
             let [x, y, _] = me.velocity;
             self.agent.turn = Some(ViewTurn::To([0.0, y.atan2(x).to_degrees()]));

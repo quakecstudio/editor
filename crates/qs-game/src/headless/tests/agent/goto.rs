@@ -1282,6 +1282,8 @@ fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
     // How far a walk goes in two frames, at 320 units a second and 72 frames a second:
     // QuakeWorld's server sends its client a foe's place every other frame or so.
     const FRAME_STRIDE: f64 = 10.0;
+    // AGPLAY-4.23: how far it then goes while it stops.
+    const STOPPING: f64 = 24.0;
     for spec in COURSES {
         let mut host = on_course(spec);
         let foe = spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
@@ -1293,7 +1295,7 @@ fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
         assert_eq!(ended["end"], "foe", "{:?}: {ended}", spec.game);
         let near = foes[0]["distance"].as_f64().unwrap();
         assert!(
-            (KNOWN_FOE_NEAR - FRAME_STRIDE..=KNOWN_FOE_NEAR).contains(&near),
+            (KNOWN_FOE_NEAR - FRAME_STRIDE - STOPPING..=KNOWN_FOE_NEAR).contains(&near),
             "{:?}: {ended}",
             spec.game
         );
@@ -1426,7 +1428,7 @@ fn a_walk_waiting_for_its_graph_follows_the_level() {
 
 // spec AGPLAY-4.23: a player come to its place at a run is slower than 100 as the walk ends
 // `arrived`, facing the way it ran, and slides less than a pace on; with the walk's last frame
-// while it stops, the walk ends `arrived` too, in each game
+// while it stops, the walk ends `arrived` too, and a walk a foe ends stops the same, in each game
 #[test]
 fn a_walk_stops_where_it_arrives() {
     for spec in COURSES {
@@ -1452,6 +1454,13 @@ fn a_walk_stops_where_it_arrives() {
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let [x, y, _] = cut.vector("velocity");
         assert!(x.hypot(y) >= 100.0, "{game:?}: {x} {y}");
+
+        let mut host = on_course(spec);
+        spawned(&mut host, "monster_thing", [224.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        let [x, y, _] = host.vector("velocity");
+        assert!(x.hypot(y) < 100.0, "{game:?}: {x} {y}");
     }
 }
 
