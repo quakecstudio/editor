@@ -6631,3 +6631,49 @@ groups:
     - The test passes after the fix
     verify:
     - The regression test runs in cargo xtask ci
+  - key: L-211
+    title: The state digest gives the sounds the player hears
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:feature
+    size: M
+    reqs:
+    - AGT-11
+    depends:
+    - L-203
+    summary: |
+      Asked for by Justin on 2026-12-15. An agent playing by discovery reads what the player sees, the lines the player reads (`heard`, AGPLAY-2.12) and the hits the player takes (`hurt`, AGPLAY-2.14), but none of the sounds the player's client plays. A player hears a monster's wake-up sound, its footsteps and its attacks behind them and turns toward them; an agent finds out only when it is hit. In the 2026-12-14 play test round an ogre behind the player killed it unanswered.
+
+      Monsters do not hear in Quake: id's `FindTarget` (`ai.qc`) wakes a monster on `checkclient`'s PVS test, sight, range and facing, and `show_hostile`, which `W_Attack` sets as the player fires, lets a monster near the player notice it from behind. That runs as the game's own QuakeC and needs nothing here. What is missing is the player hearing the monsters.
+
+      Checked: the player's client already reads each `svc_sound` as `Event::Sound` (`crates/qs-client/src/client.rs`, `SoundStart`: entity, channel, sound, origin, volume, attenuation), beside the lines it records for `heard`; `qs-sound` already ports `SND_Spatialize` (SND-3.2), the left and right volumes a sound is heard at.
+    deliverable:
+    - 'the state digest has `sounds`: the sounds the player''s client started since the last digest, oldest first, of the last ones it kept, each with its name, the edict it came from when one did, its origin, its distance from the player, and the left and right volume the player hears it at, as `SND_Spatialize` gives them (SND-3.2); a sound the player cannot hear, both volumes 0, is not listed; static and ambient sounds are not listed'
+    - 'spec AGPLAY-2 statements in docs/spec/agent-play.md, the bridge''s state schema, qs-client and qs-game'
+    acceptance:
+    - 'A qs-game test in Quake, QuakeWorld and Hexen II: a monster''s sound started behind the player is listed once, in the first digest after it, with its edict, its origin and the louder side the one it is on; a sound too far to hear is not listed'
+    - 'A new level keeps the sounds and their count, as `heard` does (AGPLAY-2.12)'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game
+  - key: L-212
+    title: A walk or an act ends on a foe's sound the player hears
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:feature
+    size: S
+    reqs:
+    - AGT-11
+    depends:
+    - L-211
+    summary: |
+      Asked for by Justin on 2026-12-15, after L-211. With the sounds the player hears in the state digest, a walk or an act still runs on while a monster out of sight wakes or attacks behind the player, until it is hit. A player stops and turns when they hear one.
+    deliverable:
+    - '`advance`''s `until` takes `sound`: it holds after a frame in which the player''s client started a sound the player hears (a volume above 0) from an edict that is a foe as AGPLAY-5.5 counts one; spec AGPLAY-3'
+    - 'a walk (`goto`) ends `sound` on such a sound from a foe it does not see, kept in the air as AGPLAY-4.14 keeps an end; spec AGPLAY-4'
+    - 'the bridge''s schemas, the `game.act` and `game.goto` descriptions, docs/agents/play-testing.md'
+    acceptance:
+    - 'qs-game tests in Quake, QuakeWorld and Hexen II: an `advance` with `until` `sound` ends on the frame a monster behind the player makes its sight sound; a walk ends `sound` the same way; a sound from the player''s own weapon or a door ends neither'
+    verify:
+    - cargo nextest run -p qs-game
