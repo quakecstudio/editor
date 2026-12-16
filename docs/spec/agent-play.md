@@ -491,6 +491,12 @@ through each game's own client and networking; it never moves the player itself.
   goes round or remembers (AGPLAY-4.8). A frame that stops (AGPLAY-1.6) ends it at once as before. A walk that ends with
   the player falling leaves it to land wherever its leap carries it, and the next walk to start
   from a place it was never at.
+- **AGPLAY-4.23** A walk that would end `arrived` with the player on the ground running across at
+  `AGPLAY_STOPPED` or faster goes on until it is slower, for `AGPLAY_STOP_MOST` seconds at most, and
+  ends `arrived` then, or after its last frame: its view faces the way it moves, and it holds `back`
+  and `speed`. While it stops no other end is looked for, as in AGPLAY-4.14. A player let go at a
+  full run, 320, slides about 70 units on, off the ledge it was to stand on; stopped so it goes
+  about 15.
 - **AGPLAY-4.15** A walk asked for while the player is in the air, neither on the ground nor in
   water, starts its route (AGPLAY-4.9) from the graph's place nearest where the player will
   land: the point where it stands moved down by how far a line traced straight down from its
@@ -526,6 +532,8 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_PRESS_LEAST` | 0.1 | this design: the seconds a move made takes to reach the server and run, so a player already against a button presses it |
 | `AGPLAY_PRESS_MOST` | 1 | this design: the seconds in which a running player crosses `AGPLAY_PLACE_REACH` several times over, so one that is not stopped by then is held off by something else |
 | `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
+| `AGPLAY_STOPPED` | 100 | `sv_stopspeed` (`sv_user.c`: `{"sv_stopspeed","100"}`), below which `SV_UserFriction` takes a fixed 400 a second off, which stops a player within 13 units |
+| `AGPLAY_STOP_MOST` | 0.25 | this design: twice as long as a player at 320 takes to stop, so one that a push or a slope keeps moving is let go |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

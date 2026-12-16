@@ -37,6 +37,11 @@ const LANDING_DEPTH: f32 = 4096.0;
 /// (AGPLAY-4.9).
 const PLACE_REACH: f32 = 64.0;
 
+/// How slow across a player come to its place is let go, and for how many seconds at most it
+/// stops, `AGPLAY_STOPPED` and `AGPLAY_STOP_MOST` (AGPLAY-4.23).
+const STOPPED: f32 = 100.0;
+const STOP_MOST: f64 = 0.25;
+
 /// How far each way from where a walk was stuck on the world a move of the graph passes to be
 /// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.21): half a player's width.
 const STUCK_REACH: f32 = 16.0;
@@ -217,8 +222,10 @@ pub(super) struct Walking {
     length: f32,
     straight: f32,
     /// The end that held while the player was in the air, which ends the walk once it lands
-    /// (AGPLAY-4.14).
+    /// (AGPLAY-4.14), or `Arrived` while the player stops there (AGPLAY-4.23).
     held: Option<WalkEnd>,
+    /// Since when the player has been stopping at its place (AGPLAY-4.23).
+    stopping: Option<f64>,
     /// The run at the edict gone to, once the walk has come to it (AGPLAY-4.10).
     press: Option<Press>,
 }
@@ -259,8 +266,17 @@ impl Walking {
             length,
             straight: to.distance(from),
             held: None,
+            stopping: None,
             press: None,
         }
+    }
+
+    /// Whether the walk, come to its place, goes on while `me`, on the ground, stops there
+    /// at `time` (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
+    fn stops(&mut self, time: f64, me: &Body) -> bool {
+        let [x, y, _] = me.velocity;
+        let since = *self.stopping.get_or_insert(time);
+        x.hypot(y) >= STOPPED && time - since < STOP_MOST
     }
 
     /// The edict of `bodies` the walk goes to, when it stops a player and is not over or under
@@ -792,12 +808,15 @@ impl Game {
 
     /// The end a walk ends with after a frame (AGPLAY-4.14): `ended`, the end that holds now,
     /// kept while the player is in the air, neither on the ground nor in water, and the first
-    /// kept once it lands; a level loaded ends it at once.
+    /// kept once it lands; a level loaded ends it at once, and `arrived` is kept while the player
+    /// stops (AGPLAY-4.23).
     fn landed_end(&mut self, progs: &Progs<'_>, ended: Option<WalkEnd>) -> Option<WalkEnd> {
         if ended == Some(WalkEnd::LevelChange) {
             return ended;
         }
         let in_air = self.in_air(progs, CLIENT_EDICT);
+        let bodies = self.world.bodies(progs);
+        let time = self.world.time();
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         if in_air {
             if let Some(end) = ended {
@@ -805,7 +824,18 @@ impl Game {
             }
             return None;
         }
-        walking.held.take().or(ended)
+        let end = walking.held.take().or(ended);
+        // AGPLAY-4.23.
+        if end == Some(WalkEnd::Arrived)
+            && bodies
+                .iter()
+                .find(|body| body.number == CLIENT_EDICT)
+                .is_some_and(|me| walking.stops(time, me))
+        {
+            walking.held = end;
+            return None;
+        }
+        end
     }
 
     /// The walk going on, if the advance is one.
@@ -909,6 +939,14 @@ impl Game {
         let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
+        // AGPLAY-4.23: come to its place, the player runs back against its speed.
+        if walking.stopping.is_some() {
+            let [x, y, _] = me.velocity;
+            self.agent.turn = Some(ViewTurn::To([0.0, y.atan2(x).to_degrees()]));
+            held.insert(PlayerButton::Back);
+            held.insert(PlayerButton::Speed);
+            return held;
+        }
         // AGPLAY-4.10: come to an edict that stops it, the player runs at it.
         if walking.press.is_some() {
             if let Some((_, at, _)) = walking.ahead(me, &bodies) {

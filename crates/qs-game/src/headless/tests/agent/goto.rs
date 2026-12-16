@@ -1424,6 +1424,37 @@ fn a_walk_waiting_for_its_graph_follows_the_level() {
     }
 }
 
+// spec AGPLAY-4.23: a player come to its place at a run is slower than 100 as the walk ends
+// `arrived`, facing the way it ran, and slides less than a pace on; with the walk's last frame
+// while it stops, the walk ends `arrived` too, in each game
+#[test]
+fn a_walk_stops_where_it_arrives() {
+    for spec in COURSES {
+        let game = spec.game;
+        let walk = |frames: u64| {
+            let mut host = on_map(spec, "halves", &halves());
+            let params = json!({ "point": [-128.0, 0.0, 24.0], "frames": frames });
+            let (ended, _) = walked(&mut host, &params);
+            (host, ended)
+        };
+        let (mut host, ended) = walk(720);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, y, _] = host.vector("velocity");
+        assert!(x.hypot(y) < 100.0, "{game:?}: {x} {y}");
+        let yaw = host.vector("v_angle")[1];
+        assert!(yaw.abs() < 2.0, "{game:?}: it faces {yaw}");
+        let at = host.origin();
+        host.call("advance", &json!({ "frames": 36 }));
+        assert!(distance(at, host.origin()) < 16.0, "{game:?}: it slid on");
+
+        let frames = ended["frames"].as_u64().unwrap();
+        let (cut, ended) = walk(frames - 1);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, y, _] = cut.vector("velocity");
+        assert!(x.hypot(y) >= 100.0, "{game:?}: {x} {y}");
+    }
+}
+
 // spec AGPLAY-4.16, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
 // runs no frame and lets go the buttons held before it, in each game
 #[test]
