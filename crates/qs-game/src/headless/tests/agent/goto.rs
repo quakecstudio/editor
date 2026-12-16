@@ -910,6 +910,41 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
     }
 }
 
+// spec AGPLAY-4.9, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
+// away, and over the bridge once it is in, in each game
+#[test]
+fn a_walk_goes_round_a_bridge_that_is_away() {
+    let deck = cuboid([0.0, -128.0, -16.0], [256.0, -32.0, 0.0]);
+    let door = [
+        ("targetname", "bridge"),
+        ("spawnflags", "1"),
+        ("angle", "-2"),
+        ("lip", "-48"),
+        ("wait", "-1"),
+    ];
+    let button = cuboid([-500.0, 120.0, 0.0], [-480.0, 128.0, 40.0]);
+    let ledge = cuboid([0.0, 64.0, -16.0], [256.0, 128.0, 0.0]);
+    let over = vec![
+        entity("func_group", &[], vec![ledge]),
+        entity("func_door", &door, vec![deck]),
+        entity("func_button", &[("target", "bridge")], vec![button]),
+    ];
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "round", &pool(over.clone()));
+        for (to, ledge) in [([320.0, -96.0, 24.0], true), ([-64.0, -96.0, 24.0], false)] {
+            let (ended, track) = walked(&mut host, &json!({ "point": to }));
+            assert_eq!(ended["end"], "arrived", "{game:?}, {to:?}: {ended}");
+            // Over the middle of the pit.
+            let over = track.iter().find(|(at, _)| (at[0] - 128.0).abs() < 24.0);
+            let ([_, y, z], _) = over.unwrap();
+            assert_eq!(*y > 48.0, ledge, "{game:?}, {to:?}: {y}");
+            assert!(*z > 0.0, "{game:?}, {to:?}: {z}");
+            spawned(&mut host, "bridge_in", [0.0; 3]);
+        }
+    }
+}
+
 // spec BOT-2.7, AGPLAY-4.9: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
