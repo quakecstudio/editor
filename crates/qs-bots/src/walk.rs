@@ -734,7 +734,8 @@ impl Walk {
     }
 
     /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on
-    /// the ground out of the water for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as many.
+    /// the ground out of the water for [`STALL_STRIDES`] strides, [`SIDESTEP`] to one side for as
+    /// many.
     fn aside(&mut self, me: &Body) -> f32 {
         let still = Self::still(me);
         let (stall, turn) = match self.stall {
@@ -937,7 +938,8 @@ impl Fall {
     }
 
     /// The yaw back along the move when the walker comes down over the floor by more than an
-    /// [`AIR_BRAKE`] takes off that once it is done, so it comes down on it, nor short of the place.
+    /// [`AIR_BRAKE`] takes off that once it is done, so it comes down on it, nor short of the
+    /// place.
     fn braked(&self) -> Option<f32> {
         let left = (self.time - BRAKE_TIME).max(0.0);
         (self.over > AIR_BRAKE * left).then_some(self.line + HALF_TURN)

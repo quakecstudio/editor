@@ -195,8 +195,8 @@ impl Game {
         )
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the last
-    /// frame's messages, listing the entities it was sent within `radius` of the player.
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the
+    /// last frame's messages, listing the entities it was sent within `radius` of the player.
     pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
         let status = self.player_status(client);
         let level = json!({

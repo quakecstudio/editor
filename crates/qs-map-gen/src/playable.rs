@@ -1137,8 +1137,8 @@ pub struct Ground<'a> {
     wanted: Vec<Wanted>,
     /// The entities not judged, by place in the lump, with their classnames.
     unjudged: Vec<(usize, String)>,
-    /// What each entity not judged that names a `target` or a `killtarget` fires, as though it fired
-    /// once a player sees it; kept apart until [`Ground::fire_unjudged`].
+    /// What each entity not judged that names a `target` or a `killtarget` fires, as though it
+    /// fired once a player sees it; kept apart until [`Ground::fire_unjudged`].
     unjudged_firings: Vec<Firing>,
 }
 
@@ -2228,9 +2228,9 @@ impl<'a> Ground<'a> {
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
     /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are
     /// at most [`LEAP`] less the box's width apart, and not more than [`LEAP`] below; none for the
-    /// generator's moves, which take no jump. It lands only past what a walker along `step` does not pass,
-    /// a gap, a ledge or a wall, up to the first ground past it about as high as it began or
-    /// higher, and in a liquid or on ground below before that: over level ground a player runs,
+    /// generator's moves, which take no jump. It lands only past what a walker along `step` does
+    /// not pass, a gap, a ledge or a wall, up to the first ground past it about as high as it began
+    /// or higher, and in a liquid or on ground below before that: over level ground a player runs,
     /// and a jump there would carry it on past the place it is for.
     fn leaps(&self, held: Held, at: [f32; 3], [dx, dy]: [f32; 2]) -> Vec<Landing> {
         let mut landed = Vec::new();

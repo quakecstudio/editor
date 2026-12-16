@@ -1280,6 +1280,47 @@ fn a_gap_is_leapt_clear_of_a_corner() {
     assert_eq!(leapt_at(20.0, 40.0), (0.0, 0.0), "no other way");
 }
 
+// spec BOT-2.4: a leap scrapes by a pillar its box passes by less than 8, to either side and
+// whichever way it goes; not by one farther off, one it takes off against, or on a move no leap
+// is as short as
+#[test]
+fn a_leap_scrapes_by_what_it_passes_closely() {
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([-10.0, -10.0, 0.0], [10.0, 10.0, HIGH]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let scrapes = |from: [f32; 2], to: [f32; 2]| {
+        let standing = |[x, y]: [f32; 2]| [x, y, 24.0];
+        ground.scrapes(Held::default(), standing(from), standing(to))
+    };
+    // The pillar's side is 10 from the middle and the player's 16 from its own: 26.
+    for (beside, met) in [(30.0, true), (36.0, false)] {
+        for side in [beside, -beside] {
+            for way in [80.0, -80.0] {
+                assert_eq!(scrapes([-way, side], [way, side]), met, "{side}, {way}");
+                assert_eq!(scrapes([side, -way], [side, way]), met, "{side}, {way}");
+            }
+        }
+    }
+    // Along a slanting line, which the same holds of beside the pillar.
+    for (beside, met) in [(30.0, true), (42.0, false)] {
+        for lean in [10.0, -10.0] {
+            let (from, to) = (beside - lean, beside + lean);
+            assert_eq!(scrapes([-80.0, from], [80.0, to]), met, "{beside}, {lean}");
+            assert_eq!(scrapes([from, -80.0], [to, 80.0]), met, "{beside}, {lean}");
+        }
+    }
+    assert!(!scrapes([-24.0, 30.0], [80.0, 30.0]), "off against it");
+    assert!(!scrapes([-36.0, 30.0], [4.0, 30.0]), "no leap");
+}
+
 // spec BOT-2.4: a gap is leapt onto a higher far side only as wide as a jump still clears onto it
 #[test]
 fn a_gap_is_leapt_onto_higher_ground_when_narrower() {

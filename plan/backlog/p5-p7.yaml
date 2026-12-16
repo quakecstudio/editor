@@ -6782,3 +6782,45 @@ groups:
     verify:
     - cargo nextest run -p qs-bots -p qs-game
     - The regression test runs in cargo xtask ci
+  - key: L-218
+    title: A jump made as the walker leaves the water falls short of its ledge
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on lq_e0m1, finding 25 of docs/play-tests/2026-12-15.md. A `goto` from the water at the level's start to (416, 2272, 24) climbed onto the bank at (293, 2265, -8) and jumped for the ledge across a gap at 51 units a second, from almost a standstill. It fell short, and the walk ended `stuck`; the same `goto` asked again arrived. The run-up of BOT-4.8 (`Walk::run_up` in `crates/qs-bots/src/walk.rs`) is made for a leap, not for the jump up onto a ledge (BOT-4.7).
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch fix/1412-walks-as-the-level-is at 390cb9de3, the game in the headless preview host over MCP; LibreQuake lite with its own codebase built with our compiler, map lq_e0m1
+    deliverable:
+    - 'a jump up onto a ledge with a gap before it is made with the speed the gap needs, in `crates/qs-bots/src/walk.rs`; BOT-4.7 or BOT-4.8 in docs/spec/bots.md'
+    acceptance:
+    - 'A test: a walker that climbs out of water onto a bank 32 wide lands on a ledge across a gap at its first jump; it fails before the fix'
+    - 'The jumps the tests of BOT-4.7 and BOT-4.8 pin are unchanged'
+    verify:
+    - 'cargo nextest run -p qs-bots -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-219
+    title: The top of a button is no floor in the walkable graph
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-15 play test round on lq_e0m1, finding 27 of docs/play-tests/2026-12-15.md. A block in the slime at (392, -672, -288) is a `func_button` that sinks as it is stood on and opens a door; a player jumps onto it to reach the gold key at (160, -672, -244). `goto` the block's top, the ledge past it and the key had `no_route` with `wading` `dry`, as the graph (`crates/qs-map-gen/src/playable.rs`) reads a button only for what it fires, never as something to stand on, so `map.playability` and bots do not cross there either.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch fix/1412-walks-as-the-level-is at 5cd50eb37, the game in the headless preview host over MCP; LibreQuake lite with its own codebase built with our compiler, map lq_e0m1
+    deliverable:
+    - 'a `func_button` bears a player where it stands before it is pressed and where pressing takes it, in `crates/qs-map-gen/src/playable.rs`; BOT-2.7 in docs/spec/bots.md'
+    acceptance:
+    - 'A test: a pit too wide to leap, with a button in it to step on, is crossed over the button; it fails before the fix'
+    - 'A button in a wall is pressed as before, and no route goes through one'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-bots -p qs-game'
+    - 'The regression test runs in cargo xtask ci'
