@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
-    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, Place, PlayerInput,
-    Until, Wading, is_flagged, read_frame, write_frame,
+    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Foes, Id, Message, Place,
+    PlayerInput, Until, Wading, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -798,7 +798,7 @@ impl Client {
     }
 
     /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`,
-    /// wading as `wading` lets it, for at most `frames` host frames, the host's own most when
+    /// wading as `wading` lets it and meeting foes as `foes` says, for at most `frames` host frames, the host's own most when
     /// `None`; the frames run, how the walk ended, the server's time and the state digest.
     ///
     /// # Errors
@@ -809,6 +809,7 @@ impl Client {
         to: Place,
         frames: Option<u32>,
         wading: Wading,
+        foes: Foes,
     ) -> Result<Value, ClientError> {
         let mut params = serde_json::to_value(to).map_err(|_| ClientError::Unreadable("to"))?;
         if let Some(object) = params.as_object_mut() {
@@ -819,6 +820,12 @@ impl Client {
                 Wading::Through => {}
                 Wading::Dry => {
                     object.insert("wading".to_owned(), json!(wading));
+                }
+            }
+            match foes {
+                Foes::Stop => {}
+                Foes::Pass => {
+                    object.insert("foes".to_owned(), json!(foes));
                 }
             }
         }

@@ -12,7 +12,7 @@ use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
 use qs_bots::{Avoid, Leap, Place, Progress, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
-    self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
+    self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, QcValue};
@@ -118,6 +118,8 @@ pub(super) struct Routing {
     to: Goal,
     /// Whether the route may go through slime and lava (AGPLAY-4.11).
     wading: Wading,
+    /// Whether it goes on past the foes it meets (AGPLAY-4.24).
+    foes: Foes,
     asked: u32,
     /// The levels loaded when it was asked for (AGPLAY-3.3).
     levels: u32,
@@ -214,6 +216,8 @@ impl Goal {
 pub(super) struct Walking {
     route: Walk,
     to: Goal,
+    /// Whether it goes on past the foes it meets (AGPLAY-4.24).
+    foes: Foes,
     /// The foes in the player's sight after the last frame checked, `None` before the first
     /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
     in_sight: Option<Vec<usize>>,
@@ -262,6 +266,7 @@ impl Walking {
         Self {
             route,
             to,
+            foes: Foes::Stop,
             in_sight: None,
             length,
             straight: to.distance(from),
@@ -269,6 +274,12 @@ impl Walking {
             stopping: None,
             press: None,
         }
+    }
+
+    /// The walk doing as `foes` says about the foes it meets (AGPLAY-4.24).
+    pub(super) fn meeting(mut self, foes: Foes) -> Self {
+        self.foes = foes;
+        self
     }
 
     /// Whether the walk, come to an end, goes on while `me`, on the ground, stops at `time`
@@ -515,6 +526,12 @@ impl Game {
                 Err(_) => return Err(refused("wading is through or dry")),
             },
         };
+        let foes = match params.get("foes") {
+            None | Some(Value::Null) => Foes::Stop,
+            Some(foes) => {
+                serde_json::from_value(foes.clone()).map_err(|_| refused("foes is stop or pass"))?
+            }
+        };
         // A graph made since the last frame is taken first, so it is not made twice.
         match (self.take_bot_graph(), self.bots.graph().is_some()) {
             (GraphMaking::Busy, _) | (GraphMaking::Idle | GraphMaking::Failed, true) => {}
@@ -542,6 +559,7 @@ impl Game {
             id: id.clone(),
             to,
             wading,
+            foes,
             asked,
             levels: self.agent.levels,
         });
@@ -697,9 +715,9 @@ impl Game {
             ran: 0,
             checked: 0,
             until: Vec::new(),
-            walk: player
-                .as_ref()
-                .map(|me| Walking::new(me.origin, route.points(), routing.to, walk)),
+            walk: player.as_ref().map(|me| {
+                Walking::new(me.origin, route.points(), routing.to, walk).meeting(routing.foes)
+            }),
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
@@ -867,22 +885,16 @@ impl Game {
         self.agent.advance.as_mut()?.walk.as_mut()
     }
 
-    /// Which of AGPLAY-4.10's ends holds now, in its order.
-    fn walk_ended(&mut self, progs: &Progs<'_>, client: &Client) -> Option<WalkEnd> {
-        let seen = self.agent.seen;
-        if self.agent.levels != seen.levels {
-            return Some(WalkEnd::LevelChange);
-        }
-        // AGPLAY-4.14: with an end kept, no other is looked for, nor what one changes made.
-        if self.walking().is_some_and(|walking| walking.held.is_some()) {
-            return None;
-        }
-        if client.damage_read() != seen.damage {
-            return Some(WalkEnd::Damage);
-        }
-        let bodies = self.world.bodies(progs);
-        let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
-        let seen = self.foes_in_sight(progs, client, me, &bodies);
+    /// The end a foe met makes (AGPLAY-4.10, AGPLAY-4.20): one come into `me`'s sight, or heard
+    /// and not seen.
+    fn walk_met(
+        &mut self,
+        progs: &Progs<'_>,
+        client: &Client,
+        me: &Body,
+        bodies: &[Body],
+    ) -> Option<WalkEnd> {
+        let seen = self.foes_in_sight(progs, client, me, bodies);
         let heard = self.foes_heard(progs, client);
         let (listed, told) = (&self.agent.listed, &self.agent.heard);
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
@@ -916,7 +928,34 @@ impl Game {
             }
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),
         }
+        None
+    }
+
+    /// Which of AGPLAY-4.10's ends holds now, in its order.
+    fn walk_ended(&mut self, progs: &Progs<'_>, client: &Client) -> Option<WalkEnd> {
+        let seen = self.agent.seen;
+        if self.agent.levels != seen.levels {
+            return Some(WalkEnd::LevelChange);
+        }
+        // AGPLAY-4.14: with an end kept, no other is looked for, nor what one changes made.
+        if self.walking().is_some_and(|walking| walking.held.is_some()) {
+            return None;
+        }
+        let bodies = self.world.bodies(progs);
+        let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
+        match self.walking()?.foes {
+            Foes::Stop => {
+                if client.damage_read() != seen.damage {
+                    return Some(WalkEnd::Damage);
+                }
+                if let Some(met) = self.walk_met(progs, client, me, &bodies) {
+                    return Some(met);
+                }
+            }
+            Foes::Pass => {}
+        }
         let time = self.world.time();
+        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         walking.route.advance(me);
         if walking.press.is_some() || walking.route.is_done() || walking.to.touched_by(me) {
             if walking.presses(time, me, &bodies) {

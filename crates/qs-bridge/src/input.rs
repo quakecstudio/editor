@@ -155,6 +155,17 @@ pub enum Wading {
     Dry,
 }
 
+/// What a walk does about the foes it meets (AGPLAY-4.24): `goto`'s `foes`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Foes {
+    /// Ends as one comes into sight or is heard, and at damage.
+    #[default]
+    Stop,
+    /// Runs on past them, and through damage.
+    Pass,
+}
+
 /// The value `field` waits for a field to hold (AGPLAY-3.4).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]

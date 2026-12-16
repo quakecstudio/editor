@@ -1367,6 +1367,28 @@ fn a_foe_in_sight_at_the_start_ends_a_walk_only_once_near() {
     }
 }
 
+// spec AGPLAY-4.24: with `foes` `pass` a walk goes on past a monster coming into sight, which
+// ends one without, to its place, and through damage after damage until the player dies, in each
+// game
+#[test]
+fn a_walk_passes_foes_and_goes_through_damage() {
+    for spec in COURSES {
+        let game = spec.game;
+        let pass = json!({ "point": FAR, "foes": "pass" });
+        let mut host = on_course(spec);
+        spawned(&mut host, "monster_thing", PIT);
+        let (ended, _) = walked(&mut host, &pass);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        // It hurts the player again and again, until it dies.
+        let mut host = on_course(spec);
+        spawned(&mut host, "pain", [-128.0, 0.0, 24.0]);
+        let (ended, _) = walked(&mut host, &pass);
+        assert_eq!(ended["end"], "death", "{game:?}: {ended}");
+        let hurt = ended["state"]["hurt"].as_array().map_or(0, Vec::len);
+        assert!(hurt > 1, "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
 // distance from where it started, and how far from the place it ended: near once arrived, far
 // once stopped by a monster in the way coming near; one with no route gives none, in each game

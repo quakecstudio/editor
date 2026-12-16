@@ -47,7 +47,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, death when the player died or level_end when the level's end showed, the buttons let go, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
-| [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
+| [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
 | [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius that the player could see, nearest first, each with its edict, classname, health, origin, model and distance, and, for what takes damage, whether a shot from the gun reaches it and the turn that aims the gun at it; the sounds the player heard since the last answer, each with the edict it came from, where, how far and how loud on the left and the right; and what the player sees, to explore by: the places of the level's routes in sight within the radius, one to each cube of 128 units, each visited or not and whether it is in slime or lava, and the teleport, lava, slime and water surfaces in sight, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
@@ -1977,7 +1977,7 @@ Parameters:
 
 ## `game.goto`
 
-Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended.
+Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended.
 
 Needs the game running: press Play (preview.play).
 
@@ -1991,6 +1991,21 @@ Parameters:
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "Foes": {
+      "description": "What a walk does about the foes it meets (AGPLAY-4.24): `goto`'s `foes`.",
+      "oneOf": [
+        {
+          "const": "stop",
+          "description": "Ends as one comes into sight or is heard, and at damage.",
+          "type": "string"
+        },
+        {
+          "const": "pass",
+          "description": "Runs on past them, and through damage.",
+          "type": "string"
+        }
+      ]
     },
     "Wading": {
       "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.11): `goto`'s `wading`.",
@@ -2023,6 +2038,11 @@ Parameters:
       ],
       "default": null,
       "description": "The edict to walk to, where a player stands on it, one `game.state` has listed on the\nlevel; give this or `point`, which is walked to when absent."
+    },
+    "foes": {
+      "$ref": "#/$defs/Foes",
+      "default": "stop",
+      "description": "What the walk does about the foes it meets: `stop` (the default), ending at `foe`,\n`sound` and `damage`, or `pass`, running on past them and through damage."
     },
     "frames": {
       "default": null,

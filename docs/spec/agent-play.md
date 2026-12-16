@@ -473,6 +473,12 @@ through each game's own client and networking; it never moves the player itself.
   place reached only through one has no route (`no_route`, AGPLAY-4.9); a route through goes
   through what hurts where that is shorter for its weight. `game.goto` sends `wading` only when
   it is `dry`.
+- **AGPLAY-4.24** `goto` takes `foes`, `stop` (the default, when it is absent or null) or `pass`;
+  another value is refused with `-32602` (invalid params) before any frame. A walk that passes does
+  not end on `damage`, `foe` (AGPLAY-4.10) or `sound` (AGPLAY-4.20): the agent runs past foes, as a
+  player does where a crowd in and out of sight would end every walk after a frame, and what it met
+  is in the digest after it. Every other end holds as before, `death` too (AGPLAY-3.10). `game.goto`
+  sends `foes` only when it is `pass`.
 - **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`: its `length`,
   from the player's origin as the walk started through each place of the route, the `straight`
   distance from that origin to the place or the edict's box gone to, and how far from it the
