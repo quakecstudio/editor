@@ -88,6 +88,12 @@ void() func_train = {
 };
 entity(entity start, .string fld, string match) find = #18;
 .string classname;
+void() lift_down = {
+    local entity lift;
+    lift = find(world, classname, \"func_plat\");
+    lift.state = 0;
+    setorigin(lift, lift.pos2);
+};
 void() bridge_in = { setorigin(find(world, classname, \"func_door\"), '0 0 0'); };
 void() boat_on = {
     setorigin(the_player, the_player.origin + '128 0 0');
@@ -174,6 +180,10 @@ void() func_plat = {
     self.pos1 = self.origin;
     self.pos2 = self.origin - '0 0 128';
     setorigin(self, self.pos2);
+    if (self.spawnflags == 64) {
+        self.state = 1;
+        setorigin(self, self.pos1);
+    }
     if (self.spawnflags != 32) {
         self.touch = plat_touch;
         return;
@@ -1518,6 +1528,30 @@ fn a_walk_rides_a_lift_from_its_own_trigger() {
         let mut host = on_map(spec, "far", &far);
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec BOT-2.7: a lift that waits at its top until something fires it is not walked under, so there
+// is no route up by it until it is down, in each game
+#[test]
+fn a_walk_waits_for_a_lift_to_be_fired() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut waits = course();
+        for entity in &mut waits.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                entity.set(b"spawnflags", b"64").unwrap();
+                entity.set(b"targetname", b"lift").unwrap();
+            }
+        }
+        let firer = [("target", "lift"), ("origin", "-400 0 24")];
+        waits.push_entity(entity("misc_firer", &firer, Vec::new()));
+        let mut host = on_map(spec, "waits", &waits);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        spawned(&mut host, "lift_down", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 

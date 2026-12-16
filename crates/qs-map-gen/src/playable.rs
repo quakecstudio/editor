@@ -586,6 +586,8 @@ struct Lift {
     max: [f32; 2],
     top: f32,
     bottom: f32,
+    /// How far above where it is drawn it stands down.
+    down: f32,
     /// How far under its bottom a player is still on it: a door's height, as the check takes a
     /// door that moves as open where it passes, so a player there stands on the floor under it;
     /// 0 for a plat.
@@ -764,7 +766,7 @@ impl Train {
     }
 }
 
-/// A door or a train that alone bears a player at a place (BOT-2.7): its brush model, and how far
+/// A door, a train or a plat that alone bears a player at a place (BOT-2.7): its brush model, and how far
 /// it is then from where it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bearer {
@@ -1242,6 +1244,7 @@ impl<'a> Ground<'a> {
             let drawn = lift.top;
             lift.top = drawn + travel.up;
             lift.bottom = drawn + travel.down;
+            lift.down = travel.down;
             lift.trigger = travel.trigger.or(lift.trigger);
         }
     }
@@ -1436,6 +1439,7 @@ impl<'a> Ground<'a> {
                     max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
                     top: drawn.max(drawn + up),
                     bottom: drawn.min(drawn + up),
+                    down: up.min(0.0),
                     depth: volume.max[2] - volume.min[2],
                     trigger: None,
                 });
@@ -1773,6 +1777,7 @@ impl<'a> Ground<'a> {
                         max,
                         top,
                         bottom: top - height,
+                        down: -height,
                         depth: 0.0,
                         trigger: Some(LiftTrigger::of_plat(min, max)),
                     });
@@ -2179,7 +2184,8 @@ impl<'a> Ground<'a> {
     }
 
     /// What bears a player standing at `at` (BOT-2.7): each place in which a door that something
-    /// fires, or a train at one of its stops, is under it; `None` when a floor that does not go,
+    /// fires, or a train at one of its stops, or a plat that waits to be fired at its bottom, is under
+    /// it; `None` when a floor that does not go,
     /// or a liquid, does. A place kept with what several ways to it opened (BOT-2.1) is borne by a
     /// door both as it starts and as it is then.
     fn bearers(&self, held: Held, at: [f32; 3]) -> Option<Vec<Bearer>> {
@@ -2218,6 +2224,23 @@ impl<'a> Ground<'a> {
                         moved,
                     });
                 }
+            }
+        }
+        // A plat that waits at its top until fired is under no one at its bottom until then.
+        for lift in &self.lifts {
+            if let (Some(model), Some(opener)) = (lift.plat, lift.opener)
+                && held.has(opener)
+                && (at[2] - (lift.bottom + FEET)).abs() < FINE
+                && self.solid_in(
+                    PLAYER_HULL,
+                    model,
+                    [under[0], under[1], under[2] - lift.down],
+                )
+            {
+                bearers.push(Bearer {
+                    model,
+                    moved: [0.0, 0.0, lift.down],
+                });
             }
         }
         Some(bearers)
