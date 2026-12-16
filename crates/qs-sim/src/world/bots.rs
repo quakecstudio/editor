@@ -158,6 +158,26 @@ pub struct Body {
     pub game: GameBody,
 }
 
+impl Body {
+    /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
+    pub const LINK_MARGIN: f32 = 1.0;
+
+    /// The height of its box's top.
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        self.absmax[2] - Self::LINK_MARGIN
+    }
+
+    /// Whether a box reaching `half` each way across from `at` is over or under its box, or
+    /// meets it.
+    #[must_use]
+    pub fn is_across(&self, [x, y, _]: [f32; 3], half: f32) -> bool {
+        let [min_x, min_y, _] = self.absmin.map(|side| side + Self::LINK_MARGIN - half);
+        let [max_x, max_y, _] = self.absmax.map(|side| side - Self::LINK_MARGIN + half);
+        (min_x..=max_x).contains(&x) && (min_y..=max_y).contains(&y)
+    }
+}
+
 /// The team a player is on, as its game tells one from another (BOT-3.1).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Team {

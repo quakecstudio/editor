@@ -1026,14 +1026,6 @@ pub struct Standing {
     pub whose: Whose,
 }
 
-impl Standing {
-    /// The name in plain characters, as [`HeardLine::plain`] writes a line.
-    #[must_use]
-    pub fn plain_name(&self) -> String {
-        plain_text(&self.name)
-    }
-}
-
 /// Whose row of the frags list, which the bar brackets for the player's own (HUD-1.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {

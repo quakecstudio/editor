@@ -282,6 +282,40 @@ fn a_bot_choosing_again_goes_on_with_its_call() {
     );
 }
 
+// spec BOT-4.10: a walker whose route drops down a plat's shaft waits off the plat's trigger while
+// the plat is up, steps onto it as it goes down, and then turns to the next place
+#[test]
+fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
+    let graph = plat_graph();
+    let rim = [88.0, 0.0, 152.0];
+    let (drop, across) = ([40.0, 0.0, 8.0], [0.0, 0.0, 8.0]);
+    let plat = |top: f32, speed: f32| Body {
+        classname: b"plat".to_vec(),
+        absmin: [-64.0, -64.0, top - 8.0],
+        absmax: [64.0, 64.0, top],
+        velocity: [0.0, 0.0, speed],
+        nextthink: 1.0,
+        ..body(3, [0.0; 3])
+    };
+    let start = [120.0, 0.0, 152.0];
+    let mut walk = Walk::new(vec![start, rim, drop, across]);
+    walk.advance(&body(2, start));
+    let mut toward = |at: [f32; 3], plat: Body| {
+        let me = body(2, at);
+        walk.advance(&me);
+        walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+        stride_at(&mut walk, 0.0, &me)
+    };
+    let on_top = [50.0, 0.0, 152.0];
+    for (held, speed) in [("at its top", 0.0), ("on its way up", 150.0)] {
+        assert_eq!(toward(rim, plat(128.0, speed)), None, "{held}");
+        assert_eq!(toward(on_top, plat(128.0, speed)), Some(rim), "{held}");
+    }
+    assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");
+    let aboard = [40.0, 0.0, 144.0];
+    assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
+}
+
 // spec BOT-4.8: a walk asked for again once a plat it called has had its time to come down calls
 // it again, and one asked for before goes on waiting
 #[test]

@@ -38,11 +38,9 @@ const ERROR_TIME: f64 = 0.5;
 const IMPULSE_TIME: f64 = 0.5;
 /// A player's origin above the floor it stands on (`VEC_HULL_MIN`), where an item's place is
 /// looked for.
-const STANDING: f32 = 24.0;
-/// What `SV_LinkEdict` takes off the bottom of a body's `absmin` that is not an item.
-const LINK_MARGIN: f32 = 1.0;
+pub(crate) const STANDING: f32 = 24.0;
 /// Half the width of a player's box.
-const HALF_WIDTH: f32 = 16.0;
+pub(crate) const HALF_WIDTH: f32 = 16.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
 /// No aim error.
@@ -190,13 +188,8 @@ pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -
 
 /// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
 /// over it.
-fn is_under(body: &Body, [x, y, z]: [f32; 3]) -> bool {
-    let [min_x, min_y, _] = body.absmin.map(|side| side + LINK_MARGIN - HALF_WIDTH);
-    let [max_x, max_y, _] = body.absmax.map(|side| side - LINK_MARGIN + HALF_WIDTH);
-    let top = body.absmax[2] - LINK_MARGIN;
-    (min_x..=max_x).contains(&x)
-        && (min_y..=max_y).contains(&y)
-        && (z - STANDING - top).abs() <= LINK_MARGIN
+fn is_under(body: &Body, at: [f32; 3]) -> bool {
+    body.is_across(at, HALF_WIDTH) && (at[2] - STANDING - body.top()).abs() <= Body::LINK_MARGIN
 }
 
 impl<'a> View<'a> {
@@ -274,7 +267,7 @@ pub(crate) fn middle(body: &Body) -> [f32; 3] {
 #[must_use]
 pub fn standing(body: &Body) -> [f32; 3] {
     let [x, y, _] = body.origin;
-    [x, y, body.absmin[2] + LINK_MARGIN + STANDING]
+    [x, y, body.absmin[2] + Body::LINK_MARGIN + STANDING]
 }
 
 /// `body`'s eye.

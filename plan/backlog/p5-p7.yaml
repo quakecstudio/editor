@@ -6847,3 +6847,29 @@ groups:
     verify:
     - 'cargo nextest run -p qc-edict -p qs-sim -p qs-client -p qs-install -p qs-engine -p qs-game'
     - 'The regression tests run in cargo xtask ci'
+  - key: L-221
+    title: Audit every Markdown file in docs/ for plain, readable sentences
+    labels:
+    - repo
+    - area:docs
+    - type:chore
+    size: L
+    reqs:
+    - PM-2
+    - PM-3
+    summary: |
+      Asked for by Justin on 2026-12-16, after a statement in docs/spec/bots.md chained five ideas into one sentence in which "it" meant two things. Many statements in docs/spec/ read that way, and other documents may too. Each Markdown file under docs/ is read for simple sentences and for whether a reader new to the project can follow it, and rewritten where it falls short. No statement changes what it requires.
+    deliverable:
+    - 'docs/audits/readability.md: the rules the files are read against, and each file with its result'
+    - 'the files under docs/ rewritten where they fall short; a generated file (commands.md, keymap.md, compatibility.md) at the text it is generated from'
+    - 'the rules in .claude/rules/, so new text is written to them'
+    acceptance:
+    - 'The rules say at least: one idea to a sentence; a condition and its exceptions as a list, not nested clauses; every "it" and "one" with one clear meaning; a term explained where it is first used'
+    - 'Recorded result: every Markdown file git tracks under docs/ is listed in docs/audits/readability.md as read and either rewritten or already plain'
+    - 'No statement ID is added, withdrawn or renumbered by the rewrite, every quotation of a source is unchanged, and the spec-citation ratchet passes'
+    - 'An ADR changes in wording only, not in its decision'
+    verify:
+    - 'cargo nextest run -p qs-tests'
+    - 'cargo xtask adr'
+    - 'cargo xtask commands --check, cargo xtask keymap --check'
+    - the list in docs/audits/readability.md against git ls-files docs

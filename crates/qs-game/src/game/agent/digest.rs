@@ -11,7 +11,7 @@ use qc_progs::Progs;
 use qs_client::{
     BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity, Whose,
 };
-use qs_sim::{CLIENT_EDICT, ClientId, QcValue};
+use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
@@ -283,7 +283,7 @@ impl Game {
             .into_iter()
             .map(|row| {
                 json!({
-                    "name": row.plain_name(),
+                    "name": plain_text(&row.name),
                     "frags": row.frags,
                     "you": row.whose == Whose::Own,
                 })

@@ -112,7 +112,7 @@ only_starved_macos() {
 # Waits for the PR's checks. A PR that conflicts with main gets no checks, so check for that while
 # waiting for them to be reported.
 wait_for_checks() {
-  local out
+  local out checks
   while :; do
     if out=$(until_deadline gh pr checks "$pr" --watch --fail-fast --interval 30 2>&1); then
       return
@@ -120,13 +120,16 @@ wait_for_checks() {
     if past_deadline; then
       timed_out "its checks were still running"
     fi
-    if ! grep -qi "no checks reported" <<<"$out"; then
+    # gh also fails when the network does, so CI has failed only when a check says so.
+    checks=$(gh pr checks "$pr" --json bucket 2>/dev/null) || true
+    if jq -e 'any(.[]; .bucket == "fail")' <<<"$checks" >/dev/null 2>&1; then
       echo "$out"
       echo "CI failed on #$pr. Fix it on the branch and run land.sh again."
       exit 1
     fi
-    IFS=$'\t' read -r _ merge_state _ < <(pr_status)
-    fail_if_conflicting "$merge_state"
+    if IFS=$'\t' read -r _ merge_state _ < <(pr_status); then
+      fail_if_conflicting "$merge_state"
+    fi
     sleep "$poll_seconds"
   done
 }

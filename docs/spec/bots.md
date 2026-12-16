@@ -361,6 +361,20 @@ opens them.
   it up for good. Nearer than 40 across to such a place it goes back along its route to the last
   place that is not, and there it waits, not stuck, until the plat is down; then it walks on. One
   on the plat rides it, and one whose route has no place clear of it walks on.
+- **BOT-4.10** A walker goes down a lift by standing on it. This holds when its next place is more
+  than 48 below it, at the bottom of a plat that is not there yet and will go there by itself (its
+  `nextthink` is above 0).
+  - While the plat is at its top, or goes up, the walker waits. It stands at the last place of its
+    route that is clear of the plat's trigger. A player who touches the trigger holds the plat at
+    its top ("`self.nextthink = self.ltime + 1;	// delay going down`", `plats.qc`,
+    `plat_center_touch`). The walker is not stuck while it waits.
+  - Once the plat goes down, the walker follows its route onto the plat.
+  - When it stands on the plat, within 4 across of its next place, it turns to the place after that.
+    It then leaves the plat as soon as it can. If it stayed, it would touch the trigger at the
+    bottom, and the plat would carry it up again.
+- **BOT-4.11** A route may cross the top of a plat. If the plat goes down with the walker, the places
+  on its top hang in the air. The walker passes each of them once it is more than 18 below it, and
+  goes on from where it is.
 
 ## BOT-5 Aim
 
