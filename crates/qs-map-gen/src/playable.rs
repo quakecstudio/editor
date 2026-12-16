@@ -26,8 +26,9 @@
 //!   unless `DOOR_DONT_LINK` (4). An open door is solid where it opened to, `lip` short of its
 //!   whole size along its `angle` (`pos2`); one that stays open (`wait -1`, or a key door) stays
 //!   there, and any other comes back, after `wait` or, for `DOOR_TOGGLE`, at its next firing, so
-//!   a player passes where either place leaves room. One that starts open (`DOOR_START_OPEN`, 1) is drawn shut and spawns open, and
-//!   firing it shuts it, as a bridge that rises.
+//!   a player passes where either place leaves room; a `DOOR_TOGGLE` fired once at most stays
+//!   there too (BOT-2.10). One that starts open (`DOOR_START_OPEN`, 1) is drawn shut and spawns
+//!   open, and firing it shuts it, as a bridge that rises.
 //!   A key is taken to open every door of its kind: the check does not count keys.
 //! - a secret door (`func_door_secret`) with a `targetname` opens once it is fired; one with
 //!   none, or with `SECRET_YES_SHOOT` (16), once a player sees it.
@@ -478,10 +479,10 @@ enum Starts {
 /// Whether a door stays where it opens to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stays {
-    /// It does: `wait -1`, which a key door always has.
+    /// It does: `wait -1`, which a key door always has, or a `DOOR_TOGGLE` fired once at most.
     Open,
     /// It comes back after `wait` seconds, or at its next firing for `DOOR_TOGGLE`
-    /// (`door_hit_top`), so a player passes where either place leaves room.
+    /// (`door_hit_top`) when there can be one (BOT-2.10), so a player passes where either place leaves room.
     Returns,
 }
 
@@ -891,6 +892,43 @@ impl Read<'_> {
             .unwrap_or_else(|| [0.0, self.float(b"angle").unwrap_or(0.0), 0.0])
     }
 
+    /// Whether it stays as firing it leaves it: a `wait` below 0.
+    fn waits_forever(&self) -> bool {
+        self.float(b"wait").is_some_and(|wait| wait < 0.0)
+    }
+
+    /// Whether what has the `targetname` `name` is fired once in a game at most (BOT-2.10): the one
+    /// entity of `all` that targets it fires once, or is a `trigger_relay` that is itself fired
+    /// once.
+    fn fired_once(name: &str, all: &[Read<'_>]) -> bool {
+        let mut name = name.to_owned();
+        // A ring of relays comes to no other end.
+        for _ in all {
+            let mut firers = all
+                .iter()
+                .filter(|r| r.text(b"target").as_deref() == Some(&name));
+            let (Some(firer), None) = (firers.next(), firers.next()) else {
+                return false;
+            };
+            match firer.classname.as_str() {
+                "trigger_counter" | "trigger_once" | "trigger_secret" => return true,
+                "func_button" | "trigger_multiple" => return firer.waits_forever(),
+                "func_door" => {
+                    let toggles = firer.number(b"spawnflags") & DOOR_TOGGLE != 0;
+                    return firer.waits_forever() && !toggles;
+                }
+                "trigger_relay" => {
+                    let Some(next) = firer.text(b"targetname") else {
+                        return false;
+                    };
+                    name = next;
+                }
+                class => return class.starts_with("monster_"),
+            }
+        }
+        false
+    }
+
     /// Whether a key holds a number other than 0, as QuakeC's `if (self.health)` reads it.
     fn set(&self, key: &[u8]) -> bool {
         self.text(key)
@@ -1175,6 +1213,8 @@ impl<'a> Ground<'a> {
         let mut keyed: Vec<(u32, usize)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
+        // The groups a player opens by a key or a shot, as often as it likes.
+        let mut shut_again: BTreeSet<usize> = BTreeSet::new();
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             let key = flags & (DOOR_GOLD_KEY | DOOR_SILVER_KEY);
@@ -1184,6 +1224,9 @@ impl<'a> Ground<'a> {
                 continue;
             }
             closed.insert(group);
+            if key != 0 || health {
+                shut_again.insert(group);
+            }
             let next = bits.len();
             let bit = *bits.entry(group).or_insert(next);
             if key != 0 {
@@ -1216,11 +1259,23 @@ impl<'a> Ground<'a> {
             });
             let open = Open::By(offset);
             // `if (!self.wait) self.wait = 3`, and `if (self.items) self.wait = -1`.
-            // A toggle door is moved back by its next firing, so it is either place.
-            let stays = if flags & DOOR_TOGGLE == 0
-                && (flags & (DOOR_GOLD_KEY | DOOR_SILVER_KEY) != 0
-                    || r.float(b"wait").is_some_and(|wait| wait < 0.0))
-            {
+            // A toggle door is moved back by its next firing, so it is either place, unless there
+            // is none.
+            let stays = if flags & DOOR_TOGGLE != 0 {
+                let mut named = doors
+                    .iter()
+                    .zip(&groups)
+                    .filter(|&(_, of)| *of == group)
+                    .filter_map(|(&(at, ..), _)| read.get(at)?.text(b"targetname"));
+                match (named.next(), named.next()) {
+                    (Some(name), None)
+                        if !shut_again.contains(&group) && Read::fired_once(&name, &read) =>
+                    {
+                        Stays::Open
+                    }
+                    (Some(_) | None, _) => Stays::Returns,
+                }
+            } else if flags & (DOOR_GOLD_KEY | DOOR_SILVER_KEY) != 0 || r.waits_forever() {
                 Stays::Open
             } else {
                 Stays::Returns

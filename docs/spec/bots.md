@@ -173,6 +173,15 @@ opens them.
   add-ons take it ("`self.pos2 = self.pos1 + self.movedir;`", Dimension of the Machine's
   `doors.qc`, `func_door`), whatever its `angles`, size and `lip`. id's own `SetMovedir` sets
   `movedir` from `angles`, so no map for id's games gives the key.
+- **BOT-2.10** A `func_door` with `DOOR_TOGGLE` (32) does not come back by itself ("`if
+  (self.spawnflags & DOOR_TOGGLE) return;		// don't come down automatically`", `doors.qc`,
+  `door_hit_top`), so one fired once at most in a game stays where that takes it, and is taken as a
+  door with a `wait` of -1: solid there, and a floor (BOT-2.7). That is one with a `targetname`, no
+  key, no `health` and no other named door linked to it, which one entity alone targets: a
+  `trigger_counter`, `trigger_once` or `trigger_secret`, each of which sets its own `wait` to -1
+  (`triggers.qc`); a `func_button`, `trigger_multiple` or `func_door` that does not toggle, with a
+  `wait` below 0; a monster, which dies once; or a `trigger_relay` itself fired once at most. Any
+  other is, once fired, at either place, and a player passes where one of them leaves room.
 
 ## BOT-3 What a bot sees
 

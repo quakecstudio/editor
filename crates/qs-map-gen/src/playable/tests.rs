@@ -1393,6 +1393,115 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
     }
 }
 
+/// Whether the exit is reached past a pit too wide to leap whose bridge, a toggling door that
+/// starts away (`spawnflags` 33) with `more` keys, is fired in by `firers`.
+fn toggled_in(more: &[(&str, &str)], firers: Vec<Entity>) -> bool {
+    let mut pairs = vec![
+        ("targetname", "bridge"),
+        ("spawnflags", "33"),
+        ("movedir", "0 600 0"),
+    ];
+    pairs.extend(more);
+    let deck = cuboid([-200.0, -64.0, -16.0], [200.0, 64.0, 0.0]);
+    let mut entities = vec![entity("func_door", &pairs, vec![deck])];
+    entities.extend(firers);
+    let room = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-200.0, WIDE, 0.0]),
+            cuboid([200.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+        ],
+        entities,
+        ..Room::default()
+    };
+    room.checked(Moves::Player).unwrap().exit == ExitReach::Reached
+}
+
+// spec BOT-2.10: a bridge that toggles is a floor once fired in when nothing can fire it out
+// again, and none when something can: fired twice, by two, by its key or by a shot
+#[test]
+fn a_toggled_bridge_stays_in_when_fired_once() {
+    let near = || vec![cuboid([-380.0, -WIDE, 0.0], [-360.0, WIDE, 64.0])];
+    let fires = |class: &str, name: &str, wait: &str, flags: &str| {
+        let pairs = [("target", name), ("wait", wait), ("spawnflags", flags)];
+        entity(class, &pairs, near())
+    };
+    let button = |name: &str, wait: &str| fires("func_button", name, wait, "0");
+    let gate = |wait: &str, flags: &str| {
+        let pairs = [
+            ("targetname", "gate"),
+            ("target", "bridge"),
+            ("wait", wait),
+            ("spawnflags", flags),
+        ];
+        let high = cuboid([-380.0, -WIDE, 200.0], [-360.0, WIDE, 220.0]);
+        let door = entity("func_door", &pairs, vec![high]);
+        vec![door, fires("trigger_once", "gate", "0", "0")]
+    };
+    let passes = |class: &str, from: &str, to: &str| {
+        let pairs = [("targetname", from), ("target", to), ("origin", "0 0 200")];
+        entity(class, &pairs, Vec::new())
+    };
+    let once = [
+        vec![button("bridge", "-1")],
+        vec![fires("trigger_multiple", "bridge", "-1", "0")],
+        vec![fires("trigger_once", "bridge", "0", "0")],
+        vec![fires("trigger_secret", "bridge", "0", "0")],
+        gate("-1", "0"),
+        vec![
+            button("count", "1"),
+            passes("trigger_counter", "count", "bridge"),
+        ],
+        vec![
+            button("a", "-1"),
+            passes("trigger_relay", "a", "b"),
+            passes("trigger_relay", "b", "bridge"),
+        ],
+        vec![entity(
+            "monster_army",
+            &[("target", "bridge"), ("origin", "-300 0 24")],
+            Vec::new(),
+        )],
+    ];
+    for firers in once {
+        let class = firers.first().and_then(Entity::classname).unwrap().to_vec();
+        let class = String::from_utf8(class).unwrap();
+        assert!(toggled_in(&[], firers.clone()), "{class}");
+        // The same with a second that fires it.
+        let two = firers.into_iter().chain([button("bridge", "-1")]);
+        assert!(!toggled_in(&[], two.collect()), "two, {class}");
+    }
+    let again = [
+        vec![button("bridge", "1")],
+        vec![button("bridge", "0")],
+        vec![fires("trigger_multiple", "bridge", "1", "0")],
+        gate("1", "0"),
+        gate("-1", "32"),
+        vec![button("a", "1"), passes("trigger_relay", "a", "bridge")],
+        vec![entity(
+            "item_health",
+            &[("target", "bridge"), ("origin", "-300 0 24")],
+            Vec::new(),
+        )],
+    ];
+    for firers in again {
+        assert!(!toggled_in(&[], firers.clone()), "{firers:?}");
+    }
+    let shot = [("health", "1")];
+    assert!(!toggled_in(&shot, vec![button("bridge", "-1")]), "shot");
+    let keyed = [("spawnflags", "41")];
+    assert!(!toggled_in(&keyed, vec![button("bridge", "-1")]), "its key");
+    // Linked with another that has a name, it is fired by both.
+    let other = entity(
+        "func_door",
+        &[("targetname", "bridge"), ("spawnflags", "33")],
+        vec![cuboid([-200.0, 64.0, -16.0], [200.0, 80.0, 0.0])],
+    );
+    assert!(
+        !toggled_in(&[], vec![button("bridge", "-1"), other]),
+        "linked"
+    );
+}
+
 // spec BOT-2.8: a push that is always on lets a player by one way only, a fan's wind in a corridor
 // as one leapt from in the air, and one that may be off, that is weak, or whose way is across
 // stops none
