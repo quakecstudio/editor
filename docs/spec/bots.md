@@ -112,7 +112,10 @@ opens them.
   onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
   way along an axis has nothing under it within a step down and meets no wall, counts 4 times
   its distance, so a route keeps back from the edge where it can, as a walker carried on by its
-  speed at a turn would go over it. A leap onto higher ground clears less than `LEAP`, 240 edge to
+  speed at a turn would go over it. A leap more than 40 across that
+  scrapes by something counts 4 times its distance too: one on which the player's box, flown 8 to
+  one side of the line where it fits at the start, meets something that it passes on the line, as a
+  player that takes off a little off the line is stopped by it and falls. A leap onto higher ground clears less than `LEAP`, 240 edge to
   edge, as the jump is over its landing for a shorter time: the player's box, 32 wide, flies
   208 times (1 + sqrt (1 - rise / `JUMP`)) / 2, as measured in `qs-sim`. No leap lands
   on a place that hurts: the player steps or falls in. An entity of a class the playability
@@ -263,7 +266,8 @@ opens them.
   before is more than 40 across, a leap over a gap, it jumps once at the place before, across along
   the move, or past it, where the graph measured the leap from. Within 24 of the place before or
   past it, on the ground within 18 of its height, with no jump held and running toward the next
-  place slower than it must, it goes back 64 from the place before along the move and runs up from
+  place slower than it must, or more than 8 off the move's line, along which alone the graph knows
+  the leap to be clear, it goes back 64 from the place before along the move and runs up from
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
   240, over how many times as long a jump (`client.qc`: "`self.velocity_z = self.velocity_z +
@@ -271,18 +275,18 @@ opens them.
   4 strides on its way back, as against a wall behind it, it
   gives the run-up up and runs up from where it stands; with no floor within 18 under its feet 24
   behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
-  up from there. Such a run-up goes on across the floor there is until it is fast enough, and the
+  up from there, once it has come on to the line within 8 at the place before. Such a run-up goes on across the floor there is until it is fast enough, and the
   walker jumps at its end however slow it is, once no floor is within 18 under its feet under its
   middle nor 16 ahead of it. On the ground more than 40 past the place before, on floor the leap
   goes over, it runs on across that however fast it is, and jumps at its end the same way. In the air on its way across such a gap or up a ledge, faster than 30 toward the
-  place, when its speed carries it more than 8 wide of the move's line by the time it is at the
-  place, or in 0.675 seconds, a standing jump's time, it runs square across the line against the
+  place, when its speed carries it more than 8 wide of the move's line by the time it comes down to the
+  place's height, or while it is under it in 0.675 seconds, a standing jump's time, it runs square across the line against the
   drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the
   place, as fast as it flies there already, takes no drift off. In the air on its way across a move
   more than 40 across or up a ledge, when its speed carries it past the place by the time it falls to the
   place's height, farther than its route walks straight on from there, by more than 160 units
-  a second less would take off that, it runs back along the line: in the air that takes 160 a second
-  off its speed in a twentieth of a second (`sv_accelerate`, 10, times 320, PHYS-9.4), as long a
+  a second less would take off that from a twentieth of a second on, it runs back along the line: in
+  the air that takes 160 a second off its speed in a twentieth of a second (`sv_accelerate`, 10, times 320, PHYS-9.4), as long a
   frame as a game runs at, so a leap onto a short ledge comes
   down on it and not over it, nor short of the place. Past the far side of a gap and still in the
   air otherwise it runs on along the line, and does not turn back over the gap. Out of water it waits

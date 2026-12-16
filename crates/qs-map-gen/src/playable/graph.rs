@@ -20,6 +20,9 @@ const HURT_WEIGHT: f32 = 64.0;
 /// of a pool of slime or lava, or of a ledge, where it can, as a walker off its line by a little,
 /// or carried on by its speed at a turn, falls in or off from the brink itself.
 const BRINK_WEIGHT: f32 = 4.0;
+/// How many times a leap that scrapes by a corner counts against its length (BOT-2.4): one flown a
+/// little off its line meets it and falls short, so a route leaps clear of it where it can.
+const SCRAPE_WEIGHT: f32 = 4.0;
 /// How wide a square of the index that finds the place nearest a point is, in map units.
 const BUCKET: f32 = 64.0;
 
@@ -505,6 +508,10 @@ impl Ground<'_> {
                 ids.push(n);
             }
             for &(to, from) in &explored.moves {
+                let held = usize::try_from(from)
+                    .ok()
+                    .and_then(|from| explored.nodes.get(from))
+                    .map_or(held, |&((_, held), _)| held);
                 let (Some(&to), Some(&from)) = (
                     ids.get(usize::try_from(to).ok()?),
                     ids.get(usize::try_from(from).ok()?),
@@ -520,17 +527,20 @@ impl Ground<'_> {
                 ) else {
                     continue;
                 };
-                let length = if graph.hurting.contains(&to) {
-                    distance(*a, *b) * HURT_WEIGHT
-                } else {
-                    distance(*a, *b)
-                };
                 let Some(out) = graph.moves.get_mut(usize::try_from(from).ok()?) else {
                     continue;
                 };
-                if !out.iter().any(|&(next, _)| next == to) {
-                    out.push((to, length));
+                if out.iter().any(|&(next, _)| next == to) {
+                    continue;
                 }
+                let mut length = distance(*a, *b);
+                if graph.hurting.contains(&to) {
+                    length *= HURT_WEIGHT;
+                }
+                if self.scrapes(held, *a, *b) {
+                    length *= SCRAPE_WEIGHT;
+                }
+                out.push((to, length));
             }
         }
         graph.borne.retain(|n, _| !floored.contains(n));

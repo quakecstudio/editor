@@ -63,6 +63,8 @@ const AIR_SPEED: f32 = 30.0;
 /// second, as long a frame as a game runs at (BOT-4.8): `sv_accelerate`, 10, times [`RUN_SPEED`] a
 /// second (PHYS-9.4).
 const AIR_BRAKE: f32 = 10.0 * RUN_SPEED / 20.0;
+/// How long, in seconds, it takes to brake so much, and goes on meanwhile.
+const BRAKE_TIME: f32 = 0.05;
 /// Back along a jump's line, in degrees from it (BOT-4.8).
 const HALF_TURN: f32 = 180.0;
 /// Square across a jump's line, in degrees from it (BOT-4.8).
@@ -776,13 +778,14 @@ impl Walk {
                 if strides >= STALL_STRIDES {
                     self.stall = Stall::Still(0);
                     self.held = Held::RunUpBlocked(place);
-                    None
+                    gap.onto_line()
                 } else {
                     self.stall = Stall::Still(strides);
                     Some(gap.back)
                 }
             }
-            Held::RunUpBlocked(place) | Held::RunUpSpent(place) if place == self.next => None,
+            Held::RunUpBlocked(place) if place == self.next => gap.onto_line(),
+            Held::RunUpSpent(place) if place == self.next => None,
             Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
                 self.held = Held::Nothing;
                 None
@@ -796,7 +799,7 @@ impl Walk {
                 if has_flag(me, FL_ONGROUND)
                     && gap.rise.abs() <= STEP
                     && gap.along >= -REACHED_ACROSS
-                    && gap.speed < gap.needs =>
+                    && (gap.speed < gap.needs || gap.aside > WIDE) =>
             {
                 self.held = Held::RunUp(self.next);
                 Some(gap.back)
@@ -916,15 +919,16 @@ impl Fall {
     }
 
     /// The yaw back along the move when the walker comes down over the floor by more than an
-    /// [`AIR_BRAKE`] takes off that, so it comes down on it, nor short of the place.
+    /// [`AIR_BRAKE`] takes off that once it is done, so it comes down on it, nor short of the place.
     fn braked(&self) -> Option<f32> {
-        (self.over > AIR_BRAKE * self.time).then_some(self.line + HALF_TURN)
+        let left = (self.time - BRAKE_TIME).max(0.0);
+        (self.over > AIR_BRAKE * left).then_some(self.line + HALF_TURN)
     }
 }
 
 /// The yaw a walker in the air on a jump from `from` to `to` turns to (BOT-4.8): square across
-/// the jump's line when its drift carries it more than [`WIDE`] of the line by the time it is at
-/// `to`, and along the line once it is past the far side of a gap, so it does not turn back over
+/// the jump's line when its drift carries it more than [`WIDE`] of the line by the time it comes
+/// down to the height of `to`, or in [`FLIGHT`] while it is under it, and along the line once it is past the far side of a gap, so it does not turn back over
 /// it; `None` on the ground or near enough the line. In the air a player gains speed only up to 30
 /// the way it runs (PHYS-9.4), so running at the place, as fast as it flies there already, takes
 /// no drift off.
@@ -942,7 +946,7 @@ fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
     if speed <= AIR_SPEED {
         return None;
     }
-    let flies = (ahead / speed).clamp(0.0, FLIGHT);
+    let flies = Fall::of(from, to, 0.0, me).map_or(FLIGHT, |fall| fall.time);
     // To the left of the line, and the speed that way.
     let left = y * way_x - x * way_y;
     let drift = speed_y * way_x - speed_x * way_y;
@@ -999,16 +1003,26 @@ fn past_a_leap(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
 struct Gap {
     /// How far past `from` the walker is toward the place, across: below 0 short of it.
     along: f32,
+    /// How far it is to either side of the leap's line.
+    aside: f32,
     /// How fast it runs toward the place, across, and how fast it has to to leap the gap.
     speed: f32,
     needs: f32,
     /// How far above the walker's feet the near side is: about 0 while it stands on that side.
     rise: f32,
+    /// The place it is leapt from.
+    near: [f32; 3],
     /// Where it runs up from: [`RUN_UP`] back from `from`.
     back: [f32; 3],
 }
 
 impl Gap {
+    /// Where a walker that cannot go back to run up comes on to the leap's line (BOT-4.8): the
+    /// place it is leapt from, while it is farther than [`WIDE`] off the line on that side.
+    fn onto_line(&self) -> Option<[f32; 3]> {
+        (self.aside > WIDE && self.along <= GAP).then_some(self.near)
+    }
+
     fn of(from: [f32; 3], point: [f32; 3], me: &Body) -> Self {
         let (across, up) = apart(from, point);
         let way = [(point[0] - from[0]) / across, (point[1] - from[1]) / across];
@@ -1022,8 +1036,10 @@ impl Gap {
         Self {
             rise: from[2] - at[2],
             along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
+            aside: ((at[1] - from[1]) * way[0] - (at[0] - from[0]) * way[1]).abs(),
             speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
             needs: (across / LEAP * RUN_SPEED / flies).clamp(LEAP_SPEED, MOST_LEAP_SPEED),
+            near: from,
             back: [
                 from[0] - way[0] * RUN_UP,
                 from[1] - way[1] * RUN_UP,

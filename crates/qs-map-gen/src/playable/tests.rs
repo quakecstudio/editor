@@ -1244,6 +1244,42 @@ fn a_gap_is_leapt_from_either_side() {
     }
 }
 
+// spec BOT-2.4: a gap is leapt where the player's box flies clear of a pillar beside it by 8, and
+// not where it only just passes, but where that is the only way over
+#[test]
+fn a_gap_is_leapt_clear_of_a_corner() {
+    // A pillar over the pit from `beside` north, and one from it south but for `room`.
+    let leapt_at = |beside: f64, room: f64| {
+        let pillar = |south: f64, north: f64| cuboid([-10.0, south, -HIGH], [10.0, north, HIGH]);
+        let mut floor = vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-64.0, WIDE, 0.0]),
+            cuboid([64.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            pillar(beside, WIDE),
+        ];
+        if beside - room > -WIDE {
+            floor.push(pillar(-WIDE, beside - room));
+        }
+        let map = Room {
+            floor,
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let route = ground
+            .path([-200.0, 0.0, 24.0], [200.0, 0.0, 24.0])
+            .unwrap();
+        let points = route.points();
+        assert!(points.iter().all(|at| at[2] > 0.0), "{points:?}");
+        let over = points.iter().position(|at| at[0] > 0.0).unwrap();
+        (points[over - 1][1], points[over][1])
+    };
+    assert_eq!(leapt_at(25.0, 300.0), (0.0, 0.0), "9 clear of it");
+    assert_eq!(leapt_at(20.0, 300.0), (-16.0, -16.0), "4 clear of it");
+    assert_eq!(leapt_at(20.0, 40.0), (0.0, 0.0), "no other way");
+}
+
 // spec BOT-2.4: a gap is leapt onto a higher far side only as wide as a jump still clears onto it
 #[test]
 fn a_gap_is_leapt_onto_higher_ground_when_narrower() {

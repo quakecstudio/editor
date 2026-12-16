@@ -197,6 +197,8 @@ const DESTINATION_LIFT: f32 = 27.0;
 /// How far across, each way, the ground under a place still bears the player: a walker comes
 /// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
 const FOOTING: f32 = 8.0;
+/// The farthest a move that is no leap goes across: two paces are 32, a diagonal one 22.6.
+const LEAP_LEAST: f32 = 40.0;
 /// How many times a fall's last fine step is halved to find the floor: to a 64th of a unit.
 const REST_HALVINGS: u32 = 7;
 /// The height of a cell of the search, in units.
@@ -2225,6 +2227,41 @@ impl<'a> Ground<'a> {
             across += pace;
         }
         landed
+    }
+
+    /// Whether a leap from `from` to `to` scrapes by something (BOT-2.4): flown [`FOOTING`] to one
+    /// side of its line, where the player's box fits at its start, the box meets something on the
+    /// way that it passes on the line. It is looked for every half of the box's width.
+    fn scrapes(&self, held: Held, from: [f32; 3], to: [f32; 3]) -> bool {
+        let Some(jump) = self.jump else {
+            return false;
+        };
+        let (x, y) = (to[0] - from[0], to[1] - from[1]);
+        let length = x.hypot(y);
+        if length <= LEAP_LEAST {
+            return false;
+        }
+        let way = [x / length, y / length];
+        let mut top = from[2] + jump;
+        while top > from[2] && self.blocked(held, [from[0], from[1], top]) {
+            top -= FINE;
+        }
+        [FOOTING, -FOOTING].into_iter().any(|aside| {
+            let at = |along: f32| {
+                let [x, y] = [
+                    from[0] + way[0] * along - way[1] * aside,
+                    from[1] + way[1] * along + way[0] * aside,
+                ];
+                [x, y, top]
+            };
+            let mut along = 0.0;
+            let mut meets = false;
+            while !meets && along < length {
+                meets = self.blocked(held, at(along));
+                along += HALF;
+            }
+            meets && !self.blocked(held, at(0.0))
+        })
     }
 
     /// Whether the box falling from `top` comes to rest above `lowest`.
