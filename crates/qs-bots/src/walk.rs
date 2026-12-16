@@ -50,6 +50,17 @@ const LOOK_AHEAD: f32 = 32.0;
 const STALL_SPEED: f32 = 10.0;
 const STALL_STRIDES: u8 = 4;
 const SIDESTEP: f32 = 45.0;
+/// How far below the place before, the plat's top, a walker under a plat it has called stands
+/// at least (BOT-4.8): more than a floor's height is known to.
+const UNDER_PLAT: f32 = 2.0;
+/// How long a walker stands under a plat to call it, more than the tenth of a second
+/// `plat2_center_touch` waits (`self.plat2GoTime = time + 0.1`), and how long past its way down
+/// it waits clear of it (BOT-4.8).
+const CALL_TIME: f64 = 0.3;
+/// `func_new_plat`'s default speed (`self.speed = 150`).
+const PLAT_SPEED: f32 = 150.0;
+/// How far across from its place under a plat a walker waits for it to come down (BOT-4.8).
+const CLEAR_OF_PLAT: f32 = 128.0;
 
 /// Whether a stride jumps (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +163,29 @@ impl Side {
     }
 }
 
+/// A plat called down by a walker under it, to carry it up (BOT-4.8).
+#[derive(Clone, Debug)]
+struct Call {
+    /// The place of the route the plat carries it to.
+    to: [f32; 3],
+    /// The places the walker goes back through, from under the plat to one clear of it.
+    trail: Vec<[f32; 3]>,
+    stage: CallStage,
+}
+
+/// How far a [`Call`] is.
+#[derive(Clone, Copy, Debug)]
+enum CallStage {
+    /// The walker has not called the plat on this route.
+    Ready,
+    /// The walker stands under the plat, since this time.
+    Under(f64),
+    /// It goes back to this place of the trail, and waits clear of the plat till `until`.
+    Clear { back: usize, until: f64 },
+    /// The plat has had time to come down: the walker steps onto it, and calls it no more.
+    Down,
+}
+
 /// A route and the place of it walked to next, with where and when the walker was last checked
 /// for moving (BOT-4.8, BOT-4.6), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
@@ -165,6 +199,10 @@ pub struct Walk {
     stall: Stall,
     /// The side it turns to when it is next caught on a corner.
     aside: Side,
+    /// The plat it calls down, if any.
+    call: Option<Call>,
+    /// The time of its last check, `None` before its first.
+    now: Option<f64>,
 }
 
 impl Default for Walk {
@@ -184,17 +222,47 @@ impl Walk {
             held: Held::Nothing,
             stall: Stall::Still(0),
             aside: Side::Left,
+            call: None,
+            now: None,
         }
+    }
+
+    /// A walk of `route` from its first place by a walker that walked `before`: a plat it called
+    /// there and goes on to ride is still called (BOT-4.8).
+    #[must_use]
+    pub fn after(before: Self, route: Vec<[f32; 3]>) -> Self {
+        let mut walk = Self::new(route);
+        walk.call = before.call;
+        walk.now = before.now;
+        walk.keep_call();
+        walk
     }
 
     /// The route walked from its first place from now on, as a walk chosen afresh.
     pub fn follow(&mut self, route: Vec<[f32; 3]>) {
         self.route = route;
         self.next = 0;
+        self.keep_call();
         self.held = match self.held {
             Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
+    }
+
+    /// Keeps the plat called on the route before while this one rides it too (BOT-4.8), to be
+    /// called again if it already had time to come down.
+    fn keep_call(&mut self) {
+        self.call = self
+            .call
+            .take()
+            .filter(|call| self.route.contains(&call.to))
+            .map(|call| Call {
+                stage: match call.stage {
+                    CallStage::Down => CallStage::Ready,
+                    CallStage::Ready | CallStage::Under(_) | CallStage::Clear { .. } => call.stage,
+                },
+                ..call
+            });
     }
 
     /// The route, every place of it.
@@ -261,8 +329,17 @@ impl Walk {
 
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
-    /// notes where it stands, so a walker is never measured from a place it never was.
+    /// notes where it stands, so a walker is never measured from a place it never was. One that
+    /// waits for a plat it called (BOT-4.8) is not stuck, and is measured from when it is down.
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
+        self.now = Some(time);
+        match self.call.as_ref().map(|call| call.stage) {
+            Some(CallStage::Under(_) | CallStage::Clear { .. }) => {
+                self.moved = Some((time, me.origin));
+                return Progress::Moving;
+            }
+            Some(CallStage::Ready | CallStage::Down) | None => {}
+        }
         let since = self.moved.map_or(0.0, |(when, _)| when);
         if time - since < STUCK_TIME {
             return Progress::Moving;
@@ -287,6 +364,9 @@ impl Walk {
     /// jump held for another place go first (BOT-4.7); waist deep it swims up to a place above.
     #[must_use]
     pub fn stride(&mut self, me: &Body) -> Option<Stride> {
+        if let Some(stride) = self.call_plat(me) {
+            return Some(stride);
+        }
         let point = self.next_place()?;
         let (across, up) = apart(standing(me), point);
         let swimming = me.waterlevel >= WAIST_DEEP;
@@ -348,6 +428,113 @@ impl Walk {
             leap,
             swim,
         })
+    }
+
+    /// The stride of a walker that calls a plat down to ride it up to the next place (BOT-4.8),
+    /// `None` when it calls none: under the plat, below the place before, its lowered top, it
+    /// waits [`CALL_TIME`]; then it goes back along the route to a place [`CLEAR_OF_PLAT`]
+    /// across and waits there for the plat to come down, before it walks on to step onto it.
+    fn call_plat(&mut self, me: &Body) -> Option<Stride> {
+        let now = self.now?;
+        let stage = self.call.as_ref().map(|call| call.stage);
+        match stage {
+            Some(CallStage::Clear { back, until }) => self.step_clear(me, back, now < until),
+            Some(CallStage::Down)
+                if self.call.as_ref().map(|call| call.to) == self.next_place() =>
+            {
+                None
+            }
+            Some(CallStage::Ready | CallStage::Under(_) | CallStage::Down) | None => {
+                let Some((under, top, to)) = self.under_plat(me) else {
+                    if let Some(call) = &mut self.call {
+                        call.stage = match call.stage {
+                            CallStage::Under(_) => CallStage::Ready,
+                            stage => stage,
+                        };
+                    }
+                    return None;
+                };
+                let stage = match stage {
+                    Some(CallStage::Under(since)) if now - since < CALL_TIME => {
+                        return Some(Stride::Wait);
+                    }
+                    Some(CallStage::Under(_)) => {
+                        let down = f64::from((to[2] - top[2]) / PLAT_SPEED);
+                        CallStage::Clear {
+                            back: 0,
+                            until: now + down + CALL_TIME,
+                        }
+                    }
+                    Some(CallStage::Ready | CallStage::Clear { .. } | CallStage::Down) | None => {
+                        CallStage::Under(now)
+                    }
+                };
+                let trail = self.trail(under, top, to);
+                self.call = Some(Call { to, trail, stage });
+                Some(Stride::Wait)
+            }
+        }
+    }
+
+    /// The stride back to the place `back` of the trail from under a called plat and on to its
+    /// last, where the walker waits while it is `early`; then the route is walked from there.
+    fn step_clear(&mut self, me: &Body, back: usize, early: bool) -> Option<Stride> {
+        let call = self.call.as_mut()?;
+        let to = call.trail.get(back).copied();
+        if !early {
+            call.stage = CallStage::Down;
+            if let Some(from) = self.route.iter().position(|&place| Some(place) == to) {
+                self.next = from;
+            }
+            return None;
+        }
+        let to = to?;
+        if apart(standing(me), to).0 > REACHED_ACROSS {
+            let [_, yaw] = angles_to(me.origin, to);
+            return Some(Stride::Run {
+                toward: to,
+                yaw,
+                leap: Leap::Run,
+                swim: Swim::Level,
+            });
+        }
+        let next = back.saturating_add(1);
+        if next < call.trail.len()
+            && let CallStage::Clear { back, .. } = &mut call.stage
+        {
+            *back = next;
+        }
+        Some(Stride::Wait)
+    }
+
+    /// The place of the route under the plat `me` stands under, to be carried up to the next
+    /// place, with the plat's lowered top and that next place (BOT-4.8).
+    fn under_plat(&self, me: &Body) -> Option<(usize, [f32; 3], [f32; 3])> {
+        let at = standing(me);
+        let to = self.next_place()?;
+        let under = self.next.checked_sub(1)?;
+        let top = *self.route.get(under)?;
+        let (across, up) = apart(at, to);
+        let carried = to[2] - top[2] > JUMP_HEIGHT;
+        let overhead = across <= REACHED_ACROSS && up > JUMP_HEIGHT;
+        let below = top[2] - at[2] > UNDER_PLAT && apart(top, to).0 <= REACHED_ACROSS;
+        (carried && overhead && below && has_flag(me, FL_ONGROUND)).then_some((under, top, to))
+    }
+
+    /// The places back along the route from `under`, to the first [`CLEAR_OF_PLAT`] across from
+    /// `top`; those of the plat's last call when the route starts nearer, as one chosen under it.
+    fn trail(&self, under: usize, top: [f32; 3], to: [f32; 3]) -> Vec<[f32; 3]> {
+        let mut trail = Vec::new();
+        for &place in self.route.iter().take(under).rev() {
+            trail.push(place);
+            if apart(place, top).0 >= CLEAR_OF_PLAT {
+                return trail;
+            }
+        }
+        match &self.call {
+            Some(call) if call.to == to && !call.trail.is_empty() => call.trail.clone(),
+            Some(_) | None => trail,
+        }
     }
 
     /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on

@@ -1015,6 +1015,101 @@ fn a_swimmer_climbs_out_facing_the_rim() {
     );
 }
 
+// spec BOT-4.8: a walker under a plat it calls down stands there 0.3 seconds, goes back along
+// its route clear of it, waits the plat's way down at 150 a second, never stuck, then walks on;
+// on the plat's lowered top, it waits as on any lift
+#[test]
+fn a_walker_under_a_plat_calls_it_down_and_steps_clear() {
+    let top = [160.0, 0.0, 38.0];
+    let floor = [0.0, 40.0, 80.0, 120.0, 160.0].map(|x| [x, 0.0, 24.0]);
+    let mut route = floor.to_vec();
+    route.extend([top, [160.0, 0.0, 338.0]]);
+    let mut walk = Walk::new(route);
+    for at in floor {
+        walk.advance(&body(2, at));
+    }
+    let [clear, _, _, _, under] = floor;
+    let mut at = |time: f64, at: [f32; 3]| stride_at(&mut walk, time, &body(2, at));
+    assert_eq!(at(1.0, under), None, "it calls the plat");
+    assert_eq!(at(1.2, under), None, "still under it");
+    assert_eq!(at(1.4, under), None, "called");
+    for back in floor.windows(2).rev() {
+        assert_eq!(at(1.5, back[1]), None, "{back:?}: not clear of it");
+        assert_eq!(at(1.5, back[1]), Some(back[0]), "back");
+    }
+    assert_eq!(at(2.0, clear), None, "clear of it");
+    // Down 300 at 150 takes 2 seconds, and 0.3 more, from 1.4.
+    assert_eq!(at(3.6, clear), None, "not yet down");
+    assert_eq!(at(3.75, clear), Some(clear), "the route again");
+    for on in floor.windows(2) {
+        assert_eq!(at(3.8, on[0]), Some(on[1]), "back to it");
+    }
+    assert_eq!(at(4.2, top), None, "it rides it");
+}
+
+/// Where `walk` runs to at `time`, once it has taken the places come to; `None` when it waits.
+fn stride_at(walk: &mut Walk, time: f64, me: &Body) -> Option<[f32; 3]> {
+    walk.advance(me);
+    assert_eq!(walk.progress(time, me), Progress::Moving, "at {time}");
+    match walk.stride(me) {
+        Some(Stride::Run { toward, .. }) => Some(toward),
+        Some(Stride::Wait) => None,
+        None => panic!("the walk is done at {time}"),
+    }
+}
+
+// spec BOT-4.8: a walk chosen while a plat is called goes on with the call, back the way the
+// walker came though it starts under the plat; one that does not ride the plat drops it
+#[test]
+fn a_walk_asked_again_under_a_called_plat_goes_on() {
+    let (clear, floor) = ([0.0, 0.0, 24.0], [160.0, 0.0, 24.0]);
+    let (top, up) = ([160.0, 0.0, 38.0], [160.0, 0.0, 338.0]);
+    let under = body(2, floor);
+    let mut walk = Walk::new(vec![clear, floor, top, up]);
+    walk.advance(&body(2, clear));
+    assert_eq!(stride_at(&mut walk, 1.0, &under), None, "it calls the plat");
+    let mut walk = Walk::after(walk, vec![floor, top, up]);
+    assert_eq!(stride_at(&mut walk, 1.2, &under), None, "called since 1.0");
+    assert_eq!(stride_at(&mut walk, 1.35, &under), None, "called");
+    assert_eq!(stride_at(&mut walk, 1.4, &under), None, "not clear");
+    let elsewhere = Walk::after(walk.clone(), vec![floor, [190.0, 0.0, 24.0]]);
+    let mut walk = Walk::after(walk, vec![floor, top, up]);
+    assert_eq!(stride_at(&mut walk, 1.5, &under), Some(clear), "back");
+    let mut elsewhere = elsewhere;
+    assert_eq!(
+        stride_at(&mut elsewhere, 1.5, &under),
+        Some([190.0, 0.0, 24.0])
+    );
+    // Had time to come down, and not there: a walk asked again calls it again.
+    assert_eq!(stride_at(&mut walk, 4.0, &under), None, "called no more");
+    let mut walk = Walk::after(walk, vec![floor, top, up]);
+    for time in [4.1, 4.45, 4.5] {
+        assert_eq!(stride_at(&mut walk, time, &under), None, "at {time}");
+    }
+    assert_eq!(stride_at(&mut walk, 4.6, &under), Some(clear), "back again");
+}
+
+// spec BOT-4.8: a plat that does not come is called once, and then the walker is stuck
+#[test]
+fn a_plat_that_does_not_come_leaves_the_walker_stuck() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [0.0, 0.0, 38.0], [0.0, 0.0, 188.0]]);
+    let under = body(2, [0.0, 0.0, 24.0]);
+    walk.advance(&under);
+    let stuck = (0..100)
+        .map(f64::from)
+        .map(|tick| tick / 10.0)
+        .find(|&time| {
+            let progress = walk.progress(time, &under);
+            let _waits = walk.stride(&under);
+            progress == Progress::Stuck
+        });
+    // Called at 0, left at 0.3, given up at 1.6, and measured still 2 seconds on.
+    assert!(
+        stuck.is_some_and(|time| (3.4..=3.9).contains(&time)),
+        "{stuck:?}"
+    );
+}
+
 // spec BOT-4.8: a leap whose far side is so far below that running off the edge at 200 crosses
 // it while falling there (sv_gravity 800) is run off, with no run-up and no jump, even from a
 // standstill; one a unit longer across is a gap, run up to

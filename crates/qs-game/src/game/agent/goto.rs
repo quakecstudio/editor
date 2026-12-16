@@ -203,21 +203,26 @@ pub(super) struct Walking {
 }
 
 impl Walking {
-    /// A walk from `from` along the places `points` to `to`.
-    pub(super) fn new(from: [f32; 3], points: Vec<[f32; 3]>, to: Goal) -> Self {
+    /// A walk from `from` along the places `points` to `to`, after the walk of `before`.
+    pub(super) fn new(from: [f32; 3], points: Vec<[f32; 3]>, to: Goal, before: Walk) -> Self {
         let length = std::iter::once(from)
             .chain(points.iter().copied())
             .zip(points.iter().copied())
             .map(|(a, b)| box_distance(a, b, b))
             .sum();
         Self {
-            route: Walk::new(points),
+            route: Walk::after(before, points),
             to,
             in_sight: None,
             length,
             straight: to.distance(from),
             held: None,
         }
+    }
+
+    /// The route as far as it was walked, for the walk asked for next (BOT-4.8).
+    pub(super) fn walked(self) -> Walk {
+        self.route
     }
 
     /// What the walk's answer says of its route, `me` where the player stands as it ends
@@ -545,6 +550,7 @@ impl Game {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
         };
+        let before = std::mem::take(&mut self.agent.walked);
         self.agent.advance = Some(Advance {
             id: routing.id,
             asked: routing.asked,
@@ -553,7 +559,7 @@ impl Game {
             until: Vec::new(),
             walk: player
                 .as_ref()
-                .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to)),
+                .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to, before)),
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.

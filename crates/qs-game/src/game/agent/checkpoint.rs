@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use qs_bots::BotMinds;
+use qs_bots::{BotMinds, Walk};
 use qs_bridge::{ErrorCode, Id, PlayerButton, RpcError};
 use qs_client::Client;
 use qs_sim::World;
@@ -295,6 +295,7 @@ impl Game {
         self.agent.listed = checkpoint.listed.clone();
         self.agent.told = checkpoint.told;
         self.agent.avoided.clear();
+        self.agent.walked = Walk::default();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());
         self.local_players = checkpoint.local_players.clone();

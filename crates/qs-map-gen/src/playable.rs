@@ -2192,10 +2192,10 @@ impl<'a> Ground<'a> {
                     }
                 }
             }
-            // On a `func_new_plat`, or under one that comes down.
-            for plat in &self.new_plats {
-                next.extend(plat.rides(self, held, at));
-            }
+        }
+        // On a `func_new_plat`, or under one that comes down, in the water or out of it.
+        for plat in &self.new_plats {
+            next.extend(plat.rides(self, held, at));
         }
         next
     }

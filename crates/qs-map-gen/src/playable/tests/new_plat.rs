@@ -4,10 +4,10 @@
 //! ledge no jump reaches.
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_map::{Brush, Entity};
+use qs_map::{Brush, Entity, Surface};
 
 use super::super::MOST_DOORS;
-use super::{ExitReach, HIGH, LONG, Moves, Playability, Room, Skill, WIDE, cuboid, entity};
+use super::{ExitReach, HIGH, LONG, Moves, Playability, Room, Skill, WIDE, cuboid, entity, rock};
 use crate::playable::Ground;
 
 /// How high the ledge is that the exit is on.
@@ -20,6 +20,16 @@ const BLOCK: f64 = -8.0;
 /// ledge, and over the shaft a `func_new_plat` of `pairs` drawn from `bottom` to the ledge's
 /// height, with `entities` besides.
 fn ledge(pairs: &[(&str, &str)], bottom: f64, entities: Vec<Entity>) -> Playability<usize> {
+    ledge_under(Vec::new(), pairs, bottom, entities)
+}
+
+/// [`ledge`]'s room with `world`'s brushes in it, as water over its low floor.
+fn ledge_under(
+    world: Vec<Brush>,
+    pairs: &[(&str, &str)],
+    bottom: f64,
+    entities: Vec<Entity>,
+) -> Playability<usize> {
     let mut all = vec![entity("func_new_plat", pairs, vec![over(bottom, LEDGE)])];
     all.extend(entities);
     Room {
@@ -29,7 +39,7 @@ fn ledge(pairs: &[(&str, &str)], bottom: f64, entities: Vec<Entity>) -> Playabil
             cuboid([-64.0, -WIDE, -HIGH], [64.0, WIDE, -8.0]),
         ],
         entities: all,
-        ..Room::default()
+        world,
     }
     .checked(Moves::Player)
     .unwrap()
@@ -90,6 +100,26 @@ fn a_plat2_at_its_top_is_called_from_under_it() {
     let pairs = [("spawnflags", "16"), ("height", "96")];
     assert_eq!(ledge(&pairs, SLAB, Vec::new()).exit, ExitReach::Reached);
     assert_eq!(ledge(&pairs, BLOCK, Vec::new()).exit, ExitReach::NotReached);
+}
+
+// spec BOT-2.5: a PLAT2 at its top comes down to a player under it in water too
+#[test]
+fn a_plat2_at_its_top_is_called_from_the_water_under_it() {
+    let pairs = [("spawnflags", "16"), ("height", "96")];
+    let found = |pairs: &[_]| {
+        let water = Brush::cuboid(
+            [-LONG, -WIDE, -8.0],
+            [64.0, WIDE, 40.0],
+            &Surface {
+                texture: b"*water1".to_vec(),
+                ..rock()
+            },
+        )
+        .unwrap();
+        ledge_under(vec![water], pairs, SLAB, Vec::new()).exit
+    };
+    assert_eq!(found(&pairs), ExitReach::Reached);
+    assert_eq!(found(&pairs[1..]), ExitReach::NotReached, "of no kind");
 }
 
 /// The room with a pit 200 deep across it from x -64 to 64 and on under the east floor, where a

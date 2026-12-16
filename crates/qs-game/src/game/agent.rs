@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Game as GameKind;
+use qs_bots::Walk;
 use qs_bridge::{
     ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
@@ -110,6 +111,8 @@ pub(crate) struct AgentPlay {
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.21).
     avoided: Vec<goto::Stuck>,
+    /// The last walk on the level, whose call of a plat the next goes on with (BOT-4.8).
+    walked: Walk,
     told: Told,
 }
 
@@ -155,6 +158,7 @@ impl AgentPlay {
         self.visited.forget();
         self.listed.clear();
         self.avoided.clear();
+        self.walked = Walk::default();
     }
 
     /// The bots' graph was made, of the map the level runs now: the sights are made of it
@@ -445,6 +449,9 @@ impl Game {
             id: advance.id,
             ended,
         });
+        if let Some(walk) = advance.walk {
+            self.agent.walked = walk.walked();
+        }
     }
 
     /// `state` (AGPLAY-2.1): answered with the digest once the client has read the frame's

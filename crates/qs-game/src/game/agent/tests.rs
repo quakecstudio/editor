@@ -9,6 +9,7 @@
     reason = "test code: a failed unwrap, index or panic is a failed test"
 )]
 
+use qs_bots::Walk;
 use qs_bridge::{
     Answer, ErrorCode, Host as _, Id, MOST_ADVANCE_FRAMES, Message, RpcError, Session, ViewTurn,
     check_schema,
@@ -779,6 +780,7 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
             [0.0; 3],
             vec![[512.0, 0.0, 24.0]],
             Goal::Point([512.0, 0.0, 24.0]),
+            Walk::default(),
         )),
     });
     for _ in 0..10 {
