@@ -409,7 +409,8 @@ through each game's own client and networking; it never moves the player itself.
   the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
   box touches the player's, widened by the player's own box about its origin, so it holds every
   origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
-  where the player stands. Until that edict moves more than `AGPLAY_STUCK_REACH`, stops being
+  where the player is and from the point of that move nearest it, so it holds the move though the
+  player is in the air, at a jump that cannot be made. Until that edict moves more than `AGPLAY_STUCK_REACH`, stops being
   solid or is removed, as a door that opens or a wall switched off does, or until a walk to an
   edict next ends `arrived` (the button, door or item
   reached may open what it was stuck on), a level loads or a checkpoint is restored, the routes

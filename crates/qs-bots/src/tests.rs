@@ -843,7 +843,17 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
         starts(200.0, lip)
     );
     let borne = [64.0, 0.0, 24.0 - 20.0];
-    assert!(starts(20.0, borne)[0] > 32.0, "on it, moving");
+    for on in [[64.0, 0.0, 4.0], [-15.0, 0.0, 4.0], [64.0, -79.0, 4.0]] {
+        let [x, ..] = starts(20.0, on);
+        assert!((8.0..112.0).contains(&x), "on it, moving, {on:?}: {x}");
+    }
+    let other = Body {
+        modelindex: 3.0,
+        ..bridge(20.0)
+    };
+    let away = crate::away(&graph, std::slice::from_ref(&other));
+    let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
+    assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[0]));
     for (beside, at) in [
         ("past it", [145.0, 0.0, 4.0]),
         ("over it", [64.0, 0.0, 8.0]),

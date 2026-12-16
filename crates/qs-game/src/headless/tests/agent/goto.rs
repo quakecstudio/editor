@@ -58,6 +58,7 @@ void() wall = {
     setsize(self, '-8 -128 0', '8 128 256');
     setorigin(self, self.origin);
 };
+void() hedge = { wall(); self.solid = 3; setorigin(self, self.origin); };
 void() gate_think = { setorigin(self, self.origin + '0 0 8000'); };
 void() gate = { wall(); self.think = gate_think; self.nextthink = time + 12; };
 void() veil_think = { self.solid = 0; setorigin(self, self.origin); };
@@ -1032,6 +1033,24 @@ fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
             "{game:?}"
         );
         assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+    }
+}
+
+// spec AGPLAY-4.21: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
+// notes where the player stands under its jump, so the next walk tries another way up, in each game
+#[test]
+fn a_walk_stuck_in_a_jump_goes_another_way_next() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "ledge", &ledged(32.0));
+        spawned(&mut host, "hedge", [8.0, 0.0, 33.0]);
+        let up = json!({ "point": [64.0, 0.0, 56.0] });
+        let (ended, origins) = walked(&mut host, &up);
+        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
+        assert!(origins.iter().all(|(at, _)| at[1].abs() < 8.0), "{game:?}");
+        let (ended, origins) = walked(&mut host, &up);
+        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
+        assert!(origins.iter().any(|(at, _)| at[1].abs() > 12.0), "{game:?}");
     }
 }
 

@@ -406,11 +406,13 @@ impl Stuck {
     }
 }
 
-/// The box a walk was stuck at going `heading` (AGPLAY-4.21), in places a player's origin may
-/// be: the box of the nearest edict that stops a player, touching `me` and ahead of it, widened
-/// by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` stands.
-fn stuck_at(me: &Body, bodies: &[Body], heading: [f32; 3]) -> Stuck {
-    let reach = |a: [f32; 3], sign: f32| a.map(|c| c + sign * STUCK_REACH);
+/// The box a walk was stuck at as `me` made the move from `from` to `to` (AGPLAY-4.21), in places
+/// a player's origin may be: the box of the nearest edict that stops a player, touching `me` and
+/// ahead of it, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
+/// and the point of the move nearest it, so it holds that move though `me` is in the air, at a jump
+/// that cannot be made.
+fn stuck_at(me: &Body, bodies: &[Body], (from, to): ([f32; 3], [f32; 3])) -> Stuck {
+    let heading = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let middle = |body: &Body| {
         [0, 1, 2].map(|axis| {
             let low = body.absmin.get(axis).copied().unwrap_or_default();
@@ -452,8 +454,20 @@ fn stuck_at(me: &Body, bodies: &[Body], heading: [f32; 3]) -> Stuck {
             }),
         ),
         None => {
-            let at = standing(me);
-            (reach(at, -1.0), reach(at, 1.0))
+            let [x, y, z] = standing(me);
+            let [way_x, way_y, way_z] = heading;
+            let along = (x - from[0]) * way_x + (y - from[1]) * way_y + (z - from[2]) * way_z;
+            let length = way_x * way_x + way_y * way_y + way_z * way_z;
+            // A move of no length is at its start.
+            let share = (along / length.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+            let near = [
+                from[0] + way_x * share,
+                from[1] + way_y * share,
+                from[2] + way_z * share,
+            ];
+            let low = [x.min(near[0]), y.min(near[1]), z.min(near[2])];
+            let high = [x.max(near[0]), y.max(near[1]), z.max(near[2])];
+            (low.map(|c| c - STUCK_REACH), high.map(|c| c + STUCK_REACH))
         }
     };
     Stuck {
@@ -927,10 +941,10 @@ impl Game {
         }
         match walking.route.progress(time, me) {
             Progress::Stuck => {
-                let stuck_on = walking.route.move_made().map(|(a, b)| {
-                    let heading = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                    stuck_at(me, &bodies, heading)
-                });
+                let stuck_on = walking
+                    .route
+                    .move_made()
+                    .map(|made| stuck_at(me, &bodies, made));
                 self.agent.avoided.extend(stuck_on);
                 Some(WalkEnd::Stuck)
             }
