@@ -1546,8 +1546,8 @@ fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
     }
 }
 
-// spec AGPLAY-4.22: a player swimming where the spawn does not lead, who last stood on a door, whose
-// `groundentity` the game leaves as it was, walks on from there; spec AGPLAY-4.23: and a walk that
+// spec AGPLAY-4.22: a player swimming where the spawn does not lead, who last stood on a door,
+// whose `groundentity` the game leaves as it was, walks on from there; spec AGPLAY-4.23: and a walk that
 // ends as it swims, with nothing under it to stop on, ends at its speed, in each game
 #[test]
 fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {

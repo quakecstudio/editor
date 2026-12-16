@@ -2226,9 +2226,9 @@ impl<'a> Ground<'a> {
     }
 
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
-    /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are at most [`LEAP`]
-    /// less the box's width apart, and not more than [`LEAP`] below; none for the generator's
-    /// moves, which take no jump. It lands only past what a walker along `step` does not pass,
+    /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are
+    /// at most [`LEAP`] less the box's width apart, and not more than [`LEAP`] below; none for the
+    /// generator's moves, which take no jump. It lands only past what a walker along `step` does not pass,
     /// a gap, a ledge or a wall, up to the first ground past it about as high as it began or
     /// higher, and in a liquid or on ground below before that: over level ground a player runs,
     /// and a jump there would carry it on past the place it is for.
