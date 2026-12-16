@@ -19,6 +19,8 @@ use super::{
     Sought,
 };
 
+mod new_plat;
+
 /// The room's half length, half width and height.
 const LONG: f64 = 512.0;
 const WIDE: f64 = 128.0;
@@ -185,6 +187,46 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(behind("-200").exit, ExitReach::Reached);
 }
 
+// spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
+// START_OFF never does, and one nothing names always does (hip_part.qc, blocker_use)
+#[test]
+fn a_toggled_wall_blocks_until_fired() {
+    let exit = |pairs: &[(&str, &str)], pressed: bool| {
+        let wall = entity(
+            "func_togglewall",
+            pairs,
+            vec![cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, HIGH])],
+        );
+        let mut entities = vec![wall];
+        if pressed {
+            entities.push(entity(
+                "func_button",
+                &[("target", "field")],
+                vec![cuboid([-300.0, -WIDE, 0.0], [-284.0, -WIDE + 8.0, 64.0])],
+            ));
+        }
+        let found = Room {
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap();
+        assert_eq!(found.not_judged, Vec::new());
+        found.exit
+    };
+    let named = ("targetname", "field");
+    assert_eq!(exit(&[named], false), ExitReach::NotReached);
+    assert_eq!(exit(&[named], true), ExitReach::Reached);
+    assert_eq!(exit(&[], true), ExitReach::NotReached);
+    assert_eq!(exit(&[("spawnflags", "1")], false), ExitReach::Reached);
+    for pressed in [false, true] {
+        assert_eq!(
+            exit(&[("spawnflags", "1"), named], pressed),
+            ExitReach::Reached
+        );
+    }
+}
+
 /// The room with a shelf 144 high from x 96 to 300 holding a health box, and before it a block
 /// 64 high from x 32 to 96, a `func_door` of `angle` with a `lip` of -16, which opens 80 up,
 /// its top level with the shelf, when `angle` is -1, and as far east when 0.
@@ -211,6 +253,34 @@ fn shelf(angle: &str) -> Playability<usize> {
 fn a_door_that_rises_is_a_lift() {
     assert_eq!(shelf("-1").unreached, Vec::new());
     assert_eq!(shelf("0").unreached.len(), 1);
+}
+
+// No spec statement: L-77, the top of a lift that reaches under a wall beside its shaft is not a
+// way through the wall: the shelf's health box is past a wall that the door goes under
+#[test]
+fn a_lift_under_a_wall_is_no_way_through_it() {
+    let found = |walled: &[qs_map::Brush]| {
+        let door = entity(
+            "func_door",
+            &[("angle", "-1"), ("lip", "-16")],
+            vec![cuboid([-32.0, -WIDE, 0.0], [160.0, WIDE, 64.0])],
+        );
+        let health = entity("item_health", &[("origin", "200 0 160")], Vec::new());
+        let mut world = vec![cuboid([160.0, -WIDE, 0.0], [300.0, WIDE, 136.0])];
+        world.extend(walled.iter().cloned());
+        Room {
+            world,
+            entities: vec![door, health],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .unreached
+        .len()
+    };
+    assert_eq!(found(&[]), 0);
+    let wall = cuboid([64.0, -WIDE, 144.0], [136.0, WIDE, HIGH]);
+    assert_eq!(found(&[wall]), 1);
 }
 
 // No spec statement: L-77, a door 64 deep that rises into the wall over its doorway carries no
@@ -1086,4 +1156,33 @@ fn a_tunnel_barely_a_box_high_is_swum() {
             .exit,
         ExitReach::NotReached
     );
+}
+
+// spec BOT-2.4: a gap too deep to climb out of is leapt from either side, where its edges are a
+// whole number of paces from the map's origin, as each level floor's last pace does not bear the
+// player, and where they are not
+#[test]
+fn a_gap_is_leapt_from_either_side() {
+    for edge in [64.0, 60.0] {
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-edge, WIDE, 0.0]),
+                cuboid([edge, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+                cuboid([-edge, -WIDE, -HIGH], [edge, WIDE, -HIGH + 16.0]),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let (west, east) = ([-200.0, 0.0, 24.0], [200.0, 0.0, 24.0]);
+        for (from, to) in [(west, east), (east, west)] {
+            let route = ground.path(from, to).unwrap();
+            let on_the_floors = route.points().iter().all(|point| point[2] > 0.0);
+            assert!(on_the_floors, "{edge}: {:?}", route.points());
+            let (end, to) = (route.points().last().unwrap()[0], to[0]);
+            assert!((end - to).abs() <= 16.0, "{edge}: to {end}, not {to}");
+        }
+    }
 }

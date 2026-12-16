@@ -169,8 +169,12 @@ pub(crate) struct Loaded {
 impl Loaded {
     /// QW-22.4: a level that kept the clients is played by the host's client, `client`, which
     /// goes on sending the new map's `checksum2`; the client made for the level takes its
-    /// place there, to be dropped with the level it leaves.
-    fn keep_client(&mut self, client: &mut Client) {
+    /// place there, to be dropped with the level it leaves. A level's own client has read nothing
+    /// that a digest of `game`, the level left, gave.
+    fn keep_client(&mut self, game: &mut Game, client: &mut Client) {
+        if self.client_link == ClientLink::Connected {
+            game.client_made();
+        }
         if self.client_link == ClientLink::Kept {
             core::mem::swap(&mut self.client, client);
             if let Some(check) = match client.game_state() {
@@ -827,14 +831,14 @@ impl Args {
                 demos.before_level(next.connection, game, client);
                 let mut acted = self.next_level(game, next, watched, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
-                    loaded.keep_client(client);
+                    loaded.keep_client(game, client);
                 }
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
             HostAction::Spawned(next) => {
                 let mut acted = self.next_level(game, next, None, demos.recorder());
                 if let Acted::Load(loaded) = &mut acted {
-                    loaded.keep_client(client);
+                    loaded.keep_client(game, client);
                 }
                 acted
             }

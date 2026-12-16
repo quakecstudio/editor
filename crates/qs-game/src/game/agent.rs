@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Game as GameKind;
+use qs_bots::Walk;
 use qs_bridge::{
     ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
@@ -55,11 +56,13 @@ pub(crate) struct Advance {
     walk: Option<Walking>,
 }
 
-/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10): the `svc_damage`
-/// messages the player's client had read, the levels loaded and whether the player played.
+/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10, AGPLAY-3.11): the
+/// `svc_damage` messages the player's client had read, the sounds the player had heard, the
+/// levels loaded and whether the player played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Seen {
     damage: u32,
+    sounds: u64,
     levels: u32,
     status: Option<PlayerStatus>,
 }
@@ -105,14 +108,27 @@ pub(crate) struct AgentPlay {
     visited: view::Visited,
     /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
     listed: BTreeSet<usize>,
+    /// The edicts a digest has told a sound of on the level, each with how near the nearest of
+    /// its sounds told was, which end no walk again (AGPLAY-4.20).
+    heard: BTreeMap<usize, until::Heard>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
-    /// which routes go round (AGPLAY-4.8).
+    /// which routes go round (AGPLAY-4.21).
     avoided: Vec<goto::Stuck>,
-    /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
+    /// The last walk on the level, whose call of a plat the next goes on with (BOT-4.8).
+    walked: Walk,
+    told: Told,
+}
+
+/// How much of what the player's client had read when a digest last gave it: the next gives
+/// only what came after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Told {
+    /// The lines (AGPLAY-2.12).
     heard: u64,
-    /// How many `svc_damage` the player's client had read when a digest last gave them
-    /// (AGPLAY-2.14).
+    /// The `svc_damage` messages (AGPLAY-2.14).
     hurt: u32,
+    /// The sounds (AGPLAY-2.16).
+    sounds: u64,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
@@ -144,7 +160,17 @@ impl AgentPlay {
         self.levels = self.levels.wrapping_add(1);
         self.visited.forget();
         self.listed.clear();
+        self.heard.clear();
         self.avoided.clear();
+        self.walked = Walk::default();
+        // BOT-4.8: the walk going on ends, and is kept as the last, with no plat of the level's.
+        if let Some(walk) = self
+            .advance
+            .as_mut()
+            .and_then(|advance| advance.walk.as_mut())
+        {
+            walk.forget_call();
+        }
     }
 
     /// The bots' graph was made, of the map the level runs now: the sights are made of it
@@ -435,6 +461,15 @@ impl Game {
             id: advance.id,
             ended,
         });
+        if let Some(walk) = advance.walk {
+            self.agent.walked = walk.walked();
+        }
+    }
+
+    /// The level after this one is played by a client of its own, which counts what it reads from
+    /// the start: the next digest gives all of it (AGPLAY-2.12, AGPLAY-2.14, AGPLAY-2.16).
+    pub(crate) fn client_made(&mut self) {
+        self.agent.told = Told::default();
     }
 
     /// `state` (AGPLAY-2.1): answered with the digest once the client has read the frame's
@@ -539,6 +574,7 @@ impl Game {
         }
         self.agent.seen = Seen {
             damage: side.client().damage_read(),
+            sounds: side.client().sounds_since(u64::MAX).1,
             levels: self.agent.levels,
             status: Some(self.player_status(side.client())),
         };

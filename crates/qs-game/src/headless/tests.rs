@@ -176,10 +176,15 @@ void() PutClientInServer = {
     }
 
     /// `worldspawn`: the player's model precached, which Quake's and QuakeWorld's baselines
-    /// name (NET-2.1) and the digest's `monster_thing` takes in every game.
+    /// name (NET-2.1) and the digest's `monster_thing` takes in every game, and the sound the
+    /// agent's tests have monsters make (AGPLAY-2.16).
     const WORLDSPAWN: &str = "\
 string(string s) precache_model = #20;
-void() worldspawn = { precache_model(\"progs/player.mdl\"); };
+string(string s) precache_sound = #19;
+void() worldspawn = {
+    precache_model(\"progs/player.mdl\");
+    precache_sound(\"ogre/ogwake.wav\");
+};
 ";
 
     /// The progs of `definitions` with [`PLAYER`]'s functions and an empty one for every other
@@ -1154,6 +1159,8 @@ void() monster_thing = {
     }
 
     mod goto;
+    mod sound;
     mod until;
     mod view;
+    mod weapon;
 }

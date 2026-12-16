@@ -67,6 +67,17 @@ void() monster_thing = {
     setmodel(self, \"progs/player.mdl\");
     setorigin(self, self.origin);
 };
+void(entity e, float chan, string samp, float vol, float atten) sound = #8;
+entity(entity e) nextent = #47;
+void() wakes = { sound(self, 2, \"ogre/ogwake.wav\", 1, 1); };
+void() whispers = { sound(self, 2, \"ogre/ogwake.wav\", 1, 3); };
+void() shoots = { sound(nextent(world), 1, \"ogre/ogwake.wav\", 1, 1); };
+void() waker = { monster_thing(); self.think = wakes; self.nextthink = time + 0.3; };
+void() growls = { wakes(); self.nextthink = time + 0.3; };
+void() growler = { monster_thing(); self.think = growls; self.nextthink = time + 0.3; };
+void() whisperer = { monster_thing(); self.think = whispers; self.nextthink = time + 0.3; };
+void() knocker = { mark(); self.think = wakes; self.nextthink = time + 0.3; };
+void() shooter = { self.think = shoots; self.nextthink = time + 0.3; };
 void() ledge = {
     self.solid = 2;
     setmodel(self, \"progs/player.mdl\");
@@ -88,7 +99,8 @@ void() door_thing = {
 /// The rooms' QuakeC in Quake and QuakeWorld.
 const SETUP: &str = rooms_setup!("");
 
-const GAMES: [HostSpec; 3] = [
+/// The rooms in each game.
+pub(super) const GAMES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Quake,
         pack: None,
@@ -200,7 +212,7 @@ fn wad() -> Vec<u8> {
 }
 
 /// A settled host of `spec` in the rooms, the door still closed.
-fn in_rooms(spec: HostSpec) -> Host {
+pub(super) fn in_rooms(spec: HostSpec) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",

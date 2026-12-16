@@ -93,7 +93,8 @@ opens them.
   either axis, something is under it within a step (18) down or it meets a wall, or on a lift at
   its top or a plat at its bottom: a walker comes near a place and not onto it, so the edge of a ledge the box overhangs
   by less than that is none. A move that lands there slips off it, falling from a pace that way,
-  and lands where that stands; a leap goes on past it to the ground beyond. A fall over a
+  and lands where that stands; a leap goes on past it to the ground beyond, and is made toward
+  it from the pace before as toward any drop. A fall over a
   plat (`func_plat`) lands on it at its bottom, where it waits (`plats.qc`: `setorigin (self,
   self.pos2)`) and goes back after a ride (`plat_hit_top`), once one waiting at its top has
   been fired, and not in its shaft below. A swimmer strokes a pace across at its own depth,
@@ -117,6 +118,37 @@ opens them.
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
   is, so a door only it opens, through any relays, opens in the graph; the check itself takes
   no such entity to fire, and lists it.
+- **BOT-2.5** Dissolution of Eternity's plats (`func_new_plat`, the rerelease's
+  `rogue/newplats.qc`) are in the graph, and in the playability check, as each kind moves. The
+  kind is the first of the `spawnflags` `DN_N_WAIT` 1, `PLT_TOGGLE` 2, `ELEVATOR` 4 and `PLAT2`
+  16 set ("`if (self.spawnflags & DN_N_WAIT)`", then "`else if`" of each); with none nothing
+  moves it. A plat but an elevator has two places, where it is drawn and `height` lower, or with
+  no `height` its own height less 8 ("`self.height = self.size_z - 8;`"); a `height` below 0, or
+  none, spawns it at the lower ("`setorigin (self, self.pos2);`"). Until something moves it, a
+  plat is solid where it spawns: a floor on its top, a wall at its sides.
+  - A `DN_N_WAIT` plat, fired by its `targetname`, goes down, waits and comes back up, carrying a
+    player each way. `dn_and_wait_use` moves it only from its top ("`if (self.state !=
+    STATE_TOP) return;`"), so one that spawns at the lower place never moves.
+  - A `PLT_TOGGLE` plat goes to its other place each time it is fired (`toggle_use`).
+  - An `ELEVATOR` stops at `cnt` floors `height` apart, upward from where it is drawn, or with
+    `START_AT_TOP` (8) downward. Only a `func_elvtr_button` (`elevatr.qc`) that targets it moves
+    it: `elvtr_use` returns "`if (elvButnDir == 0)`", which only that button sets, and reads the
+    button's height (`btnPos`). The button is pressed, or shot, as a `func_button` is.
+  - A `PLAT2` goes to its other place when a player touches its trigger, 25 units in from its
+    sides over its whole travel (`plat2_spawn_inside_trigger`), and comes back `delay` seconds
+    later; one with a `targetname` does not move until it is fired (`plat2_use`). A player on it
+    rides it there and back. One that spawns at its top also comes down to a player under it
+    ("`self.plat2Called = 1;`"), in water or out of it, where its box leaves room for a player to stand, at most a step
+    below its top there. It is solid where it spawns but while it carries a player, so one that
+    fills its shaft is ridden down and not back up from beside it.
+  Once fired, a plat of the first three kinds may be at any of its stops: a player passes where
+  one of them leaves room, lands on it at each, and rides from each to every other where the
+  player's box fits.
+- **BOT-2.6** Scourge of Armagon's `func_togglewall` (`hipnotic/hip_part.qc`), often a wall with
+  no model drawn, is in the graph and the playability check as `blocker_use` moves it: solid
+  where it is drawn until something fires its `targetname`, which puts it "`'8000 8000 8000'`"
+  away, or with `START_OFF` (1) away until then. Each firing toggles it, so once fired a player
+  passes. With no `targetname` it stays as it spawns.
 
 ## BOT-3 What a bot sees
 
@@ -181,7 +213,10 @@ opens them.
   deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
   rather than taking it from the surface; out of water and off the ground, not a place whose move
   from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place only
-  once it lands, and not beside the ledge's edge at its height. On the ground past the far side of a
+  once it lands, and not beside the ledge's edge at its height. The place a ledge is jumped from is
+  not come to from more than 1 below it on the ground, out of water, where the ledge is more than
+  40 up, the highest a jump reaches in every game (`QW_JUMP`), as from the foot of the step it is
+  on; a walker that stands so low once it came to that place goes back to it. On the ground past the far side of a
   leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
   leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps
   when the next place is more than 18 and at most 48 above it and within 64 across, and the move to
@@ -195,16 +230,34 @@ opens them.
   place slower than it must, it goes back 64 from the place before along the move and runs up from
   there: it must run 200 units a second, or for a longer leap the share of 320 (`sv_maxspeed`, at
   which `LEAP`, 240, the widest gap a running jump clears, was measured) that the move across is of
-  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it,
-  it gives the run-up up and jumps from where it stands. Out of water it waits when the next place is more than 48 above it and within 24
-  across, as on a lift going up; waist deep (`waterlevel` 2) or deeper it swims up toward a place
-  above it and down toward one below. A place within 24 across is faced along the move to it from
-  the place before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of
-  the view, QW-10.11). Farther off, unless it jumps a gap, it keeps to the move's line, as along a
-  beam: it runs at the point of the move 32 units past the one beside it, and at most the place.
-  Still on the ground and out of water, slower than 10 units a second for 4 strides in a row, it
-  runs 45 degrees aside for 4 strides, to the left and the next time to the right, as off a corner
-  it is caught on.
+  240, up to 288. Still on the ground for 4 strides on its way back, as against a wall behind it, it
+  gives the run-up up and jumps from where it stands; with no floor within 18 under its feet 24
+  behind it, as the game has the level now, on a bridge or a boat, it goes back no farther and runs
+  up from there. In the air on its way across such a gap or up a ledge, faster than 30 toward the
+  place, when its speed carries it more than 8 wide of the move's line by the time it is at the
+  place, or in 0.675 seconds, a standing jump's time, it runs square across the line against the
+  drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the
+  place, as fast as it flies there already, takes no drift off. Past the far side of a gap and still
+  in the air it runs on along the line, and does not turn back over the gap. Out of water it waits
+  when the next place is more than 48 above it and within 24 across, as on a lift going up. When the
+  place before is the lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so
+  the walker stands on the ground more than 2 below that place, it waits 0.3 seconds, past the tenth
+  of a second the plat does ("`self.plat2GoTime = time + 0.1;`"), then goes back along its route to
+  a place 128 across from it, or the route's first, and waits there, not stuck, for as long as the
+  plat takes to come down at its default speed, 150, and 0.3 seconds more; then it walks on, onto
+  the plat, which rests 1.5 seconds there. It calls a plat once for each route, and a route chosen
+  meanwhile that rides the same plat goes on with the call, going back the way it came even when it
+  starts under the plat; one chosen once the plat has had its time to come down calls it again. A
+  route that rides a plat before it leads 128 across from it, as one that starts under it, is given
+  the way there over the graph's moves at most 40 across and 18 up or down, none to a place that
+  hurts, and the walker goes back along that. A level loaded ends every call. Waist deep
+  (`waterlevel` 2) or deeper it swims up toward a place above it and down toward one below. A place
+  within 24 across is faced along the move to it from the place before, as a swimmer faces the rim
+  it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11). Farther off, unless it
+  jumps a gap, it keeps to the move's line, as along a beam: it runs at the point of the move 32
+  units past the one beside it, and at most the place. Still on the ground and out of water, slower
+  than 10 units a second for 4 strides in a row, it runs 45 degrees aside for 4 strides, to the left
+  and the next time to the right, as off a corner it is caught on.
 
 ## BOT-5 Aim
 

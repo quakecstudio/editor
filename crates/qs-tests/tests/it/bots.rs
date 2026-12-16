@@ -95,6 +95,8 @@ void() PlayerPreThink = {
         }
         return;
     }
+    if (self.button2 && self.flags & 512)
+        self.velocity_z = 270;
 };
 void() StartFrame = {
     local entity bot;
@@ -124,6 +126,11 @@ fn rock() -> Surface {
 /// A sealed room 1024 by 256, the player start at its west end, the bots' start at its east
 /// end and a rocket launcher in its middle.
 fn room() -> Vec<u8> {
+    room_over(&[[-512.0, 512.0]])
+}
+
+/// [`room`] with its floor only over each stretch of x of `floors`, 256 deep between them.
+fn room_over(floors: &[[f64; 2]]) -> Vec<u8> {
     let mut file = MapFile::parse(
         b"{\n\"classname\" \"worldspawn\"\n}\n\
           {\n\"classname\" \"info_player_start\"\n\"origin\" \"-400 0 24\"\n}\n\
@@ -133,14 +140,17 @@ fn room() -> Vec<u8> {
     .unwrap();
     let rock = rock();
     let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
-    let brushes = [
-        cuboid([-528.0, -144.0, -16.0], [528.0, 144.0, 0.0]),
+    let mut brushes = vec![
+        cuboid([-528.0, -144.0, -272.0], [528.0, 144.0, -256.0]),
         cuboid([-528.0, -144.0, 256.0], [528.0, 144.0, 272.0]),
-        cuboid([-528.0, -144.0, 0.0], [-512.0, 144.0, 256.0]),
-        cuboid([512.0, -144.0, 0.0], [528.0, 144.0, 256.0]),
-        cuboid([-512.0, -144.0, 0.0], [512.0, -128.0, 256.0]),
-        cuboid([-512.0, 128.0, 0.0], [512.0, 144.0, 256.0]),
+        cuboid([-528.0, -144.0, -256.0], [-512.0, 144.0, 256.0]),
+        cuboid([512.0, -144.0, -256.0], [528.0, 144.0, 256.0]),
+        cuboid([-512.0, -144.0, -256.0], [512.0, -128.0, 256.0]),
+        cuboid([-512.0, 128.0, -256.0], [512.0, 144.0, 256.0]),
     ];
+    for &[from, to] in floors {
+        brushes.push(cuboid([from, -128.0, -256.0], [to, 128.0, 0.0]));
+    }
     file.entities[0]
         .items
         .extend(brushes.into_iter().map(Item::Brush));
@@ -159,12 +169,10 @@ fn global(world: &World, progs: &Progs<'_>, name: &str) -> f32 {
     }
 }
 
-/// The room's world with two slots at `deathmatch`, the player in it and a bot brought in by
+/// The world of `map` with two slots at `deathmatch`, the player in it and a bot brought in by
 /// `addbot 2`, played for six seconds, the bots driven before each frame.
-fn played(progs: &Progs<'_>, deathmatch: &str) -> (World, Bots) {
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&room(), None)
-        .unwrap();
+fn played(progs: &Progs<'_>, deathmatch: &str, map: &[u8]) -> (World, Bots) {
+    let compiled = qs_map_bsp::Compiler::default().compile(map, None).unwrap();
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let options = LoadOptions {
         maxplayers: MaxPlayers::new(2),
@@ -202,7 +210,7 @@ fn played(progs: &Progs<'_>, deathmatch: &str) -> (World, Bots) {
 fn a_bot_takes_a_weapon_and_respawns() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (mut world, mut bots) = played(&progs, "1");
+    let (mut world, mut bots) = played(&progs, "1", &room());
     assert!(
         global(&world, &progs, "shots") > 0.0,
         "in deathmatch the bot shot at the player it saw"
@@ -243,7 +251,18 @@ fn a_bot_takes_a_weapon_and_respawns() {
 fn a_bot_out_of_deathmatch_shoots_no_player() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (world, _) = played(&progs, "0");
+    let (world, _) = played(&progs, "0", &room());
     assert_eq!(global(&world, &progs, "shots"), 0.0);
+    assert_eq!(global(&world, &progs, "pickups"), 1.0);
+}
+
+// spec BOT-4.8: a bot put in the game on a floor 48 long, with a pit before it and behind it, does
+// not go back off the floor to run up for the leap: it crosses the pit and takes the weapon
+#[test]
+fn a_bot_runs_up_no_farther_back_than_its_floor() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let pillar = room_over(&[[-512.0, 272.0], [368.0, 416.0]]);
+    let (world, _) = played(&progs, "0", &pillar);
     assert_eq!(global(&world, &progs, "pickups"), 1.0);
 }

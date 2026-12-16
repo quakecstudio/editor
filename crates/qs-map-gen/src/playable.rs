@@ -41,11 +41,17 @@
 //!   counter is taken to fire at its first firing: the check does not count).
 //! - a `func_wall` and a `func_bossgate` are solid; a `func_episodegate` is not in a new game
 //!   (`misc.qc`: `if (!(serverflags & self.spawnflags)) return`).
+//! - Hipnotic's `func_togglewall` (`hip_part.qc`), drawn or not, is solid until it is fired, or
+//!   with `START_OFF` (1) from then on; a later firing puts it back, so once fired it is passed.
 //!
 //! - a train (`func_train`) spawns at its first corner (`func_train_find`) and waits there
 //!   when it has a `targetname` until fired; a player on it, or a step below its top at a
 //!   corner, rides it to each of its corners. Where it is between corners is not followed: it
 //!   is taken to be out of the way once it moves.
+//!
+//! - a plat of Dissolution of Eternity (`func_new_plat`, `newplats.qc`) moves as its kind does,
+//!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
+//!   and is the one thing that moves an elevator.
 //!
 //! An entity of any other class, a mod's or id's `misc_teleporttrain` and `trigger_push`,
 //! which move a player in ways the check does not follow, is listed as not judged (PRIN-8), and
@@ -61,7 +67,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod graph;
+mod new_plat;
 pub use graph::{Graph, Place, Route, Wading};
+use new_plat::NewPlat;
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
 /// game keeps (EDICT-8.4).
@@ -189,6 +197,9 @@ const DOOR_SILVER_KEY: u32 = 16;
 const DOOR_TOGGLE: u32 = 32;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
 const SECRET_YES_SHOOT: u32 = 16;
+/// `spawnflags` of a `func_togglewall` that blocks nothing until it is fired (`hip_part.qc`,
+/// `START_OFF`).
+const WALL_START_OFF: u32 = 1;
 /// `spawnflags` of a trigger only something else fires (`triggers.qc`, `SPAWNFLAG_NOTOUCH`).
 const NOTOUCH: u32 = 1;
 /// The `angle` of an entity that moves up, and of one that moves down (`SetMovedir`).
@@ -325,6 +336,12 @@ impl Volume {
             *high = high.max(other);
         }
         around
+    }
+
+    /// Whether `at` is over the box or under it, its sides grown by `margin`.
+    fn reaches_across(&self, at: [f32; 3], margin: f32) -> bool {
+        (self.min[0] - margin..=self.max[0] + margin).contains(&at[0])
+            && (self.min[1] - margin..=self.max[1] + margin).contains(&at[1])
     }
 
     /// Whether the box overlaps `other`.
@@ -728,6 +745,10 @@ impl Read<'_> {
     fn fired(&self) -> Vec<Event> {
         let mut fired = Vec::new();
         fired.extend(self.text(b"target").map(Event::Name));
+        // `elvtr_use` moves an elevator by the button that fires it (`elvButnDir`, `btnPos`).
+        if self.classname == "func_elvtr_button" {
+            fired.extend(self.text(b"target").map(Event::Floor));
+        }
         fired.extend(self.text(b"killtarget").map(Event::Kill));
         fired
     }
@@ -778,7 +799,7 @@ enum Class {
 impl Class {
     /// id's classes whose effect on a player the check follows, or which have none: decoration,
     /// sound, light, monsters, paths and the like.
-    const KNOWN: [&'static str; 30] = [
+    const KNOWN: [&'static str; 33] = [
         "worldspawn",
         "air_bubbles",
         "event_lightning",
@@ -786,9 +807,12 @@ impl Class {
         "func_button",
         "func_door",
         "func_door_secret",
+        "func_elvtr_button",
         "func_episodegate",
         "func_illusionary",
+        "func_new_plat",
         "func_plat",
+        "func_togglewall",
         "func_wall",
         "misc_explobox",
         "misc_explobox2",
@@ -828,11 +852,12 @@ impl Class {
     }
 }
 
-/// What is fired: a name, the entities of a name removed (`killtarget`, `SUB_UseTargets`), or
-/// a door opened.
+/// What is fired: a name, the elevators of a name by an elevator's button, the entities of a name
+/// removed (`killtarget`, `SUB_UseTargets`), or a door opened.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Event {
     Name(String),
+    Floor(String),
     Kill(String),
     Door(usize),
 }
@@ -903,6 +928,7 @@ pub struct Ground<'a> {
     walls: Vec<usize>,
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
+    new_plats: Vec<NewPlat>,
     trains: Vec<Train>,
     teleports: Vec<Teleport>,
     /// The world's bounds: past its sides and under its bottom is the void, as good as solid
@@ -999,6 +1025,7 @@ impl<'a> Ground<'a> {
             walls: Vec::new(),
             firings: Vec::new(),
             lifts: Vec::new(),
+            new_plats: Vec::new(),
             trains: Vec::new(),
             teleports: Vec::new(),
             bounds: world,
@@ -1156,13 +1183,14 @@ impl<'a> Ground<'a> {
             });
         }
         // What fires what in turn.
-        const RELAYS: [&str; 6] = [
+        const RELAYS: [&str; 7] = [
             "trigger_relay",
             "trigger_counter",
             "trigger_once",
             "trigger_multiple",
             "trigger_secret",
             "func_button",
+            "func_elvtr_button",
         ];
         // The names something fires (`target`), as against only removes (`killtarget`).
         let targeted: BTreeSet<String> = read.iter().filter_map(|r| r.text(b"target")).collect();
@@ -1233,7 +1261,21 @@ impl<'a> Ground<'a> {
         }
         for r in &read {
             let Some(model) = r.model else { continue };
-            let fired = r.text(b"targetname").filter(|_| next_bit < MOST_DOORS);
+            let name = r.text(b"targetname");
+            let (fired, past_the_doors) = if next_bit < MOST_DOORS {
+                (name, None)
+            } else {
+                (None, name)
+            };
+            match r.classname.as_str() {
+                "func_plat" | "func_togglewall" | "trigger_teleport"
+                    if past_the_doors.is_some() =>
+                {
+                    // What fires it is followed no more, so it is left as it spawns.
+                    ground.unjudged.push((r.place, r.classname.clone()));
+                }
+                _ => {}
+            }
             match r.classname.as_str() {
                 "func_plat" => {
                     // It waits at its top, solid there as it is drawn, until fired.
@@ -1251,6 +1293,46 @@ impl<'a> Ground<'a> {
                         });
                         next_bit = next_bit.saturating_add(1);
                     }
+                }
+                // Hipnotic's wall, seen or not, which each firing puts up or takes away
+                // (`blocker_use`); with no name one that is up stays up.
+                "func_togglewall" => {
+                    let starts = if r.number(b"spawnflags") & WALL_START_OFF == 0 {
+                        Starts::Shut
+                    } else {
+                        Starts::Open
+                    };
+                    let opener = fired.map(|name| {
+                        chains.link(Event::Name(name), Event::Door(next_bit));
+                        let bit = Held::door(next_bit);
+                        next_bit = next_bit.saturating_add(1);
+                        bit
+                    });
+                    match (opener, starts) {
+                        (None, Starts::Open) => {}
+                        (None, Starts::Shut) => ground.walls.push(model),
+                        (Some(opener), starts) => ground.doors.push(Door {
+                            model,
+                            from: NOT_MOVED,
+                            opener: Some(opener),
+                            open: Open::Gone,
+                            stays: Stays::Returns,
+                            starts,
+                        }),
+                    }
+                }
+                "func_new_plat" => {
+                    let mut left = true;
+                    let plat = NewPlat::new(r, bsp, &mut chains, || {
+                        left = next_bit < MOST_DOORS;
+                        let bit = left.then(|| Held::door(next_bit));
+                        next_bit = next_bit.saturating_add(usize::from(left));
+                        bit
+                    });
+                    if !left {
+                        ground.unjudged.push((r.place, r.classname.clone()));
+                    }
+                    ground.new_plats.extend(plat);
                 }
                 "trigger_teleport" => {
                     if let Some(name) = fired {
@@ -1377,7 +1459,7 @@ impl<'a> Ground<'a> {
                         None => ground.unjudged.push((place, r.classname.clone())),
                     }
                 }
-                ("func_button", Some(volume)) => {
+                ("func_button" | "func_elvtr_button", Some(volume)) => {
                     let at = if r.set(b"health") {
                         Where::Seen(volume.middle())
                     } else {
@@ -1610,6 +1692,10 @@ impl<'a> Ground<'a> {
                 .iter()
                 .any(|&model| self.solid_in(PLAYER_HULL, model, at))
             || self.doors.iter().any(|door| door.holds(self, held, at))
+            || self
+                .new_plats
+                .iter()
+                .any(|plat| plat.blocks(self, held, at))
     }
 
     /// The contents of the point `at`, as the world's drawn hull has them.
@@ -1668,6 +1754,11 @@ impl<'a> Ground<'a> {
         let [x, y, z] = at;
         self.plats_down(held, at)
             .map(|lift| lift.bottom + FEET)
+            .chain(
+                self.new_plats
+                    .iter()
+                    .filter_map(|plat| plat.catches(held, at)),
+            )
             .filter(|&on| (below[2]..=z + FINE).contains(&on))
             .max_by(f32::total_cmp)
             .map_or(below, |on| [x, y, on])
@@ -1683,10 +1774,12 @@ impl<'a> Ground<'a> {
         })
     }
 
-    /// Whether a player at `at` holding `held` stands on a plat at its bottom.
+    /// Whether a player at `at` holding `held` stands on a plat at its bottom, or on a
+    /// `func_new_plat` where it stops.
     fn on_plat_down(&self, held: Held, at: [f32; 3]) -> bool {
         self.plats_down(held, at)
             .any(|lift| (at[2] - (lift.bottom + FEET)).abs() < FINE)
+            || self.new_plats.iter().any(|plat| plat.bears(held, at))
     }
 
     /// Where the box at `[x, y, z]` comes to rest falling from there through the world and its
@@ -1756,6 +1849,16 @@ impl<'a> Ground<'a> {
             && [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]]
                 .into_iter()
                 .any(|[dx, dy]| !self.blocked(held, [x + dx, y + dy, z - CLIMB]))
+    }
+
+    /// Where a player that lands as `landing` comes to be: there in a liquid, else where it
+    /// comes to stand (`Ground::footing`).
+    fn stands(&self, held: Held, landing: Landing) -> Option<Landing> {
+        if self.swimming(landing.at) {
+            Some(landing)
+        } else {
+            self.footing(held, landing)
+        }
     }
 
     /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
@@ -1987,6 +2090,10 @@ impl<'a> Ground<'a> {
         {
             return vec![self.fall(held, self.on_lattice(held, teleport.to))];
         }
+        let held = self
+            .new_plats
+            .iter()
+            .fold(held, |held, plat| plat.while_at(self, held, at));
         let mut next = Vec::new();
         let flat = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
         if self.swimming(at) {
@@ -2031,7 +2138,12 @@ impl<'a> Ground<'a> {
             for [dx, dy] in flat {
                 let to = [at[0] + dx, at[1] + dy, at[2]];
                 if lift.holds(to) {
-                    next.push(Landing::still(to));
+                    // Its top may reach under a wall beside its shaft, or stand a little lower
+                    // than a floor there.
+                    if !self.blocked(held, to) || !self.blocked(held, [to[0], to[1], to[2] + FINE])
+                    {
+                        next.push(Landing::still(to));
+                    }
                 } else {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }
@@ -2058,7 +2170,11 @@ impl<'a> Ground<'a> {
                         && (y - (at[1] + step[1])).abs() <= FINE
                         && z >= at[2] - CLIMB
                 };
-                let is_level = walked.as_ref().is_some_and(level);
+                // A ledge's last pace, which does not bear the player, is its edge.
+                let is_level = walked
+                    .and_then(|landing| self.stands(held, landing))
+                    .as_ref()
+                    .is_some_and(level);
                 if is_level {
                     level_steps.push(step);
                 }
@@ -2084,13 +2200,7 @@ impl<'a> Ground<'a> {
             // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
             next = next
                 .into_iter()
-                .filter_map(|landing| {
-                    if self.swimming(landing.at) {
-                        Some(landing)
-                    } else {
-                        self.footing(held, landing)
-                    }
-                })
+                .filter_map(|landing| self.stands(held, landing))
                 .collect();
             // On a train, it carries the player round its corners (`train_next`).
             for train in &self.trains {
@@ -2109,6 +2219,10 @@ impl<'a> Ground<'a> {
                     }
                 }
             }
+        }
+        // On a `func_new_plat`, or under one that comes down, in the water or out of it.
+        for plat in &self.new_plats {
+            next.extend(plat.rides(self, held, at));
         }
         next
     }

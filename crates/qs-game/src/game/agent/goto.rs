@@ -38,18 +38,18 @@ const LANDING_DEPTH: f32 = 4096.0;
 const PLACE_REACH: f32 = 64.0;
 
 /// How far each way from where a walk was stuck on the world a move of the graph passes to be
-/// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.8): half a player's width.
+/// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.21): half a player's width.
 const STUCK_REACH: f32 = 16.0;
 
 /// How near the player a foe a digest has listed comes, in sight, to end a walk again,
 /// `AGPLAY_KNOWN_FOE_NEAR` (AGPLAY-4.10): from its origin to the nearest point of the foe's box.
-const KNOWN_FOE_NEAR: f32 = 256.0;
+pub(super) const KNOWN_FOE_NEAR: f32 = 256.0;
 
 /// The world's edict, whose box is the whole map: what a walk is stuck on when no edict is.
 const WORLD: usize = 0;
 
 /// The `solid` of what stops a player: `SOLID_BBOX` and `SOLID_BSP` (`defs.qc`), a box or a
-/// brush model; not a monster's or a player's `SOLID_SLIDEBOX` (AGPLAY-4.8).
+/// brush model; not a monster's or a player's `SOLID_SLIDEBOX` (AGPLAY-4.21).
 const STOPS: [f32; 2] = [2.0, 4.0];
 
 /// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
@@ -63,6 +63,8 @@ pub(crate) enum WalkEnd {
     Damage,
     /// A foe came into the player's sight.
     Foe,
+    /// The player heard a foe it does not see (AGPLAY-4.20).
+    Sound,
     /// Every place of the route was come to.
     Arrived,
     /// The player moved less than 32 units in two seconds.
@@ -77,6 +79,7 @@ impl WalkEnd {
             Self::LevelChange => "level_change",
             Self::Damage => "damage",
             Self::Foe => "foe",
+            Self::Sound => "sound",
             Self::Arrived => "arrived",
             Self::Stuck => "stuck",
         }
@@ -200,21 +203,31 @@ pub(super) struct Walking {
 }
 
 impl Walking {
-    /// A walk from `from` along the places `points` to `to`.
-    pub(super) fn new(from: [f32; 3], points: Vec<[f32; 3]>, to: Goal) -> Self {
+    /// A walk from `from` along the places `points` to `to`, as `route` walks them.
+    pub(super) fn new(from: [f32; 3], points: &[[f32; 3]], to: Goal, route: Walk) -> Self {
         let length = std::iter::once(from)
             .chain(points.iter().copied())
             .zip(points.iter().copied())
             .map(|(a, b)| box_distance(a, b, b))
             .sum();
         Self {
-            route: Walk::new(points),
+            route,
             to,
             in_sight: None,
             length,
             straight: to.distance(from),
             held: None,
         }
+    }
+
+    /// The plat it called is of a level gone (BOT-4.8).
+    pub(super) fn forget_call(&mut self) {
+        self.route.forget_call();
+    }
+
+    /// The route as far as it was walked, for the walk asked for next (BOT-4.8).
+    pub(super) fn walked(self) -> Walk {
+        self.route
     }
 
     /// What the walk's answer says of its route, `me` where the player stands as it ends
@@ -252,19 +265,44 @@ fn standing_on(body: &Body) -> [f32; 3] {
     [middle(0), middle(1), height]
 }
 
-/// Where a walk was stuck (AGPLAY-4.8): a box of places a player's origin may be at, and the
+/// Where a walk was stuck (AGPLAY-4.21): a box of places a player's origin may be at, and the
 /// way the move it was making goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stuck {
     min: [f32; 3],
     max: [f32; 3],
     heading: [f32; 3],
+    /// The edict it was stuck on, if any.
+    on: Option<Blocker>,
 }
 
-/// The box a walk was stuck at going `heading` (AGPLAY-4.8), in places a player's origin may
+/// An edict a walk was stuck on (AGPLAY-4.21): its number and the box it had then.
+#[derive(Clone, Copy, Debug)]
+struct Blocker {
+    number: usize,
+    absmin: [f32; 3],
+    absmax: [f32; 3],
+}
+
+impl Stuck {
+    /// Whether it still stands (AGPLAY-4.21): the edict it was stuck on, if any, is where it
+    /// was and still stops a player.
+    fn stands(&self, bodies: &[Body]) -> bool {
+        self.on.is_none_or(|on| {
+            bodies.iter().any(|body| {
+                body.number == on.number
+                    && STOPS.contains(&body.solid)
+                    && box_distance(body.absmin, on.absmin, on.absmin) <= STUCK_REACH
+                    && box_distance(body.absmax, on.absmax, on.absmax) <= STUCK_REACH
+            })
+        })
+    }
+}
+
+/// The box a walk was stuck at going `heading` (AGPLAY-4.21), in places a player's origin may
 /// be: the box of the nearest edict that stops a player, touching `me` and ahead of it, widened
 /// by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` stands.
-fn stuck_box(me: &Body, bodies: &[Body], heading: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+fn stuck_at(me: &Body, bodies: &[Body], heading: [f32; 3]) -> Stuck {
     let reach = |a: [f32; 3], sign: f32| a.map(|c| c + sign * STUCK_REACH);
     let middle = |body: &Body| {
         [0, 1, 2].map(|axis| {
@@ -289,7 +327,12 @@ fn stuck_box(me: &Body, bodies: &[Body], heading: [f32; 3]) -> ([f32; 3], [f32; 
         .filter(|body| Goal::box_of(body).touched_by(me))
         .filter(|body| ahead(body) > 0.0)
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
-    match blocker {
+    let on = blocker.map(|body| Blocker {
+        number: body.number,
+        absmin: body.absmin,
+        absmax: body.absmax,
+    });
+    let (min, max) = match blocker {
         // A player's origin is in the edict's box widened by the player's own box about it.
         Some(body) => (
             [0, 1, 2].map(|axis| {
@@ -305,6 +348,12 @@ fn stuck_box(me: &Body, bodies: &[Body], heading: [f32; 3]) -> ([f32; 3], [f32; 
             let at = standing(me);
             (reach(at, -1.0), reach(at, 1.0))
         }
+    };
+    Stuck {
+        min,
+        max,
+        heading,
+        on,
     }
 }
 
@@ -454,11 +503,12 @@ impl Game {
             (GraphMaking::Idle | GraphMaking::Failed, true) => {}
         }
         self.agent.routing = None;
-        let player = self
+        let bodies = self
             .with_progs(|game, progs| game.world.bodies(progs))
-            .unwrap_or_default()
-            .into_iter()
-            .find(|body| body.number == CLIENT_EDICT);
+            .unwrap_or_default();
+        // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
+        self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
+        let player = bodies.into_iter().find(|body| body.number == CLIENT_EDICT);
         let goal = routing.to;
         // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
         // in line with it, so a place behind a wall is not gone to.
@@ -490,7 +540,7 @@ impl Game {
         });
         let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
             let from = graph.nearest(start)?;
-            // AGPLAY-4.8: around where walks were stuck.
+            // AGPLAY-4.21: around where walks were stuck.
             let avoid: Vec<_> = self
                 .agent
                 .avoided
@@ -505,6 +555,11 @@ impl Game {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
         };
+        let before = std::mem::take(&mut self.agent.walked);
+        let mut walk = Walk::after(before, route.points().to_vec(), self.world.time());
+        if let Some(graph) = self.bots.graph() {
+            walk.start_clear(graph);
+        }
         self.agent.advance = Some(Advance {
             id: routing.id,
             asked: routing.asked,
@@ -513,7 +568,7 @@ impl Game {
             until: Vec::new(),
             walk: player
                 .as_ref()
-                .map(|me| Walking::new(me.origin, route.points().to_vec(), routing.to)),
+                .map(|me| Walking::new(me.origin, route.points(), routing.to, walk)),
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
@@ -640,10 +695,16 @@ impl Game {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         let seen = self.foes_in_sight(progs, client, me, &bodies);
-        let listed = &self.agent.listed;
+        let heard = self.foes_heard(progs, client);
+        let (listed, told) = (&self.agent.listed, &self.agent.heard);
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         match seen {
             Ok(seen) => {
+                // AGPLAY-4.20: a foe heard and not seen, whether a digest has listed it or not,
+                // unless one told a sound it made as near.
+                let unseen = heard
+                    .iter()
+                    .any(|(foe, at)| !seen.contains(foe) && told.get(foe) < Some(at));
                 // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back,
                 // until it comes near.
                 let near = |foe: &usize| {
@@ -661,6 +722,9 @@ impl Game {
                 if walking.came_into_sight(seen) {
                     return Some(WalkEnd::Foe);
                 }
+                if unseen {
+                    return Some(WalkEnd::Sound);
+                }
             }
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),
         }
@@ -668,7 +732,7 @@ impl Game {
         let walk = &mut walking.route;
         walk.advance(me);
         if walk.is_done() || walking.to.touched_by(me) {
-            // AGPLAY-4.8: an edict reached may have opened what a walk was stuck on.
+            // AGPLAY-4.21: an edict reached may have opened what a walk was stuck on.
             match walking.to {
                 Goal::Edict { .. } => self.agent.avoided.clear(),
                 Goal::Point(_) => {}
@@ -679,8 +743,7 @@ impl Game {
             Progress::Stuck => {
                 let stuck_on = walk.move_made().map(|(a, b)| {
                     let heading = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                    let (min, max) = stuck_box(me, &bodies, heading);
-                    Stuck { min, max, heading }
+                    stuck_at(me, &bodies, heading)
                 });
                 self.agent.avoided.extend(stuck_on);
                 Some(WalkEnd::Stuck)
@@ -700,6 +763,9 @@ impl Game {
         let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
             return held;
         };
+        if let Err(error) = walking.route.watch_behind(&mut self.world, progs, me) {
+            tracing::warn!(%error, "the floor behind the player was not traced");
+        }
         match walking.route.stride(me) {
             None | Some(Stride::Wait) => {}
             Some(Stride::Run {

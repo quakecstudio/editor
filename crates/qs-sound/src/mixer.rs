@@ -18,7 +18,7 @@
 //! on a channel, is placed in stereo by the listener, and the channels are painted into
 //! 16-bit stereo frames.
 
-use qc_builtins::math::vector_normalize;
+use qc_builtins::math::{makevectors, vector_normalize};
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
@@ -155,6 +155,113 @@ pub struct Listener {
     pub right: [f32; 3],
     /// `listener_up`.
     pub up: [f32; 3],
+}
+
+/// Where a sound plays and how loud it starts, for [`Listener::volumes`] (SND-3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    origin: [f32; 3],
+    /// `master_vol`.
+    master_vol: i32,
+    /// `dist_mult`.
+    dist_mult: f32,
+}
+
+/// What the listener hears a sound from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Speakers {
+    /// One: both volumes are the same.
+    One,
+    /// A left and a right.
+    Two,
+}
+
+/// The volume a sound is heard at on each side, as `SND_Spatialize` leaves them (SND-3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Volumes {
+    /// `leftvol`.
+    pub left: i32,
+    /// `rightvol`.
+    pub right: i32,
+}
+
+impl Volumes {
+    /// Neither side sounds.
+    pub const SILENT: Self = Self { left: 0, right: 0 };
+
+    /// The view entity's own sound, heard at its full volume on both sides (SND-3.1).
+    const fn own(master_vol: i32) -> Self {
+        Self {
+            left: master_vol,
+            right: master_vol,
+        }
+    }
+}
+
+impl Listener {
+    /// A listener at `origin` looking along `angles`, as `S_Update` is given the view's.
+    #[must_use]
+    pub fn looking(origin: [f32; 3], angles: [f32; 3]) -> Self {
+        let (forward, right, up) = makevectors(angles);
+        Self {
+            origin,
+            forward,
+            right,
+            up,
+        }
+    }
+
+    /// `SND_Spatialize`'s volumes of a sound that is not the view entity's (SND-3.2).
+    fn volumes(&self, sound: Placed, speakers: Speakers) -> Volumes {
+        let source = [
+            sound.origin[0] - self.origin[0],
+            sound.origin[1] - self.origin[1],
+            sound.origin[2] - self.origin[2],
+        ];
+        let (source, length) = vector_normalize(source);
+        let dist = length * sound.dist_mult;
+        let right = self.right;
+        let dot = right[0] * source[0] + right[1] * source[1] + right[2] * source[2];
+        let (rscale, lscale) = match speakers {
+            // `rscale = 1.0 + dot`: a double expression stored in a float.
+            Speakers::Two => (
+                double_to_float(1.0 + f64::from(dot)),
+                double_to_float(1.0 - f64::from(dot)),
+            ),
+            Speakers::One => (1.0, 1.0),
+        };
+        let volume = |scale: f32| {
+            // `scale = (1.0 - dist) * rscale`, a double stored in a float, then
+            // `(int) (ch->master_vol * scale)`.
+            let scale = double_to_float((1.0 - f64::from(dist)) * f64::from(scale));
+            float_to_int(int_to_float(sound.master_vol) * scale).max(0)
+        };
+        Volumes {
+            left: volume(lscale),
+            right: volume(rscale),
+        }
+    }
+
+    /// The volumes a sound `S_StartSound` is called with starts at in stereo, heard by
+    /// `view_entity` (SND-2.3, SND-3): [`Volumes::SILENT`] when it starts too far to hear.
+    #[must_use]
+    pub fn hears(
+        &self,
+        view_entity: SoundEntity,
+        (entnum, origin): (SoundEntity, [f32; 3]),
+        (fvol, attenuation): (f32, f32),
+    ) -> Volumes {
+        let master_vol = float_to_int(fvol * CHANNEL_VOLUME_SCALE);
+        if entnum == view_entity {
+            return Volumes::own(master_vol);
+        }
+        let sound = Placed {
+            origin,
+            master_vol,
+            dist_mult: attenuation / SND_NOMINAL_CLIP_DIST,
+        };
+        self.volumes(sound, Speakers::Two)
+    }
 }
 
 impl Default for Listener {
@@ -499,37 +606,23 @@ impl Mixer {
     /// `SND_Spatialize`: the channel's left and right volumes from its origin and the
     /// listener (SND-3).
     fn spatialize(&self, channel: &mut Channel) {
-        if channel.entnum == self.view_entity {
-            channel.leftvol = channel.master_vol;
-            channel.rightvol = channel.master_vol;
-            return;
-        }
-        let source = [
-            channel.origin[0] - self.listener.origin[0],
-            channel.origin[1] - self.listener.origin[1],
-            channel.origin[2] - self.listener.origin[2],
-        ];
-        let (source, length) = vector_normalize(source);
-        let dist = length * channel.dist_mult;
-        let right = self.listener.right;
-        let dot = right[0] * source[0] + right[1] * source[1] + right[2] * source[2];
-        let (rscale, lscale) = if self.stereo {
-            // `rscale = 1.0 + dot`: a double expression stored in a float.
-            (
-                double_to_float(1.0 + f64::from(dot)),
-                double_to_float(1.0 - f64::from(dot)),
-            )
+        let volumes = if channel.entnum == self.view_entity {
+            Volumes::own(channel.master_vol)
         } else {
-            (1.0, 1.0)
+            let sound = Placed {
+                origin: channel.origin,
+                master_vol: channel.master_vol,
+                dist_mult: channel.dist_mult,
+            };
+            let speakers = if self.stereo {
+                Speakers::Two
+            } else {
+                Speakers::One
+            };
+            self.listener.volumes(sound, speakers)
         };
-        let volume = |scale: f32| {
-            // `scale = (1.0 - dist) * rscale`, a double stored in a float, then
-            // `(int) (ch->master_vol * scale)`.
-            let scale = double_to_float((1.0 - f64::from(dist)) * f64::from(scale));
-            float_to_int(int_to_float(channel.master_vol) * scale).max(0)
-        };
-        channel.rightvol = volume(rscale);
-        channel.leftvol = volume(lscale);
+        channel.leftvol = volumes.left;
+        channel.rightvol = volumes.right;
     }
 
     /// `S_StartSound (entnum, entchannel, sfx, origin, fvol, attenuation)` (SND-2.1 to

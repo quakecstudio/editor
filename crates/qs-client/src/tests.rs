@@ -4501,6 +4501,56 @@ fn a_new_level_keeps_the_lines_heard() {
     );
 }
 
+/// An `svc_sound` (6) of sound `index` from entity 2 at `origin`, with id's volume and
+/// attenuation.
+fn sound_at(index: i32, origin: [f32; 3]) -> Vec<u8> {
+    let mut m = msg();
+    m.write_byte(6);
+    m.write_byte(0);
+    m.write_short(2 << 3);
+    m.write_byte(index);
+    for axis in origin {
+        m.write_coord(axis);
+    }
+    m.take()
+}
+
+// spec AGPLAY-2.16: the sounds heard are named as the server precached them, of the last
+// SOUNDS_KEPT, one out of hearing not counted; a new level keeps them and their count
+#[test]
+fn a_new_level_keeps_the_sounds_heard() {
+    use crate::SOUNDS_KEPT;
+    let mut client = Client::new(MissionPacks::Standard);
+    let read = |client: &mut Client, message: Vec<u8>| {
+        client
+            .frame(0.1, &[message], &mut TestModels, &mut Fixed(vec![]))
+            .unwrap();
+    };
+    read(&mut client, serverinfo(&MODELS, &["a.wav", "b.wav"]));
+    assert_eq!(client.sounds_since(0).1, 0);
+    read(&mut client, sound_at(1, [100.0, 0.0, 0.0]));
+    read(&mut client, sound_at(2, [0.0, 2000.0, 0.0]));
+    read(&mut client, sound_at(2, [0.0, 100.0, 0.0]));
+    let (sounds, heard) = client.sounds_since(0);
+    let names: Vec<&str> = sounds.iter().map(|sound| sound.name.as_str()).collect();
+    assert_eq!((names, heard), (vec!["a.wav", "b.wav"], 2));
+    assert!(
+        sounds[1].volumes.left > sounds[1].volumes.right,
+        "to the left"
+    );
+    assert_eq!(client.sounds_before_level(), 0);
+    read(&mut client, serverinfo(&MODELS, &["c.wav"]));
+    assert_eq!(client.sounds_since(0).0.len(), 2, "a new level keeps them");
+    assert_eq!(client.sounds_before_level(), 2, "which are not its own");
+    for _ in 0..SOUNDS_KEPT {
+        read(&mut client, sound_at(1, [100.0, 0.0, 0.0]));
+    }
+    let (sounds, heard) = client.sounds_since(0);
+    assert_eq!(sounds.len(), SOUNDS_KEPT);
+    assert_eq!(sounds[0].name, "c.wav");
+    assert_eq!(heard, u64::try_from(SOUNDS_KEPT).unwrap() + 2);
+}
+
 // spec AGPLAY-2.14: the hits read after a count are given oldest first, of the last HITS_KEPT,
 // with each one's bytes and point; a count already read gives none; a new level keeps them
 #[test]

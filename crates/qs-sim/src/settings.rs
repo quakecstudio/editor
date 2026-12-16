@@ -8,9 +8,9 @@ use qc_progs::Game;
 
 /// Every setting `SV_Init` and `Host_InitLocal` register that the server reads, and the
 /// default each is declared with (`WinQuake/sv_main.c`, `sv_phys.c`, `sv_user.c`,
-/// `pr_cmds.c`, `host.c`, `net_main.c`, `cl_main.c`); `skill`, `deathmatch`, `coop` and
-/// `teamplay` the engine already has.
-pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
+/// `pr_cmds.c`, `pr_edict.c`, `host.c`, `net_main.c`, `cl_main.c`); `skill`, `deathmatch`, `coop`
+/// and `teamplay` the engine already has.
+pub(crate) const SERVER_SETTINGS: [(&str, &str); 35] = [
     ("hostname", "UNNAMED"),
     ("_cl_name", "player"),
     ("_cl_color", "0"),
@@ -35,6 +35,18 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("developer", "0"),
     ("pausable", "1"),
     ("temp1", "0"),
+    // PHYS-12.4, `PR_Init`'s.
+    ("nomonsters", "0"),
+    ("gamecfg", "0"),
+    ("scratch1", "0"),
+    ("scratch2", "0"),
+    ("scratch3", "0"),
+    ("scratch4", "0"),
+    ("savedgamecfg", "0"),
+    ("saved1", "0"),
+    ("saved2", "0"),
+    ("saved3", "0"),
+    ("saved4", "0"),
 ];
 
 /// Every setting uHexen2's server and host register that the server reads, with the default
@@ -42,7 +54,7 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
 /// `host.c`'s `Host_InitLocal`, `net_main.c`, `cl_main.c` and `h2shared/pr_cmds.c` and
 /// `pr_edict.c`; `skill`, `deathmatch`, `coop`, `teamplay`, `randomclass`, `sv_ce_scale` and
 /// `sv_ce_max_size` the engine already has (H2-2.5).
-pub(crate) const HEXEN2_SERVER_SETTINGS: [(&str, &str); 36] = [
+pub(crate) const HEXEN2_SERVER_SETTINGS: [(&str, &str); 47] = [
     ("hostname", "UNNAMED"),
     ("_cl_name", "player"),
     ("_cl_color", "0"),
@@ -79,6 +91,18 @@ pub(crate) const HEXEN2_SERVER_SETTINGS: [(&str, &str); 36] = [
     ("temp1", "0"),
     ("sys_adaptive", "1"),
     ("max_temp_edicts", "30"),
+    // PHYS-12.4, `PR_Init`'s.
+    ("nomonsters", "0"),
+    ("gamecfg", "0"),
+    ("scratch1", "0"),
+    ("scratch2", "0"),
+    ("scratch3", "0"),
+    ("scratch4", "0"),
+    ("savedgamecfg", "0"),
+    ("saved1", "0"),
+    ("saved2", "0"),
+    ("saved3", "0"),
+    ("saved4", "0"),
 ];
 
 /// Every setting QuakeWorld's server registers (QW-7.6), with the default each is declared
@@ -346,7 +370,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 23] = [
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 38] = [
+pub(crate) const ARCHIVED: [&str; 43] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -363,6 +387,12 @@ pub(crate) const ARCHIVED: [&str; 38] = [
     "viewsize",
     "bgmvolume",
     "volume",
+    // PHYS-12.4: `pr_edict.c`'s five declared "`true`".
+    "savedgamecfg",
+    "saved1",
+    "saved2",
+    "saved3",
+    "saved4",
     // CON-7.6: the two Ironwail declares `CVAR_ARCHIVE`.
     "r_lerplightstyles",
     "gl_zfix",

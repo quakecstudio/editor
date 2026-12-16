@@ -176,6 +176,8 @@ pub enum Until {
     Death,
     /// The player's client read a `svc_damage`.
     Damage,
+    /// The player heard a sound start from a foe (AGPLAY-3.11).
+    Sound,
     /// A level was loaded.
     LevelChange,
     /// A level's end or the game's shows: the digest's `intermission` or `finale`.
@@ -211,6 +213,7 @@ impl Until {
         match self {
             Self::Death => "death",
             Self::Damage => "damage",
+            Self::Sound => "sound",
             Self::LevelChange => "level_change",
             Self::LevelEnd => "level_end",
             Self::Near { .. } => "near",
@@ -237,6 +240,7 @@ impl Until {
             } if !point.iter().all(|axis| axis.is_finite()) => Err(UntilError::Point),
             Self::Death
             | Self::Damage
+            | Self::Sound
             | Self::LevelChange
             | Self::LevelEnd
             | Self::Near { .. }

@@ -6,8 +6,9 @@
 //!
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
-use qs_map_gen::playable::LEAP;
-use qs_sim::Body;
+use qc_progs::Progs;
+use qs_map_gen::playable::{Graph, LEAP, QW_JUMP};
+use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
 use crate::mind::{FL_ONGROUND, apart, distance, has_flag, standing};
@@ -24,6 +25,9 @@ pub(crate) const STEP: f32 = 18.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
+/// How far below the place a ledge is jumped from a walker may stand and still jump for it
+/// (BOT-4.8): more than a floor's height is known to.
+const JUMPED_BELOW: f32 = 1.0;
 /// A move of the graph longer than a pace or two across is a leap across a gap (BOT-4.8).
 const GAP: f32 = 40.0;
 /// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.8).
@@ -37,6 +41,20 @@ const LEAP_SPEED: f32 = 200.0;
 const RUN_SPEED: f32 = 320.0;
 const MOST_LEAP_SPEED: f32 = 288.0;
 const RUN_UP: f32 = 64.0;
+/// How far behind a walker going back to run up there has to be floor within a step of its feet
+/// (BOT-4.8): more than it slides on as it turns round, and short of where its box, 16 each way,
+/// would be off the floor.
+const FLOOR_BEHIND: f32 = 24.0;
+/// How far wide of a jump's line a walker in the air may come down before it steers across the
+/// line, and for how long at most it is taken to fly on (BOT-4.8): a third of the reach a place
+/// is come to in, and a standing jump's time, 270 up at 800 a second each second.
+const WIDE: f32 = 8.0;
+const FLIGHT: f32 = 0.675;
+/// The most a run speeds a player up to in the air (PHYS-9.4): a walker in the air slower than that
+/// toward the place, as against the face of a ledge, runs at it (BOT-4.8).
+const AIR_SPEED: f32 = 30.0;
+/// Square across a jump's line, in degrees from it (BOT-4.8).
+const QUARTER_TURN: f32 = 90.0;
 /// `sv_gravity`'s default (`sv_phys.c`: `{"sv_gravity","800",false,true}`): a leap whose far
 /// side a walker running off the edge at [`LEAP_SPEED`] reaches while it falls that far is no
 /// gap, but a drop it runs off (BOT-4.8).
@@ -50,6 +68,17 @@ const LOOK_AHEAD: f32 = 32.0;
 const STALL_SPEED: f32 = 10.0;
 const STALL_STRIDES: u8 = 4;
 const SIDESTEP: f32 = 45.0;
+/// How far below the place before, the plat's top, a walker under a plat it has called stands
+/// at least (BOT-4.8): more than a floor's height is known to.
+const UNDER_PLAT: f32 = 2.0;
+/// How long a walker stands under a plat to call it, more than the tenth of a second
+/// `plat2_center_touch` waits (`self.plat2GoTime = time + 0.1`), and how long past its way down
+/// it waits clear of it (BOT-4.8).
+const CALL_TIME: f64 = 0.3;
+/// `func_new_plat`'s default speed (`self.speed = 150`).
+const PLAT_SPEED: f32 = 150.0;
+/// How far across from its place under a plat a walker waits for it to come down (BOT-4.8).
+const CLEAR_OF_PLAT: f32 = 128.0;
 
 /// Whether a stride jumps (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +143,7 @@ enum Held {
     /// route, to run up to it (BOT-4.8).
     RunUp(usize),
     /// The walker going back to run up to this place of the route was still, as against a wall
-    /// behind it: it leaps from where it stands (BOT-4.8).
+    /// behind it, or had no floor behind it: it runs up from where it stands (BOT-4.8).
     RunUpBlocked(usize),
 }
 
@@ -152,6 +181,29 @@ impl Side {
     }
 }
 
+/// A plat called down by a walker under it, to carry it up (BOT-4.8).
+#[derive(Clone, Debug)]
+struct Call {
+    /// The place of the route the plat carries it to.
+    to: [f32; 3],
+    /// The places the walker goes back through, from under the plat to one clear of it.
+    trail: Vec<[f32; 3]>,
+    stage: CallStage,
+}
+
+/// How far a [`Call`] is.
+#[derive(Clone, Copy, Debug)]
+enum CallStage {
+    /// The walker has not called the plat on this route.
+    Ready,
+    /// The walker stands under the plat, since this time.
+    Under(f64),
+    /// It goes back to this place of the trail, and waits clear of the plat till `until`.
+    Clear { back: usize, until: f64 },
+    /// The plat has had time to come down: the walker steps onto it, and calls it no more.
+    Down,
+}
+
 /// A route and the place of it walked to next, with where and when the walker was last checked
 /// for moving (BOT-4.8, BOT-4.6), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
@@ -165,6 +217,10 @@ pub struct Walk {
     stall: Stall,
     /// The side it turns to when it is next caught on a corner.
     aside: Side,
+    /// The plat it calls down, if any.
+    call: Option<Call>,
+    /// The time of its last check, `None` before its first.
+    now: Option<f64>,
 }
 
 impl Default for Walk {
@@ -184,17 +240,85 @@ impl Walk {
             held: Held::Nothing,
             stall: Stall::Still(0),
             aside: Side::Left,
+            call: None,
+            now: None,
         }
     }
 
-    /// The route walked from its first place from now on, as a walk chosen afresh.
-    pub fn follow(&mut self, route: Vec<[f32; 3]>) {
+    /// A walk of `route` from its first place, started at `time` by a walker that walked `before`:
+    /// a plat it called there and goes on to ride is still called (BOT-4.8).
+    #[must_use]
+    pub fn after(before: Self, route: Vec<[f32; 3]>, time: f64) -> Self {
+        let mut walk = Self::new(route);
+        walk.call = before.call;
+        walk.keep_call(time);
+        walk
+    }
+
+    /// The route walked from its first place from `time` on, as a walk chosen afresh.
+    pub fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
         self.route = route;
         self.next = 0;
+        self.keep_call(time);
         self.held = match self.held {
             Held::Nothing | Held::RunUp(_) | Held::RunUpBlocked(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
+    }
+
+    /// Drops the plat it called, as the level it was called on is gone (BOT-4.8).
+    pub fn forget_call(&mut self) {
+        self.call = None;
+    }
+
+    /// Gives a route that rides a plat before it leads [`CLEAR_OF_PLAT`] from it, as one that
+    /// starts under the plat, the way there from a place of `graph` that is clear of it (BOT-4.8):
+    /// the walker, at the route's own first place, goes back along it once it has called the plat.
+    pub fn start_clear(&mut self, graph: &Graph) {
+        let ridden = self.route.windows(2).position(|pair| {
+            let [top, to] = pair else { return false };
+            to[2] - top[2] > JUMP_HEIGHT && apart(*top, *to).0 <= REACHED_ACROSS
+        });
+        let (Some(ridden), Some(&first)) = (ridden, self.route.first()) else {
+            return;
+        };
+        let Some(&top) = self.route.get(ridden) else {
+            return;
+        };
+        let clear = |at: [f32; 3]| apart(at, top).0 >= CLEAR_OF_PLAT;
+        if self.route.iter().take(ridden).any(|&place| clear(place)) {
+            return;
+        }
+        let way = graph
+            .nearest(first)
+            .and_then(|from| graph.way_over(from, is_walked, clear));
+        let back = way.into_iter().flatten().skip(1);
+        for place in back {
+            self.route.insert(0, place);
+            self.next = self.next.saturating_add(1);
+        }
+    }
+
+    /// Keeps the plat called on the route before while this one rides it too (BOT-4.8), to be
+    /// called again if it already had time to come down by `time`, or was stood under long enough
+    /// before to have been called.
+    fn keep_call(&mut self, time: f64) {
+        self.now = Some(time);
+        self.call = self
+            .call
+            .take()
+            .filter(|call| self.route.contains(&call.to))
+            .map(|call| Call {
+                stage: match call.stage {
+                    CallStage::Under(since) if time - since <= CALL_TIME => call.stage,
+                    CallStage::Clear { until, .. } if time < until => call.stage,
+                    CallStage::Ready
+                    | CallStage::Under(_)
+                    | CallStage::Clear { .. }
+                    | CallStage::Down => CallStage::Ready,
+                },
+                ..call
+            });
     }
 
     /// The route, every place of it.
@@ -230,15 +354,25 @@ impl Walk {
     /// step: a jump for one comes to it only once it lands, and not beside it at its height. On
     /// the ground past the far side of a leap, the leap's place is come to wherever the walker
     /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
-    /// walker on past where it lands.
+    /// walker on past where it lands. A place a ledge is jumped from is not come to from too
+    /// far below to make the jump, and is walked to again by a walker that is.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP
         } else {
             REACHED_HEIGHT
         };
-        let aloft = !has_flag(me, FL_ONGROUND) && me.waterlevel <= 0.0;
+        let dry = me.waterlevel <= 0.0;
+        let aloft = !has_flag(me, FL_ONGROUND) && dry;
         let at = standing(me);
+        if dry
+            && !aloft
+            && self
+                .move_made()
+                .is_some_and(|(from, to)| too_low_to_jump(from, to, at))
+        {
+            self.next = self.next.saturating_sub(1);
+        }
         while let Some(point) = self.next_place() {
             let before = self
                 .next
@@ -247,8 +381,14 @@ impl Walk {
                 .copied();
             let ledge = before.is_some_and(|from| point[2] - from[2] > STEP);
             let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
+            let too_low = dry
+                && self
+                    .route
+                    .get(self.next.saturating_add(1))
+                    .is_some_and(|&ledge| too_low_to_jump(point, ledge, at));
             let (across, up) = apart(at, point);
             if (across <= REACHED_ACROSS || past)
+                && !too_low
                 && (-below..=STEP).contains(&up)
                 && !(aloft && ledge)
             {
@@ -261,8 +401,17 @@ impl Walk {
 
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
-    /// notes where it stands, so a walker is never measured from a place it never was.
+    /// notes where it stands, so a walker is never measured from a place it never was. One that
+    /// waits for a plat it called (BOT-4.8) is not stuck, and is measured from when it is down.
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
+        self.now = Some(time);
+        match self.call.as_ref().map(|call| call.stage) {
+            Some(CallStage::Under(_) | CallStage::Clear { .. }) => {
+                self.moved = Some((time, me.origin));
+                return Progress::Moving;
+            }
+            Some(CallStage::Ready | CallStage::Down) | None => {}
+        }
         let since = self.moved.map_or(0.0, |(when, _)| when);
         if time - since < STUCK_TIME {
             return Progress::Moving;
@@ -287,6 +436,9 @@ impl Walk {
     /// jump held for another place go first (BOT-4.7); waist deep it swims up to a place above.
     #[must_use]
     pub fn stride(&mut self, me: &Body) -> Option<Stride> {
+        if let Some(stride) = self.call_plat(me) {
+            return Some(stride);
+        }
         let point = self.next_place()?;
         let (across, up) = apart(standing(me), point);
         let swimming = me.waterlevel >= WAIST_DEEP;
@@ -325,7 +477,15 @@ impl Walk {
         let leap = if ledge || gap {
             self.press_jump(me)
         } else {
-            self.held = Held::Nothing;
+            self.held = match self.held {
+                Held::RunUpBlocked(place) if place == self.next => self.held,
+                Held::Nothing
+                | Held::JumpFor(_)
+                | Held::FlownFor(_)
+                | Held::JumpBefore
+                | Held::RunUp(_)
+                | Held::RunUpBlocked(_) => Held::Nothing,
+            };
             Leap::Run
         };
         let swim = match (swimming, up) {
@@ -342,12 +502,152 @@ impl Walk {
             Some(from) if !gap => angles_to(me.origin, on_line(from, point, me.origin)),
             Some(_) | None => angles_to(me.origin, point),
         };
+        let across_the_line = before
+            .filter(|&from| !swimming && (apart(from, point).0 > GAP || point[2] - from[2] > STEP))
+            .and_then(|from| steered_across(from, point, me));
         Some(Stride::Run {
             toward: point,
-            yaw: yaw + self.aside(me),
+            yaw: across_the_line.unwrap_or(yaw) + self.aside(me),
             leap,
             swim,
         })
+    }
+
+    /// Looks for floor behind a walker that goes back to run up to a gap (BOT-4.8), as the world
+    /// is now: with none [`FLOOR_BEHIND`] it, it runs up from where it stands. Called before each
+    /// stride.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when the trace stops the engine.
+    pub fn watch_behind(
+        &mut self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        me: &Body,
+    ) -> Result<(), WorldError> {
+        let (Held::RunUp(place), Some((from, to))) = (self.held, self.move_made()) else {
+            return Ok(());
+        };
+        let Some([above, below]) = behind(from, to, me) else {
+            return Ok(());
+        };
+        let floor = world.trace_line_past(progs, above, below, me.number)?;
+        if floor.point.is_none() {
+            self.held = Held::RunUpBlocked(place);
+        }
+        Ok(())
+    }
+
+    /// The stride of a walker that calls a plat down to ride it up to the next place (BOT-4.8),
+    /// `None` when it calls none: under the plat, below the place before, its lowered top, it
+    /// waits [`CALL_TIME`]; then it goes back along the route to a place [`CLEAR_OF_PLAT`]
+    /// across and waits there for the plat to come down, before it walks on to step onto it.
+    fn call_plat(&mut self, me: &Body) -> Option<Stride> {
+        let now = self.now?;
+        let stage = self.call.as_ref().map(|call| call.stage);
+        match stage {
+            Some(CallStage::Clear { back, until }) => self.step_clear(me, back, until),
+            Some(CallStage::Down)
+                if self.call.as_ref().map(|call| call.to) == self.next_place() =>
+            {
+                None
+            }
+            Some(CallStage::Ready | CallStage::Under(_) | CallStage::Down) | None => {
+                let Some((under, top, to)) = self.under_plat(me) else {
+                    if let Some(call) = &mut self.call {
+                        call.stage = match call.stage {
+                            CallStage::Under(_) => CallStage::Ready,
+                            stage => stage,
+                        };
+                    }
+                    return None;
+                };
+                let stage = match stage {
+                    Some(CallStage::Under(since)) if now - since < CALL_TIME => {
+                        return Some(Stride::Wait);
+                    }
+                    Some(CallStage::Under(_)) => {
+                        let down = f64::from((to[2] - top[2]) / PLAT_SPEED);
+                        CallStage::Clear {
+                            back: 0,
+                            until: now + down + CALL_TIME,
+                        }
+                    }
+                    Some(CallStage::Ready | CallStage::Clear { .. } | CallStage::Down) | None => {
+                        CallStage::Under(now)
+                    }
+                };
+                let trail = self.trail(under, top, to);
+                self.call = Some(Call { to, trail, stage });
+                Some(Stride::Wait)
+            }
+        }
+    }
+
+    /// The stride back to the place `back` of the trail from under a called plat and on to its
+    /// last, where the walker waits till `until`; then the route is walked from there.
+    fn step_clear(&mut self, me: &Body, back: usize, until: f64) -> Option<Stride> {
+        let early = self.now? < until;
+        let call = self.call.as_mut()?;
+        let to = call.trail.get(back).copied();
+        if !early {
+            call.stage = CallStage::Down;
+            if let Some(from) = self.route.iter().position(|&place| Some(place) == to) {
+                self.next = from;
+            }
+            return None;
+        }
+        let to = to?;
+        if apart(standing(me), to).0 > REACHED_ACROSS {
+            let [_, yaw] = angles_to(me.origin, to);
+            return Some(Stride::Run {
+                toward: to,
+                yaw,
+                leap: Leap::Run,
+                swim: Swim::Level,
+            });
+        }
+        let next = back.saturating_add(1);
+        if next < call.trail.len()
+            && let CallStage::Clear { back, .. } = &mut call.stage
+        {
+            *back = next;
+        }
+        Some(Stride::Wait)
+    }
+
+    /// The place of the route under the plat `me` stands under, to be carried up to the next
+    /// place, with the plat's lowered top and that next place (BOT-4.8).
+    fn under_plat(&self, me: &Body) -> Option<(usize, [f32; 3], [f32; 3])> {
+        let at = standing(me);
+        let to = self.next_place()?;
+        let under = self.next.checked_sub(1)?;
+        let top = *self.route.get(under)?;
+        let carried = to[2] - top[2] > JUMP_HEIGHT;
+        let overhead = apart(at, to).0 <= REACHED_ACROSS;
+        let below = top[2] - at[2] > UNDER_PLAT && apart(top, to).0 <= REACHED_ACROSS;
+        (carried && overhead && below && has_flag(me, FL_ONGROUND)).then_some((under, top, to))
+    }
+
+    /// The places back along the route from `under`, to the first [`CLEAR_OF_PLAT`] across from
+    /// `top`; those of the plat's last call when the route starts nearer, as one chosen under it.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the same place of the graph, its coordinates copied and not computed"
+    )]
+    fn trail(&self, under: usize, top: [f32; 3], to: [f32; 3]) -> Vec<[f32; 3]> {
+        let mut trail = Vec::new();
+        for &place in self.route.iter().take(under).rev() {
+            trail.push(place);
+            if apart(place, top).0 >= CLEAR_OF_PLAT {
+                return trail;
+            }
+        }
+        match &self.call {
+            Some(call) if call.to == to && !call.trail.is_empty() => call.trail.clone(),
+            Some(_) | None => trail,
+        }
     }
 
     /// How far aside a run turns (BOT-4.8): 0 while the walker moves; once it has been still on
@@ -462,6 +762,75 @@ impl Walk {
                 Leap::Run
             }
         }
+    }
+}
+
+/// Whether the move from `from` to `to` is walked: no leap across a gap, and no ledge or drop
+/// higher than a step (BOT-4.8).
+pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
+    let (across, up) = apart(from, to);
+    across <= GAP && up.abs() <= STEP
+}
+
+/// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
+/// from `from` (BOT-4.8): below `from`, with `to` farther up than any player's jump reaches.
+fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+    let climb = to[2] - from[2];
+    climb > STEP
+        && climb <= JUMP_HEIGHT
+        && from[2] - at[2] > JUMPED_BELOW
+        && to[2] - at[2] > QW_JUMP
+}
+
+/// The way across from `from` to `to`, a unit long; `None` straight up or down.
+fn way_to(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
+    let (length, _) = apart(from, to);
+    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+    way.iter().all(|part| part.is_finite()).then_some(way)
+}
+
+/// The line down [`FLOOR_BEHIND`] behind `me`, who goes back from a move from `from` to `to`, in
+/// which there is floor to go back on: from its origin's height to a step under its feet
+/// (BOT-4.8).
+pub(crate) fn behind(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<[[f32; 3]; 2]> {
+    let [way_x, way_y] = way_to(from, to)?;
+    let [x, y, z] = me.origin;
+    let (x, y) = (x - way_x * FLOOR_BEHIND, y - way_y * FLOOR_BEHIND);
+    Some([[x, y, z], [x, y, me.absmin[2] - STEP]])
+}
+
+/// The yaw a walker in the air on a jump from `from` to `to` turns to (BOT-4.8): square across
+/// the jump's line when its drift carries it more than [`WIDE`] of the line by the time it is at
+/// `to`, and along the line once it is past the far side of a gap, so it does not turn back over
+/// it; `None` on the ground or near enough the line. In the air a player gains speed only up to 30
+/// the way it runs (PHYS-9.4), so running at the place, as fast as it flies there already, takes
+/// no drift off.
+fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
+    let [way_x, way_y] = way_to(from, to)?;
+    if has_flag(me, FL_ONGROUND) {
+        return None;
+    }
+    let at = standing(me);
+    let (x, y) = (at[0] - from[0], at[1] - from[1]);
+    let [speed_x, speed_y, _] = me.velocity;
+    let (length, _) = apart(from, to);
+    let ahead = length - (x * way_x + y * way_y);
+    let speed = speed_x * way_x + speed_y * way_y;
+    if speed <= AIR_SPEED {
+        return None;
+    }
+    let flies = (ahead / speed).clamp(0.0, FLIGHT);
+    // To the left of the line, and the speed that way.
+    let left = y * way_x - x * way_y;
+    let drift = speed_y * way_x - speed_x * way_y;
+    let wide = left + drift * flies;
+    let line = way_y.atan2(way_x).to_degrees();
+    if wide > WIDE {
+        Some(line - QUARTER_TURN)
+    } else if wide < -WIDE {
+        Some(line + QUARTER_TURN)
+    } else {
+        (ahead < 0.0 && length > GAP).then_some(line)
     }
 }
 

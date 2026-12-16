@@ -497,6 +497,28 @@ fn a_local_sound_is_the_view_entity_s() {
     );
 }
 
+// spec SND-3.1, SND-3.2: a listener is told how loud a sound starts without one playing: the
+// view entity's at its volume, another's by its distance and side, none past the clip distance
+#[test]
+fn a_listener_hears_a_sound_as_it_starts() {
+    let listener = Listener::looking([100.0, 100.0, 0.0], [0.0, 90.0, 0.0]);
+    let view = SoundEntity::new(1);
+    let hears = |entity: i32, origin: [f32; 3], volume: f32, attenuation: f32| {
+        let heard = listener.hears(
+            view,
+            (SoundEntity::new(entity), origin),
+            (volume, attenuation),
+        );
+        (heard.left, heard.right)
+    };
+    assert_eq!(hears(1, [9000.0, 0.0, 0.0], 0.5, 1.0), (127, 127));
+    // It looks along y, so x is to its right: 500 units are half the clip distance.
+    assert_eq!(hears(2, [600.0, 100.0, 0.0], 1.0, 1.0), (0, 255));
+    assert_eq!(hears(2, [100.0, 600.0, 0.0], 1.0, 1.0), (127, 127));
+    assert_eq!(hears(2, [100.0, 600.0, 0.0], 1.0, 0.5), (191, 191));
+    assert_eq!(hears(2, [100.0, 1100.0, 0.0], 1.0, 1.0), (0, 0));
+}
+
 // spec SND-3.1, SND-3.2: the view entity's sound is at full volume; another's is scaled by
 // 1 - dist and panned by the listener's right vector, silent at or past the clip distance,
 // and unpanned on a mono output

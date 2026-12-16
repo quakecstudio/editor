@@ -5,7 +5,7 @@
 //! player has opened, and each move between two places, weighted by how far it goes.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use super::{CLIMB, Cell, Ground, PACE, Search, cell};
 
@@ -204,7 +204,7 @@ impl Graph {
     }
 
     /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
-    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8), and wading as `wading` lets it
+    /// place and the place it moves to (BOT-2.3, AGPLAY-4.21), and wading as `wading` lets it
     /// (AGPLAY-4.11).
     #[must_use]
     pub fn route_avoiding(
@@ -221,7 +221,7 @@ impl Graph {
     }
 
     /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
-    /// move whose direction makes less than a right angle with it (AGPLAY-4.8): every way
+    /// move whose direction makes less than a right angle with it (AGPLAY-4.21): every way
     /// through where a walk was stuck going that way, and none back from it.
     #[must_use]
     pub fn moves_through(
@@ -318,6 +318,45 @@ impl Graph {
                 Some(Route { points, length })
             })
             .collect()
+    }
+
+    /// The points from `from` to the first place `there` takes, over the fewest moves that `keep`
+    /// keeps, each from one point to another, and none to a place that hurts (BOT-4.8); `None`
+    /// when they lead to none.
+    #[must_use]
+    pub fn way_over(
+        &self,
+        from: Place,
+        keep: impl Fn([f32; 3], [f32; 3]) -> bool,
+        there: impl Fn([f32; 3]) -> bool,
+    ) -> Option<Vec<[f32; 3]>> {
+        let mut came: HashMap<Place, Place> = HashMap::new();
+        let mut open = VecDeque::from([from]);
+        while let Some(place) = open.pop_front() {
+            let at = self.point(place)?;
+            if there(at) {
+                let mut points = vec![at];
+                let mut here = place;
+                while here != from {
+                    here = *came.get(&here)?;
+                    points.push(self.point(here)?);
+                }
+                points.reverse();
+                return Some(points);
+            }
+            for &(next, _) in self.moves.get(place.index()).into_iter().flatten() {
+                let next = Place(next);
+                if next != from
+                    && !came.contains_key(&next)
+                    && !self.hurts(next)
+                    && self.point(next).is_some_and(|to| keep(at, to))
+                {
+                    came.insert(next, place);
+                    open.push_back(next);
+                }
+            }
+        }
+        None
     }
 
     /// The shortest route from `from` to `to` (BOT-2.3).
@@ -568,7 +607,7 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
-    // spec AGPLAY-4.8: a route makes none of the moves to avoid, going round where the graph
+    // spec AGPLAY-4.21: a route makes none of the moves to avoid, going round where the graph
     // allows, and is none where it does not
     #[test]
     fn a_route_goes_round_the_moves_avoided() {
@@ -641,7 +680,7 @@ mod tests {
         );
     }
 
-    // spec AGPLAY-4.8: the moves through a box stuck at are those whose line meets it the way
+    // spec AGPLAY-4.21: the moves through a box stuck at are those whose line meets it the way
     // the walk was going, through it or ending in it, and none going back or passing by
     #[test]
     fn the_moves_through_a_box_go_its_way() {

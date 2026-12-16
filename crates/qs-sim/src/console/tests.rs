@@ -792,7 +792,44 @@ fn the_archived_settings_are_written() {
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
     assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
-    assert_eq!(text.lines().count(), 37);
+    assert_eq!(text.lines().count(), 42);
+}
+
+// spec PHYS-12.4: the settings PR_Init registers for the progs exist at "0" in Quake and Hexen II
+// and not in QuakeWorld, and the configuration keeps the saved ones a progs sets
+#[test]
+fn the_progs_own_settings_are_registered() {
+    const KEPT: [&str; 5] = ["savedgamecfg", "saved1", "saved2", "saved3", "saved4"];
+    const DROPPED: [&str; 6] = [
+        "nomonsters",
+        "gamecfg",
+        "scratch1",
+        "scratch2",
+        "scratch3",
+        "scratch4",
+    ];
+    let default = |game, name: &str| {
+        registered_settings(game)
+            .find(|(n, _)| *n == name)
+            .map(|(_, default)| *default)
+    };
+    for name in KEPT.into_iter().chain(DROPPED) {
+        assert_eq!(default(Game::Quake, name), Some("0"), "{name}");
+        assert_eq!(default(Game::Hexen2, name), Some("0"), "{name}");
+        assert_eq!(default(Game::QuakeWorld, name), None, "{name}");
+    }
+    let mut run = connected();
+    for name in KEPT.into_iter().chain(DROPPED) {
+        console(&mut run, &format!("{name} 7\n"));
+    }
+    let text = run.world.archived_settings();
+    for name in KEPT {
+        assert!(text.contains(&format!("\n{name} \"7\"\n")), "{text}");
+    }
+    for name in DROPPED {
+        assert_eq!(run.world.setting(name), Some(7.0), "{name}");
+        assert!(!text.contains(&format!("\n{name} ")), "{text}");
+    }
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two

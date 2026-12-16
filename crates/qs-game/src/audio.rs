@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::Error;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use qc_builtins::math::makevectors;
 use qc_progs::Game;
 use qs_bsp::{Bsp, PathId};
 use qs_client::{Event, SoundRef, SoundStart};
@@ -531,13 +530,7 @@ impl Audio {
         angles: [f32; 3],
         frametime: f64,
     ) {
-        let (forward, right, up) = makevectors(angles);
-        let listener = Listener {
-            origin,
-            forward,
-            right,
-            up,
-        };
+        let listener = Listener::looking(origin, angles);
         // `S_UpdateAmbientSounds`: `Mod_PointInLeaf (listener_origin, cl.worldmodel)`
         // (BSP-21.1).
         let leaf = bsp
