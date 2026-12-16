@@ -491,10 +491,11 @@ fn a_leap_past_the_floor_there_is_is_braked() {
             ..body(2, at)
         };
         walk.advance(&me);
-        let Some(Stride::Run { yaw, .. }) = walk.stride(&me) else {
-            panic!("it waits");
+        let yaw = match walk.stride(&me) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw),
+            Some(Stride::Wait) | None => None,
         };
-        (walk.next_place(), yaw.rem_euclid(360.0))
+        (walk.next_place(), yaw.unwrap().rem_euclid(360.0))
     };
     // 36 up it falls in 0.3 seconds, in which 293 a second goes 88 on, 48 past the place from 40
     // before it, and 160 a second goes 48.
