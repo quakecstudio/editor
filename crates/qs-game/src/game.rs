@@ -369,6 +369,9 @@ pub(crate) struct Game {
     /// Where an agent's player has stood on that map off the bots' graph, each a start of the
     /// graph made since (AGPLAY-4.22).
     stood: Vec<[f32; 3]>,
+    /// Where it stood there that the graph could not be made from, not asked for again
+    /// (AGPLAY-4.22).
+    unwalkable: Vec<[f32; 3]>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
     /// The local players after the first, each in its slot (NET-7.13), and the last level's,
@@ -419,6 +422,7 @@ impl Game {
             bot_graph_failed: None,
             map_bsp: Vec::new(),
             stood: Vec::new(),
+            unwalkable: Vec::new(),
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
             local_players_waiting: Vec::new(),
@@ -431,6 +435,7 @@ impl Game {
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
         self.stood.clear();
+        self.unwalkable.clear();
         self.bot_graph_failed = None;
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
@@ -468,9 +473,11 @@ impl Game {
                 self.agent.graph_made();
                 GraphMaking::Idle
             }
-            // AGPLAY-4.22: the graph without the last place stood at is kept.
+            // AGPLAY-4.22: the graph without the last place stood at is kept, and the next is made
+            // without it too.
             Ok(Err(error)) if !self.stood.is_empty() && self.bots.graph().is_some() => {
                 tracing::warn!(%error, "the bots' graph was not made from where the player is");
+                self.unwalkable.extend(self.stood.pop());
                 self.bot_graph = None;
                 GraphMaking::Idle
             }

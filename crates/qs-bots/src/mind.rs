@@ -40,6 +40,8 @@ const IMPULSE_TIME: f64 = 0.5;
 const STANDING: f32 = 24.0;
 /// What `SV_LinkEdict` takes off the bottom of a body's `absmin` that is not an item.
 const LINK_MARGIN: f32 = 1.0;
+/// Half the width of a player's box.
+const HALF_WIDTH: f32 = 16.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
 /// No aim error.
@@ -126,13 +128,47 @@ pub struct View<'a> {
 #[must_use]
 pub fn away(graph: &Graph, bodies: &[Body]) -> Avoid {
     graph.away(|model| {
-        // The map's own model is 1, and its brush model `*n` is n + 1.
-        let index = u16::try_from(model).ok()?.checked_add(1)?;
         bodies
             .iter()
-            .find(|body| body.modelindex.total_cmp(&f32::from(index)).is_eq())
+            .find(|body| is_model(body, model))
             .map(|body| body.origin)
     })
+}
+
+/// Whether `body` is the map's brush model `model`: the map's own is 1, and `*n` is n + 1.
+fn is_model(body: &Body, model: usize) -> bool {
+    u16::try_from(model)
+        .ok()
+        .and_then(|model| model.checked_add(1))
+        .is_some_and(|index| body.modelindex.total_cmp(&f32::from(index)).is_eq())
+}
+
+/// The place of `graph` a route starts from for a walker that stands at `at`, in the graph's
+/// heights, as the game has the level now (BOT-2.7): the nearest of those `away` does not keep it
+/// out of, as beside a bridge that is not in; but the nearest of all for one on a door or a train
+/// that bears a player somewhere, as a boat between its stops, from which no other is walked to.
+#[must_use]
+pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -> Option<Place> {
+    let borne = bodies
+        .iter()
+        .filter(|body| is_under(body, at))
+        .any(|body| graph.bearers().any(|model| is_model(body, model)));
+    if borne {
+        graph.nearest(at)
+    } else {
+        graph.nearest_not_in(at, away)
+    }
+}
+
+/// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
+/// over it.
+fn is_under(body: &Body, [x, y, z]: [f32; 3]) -> bool {
+    let [min_x, min_y, _] = body.absmin.map(|side| side + LINK_MARGIN - HALF_WIDTH);
+    let [max_x, max_y, _] = body.absmax.map(|side| side - LINK_MARGIN + HALF_WIDTH);
+    let top = body.absmax[2] - LINK_MARGIN;
+    (min_x..=max_x).contains(&x)
+        && (min_y..=max_y).contains(&y)
+        && (z - STANDING - top).abs() <= LINK_MARGIN
 }
 
 impl<'a> View<'a> {
@@ -471,8 +507,8 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        let from = graph.nearest(standing(me))?;
         let away = away(graph, view.bodies);
+        let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase
             && let Some(route) = graph.nearest(standing(foe)).and_then(way)

@@ -56,11 +56,14 @@ impl Avoid {
         self
     }
 
+    /// Whether a route makes no move to or from `place`.
+    fn keeps_out(&self, place: Place) -> bool {
+        self.places.contains(&place)
+    }
+
     /// Whether a route makes the move from `from` to `to`.
     fn allows(&self, from: Place, to: Place) -> bool {
-        !self.places.contains(&from)
-            && !self.places.contains(&to)
-            && !self.moves.contains(&(from, to))
+        !self.keeps_out(from) && !self.keeps_out(to) && !self.moves.contains(&(from, to))
     }
 }
 
@@ -193,7 +196,17 @@ impl Graph {
     /// all; a height apart counts twice, so a floor above or below is farther than one beside.
     #[must_use]
     pub fn nearest(&self, at: [f32; 3]) -> Option<Place> {
+        self.nearest_not_in(at, &Avoid::default())
+    }
+
+    /// The nearest place `avoid` does not keep routes out of, as [`Graph::nearest`] weighs them
+    /// (BOT-2.7).
+    #[must_use]
+    pub fn nearest_not_in(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
         let weighed = |n: u32| {
+            if avoid.keeps_out(Place(n)) {
+                return None;
+            }
             let point = self.places.get(usize::try_from(n).ok()?)?;
             Some((weighed_distance(*point, at), n))
         };
@@ -226,6 +239,12 @@ impl Graph {
             .collect();
         kept.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         kept.into_iter().map(|(_, n)| Place(n)).collect()
+    }
+
+    /// The brush models of the doors and trains that bear a player somewhere (BOT-2.7), one as
+    /// often as it does.
+    pub fn bearers(&self) -> impl Iterator<Item = usize> {
+        self.borne.values().flatten().map(|bearer| bearer.model)
     }
 
     /// The places whose door or train is away (BOT-2.7): none of those that bear a player there
@@ -508,6 +527,7 @@ impl Ground<'_> {
                 ids.push(n);
             }
             for &(to, from) in &explored.moves {
+                let leapt = explored.leapt.contains(&(to, from));
                 let held = usize::try_from(from)
                     .ok()
                     .and_then(|from| explored.nodes.get(from))
@@ -537,7 +557,7 @@ impl Ground<'_> {
                 if graph.hurting.contains(&to) {
                     length *= HURT_WEIGHT;
                 }
-                if self.scrapes(held, *a, *b) {
+                if leapt && self.scrapes(held, *a, *b) {
                     length *= SCRAPE_WEIGHT;
                 }
                 out.push((to, length));

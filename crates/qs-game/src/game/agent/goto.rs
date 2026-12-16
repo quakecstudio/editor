@@ -622,7 +622,10 @@ impl Game {
             .bots
             .graph()
             .map_or_else(Avoid::default, |graph| qs_bots::away(graph, &bodies));
-        let player = bodies.into_iter().find(|body| body.number == CLIENT_EDICT);
+        let player = bodies
+            .iter()
+            .find(|body| body.number == CLIENT_EDICT)
+            .cloned();
         let goal = routing.to;
         // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
         // in line with it, so a place behind a wall is not gone to.
@@ -653,7 +656,7 @@ impl Game {
                 .unwrap_or_else(|_| standing(me))
         });
         let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
-            let from = graph.nearest(start)?;
+            let from = qs_bots::route_start(graph, &bodies, start, &away)?;
             // AGPLAY-4.21: around where walks were stuck.
             let stuck_on = self
                 .agent
@@ -789,13 +792,18 @@ impl Game {
             return None;
         }
         let under = match self.world.edict_field(progs, me.number, "groundentity") {
-            Some(QcValue::Entity(under)) => under,
+            // It keeps what the player last stood on once it is off the ground.
+            Some(QcValue::Entity(under)) if self.world.on_ground(me.number) => under,
             Some(_) | None => WORLD,
         };
         let at = standing(me);
         let known = |point: [f32; 3]| box_distance(at, point, point) <= PLACE_REACH;
         let off = under == WORLD
-            && !self.stood.iter().any(|&stood| known(stood))
+            && !self
+                .stood
+                .iter()
+                .chain(&self.unwalkable)
+                .any(|&stood| known(stood))
             && graph.nearest_kept(at, known).is_empty();
         off.then_some(at)
     }
@@ -815,6 +823,7 @@ impl Game {
             return ended;
         }
         let in_air = self.in_air(progs, CLIENT_EDICT);
+        let on_ground = self.world.on_ground(CLIENT_EDICT);
         let bodies = self.world.bodies(progs);
         let time = self.world.time();
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
@@ -827,6 +836,7 @@ impl Game {
         let end = walking.held.take().or(ended);
         // AGPLAY-4.23.
         if end.is_some()
+            && on_ground
             && bodies
                 .iter()
                 .find(|body| body.number == CLIENT_EDICT)

@@ -1357,6 +1357,10 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
         corner("near", "far", "-140 -64 -16"),
         corner("far", "near", "-60 -64 -16"),
     ];
+    let mut named = train.clone();
+    named[0].set(b"targetname", b"boat").unwrap();
+    let button = vec![cuboid([300.0, 120.0, 0.0], [320.0, 128.0, 40.0])];
+    named.push(entity("func_button", &[("target", "boat")], button));
     let (drawn, up, down) = ([0.0; 3], [0.0, 0.0, 64.0], [0.0, 0.0, -64.0]);
     let (near, far) = ([-40.0, 0.0, -64.0], [40.0, 0.0, -64.0]);
     let onto = ([-200.0, 0.0, 24.0], [0.0, 0.0, 24.0]);
@@ -1388,6 +1392,13 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
             door("1", "-1", -64.0, EAST),
             up,
             drawn,
+            onto,
+        ),
+        (
+            "a train that waits to be fired, boarded at its first stop",
+            named,
+            near,
+            far,
             onto,
         ),
         (
@@ -1487,6 +1498,11 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
             button("count", "1"),
             passes("trigger_counter", "count", "bridge"),
         ],
+        vec![entity(
+            "func_door",
+            &[("target", "bridge"), ("wait", "-1"), ("angle", "-1")],
+            vec![cuboid([-380.0, -WIDE, 60.0], [-360.0, WIDE, 80.0])],
+        )],
         vec![
             button("a", "-1"),
             passes("trigger_relay", "a", "b"),
@@ -1584,6 +1600,45 @@ fn a_push_is_not_gone_against() {
     assert!(
         !goes(&[against, ("spawnflags", "256")], east, 0.0),
         "in easy not"
+    );
+}
+
+// spec BOT-2.8, BOT-2.4: a push between a teleporter and where it sends the player stops no one
+// that takes it, and what stands there does not make the way longer, as it does a leap's
+#[test]
+fn a_teleporter_passes_what_is_between() {
+    let map = Room {
+        world: split(),
+        entities: vec![
+            entity(
+                "trigger_teleport",
+                &[("target", "dest")],
+                vec![cuboid([-300.0, -WIDE, 0.0], [-280.0, WIDE, 128.0])],
+            ),
+            entity(
+                "info_teleport_destination",
+                &[("targetname", "dest"), ("origin", "300 0 0")],
+                Vec::new(),
+            ),
+            entity(
+                "trigger_push",
+                &[("angle", "180")],
+                vec![cuboid([100.0, -WIDE, 0.0], [120.0, WIDE, HIGH])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let route = ground
+        .path([-400.0, 0.0, 24.0], [320.0, 0.0, 24.0])
+        .unwrap();
+    assert!(
+        (700.0..800.0).contains(&route.length()),
+        "{}",
+        route.length()
     );
 }
 

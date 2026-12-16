@@ -448,6 +448,11 @@ fn pool(over: Vec<Entity>) -> MapFile {
 /// Two rooms with no way between them: the start's, from x -512 to 0, and one past a wall 16
 /// thick, from x 16 to 512, each 256 wide and 256 high.
 fn halves() -> MapFile {
+    halved(Vec::new())
+}
+
+/// The two rooms of [`halves`] with `more` in them.
+fn halved(more: Vec<Entity>) -> MapFile {
     let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
     let brushes = vec![
         cuboid(
@@ -471,6 +476,9 @@ fn halves() -> MapFile {
         &[("origin", "-448 0 24")],
         Vec::new(),
     ));
+    for entity in more {
+        file.push_entity(entity);
+    }
     file
 }
 
@@ -687,9 +695,10 @@ fn walked_with(
     assert!(matches!(asked, Answer::Later), "{params}");
     // AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered.
     assert!(host.world.game.answer_pending(), "{params}");
-    host.world.game.wait_for_bot_graph();
     let mut origins = Vec::new();
     while origins.len() < 2000 {
+        // The first, and the one made again from where the player is (AGPLAY-4.22).
+        host.world.game.wait_for_bot_graph();
         host.frame();
         origins.push((host.origin(), host.float("waterlevel")));
         let responses = host.world.game.take_responses();
@@ -1534,6 +1543,54 @@ fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
         let (ended, _) = walked(&mut host, &json!({ "point": [100.0, -64.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
+    }
+}
+
+// spec AGPLAY-4.22: a player swimming where the spawn does not lead, who last stood on a door, whose
+// `groundentity` the game leaves as it was, walks on from there; spec AGPLAY-4.23: and a walk that
+// ends as it swims, with nothing under it to stop on, ends at its speed, in each game
+#[test]
+fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
+    let water = Brush::cuboid(
+        [16.0, -128.0, 0.0],
+        [512.0, 128.0, 200.0],
+        &surface("*water"),
+    )
+    .unwrap();
+    let slab = cuboid([32.0, -32.0, 0.0], [96.0, 32.0, 16.0]);
+    for spec in COURSES {
+        let game = spec.game;
+        let flooded = halved(vec![
+            entity("func_group", &[], vec![water.clone()]),
+            entity("func_door", &[("targetname", "slab")], vec![slab.clone()]),
+            entity("light", &[("origin", "300 0 230")], Vec::new()),
+        ]);
+        let mut host = on_map(spec, "flooded", &flooded);
+        let (ended, _) = walked(&mut host, &json!({ "point": [-300.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        host.call("player/spawn_at", &json!({ "origin": [64.0, 0.0, 42.0] }));
+        host.call("advance", &json!({ "frames": 72 }));
+        let swimming = json!({ "origin": [160.0, 0.0, 110.0], "angles": [0, 0, 0] });
+        host.call("player/spawn_at", &swimming);
+        host.call("advance", &json!({ "frames": SENDS }));
+        let (ended, _) = walked(&mut host, &json!({ "point": [400.0, 0.0, 100.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
+        // A foe comes into sight halfway back.
+        let mut met = false;
+        let (ended, _) = walked_with(
+            &mut host,
+            &json!({ "point": [100.0, 0.0, 100.0] }),
+            |host| {
+                if !met && host.origin()[0] < 300.0 {
+                    met = true;
+                    spawned(host, "monster_thing", [200.0, 64.0, 100.0]);
+                }
+            },
+        );
+        assert_eq!(ended["end"], "foe", "{game:?}: {ended}");
+        let [x, y, _] = host.vector("velocity");
+        assert!(x.hypot(y) >= 100.0, "{game:?}: stopped, {x} {y}");
     }
 }
 

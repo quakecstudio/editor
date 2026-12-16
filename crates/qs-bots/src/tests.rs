@@ -353,9 +353,30 @@ fn a_ledge_is_jumped_for_from_the_step_before_it() {
         ledge,
         "no jump reaches it"
     );
+    // A little below it, as beside it on a slope, a ledge any jump reaches is jumped for.
+    assert_eq!(next(36.0, -16.0, 4.0, ground, 0.0), ledge, "in reach");
+    assert_eq!(next(37.0, -16.0, 4.0, ground, 0.0), step, "out of it");
+    assert_eq!(next(32.0, -16.0, 4.5, ground, 0.0), step, "lower");
     assert_eq!(next(40.0, -16.0, 8.0, ground, 1.0), ledge, "in water");
     // In the air it jumps on, once it has begun.
     assert_eq!(next(40.0, -16.0, 8.0, 0.0, 0.0), (0.0, 32.0));
+}
+
+// spec BOT-4.8: a walker beside the place a ledge is jumped from, too far below it, as on a slope
+// across the move there, runs at the place and not along the move; as high as it, along the move
+#[test]
+fn a_walker_below_its_jump_runs_at_its_place() {
+    let faces = |below: f32| {
+        let step = [0.0, 0.0, 24.0];
+        let mut walk = Walk::new(vec![[-64.0, 0.0, 24.0], step, [32.0, 0.0, 56.0]]);
+        walk.advance(&body(2, [-64.0, 0.0, 24.0]));
+        match walk.stride(&body(2, [0.0, -10.0, 24.0 - below])) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(faces(8.0), Some(90.0), "up the slope to it");
+    assert_eq!(faces(0.0), Some(0.0), "along the move");
 }
 
 // spec BOT-4.8: a walker whose jump for a ledge came down more than 24 across from the place it is
@@ -770,6 +791,67 @@ fn the_graph_starts_from_the_spawns() {
         "the high floor falls back down"
     );
     assert!(Bots::graph_of(b"not a bsp", BspFormat::Quake, quake(Deathmatch::Off)).is_err());
+}
+
+// spec BOT-2.7: a walker on firm ground beside a bridge that is not in starts its route from the
+// ground, though a place of the bridge is nearer; one on the bridge as it moves, from that place
+#[test]
+fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
+    let name = |key: &'static str| ("targetname", key);
+    let wall = 16.0;
+    let mut file = MapFile::new();
+    let brushes = vec![
+        cuboid([-272.0, -80.0, -272.0], [272.0, 80.0, -256.0]),
+        cuboid([-272.0, -80.0, 256.0], [272.0, 80.0, 256.0 + wall]),
+        cuboid([-272.0, -80.0, -256.0], [-256.0, 80.0, 256.0]),
+        cuboid([256.0, -80.0, -256.0], [272.0, 80.0, 256.0]),
+        cuboid([-256.0, -80.0, -256.0], [256.0, -64.0, 256.0]),
+        cuboid([-256.0, 64.0, -256.0], [256.0, 80.0, 256.0]),
+        cuboid([-256.0, -64.0, -256.0], [0.0, 64.0, 0.0]),
+        cuboid([128.0, -64.0, -256.0], [256.0, 64.0, 0.0]),
+    ];
+    file.push_entity(entity("worldspawn", &[], brushes));
+    let origin = [("origin", "-200 0 24")];
+    file.push_entity(entity("info_player_start", &origin, Vec::new()));
+    let deck = vec![cuboid([0.0, -64.0, -16.0], [128.0, 64.0, 0.0])];
+    let keys = [name("bridge"), ("wait", "-1"), ("angle", "-2")];
+    file.push_entity(entity("func_door", &keys, deck));
+    let button = vec![cuboid([200.0, 60.0, 0.0], [220.0, 64.0, 40.0])];
+    let fires = [("target", "bridge")];
+    file.push_entity(entity("func_button", &fires, button));
+    let bsp = compiled(&file.to_bytes());
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    // The map's first brush model, as the game has it `down` below where it is drawn.
+    let bridge = |down: f32| Body {
+        modelindex: 2.0,
+        absmin: [-1.0, -65.0, -17.0 - down],
+        absmax: [129.0, 65.0, 1.0 - down],
+        origin: [0.0, 0.0, -down],
+        ..body(9, [0.0; 3])
+    };
+    let starts = |down: f32, at: [f32; 3]| {
+        let bodies = [bridge(down)];
+        let away = crate::away(&graph, &bodies);
+        let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
+        graph.point(place).unwrap()
+    };
+    let lip = [14.0, 0.0, 24.0];
+    assert!(starts(0.0, lip)[0] > 8.0, "in: {:?}", starts(0.0, lip));
+    assert!(
+        starts(200.0, lip)[0] < 8.0,
+        "away: {:?}",
+        starts(200.0, lip)
+    );
+    let borne = [64.0, 0.0, 24.0 - 20.0];
+    assert!(starts(20.0, borne)[0] > 32.0, "on it, moving");
+    for (beside, at) in [
+        ("past it", [145.0, 0.0, 4.0]),
+        ("over it", [64.0, 0.0, 8.0]),
+        ("beside it", [64.0, 81.0, 4.0]),
+    ] {
+        let [x, ..] = starts(20.0, at);
+        assert!(!(8.0..112.0).contains(&x), "{beside}: {x}");
+    }
 }
 
 /// Quake's rule for what a map's spawn frees, at normal skill.
@@ -1904,23 +1986,26 @@ fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
 }
 
 // spec BOT-4.8: a walker that came down on floor the leap goes over, more than 40 past the place
-// before it, runs on there however fast it is
+// before it, runs on there however fast it is; one that came down more than a step below, as in a
+// trench, jumps again
 #[test]
 fn a_leap_that_came_down_on_the_way_is_run_on() {
-    let leaps = |x: f32| {
+    let leaps = |x: f32, z: f32| {
         let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
         walk.advance(&body(2, [0.0, 0.0, 24.0]));
         let me = Body {
             velocity: [320.0, 0.0, 0.0],
-            ..body(2, [x, 0.0, 24.0])
+            ..body(2, [x, 0.0, z])
         };
         match walk.stride(&me) {
             Some(Stride::Run { leap, .. }) => Some(leap),
             Some(Stride::Wait) | None => None,
         }
     };
-    assert_eq!(leaps(40.0), Some(Leap::Jump));
-    assert_eq!(leaps(41.0), Some(Leap::Run));
+    assert_eq!(leaps(40.0, 24.0), Some(Leap::Jump));
+    assert_eq!(leaps(41.0, 24.0), Some(Leap::Run));
+    assert_eq!(leaps(80.0, 6.0), Some(Leap::Run), "a step down");
+    assert_eq!(leaps(80.0, -16.0), Some(Leap::Jump), "out of a trench");
 }
 
 // spec BOT-4.8: a walker within 24 across of its next place faces along the move there, and once

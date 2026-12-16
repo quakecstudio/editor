@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{Graph, LEAP};
+use qs_map_gen::playable::{Graph, LEAP, QW_JUMP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
@@ -28,6 +28,9 @@ const JUMP_NEAR: f32 = 64.0;
 /// How far below the place a ledge is jumped from a walker may stand and still jump for it
 /// (BOT-4.8): more than a floor's height is known to.
 const JUMPED_BELOW: f32 = 1.0;
+/// How far below that place it may stand, as beside it on a slope, where the ledge is no more than
+/// [`QW_JUMP`] up from it, which a jump reaches in every game (BOT-4.8).
+const SLOPED_BELOW: f32 = 4.0;
 /// A move of the graph longer than a pace or two across is a leap across a gap (BOT-4.8).
 const GAP: f32 = 40.0;
 /// `waterlevel` 2, waist deep, from which a walker swims up (BOT-4.8).
@@ -408,11 +411,7 @@ impl Walk {
                         .is_some_and(|fall| fall.over > 0.0)
             });
             let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
-            let too_low = dry
-                && self
-                    .route
-                    .get(self.next.saturating_add(1))
-                    .is_some_and(|&ledge| too_low_to_jump(point, ledge, at));
+            let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
             if (across <= REACHED_ACROSS || past)
                 && !too_low
@@ -424,6 +423,15 @@ impl Walk {
                 break;
             }
         }
+    }
+
+    /// Whether a walker at `at` stands too low at the next place to jump from it for the ledge
+    /// after it (BOT-4.8).
+    fn below_its_jump(&self, at: [f32; 3]) -> bool {
+        let ledge = self.route.get(self.next.saturating_add(1));
+        self.next_place()
+            .zip(ledge)
+            .is_some_and(|(point, &ledge)| too_low_to_jump(point, ledge, at))
     }
 
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
@@ -533,6 +541,10 @@ impl Walk {
         // of the point of the move beside it.
         let [_, yaw] = match before.filter(|&from| apart(from, point).0 > 0.0) {
             // One past a place below it, as on a lip over it, turns back to it.
+            // Beside the place a ledge is jumped from, below it, it goes to the place itself.
+            Some(_) if across <= REACHED_ACROSS && self.below_its_jump(standing(me)) => {
+                angles_to(me.origin, point)
+            }
             Some(from) if across <= REACHED_ACROSS && !(up < 0.0 && is_past(from, point, me)) => {
                 angles_to(from, point)
             }
@@ -790,8 +802,11 @@ impl Walk {
                 self.held = Held::Nothing;
                 None
             }
-            // On floor the leap goes over, as where it came down on it, it runs on.
-            Held::Nothing if has_flag(me, FL_ONGROUND) && gap.along > GAP => {
+            // On floor the leap goes over, as where it came down on it, it runs on. Lower, as in
+            // a trench, it jumps again.
+            Held::Nothing
+                if has_flag(me, FL_ONGROUND) && gap.along > GAP && gap.rise.abs() <= STEP =>
+            {
                 self.held = Held::RunUpBlocked(self.next);
                 None
             }
@@ -853,10 +868,13 @@ pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
 }
 
 /// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
-/// from `from` (BOT-4.8): below `from`, where the ledge may be out of a jump's reach.
+/// from `from` (BOT-4.8): below `from`, where the ledge may be out of a jump's reach, but for a
+/// little below it, as beside it on a slope, where it is not.
 fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
     let climb = to[2] - from[2];
-    climb > STEP && climb <= JUMP_HEIGHT && from[2] - at[2] > JUMPED_BELOW
+    let below = from[2] - at[2];
+    let reached = below <= SLOPED_BELOW && to[2] - at[2] <= QW_JUMP;
+    climb > STEP && climb <= JUMP_HEIGHT && below > JUMPED_BELOW && !reached
 }
 
 /// Whether a walker on the ground at `at`, still below the ledge `to`, is out of reach of the
@@ -929,9 +947,9 @@ impl Fall {
 /// The yaw a walker in the air on a jump from `from` to `to` turns to (BOT-4.8): square across
 /// the jump's line when its drift carries it more than [`WIDE`] of the line by the time it comes
 /// down to the height of `to`, or in [`FLIGHT`] while it is under it, and along the line once it is
-/// past the far side of a gap, so it does not turn back over it; `None` on the ground or near enough the line. In the air a player gains speed only up to 30
-/// the way it runs (PHYS-9.4), so running at the place, as fast as it flies there already, takes
-/// no drift off.
+/// past the far side of a gap, so it does not turn back over it; `None` on the ground or near
+/// enough the line. In the air a player gains speed only up to 30 the way it runs (PHYS-9.4), so
+/// running at the place, as fast as it flies there already, takes no drift off.
 fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
     let [way_x, way_y] = way_to(from, to)?;
     if has_flag(me, FL_ONGROUND) {

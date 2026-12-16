@@ -426,7 +426,8 @@ through each game's own client and networking; it never moves the player itself.
   not lead to, as one stepped on to from a lift partway up, is walked on once the player has got
   there. The places it was made from are kept until another map is put in, none is asked for twice,
   and one the graph cannot be made from, for the map has too many places with it, leaves the graph
-  as it was.
+  as it was and is not one the next is made from. A player off the ground is on no entity, whatever
+  its `groundentity` says, which the game leaves as it was.
 - **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,

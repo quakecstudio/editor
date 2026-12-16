@@ -2381,6 +2381,36 @@ fn a_swap_makes_the_bots_graph_again() {
     );
 }
 
+// spec AGPLAY-4.22: a place the graph cannot be made from leaves the graph as it was, and the next
+// is made without it
+#[test]
+fn a_place_with_no_graph_is_not_made_from_again() {
+    let mut game = game_with_room_for_bots();
+    let floor = floor_file(-30.0, qs_bsp::BspFormat::Quake);
+    let (format, inhibit) = (game.world.bsp_format(), game.world.inhibit());
+    let made = |bsp: &[u8]| qs_bots::Bots::graph_from(bsp, format, inhibit, &[]);
+    let taken = |game: &mut Game, graph| {
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(graph).unwrap();
+        game.bot_graph = Some(receive);
+        game.take_bot_graph()
+    };
+    let (walked, failed) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+    taken(&mut game, made(&floor));
+    let before = game.bots.graph().map(qs_bots::Graph::len);
+    assert!(before.is_some());
+    game.stood = vec![walked, failed];
+    assert_eq!(
+        taken(&mut game, made(b"not a bsp")),
+        super::GraphMaking::Idle
+    );
+    assert_eq!(game.stood, [walked]);
+    assert_eq!(game.unwalkable, [failed]);
+    assert_eq!(game.bots.graph().map(qs_bots::Graph::len), before);
+    game.set_map_bsp(floor);
+    assert_eq!((game.stood.len(), game.unwalkable.len()), (0, 0));
+}
+
 /// Models that are all there, each a brush model, for clients with no install to read.
 struct AnyModel;
 

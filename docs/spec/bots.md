@@ -161,7 +161,10 @@ opens them.
   bears a player there. A route makes no move to or from one while none of them is within 8 units of
   there as the game has it: a bot that walked on would fall into what is under the bridge. So a
   train is boarded where it is and left where it has come to, and a route over a bridge is found
-  once the bridge is in. A door that opens when touched, and one that comes back by itself, is
+  once the bridge is in. A walker beside such a bridge while it is away starts its route from the
+  nearest place that is not kept out of; one on a door or a train that bears a player somewhere, its
+  feet at the top of its box, from the nearest of all, so from a boat between its stops no route
+  leads. A door that opens when touched, and one that comes back by itself, is
   taken as BOT-2.4 has it.
 - **BOT-2.8** No move goes against a `trigger_push` that is always on: one with no `targetname`,
   no `target` and none of the first eight `spawnflags`, by which a mod's turns off or only adds
@@ -170,7 +173,8 @@ opens them.
   `triggers.qc`, `trigger_push_touch`), which a player running at it takes back no more than 44 of
   in a frame (PHYS-9.4), so a walk into a fan's wind ends where it began. A move is taken to go up
   to the higher of its two places, across and down, and goes against a push when the player's box
-  touches it on one of those with any part of that way opposite the push's. Where a push carries
+  touches it on one of those with any part of that way opposite the push's; a move into a teleporter
+  goes only as far as the teleporter. Where a push carries
   a player it could not go itself is not followed.
 - **BOT-2.9** A `func_door` with a `movedir` key of its own opens by that much, as the rerelease's
   add-ons take it ("`self.pos2 = self.pos1 + self.movedir;`", Dimension of the Machine's
@@ -252,11 +256,13 @@ opens them.
   once it lands, and not beside the ledge's edge at its height, nor the place of a leap, more than 40
   across, while the walker's speed carries it past the floor there. The place a ledge is jumped from is
   not come to from more than 1 below it on the ground, out of water, as from the foot of the step it
-  is on, where the ledge may be out of a jump's reach; a walker that stands so low once it came to that place goes back to it, and so does one on the
-  ground more than 18 below a ledge whose move is at most 40 across, and more than 24 across from
-  that place, as where a jump that fell short slid along the ledge, whose edge may be higher there.
-  On the ground past the far side of a
-  leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
+  is on, where the ledge may be out of a jump's reach, but from up to 4 below it, as beside it on a
+  slope, where the ledge is at most 40 up from the walker, which a jump reaches in every game
+  (`QW_JUMP`). A walker too low within 24 across of that place runs at the place itself; one that
+  stands so low once it came to it goes back to it, and so does one on the ground more than 18 below
+  a ledge whose move is at most 40 across, and more than 24 across from that place, as where a jump
+  that fell short slid along the ledge, whose edge may be higher there. On the ground past the far
+  side of a leap, more than 40 across, the leap's place is come to wherever the walker is past it along the
   leap's line and within 24 of that line, as a leap carries a walker past where it lands. It jumps
   when the next place is more than 18 and at most 48 above it and within 64 across, and the move to
   it from the place before, if any, climbs more than 18: up a slope, where each move climbs less, it
@@ -278,7 +284,7 @@ opens them.
   up from there, once it has come on to the line within 8 at the place before. Such a run-up goes on across the floor there is until it is fast enough, and the
   walker jumps at its end however slow it is, once no floor is within 18 under its feet under its
   middle nor 16 ahead of it. On the ground more than 40 past the place before, on floor the leap
-  goes over, it runs on across that however fast it is, and jumps at its end the same way. In the air on its way across such a gap or up a ledge, faster than 30 toward the
+  goes over within a step of the far side's height, it runs on across that however fast it is, and jumps at its end the same way. In the air on its way across such a gap or up a ledge, faster than 30 toward the
   place, when its speed carries it more than 8 wide of the move's line by the time it comes down to the
   place's height, or while it is under it in 0.675 seconds, a standing jump's time, it runs square across the line against the
   drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the

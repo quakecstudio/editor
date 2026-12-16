@@ -618,10 +618,23 @@ impl Lift {
     }
 }
 
-/// Where a move ends, and the doors opened by what the player set off on the way.
+/// How a player comes to where a move ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// On foot, swimming, falling or carried there.
+    Gone,
+    /// By a running jump across a gap (`Ground::leaps`).
+    Leapt,
+    /// Sent there by a teleporter, which it came to at this place.
+    Sent([f32; 3]),
+}
+
+/// Where a move ends, how the player comes there, and the doors opened by what it set off on the
+/// way.
 #[derive(Clone, Copy, Debug)]
 struct Landing {
     at: [f32; 3],
+    way: Way,
     crossed: Held,
 }
 
@@ -630,7 +643,16 @@ impl Landing {
     fn still(at: [f32; 3]) -> Self {
         Self {
             at,
+            way: Way::Gone,
             crossed: Held::default(),
+        }
+    }
+
+    /// Where the player goes itself: to a teleporter that sends it on, else to where the move ends.
+    const fn gone_to(&self) -> [f32; 3] {
+        match self.way {
+            Way::Sent(from) => from,
+            Way::Gone | Way::Leapt => self.at,
         }
     }
 }
@@ -646,13 +668,20 @@ struct Train {
 }
 
 impl Train {
+    /// The stops it comes to with `held`: its first alone until what it waits for fires it.
+    fn stops_made(&self, held: Held) -> &[[f32; 3]] {
+        if self.opener.is_none_or(|opener| held.has(opener)) {
+            &self.stops
+        } else {
+            self.stops.get(..1).unwrap_or_default()
+        }
+    }
+
     /// The stops, in order, at which a player at `at` stands on the train, or on the floor at
     /// most a step below its top there, from where a player steps onto it.
     fn boarded(&self, at: [f32; 3], held: Held) -> impl Iterator<Item = usize> {
-        let moving = self.opener.is_none_or(|opener| held.has(opener));
-        let stops = if moving { self.stops.len() } else { 1 };
         (0..)
-            .zip(self.stops.iter().take(stops))
+            .zip(self.stops_made(held))
             .filter_map(move |(stop, &[dx, dy, dz])| {
                 let on = self.volume.max[2] - SPREAD + dz + FEET;
                 ((self.volume.min[0] + SPREAD + dx..=self.volume.max[0] - SPREAD + dx)
@@ -825,6 +854,8 @@ struct Explored {
     /// Each move made: the state it reaches and the state it is from, by their places in
     /// `nodes`.
     moves: Vec<(u32, u32)>,
+    /// Those of them that are leaps (`Ground::leaps`).
+    leapt: HashSet<(u32, u32)>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1216,6 +1247,8 @@ impl<'a> Ground<'a> {
         let mut keyed: Vec<(u32, usize)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
+        // The doors a player opens by coming to them, by their places in the lump.
+        let mut touched: BTreeSet<usize> = BTreeSet::new();
         // The groups a player opens by a key or a shot, as often as it likes.
         let mut shut_again: BTreeSet<usize> = BTreeSet::new();
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
@@ -1326,6 +1359,9 @@ impl<'a> Ground<'a> {
                 });
             }
             let Some(bit) = bit.filter(|_| opener.is_some()) else {
+                if !closed.contains(&group) {
+                    touched.insert(r.place);
+                }
                 continue;
             };
             for event in r.fired() {
@@ -1658,6 +1694,15 @@ impl<'a> Ground<'a> {
                     };
                     ground.firings.push(Firing {
                         at,
+                        opens: fires(r),
+                    });
+                }
+                // "`SUB_UseTargets();`" as it opens (`door_go_up`).
+                ("func_door", Some(volume))
+                    if touched.contains(&place) && !r.fired().is_empty() =>
+                {
+                    ground.firings.push(Firing {
+                        at: Where::Beside(volume),
                         opens: fires(r),
                     });
                 }
@@ -2043,7 +2088,8 @@ impl<'a> Ground<'a> {
             return None;
         }
         let mut bearers = Vec::new();
-        for door in &self.doors {
+        let is_train = |model: usize| self.trains.iter().any(|train| train.model == model);
+        for door in self.doors.iter().filter(|door| !is_train(door.model)) {
             let Some(stands) = door.stands(held) else {
                 if door.holds(self, held, under) {
                     return None;
@@ -2062,11 +2108,15 @@ impl<'a> Ground<'a> {
             }
         }
         for train in &self.trains {
-            for stop in train.boarded(at, held) {
-                bearers.extend(train.stops.get(stop).map(|&moved| Bearer {
-                    model: train.model,
-                    moved,
-                }));
+            for &moved in train.stops_made(held) {
+                let [x, y, z] = under;
+                let [dx, dy, dz] = moved;
+                if self.solid_in(PLAYER_HULL, train.model, [x - dx, y - dy, z - dz]) {
+                    bearers.push(Bearer {
+                        model: train.model,
+                        moved,
+                    });
+                }
             }
         }
         Some(bearers)
@@ -2093,8 +2143,8 @@ impl<'a> Ground<'a> {
     }
 
     /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
-    /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that way and stands where that
-    /// lands when it slips no further; `None` when it does.
+    /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that
+    /// way and stands where that lands when it slips no further; `None` when it does.
     fn footing(&self, held: Held, landing: Landing) -> Option<Landing> {
         // A lift at its top, or a plat at its bottom, bears a player at its edge as the ground
         // beside it does.
@@ -2113,6 +2163,10 @@ impl<'a> Ground<'a> {
         (self.swimming(slipped.at) || self.slips_toward(held, slipped.at).is_none()).then(|| {
             Landing {
                 at: slipped.at,
+                way: match (landing.way, slipped.way) {
+                    (Way::Sent(_) | Way::Leapt, Way::Gone | Way::Leapt) => landing.way,
+                    (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
+                },
                 crossed: landing.crossed.with(slipped.crossed),
             }
         })
@@ -2140,11 +2194,14 @@ impl<'a> Ground<'a> {
                     .partial_cmp(&b.volume.max[2])
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
-        let at = match teleport {
-            Some(teleport) if top[2] > z => self.rest(held, self.on_lattice(held, teleport.to)),
-            Some(_) | None => [x, y, z],
+        let (at, way) = match teleport {
+            Some(teleport) if top[2] > z => {
+                let to = self.rest(held, self.on_lattice(held, teleport.to));
+                (to, Way::Sent([x, y, z]))
+            }
+            Some(_) | None => ([x, y, z], Way::Gone),
         };
-        Landing { at, crossed }
+        Landing { at, way, crossed }
     }
 
     /// Where a player at `from` stands after a pace along `step` that climbs at most `climb`;
@@ -2168,8 +2225,8 @@ impl<'a> Ground<'a> {
         Some(self.fall(held, [x, y, z]))
     }
 
-    /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap: up to [`JUMP`] high, on
-    /// ground across a gap whose sides, as the player's box meets them, are at most [`LEAP`]
+    /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
+    /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are at most [`LEAP`]
     /// less the box's width apart, and not more than [`LEAP`] below; none for the generator's
     /// moves, which take no jump. It lands only past what a walker along `step` does not pass,
     /// a gap, a ledge or a wall, up to the first ground past it about as high as it began or
@@ -2207,7 +2264,10 @@ impl<'a> Ground<'a> {
                 level.then_some(walked)
             });
             if walker.is_none() && self.floor_above(held, over, lowest) {
-                let landing = self.fall(held, over);
+                let mut landing = self.fall(held, over);
+                if landing.way == Way::Gone {
+                    landing.way = Way::Leapt;
+                }
                 let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
@@ -2398,7 +2458,7 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
-            next.retain(|landing| !self.pushed_back(at, landing.at));
+            next.retain(|landing| !self.pushed_back(at, landing.gone_to()));
         } else if let Some(lift) = self.riding(at) {
             // On a lift at its top: across it at its height, or off it as from a floor. It
             // stays up while the player stands on it (`plat_center_touch`: "delay going down"),
@@ -2470,7 +2530,7 @@ impl<'a> Ground<'a> {
             next = next
                 .into_iter()
                 .filter_map(|landing| self.stands(held, landing))
-                .filter(|landing| !self.pushed_back(at, landing.at))
+                .filter(|landing| !self.pushed_back(at, landing.gone_to()))
                 .collect();
             // On a train, it carries the player round its corners (`train_next`).
             for train in &self.trains {
@@ -2534,13 +2594,16 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: [f32; 3]| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let Landing { at: first, crossed } =
-            self.fall(Held::default(), self.on_lattice(Held::default(), start));
+        let landed = self.fall(Held::default(), self.on_lattice(Held::default(), start));
+        let Landing {
+            at: first, crossed, ..
+        } = landed;
         let start: Node = (cell(first), opened_at(first).with(crossed));
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
             nodes: vec![(start, first)],
             moves: Vec::new(),
+            leapt: HashSet::new(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -2562,7 +2625,12 @@ impl<'a> Ground<'a> {
                     continue;
                 }
             }
-            for Landing { at: to, crossed } in self.moves(held, at) {
+            for landing in self.moves(held, at) {
+                let Landing {
+                    at: to,
+                    way,
+                    crossed,
+                } = landing;
                 let mut next: Node = (cell(to), held.with(opened_at(to)).with(crossed));
                 match search {
                     Search::Whole => {}
@@ -2598,6 +2666,9 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
+                if way == Way::Leapt {
+                    explored.leapt.insert((next_id, id));
+                }
             }
         }
         Some(explored)
