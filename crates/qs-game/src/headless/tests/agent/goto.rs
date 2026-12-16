@@ -517,6 +517,15 @@ fn chasm_from(back: f64, [near, far]: [f64; 2]) -> MapFile {
     file
 }
 
+/// A room with the player's start on its west floor, up to x 0, and a strip 40 wide and 24 lower
+/// along it past a pit 96 across, with a pit behind the strip to the east wall.
+fn stripped() -> MapFile {
+    let mut file = chasm_from(-512.0, [0.0, 500.0]);
+    let strip = cuboid([96.0, -256.0, -256.0], [136.0, 256.0, -24.0]);
+    file.entities[0].items.push(Item::Brush(strip));
+    file
+}
+
 /// A room with a ledge `height` high across its east half, from x 0, and the player's start in
 /// its west half.
 fn ledged(height: f64) -> MapFile {
@@ -1464,6 +1473,30 @@ fn a_walk_with_no_route_runs_no_frame() {
     }
 }
 
+// spec AGPLAY-4.22: a player put on a floor the spawn does not lead to, as by a lift left partway,
+// walks about there, and its view lists the places there; the graph is made again once, not for
+// each walk, and not while the player is in the air, in each game
+#[test]
+fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "halves", &halves());
+        let (ended, _) = walked(&mut host, &json!({ "point": [-300.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(host.world.game.stood().is_empty(), "{game:?}");
+        host.call("player/spawn_at", &json!({ "origin": [300.0, 0.0, 30.0] }));
+        host.call("advance", &json!({ "frames": 36 }));
+        let (ended, _) = walked(&mut host, &json!({ "point": [400.0, 64.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let places = ended["state"]["view"]["places"].as_array().unwrap();
+        assert!(!places.is_empty(), "{game:?}: {ended}");
+        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
+        let (ended, _) = walked(&mut host, &json!({ "point": [100.0, -64.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert_eq!(host.world.game.stood().len(), 1, "{game:?}");
+    }
+}
+
 // spec AGPLAY-4.9: a point past a wall, though places of the start's room are within
 // AGPLAY_PLACE_REACH of it, has no place in line with it, so `goto` is answered after no frame
 // with `no_route`, while a point on the start's side of the wall is walked to, in each game
@@ -1559,6 +1592,23 @@ fn a_narrow_beam_is_walked_along_its_line() {
             .map(|(origin, _)| origin[2])
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell off the beam: {ended}");
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.8: a walker that leaps at a full run on to a strip as wide as a player comes down on
+// it and not over it, and walks on along it, in each game
+#[test]
+fn a_leap_comes_down_on_a_short_floor() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "stripped", &stripped());
+        let (ended, origins) = walked(&mut host, &json!({ "point": [116.0, 200.0, 0.0] }));
+        let lowest = origins
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -80.0, "{game:?}: it fell into a pit: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }

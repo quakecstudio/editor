@@ -501,14 +501,16 @@ impl Game {
         self.start_walk(side.client());
         let mut making = self.take_bot_graph();
         // AGPLAY-5.1: a view waited for needs the bots' graph, made as a walk has it made.
-        if making != GraphMaking::Busy
-            && self.bots.graph().is_none()
-            && self.bot_graph_failed.is_none()
-            && !self.map_bsp.is_empty()
-            && self.agent.waiting.iter().any(Waiting::shows_view)
-        {
-            self.make_bot_graph();
-            making = GraphMaking::Busy;
+        if making != GraphMaking::Busy && self.agent.waiting.iter().any(Waiting::shows_view) {
+            if self.bots.graph().is_none()
+                && self.bot_graph_failed.is_none()
+                && !self.map_bsp.is_empty()
+            {
+                self.make_bot_graph();
+                making = GraphMaking::Busy;
+            } else {
+                making = self.graph_from_here();
+            }
         }
         self.mark_visited();
         let waiting = core::mem::take(&mut self.agent.waiting);

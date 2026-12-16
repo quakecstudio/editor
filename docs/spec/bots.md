@@ -237,7 +237,8 @@ opens them.
   deep (`waterlevel` 2) or deeper, or 18, a step, above it, so a swimmer dives to a place under it
   rather than taking it from the surface; out of water and off the ground, not a place whose move
   from the place before climbs more than 18, a ledge, so a jump for a ledge comes to its place only
-  once it lands, and not beside the ledge's edge at its height. The place a ledge is jumped from is
+  once it lands, and not beside the ledge's edge at its height, nor the place of a leap, more than 40
+  across, while the walker's speed carries it past the floor there. The place a ledge is jumped from is
   not come to from more than 1 below it on the ground, out of water, as from the foot of the step it
   is on, where the ledge may be out of a jump's reach; a walker that stands so low once it came to that place goes back to it, and so does one on the
   ground more than 18 below a ledge whose move is at most 40 across, and more than 24 across from
@@ -266,8 +267,14 @@ opens them.
   place, when its speed carries it more than 8 wide of the move's line by the time it is at the
   place, or in 0.675 seconds, a standing jump's time, it runs square across the line against the
   drift: a player in the air gains speed only up to 30 the way it runs (PHYS-9.4), so running at the
-  place, as fast as it flies there already, takes no drift off. Past the far side of a gap and still
-  in the air it runs on along the line, and does not turn back over the gap. Out of water it waits
+  place, as fast as it flies there already, takes no drift off. In the air on its way across a move
+  more than 40 across or up a ledge, when its speed carries it past the place by the time it falls to the
+  place's height, farther than its route walks straight on from there, by more than 160 units
+  a second less would take off that, it runs back along the line: in the air that takes 160 a second
+  off its speed in a twentieth of a second (`sv_accelerate`, 10, times 320, PHYS-9.4), as long a
+  frame as a game runs at, so a leap onto a short ledge comes
+  down on it and not over it, nor short of the place. Past the far side of a gap and still in the
+  air otherwise it runs on along the line, and does not turn back over the gap. Out of water it waits
   when the next place is more than 48 above it and within 24 across, as on a lift going up. When the
   place before is the lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so
   the walker stands on the ground more than 2 below that place, it waits 0.3 seconds, past the tenth

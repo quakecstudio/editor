@@ -15,7 +15,7 @@ use qs_bridge::{
     self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
 use qs_client::Client;
-use qs_sim::{Body, CLIENT_EDICT};
+use qs_sim::{Body, CLIENT_EDICT, QcValue};
 use serde_json::{Value, json};
 
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
@@ -593,6 +593,9 @@ impl Game {
             }
             (GraphMaking::Idle | GraphMaking::Failed, true) => {}
         }
+        if self.graph_from_here() == GraphMaking::Busy {
+            return;
+        }
         self.agent.routing = None;
         let bodies = self
             .with_progs(|game, progs| game.world.bodies(progs))
@@ -743,6 +746,42 @@ impl Game {
                 [x, y, z]
             }
         }
+    }
+
+    /// The bots' graph made again from where the player stands too, when that is off the graph
+    /// (AGPLAY-4.22): `Busy` once it is being made.
+    pub(super) fn graph_from_here(&mut self) -> GraphMaking {
+        let here = self
+            .with_progs(|game, progs| game.off_graph(progs))
+            .unwrap_or_default();
+        let Some(here) = here else {
+            return GraphMaking::Idle;
+        };
+        self.stood.push(here);
+        self.make_bot_graph();
+        GraphMaking::Busy
+    }
+
+    /// Where the player stands when no place of the graph, nor one the graph was made from, is
+    /// within `AGPLAY_PLACE_REACH` (AGPLAY-4.22); `None` in the air, and on an
+    /// entity, which may not stay where it is.
+    fn off_graph(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
+        let graph = self.bots.graph().filter(|graph| !graph.is_empty())?;
+        let bodies = self.world.bodies(progs);
+        let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
+        if self.in_air(progs, me.number) {
+            return None;
+        }
+        let under = match self.world.edict_field(progs, me.number, "groundentity") {
+            Some(QcValue::Entity(under)) => under,
+            Some(_) | None => WORLD,
+        };
+        let at = standing(me);
+        let known = |point: [f32; 3]| box_distance(at, point, point) <= PLACE_REACH;
+        let off = under == WORLD
+            && !self.stood.iter().any(|&stood| known(stood))
+            && graph.nearest_kept(at, known).is_empty();
+        off.then_some(at)
     }
 
     /// Whether edict `number` is in the air (AGPLAY-4.14): neither on the ground nor in water.

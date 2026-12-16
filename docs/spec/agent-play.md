@@ -418,6 +418,15 @@ through each game's own client and networking; it never moves the player itself.
   gone round where the graph allows, by none of the moves through it, while the way back stays
   open; a place only through it has no route until it opens.
 
+- **AGPLAY-4.22** When a walk starts, or a `state` is answered, with the player on the world or in a
+  liquid, not on an entity, which may not stay where it is, and the graph has places but none
+  within `AGPLAY_PLACE_REACH` of where the player stands, the graph is made again from the spawns
+  and from there (BOT-2.4), and the walk or the answer waits for it as for the first (AGPLAY-4.9,
+  AGPLAY-5.1). So a floor the moves of BOT-2.4 do
+  not lead to, as one stepped on to from a lift partway up, is walked on once the player has got
+  there. The places it was made from are kept until another map is put in, none is asked for twice,
+  and one the graph cannot be made from, for the map has too many places with it, leaves the graph
+  as it was.
 - **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a
   walk asks for it, beside the game, and keeps it, made again when `map/swap` puts in a new map,

@@ -366,6 +366,9 @@ pub(crate) struct Game {
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
     /// bots first needs it for an agent's walk (AGPLAY-4.9).
     map_bsp: Vec<u8>,
+    /// Where an agent's player has stood on that map off the bots' graph, each a start of the
+    /// graph made since (AGPLAY-4.22).
+    stood: Vec<[f32; 3]>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
     /// The local players after the first, each in its slot (NET-7.13), and the last level's,
@@ -415,6 +418,7 @@ impl Game {
             bot_graph: None,
             bot_graph_failed: None,
             map_bsp: Vec::new(),
+            stood: Vec::new(),
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
             local_players_waiting: Vec::new(),
@@ -426,6 +430,7 @@ impl Game {
     /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
+        self.stood.clear();
         self.bot_graph_failed = None;
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
@@ -441,10 +446,11 @@ impl Game {
         let bsp = self.map_bsp.clone();
         let inhibit = self.world.inhibit();
         let format = self.world.bsp_format();
+        let stood = self.stood.clone();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_of(&bsp, format, inhibit)));
+            drop(send.send(Bots::graph_from(&bsp, format, inhibit, &stood)));
         });
         self.bot_graph = Some(receive);
     }
@@ -462,6 +468,12 @@ impl Game {
                 self.agent.graph_made();
                 GraphMaking::Idle
             }
+            // AGPLAY-4.22: the graph without the last place stood at is kept.
+            Ok(Err(error)) if !self.stood.is_empty() && self.bots.graph().is_some() => {
+                tracing::warn!(%error, "the bots' graph was not made from where the player is");
+                self.bot_graph = None;
+                GraphMaking::Idle
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "the bots have no graph and stand where they are");
                 self.bot_graph = None;
@@ -475,6 +487,12 @@ impl Game {
                 GraphMaking::Failed
             }
         }
+    }
+
+    /// Where the player stood off the graph that it was made from (AGPLAY-4.22).
+    #[cfg(test)]
+    pub(crate) fn stood(&self) -> &[[f32; 3]] {
+        &self.stood
     }
 
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host

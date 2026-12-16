@@ -56,6 +56,12 @@ const FLIGHT: f32 = 0.675;
 /// The most a run speeds a player up to in the air (PHYS-9.4): a walker in the air slower than that
 /// toward the place, as against the face of a ledge, runs at it (BOT-4.8).
 const AIR_SPEED: f32 = 30.0;
+/// What running back along its flight takes off a walker's speed in the air in a twentieth of a
+/// second, as long a frame as a game runs at (BOT-4.8): `sv_accelerate`, 10, times [`RUN_SPEED`] a
+/// second (PHYS-9.4).
+const AIR_BRAKE: f32 = 10.0 * RUN_SPEED / 20.0;
+/// Back along a jump's line, in degrees from it (BOT-4.8).
+const HALF_TURN: f32 = 180.0;
 /// Square across a jump's line, in degrees from it (BOT-4.8).
 const QUARTER_TURN: f32 = 90.0;
 /// `sv_gravity`'s default (`sv_phys.c`: `{"sv_gravity","800",false,true}`): a leap whose far
@@ -360,7 +366,8 @@ impl Walk {
     /// across, and no more than a step above where it stands nor [`REACHED_HEIGHT`] below, or
     /// a step below waist deep, where a swimmer dives to a place under it. Out of the water and
     /// off the ground, not a ledge, a place whose move from the place before climbs more than a
-    /// step: a jump for one comes to it only once it lands, and not beside it at its height. On
+    /// step: a jump for one comes to it only once it lands, and not beside it at its height; nor
+    /// the place of a leap while its speed carries it over the floor there. On
     /// the ground past the far side of a leap, the leap's place is come to wherever the walker
     /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
     /// walker on past where it lands. A place a ledge is jumped from is not come to from too
@@ -390,6 +397,11 @@ impl Walk {
                 .and_then(|before| self.route.get(before))
                 .copied();
             let ledge = before.is_some_and(|from| point[2] - from[2] > STEP);
+            let over = before.is_some_and(|from| {
+                apart(from, point).0 > GAP
+                    && Fall::of(from, point, self.floor_past(from, point), me)
+                        .is_some_and(|fall| fall.over > 0.0)
+            });
             let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
             let too_low = dry
                 && self
@@ -400,7 +412,7 @@ impl Walk {
             if (across <= REACHED_ACROSS || past)
                 && !too_low
                 && (-below..=STEP).contains(&up)
-                && !(aloft && ledge)
+                && !(aloft && (ledge || over))
             {
                 self.next = self.next.saturating_add(1);
             } else {
@@ -524,13 +536,35 @@ impl Walk {
         };
         let across_the_line = before
             .filter(|&from| !swimming && (apart(from, point).0 > GAP || point[2] - from[2] > STEP))
-            .and_then(|from| steered_across(from, point, me));
+            .and_then(|from| {
+                Fall::of(from, point, self.floor_past(from, point), me)
+                    .and_then(|fall| fall.braked())
+                    .or_else(|| steered_across(from, point, me))
+            });
         Some(Stride::Run {
             toward: point,
             yaw: across_the_line.unwrap_or(yaw) + self.aside(me),
             leap,
             swim,
         })
+    }
+
+    /// How far past the next place, `to`, its route walks on along the line of the move there from
+    /// `from` (BOT-4.8): floor a leap may come down on.
+    fn floor_past(&self, from: [f32; 3], to: [f32; 3]) -> f32 {
+        let Some([way_x, way_y]) = way_to(from, to) else {
+            return 0.0;
+        };
+        let (mut before, mut past) = (to, 0.0_f32);
+        for &place in self.route.iter().skip(self.next.saturating_add(1)) {
+            let (x, y) = (place[0] - to[0], place[1] - to[1]);
+            if !is_walked(before, place) || (x * way_y - y * way_x).abs() > WIDE {
+                break;
+            }
+            past = past.max(x * way_x + y * way_y);
+            before = place;
+        }
+        past
     }
 
     /// Looks for the floor a walker runs up to a gap on (BOT-4.8), as the world is now: with none
@@ -845,6 +879,44 @@ pub(crate) fn under(from: [f32; 3], to: [f32; 3], me: &Body, along: f32) -> Opti
     let [x, y, z] = me.origin;
     let (x, y) = (x + way_x * along, y + way_y * along);
     Some([[x, y, z], [x, y, me.absmin[2] - STEP]])
+}
+
+/// Where a walker in the air on its way along a move comes down (BOT-4.8).
+struct Fall {
+    /// In how many seconds it falls to the height of the place the move goes to.
+    time: f32,
+    /// How far past the floor there its speed carries it by then: below 0 when not over it.
+    over: f32,
+    /// The yaw of the move.
+    line: f32,
+}
+
+impl Fall {
+    /// The fall of `me` on its way from `from` to `to`, whose floor goes on `floor` past it;
+    /// `None` on the ground, when it does not come up to the place, or on a move straight up or
+    /// down.
+    fn of(from: [f32; 3], to: [f32; 3], floor: f32, me: &Body) -> Option<Self> {
+        let [way_x, way_y] = way_to(from, to)?;
+        let at = standing(me);
+        let [speed_x, speed_y, rising] = me.velocity;
+        let time = (rising + (rising * rising + 2.0 * GRAVITY * (at[2] - to[2])).sqrt()) / GRAVITY;
+        if has_flag(me, FL_ONGROUND) || !time.is_finite() {
+            return None;
+        }
+        let past = (at[0] - to[0]) * way_x + (at[1] - to[1]) * way_y;
+        let speed = speed_x * way_x + speed_y * way_y;
+        Some(Self {
+            time,
+            over: past + speed * time - floor,
+            line: way_y.atan2(way_x).to_degrees(),
+        })
+    }
+
+    /// The yaw back along the move when the walker comes down over the floor by more than an
+    /// [`AIR_BRAKE`] takes off that, so it comes down on it, nor short of the place.
+    fn braked(&self) -> Option<f32> {
+        (self.over > AIR_BRAKE * self.time).then_some(self.line + HALF_TURN)
+    }
 }
 
 /// The yaw a walker in the air on a jump from `from` to `to` turns to (BOT-4.8): square across
