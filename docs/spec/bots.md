@@ -151,6 +151,14 @@ opens them.
   where it is drawn until something fires its `targetname`, which puts it "`'8000 8000 8000'`"
   away, or with `START_OFF` (1) away until then. Each firing toggles it, so once fired a player
   passes. With no `targetname` it stays as it spawns.
+- **BOT-2.7** A place where nothing but a door that something fires and that stays where it goes, or
+  a train at one of its stops, is under the player, as a bridge brought in by a button or a boat's
+  deck, is kept with each such door's or train's brush model and how far from where it is drawn it
+  bears a player there. A route makes no move to or from one while none of them is within 8 units of
+  there as the game has it: a bot that walked on would fall into what is under the bridge. So a
+  train is boarded where it is and left where it has come to, and a route over a bridge is found
+  once the bridge is in. A door that opens when touched, and one that comes back by itself, is
+  taken as BOT-2.4 has it.
 
 ## BOT-3 What a bot sees
 

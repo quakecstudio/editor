@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Graph, Place, Route};
+use qs_map_gen::playable::{Avoid, Graph, Place, Route, Wading};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -119,6 +119,20 @@ pub struct View<'a> {
     pub time: f64,
     /// The frame's length, in seconds.
     pub frametime: f64,
+}
+
+/// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
+/// door or train is none of `bodies` where it bears a player there.
+#[must_use]
+pub fn away(graph: &Graph, bodies: &[Body]) -> Avoid {
+    graph.away(|model| {
+        // The map's own model is 1, and its brush model `*n` is n + 1.
+        let index = u16::try_from(model).ok()?.checked_add(1)?;
+        bodies
+            .iter()
+            .find(|body| body.modelindex.total_cmp(&f32::from(index)).is_eq())
+            .map(|body| body.origin)
+    })
 }
 
 impl<'a> View<'a> {
@@ -458,10 +472,10 @@ impl Mind {
     ) -> Option<(Goal, Route)> {
         let me = view.me;
         let from = graph.nearest(standing(me))?;
+        let away = away(graph, view.bodies);
+        let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase
-            && let Some(route) = graph
-                .nearest(standing(foe))
-                .and_then(|place| graph.route(from, place))
+            && let Some(route) = graph.nearest(standing(foe)).and_then(way)
         {
             return Some((Goal::Foe(foe.number), route));
         }
@@ -489,7 +503,7 @@ impl Mind {
             }
         }
         let places: Vec<Place> = goals.iter().map(|&(_, _, place)| place).collect();
-        let routes = graph.routes(from, &places);
+        let routes = graph.routes(from, &places, &away);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(&routes)
@@ -505,7 +519,7 @@ impl Mind {
             let Some(place) = graph.place(self.rng.below(graph.len())) else {
                 break;
             };
-            if let Some(route) = graph.route(from, place) {
+            if let Some(route) = way(place) {
                 return Some((Goal::Wander, route));
             }
         }

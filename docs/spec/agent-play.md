@@ -221,8 +221,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   to a foe it has not seen. The point is id's: `SV_WriteClientdataToMessage` (`sv_main.c`) writes
   `other->v.origin[i] + 0.5*(other->v.mins[i] + other->v.maxs[i])` for the edict in
   `dmg_inflictor`, and `ED_Free` (`pr_edict.c`) has set a freed edict's origin to `vec3_origin`,
-  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is `from`
-  `[0, 0, 0]`, the world's origin. A hit from such a point says only that the player was hit.
+  so a missile removed as it hits (a rocket, a nail, a grenade, whose box is a point) is sent as
+  from 0, 0, 0, the world's origin, and so is a hit by the world, as slime's and a fall's. Where
+  such a hit came from is not known: its `from` and `distance` are null. `svc_damage` is as id's.
   A new level clears neither the hits nor their count, as AGPLAY-2.12's lines.
 - **AGPLAY-2.15** Each entity listed whose `takedamage` is above 0 (`DAMAGE_YES` or
   `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of

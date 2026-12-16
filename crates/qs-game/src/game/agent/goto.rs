@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_bots::{Leap, Place, Progress, Stride, Swim, Wading, Walk, standing};
+use qs_bots::{Avoid, Leap, Place, Progress, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
     self as bridge, ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
@@ -599,6 +599,10 @@ impl Game {
             .unwrap_or_default();
         // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
         self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
+        let away = self
+            .bots
+            .graph()
+            .map_or_else(Avoid::default, |graph| qs_bots::away(graph, &bodies));
         let player = bodies.into_iter().find(|body| body.number == CLIENT_EDICT);
         let goal = routing.to;
         // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
@@ -632,12 +636,12 @@ impl Game {
         let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
             let from = graph.nearest(start)?;
             // AGPLAY-4.21: around where walks were stuck.
-            let avoid: Vec<_> = self
+            let stuck_on = self
                 .agent
                 .avoided
                 .iter()
-                .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading))
-                .collect();
+                .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading));
+            let avoid = away.and_moves(stuck_on);
             in_line
                 .iter()
                 .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))

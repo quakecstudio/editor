@@ -31,6 +31,14 @@ void() pain_think = {
     self.nextthink = time + 0.25;
 };
 void() pain = { self.think = pain_think; self.nextthink = time + 0.3; };
+void() missile_think = { pain_think(); remove(self); };
+void() missile = { self.think = missile_think; self.nextthink = time + 0.3; };
+void() slime_think = {
+    pain_think();
+    the_player.dmg_inflictor = world;
+    self.nextthink = time + 10;
+};
+void() slime = { self.think = slime_think; self.nextthink = time + 0.3; };
 void() doom_think = { the_player.health = 0; };
 void() doom = { self.think = doom_think; self.nextthink = time + 0.3; };
 void() ender_think = { ",
@@ -257,6 +265,23 @@ fn damage_is_heard_with_where_it_came_from() {
             "{name}: {hurt}"
         );
         assert_eq!(state(&mut host)["hurt"], json!([]), "{name}");
+    }
+}
+
+// spec AGPLAY-2.14: a hit by a missile the game removes as it hits, and one by the world, has null
+// `from` and `distance`, not the world's origin svc_damage gives, in Quake, QuakeWorld and Hexen II
+#[test]
+fn damage_from_a_place_not_known_says_so() {
+    for (name, spec) in GAMES {
+        for inflictor in ["missile", "slime"] {
+            let mut host = settled_as(spec);
+            spawned(&mut host, inflictor, [64.0, 32.0, 24.0]);
+            let until = json!([{ "on": "damage" }]);
+            let (ended, _) =
+                host.call("advance", &json!({ "frames": MOST_FRAMES, "until": until }));
+            let hurt = json!([{ "armor": 0, "blood": 10, "from": null, "distance": null }]);
+            assert_eq!(ended["state"]["hurt"], hurt, "{name} {inflictor}");
+        }
     }
 }
 

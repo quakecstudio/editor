@@ -68,7 +68,7 @@ use serde::{Deserialize, Serialize};
 
 mod graph;
 mod new_plat;
-pub use graph::{Graph, Place, Route, Wading};
+pub use graph::{Avoid, Graph, Place, Route, Wading};
 use new_plat::NewPlat;
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
@@ -611,6 +611,7 @@ impl Landing {
 /// far it is then from where it is drawn, and what starts it when it waits to be fired.
 #[derive(Clone, Debug)]
 struct Train {
+    model: usize,
     volume: Volume,
     stops: Vec<[f32; 3]>,
     opener: Option<Held>,
@@ -630,6 +631,14 @@ impl Train {
                 && (on - CLIMB..=on + FINE).contains(&at[2])
         })
     }
+}
+
+/// A door or a train that alone bears a player at a place (BOT-2.7): its brush model, and how far
+/// it is then from where it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bearer {
+    model: usize,
+    moved: [f32; 3],
 }
 
 /// A teleporter: its volume and where it sends a player.
@@ -1409,6 +1418,7 @@ impl<'a> Ground<'a> {
                         starts: Starts::Shut,
                     });
                     ground.trains.push(Train {
+                        model,
                         volume,
                         stops,
                         opener,
@@ -1851,6 +1861,37 @@ impl<'a> Ground<'a> {
         [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
             .into_iter()
             .find(|[dx, dy]| !self.blocked(held, [x + dx * FOOTING, y + dy * FOOTING, z - CLIMB]))
+    }
+
+    /// What bears a player standing at `at`, when it is a door that something fires, or a train
+    /// at one of its stops, and nothing else is under it (BOT-2.7).
+    fn bearer(&self, held: Held, at: [f32; 3]) -> Option<Bearer> {
+        let under = [at[0], at[1], at[2] - FINE];
+        let solid = |model: &usize| self.solid_in(PLAYER_HULL, *model, under);
+        if self.swimming(at) || solid(&0) || self.walls.iter().any(solid) {
+            return None;
+        }
+        let Some(door) = self.doors.iter().find(|door| door.holds(self, held, under)) else {
+            return self.trains.iter().find_map(|train| {
+                let stop = train.boarded(at, held)?;
+                Some(Bearer {
+                    model: train.model,
+                    moved: *train.stops.get(stop)?,
+                })
+            });
+        };
+        let fired = held.has(door.opener?);
+        let by = match (door.starts, door.stays, door.open) {
+            (_, _, Open::Gone) | (_, Stays::Returns, _) => return None,
+            (Starts::Shut, Stays::Open, Open::By(by)) => fired.then_some(by),
+            (Starts::Open, Stays::Open, Open::By(by)) => (!fired).then_some(by),
+        };
+        let by = by.unwrap_or(NOT_MOVED);
+        Some(Bearer {
+            model: door.model,
+            moved: [0, 1, 2]
+                .map(|axis| door.from.get(axis).unwrap_or(&0.0) + by.get(axis).unwrap_or(&0.0)),
+        })
     }
 
     /// Whether a player standing at `at` is at the edge of a drop (BOT-2.4): out of a liquid,

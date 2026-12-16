@@ -188,7 +188,7 @@
         "properties": {
           "armor": { "type": "integer" },
           "blood": { "type": "integer" },
-          "from": { "$ref": "#/$defs/vector" },
+          "from": { "oneOf": [{ "$ref": "#/$defs/vector" }, { "type": "null" }] },
           "distance": { "type": ["number", "null"], "minimum": 0 }
         },
         "required": ["armor", "blood", "from", "distance"]

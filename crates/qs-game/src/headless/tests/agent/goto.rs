@@ -70,6 +70,28 @@ void() slab = {
     setsize(self, '-96 -128 0', '96 128 256');
     setorigin(self, self.origin);
 };
+.float spawnflags;
+void() func_door = {
+    self.solid = 4;
+    self.movetype = 7;
+    setmodel(self, self.model);
+    self.pos2 = '0 0 -64';
+    if (self.spawnflags & 1)
+        setorigin(self, self.pos2);
+};
+void() func_train = {
+    self.solid = 4;
+    self.movetype = 7;
+    setmodel(self, self.model);
+};
+entity(entity start, .string fld, string match) find = #18;
+.string classname;
+void() bridge_in = { setorigin(find(world, classname, \"func_door\"), '0 0 0'); };
+void() boat_on = {
+    setorigin(the_player, the_player.origin + '128 0 0');
+    self = find(world, classname, \"func_train\");
+    setorigin(self, self.origin + '128 0 0');
+};
 .float pressed;
 void() button_touch = { other.pressed = other.pressed + 1; };
 void() button = {
@@ -372,6 +394,54 @@ fn leaps() -> MapFile {
         &[("origin", "-448 0 24")],
         Vec::new(),
     ));
+    file
+}
+
+/// A corridor 256 wide with a floor from x -512 to 0, a pool of slime 256 across and a floor from
+/// there to 1024, and `over`, what there is to cross the pool by.
+fn pool(over: Vec<Entity>) -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 1024.0, 128.0, 256.0, 16.0);
+    let bottom = -256.0;
+    let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, bottom - wall],
+            [east + wall, wide + wall, bottom],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, bottom],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, bottom],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, bottom], [east, -wide, high]),
+        cuboid([west, wide, bottom], [east, wide + wall, high]),
+        floor(west, 0.0, 0.0),
+        floor(256.0, east, 0.0),
+    ];
+    let slime = Brush::cuboid(
+        [0.0, -wide, bottom],
+        [256.0, wide, -96.0],
+        &surface("*slime"),
+    )
+    .unwrap();
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity("func_group", &[], vec![slime]));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    for entity in over {
+        file.push_entity(entity);
+    }
     file
 }
 
@@ -783,6 +853,79 @@ fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
         let [x, _, z] = host.origin();
         assert!(x < 16.0 && z > -8.0, "{game:?}: {:?}", host.origin());
         assert!(origins.len() < 720, "{game:?}: {} frames", origins.len());
+    }
+}
+
+// spec BOT-2.7, AGPLAY-4.9: a walk over a bridge that has not been brought in has no route, and
+// arrives once it is in, in each game
+#[test]
+fn a_walk_waits_for_a_bridge_to_be_in() {
+    let bridge = || {
+        let deck = cuboid([0.0, -64.0, -16.0], [256.0, 64.0, 0.0]);
+        let button = cuboid([-500.0, 120.0, 0.0], [-480.0, 128.0, 40.0]);
+        vec![
+            entity(
+                "func_door",
+                &[
+                    ("targetname", "bridge"),
+                    ("spawnflags", "1"),
+                    ("angle", "-2"),
+                    ("lip", "-48"),
+                    ("wait", "-1"),
+                ],
+                vec![deck],
+            ),
+            entity("func_button", &[("target", "bridge")], vec![button]),
+        ]
+    };
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "pool", &pool(bridge()));
+        let over = json!({ "point": [384.0, 0.0, 24.0] });
+        let (ended, _) = walked(&mut host, &over);
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        spawned(&mut host, "bridge_in", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &over);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(host.origin()[0] > 340.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec BOT-2.7, AGPLAY-4.9: a train's deck is walked onto at the stop it is at, and off it only at
+// the stop it has come to: between two there is no route off it, in each game
+#[test]
+fn a_walk_leaves_a_train_only_at_its_stop() {
+    let train = || {
+        let deck = cuboid([-32.0, -64.0, -8.0], [32.0, 64.0, 8.0]);
+        let corner = |name: &str, next: &str, origin: &str| {
+            entity(
+                "path_corner",
+                &[("targetname", name), ("target", next), ("origin", origin)],
+                Vec::new(),
+            )
+        };
+        vec![
+            entity("func_train", &[("target", "near")], vec![deck]),
+            corner("near", "far", "-32 -64 -8"),
+            corner("far", "near", "224 -64 -8"),
+        ]
+    };
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "pool", &pool(train()));
+        let over = json!({ "point": [384.0, 0.0, 24.0] });
+        let (ended, _) = walked(&mut host, &over);
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        let deck = json!({ "point": [-8.0, 0.0, 32.0] });
+        let (ended, _) = walked(&mut host, &deck);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        spawned(&mut host, "boat_on", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &over);
+        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        spawned(&mut host, "boat_on", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &over);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(host.origin()[2] > -8.0, "{game:?}: {:?}", host.origin());
     }
 }
 

@@ -256,11 +256,19 @@ impl Game {
             .hits_since(since)
             .into_iter()
             .map(|hit| {
-                let away = origin.map(|origin| box_distance(origin, hit.from, hit.from));
+                // The world's origin is where `svc_damage` places a missile removed as it hit.
+                let from = hit
+                    .from
+                    .iter()
+                    .any(|axis| axis.abs() > 0.0)
+                    .then_some(hit.from);
+                let away = origin
+                    .zip(from)
+                    .map(|(origin, from)| box_distance(origin, from, from));
                 json!({
                     "armor": hit.armor,
                     "blood": hit.blood,
-                    "from": hit.from,
+                    "from": from,
                     "distance": away,
                 })
             })
