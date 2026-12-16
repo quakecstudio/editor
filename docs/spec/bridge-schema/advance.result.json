@@ -18,6 +18,7 @@
         "no_level",
         "death",
         "damage",
+        "sound",
         "level_change",
         "level_end",
         "near",

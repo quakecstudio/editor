@@ -42,11 +42,11 @@ pub use client::{
     DemoPace, DemoRecorder, DemoState, DemoTrack, DynamicLightSettings, EffectEntity,
     EffectEntityId, EffectRun, Event, ExtraLights, FlashWay, GameState, GameStateError,
     GameStateMut, H2_MAX_MODELS, H2_MAX_SOUNDS, H2_MAX_STATIC_ENTITIES, HEARD_KEPT, HeardLine,
-    Hexen2, Hexen2Entity, Hud, IntermissionKind, IntermissionScreen, Intro, LerpSettings,
-    LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
+    HeardSound, Hexen2, Hexen2Entity, Hud, IntermissionKind, IntermissionScreen, Intro,
+    LerpSettings, LightColors, Looks, MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum,
     QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
-    Score, Scores, SentEntity, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage, Stream,
-    StreamKind, StreamOwner, StringLine, stat,
+    SOUNDS_KEPT, Score, Scores, SentEntity, Shown, SkinFault, SkinPic, SoundRef, SoundStart, Stage,
+    Stream, StreamKind, StreamOwner, StringLine, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,

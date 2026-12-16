@@ -44,7 +44,7 @@ give the same game.
 | Call | What it does | What to read in the answer |
 | --- | --- | --- |
 | `game.state` with a `radius` | The state digest: the player, what the status bar shows, the entities the client was sent, and the `view` | `player` (alive, dead, intermission, loading), `bar`, `entities`, `view.places`, `view.surfaces`, `view.foes` |
-| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
+| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `sound` (a foe heard that the player does not see), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
 | `game.act` with `buttons`, `turn`, `impulse`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` (`done`, `death`, `level_end`, or the condition) and `met`; the digest |
 | `game.checkpoint`, `game.restore` | Keeps a copy of the game and puts it back | Used to retry a fight or a jump without dying for good |
 
@@ -54,8 +54,10 @@ goes on firing, and the weapon changes once the gun stops. Send `"buttons": []` 
 
 Besides the player, the digest says what the player read on the screen since the last digest
 (`heard`: centre prints such as a locked door's message or a level's hint, and console
-prints), the hits taken since then and where each came from (`hurt`), and each entity's
-`frame`, which a pressed button sets to 1. An entity that takes damage, as a foe, has `shot` and
+prints), the hits taken since then and where each came from (`hurt`), the sounds the player
+heard start since then (`sounds`: the edict each came from, where, and how loud it was on the
+`left` and the `right`, so a monster that wakes or walks behind the player is turned to before it
+strikes), and each entity's `frame`, which a pressed button sets to 1. An entity that takes damage, as a foe, has `shot` and
 `aim` too.
 
 The `view` (AGPLAY-5) is what the player sees from its eye: `places` on the level's routes, one

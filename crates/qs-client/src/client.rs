@@ -31,6 +31,7 @@ use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
 use qc_edict::SoundEntity;
+use qs_sound::{Listener, Volumes};
 
 mod demo;
 mod game_state;
@@ -736,32 +737,109 @@ impl HeardLine {
     }
 }
 
-/// The last [`HEARD_KEPT`] lines the player read, and how many it has read in all.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Heard {
-    lines: std::collections::VecDeque<HeardLine>,
-    read: u64,
+/// How many of the last sounds the player heard [`Client::sounds_since`] keeps (AGPLAY-2.16).
+pub const SOUNDS_KEPT: usize = 32;
+
+/// A sound the client started that the player heard (AGPLAY-2.16).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeardSound {
+    /// The entity it came from, [`SoundEntity::TEMPORARY`] for a temporary entity's.
+    pub entity: SoundEntity,
+    /// The sound's name, as the server precached it.
+    pub name: String,
+    /// Where it started.
+    pub origin: [f32; 3],
+    /// The volume the player heard it start at on each side.
+    pub volumes: Volumes,
 }
+
+/// The last `KEPT` things the player heard or read, and how many there were in all.
+#[derive(Clone, Debug)]
+pub(crate) struct Recent<T, const KEPT: usize> {
+    kept: std::collections::VecDeque<T>,
+    count: u64,
+}
+
+impl<T, const KEPT: usize> Default for Recent<T, KEPT> {
+    fn default() -> Self {
+        Self {
+            kept: std::collections::VecDeque::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T, const KEPT: usize> Recent<T, KEPT> {
+    /// Keeps `new`, the oldest let go when `KEPT` are kept.
+    pub(crate) fn keep(&mut self, new: T) {
+        if self.kept.len() >= KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back(new);
+        self.count = self.count.saturating_add(1);
+    }
+
+    /// Those kept after the first `since`, oldest first, and how many there were in all.
+    pub(crate) fn since(&self, since: u64) -> (Vec<&T>, u64) {
+        let new = usize::try_from(self.count.saturating_sub(since)).unwrap_or(usize::MAX);
+        let skip = self.kept.len().saturating_sub(new);
+        (self.kept.iter().skip(skip).collect(), self.count)
+    }
+}
+
+/// The last [`HEARD_KEPT`] lines the player read (AGPLAY-2.12).
+pub(crate) type Heard = Recent<HeardLine, HEARD_KEPT>;
 
 impl Heard {
     pub(crate) fn read(&mut self, shown: Shown, text: &[u8]) {
         if text.is_empty() {
             return;
         }
-        if self.lines.len() >= HEARD_KEPT {
-            self.lines.pop_front();
-        }
-        self.lines.push_back(HeardLine {
+        self.keep(HeardLine {
             shown,
             text: text.to_vec(),
         });
-        self.read = self.read.saturating_add(1);
     }
+}
 
-    pub(crate) fn since(&self, since: u64) -> (Vec<&HeardLine>, u64) {
-        let new = usize::try_from(self.read.saturating_sub(since)).unwrap_or(usize::MAX);
-        let skip = self.lines.len().saturating_sub(new);
-        (self.lines.iter().skip(skip).collect(), self.read)
+/// The sounds the player heard (AGPLAY-2.16), the names the server precached and the listener
+/// the last frame drawn left (`S_Update`).
+#[derive(Clone, Debug, Default)]
+struct Sounds {
+    heard: Recent<HeardSound, SOUNDS_KEPT>,
+    names: Vec<String>,
+    listener: Listener,
+}
+
+impl Sounds {
+    /// Keeps the sound `start` starts when the player at `viewentity` hears it, its volumes
+    /// those `S_StartSound` gives it (SND-2.3).
+    fn start(&mut self, viewentity: usize, start: &SoundStart) {
+        let name = match start.sound {
+            // `cl.sound_precache` begins with an empty sound 0 (CLIENT-1.5).
+            SoundRef::Index(index) => index
+                .checked_sub(1)
+                .and_then(|at| self.names.get(at))
+                .cloned(),
+            SoundRef::Name(name) => Some(name.to_owned()),
+        };
+        let Some(name) = name else {
+            return;
+        };
+        let view = SoundEntity::new(i32::try_from(viewentity).unwrap_or(i32::MAX));
+        let volumes = self.listener.hears(
+            view,
+            (start.entity, start.origin),
+            (start.volume, start.attenuation),
+        );
+        if volumes != Volumes::SILENT {
+            self.heard.keep(HeardSound {
+                entity: start.entity,
+                name,
+                origin: start.origin,
+                volumes,
+            });
+        }
     }
 }
 
@@ -1150,6 +1228,8 @@ pub struct Client {
     center: CenterPrint,
     /// The last lines printed to the console or centred on the screen (AGPLAY-2.12).
     heard: Heard,
+    /// The sounds the player heard, and what they are heard by (AGPLAY-2.16).
+    sounds: Sounds,
     /// The 2D layout the host draws in (REND-13.10).
     layout: Layout,
     /// `+showscores` (HUD-1.1).
@@ -1247,6 +1327,7 @@ impl Client {
             forwardmove: 0.0,
             center: CenterPrint::default(),
             heard: Heard::default(),
+            sounds: Sounds::default(),
             layout: Layout::GlQuake,
             showscores: Scores::Hidden,
             showteamscores: Scores::Hidden,
@@ -1278,6 +1359,8 @@ impl Client {
         let dev_warnings = core::mem::take(&mut self.dev_warnings);
         // AGPLAY-2.12: the lines read are the client's run's, which an agent reads across levels.
         let heard = core::mem::take(&mut self.heard);
+        // AGPLAY-2.16: so are the sounds heard; the listener is `S_Update`'s, not `cl`'s.
+        let sounds = core::mem::take(&mut self.sounds);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -1300,6 +1383,7 @@ impl Client {
         (self.showscores, self.showteamscores) = scores;
         self.dev_warnings = dev_warnings;
         self.heard = heard;
+        self.sounds = sounds;
         self.particles.clear();
     }
 
@@ -1806,6 +1890,13 @@ impl Client {
         self.heard.since(since)
     }
 
+    /// The sounds the player heard start after the first `since`, of the last
+    /// [`SOUNDS_KEPT`], oldest first, and how many it has heard in all (AGPLAY-2.16).
+    #[must_use]
+    pub fn sounds_since(&self, since: u64) -> (Vec<&HeardSound>, u64) {
+        self.sounds.heard.since(since)
+    }
+
     /// `cl.stats`.
     #[must_use]
     pub const fn stats(&self) -> &[i32; CLIENT_MAX_STATS] {
@@ -2132,6 +2223,8 @@ impl Client {
                     self.heard.read(Shown::Centre, text);
                 }
                 Event::Print(text) => self.heard.read(Shown::Console, text),
+                Event::NewMap { sounds, .. } => self.sounds.names.clone_from(sounds),
+                Event::Sound(start) => self.sounds.start(self.viewentity, start),
                 _ => {}
             }
         }
@@ -2257,6 +2350,8 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
+        // `S_Update (r_origin, vpn, vright, vup)`: what the next frame's sounds are heard by.
+        self.sounds.listener = Listener::looking(refdef.origin, refdef.angles);
         // H2-17.8: `R_DrawViewModel` lights the view model before it decides not to draw it.
         self.view_model_origin =
             (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);

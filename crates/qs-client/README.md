@@ -16,7 +16,8 @@ them (NET), so the client knows exactly what id's client knows.
   VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), HUD-1 to HUD-6 of
   [`hud.md`](../../docs/spec/engine/hud.md) (the status bar, Hipnotic's and Rogue's among it;
   what it shows read for the state digest, AGPLAY-2.4, and the entities the client was sent,
-  AGPLAY-2.6, and the count of `svc_damage` read an `advance` waits on, AGPLAY-3.3, of
+  AGPLAY-2.6, and the count of `svc_damage` read an `advance` waits on, AGPLAY-3.3,
+  and the sounds the player heard, AGPLAY-2.16, of
   [`agent-play.md`](../../docs/spec/agent-play.md)), and the rerelease's
   `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5) and its wrapped centre
   prints (RRE-5.2 to RRE-5.4, `word_wrap`); CON-1 to CON-5 of

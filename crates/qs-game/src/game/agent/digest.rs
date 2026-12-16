@@ -235,31 +235,28 @@ impl Game {
         });
         // AGPLAY-2.12: a client made afresh has read fewer lines than were given.
         let (_, total) = client.heard_since(u64::MAX);
-        let since = if total < self.agent.heard {
+        let since = if total < self.agent.told.heard {
             0
         } else {
-            self.agent.heard
+            self.agent.told.heard
         };
         let (lines, read) = client.heard_since(since);
         let heard: Vec<Value> = lines
             .into_iter()
             .map(|line| json!({ "shown": line.shown.name(), "text": line.plain() }))
             .collect();
-        self.agent.heard = read;
+        self.agent.told.heard = read;
         // AGPLAY-2.14: a client made afresh has read fewer hits than were given.
-        let since = if client.damage_read() < self.agent.hurt {
+        let since = if client.damage_read() < self.agent.told.hurt {
             0
         } else {
-            self.agent.hurt
+            self.agent.told.hurt
         };
         let hurt: Vec<Value> = client
             .hits_since(since)
             .into_iter()
             .map(|hit| {
-                let away = origin.map(|origin| {
-                    let d: Vec<f32> = origin.iter().zip(hit.from).map(|(a, b)| b - a).collect();
-                    d.iter().map(|axis| axis * axis).sum::<f32>().sqrt()
-                });
+                let away = origin.map(|origin| box_distance(origin, hit.from, hit.from));
                 json!({
                     "armor": hit.armor,
                     "blood": hit.blood,
@@ -268,12 +265,14 @@ impl Game {
                 })
             })
             .collect();
-        self.agent.hurt = client.damage_read();
+        self.agent.told.hurt = client.damage_read();
+        let sounds = self.sounds_told(client, origin);
         json!({
             "level": level,
             "player": status.name(),
             "heard": heard,
             "hurt": hurt,
+            "sounds": sounds,
             "bar": reading.to_json(),
             "origin": origin,
             "velocity": velocity,
@@ -284,6 +283,33 @@ impl Game {
             "entities": entities,
             "view": view,
         })
+    }
+
+    /// The sounds the player heard start since the last digest given (AGPLAY-2.16), the player's
+    /// own origin `origin`.
+    fn sounds_told(&mut self, client: &Client, origin: Option<[f32; 3]>) -> Vec<Value> {
+        let (_, total) = client.sounds_since(u64::MAX);
+        // A client made afresh has heard fewer sounds than were given.
+        let since = if total < self.agent.told.sounds {
+            0
+        } else {
+            self.agent.told.sounds
+        };
+        self.agent.told.sounds = total;
+        let (sounds, _) = client.sounds_since(since);
+        sounds
+            .into_iter()
+            .map(|sound| {
+                json!({
+                    "name": sound.name,
+                    "edict": usize::try_from(sound.entity.get()).ok(),
+                    "origin": sound.origin,
+                    "distance": origin.map(|me| box_distance(me, sound.origin, sound.origin)),
+                    "left": sound.volumes.left,
+                    "right": sound.volumes.right,
+                })
+            })
+            .collect()
     }
 
     /// The entities the client was last sent within `radius` of `origin`, the player left

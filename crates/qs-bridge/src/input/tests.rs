@@ -102,13 +102,14 @@ fn player_input_is_sent_as_its_schema_says() {
     );
 }
 
-// spec AGPLAY-3.1: `until` lists conditions named by `on`, each read with its members, and
+// spec AGPLAY-3.1, AGPLAY-3.11: `until` lists conditions named by `on`, each read with its members, and
 // each named in an advance's `end` by its `on`
 #[test]
 fn until_reads_each_condition() {
     let until = json!([
         { "on": "death" },
         { "on": "damage" },
+        { "on": "sound" },
         { "on": "level_change" },
         { "on": "level_end" },
         { "on": "near", "point": [1, 2, 3], "distance": 64 },
@@ -124,6 +125,7 @@ fn until_reads_each_condition() {
         [
             Until::Death,
             Until::Damage,
+            Until::Sound,
             Until::LevelChange,
             Until::LevelEnd,
             Until::Near {
@@ -160,6 +162,7 @@ fn until_reads_each_condition() {
         [
             "death",
             "damage",
+            "sound",
             "level_change",
             "level_end",
             "near",

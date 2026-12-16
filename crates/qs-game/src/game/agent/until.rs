@@ -6,9 +6,10 @@
 //! Implements AGPLAY-3.3 and AGPLAY-3.4.
 
 use qc_progs::Progs;
+use qs_bots::Mode;
 use qs_bridge::{FieldValue, Place, Until};
 use qs_client::Client;
-use qs_sim::QcValue;
+use qs_sim::{CLIENT_EDICT, QcValue};
 
 use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
@@ -71,6 +72,29 @@ impl Game {
             .position(|condition| self.holds_now(progs, client, condition))
     }
 
+    /// The foes whose sounds the player heard start since the last check, as the player's client
+    /// read them (AGPLAY-3.11).
+    pub(super) fn foes_heard(&self, progs: &Progs<'_>, client: &Client) -> Vec<usize> {
+        let (sounds, _) = client.sounds_since(self.agent.seen.sounds);
+        if sounds.is_empty() {
+            return Vec::new();
+        }
+        let bodies = self.world.bodies(progs);
+        let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) else {
+            return Vec::new();
+        };
+        let mode = Mode::of(&self.world);
+        sounds
+            .into_iter()
+            .filter_map(|sound| usize::try_from(sound.entity.get()).ok())
+            .filter(|edict| {
+                bodies
+                    .iter()
+                    .any(|body| body.number == *edict && mode.is_foe(me, body))
+            })
+            .collect()
+    }
+
     /// Whether `condition` holds (AGPLAY-3.3, AGPLAY-3.4).
     fn holds_now(&self, progs: &Progs<'_>, client: &Client, condition: &Until) -> bool {
         let seen = self.agent.seen;
@@ -84,6 +108,7 @@ impl Game {
             Until::LevelChange => level_changed,
             // A new level's client counts afresh, so only one level's count is compared.
             Until::Damage => !level_changed && client.damage_read() != seen.damage,
+            Until::Sound => !level_changed && !self.foes_heard(progs, client).is_empty(),
             Until::Near { to, distance } => {
                 let Some(origin) = self.player_origin(progs) else {
                     return false;

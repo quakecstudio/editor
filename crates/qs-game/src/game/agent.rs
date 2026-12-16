@@ -55,11 +55,13 @@ pub(crate) struct Advance {
     walk: Option<Walking>,
 }
 
-/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10): the `svc_damage`
-/// messages the player's client had read, the levels loaded and whether the player played.
+/// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10, AGPLAY-3.11): the
+/// `svc_damage` messages the player's client had read, the sounds the player had heard, the
+/// levels loaded and whether the player played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Seen {
     damage: u32,
+    sounds: u64,
     levels: u32,
     status: Option<PlayerStatus>,
 }
@@ -108,11 +110,19 @@ pub(crate) struct AgentPlay {
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
     /// which routes go round (AGPLAY-4.8).
     avoided: Vec<goto::Stuck>,
-    /// How many lines the player's client had read when a digest last gave them (AGPLAY-2.12).
+    told: Told,
+}
+
+/// How much of what the player's client had read when a digest last gave it: the next gives
+/// only what came after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Told {
+    /// The lines (AGPLAY-2.12).
     heard: u64,
-    /// How many `svc_damage` the player's client had read when a digest last gave them
-    /// (AGPLAY-2.14).
+    /// The `svc_damage` messages (AGPLAY-2.14).
     hurt: u32,
+    /// The sounds (AGPLAY-2.16).
+    sounds: u64,
 }
 
 /// Whether the buttons a walk held are let go yet (AGPLAY-4.10): a walk that ends in a frame
@@ -539,6 +549,7 @@ impl Game {
         }
         self.agent.seen = Seen {
             damage: side.client().damage_read(),
+            sounds: side.client().sounds_since(u64::MAX).1,
             levels: self.agent.levels,
             status: Some(self.player_status(side.client())),
         };

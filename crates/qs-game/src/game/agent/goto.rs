@@ -63,6 +63,8 @@ pub(crate) enum WalkEnd {
     Damage,
     /// A foe came into the player's sight.
     Foe,
+    /// The player heard a foe it does not see (AGPLAY-4.20).
+    Sound,
     /// Every place of the route was come to.
     Arrived,
     /// The player moved less than 32 units in two seconds.
@@ -77,6 +79,7 @@ impl WalkEnd {
             Self::LevelChange => "level_change",
             Self::Damage => "damage",
             Self::Foe => "foe",
+            Self::Sound => "sound",
             Self::Arrived => "arrived",
             Self::Stuck => "stuck",
         }
@@ -640,10 +643,13 @@ impl Game {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         let seen = self.foes_in_sight(progs, client, me, &bodies);
+        let heard = self.foes_heard(progs, client);
         let listed = &self.agent.listed;
         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
         match seen {
             Ok(seen) => {
+                // AGPLAY-4.20: a foe heard and not seen, whether a digest has listed it or not.
+                let unseen = heard.iter().any(|foe| !seen.contains(foe));
                 // AGPLAY-4.10: a foe a digest has listed is known, however often it comes back,
                 // until it comes near.
                 let near = |foe: &usize| {
@@ -660,6 +666,9 @@ impl Game {
                     .collect();
                 if walking.came_into_sight(seen) {
                     return Some(WalkEnd::Foe);
+                }
+                if unseen {
+                    return Some(WalkEnd::Sound);
                 }
             }
             Err(error) => tracing::warn!(%error, "the player's sight was not traced"),

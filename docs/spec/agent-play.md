@@ -228,6 +228,20 @@ from the server what the client does not hold, so an agent's reading agrees with
   `DAMAGE_AIM`) has `shot` as a foe has it (AGPLAY-5.6) and `aim` (AGPLAY-5.7), to the middle of
   its box (AGPLAY-2.10); another has neither. A shootable button, a box that explodes or a
   monster not yet a foe (one that has not seen the player) is aimed at as a foe is.
+- **AGPLAY-2.16** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `sounds`: the sounds the player
+  heard start since the last digest given, oldest first, of the last `AGPLAY_SOUNDS_KEPT` it
+  heard: those the player's client starts as it reads its messages (`svc_sound`, CLIENT-4.1, and a
+  temporary entity's, CLIENT-6.1). Each has its `name`, the `edict` it came from (`null` for a
+  temporary entity's, which comes from none), its `origin`, the `distance` from the player's
+  origin to it, and `left` and `right`, the volumes `S_StartSound` starts it at: `SND_Spatialize`'s
+  (SND-3) in stereo, from the view the last frame drew, as `S_Update` left the listener; a sound
+  of the player's own is as loud on both sides. One whose volumes are both 0 is not heard and not
+  listed, and static and ambient sounds (SND-4) are not. A player turns toward a monster that
+  wakes, walks or attacks behind it; an agent reads where it is here. A new level clears neither
+  the sounds nor their count, as AGPLAY-2.12's lines.
+- **AGPLAY-2.17** How much of `heard`, `hurt` and `sounds` a digest has given is kept with a
+  checkpoint and put back by its restore (AGPLAY-3.6), so the digest a `restore` answers gives
+  again only what no digest had given when the checkpoint was made.
 
 ### Constants
 
@@ -235,6 +249,7 @@ from the server what the client does not hold, so an agent's reading agrees with
 | --- | --- | --- |
 | `AGPLAY_HITS_KEPT` | 16 | this design: more hits than a fight's few seconds deal, and few enough to read |
 | `AGPLAY_HEARD_KEPT` | 32 | this design: more lines than a few frames print, and few enough that an agent away for long reads the last of them |
+| `AGPLAY_SOUNDS_KEPT` | 32 | this design: more sounds than a fight's second starts, and few enough to read |
 | `AGPLAY_RADIUS` | 1024 | this design: the rooms around the player, so the list stays short; `radius` asks for more or less |
 | `AGPLAY_CORNER_IN` | 1 | this design: a box's corner on the face of a wall or a floor is moved off it, so the line to it does not end in the wall |
 | `AGPLAY_SIGHT_THROUGH` | 8 | this design: a wall seen through is rare and a row of them rarer; the limit keeps a sight line's traces few |
@@ -251,7 +266,7 @@ checkpoint keeps the whole game to go back to.
 ### Behaviour
 
 - **AGPLAY-3.1** `advance` takes `until`, a list of 1 to `AGPLAY_MOST_CONDITIONS` conditions,
-  each an object whose `on` names it: `death`, `damage`, `level_change`, `level_end`, `near`,
+  each an object whose `on` names it: `death`, `damage`, `sound` (AGPLAY-3.11), `level_change`, `level_end`, `near`,
   `removed` and `field`. Its frames then run, the buttons held, until one of them holds or the
   frames asked for have run, whichever comes first. `until` that is not such a list, or a
   condition whose members are missing or wrong, is answered with `-32602` (invalid params) and
@@ -327,6 +342,10 @@ checkpoint keeps the whole game to go back to.
   agent learns of the death before any held button does that; a walk across a level's exit would
   otherwise run on with the player moved to the intermission's camera. An `advance` that starts
   with the player not playing runs its frames.
+- **AGPLAY-3.11** `sound` holds when the player heard a sound start in the frame, as AGPLAY-2.16
+  lists one, that came from an edict that is a foe as AGPLAY-5.5 counts one, seen or not: alive,
+  a monster in coop or single player or another player in deathmatch. A sound of the player's own
+  weapon, a door or an item, or of a level loaded in the frame, does not.
 
 ### Constants
 
@@ -465,6 +484,10 @@ through each game's own client and networking; it never moves the player itself.
   up; every other button is let go (AGPLAY-1.2). The first stride is made as the walk starts,
   before its first frame; a walk that would end then (AGPLAY-4.10), at its place already or a foe
   in sight, ends after no frame.
+- **AGPLAY-4.20** A walk ends `sound` when `sound` would hold (AGPLAY-3.11) for a foe the player
+  does not see as `foes` lists one (AGPLAY-5.5), whether a digest has listed it or not: a
+  monster that wakes or attacks behind the player or round a corner. It is checked after `foe`
+  and before `arrived` in AGPLAY-4.10's order, and is kept in the air as AGPLAY-4.14 keeps an end.
 
 ### Constants
 

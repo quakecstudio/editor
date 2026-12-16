@@ -64,6 +64,12 @@ impl Mode {
         }
     }
 
+    /// Whether `body` is a foe of `me` in this kind of game (BOT-3.1).
+    #[must_use]
+    pub fn is_foe(self, me: &Body, body: &Body) -> bool {
+        is_foe(me, body, self)
+    }
+
     /// The foes among `bodies` that `me` sees in this kind of game (BOT-3.2): within its sight,
     /// and the line from its eye to the middle of the foe's box meets nothing before the foe.
     ///
