@@ -22,7 +22,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_sim::scenario::{HostWords, Moment, NoDriver, Scenario, SignonSchedule};
 use qs_sim::{
     EdictNumber, FieldOffset, GlobalOffset, LoadOptions, MaxPlayers, NamedValue, QcValue, RawState,
-    State, World, read_state,
+    Room, State, World, read_state,
 };
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 
@@ -267,6 +267,8 @@ impl Game {
             maxplayers,
             settings: host.settings,
             host_strings,
+            // EDICT-1.10: id's room, as the oracle has, whatever the game played has.
+            room: Some(Room::default()),
             ..LoadOptions::default()
         };
         let mut world =

@@ -94,6 +94,10 @@ fn the_install_with_the_add_on_is_played_over() {
         "refused there"
     );
     assert_eq!(super::base_with(&[], Some("mg3")), None);
+    let mut leftovers = install("/steam", &["mg3"]);
+    leftovers.game_dirs[0].pak0 = None;
+    let chosen = super::base_with(&[&leftovers, &bases[2]], Some("mg3")).unwrap();
+    assert_eq!(chosen.path, PathBuf::from("/other"), "the one with its pak");
 }
 
 // No spec statement: playing builds the open project first, so no project or a project with

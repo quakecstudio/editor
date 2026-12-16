@@ -1023,6 +1023,9 @@ impl Game {
         if let Err(error) = walking.route.watch_floor(&mut self.world, progs, me) {
             tracing::warn!(%error, "the floor behind the player was not traced");
         }
+        if let Some(graph) = self.bots.graph() {
+            walking.route.watch_lifts(graph, &bodies, me);
+        }
         match walking.route.stride(me) {
             None | Some(Stride::Wait) => {}
             Some(Stride::Run {
@@ -1078,6 +1081,7 @@ mod tests {
             classname: b"func_button".to_vec(),
             origin: [0.0; 3],
             velocity: [0.0; 3],
+            nextthink: 0.0,
             absmin: [7.0, -33.0, -1.0],
             absmax: [25.0, 33.0, 65.0],
             view_ofs: [0.0; 3],

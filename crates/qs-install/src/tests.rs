@@ -586,6 +586,27 @@ fn linked_game_folders_are_found() {
     assert_eq!(names, ["ad"]);
 }
 
+// spec FS-6.8: an add-on's folder is found whatever its case; a published add-on's only with its
+// pak0.pak, and any other mod's with loose files alone
+#[test]
+fn a_published_add_on_is_found_by_its_pak() {
+    let dir = TempDir::new("published");
+    let id1 = stand_in_install(&dir);
+    let root = id1.parent().unwrap();
+    for file in ["hipnotic/progs.dat", "Mine/progs.dat", "Rogue/pak0.pak"] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    let install = Title::Quake.examine_folder(root).unwrap();
+    let base = install.original.as_ref().unwrap();
+    let found = |name: &str| base.add_on(name).map(|dir| dir.name.as_str());
+    assert_eq!(found("hipnotic"), None);
+    assert_eq!(found("mine"), Some("Mine"));
+    assert_eq!(found("rogue"), Some("Rogue"));
+    assert_eq!(found("mg1"), None);
+}
+
 // spec FS-6.1: a folder of loose files is a game directory when it has a program or an asset
 // folder with something in it, whatever their case, and no pak is checked for it; a folder with
 // neither, an empty asset folder among them, is not

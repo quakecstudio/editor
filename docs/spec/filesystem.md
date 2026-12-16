@@ -438,6 +438,11 @@ layout and runs on Windows and Linux were not checked.
   directory and never asked to find one. It was added on 2026-11-20 because the system's
   folder dialog opens where the last one was left, which after a project is made beside the
   game is often inside `id1`.
+- **FS-6.8** An add-on a project names (PRJ-2.14) is the base's game directory of that name, matched
+  as FS-3.7 matches it. One of the add-ons published in a `pak0.pak`, `hipnotic`, `rogue`, `dopa`,
+  `mg1`, `mg3`, `ctf` and `q64`, is found only with its `pak0.pak`: a folder of that name with loose
+  files alone (FS-6.1) holds what some mod left there, not the add-on. This is this project's own
+  rule.
 
 ### Constants
 

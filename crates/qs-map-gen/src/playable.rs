@@ -12,10 +12,11 @@
 //! player; are sent by a teleporter to its destination (`teleport_touch`), one way; swim in any
 //! direction in a liquid, out of which they fall back, and climb out over a rim at most
 //! [`crate::CLIMB_OUT`] above its surface whose wall reaches down to a swimmer's waist under it,
-//! as a bridge with water under it does not (`CheckWaterJump`). The generator's moves stop there, so a level made to pass them
-//! holds no trap a jump would hide; a player's also jump onto a ledge up to [`JUMP`] higher,
-//! measured from id's `PlayerJump` in `qs-sim`. Lava kills before a player climbs out
-//! (`client.qc`, `WaterMove`): a player who reaches it is dead, not trapped.
+//! as a bridge with water under it does not (`CheckWaterJump`). The generator's moves
+//! stop there, so a level made to pass them holds no trap a jump would hide; a player's also jump
+//! onto a ledge up to [`JUMP`] higher, measured from id's `PlayerJump` in `qs-sim`. Lava kills
+//! before a player climbs out (`client.qc`, `WaterMove`): a player who reaches it is dead, not
+//! trapped.
 //!
 //! What opens what is id's QuakeC (`doors.qc`, `buttons.qc`, `triggers.qc`, `items.qc`, at
 //! id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73, `qcc/v101qc/`):
@@ -606,8 +607,9 @@ pub struct LiftTrigger {
 }
 
 impl LiftTrigger {
-    /// Id's, of a plat from `min` to `max`: [`TRIGGER_INSET`] within its edge, or a unit wide in its
-    /// middle along an axis where that leaves nothing (`plat_spawn_inside_trigger`).
+    /// Id's, of a plat whose `mins` and `maxs` are `min` and `max`: [`TRIGGER_INSET`] within its
+    /// edge, or a unit wide in its middle along an axis where that leaves nothing
+    /// (`plat_spawn_inside_trigger`).
     fn of_plat([min_x, min_y]: [f32; 2], [max_x, max_y]: [f32; 2]) -> Self {
         let along = |min: f32, max: f32| {
             if max - min <= 2.0 * TRIGGER_INSET {
@@ -671,8 +673,8 @@ impl Lift {
         (self.min[0]..=self.max[0]).contains(&at[0]) && (self.min[1]..=self.max[1]).contains(&at[1])
     }
 
-    /// Whether a player that stands at `at`, or up to [`ABOARD`] from it, sends the lift up from its
-    /// bottom (BOT-2.13): one that touches a plat's trigger, and any on a door.
+    /// Whether a player that stands at `at`, or up to [`ABOARD`] from it, sends the lift up from
+    /// its bottom (BOT-2.13): one that touches a plat's trigger, and any on a door.
     fn sends_up(&self, at: [f32; 3]) -> bool {
         self.trigger.is_none_or(|trigger| trigger.touched_near(at))
     }
@@ -766,12 +768,24 @@ impl Train {
     }
 }
 
-/// A door, a train or a plat that alone bears a player at a place (BOT-2.7): its brush model, and how far
-/// it is then from where it is drawn.
+/// A door, a train or a plat that alone bears a player at a place (BOT-2.7): its brush model,
+/// and how far it is then from where it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bearer {
     model: usize,
     moved: [f32; 3],
+    /// Whether it stays where it goes, or comes back there by itself, as a plat once fired does.
+    stays: Stays,
+}
+
+/// Where a running game has a brush model's entity (BOT-2.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mover {
+    /// Its `origin`: how far it is from where it is drawn.
+    pub origin: [f32; 3],
+    /// Its `nextthink`, 0 when nothing it does is due: a plat that moves, or that waits to go
+    /// back down, has one, and one not yet fired has none.
+    pub nextthink: f32,
 }
 
 /// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
@@ -1230,8 +1244,9 @@ impl<'a> Ground<'a> {
     }
 
     /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
-    /// (BOT-2.13), and to go between where it has it up and down, in place of where its `height` puts it as id's `func_plat` reads it: a mod's may be drawn at
-    /// its bottom (BOT-2.11).
+    /// (BOT-2.13), and to go between where it has it up and down, in place of where its `height`
+    /// puts it as id's `func_plat` reads it: a mod's may be drawn at its bottom (BOT-2.11). One
+    /// that waits to be fired stands at that top until it is.
     pub fn lifts_travel(&mut self, travels: &[LiftTravel]) {
         for lift in &mut self.lifts {
             let Some(travel) = travels
@@ -1246,6 +1261,11 @@ impl<'a> Ground<'a> {
             lift.bottom = drawn + travel.down;
             lift.down = travel.down;
             lift.trigger = travel.trigger.or(lift.trigger);
+            for door in &mut self.doors {
+                if door.model == travel.model {
+                    door.from = [0.0, 0.0, travel.up];
+                }
+            }
         }
     }
 
@@ -1779,7 +1799,11 @@ impl<'a> Ground<'a> {
                         bottom: top - height,
                         down: -height,
                         depth: 0.0,
-                        trigger: Some(LiftTrigger::of_plat(min, max)),
+                        // The QuakeC reads the bounds the engine has, spread by a unit a side.
+                        trigger: Some(LiftTrigger::of_plat(
+                            [volume.min[0], volume.min[1]],
+                            [volume.max[0], volume.max[1]],
+                        )),
                     });
                 }
                 ("trigger_teleport", Some(volume)) => {
@@ -2184,10 +2208,9 @@ impl<'a> Ground<'a> {
     }
 
     /// What bears a player standing at `at` (BOT-2.7): each place in which a door that something
-    /// fires, or a train at one of its stops, or a plat that waits to be fired at its bottom, is under
-    /// it; `None` when a floor that does not go,
-    /// or a liquid, does. A place kept with what several ways to it opened (BOT-2.1) is borne by a
-    /// door both as it starts and as it is then.
+    /// fires, or a train at one of its stops, or a plat that waits to be fired at its bottom, is
+    /// under it; `None` when a floor that does not go, or a liquid, does. A place kept with what
+    /// several ways to it opened (BOT-2.1) is borne by a door both as it starts and as it is then.
     fn bearers(&self, held: Held, at: [f32; 3]) -> Option<Vec<Bearer>> {
         let under = [at[0], at[1], at[2] - FINE];
         let solid = |model: &usize| self.solid_in(PLAYER_HULL, *model, under);
@@ -2210,6 +2233,7 @@ impl<'a> Ground<'a> {
                     bearers.push(Bearer {
                         model: door.model,
                         moved,
+                        stays: Stays::Open,
                     });
                 }
             }
@@ -2222,6 +2246,7 @@ impl<'a> Ground<'a> {
                     bearers.push(Bearer {
                         model: train.model,
                         moved,
+                        stays: Stays::Open,
                     });
                 }
             }
@@ -2240,6 +2265,7 @@ impl<'a> Ground<'a> {
                 bearers.push(Bearer {
                     model,
                     moved: [0.0, 0.0, lift.down],
+                    stays: Stays::Returns,
                 });
             }
         }

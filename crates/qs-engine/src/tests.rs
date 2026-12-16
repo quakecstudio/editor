@@ -402,7 +402,7 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
     assert_eq!(
         missing.to_string(),
         format!(
-            "the project is built on \"rogue\", and {} has no game folder rogue",
+            "the project is built on \"rogue\", and {} has no add-on rogue",
             base.path.display()
         )
     );

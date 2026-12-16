@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Avoid, Graph, Place, Route, Wading};
+use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Wading};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -124,15 +124,34 @@ pub struct View<'a> {
 }
 
 /// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
-/// door or train is none of `bodies` where it bears a player there.
+/// door, train or plat is none of `bodies` where it bears a player there, or on its way back.
 #[must_use]
 pub fn away(graph: &Graph, bodies: &[Body]) -> Avoid {
-    graph.away(|model| {
+    graph.away(|model| mover(bodies, model))
+}
+
+/// Where `bodies` have the map's brush model `model` now, `None` when there is none.
+fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
+    bodies
+        .iter()
+        .find(|body| is_model(body, model))
+        .map(|body| Mover {
+            origin: body.origin,
+            nextthink: body.nextthink,
+        })
+}
+
+/// Whether a plat on its way back down will bear a walker that stands at `at` at the point
+/// `place` of `graph`, and is not under it already (BOT-4.9).
+pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], place: [f32; 3], at: [f32; 3]) -> bool {
+    let ridden = |model| {
         bodies
             .iter()
-            .find(|body| is_model(body, model))
-            .map(|body| body.origin)
-    })
+            .any(|body| is_model(body, model) && is_under(body, at))
+    };
+    graph
+        .coming(place, |model| mover(bodies, model))
+        .is_some_and(|model| !ridden(model))
 }
 
 /// Whether `body` is the map's brush model `model`: the map's own is 1, and `*n` is n + 1.
@@ -441,6 +460,7 @@ impl Mind {
         if self.stale || done || rechase || since >= RECHOOSE {
             self.choose(view, graph, weapons, chase);
         }
+        self.walk.watch_lifts(graph, view.bodies, me);
     }
 
     /// Walks `route` from its start, as though it had chosen it.

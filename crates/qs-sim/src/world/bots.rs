@@ -117,6 +117,8 @@ pub struct Body {
     pub origin: [f32; 3],
     /// `velocity`.
     pub velocity: [f32; 3],
+    /// `nextthink`, 0 when none is due.
+    pub nextthink: f32,
     /// `absmin` and `absmax`: its box in the world.
     pub absmin: [f32; 3],
     /// `absmax`.
@@ -433,6 +435,7 @@ impl World {
                     .unwrap_or_default(),
                 origin: vector(n, "origin"),
                 velocity: vector(n, "velocity"),
+                nextthink: float(n, "nextthink"),
                 absmin: vector(n, "absmin"),
                 absmax: vector(n, "absmax"),
                 view_ofs: vector(n, "view_ofs"),

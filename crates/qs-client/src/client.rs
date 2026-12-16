@@ -142,7 +142,8 @@ pub const CLIENT_BEAM_STEP: f32 = 30.0;
 /// `DEFAULT_VIEWHEIGHT` (CLIENT-3.1).
 pub const CLIENT_DEFAULT_VIEWHEIGHT: f32 = 22.0;
 /// How many entities, models, sounds, static entities, visible entities, dynamic lights, beams
-/// and temporary entities a client keeps (CLIENT-8): QuakeSpasm's by default, id's in the WinQuake mode.
+/// and temporary entities a client keeps (CLIENT-8): QuakeSpasm's by default, id's in the
+/// WinQuake mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientLimits {
     /// Entities a message names (CLIENT-1.2).

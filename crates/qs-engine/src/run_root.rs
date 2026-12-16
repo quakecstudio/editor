@@ -135,7 +135,7 @@ pub enum RunRootError {
     /// A Hexen II project is built on an add-on other than the mission pack: Hexen II plays one
     /// `-game` folder, the mod's, and adds the mission pack only with `-portals` (H2-8.12).
     Hexen2Base(String),
-    /// The install has no game directory of this name (FS-6.1), so the add-on the project is
+    /// The install has no add-on of this name (FS-6.8), so the add-on the project is
     /// built on (PRJ-2.14) is not there to play over.
     NoBase {
         /// The add-on's name.
@@ -196,7 +196,7 @@ impl fmt::Display for RunRootError {
             }
             Self::NoBase { base, install } => write!(
                 f,
-                "the project is built on {base:?}, and {} has no game folder {base}",
+                "the project is built on {base:?}, and {} has no add-on {base}",
                 install.display()
             ),
             Self::Link(error) => write!(f, "{error}"),
@@ -276,7 +276,7 @@ pub fn prepare_run_root(
         (Flavour::Hexen2 | Flavour::Original | Flavour::Rerelease, _) => {}
     }
     if let Some(folder) = install_folder_named(base, mod_name, project) {
-        let buildable = if base.game_dirs.iter().any(|dir| dir.name == folder) {
+        let buildable = if base.add_on(&folder).is_some() {
             Buildable::Yes
         } else {
             Buildable::No
@@ -297,14 +297,10 @@ pub fn prepare_run_root(
     link_dir(&base.id1, &root.join(base_game))?;
     let built_on = match built_on {
         Some(name) => {
-            let dir = base
-                .game_dirs
-                .iter()
-                .find(|dir| dir.name.eq_ignore_ascii_case(name))
-                .ok_or_else(|| RunRootError::NoBase {
-                    base: name.to_owned(),
-                    install: base.path.clone(),
-                })?;
+            let dir = base.add_on(name).ok_or_else(|| RunRootError::NoBase {
+                base: name.to_owned(),
+                install: base.path.clone(),
+            })?;
             link_dir(&dir.path, &root.join(&dir.name))?;
             let name = dir.name.clone();
             Some(match flavour {

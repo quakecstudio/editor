@@ -797,9 +797,9 @@ impl Client {
         self.request("restore", json!({ "name": name }))
     }
 
-    /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`,
-    /// wading as `wading` lets it and meeting foes as `foes` says, for at most `frames` host frames, the host's own most when
-    /// `None`; the frames run, how the walk ended, the server's time and the state digest.
+    /// `goto` (AGPLAY-4): the player walked along the bots' route to `to`, wading as `wading` lets
+    /// it and meeting foes as `foes` says, for at most `frames` host frames, the host's own most
+    /// when `None`; the frames run, how the walk ended, the server's time and the state digest.
     ///
     /// # Errors
     ///

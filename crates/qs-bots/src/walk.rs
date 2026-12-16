@@ -11,7 +11,7 @@ use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
-use crate::mind::{FL_ONGROUND, apart, distance, has_flag, standing};
+use crate::mind::{FL_ONGROUND, apart, distance, has_flag, lift_comes, standing};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
@@ -96,6 +96,12 @@ const CALL_TIME: f64 = 0.3;
 const PLAT_SPEED: f32 = 150.0;
 /// How far across from its place under a plat a walker waits for it to come down (BOT-4.8).
 const CLEAR_OF_PLAT: f32 = 128.0;
+
+/// How far ahead across along its route a walker looks for a plat on its way back down, and how
+/// near across it comes to a place that plat bears (BOT-4.9): clear of its edge by more than half
+/// the walker's width, as a place it bears is up to that much inside the edge.
+const LIFT_AHEAD: f32 = 96.0;
+const CLEAR_OF_LIFT: f32 = 40.0;
 
 /// Whether a stride jumps (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +253,9 @@ pub struct Walk {
     call: Option<Call>,
     /// The time of its last check, `None` before its first.
     now: Option<f64>,
+    /// The places of its route close ahead that a plat on its way back down will bear it at
+    /// (BOT-4.9).
+    coming: Vec<[f32; 3]>,
 }
 
 impl Default for Walk {
@@ -268,6 +277,7 @@ impl Walk {
             aside: Side::Left,
             call: None,
             now: None,
+            coming: Vec::new(),
         }
     }
 
@@ -294,6 +304,49 @@ impl Walk {
             | Held::RunUpSpent(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
+    }
+
+    /// Looks along its route for a plat on its way back down, as `graph` and `bodies` have it
+    /// (BOT-4.9): the places within [`LIFT_AHEAD`] across that it will bear `me` at, none above
+    /// a jump's reach nor more than a step below.
+    pub fn watch_lifts(&mut self, graph: &Graph, bodies: &[Body], me: &Body) {
+        let at = standing(me);
+        self.coming.clear();
+        for &place in self.route.iter().skip(self.next) {
+            let (across, up) = apart(at, place);
+            if across > LIFT_AHEAD {
+                break;
+            }
+            if (-STEP..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, place, at) {
+                self.coming.push(place);
+            }
+        }
+    }
+
+    /// The stride of a walker clear of the plat on its way back down (BOT-4.9): back to the last
+    /// place of its route before it that is clear, then a wait; `None` when none comes, or when
+    /// no place of the route is clear of it.
+    fn stand_clear(&self, me: &Body) -> Option<Stride> {
+        let clear = |at: [f32; 3]| {
+            self.coming
+                .iter()
+                .all(|&place| apart(at, place).0 >= CLEAR_OF_LIFT)
+        };
+        if self.coming.is_empty() {
+            return None;
+        }
+        if clear(standing(me)) {
+            return Some(Stride::Wait);
+        }
+        let walked = self.route.iter().take(self.next);
+        let back = walked.copied().rev().find(|&place| clear(place))?;
+        let [_, yaw] = angles_to(me.origin, back);
+        Some(Stride::Run {
+            toward: back,
+            yaw,
+            leap: Leap::Run,
+            swim: Swim::Level,
+        })
     }
 
     /// Drops the plat it called, as the level it was called on is gone (BOT-4.8).
@@ -444,9 +497,14 @@ impl Walk {
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
-    /// waits for a plat it called (BOT-4.8) is not stuck, and is measured from when it is down.
+    /// waits for a plat it called (BOT-4.8), or for one on its way back (BOT-4.9), is not stuck,
+    /// and is measured from when it is down.
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
+        if !self.coming.is_empty() {
+            self.moved = Some((time, me.origin));
+            return Progress::Moving;
+        }
         match self.call.as_ref().map(|call| call.stage) {
             Some(CallStage::Under(_) | CallStage::Clear { .. }) => {
                 self.moved = Some((time, me.origin));
@@ -478,6 +536,9 @@ impl Walk {
     /// jump held for another place go first (BOT-4.7); waist deep it swims up to a place above.
     #[must_use]
     pub fn stride(&mut self, me: &Body) -> Option<Stride> {
+        if let Some(stride) = self.stand_clear(me) {
+            return Some(stride);
+        }
         if let Some(stride) = self.call_plat(me) {
             return Some(stride);
         }

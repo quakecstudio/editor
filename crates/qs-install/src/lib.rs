@@ -197,6 +197,9 @@ const LOOSE_PROGRAMS: [&str; 2] = ["progs.dat", "csprogs.dat"];
 /// directory (FS-6.1): `Modlist_Check`'s `assetdirs`.
 const LOOSE_ASSET_DIRS: [&str; 4] = ["maps", "progs", "gfx", "sound"];
 
+/// The game directories of Quake's add-ons published in a `pak0.pak` (FS-6.8).
+const PUBLISHED_ADD_ONS: [&str; 7] = ["hipnotic", "rogue", "dopa", "mg1", "mg3", "ctf", "q64"];
+
 /// A game directory beside `id1`: a mission pack, an episode, or a mod (FS-6.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GameDir {
@@ -224,6 +227,26 @@ pub struct GameBase {
     pub game_dirs: Vec<GameDir>,
     /// `QuakeEX.kpf`, if there is one (FS-5.3).
     pub kpf: Option<PathBuf>,
+}
+
+impl GameBase {
+    /// The game directory of the add-on `name`, whatever its case (FS-3.7): one that holds the
+    /// published add-on of that name only with its pak, so a folder a mod's loose files were left
+    /// in is not taken for it (FS-6.8).
+    #[must_use]
+    pub fn add_on(&self, name: &str) -> Option<&GameDir> {
+        self.game_dirs.iter().find(|dir| {
+            dir.name.eq_ignore_ascii_case(name) && (dir.pak0.is_some() || !is_published(name))
+        })
+    }
+}
+
+/// Whether `name` is the game directory of an add-on published in a `pak0.pak` (FS-6.8).
+#[must_use]
+pub fn is_published(name: &str) -> bool {
+    PUBLISHED_ADD_ONS
+        .iter()
+        .any(|published| published.eq_ignore_ascii_case(name))
 }
 
 /// One install of the game found on this machine.

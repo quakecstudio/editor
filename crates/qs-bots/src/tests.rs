@@ -905,6 +905,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         classname: b"player".to_vec(),
         origin,
         velocity: [0.0; 3],
+        nextthink: 0.0,
         absmin: [x - 17.0, y - 17.0, z - 25.0],
         absmax: [x + 17.0, y + 17.0, z + 33.0],
         view_ofs: [0.0, 0.0, 22.0],
@@ -1415,8 +1416,8 @@ fn running(body: Body) -> Body {
 
 // spec BOT-4.8: a bot takes the next place once within 24 across and 48 up or down; it jumps
 // onto a ledge up to 48 above within 64 across and, running, along a move past 40 across; it
-// waits under a place more than 48 above it within 4 across, and runs to one within 24; it swims up in water toward a
-// place above and down toward one below
+// waits under a place more than 48 above it within 4 across, and runs to one within 24; it swims
+// up in water toward a place above and down toward one below
 #[test]
 fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
     let me = body(2, [0.0, 0.0, 24.0]);

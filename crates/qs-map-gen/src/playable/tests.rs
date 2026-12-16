@@ -15,9 +15,9 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 
 use super::{
-    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, LiftTrigger,
-    Moves, Open, PlayError, Playability, Push, SPREAD, Search, Skill, Sought, Starts, Stays, Train,
-    Volume, Wading, leap_onto,
+    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, LiftTravel,
+    LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, SPREAD, Search, Skill, Sought,
+    Starts, Stays, Train, Volume, Wading, leap_onto,
 };
 
 mod new_plat;
@@ -741,6 +741,41 @@ fn a_plat_is_sent_up_from_within_its_trigger() {
         [12.0, 13.0, 187.0, 188.0].map(aside),
         [false, true, true, false]
     );
+}
+
+// spec BOT-2.13: the bounds the trigger is measured from are the engine's, so a plat whose `size`
+// is 50 has one a unit wide; spec BOT-2.11: a plat drawn at its bottom that waits to be fired
+// stands at its top until then, not where it is drawn
+#[test]
+fn a_plat_stands_where_the_game_has_it() {
+    let map = Room {
+        floor: vec![cuboid([-LONG, -WIDE, -HIGH], [LONG, WIDE, 0.0])],
+        entities: vec![entity(
+            "func_plat",
+            &[("height", "128"), ("targetname", "lift")],
+            vec![cuboid([-100.0, -25.0, 0.0], [100.0, 25.0, 8.0])],
+        )],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let trigger = LiftTrigger {
+        min: [-75.0, 0.0],
+        max: [75.0, 1.0],
+    };
+    assert_eq!(ground.lifts[0].trigger, Some(trigger));
+    let model = ground.lifts[0].plat.unwrap();
+    let holds = |ground: &Ground<'_>, z: f32| ground.blocked(Held::default(), [0.0, 0.0, z]);
+    assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [true, false]);
+    ground.lifts_travel(&[LiftTravel {
+        model,
+        up: 128.0,
+        down: 0.0,
+        trigger: None,
+    }]);
+    assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [false, true]);
 }
 
 // spec BOT-2.4: a fall over a plat lands on it at its bottom, where it waits (plats.qc:
@@ -1518,7 +1553,12 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
         let place = |at: [f32; 3]| graph.nearest(at).unwrap();
         // The exit's trigger is the first brush model, the bridge the second.
         let goes = |at: Option<[f32; 3]>| {
-            let away = graph.away(|model| at.filter(|_| model == 2));
+            let away = graph.away(|model| {
+                at.filter(|_| model == 2).map(|origin| Mover {
+                    origin,
+                    nextthink: 0.0,
+                })
+            });
             graph
                 .route_avoiding(place(from), place(to), &away, Wading::Through)
                 .is_some()

@@ -115,10 +115,10 @@ fn the_games_a_folder_holds() {
     }
 }
 
-// No spec statement: L-102, the add-on starters offered are those whose add-on the rerelease
-// holds as a game directory with a pak0.pak, whatever its case, in Template::ALL's order; a
-// mod of the modder's own is none; none with no rerelease, and none from an original game's
-// mission pack folders; the games are those of the same folder
+// No spec statement: L-102, the add-on starters offered are those whose add-on the rerelease holds
+// as a game directory with a pak0.pak, whatever its case, in Template::ALL's order; a mod of the
+// modder's own is none, nor loose files left in an add-on's folder; none with no rerelease, and
+// none from an original game's mission pack folders; the games are those of the same folder
 #[test]
 fn the_rereleases_add_ons_are_offered() {
     use super::{Games, Starters};
@@ -132,6 +132,7 @@ fn the_rereleases_add_ons_are_offered() {
             "hipnotic/pak0.pak",
             "mymod/pak0.pak",
             "ctf/readme.txt",
+            "rogue/progs.dat",
         ],
     );
     assert_eq!(
@@ -187,6 +188,9 @@ fn a_project_s_add_on_is_checked() {
     assert_eq!(files.missing, ["ctf/pak0.pak"]);
     assert!(!files.state.plays());
     assert!(files.state.holds_game());
+    let files = GameFiles::check(Some(&dir), Flavour::Original, Some("mymod"));
+    assert_eq!(files.state, GameState::BaseMissing);
+    assert_eq!(files.missing, ["mymod"], "which may hold loose files");
     let files = GameFiles::check(Some(&dir), Flavour::Original, Some("mg1"));
     assert_eq!(files.state, GameState::Found);
     assert!(files.missing.is_empty());
