@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Stand in for the macOS runners when GitHub has none: run the main commands of CI's macOS jobs
-# (Unit Tests and Build) on this Mac, on the merge of a PR's head into main.
+# (Unit Tests, Build and Test Assets) on this Mac, on the merge of a PR's head into main.
 # Usage: macos-ci.sh <pr-number> <head-sha> <report-file>
 # Exit 0 when every command passed, 1 when one failed or the run could not start. The report,
 # Markdown for a PR comment, is written either way once the commands start.
@@ -18,9 +18,12 @@ tree="$HOME/.cache/quakecstudio/macos-ci/tree"
 logs=$(mktemp -d)
 export CARGO_BUILD_WARNINGS=deny CARGO_TERM_COLOR=never
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
 commands=(
   "cargo nextest run --locked --workspace --all-features"
   "cargo build --profile ci --locked --workspace --target aarch64-apple-darwin"
+  "$here/macos-assets.sh"
 )
 
 git fetch --quiet origin main
@@ -45,15 +48,16 @@ rows=()
 failed=""
 for i in "${!commands[@]}"; do
   command=${commands[$i]}
+  label=${command#"$here/"}
   if [ -n "$failed" ]; then
-    rows+=("| \`$command\` | not run | |")
+    rows+=("| \`$label\` | not run | |")
     continue
   fi
   start=$(date +%s)
   if (cd "$tree" && bash -e -c "$command") >"$logs/$i.log" 2>&1; then
-    rows+=("| \`$command\` | passed | $(($(date +%s) - start)) s |")
+    rows+=("| \`$label\` | passed | $(($(date +%s) - start)) s |")
   else
-    rows+=("| \`$command\` | failed | $(($(date +%s) - start)) s |")
+    rows+=("| \`$label\` | failed | $(($(date +%s) - start)) s |")
     failed=$i
   fi
 done
