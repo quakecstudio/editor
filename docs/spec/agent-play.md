@@ -400,17 +400,21 @@ through each game's own client and networking; it never moves the player itself.
   reads 0 straight after a jump while the button is still held. The client sends a move on its own frames, which in QuakeWorld are fewer
   than the host's (QW-14.9), so a button let go for one host frame alone may reach no move;
   waiting for the flag waits for a move without jump to have been read.
-- **AGPLAY-4.8** A walk that ends `stuck` notes a box and the way the move of its route it was
+- **AGPLAY-4.8** **Withdrawn** 2026-12-15: what a walk was stuck on stayed out of the routes
+  after it opened, so a door shot open had `no_route` through it; replaced by AGPLAY-4.21.
+- **AGPLAY-4.21** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of
   the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
   box touches the player's, widened by the player's own box about its origin, so it holds every
   origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
-  where the player stands. Until a walk to an edict next ends `arrived` (the button, door or item
+  where the player stands. Until that edict moves more than `AGPLAY_STUCK_REACH`, stops being
+  solid or is removed, as a door that opens or a wall switched off does, or until a walk to an
+  edict next ends `arrived` (the button, door or item
   reached may open what it was stuck on), a level loads or a checkpoint is restored, the routes
   of later walks make none of the moves of the graph whose line meets a box noted going its way,
   less than a right angle from it. So a door that stays shut, or a corner a walk is caught on, is
   gone round where the graph allows, by none of the moves through it, while the way back stays
-  open; a place only through it has no route.
+  open; a place only through it has no route until it opens.
 
 - **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4): a game with
   room for bots has it made as the level loads (BOT-9.1); another has it made the first time a

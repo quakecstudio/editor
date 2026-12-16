@@ -108,7 +108,7 @@ pub(crate) struct AgentPlay {
     /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
     listed: BTreeSet<usize>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
-    /// which routes go round (AGPLAY-4.8).
+    /// which routes go round (AGPLAY-4.21).
     avoided: Vec<goto::Stuck>,
     told: Told,
 }

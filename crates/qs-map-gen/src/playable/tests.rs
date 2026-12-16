@@ -19,6 +19,8 @@ use super::{
     Sought,
 };
 
+mod new_plat;
+
 /// The room's half length, half width and height.
 const LONG: f64 = 512.0;
 const WIDE: f64 = 128.0;
@@ -183,6 +185,46 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(locked.unreached.len(), 1, "{:?}", locked.unreached);
     assert_eq!(locked.unreached[0].kind, Sought::Key);
     assert_eq!(behind("-200").exit, ExitReach::Reached);
+}
+
+// spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
+// START_OFF never does, and one nothing names always does (hip_part.qc, blocker_use)
+#[test]
+fn a_toggled_wall_blocks_until_fired() {
+    let exit = |pairs: &[(&str, &str)], pressed: bool| {
+        let wall = entity(
+            "func_togglewall",
+            pairs,
+            vec![cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, HIGH])],
+        );
+        let mut entities = vec![wall];
+        if pressed {
+            entities.push(entity(
+                "func_button",
+                &[("target", "field")],
+                vec![cuboid([-300.0, -WIDE, 0.0], [-284.0, -WIDE + 8.0, 64.0])],
+            ));
+        }
+        let found = Room {
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap();
+        assert_eq!(found.not_judged, Vec::new());
+        found.exit
+    };
+    let named = ("targetname", "field");
+    assert_eq!(exit(&[named], false), ExitReach::NotReached);
+    assert_eq!(exit(&[named], true), ExitReach::Reached);
+    assert_eq!(exit(&[], true), ExitReach::NotReached);
+    assert_eq!(exit(&[("spawnflags", "1")], false), ExitReach::Reached);
+    for pressed in [false, true] {
+        assert_eq!(
+            exit(&[("spawnflags", "1"), named], pressed),
+            ExitReach::Reached
+        );
+    }
 }
 
 /// The room with a shelf 144 high from x 96 to 300 holding a health box, and before it a block

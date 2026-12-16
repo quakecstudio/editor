@@ -117,6 +117,37 @@ opens them.
   that names a `target` is taken to fire it once a player sees it, as a monster with a `target`
   is, so a door only it opens, through any relays, opens in the graph; the check itself takes
   no such entity to fire, and lists it.
+- **BOT-2.5** Dissolution of Eternity's plats (`func_new_plat`, the rerelease's
+  `rogue/newplats.qc`) are in the graph, and in the playability check, as each kind moves. The
+  kind is the first of the `spawnflags` `DN_N_WAIT` 1, `PLT_TOGGLE` 2, `ELEVATOR` 4 and `PLAT2`
+  16 set ("`if (self.spawnflags & DN_N_WAIT)`", then "`else if`" of each); with none nothing
+  moves it. A plat but an elevator has two places, where it is drawn and `height` lower, or with
+  no `height` its own height less 8 ("`self.height = self.size_z - 8;`"); a `height` below 0, or
+  none, spawns it at the lower ("`setorigin (self, self.pos2);`"). Until something moves it, a
+  plat is solid where it spawns: a floor on its top, a wall at its sides.
+  - A `DN_N_WAIT` plat, fired by its `targetname`, goes down, waits and comes back up, carrying a
+    player each way. `dn_and_wait_use` moves it only from its top ("`if (self.state !=
+    STATE_TOP) return;`"), so one that spawns at the lower place never moves.
+  - A `PLT_TOGGLE` plat goes to its other place each time it is fired (`toggle_use`).
+  - An `ELEVATOR` stops at `cnt` floors `height` apart, upward from where it is drawn, or with
+    `START_AT_TOP` (8) downward. Only a `func_elvtr_button` (`elevatr.qc`) that targets it moves
+    it: `elvtr_use` returns "`if (elvButnDir == 0)`", which only that button sets, and reads the
+    button's height (`btnPos`). The button is pressed, or shot, as a `func_button` is.
+  - A `PLAT2` goes to its other place when a player touches its trigger, 25 units in from its
+    sides over its whole travel (`plat2_spawn_inside_trigger`), and comes back `delay` seconds
+    later; one with a `targetname` does not move until it is fired (`plat2_use`). A player on it
+    rides it there and back. One that spawns at its top also comes down to a player under it
+    ("`self.plat2Called = 1;`"), where its box leaves room for a player to stand, at most a step
+    below its top there. It is solid where it spawns but while it carries a player, so one that
+    fills its shaft is ridden down and not back up from beside it.
+  Once fired, a plat of the first three kinds may be at any of its stops: a player passes where
+  one of them leaves room, lands on it at each, and rides from each to every other where the
+  player's box fits.
+- **BOT-2.6** Scourge of Armagon's `func_togglewall` (`hipnotic/hip_part.qc`), often a wall with
+  no model drawn, is in the graph and the playability check as `blocker_use` moves it: solid
+  where it is drawn until something fires its `targetname`, which puts it "`'8000 8000 8000'`"
+  away, or with `START_OFF` (1) away until then. Each firing toggles it, so once fired a player
+  passes. With no `targetname` it stays as it spawns.
 
 ## BOT-3 What a bot sees
 

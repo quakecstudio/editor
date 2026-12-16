@@ -458,6 +458,13 @@ frametime it is given; the viewer paces its frames that way.
   e1m8, changes the game from then on.
 - **PHYS-12.3** The settings belong to the host, not the level: a level change or a restart
   keeps them as they were (`Cvar_Set` writes the process's `cvar_t`).
+- **PHYS-12.4** `PR_Init` registers eleven settings the engine does not read, for the progs to
+  keep values in, each "`"0"`": `nomonsters`, `gamecfg`, `scratch1` to `scratch4`,
+  `savedgamecfg` and `saved1` to `saved4`, the last five archived ("`cvar_t saved1 = {"saved1",
+  "0", true};`", `WinQuake/pr_edict.c`), so the configuration keeps them (INPUT-4.1). uHexen2
+  registers the same (`engine/h2shared/pr_edict.c`); QuakeWorld's server has none of them, its
+  `QW/server/pr_edict.c` registering no setting, so there `cvar` of one returns 0 (QW-7.6).
+
 ## PHYS-13 The console
 
 **Source:** `WinQuake/cmd.c`, `Cbuf_Execute`, `Cmd_ExecuteString`, `Cmd_Wait_f`,

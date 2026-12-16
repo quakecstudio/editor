@@ -1162,4 +1162,5 @@ void() monster_thing = {
     mod sound;
     mod until;
     mod view;
+    mod weapon;
 }

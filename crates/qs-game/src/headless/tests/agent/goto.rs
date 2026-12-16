@@ -17,7 +17,8 @@ use super::{Host, HostSpec, settled_as};
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, as id's `func_plat` moves (`plats.qc`) with no trigger field of its
 /// own. `item_thing` is an item to walk to, `monster_thing` a monster that can be hurt, `wall` a
-/// box that fills the corridor and `slab` one 192 thick, the item and the slab with a model so
+/// box that fills the corridor, `gate`, `veil` and `crate` one that moves away, stops being solid
+/// and is removed 12 seconds after it spawns, and `slab` one 192 thick, the item and the slab with a model so
 /// the client is sent them; `pain` hurts the player every quarter second from 0.3 seconds after
 /// it spawns, `ambush` hurts it once then and is a monster from then on,
 /// `changer` loads the course again then, `doom` kills the player then with no damage sent, and
@@ -28,6 +29,7 @@ macro_rules! course_setup {
             $jump,
             "void(entity e, string m) setmodel = #3;
 void(string s) localcmd = #46;
+void(entity e) remove = #15;
 void(float to, float f) WriteByte = #52;
 void(float to, float f) WriteCoord = #56;
 void(float to, float f) WriteAngle = #57;
@@ -54,6 +56,12 @@ void() wall = {
     setsize(self, '-8 -128 0', '8 128 256');
     setorigin(self, self.origin);
 };
+void() gate_think = { setorigin(self, self.origin + '0 0 8000'); };
+void() gate = { wall(); self.think = gate_think; self.nextthink = time + 12; };
+void() veil_think = { self.solid = 0; setorigin(self, self.origin); };
+void() veil = { wall(); self.think = veil_think; self.nextthink = time + 12; };
+void() crate_think = { remove(self); };
+void() crate = { wall(); self.think = crate_think; self.nextthink = time + 12; };
 void() slab = {
     self.solid = 2;
     setmodel(self, \"progs/player.mdl\");
@@ -784,7 +792,7 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
-// spec AGPLAY-4.8: where a walk was stuck, a wall across the only corridor, every move through it
+// spec AGPLAY-4.21: where a walk was stuck, a wall across the only corridor, every move through it
 // stays out of the routes, while the way back is open and after a walk to a point before it
 // arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
 // each game
@@ -808,6 +816,30 @@ fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
             "{game:?}"
         );
         assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+    }
+}
+
+// spec AGPLAY-4.21: a place behind what a walk was stuck on has no route while that stays, and
+// once it moved away, stopped being solid or was removed a walk goes through where it was, in
+// each game
+#[test]
+fn what_opened_after_a_walk_was_stuck_on_it_is_walked_through() {
+    /// Frames past what is left of the 12 seconds the blockers stand, the walk before having
+    /// taken more than two: ten seconds at 72 a second.
+    const PAST_OPEN: u32 = 720;
+    for spec in COURSES {
+        let game = spec.game;
+        for blocker in ["gate", "veil", "crate"] {
+            let mut host = on_course(spec);
+            spawned(&mut host, blocker, [224.0, 0.0, 1.0]);
+            let far = json!({ "point": FAR });
+            let end = |host: &mut Host| walked(host, &far).0["end"].clone();
+            assert_eq!(end(&mut host), "stuck", "{game:?} {blocker}");
+            assert_eq!(end(&mut host), "no_route", "{game:?} {blocker}");
+            let (waited, _) = host.call("advance", &json!({ "frames": PAST_OPEN }));
+            assert_eq!(waited["end"], "done", "{game:?} {blocker}: {waited}");
+            assert_eq!(end(&mut host), "arrived", "{game:?} {blocker}");
+        }
     }
 }
 

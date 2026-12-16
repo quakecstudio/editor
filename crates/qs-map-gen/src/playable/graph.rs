@@ -204,7 +204,7 @@ impl Graph {
     }
 
     /// The shortest route from `from` to `to` that makes none of the moves of `avoid`, each a
-    /// place and the place it moves to (BOT-2.3, AGPLAY-4.8), and wading as `wading` lets it
+    /// place and the place it moves to (BOT-2.3, AGPLAY-4.21), and wading as `wading` lets it
     /// (AGPLAY-4.11).
     #[must_use]
     pub fn route_avoiding(
@@ -221,7 +221,7 @@ impl Graph {
     }
 
     /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
-    /// move whose direction makes less than a right angle with it (AGPLAY-4.8): every way
+    /// move whose direction makes less than a right angle with it (AGPLAY-4.21): every way
     /// through where a walk was stuck going that way, and none back from it.
     #[must_use]
     pub fn moves_through(
@@ -568,7 +568,7 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
-    // spec AGPLAY-4.8: a route makes none of the moves to avoid, going round where the graph
+    // spec AGPLAY-4.21: a route makes none of the moves to avoid, going round where the graph
     // allows, and is none where it does not
     #[test]
     fn a_route_goes_round_the_moves_avoided() {
@@ -641,7 +641,7 @@ mod tests {
         );
     }
 
-    // spec AGPLAY-4.8: the moves through a box stuck at are those whose line meets it the way
+    // spec AGPLAY-4.21: the moves through a box stuck at are those whose line meets it the way
     // the walk was going, through it or ending in it, and none going back or passing by
     #[test]
     fn the_moves_through_a_box_go_its_way() {
