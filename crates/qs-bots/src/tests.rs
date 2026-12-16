@@ -1785,6 +1785,24 @@ fn a_leap_that_came_down_on_the_way_is_run_on() {
     assert_eq!(leaps(41.0), Some(Leap::Run));
 }
 
+// spec BOT-4.8: a walker within 24 across of its next place faces along the move there, and once
+// it is past one below it, as on a lip over where a leap lands, back to it
+#[test]
+fn a_place_below_and_behind_is_turned_to() {
+    let faces = |x: f32, z: f32| {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [100.0, 0.0, 24.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        match walk.stride(&body(2, [x, 0.0, z])) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw.abs()),
+            Some(Stride::Wait) | None => None,
+        }
+    };
+    assert_eq!(faces(110.0, 80.0), Some(180.0), "past it");
+    assert_eq!(faces(90.0, 80.0), Some(0.0), "before it");
+    assert_eq!(faces(100.0, 80.0), Some(0.0), "over it");
+    assert_eq!(faces(110.0, 0.0), Some(0.0), "under it");
+}
+
 // spec BOT-4.8: a gap as long as the graph's leap needs 288 toward its far side, and one of
 // 180, three quarters of it, 240: slower, a bot at its near side goes back and runs up
 #[test]

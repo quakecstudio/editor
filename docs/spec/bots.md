@@ -268,7 +268,9 @@ opens them.
   hurts, and the walker goes back along that. A level loaded ends every call. Waist deep
   (`waterlevel` 2) or deeper it swims up toward a place above it and down toward one below. A place
   within 24 across is faced along the move to it from the place before, as a swimmer faces the rim
-  it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11). Farther off, unless it
+  it climbs out over (`CheckWaterJump` looks ahead of the view, QW-10.11), and once the walker is past
+  it along the move and above it, as on a lip over where a leap lands, the walker turns back to it.
+  Farther off, unless it
   jumps a gap, it keeps to the move's line, as along a beam: it runs at the point of the move 32
   units past the one beside it, and at most the place. Still on the ground and out of water, slower
   than 10 units a second for 4 strides in a row, it runs 45 degrees aside for 4 strides, to the left

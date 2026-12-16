@@ -515,7 +515,10 @@ impl Walk {
         // Farther off, a walk keeps to the move's line, as along a beam: it aims a little ahead
         // of the point of the move beside it.
         let [_, yaw] = match before.filter(|&from| apart(from, point).0 > 0.0) {
-            Some(from) if across <= REACHED_ACROSS => angles_to(from, point),
+            // One past a place below it, as on a lip over it, turns back to it.
+            Some(from) if across <= REACHED_ACROSS && !(up < 0.0 && is_past(from, point, me)) => {
+                angles_to(from, point)
+            }
             Some(from) if !gap => angles_to(me.origin, on_line(from, point, me.origin)),
             Some(_) | None => angles_to(me.origin, point),
         };
@@ -887,6 +890,12 @@ fn on_line(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> [f32; 3] {
     let beside = (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
     let along = (beside + LOOK_AHEAD).clamp(0.0, length);
     [from[0] + way[0] * along, from[1] + way[1] * along, to[2]]
+}
+
+/// Whether `me` is past `to` along the move there from `from`, across (BOT-4.8).
+fn is_past(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
+    let [x, y, _] = me.origin;
+    way_to(from, to).is_some_and(|[way_x, way_y]| (x - to[0]) * way_x + (y - to[1]) * way_y > 0.0)
 }
 
 /// Whether a walker running off the edge at `from` at [`LEAP_SPEED`] comes across to `to`'s
