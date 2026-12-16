@@ -162,6 +162,8 @@ void() func_plat = {
     self.solid = 4;
     self.movetype = 7;
     setmodel(self, self.model);
+    if (self.spawnflags == 16)
+        setorigin(self, self.origin + '0 0 128');
     self.pos1 = self.origin;
     self.pos2 = self.origin - '0 0 128';
     setorigin(self, self.pos2);
@@ -1442,6 +1444,25 @@ fn the_graph_is_made_again_from_the_next_map() {
         host.world.game.set_map_bsp(compiled(game, &no_lift));
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-2.11: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
+// with spawnflags 16, is ridden from there to 128 above, in each game
+#[test]
+fn a_walk_rides_a_lift_drawn_at_its_bottom() {
+    for spec in COURSES {
+        let mut low = course();
+        for entity in &mut low.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                let deck = cuboid([864.0, -128.0, -8.0], [992.0, 128.0, 0.0]);
+                let keys = [("height", "128"), ("spawnflags", "16")];
+                *entity = self::entity("func_plat", &keys, vec![deck]);
+            }
+        }
+        let mut host = on_map(spec, "low", &low);
+        let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
     }
 }
 

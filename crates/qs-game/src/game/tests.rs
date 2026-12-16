@@ -2388,7 +2388,7 @@ fn a_place_with_no_graph_is_not_made_from_again() {
     let mut game = game_with_room_for_bots();
     let floor = floor_file(-30.0, qs_bsp::BspFormat::Quake);
     let (format, inhibit) = (game.world.bsp_format(), game.world.inhibit());
-    let made = |bsp: &[u8]| qs_bots::Bots::graph_from(bsp, format, inhibit, &[]);
+    let made = |bsp: &[u8]| qs_bots::Bots::graph_of(bsp, format, inhibit);
     let taken = |game: &mut Game, graph| {
         let (send, receive) = std::sync::mpsc::channel();
         send.send(graph).unwrap();

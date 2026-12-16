@@ -189,6 +189,12 @@ opens them.
   (`triggers.qc`); a `func_button`, `trigger_multiple` or `func_door` that does not toggle, with a
   `wait` below 0; a monster, which dies once; or a `trigger_relay` itself fired once at most. Any
   other is, once fired, at either place, and a player passes where one of them leaves room.
+- **BOT-2.11** In a running game a `func_plat` goes between its `pos1` and `pos2`, which its spawn
+  function sets ("`self.pos1 = self.origin;`", "`self.pos2_z = self.origin_z - self.height;`",
+  `plats.qc`), where those are fields of the progs and the first is the higher, not between where it
+  is drawn and `height` below. The two agree for id's plats. A mod's may not: Arcane Dimensions' with
+  `spawnflags` 16 is drawn at its bottom, so "`self.origin_z = self.origin_z + self.height;`" comes
+  first. The playability check, which has no running game, takes every plat as id's.
 
 ## BOT-3 What a bot sees
 

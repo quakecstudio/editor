@@ -27,20 +27,57 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
-use qs_sim::{BotChange, BotSkill, ClientId, SlotKind, World, WorldError};
+use qs_sim::{BotChange, BotSkill, ClientId, QcValue, SlotKind, World, WorldError};
 
 pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, away, route_start, standing};
-pub use qs_map_gen::playable::{Avoid, Graph, Place, Wading};
+pub use qs_map_gen::playable::{Avoid, Graph, LiftTravel, Place, Wading};
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
 pub(crate) const DEFAULT_SEED: u64 = 1996;
+
+/// What a running game tells of its level that the compiled map does not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InPlay {
+    /// Where a player has stood that the spawns do not lead to (AGPLAY-4.22).
+    pub stood: Vec<[f32; 3]>,
+    /// Where the mod's QuakeC moves each lift (BOT-2.11).
+    pub lifts: Vec<LiftTravel>,
+}
+
+impl InPlay {
+    /// `world`'s level, where a player has stood at `stood`.
+    #[must_use]
+    pub fn of(world: &World, progs: &Progs<'_>, stood: Vec<[f32; 3]>) -> Self {
+        let mut lifts = Vec::new();
+        for n in 0..world.num_edicts() {
+            let field = |name| world.edict_field(progs, n, name);
+            let Some(QcValue::String(classname)) = field("classname") else {
+                continue;
+            };
+            let Some(QcValue::String(model)) = field("model") else {
+                continue;
+            };
+            let model = core::str::from_utf8(&model)
+                .ok()
+                .and_then(|model| model.strip_prefix('*')?.parse().ok());
+            if let ("func_plat", Some(model)) = (&*String::from_utf8_lossy(&classname), model)
+                && let Some(QcValue::Vector([_, _, up])) = field("pos1")
+                && let Some(QcValue::Vector([_, _, down])) = field("pos2")
+                && up > down
+            {
+                lifts.push(LiftTravel { model, up, down });
+            }
+        }
+        Self { stood, lifts }
+    }
+}
 
 /// Why a map's graph was not made.
 #[derive(Debug)]
@@ -142,11 +179,10 @@ impl Bots {
     ///
     /// [`BotError`] when the map does not read or is too large.
     pub fn graph_of(bsp: &[u8], format: BspFormat, inhibit: Inhibit) -> Result<Graph, BotError> {
-        Self::graph_from(bsp, format, inhibit, &[])
+        Self::graph_from(bsp, format, inhibit, &InPlay::default())
     }
 
-    /// [`Bots::graph_of`], and from each place of `stood`, where a player has stood that the
-    /// spawns do not lead to (AGPLAY-4.22).
+    /// [`Bots::graph_of`] with what the running game tells of the level, `in_play`.
     ///
     /// # Errors
     ///
@@ -155,14 +191,15 @@ impl Bots {
         bsp: &[u8],
         format: BspFormat,
         inhibit: Inhibit,
-        stood: &[[f32; 3]],
+        in_play: &InPlay,
     ) -> Result<Graph, BotError> {
         let bsp = Bsp::read_format(bsp, BspLoader::default(), format, &[])
             .map_err(|e| BotError::Bsp(e.to_string()))?;
         let mut ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
         ground.fire_unjudged();
+        ground.lifts_travel(&in_play.lifts);
         let mut starts = ground.spawns().to_vec();
-        starts.extend_from_slice(stood);
+        starts.extend_from_slice(&in_play.stood);
         ground.graph(&starts).ok_or(BotError::TooLarge)
     }
 

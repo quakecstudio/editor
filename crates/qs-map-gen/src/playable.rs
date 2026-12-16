@@ -570,6 +570,8 @@ fn movedir([pitch, yaw, _]: [f32; 3]) -> [f32; 3] {
 struct Lift {
     /// What sends it down from its top for the first time, when it waits to be fired.
     opener: Option<Held>,
+    /// The brush model of a plat, by which a running game's [`LiftTravel`] finds it.
+    plat: Option<usize>,
     min: [f32; 2],
     max: [f32; 2],
     top: f32,
@@ -578,6 +580,18 @@ struct Lift {
     /// door that moves as open where it passes, so a player there stands on the floor under it;
     /// 0 for a plat.
     depth: f32,
+}
+
+/// How far above where it is drawn a running game's `func_plat` stands up and down, its `pos1_z`
+/// and `pos2_z` (BOT-2.11).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiftTravel {
+    /// Its brush model, `*n`'s `n`.
+    pub model: usize,
+    /// When up, 0 for id's plat.
+    pub up: f32,
+    /// When down, its `height` below 0 for id's plat.
+    pub down: f32,
 }
 
 /// What a lift is built from, which says whether a player at its bottom can only be carried
@@ -1151,6 +1165,24 @@ impl<'a> Ground<'a> {
         self.firings.append(&mut self.unjudged_firings);
     }
 
+    /// Takes each lift of `travels` to go between where the running game has it up and down, in
+    /// place of where its `height` puts it as id's `func_plat` reads it: a mod's may be drawn at
+    /// its bottom (BOT-2.11).
+    pub fn lifts_travel(&mut self, travels: &[LiftTravel]) {
+        for lift in &mut self.lifts {
+            let Some(travel) = travels
+                .iter()
+                .find(|travel| lift.plat == Some(travel.model))
+            else {
+                continue;
+            };
+            // A plat is up where it is drawn until told otherwise.
+            let drawn = lift.top;
+            lift.top = drawn + travel.up;
+            lift.bottom = drawn + travel.down;
+        }
+    }
+
     /// The ground of `bsp`, from its entity lump as a single player game at `skill` spawns it,
     /// for a player with `moves`.
     ///
@@ -1336,6 +1368,7 @@ impl<'a> Ground<'a> {
                 let drawn = volume.max[2] - SPREAD;
                 ground.lifts.push(Lift {
                     opener,
+                    plat: None,
                     min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
                     max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
                     top: drawn.max(drawn + up),
@@ -1669,6 +1702,7 @@ impl<'a> Ground<'a> {
                         .unwrap_or(volume.max[2] - volume.min[2] - PLAT_LIP);
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
+                        plat: r.model,
                         min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
                         max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
                         top,
