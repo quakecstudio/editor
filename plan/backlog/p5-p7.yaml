@@ -6526,7 +6526,7 @@ groups:
     verify:
     - the recorded results in docs/play-tests/
   - key: L-206
-    title: An agent plays QuakeWorld and Team Fortress deathmatch to the frag limit
+    title: An agent plays QuakeWorld and Team Fortress deathmatch with bots
     labels:
     - L6-agent
     - area:agent
@@ -6537,11 +6537,11 @@ groups:
     depends:
     - L-203
     summary: |
-      Split from L-203 on 2026-12-15. QuakeWorld and Team Fortress have no single player level, so the agent plays a deathmatch against bots over MCP, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue.
+      Split from L-203 on 2026-12-15. QuakeWorld and Team Fortress have no single player level, so the agent plays a deathmatch against bots over MCP, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue. Amended on 2026-12-16: the runs are there to find bugs, not to win ("we don't need to play so you win every time, we're trying to find bugs", Justin), so a match may stop before the frag limit once it shows no new fault.
     deliverable:
     - 'recorded results in docs/play-tests/ of an agent''s deathmatch with bots in QuakeWorld and in Team Fortress'
     acceptance:
-    - 'Recorded result: in QuakeWorld and in Team Fortress the agent plays a deathmatch with bots and reaches the frag limit'
+    - 'Recorded result: in QuakeWorld and in Team Fortress the agent plays a deathmatch with bots, to the frag limit or until the run shows no new fault'
     - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
     verify:
     - the recorded results in docs/play-tests/
@@ -6873,3 +6873,27 @@ groups:
     - 'cargo xtask adr'
     - 'cargo xtask commands --check, cargo xtask keymap --check'
     - the list in docs/audits/readability.md against git ls-files docs
+  - key: L-222
+    title: Hexen II's doors are read as Quake's in the walkable graph and map.build_passage
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - AGT-11
+    - MAP-29
+    summary: |
+      Found in the 2026-12-16 play test round, while an agent built a Hexen II level. Quake and Hexen II give a `func_door`'s `spawnflags` different meanings: 8 and 16 are Quake's gold and silver key, and Hexen II's `TOGGLE` and `SLIDE`. The walkable graph (`crates/qs-map-gen/src/playable.rs`) reads them as Quake's in both games, so a Hexen II door that slides is taken to need a silver key. It does not read Hexen II's locks, the pieces `puzzle_piece_1` to `puzzle_piece_4` name, so a level whose piece cannot be reached is said to be finishable. `map.build_passage` with `door` `locked` sets `spawnflags` 16, which locks nothing in Hexen II.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch fix/1404-deathmatch-play, `quakec-ide mcp` on a Hexen II project with Raven's HexenC built with our compiler
+    deliverable:
+    - 'the graph reads a Hexen II `func_door` as `doors.hc` does, its flags and its puzzle pieces, and a `puzzle_piece` as what opens it, in `crates/qs-map-gen/src/playable.rs`; a statement in docs/spec/'
+    - '`map.build_passage` takes the puzzle piece a locked Hexen II door needs, in `crates/qs-map-edit/src/build.rs`, and refuses `locked` without one'
+    acceptance:
+    - 'A test: a Hexen II level is finishable with the piece in front of its door, and not with the piece behind it'
+    - 'A test: a Hexen II door with `spawnflags` 8 or 16 and no piece needs no key, and Quake''s doors are read as before'
+    - 'A test: a passage built locked in a Hexen II project opens only to a player with the piece'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-map-edit -p qs-game'
+    - 'The regression tests run in cargo xtask ci'
