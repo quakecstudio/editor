@@ -6486,7 +6486,7 @@ groups:
     - cargo nextest run -p qs-game -p qs-bots -p qs-map-gen
     - the recorded result in docs/play-tests/
   - key: L-204
-    title: An agent finishes the first level of every Quake codebase by discovery
+    title: An agent finishes a level of six Quake codebases by discovery
     labels:
     - L6-agent
     - area:agent
@@ -6497,11 +6497,11 @@ groups:
     depends:
     - L-203
     summary: |
-      Split from L-203 on 2026-12-15, which played hip1m1 to its exit. The agent plays each level over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue. r1m1 was started in the 2026-12-14 round (findings 38 to 48). e1m1 is played last: its layout is known from earlier rounds, so its run says so.
+      Split from L-203 on 2026-12-15, which played hip1m1 to its exit. The agent plays each level over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue. r1m1 was started in the 2026-12-14 round (findings 38 to 48). e1m1 was to be played last, with its layout known from earlier rounds; Justin, 2026-12-16: not every level has to be completed, so it was taken off the list once the other six were.
     deliverable:
-    - 'recorded results in docs/play-tests/ of an agent''s runs of r1m1 (Dissolution of Eternity), the rerelease''s first level, LibreQuake''s first level, Arcane Dimensions'', Copper''s and progs_dump''s, and e1m1, each on its own engine settings'
+    - 'recorded results in docs/play-tests/ of an agent''s runs of r1m1 (Dissolution of Eternity), the rerelease''s first level, LibreQuake''s first level, Arcane Dimensions'', Copper''s and progs_dump''s, each on its own engine settings'
     acceptance:
-    - 'Recorded result: an agent finishes each of the seven levels to its exit, by discovery, each on its own engine settings'
+    - 'Recorded result: an agent finishes each of the six levels to its exit, by discovery, each on its own engine settings'
     - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
     verify:
     - the recorded results in docs/play-tests/
