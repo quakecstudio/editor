@@ -928,8 +928,8 @@ impl Fall {
 
 /// The yaw a walker in the air on a jump from `from` to `to` turns to (BOT-4.8): square across
 /// the jump's line when its drift carries it more than [`WIDE`] of the line by the time it comes
-/// down to the height of `to`, or in [`FLIGHT`] while it is under it, and along the line once it is past the far side of a gap, so it does not turn back over
-/// it; `None` on the ground or near enough the line. In the air a player gains speed only up to 30
+/// down to the height of `to`, or in [`FLIGHT`] while it is under it, and along the line once it is
+/// past the far side of a gap, so it does not turn back over it; `None` on the ground or near enough the line. In the air a player gains speed only up to 30
 /// the way it runs (PHYS-9.4), so running at the place, as fast as it flies there already, takes
 /// no drift off.
 fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {

@@ -484,7 +484,8 @@ enum Stays {
     /// It does: `wait -1`, which a key door always has, or a `DOOR_TOGGLE` fired once at most.
     Open,
     /// It comes back after `wait` seconds, or at its next firing for `DOOR_TOGGLE`
-    /// (`door_hit_top`) when there can be one (BOT-2.10), so a player passes where either place leaves room.
+    /// (`door_hit_top`) when there can be one (BOT-2.10), so a player passes where either place
+    /// leaves room.
     Returns,
 }
 
@@ -1105,8 +1106,8 @@ pub struct Ground<'a> {
     wanted: Vec<Wanted>,
     /// The entities not judged, by place in the lump, with their classnames.
     unjudged: Vec<(usize, String)>,
-    /// What each entity not judged that names a `target` or a `killtarget` fires, as though it fired once a
-    /// player sees it; kept apart until [`Ground::fire_unjudged`].
+    /// What each entity not judged that names a `target` or a `killtarget` fires, as though it fired
+    /// once a player sees it; kept apart until [`Ground::fire_unjudged`].
     unjudged_firings: Vec<Firing>,
 }
 

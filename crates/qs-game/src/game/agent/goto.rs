@@ -271,7 +271,8 @@ impl Walking {
         }
     }
 
-    /// Whether the walk, come to an end, goes on while `me`, on the ground, stops at `time` (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
+    /// Whether the walk, come to an end, goes on while `me`, on the ground, stops at `time`
+    /// (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
     fn stops(&mut self, time: f64, me: &Body) -> bool {
         let [x, y, _] = me.velocity;
         let since = *self.stopping.get_or_insert(time);
