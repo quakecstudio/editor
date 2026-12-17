@@ -1,28 +1,34 @@
 # Releasing
 
-How QuakeC Studio is packaged, signed, checked and released (P4-18,
-[#129](https://github.com/quakecstudio/editor/issues/129)), and the signing it uses (P0-23,
-[#23](https://github.com/quakecstudio/editor/issues/23)). Two workflows do it: `.github/workflows/release.yml`, started by a tag or by hand, calls the
-reusable `.github/workflows/reusable-build.yml`, which builds, signs and attests every package.
-The attestations are made in the reusable workflow so that each names it as the signer,
-whatever calls it. On a tag, the Windows executables are signed with Azure Artifact Signing
-(formerly Trusted Signing), and so is each MSI around them; a run by hand leaves both unsigned,
-since Azure trusts only tag runs.
+This page says how QuakeC Studio is packaged, signed, checked and released (P4-18,
+[#129](https://github.com/quakecstudio/editor/issues/129)), and describes the signing it uses (P0-23,
+[#23](https://github.com/quakecstudio/editor/issues/23)). Two workflows do it:
+
+- `.github/workflows/release.yml` is started by a tag or by hand. It calls the reusable workflow.
+- `.github/workflows/reusable-build.yml`, the reusable workflow, builds, signs and attests every
+  package. The attestations are made there so that each names it as the signer, whatever calls it.
+
+On a tag, the Windows executables are signed with Azure Artifact Signing (formerly Trusted Signing),
+and so is each MSI around them. A run by hand leaves both unsigned, since Azure trusts only tag runs.
 
 ## Making a release
 
-1. Set `version` in the root `Cargo.toml` to the release's, `YYYY.MM.N`: the year, the month,
-   and the month's release counted from 1, such as `2026.11.1` (`docs/conventions.md`), and
-   merge it.
+1. Set `version` in the root `Cargo.toml` to the release's, and merge it. The version is
+   `YYYY.MM.N`: the year, the month, and the month's release counted from 1, such as `2026.11.1`
+   (`docs/conventions.md`).
 2. Push a tag naming it: `v2026.11.1`, or `v2026.11.1-rc1` for a pre-release. The workflow
    fails a tag that does not name the workspace's version.
-3. The **release** workflow builds, signs, checks and publishes. A tag with a `-` is published as
-   a pre-release; any other tag too, as a release, which then goes to
-   [the package managers](#the-package-managers). A pre-release reaches none of them.
+3. The **release** workflow builds, signs, checks and publishes:
+   - A tag with a `-` is published as a pre-release. It reaches none of the package managers.
+   - Any other tag is published as a release, which then goes to
+     [the package managers](#the-package-managers).
 
-A pull request that changes `packaging/` or either release workflow runs a dry run, and so does
-running **release** from the Actions tab (or `gh workflow run release.yml --ref <branch>`):
-it does everything but publish, and keeps the packages and `SHA256SUMS` as the run's `release`
+Two things start a dry run:
+
+- a pull request that changes `packaging/` or either release workflow;
+- running **release** from the Actions tab (or `gh workflow run release.yml --ref <branch>`).
+
+A dry run does everything but publish. It keeps the packages and `SHA256SUMS` as the run's `release`
 artifact. It also writes the package repository's metadata and the Homebrew cask, each into a
 checkout of its repository, and commits them there without pushing.
 
@@ -30,90 +36,136 @@ checkout of its repository, and commits them there without pushing.
 
 | Platform | Package | Made by |
 | --- | --- | --- |
-| macOS, Apple silicon (arm64) | `quakec-studio-<version>-macos-arm64.pkg`: an installer package, signed with the Developer ID Installer identity, notarized and stapled, that puts `QuakeC Studio.app` in `/Applications`, replacing whatever version is there, and whose `postinstall` script links to its `quakec-ide` and `quakec-lsp` in `/usr/local/bin`; each executable and the app inside signed with the hardened runtime, the app notarized and stapled | `packaging/macos/package.sh`, with `packaging/macos/Info.plist`, `components.plist` and `scripts/postinstall` (for `pkgbuild`) and `distribution.xml` (for `productbuild`) |
-| Windows x64 and arm64 | `quakec-studio-<version>-windows-<arch>.msi`, installing for every user under Program Files with a Start menu shortcut and the folder on `PATH`; and a portable `.zip`; on a tag, the MSI and the executables in both are signed | `packaging/windows/package.sh`, with WiX 5 and `packaging/windows/quakec-studio.wxs` |
-| Linux x86_64 and aarch64 | `.deb`, `.rpm`, `.AppImage` and `.flatpak`; the `.rpm` signed with the key of packages.quakecstudio.com | `packaging/linux/package.sh`, with the desktop entry and icon, `deb/control`, `quakec-studio.spec`, `AppRun.sh` and the Flatpak manifest `com.quakecstudio.QuakeCStudio.yml` beside it; `packaging/linux/sign-rpm.sh` signs the rpm |
+| macOS, Apple silicon (arm64) | `quakec-studio-<version>-macos-arm64.pkg`, an installer package signed with the Developer ID Installer identity, notarized and stapled.<br>- It puts `QuakeC Studio.app` in `/Applications`, replacing whatever version is there.<br>- Its `postinstall` script links to the app's `quakec-ide` and `quakec-lsp` in `/usr/local/bin`.<br>- Each executable and the app inside are signed with the hardened runtime, and the app is notarized and stapled | `packaging/macos/package.sh`, with `packaging/macos/Info.plist`, `components.plist` and `scripts/postinstall` (for `pkgbuild`) and `distribution.xml` (for `productbuild`) |
+| Windows x64 and arm64 | `quakec-studio-<version>-windows-<arch>.msi`, which installs for every user under Program Files with a Start menu shortcut and the folder on `PATH`.<br>A portable `.zip`.<br>On a tag, the MSI and the executables in both are signed | `packaging/windows/package.sh`, with WiX 5 and `packaging/windows/quakec-studio.wxs` |
+| Linux x86_64 and aarch64 | `.deb`, `.rpm`, `.AppImage` and `.flatpak`. The `.rpm` is signed with the key of packages.quakecstudio.com | `packaging/linux/package.sh`, with the desktop entry and icon, `deb/control`, `quakec-studio.spec`, `AppRun.sh` and the Flatpak manifest `com.quakecstudio.QuakeCStudio.yml` beside it. `packaging/linux/sign-rpm.sh` signs the rpm |
 | All | `SHA256SUMS`, every package's SHA-256 | the workflow's last job |
 
-Each file a package needs is its own file under `packaging/`, never written out by a script,
-so it can be checked and formatted on its own; a script fills in only the version (and the
-deb's architecture) with `sed`. The build checks the desktop entry with
-`desktop-file-validate`, the rpm's spec with `rpmspec -P`, the Info.plist with `plutil -lint`,
-and the WiX source by building it.
+Each file a package needs is its own file under `packaging/`, never written out by a script. So it
+can be checked and formatted on its own. A script fills in only the version (and the deb's
+architecture) with `sed`. The build checks these files:
 
-On Linux, `quakec-ide` and `quakec-lsp` are static musl binaries (`<arch>-unknown-linux-musl`),
-which run on any Linux with no library from the system; the app and the engine link glibc, since
-winit and wgpu open the display and GPU libraries (libxkbcommon, X11 or Wayland, Vulkan or GL,
-and the GPU's own driver) at run time, which a static binary cannot do. The deb and rpm require
-those libraries. On Windows every executable has the C runtime linked in (`+crt-static`), so
-none needs the Visual C++ Redistributable. `quakec-ide` and `quakec-lsp` use mimalloc as
-their global allocator, faster than musl's own; the app and the engine keep the system's. macOS binaries link only the system's libraries, as every Mac app does.
+- the desktop entry, with `desktop-file-validate`;
+- the rpm's spec, with `rpmspec -P`;
+- the Info.plist, with `plutil -lint`;
+- the WiX source, by building it.
 
-Every package holds the four binaries, the desktop app `quakec-studio`, the preview host
-`quakec-engine` beside it (where `qs-engine`'s `locate_host` looks), the command line
-`quakec-ide` and the language server `quakec-lsp`, with `LICENSE` (the GPL-3.0 text) and
-`NOTICE` (`packaging/NOTICE.txt`: the copyright, the corresponding-source link, the ported
-code and the non-affiliation notice). On macOS the preview host is signed as its own
-executable before the app is, and the app's own notarization covers both. An MSI's version
-is three numbers whose first is at most 255, so 2026.11.1 is the MSI's 26.11.1.
+What each system's binaries link:
 
-The macOS app's `Info.plist` names its icon (`packaging/macos/QuakeCStudio.icns`, the Linux
-SVG rendered at 16 to 1024 pixels), gives the text macOS shows when the app first reads a
-project or game folder on the Desktop, in Documents or Downloads, or on a network or
-removable volume, and declares the QuakeC source type (`.qc`, `.qh`) and the map (`.map`) and
-BSP (`.bsp`) types so Finder names them.
+- **Linux, `quakec-ide` and `quakec-lsp`:** these are static musl binaries
+  (`<arch>-unknown-linux-musl`), which run on any Linux with no library from the system.
+- **Linux, the app and the engine:** these link glibc. winit and wgpu open the display and GPU
+  libraries at run time, which a static binary cannot do. Those libraries are libxkbcommon, X11 or
+  Wayland, Vulkan or GL, and the GPU's own driver. The deb and rpm require them.
+- **Windows:** every executable has the C runtime linked in (`+crt-static`), so none needs the
+  Visual C++ Redistributable.
+- **macOS:** binaries link only the system's libraries, as every Mac app does.
 
-Every package registers those four file types, so the system offers the app under Open With,
-and the app opens each in its project (`paths.open`, PRJ-1.6), as Zed does:
-`CFBundleDocumentTypes` in the Info.plist, the owner of QuakeC source and an alternative for
-maps, BSPs and folders; on Linux the MIME types of
-`packaging/linux/com.quakecstudio.QuakeCStudio.xml`, which the desktop entry lists and passes
-as `%F`, without `inode/directory`, which can make some desktops use the app as their folder
-browser; and in the MSI a ProgID for each kind, with the app under each extension's Open With
-and the default for none. macOS hands the files to the running app through the app delegate,
-which `apps/desktop/src/open_documents.rs` adds to winit's, the app's one use of `unsafe`.
-Windows and Linux start the app with them as its arguments, and a launch with paths first
-hands them to the copy already running over the app's socket and exits when it takes them,
-as Zed's launches do over a named pipe and a Unix socket. The
-Windows `quakec-studio.exe` carries the icon (`packaging/windows/quakec-studio.ico`, the SVG
-again) and its version information, which `apps/desktop/build.rs` embeds with winresource.
+`quakec-ide` and `quakec-lsp` use mimalloc as their global allocator, faster than musl's own. The app
+and the engine keep the system's.
 
-The Flatpak's sandbox reaches the home directory (projects, and Steam, GOG and Heroic's
-folders, their Flatpak clients' under `~/.var/app` included), `/mnt` and `/media` read only,
-the GPU, the display, sound, the network for the agent's providers, and the Secret Service
-(`org.freedesktop.secrets`) for the keychain.
+Every package holds the four binaries:
+
+- the desktop app `quakec-studio`;
+- the preview host `quakec-engine` beside it, where `qs-engine`'s `locate_host` looks;
+- the command line `quakec-ide`;
+- the language server `quakec-lsp`.
+
+It also holds two texts:
+
+- `LICENSE`, the GPL-3.0 text;
+- `NOTICE` (`packaging/NOTICE.txt`): the copyright, the corresponding-source link, the ported code
+  and the non-affiliation notice.
+
+On macOS the preview host is signed as its own executable before the app is, and the app's own
+notarization covers both. An MSI's version is three numbers whose first is at most 255, so 2026.11.1
+is the MSI's 26.11.1.
+
+The macOS app's `Info.plist` does three things:
+
+- It names the app's icon (`packaging/macos/QuakeCStudio.icns`, the Linux SVG rendered at 16 to 1024
+  pixels).
+- It gives the text macOS shows when the app first reads a project or game folder on the Desktop, in
+  Documents or Downloads, or on a network or removable volume.
+- It declares the QuakeC source type (`.qc`, `.qh`) and the map (`.map`) and BSP (`.bsp`) types, so
+  Finder names them.
+
+Every package registers those four file types, so the system offers the app under Open With. The app
+opens each in its project (`paths.open`, PRJ-1.6), as Zed does. Each system registers them its own
+way:
+
+- **macOS:** `CFBundleDocumentTypes` in the Info.plist. The app is the owner of QuakeC source and an
+  alternative for maps, BSPs and folders.
+- **Linux:** the MIME types of `packaging/linux/com.quakecstudio.QuakeCStudio.xml`, which the desktop
+  entry lists and passes as `%F`. The entry does not list `inode/directory`, which can make some
+  desktops use the app as their folder browser.
+- **Windows:** a ProgID in the MSI for each kind. The app is under each extension's Open With and the
+  default for none.
+
+How the files reach the app also differs:
+
+- **macOS** hands them to the running app through the app delegate.
+  `apps/desktop/src/open_documents.rs` adds that to winit's delegate, and is the app's one use of
+  `unsafe`.
+- **Windows and Linux** start the app with the files as its arguments. A launch with paths first
+  hands them to the copy already running, over the app's socket, and exits when that copy takes them.
+  Zed's launches do the same over a named pipe and a Unix socket.
+
+The Windows `quakec-studio.exe` carries the icon (`packaging/windows/quakec-studio.ico`, the SVG
+again) and its version information. `apps/desktop/build.rs` embeds both with winresource.
+
+The Flatpak's sandbox reaches:
+
+- the home directory: projects, and the folders of Steam, GOG and Heroic, their Flatpak clients'
+  under `~/.var/app` included;
+- `/mnt` and `/media`, read only;
+- the GPU, the display and sound;
+- the network, for the agent's providers;
+- the Secret Service (`org.freedesktop.secrets`), for the keychain.
 
 ## The install tests
 
-Before anything is published, each package is installed on a runner that never built the app
-and checked there with `quakec-ide doctor` (P4-18), which reports the games it finds, starts the
-preview host headless on a game and stops it over its bridge, and writes, reads back and
-deletes a keychain entry:
+Before anything is published, each package is installed on a runner that never built the app. It is
+checked there with `quakec-ide doctor` (P4-18), called the host check below. This does three things:
 
-- **macOS:** the package's signature is checked with `pkgutil --check-signature`, `spctl
-  --assess --type install` accepts it and its staple is validated; it installs with `sudo
-  installer -pkg ... -target /`; `spctl` assesses the app, its staple is validated, each of its
-  four executables is checked as signed with the hardened runtime, `/usr/local/bin/quakec-lsp`
-  links into the app, `quakec-ide` runs from the `PATH` for the host check, and the app's
-  window opens.
-- **Windows x64 and arm64:** the MSI installs with `msiexec /qn`, the install folder is on the
-  machine `PATH`, the host check runs, the app's window opens, and the portable zip's host
-  check runs too.
-- **Linux x86_64 and aarch64:** the deb installs with `apt` on Ubuntu 24.04 (host check, and the
-  window under Xvfb), the rpm with `dnf` in a Fedora 41 container (host check) once `rpm
-  --checksig` has checked its signature against the key packages.quakecstudio.com serves, and the
-  AppImage runs its host check. The Flatpak runs every check from inside its sandbox: a Steam
-  folder holding LibreQuake as Quake (`packaging/linux/steam`) is found, the host starts on it, and the keychain is
-  reached through gnome-keyring.
+- It reports the games it finds.
+- It starts the preview host headless on a game and stops it over its bridge.
+- It writes, reads back and deletes a keychain entry.
+
+What is checked on each system:
+
+- **macOS, before the install:** the package's signature is checked with
+  `pkgutil --check-signature`, `spctl --assess --type install` accepts it and its staple is
+  validated.
+- **macOS, after `sudo installer -pkg ... -target /`:**
+  - `spctl` assesses the app and its staple is validated.
+  - Each of its four executables is checked as signed with the hardened runtime.
+  - `/usr/local/bin/quakec-lsp` links into the app.
+  - `quakec-ide` runs from the `PATH` for the host check.
+  - The app's window opens.
+- **Windows x64 and arm64:**
+  - The MSI installs with `msiexec /qn`.
+  - The install folder is on the machine `PATH`.
+  - The host check runs, and the app's window opens.
+  - The portable zip's host check runs too.
+- **Linux x86_64 and aarch64:**
+  - The deb installs with `apt` on Ubuntu 24.04. The host check runs, and the window opens under
+    Xvfb.
+  - `rpm --checksig` checks the rpm's signature against the key packages.quakecstudio.com serves. The
+    rpm then installs with `dnf` in a Fedora 41 container, and the host check runs.
+  - The AppImage runs its host check.
+  - The Flatpak runs every check from inside its sandbox. A Steam folder holding LibreQuake as Quake
+    (`packaging/linux/steam`) is found, the host starts on it, and the keychain is reached through
+    gnome-keyring.
 
 The game is LibreQuake (`cargo xtask assets fetch`); Quake's data is never used in CI.
 
 ## The package managers
 
-A release, a tag with no `-`, is also published where a package manager finds it (P4-40). Three
-jobs of the release workflow do it, each after the GitHub release is made, so none names a file
-that cannot be downloaded yet. The first two also run in the dry run and for a pre-release,
-doing everything but the push.
+A release, which is a tag with no `-`, is also published where a package manager finds it (P4-40).
+Three jobs of the release workflow do it. Each runs after the GitHub release is made, so none names a
+file that cannot be downloaded yet. The first two also run in the dry run and for a pre-release,
+where they do everything but the push.
 
 | Where | Install | Job |
 | --- | --- | --- |
@@ -121,25 +173,32 @@ doing everything but the push.
 | The Homebrew tap [`quakecstudio/homebrew-tap`](https://github.com/quakecstudio/homebrew-tap) | `brew install --cask quakecstudio/tap/quakec-studio` | **Update the Homebrew tap** |
 | winget, through [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) | `winget install SmokeTurner.QuakeCStudio` | **Submit to winget** |
 
-**The package repository.** `packaging/linux/repository.sh` copies the release's debs and rpms
-into a checkout of `quakecstudio/packages`, the debs under the names Debian gives them
-(`quakec-studio_<version>_<architecture>.deb`), and writes the metadata again over every
-package the repository holds: `Packages` with `dpkg-scanpackages --multiversion`, `Release` with
-`apt-ftparchive`, signed as `InRelease` and `Release.gpg`, and each architecture's `repodata`
-with `createrepo_c`, its `repomd.xml` signed. It then checks every signature against
-`gpg/quakecstudio.asc`, the public key that repository publishes, so a key that is not the
-published one fails in the job and not on a user's machine. The job commits and pushes with a
-deploy key. A push made with a deploy key, unlike one made with `GITHUB_TOKEN`, starts that
-repository's own workflow, which copies it to the S3 bucket behind packages.quakecstudio.com.
-APT checks the signed metadata, so a deb carries no signature of its own; dnf checks both the
+**The package repository.** `packaging/linux/repository.sh` does these in order:
+
+1. It copies the release's debs and rpms into a checkout of `quakecstudio/packages`. The debs take
+   the names Debian gives them (`quakec-studio_<version>_<architecture>.deb`).
+2. It writes the metadata again over every package the repository holds:
+   - `Packages`, with `dpkg-scanpackages --multiversion`;
+   - `Release`, with `apt-ftparchive`, signed as `InRelease` and `Release.gpg`;
+   - each architecture's `repodata`, with `createrepo_c`, its `repomd.xml` signed.
+3. It checks every signature against `gpg/quakecstudio.asc`, the public key that repository
+   publishes. So a key that is not the published one fails in the job and not on a user's machine.
+
+The job commits and pushes with a deploy key. A push made with a deploy key, unlike one made with
+`GITHUB_TOKEN`, starts that repository's own workflow. That workflow copies the repository to the S3
+bucket behind packages.quakecstudio.com.
+
+APT checks the signed metadata, so a deb carries no signature of its own. dnf checks both the
 metadata and each rpm (`gpgcheck=1`, `repo_gpgcheck=1`), which is why the build signs the rpm.
 
-**The release feed.** The same job writes `latest.json` at the root of quakecstudio/packages,
-from `packaging/latest.json` with the release's version, and it is served as
-`https://packages.quakecstudio.com/latest.json`: the release's version and the address of its
-release page. It is what the app's update check reads (P4-19, [`privacy.md`](privacy.md)): Help,
-Check for Updates, and the background check once `updates.check = "daily"`. The app then shows
-how to update with what installed it, and installs nothing itself:
+**The release feed.** The same job writes `latest.json` at the root of quakecstudio/packages, from
+`packaging/latest.json` with the release's version. It is served as
+`https://packages.quakecstudio.com/latest.json`, and holds the release's version and the address of
+its release page.
+
+The app's update check reads the feed (P4-19, [`privacy.md`](privacy.md)). It runs from Help, Check
+for Updates, and in the background once `updates.check = "daily"`. The app then shows how to update
+with what installed it, and installs nothing itself:
 
 | Installed with | The app shows |
 | --- | --- |
@@ -149,35 +208,46 @@ how to update with what installed it, and installs nothing itself:
 | The rpm | `sudo dnf upgrade quakec-studio`, or `sudo yum upgrade quakec-studio` where there is no dnf |
 | The macOS package, the portable zip, the AppImage, the Flatpak bundle, or no package | Download, which opens the release page in the browser |
 
-A pre-release writes no feed, so no install is told of one, and a run for a tag older than the
-release the feed names leaves the feed as it is. The feed goes out with the debs and rpms,
-after the GitHub release is made, while the cask and the winget pull request go out in jobs of
-their own, so for a short while an install may be told of a release its package manager does
-not have yet.
+Two kinds of run write no new feed:
 
-**The Homebrew tap.** The cask is `packaging/homebrew/quakec-studio.rb`; the job fills in the
-version and the macOS package's SHA-256 from `SHA256SUMS`, checks the result with `ruby -c` and
-writes it to `Casks/quakec-studio.rb` in the tap. The cask installs the same signed and
-notarized `.pkg` the release publishes, so a change to what the package installs
-(`packaging/macos/`) is followed by a change to the cask's `uninstall` and `zap`.
+- a pre-release, so no install is told of one;
+- a run for a tag older than the release the feed names, which leaves the feed as it is.
 
-**winget.** The package is `SmokeTurner.QuakeCStudio`, as vouch is `SmokeTurner.Vouch`: its
-publisher is Smoke Turner, LLC, which signs the executables, is the MSI's `Manufacturer`
-(`packaging/windows/quakec-studio.wxs`), the publisher Windows lists the app under, and agrees
-to Microsoft's contributor license agreement. [komac](https://github.com/russellbanks/Komac),
-fetched by release and checked by
-SHA-256, brings the fork `quakecstudio/winget-pkgs` up to date, writes the manifests from the
-release's two MSIs, pushes them to the fork and opens a pull request against
-`microsoft/winget-pkgs`. The steps are those of vouch-sh/vouch's release workflow, which reached
-them over many releases: the manifests
-are written first, `ReleaseNotes` is taken out of them, since winget expects a field published
-once in every version after and komac cannot always fill it, every line is made to end with
-CRLF, which winget-pkgs requires, and only then are they submitted. Microsoft reviews and merges it in its own time, so the job's failure
-does not fail the release, and it has no dry run: nothing of it can run before the release's
-files are public. komac updates a package winget already lists. The first version is submitted
-by hand, once, by the account that owns `WINGET_TOKEN`, which agrees to Microsoft's contributor
-license agreement in a comment on that pull request, and until Microsoft merges it the job
-fails:
+The feed goes out with the debs and rpms, after the GitHub release is made. The cask and the winget
+pull request go out in jobs of their own. So for a short while an install may be told of a release
+its package manager does not have yet.
+
+**The Homebrew tap.** The cask is `packaging/homebrew/quakec-studio.rb`. The job fills in the version
+and the macOS package's SHA-256 from `SHA256SUMS`, checks the result with `ruby -c` and writes it to
+`Casks/quakec-studio.rb` in the tap. The cask installs the same signed and notarized `.pkg` the
+release publishes. So a change to what the package installs (`packaging/macos/`) is followed by a
+change to the cask's `uninstall` and `zap`.
+
+**winget.** The package is `SmokeTurner.QuakeCStudio`, as vouch is `SmokeTurner.Vouch`. Its publisher
+is Smoke Turner, LLC, which:
+
+- signs the executables;
+- is the MSI's `Manufacturer` (`packaging/windows/quakec-studio.wxs`), the publisher Windows lists
+  the app under;
+- agrees to Microsoft's contributor license agreement.
+
+The job uses [komac](https://github.com/russellbanks/Komac), fetched by release and checked by
+SHA-256. Its steps are those of vouch-sh/vouch's release workflow, which reached them over many
+releases:
+
+1. It brings the fork `quakecstudio/winget-pkgs` up to date.
+2. It writes the manifests from the release's two MSIs.
+3. It takes `ReleaseNotes` out of them. winget expects a field published once in every version after,
+   and komac cannot always fill it.
+4. It makes every line end with CRLF, which winget-pkgs requires.
+5. It pushes the manifests to the fork and opens a pull request against `microsoft/winget-pkgs`.
+
+Microsoft reviews and merges the pull request in its own time, so the job's failure does not fail the
+release. The job has no dry run, since nothing of it can run before the release's files are public.
+
+komac updates a package winget already lists. So the first version is submitted by hand, once, by the
+account that owns `WINGET_TOKEN`. That account agrees to Microsoft's contributor license agreement in
+a comment on that pull request. Until Microsoft merges it the job fails:
 
 ```bash
 komac new SmokeTurner.QuakeCStudio --version 2026.11.1 \
@@ -187,28 +257,29 @@ komac new SmokeTurner.QuakeCStudio --version 2026.11.1 \
 
 ### The publishing secrets
 
-Repository-level, like the signing secrets. [`quakecstudio/infra`](https://github.com/quakecstudio/infra)
-makes and sets each one (`environments/github/`); agents never handle their values.
+These secrets are repository-level, like the signing secrets.
+[`quakecstudio/infra`](https://github.com/quakecstudio/infra) makes and sets each one
+(`environments/github/`). Agents never handle their values.
 
 | Secret | What it is | Used by |
 | --- | --- | --- |
-| `GPG_PRIVATE_KEY` | The private key of packages.quakecstudio.com, armored; an Ed25519 key that infra's Terraform generates. Its public half is `gpg/quakecstudio.asc` in `quakecstudio/packages` | `sign-rpm.sh` in the reusable build, `repository.sh` |
+| `GPG_PRIVATE_KEY` | The private key of packages.quakecstudio.com, armored. It is an Ed25519 key that infra's Terraform generates. Its public half is `gpg/quakecstudio.asc` in `quakecstudio/packages` | `sign-rpm.sh` in the reusable build, `repository.sh` |
 | `GPG_PASSPHRASE` | Its passphrase | the same |
 | `PACKAGES_DEPLOY_KEY` | An SSH deploy key with write access to `quakecstudio/packages` alone | the checkout that pushes the repository |
 | `HOMEBREW_TAP_DEPLOY_KEY` | An SSH deploy key with write access to `quakecstudio/homebrew-tap` alone | the checkout that pushes the cask |
-| `WINGET_TOKEN` | A classic personal access token with the `public_repo` and `workflow` scopes, owned by `smoketurnerbot`, which has write access to the fork. It agrees to Microsoft's contributor license agreement on its first pull request, with the comment `@microsoft-github-policy-service agree company="Smoke Turner, LLC"`, as `vouch-bot` did on microsoft/winget-pkgs#366735. komac cannot open the pull request with a fine-grained token, and without `workflow` its `sync-fork` cannot move the fork past upstream commits that change a workflow, as vouch-sh/vouch's release found | `komac` |
+| `WINGET_TOKEN` | A classic personal access token with the `public_repo` and `workflow` scopes, owned by `smoketurnerbot`, which has write access to the fork.<br>`smoketurnerbot` agrees to Microsoft's contributor license agreement on its first pull request, with the comment `@microsoft-github-policy-service agree company="Smoke Turner, LLC"`, as `vouch-bot` did on microsoft/winget-pkgs#366735.<br>komac cannot open the pull request with a fine-grained token. Without `workflow` its `sync-fork` cannot move the fork past upstream commits that change a workflow, as vouch-sh/vouch's release found | `komac` |
 
-Replacing the GPG key means every user has to trust the new public key before their next
-install or update. The deploy keys and the GPG key do not expire; the token does when its
-owner sets it to.
+Replacing the GPG key means every user has to trust the new public key before their next install or
+update. The deploy keys and the GPG key do not expire. The token expires when its owner sets it to.
 
 ## The signing secrets
 
-The five Azure secrets and the ten `APPLE_*` ones are **repository-level**, by Justin's choice, so only a workflow that signs may reference them:
-`.github/workflows/release.yml` passes each, by name, to the reusable
-`.github/workflows/reusable-build.yml`, the one workflow that reads them. Agents never handle
-their values; the reusable workflow's first job checks each is set, and the two `GPG_*`
-[publishing secrets](#the-publishing-secrets) with them, and prints no value.
+The five Azure secrets and the ten `APPLE_*` ones are **repository-level**, by Justin's choice. So
+only a workflow that signs may reference them. `.github/workflows/release.yml` passes each, by name,
+to the reusable `.github/workflows/reusable-build.yml`, the one workflow that reads them.
+
+Agents never handle their values. The reusable workflow's first job checks that each is set, and the
+two `GPG_*` [publishing secrets](#the-publishing-secrets) with them. It prints no value.
 
 | Secret | What it is | Used by |
 | --- | --- | --- |
@@ -229,43 +300,83 @@ their values; the reusable workflow's first job checks each is set, and the two 
 | `CERTIFICATE_PROFILE` | The certificate profile that signs | `aas-sign`, `Azure/artifact-signing-action` |
 
 **Owner and renewal:** every credential is Justin's.
-- **Apple secrets:** `smoketurner/smoketurner-infra` makes and copies every `APPLE_*` secret
-  above (`environments/apple/`, then `environments/github/`). App Store Connect lets only the
-  Account Holder create a Developer ID certificate, so the root makes each certificate's private
-  key and CSR, the Account Holder uploads each CSR in Certificates, Identifiers & Profiles, and
-  the issued certificates go back in as Terraform variables. Both Developer ID certificates last
-  five years and are renewed the same way. The workflow imports Apple's Developer ID G2
-  intermediate beside them, fetched from apple.com and checked against its SHA-256; it is valid
-  to 2031-09-17. The notary key is an App Store Connect team API key with the Developer role; it
-  stays valid until revoked.
-- **Entra app registration:** `github-actions-release-signing`, which signs every Smoke Turner project as Smoke Turner, LLC through the `vouch-azure-prod` account's `vouch-prod` certificate profile. It uses federated credentials, not a secret, so nothing expires. `smoketurner/smoketurner-infra` manages this repository's credential (`environments/azure/code_signing.tf`) and copies the five Azure values into its secrets (`environments/github/main.tf`). The credential trusts exactly `repo:quakecstudio@343029298/editor@1420764495:workflow:release:ref_type:tag`, the subject GitHub issues under the organization's customized OIDC claims: `workflow` is the calling workflow's name, `release`, not the reusable one's, and `ref_type:tag` confines signing to tag runs. Renaming `release.yml`'s workflow, or signing from a branch, fails Azure's login with AADSTS700213, as the first run of the workflow then named Sign did from a branch ([#23](https://github.com/quakecstudio/editor/issues/23)). Such a failure goes to Justin; it is not worked around.
+
+**Apple secrets.** `smoketurner/smoketurner-infra` makes and copies every `APPLE_*` secret above
+(`environments/apple/`, then `environments/github/`). App Store Connect lets only the Account Holder
+create a Developer ID certificate, so a certificate is made in these steps:
+
+1. The root makes the certificate's private key and CSR.
+2. The Account Holder uploads the CSR in Certificates, Identifiers & Profiles.
+3. The issued certificate goes back in as a Terraform variable.
+
+Both Developer ID certificates last five years and are renewed the same way. The workflow imports
+Apple's Developer ID G2 intermediate beside them, fetched from apple.com and checked against its
+SHA-256. The intermediate is valid to 2031-09-17. The notary key is an App Store Connect team API key
+with the Developer role. It stays valid until revoked.
+
+**Entra app registration.** `github-actions-release-signing` signs every Smoke Turner project as
+Smoke Turner, LLC, through the `vouch-azure-prod` account's `vouch-prod` certificate profile. It uses
+federated credentials, not a secret, so nothing expires. `smoketurner/smoketurner-infra` manages this
+repository's credential (`environments/azure/code_signing.tf`) and copies the five Azure values into
+its secrets (`environments/github/main.tf`).
+
+The credential trusts exactly
+`repo:quakecstudio@343029298/editor@1420764495:workflow:release:ref_type:tag`. This is the subject
+GitHub issues under the organization's customized OIDC claims:
+
+- `workflow` is the calling workflow's name, `release`, not the reusable one's.
+- `ref_type:tag` confines signing to tag runs.
+
+Renaming `release.yml`'s workflow, or signing from a branch, fails Azure's login with AADSTS700213.
+The first run of the workflow then named Sign failed so from a branch
+([#23](https://github.com/quakecstudio/editor/issues/23)). Such a failure goes to Justin; it is not
+worked around.
 
 ## Signing
 
-On macOS the job checks every secret above is set, builds for Apple silicon
-(`aarch64-apple-darwin`) and lays out the app. It bundles each Developer ID certificate and key
-into a PKCS#12 file with the system's `/usr/bin/openssl` and imports both into `build.keychain`
-(made the default keychain, with `codesign` and `productsign` allowed to use the keys). It signs
-each executable and then the app with `/usr/bin/codesign --options runtime --timestamp`, the
-identity named by its SHA-1 fingerprint, and verifies it; stores the notary API key as the
-`notarytool-profile` keychain profile; and notarizes and staples the app itself, so it carries
-its ticket once installed and opens offline. It then makes the package with `package.sh pkg`,
-which refuses a payload holding AppleDouble `._` files, signs it with `productsign` as the
-Developer ID Installer identity, and notarizes and staples it. It always deletes the keychain. On Windows, a tag's run signs the four executables with `skeeto/aas-sign`, which exchanges
-the job's OIDC token for an Azure token itself, then checks each Authenticode signature before
-the zip and the MSI are made. `aas-sign` signs PE files only, so each MSI is then signed by
-Microsoft's `Azure/artifact-signing-action`, which signs through SignTool ("You can sign all
-file types that SignTool supports", the
-[Artifact Signing FAQ](https://learn.microsoft.com/azure/artifact-signing/faq)), after
-`azure/login` signs in to the Azure CLI over OIDC with the same app registration and no
-subscription (`allow-no-subscriptions`); the action uses that login and no other credential.
-The job checks the MSI's Authenticode signature before it is attested. That action runs on
-Windows x64 runners only, where both Windows jobs build, arm64 included.
+### On macOS
+
+The job does these in order:
+
+1. It checks every secret above is set, builds for Apple silicon (`aarch64-apple-darwin`) and lays
+   out the app.
+2. It bundles each Developer ID certificate and key into a PKCS#12 file with the system's
+   `/usr/bin/openssl`. It imports both into `build.keychain`, which is made the default keychain,
+   with `codesign` and `productsign` allowed to use the keys.
+3. It signs each executable and then the app with `/usr/bin/codesign --options runtime --timestamp`,
+   the identity named by its SHA-1 fingerprint, and verifies it.
+4. It stores the notary API key as the `notarytool-profile` keychain profile.
+5. It notarizes and staples the app itself, so the app carries its ticket once installed and opens
+   offline.
+6. It makes the package with `package.sh pkg`, which refuses a payload holding AppleDouble `._`
+   files.
+7. It signs the package with `productsign` as the Developer ID Installer identity, and notarizes and
+   staples it.
+
+It always deletes the keychain.
+
+### On Windows
+
+A tag's run does these in order:
+
+1. It signs the four executables with `skeeto/aas-sign`, which exchanges the job's OIDC token for an
+   Azure token itself.
+2. It checks each Authenticode signature. The zip and the MSI are made after that.
+3. `azure/login` signs in to the Azure CLI over OIDC with the same app registration and no
+   subscription (`allow-no-subscriptions`).
+4. Microsoft's `Azure/artifact-signing-action` signs each MSI, using that login and no other
+   credential. `aas-sign` signs PE files only, while this action signs through SignTool ("You can
+   sign all file types that SignTool supports", the
+   [Artifact Signing FAQ](https://learn.microsoft.com/azure/artifact-signing/faq)).
+5. It checks the MSI's Authenticode signature before the MSI is attested.
+
+The action of step 4 runs on Windows x64 runners only. Both Windows jobs build there, arm64 included.
 
 ## Checking an attestation
 
-Every package has a build provenance attestation from `actions/attest`, made in the job of
-`reusable-build.yml` that built it and signed with that workflow's OIDC identity. Check a downloaded package with:
+Every package has a build provenance attestation from `actions/attest`. It is made in the job of
+`reusable-build.yml` that built the package and signed with that workflow's OIDC identity. Check a
+downloaded package with:
 
 ```bash
 gh attestation verify quakec-studio-2026.11.1-windows-x64.msi --repo quakecstudio/editor \
