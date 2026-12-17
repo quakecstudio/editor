@@ -4,7 +4,7 @@
 - **Date:** 2026-12-17
 - **Rules:** [`.claude/rules/plain-writing.md`](../../.claude/rules/plain-writing.md)
 
-This audit covers every Markdown file that git tracks under `docs/`: 197 files. 167 were
+This audit covers every Markdown file that git tracks under `docs/`: 197 files. 168 were
 rewritten and 28 were already plain.
 
 ## The rules
@@ -126,7 +126,7 @@ rules hold for any of them when the text is next changed.
 | [`keymap.md`](../keymap.md) | rewritten at its source: the command descriptions in `crates/` |
 | [`layers.md`](../layers.md) | rewritten |
 | [`map-editor.md`](../map-editor.md) | rewritten |
-| [`mcp.md`](../mcp.md) | not yet done |
+| [`mcp.md`](../mcp.md) | rewritten |
 | [`perf-budgets.md`](../perf-budgets.md) | rewritten |
 | [`play-tests/2026-12-14.md`](../play-tests/2026-12-14.md) | rewritten |
 | [`play-tests/2026-12-15.md`](../play-tests/2026-12-15.md) | rewritten |
