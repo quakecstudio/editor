@@ -317,7 +317,8 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
 }
 
 // spec BOT-4.10: a walker that stands clear of a plat at its top is not stuck for four seconds, and
-// is after them when the plat stays; one that cannot leave the trigger is stuck as anywhere
+// is after them when the plat stays, its route chosen afresh meanwhile or not; one that cannot leave
+// the trigger is stuck as anywhere
 #[test]
 fn a_walk_gives_up_on_a_plat_that_stays_up() {
     let graph = plat_graph();
@@ -330,20 +331,33 @@ fn a_walk_gives_up_on_a_plat_that_stays_up() {
         ..body(3, [0.0; 3])
     };
     let (rim, on_top) = ([88.0, 0.0, 152.0], [50.0, 0.0, 152.0]);
-    let stuck_at = |at: [f32; 3], rises_until: f64| {
-        let mut walk = Walk::new(vec![[120.0, 0.0, 152.0], rim, [40.0, 0.0, 8.0]]);
+    let route = vec![[120.0, 0.0, 152.0], rim, [40.0, 0.0, 8.0]];
+    // `chosen` is how many half seconds pass before the route is chosen afresh.
+    let stuck_at = |at: [f32; 3], rises_until: f64, chosen: u32| {
+        let mut walk = Walk::new(route.clone());
         let me = body(2, at);
         walk.advance(&body(2, [120.0, 0.0, 152.0]));
         walk.advance(&body(2, rim));
-        (0_u32..40).map(|half| f64::from(half) / 2.0).find(|&time| {
+        (0_u32..40).find_map(|half| {
+            let time = f64::from(half) / 2.0;
+            if half % chosen == chosen - 1 {
+                walk.follow(vec![rim, [40.0, 0.0, 8.0]], time);
+                walk.advance(&me);
+            }
             let speed = if time < rises_until { 150.0 } else { 0.0 };
             walk.watch_lifts(&graph, &[me.clone(), plat(speed)], &me);
-            walk.progress(time, &me) == Progress::Stuck
+            (walk.progress(time, &me) == Progress::Stuck).then_some(time)
         })
     };
-    assert_eq!(stuck_at(rim, 0.0), Some(5.5), "two past its last check");
-    assert_eq!(stuck_at(rim, 3.0), Some(8.5), "its way up is not counted");
-    assert_eq!(stuck_at(on_top, 0.0), Some(4.0), "held in the trigger");
+    assert_eq!(stuck_at(rim, 0.0, 99), Some(5.5), "two past its last check");
+    assert_eq!(
+        stuck_at(rim, 3.0, 99),
+        Some(8.5),
+        "its way up is not counted"
+    );
+    assert_eq!(stuck_at(rim, 0.0, 8), Some(5.5), "a bot's choice");
+    assert_eq!(stuck_at(rim, 0.0, 1), Some(5.5), "a chasing bot's choice");
+    assert_eq!(stuck_at(on_top, 0.0, 99), Some(4.0), "held in the trigger");
 }
 
 // spec BOT-4.8: a walk asked for again once a plat it called has had its time to come down calls

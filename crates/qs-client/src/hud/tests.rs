@@ -640,4 +640,11 @@ fn the_reading_names_the_weapons_held() {
     assert_eq!(rogue.reading().weapons, ["nailgun"]);
     rogue.stats[stat::ACTIVEWEAPON] = 4096;
     assert_eq!(rogue.reading().weapons, ["nailgun", "r_lava"]);
+    let mut both = Bar {
+        game: MissionPacks::HipnoticRogue,
+        items: 1 << 7,
+        ..Bar::default()
+    };
+    both.stats[stat::ACTIVEWEAPON] = 1 << 7;
+    assert_eq!(both.reading().weapons, ["mjolnir"]);
 }

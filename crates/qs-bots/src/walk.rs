@@ -118,8 +118,19 @@ const PLAT_REST: f64 = 4.0;
 struct Hold {
     /// Its sides, west and east then south and north.
     sides: [[f32; 2]; 2],
+    /// The plat's number.
+    number: usize,
     /// Whether the plat is still on its way up.
     plat: HeldPlat,
+}
+
+/// A walker's wait for a plat that stays at its top (BOT-4.10).
+#[derive(Clone, Copy, Debug)]
+struct Wait {
+    /// The plat's number.
+    number: usize,
+    /// When it began.
+    since: f64,
 }
 
 /// What the plat a walker waits for does (BOT-4.10).
@@ -292,8 +303,9 @@ pub struct Walk {
     coming: Vec<[f32; 3]>,
     /// Where it may not stand, for a plat that is up under its next place to go down (BOT-4.10).
     hold: Option<Hold>,
-    /// When it began to wait clear of a plat at its top (BOT-4.10).
-    waiting: Option<f64>,
+    /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
+    /// plat moves.
+    waiting: Option<Wait>,
 }
 
 impl Default for Walk {
@@ -335,7 +347,6 @@ impl Walk {
     pub fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
         self.route = route;
         self.next = 0;
-        self.waiting = None;
         self.keep_call(time);
         self.held = match self.held {
             Held::Nothing
@@ -394,6 +405,11 @@ impl Walk {
     /// down, and passes the place once it stands there.
     fn watch_descent(&mut self, bodies: &[Body], me: &Body) {
         let held = self.hold.take();
+        self.waiting = self.waiting.filter(|wait| {
+            bodies
+                .iter()
+                .any(|body| body.number == wait.number && body.velocity[2] == 0.0)
+        });
         let at = standing(me);
         let Some(place) = self.next_place() else {
             return;
@@ -428,6 +444,7 @@ impl Walk {
                 [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
                 [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
             ],
+            number: plat.number,
             plat: if plat.velocity[2] > 0.0 {
                 HeldPlat::Rising
             } else {
@@ -634,19 +651,23 @@ impl Walk {
     /// Whether `me` stands clear of a plat that is to go down (BOT-4.10): one on its way up, or
     /// one at its top for [`PLAT_REST`] at most.
     fn waits_at_top(&mut self, time: f64, me: &Body) -> bool {
-        let Some(hold) = self.hold else {
-            self.waiting = None;
+        let Some(hold) = self.hold.filter(|hold| hold.is_out(standing(me))) else {
             return false;
         };
-        if !hold.is_out(standing(me)) {
-            return false;
-        }
         match hold.plat {
-            HeldPlat::Rising => {
-                self.waiting = None;
-                true
+            HeldPlat::Rising => true,
+            HeldPlat::AtTop => {
+                let began = Wait {
+                    number: hold.number,
+                    since: time,
+                };
+                let wait = self
+                    .waiting
+                    .filter(|wait| wait.number == hold.number)
+                    .unwrap_or(began);
+                self.waiting = Some(wait);
+                time - wait.since < PLAT_REST
             }
-            HeldPlat::AtTop => time - *self.waiting.get_or_insert(time) < PLAT_REST,
         }
     }
 

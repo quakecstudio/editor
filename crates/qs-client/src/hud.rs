@@ -756,7 +756,7 @@ impl HudInput<'_> {
                 }
             }
         }
-        if rogue {
+        if rogue && active >= RIT_LAVA_NAILGUN {
             // HUD-5.1: the row draws a powered-up weapon only while it is the active one.
             weapons.extend(pack);
         }
