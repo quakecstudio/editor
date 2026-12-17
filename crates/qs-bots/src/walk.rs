@@ -1273,7 +1273,7 @@ impl Fall {
             time,
             over: past + speed * time - floor,
             line: way_y.atan2(way_x).to_degrees(),
-            brake: (me.motion.braking(RUN) * BRAKE_TIME).min(speed + AIR_SPEED),
+            brake: (me.motion.braking(RUN) * BRAKE_TIME).min((speed + AIR_SPEED).max(0.0)),
         })
     }
 
@@ -1347,12 +1347,12 @@ fn is_past(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
     way_to(from, to).is_some_and(|[way_x, way_y]| (x - to[0]) * way_x + (y - to[1]) * way_y > 0.0)
 }
 
-/// Whether `me` running off the edge at `from` at [`LEAP_SPEED`] comes across to `to`'s place in the
+/// Whether `me` running off the edge at `from` at [`LEAP_SPEED`], or as fast as it runs, comes across to `to`'s place in the
 /// time it falls to `to`'s height (BOT-4.8): a drop, not a gap to jump.
 fn run_off(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
     let (across, up) = apart(from, to);
     let fall = (-up).max(0.0);
-    across <= LEAP_SPEED * (fall * 2.0 / me.motion.gravity).sqrt()
+    across <= LEAP_SPEED.min(me.motion.run_speed(RUN)) * (fall * 2.0 / me.motion.gravity).sqrt()
 }
 
 /// Whether `at` is past `to` along a leap from `from` across a gap, more than [`GAP`] long, and

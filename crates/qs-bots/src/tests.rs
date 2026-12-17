@@ -2563,8 +2563,8 @@ fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
             ..body(2, [0.0, 0.0, 24.0])
         };
         let mut walk = Walk::new(vec![[100.0, 0.0, 24.0]]);
-        assert_eq!(walk.progress(10.0, &me), Progress::Moving, "noted");
-        walk.progress(10.0 + time, &me)
+        assert_eq!(walk.progress(100.0, &me), Progress::Moving, "noted");
+        walk.progress(100.0 + time, &me)
     };
     assert_eq!(at(800.0, ground, 0.0, 2.1), Progress::Stuck);
     assert_eq!(at(800.0, 0.0, 1.0, 2.1), Progress::Stuck, "in water");
@@ -2572,6 +2572,39 @@ fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
     assert_eq!(at(800.0, 0.0, 0.0, 2.7), Progress::Stuck);
     assert_eq!(at(100.0, 0.0, 0.0, 7.3), Progress::Moving);
     assert_eq!(at(100.0, 0.0, 0.0, 7.5), Progress::Stuck);
+    for floating in [1.0, 0.0, -100.0] {
+        assert_eq!(at(floating, 0.0, 0.0, 11.9), Progress::Moving, "{floating}");
+        assert_eq!(at(floating, 0.0, 0.0, 12.1), Progress::Stuck, "{floating}");
+    }
+}
+
+// spec BOT-4.16: a bot whose top speed is 100 falls 100 in half a second, so it leaps to a far side
+// so far below and 80 across, and runs off to one 48 across; at 320 it runs off to both
+#[test]
+fn a_slow_bot_leaps_where_a_fast_one_runs_off() {
+    let leaps = |max_speed: f32, across: f32| {
+        let me = Body {
+            velocity: [max_speed, 0.0, 0.0],
+            motion: Motion {
+                max_speed,
+                ..Motion::DECLARED
+            },
+            ..body(2, [0.0, 0.0, 24.0])
+        };
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, -76.0]]);
+        walk.advance(&me);
+        matches!(
+            walk.stride(&me),
+            Some(Stride::Run {
+                leap: Leap::Jump,
+                ..
+            })
+        )
+    };
+    assert!(leaps(100.0, 80.0));
+    assert!(!leaps(100.0, 48.0));
+    assert!(!leaps(320.0, 80.0));
+    assert!(!leaps(320.0, 48.0));
 }
 
 // spec BOT-4.17: on the ground far past the place of a leap, a bot has come to each place its route

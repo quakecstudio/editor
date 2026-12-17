@@ -575,7 +575,9 @@ opens them.
     second, on the ground (BOT-4.14) and in the air. In the air a walker does not go back faster than
     30 (PHYS-9.4). So it counts on no more than what leaves it going back at 30 when it judges, as
     BOT-4.8 has it, whether it may run back later.
-  - A standing jump is in the air for twice 270 over the gravity, the 0.675 seconds of BOT-4.8.
+  - A standing jump is in the air for twice 270 over the gravity, the 0.675 seconds of BOT-4.8. It is
+    taken to last 10 seconds at most, and 10 where the gravity is 0 or less.
+  - A walker whose top speed is below 200 runs off an edge (BOT-4.8) at that speed and not at 200.
 - **BOT-4.17** A leap may carry a walker far past where the leap's place is, as under a weak gravity.
   On the ground past the leap's place, the walker has come to each next place of its route that
   holds all of these, and does not turn back for it:

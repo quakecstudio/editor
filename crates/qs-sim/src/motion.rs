@@ -16,6 +16,9 @@ pub const STEP_HEIGHT: f32 = 18.0;
 /// How fast a jump takes a player up (`client.qc`: `self.velocity_z = self.velocity_z + 270;`,
 /// QW-10.7).
 pub const JUMP_SPEED: f32 = 270.0;
+/// The longest a jump is taken to be in the air, in seconds (BOT-4.16): a standing jump's time at a
+/// gravity of 54.
+const LONGEST_JUMP: f32 = 10.0;
 /// Half the width of a player's box (`VEC_HULL_MAX`).
 pub const PLAYER_HALF_WIDTH: f32 = HULL1.1[0];
 /// How far a player's box reaches below its origin, which stands so far above the floor
@@ -53,10 +56,15 @@ impl Motion {
         asked.min(self.max_speed)
     }
 
-    /// How long a standing jump is in the air, in seconds.
+    /// How long a standing jump is in the air, in seconds: [`LONGEST_JUMP`] at most, and that where
+    /// the gravity brings no one down.
     #[must_use]
     pub const fn jump_time(&self) -> f32 {
-        2.0 * JUMP_SPEED / self.gravity
+        if self.gravity > 0.0 {
+            (2.0 * JUMP_SPEED / self.gravity).min(LONGEST_JUMP)
+        } else {
+            LONGEST_JUMP
+        }
     }
 
     /// What a player that asks to run at `asked` against its speed takes off it in a second, on the
