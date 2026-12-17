@@ -21,7 +21,8 @@
 //! What opens what is id's QuakeC (`doors.qc`, `buttons.qc`, `triggers.qc`, `items.qc`, at
 //! id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73, `qcc/v101qc/`):
 //!
-//! - a door opens to a player with its key (`DOOR_SILVER_KEY` 16, `DOOR_GOLD_KEY` 8); one with
+//! - a door opens to a player with its key (`DOOR_SILVER_KEY` 16, `DOOR_GOLD_KEY` 8), or in a Hexen
+//!   II map its puzzle pieces, and what its keys mean is that game's (`Rules`, BOT-2.17); one with
 //!   a `targetname` once something fires it; one with `health` once a player sees it, to shoot
 //!   it; any other when touched. Doors that touch are linked and open together (`LinkDoors`),
 //!   unless `DOOR_DONT_LINK` (4). An open door is solid where it opened to, `lip` short of its
@@ -65,16 +66,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use qs_bsp::Bsp;
+use qs_bsp::{Bsp, BspFormat};
 use qs_map::{Entity, MapFile};
 use qs_sim::collision::{CONTENTS_SOLID, Hull, HullSet, Trace, recursive_hull_check};
-use qs_sim::spawn::{Deathmatch, Inhibit};
+use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod graph;
+mod locks;
 mod new_plat;
 pub use graph::{Avoid, Graph, Place, Route, Wading};
+use locks::{Lock, Rules};
 use new_plat::NewPlat;
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
@@ -184,6 +187,8 @@ const EYE: f32 = 22.0;
 /// How far `PlaceItem` raises an item before dropping it, and how far `droptofloor` drops it
 /// (`items.qc`, `self.origin_z = self.origin_z + 6`; `PF_droptofloor`, 256).
 const ITEM_LIFT: f32 = 6.0;
+/// The `spawnflags` of a `puzzle_piece` that floats where `PlaceItem` raised it.
+const PIECE_FLOATS: u32 = 2;
 const ITEM_DROP: f32 = 256.0;
 /// How far `SV_LinkEdict` grows an item's box across, "to make items easier to pick up", and
 /// how high an item's box is (`items.qc`, `setsize`).
@@ -205,6 +210,10 @@ const DESTINATION_LIFT: f32 = 27.0;
 /// How far across, each way, the ground under a place still bears the player: a walker comes
 /// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
 const FOOTING: f32 = 8.0;
+/// How far up a plane's normal points, past which the engine takes it for ground (PHYS-7.2).
+const FLOOR_NORMAL: f32 = 0.7;
+/// The most paces a player is followed slipping down: 2048 units across.
+const MOST_SLIPS: usize = 128;
 /// The farthest a move that is no leap goes across: two paces are 32, a diagonal one 22.6.
 const LEAP_LEAST: f32 = 40.0;
 /// How many times a fall's last fine step is halved to find the floor: to a 64th of a unit.
@@ -218,9 +227,6 @@ const DRAWN_HULL: usize = 0;
 /// `spawnflags` of a door (`doors.qc`).
 const DOOR_START_OPEN: u32 = 1;
 const DOOR_DONT_LINK: u32 = 4;
-const DOOR_GOLD_KEY: u32 = 8;
-const DOOR_SILVER_KEY: u32 = 16;
-const DOOR_TOGGLE: u32 = 32;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
 const SECRET_YES_SHOOT: u32 = 16;
 /// `spawnflags` of a `func_togglewall` that blocks nothing until it is fired (`hip_part.qc`,
@@ -231,8 +237,6 @@ const NOTOUCH: u32 = 1;
 /// The `angle` of an entity that moves up, and of one that moves down (`SetMovedir`).
 const UP_ANGLE: f32 = -1.0;
 const DOWN_ANGLE: f32 = -2.0;
-/// How much of a door's size it keeps in its frame when open, when it has no `lip` (`doors.qc`).
-const DOOR_LIP: f32 = 8.0;
 /// Where a door is from where it is drawn before it opens: there.
 const NOT_MOVED: [f32; 3] = [0.0, 0.0, 0.0];
 /// The keys a mod's entity names more targets by, which its `SUB_UseTargets` or its buttons fire as
@@ -871,7 +875,7 @@ impl Teleport {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Sought {
-    /// A key (`item_key1`, `item_key2`).
+    /// A key (`item_key1`, `item_key2`), or a Hexen II `puzzle_piece`.
     Key,
     /// A weapon (`weapon_*`).
     Weapon,
@@ -942,6 +946,8 @@ struct Explored {
     moves: Vec<(u32, u32)>,
     /// Those of them that are leaps (`Ground::leaps`).
     leapt: HashSet<(u32, u32)>,
+    /// Where the player comes to the teleporter that makes the move, for those that one does.
+    sent: HashMap<(u32, u32), [f32; 3]>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1023,38 +1029,6 @@ impl Read<'_> {
         self.float(b"wait").is_some_and(|wait| wait < 0.0)
     }
 
-    /// Whether what has the `targetname` `name` is fired once in a game at most (BOT-2.10): the one
-    /// entity of `all` that targets it fires once, or is a `trigger_relay` that is itself fired
-    /// once.
-    fn fired_once(name: &str, all: &[Read<'_>]) -> bool {
-        let mut name = name.to_owned();
-        // A ring of relays comes to no other end.
-        for _ in all {
-            let mut firers = all
-                .iter()
-                .filter(|r| r.targets().any(|target| target == name));
-            let (Some(firer), None) = (firers.next(), firers.next()) else {
-                return false;
-            };
-            match firer.classname.as_str() {
-                "trigger_counter" | "trigger_once" | "trigger_secret" => return true,
-                "func_button" | "trigger_multiple" => return firer.waits_forever(),
-                "func_door" => {
-                    let toggles = firer.number(b"spawnflags") & DOOR_TOGGLE != 0;
-                    return firer.waits_forever() && !toggles;
-                }
-                "trigger_relay" => {
-                    let Some(next) = firer.text(b"targetname") else {
-                        return false;
-                    };
-                    name = next;
-                }
-                class => return class.starts_with("monster_"),
-            }
-        }
-        false
-    }
-
     /// Whether a key holds a number other than 0, as QuakeC's `if (self.health)` reads it.
     fn set(&self, key: &[u8]) -> bool {
         self.text(key)
@@ -1083,7 +1057,7 @@ enum Class {
 impl Class {
     /// id's classes whose effect on a player the check follows, or which have none: decoration,
     /// sound, light, monsters, paths and the like.
-    const KNOWN: [&'static str; 33] = [
+    const KNOWN: [&'static str; 34] = [
         "worldspawn",
         "air_bubbles",
         "event_lightning",
@@ -1104,6 +1078,7 @@ impl Class {
         "misc_noisemaker",
         "noclass",
         "path_corner",
+        "puzzle_piece",
         "trigger_changelevel",
         "trigger_counter",
         "trigger_hurt",
@@ -1232,6 +1207,8 @@ pub struct Ground<'a> {
     /// What each entity not judged that names a `target` or a `killtarget` fires, as though it
     /// fired once a player sees it; kept apart until [`Ground::fire_unjudged`].
     unjudged_firings: Vec<Firing>,
+    /// What opens to a player that holds all it needs (BOT-2.17).
+    locks: Vec<Lock>,
 }
 
 impl<'a> Ground<'a> {
@@ -1270,21 +1247,25 @@ impl<'a> Ground<'a> {
     }
 
     /// The ground of `bsp`, from its entity lump as a single player game at `skill` spawns it,
-    /// for a player with `moves`.
+    /// for a player with `moves`: in a Hexen II map, the Paladin.
     ///
     /// # Errors
     ///
     /// [`PlayError::Lump`] when the lump does not parse and [`PlayError::NoWorld`] for a BSP
     /// with no models.
     pub fn new(bsp: &'a Bsp<'a>, moves: Moves, skill: Skill) -> Result<Self, PlayError> {
-        Self::in_game(
-            bsp,
-            moves,
-            Inhibit::Quake {
+        let skill = skill.level();
+        let inhibit = match bsp.format {
+            BspFormat::Quake => Inhibit::Quake {
                 deathmatch: Deathmatch::Off,
-                skill: skill.level(),
+                skill,
             },
-        )
+            BspFormat::Hexen2 => Inhibit::Hexen2 {
+                play: Hexen2Play::Single(PlayerClass::PALADIN),
+                skill,
+            },
+        };
+        Self::in_game(bsp, moves, inhibit)
     }
 
     /// The ground of `bsp` as a game that frees the entities `inhibit` names spawns it, for a
@@ -1348,7 +1329,9 @@ impl<'a> Ground<'a> {
             wanted: Vec::new(),
             unjudged: Vec::new(),
             unjudged_firings: Vec::new(),
+            locks: Vec::new(),
         };
+        let rules = Rules::of(inhibit);
         // The doors, linked, each group a bit, and the names that fire them.
         let mut chains = Chains::default();
         let doors: Vec<(usize, Volume, u32)> = read
@@ -1362,29 +1345,34 @@ impl<'a> Ground<'a> {
             .collect();
         let groups = linked_doors(&doors);
         let mut bits: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut keyed: Vec<(u32, usize)> = Vec::new();
+        // The bit of each key or puzzle piece something needs, before the doors' bits, and what each
+        // locked door or trigger needs.
+        let needed: BTreeSet<String> = read.iter().flat_map(|r| rules.needs(r)).collect();
+        let pieces: BTreeMap<String, usize> =
+            (0..).zip(needed).map(|(n, name)| (name, n)).collect();
+        let mut locked: Vec<(Held, Vec<Event>)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
         // The doors a player opens by coming to them, by their places in the lump.
         let mut touched: BTreeSet<usize> = BTreeSet::new();
         // The groups a player opens by a key or a shot, as often as it likes.
         let mut shut_again: BTreeSet<usize> = BTreeSet::new();
-        for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
+        for (&(at, volume, _), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
-            let key = flags & (DOOR_GOLD_KEY | DOOR_SILVER_KEY);
+            let needs = Held::all(&rules.needs(r), &pieces);
             let targetname = r.text(b"targetname");
             let health = r.set(b"health");
-            if key == 0 && targetname.is_none() && !health {
+            if needs.is_none() && targetname.is_none() && !rules.shot_open(r) {
                 continue;
             }
             closed.insert(group);
-            if key != 0 || health {
+            if needs.is_some() || health {
                 shut_again.insert(group);
             }
-            let next = bits.len();
+            let next = pieces.len().saturating_add(bits.len());
             let bit = *bits.entry(group).or_insert(next);
-            if key != 0 {
-                keyed.push((key, bit));
+            if let Some(needs) = needs {
+                locked.push((needs, vec![Event::Door(bit)]));
             }
             if let Some(name) = targetname {
                 chains.link(Event::Kill(name.clone()), Event::Door(bit));
@@ -1398,24 +1386,12 @@ impl<'a> Ground<'a> {
         }
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
-            // `pos2 = pos1 + movedir*(fabs(movedir*size) - lip)`.
-            let offset = r.movedir().unwrap_or_else(|| {
-                let way = movedir(r.angles());
-                let size = [0, 1, 2].map(|axis| {
-                    volume.max.get(axis).unwrap_or(&0.0) - volume.min.get(axis).unwrap_or(&0.0)
-                });
-                let along = (way[0] * size[0] + way[1] * size[1] + way[2] * size[2]).abs();
-                let lip = r
-                    .float(b"lip")
-                    .filter(|lip| *lip != 0.0)
-                    .unwrap_or(DOOR_LIP);
-                way.map(|w| w * (along - lip))
-            });
-            let open = Open::By(offset);
+            let offset = rules.opens_by(r, volume);
+            let open = offset.map_or(Open::Gone, Open::By);
             // `if (!self.wait) self.wait = 3`, and `if (self.items) self.wait = -1`.
             // A toggle door is moved back by its next firing, so it is either place, unless there
             // is none.
-            let stays = if flags & DOOR_TOGGLE != 0 {
+            let stays = if rules.toggles(flags) {
                 let mut named = doors
                     .iter()
                     .zip(&groups)
@@ -1423,13 +1399,13 @@ impl<'a> Ground<'a> {
                     .filter_map(|(&(at, ..), _)| read.get(at)?.text(b"targetname"));
                 match (named.next(), named.next()) {
                     (Some(name), None)
-                        if !shut_again.contains(&group) && Read::fired_once(&name, &read) =>
+                        if !shut_again.contains(&group) && rules.fired_once(&name, &read) =>
                     {
                         Stays::Open
                     }
                     (Some(_) | None, _) => Stays::Returns,
                 }
-            } else if flags & (DOOR_GOLD_KEY | DOOR_SILVER_KEY) != 0 || r.waits_forever() {
+            } else if !rules.needs(r).is_empty() || r.waits_forever() {
                 Stays::Open
             } else {
                 Stays::Returns
@@ -1448,7 +1424,7 @@ impl<'a> Ground<'a> {
             };
             // A door that moves up or down carries a player standing on it, as a lift does:
             // from the lower of its tops to the higher, once whatever opens it has.
-            if let [0.0, 0.0, up] = offset
+            if let Some([0.0, 0.0, up]) = offset
                 && up != 0.0
             {
                 let drawn = volume.max[2] - SPREAD;
@@ -1489,7 +1465,7 @@ impl<'a> Ground<'a> {
                 chains.link(Event::Door(bit), event);
             }
         }
-        let mut next_bit = bits.len();
+        let mut next_bit = pieces.len().saturating_add(bits.len());
         for r in &read {
             if r.classname != "func_door_secret" {
                 continue;
@@ -1535,7 +1511,31 @@ impl<'a> Ground<'a> {
         ];
         // The names something fires (`target`), as against only removes (`killtarget`).
         let targeted: BTreeSet<String> = read.iter().flat_map(Read::targets).collect();
-        for r in &read {
+        // What each trigger that needs a piece is held by once a player touches it: it fires to a
+        // player that has the piece too. One that something else fires is not followed there: in
+        // Raven's 1.11 it then looks for the piece on what fired it, and in the mission pack on no
+        // one.
+        let mut tried: BTreeMap<usize, Held> = BTreeMap::new();
+        for r in read.iter().filter(|r| r.classname != "func_door") {
+            let Some(needs) = Held::all(&rules.needs(r), &pieces) else {
+                continue;
+            };
+            let is_fired = r
+                .text(b"targetname")
+                .is_some_and(|name| targeted.contains(&name));
+            if is_fired || next_bit >= MOST_DOORS {
+                ground.unjudged.push((r.place, r.classname.clone()));
+            }
+            if next_bit >= MOST_DOORS {
+                tried.insert(r.place, Held::default());
+                continue;
+            }
+            let bit = Held::door(next_bit);
+            tried.insert(r.place, bit);
+            locked.push((needs.with(bit), r.fired()));
+            next_bit = next_bit.saturating_add(1);
+        }
+        for r in read.iter().filter(|r| !tried.contains_key(&r.place)) {
             // A monster whose `targetname` something fires comes to the player then, out of a
             // closet or teleported in, and is taken to be killed, so its death fires its
             // targets.
@@ -1753,7 +1753,19 @@ impl<'a> Ground<'a> {
                 _ => {}
             }
         }
-        let fires = |r: &Read<'_>| chains.opens(r.fired());
+        ground.locks = locked
+            .into_iter()
+            .map(|(needs, events)| Lock {
+                needs,
+                opens: chains.opens(events),
+            })
+            .collect();
+        let fires = |r: &Read<'_>| {
+            tried
+                .get(&r.place)
+                .copied()
+                .unwrap_or_else(|| chains.opens(r.fired()))
+        };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, [f32; 3]> = read
             .iter()
@@ -1873,22 +1885,18 @@ impl<'a> Ground<'a> {
                         });
                     }
                 }
-                _ if class.starts_with("item_") || class.starts_with("weapon_") => {
+                _ if class.starts_with("item_")
+                    || class.starts_with("weapon_")
+                    || class == "puzzle_piece" =>
+                {
                     let kind = match class {
-                        "item_key1" | "item_key2" => Sought::Key,
+                        "item_key1" | "item_key2" | "puzzle_piece" => Sought::Key,
                         _ if class.starts_with("weapon_") => Sought::Weapon,
                         _ => Sought::Item,
                     };
-                    let key = match class {
-                        "item_key1" => DOOR_SILVER_KEY,
-                        "item_key2" => DOOR_GOLD_KEY,
-                        _ => 0,
-                    };
-                    let opened = keyed
-                        .iter()
-                        .filter(|(needs, _)| needs & key != 0)
-                        .map(|&(_, bit)| Event::Door(bit));
-                    let opens = chains.opens(opened.chain(r.fired()));
+                    // A key or a piece nothing needs has no bit.
+                    let piece = rules.gives(r).and_then(|name| pieces.get(&name).copied());
+                    let opens = fires(r).with(piece.map_or_default(Held::door));
                     // A key, a sigil or an artifact's box reaches 24 below its origin, as the
                     // player's does; any other item's sits on its origin (`items.qc`).
                     let below = if class.starts_with("item_key")
@@ -1912,8 +1920,14 @@ impl<'a> Ground<'a> {
                     );
                     let across = if corner { HALF } else { 0.0 };
                     let [ox, oy, oz] = r.origin();
+                    let middle =
+                        if class == "puzzle_piece" && r.number(b"spawnflags") & PIECE_FLOATS != 0 {
+                            Some([ox, oy, oz + ITEM_LIFT])
+                        } else {
+                            ground.dropped([ox + across, oy + across, oz], below)
+                        };
                     // The game removes an item with no floor in reach.
-                    let Some(middle) = ground.dropped([ox + across, oy + across, oz], below) else {
+                    let Some(middle) = middle else {
                         continue;
                     };
                     let at = Where::Item {
@@ -2197,14 +2211,44 @@ impl<'a> Ground<'a> {
             .unwrap_or(at)
     }
 
-    /// The way a player standing at `at` slips off the edge of a ledge, if any: the first of
-    /// the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
+    /// The ways a player that comes down at `at` may slip from there, none when it stands: down a
+    /// floor too steep to stand on (`Ground::slopes_toward`), or off the edge of a ledge, the first
+    /// of the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
     /// it within a step down, as on a slope, and it meets no wall. A walker comes near a place
     /// and not onto it, so a ledge the box overhangs by less than that does not bear it.
-    fn slips_toward(&self, held: Held, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+    fn slips_toward(&self, held: Held, at @ [x, y, z]: [f32; 3]) -> Vec<[f32; 2]> {
+        let down = self.slopes_toward(at);
+        if !down.is_empty() {
+            return down;
+        }
         [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
             .into_iter()
             .find(|[dx, dy]| !self.blocked(held, [x + dx * FOOTING, y + dy * FOOTING, z - CLIMB]))
+            .into_iter()
+            .collect()
+    }
+
+    /// The ways along the axes the world's floor under `at` falls, the steeper first, when it is too
+    /// steep to stand on, else none: its plane's normal is not above [`FLOOR_NORMAL`] up, so the
+    /// engine has no ground there (PHYS-7.2) and the player slides down it, and has nothing to jump
+    /// from (BOT-2.16).
+    fn slopes_toward(&self, at @ [x, y, z]: [f32; 3]) -> Vec<[f32; 2]> {
+        let Some((hull, head)) = self.hull(PLAYER_HULL, 0) else {
+            return Vec::new();
+        };
+        let under = [x, y, z - FINE];
+        let mut trace = Trace::new(under);
+        let traced = recursive_hull_check(&hull, head, (at, under), &mut trace).is_ok();
+        let [nx, ny, nz] = trace.plane.normal;
+        if !traced || trace.fraction >= 1.0 || trace.startsolid || nz > FLOOR_NORMAL {
+            return Vec::new();
+        }
+        let mut ways = [(nx, [nx.signum(), 0.0]), (ny, [0.0, ny.signum()])];
+        ways.sort_by(|(a, _), (b, _)| b.abs().total_cmp(&a.abs()));
+        ways.into_iter()
+            .filter(|(along, _)| along.abs() > 0.0)
+            .map(|(_, way)| way)
+            .collect()
     }
 
     /// What bears a player standing at `at` (BOT-2.7): each place in which a door that something
@@ -2282,44 +2326,36 @@ impl<'a> Ground<'a> {
                 .any(|[dx, dy]| !self.blocked(held, [x + dx, y + dy, z - CLIMB]))
     }
 
-    /// Where a player that lands as `landing` comes to be: there in a liquid, else where it
-    /// comes to stand (`Ground::footing`).
-    fn stands(&self, held: Held, landing: Landing) -> Option<Landing> {
-        if self.swimming(landing.at) {
-            Some(landing)
-        } else {
-            self.footing(held, landing)
-        }
-    }
-
-    /// Where a player that lands as `landing` comes to stand: there, on a lift at its top or
-    /// where it does not slip off a ledge (`Ground::slips_toward`); else it falls from a pace that
-    /// way and stands where that lands when it slips no further; `None` when it does.
-    fn footing(&self, held: Held, landing: Landing) -> Option<Landing> {
-        // A lift at its top, or a plat at its bottom, bears a player at its edge as the ground
-        // beside it does.
-        if self.riding(landing.at).is_some() || self.on_plat_down(held, landing.at) {
-            return Some(landing);
-        }
-        let Some([dx, dy]) = self.slips_toward(held, landing.at) else {
-            return Some(landing);
-        };
-        let [x, y, z] = landing.at;
-        let past = [x + dx * PACE, y + dy * PACE, z];
-        if self.blocked(held, past) {
-            return None;
-        }
-        let slipped = self.fall(held, past);
-        (self.swimming(slipped.at) || self.slips_toward(held, slipped.at).is_none()).then(|| {
-            Landing {
+    /// Where a player that lands as `landing` comes to stand or swim: there, in a liquid, on a
+    /// lift at its top or a plat at its bottom, which bears a player at its edge as the ground
+    /// beside it does, or where it does not slip (`Ground::slips_toward`). Else it falls from a
+    /// pace that way, as often as it slips, down a slope or from ledge to ledge, the first way that
+    /// meets no wall; `None` when each does, or it still slips after [`MOST_SLIPS`].
+    fn stands(&self, held: Held, mut landing: Landing) -> Option<Landing> {
+        for _ in 0..=MOST_SLIPS {
+            let at @ [x, y, z] = landing.at;
+            if self.swimming(at) || self.riding(at).is_some() || self.on_plat_down(held, at) {
+                return Some(landing);
+            }
+            let ways = self.slips_toward(held, at);
+            if ways.is_empty() {
+                return Some(landing);
+            }
+            let past = ways
+                .into_iter()
+                .map(|[dx, dy]| [x + dx * PACE, y + dy * PACE, z])
+                .find(|&past| !self.blocked(held, past))?;
+            let slipped = self.fall(held, past);
+            landing = Landing {
                 at: slipped.at,
                 way: match (landing.way, slipped.way) {
                     (Way::Sent(_) | Way::Leapt, Way::Gone | Way::Leapt) => landing.way,
                     (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
                 },
                 crossed: landing.crossed.with(slipped.crossed),
-            }
-        })
+            };
+        }
+        None
     }
 
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
@@ -2411,7 +2447,8 @@ impl<'a> Ground<'a> {
                 let level = (walked[0] - (from[0] + dx)).abs() <= FINE
                     && (walked[1] - (from[1] + dy)).abs() <= FINE
                     && walked[2] >= from[2] - CLIMB;
-                level.then_some(walked)
+                // There is no walking on from a floor too steep to stand on (BOT-2.16).
+                (level && self.slopes_toward(walked).is_empty()).then_some(walked)
             });
             if walker.is_none() && self.floor_above(held, over, lowest) {
                 let mut landing = self.fall(held, over);
@@ -2421,7 +2458,7 @@ impl<'a> Ground<'a> {
                 let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
-                let on_edge = across_the_gap && self.slips_toward(held, landing.at).is_some();
+                let on_edge = across_the_gap && !self.slips_toward(held, landing.at).is_empty();
                 let reached = leap_onto(landing.at[2] - at[2])
                     .is_some_and(|widest| across <= widest - HALF - HALF);
                 // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
@@ -2571,7 +2608,10 @@ impl<'a> Ground<'a> {
             .iter()
             .find(|t| t.works(held) && t.volume.touched(at, 0.0))
         {
-            return vec![self.fall(held, self.on_lattice(held, teleport.to))];
+            return vec![Landing {
+                way: Way::Sent(at),
+                ..self.fall(held, self.on_lattice(held, teleport.to))
+            }];
         }
         let held = self
             .new_plats
@@ -2753,12 +2793,16 @@ impl<'a> Ground<'a> {
         let Landing {
             at: first, crossed, ..
         } = landed;
-        let start: Node = (cell(first), opened_at(first).with(crossed));
+        let start: Node = (
+            cell(first),
+            opened_at(first).with(crossed).unlocked(&self.locks),
+        );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
             nodes: vec![(start, first)],
             moves: Vec::new(),
             leapt: HashSet::new(),
+            sent: HashMap::new(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -2786,7 +2830,8 @@ impl<'a> Ground<'a> {
                     way,
                     crossed,
                 } = landing;
-                let mut next: Node = (cell(to), held.with(opened_at(to)).with(crossed));
+                let opened = held.with(opened_at(to)).with(crossed);
+                let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}
                     Search::Covering => {
@@ -2801,6 +2846,7 @@ impl<'a> Ground<'a> {
                     Search::Merged => {
                         let there = held_at.entry(next.0).or_default();
                         let merged = there.iter().fold(next.1, |all, h| all.with(*h));
+                        let merged = merged.unlocked(&self.locks);
                         there.clear();
                         there.push(merged);
                         next.1 = merged;
@@ -2821,8 +2867,14 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
-                if way == Way::Leapt {
-                    explored.leapt.insert((next_id, id));
+                match way {
+                    Way::Gone => {}
+                    Way::Leapt => {
+                        explored.leapt.insert((next_id, id));
+                    }
+                    Way::Sent(from) => {
+                        explored.sent.entry((next_id, id)).or_insert(from);
+                    }
                 }
             }
         }

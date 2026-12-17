@@ -8,11 +8,13 @@
 
 use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
+use qc_vm::convert::float_to_int;
 
 use super::{Signon, World, WorldError};
 use crate::ZERO;
 use crate::builtins::SimCall;
 use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
+use crate::collision::{Collision, FL_MONSTER, Solid};
 use crate::host_commands::{ClientStage, Words, atoi};
 use crate::offsets::FieldOffset;
 
@@ -21,6 +23,19 @@ pub const BOT_NAMES: [&str; 16] = [
     "Ash", "Birch", "Cedar", "Dune", "Ember", "Flint", "Gale", "Heron", "Iron", "Jade", "Kestrel",
     "Lumen", "Moss", "Nettle", "Onyx", "Pike",
 ];
+
+/// `FL_CLIENT` (`defs.qc`).
+const FL_CLIENT: i32 = 8;
+
+/// The classnames of the brush models that a player opens or presses, which a shot may do: a door
+/// once it is linked (`doors.qc`, `doors.hc`), Hexen II's door that turns, and a button.
+const OPENED: [&[u8]; 3] = [b"door", b"door_rotating", b"func_button"];
+
+/// Half a player's width and its height, `VEC_HULL_MIN` to `VEC_HULL_MAX`.
+const PLAYER_HALF_WIDTH: f32 = 16.0;
+const PLAYER_HEIGHT: f32 = 56.0;
+/// How high a walker steps, `STEPSIZE`.
+const STEP: f32 = 18.0;
 
 /// The shirt and pants colours of each slot's bot, 0 to 13 as `color` takes them (BOT-1.3).
 const BOT_COLOURS: [(i32, i32); 16] = [
@@ -161,6 +176,60 @@ pub struct Body {
 impl Body {
     /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
     pub const LINK_MARGIN: f32 = 1.0;
+
+    /// Whether it is a thing that stands in a player's way (BOT-2.15): `solid` 2 or 3 (`SOLID_BBOX`,
+    /// `SOLID_SLIDEBOX`), or a brush model that takes damage and is no door or button, not moving,
+    /// and neither a client nor a monster by its `flags`.
+    #[must_use]
+    pub fn is_thing(&self) -> bool {
+        let stands = match Solid::from_float(self.solid) {
+            Solid::BBox | Solid::SlideBox => true,
+            Solid::Bsp => self.takedamage != 0.0 && !OPENED.contains(&self.classname.as_slice()),
+            Solid::Not | Solid::Trigger | Solid::Other(_) => false,
+        };
+        stands
+            && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
+            && self.velocity.iter().all(|&speed| speed == 0.0)
+    }
+
+    /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
+    #[must_use]
+    pub fn stops_walkers(&self) -> bool {
+        self.is_thing() || Solid::from_float(self.solid) == Solid::Bsp
+    }
+
+    /// Whether a player with its feet at `feet` would touch it or pass closer by it than `clear`, and
+    /// could not step over it (BOT-2.15). A brush model is met as `collision` has its shape, which
+    /// may leave room inside its box.
+    #[must_use]
+    pub fn blocks_at(&self, collision: &Collision, feet: [f32; 3], clear: f32) -> bool {
+        if !self.meets(feet, clear) || self.top() - feet[2] <= STEP {
+            return false;
+        }
+        let model = match Solid::from_float(self.solid) {
+            Solid::Bsp => collision.model(self.modelindex),
+            Solid::Not | Solid::Trigger | Solid::BBox | Solid::SlideBox | Solid::Other(_) => None,
+        };
+        let Some(model) = model else { return true };
+        let [x, y, z] = feet;
+        let sides = [-clear, 0.0, clear];
+        sides.iter().any(|dx| {
+            sides.iter().any(|dy| {
+                [0.0, STEP]
+                    .iter()
+                    .all(|up| collision.holds_player(model, self.origin, [x + dx, y + dy, z + up]))
+            })
+        })
+    }
+
+    /// Whether the box of a player with its feet at `feet`, `clear` wider on each side, meets its own.
+    #[must_use]
+    pub fn meets(&self, feet: [f32; 3], clear: f32) -> bool {
+        let [_, _, floor] = feet;
+        self.is_across(feet, PLAYER_HALF_WIDTH + clear)
+            && self.top() > floor
+            && self.absmin[2] + Self::LINK_MARGIN < floor + PLAYER_HEIGHT
+    }
 
     /// The height of its box's top.
     #[must_use]
@@ -429,6 +498,12 @@ impl World {
             .get(id)
             .filter(|slot| slot.is_active())
             .map(|slot| slot.kind)
+    }
+
+    /// The shapes of the level's brush models and what is linked in it.
+    #[must_use]
+    pub const fn collision(&self) -> &Collision {
+        &self.builtins.collision
     }
 
     /// Every edict in use as a bot's mind reads it, the world first (BOT-1.6).

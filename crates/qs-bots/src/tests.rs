@@ -9,9 +9,12 @@
     reason = "test code: a failed unwrap or index is a failed test, and the values are exact"
 )]
 
+use std::sync::LazyLock;
+
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_map_gen::playable::{Ground, Moves, Skill};
+use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
+use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Team, UserCmd};
 
@@ -64,6 +67,39 @@ fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entit
     entity.items.extend(brushes.into_iter().map(Item::Brush));
     entity
 }
+
+/// A sealed room from x -512 to 512 and y -128 to 128, its floor at 0, with the start at its west end,
+/// `world` in it and `entities`.
+fn sealed(world: Vec<Brush>, entities: Vec<Entity>) -> Vec<u8> {
+    let (long, wide, high, wall) = (512.0, 128.0, 256.0, 16.0);
+    let (far, side) = (long + wall, wide + wall);
+    let mut brushes = vec![
+        cuboid([-far, -side, -64.0], [far, side, 0.0]),
+        cuboid([-far, -side, high], [far, side, high + wall]),
+        cuboid([-far, -side, 0.0], [-long, side, high]),
+        cuboid([long, -side, 0.0], [far, side, high]),
+        cuboid([-long, -side, 0.0], [long, -wide, high]),
+        cuboid([-long, wide, 0.0], [long, side, high]),
+    ];
+    brushes.extend(world);
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    let start = [("origin", "-400 0 24")];
+    file.push_entity(entity("info_player_start", &start, Vec::new()));
+    for entity in entities {
+        file.push_entity(entity);
+    }
+    file.to_bytes()
+}
+
+/// The shapes of the brush models of the map `bsp`.
+fn collision(bsp: &[u8]) -> Collision {
+    Collision::new(&Bsp::read(bsp, BspLoader::default()).unwrap())
+}
+
+/// The shapes of a map with no brush models of its own.
+static NO_SHAPES: LazyLock<Collision> =
+    LazyLock::new(|| collision(&compiled(&sealed(Vec::new(), Vec::new()))));
 
 /// A sealed room from x -512 to 512: the start at its west end, a wall at x 0 to 16 with a door
 /// in it that opens upward when touched, then a lift (`func_plat`) from x 192 to 320 that
@@ -182,6 +218,112 @@ fn plat_graph() -> Graph {
         quake(Deathmatch::Off),
     )
     .unwrap()
+}
+
+// spec BOT-2.15: an arch that can be broken takes up the places in its posts and none between them,
+// though its box is over both, and a door that is shot open takes up none
+#[test]
+fn a_brush_that_breaks_takes_up_its_own_shape() {
+    let arch = vec![
+        cuboid([-208.0, -128.0, 0.0], [-192.0, -40.0, 96.0]),
+        cuboid([-208.0, 40.0, 0.0], [-192.0, 128.0, 96.0]),
+        cuboid([-208.0, -40.0, 80.0], [-192.0, 40.0, 96.0]),
+    ];
+    let bsp = compiled(&sealed(
+        Vec::new(),
+        vec![entity("breakable_brush", &[], arch)],
+    ));
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    let shapes = collision(&bsp);
+    let body = |classname: &[u8]| Body {
+        classname: classname.to_vec(),
+        solid: 4.0,
+        flags: 0.0,
+        takedamage: 1.0,
+        modelindex: 2.0,
+        absmin: [-209.0, -129.0, -1.0],
+        absmax: [-191.0, 129.0, 97.0],
+        ..body(9, [0.0; 3])
+    };
+    let is_free = |classname: &[u8], at: [f32; 3]| {
+        let away = crate::away(&graph, &[body(classname)], &shapes);
+        graph.nearest_free(at, &away) == graph.nearest(at)
+    };
+    assert!(is_free(b"breakable_brush", [-200.0, 0.0, 24.0]), "between");
+    for side in [-80.0, 80.0] {
+        let post = [-200.0, side, 24.0];
+        assert!(!is_free(b"breakable_brush", post), "in a post, {side}");
+        for opened in [&b"door"[..], b"door_rotating", b"func_button"] {
+            assert!(is_free(opened, post), "{side}");
+        }
+    }
+}
+
+// spec BOT-2.15: a route goes round a tombstone that stands on it, and through it where there is no
+// other way; a thing that flies, that may be walked through or that is a step high is not gone round,
+// nor a monster
+#[test]
+fn a_route_goes_round_a_standing_thing() {
+    let graph = Bots::graph_of(
+        &compiled(&lift_and_door()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let thing = |half: f32, top: f32| Body {
+        solid: 2.0,
+        flags: 0.0,
+        absmin: [-300.0 - half, -half, -1.0],
+        absmax: [-300.0 + half, half, top],
+        ..body(9, [-300.0, 0.0, 0.0])
+    };
+    let nearest = |thing: Body| {
+        let away = crate::away(&graph, &[thing], &NO_SHAPES);
+        let place = |x: f32| graph.nearest([x, 0.0, 24.0]).unwrap();
+        let route = graph
+            .route_avoiding(place(-400.0), place(-200.0), &away, Wading::Through)
+            .unwrap();
+        let points = route.points().iter();
+        points.fold(f32::INFINITY, |near, point| {
+            near.min(apart(*point, [-300.0, 0.0, 24.0]).0)
+        })
+    };
+    let tombstone = thing(25.0, 61.0);
+    assert!(nearest(tombstone.clone()) >= 48.0);
+    assert!(nearest(thing(200.0, 61.0)) < 16.0, "wall to wall");
+    assert!(nearest(thing(25.0, 19.0)) < 16.0, "a step high");
+    let on_top = [-300.0, 0.0, 60.0 + 24.0];
+    let bodies = [tombstone.clone()];
+    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let start = crate::route_start(&graph, &bodies, on_top, &away).unwrap();
+    assert!(
+        apart(graph.point(start).unwrap(), on_top).0 >= 48.0,
+        "off its top"
+    );
+    let hexen2s = Body {
+        solid: 3.0,
+        ..tombstone.clone()
+    };
+    assert!(nearest(hexen2s) >= 48.0);
+    for (takedamage, gone_round) in [(1.0, true), (0.0, false)] {
+        let brush = Body {
+            solid: 4.0,
+            takedamage,
+            // No model of the map: its box is all there is to go by.
+            modelindex: 0.0,
+            ..tombstone.clone()
+        };
+        assert_eq!(nearest(brush) >= 48.0, gone_round, "breaks: {takedamage}");
+    }
+    for (solid, flags, speed) in [(1.0, 0.0, 0.0), (3.0, 32.0, 0.0), (2.0, 0.0, 100.0)] {
+        let other = Body {
+            solid,
+            flags,
+            velocity: [speed, 0.0, 0.0],
+            ..tombstone.clone()
+        };
+        assert!(nearest(other) < 16.0, "{solid} {flags} {speed}");
+    }
 }
 
 /// Under [`under_a_plat`]'s plat, where the graph's route rides it.
@@ -314,6 +456,75 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");
     let aboard = [40.0, 0.0, 144.0];
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
+}
+
+/// The graph of [`sealed`]'s room split by a wall at x 0, the start in the west and a teleporter 16
+/// deep on a ledge `high` above the floor there, which sends a player east, where another that nothing
+/// comes to sends it back.
+fn teleporters(high: f64) -> Graph {
+    let sends = |to: &str, min: [f64; 3], max: [f64; 3]| {
+        entity(
+            "trigger_teleport",
+            &[("target", to)],
+            vec![cuboid(min, max)],
+        )
+    };
+    let end = |name: &str, origin: &str| {
+        let keys = [("targetname", name), ("origin", origin)];
+        entity("info_teleport_destination", &keys, Vec::new())
+    };
+    let map = sealed(
+        vec![
+            cuboid([0.0, -128.0, 0.0], [16.0, 128.0, 256.0]),
+            cuboid([-232.0, -32.0, -48.0], [-200.0, 32.0, high]),
+        ],
+        vec![
+            sends("east", [-224.0, -32.0, high], [-208.0, 32.0, high + 56.0]),
+            end("east", "200 0 0"),
+            sends("west", [192.0, 40.0, 0.0], [256.0, 48.0, 56.0]),
+            end("west", "-400 64 0"),
+        ],
+    );
+    Bots::graph_of(&compiled(&map), BspFormat::Quake, quake(Deathmatch::Off)).unwrap()
+}
+
+// spec BOT-4.12: a walker that came to the place before a teleporter walks on into the teleporter,
+// jumping for one on a ledge, and to the place after the far end once it was sent there; one that
+// passes a teleporter its route does not take walks past it
+#[test]
+fn a_walk_goes_on_into_a_teleporter() {
+    for (high, leap) in [(0.0_f32, Leap::Run), (40.0, Leap::Jump)] {
+        let graph = teleporters(high.into());
+        let place = |x: f32| graph.nearest([x, 0.0, 24.0]).unwrap();
+        let route = graph.route(place(-400.0), place(300.0)).unwrap();
+        let points = route.points();
+        let sent: Vec<usize> = (1..points.len())
+            .filter(|&n| graph.sent(points[n - 1], points[n]).is_some())
+            .collect();
+        assert_eq!(sent.len(), 1, "the route takes one teleporter: {sent:?}");
+        let far = sent[0];
+        let before = points[far - 1];
+        let mut walk = Walk::new(points[far - 2..].to_vec());
+        let mut stride = |at: [f32; 3]| {
+            let me = body(2, at);
+            walk.advance(&me);
+            walk.watch_lifts(&graph, std::slice::from_ref(&me), &me);
+            let toward = match walk.stride(&me) {
+                Some(Stride::Run { toward, leap, .. }) => Some((toward, leap)),
+                Some(Stride::Wait) | None => None,
+            };
+            toward.unwrap()
+        };
+        let [x, y, z] = before;
+        assert!(x < -224.0 - 16.0 && y.abs() < 48.0, "{before:?}");
+        let (into, leapt) = stride(before);
+        assert_eq!(into, stride([x - 1.0, y, z]).0);
+        assert!((-241.0..=-191.0).contains(&into[0]), "{into:?}");
+        assert!((into[2] - high - 24.0).abs() < 1.0, "{into:?}");
+        assert_eq!(leapt, leap, "{high} up");
+        let (on, _) = stride(points[far]);
+        assert!(points[far + 1..].contains(&on), "sent: {on:?}");
+    }
 }
 
 // spec BOT-4.10: a walker that stands clear of a plat at its top is not stuck for four seconds, and
@@ -933,7 +1144,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     };
     let starts = |down: f32, at: [f32; 3]| {
         let bodies = [bridge(down)];
-        let away = crate::away(&graph, &bodies);
+        let away = crate::away(&graph, &bodies, &NO_SHAPES);
         let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
         graph.point(place).unwrap()
     };
@@ -953,7 +1164,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
         modelindex: 3.0,
         ..bridge(20.0)
     };
-    let away = crate::away(&graph, std::slice::from_ref(&other));
+    let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES);
     let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
     assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[0]));
     for (beside, at) in [
@@ -1025,6 +1236,7 @@ fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> V
     View {
         me,
         bodies,
+        collision: &NO_SHAPES,
         seen,
         mode: Mode::Deathmatch,
         time,

@@ -147,6 +147,9 @@ asked for, with its lights; `map.build_passage` joins two doorways. Each is one 
 - `map.build_passage` takes two of those places that face each other along x or along y, and
   builds the passage between them with stairs when their floors differ, 16 a step. It needs
   a length of 64 and the climb: 128 for a climb of 64.
+- A `locked` door of a passage needs the silver key. In a Hexen II project no key opens a door:
+  give `piece` too, a name such as `soul`, and place a `puzzle_piece` with that name as its
+  `puzzle_id` in front of the door.
 - It also answers where things may stand (`spots`) and where the player does (`stand`): put
   the player start, the monsters and the items there with `map.place_entity`.
 - Keep the whole level within 4096 units of 0 on every axis: the game sends a position as

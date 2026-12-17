@@ -399,7 +399,17 @@ and MAP-8.10's empty classname.
   code compares them. A comparison of `targetname` with anything but a field names no key.
 - **MAP-8.9** A key of MAP-8.8 whose value no entity's `targetname` holds is reported: what it
   fires does not exist. A `targetname` that no such key names is reported: nothing in the map
-  fires it.
+  fires it. The value of a key of MAP-8.8 is not reported when all of these hold:
+  - the key is neither `target` nor `killtarget`;
+  - the code of the entity's class reads the key;
+  - that code never compares the key with a `targetname`.
+
+  The code of a class is its spawn function, every function that one names, and so on. A function
+  is named when it is called, stored, or passed to another function to run later, as `SUB_CalcMove`
+  is passed what to run at the end of a move.
+
+  In Hexen II, for example, `netname` names a `func_train`'s last stop, but on a `puzzle_piece`
+  it is the name the player is shown.
 - **MAP-8.10** An entity whose `classname` is empty is reported: the engine stops loading the
   map with `PR_ExecuteProgram: NULL function` (EDICT-8.10). The editor refuses to write an empty
   `classname`, whatever command would write it.

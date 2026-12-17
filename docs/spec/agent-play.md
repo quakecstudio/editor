@@ -419,7 +419,7 @@ through each game's own client and networking; it never moves the player itself.
   after it opened, so a door shot open had `no_route` through it; replaced by AGPLAY-4.21.
 - **AGPLAY-4.21** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of
-  the nearest edict ahead of the player whose `solid` is `SOLID_BBOX` or `SOLID_BSP` and whose
+  the nearest edict ahead of the player that is a thing (BOT-2.15) or has the `solid` `SOLID_BSP`, and whose
   box touches the player's, widened by the player's own box about its origin, so it holds every
   origin from which a player would touch it; with none, it is `AGPLAY_STUCK_REACH` each way from
   where the player is and from the point of that move nearest it, so it holds the move though the
@@ -469,7 +469,7 @@ through each game's own client and networking; it never moves the player itself.
   (`foe`), so a foe already in sight, however far, does not stop a walk away from it, a known one
   going in and out of sight far off stops none, and one coming back near does; every place of the
   route was come to, or the player's box touches the box of the edict gone to (`arrived`, but for an
-  edict that stops a player, `SOLID_BBOX` or `SOLID_BSP`, neither over nor under the player, only
+  edict that stops a player, a thing (BOT-2.15) or `SOLID_BSP`, neither over nor under the player, only
   once it has run at the nearest point of the edict's box: for at least `AGPLAY_PRESS_LEAST` until its
   speed toward it is below `AGPLAY_PRESS_STOPPED`, until the box moves, until there is no floor
   ahead within a step of its feet, or for `AGPLAY_PRESS_MOST`, so a button walked to is pressed: an
@@ -589,11 +589,14 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   has any, else among those that do. `places` lists the cubes whose place is within the digest's radius of the
   player's origin and in sight: the line from the player's eye, its origin raised by its
   `view_ofs`, to the place raised by the same, meets nothing in the world or its brush models
-  (`MOVE_NOMONSTERS`, WORLD-8.4), so a closed door hides what is behind it. Each has its
+  (`MOVE_NOMONSTERS`, WORLD-8.4), so a closed door hides what is behind it. A cube is
+  not listed while a thing (BOT-2.15) stands on its place. Each has its
   `point`, its `distance` from the player's origin, whether it is `visited` and whether it
   `hurts` (BOT-2.4); nearest first, then by point.
-- **AGPLAY-5.3** A cube is visited once the player's origin was in it after a frame's read
-  while the graph was made, from the frame the graph came on. What was visited is kept with a
+- **AGPLAY-5.3** A cube is visited once the player stood in it after a frame's read while the graph was
+  made, from the frame the graph came on. Where the player stands is 24 units above its feet, as a
+  place of the graph is. Once a walk to a point `arrived`, the cube of the place that the walk ended
+  at is visited too, because the player may stop beside that place in another cube. What was visited is kept with a
   checkpoint and put back by its restore (AGPLAY-3.6), and forgotten when a level loads.
 - **AGPLAY-5.4** `surfaces` lists the world's faces whose texture name begins with `*`, by
   `kind`: `teleport` when it begins with `*tele`, `lava` with `*lava`, `slime` with `*slime`

@@ -6506,7 +6506,7 @@ groups:
     verify:
     - the recorded results in docs/play-tests/
   - key: L-205
-    title: An agent finishes Hexen II's first level and keep1 by discovery
+    title: An agent plays Hexen II's first level and keep1 by discovery
     labels:
     - L6-agent
     - area:agent
@@ -6517,11 +6517,11 @@ groups:
     depends:
     - L-203
     summary: |
-      Split from L-203 on 2026-12-15. The agent plays Hexen II's first level and Portal of Praevus' first level (keep1) over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue.
+      Split from L-203 on 2026-12-15. The agent plays Hexen II's first level and Portal of Praevus' first level (keep1) over MCP as docs/agents/play-testing.md says, deciding every move from what the player sees, with no cheats; what a run finds is fixed with a test or filed as its own issue. Amended on 2026-12-16: the runs are there to find bugs, not to win ("we don't need to play so you win every time, we're trying to find bugs", Justin), so keep1 may stop before its exit once it shows no new fault.
     deliverable:
     - 'recorded results in docs/play-tests/ of an agent''s runs of Hexen II''s first level and keep1'
     acceptance:
-    - 'Recorded result: an agent finishes Hexen II''s first level and keep1, each to its exit, by discovery'
+    - 'Recorded result: an agent plays Hexen II''s first level to its exit by discovery, and keep1 to its exit or until the run shows no new fault'
     - 'Each finding of the runs is fixed with a test that fails without the fix, recorded as checked and not a bug with its reason, or filed as its own issue'
     verify:
     - the recorded results in docs/play-tests/

@@ -123,6 +123,9 @@ impl Solid {
     }
 }
 
+/// The hull of a player's box in every game (WORLD-1.4, H2-11.2).
+const PLAYER_HULL: usize = 1;
+
 /// What the world reads of an entity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
@@ -272,6 +275,20 @@ impl Collision {
     pub fn model(&self, modelindex: f32) -> Option<&BrushModel> {
         let index = whole(modelindex)?;
         self.models.get(index)?.as_ref()
+    }
+
+    /// Whether a player with its feet at `feet` is in the solid of `model`, an entity's whose
+    /// `origin` is `origin`: in the hull of a player's box, which each game has as hull 1. A hull
+    /// that cannot be read is taken as solid.
+    #[must_use]
+    pub fn holds_player(&self, model: &BrushModel, origin: [f32; 3], feet: [f32; 3]) -> bool {
+        self.sets.get(model.set).is_none_or(|set| {
+            let hull = set.hull(PLAYER_HULL, &model.heads);
+            let [x, y, z] = hull::sub(feet, origin);
+            let [_, _, below] = hull.clip_mins;
+            hull.point_contents(hull.first, [x, y, z - below])
+                .map_or(true, |contents| contents == CONTENTS_SOLID)
+        })
     }
 
     /// The hull sets brush models name.

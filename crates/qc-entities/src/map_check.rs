@@ -59,6 +59,9 @@ impl FieldValue {
     }
 }
 
+/// The keys that name entities to fire on every class, whatever else its code reads them for.
+const ALWAYS_TARGETING: [&str; 2] = ["target", "killtarget"];
+
 /// What the engine looks a map up against: the progs' fields and functions, and the keys each
 /// entity class reads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,6 +69,8 @@ pub struct EntitySchema {
     fields: BTreeMap<String, FieldValue>,
     functions: BTreeSet<String>,
     class_keys: BTreeMap<String, Vec<String>>,
+    /// The keys each class reads for something other than naming entities to fire (MAP-8.9).
+    other_keys: BTreeMap<String, BTreeSet<String>>,
     /// The keys whose value names entities to fire, read from the code (MAP-8.8).
     targeting: BTreeSet<String>,
 }
@@ -181,7 +186,13 @@ impl EntitySchema {
         let mut schema = Self::default();
         let module = ModuleCode::of(db, input);
         for class in EntityClass::of_module(&module) {
-            let keys = class.keys.iter().map(|key| key.name.clone()).collect();
+            let keys: Vec<String> = class.keys.into_iter().map(|key| key.name).collect();
+            let other = keys.iter().filter(|key| {
+                !class.fires.contains(key) && !ALWAYS_TARGETING.contains(&key.as_str())
+            });
+            schema
+                .other_keys
+                .insert(class.name.clone(), other.cloned().collect());
             schema.class_keys.insert(class.name, keys);
         }
         schema.targeting = Key::targeting(&module).into_iter().collect();
@@ -211,13 +222,19 @@ impl EntitySchema {
         for (name, keys) in other.class_keys {
             self.class_keys.entry(name).or_insert(keys);
         }
+        for (name, keys) in other.other_keys {
+            self.other_keys.entry(name).or_insert(keys);
+        }
         self.targeting.extend(other.targeting);
     }
 
-    /// Whether the code fires the entities whose `targetname` the key `key` names (MAP-8.8).
-    #[must_use]
-    pub(crate) fn is_targeting(&self, key: &str) -> bool {
-        self.targeting.contains(key)
+    /// Whether the class of `entity` reads `key` for something other than naming entities to
+    /// fire (MAP-8.9).
+    fn reads_otherwise(&self, entity: &Entity, key: &str) -> bool {
+        entity
+            .classname()
+            .and_then(|class| self.other_keys.get(String::from_utf8_lossy(class).as_ref()))
+            .is_some_and(|keys| keys.contains(key))
     }
 
     /// The keys the code fires entities by, sorted (MAP-8.8).
@@ -247,9 +264,11 @@ impl EntitySchema {
                 let value = String::from_utf8_lossy(pair.value()).into_owned();
                 if key == "targetname" {
                     targetnames.push((index, pair.line(), value.clone()));
-                } else if self.is_targeting(&key) {
+                } else if self.targeting.contains(&key) {
                     targeted.insert(value.clone());
-                    targets.push((index, pair.line(), key.clone(), value.clone()));
+                    if !self.reads_otherwise(entity, &key) {
+                        targets.push((index, pair.line(), key.clone(), value.clone()));
+                    }
                 }
                 let push = |out: &mut Vec<MapDiagnostic>, kind| {
                     out.push(MapDiagnostic {

@@ -239,6 +239,10 @@ pub enum MapEditError {
         /// The classname.
         classname: String,
     },
+    /// A locked door in a Hexen II project with no puzzle piece to open it (`map.build_passage`).
+    NoPiece,
+    /// A puzzle piece given for a door it does not open (`map.build_passage`).
+    PieceOpensNothing,
     /// A level could not be generated (`map.generate`).
     Generate {
         /// Why.
@@ -375,6 +379,13 @@ impl fmt::Display for MapEditError {
                 f,
                 "the project's code defines no {classname}: the game would remove it"
             ),
+            Self::NoPiece => f.write_str(
+                "a locked Hexen II door opens to a puzzle piece, not to a key: give the piece's \
+                 puzzle_id as piece",
+            ),
+            Self::PieceOpensNothing => {
+                f.write_str("piece is for a locked door in a Hexen II project")
+            }
             Self::NoGame => f.write_str(
                 "no game was found to take textures from: choose the folder of the game's files",
             ),
@@ -425,6 +436,8 @@ impl Error for MapEditError {
             | Self::NoProject
             | Self::NoGame
             | Self::NoClass { .. }
+            | Self::NoPiece
+            | Self::PieceOpensNothing
             | Self::PrefabName { .. }
             | Self::NoSelection
             | Self::NotGroup { .. }

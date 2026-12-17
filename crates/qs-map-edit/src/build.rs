@@ -5,6 +5,7 @@
 //! with undo. A room is sealed but for the doorways asked for; rooms and passages that meet at
 //! a doorway seal each other.
 
+use qs_bsp::BspFormat;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::{Brush, Entity, Item};
 use qs_map_gen::{
@@ -15,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    EntityIndex, HasMap, MapDocument, MapEditError, MapProject, WORLD_CLASSNAME, edit_map,
+    EntityIndex, HasMap, MapDocument, MapEditError, MapGame, MapProject, WORLD_CLASSNAME, edit_map,
     origin_text,
 };
 
@@ -23,6 +24,9 @@ use crate::{
 pub(crate) const MAP_BUILD_ROOM: &str = "map.build_room";
 /// The id of `map.build_passage`.
 pub(crate) const MAP_BUILD_PASSAGE: &str = "map.build_passage";
+
+/// The key of a Hexen II door that names the puzzle piece it needs (BOT-2.17).
+const PUZZLE_PIECE: &str = "puzzle_piece_1";
 
 /// The shape of a room to build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -201,7 +205,7 @@ pub enum PassageDoor {
     None,
     /// A door that opens when walked up to.
     Door,
-    /// A door that needs the silver key.
+    /// A door that needs the silver key, or in a Hexen II project the puzzle piece `piece` names.
     Locked,
 }
 
@@ -388,6 +392,10 @@ pub struct BuildPassageParams {
     /// What stands in it; nothing when not given.
     #[serde(default)]
     pub door: PassageDoor,
+    /// The `puzzle_id` of the puzzle piece that a locked door needs in a Hexen II project, such as
+    /// `soul`. No key opens a door there. No piece when not given, as any other door needs none.
+    #[serde(default)]
+    pub piece: Option<String>,
     /// How thick the rock around the passage is, 32 to 256; 64 when not given.
     #[serde(default)]
     pub wall: Option<f64>,
@@ -556,6 +564,15 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
             }
             PassageDoor::Door | PassageDoor::Locked | PassageDoor::None => {}
         }
+        let lock = match (params.door, project.played_game().maps(), &params.piece) {
+            (PassageDoor::Locked, BspFormat::Hexen2, Some(piece)) if !piece.is_empty() => {
+                Some((PUZZLE_PIECE, piece.as_str()))
+            }
+            (PassageDoor::Locked, BspFormat::Hexen2, _) => return Err(MapEditError::NoPiece),
+            (_, _, Some(_)) => return Err(MapEditError::PieceOpensNothing),
+            (PassageDoor::Locked, BspFormat::Quake, None) => Some(("spawnflags", DOOR_SILVER_KEY)),
+            (PassageDoor::Door | PassageDoor::None, _, None) => None,
+        };
         let textures = params.textures.resolve(context)?;
         let passage = PassageKit {
             from: params.from,
@@ -577,17 +594,11 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
                 let pairs = pairs.each_ref().map(|(key, value)| (*key, value.as_str()));
                 document.add_entity("light", &pairs, None)?;
             }
-            let door = match (passage.door, params.door) {
-                (Some(brush), PassageDoor::Locked) => Some(document.add_entity(
-                    DOOR,
-                    &[("angle", UP), ("spawnflags", DOOR_SILVER_KEY)],
-                    Some(brush),
-                )?),
-                (Some(brush), PassageDoor::Door | PassageDoor::None) => {
-                    Some(document.add_entity(DOOR, &[("angle", UP)], Some(brush))?)
-                }
-                (None, _) => None,
-            };
+            let pairs: Vec<(&str, &str)> = std::iter::once(("angle", UP)).chain(lock).collect();
+            let door = passage
+                .door
+                .map(|brush| document.add_entity(DOOR, &pairs, Some(brush)))
+                .transpose()?;
             Ok(PassageBuilt {
                 brushes: added,
                 total,

@@ -809,6 +809,51 @@ fn a_host_bot_moves_by_the_hosts_command() {
     );
 }
 
+// spec BOT-1.10: a bot the host drives turns to the angles its spawn sets, once, and then runs where
+// the host's command looks
+#[test]
+fn a_host_bot_turns_once_to_the_angles_set() {
+    let mut run = players(
+        2,
+        1,
+        "self.angles = '0 90 0'; self.fixangle = 1; self.origin = '0 0 24'; \
+         self.origin_x = self.colormap * 40 - 200; setorigin (self, self.origin);",
+        "",
+    );
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    let bot = run
+        .world
+        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .unwrap()
+        .unwrap();
+    let north = UserCmd {
+        angles: [0.0, 90.0, 0.0],
+        ..UserCmd::default()
+    };
+    run.world.set_command(bot, north);
+    run.frames(1, FRAME).unwrap();
+    assert_eq!(run.world.vector(bot.edict(), "v_angle")[1], 90.0);
+    let before = run.world.vector(bot.edict(), "origin");
+    let east = UserCmd {
+        forward: 200.0,
+        ..UserCmd::default()
+    };
+    run.world.set_command(bot, east);
+    run.frames(10, FRAME).unwrap();
+    let after = run.world.vector(bot.edict(), "origin");
+    assert!(after[0] > before[0] + 10.0, "{before:?} to {after:?}");
+    // As a teleporter sets them.
+    run.world.set_command(bot, north);
+    run.frames(1, FRAME).unwrap();
+    run.world.set_command(bot, east);
+    run.world.set_float_field(bot.edict(), "fixangle", 1.0);
+    run.frames(1, FRAME).unwrap();
+    assert_eq!(run.world.vector(bot.edict(), "v_angle")[1], 90.0, "turned");
+    run.frames(1, FRAME).unwrap();
+    assert_eq!(run.world.vector(bot.edict(), "v_angle")[1], 0.0, "once");
+}
+
 // spec BOT-3.1: a Quake player's team is its `team` field, its trousers' colour and 1, and an
 // edict with none is on no team
 #[test]
