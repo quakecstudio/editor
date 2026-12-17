@@ -6898,3 +6898,34 @@ groups:
     verify:
     - 'cargo nextest run -p qs-map-gen -p qs-map-edit -p qs-game'
     - 'The regression tests run in cargo xtask ci'
+  - key: L-223
+    title: The bots plan their jumps with fixed engine numbers, not the running game's settings
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: M
+    reqs:
+    - AGT-11
+    summary: |
+      Found on 2026-12-17, when Justin asked why the bots repeat the game's constants. `crates/qs-bots/src/walk.rs` plans leaps, run-ups, falls and braking with `GRAVITY` 800, `RUN_SPEED` 320, `FRICTION` 4 and `GROUND_BRAKE`, 10 times the run speed. The running game may have other values. `qs-sim` already holds them, and `World::setting` gives them by name.
+
+      Checked: id's `world.qc` sets `sv_gravity` to 100 on e1m8 and to 800 elsewhere, and Hexen II's `world.hc` does the same on one level of its own (`rg sv_gravity` on the id 1.01 and Hexen II codebases). Hexen II's `sv_maxspeed` is 640 (`HEXEN2_SERVER_SETTINGS` in `crates/qs-sim/src/settings.rs`; `sv_user.c` of uHexen2).
+
+      Two fixed sizes are written out several times. The height of a step, 18, is in `walk.rs`, `playable.rs` (`CLIMB`), `goto.rs` of `qs-game`, and in `pmove.rs`, `movement.rs`, `client.rs` and `world/bots.rs` of `qs-sim`. The player's box, 16 to each side and 24 below its origin, is in `walk.rs`, `mind.rs`, `playable.rs`, `view.rs` of `qs-game` and `world/bots.rs` (`rg` for constants of those values).
+
+      Not checked: how the walkable graph's own leap should change with the settings. Its `LEAP`, 240, is what a player clears at 320 units a second and gravity 800.
+    environment: |
+      macOS (Darwin 27.2), Apple silicon; branch fix/1418-ledge-jumps-and-buttons, read in the source, not seen in play
+    deliverable:
+    - '`crates/qs-bots/src/walk.rs` reads gravity, friction, acceleration and the top speed from the running game, and keeps no constant for them; a statement in docs/spec/bots.md'
+    - 'one public definition of the height of a step and of the player''s box in `qs-sim`, which `qs-bots`, `qs-map-gen` and `qs-game` use'
+    - 'the graph''s leap (`LEAP` and `leap_onto` in `crates/qs-map-gen/src/playable.rs`) follows the game''s gravity and top speed, or a statement in docs/spec/bots.md says why it stays as it is'
+    acceptance:
+    - 'A test: at `sv_gravity` 100 a walker leaps a gap and comes down on the far side, in each game'
+    - 'A test: in Hexen II a walker at a run brakes and leaps by that game''s `sv_maxspeed`, 640'
+    - 'A test: a walk at the default settings makes the jumps the tests of BOT-4.7, BOT-4.8 and BOT-4.13 to BOT-4.15 pin'
+    - '`rg` finds the height of a step and the player''s box defined once among the four crates, its output in the pull request'
+    verify:
+    - 'cargo nextest run -p qs-sim -p qs-bots -p qs-map-gen -p qs-game'
+    - 'The regression tests run in cargo xtask ci'

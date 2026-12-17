@@ -1777,6 +1777,152 @@ fn toggled_in(more: &[(&str, &str)], firers: Vec<Entity>) -> bool {
     room.checked(Moves::Player).unwrap().exit == ExitReach::Reached
 }
 
+// spec BOT-2.7, BOT-2.18: a pit too wide to leap is crossed over a button that stands in it, as it
+// stands before it is pressed or where pressing takes it, up or down; a place on it is gone to only
+// while the button is where it bears a player there, and one with a lip of its whole height stays
+// put
+#[test]
+fn a_pit_is_crossed_over_a_button_in_it() {
+    // A pit 400 wide and deeper than a leap falls, with a button in its middle.
+    let pit = |entities: Vec<Entity>| Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-200.0, WIDE, 0.0]),
+            cuboid([200.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+        ],
+        entities,
+        ..Room::default()
+    };
+    let button = |angle: &str, lip: &str, [bottom, top]: [f64; 2]| {
+        let pairs = [("angle", angle), ("lip", lip)];
+        let block = cuboid([-32.0, -32.0, bottom], [32.0, 32.0, top]);
+        vec![entity("func_button", &pairs, vec![block])]
+    };
+    let exit = |entities| pit(entities).checked(Moves::Player).unwrap().exit;
+    assert_eq!(exit(Vec::new()), ExitReach::NotReached);
+    for (angle, lip, block) in [
+        ("-2", "4", [-40.0, 0.0]),
+        ("-2", "4", [-200.0, 0.0]),
+        ("-2", "40", [-40.0, 0.0]),
+        // It comes up to the floor's height from too low to leap on from.
+        ("-1", "-60", [-120.0, -80.0]),
+    ] {
+        assert_eq!(
+            exit(button(angle, lip, block)),
+            ExitReach::Reached,
+            "{angle} {lip}"
+        );
+    }
+    for wait in ["-1", "1"] {
+        let mut sinks = button("-2", "4", [-40.0, 0.0]);
+        sinks[0].set(b"wait", wait.as_bytes()).unwrap();
+        let map = pit(sinks).map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
+        let on = |height: f32| graph.nearest([0.0, 0.0, height + 24.0]).unwrap();
+        let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+        for (sunk, goal, reached) in [(0.0, 0.0, true), (0.0, -36.0, false), (-36.0, 0.0, false)] {
+            let away = graph.away(|_| {
+                Some(Mover {
+                    origin: [0.0, 0.0, sunk],
+                    nextthink: 1.0,
+                })
+            });
+            let route = graph.route_avoiding(start, on(goal), &away, Wading::Through);
+            assert_eq!(route.is_some(), reached, "wait {wait}, {sunk} down, {goal}");
+        }
+    }
+}
+
+// spec BOT-2.18: a button bears a player by its own shape, and not over a corner of its box that it
+// leaves empty, as the turned block in the slime of LibreQuake's lq_e0m1 does
+#[test]
+fn a_button_bears_a_player_by_its_shape() {
+    let slant = Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Y, 1.0).unwrap();
+    let block = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 100.0])
+        .transformed(&slant, TextureLock::Locked)
+        .unwrap();
+    let map = Room {
+        entities: vec![entity("func_button", &[("angle", "-2")], vec![block])],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    for (x, y, top) in [(0.0, 0.0, 100.0), (32.0, 32.0, 100.0), (48.0, -32.0, 0.0)] {
+        let [_, _, z] = ground.rest(Held::default(), [x, y, 200.0]);
+        assert!((z - FEET - top).abs() < FINE, "{x} {y}: {z}");
+    }
+}
+
+// spec BOT-2.18: a key on a button lies there whether the map has it before the button or after
+#[test]
+fn a_key_lies_on_a_button() {
+    let button = || {
+        let block = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 100.0]);
+        entity("func_button", &[("angle", "-2")], vec![block])
+    };
+    let key = || entity("item_key1", &[("origin", "0 0 130")], Vec::new());
+    for entities in [vec![key(), button()], vec![button(), key()]] {
+        let map = Room {
+            entities,
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let key = ground
+            .wanted
+            .iter()
+            .find(|wanted| wanted.kind == Sought::Key);
+        let [_, _, z] = key.unwrap().point;
+        assert!(z > 99.0, "{z}");
+    }
+}
+
+// spec BOT-2.18: a button that a killtarget removes is out of the way from then on
+#[test]
+fn a_button_that_is_removed_is_passed() {
+    for (killed, exit) in [
+        ("plug", ExitReach::Reached),
+        ("other", ExitReach::NotReached),
+    ] {
+        let block = cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, HIGH]);
+        let touched = cuboid([-300.0, -WIDE, 0.0], [-280.0, WIDE, 64.0]);
+        let found = Room {
+            entities: vec![
+                entity("func_button", &[("targetname", "plug")], vec![block]),
+                entity("trigger_once", &[("killtarget", killed)], vec![touched]),
+            ],
+            ..Room::default()
+        };
+        let found = found.checked(Moves::Player).unwrap();
+        assert_eq!(found.exit, exit, "{killed}");
+    }
+}
+
+// spec BOT-2.18: no route goes through a button that stands across the way and goes a little along
+// it; one that goes out of the way once pressed is passed
+#[test]
+fn a_button_is_no_way_through() {
+    for (angle, exit) in [
+        ("0", ExitReach::NotReached),
+        ("180", ExitReach::NotReached),
+        ("90", ExitReach::Reached),
+    ] {
+        let block = cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, HIGH]);
+        let found = Room {
+            entities: vec![entity("func_button", &[("angle", angle)], vec![block])],
+            ..Room::default()
+        };
+        let found = found.checked(Moves::Player).unwrap();
+        assert_eq!(found.exit, exit, "{angle}");
+    }
+}
+
 // spec BOT-2.10: a bridge that toggles is a floor once fired in when nothing can fire it out
 // again, and none when something can: fired twice, by two, by its key or by a shot
 #[test]
@@ -1786,7 +1932,11 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
         let pairs = [("target", name), ("wait", wait), ("spawnflags", flags)];
         entity(class, &pairs, near())
     };
-    let button = |name: &str, wait: &str| fires("func_button", name, wait, "0");
+    let button = |name: &str, wait: &str| {
+        let pairs = [("target", name), ("wait", wait)];
+        let at_the_wall = cuboid([-380.0, -WIDE, 0.0], [-360.0, 8.0 - WIDE, 64.0]);
+        entity("func_button", &pairs, vec![at_the_wall])
+    };
     let gate = |wait: &str, flags: &str| {
         let pairs = [
             ("targetname", "gate"),

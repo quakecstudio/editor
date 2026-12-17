@@ -182,9 +182,10 @@ opens them.
   - a door that something fires and that stays where it goes;
   - a train at one of its stops;
   - a plat with a `targetname` at its bottom, which waits at its top until it is fired ("`self.state
-    = STATE_UP;`", `plats.qc`).
+    = STATE_UP;`", `plats.qc`);
+  - a button that goes up or down, as BOT-2.18 has it.
 
-  Such a place is kept with the brush model of each such door, train or plat, and how far from where
+  Such a place is kept with the brush model of each such door, train, plat or button, and how far from where
   it is drawn it bears a player there. A route makes no move to or from one while none of them is
   within 8 units of there as the game has it, or is a plat with a `nextthink`. A plat fired comes
   back down by itself. It has a `nextthink` while it moves ("`self.nextthink = self.ltime +
@@ -304,6 +305,26 @@ opens them.
   - `map.build_passage` builds a locked door that needs the silver key in Quake, and the piece that
     its `piece` names in Hexen II. It is an error to give no piece for a locked Hexen II door, or a
     piece for anything else.
+
+- **BOT-2.18** A button (`func_button`, or Dissolution of Eternity's `func_elvtr_button`) is solid
+  ("`self.solid = SOLID_BSP;`", `buttons.qc`). Pressing it moves it along its `angle` by its size
+  that way less its `lip`, which is 4 when it has none ("`self.pos2 = self.pos1 +
+  self.movedir*(fabs(self.movedir*self.size) - self.lip);`").
+  - A button that goes up or down bears a player on its top. It does so where it stands before it is
+    pressed, and where pressing takes it. The button must still be under the player's box 8 to each
+    side along the axes, by its own shape: a button may be turned.
+  - A player that comes to its top is taken up or down with it. One that comes to the button while
+    something holds it pressed is at its other height at once.
+  - A button comes back by itself `wait` seconds later, unless its `wait` is below 0. It does not
+    come back up under a player. A player that stands on it touches it, and it goes down again
+    ("`if (self.state == STATE_UP || self.state == STATE_TOP) return;`", `button_fire`).
+  - No route goes over the place of a button that is away, even when the button is due back. A walker
+    that set off for it then would come down on it too low to go on.
+  - A button that a `killtarget` removes is out of the way from then on.
+  - A button that goes aside bears no player that way, because it goes from under the player. Its top
+    is a floor only where it stands both before it is pressed and after.
+  - A player passes where the button leaves room in either place. So no route goes through a button
+    in a wall, which goes most of the way into the wall and no farther.
 
 ## BOT-3 What a bot sees
 
@@ -502,6 +523,27 @@ opens them.
     though
     its speed carries it on past, and goes on along its route.
   - A walker that passes a teleporter on a move that the teleporter does not make walks past it.
+- **BOT-4.13** A leap whose far side is a ledge needs its speed as any leap does (BOT-4.8). It is a
+  move more than 40 across that climbs more than 18. A walker too slow for it, as one that has just
+  climbed out of water, goes back and runs up. It does not jump at once as it does for a ledge
+  nearer than that. One that came down more than 40 past the near side, at the ledge's foot, jumps
+  for the ledge at once.
+- **BOT-4.14** A walker that turns back for a run-up (BOT-4.8) may still run toward the gap. It then
+  comes on before it stops, by its speed squared over 6400 and 4 times its speed. Running back takes
+  3200 a second off it (`sv_accelerate`, 10, times 320, `sv_user.c`, `SV_Accelerate`). Friction
+  takes off 4 times its speed a second (`sv_friction`, "4", `sv_phys.c`), and its speed halves on
+  average. When no floor is within 18 under its feet 16 short of where it would stop, and there is
+  floor 24 behind it, it would go over the edge. So it gives the run-up up, runs on, and leaps at
+  the gap's near side.
+- **BOT-4.15** A walker in the air on a leap may strike the side of the ledge it leaps for and slide
+  along it. It then runs square across its course, toward the place, when all of these hold:
+  - It goes faster than 30, and nearer to the place.
+  - Its course passes the place more than 8 to one side.
+  - It is not past the place along the leap's line.
+  - BOT-4.8 does not turn it across the leap's line.
+
+  In the air a player gains speed only up to 30 the way it runs (PHYS-9.4). It slides faster than
+  that, so running at the place would not bring it on to the ledge.
 
 ## BOT-5 Aim
 
