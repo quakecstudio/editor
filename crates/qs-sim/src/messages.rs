@@ -1618,6 +1618,7 @@ impl SimCall<'_, '_, '_> {
             if !slot.is_active() {
                 continue;
             }
+            let is_driven = slot.is_spawned() && slot.kind == SlotKind::HostBot;
             // NET-7.3: a bot is sent no datagram.
             if slot.is_spawned() && slot.kind == SlotKind::Local {
                 let datagram = self.client_datagram(id)?;
@@ -1626,6 +1627,12 @@ impl SimCall<'_, '_, '_> {
                     slot.send_packet(datagram);
                     slot.last_time = time;
                 }
+            }
+            // BOT-1.10: a client is told its new angles once, in its datagram, and turns to them.
+            if is_driven && self.float(id.edict(), "fixangle") != 0.0 {
+                let angles = self.vector(id.edict(), "angles");
+                self.set_vector(id.edict(), "v_angle", angles);
+                self.set_float(id.edict(), "fixangle", 0.0);
             }
             let Some(slot) = self.sim.messages.clients.get_mut(id) else {
                 continue;

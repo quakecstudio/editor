@@ -10,7 +10,7 @@ use qc_sema::{Db, FileId, ModuleInput};
 
 /// A module as id's `defs.qc` declares its fields, with spawn functions that read them.
 const SOURCE: &str = "entity self; entity world; float time;\n\
-    .string classname, model, target, targetname, killtarget, message, wad;\n\
+    .string classname, model, target, targetname, killtarget, message, wad, netname;\n\
     .float spawnflags, wait, speed, health, style, light_lev; .vector angles, origin;\n\
     .void() think, use; .entity enemy; .float() th_pain; ..float aimed;\n\
     void() worldspawn = {};\n\
@@ -20,7 +20,18 @@ const SOURCE: &str = "entity self; entity world; float time;\n\
     void() light = { self.style = self.light_lev; };\n\
     /*QUAKED trigger_once (.5 .5 .5) ?\n*/\n\
     void() trigger_once = { self.think = self.use; };\n\
+    /*QUAKED puzzle_piece (1 .5 0) (-8 -8 -44) (8 8 20)\n*/\n\
+    void() puzzle_piece = { self.message = self.netname; };\n\
     entity(entity start, .string fld, string match) find = #18;\n\
+    /*QUAKED func_train (0 .5 .8) ?\n*/\n\
+    void() func_train = { local entity t;\n\
+        t = find (world, targetname, self.netname); self.message = self.netname; };\n\
+    void() lift_done = { local entity t; t = find (world, targetname, self.netname); };\n\
+    void(void() after) lift_move = { self.think = after; };\n\
+    /*QUAKED func_lift (0 .5 .8) ?\n*/\n\
+    void() func_lift = { self.message = self.netname; lift_move (lift_done); };\n\
+    /*QUAKED func_sign (0 .5 .8) ?\n*/\n\
+    void() func_sign = { self.message = self.target; self.message = self.killtarget; };\n\
     void() SUB_UseTargets = { local entity t;\n\
         t = find (world, targetname, self.target); t = find (t, targetname, self.killtarget); };\n";
 
@@ -164,6 +175,39 @@ fn a_value_of_the_wrong_type_is_reported() {
             ..
         }
     )));
+}
+
+// spec MAP-8.9: a key that names entities to fire on one class is not reported on a class whose
+// code reads it for something else, as a Hexen II puzzle_piece reads the name it is shown by
+#[test]
+fn a_key_a_class_reads_for_something_else_names_no_target() {
+    let of_class = |class: &str| {
+        check(&format!(
+            "{WORLD}{{\n\"classname\" \"{class}\"\n\"netname\" \"Sphere of Order\"\n}}\n"
+        ))
+    };
+    assert_eq!(of_class("puzzle_piece"), []);
+    let reported = MapDiagnosticKind::NoTarget {
+        key: "netname".to_owned(),
+        name: "Sphere of Order".to_owned(),
+    };
+    for class in ["func_train", "func_door", "func_lift"] {
+        assert_eq!(of_class(class), [(1, 7, reported.clone())], "{class}");
+    }
+}
+
+// spec MAP-8.9: a target that names nothing is reported on a class whose code reads it for something
+// else too
+#[test]
+fn a_target_that_names_nothing_is_reported_on_every_class() {
+    for key in ["target", "killtarget"] {
+        let map = format!("{WORLD}{{\n\"classname\" \"func_sign\"\n\"{key}\" \"gone\"\n}}\n");
+        let (key, name) = (key.to_owned(), "gone".to_owned());
+        assert_eq!(
+            check(&map),
+            [(1, 7, MapDiagnosticKind::NoTarget { key, name })]
+        );
+    }
 }
 
 // spec MAP-8.9: a key the code fires entities by that names no targetname is reported, and a

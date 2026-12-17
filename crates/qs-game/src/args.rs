@@ -16,11 +16,12 @@ const QW_MAXCLIENTS: i32 = 8;
 
 /// The engine-style options, each written with one dash as the engines and ADR-0008 write
 /// them; clap reads them with two.
-const ENGINE_OPTIONS: [&str; 8] = [
+const ENGINE_OPTIONS: [&str; 9] = [
     "-basedir",
     "-game",
     "-rogue",
     "-hipnotic",
+    "-portals",
     "-kpf",
     "-bridge",
     "-protocol",
@@ -59,6 +60,10 @@ pub struct Args {
     /// The mission pack `hipnotic`, the engine's `-hipnotic`.
     #[arg(long)]
     pub hipnotic: bool,
+    /// Hexen II's mission pack, Portal of Praevus, uHexen2's `-portals` (H2-8.8), which the IDE
+    /// gives for a project built on it.
+    #[arg(long)]
+    pub portals: bool,
     /// How frames look: QuakeSpasm's (gamma 1, trilinear filtering, glowing fullbrights,
     /// overbright light, the view widened to the window's shape), GLQuake's (REND-13) or
     /// uHexen2's GL build's (H2-28); without it, the game's own (`Args::drawn_look`).
@@ -420,7 +425,7 @@ impl Args {
     }
 
     /// The engine's command line for the game filesystem: `-basedir`, `-game`, `-rogue`,
-    /// `-hipnotic` and the options after `--`.
+    /// `-hipnotic`, `-portals` and the options after `--`.
     pub fn engine(&self) -> Vec<String> {
         let mut engine = Vec::new();
         if let Some(basedir) = &self.basedir {
@@ -434,6 +439,9 @@ impl Args {
         }
         if self.hipnotic {
             engine.push("-hipnotic".to_owned());
+        }
+        if self.portals {
+            engine.push("-portals".to_owned());
         }
         engine.extend(self.engine.iter().cloned());
         engine

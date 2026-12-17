@@ -24,7 +24,7 @@
 //!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush entity;
 //! - the shift is the constant vector the class's own body adds to `self.origin`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -88,6 +88,9 @@ pub struct EntityClass {
     pub doc: Vec<String>,
     /// The keys it reads, by name; `spawnflags` is [`Self::spawnflags`].
     pub keys: Vec<Key>,
+    /// The keys that the functions it names, and those they name, fire entities by, sorted
+    /// (MAP-8.8).
+    pub fires: Vec<String>,
     /// The spawnflags it tests or its comment names, by value.
     pub spawnflags: Vec<SpawnFlag>,
 }
@@ -330,7 +333,7 @@ impl Key {
     pub fn targeting(module: &ModuleCode<'_>) -> Vec<String> {
         let code = &module.code;
         let index = &module.analysis.index;
-        let mut keys = std::collections::BTreeSet::new();
+        let mut keys = BTreeSet::new();
         for (id, def) in index.definitions() {
             if def.kind != DefKind::Function {
                 continue;
@@ -338,34 +341,40 @@ impl Key {
             let Some(body) = code.body(id) else {
                 continue;
             };
-            let code = body.statements();
-            let field = |name: Option<Name>| loaded_field(index, code, name);
-            for call in Call::all(code) {
-                let named = |name: Option<Name>| match name {
-                    Some(Name::Def(id, 0)) => index.def(id).map(|d| d.name.as_str()),
-                    _ => None,
-                };
-                if named(call.callee) == Some(FIND)
-                    && named(call.argument(FIND_FIELD)) == Some(TARGETNAME)
-                    && let Some(key) = field(call.argument(FIND_MATCH))
-                {
-                    keys.insert(key.to_owned());
-                }
+            keys.extend(Self::targeting_in(index, body.statements()));
+        }
+        keys.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The keys that the code `code` of one function names entities to fire by (MAP-8.8).
+    fn targeting_in<'a>(index: &'a ModuleIndex, code: &[BodyStatement]) -> BTreeSet<&'a str> {
+        let mut keys = BTreeSet::new();
+        let field = |name: Option<Name>| loaded_field(index, code, name);
+        for call in Call::all(code) {
+            let named = |name: Option<Name>| match name {
+                Some(Name::Def(id, 0)) => index.def(id).map(|d| d.name.as_str()),
+                _ => None,
+            };
+            if named(call.callee) == Some(FIND)
+                && named(call.argument(FIND_FIELD)) == Some(TARGETNAME)
+                && let Some(key) = field(call.argument(FIND_MATCH))
+            {
+                keys.insert(key);
             }
-            for statement in code {
-                if matches!(statement.op, Op::EqS | Op::NeS) {
-                    match (field(statement.a), field(statement.b)) {
-                        (Some(TARGETNAME), Some(other)) | (Some(other), Some(TARGETNAME))
-                            if other != TARGETNAME =>
-                        {
-                            keys.insert(other.to_owned());
-                        }
-                        _ => {}
+        }
+        for statement in code {
+            if matches!(statement.op, Op::EqS | Op::NeS) {
+                match (field(statement.a), field(statement.b)) {
+                    (Some(TARGETNAME), Some(other)) | (Some(other), Some(TARGETNAME))
+                        if other != TARGETNAME =>
+                    {
+                        keys.insert(other);
                     }
+                    _ => {}
                 }
             }
         }
-        keys.into_iter().collect()
+        keys
     }
 
     /// The keys whose value names a file, read from the code of `module` (MAP-8.11): a field passed to `changelevel`, `precache_model` or `precache_sound`
@@ -587,6 +596,14 @@ impl Classes<'_> {
         let mut read_later: BTreeMap<String, KeyType> = BTreeMap::new();
         let mut written_spawning: HashSet<String> = HashSet::new();
         let mut written: HashSet<String> = HashSet::new();
+        let mut fires: BTreeSet<&str> = BTreeSet::new();
+        for function in self.reachable(id, Follow::Named) {
+            let code = self.code.body(function);
+            fires.extend(
+                code.into_iter()
+                    .flat_map(|code| Key::targeting_in(self.index, code.statements())),
+            );
+        }
         for function in self.reachable(id, Follow::CallsAndStored) {
             let Some(code) = self.code.body(function) else {
                 continue;
@@ -690,6 +707,7 @@ impl Classes<'_> {
             shift: self.shift(body),
             doc: comment.doc,
             keys,
+            fires: fires.into_iter().map(str::to_owned).collect(),
             spawnflags: flags
                 .into_iter()
                 .map(|(value, name)| SpawnFlag { value, name })
@@ -697,9 +715,8 @@ impl Classes<'_> {
         }
     }
 
-    /// The functions a spawn function runs: itself, what it calls and, with
-    /// [`Follow::CallsAndStored`], what it stores in a field of `self`, and so on from those,
-    /// each once, in the order found.
+    /// The functions a spawn function runs: itself and what [`Follow`] follows from it, and so on
+    /// from those, each once, in the order found.
     fn reachable(&self, start: DefId, follow: Follow) -> Vec<DefId> {
         let mut found = vec![start];
         let mut seen: HashSet<DefId> = found.iter().copied().collect();
@@ -710,19 +727,23 @@ impl Classes<'_> {
                 continue;
             };
             for statement in body.statements() {
-                let callee = match statement.op {
-                    op if is_call(op) => statement.a,
-                    Op::StorepFnc if follow == Follow::CallsAndStored => statement.a,
-                    _ => None,
+                let BodyStatement { op, a, b, c } = *statement;
+                let named = match follow {
+                    Follow::Named => [a, b, c],
+                    Follow::CallsAndStored if op == Op::StorepFnc => [a, None, None],
+                    Follow::Calls | Follow::CallsAndStored if is_call(op) => [a, None, None],
+                    Follow::Calls | Follow::CallsAndStored => [None, None, None],
                 };
-                if let Some(Name::Def(id, 0)) = callee
-                    && self
-                        .index
-                        .def(id)
-                        .is_some_and(|def| def.kind == DefKind::Function)
-                    && seen.insert(id)
-                {
-                    found.push(id);
+                for name in named.into_iter().flatten() {
+                    if let Name::Def(id, 0) = name
+                        && self
+                            .index
+                            .def(id)
+                            .is_some_and(|def| def.kind == DefKind::Function)
+                        && seen.insert(id)
+                    {
+                        found.push(id);
+                    }
                 }
             }
         }
@@ -948,6 +969,9 @@ enum Follow {
     Calls,
     /// Those, and the functions it stores in a field, its `think`, `use` or `touch`.
     CallsAndStored,
+    /// Every function it names, one it passes to another included, as `SUB_CalcMove` is passed
+    /// what to run at the end of the move: all that may run for the entity.
+    Named,
 }
 
 /// A constant passed to a function or stored.

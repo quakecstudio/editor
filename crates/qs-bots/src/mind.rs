@@ -7,6 +7,7 @@
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Wading};
+use qs_sim::collision::Collision;
 use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
@@ -41,6 +42,9 @@ const IMPULSE_TIME: f64 = 0.5;
 pub(crate) const STANDING: f32 = 24.0;
 /// Half the width of a player's box.
 pub(crate) const HALF_WIDTH: f32 = 16.0;
+/// How far a route keeps the side of a walker's box from a thing that stands in its way (BOT-2.15): half a pace of the
+/// graph, as a walker passes near the places of its route and not through them.
+const THING_CLEAR: f32 = 8.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
 /// No aim error.
@@ -120,6 +124,8 @@ pub struct View<'a> {
     pub me: &'a Body,
     /// Every edict in use.
     pub bodies: &'a [Body],
+    /// The shapes of the brush models among them.
+    pub collision: &'a Collision,
     /// The foes it sees, by edict number.
     pub seen: &'a [usize],
     /// The kind of game.
@@ -131,10 +137,20 @@ pub struct View<'a> {
 }
 
 /// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
-/// door, train or plat is none of `bodies` where it bears a player there, or on its way back.
+/// door, train or plat is none of `bodies` where it bears a player there, or on its way back. It goes
+/// round the places that a thing standing in the level takes up (BOT-2.15), a brush model as
+/// `collision` has its shape.
 #[must_use]
-pub fn away(graph: &Graph, bodies: &[Body]) -> Avoid {
-    graph.away(|model| mover(bodies, model))
+pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
+    let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
+    graph
+        .away(|model| mover(bodies, model))
+        .and_taken(graph.places_where(|[x, y, z]| {
+            let feet = [x, y, z - STANDING];
+            things
+                .iter()
+                .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
+        }))
 }
 
 /// Where `bodies` have the map's brush model `model` now, `None` when there is none.
@@ -172,15 +188,21 @@ fn is_model(body: &Body, model: usize) -> bool {
 /// The place of `graph` a route starts from for a walker that stands at `at`, in the graph's
 /// heights, as the game has the level now (BOT-2.7): the nearest of those `away` does not keep it
 /// out of, as beside a bridge that is not in; but the nearest of all for one on a door or a train
-/// that bears a player somewhere, as a boat between its stops, from which no other is walked to.
+/// that bears a player somewhere, as a boat between its stops, from which no other is walked to. One on
+/// top of a thing starts from the nearest place the thing does not take up (BOT-2.15).
 #[must_use]
 pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -> Option<Place> {
     let borne = bodies
         .iter()
         .filter(|body| is_under(body, at))
         .any(|body| graph.bearers().any(|model| is_model(body, model)));
+    let on_thing = bodies
+        .iter()
+        .any(|body| body.is_thing() && is_under(body, at));
     if borne {
         graph.nearest(at)
+    } else if on_thing {
+        graph.nearest_free(at, away)
     } else {
         graph.nearest_not_in(at, away)
     }
@@ -543,7 +565,7 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        let away = away(graph, view.bodies);
+        let away = away(graph, view.bodies, view.collision);
         let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase

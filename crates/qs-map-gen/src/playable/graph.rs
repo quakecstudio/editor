@@ -43,15 +43,27 @@ pub enum Wading {
 /// How far from where the graph has it a door or a train still bears a player there (BOT-2.7).
 const BEARS_WITHIN: f32 = 8.0;
 
+/// How many times its length a move to a place that a standing thing takes up counts (BOT-2.15), so a
+/// route goes round the thing where it can.
+const TAKEN_WEIGHT: f32 = 64.0;
+
 /// What a route keeps out of (AGPLAY-4.21, BOT-2.7): moves, each a place and the place it moves
-/// to, and places, which it makes no move to or from.
+/// to, and places, which it makes no move to or from; and places it goes round (BOT-2.15).
 #[derive(Clone, Debug, Default)]
 pub struct Avoid {
     moves: HashSet<(Place, Place)>,
     places: HashSet<Place>,
+    taken: HashSet<Place>,
 }
 
 impl Avoid {
+    /// It with the places `taken` gone round too, where there is a way round (BOT-2.15).
+    #[must_use]
+    pub fn and_taken(mut self, taken: impl IntoIterator<Item = Place>) -> Self {
+        self.taken.extend(taken);
+        self
+    }
+
     /// It with `moves` kept out of too.
     #[must_use]
     pub fn and_moves(mut self, moves: impl IntoIterator<Item = (Place, Place)>) -> Self {
@@ -116,6 +128,9 @@ pub struct Graph {
     hurting: HashSet<u32>,
     /// The places only a door or a train bears a player at, with each that does (BOT-2.7).
     borne: HashMap<u32, Vec<Bearer>>,
+    /// The moves a teleporter makes, each from one place to another, and where the player comes to
+    /// it (BOT-4.12).
+    sent: HashMap<(u32, u32), [f32; 3]>,
 }
 
 /// The square of the index `at` is over.
@@ -205,6 +220,14 @@ impl Graph {
         self.places.get(place.index()).copied()
     }
 
+    /// Where a player that goes from the place at `from` to the one at `to` comes to the
+    /// teleporter that sends it there; `None` when it goes there itself (BOT-4.12).
+    #[must_use]
+    pub fn sent(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        let (Place(from), Place(to)) = (self.nearest(from)?, self.nearest(to)?);
+        self.sent.get(&(from, to)).copied()
+    }
+
     /// Whether `place` hurts a player standing there: its feet in slime or lava (BOT-2.4).
     #[must_use]
     pub fn hurts(&self, place: Place) -> bool {
@@ -222,8 +245,21 @@ impl Graph {
     /// (BOT-2.7).
     #[must_use]
     pub fn nearest_not_in(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
+        self.nearest_where(at, |place| !avoid.keeps_out(place))
+    }
+
+    /// As [`Graph::nearest_not_in`], and none that a thing takes up (BOT-2.15).
+    #[must_use]
+    pub fn nearest_free(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
+        self.nearest_where(at, |place| {
+            !avoid.keeps_out(place) && !avoid.taken.contains(&place)
+        })
+    }
+
+    /// The nearest place `keep` keeps, as [`Graph::nearest`] weighs them.
+    fn nearest_where(&self, at: [f32; 3], keep: impl Fn(Place) -> bool) -> Option<Place> {
         let weighed = |n: u32| {
-            if avoid.keeps_out(Place(n)) {
+            if !keep(Place(n)) {
                 return None;
             }
             let point = self.places.get(usize::try_from(n).ok()?)?;
@@ -244,6 +280,16 @@ impl Graph {
             }
         }
         best.map(|(_, n)| Place(n))
+    }
+
+    /// The length of the move from place `from` to place `to`, 0 when there is none.
+    fn move_length(&self, from: u32, to: u32) -> f32 {
+        self.moves
+            .get(Place(from).index())
+            .into_iter()
+            .flatten()
+            .find(|&&(next, _)| next == to)
+            .map_or(0.0, |&(_, length)| length)
     }
 
     /// The places whose points `keep` keeps, nearest `at` first as [`Graph::nearest`] weighs
@@ -276,6 +322,7 @@ impl Graph {
         };
         Avoid {
             moves: HashSet::new(),
+            taken: HashSet::new(),
             places: self
                 .borne
                 .iter()
@@ -283,6 +330,16 @@ impl Graph {
                 .map(|(&n, _)| Place(n))
                 .collect(),
         }
+    }
+
+    /// The places `keep` keeps by their points, in no order of nearness.
+    pub fn places_where(
+        &self,
+        mut keep: impl FnMut([f32; 3]) -> bool,
+    ) -> impl Iterator<Item = Place> {
+        (0..)
+            .zip(&self.places)
+            .filter_map(move |(n, &point)| keep(point).then_some(Place(n)))
     }
 
     /// The brush model of the plat on its way back to the place nearest `at`, when none that
@@ -392,7 +449,12 @@ impl Graph {
                     Wading::Dry if self.hurting.contains(&next) => continue,
                     Wading::Dry | Wading::Through => {}
                 }
-                let further = so_far + length;
+                let weight = if avoid.taken.contains(&Place(next)) {
+                    TAKEN_WEIGHT
+                } else {
+                    1.0
+                };
+                let further = so_far + length * weight;
                 let there = usize::try_from(next).unwrap_or(usize::MAX);
                 if let Some(slot) = best.get_mut(there)
                     && further < *slot
@@ -408,10 +470,10 @@ impl Graph {
         }
         to.iter()
             .map(|&place| {
-                let length = *best.get(place.index())?;
-                if !length.is_finite() {
+                if !best.get(place.index())?.is_finite() {
                     return None;
                 }
+                let mut length = 0.0;
                 let mut points = Vec::new();
                 let mut at = Some(place.0);
                 while let Some(n) = at {
@@ -421,6 +483,8 @@ impl Graph {
                     } else {
                         *came.get(usize::try_from(n).ok()?)?
                     };
+                    // The move's own length, whatever `avoid` counted it as.
+                    length += at.map_or(0.0, |before| self.move_length(before, n));
                 }
                 points.reverse();
                 Some(Route { points, length })
@@ -567,6 +631,7 @@ impl Ground<'_> {
             }
             for &(to, from) in &explored.moves {
                 let leapt = explored.leapt.contains(&(to, from));
+                let sent = explored.sent.get(&(to, from));
                 let held = usize::try_from(from)
                     .ok()
                     .and_then(|from| explored.nodes.get(from))
@@ -604,6 +669,9 @@ impl Ground<'_> {
                     };
                 }
                 out.push((to, length));
+                if let Some(&entry) = sent {
+                    graph.sent.insert((from, to), entry);
+                }
             }
         }
         graph.borne.retain(|n, _| !floored.contains(n));
@@ -667,6 +735,18 @@ mod tests {
             graph.moves[usize::try_from(from).unwrap()].push((to, length));
         }
         graph
+    }
+
+    // spec BOT-2.15, BOT-2.3: a thing in the way weighs on which route is taken, not on its length
+    #[test]
+    fn a_thing_in_the_way_adds_nothing_to_a_routes_length() {
+        let points = [[0.0; 3], [16.0, 0.0, 0.0], [32.0, 0.0, 0.0]];
+        let graph = graph(&points, &[(0, 1), (1, 2)]);
+        let avoid = Avoid::default().and_taken([Place(1)]);
+        let route = graph
+            .route_avoiding(Place(0), Place(2), &avoid, Wading::Through)
+            .unwrap();
+        assert_eq!(route.length(), 32.0);
     }
 
     // spec BOT-2.4: a move's length is the straight distance; a point's square is 64 across

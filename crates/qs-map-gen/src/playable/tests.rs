@@ -11,8 +11,8 @@
     reason = "test code: a failed unwrap or index is a failed test, and the room's units fit"
 )]
 
-use qs_bsp::{Bsp, BspLoader};
-use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock, WorldAxis};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, LiftTravel,
@@ -20,6 +20,7 @@ use super::{
     Starts, Stays, Train, Volume, Wading, leap_onto,
 };
 
+mod locks;
 mod new_plat;
 
 /// The room's half length, half width and height.
@@ -128,12 +129,18 @@ impl Room {
 
     /// The map compiled and checked with `moves`.
     fn checked(self, moves: Moves) -> Result<Playability<usize>, PlayError> {
+        self.checked_in(BspFormat::Quake, moves)
+    }
+
+    /// The map compiled in `format`, that of the game it is for, and checked with `moves`.
+    fn checked_in(self, format: BspFormat, moves: Moves) -> Result<Playability<usize>, PlayError> {
         let compiled = qs_map_bsp::Compiler::default()
+            .for_game(format)
             .compile(&self.map(), None)
             .unwrap();
         let bytes: &'static [u8] = Box::leak(compiled.bsp.into_boxed_slice());
-        let bsp: &'static Bsp<'static> =
-            Box::leak(Box::new(Bsp::read(bytes, BspLoader::default()).unwrap()));
+        let bsp = Bsp::read_format(bytes, BspLoader::default(), format, &[]).unwrap();
+        let bsp: &'static Bsp<'static> = Box::leak(Box::new(bsp));
         Ground::new(bsp, moves, Skill::Normal)?.playability(lump)
     }
 }
@@ -1104,6 +1111,12 @@ fn a_teleporter_lands_on_the_lattice_of_every_place() {
     let graph = ground.graph(ground.spawns()).unwrap();
     let pace = super::PACE;
     let on_lattice = |[x, y, _]: [f32; 3]| (x / pace).fract() == 0.0 && (y / pace).fract() == 0.0;
+    // Where the graph has the player come to the teleporter, and no other move.
+    let (before, sent) = ([-320.0, 0.0, 24.0], [304.0, 0.0, 24.0]);
+    let entry = graph.sent(before, sent).unwrap();
+    assert!((-316.0..=-264.0).contains(&entry[0]), "{entry:?}");
+    assert_eq!(entry[1], 0.0);
+    assert_eq!(graph.sent([-352.0, 0.0, 24.0], before), None);
     let places = (0..graph.len()).filter_map(|n| graph.point(graph.place(n)?));
     for point in places {
         assert!(on_lattice(point), "a place off the lattice at {point:?}");
@@ -1170,6 +1183,114 @@ fn a_place_on_the_very_edge_of_a_ledge_is_none() {
     assert!(!on_top(&places, 16.0));
     let (_, places) = edged(12.0);
     assert!(on_top(&places, 16.0));
+}
+
+/// The room's graph with a slope from x 0 to 128 that rises `rise` for each unit, up to a floor
+/// on which a deathmatch spawn is.
+fn sloped(rise: f64) -> Graph {
+    let (bottom, far) = (-HIGH, 128.0);
+    let top = far * rise;
+    let shear = Affine::shear([0.0; 3], WorldAxis::Z, WorldAxis::X, rise).unwrap();
+    let slope = cuboid([0.0, -WIDE, bottom], [far, WIDE, 0.0]);
+    let spawn = format!("300 0 {}", top + 32.0);
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, bottom], [0.0, WIDE, 0.0]),
+            slope.transformed(&shear, TextureLock::Locked).unwrap(),
+            cuboid([far, -WIDE, bottom], [LONG, WIDE, top]),
+        ],
+        entities: vec![entity(
+            "info_player_deathmatch",
+            &[("origin", &spawn)],
+            Vec::new(),
+        )],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    ground.graph(ground.spawns()).unwrap()
+}
+
+// spec BOT-2.16: a slope whose normal points more than 0.7 up is walked both ways; a player slides
+// down a steeper one, to its foot, and does not climb it, nor stand on it
+#[test]
+fn a_slope_too_steep_to_stand_on_is_only_slid_down() {
+    for (rise, climbed) in [(0.9, true), (1.2, false)] {
+        let graph = sloped(rise);
+        let top = 128.0 * rise as f32 + FEET;
+        let low = graph.nearest([-64.0, 0.0, FEET]).unwrap();
+        let high = graph.nearest([200.0, 0.0, top]).unwrap();
+        assert_eq!(graph.route(low, high).is_some(), climbed, "up at {rise}");
+        assert!(graph.route(high, low).is_some(), "down at {rise}");
+        let on_the_slope = (0..graph.len())
+            .filter_map(|n| graph.point(graph.place(n)?))
+            .any(|[x, _, _]| (48.0..=80.0).contains(&x));
+        assert_eq!(on_the_slope, climbed, "a place on the slope at {rise}");
+    }
+}
+
+// spec BOT-2.16: a player slides down a chute that leans to a wall along the wall, to the chute's foot
+#[test]
+fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
+    let (bottom, east, foot) = (-HIGH, 96.0, -64.0);
+    let (across, along) = (1.2, 0.3);
+    let shear =
+        |from: WorldAxis, by: f64| Affine::shear([0.0, foot, 0.0], WorldAxis::Z, from, by).unwrap();
+    let chute = cuboid([0.0, foot, bottom], [east, WIDE, 0.0])
+        .transformed(&shear(WorldAxis::X, across), TextureLock::Locked)
+        .unwrap()
+        .transformed(&shear(WorldAxis::Y, along), TextureLock::Locked)
+        .unwrap();
+    let top = east * across + (WIDE - foot) * along;
+    let spawn = format!("300 0 {}", top + 32.0);
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, bottom], [0.0, WIDE, 0.0]),
+            chute,
+            cuboid([0.0, -WIDE, bottom], [east, foot, 0.0]),
+            cuboid([east, -WIDE, bottom], [LONG, WIDE, top]),
+        ],
+        world: vec![
+            cuboid([-16.0, -WIDE, 0.0], [0.0, WIDE, HIGH]),
+            // Nothing falls to the foot past the chute.
+            cuboid([east - 16.0, -WIDE, 0.0], [east, 0.0, HIGH]),
+        ],
+        entities: vec![entity(
+            "info_player_deathmatch",
+            &[("origin", &spawn)],
+            Vec::new(),
+        )],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
+    let graph = ground.graph(ground.spawns()).unwrap();
+    let high = graph.nearest([200.0, 64.0, top as f32 + FEET]).unwrap();
+    let low = graph.nearest([32.0, -96.0, FEET]).unwrap();
+    assert!(
+        graph.point(low).unwrap()[2] < FEET + 1.0,
+        "its foot is a place"
+    );
+    assert!(graph.route(high, low).is_some());
+}
+
+// spec BOT-2.16: a low curb whose side is too steep to stand on is leapt over
+#[test]
+fn a_steep_curb_is_leapt_over() {
+    let shear = Affine::shear([12.0, 0.0, 0.0], WorldAxis::Z, WorldAxis::X, 1.2).unwrap();
+    let curb = cuboid([12.0, -WIDE, -32.0], [20.0, WIDE, 0.0])
+        .transformed(&shear, TextureLock::Locked)
+        .unwrap();
+    let found = Room {
+        world: vec![curb],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap();
+    assert_eq!(found.exit, ExitReach::Reached);
 }
 
 // spec BOT-2.4: a move onto the edge of a drop counts four times its length, so a route along

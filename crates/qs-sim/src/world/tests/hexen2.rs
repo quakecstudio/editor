@@ -8,6 +8,7 @@
 )]
 
 use qc_edict::system::SystemDefs;
+use qc_progs::{Game, Progs, ReadOptions};
 use qc_vm::ErrorKind;
 use qs_bsp::BspFormat;
 
@@ -871,6 +872,37 @@ fn hexen2_traces_clear_the_hull() {
     // 40 above the floor: hull 1 would find the floor at 24 within 36.
     assert_eq!(w.float(FIRST, "frags"), 0.0);
     assert_eq!(w.float(FIRST, "hull"), 2.0);
+}
+
+/// The ledge turned round: a floor at z = 0 for x from 100, whose wall faces the pit west of
+/// it. The player's hull meets the wall at x = 84.
+fn ledge_facing_west() -> MapSpec {
+    let mut spec = hexen2_ledge();
+    spec.planes[3] = plane([1.0, 0.0, 0.0], 84.0, 0);
+    for children in [&mut spec.nodes[0].children, &mut spec.clipnodes[0].children] {
+        children.swap(0, 1);
+    }
+    spec
+}
+
+// spec H2-14.1: a line from inside the player traces the world as a point, so it meets a wall
+// where the wall is, not where the player's box would stop
+#[test]
+fn hexen2_lines_past_the_player_trace_as_a_point() {
+    let source = "void() PutClientInServer = { self.health = 100; self.hull = 2; };\n";
+    let mut run = hexen2_on(&ledge_facing_west(), source, "", Vec::new());
+    run.connect();
+    let bytes = run.progs.clone();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::Hexen2)).unwrap();
+    let (from, to) = ([0.0, 0.0, -10.0], [200.0, 0.0, -10.0]);
+    for hit in [
+        run.world.sight_line(&progs, from, to).unwrap(),
+        run.world.trace_line(&progs, from, to).unwrap(),
+    ] {
+        let [x, _, _] = hit.point.unwrap();
+        assert!((x - 100.0).abs() < 0.1, "{x}");
+    }
+    assert_eq!(run.world.float(P, "hull"), 2.0, "put back");
 }
 
 /// A shooter at the origin aiming east from `shot` at a target at (200, 40, 50) whose

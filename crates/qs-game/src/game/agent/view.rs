@@ -22,6 +22,9 @@ use super::until::{box_distance, vector};
 /// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;
 
+/// How far a player's feet are below a place of the graph (BOT-2.4).
+const FEET_BELOW: f32 = 24.0;
+
 /// How short of a surface's middle a line may stop and still see it (AGPLAY-5.4,
 /// `AGPLAY_SURFACE_REACH`).
 pub(crate) const SURFACE_REACH: f32 = 8.0;
@@ -262,12 +265,25 @@ impl Sights {
         };
         let eye = raised(origin);
         let within = |point: [f32; 3]| f64::from(distance(origin, point)) <= radius;
+        let mut things = world.bodies(progs);
+        things.retain(qs_sim::Body::is_thing);
+        // AGPLAY-5.2: a place a thing stands on is none to walk to.
+        let is_free = |[x, y, z]: [f32; 3]| {
+            let feet = [x, y, z - FEET_BELOW];
+            !things
+                .iter()
+                .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))
+        };
+        let free: Vec<_> = self
+            .places
+            .iter()
+            .filter(|seen| within(seen.point) && is_free(seen.point))
+            .collect();
         let mut places = Vec::new();
-        for seen in &self.places {
-            if within(seen.point)
-                && world
-                    .sight_line(progs, eye, raised(seen.point))
-                    .is_ok_and(|hit| hit.point.is_none())
+        for seen in free {
+            if world
+                .sight_line(progs, eye, raised(seen.point))
+                .is_ok_and(|hit| hit.point.is_none())
             {
                 let visited = visited.cells.contains(&Cell::of(seen.point));
                 places.push((
@@ -498,8 +514,8 @@ impl Game {
         if self.bot_graph.is_some() || self.bots.graph().is_none() {
             return;
         }
-        if let Ok(Some(origin)) = self.with_progs(|game, progs| game.player_origin(progs)) {
-            self.agent.visited.stood(origin);
+        if let Ok(Some(place)) = self.with_progs(|game, progs| game.player_place(progs)) {
+            self.agent.visited.stood(place);
         }
     }
 }

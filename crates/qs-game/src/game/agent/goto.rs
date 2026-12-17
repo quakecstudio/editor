@@ -53,10 +53,6 @@ pub(super) const KNOWN_FOE_NEAR: f32 = 256.0;
 /// The world's edict, whose box is the whole map: what a walk is stuck on when no edict is.
 const WORLD: usize = 0;
 
-/// The `solid` of what stops a player: `SOLID_BBOX` and `SOLID_BSP` (`defs.qc`), a box or a
-/// brush model; not a monster's or a player's `SOLID_SLIDEBOX` (AGPLAY-4.21).
-const STOPS: [f32; 2] = [2.0, 4.0];
-
 /// How long at least, so a move made toward it has run, and at most a walk come to an edict that
 /// stops a player runs at it, `AGPLAY_PRESS_LEAST` and `AGPLAY_PRESS_MOST` (AGPLAY-4.10).
 const PRESS_LEAST: f64 = 0.1;
@@ -298,7 +294,7 @@ impl Walking {
         };
         let body = bodies
             .iter()
-            .find(|body| body.number == number && STOPS.contains(&body.solid))?;
+            .find(|body| body.number == number && body.stops_walkers())?;
         let (at, away) = nearest_across(me, body)?;
         Some((body, at, away))
     }
@@ -409,7 +405,7 @@ impl Stuck {
         self.on.is_none_or(|on| {
             bodies.iter().any(|body| {
                 body.number == on.number
-                    && STOPS.contains(&body.solid)
+                    && body.stops_walkers()
                     && box_distance(body.absmin, on.absmin, on.absmin) <= STUCK_REACH
                     && box_distance(body.absmax, on.absmax, on.absmax) <= STUCK_REACH
             })
@@ -443,7 +439,7 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): ([f32; 3], [f32; 3])) -> Stu
     let blocker = bodies
         .iter()
         .filter(|body| body.number != CLIENT_EDICT && body.number != WORLD)
-        .filter(|body| STOPS.contains(&body.solid))
+        .filter(|body| body.stops_walkers())
         .filter(|body| Goal::box_of(body).touched_by(me))
         .filter(|body| ahead(body) > 0.0)
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
@@ -650,10 +646,9 @@ impl Game {
             .unwrap_or_default();
         // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
         self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
-        let away = self
-            .bots
-            .graph()
-            .map_or_else(Avoid::default, |graph| qs_bots::away(graph, &bodies));
+        let away = self.bots.graph().map_or_else(Avoid::default, |graph| {
+            qs_bots::away(graph, &bodies, self.world.collision())
+        });
         let player = bodies
             .iter()
             .find(|body| body.number == CLIENT_EDICT)
@@ -974,7 +969,12 @@ impl Game {
             // AGPLAY-4.21: an edict reached may have opened what a walk was stuck on.
             match walking.to {
                 Goal::Edict { .. } => self.agent.avoided.clear(),
-                Goal::Point(_) => {}
+                // AGPLAY-5.3: the player may stop beside the place it walked to, in another cube.
+                Goal::Point(_) => {
+                    if let Some(&place) = walking.route.route().last() {
+                        self.agent.visited.stood(place);
+                    }
+                }
             }
             return Some(WalkEnd::Arrived);
         }
