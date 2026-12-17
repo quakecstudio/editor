@@ -13,15 +13,14 @@ May `qs-map-vis` and `qs-map-light` port from ericw-tools' `vis/` and `light/`, 
 
 ## Context
 
-P7-04 asks for compile-time budgets for the map compilers. On the reference Mac (Apple M5), a
-full compile of LibreQuake's `lq-e1m1` takes 287 s in `qs-map-vis` against 1.29 s in
-ericw-tools' vis; the BSP (3.04 s against 2.22 s) and light (0.86 s against 8.0 s) are close or
-faster. `qs-map-vis` is id's vis (VIS-1 to VIS-4), already threaded (VIS-4.7), and against id's
-vis it is within 1.5 times on the maps id's vis reads (`lq-e0m1` 2.77 s against 2.02 s, `lq-e0m3`
-12.16 s against 8.60 s); id's vis stops on `lq-e1m1`, past its fixed tables. The gap is
-algorithmic: ericw-tools' `vis/flow.cc` and `vis/vis.cc` prune the portal flood in ways id's
-`flow.c` does not. ADR-0023 lists only ericw-tools' `qbsp/`, so `vis/` could be read but not
-ported.
+P7-04 asks for compile-time budgets for the map compilers. On the reference Mac (Apple M5), a full
+compile of LibreQuake's `lq-e1m1` takes 287 s in `qs-map-vis` against 1.29 s in ericw-tools' vis.
+The BSP (3.04 s against 2.22 s) and light (0.86 s against 8.0 s) are close or faster. `qs-map-vis`
+is id's vis (VIS-1 to VIS-4), already threaded (VIS-4.7). On the maps id's vis reads, `qs-map-vis`
+is within 1.5 times of it: `lq-e0m1` takes 2.77 s against 2.02 s, and `lq-e0m3` takes 12.16 s
+against 8.60 s. id's vis stops on `lq-e1m1`, which is past its fixed tables. The gap is algorithmic:
+ericw-tools' `vis/flow.cc` and `vis/vis.cc` prune the portal flood in ways id's `flow.c` does not.
+ADR-0023 lists only ericw-tools' `qbsp/`, so `vis/` could be read but not ported.
 
 What the files say about their licence at `ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266`,
 the commit `oracles/maps.toml` pins, read on 2026-11-14 from the oracle build's copy:

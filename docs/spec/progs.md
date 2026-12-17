@@ -418,11 +418,15 @@ only files that id's qcc never writes.
 - **PROGS-15.8** A reader may skip the header CRC check (PROGS-3.2) when asked to, so the
   editor can open a mod whose system definitions differ from id's; the default is to check.
 - **PROGS-15.9** Within one step of PROGS-15.5 the first failure in this order is reported:
-  table bounds in header order (statements, global definitions, field definitions, functions,
-  strings, globals); field definitions in table order; string references of the global
-  definitions, then of the field definitions, then of the functions, each in table order, with
-  a function's `s_name` before its `s_file`; parameter counts in function order. id's engine
-  has no such checks, so the order is ours; it follows the header and the loader's loops.
+  - table bounds in header order (statements, global definitions, field definitions, functions,
+    strings, globals);
+  - field definitions in table order;
+  - string references of the global definitions, then of the field definitions, then of the
+    functions, each in table order, with a function's `s_name` before its `s_file`;
+  - parameter counts in function order.
+
+  id's engine has no such checks, so the order is ours; it follows the header and the loader's
+  loops.
 
 ## PROGS-16 The eight QC types
 
@@ -623,14 +627,21 @@ far for 16 bits.
   `size` and `name`, the last a string reference. FTEQCC at the pinned commit never writes
   the table (`types` is always false in `WriteData`).
 - **PROGS-21.9** A version 7 file is checked in this order, and the first failure is reported:
-  a size of at least 60 bytes (PROGS-15.1), the version, a size of at least 92 bytes, the
-  header CRC (PROGS-3.2, which PROGS-15.8 may skip), `secondaryversion` (PROGS-19.6),
-  `blockscompressed` (PROGS-21.4), the bounds of the six tables (PROGS-15.9), the bounds of the
-  line number table when `ofslinenums` is not 0 (`numstatements` 4-byte entries, as
-  PROGS-15.2), the bodyless function names (every name's NUL inside the file, and a table of no
-  names still at an offset no greater than the file size), then the remaining steps of
-  PROGS-15.5. The embedded files and the type table are not checked (PROGS-21.5). FTE's loader
-  checks none of the bounds, so the order is ours.
+  - a size of at least 60 bytes (PROGS-15.1);
+  - the version;
+  - a size of at least 92 bytes;
+  - the header CRC (PROGS-3.2, which PROGS-15.8 may skip);
+  - `secondaryversion` (PROGS-19.6);
+  - `blockscompressed` (PROGS-21.4);
+  - the bounds of the six tables (PROGS-15.9);
+  - the bounds of the line number table when `ofslinenums` is not 0 (`numstatements` 4-byte entries,
+    as PROGS-15.2);
+  - the bodyless function names (every name's NUL inside the file, and a table of no names still at
+    an offset no greater than the file size);
+  - the remaining steps of PROGS-15.5.
+
+  The embedded files and the type table are not checked (PROGS-21.5). FTE's loader checks none of
+  the bounds, so the order is ours.
 
 ## PROGS-22 Writing a progs.dat
 
@@ -642,55 +653,62 @@ that a file read and written back can be compared byte for byte.
 
 ### Behaviour
 
-- **PROGS-22.1** When no non-empty table overlaps another or the header, a file the reader
-  accepts and the writer writes back unchanged is the same byte for byte: the writer places the
-  non-empty tables in the order the file had them, with the bytes before, between and after them
-  that the file had (PROGS-1.4), and gives each empty table the offset the file stored.
-- **PROGS-22.2** Without a source layout (a file built in memory, or one with overlapping
-  tables) the writer uses qcc's order (PROGS-1.3): header, strings, statements, functions,
-  global definitions, field definitions, globals, then for version 7 the line numbers and the
-  bodyless function names. It pads the string table with NUL bytes to a multiple of 4 and
-  `numstrings` counts the padding. An empty table's offset is where it would start, except that
-  an empty bodyless function table has offset 0.
+- **PROGS-22.1** When no non-empty table overlaps another or the header, a file the reader accepts
+  and the writer writes back unchanged is the same byte for byte. The writer places the non-empty
+  tables in the order the file had them. It keeps the bytes the file had before, between and after
+  them (PROGS-1.4). It gives each empty table the offset the file stored.
+- **PROGS-22.2** Without a source layout (a file built in memory, or one with overlapping tables)
+  the writer uses qcc's order (PROGS-1.3): header, strings, statements, functions, global
+  definitions, field definitions, globals. For version 7 the line numbers and the bodyless function
+  names follow. It pads the string table with NUL bytes to a multiple of 4 and `numstrings` counts
+  the padding. An empty table's offset is where it would start, except that an empty bodyless
+  function table has offset 0.
 - **PROGS-22.3** The writer computes every count and offset in the header from the tables,
   `version` and `secondaryversion` from the format, and writes `blockscompressed` as 0; `crc`,
   `entityfields`, `ofsfiles`, `ofs_types` and `numtypes` are written as given. With a source
   layout, a table the source did not have, or had empty, and that now has records goes after
   the source's last byte. A version 7 file with no line number table has `ofslinenums` 0.
-- **PROGS-22.4** The writer rejects a value that does not fit its field, with a typed error and
-  no output: in version 6 an opcode above 65535, an operand outside -32768 to 32767, or a
-  definition type or `ofs` above 65535; in the 16-bit version 7 layout also an operand outside
-  0 to 65535; a count or offset above 2147483647; a line number table whose length is not the
-  number of statements; a bodyless function name containing a NUL; version 7 parts in a version
-  6 file; and `ofsfiles` or `ofs_types` other than 0 without a source layout, since the bytes
-  they point at would not be kept.
+- **PROGS-22.4** The writer rejects a value that does not fit its field, with a typed error and no
+  output:
+  - in version 6, an opcode above 65535, an operand outside -32768 to 32767, or a definition type or
+    `ofs` above 65535;
+  - in the 16-bit version 7 layout, also an operand outside 0 to 65535;
+  - a count or offset above 2147483647;
+  - a line number table whose length is not the number of statements;
+  - a bodyless function name containing a NUL;
+  - version 7 parts in a version 6 file;
+  - `ofsfiles` or `ofs_types` other than 0 without a source layout, since the bytes they point at
+    would not be kept.
 - **PROGS-22.5** When the records given to the writer pass the checks of PROGS-15, reading the
   written file gives back every record exactly as given.
 
 ## Test vectors
 
-Whole files are in [`vectors/progs/`](vectors/progs/README.md), with the decoded value of
-every field. Each was checked on 2026-10-16 by running id's `PR_LoadProgs`, copied unchanged
-from the pinned commit into a local harness with the file system calls stubbed, over the
-vector and printing every decoded field; the output matched the expected values in the
-vectors' README. The FTE vectors were checked against the FTEQW structures above by reading
-them, not by running FTE.
+Whole files are in [`vectors/progs/`](vectors/progs/README.md), with the decoded value of every
+field. Each was checked on 2026-10-16 by running id's `PR_LoadProgs`, copied unchanged from the
+pinned commit into a local harness with the file system calls stubbed, over the vector and printing
+every decoded field. The output matched the expected values in the vectors' README. The FTE vectors
+were checked against the FTEQW structures above by reading them, not by running FTE.
 
-The `qc-progs` reader was checked against id's loader on 2026-10-16, before the oracle suite
-exists. A local harness included `WinQuake/pr_comp.h` unchanged and `PR_LoadProgs`,
-`ED_GlobalAtOfs`, `ED_FieldAtOfs`, `ED_FindField`, `ED_FindGlobal` and `ED_FindFunction` of
-`WinQuake/pr_edict.c` and the CRC functions and table of `WinQuake/crc.c`, each copied verbatim
-from the pinned commit, with `Sys_Error`, `Con_DPrintf` and the file loading stubbed (the file
-followed by one NUL, as `COM_LoadFile` returns it), and was built with Apple clang 21 for 64-bit
-macOS. For each file it printed the error, or every header field, `pr_crc`, every field of every
-record with each name's bytes, the result of each lookup for every definition's name and slot
-and every function's name, and every global. A Rust program printed the same from `qc-progs`
-(with version 7 reading off, as it then could be). Over the four vectors and 3,000 generated files (random tables in a random
-order with random gaps, valid string references, and in a fifth of them a wrong version, a
-wrong CRC, a field definition with `DEF_SAVEGLOBAL` or a function with more than 8
-parameters), 2,771 outputs were identical and the other 233 were the expected divergence of
-PROGS-15.6: id's loader accepts more than 8 parameters and `qc-progs` rejects them. Making the
-reader zero-extend the operand `a` instead of sign-extending it produced 1,568 divergences.
+The `qc-progs` reader was checked against id's loader on 2026-10-16, before the oracle suite exists.
+A local harness copied these verbatim from the pinned commit:
+
+- `WinQuake/pr_comp.h`, included unchanged;
+- `PR_LoadProgs`, `ED_GlobalAtOfs`, `ED_FieldAtOfs`, `ED_FindField`, `ED_FindGlobal` and
+  `ED_FindFunction` of `WinQuake/pr_edict.c`;
+- the CRC functions and table of `WinQuake/crc.c`.
+
+`Sys_Error`, `Con_DPrintf` and the file loading were stubbed (the file followed by one NUL, as
+`COM_LoadFile` returns it). It was built with Apple clang 21 for 64-bit macOS. For each file it
+printed the error, or every header field, `pr_crc`, every field of every record with each name's
+bytes, the result of each lookup for every definition's name and slot and every function's name, and
+every global. A Rust program printed the same from `qc-progs` (with version 7 reading off, as it
+then could be). It ran over the four vectors and 3,000 generated files. Those have random tables in
+a random order with random gaps, and valid string references. A fifth of them have a wrong version,
+a wrong CRC, a field definition with `DEF_SAVEGLOBAL` or a function with more than 8 parameters.
+2,771 outputs were identical, and the other 233 were the expected divergence of PROGS-15.6: id's
+loader accepts more than 8 parameters and `qc-progs` rejects them. Making the reader zero-extend the
+operand `a` instead of sign-extending it produced 1,568 divergences.
 
 Statement decoding (PROGS-7):
 
@@ -730,17 +748,26 @@ Entity values (PROGS-17.4) through `EDICT_TO_PROG`: entity 3 with a 400-byte edi
 entity 599 with a 1096-byte edict is 656504; entity 0 is 0 for every edict size.
 
 Types and reserved slots (PROGS-16, PROGS-18), and the conversions above, were checked against
-`qc-types` on 2026-10-16. A local harness included `WinQuake/pr_comp.h` unchanged and the
-`type_size` table of `WinQuake/pr_edict.c`, the `eval_t` union and `EDICT_TO_PROG` and
-`PROG_TO_EDICT` of `WinQuake/progs.h`, and the `type_size` table of `qcc/pr_lex.c`, each copied
-verbatim from the pinned commits, and was built with Apple clang 21 for 64-bit macOS. It printed
-every type number and its slot counts in both tables, `OFS_NULL`, `OFS_RETURN`, `OFS_PARM0` to
-`OFS_PARM7`, `RESERVED_OFS` and `MAX_PARMS`, the `_int`, `_float`, `string`, `function` and
-`edict` views and a three-component vector of ten slot bit patterns (0, 1, `3f800000`,
-`80000000`, `7fc00000`, `ffffffff`, `7f800000`, `deadbeef`, `7fffffff`, and 1 again), and the
-`EDICT_TO_PROG` offset and the entity number recovered from it for entities 0, 1, 3 and 599 at
-edict sizes 4, 400 and 1096. A Rust program printed the same 49 lines from `qc-types`, and the two
-outputs were identical. The one expected difference is PROGS-16.2: the 64-bit build's
-`type_size[ev_pointer]` is 2, so the harness reported 1 for it, the value of the shipped 32-bit
-engine and of qcc's table. Changing the vector's slot count to 2 in `qc-types` made the Rust
-side fail on the first vector, and cargo-mutants caught all 44 viable mutants of the crate.
+`qc-types` on 2026-10-16. A local harness copied these verbatim from the pinned commits, and was
+built with Apple clang 21 for 64-bit macOS:
+
+- `WinQuake/pr_comp.h`, included unchanged;
+- the `type_size` table of `WinQuake/pr_edict.c`;
+- the `eval_t` union and `EDICT_TO_PROG` and `PROG_TO_EDICT` of `WinQuake/progs.h`;
+- the `type_size` table of `qcc/pr_lex.c`.
+
+It printed:
+
+- every type number and its slot counts in both tables;
+- `OFS_NULL`, `OFS_RETURN`, `OFS_PARM0` to `OFS_PARM7`, `RESERVED_OFS` and `MAX_PARMS`;
+- the `_int`, `_float`, `string`, `function` and `edict` views and a three-component vector of ten
+  slot bit patterns (0, 1, `3f800000`, `80000000`, `7fc00000`, `ffffffff`, `7f800000`, `deadbeef`,
+  `7fffffff`, and 1 again);
+- the `EDICT_TO_PROG` offset and the entity number recovered from it, for entities 0, 1, 3 and 599
+  at edict sizes 4, 400 and 1096.
+
+A Rust program printed the same 49 lines from `qc-types`, and the two outputs were identical. The
+one expected difference is PROGS-16.2: the 64-bit build's `type_size[ev_pointer]` is 2, so the
+harness reported 1 for it, the value of the shipped 32-bit engine and of qcc's table. Changing the
+vector's slot count to 2 in `qc-types` made the Rust side fail on the first vector, and
+cargo-mutants caught all 44 viable mutants of the crate.

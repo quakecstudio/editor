@@ -7,16 +7,18 @@
   The tool and the lists were removed on 2026-11-16, after the audit; `git log -- docs/api`
   has them
 
-Every library crate in layers `L0` to `L5` of `layers.toml` (32 crates; the `tests` and
-`tooling` layers and `apps` excluded) had its public items listed by `cargo xtask api` and each
-item's dependents found by name over every other workspace crate's source (`crates/*`,
-`apps/*`, `xtask`, `fuzz`, their tests included). An item with a dependent is kept public. An
-item with none is narrowed to `pub(crate)` unless a public signature names it, in which case
-the compiler's `private_interfaces` lint keeps it public, or unless the crate is one whose
-whole public API is a deliberate model for dependents that do not exist yet (the preview host,
-ADR-0004; the map editor), in which case the crate's policy below keeps it. An item that only
-the crate's own tests read is `pub(crate)` under `#[cfg(test)]`. Nothing listed here changes
-behaviour: every test asserts what it did, and `cargo xtask ci` passes.
+The audit covered every library crate in layers `L0` to `L5` of `layers.toml`. That is 32 crates;
+the `tests` and `tooling` layers and `apps` are excluded. `cargo xtask api` listed each crate's
+public items. Each item's dependents were found by name over every other workspace crate's source
+(`crates/*`, `apps/*`, `xtask`, `fuzz`, their tests included). An item with a dependent is kept
+public. An item with none is narrowed to `pub(crate)`, except in two cases:
+
+- A public signature names it. Then the compiler's `private_interfaces` lint keeps it public.
+- The crate is one whose whole public API is a deliberate model for dependents that do not exist yet
+  (the preview host, ADR-0004; the map editor). Then the crate's policy below keeps it.
+
+An item that only the crate's own tests read is `pub(crate)` under `#[cfg(test)]`. Nothing listed
+here changes behaviour: every test asserts what it did, and `cargo xtask ci` passes.
 
 In all: 2193 public items at the roots after the audit, 100 narrowed or removed by it.
 
@@ -64,7 +66,7 @@ keeps, and no public constructor that forges an ID the crate hands out.
 | `qs-workbench` `qs_workbench::commands::Place.start: usize` | kept public: a byte offset or count the command carries, checked by the workbench where it reads it |
 | `qs-workbench` `qs_workbench::commands::ProjectOpened.files: usize` | kept public: a byte offset or count the command carries, checked by the workbench where it reads it |
 | `qs-workbench` `qs_workbench::commands::RenameParams.offset: usize` | kept public: a byte offset or count the command carries, checked by the workbench where it reads it |
-| `qc_edict::EdictNumber::new(index: usize)` | kept public: an edict number is an index into the store the dependent itself built from the progs, and every store method answers `None` or an error for a number outside it (EDICT-*); qc-builtins, qc-vm, qs-sim and the differential make them from the engine's own counts |
+| `qc_edict::EdictNumber::new(index: usize)` | kept public: an edict number is an index into the store the dependent itself built from the progs, and every store method answers `None` or an error for a number outside it (EDICT-*). qc-builtins, qc-vm, qs-sim and the differential make them from the engine's own counts |
 | `qc_sema::FileId::new`, `qc_preproc::source::FileId` | kept public: the file id is a key the dependent chooses when it gives the `Db` a file (`set_file`), not an id the crate hands out; a lookup of an unknown id answers `None` |
 | `qs_commands::CommandId::new` | kept public: an id is a name the dependent registers, validated by `IdError` |
 | `qc_lexer::LineIndex::new` | kept public: built from the dependent's own text |

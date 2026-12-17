@@ -42,10 +42,10 @@ counting the files of `oracles/vm/` and not id's.
 | `oracles` | 95.6% (1858 of 1943): ok | 88.8% (883 of 994): ok | waived by an exception (below) | 100.0% (85 of 85): ok |
 
 - **Mutation** is waived by the exception recorded in `ratchets.toml` and explained in
-  `oracles/README.md` (Readiness): cargo-mutants, the bar's mutation tool (TEST-2), mutates
-  Rust only, and the oracles are C; every vector, probe and scenario test states the trace or
-  exit status the spec gives, written from the spec without the C, so a fault in the C fails
-  an expectation. No surviving-mutant list applies.
+  `oracles/README.md` (Readiness). cargo-mutants, the bar's mutation tool (TEST-2), mutates Rust
+  only, and the oracles are C. Every vector, probe and scenario test states the trace or exit status
+  the spec gives, written from the spec without the C. So a fault in the C fails an expectation. No
+  surviving-mutant list applies.
 - **Spec citations** cover all 85 active statements of the DIFF and TRACE sections the oracle
   implements, cited by the scenario tests, vectors, number vectors and probes
   (`cargo xtask readiness spec oracles` reported 100.0% (85 of 85)).
@@ -92,19 +92,24 @@ No test waits on the wall clock: the oracle's only clock is the scenario's `fram
   - `input 1 1 impulse 256`: DIFF-2.6 refuses an impulse outside 1 to 255.
   These fill gaps the earlier probes (NUL bytes, leading zeros) and the number vectors
   (frametime, DIFF-2.8) did not cover: directive-level refusals DIFF-2.9 and DIFF-2.6 name.
-- **Defects found:** none new. Every spec-grounded probe the review ran against the built
-  oracle agreed with DIFF-2: map-name validation, the frametime boundary (`>0` and `<=1`),
-  every DIFF-2.8 number form (`.1`, `1.`, `.`, `-.`, `.e5`, `1..2`, `1e`, `1e+`, `1e1.0`,
-  `1E-1`, hexadecimal, a leading `+`, trailing junk), submodels and clients ranges, the
-  repeated-once keys, and every `input` field and range. A 600-byte comment line is read and
-  skipped, which is correct: the 512-byte and eight-word limits apply to the `vector` init
-  file, not to scenario files, whose parser reads lines by length (`oracles/vm/scenario.c`).
-- **One observation out of this layer:** a Readiness run that includes `xtask` (the tooling
-  crate that drives the oracles) reports one surviving mutant,
-  `xtask/src/main.rs: replace main -> ExitCode with Default::default()`, which no test kills
-  because `fn main` cannot be unit-tested in Rust and `ExitCode::default()` is `SUCCESS`
-  (the logic is in the tested `run`). `xtask` is the tooling layer, not c-tools, so it does
-  not block P1-RG; filed as P1-55 (section 7).
+- **Defects found:** none new. Every spec-grounded probe the review ran against the built oracle
+  agreed with DIFF-2:
+  - map-name validation;
+  - the frametime boundary (`>0` and `<=1`);
+  - every DIFF-2.8 number form (`.1`, `1.`, `.`, `-.`, `.e5`, `1..2`, `1e`, `1e+`, `1e1.0`, `1E-1`,
+    hexadecimal, a leading `+`, trailing junk);
+  - submodels and clients ranges;
+  - the repeated-once keys;
+  - every `input` field and range.
+
+  A 600-byte comment line is read and skipped, which is correct: the 512-byte and eight-word limits
+  apply to the `vector` init file, not to scenario files, whose parser reads lines by length
+  (`oracles/vm/scenario.c`).
+- **One observation out of this layer:** a Readiness run that includes `xtask` (the tooling crate
+  that drives the oracles) reports one surviving mutant, `xtask/src/main.rs: replace main ->
+  ExitCode with Default::default()`. No test kills it, because `fn main` cannot be unit-tested in
+  Rust and `ExitCode::default()` is `SUCCESS`. The logic is in the tested `run`. `xtask` is the
+  tooling layer, not c-tools, so it does not block P1-RG; filed as P1-55 (section 7).
 
 ## 6. Ratchets
 

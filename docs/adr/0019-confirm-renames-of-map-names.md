@@ -21,9 +21,12 @@ reads a function-valued key by the function's name (EDICT-8.2, `docs/spec/edicts
 the project says which maps name what, so after renaming `monster_ogre` or `.wait`, every map that
 uses the old name silently stops spawning or setting it.
 
-Names the engine itself binds are a different case and are always refused, whatever is decided
-here: system globals and fields, whose place before `end_sys_globals` or `end_sys_fields` the
-header CRC checks (EDICT-2.2, EDICT-3.2), and the fields the engine reads by name (EDICT-3.4).
+Names the engine itself binds are a different case and are always refused, whatever is decided here.
+They are:
+
+- system globals and fields, whose place before `end_sys_globals` or `end_sys_fields` the header CRC
+  checks (EDICT-2.2, EDICT-3.2);
+- the fields the engine reads by name (EDICT-3.4).
 
 LSP 3.18 has a way to ask: a `ChangeAnnotation` with `needsConfirmation`, "A flag which indicates
 that user confirmation is needed before applying the change" (`specs/lsp/3.18/types/textEdit.md`),
@@ -50,16 +53,20 @@ since they can show the modder what will change.
 
 ## Decision
 
-A rename of a function or field (`qc_ide::Caution`), other than a builtin, which the engine binds
-by number or engine name (QC-13.3), is answered with `documentChanges`: every edit of the rename
-is an `AnnotatedTextEdit` naming the one annotation `map-name`, whose `needsConfirmation` is true,
-whose label names the renamed name, and whose description says that maps naming it are not
-changed. Any other rename is answered with plain `changes`, unannotated. A client "honors" the
-annotations when it sends `workspace.workspaceEdit.documentChanges` true,
+A rename of a function or field (`qc_ide::Caution`) is answered with `documentChanges`. The
+exception is a builtin, which the engine binds by number or engine name (QC-13.3). Every edit of the
+rename is an `AnnotatedTextEdit` naming the one annotation `map-name`. That annotation has:
+
+- a `needsConfirmation` that is true;
+- a label that names the renamed name;
+- a description that says that maps naming it are not changed.
+
+Any other rename is answered with plain `changes`, unannotated. A client "honors" the annotations
+when it sends `workspace.workspaceEdit.documentChanges` true,
 `workspace.workspaceEdit.changeAnnotationSupport` and `textDocument.rename.honorsChangeAnnotations`
-true. To any other client, since the specification is silent, the rename of such a name is refused
-with `RequestFailed` and a message saying why and that the name can be renamed by hand: our
-decision, the safe choice, so a rename is never made without the modder having been asked.
+true. The specification is silent on any other client. For those, the rename of such a name is
+refused with `RequestFailed`. The message says why, and that the name can be renamed by hand. This
+is our decision and the safe choice: a rename is never made without the modder having been asked.
 
 ## Consequences
 

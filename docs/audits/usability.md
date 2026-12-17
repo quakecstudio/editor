@@ -46,11 +46,14 @@ drives the fixed control as a modder would.
 
 Checked and kept as they are, with the reason:
 
-- **Free text where the set is open.** A new branch name, a commit message, a prefab's name, a
-  search query, the agent's task, and the agent's model id (a local Ollama model or an
-  OpenAI-compatible server's has no list the app can know) are typed, each with a hint saying
-  what to type (rule 1). A watch's expression is free too, but its names are not: U14 offers
-  them.
+- **Free text where the set is open.** These are typed, each with a hint saying what to type (rule
+  1):
+  - a new branch name, a commit message, a prefab's name and a search query;
+  - the agent's task;
+  - the agent's model id, since a local Ollama model or an OpenAI-compatible server's has no list
+    the app can know.
+
+  A watch's expression is free too, but its names are not: U14 offers them.
 - **A running game's float, vector and string fields** are typed while paused: such a field
   takes any value of its type, as a debugger's watch does in Zed and VS Code (rule 1). Its
   entity and function fields hold a known set and offer it (U15).
@@ -66,7 +69,7 @@ Checked and kept as they are, with the reason:
 | | Control | Rule | Fix | Test |
 | --- | --- | --- | --- | --- |
 | U1 | Map properties: a targeting key already set (`target`, `killtarget`, ...) was a free text box; the map's names were offered only when a key was being added | 1, 2 | The field offers the map's targetnames as it is typed, each with the classnames of the entities that have it, takes a new name typed, and marks a name no entity has; the eyedropper stays beside it | `tests::a_target_is_picked_from_the_names_in_the_map` |
-| U2 | Map properties: a new key was a free text box, with the keys the class reads as a row of buttons above it under "Keys its class reads:", which did not say what clicking one did | 1, 2, 5, 7 | One key field offers the keys the class reads and the entity does not set, each with its type, default and the class's comment, and fills in the default when one is taken; any other key is still typed and added | `tests::a_new_key_is_offered_as_it_is_typed` |
+| U2 | Map properties: a new key was a free text box, with the keys the class reads as a row of buttons above it under "Keys its class reads:". The row did not say what clicking one did | 1, 2, 5, 7 | One key field offers the keys the class reads and the entity does not set, each with its type, default and the class's comment. It fills in the default when one is taken. Any other key is still typed and added | `tests::a_new_key_is_offered_as_it_is_typed` |
 | U3 | Map properties: a new targeting key's value had a second list, Targetnames, beside the value field | 5 | The value field itself offers the map's targetnames with their classnames | `tests::a_target_is_picked_from_the_names_in_the_map` |
 | U4 | Map properties: `classname` was a free text box | 1, 2 | It offers the project's classes, each a point or a brush entity | `tests::the_properties_panel_says_what_each_control_is` |
 | U5 | Map properties: keeping an entity off a skill or out of deathmatch meant typing 256, 512, 1024 or 2048 into `spawnflags`; a class that tests no flag showed no checkbox at all | 1, 4 | The engine's flags (EDICT-8.4) follow the class's own as checkboxes named Not in easy, Not in normal, Not in hard or nightmare and Not in deathmatch, for every class but `worldspawn` (`project.entities` and `map.read_entity` list them too) | `tests::the_properties_panel_says_what_each_control_is` |
@@ -77,9 +80,9 @@ Checked and kept as they are, with the reason:
 | U10 | Import texture: Nearest colour and Dither had no label saying what they choose | 7 | Labelled "Colours" | `tests::a_dropped_png_is_imported_into_the_browser` |
 | U11 | Properties (running game): the lock shown while the game runs had no name for a screen reader, since a plain label takes none from `icons::mark` | 3 | `Icon::sign` draws an icon that only shows a state, named on hover and to a screen reader; the lock, the grid and filter signs of the map tool bar and the new mark of U1 use it | `entities::tests::the_lock_says_why_fields_are_read_only` |
 | U12 | Map properties: Fire beside the selected entity's class said only "Fire" on hover, while the Logic tab's Fire and the view's menu said what it does | 3 | It says on hover that it runs the entity's use or touch and changes nothing | `tests::the_properties_panel_says_what_each_control_is` |
-| U13 | Console: the command box was free text, though the engine's commands and settings are a fixed list | 1, 2 | The box offers them as typed, each said to be a command or a setting with its default (`sv_gravity   setting, 800 by default`), and after `map` or `changelevel` the game's levels; one taken is put in the box for its words, and Enter runs the line | `debugger::tests::a_console_command_is_taken_from_the_offers`, `debugger::tests::a_level_is_offered_after_map` |
+| U13 | Console: the command box was free text, though the engine's commands and settings are a fixed list | 1, 2 | The box offers them as typed, each said to be a command or a setting with its default (`sv_gravity   setting, 800 by default`). After `map` or `changelevel` it offers the game's levels. One taken is put in the box for its words, and Enter runs the line | `debugger::tests::a_console_command_is_taken_from_the_offers`, `debugger::tests::a_level_is_offered_after_map` |
 | U14 | Debugger: Add watch was free text, though what a watch reads where the game stopped is known | 1, 2 | The box offers the locals, parameters and globals visible on the line the game stopped on, and the fields of `self`, each with its type (`preview.watch_names`); any other expression is still added on Enter | `debugger::tests::a_watch_is_taken_from_the_names_in_scope` |
 | U15 | Properties (running game): an entity or function field was typed while paused, its number or function's name remembered | 1, 2 | An entity field offers the edicts in use as the panel writes them (`monster_army #7`), a function field the project's functions with their files | `entities::tests::entity_and_function_fields_offer_what_they_may_hold` |
 | U16 | Map properties: a key whose values the class's comment numbers (`"sounds"`, `1) stone`) was a number typed, its meaning only in the comment | 1, 2 | The field offers the numbered values with their names, and shows the name of the one set beside it | `tests::a_numbered_choice_and_a_sound_are_picked` |
-| U17 | Map properties: a key the code loads a level, model or sound by was free text, and a name no file has was found only when the game failed to load it | 1, 3 | The field offers the project's and the game's files of that kind (MAP-8.11), each said to be in the project or the game, with the case the file has, and once the game's files were searched marks a name no file has | `tests::a_numbered_choice_and_a_sound_are_picked` |
+| U17 | Map properties: a key the code loads a level, model or sound by was free text, and a name no file has was found only when the game failed to load it | 1, 3 | The field offers the project's and the game's files of that kind (MAP-8.11), each said to be in the project or the game, with the case the file has. Once the game's files were searched, it marks a name no file has | `tests::a_numbered_choice_and_a_sound_are_picked` |
 | U18 | Editor: the settings file was plain TOML, its keys and values only in `docs/settings.md` | 1, 7 | Completion in the file offers its tables, the keys of the table the caret is in with what each does, and a key's values with what each does, from the settings' schema | `editor::tests::the_settings_file_completes_from_its_schema` |

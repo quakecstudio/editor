@@ -791,13 +791,13 @@ impl<C: HasWorkbench + 'static> Command<C> for MapBalanceCommand {
     const ID: &'static str = MAP_BALANCE;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "A balance sheet of the open map for each skill, 0 to 3, in \
-        single player, coop and deathmatch, read by spawning the map with the project's program: \
-        the monsters by class with the health their spawn functions give them, counted as the \
-        program counts total_monsters; the pickups that give weapons; the ammunition by kind \
-        with the damage id's weapons do with it (none for a mod's own); the health and armour \
-        given, each what touching the pickup gives a player; the secrets; and the damage over \
-        the monsters' health. Each for the whole map, each layer and group, and the entities \
-        in selection when given, each line with its entities.";
+        single player, coop and deathmatch. It is read by spawning the map with the project's \
+        program. The monsters are counted by class, as the program counts total_monsters, with the \
+        health their spawn functions give them. The ammunition is counted by kind with the damage \
+        id's weapons do with it (none for a mod's own). The health and armour given are each what \
+        touching the pickup gives a player. It also lists the pickups that give weapons, the \
+        secrets, and the damage over the monsters' health. Each for the whole map, each layer and \
+        group, and the entities in selection when given, each line with its entities.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = BalanceParams;
     type Output = MapBalance;

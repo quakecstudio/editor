@@ -8,7 +8,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | --- | --- |
 | [`checkpoint.create`](#checkpointcreate) | Records every file of the open project, as it is on disk, as a checkpoint to restore, in a git store of its own. |
 | [`checkpoint.list`](#checkpointlist) | Lists the open project's checkpoints, oldest first. |
-| [`checkpoint.restore`](#checkpointrestore) | Puts every file of the open project back as a checkpoint holds it, removing the files made since and dropping unsaved edits, the open map's among them: the map is read again from its file, or closed when the file was made since. |
+| [`checkpoint.restore`](#checkpointrestore) | Puts every file of the open project back as a checkpoint holds it. Files made since are removed and unsaved edits dropped, the open map's among them. The map is read again from its file, or closed when the file was made since. |
 | [`code.actions`](#codeactions) | Lists the quick fixes for the diagnostics at a place in a file: a missing builtin declared, a misspelled field corrected, an unused local removed, a missing precache added. |
 | [`code.fix`](#codefix) | Applies a quick fix for the diagnostics at a place in a file, the first unless one is named by its index in code.actions' list; the file is not saved. |
 | [`commands.list`](#commandslist) | Lists every command with its id, summary and parameter schema. |
@@ -44,13 +44,13 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`file.save`](#filesave) | Writes a file's current text, as the editor has it, to disk. |
 | [`file.update`](#fileupdate) | Takes the whole text of a file as an editor has it, unsaved, and checks the project again. |
 | [`files.changed`](#fileschanged) | Takes files another program changed: the open map is read again when it has no unsaved edits, else kept for map.resolve_disk_change; changed QuakeC is read again with the entity definitions derived from it. |
-| [`game.act`](#gameact) | Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, death when the player died or level_end when the level's end showed, the buttons let go, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume. |
+| [`game.act`](#gameact) | Plays the running game as its player, then answers how that went. It holds the buttons given and lets go the rest. The buttons are forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch. With no buttons given the held ones stay held, and [] lets all go. It turns the view, and sends an impulse or Hexen II's inventory key. It then runs that many frames of 1/72 s on the stopped clock. The answer has the frames run, how they ended, the server's time, and the state digest after the last frame, as game.state answers it. The frames end with done, error, breakpoint, no_level, death when the player died, level_end when the level's end showed, or the until condition that held first, its place in met. Frames that end with death or level_end let go every button. With until the frames stop on the first frame one of its conditions holds. The conditions are death, damage, sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume. |
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
-| [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
-| [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
+| [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name, to put back with game.restore. The copy has the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames. Edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
+| [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
-| [`game.state`](#gamestate) | Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius that the player could see, nearest first, each with its edict, classname, health, origin, model and distance, and, for what takes damage, whether a shot from the gun reaches it and the turn that aims the gun at it; the sounds the player heard since the last answer, each with the edict it came from, where, how far and how loud on the left and the right; and what the player sees, to explore by: the places of the level's routes in sight within the radius, one to each cube of 128 units, each visited or not and whether it is in slime or lava, and the teleport, lava, slime and water surfaces in sight, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
+| [`game.state`](#gamestate) | Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
 | [`git.commit`](#gitcommit) | Commits what is staged with a message; the new commit's id. |
@@ -70,11 +70,11 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`help.user_guide`](#helpuser_guide) | Opens the user guide on the website, in the browser. |
 | [`map.accept_hunks`](#mapaccept_hunks) | Accepts hunks of the open map's review, every one when none are named: their change is kept and no longer waits. |
 | [`map.add_layer`](#mapadd_layer) | Adds an empty layer to the open map, as TrenchBroom writes one. |
-| [`map.add_wad`](#mapadd_wad) | Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, by its path from the map's folder when it is under it, as TrenchBroom adds a WAD dropped on its window; one listed already is not listed again. |
+| [`map.add_wad`](#mapadd_wad) | Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the map's folder when it is under it. One listed already is not listed again. |
 | [`map.apply_fix`](#mapapply_fix) | Applies a quick fix `map.issues` gave, as one step with undo. |
 | [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. |
 | [`map.backups`](#mapbackups) | Lists the open map's backups in the autosave folder beside it, the newest first. |
-| [`map.balance`](#mapbalance) | A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch, read by spawning the map with the project's program: the monsters by class with the health their spawn functions give them, counted as the program counts total_monsters; the pickups that give weapons; the ammunition by kind with the damage id's weapons do with it (none for a mod's own); the health and armour given, each what touching the pickup gives a player; the secrets; and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities. |
+| [`map.balance`](#mapbalance) | A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch. It is read by spawning the map with the project's program. The monsters are counted by class, as the program counts total_monsters, with the health their spawn functions give them. The ammunition is counted by kind with the damage id's weapons do with it (none for a mod's own). The health and armour given are each what touching the pickup gives a player. It also lists the pickups that give weapons, the secrets, and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities. |
 | [`map.brush_chamfer`](#mapbrush_chamfer) | Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9). |
 | [`map.brush_clip`](#mapbrush_clip) | Clips a brush of the open map by the plane through three points, keeping the part behind it, in front of it, or both as two brushes. |
 | [`map.brush_create`](#mapbrush_create) | Adds a box brush from two corners, snapped to the grid (16 units unless given), to the world or an entity of the open map, with a texture. |
@@ -86,7 +86,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.brush_merge`](#mapbrush_merge) | Merges two or more brushes of an entity of the open map into their convex hull, which takes the first's place. |
 | [`map.brush_move`](#mapbrush_move) | Moves brushes of an entity by an offset snapped to the grid (16 units unless given), their textures fixed in the world unless lock is free. |
 | [`map.brush_scale`](#mapbrush_scale) | Scales brushes of an entity by factors along x, y and z about a point, the middle of their bounds unless given, their textures fixed in the world unless lock is free (MAP-15.2). |
-| [`map.brush_shape`](#mapbrush_shape) | Adds a shape of brushes filling a box, its corners snapped to the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default step a player climbs; to the world or an entity of the open map, with a texture. |
+| [`map.brush_shape`](#mapbrush_shape) | Adds a shape of brushes filling a box, its corners snapped to the grid, to the world or an entity of the open map, with a texture. The shape is a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs. The stairs' default step is one a player climbs. |
 | [`map.brush_shear`](#mapbrush_shear) | Shears brushes of an entity: each point moves along one axis by a factor times its distance from a point along another, their textures fixed in the world unless lock is free (MAP-15.2). |
 | [`map.brush_split_edge`](#mapbrush_split_edge) | Splits an edge of a brush by a new vertex at a point snapped to the grid, or a distance out from the edge's middle (MAP-15.8). |
 | [`map.brush_split_face`](#mapbrush_split_face) | Splits a face of a brush by a new vertex in front of it, at a point snapped to the grid, or a distance out from the face's middle (MAP-15.8). |
@@ -96,38 +96,38 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.brush_vertex`](#mapbrush_vertex) | Moves a vertex of a brush of the open map to a point snapped to the grid; the brush becomes the convex hull of its vertices so moved. |
 | [`map.brush_vertices`](#mapbrush_vertices) | Moves several vertices of a brush at once, each to a point snapped to the grid; the brush becomes the hull of its vertices so moved (MAP-15.7). |
 | [`map.brushes`](#mapbrushes) | Lists the brushes of an entity of the open map, the world's when none is named: each brush's place, which the map.brush_* tools take, the box around it and its textures; all of them, or those touching a box. The brush tools answer the places of the brushes they make, so this is for brushes whose places are not known: a map someone else built, or after a tool that changed how many brushes the entity has. |
-| [`map.budget`](#mapbudget) | How much of the target engine's limits the open map uses, and of id's: for each BSP lump, the face extent, edicts, precached models and sounds and light styles, what the map uses, the engine's limit with what the engine does past it, the share and whether it is past, near or within, worst first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer. |
-| [`map.budget_found`](#mapbudget_found) | Answers what map.budget found of the open map as it is now: the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since; null while one is being made, and when there is none. |
+| [`map.budget`](#mapbudget) | How much of the target engine's limits the open map uses, and of id's. It covers each BSP lump, the face extent, edicts, precached models and sounds and light styles. Each has what the map uses, the engine's limit with what the engine does past it, the share, and whether it is past, near or within. The worst come first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer. |
+| [`map.budget_found`](#mapbudget_found) | Answers what map.budget found of the open map as it is now. That is the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since. It is null while one is being made, and when there is none. |
 | [`map.build_passage`](#mapbuild_passage) | Builds a passage between two doorways of the open map that face each other along x or along y, 112 wide and 128 high, with stairs where their floors differ, a light, and a door when one is asked for. |
-| [`map.build_room`](#mapbuild_room) | Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights: a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand. |
-| [`map.check`](#mapcheck) | Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing. |
+| [`map.build_room`](#mapbuild_room) | Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand. |
+| [`map.check`](#mapcheck) | Checks a .map for what id's qbsp and ericw-tools read otherwise. It also checks its entities against the project's server QuakeC as the engine reads them. It finds unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing. |
 | [`map.choose_profile`](#mapchoose_profile) | Chooses the compile profile map.run_profile runs when given none; none given chooses Full again. |
 | [`map.compare_with_disk`](#mapcompare_with_disk) | How the open map's file, changed by another program, differs from the map being edited, entity by entity. |
 | [`map.compile`](#mapcompile) | Compiles the open map, as it is in the editor, or only a region of it, sealed, to a BSP beside it, with its portal and leak files, and reports whether it leaks and the textures its WADs lack. |
 | [`map.copy`](#mapcopy) | Writes brushes of the world and whole entities of the open map as a .map's text, where they are, for the clipboard; the map is unchanged. |
 | [`map.delete_entity`](#mapdelete_entity) | Deletes an entity of the open map; the world stays. |
 | [`map.duplicate_entity`](#mapduplicate_entity) | Duplicates an entity of the open map, its keys and brushes, in place at the end of the map, and selects the copy; the world is not duplicated. A targetname ending in a number takes the next free number, and the keys the code fires entities by move on by as many. |
-| [`map.entities_removed_by_skill`](#mapentities_removed_by_skill) | The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch), found by spawning the map with the project's program: those the spawnflags rule out and those the QuakeC removes. |
+| [`map.entities_removed_by_skill`](#mapentities_removed_by_skill) | The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch). They are found by spawning the map with the project's program. They are those the spawnflags rule out and those the QuakeC removes. |
 | [`map.export`](#mapexport) | Writes the open map to another .map without the layers marked to be left out of exports and the entities in them (TrenchBroom's Export). |
 | [`map.extract_linked`](#mapextract_linked) | Moves entities of a linked group, and the same entities of every group linked to it, into new groups linked to each other (TrenchBroom's Extract Linked Groups). |
 | [`map.face_align`](#mapface_align) | Carries one face's texture alignment onto other faces of the open map, so the texture continues across the line their planes share (MAP-13.8). |
 | [`map.face_uv`](#mapface_uv) | Fits, justifies, flips, resets, snaps or adjusts the texture of faces of the open map, at the size its WAD gives it (MAP-13). |
 | [`map.find_leaks`](#mapfind_leaks) | Compiles the open map in memory and reports whether it leaks, with the trail from the entity the outside reaches out to the void, and the textures its WADs lack. |
-| [`map.fire`](#mapfire) | Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program, and answers what the QuakeC did about it in order: each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it. |
+| [`map.fire`](#mapfire) | Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program. It answers what the QuakeC did about it in order. That is each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it. |
 | [`map.flip`](#mapflip) | Mirrors entities and brushes along an axis through the middle of their box: brushes and point entities' origins, and their facing, as TrenchBroom's Flip. |
-| [`map.game_files`](#mapgame_files) | Lists the levels, models and sounds, or those of one kind, of the project's folder and the game's search path, each by the name the engine is given (a level as map takes it, a model by its path, a sound by its path under sound/) and where it is; the project's takes the game's place for a name both have. |
-| [`map.generate`](#mapgenerate) | Makes a random playable level and opens it: rooms of several shapes on several floors joined by passages, stairs and doors, from a start to an exit, with loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters and weapons, textured from the game's own levels, and no trap a player cannot leave: each level is compiled and checked as map.playability checks a map, with no jump, and a seed whose level fails gives way to the seeds after it. One seed gives one level. |
+| [`map.game_files`](#mapgame_files) | Lists the levels, models and sounds, or those of one kind, of the project's folder and the game's search path. Each has where it is and the name the engine is given: a level as map takes it, a model by its path, a sound by its path under sound/. The project's takes the game's place for a name both have. |
+| [`map.generate`](#mapgenerate) | Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. Each level is compiled and checked as map.playability checks a map, with no jump. A seed whose level fails gives way to the seeds after it. One seed gives one level. |
 | [`map.group`](#mapgroup) | Puts entities and brushes of the world in a new group, in the layer or group the first is in, as TrenchBroom writes a group. |
 | [`map.hide`](#maphide) | Hides entities of the open map in the editor until map.show_all (TrenchBroom's Hide Selection); the map is not changed. |
 | [`map.isolate`](#mapisolate) | Hides every entity of the open map but these in the editor until map.show_all (TrenchBroom's Isolate Selection); the map is not changed. |
-| [`map.issues`](#mapissues) | Lists every issue of the open map, each with the entity or brush it is about and a quick fix where one exists: its format's, brushes with no volume, a missing player start, missing textures and, with a project open, its entities' against the server QuakeC. |
+| [`map.issues`](#mapissues) | Lists every issue of the open map, each with the entity or brush it is about and a quick fix where one exists. The issues are its format's, brushes with no volume, a missing player start and missing textures. With a project open they are also its entities' against the server QuakeC. |
 | [`map.layers`](#maplayers) | The open map's TrenchBroom layers: each one's name, whether it is hidden, locked or left out of exports, and how many entities are in it. |
 | [`map.link_duplicate`](#maplink_duplicate) | Copies a group and its entities as a new group linked to it, so an edit in one is made in the other (TrenchBroom's Create Linked Duplicate). |
-| [`map.link_target`](#maplink_target) | Points a key of an entity of the open map, one the code fires entities by such as target or killtarget, at another entity: the key takes the other's targetname, and the other its classname and the next free number as one when it has none. |
+| [`map.link_target`](#maplink_target) | Points a key of an entity of the open map at another entity. The key is one the code fires entities by, such as target or killtarget. The key takes the other's targetname. When the other has none it is given one, its classname and the next free number. |
 | [`map.list_entities`](#maplist_entities) | The open map's rooms (TrenchBroom's named layers and groups, with their bounds) and its entities: each one's place, classname, origin, targetname and room, filtered by room or classname. |
-| [`map.list_textures`](#maplist_textures) | Lists the open map's textures: those of the WADs its world names, found in the project, beside the map or in the game, of the BSP it was opened from, and of the game's own levels, each once with where it comes from, its size and how many faces use it, and the names its faces use that nothing holds. |
+| [`map.list_textures`](#maplist_textures) | Lists the open map's textures, and the names its faces use that nothing holds. The textures are those of the WADs its world names, found in the project, beside the map or in the game, of the BSP it was opened from, and of the game's own levels. Each is listed once with where it comes from, its size and how many faces use it. |
 | [`map.lock`](#maplock) | Locks entities of the open map against edits until map.unlock_all; the map is not changed. |
-| [`map.logic_issues`](#maplogic_issues) | Fires every entity of the open map that has targets, each in a copy of the spawned map, and lists what only running shows: a target with no use function, a chain that removes what it then fires, a chain that comes back to the same entity or stops the game, and an entity that fires its targets only at a firing the map cannot reach, such as a counter with too high a count. The issues join map.issues until the map or the code changes. |
+| [`map.logic_issues`](#maplogic_issues) | Fires every entity of the open map that has targets, each in a copy of the spawned map, and lists what only running shows. That is a target with no use function, a chain that removes what it then fires, and a chain that comes back to the same entity or stops the game. It is also an entity that fires its targets only at a firing the map cannot reach, such as a counter with too high a count. The issues join map.issues until the map or the code changes. |
 | [`map.make_brush_entity`](#mapmake_brush_entity) | Makes brushes of the world a new brush entity of a class, such as func_door (TrenchBroom's Create Brush Entity). |
 | [`map.make_structural`](#mapmake_structural) | Gives a brush entity's brushes back to the world, in the layer or group the entity was in, and removes the entity (TrenchBroom's Make Structural). |
 | [`map.move_entity`](#mapmove_entity) | Moves an entity of the open map: a point entity's origin, a brush entity's brushes. |
@@ -138,9 +138,9 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.paste`](#mappaste) | Adds a .map's text to the open map, its world's brushes to the world and its other entities after the map's: where the text has them, or with the middle of their floor at a point on the grid. |
 | [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it. |
 | [`map.place_prefab`](#mapplace_prefab) | Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's. |
-| [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, starts the game on it and puts the player's eye at a point, facing a way: the map view's camera (MAP-13), or with no eye the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark; with start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
-| [`map.playability`](#mapplayability) | Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start, each key, weapon, item and secret never reached, each place from which the exit can no longer be reached, with a point inside it, and each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer. |
-| [`map.playability_found`](#mapplayability_found) | Answers what map.playability found of the open map as it is now: the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since; null while a search runs, and when there is none. |
+| [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
+| [`map.playability`](#mapplayability) | Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start. It also answers each key, weapon, item and secret never reached. It answers each place from which the exit can no longer be reached, with a point inside it. It answers each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer. |
+| [`map.playability_found`](#mapplayability_found) | Answers what map.playability found of the open map as it is now. That is the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while a search runs, and when there is none. |
 | [`map.portals`](#mapportals) | Reads the portal file the open map's last compile wrote beside it, each portal's points, to show where the map's leaves meet. |
 | [`map.prefabs`](#mapprefabs) | Lists the .map files in the project's prefabs folder. |
 | [`map.profiles`](#mapprofiles) | Lists the compile profiles: the built-in Full and Fast, then the project's own from compile-profiles.toml, each its name and its tasks. |
@@ -156,7 +156,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.run_profile`](#maprun_profile) | Runs a compile profile on the open map, the one chosen when none is named: its tasks in order, each timed, stopping at the first that fails; reports each task's time and result. |
 | [`map.save`](#mapsave) | Saves the open map: a .map over itself; a BSP's entities as a .ent beside it (bsp: ent, the default) or into the BSP's entity lump (bsp: lump). |
 | [`map.save_prefab`](#mapsave_prefab) | Writes brushes of the world and whole entities of the open map as a prefab in the project's prefabs folder, around the middle of their floor. |
-| [`map.search`](#mapsearch) | Finds the open map's objects as TrenchBroom's search does: text found in names, classnames, keys, values, textures, smart tags and layer and group names, ignoring case, or a query in its query language, which finds entities, groups, brushes, the contents of layers, or faces. |
+| [`map.search`](#mapsearch) | Finds the open map's objects as TrenchBroom's search does, by text or by a query in its query language. Text is found in names, classnames, keys, values, textures, smart tags and layer and group names, ignoring case. A query finds entities, groups, brushes, the contents of layers, or faces. |
 | [`map.select`](#mapselect) | Selects an entity of the open map, or clears the selection. |
 | [`map.set_flag`](#mapset_flag) | Sets or clears one spawnflag of an entity of the open map, and of the entities in also, in one step, keeping each entity's other flags. |
 | [`map.set_key`](#mapset_key) | Sets a key of an entity of the open map, and of the entities in also with it in one step: its last occurrence keeps its place and formatting, a new key goes after the others. |
@@ -164,23 +164,23 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.show_all`](#mapshow_all) | Shows every entity of the open map hidden in the editor (TrenchBroom's Show All); a hidden layer stays hidden. |
 | [`map.stage`](#mapstage) | Begins review of the open map's edits: the map as it is now is kept, and each edit after it waits as a hunk to accept or reject. The agent's map edits begin it themselves; while it is open it is left as it is. |
 | [`map.staged_hunks`](#mapstaged_hunks) | Lists the open map's hunks waiting for review: for each, the entities it is in, and the keys and brushes it adds, changes or removes. |
-| [`map.summary`](#mapsummary) | A map in short, to review it or compare it with others: the box around its brushes, its brush and entity counts, its entities counted by classname (monsters, lights, items, triggers), its textures counted by face, and its world's keys. The open map, or with a path a .map file read from the disk without opening it; with `most_textures`, only that many textures of the count it gives, which keeps it short when many maps are read. map.list_entities lists each entity; this counts them as the file has them, and map.balance counts what the game spawns on each skill. |
+| [`map.summary`](#mapsummary) | A map in short, to review it or compare it with others: the box around its brushes, its brush and entity counts, its entities counted by classname (monsters, lights, items, triggers), its textures counted by face, and its world's keys. It reads the open map, or with a path a .map file from the disk without opening it. With `most_textures` it lists only that many textures of the count it gives, which keeps it short when many maps are read. map.list_entities lists each entity. This counts them as the file has them, and map.balance counts what the game spawns on each skill. |
 | [`map.ungroup`](#mapungroup) | Takes a group's entities and brushes out of it into the layer or group it is in, or the world's, and removes the group. |
 | [`map.unlink_group`](#mapunlink_group) | Unlinks a group from the groups linked to it, which then change on their own (TrenchBroom's Separate Linked Groups). |
 | [`map.unlock_all`](#mapunlock_all) | Unlocks every entity of the open map locked in the editor; a locked layer stays locked. |
 | [`map.unstage`](#mapunstage) | Ends the open map's review when nothing waits in it, as after an agent's map command that changed nothing; a review with hunks is left open. |
 | [`model.add_frames`](#modeladd_frames) | Adds frames of another model of the same vertices to the end of a model's own, each by its name: QuakeC's $frame list gains the same names at its end. |
-| [`model.budget`](#modelbudget) | How much of the target engine's model limits an alias model uses, and of id's: its vertices, triangles, frames, skins and skin height, each with the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing; and an issue for each limit past or near its bound. |
-| [`model.copy_from_game`](#modelcopy_from_game) | Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change: a mod's file of the same name takes the game's place, and one of a new name is a new model. |
+| [`model.budget`](#modelbudget) | How much of the target engine's model limits an alias model uses, and of id's. It covers its vertices, triangles, frames, skins and skin height. Each has the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing. It gives an issue for each limit past or near its bound. |
+| [`model.copy_from_game`](#modelcopy_from_game) | Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change. A mod's file of the same name takes the game's place, and one of a new name is a new model. |
 | [`model.export_skin`](#modelexport_skin) | Writes a skin of a model as a PNG, in the game's palette, to look at or to paint on and give back with model.set_skin. |
 | [`model.import`](#modelimport) | Makes a .mdl model in the project of a mesh in an .obj file (one pose), or an .iqe, .fbx, .md5mesh or .smd file (a frame for each frame of each animation, posed by its skeleton). A mesh with texture coordinates keeps them, on a PNG given as its skin or one colour; one without is laid out front and back, to export, paint and set. |
-| [`model.inspect`](#modelinspect) | Reads a .mdl model: its skins, their size and the rows of the palette each is of, its vertices and triangles, the box it fills, and its frames by name in the order QuakeC numbers them, as a $frame line lists them. |
+| [`model.inspect`](#modelinspect) | Reads a .mdl model. It answers its skins, their size and the rows of the palette each is of, its vertices and triangles, and the box it fills. It answers its frames by name in the order QuakeC numbers them, as a $frame line lists them. |
 | [`model.move`](#modelmove) | Moves a model against its origin, the point the entity's origin is at: its vertices keep their packed places and the header's origin moves. |
 | [`model.recolor`](#modelrecolor) | Recolours a skin of a model by rows of the palette: every pixel of a row becomes the same shade of another row, as the game recolours a player's shirt and trousers. |
 | [`model.remove_frames`](#modelremove_frames) | Takes frames out of a model, each by its name. The frames after one taken out are numbered one less, so QuakeC's $frame list loses the same names. |
 | [`model.rename_frames`](#modelrename_frames) | Renames frames of a model, each by its name. The game finds a frame by its number, so QuakeC's $frame names are its own: keep them in step. |
 | [`model.scale`](#modelscale) | Makes a model larger or smaller about its origin, on each axis: its vertices keep their packed places and the header's step and origin are scaled, so nothing is rounded again. The box QuakeC gives the entity (setsize) is its own to change. |
-| [`model.set_skin`](#modelset_skin) | Replaces a skin of a model with a PNG of the skin's size, each changed pixel matched to the nearest of the palette's colours that do not glow in the dark, or to a fullbright colour when it is exactly that colour. |
+| [`model.set_skin`](#modelset_skin) | Replaces a skin of a model with a PNG of the skin's size. Each changed pixel is matched to the nearest of the palette's colours that do not glow in the dark, or to a fullbright colour when it is exactly that colour. |
 | [`paths.open`](#pathsopen) | Opens folders as projects, and files in the nearest project above each (a folder holding quakec.toml or progs.src): a .map or .bsp in the map editor, any other file in the editor. A file outside every project opens in the open project, or opens its folder when none is open. |
 | [`paths.take_opened`](#pathstake_opened) | Takes what the last paths.open opened, once, or null: the desktop app shows it and comes to the front when another launch sent the paths. |
 | [`preview.breakpoint`](#previewbreakpoint) | Adds a breakpoint at a line of a file, or takes it away when there is one; set in the running game too and in each game that starts. A line with no statement is refused. |
@@ -214,9 +214,9 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`project.files`](#projectfiles) | Lists every file of the open project, by path: the sources it compiles, and its maps, tests, project files and other text files. |
 | [`project.functions`](#projectfunctions) | Lists the functions the open project's server QuakeC defines with a body, each with its file: those a function field of the running game may hold. |
 | [`project.info`](#projectinfo) | Describes the open project: its directory and each module's kind, dialect, target engine, output and game, and whether quakec.toml states that game or it is guessed. |
-| [`project.new`](#projectnew) | Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices, which builds and plays at once; or an empty QuakeWorld or Hexen II project, which plays once its progs.src lists the game's system definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc. |
+| [`project.new`](#projectnew) | Makes a new project from a starter template, or an empty QuakeWorld or Hexen II project. The templates are id's QuakeC 1.01, the rerelease's and those of the rerelease's add-ons. One has quakec.toml, a sample test and the GPLv2 notices, and builds and plays at once. An empty project plays once its progs.src lists the game's system definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc. |
 | [`project.open`](#projectopen) | Opens the QuakeC project in a directory: its quakec.toml, or its progs.src and csprogs.src. |
-| [`project.reference`](#projectreference) | The reference to read before writing or debugging QuakeC or building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them; entities (what the engine calls, movetype and solid, the builtins by purpose, debugging); monsters, weapons, items and triggers (how each is written, from id's own, and every place a new one is added); models (what a model is, and how to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs. |
+| [`project.reference`](#projectreference) | The reference to read before writing or debugging QuakeC or building a map, by topic. quakec is the language in short, how a mod runs, and pitfalls. A dialect's topic has it in full, with the mistakes a model makes in it. Read vanilla (id's QuakeC) when project.info says vanilla. When it says fteqcc, read rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them. entities is what the engine calls, movetype and solid, the builtins by purpose, and debugging. monsters, weapons, items and triggers are how each is written, from id's own, and every place a new one is added. models is what a model is, and how to recolour, scale and reframe one. maps is how to build a map. workflow is tests and scenarios. Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs. |
 | [`project.search`](#projectsearch) | Finds every match of a text in the open project's files, unsaved edits included, by file, line and byte range; matching case, whole words only or as a regular expression. |
 | [`project.state_games`](#projectstate_games) | Writes the game of each module named into the open project's quakec.toml (quake, quakeworld or hexen2), so it is stated, not guessed, and the project's dialect when one is given; a project with no quakec.toml gets one declaring its modules. Answers the file written. |
 | [`project.symbols`](#projectsymbols) | Lists the open project's global definitions, functions, globals and fields, each with where its name is first written; a query keeps those whose name contains it. |
@@ -240,7 +240,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`terminal.poll`](#terminalpoll) | Takes what the terminal tabs have written and how their processes ended, without waiting; true when any tab changed. |
 | [`terminal.read`](#terminalread) | Answers what a terminal tab wrote since it was last read, without waiting, and how its process ended once it has: a task's exit status. |
 | [`terminal.send`](#terminalsend) | Writes a line to a terminal tab's shell. |
-| [`texture.import`](#textureimport) | Imports a PNG image as a texture: quantized to the game's palette with its mip levels, written into the project's own WAD in textures/, in place of a texture of the same name, and that WAD named in the open map's world. |
+| [`texture.import`](#textureimport) | Imports a PNG image as a texture, quantized to the game's palette with its mip levels. It is written into the project's own WAD in textures/, in place of a texture of the same name. That WAD is named in the open map's world. |
 | [`view.close_split`](#viewclose_split) | Closes the editor's second pane. |
 | [`view.focus_bottom_panel`](#viewfocus_bottom_panel) | Shows the bottom panel, Problems, Console and the debugger, if it is hidden and gives it the keyboard. |
 | [`view.focus_command_line`](#viewfocus_command_line) | Gives the command line the keyboard: a command is typed by its id or a short name, and each of its parameters is asked for in turn. |
@@ -342,7 +342,7 @@ Parameters:
 
 ## `checkpoint.restore`
 
-Puts every file of the open project back as a checkpoint holds it, removing the files made since and dropping unsaved edits, the open map's among them: the map is read again from its file, or closed when the file was made since.
+Puts every file of the open project back as a checkpoint holds it. Files made since are removed and unsaved edits dropped, the open map's among them. The map is read again from its file, or closed when the file was made since.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -1469,7 +1469,7 @@ Parameters:
 
 ## `game.act`
 
-Plays the running game as its player: holds the buttons given (forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch) and lets go the rest (with no buttons given the held ones stay held, and [] lets all go), turns the view, sends an impulse or Hexen II's inventory key, then runs that many frames of 1/72 s on the stopped clock and answers once they have run: the frames run, how they ended (done, error, breakpoint, no_level, death when the player died or level_end when the level's end showed, the buttons let go, or the until condition that held first, its place in met), the server's time and the state digest after the last frame, as game.state answers it. With until the frames stop on the first frame one of its conditions holds: death, damage, sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume.
+Plays the running game as its player, then answers how that went. It holds the buttons given and lets go the rest. The buttons are forward, back, moveleft, moveright, moveup, movedown, jump, attack, use, speed, and Hexen II's crouch. With no buttons given the held ones stay held, and [] lets all go. It turns the view, and sends an impulse or Hexen II's inventory key. It then runs that many frames of 1/72 s on the stopped clock. The answer has the frames run, how they ended, the server's time, and the state digest after the last frame, as game.state answers it. The frames end with done, error, breakpoint, no_level, death when the player died, level_end when the level's end showed, or the until condition that held first, its place in met. Frames that end with death or level_end let go every button. With until the frames stop on the first frame one of its conditions holds. The conditions are death, damage, sound (one the player hears start from a foe), level_change, level_end, near a point or an edict, an edict removed, or an edict's field holding a value. The game stays paused between calls until preview.resume.
 
 Needs the game running: press Play (preview.play).
 
@@ -1950,7 +1950,7 @@ Parameters:
 
 ## `game.checkpoint`
 
-Keeps a copy of the running game under a name: the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames, to put back with game.restore; edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.
+Keeps a copy of the running game under a name, to put back with game.restore. The copy has the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames. Edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time.
 
 Needs the game running: press Play (preview.play).
 
@@ -1977,7 +1977,7 @@ Parameters:
 
 ## `game.goto`
 
-Walks the player to a point or an edict along the route the bots take, holding the player's own buttons: it runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given, and pauses the game first. The walk stops at the first of: the player died (death) or the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done); with no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended.
+Walks the player to a point or an edict along the route the bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended.
 
 Needs the game running: press Play (preview.play).
 
@@ -2137,7 +2137,7 @@ Parameters:
 
 ## `game.state`
 
-Reads the running game's state as its player sees it: the level (map, title, time); the player alive, dead, intermission, finale, loading or no_level; what the status bar shows (health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory); the player's origin, velocity, view angles, footing and water level; and the entities the player's client was sent within the radius that the player could see, nearest first, each with its edict, classname, health, origin, model and distance, and, for what takes damage, whether a shot from the gun reaches it and the turn that aims the gun at it; the sounds the player heard since the last answer, each with the edict it came from, where, how far and how loud on the left and the right; and what the player sees, to explore by: the places of the level's routes in sight within the radius, one to each cube of 128 units, each visited or not and whether it is in slime or lava, and the teleport, lava, slime and water surfaces in sight, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none.
+Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none.
 
 Needs the game running: press Play (preview.play).
 
@@ -2745,7 +2745,7 @@ Parameters:
 
 ## `map.add_wad`
 
-Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, by its path from the map's folder when it is under it, as TrenchBroom adds a WAD dropped on its window; one listed already is not listed again.
+Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the map's folder when it is under it. One listed already is not listed again.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3046,7 +3046,7 @@ Parameters:
 
 ## `map.balance`
 
-A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch, read by spawning the map with the project's program: the monsters by class with the health their spawn functions give them, counted as the program counts total_monsters; the pickups that give weapons; the ammunition by kind with the damage id's weapons do with it (none for a mod's own); the health and armour given, each what touching the pickup gives a player; the secrets; and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities.
+A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch. It is read by spawning the map with the project's program. The monsters are counted by class, as the program counts total_monsters, with the health their spawn functions give them. The ammunition is counted by kind with the damage id's weapons do with it (none for a mod's own). The health and armour given are each what touching the pickup gives a player. It also lists the pickups that give weapons, the secrets, and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -3927,7 +3927,7 @@ Parameters:
 
 ## `map.brush_shape`
 
-Adds a shape of brushes filling a box, its corners snapped to the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default step a player climbs; to the world or an entity of the open map, with a texture.
+Adds a shape of brushes filling a box, its corners snapped to the grid, to the world or an entity of the open map, with a texture. The shape is a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs. The stairs' default step is one a player climbs.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -5215,7 +5215,7 @@ Parameters:
 
 ## `map.budget`
 
-How much of the target engine's limits the open map uses, and of id's: for each BSP lump, the face extent, edicts, precached models and sounds and light styles, what the map uses, the engine's limit with what the engine does past it, the share and whether it is past, near or within, worst first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer.
+How much of the target engine's limits the open map uses, and of id's. It covers each BSP lump, the face extent, edicts, precached models and sounds and light styles. Each has what the map uses, the engine's limit with what the engine does past it, the share, and whether it is past, near or within. The worst come first. The lumps come from the last compile while the map is unchanged; the edicts, precaches and light styles from the map spawned by the project's program on each skill. Limits past and near the target's join map.issues while the map, the target and the sources are the same. With answer "later" it answers null at once and spawns on its own thread; map.budget_found gives the answer.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -5257,7 +5257,7 @@ Parameters:
 
 ## `map.budget_found`
 
-Answers what map.budget found of the open map as it is now: the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since; null while one is being made, and when there is none.
+Answers what map.budget found of the open map as it is now. That is the answer of a budget started with answer "later" once it is made, or the last answer while the map, the target and the sources have not changed since. It is null while one is being made, and when there is none.
 
 Parameters:
 
@@ -5465,7 +5465,7 @@ Parameters:
 
 ## `map.build_room`
 
-Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights: a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand.
+Builds one room of a shape of id's levels into the open map, sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its doorways, for map.build_passage, and where things may stand.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -5807,7 +5807,7 @@ Parameters:
 
 ## `map.check`
 
-Checks a .map: what id's qbsp and ericw-tools read otherwise, and its entities against the project's server QuakeC as the engine reads them: unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing.
+Checks a .map for what id's qbsp and ericw-tools read otherwise. It also checks its entities against the project's server QuakeC as the engine reads them. It finds unknown classnames and keys with the closest name, values their field cannot read, and targets and targetnames nothing matches. The open map is checked as the map view holds it, unsaved edits included. It says a world with brushes that names no WAD is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open map is missing.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -6110,7 +6110,7 @@ Parameters:
 
 ## `map.entities_removed_by_skill`
 
-The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch), found by spawning the map with the project's program: those the spawnflags rule out and those the QuakeC removes.
+The entities of the open map the game removes at a skill and in a kind of game (single, coop or deathmatch). They are found by spawning the map with the project's program. They are those the spawnflags rule out and those the QuakeC removes.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -6613,7 +6613,7 @@ Parameters:
 
 ## `map.fire`
 
-Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program, and answers what the QuakeC did about it in order: each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it.
+Fires an entity of the open map as the game would, its use or its touch run in the simulation with the project's program. It answers what the QuakeC did about it in order. That is each use, touch and think the firing reached, each entity looked up by its targetname, removed or spawned, each centerprint and sound, and the fields written. Changes nothing: not the map, not a game that is playing it.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -6845,7 +6845,7 @@ Parameters:
 
 ## `map.game_files`
 
-Lists the levels, models and sounds, or those of one kind, of the project's folder and the game's search path, each by the name the engine is given (a level as map takes it, a model by its path, a sound by its path under sound/) and where it is; the project's takes the game's place for a name both have.
+Lists the levels, models and sounds, or those of one kind, of the project's folder and the game's search path. Each has where it is and the name the engine is given: a level as map takes it, a model by its path, a sound by its path under sound/. The project's takes the game's place for a name both have.
 
 Parameters:
 
@@ -6897,7 +6897,7 @@ Parameters:
 
 ## `map.generate`
 
-Makes a random playable level and opens it: rooms of several shapes on several floors joined by passages, stairs and doors, from a start to an exit, with loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters and weapons, textured from the game's own levels, and no trap a player cannot leave: each level is compiled and checked as map.playability checks a map, with no jump, and a seed whose level fails gives way to the seeds after it. One seed gives one level.
+Makes a random playable level and opens it. Its rooms are of several shapes on several floors, joined by passages, stairs and doors, from a start to an exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, lights, monsters and weapons. It is textured from the game's own levels, and has no trap a player cannot leave. Each level is compiled and checked as map.playability checks a map, with no jump. A seed whose level fails gives way to the seeds after it. One seed gives one level.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -7095,7 +7095,7 @@ Parameters:
 
 ## `map.issues`
 
-Lists every issue of the open map, each with the entity or brush it is about and a quick fix where one exists: its format's, brushes with no volume, a missing player start, missing textures and, with a project open, its entities' against the server QuakeC.
+Lists every issue of the open map, each with the entity or brush it is about and a quick fix where one exists. The issues are its format's, brushes with no volume, a missing player start and missing textures. With a project open they are also its entities' against the server QuakeC.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -7166,7 +7166,7 @@ Parameters:
 
 ## `map.link_target`
 
-Points a key of an entity of the open map, one the code fires entities by such as target or killtarget, at another entity: the key takes the other's targetname, and the other its classname and the next free number as one when it has none.
+Points a key of an entity of the open map at another entity. The key is one the code fires entities by, such as target or killtarget. The key takes the other's targetname. When the other has none it is given one, its classname and the next free number.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -7249,7 +7249,7 @@ Parameters:
 
 ## `map.list_textures`
 
-Lists the open map's textures: those of the WADs its world names, found in the project, beside the map or in the game, of the BSP it was opened from, and of the game's own levels, each once with where it comes from, its size and how many faces use it, and the names its faces use that nothing holds.
+Lists the open map's textures, and the names its faces use that nothing holds. The textures are those of the WADs its world names, found in the project, beside the map or in the game, of the BSP it was opened from, and of the game's own levels. Each is listed once with where it comes from, its size and how many faces use it.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -7305,7 +7305,7 @@ Parameters:
 
 ## `map.logic_issues`
 
-Fires every entity of the open map that has targets, each in a copy of the spawned map, and lists what only running shows: a target with no use function, a chain that removes what it then fires, a chain that comes back to the same entity or stops the game, and an entity that fires its targets only at a firing the map cannot reach, such as a counter with too high a count. The issues join map.issues until the map or the code changes.
+Fires every entity of the open map that has targets, each in a copy of the spawned map, and lists what only running shows. That is a target with no use function, a chain that removes what it then fires, and a chain that comes back to the same entity or stops the game. It is also an entity that fires its targets only at a firing the map cannot reach, such as a counter with too high a count. The issues join map.issues until the map or the code changes.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -7799,7 +7799,7 @@ Parameters:
 
 ## `map.play_from_here`
 
-Compiles the open map fast, with no vis and fast light, into the project's build, starts the game on it and puts the player's eye at a point, facing a way: the map view's camera (MAP-13), or with no eye the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark; with start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built.
+Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -8044,7 +8044,7 @@ Parameters:
 
 ## `map.playability`
 
-Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start, each key, weapon, item and secret never reached, each place from which the exit can no longer be reached, with a point inside it, and each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer.
+Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start. It also answers each key, weapon, item and secret never reached. It answers each place from which the exit can no longer be reached, with a point inside it. It answers each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -8136,7 +8136,7 @@ Parameters:
 
 ## `map.playability_found`
 
-Answers what map.playability found of the open map as it is now: the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since; null while a search runs, and when there is none.
+Answers what map.playability found of the open map as it is now. That is the answer of a search started with answer "later" once it is done, or the last answer while the map has not changed since. It is null while a search runs, and when there is none.
 
 Parameters:
 
@@ -8758,7 +8758,7 @@ Parameters:
 
 ## `map.search`
 
-Finds the open map's objects as TrenchBroom's search does: text found in names, classnames, keys, values, textures, smart tags and layer and group names, ignoring case, or a query in its query language, which finds entities, groups, brushes, the contents of layers, or faces.
+Finds the open map's objects as TrenchBroom's search does, by text or by a query in its query language. Text is found in names, classnames, keys, values, textures, smart tags and layer and group names, ignoring case. A query finds entities, groups, brushes, the contents of layers, or faces.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -9084,7 +9084,7 @@ Parameters:
 
 ## `map.summary`
 
-A map in short, to review it or compare it with others: the box around its brushes, its brush and entity counts, its entities counted by classname (monsters, lights, items, triggers), its textures counted by face, and its world's keys. The open map, or with a path a .map file read from the disk without opening it; with `most_textures`, only that many textures of the count it gives, which keeps it short when many maps are read. map.list_entities lists each entity; this counts them as the file has them, and map.balance counts what the game spawns on each skill.
+A map in short, to review it or compare it with others: the box around its brushes, its brush and entity counts, its entities counted by classname (monsters, lights, items, triggers), its textures counted by face, and its world's keys. It reads the open map, or with a path a .map file from the disk without opening it. With `most_textures` it lists only that many textures of the count it gives, which keeps it short when many maps are read. map.list_entities lists each entity. This counts them as the file has them, and map.balance counts what the game spawns on each skill.
 
 Parameters:
 
@@ -9265,7 +9265,7 @@ Parameters:
 
 ## `model.budget`
 
-How much of the target engine's model limits an alias model uses, and of id's: its vertices, triangles, frames, skins and skin height, each with the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing; and an issue for each limit past or near its bound.
+How much of the target engine's model limits an alias model uses, and of id's. It covers its vertices, triangles, frames, skins and skin height. Each has the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing. It gives an issue for each limit past or near its bound.
 
 Parameters:
 
@@ -9290,7 +9290,7 @@ Parameters:
 
 ## `model.copy_from_game`
 
-Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change: a mod's file of the same name takes the game's place, and one of a new name is a new model.
+Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change. A mod's file of the same name takes the game's place, and one of a new name is a new model.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 
@@ -9470,7 +9470,7 @@ Parameters:
 
 ## `model.inspect`
 
-Reads a .mdl model: its skins, their size and the rows of the palette each is of, its vertices and triangles, the box it fills, and its frames by name in the order QuakeC numbers them, as a $frame line lists them.
+Reads a .mdl model. It answers its skins, their size and the rows of the palette each is of, its vertices and triangles, and the box it fills. It answers its frames by name in the order QuakeC numbers them, as a $frame line lists them.
 
 Parameters:
 
@@ -9686,7 +9686,7 @@ Parameters:
 
 ## `model.set_skin`
 
-Replaces a skin of a model with a PNG of the skin's size, each changed pixel matched to the nearest of the palette's colours that do not glow in the dark, or to a fullbright colour when it is exactly that colour.
+Replaces a skin of a model with a PNG of the skin's size. Each changed pixel is matched to the nearest of the palette's colours that do not glow in the dark, or to a fullbright colour when it is exactly that colour.
 
 Parameters:
 
@@ -10814,7 +10814,7 @@ Parameters:
 
 ## `project.new`
 
-Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices, which builds and plays at once; or an empty QuakeWorld or Hexen II project, which plays once its progs.src lists the game's system definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc.
+Makes a new project from a starter template, or an empty QuakeWorld or Hexen II project. The templates are id's QuakeC 1.01, the rerelease's and those of the rerelease's add-ons. One has quakec.toml, a sample test and the GPLv2 notices, and builds and plays at once. An empty project plays once its progs.src lists the game's system definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc.
 
 Parameters:
 
@@ -10921,7 +10921,7 @@ Parameters:
 
 ## `project.reference`
 
-The reference to read before writing or debugging QuakeC or building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them; entities (what the engine calls, movetype and solid, the builtins by purpose, debugging); monsters, weapons, items and triggers (how each is written, from id's own, and every place a new one is added); models (what a model is, and how to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs.
+The reference to read before writing or debugging QuakeC or building a map, by topic. quakec is the language in short, how a mod runs, and pitfalls. A dialect's topic has it in full, with the mistakes a model makes in it. Read vanilla (id's QuakeC) when project.info says vanilla. When it says fteqcc, read rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them. entities is what the engine calls, movetype and solid, the builtins by purpose, and debugging. monsters, weapons, items and triggers are how each is written, from id's own, and every place a new one is added. models is what a model is, and how to recolour, scale and reframe one. maps is how to build a map. workflow is tests and scenarios. Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs.
 
 Parameters:
 
@@ -12081,7 +12081,7 @@ Parameters:
 
 ## `texture.import`
 
-Imports a PNG image as a texture: quantized to the game's palette with its mip levels, written into the project's own WAD in textures/, in place of a texture of the same name, and that WAD named in the open map's world.
+Imports a PNG image as a texture, quantized to the game's palette with its mip levels. It is written into the project's own WAD in textures/, in place of a texture of the same name. That WAD is named in the open map's world.
 
 Needs an open project: open a folder or create a new project (project.open, project.new).
 

@@ -114,12 +114,15 @@ continue with those characters or 0-9." The code allows 62 (QC-3.3).
 
 - **QC-3.1** A name starts with an ASCII letter or `_` and continues with ASCII letters,
   digits and `_`. Case matters.
-- **QC-3.2** No name is reserved. The words `float`, `vector`, `string`, `entity`, `void`,
-  `local`, `return`, `if`, `else`, `while` and `do` act as keywords only where the parser
-  compares the current token with them: types at the start of a declaration or parameter,
-  statement keywords at the start of a statement, `else` after an `if` statement and `while`
-  after a `do` body. Anywhere else they are ordinary names, so `float do;` declares a global
-  `do` and `a = do;` reads it, but a statement `do = 1;` starts a `do` loop.
+- **QC-3.2** No name is reserved. The words `float`, `vector`, `string`, `entity`, `void`, `local`,
+  `return`, `if`, `else`, `while` and `do` act as keywords only where the parser compares the
+  current token with them:
+  - types at the start of a declaration or parameter;
+  - statement keywords at the start of a statement;
+  - `else` after an `if` statement and `while` after a `do` body.
+
+  Anywhere else they are ordinary names, so `float do;` declares a global `do` and `a = do;` reads
+  it, but a statement `do = 1;` starts a `do` loop.
 - **QC-3.3** A name of 63 bytes or more is an error, "name too long" (`PR_ParseName` tests
   `strlen(pr_token) >= MAX_NAME-1`). 62 bytes is accepted. LIMIT-7.2 states the same limit.
 - **QC-3.4** `PR_Check` and `PR_Expect` compare the text of the current token whatever its
@@ -375,87 +378,95 @@ dialect features (P2-01, P2-03).
   stays apart from it under FTEQCC too. Replaced by QC-9.15.
 - **QC-9.15** **Withdrawn** (P2-78, #484): it said a token the preprocessor made touches nothing.
   Replaced by QC-9.16.
-- **QC-9.16** An expansion keeps the spacing of the text it came from: two tokens that touch in a
-  macro's body, or in one argument of it, touch in the expansion, and two that do not, or that
-  come from different macros or a macro and the text around its use, are apart. A rule that reads
-  whether two tokens touch then reads a macro's tokens as it reads the source: under FTEQCC
+- **QC-9.16** An expansion keeps the spacing of the text it came from. Two tokens that touch in a
+  macro's body, or in one argument of it, touch in the expansion. Two that do not are apart. So are
+  two that come from different macros, or from a macro and the text around its use. A rule that
+  reads whether two tokens touch then reads a macro's tokens as it reads the source: under FTEQCC
   `#define B #5` then `void() f = B;` is the builtin 5 (FTE-23.1), and `#define L lbl:` used as a
   statement is a label (FTEF-18.23). Under FTEQCC a token a `##` paste or a `#` string made is
-  written into the expansion as text (FTEF-14.14, FTEF-14.31), and touches as that text stands:
-  with `#define P(a,b) a##b:`, `P(l,bl)` is the label `lbl:`; a built-in constant's value is a
-  chunk of its own and touches nothing (FTEF-14.17). In the vanilla dialect an argument's tokens
-  are apart from the body's. FTEQCC reads an expansion as text (`qcc_pr_lex.c`,
-  fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`): `QCC_PR_IncludeChunkEx` lexes the
-  body as `QCC_PR_PreProcessor_Define` stored it, which drops each `/* */` comment ("multi-line c
-  style comments become part of the define itself", skipped to the `*/` and not copied) and each
-  `\` before a line break, so tokens with only those between them touch under FTEQCC: `#define L
+  written into the expansion as text (FTEF-14.14, FTEF-14.31), and touches as that text stands. So
+  with `#define P(a,b) a##b:`, `P(l,bl)` is the label `lbl:`. A built-in constant's value is a chunk
+  of its own and touches nothing (FTEF-14.17). In the vanilla dialect an argument's tokens are apart
+  from the body's. FTEQCC reads an expansion as text (`qcc_pr_lex.c`,
+  fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`): `QCC_PR_IncludeChunkEx` lexes the body
+  as `QCC_PR_PreProcessor_Define` stored it, which drops each `/* */` comment ("multi-line c style
+  comments become part of the define itself", skipped to the `*/` and not copied) and each `\`
+  before a line break, so tokens with only those between them touch under FTEQCC: `#define L
   lbl/**/:` is a label. `QCC_PR_ExpandPreProcessorMacro` substitutes an argument into the body as
-  text: it copies the body's white space (`QCC_PR_LexWhitespace(true)` then `QCC_PR_ExpandStrCat`)
-  and, for a parameter, the argument's tokens each with what stands before it, white space and
-  comments before its first token dropped (`QCC_PR_LexWhitespace(false)` after the `(` and each
-  `,`) and white space and `//` comments after its last too (the copy loop stops when
-  `QCC_COM_Parse2`, which skips those but not a `/* */` comment, finds no token), and the variadic
-  argument whole, anything before its `)` kept (`QCC_PR_ExpandStrCat(...,
-  paramoffset[c->numparams], strlen(...))`). So under FTEQCC an argument's first token touches the
-  body token before the parameter when the parameter touches it, an argument's last token touches
-  the body token after the parameter when the parameter touches that and nothing the copy keeps
-  follows the argument, and an empty argument leaves the body tokens either side touching when
-  both touch the parameter: `#define L(x) x:` used as `L(lbl)`, `L( lbl)` or `L(lbl )` is the
-  label `lbl:` and as `L(lbl/**/)` is not, `#define V(...) __VA_ARGS__:` used as `V(lbl)` is a
-  label and as `V(lbl )` is not, `#define L(x,y) x y:` used as `L(,lbl)` is a label and as
-  `L(lbl,)` is not, and the pinned FTEQCC compiles each so. A token touches only the one written
-  right before it, so tokens that an expansion to nothing came to stand between stay apart: with
-  `#define E`, `#define K lbl E:` used as a statement is no label, as FTEQCC reads `lbl`, then `E`
-  and the `:` after a space. A parameter that under FTEQCC touches a word across what
-  `QCC_PR_PreProcessor_Define` drops is part of that word as stored, which `QCC_COM_Parse2` reads
-  as one token, and no parameter: `#define A(a) a/**/b` is the name `ab` (the pinned FTEQCC:
-  "Unknown value \"ab\""), while a number before a parameter ends at it.
-- **QC-9.17** Expansion nests to any depth, with no limit on the depth and no diagnostic for it: a chain of macros,
-  each defined as the name of the one before (`#define M1 M0`, `#define M2 M1`, ...), is rescanned
-  to its end however long it is, and no chain exhausts the stack. FTEQCC sets no nesting limit:
-  `QCC_PR_CheckCompConst` (`qcc_pr_lex.c`,
+  text. It copies the body's white space (`QCC_PR_LexWhitespace(true)` then `QCC_PR_ExpandStrCat`).
+  For a parameter it copies the argument's tokens, each with what stands before it, and drops:
+  - white space and comments before its first token (`QCC_PR_LexWhitespace(false)` after the `(` and
+    each `,`);
+  - white space and `//` comments after its last (the copy loop stops when `QCC_COM_Parse2`, which
+    skips those but not a `/* */` comment, finds no token).
+
+  The variadic argument is copied whole, anything before its `)` kept (`QCC_PR_ExpandStrCat(...,
+  paramoffset[c->numparams], strlen(...))`). So under FTEQCC:
+  - An argument's first token touches the body token before the parameter when the parameter touches
+    it.
+  - An argument's last token touches the body token after the parameter when the parameter touches
+    that and nothing the copy keeps follows the argument.
+  - An empty argument leaves the body tokens either side touching when both touch the parameter.
+
+  For example:
+  - `#define L(x) x:` used as `L(lbl)`, `L( lbl)` or `L(lbl )` is the label `lbl:`. Used as
+    `L(lbl/**/)` it is not.
+  - `#define V(...) __VA_ARGS__:` used as `V(lbl)` is a label and as `V(lbl )` is not.
+  - `#define L(x,y) x y:` used as `L(,lbl)` is a label and as `L(lbl,)` is not.
+
+  The pinned FTEQCC compiles each so. A token touches only the one written right before it, so
+  tokens that an expansion to nothing came to stand between stay apart. With `#define E`, `#define K
+  lbl E:` used as a statement is no label. FTEQCC also reads `lbl`, then `E` and the `:` after a
+  space. A parameter that under FTEQCC touches a word across what `QCC_PR_PreProcessor_Define` drops
+  is part of that word as stored, which `QCC_COM_Parse2` reads as one token, and no parameter:
+  `#define A(a) a/**/b` is the name `ab` (the pinned FTEQCC: "Unknown value \"ab\""), while a number
+  before a parameter ends at it.
+- **QC-9.17** Expansion nests to any depth, with no limit on the depth and no diagnostic for it. A
+  chain of macros, each defined as the name of the one before (`#define M1 M0`, `#define M2 M1`,
+  ...), is rescanned to its end however long it is. No chain exhausts the stack. FTEQCC sets no
+  nesting limit: `QCC_PR_CheckCompConst` (`qcc_pr_lex.c`,
   fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`) expands a macro unless
-  `currentchunk->cnst != c` fails (`//macros don't expand themselves`) or, for an object-like
-  macro, `if (c->inside >= 8)`, which counts only that macro's own open expansions; each expansion
-  is pushed by `QCC_PR_IncludeChunkEx` as a heap-allocated chunk (`qcc_includechunk_t *chunk =
-  qccHunkAlloc(sizeof(qcc_includechunk_t)); chunk->prev = currentchunk;`), not a C stack frame.
-  But `QCC_PR_Lex` calls itself once for each expansion (`//we expanded a macro. we need to read
-  the tokens out of it now though`, then `QCC_PR_Lex();`), so a long enough chain exhausts
-  FTEQCC's own stack: the pinned FTEQCC, built by `cargo xtask oracles build` on macOS arm64 with
-  its 8 MiB main stack, compiles `float x = M49999;` after a 50000-long chain to `x = 1` and dies
-  with `SIGSEGV` at 100000. Expanding every chain to its end is a deliberate divergence from that
-  crash, which depends on the host's stack, not on the program. id's `qcc` has no macros (QC-9).
-  In the vanilla dialect the rule against self-expansion is QC-9.4's; under FTEQCC it is FTEQCC's
+  `currentchunk->cnst != c` fails (`//macros don't expand themselves`) or, for an object-like macro,
+  `if (c->inside >= 8)`, which counts only that macro's own open expansions; each expansion is
+  pushed by `QCC_PR_IncludeChunkEx` as a heap-allocated chunk (`qcc_includechunk_t *chunk =
+  qccHunkAlloc(sizeof(qcc_includechunk_t)); chunk->prev = currentchunk;`), not a C stack frame. But
+  `QCC_PR_Lex` calls itself once for each expansion (`//we expanded a macro. we need to read the
+  tokens out of it now though`, then `QCC_PR_Lex();`), so a long enough chain exhausts FTEQCC's own
+  stack. The pinned FTEQCC was tried, built by `cargo xtask oracles build` on macOS arm64 with its 8
+  MiB main stack. It compiles `float x = M49999;` after a 50000-long chain to `x = 1` and dies with
+  `SIGSEGV` at 100000. Expanding every chain to its end is a deliberate divergence from that crash,
+  which depends on the host's stack, not on the program. id's `qcc` has no macros (QC-9). In the
+  vanilla dialect the rule against self-expansion is QC-9.4's; under FTEQCC it is FTEQCC's
   (`dialect-fteqcc.md` FTEF-14.17), with this profile's bound on the work (FTEF-14.28).
 - **QC-9.18** The preprocessor makes at most `FTE_MAX_EXPANSIONS` = 2^20 macro expansions in one
-  file and writes at most `FTE_MAX_EXPANDED_TOKENS` = 2^22 tokens with them, under the vanilla
-  dialect as under FTEQCC (`dialect-fteqcc.md` FTEF-14.28), an expansion's tokens counted before
-  it is written, each body token one and each parameter its argument's: a function-like macro
-  whose body names its parameter `n` times writes its argument `n` times, so one expansion alone
-  could write the square of its file's length (a 32018-byte file of `#define D(x)`, 8000 `x` and
-  `D(` given 8000 tokens, 64000000 tokens). The first use past
-  either bound is "macro expansion too large" (`E0120`, QCD-8.13), reported once, and it and later
-  uses are left as written. id's `qcc` has no macros (QC-9), so the bound is this project's own,
-  that no file exhausts the memory of the semantic model, which preprocesses on every edit.
+  file and writes at most `FTE_MAX_EXPANDED_TOKENS` = 2^22 tokens with them. This holds under the
+  vanilla dialect as under FTEQCC (`dialect-fteqcc.md` FTEF-14.28). An expansion's tokens are
+  counted before it is written, each body token one and each parameter its argument's. A
+  function-like macro whose body names its parameter `n` times writes its argument `n` times. So one
+  expansion alone could write the square of its file's length (a 32018-byte file of `#define D(x)`,
+  8000 `x` and `D(` given 8000 tokens, 64000000 tokens). The first use past either bound is "macro
+  expansion too large" (`E0120`, QCD-8.13), reported once, and it and later uses are left as
+  written. id's `qcc` has no macros (QC-9), so the bound is this project's own, that no file
+  exhausts the memory of the semantic model, which preprocesses on every edit.
 - **QC-9.19** The semantic model parses the preprocessor's output as text with no directive lines
-  (`qc_syntax::parse_preprocessed`): every directive has run, so a `#` left in the output is the
-  `#` token in both dialects, first on its line too, as one after a `/* */` comment at a line's
-  start (QC-9.1) or one a macro's body writes. id's `qcc`, which has no preprocessor, reads such a
-  `#` as any other: `/* c */#foo` at the top level is `"#" is not a type` (`E0203`), `void() f =`
-  before `/* c */#foo;` on the next line is "Bad builtin immediate" (`E0209`), and
-  `void() f =` before `/* c */#5;` is builtin 5. The vanilla profile reports the same. Under
-  FTEQCC, whose preprocessor leaves `#foo` when `foo` names no macro (`dialect-fteqcc.md`
-  FTEF-14.52), the pinned FTEQCC refuses the first two ("Explicit precompiler usage when not
-  defined foo") and takes the third, and so does the profile, with the parser's errors. The tree
-  of a file as written keeps its directive lines (QC-9.1).
-- **QC-9.20** An `#include` whose path names no readable file beside the file containing it is
-  looked for in the module's include directories (`include_dirs`, PRJ-5.2), in order, as the
-  project graph finds it, and the first that names a readable file is read; a path that is not
-  relative is looked for only where it names. When none is readable it is QC-9.11's error, which
-  names the path beside the including file. So a module whose `quakec.toml` gives
-  `include_dirs = ["lib"]` reads `lib/inc.qh` for `#include "inc.qh"` in `src/main.qc`, and
-  `src/inc.qh` when that exists. id's `qcc` has no `#include` (QC-9), and FTEQCC's own search is
-  `dialect-fteqcc.md` FTEF-14.40 and FTEF-14.49.
+  (`qc_syntax::parse_preprocessed`). Every directive has run, so a `#` in the output is the `#`
+  token in both dialects, first on its line too. One after a `/* */` comment at a line's start
+  (QC-9.1) is such a token, and so is one a macro's body writes. id's `qcc`, which has no
+  preprocessor, reads such a `#` as any other: `/* c */#foo` at the top level is `"#" is not a type`
+  (`E0203`), `void() f =` before `/* c */#foo;` on the next line is "Bad builtin immediate"
+  (`E0209`), and `void() f =` before `/* c */#5;` is builtin 5. The vanilla profile reports the
+  same. Under FTEQCC, whose preprocessor leaves `#foo` when `foo` names no macro
+  (`dialect-fteqcc.md` FTEF-14.52), the pinned FTEQCC refuses the first two ("Explicit precompiler
+  usage when not defined foo") and takes the third, and so does the profile, with the parser's
+  errors. The tree of a file as written keeps its directive lines (QC-9.1).
+- **QC-9.20** The path of an `#include` may name no readable file beside the file containing it. It
+  is then looked for in the module's include directories (`include_dirs`, PRJ-5.2), in order, as the
+  project graph finds it. The first that names a readable file is read. A path that is not relative
+  is looked for only where it names. When none is readable it is QC-9.11's error, which names the
+  path beside the including file. So a module whose `quakec.toml` gives `include_dirs = ["lib"]`
+  reads `lib/inc.qh` for `#include "inc.qh"` in `src/main.qc`, and `src/inc.qh` when that exists.
+  id's `qcc` has no `#include` (QC-9), and FTEQCC's own search is `dialect-fteqcc.md` FTEF-14.40 and
+  FTEF-14.49.
 
 ## QC-10 Types
 
@@ -861,11 +872,16 @@ equal the operands' types exactly; if none does, it is an error, "type mismatch 
 - **QC-16.4** `!` accepts float, vector, string, entity and function operands and emits
   `NOT_F`, `NOT_V`, `NOT_S`, `NOT_ENT` or `NOT_FNC`; a field operand is an error, "type
   mismatch for !". The result is a float.
-- **QC-16.5** What the engine computes: `&` and `|` convert both floats to `int`, combine
-  them and convert back (`OP_BITAND`, `OP_BITOR`); `&&` and `||` treat a float as true when
-  it is not 0.0 (`OP_AND`, `OP_OR`); `NOT_V` is true when all three components are 0.0;
-  `NOT_S` is true for the null string and for an empty string; `NOT_ENT` is true for the
-  world entity; `EQ_S` compares string contents. The VM spec states the full rules.
+- **QC-16.5** What the engine computes: The operators do this: `&` and `|` convert both floats to
+  `int`:
+  - combine them and convert back (`OP_BITAND`, `OP_BITOR`);
+  - `&&` and `||` treat a float as true when it is not 0.0 (`OP_AND`, `OP_OR`);
+  - `NOT_V` is true when all three components are 0.0;
+  - `NOT_S` is true for the null string and for an empty string;
+  - `NOT_ENT` is true for the world entity;
+  - `EQ_S` compares string contents.
+
+  The VM spec states the full rules.
 - **QC-16.6** A field access `e.f` reads the field `f` of entity `e`. On the left of `=` it
   becomes a store into the field (QC-17.3).
 - **QC-16.7** **Withdrawn** (#84): it said `.` refuses a field of `void`; the field's `type_c` of
@@ -873,12 +889,12 @@ equal the operands' types exactly; if none does, it is an error, "type mismatch 
 - **QC-16.8** A row matches by the operands' basic types alone (`type_a != op->type_a->type->type
   || type_b != ...`): two functions of any types are `EQ_FNC`'s, and an assignment's target and
   value must be of one basic type among float, vector, string, entity, field and function
-  (`STORE_*`, and `STOREP_*` for a field of an entity, whose value must be of the field's type);
-  any other is "type mismatch for =". `.` takes an entity and a field, its row the one whose
-  result is the field's type; a `.void` field's `type_c` is `ev_void`, which the loop does not
-  compare (`type_c != ev_void && ...`), so the first row is taken and the value is a float:
-  `x = e.fv;` of a `.void fv` is no error. Anything else is "type mismatch for .". Each mismatch
-  is `PR_ParseError`, which ends the statement. Source:
+  (`STORE_*`, and `STOREP_*` for a field of an entity, whose value must be of the field's type); any
+  other is "type mismatch for =". `.` takes an entity and a field, its row the one whose result is
+  the field's type. A `.void` field's `type_c` is `ev_void`, which the loop does not compare
+  (`type_c != ev_void && ...`). So the first row is taken and the value is a float: `x = e.fv;` of a
+  `.void fv` is no error. Anything else is "type mismatch for .". Each mismatch is `PR_ParseError`,
+  which ends the statement. Source:
   id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73, `qcc/pr_comp.c`,
   `PR_Expression`.
 
@@ -909,11 +925,11 @@ equal the operands' types exactly; if none does, it is an error, "type mismatch 
 - **QC-17.2** id's `qcc` does not check that the left side can be assigned: `5 = a;` stores
   into the literal's global, `f() = 3` into the return slot and `(a + b) = 3` into a
   temporary. QC-27.10 makes these errors.
-- **QC-17.3** When `=` is met and the last statement emitted so far is a `LOAD_*`, that
-  statement is rewritten to `ADDRESS` (its result becomes a pointer to the field) and the
-  assignment emits `STOREP_F`, `STOREP_V`, `STOREP_S`, `STOREP_ENT`, `STOREP_FLD` or
-  `STOREP_FNC`, storing the right side through the pointer. This is how `e.f = x` stores
-  into a field; in `e.en.hp = 3` only the last access becomes `ADDRESS`.
+- **QC-17.3** This is for when `=` is met and the last statement emitted so far is a `LOAD_*`. That
+  statement is rewritten to `ADDRESS`, so its result becomes a pointer to the field. The assignment
+  emits `STOREP_F`, `STOREP_V`, `STOREP_S`, `STOREP_ENT`, `STOREP_FLD` or `STOREP_FNC`, storing the
+  right side through the pointer. This is how `e.f = x` stores into a field; in `e.en.hp = 3` only
+  the last access becomes `ADDRESS`.
 - **QC-17.4** QC-17.3 looks at the last statement emitted, not at the left operand. If the
   previous statement ended with a field load and the next assignment's left side is a plain
   name, the earlier load is rewritten and the name's definition is retyped as a pointer:
@@ -975,12 +991,14 @@ equal the operands' types exactly; if none does, it is an error, "type mismatch 
   a single global area."
 - **QC-18.7** A call through a field, `e.th()`, loads the function from the field and calls
   the loaded value.
-- **QC-18.8** `f(a1, ..., an)` requires `f` to have a function type, else "not a function". With
-  at least one argument and a fixed parameter list, an argument past the last parameter is an
-  error, "too many parameters" (raised before it is parsed), an argument whose type is not
-  exactly the parameter's is "type mismatch on parm N", counting from 0, and fewer arguments
-  than parameters "too few parameters"; a call with none is checked for no count. Each is
-  `PR_ParseError`, which ends the statement.
+- **QC-18.8** `f(a1, ..., an)` requires `f` to have a function type, else "not a function". With at
+  least one argument and a fixed parameter list, the errors are:
+  - "too many parameters", for an argument past the last parameter (raised before it is parsed);
+  - "type mismatch on parm N", counting from 0, for an argument whose type is not exactly the
+    parameter's;
+  - "too few parameters", for fewer arguments than parameters.
+
+  A call with none is checked for no count. Each is `PR_ParseError`, which ends the statement.
 - **QC-18.9** The return value's global has the type of the last call made when an operator
   reads its operands' types, after both are parsed: `qcc` keeps one `def_ret` and retypes it at
   each call (`def_ret.type = t->aux_type;`). With `float() g` and `vector() h`, `g() + h()` adds
@@ -1023,10 +1041,12 @@ defines the same `OFS_RETURN` and `OFS_PARM0`, and `InitData` puts slot `i` at
 - **QC-19.1** There are no implicit conversions and no casts. Every operand, argument and
   assigned value must have exactly the required type; the only exceptions are QC-19.2,
   QC-19.3 and the variadic arguments of QC-18.2.
-- **QC-19.2** The condition of `if`, `while` and `do` may have any type. The statement tests
-  the first word of the value as a 32-bit integer (`if (!a->_int)` in `OP_IFNOT`): a float is
-  false only when it is +0.0 (-0.0 is true), a string only when it is the null string, an
-  entity only when it is the world, a function only when it is null.
+- **QC-19.2** The condition of `if`, `while` and `do` may have any type. The statement tests the
+  first word of the value as a 32-bit integer (`if (!a->_int)` in `OP_IFNOT`):
+  - A float is false only when it is +0.0 (-0.0 is true).
+  - A string is false only when it is the null string.
+  - An entity is false only when it is the world.
+  - A function is false only when it is null.
 - **QC-19.3** A vector condition tests only its first word, the x component: `if (v)` emits
   `IFNOT v_x`, so `'0 0 1'` is false. `!v` tests all three (QC-16.5).
 - **QC-19.4** An empty string literal is not the null string: `if ("")` is true and `!""` is
@@ -1060,11 +1080,11 @@ defines the same `OFS_RETURN` and `OFS_PARM0`, and `InitData` puts slot `i` at
 - **QC-20.5** A string literal's text is copied into the string table once, when its global
   is allocated; a reused literal adds nothing.
 - **QC-20.6** A `string` declaration initialiser does not copy its text anywhere. The global
-  receives the first word of the lexer's last literal value: the string offset of the last
-  string literal allocated by QC-20.1, or the bits of the last float or vector literal read,
-  whichever came last, and 0 (the empty string) before any. So `string s = "x";` gives `s` a
-  wrong value, and no later `"x"` literal reuses it. id 1.01 declares no string constants.
-  QC-27.12 diverges.
+  receives the first word of the lexer's last literal value. That is the string offset of the last
+  string literal allocated by QC-20.1 or the bits of the last float or vector literal read,
+  whichever came last. It is 0 (the empty string) before any. So `string s = "x";` gives `s` a wrong
+  value, and no later `"x"` literal reuses it. id 1.01 declares no string constants. QC-27.12
+  diverges.
 
 ### Test vectors
 
@@ -1093,11 +1113,11 @@ defines the same `OFS_RETURN` and `OFS_PARM0`, and `InitData` puts slot `i` at
 - **QC-21.3** A field definition's global holds its offset in the entity, in words. Field
   offsets are assigned from 0 in declaration order, a `.vector` taking three; the total is
   the progs' `entityfields`.
-- **QC-21.4** A function's `parm_start` is the offset of its first parameter and its `locals`
-  count is the number of words from there to the end of the last `local` declaration in its
-  body, including any temporaries allocated before that declaration; temporaries after the
-  last `local` are not counted. A function with no `local` declaration has `locals` 0 even
-  when it has parameters: 26 functions of id 1.01 do, `SUB_AttackFinished` among them.
+- **QC-21.4** A function's `parm_start` is the offset of its first parameter. Its `locals` count is
+  the number of words from there to the end of the last `local` declaration in its body, including
+  any temporaries allocated before that declaration. Temporaries after the last `local` are not
+  counted. A function with no `local` declaration has `locals` 0 even when it has parameters: 26
+  functions of id 1.01 do, `SUB_AttackFinished` among them.
 - **QC-21.5** Each operator, comparison or field load gets a new temporary that is never
   reused, not even across statements. Assignments, `IF`, `IFNOT`, `GOTO`, `RETURN`, `STATE`
   and calls get none.
@@ -1171,9 +1191,13 @@ A summary for code generation; the sections cited hold the rules.
 - **QC-23.1** `qcc` reads `progs.src` from the current directory, or from the directory given
   with `-src`. It is a list of tokens: the first names the output file and each later one a
   source file.
-- **QC-23.2** Tokens are split as `COM_Parse` does: whitespace separates them; `//` starts a
-  comment to the end of the line; `"..."` is one token without the quotes; each of `{`, `}`,
-  `(`, `)`, `'` and `:` is a token of its own and ends a word. There are no `/* */` comments.
+- **QC-23.2** Tokens are split as `COM_Parse` does:
+  - Whitespace separates them.
+  - `//` starts a comment to the end of the line.
+  - `"..."` is one token without the quotes.
+  - Each of `{`, `}`, `(`, `)`, `'` and `:` is a token of its own and ends a word.
+
+  There are no `/* */` comments.
 - **QC-23.3** The source files are compiled in the order listed, as one program: each sees
   every definition of the files before it (QC-12.5). A file may be listed twice and is then
   compiled twice.
@@ -1194,13 +1218,13 @@ A summary for code generation; the sections cited hold the rules.
   string, and the name `main` opens is its text up to that NUL: `"a.qc` NUL `x" b.qc` lists
   `a.qc` and `b.qc`. The vanilla graph cases of `cargo xtask oracles builtins` hold these
   (`project-file.md` PRJ-4.11).
-- **QC-23.8** `COM_Parse` reads its text through `char *data` into `int c` and tests
-  `while ( (c = *data) <= ' ')` and `} while (c>32);`, so on the x86 build, where `char` is
-  signed, a byte of 0x80 to 0xFF is below the space, as QC-1.3 says of the lexer: it is white
-  space between words and ends a word, and is kept only in a quoted word. So `progs.dat`, a line
-  break and `b.qh` 0xE9 `x.qc` list `b.qh` and `x.qc`, and a UTF-8 `café.qc` is the word `caf`
-  and then `.qc`. The vanilla graph cases of `cargo xtask oracles builtins` (`VANILLA_PROGS`)
-  hold one, and the pinned id `qcc` compiles both files.
+- **QC-23.8** `COM_Parse` reads its text through `char *data` into `int c` and tests `while ( (c =
+  *data) <= ' ')` and `} while (c>32);`. On the x86 build `char` is signed, so a byte of 0x80 to
+  0xFF is below the space, as QC-1.3 says of the lexer. It is white space between words and ends a
+  word, and is kept only in a quoted word. So `progs.dat`, a line break and `b.qh` 0xE9 `x.qc` list
+  `b.qh` and `x.qc`, and a UTF-8 `café.qc` is the word `caf` and then `.qc`. The vanilla graph cases
+  of `cargo xtask oracles builtins` (`VANILLA_PROGS`) hold one, and the pinned id `qcc` compiles
+  both files.
 - **QC-23.9** A quoted word's loop stops only at its closing quote (`if (c=='\"')`), so the word
   runs across line breaks, which it keeps: `"a.qc`, a line break and `b.qc"` is one name, which
   id's `qcc` fails to open. A quote the text ends in has no end: the loop reads on past
@@ -1286,26 +1310,32 @@ progs spec's; this section states only what the compiler puts in it.
   `IMMEDIATE` with no components) before `end_sys_globals`, or the absence of
   `end_sys_globals` with any vector literal, makes it read past the end of the definition
   list; the reference build crashed. QC-27.13 diverges.
-- **QC-25.8** With `-asm` (`CheckParm`, any case), `qcc` runs `PrintFunction` on each argument
-  after it up to the first that starts with `-`, after compiling and before writing the program:
-  "Statements for NAME:" and a line for each statement from the function's first to its `DONE`,
-  `PR_PrintStatement`'s `"%4i : %4i : %s "` of its number, its line and `pr_opcodes[op].opname`
-  padded to 10 (`DIV` for `OP_DIV_F` and `INDIRECT` for each `OP_LOAD_`), then its operands, each
-  `PR_GlobalString`'s `"%i(%s)"` padded to 16 with a space after: the definition
-  `pr_global_defs` holds at the offset, the last made there, so a vector's `_x` stands for it, the
-  reserved offsets `temp` and an offset with none `???`; an initialised definition that is no
-  function is shown by `PR_ValueString`'s value (`%5.1f` for a float, `'%5.1f %5.1f %5.1f'` for a
-  vector, as glibc prints it: a NaN `nan`, or `-nan` with its sign set, which Apple's C library
-  prints without the sign, a string quoted with its line feeds and quotes escaped and cut with `...` once more than
-  60 bytes are written, its opening quote counted). `IF` and `IFNOT` print their first operand and
-  `branch N`, `GOTO` only `branch N`, the six `STORE_` opcodes their two operands, the second by
-  name, and the others each operand that is not 0, the third by name. A name no function has is
-  `Error ("No function names \"%s\"")`, and nothing is written. id's line is `pr_source_line` when
-  the statement was made, the line the lexer had reached, so a loop's `GOTO` or a function's
-  `DONE` takes the next token's; this listing prints the `.lno`'s (QC-27.19) instead, the line the
-  statement's source starts on, which the IDE shows everywhere else. Source:
-  `qcc/qcc.c`, `main`, `PrintFunction`, `PR_PrintStatement`, `PR_GlobalString`,
-  `PR_GlobalStringNoContents`, `PR_ValueString`, `PR_String`; `qcc/pr_comp.c`, `pr_opcodes`.
+- **QC-25.8** With `-asm` (`CheckParm`, any case), `qcc` runs `PrintFunction` on each argument after
+  it up to the first that starts with `-`, after compiling and before writing the program:
+  "Statements for NAME:" and a line for each statement from the function's first to its `DONE`. A
+  line is `PR_PrintStatement`'s `"%4i : %4i : %s "` of its number, its line and
+  `pr_opcodes[op].opname` padded to 10 (`DIV` for `OP_DIV_F` and `INDIRECT` for each `OP_LOAD_`),
+  then its operands. Each operand is `PR_GlobalString`'s `"%i(%s)"` padded to 16 with a space after:
+  - The name is of the definition `pr_global_defs` holds at the offset, the last made there, so a
+    vector's `_x` stands for it.
+  - The reserved offsets are `temp`, and an offset with none is `???`.
+  - An initialised definition that is no function is shown by `PR_ValueString`'s value.
+
+  `PR_ValueString` gives:
+  - `%5.1f` for a float and `'%5.1f %5.1f %5.1f'` for a vector, as glibc prints it. A NaN is `nan`,
+    or `-nan` with its sign set, which Apple's C library prints without the sign.
+  - A string quoted with its line feeds and quotes escaped. It is cut with `...` once more than 60
+    bytes are written, its opening quote counted.
+
+  `IF` and `IFNOT` print their first operand and `branch N`, `GOTO` only `branch N`, the six
+  `STORE_` opcodes their two operands, the second by name, and the others each operand that is not
+  0, the third by name. A name no function has is `Error ("No function names \"%s\"")`, and nothing
+  is written. id's line is `pr_source_line` when the statement was made, the line the lexer had
+  reached. So a loop's `GOTO` or a function's `DONE` takes the next token's. This listing prints the
+  `.lno`'s (QC-27.19) instead, the line the statement's source starts on, which the IDE shows
+  everywhere else. Source: `qcc/qcc.c`, `main`, `PrintFunction`, `PR_PrintStatement`,
+  `PR_GlobalString`, `PR_GlobalStringNoContents`, `PR_ValueString`, `PR_String`; `qcc/pr_comp.c`,
+  `pr_opcodes`.
 
 ### Constants
 
@@ -1343,22 +1373,22 @@ These lists do not reach `progs.dat`; `qcc -copy` and `-pak` use them to collect
   as a float's in `precache_model(1000000)`, adds nothing: id's `qcc` reads the string at that
   word (`n = G_STRING(e->ofs);`) outside its table, which C leaves undefined. This compiler
   keeps the lists without the limits of QC-26.4 and LIMIT-7.3, which bind id's `qcc` only.
-- **QC-26.6** After writing the program, with `-copy SRC DEST`, or `-pak SRC PAK`, or `-pak2 SRC
-  PAK` (each found by `CheckParm` and taken only with both values after it), `CopyFiles` prints
-  "%3i unique precache_sounds" and "%3i unique precache_models", the lists' lengths, and takes
-  each file of block 1, or with `-pak2` block 2, the sounds under `sound/` first, then the models,
+- **QC-26.6** After writing the program, `-copy SRC DEST`, `-pak SRC PAK` and `-pak2 SRC PAK` copy
+  or pack files (each found by `CheckParm` and taken only with both values after it). `CopyFiles`
+  prints "%3i unique precache_sounds" and "%3i unique precache_models", the lists' lengths. It takes
+  each file of block 1, or with `-pak2` block 2: the sounds under `sound/` first, then the models,
   then the files. `-copy` copies each from SRC to DEST, a `/` added to each without one, printing
-  "SRC/NAME to DEST/NAME" and making DEST's directories; `-pak` or `-pak2`, which win over
-  `-copy`, pack each from SRC into PAK, `.pak` added unless a `.` follows its last `/`
-  (`DefaultExtension`, its first byte not looked at), printing `"%64s : %7i"` of each name and its
-  length and then "N files packed in BYTES bytes (CRC crc)", BYTES the files' total and CRC the
-  CRC (QC-25.6) of the directory. A file that cannot be opened is `Error`, which ends the run with
-  the program written; the pak is made (`SafeOpenWrite`, "Error opening PAK: REASON" when it
-  cannot be) and its header written before any file is read, so it is left holding the header and
-  the files packed before, with no directory. id's header is the uninitialised `packheader_t
-  header` of `CopyFiles`'s stack; this project writes its twelve bytes as zeros. id's `qcc` prints the counts after every compile; this project prints them
-  only when there is something to copy or pack. Source: `qcc/qcc.c`, `CopyFiles`, `CopyFile`,
-  `PackFile`; `qcc/cmdlib.c`, `DefaultExtension`.
+  "SRC/NAME to DEST/NAME" and making DEST's directories. `-pak` or `-pak2`, which win over `-copy`,
+  pack each from SRC into PAK. `.pak` is added unless a `.` follows its last `/`
+  (`DefaultExtension`, its first byte not looked at). They print `"%64s : %7i"` of each name and its
+  length and then "N files packed in BYTES bytes (CRC crc)", BYTES the files' total and CRC the CRC
+  (QC-25.6) of the directory. A file that cannot be opened is `Error`, which ends the run with the
+  program written. The pak is made (`SafeOpenWrite`, "Error opening PAK: REASON" when it cannot be)
+  and its header written before any file is read. So it is left holding the header and the files
+  packed before, with no directory. id's header is the uninitialised `packheader_t header` of
+  `CopyFiles`'s stack; this project writes its twelve bytes as zeros. id's `qcc` prints the counts
+  after every compile; this project prints them only when there is something to copy or pack.
+  Source: `qcc/qcc.c`, `CopyFiles`, `CopyFile`, `PackFile`; `qcc/cmdlib.c`, `DefaultExtension`.
 - **QC-26.7** After writing the program, with `-bspmodels GAMEDIR`, `BspModels` runs `qbsp
   GAMEDIR/NAME ; light -extra GAMEDIR/NAME` through `system` for each model whose name ends `.bsp`,
   NAME its name without the extension, and goes on whatever they do; `-bspmodels` as the last
@@ -1411,18 +1441,23 @@ differential suite lists each of these as an expected divergence.
 - **QC-27.14** A `,` or `;` on a `$cd`, `$origin`, `$base`, `$flags`, `$scale` or `$skin`
   line makes id's `qcc` loop forever, as on a `$frame` line (QC-8.9). This compiler ignores
   the whole rest of such a line, `,` and `;` included (QC-8.4).
-- **QC-27.15** Constructs nested more than `QC_MAX_NESTING` levels deep are an error, "nesting
-  too deep", at the token where the limit is passed. Each of these is one level inside the
-  construct around it: a statement, a type, an expression (a whole statement's or
-  initialiser's, a parenthesised one, the operand of `!`, a call argument, the right operand
-  of a binary operator), and each binary operator, field access or call, which nests the
-  expression before it one level deeper. id's `qcc` has no such limit; this compiler bounds
-  the depth of its syntax tree so that no input can exhaust its stack.
-- **QC-27.16** Once the limit of QC-27.15 is passed in a statement or a declaration, no
-  construct in it opens another level: the constructs it unwinds through read no further
-  operator, field access, call or type around what they hold, so the tree stays within the
-  limit, and the rest of the statement or declaration is skipped as after any error (QCD-1.4).
-  The next statement or declaration nests afresh.
+- **QC-27.15** Constructs nested more than `QC_MAX_NESTING` levels deep are an error, "nesting too
+  deep", at the token where the limit is passed. Each of these is one level inside the construct
+  around it:
+  - a statement;
+  - a type;
+  - an expression (a whole statement's or initialiser's, a parenthesised one, the operand of `!`, a
+    call argument, the right operand of a binary operator);
+  - each binary operator, field access or call, which nests the expression before it one level
+    deeper.
+
+  id's `qcc` has no such limit; this compiler bounds the depth of its syntax tree so that no input
+  can exhaust its stack.
+- **QC-27.16** Once the limit of QC-27.15 is passed in a statement or a declaration, no construct in
+  it opens another level. The constructs it unwinds through read no further operator, field access,
+  call or type around what they hold, so the tree stays within the limit. The rest of the statement
+  or declaration is skipped as after any error (QCD-1.4). The next statement or declaration nests
+  afresh.
 - **QC-27.17** Each file's functions record the name `progs.src` lists the file by
   (QC-25.4), as id's `qcc` records it run in the source directory; `qcc -src DIR` records
   `DIR/` before it (`sprintf (filename, "%s%s", sourcedir, com_token)`).
@@ -1430,12 +1465,11 @@ differential suite lists each of these as an expected divergence.
   the initialiser is read, and a later literal of the same text is the initialised definition
   (QC-20.2).
 - **QC-27.19** Every build writes a line map beside the progs, in FTEQCC's `.lno` layout
-  ([`lno.md`](lno.md)), which id's `qcc` does not: one line per statement, the line of the
+  ([`lno.md`](lno.md)), which id's `qcc` does not. It has one line per statement, the line of the
   source statement the compiler was reading when it emitted it, counted from 1 in the file the
-  statement's function is in: a state header's statements have the line of the function's
-  name, and the `DONE` a body ends with the line of its last statement (the name's for an
-  empty body). The placeholder statement 0 has line 0, no line
-  (LNO-3.2). The map's counts are the progs' (LNO-4.1).
+  statement's function is in. A state header's statements have the line of the function's name. The
+  `DONE` a body ends with has the line of its last statement (the name's for an empty body). The
+  placeholder statement 0 has line 0, no line (LNO-3.2). The map's counts are the progs' (LNO-4.1).
 - **QC-27.20** **Withdrawn** 2026-11-03: `--opt fold` is removed; constant folding beyond
   FTEQCC's (FTEF-26.2) does not return (L-04 dropped by Justin on 2026-11-28). With `--opt
   fold` (COMP-5), an arithmetic operator whose operands are both float or vector literals is the

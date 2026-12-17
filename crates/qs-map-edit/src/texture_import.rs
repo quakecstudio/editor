@@ -215,9 +215,9 @@ pub(crate) struct TextureImport;
 
 impl<C: HasMap + 'static> Command<C> for TextureImport {
     const ID: &'static str = TEXTURE_IMPORT;
-    const SUMMARY: &'static str = "Imports a PNG image as a texture: quantized to the game's \
-        palette with its mip levels, written into the project's own WAD in textures/, in place \
-        of a texture of the same name, and that WAD named in the open map's world.";
+    const SUMMARY: &'static str = "Imports a PNG image as a texture, quantized to the game's \
+        palette with its mip levels. It is written into the project's own WAD in textures/, in \
+        place of a texture of the same name. That WAD is named in the open map's world.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = TextureImportParams;
     type Output = TextureImported;
@@ -329,9 +329,9 @@ pub(super) struct AddWad;
 
 impl<C: HasMap + 'static> Command<C> for AddWad {
     const ID: &'static str = MAP_ADD_WAD;
-    const SUMMARY: &'static str = "Adds a WAD file to the open map's list in its world's `wad` \
-        or `_wad` key, by its path from the map's folder when it is under it, as TrenchBroom \
-        adds a WAD dropped on its window; one listed already is not listed again.";
+    const SUMMARY: &'static str = "Adds a WAD file to the open map's list in its world's `wad` or \
+        `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the \
+        map's folder when it is under it. One listed already is not listed again.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = AddWadParams;
     type Output = MapEdited;

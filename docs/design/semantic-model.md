@@ -8,15 +8,15 @@ end says where each part of the language is handled.
 ## The one rule
 
 **The semantic model does all the checking; the code generator only emits.** The design doc
-("Compiler", One front end) requires that "the errors you see while typing are exactly the
-errors the build reports". So every error and warning id's `qcc` and FTEQCC can raise about a
-program is raised here, where the editor and the language server see it without a build.
-`qc-codegen` receives a module with no errors and a typed body for every function, and turns
-it into a progs; the only diagnostics it adds are the ones that need emitted code to decide
-(the limits of the progs format: too many globals, fields, functions or statements). The
-diagnostics FTEQCC decides from the code it emits (E0320, E0321, E0345, W0235 to W0238, and the
-`temp_N` names, FTEF-27.16) are raised here too: the checker keeps a small model of FTEQCC's
-temporaries and last statement for them, and generates no code (ADR-0032, "Amendment").
+("Compiler", One front end) requires that "the errors you see while typing are exactly the errors
+the build reports". So every error and warning id's `qcc` and FTEQCC can raise about a program is
+raised here, where the editor and the language server see it without a build. `qc-codegen` receives
+a module with no errors and a typed body for every function, and turns it into a progs. It adds only
+the diagnostics that need emitted code to decide. Those are the limits of the progs format: too many
+globals, fields, functions or statements. FTEQCC decides some diagnostics from the code it emits:
+E0320, E0321, E0345, W0235 to W0238, and the `temp_N` names (FTEF-27.16). They are raised here too.
+For them the checker keeps a small model of FTEQCC's temporaries and last statement, and generates
+no code (ADR-0032, "Amendment").
 
 ## Prior art
 
@@ -99,11 +99,15 @@ on the profile; they come from `expand`'s tables at the offset being read
 - **`TypeTable`** (`resolve/types/`): the typedefs, structs and unions, classes, enums and
   accessors the module declares, with their members, as `QCC_PR_ParseType` and its callers
   record them.
-- **`TypedBody`** (`check/`): a function body's typed tree (`tree()`), each expression with
-  its type, the definition it names (if a name), the cast or conversion `QCC_SupplyConversion`
-  applied and the opcode `QCC_PR_ChooseOpcode` picks, the statements in order; and
-  `omitted()`, the `Omission` the checker does not follow, if the body has one. It is what
-  `qc-codegen` lowers ([`back-end.md`](back-end.md), "Where it stands").
+- **`TypedBody`** (`check/`): a function body's typed tree (`tree()`), with the statements in order.
+  Each expression has:
+  - its type;
+  - the definition it names, if it is a name;
+  - the cast or conversion `QCC_SupplyConversion` applied;
+  - the opcode `QCC_PR_ChooseOpcode` picks.
+
+  It also has `omitted()`, the `Omission` the checker does not follow, if the body has one. It is
+  what `qc-codegen` lowers ([`back-end.md`](back-end.md), "Where it stands").
 
 ## Module map
 

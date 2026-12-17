@@ -3,16 +3,21 @@
 Prefix: `BUILTIN` (registered in [`README.md`](README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes every builtin of id's engine, numbers 1 to 78: its QuakeC prototype, how it reads its
-arguments and writes its result, what it changes in the edicts, the globals and the engine, how
-it fails, and whether it can be mocked faithfully without an engine. Source:
-[id-Software/Quake](https://github.com/id-Software/Quake) at commit
-`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the WinQuake tree built without `QUAKE2`, `GLQUAKE`
-or `IDGODS`: `WinQuake/pr_cmds.c` (`pr_builtin` and the `PF_` functions) with the functions they
-call in `sv_move.c`, `sv_main.c`, `world.c`, `mathlib.c`, `common.c`, `cvar.c`, `cmd.c`,
-`host.c`, `console.c`, `model.c` and `pr_edict.c`. The prototypes are id's 1.01 QuakeC,
-`qcc/v101qc/defs.qc` in [id-Software/Quake-Tools](https://github.com/id-Software/Quake-Tools)
-at commit `c0d1b91c74eb654365ac7755bc837e497caaca73`, cross-checked against the 2021 rerelease's
+Describes every builtin of id's engine, numbers 1 to 78:
+
+- its QuakeC prototype;
+- how it reads its arguments and writes its result;
+- what it changes in the edicts, the globals and the engine;
+- how it fails;
+- whether it can be mocked faithfully without an engine.
+
+Source: [id-Software/Quake](https://github.com/id-Software/Quake) at commit
+`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the WinQuake tree built without `QUAKE2`, `GLQUAKE` or
+`IDGODS`: `WinQuake/pr_cmds.c` (`pr_builtin` and the `PF_` functions) with the functions they call
+in `sv_move.c`, `sv_main.c`, `world.c`, `mathlib.c`, `common.c`, `cvar.c`, `cmd.c`, `host.c`,
+`console.c`, `model.c` and `pr_edict.c`. The prototypes are id's 1.01 QuakeC, `qcc/v101qc/defs.qc`
+in [id-Software/Quake-Tools](https://github.com/id-Software/Quake-Tools) at commit
+`c0d1b91c74eb654365ac7755bc837e497caaca73`, cross-checked against the 2021 rerelease's
 `quakec/defs.qc` (BUILTIN-17).
 
 Implemented by `qc-builtins` (P1-16); [`differential.md`](differential.md) defines
@@ -28,10 +33,10 @@ state:
 - precache and edict limits: LIMIT-6.
 
 The collision, movement and visibility code these builtins call (`SV_Move`, `SV_movestep`,
-`SV_CheckBottom`, `SV_LinkEdict`, the PVS) belongs to the server simulation (`qs-sim`, P3-24)
-and its engine spec (P3); this spec states what each builtin asks of it and what it writes
-back. A statement no test cites yet is listed in
-[`coverage-baseline.tsv`](coverage-baseline.tsv) ([`README.md`](README.md)).
+`SV_CheckBottom`, `SV_LinkEdict`, the PVS) belongs to the server simulation (`qs-sim`, P3-24) and
+its engine spec (P3). This spec states what each builtin asks of it and what it writes back. A
+statement no test cites yet is listed in [`coverage-baseline.tsv`](coverage-baseline.tsv)
+([`README.md`](README.md)).
 
 Notation: `PARM0` to `PARM7` are the parameter slots `OFS_PARM0` to `OFS_PARM7`; `RETURN` is
 `OFS_RETURN`. "The float in PARM1" reads slot 7 as an f32 (PROGS-17.1). `self` is the edict the
@@ -107,23 +112,22 @@ engine never looks at the function's name or parameter list.
   invalid string: a negative one, `numstrings` or more outside the engine-made strings, and one
   that points past the start of an engine-made string's text, whose number depends on where the
   engine put that text (EDICT-13.3). A valid value's text is read up to its NUL (PROGS-11.1).
-- **BUILTIN-2.9** The entity check of BUILTIN-2.7, the string check of BUILTIN-2.5 and
-  BUILTIN-2.8, and the field check of BUILTIN-8.3 are made where id's code reads the value, at
-  each `G_EDICT`, `G_EDICTNUM`, `PROG_TO_EDICT`, `G_STRING` and `E_STRING` and at `makestatic`'s
-  read of `model` (BUILTIN-12.8), in the order id's code reads them. So a builtin that fails one
-  has already done what id's code does before that read: `changelevel` has recorded that it was
-  issued (BUILTIN-11.6) and `makestatic` has appended `svc_spawnstatic`. A value the builtin
-  does not read is not checked: `changelevel` reads no string once one was issued, and `find`
-  reads the field of only the edicts it examines (BUILTIN-8.8). Of two bad values, the one read
-  first decides the error: `setmodel(e, m)` reads `e` before `m`. `G_EDICTNUM` checks the entity
-  before `NUM_FOR_EDICT` (BUILTIN-2.4) does, so a value that names no edict is the runtime
-  error and a value that names an edict at or above `num_edicts` is the fatal error.
-- **BUILTIN-2.10** `WriteString(to, s)` and `WriteEntity(to, e)` read the destination
-  (`WriteDest`, BUILTIN-13.1) and the value as two arguments of one C call
-  (`MSG_WriteString (WriteDest(), G_STRING(OFS_PARM1))`,
-  `MSG_WriteShort (WriteDest(), G_EDICTNUM(OFS_PARM1))`), and C leaves the order in which a
-  call's arguments are evaluated unspecified, so which of two failures comes first depends on
-  the compiler. This spec fixes the answer: the destination is read first, so with a bad
+- **BUILTIN-2.9** The entity check of BUILTIN-2.7, the string check of BUILTIN-2.5 and BUILTIN-2.8,
+  and the field check of BUILTIN-8.3 are made where id's code reads the value. That is at each
+  `G_EDICT`, `G_EDICTNUM`, `PROG_TO_EDICT`, `G_STRING` and `E_STRING` and at `makestatic`'s read of
+  `model` (BUILTIN-12.8), in the order id's code reads them. So a builtin that fails one has already
+  done what id's code does before that read: `changelevel` has recorded that it was issued
+  (BUILTIN-11.6) and `makestatic` has appended `svc_spawnstatic`. A value the builtin does not read
+  is not checked: `changelevel` reads no string once one was issued, and `find` reads the field of
+  only the edicts it examines (BUILTIN-8.8). Of two bad values, the one read first decides the
+  error: `setmodel(e, m)` reads `e` before `m`. `G_EDICTNUM` checks the entity before
+  `NUM_FOR_EDICT` (BUILTIN-2.4) does, so a value that names no edict is the runtime error and a
+  value that names an edict at or above `num_edicts` is the fatal error.
+- **BUILTIN-2.10** `WriteString(to, s)` and `WriteEntity(to, e)` read the destination (`WriteDest`,
+  BUILTIN-13.1) and the value as two arguments of one C call (`MSG_WriteString (WriteDest(),
+  G_STRING(OFS_PARM1))`, `MSG_WriteShort (WriteDest(), G_EDICTNUM(OFS_PARM1))`). C leaves the order
+  in which a call's arguments are evaluated unspecified. So which of two failures comes first
+  depends on the compiler. This spec fixes the answer: the destination is read first, so with a bad
   destination and a bad value the error is the destination's.
 
 ## BUILTIN-3 Kinds of failure
@@ -157,11 +161,14 @@ the differential runner (P1-27). Each builtin's class is in the table of BUILTIN
 - **BUILTIN-4.1** Class **pure**: the builtin reads and writes only the VM state (globals,
   edicts, the builtins' string buffers) and, for `random`, a random source. A mock that
   implements its statements is exact.
-- **BUILTIN-4.2** Class **state**: the builtin also reads or writes engine state that a fixture
-  can hold as plain data: the precache lists and the bounds of each precached model, the
-  lightstyles, the cvars, the client slots with their spawn parms, the server's `maxclients`,
-  its state (loading or active), its clock and the `changelevel` flag. A mock with that fixture
-  is exact for everything QuakeC can observe.
+- **BUILTIN-4.2** Class **state**: the builtin also reads or writes engine state that a fixture can
+  hold as plain data:
+  - the precache lists and the bounds of each precached model;
+  - the lightstyles and the cvars;
+  - the client slots with their spawn parms;
+  - the server's `maxclients`, its state (loading or active), its clock and the `changelevel` flag.
+
+  A mock with that fixture is exact for everything QuakeC can observe.
 - **BUILTIN-4.3** Class **output**: the builtin's effect outside the VM is output only: bytes
   appended to a network message buffer, console text, or text for a command buffer. A mock
   records the output, and is exact for everything QuakeC can observe, including the failures
@@ -325,10 +332,12 @@ statements give each expression as id writes it, because that decides the last b
 
 ### Behaviour
 
-- **BUILTIN-7.1** `ftos(f)` returns `f` as decimal text: when `f == (int)f` (BUILTIN-2.2 for the
-  conversion) it is `printf("%d", (int)f)`, so 1 gives `1` and -0 gives `0`; otherwise
-  `printf("%5.1f", f)`: one decimal, rounded as C's `printf` rounds the exact binary value, right
-  aligned in at least 5 characters, so 0.5 gives `  0.5` and 1.25 gives `  1.2`.
+- **BUILTIN-7.1** `ftos(f)` returns `f` as decimal text:
+  - When `f == (int)f` (BUILTIN-2.2 for the conversion) it is `printf("%d", (int)f)`, so 1 gives `1`
+    and -0 gives `0`.
+  - Otherwise it is `printf("%5.1f", f)`: one decimal, rounded as C's `printf` rounds the exact
+    binary value, right aligned in at least 5 characters. So 0.5 gives `  0.5` and 1.25 gives `
+    1.2`.
 - **BUILTIN-7.2** `vtos(v)` returns `printf("'%5.1f %5.1f %5.1f'", v_x, v_y, v_z)`: `'0 0 0'`
   gives `'  0.0   0.0   0.0'`, with the single quotes.
 - **BUILTIN-7.3** `error`, `objerror`, `bprint` and `dprint` use the text of every string
@@ -336,10 +345,9 @@ statements give each expression as id writes it, because that decides the last b
   and `centerprint` do the same from PARM1. The argument count decides how many (VM-14.1): a
   call with more arguments than the prototype prints them all, and one with none gives empty
   text.
-- **BUILTIN-7.4** `ftos` and `vtos` write their text into one engine buffer and return a
-  string value for it (an engine-made string, EDICT-13.1); every call returns the same value,
-  so the text of an earlier result changes when either builtin is called again. A mock keeps
-  one such buffer.
+- **BUILTIN-7.4** `ftos` and `vtos` write their text into one engine buffer and return a string
+  value for it (an engine-made string, EDICT-13.1). Every call returns the same value. So the text
+  of an earlier result changes when either builtin is called again. A mock keeps one such buffer.
 - **BUILTIN-7.5** id's buffers have fixed sizes: 128 bytes for `ftos` and `vtos`, 256 for the
   joined text of BUILTIN-7.3. Text longer than the buffer overflows it, which is undefined in C;
   `vtos` reaches it only with components of magnitude about 1e38 (130 characters for three
@@ -375,12 +383,11 @@ statements give each expression as id writes it, because that decides the last b
 - **BUILTIN-8.4** `nextent(e)` returns the first edict after `e`, by number, that is not free,
   and the world when it reaches `num_edicts`. `nextent(world)` starts at edict 1, so client
   edicts are included. `e` is read with `G_EDICTNUM`.
-- **BUILTIN-8.5** `findradius(org, rad)` looks at edicts 1 to `num_edicts - 1` in order,
-  skipping those that are free or whose `solid` is `SOLID_NOT` (0). For each other edict it
-  computes, per axis, `d = org - (origin + (mins + maxs) * 0.5)` with `mins + maxs` in f32 and
-  the rest in double, rounded to f32, and the length of `d` as `vlen` does; the edict is
-  included unless that length is greater than `rad`, so one exactly at `rad` is included and
-  none is when `rad` is a NaN.
+- **BUILTIN-8.5** `findradius(org, rad)` looks at edicts 1 to `num_edicts - 1` in order, skipping
+  those that are free or whose `solid` is `SOLID_NOT` (0). For each other edict it computes, per
+  axis, `d = org - (origin + (mins + maxs) * 0.5)` with `mins + maxs` in f32 and the rest in double,
+  rounded to f32, and the length of `d` as `vlen` does. The edict is included unless that length is
+  greater than `rad`. So one exactly at `rad` is included, and none is when `rad` is a NaN.
 - **BUILTIN-8.6** `findradius` links the included edicts through their `chain` field in
   reverse order of number: it returns the last one included, whose `chain` is the one included
   before it, and so on, and the first one included has `chain` world. It returns the world
@@ -389,15 +396,18 @@ statements give each expression as id writes it, because that decides the last b
   globals `parm1` to `parm16` (EDICT-11.9). `e` goes through `NUM_FOR_EDICT` (BUILTIN-2.4); an
   edict number outside 1 to `maxclients` fails with the runtime error `Entity is not a client`.
   It does not check that a player is connected to that slot.
-- **BUILTIN-8.8** `find` reads `start` (BUILTIN-2.4), then `match`, then, for each edict it
-  examines (BUILTIN-8.3), the field `fld` with `E_STRING` before comparing: it checks that
-  `fld` is a field slot (`invalid field`, BUILTIN-8.3) and that the field's value is a valid
-  string (BUILTIN-2.8; `invalid string`). So it fails at the first examined edict whose field
-  value is not a valid string, even when a later edict would match; it returns a match found
-  before such an edict; and when it examines no edict (`start` is the last edict in use, or
-  every edict after it is free) it checks neither `fld` nor any field value. id's checks for a
-  null `match` (`PF_Find: bad search string`) and a null field text never fire: a string value
-  never gives a null pointer.
+- **BUILTIN-8.8** `find` reads `start` (BUILTIN-2.4), then `match`. Then, for each edict it examines
+  (BUILTIN-8.3), it reads the field `fld` with `E_STRING` before comparing. It checks that `fld` is
+  a field slot (`invalid field`, BUILTIN-8.3) and that the field's value is a valid string
+  (BUILTIN-2.8; `invalid string`). So:
+  - It fails at the first examined edict whose field value is not a valid string, even when a later
+    edict would match.
+  - It returns a match found before such an edict.
+  - When it examines no edict (`start` is the last edict in use, or every edict after it is free) it
+    checks neither `fld` nor any field value.
+
+  id's checks for a null `match` (`PF_Find: bad search string`) and a null field text never fire: a
+  string value never gives a null pointer.
 
 ## BUILTIN-9 Placing entities
 
@@ -418,14 +428,17 @@ statements give each expression as id writes it, because that decides the last b
 - **BUILTIN-9.3** `setmodel(e, m)` looks for `m`'s text in the model precache list from entry 0
   and fails with the runtime error `no precache: <m>` followed by a newline when it is not
   there. Entry 0 is the empty string, so `setmodel(e, "")` finds entry 0.
-- **BUILTIN-9.4** It then sets `e`'s `model` to the string value `m` itself (not the list's
-  copy, BUILTIN-2.6) and `modelindex` to the entry number, and sets the size as `setsize` does
-  from the model's bounds: for entry 0, or an entry with no loaded model, `'0 0 0'` for both;
-  for an alias model (`.mdl`) `'-16 -16 -16'` and `'16 16 16'`; for a sprite (`.spr`)
-  `-w/2` to `w/2` on x and y and `-h/2` to `h/2` on z, from its largest frame width `w` and
-  height `h` in integer arithmetic (an odd width loses its half); for the world (entry 1) and
-  its submodels (`*1`, `*2`, ...) the bounds stored in the BSP file, widened by 1 on each side
-  by `Mod_LoadSubmodels`. A model's bounds never trip `backwards mins/maxs`.
+- **BUILTIN-9.4** It then sets `e`'s `model` to the string value `m` itself (not the list's copy,
+  BUILTIN-2.6) and `modelindex` to the entry number. It sets the size as `setsize` does from the
+  model's bounds:
+  - For entry 0, or an entry with no loaded model, they are `'0 0 0'` for both.
+  - For an alias model (`.mdl`) they are `'-16 -16 -16'` and `'16 16 16'`.
+  - For a sprite (`.spr`) they are `-w/2` to `w/2` on x and y and `-h/2` to `h/2` on z, from its
+    largest frame width `w` and height `h` in integer arithmetic (an odd width loses its half).
+  - For the world (entry 1) and its submodels (`*1`, `*2`, ...) they are the bounds stored in the
+    BSP file, widened by 1 on each side by `Mod_LoadSubmodels`.
+
+  A model's bounds never trip `backwards mins/maxs`.
 
 ## BUILTIN-10 Precaching
 
@@ -439,15 +452,15 @@ statements give each expression as id writes it, because that decides the last b
   `PF_Precache_*: Precache can only be done in spawn functions` unless the server is loading:
   from the start of `SV_SpawnServer` until the map's entities have spawned (EDICT-8). The
   check comes first.
-- **BUILTIN-10.2** They then set `RETURN` to `s` (the same string value), and fail with the
-  runtime error `Bad string` when the first byte of `s` is a space or below, read as a signed
-  `char` as on x86: an empty string, one starting with a control character or a space, and one
-  starting with a byte from 0x80 to 0xFF all fail.
+- **BUILTIN-10.2** They then set `RETURN` to `s` (the same string value). They fail with the runtime
+  error `Bad string` when the first byte of `s` is a space or below, read as a signed `char` as on
+  x86. So an empty string, one starting with a control character or a space, and one starting with a
+  byte from 0x80 to 0xFF all fail.
 - **BUILTIN-10.3** They look through the list from entry 0: a name already there does nothing;
-  otherwise `s` (the reference, BUILTIN-2.6) goes in the first unused entry. A full list fails
-  as LIMIT-6.2 says. When the map starts, the sound list holds only entry 0 (the empty string)
-  and the model list holds entry 0, the world model `maps/<map>.bsp` in entry 1 and its
-  submodels `*1`, `*2`, ... after it, so precaching any of those names does nothing.
+  otherwise `s` (the reference, BUILTIN-2.6) goes in the first unused entry. A full list fails as
+  LIMIT-6.2 says. When the map starts, the sound list holds only entry 0 (the empty string). The
+  model list holds entry 0, the world model `maps/<map>.bsp` in entry 1 and its submodels `*1`,
+  `*2`, ... after it. So precaching any of those names does nothing.
 - **BUILTIN-10.4** `precache_model` loads a newly added model at once; a file that cannot be
   found is the fatal error `Mod_NumForName: <s> not found`. `precache_sound` does not load
   anything.
@@ -487,11 +500,15 @@ statements give each expression as id writes it, because that decides the last b
   the map started. Otherwise it records that one was, and appends `changelevel <s>` and a
   newline to the command buffer as `localcmd` does; the level changes when the host next runs
   its command buffer, not during the call.
-- **BUILTIN-11.7** `cvar(s)` returns the value of the setting named `s`, or 0 when there is no
-  such setting. The value is the setting's text converted by `Q_atof`: an optional `-`, then a
-  hexadecimal number after `0x` or `0X`, the code of the character after a `'`, or decimal
-  digits with at most one `.`, stopping at the first other character, with no exponent and no
-  leading spaces (`"1e3"` is 1, `" 5"` is 0).
+- **BUILTIN-11.7** `cvar(s)` returns the value of the setting named `s`, or 0 when there is no such
+  setting. The value is the setting's text converted by `Q_atof`. That reads an optional `-`, then
+  one of:
+  - a hexadecimal number after `0x` or `0X`;
+  - the code of the character after a `'`;
+  - decimal digits with at most one `.`.
+
+  It stops at the first other character. It takes no exponent and no leading spaces (`"1e3"` is 1,
+  `" 5"` is 0).
 - **BUILTIN-11.8** `cvar_set(var, val)` sets the setting named `var` to the text `val` and its
   value to `Q_atof(val)`. An unknown name prints the console message
   `Cvar_Set: variable <var> not found` and changes nothing. When the setting is a server
@@ -506,23 +523,28 @@ statements give each expression as id writes it, because that decides the last b
 
 ### Behaviour
 
-- **BUILTIN-12.1** `sound(e, chan, samp, vol, atten)` converts `chan` to an integer
-  (BUILTIN-2.1) and `vol * 255` (f32) to an integer volume, and fails with the fatal errors
-  `SV_StartSound: volume = <volume>` when the volume is outside 0 to 255,
-  `SV_StartSound: attenuation = <atten>` when `atten` is outside 0 to 4, and
-  `SV_StartSound: channel = <chan>` when the channel is outside 0 to 7, checked in that order.
+- **BUILTIN-12.1** `sound(e, chan, samp, vol, atten)` converts `chan` to an integer (BUILTIN-2.1)
+  and `vol * 255` (f32) to an integer volume. It fails with these fatal errors, checked in this
+  order:
+  - `SV_StartSound: volume = <volume>` when the volume is outside 0 to 255;
+  - `SV_StartSound: attenuation = <atten>` when `atten` is outside 0 to 4;
+  - `SV_StartSound: channel = <chan>` when the channel is outside 0 to 7.
+
   A NaN `atten` passes its check.
 - **BUILTIN-12.2** Then, when the unreliable datagram (BUILTIN-13.3) holds more than
   `MAX_DATAGRAM - 16` (1008) bytes, the sound is dropped silently. When `samp` is not in the
   sound precache list, looked up from entry 1, it prints the console message
   `SV_StartSound: <samp> not precacheed` (id's spelling) and returns. `e` goes through
   `NUM_FOR_EDICT` (BUILTIN-2.4) after these checks.
-- **BUILTIN-12.3** Otherwise it appends to the unreliable datagram: `svc_sound` (6); a byte of
-  flags, 1 when the volume is not 255 and 2 when `atten` is not 1.0; the volume as a byte if
-  flag 1; `atten * 64` as a byte if flag 2 (its low 8 bits, BUILTIN-13.2, so an `atten` of 4
-  is sent as 0); a short `(edict number << 3) | channel`; the sound's precache entry as a
-  byte; and three coordinates (BUILTIN-13.2), the centre of `e`,
-  `origin + 0.5 * (mins + maxs)` per axis.
+- **BUILTIN-12.3** Otherwise it appends to the unreliable datagram: The message is:
+  - `svc_sound` (6);
+  - a byte of flags, 1 when the volume is not 255 and 2 when `atten` is not 1.0;
+  - the volume as a byte if flag 1;
+  - `atten * 64` as a byte if flag 2 (its low 8 bits, BUILTIN-13.2, so an `atten` of 4 is sent as
+    0);
+  - a short `(edict number << 3) | channel`;
+  - the sound's precache entry as a byte;
+  - three coordinates (BUILTIN-13.2), the centre of `e`, `origin + 0.5 * (mins + maxs)` per axis.
 - **BUILTIN-12.4** `ambientsound(pos, samp, vol, atten)` looks for `samp` in the sound precache
   list from entry 0; when it is not there it prints the console message `no precache: <samp>`
   and returns. Otherwise it appends to the signon buffer: `svc_spawnstaticsound` (29), three
@@ -532,20 +554,24 @@ statements give each expression as id writes it, because that decides the last b
   more than 1008 bytes. Otherwise it appends `svc_particle` (18), three coordinates of `o`, for
   each axis of `d` the integer `(int)(d * 16)` clamped to -128 to 127 as a char, then `count`
   as a byte and `color` as a byte, both converted by BUILTIN-2.1.
-- **BUILTIN-12.6** `lightstyle(style, value)` converts `style` to an integer and stores `value`
-  (the reference, BUILTIN-2.6) as that lightstyle. id does not check the style number against
-  `LIMIT_MAX_LIGHTSTYLES` (64), so a number outside 0 to 63 writes outside the array, which is
-  undefined in C; this spec fixes the answer: it fails with a runtime error (VM-19.7) before
-  storing anything.
+- **BUILTIN-12.6** `lightstyle(style, value)` converts `style` to an integer and stores `value` (the
+  reference, BUILTIN-2.6) as that lightstyle. id does not check the style number against
+  `LIMIT_MAX_LIGHTSTYLES` (64). So a number outside 0 to 63 writes outside the array, which is
+  undefined in C. This spec fixes the answer: it fails with a runtime error (VM-19.7) before storing
+  anything.
 - **BUILTIN-12.7** When the server is active, `lightstyle` also appends `svc_lightstyle` (12),
   the style as a char and `value` with its NUL to the reliable message of every client slot
   that is active or spawned. While the map loads it only stores the style, which clients get
   when they connect.
-- **BUILTIN-12.8** `makestatic(e)` appends to the signon buffer: `svc_spawnstatic` (20); the
-  model's precache entry as a byte, found by the text of `e`'s `model` (0 for an empty model,
-  and the fatal error `SV_ModelIndex: model <model> not precached` when the text is not in the
-  list); `frame`, `colormap` and `skin` as bytes; then for x, y and z in turn the coordinate of
-  `origin` and the angle of `angles` (BUILTIN-13.2). Then it frees `e` (EDICT-7.5).
+- **BUILTIN-12.8** `makestatic(e)` appends to the signon buffer: The message is:
+  - `svc_spawnstatic` (20);
+  - the model's precache entry as a byte, found by the text of `e`'s `model` (0 for an empty model,
+    and the fatal error `SV_ModelIndex: model <model> not precached` when the text is not in the
+    list);
+  - `frame`, `colormap` and `skin` as bytes;
+  - then for x, y and z in turn the coordinate of `origin` and the angle of `angles` (BUILTIN-13.2).
+
+  Then it frees `e` (EDICT-7.5).
 
 ### Constants
 
@@ -574,28 +600,33 @@ statements give each expression as id writes it, because that decides the last b
 
 ### Behaviour
 
-- **BUILTIN-13.1** The `Write*` builtins convert `to` to an integer and append to: 0
-  (`MSG_BROADCAST`) the unreliable datagram; 1 (`MSG_ONE`) the reliable message of the client
-  slot of the edict in the global `msg_entity`, which goes through `NUM_FOR_EDICT`
-  (BUILTIN-2.4) and fails with the runtime error `WriteDest: not a client` when its number is
-  outside 1 to `maxclients`; 2 (`MSG_ALL`) the reliable datagram; 3 (`MSG_INIT`) the signon
-  buffer. Any other value fails with the runtime error `WriteDest: bad destination`.
-- **BUILTIN-13.2** The value is written little-endian: `WriteByte` and `WriteChar` write the
-  low 8 bits of the integer conversion of `f` (BUILTIN-2.1), `WriteShort` the low 16 bits,
-  `WriteLong` all 32; `WriteCoord` writes the low 16 bits of `(int)(f * 8)`, the product in f32;
-  `WriteAngle` writes `((int)f * 256 / 360) & 255` in integer arithmetic, so the angle is
-  truncated to whole degrees first and the division truncates toward zero (-90 gives 192);
-  `WriteString` writes the text and its NUL; `WriteEntity` writes the edict number of `s`
-  (through `NUM_FOR_EDICT`, BUILTIN-2.4) as a short. No value is range checked: `PARANOID` is
-  off.
+- **BUILTIN-13.1** The `Write*` builtins convert `to` to an integer and append to:
+  - 0 (`MSG_BROADCAST`): the unreliable datagram.
+  - 1 (`MSG_ONE`): the reliable message of the client slot of the edict in the global `msg_entity`.
+    That goes through `NUM_FOR_EDICT` (BUILTIN-2.4) and fails with the runtime error `WriteDest: not
+    a client` when its number is outside 1 to `maxclients`.
+  - 2 (`MSG_ALL`): the reliable datagram.
+  - 3 (`MSG_INIT`): the signon buffer.
+
+  Any other value fails with the runtime error `WriteDest: bad destination`.
+- **BUILTIN-13.2** The value is written little-endian: They write:
+  - `WriteByte` and `WriteChar`, the low 8 bits of the integer conversion of `f` (BUILTIN-2.1);
+  - `WriteShort`, the low 16 bits, and `WriteLong`, all 32;
+  - `WriteCoord`, the low 16 bits of `(int)(f * 8)`, the product in f32;
+  - `WriteAngle`, `((int)f * 256 / 360) & 255` in integer arithmetic, so the angle is truncated to
+    whole degrees first and the division truncates toward zero (-90 gives 192);
+  - `WriteString`, the text and its NUL;
+  - `WriteEntity`, the edict number of `s` (through `NUM_FOR_EDICT`, BUILTIN-2.4) as a short.
+
+  No value is range checked: `PARANOID` is off.
 - **BUILTIN-13.3** The unreliable datagram and the reliable datagram are `LIMIT_MAX_DATAGRAM`
   (1024) bytes and the signon buffer is 8192; they are cleared for each map (the datagrams
   also after each frame's updates are sent). A write that does not fit is the fatal error
   `SZ_GetSpace: overflow without allowoverflow set`.
 - **BUILTIN-13.4** A client slot's reliable message is `LIMIT_MAX_MSGLEN` (8000) bytes and may
-  overflow: a write that does not fit prints the console message `SZ_GetSpace: overflow`,
-  empties the message, marks it overflowed and then writes; the server drops that client when
-  it next sends updates. The run continues.
+  overflow. A write that does not fit prints the console message `SZ_GetSpace: overflow`, empties
+  the message, marks it overflowed and then writes. The server drops that client when it next sends
+  updates. The run continues.
 
 ### Constants
 
@@ -616,46 +647,47 @@ statements give each expression as id writes it, because that decides the last b
 
 ### Behaviour
 
-- **BUILTIN-14.1** `traceline(v1, v2, nomonsters, forent)` traces a point from `v1` to `v2`
-  through the world and the linked edicts whose `solid` is not `SOLID_NOT`. It ignores
-  `forent`, every edict whose `owner` is `forent`, `forent`'s own `owner`, and, when `forent`'s
-  `size_x` is not 0, every edict whose `size_x` is 0. `forent` is never "none": when it is the
-  world, every edict whose `owner` is the world (0) is ignored, so only the map and edicts with
-  an owner can be hit. `nomonsters` is converted to an integer: 1 (`MOVE_NOMONSTERS`) also
-  ignores every edict whose `solid` is not `SOLID_BSP`; 2 (`MOVE_MISSILE`) traces a box of
-  `'-15 -15 -15'` to `'15 15 15'` instead of a point against edicts whose `flags` have
-  `FL_MONSTER` (32); any other value is a normal trace.
+- **BUILTIN-14.1** `traceline(v1, v2, nomonsters, forent)` traces a point from `v1` to `v2` through
+  the world and the linked edicts whose `solid` is not `SOLID_NOT`. It ignores `forent`, every edict
+  whose `owner` is `forent`, `forent`'s own `owner`, and, when `forent`'s `size_x` is not 0, every
+  edict whose `size_x` is 0. `forent` is never "none": when it is the world, every edict whose
+  `owner` is the world (0) is ignored, so only the map and edicts with an owner can be hit.
+  `nomonsters` is converted to an integer:
+  - 1 (`MOVE_NOMONSTERS`) also ignores every edict whose `solid` is not `SOLID_BSP`.
+  - 2 (`MOVE_MISSILE`) traces a box of `'-15 -15 -15'` to `'15 15 15'` instead of a point against
+    edicts whose `flags` have `FL_MONSTER` (32).
+  - Any other value is a normal trace.
 - **BUILTIN-14.2** `traceline` writes all nine `trace_*` globals (EDICT-11.11): `trace_allsolid`,
   `trace_startsolid`, `trace_inopen` and `trace_inwater` as 0 or 1, `trace_fraction`,
   `trace_endpos`, `trace_plane_normal`, `trace_plane_dist`, and `trace_ent`, the edict hit or
   the world when nothing was hit. It returns nothing; the 1.01 prototype `void(...)` agrees.
-- **BUILTIN-14.3** `checkclient()` returns a client edict that `self` might see, or the world.
-  When at least 0.1 seconds of server time have passed since it last chose, it chooses again:
-  starting after the last choice, it cycles through client edicts 1 to `maxclients` and takes
-  the first that is not free, has `health` above 0 and has no `FL_NOTARGET` (128) in `flags`,
-  or the last choice again if no other qualifies, and stores the PVS at that client's
-  `origin + view_ofs`. It returns the world when the chosen edict is free or its `health` is 0
-  or less, or when the leaf at `self`'s `origin + view_ofs` is not in the stored PVS; otherwise
-  the chosen edict.
+- **BUILTIN-14.3** `checkclient()` returns a client edict that `self` might see, or the world. When
+  at least 0.1 seconds of server time have passed since it last chose, it chooses again. Starting
+  after the last choice, it cycles through client edicts 1 to `maxclients`. It takes the first that
+  is not free, has `health` above 0 and has no `FL_NOTARGET` (128) in `flags`, or the last choice
+  again if no other qualifies. It stores the PVS at that client's `origin + view_ofs`. It returns
+  the world when the chosen edict is free or its `health` is 0 or less, or when the leaf at `self`'s
+  `origin + view_ofs` is not in the stored PVS; otherwise the chosen edict.
 - **BUILTIN-14.4** `pointcontents(v)` returns the contents of the world model's point hull at
   `v`: `CONTENTS_EMPTY` (-1), `CONTENTS_SOLID` (-2), `CONTENTS_WATER` (-3), `CONTENTS_SLIME`
   (-4), `CONTENTS_LAVA` (-5) or `CONTENTS_SKY` (-6). The current contents -9 to -14 are
   returned as `CONTENTS_WATER`. Entities are not considered.
 - **BUILTIN-14.5** `checkbottom(e)` returns 1 when `SV_CheckBottom` finds `e`'s bounding box
-  supported and 0 otherwise: supported when the world is solid 1 unit below each bottom corner,
-  or when traces down from the bottom centre and from each bottom corner all hit within 36
-  units (two steps) and no corner's floor is more than 18 units (`BUILTIN_STEPSIZE`) below the
-  centre's. It writes nothing.
-- **BUILTIN-14.6** `aim(e, speed)` ignores `speed` and returns a direction for `e` to shoot
-  along, reading `v_forward`, the `teamplay` and `sv_aim` (0.93) settings and the `takedamage`
-  and `team` fields: `v_forward` itself when a trace from `e`'s origin plus 20 units up along
-  `v_forward` for 2048 units hits an edict with `takedamage` `DAMAGE_AIM` (2) that is not a
-  teammate. Otherwise it picks, among the edicts with `takedamage` `DAMAGE_AIM` other than `e`
-  and its teammates, the one whose centre has the largest dot product with `v_forward` from
-  that start point, at least `sv_aim`, among those a trace to the centre reaches; and returns
-  `v_forward` scaled by the dot product of `v_forward` with the difference of the two edicts'
-  `origin`s, with its z replaced by that difference's z, normalized. With no such edict it
-  returns `v_forward`. It writes nothing.
+  supported and 0 otherwise. It is supported in either case:
+  - The world is solid 1 unit below each bottom corner.
+  - Traces down from the bottom centre and from each bottom corner all hit within 36 units (two
+    steps), and no corner's floor is more than 18 units (`BUILTIN_STEPSIZE`) below the centre's.
+
+  It writes nothing.
+- **BUILTIN-14.6** `aim(e, speed)` ignores `speed` and returns a direction for `e` to shoot along,
+  reading `v_forward`, the `teamplay` and `sv_aim` (0.93) settings and the `takedamage` and `team`
+  fields: `v_forward` itself when a trace from `e`'s origin plus 20 units up along `v_forward` for
+  2048 units hits an edict with `takedamage` `DAMAGE_AIM` (2) that is not a teammate. Otherwise it
+  picks among the edicts with `takedamage` `DAMAGE_AIM` other than `e` and its teammates. Of those a
+  trace to the centre reaches, it takes the one whose centre has the largest dot product with
+  `v_forward` from that start point, at least `sv_aim`. It scales `v_forward` by the dot product of
+  `v_forward` with the difference of the two edicts' `origin`s. It returns that with its z replaced
+  by that difference's z, normalized. With no such edict it returns `v_forward`. It writes nothing.
 
 ### Constants
 
@@ -677,11 +709,11 @@ statements give each expression as id writes it, because that decides the last b
 ### Behaviour
 
 - **BUILTIN-15.1** `walkmove(yaw, dist)` acts on `self`. When `self`'s `flags`, converted to an
-  integer, has none of `FL_ONGROUND` (512), `FL_FLY` (1) and `FL_SWIM` (2), it returns 0 and
-  changes nothing. Otherwise it tries to move `self` by `(cos(y) * dist, sin(y) * dist, 0)` with
-  `y = (f32)(yaw * M_PI * 2 / 360)`, stepping up and down stairs (18 units) and refusing to walk
-  off an edge, flying and swimming monsters adjusting height toward their `enemy`, and returns
-  1 if it moved and 0 if not.
+  integer, has none of `FL_ONGROUND` (512), `FL_FLY` (1) and `FL_SWIM` (2), it returns 0 and changes
+  nothing. Otherwise it tries to move `self` by `(cos(y) * dist, sin(y) * dist, 0)` with `y =
+  (f32)(yaw * M_PI * 2 / 360)`. It steps up and down stairs (18 units) and refuses to walk off an
+  edge. Flying and swimming monsters adjust height toward their `enemy`. It returns 1 if it moved
+  and 0 if not.
 - **BUILTIN-15.2** A successful `walkmove` writes `origin`, may write `groundentity` and clear
   `FL_PARTIALGROUND` (EDICT-12.13, EDICT-12.18), and relinks `self` touching triggers, which
   can run their `touch` functions as nested runs (BUILTIN-1.5). After the move it restores the
@@ -699,22 +731,21 @@ statements give each expression as id writes it, because that decides the last b
   `move >= 180`, plus 360 when `ideal_yaw <= current` and `move <= -180`; then clamped to
   `yaw_speed` when positive and to `-yaw_speed` when not; and `angles_y` becomes
   `anglemod(current + move)`.
-- **BUILTIN-15.5** `anglemod(a)` is `(360.0/65536) * ((int)(a * (65536/360.0)) & 65535)` in
-  double, rounded to f32: the angle is wrapped to 0 up to 360 and truncated toward zero to a
-  multiple of 360/65536 degrees, so `ChangeYaw` can leave `angles_y` a little short of
-  `ideal_yaw` (20 becomes 19.995117) and can change it even when it is already equal to
-  `ideal_yaw` unless `ideal_yaw` is such a multiple.
-- **BUILTIN-15.6** `movetogoal(step)` acts on `self` and its `goalentity`. When `self` is not on
-  the ground, flying or swimming (as `walkmove` checks) it writes 0 to `RETURN` and changes
-  nothing else. When `self`'s `enemy` is not the world and `self`'s `absmin` and `absmax`
-  widened by `step` overlap the goal's, it does nothing. Otherwise it tries a step of `step`
-  toward `ideal_yaw`, unless `rand() & 3` is 1; when it did not try or the step failed, it
-  chooses a new direction toward the goal, trying the eight 45-degree headings in an order that
-  also uses `rand()`, and sets `ideal_yaw` to the heading taken. Each try sets `ideal_yaw`,
-  turns `self` as `ChangeYaw` does, steps as `walkmove` does without touching triggers, keeps
-  the step only if `angles_y - ideal_yaw` after the turn is not strictly between 45 and 315, and
-  then relinks `self` touching triggers. It writes `angles`, `ideal_yaw`, `origin`,
-  `groundentity` and `flags` (EDICT-12.20).
+- **BUILTIN-15.5** `anglemod(a)` is `(360.0/65536) * ((int)(a * (65536/360.0)) & 65535)` in double,
+  rounded to f32. The angle is wrapped to 0 up to 360 and truncated toward zero to a multiple of
+  360/65536 degrees. So `ChangeYaw` can leave `angles_y` a little short of `ideal_yaw` (20 becomes
+  19.995117). It can also change it even when it is already equal to `ideal_yaw` unless `ideal_yaw`
+  is such a multiple.
+- **BUILTIN-15.6** `movetogoal(step)` acts on `self` and its `goalentity`. When `self` is not on the
+  ground, flying or swimming (as `walkmove` checks) it writes 0 to `RETURN` and changes nothing
+  else. When `self`'s `enemy` is not the world and `self`'s `absmin` and `absmax` widened by `step`
+  overlap the goal's, it does nothing. Otherwise it tries a step of `step` toward `ideal_yaw`,
+  unless `rand() & 3` is 1. When it did not try or the step failed, it chooses a new direction
+  toward the goal. It tries the eight 45-degree headings in an order that also uses `rand()`, and
+  sets `ideal_yaw` to the heading taken. Each try sets `ideal_yaw`, turns `self` as `ChangeYaw`
+  does, steps as `walkmove` does without touching triggers, keeps the step only if `angles_y -
+  ideal_yaw` after the turn is not strictly between 45 and 315, and then relinks `self` touching
+  triggers. It writes `angles`, `ideal_yaw`, `origin`, `groundentity` and `flags` (EDICT-12.20).
 
 ### Constants
 
@@ -808,30 +839,36 @@ profile (DIFF-12.19); everything else runs under id's.
   with the text `x`, and a call with one argument makes it empty. An existing setting is
   unchanged.
 - **BUILTIN-18.7** `strftime(uselocaltime, format, ...)` (#478) is `PF_strftime`, which writes
-  `format` with C's `strftime` at `time (NULL)` into a new temporary string. The wall clock
-  would make two runs differ, so the mock's time is fixed, as its random source is (DIFF-6.2):
-  1970-01-01 00:00:00 UTC, a Thursday, for local and UTC time alike. Each conversion is its
-  text at that instant (`%Y` `1970`, `%m` `01`, `%d` `01`, `%H` `00`, `%z` `+0000`, `%Z` `GMT`,
-  `%a` `Thu` and so on, the C and POSIX conversions), `%%` is `%`, and any other `%` sequence is
-  kept as written. A text that does not fit vkQuake's `STRINGTEMP_LENGTH` (1024 bytes) with its
-  terminator is empty, as `strftime` then returns 0. The result is a new engine string
-  (EDICT-13.1).
-- **BUILTIN-18.8** `sprintf(format, ...)` (#627) is `PF_sprintf`, `PF_sprintf_internal (format,
-  1, ...)` into a 1024-byte temporary string, the result a new engine string. It reads each
-  directive as vkQuake does: an argument position `N$`, the flags `#0- +` (a width written
-  with a leading `0` also sets `0`), a width and a precision that `*` or `*N$` take from a
-  float argument (a negative width left-justifies), and the letters `h` (a float argument),
-  `l` and `L` (an integer one) and `q` (64 bits). An argument is a float unless a letter, `%i`
-  or `%p` makes it an integer, and one not passed is 0 or the empty string. `%d`, `%i`, `%o`,
-  `%u`, `%x`, `%X`, `%e`, `%E`, `%f`, `%F`, `%g`, `%G`, `%c` and `%s` are written as glibc's
-  `printf` writes them (a negative NaN as `-nan`); `%p` and `%P` are `%x` and `%X` zero-padded
-  to 8; `%v` and `%V` are a vector's three components as `%g` or `%G` with spaces between; `%S`
-  is the string in double quotes, with a leading `\` and `\n`, `\r` and `\"` escaped when it
-  has a line break or quote. A float converted to an integer is truncated as x86-64's
-  `cvttsd2si` does, `INT64_MIN` out of range. `%%` is `%`. A `.` with no number or `*` after it,
-  a `*N` with no `$`, and any other letter (`%I` among them) end the text there. The text stops
-  at 1023 bytes, and a `%c` of 0 ends its own directive's text at the NUL. A string argument
-  that is no string is the mock's string error (BUILTIN-2.8).
+  `format` with C's `strftime` at `time (NULL)` into a new temporary string. The wall clock would
+  make two runs differ, so the mock's time is fixed, as its random source is (DIFF-6.2): 1970-01-01
+  00:00:00 UTC, a Thursday, for local and UTC time alike. Each conversion is its text at that
+  instant (`%Y` `1970`, `%m` `01`, `%d` `01`, `%H` `00`, `%z` `+0000`, `%Z` `GMT`, `%a` `Thu` and so
+  on, the C and POSIX conversions). `%%` is `%`, and any other `%` sequence is kept as written. A
+  text that does not fit vkQuake's `STRINGTEMP_LENGTH` (1024 bytes) with its terminator is empty, as
+  `strftime` then returns 0. The result is a new engine string (EDICT-13.1).
+- **BUILTIN-18.8** `sprintf(format, ...)` (#627) is `PF_sprintf`, `PF_sprintf_internal (format, 1,
+  ...)` into a 1024-byte temporary string, the result a new engine string. It reads each directive
+  as vkQuake does:
+  - an argument position `N$`;
+  - the flags `#0- +` (a width written with a leading `0` also sets `0`);
+  - a width and a precision that `*` or `*N$` take from a float argument (a negative width
+    left-justifies);
+  - the letters `h` (a float argument), `l` and `L` (an integer one) and `q` (64 bits).
+
+  An argument is a float unless a letter, `%i` or `%p` makes it an integer, and one not passed is 0
+  or the empty string. The conversions are:
+  - `%d`, `%i`, `%o`, `%u`, `%x`, `%X`, `%e`, `%E`, `%f`, `%F`, `%g`, `%G`, `%c` and `%s` are
+    written as glibc's `printf` writes them (a negative NaN as `-nan`).
+  - `%p` and `%P` are `%x` and `%X` zero-padded to 8.
+  - `%v` and `%V` are a vector's three components as `%g` or `%G` with spaces between.
+  - `%S` is the string in double quotes. When it has a line break or quote it has a leading `\` and
+    `\n`, `\r` and `\"` escaped.
+
+  A float converted to an integer is truncated as x86-64's `cvttsd2si` does, `INT64_MIN` out of
+  range. `%%` is `%`. A `.` with no number or `*` after it, a `*N` with no `$`, and any other letter
+  (`%I` among them) end the text there. The text stops at 1023 bytes, and a `%c` of 0 ends its own
+  directive's text at the NUL. A string argument that is no string is the mock's string error
+  (BUILTIN-2.8).
 - **BUILTIN-18.9** `strzone(s, ...)` (#118) is `PF_strzone`: every argument the call passed,
   read with `G_STRING`, joined into a new engine string that it remembers as zoned.
   `strunzone(s)` (#119) is `PF_strunzone`: it reads `s` with `G_STRING`, does nothing for 0
@@ -842,23 +879,25 @@ profile (DIFF-12.19); everything else runs under id's.
   strzoned" is only a console warning). A freed value is not reused.
 - **BUILTIN-18.10** **Withdrawn** 2026-11-06: it made every `fopen` open nothing, which stopped
   holding once the mock keeps the files QuakeC writes; replaced by BUILTIN-18.36.
-- **BUILTIN-18.11** `cvar_string(name)` (#448) is `PF_cvar_string`: for a known setting a new
-  temporary string holding its text (`var->string` for server QuakeC), cut to 1023 bytes; for
-  `game`, when no setting has the name, the game's directory names (`COM_GetGameNames`), which
-  for the mock's game is `id1`; for any other name 0, the null string.
+- **BUILTIN-18.11** `cvar_string(name)` (#448) is `PF_cvar_string`:
+  - For a known setting it is a new temporary string holding its text (`var->string` for server
+    QuakeC), cut to 1023 bytes.
+  - For `game`, when no setting has the name, it is the game's directory names (`COM_GetGameNames`),
+    which for the mock's game is `id1`.
+  - For any other name it is 0, the null string.
 - **BUILTIN-18.12** **Withdrawn** 2026-11-06: it gave a client's name and colours as the fixed
   texts a client enters with, which stopped holding once `setinfo` and `forceinfokey` change
   them; replaced by BUILTIN-18.30.
 - **BUILTIN-18.13** `print(s, ...)` (#339) is `PF_print`, which writes each argument the call
   passed, read with `G_STRING`, to the console. The mock has no console, so it reads and checks
   them, as `dprint` does (BUILTIN-11.3).
-- **BUILTIN-18.14** `checkextension(name)` (#99) is `PF_checkextension`: 0 for a name not in
-  vkQuake's `qcextensions` list; for one in it, the setting `pr_ext_NAME` in lower case is made
-  with `1` unless it exists (`Cvar_Create`), and the answer is 1 unless that setting is 0. The
-  entries with a support check (`DP_ENT_ALPHA`, `DP_ENT_COLORMOD`, `DP_ENT_SCALE`, the
-  particle ones) pass it under the server's defaults: protocol RMQ, `PEXT2_SUPPORTED_SERVER`
-  with `PEXT2_REPLACEMENTDELTAS` (`Quake/protocol.h`), `r_fteparticles` 1 and `cl_nopext` 0, so
-  every name in the list is supported.
+- **BUILTIN-18.14** `checkextension(name)` (#99) is `PF_checkextension`. It is 0 for a name not in
+  vkQuake's `qcextensions` list. For one in it, the setting `pr_ext_NAME` in lower case is made with
+  `1` unless it exists (`Cvar_Create`), and the answer is 1 unless that setting is 0. The entries
+  with a support check (`DP_ENT_ALPHA`, `DP_ENT_COLORMOD`, `DP_ENT_SCALE`, the particle ones) pass
+  it under the server's defaults: protocol RMQ, `PEXT2_SUPPORTED_SERVER` with
+  `PEXT2_REPLACEMENTDELTAS` (`Quake/protocol.h`), `r_fteparticles` 1 and `cl_nopext` 0, so every
+  name in the list is supported.
 - **BUILTIN-18.15** `min(a, b, ...)` (#94) and `max(a, b, ...)` (#95) are `PF_min` and `PF_max`:
   the first argument, replaced by each later one the call passed for which `r > v` (`r < v`)
   holds, so a NaN is the answer only when it comes first. `bound(min, value, max)` (#96) is
@@ -867,35 +906,44 @@ profile (DIFF-12.19); everything else runs under id's.
 - **BUILTIN-18.16** `strtolower(s)` (#480) and `strtoupper(s)` (#481) are `PF_strtolower` and
   `PF_strtoupper`: a new temporary string of `s`'s bytes through `q_tolower` (`q_toupper`),
   which change only ASCII letters, up to 1023 of them.
-- **BUILTIN-18.17** `strconv(ccase, redalpha, rednum, s, ...)` (#224) is `PF_strconv`: the
-  strings from the fourth argument on, joined (`PF_VarString (3)`; the mock has no
-  localisation file, so each is itself), up to 1023 bytes, each byte converted as
-  `chrconv_number`, `chrchar_alpha` and `chrconv_punct` convert it. A digit in one of the four
-  digit rows (`0` to `9` plus 0, 128, 98 or -30) moves to the row `rednum` names: 1 white, 2
-  red, 3 the special row at -30, 4 the one at 98, any other its own. A letter keeps its place
-  in the alphabet; `ccase` 1 makes it lower case and 2 upper; `redalpha` 1 makes it white, 2
-  red, 5 red on even positions and 6 red on odd ones, any other its own colour. Any other byte
-  is kept when `redalpha` is 0 or its low 7 bits are below 16, else moved to the white or red
-  half by `redalpha` 1 or 2. The arguments are read as `G_FLOAT` and `(int)` (BUILTIN-2.2).
+- **BUILTIN-18.17** `strconv(ccase, redalpha, rednum, s, ...)` (#224) is `PF_strconv`: the strings
+  from the fourth argument on, joined (`PF_VarString (3)`; the mock has no localisation file, so
+  each is itself), up to 1023 bytes, each byte converted as `chrconv_number`, `chrchar_alpha` and
+  `chrconv_punct` convert it. A digit in one of the four digit rows (`0` to `9` plus 0, 128, 98 or
+  -30) moves to the row `rednum` names:
+  - 1 is white.
+  - 2 is red.
+  - 3 is the special row at -30.
+  - 4 is the one at 98.
+  - Any other is its own.
+
+  A letter keeps its place in the alphabet; `ccase` 1 makes it lower case and 2 upper; `redalpha` 1
+  makes it white, 2 red, 5 red on even positions and 6 red on odd ones, any other its own colour.
+  Any other byte is kept when `redalpha` is 0 or its low 7 bits are below 16, else moved to the
+  white or red half by `redalpha` 1 or 2. The arguments are read as `G_FLOAT` and `(int)`
+  (BUILTIN-2.2).
 - **BUILTIN-18.18** `num_for_edict(e)` (#512) is `PF_num_for_edict`: "G_FLOAT (OFS_RETURN) =
   G_EDICTNUM (OFS_PARM0);", the edict's number, and `NUM_FOR_EDICT`'s error for a value that
   is no edict (BUILTIN-2.7).
 - **BUILTIN-18.19** **Withdrawn** 2026-11-04: it said a hexadecimal number is exact up to 13
   digits, but C rounds it correctly at any length (#717); replaced by BUILTIN-18.25.
-- **BUILTIN-18.20** `clienttype(e)` (#455) is `PF_clienttype`: `e` through `G_EDICT` and
-  `NUM_FOR_EDICT` (BUILTIN-2.7); an edict that is no client slot (`i >= svs.maxclients`, the
-  world among them, as `NUM_FOR_EDICT (ed) - 1` wraps) is 3, `CLIENTTYPE_NOTACLIENT`; an active
-  client with a connection is 1, `CLIENTTYPE_REAL`, which every client of the mock is (DIFF-4.1);
-  an empty slot is 0, `CLIENTTYPE_DISCONNECTED`.
+- **BUILTIN-18.20** `clienttype(e)` (#455) is `PF_clienttype`: `e` is read through `G_EDICT` and
+  `NUM_FOR_EDICT` (BUILTIN-2.7). The answers are:
+  - 3, `CLIENTTYPE_NOTACLIENT`, for an edict that is no client slot (`i >= svs.maxclients`, the
+    world among them, as `NUM_FOR_EDICT (ed) - 1` wraps);
+  - 1, `CLIENTTYPE_REAL`, for an active client with a connection, which every client of the mock is
+    (DIFF-4.1);
+  - 0, `CLIENTTYPE_DISCONNECTED`, for an empty slot.
 - **BUILTIN-18.21** `strlen(s)` (#114) is `PF_strlen`, `s`'s length in bytes. `strcat(s, ...)`
-  (#115) is `PF_strcat`: each argument the call passed, read with `G_STRING`, appended with
-  `q_strlcat` into a 1024-byte temporary string, which stops after the first that does not fit
-  ("if (s >= STRINGTEMP_LENGTH) ... break;"), so the text is cut to 1023 bytes and no later
-  argument is read. `substring(s, start, length)` (#116) is `PF_substring`, with `start` and
-  `length` read as `G_FLOAT` and `(int)` (BUILTIN-2.2): a negative `start` counts from the end
-  (`slen + start`), a negative `length` ends that far from the end (`slen - start + (length +
-  1)`), a `start` still negative becomes 0, and a `start` at or past the end or a `length` of
-  0 or less gives the empty string; otherwise up to `length` bytes from `start`, at most 1023.
+  (#115) is `PF_strcat`. Each argument the call passed is read with `G_STRING` and appended with
+  `q_strlcat` into a 1024-byte temporary string. It stops after the first that does not fit ("if (s
+  >= STRINGTEMP_LENGTH) ... break;"). So the text is cut to 1023 bytes and no later argument is
+  read. `substring(s, start, length)` (#116) is `PF_substring`, with `start` and `length` read as
+  `G_FLOAT` and `(int)` (BUILTIN-2.2):
+  - A negative `start` counts from the end (`slen + start`). A `start` still negative becomes 0.
+  - A negative `length` ends that far from the end (`slen - start + (length + 1)`).
+  - A `start` at or past the end or a `length` of 0 or less gives the empty string.
+  - Otherwise it is up to `length` bytes from `start`, at most 1023.
 - **BUILTIN-18.22** `strncmp(a, b, len, aofs, bofs)` (#228) is `PF_strncmp`: with two arguments
   glibc's `strcmp (a, b)`; with more, `strncmp (a + aofs, b, len)`, where `aofs` defaults to 0
   and becomes `strlen (a)` when negative or past it, and `bofs` is read but not used ("bofs =
@@ -908,66 +956,80 @@ profile (DIFF-12.19); everything else runs under id's.
   `PF_strstrofs`: -1 when `firstofs` is not 0 and is negative or past `strlen (s)`; else the
   offset in `s` of `sub` found from `firstofs` (an empty `sub` at `firstofs`), or -1.
 - **BUILTIN-18.23** `tokenize(s)` (#441) and `tokenize_console(s)` (#514) are `PF_Tokenize` and
-  `PF_tokenize_console`, both `tokenizeqc (G_STRING (OFS_PARM0), ...)` (its `dpfuckage` flag is
-  read by nothing): the engine's one token list (`qctoken`, `MAXQCTOKENS` 64) is emptied, then
-  while it holds fewer than 64 the bytes up to `' '` are passed over as unsigned chars
-  (`*(const unsigned char *)str <= ' '`), the word's start is noted, and `COM_Parse` reads the
-  word, its end the byte `COM_Parse` stopped at; the text's end, or a `NULL` from `COM_Parse`,
-  ends the list, and the count is returned as a float. `COM_Parse` is `COM_ParseEx (data,
-  CPE_NOTRUNC)` (`Quake/common.c`): white space is a byte `c = *data` with `c <= ' '`, `char`
-  being signed, so a byte from 0x80 up is white space too; `//` comments to the line's end and
-  `/* */` comments are passed over, and the text's end there returns `NULL`; a `"` reads to the
-  next `"` or the end; `{`, `}`, `(`, `)`, `'` and `:` are a word of one byte; any other word
-  runs to a byte that is one of `{ } ( ) '` or not above 32 (`:` is not a stop, "so that
-  ip:port works"); a word past `COM_PARSE_MAX_TOKEN_SIZE - 1` bytes (4095) returns `NULL`.
-  `argv(n)` (#442) is `PF_ArgV`: `n` read as `(int) G_FLOAT`, a negative one counting from the
-  end (`idx += qctoken_count`), and the token's text in a temporary string (`q_strlcpy` into
+  `PF_tokenize_console`, both `tokenizeqc (G_STRING (OFS_PARM0), ...)` (its `dpfuckage` flag is read
+  by nothing). The engine's one token list (`qctoken`, `MAXQCTOKENS` 64) is emptied. Then while it
+  holds fewer than 64:
+  - The bytes up to `' '` are passed over as unsigned chars (`*(const unsigned char *)str <= ' '`).
+  - The word's start is noted, and `COM_Parse` reads the word, its end the byte `COM_Parse` stopped
+    at.
+
+  The text's end, or a `NULL` from `COM_Parse`, ends the list. The count is returned as a float.
+  `COM_Parse` is `COM_ParseEx (data, CPE_NOTRUNC)` (`Quake/common.c`):
+  - White space is a byte `c = *data` with `c <= ' '`, `char` being signed, so a byte from 0x80 up
+    is white space too.
+  - `//` comments to the line's end and `/* */` comments are passed over. The text's end there
+    returns `NULL`.
+  - A `"` reads to the next `"` or the end.
+  - `{`, `}`, `(`, `)`, `'` and `:` are a word of one byte.
+  - Any other word runs to a byte that is one of `{ } ( ) '` or not above 32 (`:` is not a stop, "so
+    that ip:port works").
+  - A word past `COM_PARSE_MAX_TOKEN_SIZE - 1` bytes (4095) returns `NULL`.
+
+  `argv(n)` (#442) is `PF_ArgV`: `n` read as `(int) G_FLOAT`, a negative one counting from the end
+  (`idx += qctoken_count`), and the token's text in a temporary string (`q_strlcpy` into
   `STRINGTEMP_LENGTH` 1024, so at most 1023 bytes), or 0, the null string, outside the list.
   `argv_start_index(n)` (#515) and `argv_end_index(n)` (#516) are `PF_argv_start_index` and
-  `PF_argv_end_index`: the token's start or end as a float, or -1. The list stays until the
-  next tokenize; the compiler differential restores the engine before each call (DIFF-12.20).
-- **BUILTIN-18.24** `tokenizebyseparator(s, separator, ...)` (#479) is `PF_tokenizebyseparator`:
-  the separators are the arguments after `s` (`qcvm->argc - 1`, at most 7), the list is emptied
-  and, unless `s` is empty, `s` is scanned a byte at a time: at its end, or where a separator's
-  bytes start (`strncmp (str, sep[s], seplen[s])`, the first that does), the token from the last
-  start to here is made, the scan having moved past the separator; then, when the text goes on
-  and the list holds fewer than 64, the next token starts there, otherwise the scan ends; and
-  the scan always moves one byte on (`str++`), so the byte after a separator never starts one:
+  `PF_argv_end_index`: the token's start or end as a float, or -1. The list stays until the next
+  tokenize; the compiler differential restores the engine before each call (DIFF-12.20).
+- **BUILTIN-18.24** `tokenizebyseparator(s, separator, ...)` (#479) is `PF_tokenizebyseparator`. The
+  separators are the arguments after `s` (`qcvm->argc - 1`, at most 7). The list is emptied and,
+  unless `s` is empty, `s` is scanned a byte at a time:
+  - A token from the last start is made at the end of `s`, and where a separator's bytes start
+    (`strncmp (str, sep[s], seplen[s])`, the first that does). The scan then moves past the
+    separator.
+  - When the text goes on and the list holds fewer than 64, the next token starts there. Otherwise
+    the scan ends.
+  - The scan always moves one byte on (`str++`), so the byte after a separator never starts one:
+
   `a,,b` split at `,` is `a` and `,b`, and `a,` is `a` alone. The count is returned as a float.
   Source: Novum/vkQuake@27789d7333a46674474d871137bb71e056719628, `Quake/pr_ext.c`, `tokenizeqc`,
-  `PF_Tokenize`, `PF_tokenize_console`, `PF_tokenizebyseparator`, `PF_ArgV`,
-  `PF_argv_start_index`, `PF_argv_end_index`; `Quake/common.c`, `COM_ParseEx`.
+  `PF_Tokenize`, `PF_tokenize_console`, `PF_tokenizebyseparator`, `PF_ArgV`, `PF_argv_start_index`,
+  `PF_argv_end_index`; `Quake/common.c`, `COM_ParseEx`.
 - **BUILTIN-18.25** `stof(s)` (#81) is `PF_stof`, "G_FLOAT (OFS_RETURN) = atof (G_STRING
-  (OFS_PARM0));": C's `atof`, `strtod` of the longest prefix that is a number, rounded to a
-  float. After white space and an optional sign it reads a decimal number with an optional point
-  and an exponent taken only when a digit follows its `e` and sign, a hexadecimal one after `0x`
-  with an optional `p` exponent, or `inf`, `infinity` or `nan` in any case; with none it is 0. A
-  decimal number is rounded correctly, as glibc's `strtod` does, and so is a hexadecimal one,
-  whatever its digits and exponent: C99 (N1256) 7.20.1.3 paragraph 5, "If the subject sequence
-  has the hexadecimal form and FLT_RADIX is a power of 2, the value resulting from the
-  conversion is correctly rounded." So `0x1.` and 300 `0` digits then `p0` is 1, and
-  `0x1.000001000000081` is the double `0x1.0000010000001p+0`, whose float is `0x1.000002p+0`.
-  This is not `Q_atof` (BUILTIN-11.7), which `cvar` uses.
+  (OFS_PARM0));": C's `atof`, `strtod` of the longest prefix that is a number, rounded to a float.
+  After white space and an optional sign it reads one of these, and with none it is 0:
+  - a decimal number with an optional point and an exponent taken only when a digit follows its `e`
+    and sign;
+  - a hexadecimal one after `0x` with an optional `p` exponent;
+  - `inf`, `infinity` or `nan` in any case.
+
+  A decimal number is rounded correctly, as glibc's `strtod` does, and so is a hexadecimal one,
+  whatever its digits and exponent: C99 (N1256) 7.20.1.3 paragraph 5, "If the subject sequence has
+  the hexadecimal form and FLT_RADIX is a power of 2, the value resulting from the conversion is
+  correctly rounded." So `0x1.` and 300 `0` digits then `p0` is 1, and `0x1.000001000000081` is the
+  double `0x1.0000010000001p+0`, whose float is `0x1.000002p+0`. This is not `Q_atof`
+  (BUILTIN-11.7), which `cvar` uses.
 - **BUILTIN-18.26** A run executes at most `VKQUAKE_RUNAWAY` statements, 0x1000000, in place
   of LIMIT-4.1's 99999: `PR_ExecuteProgram` counts up from 0 and fails before the statement
   that brings its count above it, "if (++profile > 0x1000000) // spike -- was decimal 100000,
   0x10000000 in QSS" then `PR_RunError ("runaway loop error")`. So its counter in LIMIT-4.3's
   terms starts from 0x1000001.
 - **BUILTIN-18.27** Each client slot has a userinfo string of `\key\value` pairs,
-  `SERVER_INFO_STRING_SIZE` 8192 bytes with its zero, and the name and colours decoded from it;
-  a client enters with `\name\player\topcolor\0\bottomcolor\0`, named `player` with colours 0
+  `SERVER_INFO_STRING_SIZE` 8192 bytes with its zero, and the name and colours decoded from it. A
+  client enters with `\name\player\topcolor\0\bottomcolor\0`, named `player` with colours 0
   (DIFF-4.1), what the mock's client would send. `SV_UpdateInfo` of a key on player slot `n`
-  (`Quake/cl_main.c`) reads the key's old value (`Info_GetKey` into 1024 bytes) and, when the
-  new one differs, sets it (`Info_SetKey`, `Quake/common.c`: the old pair removed, then for a
-  value that is not empty `\key\value` appended, unless the key is empty, either holds a `\`, or
-  the string would reach the size less one) and decodes the string (`SV_DecodeUserInfo`):
-  `top` and `bot` are `atoi` of `topcolor` and `bottomcolor` (each read into 64 bytes), "&
-  15", and 13 when above 13; "client->edict->v.team = bot + 1;" and "client->colors = (top <<
-  4) | bot;"; the name is `name`, `unnamed` when it is empty, and when it differs from the kept
-  name it is kept, cut to 31 bytes (`name[32]`), and `netname` is set to a new engine string of
-  it, so a name over 31 bytes is set again at every decode. The network messages it sends are
-  not kept (DIFF-6.5). `atoi` is glibc's: white space, a sign, digits, a value past a `long`
-  that `long`'s limit, then its low 32 bits as C's `(int)` on x86-64.
+  (`Quake/cl_main.c`) reads the key's old value (`Info_GetKey` into 1024 bytes). When the new one
+  differs, it sets it with `Info_SetKey` (`Quake/common.c`). That removes the old pair, then for a
+  value that is not empty appends `\key\value`. It appends nothing when the key is empty, either
+  holds a `\`, or the string would reach the size less one. It then decodes the string
+  (`SV_DecodeUserInfo`): `top` and `bot` are `atoi` of `topcolor` and `bottomcolor` (each read into
+  64 bytes), "& 15", and 13 when above
+  13. Then "client->edict->v.team = bot + 1;" and "client->colors = (top << 4) | bot;". The name is
+  `name`, `unnamed` when it is empty. When it differs from the kept name it is kept, cut to 31 bytes
+  (`name[32]`), and `netname` is set to a new engine string of it. So a name over 31 bytes is set
+  again at every decode. The network messages it sends are not kept (DIFF-6.5). `atoi` is glibc's:
+  white space, a sign, digits, a value past a `long` that `long`'s limit, then its low 32 bits as
+  C's `(int)` on x86-64.
 - **BUILTIN-18.28** `clientcommand(e, s)` (#440) is `PF_clientcommand`: `e` through `G_EDICT`
   (BUILTIN-2.7) and `NUM_FOR_EDICT` (BUILTIN-2.9), `s` through `G_STRING`; for an edict whose
   slot is an active client, "Cmd_ExecuteString (str, src_client);", and otherwise only a console
@@ -986,119 +1048,125 @@ profile (DIFF-12.19); everything else runs under id's.
   reads back, and any other key goes to the server's info string, which no builtin the mock
   ports reads. On slot 1 to `maxclients`, active or not, the key is set in that slot's userinfo
   as BUILTIN-18.27 says, a `*` key included. Past `maxclients` nothing changes.
-- **BUILTIN-18.30** `infokey(e, key)` (#80) is `PF_infokey_s`, which reads `e` with
-  `G_EDICTNUM` (BUILTIN-2.7) and `key` with `G_STRING`. On the world, `*version` is
-  `ENGINE_NAME_AND_VER`, `vkQuake 1.37.1` (`Quake/quakever.h`). On an active client: `ip` is its
-  socket's address, `LOCAL` for the local loop (`Quake/net_loop.c`), which every client of the
-  mock is; `ping` is `%f` of its average ping, `0.000000`, as the mock's clients never ping;
-  `protocol` is `rmq999`, vkQuake's default protocol; `name` is the client's name, and
-  `topcolor` and `bottomcolor` are `%u` of "client->colors >> 4" and "client->colors & 15"
-  (BUILTIN-18.27); `team` is `t` and "(client->colors & 15) + 1"; `*VIP` and `*spectator` are
-  empty and `csqcactive` is `0`. Any other key, and any key on an edict that is no active
-  client, is 0, the null string. A text is a new temporary string.
+- **BUILTIN-18.30** `infokey(e, key)` (#80) is `PF_infokey_s`, which reads `e` with `G_EDICTNUM`
+  (BUILTIN-2.7) and `key` with `G_STRING`. On the world, `*version` is `ENGINE_NAME_AND_VER`,
+  `vkQuake 1.37.1` (`Quake/quakever.h`). On an active client: The keys are:
+  - `ip` is its socket's address, `LOCAL` for the local loop (`Quake/net_loop.c`), which every
+    client of the mock is.
+  - `ping` is `%f` of its average ping, `0.000000`, as the mock's clients never ping.
+  - `protocol` is `rmq999`, vkQuake's default protocol.
+  - `name` is the client's name.
+  - `topcolor` and `bottomcolor` are `%u` of "client->colors >> 4" and "client->colors & 15"
+    (BUILTIN-18.27).
+  - `team` is `t` and "(client->colors & 15) + 1".
+  - `*VIP` and `*spectator` are empty and `csqcactive` is `0`.
+
+  Any other key, and any key on an edict that is no active client, is 0, the null string. A text is
+  a new temporary string.
 - **BUILTIN-18.31** `sin(x)` (#60) is `PF_Sin`, "sin (G_FLOAT (OFS_PARM0))", and `pow(a, b)`
   (#97) `PF_pow`, "pow (G_FLOAT (OFS_PARM0), G_FLOAT (OFS_PARM1))": C's functions of the
   floats as `double`s, rounded to a float. `mod(a, n)` (#245) is `PF_mod`: 0 when `n` is 0,
   else "a - (n * (int)(a / n))" in float, `(int)` as BUILTIN-2.1 and BUILTIN-2.2 say.
 - **BUILTIN-18.32** `str2chr(s, ofs)` (#222) is `PF_str2chr`: `ofs` is `(int)` of the second
-  parameter when the call passed one, else 0; a negative `ofs` has the length added; the
-  answer is 0 when `ofs` is not 0 and is negative or past the length, else the byte at `ofs`,
-  unsigned, the terminator at the length. `chr2str(c, ...)` (#223) is `PF_chr2str`: for each
-  argument the call passed, while the text is shorter than `STRINGTEMP_LENGTH - 6` (1018)
-  bytes, the code `u` is C's `(unsigned int)` of the float (on x86-64 the low 32 bits of a
-  64-bit truncation, 0 for a NaN or a value past 64 bits), and the byte is `u` for `0xe000` to
-  `0xe0ff` (its low byte) and for a code below 256 (`qc_isascii`), else `?`; a zero byte ends
-  the text. The text is a new temporary string.
-- **BUILTIN-18.33** `strpad(pad, s, ...)` (#225) is `PF_strpad`: the strings from the second
-  joined (`PF_VarString (1)`), then for a negative `pad` `-pad` less the length spaces, 0 to
-  1023, before the text, and for a positive one the text, cut to 1023 bytes, then `pad` (at
-  most 1023) less the length spaces, never fewer than 0. `strreplace(search, replace,
-  subject)` (#484) is `PF_strreplace`: for an empty `search`, `subject`; else `subject` from
-  the left, each place `search` starts replaced by `replace` and every other byte copied, while
-  the result is shorter than `STRINGTEMP_LENGTH - replacelen - 2` bytes.
+  parameter when the call passed one, else 0. A negative `ofs` has the length added. The answer is 0
+  when `ofs` is not 0 and is negative or past the length. Else it is the byte at `ofs`, unsigned,
+  the terminator at the length. `chr2str(c, ...)` (#223) is `PF_chr2str`. It goes through each
+  argument the call passed, while the text is shorter than `STRINGTEMP_LENGTH - 6` (1018) bytes. The
+  code `u` is C's `(unsigned int)` of the float (on x86-64 the low 32 bits of a 64-bit truncation, 0
+  for a NaN or a value past 64 bits). The byte is `u` for `0xe000` to `0xe0ff` (its low byte) and
+  for a code below 256 (`qc_isascii`), else `?`. A zero byte ends the text. The text is a new
+  temporary string.
+- **BUILTIN-18.33** `strpad(pad, s, ...)` (#225) is `PF_strpad`. The text is the strings from the
+  second joined (`PF_VarString (1)`):
+  - For a negative `pad`, `-pad` less the length spaces, 0 to 1023, come before the text.
+  - For a positive one, the text comes first, cut to 1023 bytes, then `pad` (at most 1023) less the
+    length spaces, never fewer than 0.
+
+  `strreplace(search, replace, subject)` (#484) is `PF_strreplace`: for an empty `search`,
+  `subject`; else `subject` from the left, each place `search` starts replaced by `replace` and
+  every other byte copied, while the result is shorter than `STRINGTEMP_LENGTH - replacelen - 2`
+  bytes.
 - **BUILTIN-18.34** `uri_escape(s)` (#510) is `PF_uri_escape`: letters, digits, `.`, `-` and `_`
-  copied and any other byte written as `%` and two upper-case hexadecimal digits, while the
-  result is shorter than 1020 bytes. `uri_unescape(s)` (#511) is `PF_uri_unescape`: a `%` and
-  two hexadecimal digits of either case is the byte they name, and any other byte, a `%`
-  without two digits among them, is copied, while the result is shorter than 1022 bytes; a
-  `%00` ends the text.
+  copied and any other byte written as `%` and two upper-case hexadecimal digits, while the result
+  is shorter than 1020 bytes. `uri_unescape(s)` (#511) is `PF_uri_unescape`. While the result is
+  shorter than 1022 bytes, a `%` and two hexadecimal digits of either case is the byte they name.
+  Any other byte, a `%` without two digits among them, is copied. A `%00` ends the text.
 - **BUILTIN-18.35** `wasfreed(e)` (#353) is `PF_WasFreed`: `e` through `G_EDICT` (BUILTIN-2.7),
   then 1 when the edict is free and 0 when not.
-- **BUILTIN-18.36** `fopen(name, mode)` (#110) is `PF_fopen`: `name` through `G_STRING`, the
-  mode through `(int)`, and -1 ("assume failure") unless a file opens. `QC_FixFileName` refuses
-  an empty name and one holding `:`, `\` or `..` or starting with `/`; otherwise the file is
-  `data/<name>`, and a read may also fall back to `<name>` itself, except for a name whose
-  extension (`COM_FileGetExtension`: the bytes after the last `.` that is not the name's last
-  byte, none when they hold a `/`) is `cfg` in any case, outside `configs/`, `particles/`,
-  `huds/` and `models/`. Mode 0 reads, mode 1 appends and mode 2 writes; any other mode opens
-  nothing. The mock's game directory starts empty, so a file opens to read only when QuakeC
-  wrote it in this run; writing and appending (`w+b`, then a seek to the end) make the file at
-  once and empty it. A file opened is given the lowest free slot, and the handle is the slot
-  plus 1 (`QC_FILE_BASE`).
+- **BUILTIN-18.36** `fopen(name, mode)` (#110) is `PF_fopen`: `name` through `G_STRING`, the mode
+  through `(int)`, and -1 ("assume failure") unless a file opens. `QC_FixFileName` refuses an empty
+  name and one holding `:`, `\` or `..` or starting with `/`. Otherwise the file is `data/<name>`,
+  and a read may also fall back to `<name>` itself. The exception is a name whose extension is `cfg`
+  in any case, outside `configs/`, `particles/`, `huds/` and `models/`. The extension is
+  `COM_FileGetExtension`'s: the bytes after the last `.` that is not the name's last byte, none when
+  they hold a `/`. Mode 0 reads, mode 1 appends and mode 2 writes; any other mode opens nothing. The
+  mock's game directory starts empty, so a file opens to read only when QuakeC wrote it in this run;
+  writing and appending (`w+b`, then a seek to the end) make the file at once and empty it. A file
+  opened is given the lowest free slot, and the handle is the slot plus 1 (`QC_FILE_BASE`).
 - **BUILTIN-18.37** `fgets(handle)` (#112), `fputs(handle, s, ...)` (#113) and `fclose(handle)`
-  (#111) are `PF_fgets`, `PF_fputs` and `PF_fclose`. The slot is C's `size_t` of the float less
-  1, so a handle from just above 0 to below 2 is the first, and one that is not an open file
-  does nothing but warn. `fgets` on a file open to read gives the next line as a new string:
-  its bytes up to a line feed or the end, at most the first 1023 of them (`s` stops at the
-  buffer's last byte, which the terminator then overwrites), less a carriage return at its
-  end, and 0 when nothing is left; on any other handle 0. `fputs` joins the strings from the
-  second (`PF_VarString (1)`, each checked) and, on a file open to write or append, writes
-  them. The mock holds what a file is written until it is closed, when the file holds it, as
-  stdio's buffer holds a short write, and a read sees the file as it was when it was opened.
-  `fclose` closes the file.
+  (#111) are `PF_fgets`, `PF_fputs` and `PF_fclose`. The slot is C's `size_t` of the float less 1,
+  so a handle from just above 0 to below 2 is the first, and one that is not an open file does
+  nothing but warn. `fgets` on a file open to read gives the next line as a new string. That is its
+  bytes up to a line feed or the end, less a carriage return at its end. At most the first 1023 of
+  them are given (`s` stops at the buffer's last byte, which the terminator then overwrites). It is
+  0 when nothing is left, and on any other handle 0. `fputs` joins the strings from the second
+  (`PF_VarString (1)`, each checked) and, on a file open to write or append, writes them. The mock
+  holds what a file is written until it is closed, when the file holds it, as stdio's buffer holds a
+  short write, and a read sees the file as it was when it was opened. `fclose` closes the file.
 - **BUILTIN-18.38** `whichpack(name)` (#503) is `PF_whichpack`: when `COM_FileExists` finds the
   name, which for the mock is a file QuakeC wrote, its search path's directory without the base
   directory and leading slashes, `id1`, as a new string; else 0.
-- **BUILTIN-18.39** The string buffers are `NUMSTRINGBUFS` 64 lists of strings, a slot of which
-  may be a hole; a handle is the buffer's number plus 1 (`BUFSTRBASE`), and a handle is read as
-  C reads the float less 1: `unsigned int` (the low 32 bits of a 64-bit truncation) for
-  `buf_del`, `bufstr_get` and `bufstr_add`, `(int)` for `buf_getsize`, a number of 64 or more
-  being no buffer. `buf_create(type)` (#460, `PF_buf_create`) takes the type `string` when the
-  call passed none, else reads it with `G_STRING`; for a type other than `string` in any case,
-  or with every buffer in use, -1; else the first buffer not in use, empty, as a handle.
-  `buf_del(handle)` (#461) frees the buffer. `buf_getsize(handle)` (#462) is how many slots
-  the buffer uses, holes among them; for a buffer not in use it writes no return value, so the
-  caller reads what `OFS_RETURN` held. `bufstr_get(handle, index)` (#466) is the string at
-  `index`, as `unsigned int`, as a new temporary string cut to 1023 bytes, and 0 for a hole, an
-  index past the end or a buffer not in use. `bufstr_add(handle, s, order)` (#468) reads `s`
-  with `G_STRING`, then on a buffer in use puts it at the end when `(int)order` is not 0 and
-  otherwise in the first hole or at the end, and returns the index; on a buffer not in use it
-  writes no return value.
+- **BUILTIN-18.39** The string buffers are `NUMSTRINGBUFS` 64 lists of strings, a slot of which may
+  be a hole; a handle is the buffer's number plus 1 (`BUFSTRBASE`), and a handle is read as C reads
+  the float less 1: `unsigned int` (the low 32 bits of a 64-bit truncation) for `buf_del`,
+  `bufstr_get` and `bufstr_add`, `(int)` for `buf_getsize`, a number of 64 or more being no buffer.
+  `buf_create(type)` (#460, `PF_buf_create`) takes the type `string` when the call passed none, else
+  reads it with `G_STRING`. For a type other than `string` in any case, or with every buffer in use,
+  it is -1. Else it is the first buffer not in use, empty, as a handle. `buf_del(handle)` (#461)
+  frees the buffer. `buf_getsize(handle)` (#462) is how many slots the buffer uses, holes among
+  them; for a buffer not in use it writes no return value, so the caller reads what `OFS_RETURN`
+  held. `bufstr_get(handle, index)` (#466) is the string at `index`, as `unsigned int`, as a new
+  temporary string cut to 1023 bytes, and 0 for a hole, an index past the end or a buffer not in
+  use. `bufstr_add(handle, s, order)` (#468) reads `s` with `G_STRING`. On a buffer in use it puts
+  it at the end when `(int)order` is not 0, and otherwise in the first hole or at the end, and
+  returns the index. On a buffer not in use it writes no return value.
 - **BUILTIN-18.40** vkQuake's message buffers: the unreliable and reliable datagrams and the
   multicast buffer are `MAX_DATAGRAM` 64000 bytes ("#define MAX_DATAGRAM 64000 // max length of
-  unreliable message //johnfitz -- was 1024"), and each signon buffer `SIGNON_SIZE` 31500;
-  a write that does not fit is `SZ_GetSpace`'s fatal error, as BUILTIN-13.3 says. `WriteDest`
-  also takes `MSG_EXT_MULTICAST` (4) and `MSG_EXT_ENTITY` (5), both the multicast buffer.
-  The server runs `PROTOCOL_RMQ` with `PRFL_SHORTANGLE` and a four-byte coordinate
-  (`PRFL_INT32COORD`, or `PRFL_FLOATCOORD` with the protocol extensions), so `WriteAngle`
-  writes 2 bytes and `WriteCoord` 4. `multicast(org, to)` (#82) is `PF_multicast`: the origin
-  through `G_VECTOR`, `to` through `(int)` and `msg_entity` through `NUM_FOR_EDICT`
-  (BUILTIN-2.9); then `SV_Multicast` sends the buffer to the clients `to` names, which the mock
-  does not keep (DIFF-6.5), except that `MULTICAST_INIT` (8) first reserves its size in the
-  signon buffers (`SV_ReserveSignonSpace`: a new, empty buffer when it does not fit in the last,
-  a 257th being the fatal error `SV_AddSignonBuffer overflow`) and writes it there; every kind
-  then empties the multicast buffer. A `Write*` to `MSG_INIT` writes the last signon buffer
-  without reserving.
+  unreliable message //johnfitz -- was 1024"), and each signon buffer `SIGNON_SIZE` 31500; a write
+  that does not fit is `SZ_GetSpace`'s fatal error, as BUILTIN-13.3 says. `WriteDest` also takes
+  `MSG_EXT_MULTICAST` (4) and `MSG_EXT_ENTITY` (5), both the multicast buffer. The server runs
+  `PROTOCOL_RMQ` with `PRFL_SHORTANGLE` and a four-byte coordinate (`PRFL_INT32COORD`, or
+  `PRFL_FLOATCOORD` with the protocol extensions), so `WriteAngle` writes 2 bytes and `WriteCoord`
+  4. `multicast(org, to)` (#82) is `PF_multicast`. It reads the origin through `G_VECTOR`, `to`
+  through `(int)` and `msg_entity` through `NUM_FOR_EDICT` (BUILTIN-2.9). Then `SV_Multicast` sends
+  the buffer to the clients `to` names, which the mock does not keep (DIFF-6.5). `MULTICAST_INIT`
+  (8) is the exception. It first reserves its size in the signon buffers (`SV_ReserveSignonSpace`: a
+  new, empty buffer when it does not fit in the last, a 257th being the fatal error
+  `SV_AddSignonBuffer overflow`) and writes it there. Every kind then empties the multicast buffer.
+  A `Write*` to `MSG_INIT` writes the last signon buffer without reserving.
 - **BUILTIN-18.41** vkQuake's `sound(e, chan, samp, vol, atten)` (#8) is `PF_sound` then
-  `SV_StartSound`: `e` through `G_EDICT` (BUILTIN-2.7), `chan` through `(int)`, `samp` through
-  `G_STRING`, and the volume `(int)(vol * 255)`; an empty sample does nothing; then the host
-  errors of BUILTIN-12.1 for a volume below 0 (one above 255 is 255), an attenuation outside 0
-  to 4 and a channel outside 0 to 255 (vkQuake's range); a sample not in the sound list from
-  entry 1 does nothing; then `e` through `NUM_FOR_EDICT`. The message goes to each spawned
-  client's own datagram, which the mock does not keep. `particle(o, d, color, count)` (#48) is
-  `PF_particle` then `SV_StartParticle`: dropped when the datagram holds more than 64000 less
-  18 bytes, else 18 bytes (the four-byte coordinates of BUILTIN-18.40). `ambientsound` (#74)
-  keeps the sound for clients that connect later, so it writes no signon buffer, and
-  `makestatic(e)` (#69) reads `e` through `G_EDICT`, keeps its state in the static entity list
-  and frees it, writing no signon buffer. The mock does not read the extension fields
-  `SV_BuildEntityState` reads for that state; `tag_entity`, read through `NUM_FOR_EDICT` when
-  it is not 0, is the one whose bad value would be an error.
-- **BUILTIN-18.42** `tracebox(v1, mins, maxs, v2, nomonsters, ent)` (#90) is `PF_tracebox`: the
-  four vectors through `G_VECTOR`, `nomonsters` through `G_FLOAT` and `ent` through `G_EDICT`;
-  then a start or end with a NaN in it is set to 0 0 0 in its parameter ("v1[0] = v1[1] = v1[2]
-  = 0"), and the trace is the mock's, which hits nothing (DIFF-7.1): `trace_allsolid` and
-  `trace_startsolid` 0, `trace_fraction` 1, `trace_inwater` 0, `trace_inopen` 1,
-  `trace_endpos` the end, the plane 0, and `trace_ent` the world.
+  `SV_StartSound`: It reads `e` through `G_EDICT` (BUILTIN-2.7), `chan` through `(int)`, `samp`
+  through `G_STRING`, and the volume `(int)(vol * 255)`. In order:
+  - An empty sample does nothing.
+  - The host errors of BUILTIN-12.1 are raised for a volume below 0 (one above 255 is 255), an
+    attenuation outside 0 to 4 and a channel outside 0 to 255 (vkQuake's range).
+  - A sample not in the sound list from entry 1 does nothing.
+  - `e` is read through `NUM_FOR_EDICT`.
+
+  The message goes to each spawned client's own datagram, which the mock does not keep. `particle(o,
+  d, color, count)` (#48) is `PF_particle` then `SV_StartParticle`: dropped when the datagram holds
+  more than 64000 less 18 bytes, else 18 bytes (the four-byte coordinates of BUILTIN-18.40).
+  `ambientsound` (#74) keeps the sound for clients that connect later, so it writes no signon
+  buffer, and `makestatic(e)` (#69) reads `e` through `G_EDICT`, keeps its state in the static
+  entity list and frees it, writing no signon buffer. The mock does not read the extension fields
+  `SV_BuildEntityState` reads for that state; `tag_entity`, read through `NUM_FOR_EDICT` when it is
+  not 0, is the one whose bad value would be an error.
+- **BUILTIN-18.42** `tracebox(v1, mins, maxs, v2, nomonsters, ent)` (#90) is `PF_tracebox`. It reads
+  the four vectors through `G_VECTOR`, `nomonsters` through `G_FLOAT` and `ent` through `G_EDICT`.
+  Then a start or end with a NaN in it is set to 0 0 0 in its parameter ("v1[0] = v1[1] = v1[2] =
+  0"). The trace is the mock's, which hits nothing (DIFF-7.1): `trace_allsolid` and
+  `trace_startsolid` 0, `trace_fraction` 1, `trace_inwater` 0, `trace_inopen` 1, `trace_endpos` the
+  end, the plane 0, and `trace_ent` the world.
 - **BUILTIN-18.43** `dropclient(e)` (#453) is `PF_dropclient`: `e` through `G_EDICT` and
   `NUM_FOR_EDICT`; for an active client, `SV_DropClient (false)`: `ClientDisconnect` runs with
   `self` the client, an error in it ending every run (VM-18.4), and `self` is put back; then
@@ -1106,13 +1174,13 @@ profile (DIFF-12.19); everything else runs under id's.
   other edict nothing happens.
 - **BUILTIN-18.44** `uri_get(...)` (#513) is `PF_uri_get`, "G_VECTORSET (OFS_RETURN, 0, 0, 0);":
   it reads no parameter, starts no request and returns 0 0 0.
-- **BUILTIN-18.45** `spawnclient()` (#454) is `PF_spawnclient`: from the last slot down
-  ("`for (i = svs.maxclients; i-- > 0;)`"), the first not active gets no connection ("botclients
-  have no net connection, obviously."), is connected with `SV_ConnectClient` (NET-7.4) and
-  marked spawned, and its edict cleared, `colormap` its number, `team` its bottom colour + 1 and
-  `netname` its name; the edict is returned. With every slot active it returns the world. Such a
-  client is a bot (NET-7.3), and `clienttype` of it is 2, `CLIENTTYPE_BOT`. The server
-  simulation implements it under vkQuake's profile; the mock has no slots to fill.
+- **BUILTIN-18.45** `spawnclient()` (#454) is `PF_spawnclient`. From the last slot down ("`for (i =
+  svs.maxclients; i-- > 0;)`"), the first not active is taken. It gets no connection ("botclients
+  have no net connection, obviously."), and is connected with `SV_ConnectClient` (NET-7.4) and
+  marked spawned. Its edict is cleared, `colormap` its number, `team` its bottom colour + 1 and
+  `netname` its name. The edict is returned. With every slot active it returns the world. Such a
+  client is a bot (NET-7.3), and `clienttype` of it is 2, `CLIENTTYPE_BOT`. The server simulation
+  implements it under vkQuake's profile; the mock has no slots to fill.
 - **BUILTIN-18.46** `dropclient(e)` (#453) is `PF_dropclient`: for an active client slot's edict
   `SV_DropClient (false)` (NET-7.9) with `host_client` the slot, put back after; anything else
   is passed over. The server simulation drops the slot so under vkQuake's profile.
@@ -1121,14 +1189,13 @@ profile (DIFF-12.19); everything else runs under id's.
 
 ### Math and strings
 
-Checked on 2026-10-16 by a local harness holding the bodies of `PF_makevectors` (through
-`AngleVectors`), `PF_normalize`, `PF_vlen`, `PF_vectoyaw`, `PF_vectoangles`, `PF_ftos`,
-`PF_vtos`, `PF_rint`, `PF_floor`, `PF_ceil`, `PF_fabs`, `PF_changeyaw` and `anglemod`, copied
-unchanged from `WinQuake/pr_cmds.c` and `WinQuake/mathlib.c` at the pinned commit with the
-global and parameter accesses replaced by arguments and results, built with Apple clang 21 at
-`-O0 -ffp-contract=off -fno-strict-aliasing` on arm64 macOS. No row converts an out-of-range
-float to an integer, so they do not depend on BUILTIN-2.2. Floats are printed with 9 significant
-digits.
+Checked on 2026-10-16 by a local harness, built with Apple clang 21 at `-O0 -ffp-contract=off
+-fno-strict-aliasing` on arm64 macOS. It holds the bodies of `PF_makevectors` (through
+`AngleVectors`), `PF_normalize`, `PF_vlen`, `PF_vectoyaw`, `PF_vectoangles`, `PF_ftos`, `PF_vtos`,
+`PF_rint`, `PF_floor`, `PF_ceil`, `PF_fabs`, `PF_changeyaw` and `anglemod`. They are copied
+unchanged from `WinQuake/pr_cmds.c` and `WinQuake/mathlib.c` at the pinned commit, with the global
+and parameter accesses replaced by arguments and results. No row converts an out-of-range float to
+an integer, so they do not depend on BUILTIN-2.2. Floats are printed with 9 significant digits.
 
 Since P1-32 every row of this table and the next is a vector in
 [`vectors/vm/math.txt`](vectors/vm/math.txt), one per input, which `cargo xtask oracles` runs
@@ -1216,12 +1283,15 @@ vector: its number depends on where each runner puts the text.
 
 ### Numbers and prototypes
 
-The table of BUILTIN-5 was checked on 2026-10-16 by numbering the entries of `pr_builtin` at
-the pinned commit with the `QUAKE2` branch removed, which gives 79 entries with `PF_Fixme` at
-0, 5, 33, 39, 42, 50, 60 to 66 and 71, and by comparing every `= #n` line of the 1.01
-`defs.qc` (sha256 `6197249e...`, corpus source `quake-tools`) and the rerelease's
-`quakec/defs.qc` (sha256 `7694c006...`) with it: every number matches its C function, and the
-only differences between the two files are those of BUILTIN-17.2 and BUILTIN-17.3.
+The table of BUILTIN-5 was checked on 2026-10-16 in two ways:
+
+- The entries of `pr_builtin` at the pinned commit were numbered with the `QUAKE2` branch removed.
+  That gives 79 entries with `PF_Fixme` at 0, 5, 33, 39, 42, 50, 60 to 66 and 71.
+- Every `= #n` line of the 1.01 `defs.qc` (sha256 `6197249e...`, corpus source `quake-tools`) and
+  the rerelease's `quakec/defs.qc` (sha256 `7694c006...`) was compared with it.
+
+Every number matches its C function. The only differences between the two files are those of
+BUILTIN-17.2 and BUILTIN-17.3.
 
 The rest of this spec is behaviour of the running server. It was written from the source at
 the pinned commit and is checked against id's engine by the server simulation differential

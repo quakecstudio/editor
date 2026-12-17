@@ -5,14 +5,13 @@ dumps: `xxd -r <name>.txt > <name>.dat` rebuilds the file byte for byte. Each se
 gives the file's expected decoded values. They are not compiler output; they follow the
 layout id's qcc writes (PROGS-1.3) so a reader sees what a real file looks like.
 
-**Checked:** on 2026-10-16 the version 6 files were loaded by id's `PR_LoadProgs`, copied
-unchanged from `WinQuake/pr_edict.c` at id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`
-into a local harness that stubs only the file system, `Sys_Error` and the edict structs, and
-built with id's `crc.c` from the same commit. The harness printed every decoded field and
-`pr_crc`; the output matched the values below. id's loader rejects both FTE files with
-`progs.dat has wrong version number (7 should be 6)` (PROGS-3.1); their version 7 values were
-checked against FTEQW's `dprograms_t` by reading, not by running FTE. The vectors join the
-oracle suite when P1-11 lands.
+**Checked:** on 2026-10-16 the version 6 files were loaded by id's `PR_LoadProgs`, copied unchanged
+from `WinQuake/pr_edict.c` at id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. It was
+built into a local harness with id's `crc.c` from the same commit. The harness stubs only the file
+system, `Sys_Error` and the edict structs. The harness printed every decoded field and `pr_crc`; the
+output matched the values below. id's loader rejects both FTE files with `progs.dat has wrong
+version number (7 should be 6)` (PROGS-3.1); their version 7 values were checked against FTEQW's
+`dprograms_t` by reading, not by running FTE. The vectors join the oracle suite when P1-11 lands.
 
 | File | Size | SHA-256 of the rebuilt file | File CRC (PROGS-6) |
 | --- | --- | --- | --- |

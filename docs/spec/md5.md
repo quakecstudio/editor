@@ -3,12 +3,12 @@
 Prefix: `MD5` (registered in [`README.md`](README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes the `.md5mesh` and `.md5anim` files of the 2021 rerelease's enhanced models: the
-skeletal text format of id Tech 4, as the rerelease uses it to replace the `.mdl` models of
-`id1`. id's rerelease engine is not published, and id's GPL Quake source has no MD5 code, so
-the format is described from the engine that reads the rerelease's files, cited for
-description only; it is not a registered upstream for porting
-([`../porting.md`](../porting.md#upstreams)) and no code is ported from it:
+Describes the `.md5mesh` and `.md5anim` files of the 2021 rerelease's enhanced models: the skeletal
+text format of id Tech 4, as the rerelease uses it to replace the `.mdl` models of `id1`. id's
+rerelease engine is not published, and id's GPL Quake source has no MD5 code. So the format is
+described from the engine that reads the rerelease's files. That engine is cited for description
+only. It is not a registered upstream for porting ([`../porting.md`](../porting.md#upstreams)) and
+no code is ported from it:
 
 | Short name | Repository and commit | Files read |
 | --- | --- | --- |
@@ -48,10 +48,10 @@ time with `COM_Parse`, comparing each keyword with `strcmp` and converting each 
   error. QSS converts the token with base 0, so it also reads `0x` hexadecimal and leading-zero
   octal, takes 0 for a token with no number and ignores what follows the number; this spec
   rejects those, which an exporter does not write.
-- **MD5-1.8** A float is a token Rust's `f64` parser accepts (an optional sign, decimal
-  digits with an optional point and exponent, or `inf`, `infinity` or `nan` in any case),
-  rounded to the nearest `f64` and then to the nearest `f32`, as QSS's `strtod` into a
-  `double` stored in a `float` does. Anything else, and the end of the file, is an error.
+- **MD5-1.8** A float is a token Rust's `f64` parser accepts: an optional sign, then decimal digits
+  with an optional point and exponent, or `inf`, `infinity` or `nan` in any case. It is rounded to
+  the nearest `f64` and then to the nearest `f32`, as QSS's `strtod` into a `double` stored in a
+  `float` does. Anything else, and the end of the file, is an error.
 - **MD5-1.9** The end of the file where a name, a number or a required keyword is expected
   is an error; a list of entries (MD5-2.8, MD5-3.6) and the optional `commandline` just end
   there. QSS reads an empty token at the end and fails at the next keyword it requires, or
@@ -172,25 +172,29 @@ frame <index> {
 
 - **MD5-3.1** The animation of `<path>.md5mesh` is `<path>.md5anim`, the same path with the
   extension replaced. A mesh with no animation file loads with no frames.
-- **MD5-3.2** The header is the tokens `MD5Version` and `10`, optionally `commandline` and one
-  token, `numFrames` and its count, `numJoints` and its count, `frameRate` and one token
-  (the frame rate, which QSS skips without reading it as a number), then
-  `numAnimatedComponents` and its count. `numFrames` must be at least 1 (`<name> has no
-  poses`).
+- **MD5-3.2** The header is these tokens, in order:
+  - `MD5Version` and `10`;
+  - optionally, `commandline` and one token;
+  - `numFrames` and its count;
+  - `numJoints` and its count;
+  - `frameRate` and one token (the frame rate, which QSS skips without reading it as a number);
+  - `numAnimatedComponents` and its count.
+
+  `numFrames` must be at least 1 (`<name> has no poses`).
 - **MD5-3.3** `hierarchy` and `{` follow, then exactly `numJoints` entries, then `}`. An
   entry is a joint name, its parent's index, its flags and the index of its first
   component. Flags other than the low six bits fail with the error
   `<name>: bone has unsupported flags`.
-- **MD5-3.4** A joint's components are the ones its flags select, in the order x, y, z of
-  the position then x, y, z of the quaternion, for flag bits 1, 2, 4, 8, 16 and 32; they are
-  read from its first component on. Its first component plus the number of flags set must
-  be at most `numAnimatedComponents`, or reading fails with the error
-  `<name>: bone has bad offset`. QSS only checks that the first component is at most
-  `numAnimatedComponents + 6` and reads the six spare floats it allocates, or past them;
-  this spec fixes the answer as an error.
-- **MD5-3.5** `bounds` and `{` follow, then any number of pairs `(` x y z `)` `(` x y z `)`,
-  then `}`; then `baseframe` and `{`, any number of pairs `(` x y z `)` `(` qx qy qz `)`,
-  and `}`. Their counts are not checked, and QSS reads the values and does not use them.
+- **MD5-3.4** A joint's components are the ones its flags select. Flag bits 1, 2 and 4 select x, y
+  and z of the position, and flag bits 8, 16 and 32 select x, y and z of the quaternion, in that
+  order. The components are read from the joint's first one on. Its first component plus the number
+  of flags set must be at most `numAnimatedComponents`, or reading fails with the error `<name>:
+  bone has bad offset`. QSS only checks that the first component is at most `numAnimatedComponents +
+  6` and reads the six spare floats it allocates, or past them; this spec fixes the answer as an
+  error.
+- **MD5-3.5** `bounds` and `{` follow, then any number of pairs `(` x y z `)` `(` x y z `)`, then
+  `}`. After that come `baseframe` and `{`, any number of pairs `(` x y z `)` `(` qx qy qz `)`, and
+  `}`. Their counts are not checked, and QSS reads the values and does not use them.
 - **MD5-3.6** Then come frames, each `frame`, its index (less than `numFrames`, or the error
   `<name>: invalid pose index`), `{`, exactly `numAnimatedComponents` floats and `}`. The list
   ends at the first token that is not `frame`, and tokens after it are ignored. A frame never

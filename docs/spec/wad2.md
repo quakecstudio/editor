@@ -89,11 +89,14 @@ directory is bounds-checked.
 - **WAD-2.4** A directory that does not lie wholly inside the file (a negative
   `infotableofs`, or `infotableofs + 32 * numlumps` past the end) fails to load. id's code
   does not check it, which is undefined; this spec fixes the answer as an error.
-- **WAD-2.5** Each lump name is cleaned when the archive loads (`W_CleanupName`): the bytes
-  of the 16-byte field up to the first NUL are kept, ASCII `A` to `Z` become `a` to `z`,
-  every other byte (including 0x80 to 0xFF) is unchanged, and the rest of the field is
-  filled with NUL. The comment above `W_CleanupName` says it pads with spaces; the code pads
-  with NUL. Bytes after the first NUL are discarded.
+- **WAD-2.5** Each lump name is cleaned when the archive loads (`W_CleanupName`):
+  - The bytes of the 16-byte field up to the first NUL are kept.
+  - ASCII `A` to `Z` become `a` to `z`.
+  - Every other byte (including 0x80 to 0xFF) is unchanged.
+  - The rest of the field is filled with NUL.
+
+  The comment above `W_CleanupName` says it pads with spaces; the code pads with NUL. Bytes after
+  the first NUL are discarded.
 - **WAD-2.6** A 16-byte name field with no NUL keeps all 16 bytes as the name. id's
   `strcmp` on such a name reads past the field, which is undefined; this spec fixes the
   answer as a 16-byte name.
@@ -227,19 +230,25 @@ layout: the lumps after the header, the directory last.
 - **WAD-5.1** A written file is the 12-byte header (WAD-1.1), then every lump's bytes in the
   order given, from offset 12, then the directory of one 32-byte entry per lump in the same
   order; `infotableofs` is the directory's offset.
-- **WAD-5.2** Each entry's `filepos` is its lump's offset, `disksize` and `size` are both the
-  lump's length, `type` is the lump's type, `compression` is `WAD_CMP_NONE`, the two unused
-  bytes are 0, and the name is the given name's bytes followed by NUL bytes to 16. The name is
-  written as given, never lower-cased or upper-cased.
-- **WAD-5.3** A name that is empty, longer than 15 bytes (so it would have no NUL), or equal
-  to an earlier lump's name with ASCII case ignored, is refused: the engine lower-cases names
-  (WAD-2.5) and qbsp upper-cases them, so either would find only the first of two such lumps
-  (WAD-2.9).
+- **WAD-5.2** An entry's fields are set so:
+  - Each entry's `filepos` is its lump's offset.
+  - `disksize` and `size` are both the lump's length.
+  - `type` is the lump's type.
+  - `compression` is `WAD_CMP_NONE`.
+  - The two unused bytes are 0.
+  - The name is the given name's bytes followed by NUL bytes to 16.
+
+  The name is written as given, never lower-cased or upper-cased.
+- **WAD-5.3** A name is refused when any of these holds:
+  - It is empty.
+  - It is longer than 15 bytes, so it would have no NUL.
+  - It equals an earlier lump's name with ASCII case ignored. The engine lower-cases names (WAD-2.5)
+    and qbsp upper-cases them, so either would find only the first of two such lumps (WAD-2.9).
 - **WAD-5.4** A file whose size, an offset or a lump length would not fit a signed 32-bit
   integer is refused.
-- **WAD-5.5** A texture lump is added under the name its `miptex_t` header holds (WAD-7.1); one
-  whose header holds another name is refused, so qbsp, which finds a texture by its directory
-  name, and the engine, which reads the header's, see one name.
+- **WAD-5.5** A texture lump is added under the name its `miptex_t` header holds (WAD-7.1), and one
+  whose header holds another name is refused. qbsp finds a texture by its directory name, and the
+  engine reads the header's. So both see one name.
 
 ## WAD-6 Texture names and sizes
 
@@ -254,12 +263,12 @@ texture the engine refuses; a fault is reported, never repaired.
 
 ### Behaviour
 
-- **WAD-6.1** A texture name is 1 to 15 bytes, each a printable ASCII byte other than a space
-  and `"`, which end or quote a token in a `.map` (MAP-1), with no `//` (MAP-1.3) and no `;`
+- **WAD-6.1** A texture name is 1 to 15 bytes. Each is a printable ASCII byte other than a space and
+  `"`, which end or quote a token in a `.map` (MAP-1). The name has no `//` (MAP-1.3) and no `;`
   (MAP-1.8), which start a comment.
-- **WAD-6.2** A name that starts with `+` names a frame of an animation: it needs at least
-  three bytes, and its second byte must be `0` to `9`, or `a` to `j` or `A` to `J`; any other
-  is refused, which the engine would refuse when it loads the map (BSP-4.8).
+- **WAD-6.2** A name that starts with `+` names a frame of an animation. It needs at least three
+  bytes. Its second byte must be `0` to `9`, or `a` to `j` or `A` to `J`. Any other is refused,
+  because the engine would refuse it when it loads the map (BSP-4.8).
 - **WAD-6.3** A name that starts with `*` is a liquid, and one that starts with `sky` in any case
   is a sky, as QuakeSpasm and qbsp read it (BSP-20.6); each needs a byte after its prefix.
 - **WAD-6.4** A name that starts with `{` is a fence texture: QuakeSpasm draws its index 255
@@ -271,10 +280,9 @@ texture the engine refuses; a fault is reported, never repaired.
 
 **Source:** our decision. The layout is BSP-4.5's, which qbsp copies from a WAD; the fullbright
 range is REND-13.24's (texels above 223); the palette is REND-1.8's. id's `qlumpy`
-(`qutils/QLUMPY/QUAKEGRB.C`, `GrabMip`, `AveragePixels`, `BestColor`, read for description
-only) builds each smaller mip level from the mean colour of each block of the level above,
-matched by squared RGB distance; we keep its blocks and means and choose colours as WAD-7.3
-does.
+(`qutils/QLUMPY/QUAKEGRB.C`, `GrabMip`, `AveragePixels`, `BestColor`, read for description only)
+builds each smaller mip level from the mean colour of each block of the level above, matched by
+squared RGB distance. We keep its blocks and means and choose colours as WAD-7.3 does.
 
 ### Behaviour
 
@@ -293,16 +301,17 @@ does.
 - **WAD-7.5** In a fence texture a pixel whose alpha is below 128 is index 255. In any other
   texture such a pixel is refused, with the number of such pixels; alpha of 128 or more is
   opaque, and the pixel's colour is used as it is.
-- **WAD-7.6** With dithering, each ordinary pixel's error (its colour less its index's colour,
-  per channel) is spread, row by row from the top left, as Floyd and Steinberg's 7/16 to the
-  right, 3/16 below left, 5/16 below and 1/16 below right, only to ordinary pixels, each
-  channel clamped to 0 to 255 before matching. Without it each pixel is matched alone.
-- **WAD-7.7** Level `k` of 1 to 3 has a pixel for each block of `2^k` by `2^k` pixels of level 0.
-  A block of which at least half the pixels are index 255 in a fence texture is 255. Otherwise,
-  of its other pixels, when more than half are fullbright (above 223) the pixel is the mean
-  colour of those fullbright pixels matched among the fullbright indices of WAD-7.4; else it is
-  the mean colour of the ordinary ones matched among 0 to 223. A mean is each channel's sum
-  divided by the count, rounded down. Mip levels are not dithered.
+- **WAD-7.6** With dithering, each ordinary pixel's error (its colour less its index's colour, per
+  channel) is spread row by row from the top left. The weights are Floyd and Steinberg's: 7/16 to
+  the right, 3/16 below left, 5/16 below and 1/16 below right. The error goes only to ordinary
+  pixels, and each channel is clamped to 0 to 255 before matching. Without it each pixel is matched
+  alone.
+- **WAD-7.7** Level `k` of 1 to 3 has a pixel for each block of `2^k` by `2^k` pixels of level 0. A
+  block of which at least half the pixels are index 255 in a fence texture is 255. Otherwise its
+  other pixels decide. When more than half of them are fullbright (above 223), the pixel is the mean
+  colour of those fullbright pixels, matched among the fullbright indices of WAD-7.4. Else it is the
+  mean colour of the ordinary ones, matched among 0 to 223. A mean is each channel's sum divided by
+  the count, rounded down. Mip levels are not dithered.
 
 ### Constants
 

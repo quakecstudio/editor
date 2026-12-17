@@ -17,9 +17,12 @@ what happened listed in order.
 
 ## FIRE-1 The firing
 
-**Source:** this design; the engine calls an entity's `touch` with `self` the entity and `other`
-what touched it and `time` the server's time (PHYS-3), and id's `SUB_UseTargets` calls a `use`
-with `self` the target and `other` the entity firing it ([`../agent-reference/triggers.md`](../agent-reference/triggers.md)).
+**Source:** this design. It rests on two facts:
+
+- The engine calls an entity's `touch` with `self` the entity, `other` what touched it and `time`
+  the server's time (PHYS-3).
+- id's `SUB_UseTargets` calls a `use` with `self` the target and `other` the entity firing it
+  ([`../agent-reference/triggers.md`](../agent-reference/triggers.md)).
 
 ### Behaviour
 
@@ -40,9 +43,9 @@ with `self` the target and `other` the entity firing it ([`../agent-reference/tr
 
 ### Behaviour
 
-- **FIRE-2.1** A callback is recorded when a function is entered that is, at that moment, the
-  `use`, `touch`, `think` or `blocked` of the entity `self` names, the fields checked in that
-  order: its kind, the `time` global, the entity, its classname and the function's name. A
+- **FIRE-2.1** A callback is recorded when the function entered is, at that moment, the `use`,
+  `touch`, `think` or `blocked` of the entity `self` names. The fields are checked in that order.
+  The record holds its kind, the `time` global, the entity, its classname and the function's name. A
   function entered that is none of the four is not recorded, whoever calls it.
 - **FIRE-2.2** Only what the firing reached is recorded. The run of the fired function is; after
   it, a run the engine starts is when `self` or `other` is an entity reached, the world and the
@@ -52,16 +55,18 @@ with `self` the target and `other` the entity firing it ([`../agent-reference/tr
 - **FIRE-2.3** A `find` (BUILTIN-8) whose field is `targetname` is recorded as a lookup: `self`
   then, the name looked for, whether the search began at the world, and the entity found, or
   none when it found the world.
-- **FIRE-2.4** An entity found by a lookup has answered nothing in a run when, after some lookup
-  of the run found it and before the next lookup, the program read its `use`, which held no
-  function, and after no lookup of the run that found it did the program read or take the
-  address of another field of it or enter a function with it as `self`. It is recorded once
-  for the run, at the run's end, with `self` and the time at the first such lookup. This is
-  what id's `SUB_UseTargets` does with a target that has no `use` (`if (self.use != SUB_Null)
-  { if (self.use) self.use (); }`). A destination a teleporter looks up and reads is not one,
-  even when the teleporter fired it first: id's `teleport_touch` calls `SUB_UseTargets ()` with
-  its own `target`, the destination, then looks it up again for its origin. An entity a
-  `killtarget` looks up and removes is not one either.
+- **FIRE-2.4** An entity found by a lookup has answered nothing in a run when both hold:
+  - After some lookup of the run found it and before the next lookup, the program read its `use`,
+    which held no function.
+  - After no lookup of the run that found it did the program read or take the address of another
+    field of it, or enter a function with it as `self`.
+
+  It is recorded once for the run, at the run's end, with `self` and the time at the first such
+  lookup. This is what id's `SUB_UseTargets` does with a target that has no `use` (`if (self.use !=
+  SUB_Null) { if (self.use) self.use (); }`). A destination a teleporter looks up and reads is not
+  one, even when the teleporter fired it first: id's `teleport_touch` calls `SUB_UseTargets ()` with
+  its own `target`, the destination, then looks it up again for its origin. An entity a `killtarget`
+  looks up and removes is not one either.
 - **FIRE-2.5** An entity a recorded run spawns with `spawn` or removes with `remove`
   (BUILTIN-8) is recorded where it happens, with the `time` global then, so the trace keeps the
   order of a removal and what the program did after it. One freed or taken any other way in a
@@ -106,30 +111,31 @@ with `self` the target and `other` the entity firing it ([`../agent-reference/tr
 
 ### Behaviour
 
-- **FIRE-4.1** `map.logic_issues` spawns the open map with the project's program at a skill
-  and in a kind of game, as `map.entities_removed_by_skill` does, brings the player into the
-  game, or leaves it out of a map it cannot enter, as one with no player start, and fires, each in a copy of that world, every entity of the map the game kept that has
-  a key naming entities to fire (MAP-8.8), by either function (FIRE-1.2). An entity with
-  neither function is not fired.
+- **FIRE-4.1** `map.logic_issues` spawns the open map with the project's program at a skill and in a
+  kind of game, as `map.entities_removed_by_skill` does. It brings the player into the game, or
+  leaves the player out of a map they cannot enter, such as one with no player start. It then fires
+  every entity of the map that the game kept and that has a key naming entities to fire (MAP-8.8),
+  by either function (FIRE-1.2). Each is fired in a copy of that world. An entity with neither
+  function is not fired.
 - **FIRE-4.2** An entity that answered nothing in a trace (FIRE-2.4) is reported once for the
   map, with the entity fired and the entity whose targets they were: firing it does nothing.
-- **FIRE-4.3** An entity removed in a trace by another entity, `self` at its `remove` being
-  another entity than it, whose `targetname` a later lookup of the same trace looks for and does
-  not find is reported: the chain removes what it then fires. An entity that removes itself, as
-  id's once-triggers do after firing (`multi_trigger`'s `SUB_Remove`), is meant to be gone, and
-  is not one. A search by an
+- **FIRE-4.3** An entity is reported when both hold:
+  - Another entity removed it in a trace: `self` at its `remove` was another entity than it.
+  - A later lookup of the same trace looks for its `targetname` and does not find it.
+
+  The chain then removes what it fires. An entity that removes itself, as id's once-triggers do
+  after firing (`multi_trigger`'s `SUB_Remove`), is meant to be gone, and is not one. A search by an
   entity for the name its own `killtarget` key holds removes rather than fires, and is not one.
 - **FIRE-4.4** An entity whose `use` ran more than `FIRE_LOOP_USES` times in one trace is
   reported: the chain comes back to it. A trace that ended in an error (FIRE-3.4) is reported
   with the entity fired and the error.
-- **FIRE-4.5** An entity with a key naming entities to fire, that other entities of the map
-  fire, is fired by its `use` as many times as there are entities that fire it (those the game
-  kept at the skill and in the kind of game, by a key other than `killtarget`), and then until
-  a firing first looks up one of its own keys' names, `FIRE_COUNT_USES` times at most. When
-  that firing is a later one than the entities that fire it give, it is reported with both
-  counts: it fires its targets only at a firing the map cannot reach. This is id's
-  `trigger_counter` with a `count` above the entities that target it, found without reading
-  `count`.
+- **FIRE-4.5** An entity with a key naming entities to fire may itself be fired by other entities of
+  the map. It is then fired by its `use` as many times as there are entities that fire it. Those are
+  the ones the game kept at the skill and in the kind of game, by a key other than `killtarget`.
+  After that it is fired until a firing first looks up one of its own keys' names, `FIRE_COUNT_USES`
+  times at most. When that firing is a later one than the entities that fire it give, it is reported
+  with both counts: it fires its targets only at a firing the map cannot reach. This is id's
+  `trigger_counter` with a `count` above the entities that target it, found without reading `count`.
 - **FIRE-4.6** Each issue names entities of the map by their place in it; an entity the game
   spawned itself is not one, and an issue about one alone is not reported.
 
@@ -148,18 +154,18 @@ with `self` the target and `other` the entity firing it ([`../agent-reference/tr
 ### Behaviour
 
 - **FIRE-5.1** `map.fire` takes an entity of the open map by its place, a skill, a kind of game,
-  which function fires it and a length, spawns the map as FIRE-4.1 says, fires the entity
-  (FIRE-1) and answers the trace (FIRE-2, FIRE-3): each event with the place in the map of each
-  entity it names, when it is one of the map's. An entity the game did not keep at that skill is
-  refused.
+  which function fires it, and a length. It spawns the map as FIRE-4.1 says, fires the entity
+  (FIRE-1) and answers the trace (FIRE-2, FIRE-3). Each event comes with the place in the map of
+  each entity it names, when that entity is one of the map's. An entity the game did not keep at
+  that skill is refused.
 - **FIRE-5.2** `map.fire` and `map.logic_issues` change nothing: not the map, not a game that is
   playing it. They need a project whose server program builds.
 - **FIRE-5.3** The issues of `map.logic_issues` join `map.issues` once it has run, each with the
   entity it is about, until the map or the project's sources change: a file's path or text,
   an unsaved edit included.
-- **FIRE-5.4** A `.map` is spawned in the world id's qbsp compiles from it, compiled in memory
-  with nothing written, so each brush entity has the model its `model` key names in the entity
-  lump (MAP-6.2); a map that does not compile is spawned in the BSP beside it, else in an empty
-  world, where a program that sets a brush model stops the spawn. A map read from a BSP is
-  spawned in that BSP. The compile is kept for the map's text, so a firing or a filter of the
-  same text does not compile it again.
+- **FIRE-5.4** A `.map` is spawned in the world id's qbsp compiles from it, compiled in memory with
+  nothing written. So each brush entity has the model its `model` key names in the entity lump
+  (MAP-6.2). A map that does not compile is spawned in the BSP beside it. With no such BSP it is
+  spawned in an empty world, where a program that sets a brush model stops the spawn. A map read
+  from a BSP is spawned in that BSP. The compile is kept for the map's text, so a firing or a filter
+  of the same text does not compile it again.

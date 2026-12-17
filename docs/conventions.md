@@ -156,17 +156,17 @@ and float behaviour exactly. `arithmetic_side_effects` and the cast lints force 
 wrap, saturate or checked conversion to be spelled out, which is how the spec's
 semantics become visible in the code.
 
-**Same as vouch, settled in P0-01: no crate needs `unsafe`.** Windowing and rendering do not
-require it: wgpu's `Instance::create_surface` is a safe function that takes any window
-implementing the `raw-window-handle` traits (winit's windows do), so only the deprecated
-`create_surface_unsafe` path needs `unsafe`. The editor's UI framework (ADR-0003) does
-its own platform work inside its own crates. `unsafe_code` therefore stays `deny` in every crate. If a
-later need is proven, the `unsafe` goes in one platform crate with a module-level
-`#[expect(unsafe_code, reason = "...")]` and a `SAFETY:` comment on every block, and this
-section changes in the same PR. The one exception so far is the desktop app's macOS-only
-`apps/desktop/src/open_documents.rs` (ADR-0024), which receives the files macOS opens with the
-app: its two functions each carry `#[expect(unsafe_code, reason = "...")]`, as narrow as the
-lint allows, and it stays in the app rather than a crate of its own for about 80 lines.
+**Same as vouch, settled in P0-01: no crate needs `unsafe`.** Windowing and rendering do not require
+it. wgpu's `Instance::create_surface` is a safe function that takes any window implementing the
+`raw-window-handle` traits, as winit's windows do. Only the deprecated `create_surface_unsafe` path
+needs `unsafe`. The editor's UI framework (ADR-0003) does its own platform work inside its own
+crates. `unsafe_code` therefore stays `deny` in every crate. If a later need is proven, the `unsafe`
+goes in one platform crate with a module-level `#[expect(unsafe_code, reason = "...")]` and a
+`SAFETY:` comment on every block, and this section changes in the same PR. The one exception so far
+is the desktop app's macOS-only `apps/desktop/src/open_documents.rs` (ADR-0024), which receives the
+files macOS opens with the app. Its two functions each carry `#[expect(unsafe_code, reason =
+"...")]`, as narrow as the lint allows. At about 80 lines, it stays in the app rather than in a
+crate of its own.
 
 Test code keeps `[lints] workspace = true`. As in vouch, each test module opts out of the
 no-panic lints locally with
@@ -195,20 +195,28 @@ update: `cargo update -p <crate> --config 'registry.global-min-publish-age="0 da
 
 ## cargo-deny (CONV-5)
 
-`deny.toml` follows vouch: `[graph] all-features = true` with our six targets
-(`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`,
-`aarch64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`;
-**differs from vouch** twice: vouch targets musl on Linux, but a GPU desktop app links the
-system graphics stack, so Linux builds use glibc; and vouch has no `x86_64-apple-darwin`, which
-this project adds for the universal macOS build);
-`[advisories]` with every ignore justified in a comment; `[licenses]` allowing only licenses compatible with GPL-3.0-or-later
-(**differs from vouch**: no GPL-2.0-only, no proprietary, and vouch's `OpenSSL` dropped because the
-OpenSSL license is not GPL-compatible; `GPL-3.0-or-later` added for our own crates; ADR-0002) and
-`confidence-threshold = 0.8`; `[bans]` with `wildcards = "deny"` and
-`multiple-versions = "warn"`, each `skip` carrying a `reason`; `[sources]` with
-`unknown-registry = "deny"`, `unknown-git = "warn"`, crates.io as the only registry and every git
-source pinned to a rev. Runs as `make audit`, in `cargo xtask ci` and in CI's `cargo-deny` job
-as `cargo deny --locked --all-features check advisories bans licenses sources`.
+`deny.toml` follows vouch: `[graph] all-features = true` with our six targets:
+`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`,
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`. This **differs from vouch** twice:
+
+- vouch targets musl on Linux. But a GPU desktop app links the system graphics stack, so our Linux
+  builds use glibc.
+- vouch has no `x86_64-apple-darwin`, which this project adds for the universal macOS build.
+
+The other sections are:
+
+- `[advisories]` with every ignore justified in a comment;
+- `[licenses]` with `confidence-threshold = 0.8`, allowing only licenses compatible with
+  GPL-3.0-or-later. This **differs from vouch**: no GPL-2.0-only and no proprietary, vouch's
+  `OpenSSL` dropped because the OpenSSL license is not GPL-compatible, and `GPL-3.0-or-later` added
+  for our own crates (ADR-0002);
+- `[bans]` with `wildcards = "deny"` and `multiple-versions = "warn"`, each `skip` carrying a
+  `reason`;
+- `[sources]` with `unknown-registry = "deny"`, `unknown-git = "warn"`, crates.io as the only
+  registry and every git source pinned to a rev.
+
+Runs as `make audit`, in `cargo xtask ci` and in CI's `cargo-deny` job as `cargo deny --locked
+--all-features check advisories bans licenses sources`.
 
 As in vouch, `allow-wildcard-paths = true` lets our own unpublished crates depend on each other
 by path without a version. **Differs from vouch:** `unused-allowed-license = "allow"`, because
@@ -283,10 +291,15 @@ because the command guard (PRIN-7) must catch a panic in one command and keep th
 alive. Panics remain denied by lint; unwinding is the last line of defence, not a pattern.
 
 Tests build at `opt-level = 1` (`[profile.test]`), the workspace's crates and their dependencies
-alike: the map compiler's and level generator's tests took minutes each unoptimized, the whole
-suite's tests 304 s against 37 s on an M5, and an unoptimized desktop app's library test binary
-has more than 16 MB of unwind tables, past what Apple's linker encodes in its compact unwind
-table, whose warning is denied like any other. Debug assertions and overflow checks stay on.
+alike, for two reasons:
+
+- The map compiler's and level generator's tests took minutes each unoptimized. The whole suite's
+  tests took 304 s against 37 s on an M5.
+- An unoptimized desktop app's library test binary has more than 16 MB of unwind tables, past what
+  Apple's linker encodes in its compact unwind table. The linker's warning about that is denied like
+  any other.
+
+Debug assertions and overflow checks stay on.
 
 ## CI (CONV-7)
 
@@ -394,18 +407,22 @@ product name in ADR-0006.
 
 ## Source file headers
 
-Every source file starts with an SPDX line, as in vouch, but with this project's license
-(**differs from vouch**, which is Apache-2.0 OR MIT; ADR-0002):
-`// SPDX-License-Identifier: GPL-3.0-or-later`. A file ported from id's code keeps id's
-copyright line, `// Copyright (C) 1996-1997 Id Software, Inc.`, above ours, and cites the file
-and function it came from ([`porting.md`](porting.md#file-headers)).
-`cargo xtask licenses` (run by `make audit` and `make ci`) fails a file without one. It
-classifies every file: source files (Rust, Python, shell, C, QuakeC and the `Makefile`) need
-the SPDX line first, after a `#!` line if there is one; docs and config files are covered by `LICENSE`;
-assets (images, fonts, sounds, Quake formats) are listed in `ATTRIBUTION.md` and checked by
-`cargo xtask attribution`; cached specifications listed in `specs/manifest.tsv` keep their own
-licenses, recorded in `specs/README.md`, and are not scanned. A file of a type with no rule fails until it is classified in
-`xtask/src/licenses.rs`.
+Every source file starts with an SPDX line, as in vouch, but with this project's license (**differs
+from vouch**, which is Apache-2.0 OR MIT; ADR-0002): `// SPDX-License-Identifier: GPL-3.0-or-later`.
+A file ported from id's code keeps id's copyright line, `// Copyright (C) 1996-1997 Id Software,
+Inc.`, above ours, and cites the file and function it came from
+([`porting.md`](porting.md#file-headers)). `cargo xtask licenses` (run by `make audit` and `make
+ci`) fails a file without one. It classifies every file:
+
+- Source files (Rust, Python, shell, C, QuakeC and the `Makefile`) need the SPDX line first, after a
+  `#!` line if there is one.
+- Docs and config files are covered by `LICENSE`.
+- Assets (images, fonts, sounds, Quake formats) are listed in `ATTRIBUTION.md` and checked by `cargo
+  xtask attribution`.
+- Cached specifications listed in `specs/manifest.tsv` keep their own licenses, recorded in
+  `specs/README.md`. They are not scanned.
+
+A file of a type with no rule fails until it is classified in `xtask/src/licenses.rs`.
 
 ## Repository files (CONV-15)
 
@@ -429,26 +446,30 @@ licenses, recorded in `specs/README.md`, and are not scanned. A file of a type w
 ## Type design (CONV-17)
 
 **Differs from vouch:** these rules are this project's own (the project owner's request,
-2026-10-19), not taken from vouch. They apply to shipped crates; test code may bend them where a test reads better for
-it. `cargo xtask conventions` checks what a parser can (P5-18, `xtask/src/conv17.rs`): a
-function taking a `bool`; a library crate function returning `Result<_, String>`; a free
-function that reads a type its crate defines, its first parameter one by value or by reference
-or a later one a reference to one (a later one by value is a mode, such as an enum's variant,
-and a name the module imports from another crate is not the crate's own); a second inherent
-`impl` of one type, with the same generic arguments, in one module of a file, whose methods
-belong in the first (a block under an attribute such as `cfg` is apart on purpose); a visible field or parameter named
-as an ID (`id`, `index`, `entity`, `edict`, `slot`, `revision`, or ending `_id`, `_index`,
-`_slot`, `_edict`) and typed as a raw integer; and a numeric literal other than 0, 1 and 2 in a
-function body, where a named constant belongs. The violations that existed when the check
-came are listed in `docs/audits/conv-17-baseline.tsv` (`cargo xtask conv17-baseline` writes
-it); a new one fails, and a fixed one fails until its line is removed, so the list only
-shrinks. Listed code moved or renamed unchanged takes its lines with it, by hand, each with a
-comment saying so. The rest (named types the ID names miss, single-use helpers, duplicated code) is the
-implementer's pre-land code review's
-([`work-issue`](../.claude/skills/work-issue/SKILL.md), "Land it"), with P2-60's audit of the
-L0 to L3 crates and P5-19's of the code since PR #653. Code written before them is changed by that
-audit's refactoring issues, not by unrelated PRs. Each example is real code in the
-repository as of 2026-10-19; the "after" is the shape the rule asks for.
+2026-10-19), not taken from vouch. They apply to shipped crates; test code may bend them where a
+test reads better for it. `cargo xtask conventions` checks what a parser can (P5-18,
+`xtask/src/conv17.rs`). It fails on each of these:
+
+- A function taking a `bool`.
+- A library crate function returning `Result<_, String>`.
+- A free function that reads a type its crate defines. The type is its first parameter, by value or
+  by reference, or a later parameter that is a reference. A later one by value is a mode, such as an
+  enum's variant. A name the module imports from another crate is not the crate's own.
+- A second inherent `impl` of one type, with the same generic arguments, in one module of a file.
+  Its methods belong in the first. A block under an attribute such as `cfg` is apart on purpose.
+- A visible field or parameter named as an ID and typed as a raw integer. The names are `id`,
+  `index`, `entity`, `edict`, `slot`, `revision`, or ending `_id`, `_index`, `_slot`, `_edict`.
+- A numeric literal other than 0, 1 and 2 in a function body, where a named constant belongs.
+
+The violations that existed when the check came are listed in `docs/audits/conv-17-baseline.tsv`
+(`cargo xtask conv17-baseline` writes it); a new one fails, and a fixed one fails until its line is
+removed, so the list only shrinks. Listed code moved or renamed unchanged takes its lines with it,
+by hand, each with a comment saying so. The rest (named types the ID names miss, single-use helpers,
+duplicated code) is the implementer's pre-land code review's
+([`work-issue`](../.claude/skills/work-issue/SKILL.md), "Land it"), with P2-60's audit of the L0 to
+L3 crates and P5-19's of the code since PR #653. Code written before them is changed by that audit's
+refactoring issues, not by unrelated PRs. Each example is real code in the repository as of
+2026-10-19; the "after" is the shape the rule asks for.
 
 ### Enums for closed sets of choices
 
@@ -521,14 +542,17 @@ let redefinable = quals.iter().any(|q| q.is_redefinable());
 
 ### Branches on a game
 
-A branch on a game type (`qc_progs::Game`, and each crate's own: `BspFormat`, `Look`,
-`GameState` and the rest `scripts/game-seam.py` lists in `GAME_TYPES`) outside that type's own
-`impl` is a `match` that names every variant, or a call of a method whose own `match` does
-(ADR-0033). A new game is then a list of compile errors, one at each place that has to answer
-for it. The branches a new game would pass silently are refused: `==` or `!=` against a
-variant, `matches!`, `if let`, `while let` and `let ... else` on one, a `match` with an arm that takes
-any value (`_` or a binding, guarded or not), and a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that
-hand one game's state out as an `Option`).
+A branch on a game type (`qc_progs::Game`, and each crate's own: `BspFormat`, `Look`, `GameState`
+and the rest `scripts/game-seam.py` lists in `GAME_TYPES`) outside that type's own `impl` is a
+`match` that names every variant, or a call of a method whose own `match` does (ADR-0033). A new
+game is then a list of compile errors, one at each place that has to answer for it. The branches a
+new game would pass silently are refused: These are comparisons on a game:
+
+- `==` or `!=` against a variant;
+- `matches!`, `if let`, `while let` and `let ... else` on one;
+- a `match` with an arm that takes any value (`_` or a binding, guarded or not);
+- a read of a per-game `Option` (`OPTION_FIELDS`, and accessors such as `quake_world()` that hand
+  one game's state out as an `Option`).
 
 ```rust
 // Refused: a fourth game takes the `else` without the compiler saying so.
@@ -556,10 +580,10 @@ out.
 
 ### Newtypes for IDs and units
 
-An ID or a unit is a newtype with a private field, built by a constructor and read by an
-accessor. A `pub` tuple field lets any caller make an ID from any number and read it back as
-a bare number, so the type stops nothing; with the field private, the crate that owns the
-type decides how one is made and can change its representation without touching callers.
+An ID or a unit is a newtype with a private field, built by a constructor and read by an accessor. A
+`pub` tuple field lets any caller make an ID from any number and read it back as a bare number. So
+the type stops nothing. With the field private, the crate that owns the type decides how one is made
+and can change its representation without touching callers.
 
 `crates/qc-sema/src/symbol.rs`:
 

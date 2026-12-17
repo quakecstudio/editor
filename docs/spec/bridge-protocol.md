@@ -4,17 +4,17 @@ Prefix: `BRIDGE` (registered in [`README.md`](README.md)). IDs follow the rules 
 renumbered, never reused, withdrawn rather than deleted.
 
 The protocol the IDE's bridge client (`qs-engine`, P3-06) speaks to the preview host
-(`apps/quakec-engine`, P3-02) over a local socket: versioned JSON messages that carry the
+(`apps/quakec-engine`, P3-02) over a local socket. Its messages are versioned JSON. They carry the
 host's events (a progs loaded, an edict spawned, a breakpoint hit) and the client's commands
-(reload, step, inspect, set a field). It is this project's own design, after the
-[Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) (requests,
-responses and events, capabilities announced at initialization) carried the way the
-[Language Server Protocol 3.18](../../specs/lsp/3.18/specification.md) carries JSON-RPC 2.0
+(reload, step, inspect, set a field). It is this project's own design, after the [Debug Adapter
+Protocol](https://microsoft.github.io/debug-adapter-protocol/) (requests, responses and events,
+capabilities announced at initialization) carried the way the [Language Server Protocol
+3.18](../../specs/lsp/3.18/specification.md) carries JSON-RPC 2.0
 (`specs/lsp/3.18/specification.md`, "Base Protocol"). Its schemas are in
-[`bridge-schema/`](bridge-schema/), JSON Schema 2020-12, one file per message, with an
-example instance of each under `bridge-schema/examples/`; the tests in
-`crates/qs-tests/tests/it/bridge_schema.rs` hold the schemas, the examples and this document
-to each other.
+[`bridge-schema/`](bridge-schema/), JSON Schema 2020-12, one file per message, with an example
+instance of each under `bridge-schema/examples/`; the tests in
+`crates/qs-tests/tests/it/bridge_schema.rs` hold the schemas, the examples and this document to each
+other.
 
 Requirements: ENG-1, ENG-2 and ENG-14 ([`../../plan/requirements.yaml`](../../plan/requirements.yaml)).
 Issue: [#89](https://github.com/quakecstudio/editor/issues/89) (P3-01).
@@ -44,13 +44,16 @@ is required."
   message is read from it. An `id` is an integer or a string the sender chooses; the host's
   own requests, if any, use ids the client never does, since the client numbers from 1 and
   the host from -1 downward.
-- **BRIDGE-1.4** The envelope is `bridge-schema/message.json`: `jsonrpc` is `"2.0"`, a
-  request has `method` and `id` and no `result`, a notification has `method` and no `id`, a
-  response has `id` and exactly one of `result` and `error`, and no `method`, where an error
-  has an integer `code`, a `message` and an optional `data`. A response's `id` is `null` only
-  when the request's could not be read (a parse error or an invalid request), as JSON-RPC
-  2.0, section 5, requires: "If there was an error in detecting the id in the Request object
-  (e.g. Parse error/Invalid Request), it MUST be Null."
+- **BRIDGE-1.4** The envelope is `bridge-schema/message.json`: `jsonrpc` is `"2.0"`. There are three
+  kinds of message:
+  - A request has `method` and `id` and no `result`.
+  - A notification has `method` and no `id`.
+  - A response has `id`, exactly one of `result` and `error`, and no `method`. An error has an
+    integer `code`, a `message` and an optional `data`.
+
+  A response's `id` is `null` only when the request's could not be read (a parse error or an invalid
+  request), as JSON-RPC 2.0, section 5, requires: "If there was an error in detecting the id in the
+  Request object (e.g. Parse error/Invalid Request), it MUST be Null."
 
 ## BRIDGE-2 The session
 
@@ -112,18 +115,23 @@ is required."
 - **BRIDGE-2.22** **Withdrawn** 2026-12-16: the version this document describes is `2.1`; replaced
   by BRIDGE-2.23.
 - **BRIDGE-2.23** A protocol version is `major.minor` in decimal. The host accepts a client whose
-  `major` is its own and answers with its own version; a different `major` is answered with
-  `-32001` (incompatible version) and the host closes the connection. A client reading a higher
-  `minor` than it knows proceeds; it ignores what it does not know (BRIDGE-6). This document
-  describes version `2.2`: `1.1` added `window/place` (BRIDGE-6.3), `1.2` spawns an entity in play
-  as at the map's load (BRIDGE-4.12), `1.3` added `map/swap` (BRIDGE-4.14), `1.4` gave
-  `player/spawn_at` its `room` member and its result's `origin` (BRIDGE-4.19), `1.5` added
-  `input` and `advance` (AGPLAY-1), `1.6` added `state` and the state digest in `advance`'s
-  result (AGPLAY-2), `1.7` added `advance`'s `until`, `checkpoint` and `restore` (AGPLAY-3)
-  `1.8` added the walk as `go_to` (AGPLAY-4), and `2.0` renamed it `goto` (AGPLAY-4.17) and gave
-  it `wading` (AGPLAY-4.11), so a `1.8` client, which asks for `go_to`, is refused; `2.1` added the
-  digest's `sounds` (AGPLAY-2.16) and the `sound` condition and walk end (AGPLAY-3.11,
-  AGPLAY-4.20); `2.2` gave `goto` its `foes` (AGPLAY-4.24).
+  `major` is its own and answers with its own version; a different `major` is answered with `-32001`
+  (incompatible version) and the host closes the connection. A client reading a higher `minor` than
+  it knows proceeds; it ignores what it does not know (BRIDGE-6). This document describes version
+  `2.2`: The versions are:
+  - `1.1` added `window/place` (BRIDGE-6.3).
+  - `1.2` spawns an entity in play as at the map's load (BRIDGE-4.12).
+  - `1.3` added `map/swap` (BRIDGE-4.14).
+  - `1.4` gave `player/spawn_at` its `room` member and its result's `origin` (BRIDGE-4.19).
+  - `1.5` added `input` and `advance` (AGPLAY-1).
+  - `1.6` added `state` and the state digest in `advance`'s result (AGPLAY-2).
+  - `1.7` added `advance`'s `until`, `checkpoint` and `restore` (AGPLAY-3).
+  - `1.8` added the walk as `go_to` (AGPLAY-4).
+  - `2.0` renamed it `goto` (AGPLAY-4.17) and gave it `wading` (AGPLAY-4.11). So a `1.8` client,
+    which asks for `go_to`, is refused.
+  - `2.1` added the digest's `sounds` (AGPLAY-2.16) and the `sound` condition and walk end
+    (AGPLAY-3.11, AGPLAY-4.20).
+  - `2.2` gave `goto` its `foes` (AGPLAY-4.24).
 
 ## BRIDGE-3 Events
 
@@ -163,27 +171,25 @@ An event is a notification from the host. Each carries `time`, the server's cloc
   keeps the host paused and sends `progs/loaded` then `state/changed` with reason `reload`.
 - **BRIDGE-3.4** A location names the function and, when the progs has a `.lno` (LNO-1),
   the file and line and the statement index; without one it names the function alone.
-- **BRIDGE-3.5** While the game is paused, a primary click in its window traces from the eye
-  through the clicked point as `pick` does (BRIDGE-4.9) and, when the trace hits an edict,
-  sends `edict/picked` with it; the click neither captures the mouse nor runs a frame. A
-  click that hits no edict sends nothing. A running game's click captures the mouse as
-  before.
-- **BRIDGE-3.6** A host started with `--paused` pauses once the map it starts on has loaded,
-  before a server frame runs after the load: its first `state/changed` is to `paused` with reason
-  `pause`, which the client that connects is sent, and `resume` or `step` goes on from there.
-  Every entity is then where the map put it, so a frame drawn shows the map before a monster has
-  seen the player. A map loaded later, by a level change or the `map` command, is paused when the
-  game was and runs when it ran, with no `state/changed` for it. With no bridge `--paused` does
-  nothing, since nothing could resume the game.
-- **BRIDGE-3.7** `console/line` carries what the player's console prints, in the frames it
-  is printed, whatever the game: under Quake and Hexen II that includes the text the server sends
-  the player, `svc_print`, as `bprint` and `sprint` send it, since the preview host's Quake and
-  Hexen II servers print none of it on a console of their own. QuakeWorld's server prints its
-  broadcasts on its own console (`QW/server/sv_send.c` at
+- **BRIDGE-3.5** While the game is paused, a primary click in its window traces from the eye through
+  the clicked point as `pick` does (BRIDGE-4.9). When the trace hits an edict, it sends
+  `edict/picked` with it. The click neither captures the mouse nor runs a frame. A click that hits
+  no edict sends nothing. A running game's click captures the mouse as before.
+- **BRIDGE-3.6** A host started with `--paused` pauses once the map it starts on has loaded, before
+  a server frame runs after the load. Its first `state/changed` is to `paused` with reason `pause`,
+  which the client that connects is sent. `resume` or `step` goes on from there. Every entity is
+  then where the map put it, so a frame drawn shows the map before a monster has seen the player. A
+  map loaded later, by a level change or the `map` command, is paused when the game was and runs
+  when it ran, with no `state/changed` for it. With no bridge `--paused` does nothing, since nothing
+  could resume the game.
+- **BRIDGE-3.7** `console/line` carries what the player's console prints, in the frames it is
+  printed, whatever the game. Under Quake and Hexen II that includes the text the server sends the
+  player, `svc_print`, as `bprint` and `sprint` send it. The preview host's Quake and Hexen II
+  servers print none of that on a console of their own. QuakeWorld's server prints its broadcasts on
+  its own console (`QW/server/sv_send.c` at
   `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`, `SV_BroadcastPrintf`: "`Sys_Printf
-  ("%s", string); // print to the console`"), whose lines are sent, so the client's copy is not
-  sent again. So `engine.console` and `game.add_bot` answer what the game printed in the three
-  games.
+  ("%s", string); // print to the console`"), whose lines are sent, so the client's copy is not sent
+  again. So `engine.console` and `game.add_bot` answer what the game printed in the three games.
 
 ## BRIDGE-4 Commands
 
@@ -211,22 +217,20 @@ A command is a request from the client, answered with a result on success or an 
   edict); a breakpoint id the host does not hold, or a file and line with no statement, with
   `-32007` (no such breakpoint). A file path is relative to the project's root, as the `.lno`
   and the compiler name files.
-- **BRIDGE-4.6** While a frame is stopped at a statement (`breakpoint/hit`, or a step that
-  stopped), `entity/spawn`, `entity/remove`, `player/spawn_at` and `console` are answered with
-  `-32008` (stopped in frame) and nothing changes: going on replays the frame from the world
-  before it, which would drop their changes. `field/set` and `entity/edit` are held as
-  BRIDGE-4.4 says.
+- **BRIDGE-4.6** A frame may be stopped at a statement (`breakpoint/hit`, or a step that stopped).
+  `entity/spawn`, `entity/remove`, `player/spawn_at` and `console` are then answered with `-32008`
+  (stopped in frame) and nothing changes. Going on replays the frame from the world before it, which
+  would drop their changes. `field/set` and `entity/edit` are held as BRIDGE-4.4 says.
 - **BRIDGE-4.7** While a frame is stopped at a statement, `reload` is answered with `-32008` too,
   for the same reason.
-- **BRIDGE-4.8** `reload` reads its `progs`, a host path when absolute and otherwise a name on the
-  game's search path, or with none the name the running progs was read by, and its `.lno`
-  beside it with the extension `lno`; a name that is not there is answered with `-32602`
-  (invalid params) and nothing changes. The progs is loaded over the map as WORLD-10 says;
-  each breakpoint is resolved again at the file and line it was set at, and one that no longer
-  resolves is cleared, its id listed in the result's `breakpoints_cleared`. The changes the old
-  progs made are reported first; the migration's own writes are not changes. The result is
-  WORLD-10.5's report: `migrated`, `lost` and `added`, each change its `name`, `kind` and
-  `reason`, and the VM time.
+- **BRIDGE-4.8** `reload` reads its `progs`: a host path when absolute and otherwise a name on the
+  game's search path. With no `progs` it reads the name the running progs was read by. It reads its
+  `.lno` beside it, with the extension `lno`. A name that is not there is answered with `-32602`
+  (invalid params) and nothing changes. The progs is loaded over the map as WORLD-10 says; each
+  breakpoint is resolved again at the file and line it was set at, and one that no longer resolves
+  is cleared, its id listed in the result's `breakpoints_cleared`. The changes the old progs made
+  are reported first; the migration's own writes are not changes. The result is WORLD-10.5's report:
+  `migrated`, `lost` and `added`, each change its `name`, `kind` and `reason`, and the VM time.
 - **BRIDGE-4.9** Every operation of the bridge client (ENG-1, ENG-9, ENG-14) maps to a command,
   and every command to one of them:
 
@@ -249,12 +253,12 @@ A command is a request from the client, answered with a result on success or an 
   | spawn player at | `player/spawn_at` | yes | moves the player to an origin and angles, as a teleporter would |
   | dock | `window/place` | yes | places the host's window at a rectangle of the desktop and keeps it above other windows or not (BRIDGE-4.10), so it stays beside the IDE (ENG-9) |
   | swap map | `map/swap` | yes | puts a new build of the running map's BSP in place of the old, keeping every edict and global, each brush entity of the map given its model in the new build (BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.17, BRIDGE-4.18, MAP-14) |
-| hold buttons, turn | `input` | yes | holds the player's buttons as their keys' `+` and `-` commands do, turns the view, and sends an impulse or Hexen II's inventory key (AGPLAY-1.1 to AGPLAY-1.4) |
-| advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, until one of its `until` conditions holds, and answers once they have run, with the state digest (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2, AGPLAY-3.1) |
-| read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is, the entities near it (AGPLAY-2) and what the player sees (AGPLAY-5) |
-| keep a checkpoint | `checkpoint` | yes | keeps a named copy of the running game, its world, its clients and their links, until the game stops (AGPLAY-3.5) |
-| restore a checkpoint | `restore` | yes | puts a named copy back in place of the running game, paused, and answers with the state digest (AGPLAY-3.6) |
-| walk to a place | `goto` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4) |
+  | hold buttons, turn | `input` | yes | holds the player's buttons as their keys' `+` and `-` commands do, turns the view, and sends an impulse or Hexen II's inventory key (AGPLAY-1.1 to AGPLAY-1.4) |
+  | advance | `advance` | yes | runs a number of whole host frames on the stopped clock, the game paused first if it ran, until one of its `until` conditions holds, and answers once they have run, with the state digest (AGPLAY-1.5, AGPLAY-1.6, AGPLAY-2.2, AGPLAY-3.1) |
+  | read the state | `state` | yes | answers with the state digest: the level, whether the player plays, the status bar's numbers, where the player is, the entities near it (AGPLAY-2) and what the player sees (AGPLAY-5) |
+  | keep a checkpoint | `checkpoint` | yes | keeps a named copy of the running game, its world, its clients and their links, until the game stops (AGPLAY-3.5) |
+  | restore a checkpoint | `restore` | yes | puts a named copy back in place of the running game, paused, and answers with the state digest (AGPLAY-3.6) |
+  | walk to a place | `goto` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4) |
 
 - **BRIDGE-4.10** `window/place` takes the window's outer frame as `x`, `y`, `width` and
   `height` in the desktop's logical points, from the top left of the main display, and
@@ -265,97 +269,101 @@ A command is a request from the client, answered with a result on success or an 
   system lets a client neither move nor raise its window (Wayland), leaves the capability off
   (BRIDGE-2.6).
 
-- **BRIDGE-4.11** `reload` with `dry_run` true reads its `progs` as BRIDGE-4.8 says and
-  answers with the result a reload would give, from the same migration run over a copy of the
-  running world, with the breakpoints it would clear; the running world, its progs, its
-  breakpoints and its pause are unchanged, and no event is sent. The editor reads it before a
-  reload to say what the reload would reset (P3-10).
+- **BRIDGE-4.11** `reload` with `dry_run` true reads its `progs` as BRIDGE-4.8 says. It answers with
+  the result a reload would give, from the same migration run over a copy of the running world, with
+  the breakpoints it would clear. The running world, its progs, its breakpoints and its pause are
+  unchanged, and no event is sent. The editor reads it before a reload to say what the reload would
+  reset (P3-10).
 - **BRIDGE-4.12** `entity/spawn` runs the spawn function as the map's load runs it (EDICT-8,
-  `sv.state` `ss_loading`), so a map entity added in the editor reaches the running game with
-  no recompile (MAP-12) and behaves as one loaded with the map: its precaches work and a think
-  it sets runs on the next frames, linking it by `target` to entities spawned before or after
-  it. A precache of a model or sound the map has not precached is answered with `-32602`
-  (invalid params), the edict freed and the precache lists left as they were: the client read
-  the lists when it joined, so a new name waits for the map to load again. A deliberate
-  divergence: id's `PF_precache_model` stops any precache once the server is active ("Precache
-  can only be done in spawn functions"), which would refuse nearly every entity.
-- **BRIDGE-4.13** `entity/spawn`, `entity/edit` and `entity/remove` take `map_entity`, an
-  entity's place in the map editor's list of the map's entities from 0, the world, so the
-  editor's edits reach the running game (MAP-12); `entity/edit` and `entity/remove` take it in
-  place of `edict`, and a `map_entity` that is not a whole number from 0 is answered with
-  `-32602` (invalid params). The host keeps, for each entity of the lump it loaded, its
-  classname and the edict its spawn left in use with that edict's `freetime`: none for an
-  entity inhibited (EDICT-8.4), classless (EDICT-8.5) or freed by its own spawn function, and
-  an edict a later entity of the lump took is that one's. `map/loaded` gives the classnames in
-  order as `classnames`, for the editor to check its own list against. An entity is in its
-  edict while the edict is in use with the `freetime` it had then and holds its classname; one
-  freed since (EDICT-7.1), even with its edict reused, which keeps its `freetime` (EDICT-6.5),
-  or one whose edict a helper took, is in none. `entity/spawn` with `map_entity` puts the new
-  edict at that place with the spawn's classname, or none when the spawn is refused or fails,
-  the entities from it on moving one later; `entity/remove` with `map_entity` takes the entity
-  out of the list, the later ones moving one earlier, and frees its edict when it is in one,
-  answering `{}` when it is in none. `entity/edit` of an entity in no edict is answered with
-  `-32004` (no such edict). A saved game loaded starts the list empty. Not id's: the engine
-  keeps no entity's place in the lump.
-- **BRIDGE-4.14** `map/swap` reads its `bsp`, a host path when absolute and otherwise a name
-  on the game's search path, and takes `models`, a list of `map_entity` (BRIDGE-4.13) and
-  `model`, the brush model `*n` that entity has in the new BSP. It is answered with `-32602`
-  (invalid params), and nothing changes, when the BSP does not load, when a `model` is not
-  `*n` with `n` from 1 to the new BSP's last brush model, or when a `model` is not in the
-  map's model precache list: the client read that list when it joined, so a brush entity
-  added since the map loaded waits for the map to load again (BRIDGE-4.12). It is answered the
-  same when an edict in use shows, by its `modelindex`, a brush model `*n` that `models` does
-  not place: it is not one of the map's entities, and its `*n` may be another brush in the new
-  build, so the map is loaded again instead. While a frame is
-  stopped at a statement it is answered with `-32008` (stopped in frame), as `reload` is
-  (BRIDGE-4.7). It runs between two server frames. Not id's: the engine has no command that
-  changes a running map's BSP.
-- **BRIDGE-4.15** The swap keeps every edict, field and global as it is, runs no QuakeC and
-  sends no message to the player: the player stays where they stand and keeps their health,
-  items and view, and each entity keeps its think, its velocity and its state. In their place
-  it makes the world's collision from the new BSP as `SV_ClearWorld` does at a map's load
-  (WORLD-5.1): the world as model index 1 and each brush model `*n` at its place in the model
-  precache list, where the map's load put it; a brush model the list does not have takes no
-  index, so the models precached after the map's keep theirs. Each other BSP the map precached
-  (an item's `maps/b_bh25.bsp`) keeps its hulls at its own index. The PVS and the brush models'
-  bounds `setmodel` reads (WORLD-8.2) are the new BSP's too.
-- **BRIDGE-4.16** **Withdrawn** 2026-11-15: it gave a model to each entity of `models` in an
-  edict as BRIDGE-4.13 finds it, which needs the edict to hold the lump's classname, so a brush
-  entity whose spawn function renames it, as LibreQuake's `func_door` names itself `door`, was
-  not found and the swap refused it; replaced by BRIDGE-4.18.
-- **BRIDGE-4.17** A host that draws (a window, or `--headless` with a GPU device) answers
-  `map/swap` once it has made the new BSP's mesh, before its next frame: its faces, lightmaps
-  and `.lit` beside it, and the brush entities' models by their new `modelindex`. A build it
-  cannot draw is answered with `-32603` (internal error) and the reason, and nothing changes;
-  one it draws is swapped in, answered, and drawn from then on. A host that draws nothing
-  swaps at once. The editor matches its
-  map's entities to the new BSP by place, not by `*n`: a brush entity's `*n` is its place among
-  the map's brush entities, so deleting one renumbers those after it, and an entity the
-  editor removed or added has already left or entered the game (BRIDGE-4.13), so the game
-  follows the map.
-- **BRIDGE-4.18** Each entity of `models` whose edict is still the one its spawn left in use,
-  with the `freetime` it had then (BRIDGE-4.13), whatever classname it holds now, takes its
-  `model`'s bounds as its `mins`, `maxs` and `size`, as `setmodel` sets them, and, when it
-  shows a model, `modelindex` not 0, its `model` field that name and its `modelindex` that
-  name's place in the precache list. A spawn function may rename its entity, as LibreQuake's
-  `func_door` names itself `door` (`doors.qc`), and one may set a model and then show none, as
-  id 1.01's `InitTrigger` (`subs.qc`) does for a trigger: `setmodel`, then `modelindex` 0 and
-  `model` "", so a trigger keeps showing nothing and touches where its brush now is. An entity in no edict is passed over. Then every edict in use but the world is
-  linked again (`SV_LinkEdict` without touching, WORLD-6), in edict order, since the new
-  collision starts with none linked; an edict with no solid stays unlinked as before. The result
-  is `swapped`, the number of edicts given a model.
-- **BRIDGE-4.19** `player/spawn_at` takes `room`: `exact`, or no `room`, puts the player at
-  `origin` as a teleporter would (BRIDGE-4.9); `find` puts it where its box is in nothing solid,
-  the world's or an entity's, as `SV_TestEntityPosition` finds it (WORLD-7.6): at `origin`, else
-  at the nearest height a whole unit at a time up to 64 above or below it, above before below at
-  each distance, and when no height tried is free it is answered with `-32602` (invalid params)
-  and the player stays where it was. The result's `origin` is where the player was put. `find` is
-  not id's: a teleporter's `setorigin` checks nothing, and `SV_CheckStuck` then moves a player in
-  solid back to its `oldorigin` (PHYS-8.7), the last place it was free, so a player put beside a
-  button was found at the map's start.
-- **BRIDGE-4.20** Paused by a run error (BRIDGE-3.3), `inspect` with `stack` answers the stack
-  of the run that failed, the one its `qc/error` carried, and `evaluate` reads in that stack's
-  frames, as at a stop; the next server frame that runs forgets it.
+  `sv.state` `ss_loading`). So a map entity added in the editor reaches the running game with no
+  recompile (MAP-12) and behaves as one loaded with the map. Its precaches work. A think it sets
+  runs on the next frames, linking it by `target` to entities spawned before or after it. A precache
+  of a model or sound the map has not precached is answered with `-32602` (invalid params). The
+  edict is freed and the precache lists are left as they were. The client read the lists when it
+  joined, so a new name waits for the map to load again. A deliberate divergence: id's
+  `PF_precache_model` stops any precache once the server is active ("Precache can only be done in
+  spawn functions"), which would refuse nearly every entity.
+- **BRIDGE-4.13** `entity/spawn`, `entity/edit` and `entity/remove` take `map_entity`, so the
+  editor's edits reach the running game (MAP-12). It is an entity's place in the map editor's list
+  of the map's entities, counted from 0, the world. `entity/edit` and `entity/remove` take it in
+  place of `edict`. A `map_entity` that is not a whole number from 0 is answered with `-32602`
+  (invalid params). The host keeps, for each entity of the lump it loaded, its classname and the
+  edict its spawn left in use with that edict's `freetime`. It keeps no edict for an entity
+  inhibited (EDICT-8.4), classless (EDICT-8.5) or freed by its own spawn function. An edict a later
+  entity of the lump took is that one's. `map/loaded` gives the classnames in order as `classnames`,
+  for the editor to check its own list against. An entity is in its edict while the edict is in use
+  with the `freetime` it had then and holds its classname. These are in none:
+  - one freed since (EDICT-7.1), even with its edict reused, which keeps its `freetime` (EDICT-6.5);
+  - one whose edict a helper took.
+
+  `entity/spawn` with `map_entity` puts the new edict at that place with the spawn's classname, the
+  entities from it on moving one later. When the spawn is refused or fails, no edict is put there.
+  `entity/remove` with `map_entity` takes the entity out of the list, the later ones moving one
+  earlier. It frees the entity's edict when it is in one, and answers `{}` when it is in none.
+  `entity/edit` of an entity in no edict is answered with `-32004` (no such edict). A saved game
+  loaded starts the list empty. Not id's: the engine keeps no entity's place in the lump.
+- **BRIDGE-4.14** `map/swap` reads its `bsp`, a host path when absolute and otherwise a name on the
+  game's search path, and takes `models`, a list of `map_entity` (BRIDGE-4.13) and `model`, the
+  brush model `*n` that entity has in the new BSP. It is answered with `-32602` (invalid params),
+  and nothing changes, in these cases:
+  - The BSP does not load.
+  - A `model` is not `*n` with `n` from 1 to the new BSP's last brush model.
+  - A `model` is not in the map's model precache list. The client read that list when it joined, so
+    a brush entity added since the map loaded waits for the map to load again (BRIDGE-4.12).
+
+  It is answered the same when an edict in use shows, by its `modelindex`, a brush model `*n` that
+  `models` does not place. That edict is not one of the map's entities, and its `*n` may be another
+  brush in the new build. So the map is loaded again instead. While a frame is stopped at a
+  statement it is answered with `-32008` (stopped in frame), as `reload` is (BRIDGE-4.7). It runs
+  between two server frames. Not id's: the engine has no command that changes a running map's BSP.
+- **BRIDGE-4.15** The swap keeps every edict, field and global as it is, runs no QuakeC and sends no
+  message to the player. The player stays where they stand and keeps their health, items and view.
+  Each entity keeps its think, its velocity and its state. In their place it makes the world's
+  collision from the new BSP as `SV_ClearWorld` does at a map's load (WORLD-5.1). The world is model
+  index 1. Each brush model `*n` is at its place in the model precache list, where the map's load
+  put it. A brush model the list does not have takes no index, so the models precached after the
+  map's keep theirs. Each other BSP the map precached (an item's `maps/b_bh25.bsp`) keeps its hulls
+  at its own index. The PVS and the brush models' bounds `setmodel` reads (WORLD-8.2) are the new
+  BSP's too.
+- **BRIDGE-4.16** **Withdrawn** 2026-11-15: it gave a model to each entity of `models` in an edict
+  as BRIDGE-4.13 finds it, which needs the edict to hold the lump's classname. LibreQuake's
+  `func_door` names itself `door`. So a brush entity whose spawn function renames it, as that one's
+  does, was not found and the swap refused it. Replaced by BRIDGE-4.18.
+- **BRIDGE-4.17** A host that draws (a window, or `--headless` with a GPU device) answers `map/swap`
+  once it has made the new BSP's mesh, before its next frame. The mesh is its faces, the lightmaps
+  and `.lit` beside it, and the brush entities' models by their new `modelindex`. A build it cannot
+  draw is answered with `-32603` (internal error) and the reason, and nothing changes; one it draws
+  is swapped in, answered, and drawn from then on. A host that draws nothing swaps at once. The
+  editor matches its map's entities to the new BSP by place, not by `*n`. A brush entity's `*n` is
+  its place among the map's brush entities, so deleting one renumbers those after it. An entity the
+  editor removed or added has already left or entered the game (BRIDGE-4.13). So the game follows
+  the map.
+- **BRIDGE-4.18** This is for each entity of `models` whose edict is still the one its spawn left in
+  use, with the `freetime` it had then (BRIDGE-4.13), whatever classname it holds now. It takes its
+  `model`'s bounds as its `mins`, `maxs` and `size`, as `setmodel` sets them. When it shows a model
+  (`modelindex` not 0), its `model` field takes that name and its `modelindex` that name's place in
+  the precache list. A spawn function may rename its entity, as LibreQuake's `func_door` names
+  itself `door` (`doors.qc`), and one may set a model and then show none, as id 1.01's `InitTrigger`
+  (`subs.qc`) does for a trigger: `setmodel`, then `modelindex` 0 and `model` "", so a trigger keeps
+  showing nothing and touches where its brush now is. An entity in no edict is passed over. Then
+  every edict in use but the world is linked again (`SV_LinkEdict` without touching, WORLD-6), in
+  edict order, since the new collision starts with none linked; an edict with no solid stays
+  unlinked as before. The result is `swapped`, the number of edicts given a model.
+- **BRIDGE-4.19** `player/spawn_at` takes `room`: The values are:
+  - `exact`, or no `room`, puts the player at `origin` as a teleporter would (BRIDGE-4.9).
+  - `find` puts it where its box is in nothing solid, the world's or an entity's, as
+    `SV_TestEntityPosition` finds it (WORLD-7.6). It tries `origin` first. Then it tries each height
+    a whole unit at a time up to 64 above or below it, above before below at each distance. When no
+    height tried is free it is answered with `-32602` (invalid params) and the player stays where it
+    was.
+
+  The result's `origin` is where the player was put. `find` is not id's. A teleporter's `setorigin`
+  checks nothing, and `SV_CheckStuck` then moves a player in solid back to its `oldorigin`
+  (PHYS-8.7), the last place it was free. So a player put beside a button was found at the map's
+  start.
+- **BRIDGE-4.20** Paused by a run error (BRIDGE-3.3), `inspect` with `stack` answers the stack of
+  the run that failed, the one its `qc/error` carried. `evaluate` reads in that stack's frames, as
+  at a stop. The next server frame that runs forgets it.
 
 ## BRIDGE-5 Values
 
@@ -363,14 +371,22 @@ A command is a request from the client, answered with a result on success or an 
 
 ### Behaviour
 
-- **BRIDGE-5.1** A QuakeC value is an object with its `type`, one of `float`, `vector`,
-  `string`, `entity`, `field`, `function` and `void`, and its `value`: a number for a float,
-  an array of three numbers for a vector, a string, an edict number for an entity, a field's
-  name for a field, a function's name for a function, and nothing for `void`
-  (`bridge-schema/value.json`).
-- **BRIDGE-5.2** An edict is its number, 0 the world; a time is seconds as a number; a vector
-  is `[x, y, z]`; an engine stack frame names the engine function and is marked `engine`;
-  a key-value is the two strings as a map entity holds them.
+- **BRIDGE-5.1** A QuakeC value is an object with its `type`, one of `float`, `vector`, `string`,
+  `entity`, `field`, `function` and `void`, and its `value` (`bridge-schema/value.json`). The
+  `value` is:
+  - a number for a float;
+  - an array of three numbers for a vector;
+  - a string for a string;
+  - an edict number for an entity;
+  - a field's name for a field;
+  - a function's name for a function;
+  - nothing for `void`.
+- **BRIDGE-5.2** The other values are:
+  - An edict is its number, 0 the world.
+  - A time is seconds as a number.
+  - A vector is `[x, y, z]`.
+  - An engine stack frame names the engine function and is marked `engine`.
+  - A key-value is the two strings as a map entity holds them.
 
 ## BRIDGE-6 Compatibility
 
@@ -384,9 +400,11 @@ A command is a request from the client, answered with a result on success or an 
 - **BRIDGE-6.2** A notification whose method a receiver does not know is ignored; a request
   whose method the host does not know is answered with `-32601` (method not found).
 - **BRIDGE-6.3** A change that adds an optional member, a new event or a new capability-flagged
-  command raises the `minor` version; a change that removes or renames a member, method or
-  capability, makes an optional member required, or changes a member's type or meaning
-  raises the `major` version and withdraws the statements it changes.
+  command raises the `minor` version. These changes raise the `major` version, and withdraw the
+  statements they change:
+  - one that removes or renames a member, method or capability;
+  - one that makes an optional member required;
+  - one that changes a member's type or meaning.
 - **BRIDGE-6.4** A new command is capability-flagged from the version that adds it; a flag is
   removed only by a `major` change.
 

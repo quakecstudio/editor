@@ -889,8 +889,8 @@ impl<C: HasWorkbench + 'static> Command<C> for MapFire {
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Fires an entity of the open map as the game would, its use or \
-        its touch run in the simulation with the project's program, and answers what the \
-        QuakeC did about it in order: each use, touch and think the firing reached, each entity \
+        its touch run in the simulation with the project's program. It answers what the QuakeC did \
+        about it in order. That is each use, touch and think the firing reached, each entity \
         looked up by its targetname, removed or spawned, each centerprint and sound, and the \
         fields written. Changes nothing: not the map, not a game that is playing it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
@@ -914,12 +914,12 @@ struct MapLogicIssues;
 impl<C: HasWorkbench + 'static> Command<C> for MapLogicIssues {
     const ID: &'static str = MAP_LOGIC_ISSUES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Fires every entity of the open map that has targets, each in \
-        a copy of the spawned map, and lists what only running shows: a target with no use \
-        function, a chain that removes what it then fires, a chain that comes back to the same \
-        entity or stops the game, and an entity that fires its targets only at a firing the map \
-        cannot reach, such as a counter with too high a count. The issues join map.issues until \
-        the map or the code changes.";
+    const SUMMARY: &'static str = "Fires every entity of the open map that has targets, each in a \
+        copy of the spawned map, and lists what only running shows. That is a target with no use \
+        function, a chain that removes what it then fires, and a chain that comes back to the same \
+        entity or stops the game. It is also an entity that fires its targets only at a firing the \
+        map cannot reach, such as a counter with too high a count. The issues join map.issues \
+        until the map or the code changes.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = LogicParams;
     type Output = LogicIssues;

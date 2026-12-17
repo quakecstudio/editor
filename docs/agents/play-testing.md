@@ -32,51 +32,62 @@ quakec-ide mcp <project> --write <scratch> --game <install>
   `deathmatch 0` and `map <name>` to the console (`console`) after it.
 - `console` with `+mlook` holds mouse look, so a pitch the agent turns to stays (VIEW-2.2).
 
-After `preview.play` the game runs in real time, as it does for a person who has not touched
-the keys yet, until the agent's first `game.act`, `game.goto` or `preview.pause`; `game.state`
-reads the game without stopping it. A round sends `preview.pause` before its first
-`game.state`. From then on the clock stops while the agent thinks: the game runs only the
-frames a call asks for, at 1/72 s each, so a round is as fast as the agent and the same calls
-give the same game.
+After `preview.play` the game runs in real time, as it does for a person who has not touched the
+keys yet, until the agent's first `game.act`, `game.goto` or `preview.pause`; `game.state` reads the
+game without stopping it. A round sends `preview.pause` before its first `game.state`. From then on
+the clock stops while the agent thinks. The game runs only the frames a call asks for, at 1/72 s
+each. So a round is as fast as the agent and the same calls give the same game.
 
 ## The calls
 
 | Call | What it does | What to read in the answer |
 | --- | --- | --- |
 | `game.state` with a `radius` | The state digest: the player, what the status bar shows, the entities the client was sent, and the `view` | `player` (alive, dead, intermission, loading), `bar` (with your own `weapons`), `scores`, `entities`, `view.places`, `view.surfaces`, `view.foes` |
-| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: `arrived`, `foe` (one no digest has listed yet), `sound` (a foe heard that the player does not see, whose sound no digest has told yet or that is now near), `damage`, `stuck`, `level_change`, `done`, `no_route`, `death` or `level_end`; and the digest after it |
+| `game.goto` with a `point` or an `edict` | Walks the player there along the bots' routes, holding its own buttons | `end`: one of these, and the digest after it:<br>- `arrived`;<br>- `foe` (one no digest has listed yet);<br>- `sound` (a foe heard that the player does not see, whose sound no digest has told yet or that is now near);<br>- `damage`;<br>- `stuck`;<br>- `level_change`;<br>- `done`;<br>- `no_route`;<br>- `death` or `level_end` |
 | `game.act` with `buttons`, `turn`, `impulse`, `frames` and `until` | Holds buttons, turns, fires, for some frames or until a condition holds | `end` (`done`, `death`, `level_end`, or the condition) and `met`; the digest |
 | `game.checkpoint`, `game.restore` | Keeps a copy of the game and puts it back | Used to retry a fight or a jump without dying for good |
 
-`game.act` holds the buttons it is given and lets go the rest, but a call with no `buttons`
-keeps those held before: after an act that held `attack`, one that only sends an `impulse`
-goes on firing, and the weapon changes once the gun stops. Send `"buttons": []` to let go.
+`game.act` holds the buttons it is given and lets go the rest. But a call with no `buttons` keeps
+those held before. So after an act that held `attack`, one that only sends an `impulse` goes on
+firing. Then the weapon changes once the gun stops. Send `"buttons": []` to let go.
 
-Besides the player, the digest says what the player read on the screen since the last digest
-(`heard`: centre prints such as a locked door's message or a level's hint, and console
-prints), the hits taken since then and where each came from (`hurt`, null when the game no longer knew), the sounds the player
-heard start since then (`sounds`: the edict each came from, where, and how loud it was on the
-`left` and the `right`, so a monster that wakes or walks behind the player is turned to before it
-strikes), and each entity's `frame`, which a pressed button sets to 1. An entity that takes damage, as a foe, has `shot` and
-`aim` too.
+Besides the player, the digest says:
 
-The `view` (AGPLAY-5) is what the player sees from its eye: `places` on the level's routes, one
-to each cube of 128 units, each `visited` or not; `surfaces` of teleport, lava, slime and water;
-and `foes` in sight, each with its place, `shot` and `aim`. `shot` is `blocked` when a ledge or
-a body is in the way of the gun, which fires from 16 units above the player's origin, below the
-eye at 22, so a foe seen over a ledge is not hit until the player moves. `aim` is the
-`turn` `to` that points the gun at its middle: the move carries angles in steps (1.4 degrees in
-Quake), so aiming along the line from the eye lands low; turn to `aim` instead. A turn holds its
-pitch until the player walks forward again. It is `null` while the routes are made, which takes a while on a large
+- what the player read on the screen since the last digest (`heard`): centre prints, such as a
+  locked door's message or a level's hint, and console prints;
+- the hits taken since then and where each came from (`hurt`, null when the game no longer knew);
+- the sounds the player heard start since then (`sounds`): the edict each came from, where, and how
+  loud it was on the `left` and the `right`. So a monster that wakes or walks behind the player is
+  turned to before it strikes;
+- each entity's `frame`, which a pressed button sets to 1.
+
+An entity that takes damage, as a foe, has `shot` and `aim` too.
+
+The `view` (AGPLAY-5) is what the player sees from its eye: `places` on the level's routes, one to
+each cube of 128 units, each `visited` or not; `surfaces` of teleport, lava, slime and water; and
+`foes` in sight, each with its place, `shot` and `aim`. `shot` is `blocked` when a ledge or a body
+is in the way of the gun. The gun fires from 16 units above the player's origin, below the eye at
+22. So a foe seen over a ledge is not hit until the player moves. `aim` is the `turn` `to` that
+points the gun at its middle: the move carries angles in steps (1.4 degrees in Quake), so aiming
+along the line from the eye lands low; turn to `aim` instead. A turn holds its pitch until the
+player walks forward again. It is `null` while the routes are made, which takes a while on a large
 level the first time; `game.state` waits for them.
 
 ## How an agent plays
 
-The agent decides every move itself, as a player would: it fights, takes weapons, health,
-armour and ammunition, changes weapon, backs off or hides when hurt, presses buttons, shoots
-what looks shootable, opens doors, finds keys and the doors they open, rides lifts and finds
-the exit. Nothing plays the game for it; `game.goto` only walks a route, as a player's legs
-do.
+The agent decides every move itself, as a player would:
+
+- fights;
+- takes weapons, health, armour and ammunition;
+- changes weapon;
+- backs off or hides when hurt;
+- presses buttons;
+- shoots what looks shootable;
+- opens doors;
+- finds keys and the doors they open;
+- rides lifts and finds the exit.
+
+Nothing plays the game for it; `game.goto` only walks a route, as a player's legs do.
 
 What it may know is what the player knows:
 
@@ -99,8 +110,17 @@ many times it went back, and after what.
 
 ## What a round records
 
-Each run goes in [`docs/play-tests/`](../play-tests/), one file a round, named by its date. For
-each level: the game and engine settings, the project and the commit, the map, how it ended
-(exit reached alive, died, gave up), the calls and frames it took, the times it went back to a
-checkpoint and why, the kills, items and secrets the intermission showed, and what went wrong
-on the way. Rounds are run by an agent in a session, not in CI. A bug found is filed through `plan/` (`/plan-change`), and the run names it.
+Each run goes in [`docs/play-tests/`](../play-tests/), one file a round, named by its date. For each
+level:
+
+- the game and engine settings;
+- the project and the commit;
+- the map;
+- how it ended (exit reached alive, died, gave up);
+- the calls and frames it took;
+- the times it went back to a checkpoint and why;
+- the kills, items and secrets the intermission showed;
+- what went wrong on the way.
+
+Rounds are run by an agent in a session, not in CI. A bug found is filed through `plan/`
+(`/plan-change`), and the run names it.

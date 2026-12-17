@@ -249,13 +249,13 @@ impl<C: HasMap + 'static> Command<C> for MapSummarise {
     const ID: &'static str = MAP_SUMMARY;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::Maps)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "A map in short, to review it or compare it with others: the \
-        box around its brushes, its brush and entity counts, its entities counted by classname \
-        (monsters, lights, items, triggers), its textures counted by face, and its world's \
-        keys. The open map, or with a path a .map file read from the disk without opening \
-        it; with `most_textures`, only that many textures of the count it gives, which keeps \
-        it short when many maps are read. map.list_entities lists each entity; this counts them \
-        as the file has them, and map.balance counts what the game spawns on each skill.";
+    const SUMMARY: &'static str = "A map in short, to review it or compare it with others: the box \
+        around its brushes, its brush and entity counts, its entities counted by classname \
+        (monsters, lights, items, triggers), its textures counted by face, and its world's keys. \
+        It reads the open map, or with a path a .map file from the disk without opening it. With \
+        `most_textures` it lists only that many textures of the count it gives, which keeps it \
+        short when many maps are read. map.list_entities lists each entity. This counts them as \
+        the file has them, and map.balance counts what the game spawns on each skill.";
     type Params = SummaryParams;
     type Output = MapSummary;
     type Error = MapEditError;

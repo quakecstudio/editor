@@ -157,9 +157,12 @@ have only one (`Copyright (C) 2022 A. Drexler` in Ironwail's `steam.c`).
 | A. Porting upstreams under ADR-0017's clean-port policy (chosen) | The three get rows in `docs/porting.md`, and P3-22 and the preview host's ports (P3-24, P3-26, P3-27) may cite their functions where the host follows them, chiefly the rerelease's engine behaviour, which has no id source. `cargo xtask licenses` accepts their `Ported from` headers. id's engine stays the oracle |
 | B. Keep them for description and facts only | The host ports only id's code. The rerelease's engine behaviour is described from QuakeSpasm and written fresh, as `qs-bsp` was under ADR-0012, and L-13's adopted improvements are rewritten from descriptions rather than ported |
 
-B was not chosen: the three engines are GPL-2.0-or-later, as id's code is, so describing their
-code instead of porting it adds work without a licence reason, and it leaves the rerelease's
-behaviour, which ADR-0004 already makes QuakeSpasm the reference for, without a citable source.
+B was not chosen for two reasons:
+
+- The three engines are GPL-2.0-or-later, as id's code is. Describing their code instead of porting
+  it adds work without a licence reason.
+- ADR-0004 already makes QuakeSpasm the reference for the rerelease's behaviour. B leaves that
+  behaviour without a citable source.
 
 ## Decision
 
@@ -182,10 +185,12 @@ So:
   may not.
 - A file ported from one of them keeps every `Copyright` line of the header of each upstream
   file it ports, in that file's order, above ours.
-- The port follows ADR-0017's clean-port policy: port the behaviour, not the structure; the
-  upstream's source is the authority, read and cited function by function; the Rust is written
-  fresh inside the preview host's own design, with no globals, no transliterated control flow
-  and CONV-17 throughout; the oracle differential stays as the proof.
+- The port follows ADR-0017's clean-port policy:
+  - Port the behaviour, not the structure.
+  - The upstream's source is the authority, read and cited function by function.
+  - The Rust is written fresh inside the preview host's own design, with no globals, no
+    transliterated control flow and CONV-17 throughout.
+  - The oracle differential stays as the proof.
 - id's engine stays the oracle ([ADR-0005](0005-default-preview-target.md) is unchanged). These
   are porting sources, not oracles, and none of them is built or run in CI. Where the host
   follows one of them instead of id's code, the difference is a spec statement with its reason
@@ -207,10 +212,10 @@ Carried by this ADR's pull request (`Closes #448`):
   lines its files carry, and says how a port from them keeps its upstream file's lines.
   `.claude/rules/porting.md` summarises it.
 - `cargo xtask licenses` rule H4 reads every copyright line a row lists. A header citing one of
-  these upstreams must carry at least one of that row's lines, the first upstream's opening
-  its `Copyright` lines, above ours and in the order of the `Ported from` lines; the other lines its upstream file carries are kept by the porter and
-  checked in review, since the check does not fetch upstream files. A row with one line, such
-  as id's or FTEQW's, works as before.
+  these upstreams must carry at least one of that row's lines. The first upstream's line opens the
+  `Copyright` lines, which stand above ours and in the order of the `Ported from` lines. The porter
+  keeps the other lines the upstream file carries, and review checks them, since the check does not
+  fetch upstream files. A row with one line, such as id's or FTEQW's, works as before.
 - In `plan/`, P3-30's deliverable names this file, P3-22 may cite the three engines' functions,
   and L-13's adopted changes are ported from them under this decision.
 

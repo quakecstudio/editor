@@ -218,18 +218,17 @@ Xonotic: `common/notifications/all.qc`, `Local_Notification(..., ...count)`;
   `void nbva(float a, string...count)` and expects "You gave me 3 additional parameters", and
   `...(0, string)` gives "Hello": the count excludes the named parameters, and index 0 is the
   first variadic argument.
-- **GMQ-13.3** A call of a variadic function that is not a builtin stores the count of its
-  arguments to the float global `reserved:va_count` before the call (`if ((fun->m_flags &
-  AST_FLAG_VARIADIC) && !(funval->m_hasvalue && funval->m_constval.vfunc->m_builtin)) {
-  call->m_va_count = parser->m_fold.constgen_float((qcfloat_t)paramcount, false); }` in
-  `parser_close_call`; `ir_block_create_store_op(..., INSTR_STORE_F, builder->get_va_count(),
-  va_count)` in `ast_call::codegen`), and a function that names its count begins by
-  subtracting its fixed parameters' number from it into the count (`ast_function::generateFunction`:
+- **GMQ-13.3** A call of a variadic function that is not a builtin stores the count of its arguments
+  to the float global `reserved:va_count` before the call (`if ((fun->m_flags & AST_FLAG_VARIADIC)
+  && !(funval->m_hasvalue && funval->m_constval.vfunc->m_builtin)) { call->m_va_count =
+  parser->m_fold.constgen_float((qcfloat_t)paramcount, false); }` in `parser_close_call`;
+  `ir_block_create_store_op(..., INSTR_STORE_F, builder->get_va_count(), va_count)` in
+  `ast_call::codegen`). A function that names its count begins by subtracting its fixed parameters'
+  number from it into the count (`ast_function::generateFunction`:
   `ir_block_create_binop(m_curblock, m_context, makeLabel("va_count"), INSTR_SUB_F,
-  ir->get_va_count(), fixed)` and `INSTR_STORE_F` to it). Only a function that names its count
-  reads the global, so our compiler stores it, as FTEQCC does, only for the calls of such a
-  function, as `__va_count`, after the arguments (FTEF-32.35): the count each function reads is
-  the same.
+  ir->get_va_count(), fixed)` and `INSTR_STORE_F` to it). Only a function that names its count reads
+  the global, so our compiler stores it, as FTEQCC does, only for the calls of such a function, as
+  `__va_count`, after the arguments (FTEF-32.35): the count each function reads is the same.
 
 ## GMQ-14 Short-circuit logic
 
@@ -350,18 +349,20 @@ operator. Xonotic: `lib/compiler.qh` defines `QCC_SUPPORT_POW`.
   `tests/goto.qc`: `goto (x == y) ? label_1 : label_2;` goes to `label_2` while `x` is 1 and `y`
   is 2.
 - **GMQ-19.3** A computed `goto` is `goto` before a `(`: `parse_goto` reads an expression in which a
-  name may be a label (`parse_expression(parser, false, true)`, `with_labels`), and
-  `parse_goto_computed` makes of it a `goto` of a label, or of a ternary an `if` of its
-  condition whose two arms are each computed `goto`s again (`return new
-  ast_ifthen(parser_ctx(parser), cond, on_true, on_false);`); parentheses are passed through.
-  A label is found only once read (`var = parser_find_label(parser, parser_tokval(parser));`,
-  the labels the function has read so far), so a label after the `goto` is "unexpected
-  identifier: NAME" and then "invalid goto expression", as is an expression that is neither a
-  label nor a ternary of them (`goto (x + 1);`). A constant condition takes the one arm, as an
-  `if`'s does. Source: `parser.cpp`, `parse_goto`, `parse_goto_computed` and
+  name may be a label (`parse_expression(parser, false, true)`, `with_labels`).
+  `parse_goto_computed` makes of it one of two things:
+  - of a label, a `goto`;
+  - of a ternary, an `if` of its condition whose two arms are each computed `goto`s again (`return
+    new ast_ifthen(parser_ctx(parser), cond, on_true, on_false);`).
+
+  Parentheses are passed through. A label is found only once read (`var = parser_find_label(parser,
+  parser_tokval(parser));`, the labels the function has read so far). So a label after the `goto` is
+  "unexpected identifier: NAME" and then "invalid goto expression". So is an expression that is
+  neither a label nor a ternary of them (`goto (x + 1);`). A constant condition takes the one arm,
+  as an `if`'s does. Source: `parser.cpp`, `parse_goto`, `parse_goto_computed` and
   `parse_sya_operand`, at the commit above; the pinned GMQCC prints those errors for `goto (x) ?
-  later : later; :later;` and `goto (x + 1);`, and runs `goto (x == 1) ? a1 : (x == 2) ? a2 :
-  a3;` to `a2` with `x` 2 (2026-12-09).
+  later : later; :later;` and `goto (x + 1);`, and runs `goto (x == 1) ? a1 : (x == 2) ? a2 : a3;`
+  to `a2` with `x` 2 (2026-12-09).
 
 ## GMQ-20 The corpus inventory
 
@@ -402,35 +403,35 @@ this should already be stringized").
   is written as it is. Xonotic is never built that way, and `lib/deglobalization.qh` relies on the
   C behaviour in 165 places.
 - **GMQ-21.2** Under this dialect, `__VA_OPT__(x)` in a variadic macro's body is `x`, its own
-  `__VA_ARGS__` written, when the variadic arguments are given and hold a token, white space and
-  comments being none, and nothing otherwise, as the C preprocessor Xonotic runs first writes it: `O(1)` and `O(1, )` of `#define
-  O(a, ...) f(a __VA_OPT__(, g(__VA_ARGS__)))` are `f(1)`, `O(1, 2)` is `f(1, g(2))`. GMQCC's own
-  preprocessor has no `__VA_OPT__`, a deliberate divergence from it as in GMQ-21.1; Xonotic's
-  `server/compat/quake3.qh` writes `__VA_OPT__(this.count *= (__VA_ARGS__);)`.
+  `__VA_ARGS__` written, when the variadic arguments are given and hold a token. White space and
+  comments are no tokens. Otherwise it is nothing. This is as the C preprocessor Xonotic runs first
+  writes it: `O(1)` and `O(1, )` of `#define O(a, ...) f(a __VA_OPT__(, g(__VA_ARGS__)))` are
+  `f(1)`, `O(1, 2)` is `f(1, g(2))`. GMQCC's own preprocessor has no `__VA_OPT__`, a deliberate
+  divergence from it as in GMQ-21.1; Xonotic's `server/compat/quake3.qh` writes
+  `__VA_OPT__(this.count *= (__VA_ARGS__);)`.
 - **GMQ-21.3** Under this dialect, an expansion whose text ends with the name of a function-like
-  macro takes the parenthesised group that follows the use, as the C preprocessor Xonotic runs
-  first rescans an expansion together with the text after it. `ORDERED(F)(a, b)` of `#define
-  ORDERED(F) F##_UNORDERED` calls `F_UNORDERED(a, b)`, and `LATE(3)` of `#define LATE G` calls
-  `G(3)`. Xonotic's `lib/iter.qh` writes `#define FOREACH_ENTITY_CLASS(class, cond, body)
-  ORDERED(FOREACH_ENTITY_CLASS)(class, cond, body)`. GMQCC's own preprocessor reads an
-  expansion's output as a string of its own (`lex_open_string(ftepp->output_string, ...)`), so
-  this is a deliberate divergence from it as in GMQ-21.1. The group is the one in the text the use
-  stands in, past the strings and comments in it; when that text ends after the use, as an
-  expansion's does, the group is the one that follows in the text below it, another expansion's or
-  the file's, so `#define W ORDERED(F)` and `W(1, 2)` call `F_U(1, 2)` too. FTEQCC finds a
-  function-like macro's `(` only in the text it stands in (FTEF-14.22).
-- **GMQ-21.4** Under this dialect a directive at the start of a line inside a macro call's
-  arguments is run as it would be outside the call, and the argument is its text around the
-  directive and what the directive skips, the line break before the directive kept. Xonotic's
-  `common/items/item/health.qh` writes `ATTRIB(HealthSmall, m_icon, string, // ...` with `#ifdef
-  CSQC`, `#else` and `#endif` among its last argument's lines. C leaves this undefined (C11, N1570
-  6.10.3p11: "If there are sequences of preprocessing tokens within the list of arguments that
-  would otherwise act as preprocessing directives, the behavior is undefined."), and the C
-  preprocessor Xonotic runs first defines it: "GNU CPP processes arbitrary directives within
-  macro arguments in exactly the same way as it would have processed the directive were the
-  function-like macro invocation not present" (the GCC manual, Directives Within Macro
-  Arguments, fetched 2026-11-16). FTEQCC runs a directive only in the white space after the `(`
-  or a `,` (FTEF-14.45).
+  macro takes the parenthesised group that follows the use, as the C preprocessor Xonotic runs first
+  rescans an expansion together with the text after it. `ORDERED(F)(a, b)` of `#define ORDERED(F)
+  F##_UNORDERED` calls `F_UNORDERED(a, b)`, and `LATE(3)` of `#define LATE G` calls `G(3)`.
+  Xonotic's `lib/iter.qh` writes `#define FOREACH_ENTITY_CLASS(class, cond, body)
+  ORDERED(FOREACH_ENTITY_CLASS)(class, cond, body)`. GMQCC's own preprocessor reads an expansion's
+  output as a string of its own (`lex_open_string(ftepp->output_string, ...)`), so this is a
+  deliberate divergence from it as in GMQ-21.1. The group is the one in the text the use stands in,
+  past the strings and comments in it. That text may end after the use, as an expansion's does. The
+  group is then the one that follows in the text below it, another expansion's or the file's. So
+  `#define W ORDERED(F)` and `W(1, 2)` call `F_U(1, 2)` too. FTEQCC finds a function-like macro's
+  `(` only in the text it stands in (FTEF-14.22).
+- **GMQ-21.4** Under this dialect a directive at the start of a line inside a macro call's arguments
+  is run as it would be outside the call. The argument is its text around the directive and what the
+  directive skips, the line break before the directive kept. Xonotic's `common/items/item/health.qh`
+  writes `ATTRIB(HealthSmall, m_icon, string, // ...` with `#ifdef CSQC`, `#else` and `#endif` among
+  its last argument's lines. C leaves this undefined (C11, N1570 6.10.3p11: "If there are sequences
+  of preprocessing tokens within the list of arguments that would otherwise act as preprocessing
+  directives, the behavior is undefined."), and the C preprocessor Xonotic runs first defines it:
+  "GNU CPP processes arbitrary directives within macro arguments in exactly the same way as it would
+  have processed the directive were the function-like macro invocation not present" (the GCC manual,
+  Directives Within Macro Arguments, fetched 2026-11-16). FTEQCC runs a directive only in the white
+  space after the `(` or a `,` (FTEF-14.45).
 - **GMQ-21.5** Under this dialect a `#define`'s parameter list continued across lines by a `\`
   before each line break names its parameters as written across the lines: `#define R(x, y, \`
   then ` z, ...) z` has the parameters `x`, `y` and `z`. The C preprocessor Xonotic runs first
@@ -442,19 +443,19 @@ this should already be stringized").
   (`QCC_PR_PreProcessor_Define` passes over only `qcc_iswhitesameline` bytes before a
   parameter), so its `z` is never replaced.
 - **GMQ-21.6** Under this dialect each argument of a function-like macro's use is macro-expanded
-  alone before it replaces its parameter, unless the parameter is beside `##` or after `#`:
-  "Before being substituted, each argument's preprocessing tokens are completely macro replaced
-  as if they formed the rest of the preprocessing file; no other preprocessing tokens are
-  available." (C11, N1570 6.10.3.1). So `P2(P2(x,y),z)` of `#define C2(a,b) a##b` and `#define
-  P2(a,b) C2(a,b)` is `xyz`, where FTEQCC, which writes an argument as it is (FTEF-14.20), gives
-  `xy z`. Xonotic's `lib/p99.qh` `P99_IS_EMPTY` and `P99_PASTE5`, which `MUTATOR_CALLHOOK` and
-  `OVERLOAD` use, depend on it. The expanded argument's tokens are its text, a space between two
-  that do not touch. Only an argument whose parameter the body names beside no `#` or `##`,
-  and that names a macro or a built-in constant, is expanded, so `S(G(1))` of `#define S(x) #x`
-  reports nothing of `G`'s use. A deliberate divergence: the model keeps FTEQCC's rule that a
-  macro is not expanded while its own expansion is open (FTEF-14.17), not C's mark on each token
-  its expansion made, so a macro that names itself through an argument, `#define A F(A)` with
-  `#define F(x) [x]`, expands again until FTEQCC's open-chunk limit, where C gives `[A]`.
+  alone before it replaces its parameter, unless the parameter is beside `##` or after `#`: "Before
+  being substituted, each argument's preprocessing tokens are completely macro replaced as if they
+  formed the rest of the preprocessing file; no other preprocessing tokens are available." (C11,
+  N1570 6.10.3.1). So `P2(P2(x,y),z)` of `#define C2(a,b) a##b` and `#define P2(a,b) C2(a,b)` is
+  `xyz`, where FTEQCC, which writes an argument as it is (FTEF-14.20), gives `xy z`. Xonotic's
+  `lib/p99.qh` `P99_IS_EMPTY` and `P99_PASTE5`, which `MUTATOR_CALLHOOK` and `OVERLOAD` use, depend
+  on it. The expanded argument's tokens are its text, a space between two that do not touch. Only an
+  argument whose parameter the body names beside no `#` or `##`, and that names a macro or a
+  built-in constant, is expanded, so `S(G(1))` of `#define S(x) #x` reports nothing of `G`'s use. A
+  deliberate divergence: the model keeps FTEQCC's rule that a macro is not expanded while its own
+  expansion is open (FTEF-14.17), not C's mark on each token its expansion made. So a macro that
+  names itself through an argument (`#define A F(A)` with `#define F(x) [x]`) expands again until
+  FTEQCC's open-chunk limit, where C gives `[A]`.
 - **GMQ-21.7** Under this dialect a comment inside a macro call's arguments is white space, so a
   `,` or `)` in it separates or ends nothing: `F(1, x // y, z` then ` w)` passes `x w` as `F`'s
   second argument. The C preprocessor replaces "Each comment ... by one space character" before
@@ -563,16 +564,29 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
 
 ### Behaviour
 
-- **GMQ-24.1** Under `-std=gmqcc` the operators are `c_operators` ("the standard decides which
-  set of operators to use": `if (OPTS_OPTION_U32(OPTION_STANDARD) == COMPILER_GMQCC) { operators
-  = c_operators; ...}`), not FTEQCC's `fte_operators`. Tightest first, with the table's
-  priorities: the postfix `++` and `--`, `.`, a call and `[` (17); the prefix `++` and `--`
-  (16); `**` and the prefix `!`, `~`, `+` and `-` (14); `*`, `/`, `%` and `><` (13); `+` and `-`
-  (12); `<<` and `>>` (11); `<`, `>`, `<=>`, `<=` and `>=` (10); `==` and `!=` (9); `&` (8); `^`
-  (7); `|` (6); `&&` (5); `||` (4); `?:` (3); `=` and the compound assignments (2); `,` (0). So
-  the bitwise operators bind more loosely than the comparisons, as in C, where FTEQCC's QuakeC
-  priorities put them with `*` (FTE-19.3), and `<=>` is a relational operator, where FTEQCC puts
-  it with `==` (FTEF-13.24).
+- **GMQ-24.1** Under `-std=gmqcc` the operators are `c_operators` ("the standard decides which set
+  of operators to use": `if (OPTS_OPTION_U32(OPTION_STANDARD) == COMPILER_GMQCC) { operators =
+  c_operators; ...}`), not FTEQCC's `fte_operators`. Tightest first, with the table's priorities:
+  - the postfix `++` and `--`, `.`, a call and `[` (17);
+  - the prefix `++` and `--` (16);
+  - `**` and the prefix `!`, `~`, `+` and `-` (14);
+  - `*`, `/`, `%` and `><` (13);
+  - `+` and `-` (12);
+  - `<<` and `>>` (11);
+  - `<`, `>`, `<=>`, `<=` and `>=` (10);
+  - `==` and `!=` (9);
+  - `&` (8);
+  - `^` (7);
+  - `|` (6);
+  - `&&` (5);
+  - `||` (4);
+  - `?:` (3);
+  - `=` and the compound assignments (2);
+  - `,` (0).
+
+  So the bitwise operators bind more loosely than the comparisons, as in C, where FTEQCC's QuakeC
+  priorities put them with `*` (FTE-19.3), and `<=>` is a relational operator, where FTEQCC puts it
+  with `==` (FTEF-13.24).
 - **GMQ-24.2** `**` is one token wherever it is written: `if (ch == '*' || ch == '/') { ...
   nextch = lex_getch(lex); if (nextch == '=' || nextch == '*') { lex_tokench(lex, nextch); }`.
   It is never `*` and a dereference, as FTEQCC reads it without its `ssp` flag (FTEF-12.12), and
@@ -728,11 +742,14 @@ commit above. `tests/length.qc` (options `-std=gmqcc`).
   enum is -1. The count `num` starts at 0. A value after `=` must be a constant, "constant value
   or expression expected", and the count goes on from it: `num = (var->m_constval.vfloat =
   asvalue->m_constval.vfloat) + 1;`. A `,` may end the list, and an empty list is allowed.
-- **GMQ-31.2** After `:` the word is the enum's attribute, not a base type: `flag` starts the
-  count at 1 (`num = 1;`) and doubles it before each name with no value, so the names are 2, 4,
-  8 and on; `reverse` numbers the names down to 0 once they are all read, `values[i]->
-  m_constval.vfloat = values.size() - i - 1;`, whatever value was written; any other word is
-  "invalid attribute `%s` for enumeration". The names are floats under every attribute.
+- **GMQ-31.2** After `:` the word is the enum's attribute, not a base type: The words do this:
+  - `flag` starts the count at 1 (`num = 1;`) and doubles it before each name with no value, so the
+    names are 2, 4, 8 and on.
+  - `reverse` numbers the names down to 0 once they are all read, `values[i]-> m_constval.vfloat =
+    values.size() - i - 1;`, whatever value was written.
+  - Any other word is "invalid attribute `%s` for enumeration".
+
+  The names are floats under every attribute.
 - **GMQ-31.3** A name already a field or a global (`parser_find_field`, then
   `parser_find_global`) is "value `%s` has already been declared here: %s:%i", with the file and
   line of the earlier one. FTEQCC makes each name anew (FTEF-17.10).
@@ -749,12 +766,13 @@ those standards. The pinned FTEQCC (`fte-team/fteqw` at
 
 - **GMQ-32.1** Under `-std=fteqcc` and `-std=qcc` GMQCC emulates FTEQCC and id's qcc, and the
   emulation is not exact. A module that names one of those standards is compiled under FTEQCC's
-  dialect or id's, so it prints what the real compiler's program prints. In GMQCC's tests
-  `correct-logic-1`, `correct-logic-1-s` and `correct-vs-short-1`, the pinned FTEQCC's program
-  takes a vector whose `x` is 0 as false in `&&`, `||` and `!` only by its `x` (`0, y -> 1 0 1 0
-  1`), where GMQCC's takes the whole vector; in `ternary-fte` it reads `a ? b : c` after a string
-  concatenation as FTEQCC binds it and prints `1 a=1` on lines of their own, where GMQCC's prints
-  `1 a=11 a=21 a=other0 `.
+  dialect or id's, so it prints what the real compiler's program prints. Two of GMQCC's tests differ
+  under the pinned FTEQCC:
+  - In `correct-logic-1`, `correct-logic-1-s` and `correct-vs-short-1`, its program takes a vector
+    whose `x` is 0 as false in `&&`, `||` and `!`, only by its `x` (`0, y -> 1 0 1 0 1`). GMQCC's
+    takes the whole vector.
+  - In `ternary-fte` it reads `a ? b : c` after a string concatenation as FTEQCC binds it and prints
+    `1 a=1` on lines of their own. GMQCC's prints `1 a=11 a=21 a=other0 `.
 - **GMQ-32.2** What the real compiler refuses is refused under its dialect though GMQCC's
   emulation accepts it. The pinned FTEQCC refuses `enum.qc` ("Unknown value \"__\""),
   `pmacros.qc` ("Unknown value \"gmqcc\"", as it defines no `__STD_FTEQCC__`), `pp_va_args.qc`
@@ -774,28 +792,33 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
 ### Behaviour
 
 - **GMQ-33.1** GMQCC builds each intrinsic the first time a program names it, as a function
-  `__builtin_NAME` of floats whose code is the AST its builder makes (`value->m_intrinsic =
-  true;`, `m_parser->functions.push_back(func)`), and every intrinsic that code calls with it.
-  The intrinsics are `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `acosh`, `asinh`,
-  `atanh`, `exp`, `exp2`, `expm1`, `mod`, `pow`, `fabs`, `log`, `log10`, `log2`, `logb`,
-  `lshift`, `rshift`, `epsilon`, `nan`, `inf` and `ln`. A call in an intrinsic's code
-  (`func_self(name, from)`) takes the program's global of that name when it is a function a
-  builtin number initialises (`it->m_builtin < 0`), then the intrinsic so named, then the one
-  whose alias it is. What each computes is its builder's code, not the comment above it:
-  `fabs` is `x <= 0 ? -x : x`; `epsilon` starts from 0 and halves it while `1 + eps * 2 != 1`,
-  so it returns 0; `inf` is `0 / 1`, so 0; `nan` is `0 / 0`; `mod` is `a - b * (sign *
-  floor(sign * (a / b)))`, `sign` -1 when `a / b < 0` and 1 else; `pow(b, e)` is 1 at `e == 0`,
-  `b` at `e == 1`, `1 / pow(b, -e)` below 0, `pow(b, e / 2)` squared from 1 up, and below 1 a
-  search halving between 0 and 1 by `sqrt` until `fabs(mid - e) > 0.00001` fails; `exp` sums
-  `(acc *= x / i)` from 1 for `i` from 1 below 200; `ln(power, base)`, the continued fraction of
-  the logarithm, starts with `if (power <= 0 || base <= 0) return nan();`, takes `1 / power` and
-  multiplies the sign by -1 twice when `power < 1` (so a logarithm below 1 is positive:
-  `log2(0.5)` is 1), takes `1 / base` when `base < 1`, and stops when `whole <= 1 + eps`;
-  `log`, `log10` and `log2` are `ln(x, 2.7182818284590452354)`, `ln(x, 10)` and `ln(x, 2)`;
-  `logb` is `log_variant("log2", 2)`, the same function as `log2`; `lshift` and `rshift` are
-  `floor(a * pow(2, b))` and `floor(a / pow(2, b))`. Here the intrinsics a module names are
-  written as QuakeC in two files the module is compiled with: their declarations before its
-  first file and their functions after its last, the module analysed again with them.
+  `__builtin_NAME` of floats whose code is the AST its builder makes (`value->m_intrinsic = true;`,
+  `m_parser->functions.push_back(func)`), and every intrinsic that code calls with it. The
+  intrinsics are `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `acosh`, `asinh`, `atanh`,
+  `exp`, `exp2`, `expm1`, `mod`, `pow`, `fabs`, `log`, `log10`, `log2`, `logb`, `lshift`, `rshift`,
+  `epsilon`, `nan`, `inf` and `ln`. A call in an intrinsic's code (`func_self(name, from)`) takes
+  the program's global of that name when it is a function a builtin number initialises
+  (`it->m_builtin < 0`), then the intrinsic so named, then the one whose alias it is. What each
+  computes is its builder's code, not the comment above it: The functions are:
+  - `fabs` is `x <= 0 ? -x : x`.
+  - `epsilon` starts from 0 and halves it while `1 + eps * 2 != 1`, so it returns 0.
+  - `inf` is `0 / 1`, so 0.
+  - `nan` is `0 / 0`.
+  - `mod` is `a - b * (sign * floor(sign * (a / b)))`, `sign` being -1 when `a / b < 0` and 1 else.
+  - `pow(b, e)` is 1 at `e == 0`, `b` at `e == 1`, `1 / pow(b, -e)` below 0 and `pow(b, e / 2)`
+    squared from 1 up. Below 1 it is a search halving between 0 and 1 by `sqrt` until `fabs(mid - e)
+    > 0.00001` fails.
+  - `exp` sums `(acc *= x / i)` from 1 for `i` from 1 below 200.
+  - `ln(power, base)` is the continued fraction of the logarithm. It starts with `if (power <= 0 ||
+    base <= 0) return nan();`. It takes `1 / power` and multiplies the sign by -1 twice when `power
+    < 1` (so a logarithm below 1 is positive:
+
+  `log2(0.5)` is 1), takes `1 / base` when `base < 1`, and stops when `whole <= 1 + eps`; `log`,
+  `log10` and `log2` are `ln(x, 2.7182818284590452354)`, `ln(x, 10)` and `ln(x, 2)`; `logb` is
+  `log_variant("log2", 2)`, the same function as `log2`; `lshift` and `rshift` are `floor(a * pow(2,
+  b))` and `floor(a / pow(2, b))`. Here the intrinsics a module names are written as QuakeC in two
+  files the module is compiled with: their declarations before its first file and their functions
+  after its last, the module analysed again with them.
 - **GMQ-33.2** A name no definition, field or label has is looked up among the intrinsics:
   `__builtin_NAME` by its name, and any name by the alias the table gives it (`isfinite` to
   `logb`; `lshift`, `rshift`, `epsilon`, `nan`, `inf` and `ln` have none), which warns "using
@@ -814,10 +837,14 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
 - **GMQ-33.5** **Withdrawn** 2026-12-09: it gave "failed to generate function __builtin_atanh"
   alone, but GMQCC reports the function's end reached first, and with that warning no error
   generates the function; replaced by GMQ-33.8.
-- **GMQ-33.6** `__builtin_debug_typestring(x)` is the string constant `ast_type_to_string` writes
-  of `x`'s type, and makes no code of `x`: a simple type's name (`void`, `string`, `float`,
-  `vector`, `entity`), `.` and a field's type, `*(` a pointer's `)`, a function's return type and
-  its parameters' types in parentheses with `, ` between, and an array's element type and `[N]`.
+- **GMQ-33.6** `__builtin_debug_typestring(x)` is the string constant `ast_type_to_string` writes of
+  `x`'s type. It makes no code of `x`. It writes:
+  - a simple type's name (`void`, `string`, `float`, `vector`, `entity`);
+  - `.` and a field's type;
+  - `*(` a pointer's `)`;
+  - a function's return type and its parameters' types in parentheses with `, ` between;
+  - an array's element type and `[N]`.
+
   With other than one argument it is the error "intrinsic __builtin_debug_typestring requires
   exactly 1 parameter".
 - **GMQ-33.7** An intrinsic's code is the AST its builder makes (`new ast_value(ctx(), "x",
@@ -827,12 +854,11 @@ WARN_MISSING_RETURN_VALUES, true)`, at the commit above. GMQCC's test `exponenti
 - **GMQ-33.8** `atanh`'s code, `0.5 * log((1 + x) / (1 - x));`, returns nothing, so its end is
   reached from its first block (GMQ-34.2): "control reaches end of non-void function
   (`__builtin_atanh`) via entry", at the place the program first names it, whatever it is called
-  with. GMQCC makes it there (`m_parser->functions.push_back(func)`), so it is generated after
-  the function that first names it and before the next (GMQ-34.1), each of its findings reported
-  at that place; under `-std=gmqcc` the error fails it, "failed to generate function
-  __builtin_atanh", and no function after it is generated. A report that does not fail it
-  (`-Wno-error`, `-Wno-missing-return-values`) leaves it a function of the program, with the
-  intrinsics it calls.
+  with. GMQCC makes it there (`m_parser->functions.push_back(func)`). So it is generated after the
+  function that first names it and before the next (GMQ-34.1), each of its findings reported at that
+  place. Under `-std=gmqcc` the error fails it, "failed to generate function __builtin_atanh", and
+  no function after it is generated. A report that does not fail it (`-Wno-error`,
+  `-Wno-missing-return-values`) leaves it a function of the program, with the intrinsics it calls.
 
 ## GMQ-34 Code generation's checks
 
@@ -847,56 +873,68 @@ first, with `-std=gmqcc` and the options it names.
 
 ### Behaviour
 
-- **GMQ-34.1** Once every file is parsed with no error, `parser_finish` generates each function
-  in the order the parser made it: a function with a body when its body starts, an intrinsic
-  where the program first names it (GMQ-33.8). An `[[accumulate]]` body adds to the function its
-  first body made. A function whose generation fails is "failed to generate function NAME"
-  (`QCD-4.92`), and no function after it is generated. A warning is reported as
-  `vcompile_warning` has it: nothing when it is off (`opts.warn`); a warning when it is no error
-  (`opts.werror`); an error that fails what found it when it is one and `-fbail-on-werror` is on;
-  and an error that goes on with `-fno-bail-on-werror`. Both warnings here,
-  `missing-return-values` and `unreachable-code`, are on before any option, neither an error,
-  and bailing is on (`opts_setdefault`). The options are read in order: `-std=gmqcc` or
-  `-std=default` makes `missing-return-values` an error (`opts_set(opts.werror,
-  WARN_MISSING_RETURN_VALUES, true)`) and turns `-fshort-logic` on; `-WNAME` and `-Wno-NAME`
-  turn one on and off, `-Werror-NAME` and `-Wno-error-NAME` make it an error or not, `-Wall` and
-  `-Wnone` turn every warning on and off, and `-Werror` (`-Werror-all`) and `-Wno-error`
-  (`-Wno-error-all`) make every one an error or not, the two here among those `-Wall` and
-  `-Werror` take, since they stand after `WARN_DEBUG`; a name is read in any case, `-` as `_`.
-  Here an error before generation is any error but a "return without value" that goes on.
-- **GMQ-34.2** A function that returns a value, and has no `return =` (`m_return_value`), whose
-  last block is open (`!m_curblock->m_final`) reports "control reaches end of non-void function
-  (`NAME`) via LABEL" (`missing-return-values`; `QCD-4.89`, `QCD-7.119`) when that block is the
-  function's first, `entry`, or a jump goes to it (`m_entries`); LABEL is the block's name:
-  `entry`, a label's name, or nothing for any other block, which `makeLabel` names only under
-  `-dump`. A `return`, a `goto`, a `break` and a `continue` end their block, and an
-  `[[accumulate]]` body goes on in the block the body before it ended in. `float f() { }` and
-  `void g() { } float f() { g(); }` are reached via entry; `float f() { return 1; }` and `float
-  f(float a) { return = a; }` (`-freturn-assignments`) are not.
+- **GMQ-34.1** Once every file is parsed with no error, `parser_finish` generates each function in
+  the order the parser made it: a function with a body when its body starts, an intrinsic where the
+  program first names it (GMQ-33.8). An `[[accumulate]]` body adds to the function its first body
+  made. A function whose generation fails is "failed to generate function NAME" (`QCD-4.92`), and no
+  function after it is generated. A warning is reported as `vcompile_warning` has it:
+  - nothing when it is off (`opts.warn`);
+  - a warning when it is no error (`opts.werror`);
+  - an error that fails what found it when it is one and `-fbail-on-werror` is on;
+  - an error that goes on with `-fno-bail-on-werror`.
+
+  Both warnings here, `missing-return-values` and `unreachable-code`, are on before any option,
+  neither an error, and bailing is on (`opts_setdefault`). The options are read in order: The
+  switches are:
+  - `-std=gmqcc` or `-std=default` makes `missing-return-values` an error (`opts_set(opts.werror,
+    WARN_MISSING_RETURN_VALUES, true)`) and turns `-fshort-logic` on.
+  - `-WNAME` and `-Wno-NAME` turn one on and off.
+  - `-Werror-NAME` and `-Wno-error-NAME` make it an error or not.
+  - `-Wall` and `-Wnone` turn every warning on and off.
+  - `-Werror` (`-Werror-all`) and `-Wno-error` (`-Wno-error-all`) make every one an error or not.
+
+  The two here are among those `-Wall` and `-Werror` take, since they stand after `WARN_DEBUG`. A
+  name is read in any case, `-` as `_`. Here an error before generation is any error but a "return
+  without value" that goes on.
+- **GMQ-34.2** A function reports "control reaches end of non-void function (`NAME`) via LABEL"
+  (`missing-return-values`; `QCD-4.89`, `QCD-7.119`) when all of these hold:
+  - It returns a value and has no `return =` (`m_return_value`).
+  - Its last block is open (`!m_curblock->m_final`).
+  - That block is the function's first, `entry`, or a jump goes to it (`m_entries`).
+
+  LABEL is the block's name: `entry`, a label's name, or nothing for any other block, which
+  `makeLabel` names only under `-dump`. A `return`, a `goto`, a `break` and a `continue` end their
+  block, and an `[[accumulate]]` body goes on in the block the body before it ended in. `float f() {
+  }` and `void g() { } float f() { g(); }` are reached via entry; `float f() { return 1; }` and
+  `float f(float a) { return = a; }` (`-freturn-assignments`) are not.
 - **GMQ-34.3** An `if` makes a block of each branch it has, and the code after it a block the
-  branches jump to, unless both branches are there and both end, when the code after goes on in
-  the second branch's ended block. With `-Oconst-fold-dce` a condition that is a float constant
-  (`fold::cond`: `isfloat(condval) && fold_can_1(condval)`) makes only the branch it takes, in
-  the block before, or nothing when that branch is absent. `-Oconst-fold-dce` is on from `-O2`,
-  with `-Oall` and `-Oconst-fold-dce`, and off below `-O2` and with `-Ono-const-fold-dce`; a
-  level is `strtol` of the value made 32 bits, and the value is the rest of `-O` or the next
-  argument. `float f(float x) { if (1) return 1; }` is reached via nothing at `-O1` and not at
-  `-O2`; `if (0) return 1;` alone is reached via entry at `-O2`.
-- **GMQ-34.4** A `?:` makes a block of each value and ends in a block both jump to, unless
-  `-Oconst-fold-dce` folds its constant condition, when it makes only the value taken; `&&` and
-  `||` with `-fshort-logic` or `-fperl-logic` end in a block of their own. So `float f(float a) {
-  a && a; }` is reached via nothing, and with `-fno-short-logic` via entry.
-- **GMQ-34.5** A loop makes a block of its condition before the body, the body, its condition
-  after the body and its step, and the code after it is `after_loop`, which a jump goes to from
-  a condition, constant or not, and from a `break`: `while (1) { }`, `while (1) { return 1; }`,
-  `do { } while (1);` and `while (1) { break; }` reach the end, `for (;;) { }` does not. A
-  `switch` with no case makes nothing but its operand. Else each case with a value is a block of
-  its own, the default's code goes on in the block of the last test (or the block before when
-  every case is the default), and the code after the switch is `after_switch`, which a jump goes
-  to from a `break`, from the end of the last case after the default when it is open, and from
-  the end of the default's code, or of the last test with no default, when it is open and no
-  case follows the default (which it falls to). A label starts a block named as it is, which
-  the block before jumps to when it is open, and which every `goto` naming it jumps to.
+  branches jump to. The exception is when both branches are there and both end. The code after then
+  goes on in the second branch's ended block. With `-Oconst-fold-dce` a condition that is a float
+  constant (`fold::cond`: `isfloat(condval) && fold_can_1(condval)`) makes only the branch it takes,
+  in the block before, or nothing when that branch is absent. `-Oconst-fold-dce` is on from `-O2`,
+  with `-Oall` and `-Oconst-fold-dce`, and off below `-O2` and with `-Ono-const-fold-dce`; a level
+  is `strtol` of the value made 32 bits, and the value is the rest of `-O` or the next argument.
+  `float f(float x) { if (1) return 1; }` is reached via nothing at `-O1` and not at `-O2`; `if (0)
+  return 1;` alone is reached via entry at `-O2`.
+- **GMQ-34.4** A `?:` makes a block of each value and ends in a block both jump to. When
+  `-Oconst-fold-dce` folds its constant condition, it makes only the value taken. `&&` and `||` with
+  `-fshort-logic` or `-fperl-logic` end in a block of their own. So `float f(float a) { a && a; }`
+  is reached via nothing, and with `-fno-short-logic` via entry.
+- **GMQ-34.5** A loop makes a block of its condition before the body, the body, its condition after
+  the body and its step. The code after it is `after_loop`. A jump goes there from a condition,
+  constant or not, and from a `break`: `while (1) { }`, `while (1) { return 1; }`, `do { } while
+  (1);` and `while (1) { break; }` reach the end, `for (;;) { }` does not. A `switch` with no case
+  makes nothing but its operand. Else each case with a value is a block of its own. The default's
+  code goes on in the block of the last test (or the block before when every case is the default).
+  The code after the switch is `after_switch`. A jump goes there:
+  - from a `break`;
+  - from the end of the last case after the default when it is open;
+  - when no case follows the default (which it falls to) and it is open, from the end of the
+    default's code;
+  - with no default, from the end of the last test.
+
+  A label starts a block named as it is, which the block before jumps to when it is open, and which
+  every `goto` naming it jumps to.
 - **GMQ-34.6** `return;` in a function that returns a value, before any `return =` of the
   function is parsed, in its body or a body an `[[accumulate]]` body adds to, is "return without
   value" (`missing-return-values`; `QCD-4.90`, `QCD-7.120`), at the `return`.
@@ -904,11 +942,15 @@ first, with `-std=gmqcc` and the options it names.
   stops any function being generated (GMQ-34.1).
 - **GMQ-34.7** A statement of a block after the block has ended that does not start a label (a
   label, or a block whose first statement starts one) is "unreachable statement"
-  (`unreachable-code`; `QCD-4.91`, `QCD-7.121`) and makes no code. A local with no value, a
-  `const` local whose value is a constant, a `static` local (`parse_variable` makes their values
-  initial values, no expression), `;` and a block of none of them are no statements of a block;
-  each other local given a value is one, reported where its statement starts.
-  `float f() { return 1; float y = 2, z = 3; }` reports two.
+  (`unreachable-code`; `QCD-4.91`, `QCD-7.121`) and makes no code. These are no statements of a
+  block:
+  - a local with no value;
+  - a `const` local whose value is a constant;
+  - a `static` local (`parse_variable` makes their values initial values, no expression);
+  - `;` and a block of none of them.
+
+  Each other local given a value is one, reported where its statement starts. `float f() { return 1;
+  float y = 2, z = 3; }` reports two.
 - **GMQ-34.8** Divergence: with `-debug`, `-dump` or `-dumpfin`, `ast_function::makeLabel` names
   each block and value GMQCC's IR makes `PREFIX` and a count of them all
   (`if (!OPTS_OPTION_BOOL(OPTION_DUMP) && !OPTS_OPTION_BOOL(OPTION_DUMPFIN) &&
@@ -927,13 +969,16 @@ first, with `-std=gmqcc` and the options it names.
   the one the last `-config=FILE` names (`options_long_gcc("config", ...)`, only `-config=FILE`),
   else `gmqcc.ini`, else `gmqcc.cfg` (`if (!(ini = fopen((file = "gmqcc.ini"), "r"))) if (!(ini
   = fopen((file = "gmqcc.cfg"), "r"))) return;`). Its settings come after the command line's.
-- **GMQ-35.2** A line, its spaces trimmed (a byte-order mark first skipped), that starts `;` or
-  `#` is a comment; `[NAME]` starts a section; `NAME = VALUE` or `NAME : VALUE`, `VALUE` ending
-  at a `;` after a space, is a setting of the section. A setting whose name is one of `opts.def`'s,
-  written exactly so (`DARKPLACES_STRING_TABLE_BUG`, not `darkplaces-string-table-bug`), sets it:
-  under `[flags]` a flag, as `-fNAME`; under `[warnings]` a warning, as `-WNAME`; under `[errors]`
-  a warning's error, as `-Werror-NAME`; under `[optimizations]` an optimization, as `-ONAME`. The
-  value `true`, or a number (`strtol`) that is not 0, sets it on, and anything else off, as the
+- **GMQ-35.2** A line, its spaces trimmed (a byte-order mark first skipped), that starts `;` or `#`
+  is a comment; `[NAME]` starts a section; `NAME = VALUE` or `NAME : VALUE`, `VALUE` ending at a `;`
+  after a space, is a setting of the section. A setting whose name is one of `opts.def`'s, written
+  exactly so (`DARKPLACES_STRING_TABLE_BUG`, not `darkplaces-string-table-bug`), sets it:
+  - under `[flags]` a flag, as `-fNAME`;
+  - under `[warnings]` a warning, as `-WNAME`;
+  - under `[errors]` a warning's error, as `-Werror-NAME`;
+  - under `[optimizations]` an optimization, as `-ONAME`.
+
+  The value `true`, or a number (`strtol`) that is not 0, sets it on, and anything else off, as the
   option's `no-` form.
 - **GMQ-35.3** GMQCC prints `FILE:LINE:0: error: TEXT` of the file when a line is a setting, or
   is none of the forms above, and builds on: `LINE` is the first such line, since a setting's
@@ -942,10 +987,10 @@ first, with `-std=gmqcc` and the options it names.
   `includes`, `flags`, `warnings` and `optimizations` (so of `[errors]` with a name it does not
   have), or "invalid_variable `NAME` in section: `SECTION`". A file with neither prints nothing.
 - **GMQ-35.4** Under `[includes]`, a line names a file, read as the first is, its settings in their
-  place; `FILE` is then the last file opened, and `TEXT` "failed to open file `NAME' for
-  inclusion" of one that is not. The included file is read with the include's text as its error
-  handle (`opts_ini_parse(file, &opts_ini_load, &error, parse_file)`), so the include's text is
-  the included file's last setting's, and the "expected something" appended after it shows only
-  when the included file had a line of no setting and no setting.
+  place; `FILE` is then the last file opened, and `TEXT` "failed to open file `NAME' for inclusion"
+  of one that is not. The included file is read with the include's text as its error handle
+  (`opts_ini_parse(file, &opts_ini_load, &error, parse_file)`). So the include's text is the
+  included file's last setting's. The "expected something" appended after it shows only when the
+  included file had a line of no setting and no setting.
 - **GMQ-35.5** Divergence: a file that includes one being read makes GMQCC read it again without
   end; we read nothing more of it.

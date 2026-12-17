@@ -1,13 +1,13 @@
 # The rerelease's dialect: FTEQCC built for id's VM
 
-Sources: [`docs/spec/dialect-fteqcc-rerelease.md`](../spec/dialect-fteqcc-rerelease.md) (the
-`FTE-` statements cited below), written from the 2021 rerelease's QuakeC and from FTEQCC,
-fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e `engine/qclib`; the vanilla rules it
-keeps are [`docs/spec/language.md`](../spec/language.md)'s. Read it for any project whose
-`project.info` says `fteqcc`: it is the whole dialect of the rerelease's own code, its
-mission packs and mods built on them, which run on id's VM, and the part of FTEQCC every
-other FTEQCC project starts from. Everything of the
-`vanilla` topic still compiles here; this topic is what is added, and what stays as it was.
+Sources: [`docs/spec/dialect-fteqcc-rerelease.md`](../spec/dialect-fteqcc-rerelease.md) (the `FTE-`
+statements cited below), written from the 2021 rerelease's QuakeC and from FTEQCC,
+fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e `engine/qclib`; the vanilla rules it keeps
+are [`docs/spec/language.md`](../spec/language.md)'s. Read it for any project whose `project.info`
+says `fteqcc`. It is the whole dialect of the rerelease's own code, its mission packs and the mods
+built on them, which run on id's VM. It is also the part of FTEQCC every other FTEQCC project starts
+from. Everything of the `vanilla` topic still compiles here; this topic is what is added, and what
+stays as it was.
 
 The program is still a version 6 `progs.dat` of id's opcodes (FTE-1.1): each construct below
 is compiled down to them, so none needs a newer engine.

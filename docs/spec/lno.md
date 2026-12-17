@@ -121,23 +121,23 @@ calls); GMQCC `code.cpp`, `code_write`; FTE `pr_edict.c`, `PR_ReallyLoadProgs`; 
   `i` being the source line of statement `i`. FTEQCC writes `statement_linenums`, an `int`
   array filled from `statements[i].linenum`; GMQCC writes `code->linenums`, a
   `std::vector<int>` with one entry pushed for every statement.
-- **LNO-3.2** A line number is 1-based: both lexers start a file at line 1 (FTEQCC
-  `pr_source_line = 1`; GMQCC "we start counting at 1"). FTEQCC takes the line of the last
-  token read when the statement was emitted (`pr_token_line_last`), so a statement can carry
-  the line of the token that ended the expression rather than the one that began it; FTEQCC's
-  `#pragma line(n)` makes the following line `n`. The value 0 means the writer had no line:
-  GMQCC's statement 0 (pushed with `empty_ctx`, line 0) and FTEQCC's global initialiser
-  statements (`linenum = 0`, "the file won't be meaningful so nor will the line").
+- **LNO-3.2** A line number is 1-based: both lexers start a file at line 1 (FTEQCC `pr_source_line =
+  1`; GMQCC "we start counting at 1"). FTEQCC takes the line of the last token read when the
+  statement was emitted (`pr_token_line_last`). So a statement can carry the line of the token that
+  ended the expression rather than the one that began it. FTEQCC's `#pragma line(n)` makes the
+  following line `n`. The value 0 means the writer had no line: GMQCC's statement 0 (pushed with
+  `empty_ctx`, line 0) and FTEQCC's global initialiser statements (`linenum = 0`, "the file won't be
+  meaningful so nor will the line").
 - **LNO-3.3** GMQCC writes a column table straight after the line table: `numstatements` i32
   values from `code->columnnums`, one per statement, so its files are exactly
   `24 + 8 * numstatements` bytes. FTEQCC writes no column table, so its files are exactly
   `24 + 4 * numstatements` bytes.
-- **LNO-3.4** A column is the value of GMQCC's lexer column counter when the statement's
-  source context was taken: the counter is 0 at the start of each line, goes up by one for each
-  byte `lex_fgetc` reads and down by one for each `lex_ungetch`, with an extra adjustment for
-  multi-byte UTF-8 characters in string literals. The column of statement 0 is 0. This spec
-  treats the value as GMQCC's own measure: it keeps it as written and does not convert it to a
-  1-based or character-based column.
+- **LNO-3.4** A column is the value of GMQCC's lexer column counter when the statement's source
+  context was taken. The counter is 0 at the start of each line. It goes up by one for each byte
+  `lex_fgetc` reads and down by one for each `lex_ungetch`. Multi-byte UTF-8 characters in string
+  literals make an extra adjustment. The column of statement 0 is 0. This spec treats the value as
+  GMQCC's own measure: it keeps it as written and does not convert it to a 1-based or
+  character-based column.
 - **LNO-3.5** Line and column values are stored as signed `int`; GMQCC narrows its `size_t`
   counters into them. No writer produces a negative value for an ordinary source file, but a
   reader keeps any i32 unchanged and does not reject negative values.
@@ -161,9 +161,9 @@ it is that progs.
 ### Behaviour
 
 - **LNO-4.1** A `.lno` belongs to a progs when all four counts equal that progs' header fields
-  `numglobaldefs`, `numglobals`, `numfielddefs` and `numstatements` (PROGS-2.1), compared as
-  unsigned 32-bit values (FTE compares `unsigned int` file words with the `int` header fields;
-  DarkPlaces casts both sides to `unsigned int`). Both readers check exactly these four and
+  `numglobaldefs`, `numglobals`, `numfielddefs` and `numstatements` (PROGS-2.1). They are compared
+  as unsigned 32-bit values. FTE compares `unsigned int` file words with the `int` header fields,
+  and DarkPlaces casts both sides to `unsigned int`. Both readers check exactly these four and
   nothing else: no CRC and no checksum of the progs.
 - **LNO-4.2** When the counts do not match, the readers drop the `.lno` silently and run the
   progs without line numbers (FTE: "whoops: old progs or incompatible"). A reader of this spec
@@ -219,10 +219,12 @@ the editor's own.
   plus the trailing bytes.
 - **LNO-6.2** A file the reader accepts is written back byte for byte, and reading what the
   writer wrote gives back the counts, tables and trailing bytes it was given.
-- **LNO-6.3** The writer rejects, with a typed error and no output: a column table whose length
-  differs from the line table's, a column table when the line table is empty (the reader
-  would read it back as no column table, LNO-5.4), and a line table longer than 2147483647
-  entries (the largest `numstatements` PROGS-2.1's `i32` can hold).
+- **LNO-6.3** The writer rejects, with a typed error and no output:
+  - a column table whose length differs from the line table's;
+  - a column table when the line table is empty (the reader would read it back as no column table,
+    LNO-5.4);
+  - a line table longer than 2147483647 entries (the largest `numstatements` PROGS-2.1's `i32` can
+    hold).
 - **LNO-6.4** The editor's compiler writes the three counts from the progs it writes in the
   same build, so that the result passes LNO-4.1 against that progs.
 

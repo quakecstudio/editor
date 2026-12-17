@@ -11,9 +11,9 @@
   NaN, or the wrong float, for a hexadecimal number that C rounds correctly. It blocks
   readiness until it is fixed and re-reviewed (TEST-9).
 
-The first round (merged in #698, `c52883e3`; its report is this file at that commit) measured
-`391e6106` and found P2-159 (#699, no fuzzing or property test of the readers of outside text)
-and P2-160 (#700, BUILTIN-18 unclaimed in the README, the `Cvars` rustdoc detached). #702 closed
+The first round (merged in #698, `c52883e3`) measured `391e6106`. Its report is this file at that
+commit. It found P2-159 (#699, no fuzzing or property test of the readers of outside text) and
+P2-160 (#700, BUILTIN-18 unclaimed in the README, the `Cvars` rustdoc detached). #702 closed
 #700 and #703 closed #699. Neither changed the crate's shipped code: #702 edits the README and
 moves two `use` lines in `mock.rs`, and #703 adds `src/properties.rs` (test only), a proptest
 dev-dependency and the `qc-builtins` fuzz target. This round measured the crate again because
@@ -70,21 +70,23 @@ No test waits on the wall clock: the tests added here are pure functions of thei
 
 ## 5. Independent review (TEST-9)
 
-- **Reviewer and time spent:** an independent agent session, one working session. It read the
-  diffs of #702 and #703, the fuzz target and the properties against the statements they cite,
-  and read again, with the C open, QuakeSpasm's `LOC_LoadFile` and `LOC_GetRawString`
-  (`Quake/common.c` at `c9c8ee98`) and vkQuake's `tokenizeqc`, `PF_tokenizebyseparator`,
-  `PF_ArgV` (`Quake/pr_ext.c` at `27789d73`) and `COM_ParseEx` (`Quake/common.c` at
-  `27789d73`). It then tried `atof` against a correctly rounded reference (Python's
-  `float.fromhex`, and a simulation of `hexadecimal`'s per-digit `mul_add` over 200000 random
-  mantissas).
+- **Reviewer and time spent:** an independent agent session, one working session. It read the diffs
+  of #702 and #703, the fuzz target and the properties against the statements they cite. With the C
+  open, it also read again:
+  - QuakeSpasm's `LOC_LoadFile` and `LOC_GetRawString` (`Quake/common.c` at `c9c8ee98`);
+  - vkQuake's `tokenizeqc`, `PF_tokenizebyseparator` and `PF_ArgV` (`Quake/pr_ext.c` at `27789d73`),
+    and `COM_ParseEx` (`Quake/common.c` at `27789d73`).
+
+  It then tried `atof` against a correctly rounded reference (Python's `float.fromhex`, and a
+  simulation of `hexadecimal`'s per-digit `mul_add` over 200000 random mantissas).
 - **Tests added** (seven, all passing on the code as it is):
-  - `crates/qc-builtins/src/localization/tests.rs`:
-    `rereview_a_quote_or_an_equals_inside_a_value` (RRE-1.7: an unescaped quote ends an
-    unquoted value with no trim; a later `=` is the value's),
-    `rereview_a_vertical_tab_starts_the_key` (RRE-1.7: only blanks start a line, `q_isspace`
-    trims before the `=`), `rereview_an_empty_value_and_an_unclosed_quote` (RRE-1.7: white space
-    to the line's end, an unclosed quote trimmed as an unquoted value, ending the file).
+  - `crates/qc-builtins/src/localization/tests.rs`: The tests are:
+    - `rereview_a_quote_or_an_equals_inside_a_value` (RRE-1.7): an unescaped quote ends an unquoted
+      value with no trim, and a later `=` is the value's.
+    - `rereview_a_vertical_tab_starts_the_key` (RRE-1.7): only blanks start a line, and `q_isspace`
+      trims before the `=`.
+    - `rereview_an_empty_value_and_an_unclosed_quote` (RRE-1.7): a value may be white space to the
+      line's end. An unclosed quote is trimmed as an unquoted value and ends the file.
   - `crates/qc-builtins/src/tokenize.rs`: `rereview_a_comment_is_part_of_the_next_word`
     (BUILTIN-18.23: a word's start is before the comment `COM_Parse` skips; an unclosed block
     comment), `rereview_a_quoted_word_at_the_com_token_limit` (BUILTIN-18.23: 4095 bytes fit,
@@ -94,15 +96,15 @@ No test waits on the wall clock: the tests added here are pure functions of thei
     with no digit, `-0x.p1`, case, a fraction, leading white space).
 - **Defects found:**
   - P2-168: `atof::hexadecimal` accumulates every hex digit into one f64, rounding after each
-    (`value.mul_add(16.0, digit)`), and scales once at the end (`value *
-    2.0_f64.powi(scale)`). C99 (N1256) 7.20.1.3 paragraph 5: "If the subject sequence has the
-    hexadecimal form and FLT_RADIX is a power of 2, the value resulting from the conversion is
-    correctly rounded." On main at `cf169599`: `0x1.` then 300 `0` digits then `p0` gives NaN
-    (C: 1.0), as do `0x1`, 300 zeros, `p-1200` (C: 1.0) and `0x1`, 256 zeros, `p-1100` (C:
-    2^-76); and `0x1.000001000000081` reads as the f64 `0x1.0000010000000p+0`, whose float is
-    1.0, where the correctly rounded `0x1.0000010000001p+0` gives the float
-    `0x1.000002p+0`, so `stof` returns the wrong float. BUILTIN-18.19 says only "a hexadecimal
-    one is exact up to 13 digits" and records no divergence past it. This blocks readiness.
+    (`value.mul_add(16.0, digit)`), and scales once at the end (`value * 2.0_f64.powi(scale)`). C99
+    (N1256) 7.20.1.3 paragraph 5: "If the subject sequence has the hexadecimal form and FLT_RADIX is
+    a power of 2, the value resulting from the conversion is correctly rounded." On main at
+    `cf169599`: `0x1.` then 300 `0` digits then `p0` gives NaN (C: 1.0). So do `0x1`, 300
+    zeros, `p-1200` (C: 1.0) and `0x1`, 256 zeros, `p-1100` (C: 2^-76). `0x1.000001000000081` reads
+    as the f64 `0x1.0000010000000p+0`, whose float is 1.0, where the correctly rounded
+    `0x1.0000010000001p+0` gives the float `0x1.000002p+0`. So `stof` returns the wrong float.
+    BUILTIN-18.19 says only "a hexadecimal one is exact up to 13 digits" and records no divergence
+    past it. This blocks readiness.
 
   No other behaviour defect was found: every case the new tests try matches the C at the
   pinned commits.

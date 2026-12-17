@@ -308,10 +308,10 @@ fn render(rows: &[Row], engines: &[EngineNote], packs: &[PackRow]) -> String {
          The QuakeC codebases of the conformance corpus (`corpus/manifest.toml`), and how each fares\n\
          with QuakeC Studio's compiler (COMP-9). **Build** is each module compiled with `qc-codegen`,\n\
          in the dialect the codebase's `quakec.toml` declares, or with none id's 1.01 in the\n\
-         vanilla dialect and every other codebase in the FTEQCC dialect. **Behaviour**\n\
-         is whether the nightly compiler differential runs our program and the reference compiler's\n\
-         (id's qcc for 1.01, the pinned FTEQCC otherwise) on the same calls in the VM and finds them\n\
-         the same, with at least 90% of the statements reached (DIFF-12.5). The release workflow\n\
+         vanilla dialect and every other codebase in the FTEQCC dialect. **Behaviour** is\n\
+         whether the nightly compiler differential finds our program and the reference compiler's\n\
+         (id's qcc for 1.01, the pinned FTEQCC otherwise) the same. It runs both on the same calls\n\
+         in the VM, with at least 90% of the statements reached (DIFF-12.5). The release workflow\n\
          regenerates this list on every release; `corpus/compatibility.toml` records the known gaps.\n\n\
          | Codebase | License | Build | Behaviour | Issues |\n\
          | --- | --- | --- | --- | --- |\n",

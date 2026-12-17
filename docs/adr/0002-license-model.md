@@ -12,11 +12,13 @@ Is QuakeC Studio licensed permissively, with id's GPL code kept at arm's length,
 
 ## Context
 
-The design document originally recommended a permissive `MIT OR Apache-2.0` core, re-deriving
-id's VM, formats and tools through a clean room and keeping GPL tools out of process. The plan
-needed the license settled before any code was written, because it decides whether id's source
-can be read and ported (LIC-1 to LIC-3), which dependencies are allowed (LIC-6, ARCH-2) and how
-the map tools and the preview host are built (MAP-11).
+The design document originally recommended a permissive `MIT OR Apache-2.0` core, re-deriving id's
+VM, formats and tools through a clean room and keeping GPL tools out of process. The plan needed the
+license settled before any code was written, because the license decides three things:
+
+- whether id's source can be read and ported (LIC-1 to LIC-3);
+- which dependencies are allowed (LIC-6, ARCH-2);
+- how the map tools and the preview host are built (MAP-11).
 
 ## Options
 

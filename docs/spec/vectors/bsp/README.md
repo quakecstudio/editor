@@ -6,46 +6,46 @@ bytes, SHA-256 `fc9a1cabdaf7fb0e6086e76684197a84faeb08c3e38bcc03cec0522ce99bc36c
 other vectors are the base with one change each, listed below, so a test builds them from
 the base with a factory.
 
-**Checked:** on 2026-10-16 every vector was loaded by id's `Mod_LoadBrushModel` and the
-functions it calls, in `WinQuake/model.c` copied unchanged from
-id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d` and built with the system C
-compiler (Apple clang, arm64) against `bspfile.h`, `model.h`, `modelgen.h` and `spritegn.h`
-from the same commit. The harness stubs only the engine around the loader: the hunk and
-cache as `calloc`-like buffers, `Sys_Error` printing its message and stopping,
-`COM_LoadStackFile` returning the file, `R_InitSky` printing the texture name, and the
-little-endian swaps as no-ops. It printed every loaded field; the results below are its
-output. The `.lit` vectors are in [`../../bsp.md`](../../bsp.md), BSP-18. QS's loader was run on every vector, and on the BSP2 ones, for the FitzQuake lineage's rules (BSP-20), as the last section says.
+**Checked:** on 2026-10-16 every vector was loaded by id's `Mod_LoadBrushModel` and the functions it
+calls. They are in `WinQuake/model.c`, copied unchanged from
+id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. It was built with the system C
+compiler (Apple clang, arm64) against `bspfile.h`, `model.h`, `modelgen.h` and `spritegn.h` from the
+same commit. The harness stubs only the engine around the loader: the hunk and cache as
+`calloc`-like buffers, `Sys_Error` printing its message and stopping, `COM_LoadStackFile` returning
+the file, `R_InitSky` printing the texture name, and the little-endian swaps as no-ops. It printed
+every loaded field; the results below are its output. The `.lit` vectors are in
+[`../../bsp.md`](../../bsp.md), BSP-18. QS's loader was run on every vector, and on the BSP2 ones,
+for the FitzQuake lineage's rules (BSP-20), as the last section says.
 
-`x87-order`, `x87-pc64` and `nan-vertex` (2026-10-16) were loaded by the same harness built
-for x86-64 with `val` computed by WinQuake's x87 instructions and compared as WinQuake does,
-the run described under "Evidence for BSP-9.11 and BSP-9.12" in [`../../bsp.md`](../../bsp.md);
-each row also gives the result the other evaluations give. The other vectors' texture
-coordinates are exact in single precision, so every evaluation gives them the same result.
+`x87-order`, `x87-pc64` and `nan-vertex` (2026-10-16) were loaded by the same harness built for
+x86-64. There `val` is computed by WinQuake's x87 instructions and compared as WinQuake does. This
+is the run described under "Evidence for BSP-9.11 and BSP-9.12" in [`../../bsp.md`](../../bsp.md).
+Each row also gives the result the other evaluations give. The other vectors' texture coordinates
+are exact in single precision, so every evaluation gives them the same result.
 
-`extents-65552`, `extents-32784` and `texturemins-32768` (2026-10-16) were loaded by the
-harness above with `WinQuake/model.c` unchanged, built for arm64 with Apple clang and for
-x86-64 with gcc 14.4 in an emulated `linux/amd64` container; both builds gave the results
-below, which are those of `WINQUAKE.EXE`'s 16-bit code (the evidence for BSP-9.14 in
-[`../../bsp.md`](../../bsp.md)).
+`extents-65552`, `extents-32784` and `texturemins-32768` (2026-10-16) were loaded by the harness
+above with `WinQuake/model.c` unchanged. It was built for arm64 with Apple clang and for x86-64 with
+gcc 14.4 in an emulated `linux/amd64` container. Both builds gave the results below. They are those
+of `WINQUAKE.EXE`'s 16-bit code (the evidence for BSP-9.14 in [`../../bsp.md`](../../bsp.md)).
 
-The rows marked GLQuake (2026-10-16) also give the result of GLQuake's loader:
-`Mod_LoadBrushModel` in `WinQuake/gl_model.c`, copied unchanged from the pinned commit with
-`gl_model.h`, in the same harness with `GL_LoadTexture`, `GL_SubdivideSurface`,
-`GL_MakeAliasModelDisplayLists` and `Cvar_RegisterVariable` stubbed, built for arm64 with
-Apple clang and for x86-64 with gcc 14.4; both builds, and both builds of `WinQuake/model.c`,
-gave the results below (BSP-9.15). Every other vector's face extents are 256 or less, or its
-texinfo has `TEX_SPECIAL`, so GLQuake's limit does not change its result.
+The rows marked GLQuake (2026-10-16) also give the result of GLQuake's loader: `Mod_LoadBrushModel`
+in `WinQuake/gl_model.c` was copied unchanged from the pinned commit with `gl_model.h`. It ran in
+the same harness with `GL_LoadTexture`, `GL_SubdivideSurface`, `GL_MakeAliasModelDisplayLists` and
+`Cvar_RegisterVariable` stubbed. It was built for arm64 with Apple clang and for x86-64 with gcc
+14.4. Both builds, and both builds of `WinQuake/model.c`, gave the results below (BSP-9.15). Every
+other vector's face extents are 256 or less, or its texinfo has `TEX_SPECIAL`, so GLQuake's limit
+does not change its result.
 
-The rows for BSP-9.16 (2026-10-16) also give what id's renderers do with the loaded face, and
-the lightmap `qs-bsp` gives it. WinQuake: `D_CacheSurface` and `D_SCAlloc` from
-`WinQuake/d_surf.c` with `WinQuake/r_surf.c`, caching the face at mip levels 0 to 3 as the
-software renderer does when it draws it. GLQuake: `GL_BuildLightmaps`, `AllocBlock`,
-`GL_CreateSurfaceLightmap` and `R_BuildLightMap` from `WinQuake/gl_rsurf.c`, as GLQuake runs
-them when a map starts. Both were built from the pinned commit unchanged with id's own
-headers, each beside its loader, with stubs for the rest of the engine, for arm64 with Apple
-clang and for x86-64 with gcc 14.4; all four builds gave the results below. Given `base`, the
-WinQuake build caches surfaces 64, 32, 16 and 8 bytes wide, and the GLQuake build puts the
-5 by 5 lightmap at column 0, row 0 of lightmap texture 0, its texels 255 - 2 * sample.
+The rows for BSP-9.16 (2026-10-16) also give what id's renderers do with the loaded face, and the
+lightmap `qs-bsp` gives it. WinQuake: `D_CacheSurface` and `D_SCAlloc` from `WinQuake/d_surf.c` with
+`WinQuake/r_surf.c`, caching the face at mip levels 0 to 3 as the software renderer does when it
+draws it. GLQuake: `GL_BuildLightmaps`, `AllocBlock`, `GL_CreateSurfaceLightmap` and
+`R_BuildLightMap` from `WinQuake/gl_rsurf.c`, as GLQuake runs them when a map starts. Both were
+built from the pinned commit unchanged with id's own headers, each beside its loader, with stubs for
+the rest of the engine, for arm64 with Apple clang and for x86-64 with gcc 14.4. All four builds
+gave the results below. Given `base`, the WinQuake build caches surfaces 64, 32, 16 and 8 bytes
+wide, and the GLQuake build puts the 5 by 5 lightmap at column 0, row 0 of lightmap texture 0, its
+texels 255 - 2 * sample.
 
 The rows for BSP-12.6 (2026-10-16) give the face flags of both loaders: `WinQuake/model.c`
 and `WinQuake/gl_model.c`, unchanged from the pinned commit in the harness above, each built for
@@ -96,11 +96,10 @@ id's loader gives:
 
 ## Variants
 
-Each row changes the base as described; "loads" means the loader finished, and the values
-given are those that differ from the base. A variant whose face needs more light samples
-than the base's 25 gives the lighting lump's size, so that the samples lie in it (BSP-10.2);
-id's loader copies the lighting lump without reading it, so the size does not change the
-result it records.
+Each row changes the base as described; "loads" means the loader finished, and the values given are
+those that differ from the base. A variant whose face needs more light samples than the base's 25
+gives the lighting lump's size, so that the samples lie in it (BSP-10.2). id's loader copies the
+lighting lump without reading it, so the size does not change the result it records.
 
 | Name | Change | Result | Statements |
 | --- | --- | --- | --- |
@@ -148,25 +147,31 @@ result it records.
 
 ## The FitzQuake lineage (BSP-20)
 
-**Checked:** on 2026-10-16 every vector in this file was loaded by QuakeSpasm's
-`Mod_ForName`, `Mod_LoadBrushModel` and the functions they call, in `Quake/gl_model.c` copied
-unchanged with every header of `Quake/` from
-sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball
+**Checked:** on 2026-10-16 every vector in this file was loaded by QuakeSpasm's `Mod_ForName`,
+`Mod_LoadBrushModel` and the functions they call, in `Quake/gl_model.c` copied unchanged with every
+header of `Quake/` from sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball
 `https://codeload.github.com/sezero/quakespasm/tar.gz/c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
-SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`). It was built with
-`gcc -O1 -w $(sdl2-config --cflags)` (gcc 14.4.0, Debian's `libsdl2-dev` 2.32.4 for the
-headers) for x86-64 and for arm64 in `linux/amd64` and `linux/arm64` containers. The harness
-stubs only the engine around the loader: the hunk as a zeroed buffer, `Sys_Error` and
-`Host_Error` printing their message and stopping, the console printing to standard error,
-`COM_LoadStackFile` returning the file and every other file lookup (`.lit`, `.ent`, `.vis`,
-WADs, external images) finding nothing, the cvars at 0, `isDedicated` false, the texture
-manager and `Sky_LoadTexture` recording without uploading, `q_strncasecmp` and
-`q_strcasecmp` as the C library's, and `VectorLength` as in QuakeSpasm's `Quake/mathlib.c`.
-It printed every texture (name, size, sky, animation, and a hash of the `width * height`
-bytes kept), texinfo (flags and texture), face (`texturemins`, extents, flags), leaf,
-node, clipnode, hull 0 clipnode, model (bounds, radius, `visleafs`, faces, head nodes) and
-visibility row. `qs-bsp` read with `BspLoader::default()` printed the same as the x86-64 build
-for every vector and the 23 BSPs of LibreQuake's `lite` release (267,924 lines), except:
+SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`). It was built with `gcc
+-O1 -w $(sdl2-config --cflags)` (gcc 14.4.0, Debian's `libsdl2-dev` 2.32.4 for the headers) for
+x86-64 and for arm64 in `linux/amd64` and `linux/arm64` containers. The harness stubs only the
+engine around the loader:
+
+- the hunk as a zeroed buffer;
+- `Sys_Error` and `Host_Error` printing their message and stopping;
+- the console printing to standard error;
+- `COM_LoadStackFile` returning the file and every other file lookup (`.lit`, `.ent`, `.vis`, WADs,
+  external images) finding nothing;
+- the cvars at 0;
+- `isDedicated` false;
+- the texture manager and `Sky_LoadTexture` recording without uploading;
+- `q_strncasecmp` and `q_strcasecmp` as the C library's;
+- `VectorLength` as in QuakeSpasm's `Quake/mathlib.c`.
+
+It printed every texture (name, size, sky, animation, and a hash of the `width * height` bytes
+kept), texinfo (flags and texture), face (`texturemins`, extents, flags), leaf, node, clipnode, hull
+0 clipnode, model (bounds, radius, `visleafs`, faces, head nodes) and visibility row. `qs-bsp` read
+with `BspLoader::default()` printed the same as the x86-64 build for every vector and the 23 BSPs of
+LibreQuake's `lite` release (267,924 lines), except:
 
 - `version-30`: QuakeSpasm loads it as a Half-Life BSP and `qs-bsp` failed it (BSP-20.2, since
   withdrawn); since P5-11 both load it, as "Half-Life's version 30" below records.
@@ -174,10 +179,10 @@ for every vector and the 23 BSPs of LibreQuake's `lite` release (267,924 lines),
   `Mod_LoadMarksurfaces: bad surface number` and `qs-bsp`'s is id's (BSP-20.18).
 
 The arm64 build printed the same as the x86-64 build for every input but `no-edges`, where its
-conversion of an out-of-range `floor` saturates (BSP-20.8). The GLQuake and WinQuake columns of
-the new rows come from the `WinQuake/model.c` and `WinQuake/gl_model.c` builds above;
-`double-sum` was also loaded by the x87 harness of BSP-9.11, whose 53-bit and 64-bit
-evaluations give extents 32 16 (single precision gives 16 16).
+conversion of an out-of-range `floor` saturates (BSP-20.8). The GLQuake and WinQuake columns of the
+new rows come from the `WinQuake/model.c` and `WinQuake/gl_model.c` builds above. `double-sum` was
+also loaded by the x87 harness of BSP-9.11, whose 53-bit and 64-bit evaluations give extents 32 16
+(single precision gives 16 16).
 
 | Name | Change | Result with the FitzQuake lineage's loader | GLQuake and WinQuake | Statements |
 | --- | --- | --- | --- | --- |
@@ -232,24 +237,29 @@ the base's 16 by 16 `wall` of index 7, and the palettes are a few bytes written 
 | `valve-sky` | Texture `sky1` | Not loaded as a sky; face flags 0x24 (`SURF_DRAWSKY`, `SURF_DRAWTILED`) | BSP-22.4 |
 | `valve-external` | `wall`'s offsets all 0, no pixels after its header | 0 pixels and a palette of 0 bytes | BSP-22.5 |
 
-**Checked:** on 2026-11-11 each vector, written to a file by the factory, was loaded by
-QuakeSpasm's `Mod_Init`, `Mod_ForName` and the functions they call, in `Quake/gl_model.c` copied
-unchanged with every header of `Quake/` from sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`
-(the tarball above, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`
-checked again). It was built with
-`clang -O1 -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $(sdl2-config --cflags)` (Apple clang
-21.0.0, arm64, SDL2's headers from Homebrew). The harness stubs the engine as the run above
-does: the hunk as zeroed memory, `Sys_Error` and `Host_Error` printing and stopping, every file
-but the map not found (so no WAD has an external texture), the cvars at 0, `Sky_LoadTexture`
-recording its texture, the texture manager uploading nothing. It also defines `memcpy`, which
-the executable's own definition gives `gl_model.c`, to log each copy's destination and size:
-the bytes copied to `(byte *)(tx + 1)` are a texture's pixels, and those copied right after
-them its palette, the `memcpy ((byte *)(tx + 1) + pixels, palette_p, palette)` of BSP-22.2,
-with no copy when `palette` is 0. It printed each texture's name, size, whether
-`Sky_LoadTexture` took it, its pixels' count and first 8 bytes and its palette's bytes; the
-lighting's bytes; and each face's `texturemins`, extents, flags and `samples` offset into the
-lighting. `qs-bsp` read with `BspLoader::default()` printed the same fields: `Texture::sky`,
-`pixels` and `palette`, `Bsp::lighting`, and each face's `lightofs`. The two were identical
-for every vector, leaving out QuakeSpasm's two placeholder textures, `notexture` and
-`notexture2`, which `qs-bsp` does not make (BSP-20.7). As a check of the harness, `valve-sky`
-with its version set back to 29 was loaded as a sky.
+**Checked:** on 2026-11-11 each vector, written to a file by the factory, was loaded by QuakeSpasm's
+`Mod_Init`, `Mod_ForName` and the functions they call. They are in `Quake/gl_model.c`, copied
+unchanged with every header of `Quake/` from
+sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball above, SHA-256
+`139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba` checked again). It was built with
+`clang -O1 -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $(sdl2-config --cflags)` (Apple clang 21.0.0,
+arm64, SDL2's headers from Homebrew). The harness stubs the engine as the run above does:
+
+- the hunk as zeroed memory;
+- `Sys_Error` and `Host_Error` printing and stopping;
+- every file but the map not found (so no WAD has an external texture);
+- the cvars at 0;
+- `Sky_LoadTexture` recording its texture;
+- the texture manager uploading nothing.
+
+It also defines `memcpy`, which the executable's own definition gives `gl_model.c`, to log each
+copy's destination and size. The bytes copied to `(byte *)(tx + 1)` are a texture's pixels. Those
+copied right after them are its palette, the `memcpy ((byte *)(tx + 1) + pixels, palette_p,
+palette)` of BSP-22.2. There is no such copy when `palette` is 0. It printed each texture's name,
+size, whether `Sky_LoadTexture` took it, its pixels' count and first 8 bytes and its palette's
+bytes; the lighting's bytes; and each face's `texturemins`, extents, flags and `samples` offset into
+the lighting. `qs-bsp` read with `BspLoader::default()` printed the same fields: `Texture::sky`,
+`pixels` and `palette`, `Bsp::lighting`, and each face's `lightofs`. The two were identical for
+every vector, leaving out QuakeSpasm's two placeholder textures, `notexture` and `notexture2`, which
+`qs-bsp` does not make (BSP-20.7). As a check of the harness, `valve-sky` with its version set back
+to 29 was loaded as a sky.

@@ -18,22 +18,25 @@ extended dialect with id's limits lifted (QBSP-14). id's qbsp computes in single
 qutils' `common/mathlib.h` makes `vec_t` a `float` unless `DOUBLEVEC_T` is defined.
 
 The map compiler differential (`cargo xtask map-diff`, P6-07) compiles every corpus map with
-`qs-map-bsp` and with the oracles. Against id's qbsp, every trace through every clipping hull
-agrees on every map id's qbsp reads. Against ericw-tools' qbsp, after the extended dialect took
-world brush entities into the world as ericw-tools does (QBSP-14.8), 16 of LibreQuake's and
-progs_dump's maps still differ: 3 leak in ours and not in ericw-tools' (`lq-e2m5`, `lq-e3m4`,
-`lqdm3`), 3 leave one clipping hull unfilled (`lq-e0m2`, `lq-e0m3`, `lq-e4m5`), and 10 differ on
-1 to 61 traces in 2000. Before it leaks, our compile of `lq-e2m5` reports node portals clipped
-away and faces qbsp would refuse.
+`qs-map-bsp` and with the oracles. Against id's qbsp, every trace through every clipping hull agrees
+on every map id's qbsp reads. The extended dialect then took world brush entities into the world as
+ericw-tools does (QBSP-14.8). After that, 16 of LibreQuake's and progs_dump's maps still differ from
+ericw-tools' qbsp:
+
+- 3 leak in ours and not in ericw-tools' (`lq-e2m5`, `lq-e3m4`, `lqdm3`);
+- 3 leave one clipping hull unfilled (`lq-e0m2`, `lq-e0m3`, `lq-e4m5`);
+- 10 differ on 1 to 61 traces in 2000.
+
+Before it leaks, our compile of `lq-e2m5` reports node portals clipped away and faces qbsp would
+refuse.
 
 ericw-tools at `ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266`, the commit
-`oracles/maps.toml` pins, is not id's algorithm in double precision. Its `qbsp/qbsp.cc` chops
-the brushes (`ChopBrushes`) and builds the tree from them (`BrushBSP`, fast then, when it must,
-precise), Quake II's way; its vectors are `qvec3d`, `qvec<double, 3>`
-(`include/common/qvec.hh`); and its brush contents (detail, clip, skip, hint, liquids, sky) are
-its own. Making our port double precision would close most of the gap but leave the trees
-split differently, so the differential's criterion, no collision differences and leaks agreeing
-on every corpus map, would stay out of reach.
+`oracles/maps.toml` pins, is not id's algorithm in double precision. Its `qbsp/qbsp.cc` works Quake
+II's way: it chops the brushes (`ChopBrushes`) and builds the tree from them (`BrushBSP`, fast then,
+when it must, precise). Its vectors are `qvec3d`, `qvec<double, 3>` (`include/common/qvec.hh`). Its
+brush contents (detail, clip, skip, hint, liquids, sky) are its own. Making our port double
+precision would close most of the gap but leave the trees split differently, so the differential's
+criterion, no collision differences and leaks agreeing on every corpus map, would stay out of reach.
 
 What the repository says about its licence at that commit, read from the oracle build's copy:
 
@@ -57,7 +60,7 @@ those files combines with ours, as it does for FTEQW's version 2 terms (ADR-0017
 
 | Option | Consequences |
 | --- | --- |
-| A. ericw-tools' qbsp as the extended dialect's porting upstream, under ADR-0017's clean-port policy; the id dialect stays id's (chosen) | ericw-tools gets a row in `docs/porting.md`; the extended dialect is rewritten from its pipeline (chopped brushes, the brush BSP, its portals, outside fill, faces and contents, in double precision) and proved against ericw-tools by the differential; the id dialect keeps proving itself against id's qbsp |
+| A. ericw-tools' qbsp as the extended dialect's porting upstream, under ADR-0017's clean-port policy; the id dialect stays id's (chosen) | ericw-tools gets a row in `docs/porting.md`. The extended dialect is rewritten from its pipeline (chopped brushes, the brush BSP, its portals, outside fill, faces and contents, in double precision) and proved against ericw-tools by the differential. The id dialect keeps proving itself against id's qbsp |
 | B. Our port of id's qbsp in double precision for the extended dialect | Less code; most leaks and unfilled hulls would likely close, but the trees split differently from ericw-tools', so differences stay and the differential cannot gate on ericw-tools |
 | C. Keep the extended dialect as it is | Maps made for ericw-tools leak or compile differently in the IDE than in the compiler mappers use; the differential reports ericw-tools without gating on it |
 
@@ -70,12 +73,14 @@ accurate long-term fix": option A, in this order:
    `qs-map-bsp`'s extended dialect, listed in the upstream table of `docs/porting.md`. Moving
    the pin is a PR that changes the row, `oracles/maps.toml` and the ported files' headers
    together.
-2. The extended dialect is ported from its qbsp under ADR-0017's clean-port policy: port the
-   behaviour, not the structure; its functions are cited as the authority in the `Ported from`
-   header and the rustdoc; the Rust is written fresh in `qs-map-bsp`'s design, with no globals
-   and CONV-17 throughout. Only files whose notice grants version 2 "or (at your option) any
-   later version" are ported; bundled third-party code (`3rdparty/`, the submodules) and code
-   under another notice (`common/qvec.cc`'s Silicon Graphics function) are not.
+2. The extended dialect is ported from its qbsp under ADR-0017's clean-port policy:
+   - Port the behaviour, not the structure.
+   - Its functions are cited as the authority in the `Ported from` header and the rustdoc.
+   - The Rust is written fresh in `qs-map-bsp`'s design, with no globals and CONV-17 throughout.
+
+   Only files whose notice grants version 2 "or (at your option) any later version" are ported;
+   bundled third-party code (`3rdparty/`, the submodules) and code under another notice
+   (`common/qvec.cc`'s Silicon Graphics function) are not.
 3. The id dialect stays id's qbsp exactly (QBSP-1 to QBSP-13).
 4. The differential gates on both: the id dialect against id's qbsp, the extended dialect
    against ericw-tools' qbsp.

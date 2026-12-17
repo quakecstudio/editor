@@ -27,16 +27,18 @@ its pixels' count and first byte, and its palette's length.
 | `wad2-plain` | `plain.wad` | `plain.wad`: WAD2, `wall` of 8, type 68 | `wall`, 256 of 8, no palette | WAD3-3.2 |
 
 **Checked:** on 2026-11-11 each BSP above, with its WAD files written beside it, was loaded by
-QuakeSpasm's `Mod_Init`, `Mod_ForName` and the functions they call, in `Quake/gl_model.c` and
-`Quake/wad.c` copied unchanged with every header of `Quake/` from
-sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball of the BSP vectors'
-README, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`), with
-`COM_ParseEx`, `COM_Parse`, `COM_FileBase`, `COM_FileGetExtension`, `COM_AddExtension`,
-`COM_SkipPath`, `COM_StripExtension`, `q_strdup`, `FS_fread`, `FS_fseek` and `FS_fclose`
-copied unchanged from its `Quake/common.c`. It was built with
-`clang -O1 -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $(sdl2-config --cflags)` (Apple clang
-21.0.0, arm64, SDL2's headers from Homebrew). The harness is the one the BSP vectors' README
-describes for version 30, with three changes:
+QuakeSpasm's `Mod_Init`, `Mod_ForName` and the functions they call. The code is copied unchanged
+from sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball of the BSP vectors'
+README, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`):
+
+- `Quake/gl_model.c` and `Quake/wad.c` whole, with every header of `Quake/`;
+- from `Quake/common.c`: `COM_ParseEx`, `COM_Parse`, `COM_FileBase`, `COM_FileGetExtension`,
+  `COM_AddExtension`, `COM_SkipPath`, `COM_StripExtension`, `q_strdup`, `FS_fread`, `FS_fseek` and
+  `FS_fclose`.
+
+It was built with `clang -O1 -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $(sdl2-config --cflags)`
+(Apple clang 21.0.0, arm64, SDL2's headers from Homebrew). The harness is the one the BSP vectors'
+README describes for version 30, with three changes:
 
 - `COM_FOpenFile` opens a file of the working directory, the search path, so the WADs the key
   names are found as `<name>.wad` or `gfx/<name>.wad` (WAD3-4.2).
@@ -60,11 +62,16 @@ and `Missing texture wall in WAD, using BSP.` for `wad3-bad-id`.
 
 ## The reader (WAD3-1 to WAD3-3)
 
-`crates/qs-wad/src/map_wad/tests.rs` builds each case from the factory and checks it: `WAD2`
-and `WAD3` read and `WAD4`, `wad3`, `PACK` and a header of 11 bytes fail (WAD3-1.1); a negative
-lump count or directory offset and no lumps (WAD3-1.2); `gfx.wad`'s reader failing a WAD3
-(WAD3-1.3); the directory and its cleaned names (WAD3-2.1, WAD3-2.2); each of `W_AddWadFile`'s
-fixes (WAD3-2.3); a cut directory (WAD3-2.4); the first entry of a name (WAD3-3.1); the types
-and sizes that are textures (WAD3-3.2); the full and two-colour palettes (WAD3-3.3); a palette
-past the lump (WAD3-3.4); a lump before the file and a header past it (WAD3-3.5); and the
-header's own name (WAD3-3.6).
+`crates/qs-wad/src/map_wad/tests.rs` builds each case from the factory and checks it: The cases are:
+
+- `WAD2` and `WAD3` read, and `WAD4`, `wad3`, `PACK` and a header of 11 bytes fail (WAD3-1.1);
+- a negative lump count or directory offset, and no lumps (WAD3-1.2);
+- `gfx.wad`'s reader failing a WAD3 (WAD3-1.3);
+- the directory and its cleaned names (WAD3-2.1, WAD3-2.2);
+- each of `W_AddWadFile`'s fixes (WAD3-2.3);
+- a cut directory (WAD3-2.4);
+- the first entry of a name (WAD3-3.1);
+- the types and sizes that are textures (WAD3-3.2);
+- the full and two-colour palettes (WAD3-3.3), and a palette past the lump (WAD3-3.4);
+- a lump before the file and a header past it (WAD3-3.5);
+- the header's own name (WAD3-3.6).

@@ -890,14 +890,14 @@ struct MapBudgetCommand;
 impl<C: HasWorkbench + 'static> Command<C> for MapBudgetCommand {
     const ID: &'static str = MAP_BUDGET;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "How much of the target engine's limits the open map uses, \
-        and of id's: for each BSP lump, the face extent, edicts, precached models and sounds \
-        and light styles, what the map uses, the engine's limit with what the engine does past \
-        it, the share and whether it is past, near or within, worst first. The lumps come from \
-        the last compile while the map is unchanged; the edicts, precaches and light styles \
-        from the map spawned by the project's program on each skill. Limits past and near the \
-        target's join map.issues while the map, the target and the sources are the same. With \
-        answer \"later\" it answers null at once and spawns on its own thread; \
+    const SUMMARY: &'static str = "How much of the target engine's limits the open map uses, and \
+        of id's. It covers each BSP lump, the face extent, edicts, precached models and sounds and \
+        light styles. Each has what the map uses, the engine's limit with what the engine does \
+        past it, the share, and whether it is past, near or within. The worst come first. The \
+        lumps come from the last compile while the map is unchanged; the edicts, precaches and \
+        light styles from the map spawned by the project's program on each skill. Limits past and \
+        near the target's join map.issues while the map, the target and the sources are the same. \
+        With answer \"later\" it answers null at once and spawns on its own thread; \
         map.budget_found gives the answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BudgetParams;
@@ -920,9 +920,9 @@ struct MapBudgetFound;
 impl<C: HasWorkbench + 'static> Command<C> for MapBudgetFound {
     const ID: &'static str = MAP_BUDGET_FOUND;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Answers what map.budget found of the open map as it is now: \
-        the answer of a budget started with answer \"later\" once it is made, or the last \
-        answer while the map, the target and the sources have not changed since; null while \
+    const SUMMARY: &'static str = "Answers what map.budget found of the open map as it is now. \
+        That is the answer of a budget started with answer \"later\" once it is made, or the last \
+        answer while the map, the target and the sources have not changed since. It is null while \
         one is being made, and when there is none.";
     type Params = NoParams;
     type Output = Option<MapBudget>;

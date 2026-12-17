@@ -20,14 +20,14 @@ The fields (`defs.qc`): `.float weapon` ("one of the IT_SHOTGUN, etc flags"), `.
 impulse` (the key pressed), `.float button0` (fire held) and `.float attack_finished` (the
 time before which it cannot fire again).
 
-The bits (`defs.qc`): `IT_SHOTGUN` 1, `IT_SUPER_SHOTGUN` 2, `IT_NAILGUN` 4,
-`IT_SUPER_NAILGUN` 8, `IT_GRENADE_LAUNCHER` 16, `IT_ROCKET_LAUNCHER` 32, `IT_LIGHTNING` 64,
-`IT_EXTRA_WEAPON` 128, `IT_AXE` 4096; the ammo kinds `IT_SHELLS` 256, `IT_NAILS` 512,
-`IT_ROCKETS` 1024, `IT_CELLS` 2048. Every bit to 4194304 is taken; `IT_EXTRA_WEAPON` is the
-one id left for a ninth weapon. The status bar draws a weapon's icon for the seven bits from
-`IT_SHOTGUN` to `IT_LIGHTNING` only (HUD-1.4), so a weapon on `IT_EXTRA_WEAPON` has no icon,
-and the ammo icon is chosen by which of the four ammo bits is set (HUD-1.2). A mod that
-needs more than one new weapon keeps its own field of bits; look for one before adding one.
+The bits (`defs.qc`): `IT_SHOTGUN` 1, `IT_SUPER_SHOTGUN` 2, `IT_NAILGUN` 4, `IT_SUPER_NAILGUN` 8,
+`IT_GRENADE_LAUNCHER` 16, `IT_ROCKET_LAUNCHER` 32, `IT_LIGHTNING` 64, `IT_EXTRA_WEAPON` 128,
+`IT_AXE` 4096; the ammo kinds `IT_SHELLS` 256, `IT_NAILS` 512, `IT_ROCKETS` 1024, `IT_CELLS` 2048.
+Every bit to 4194304 is taken; `IT_EXTRA_WEAPON` is the one id left for a ninth weapon. The status
+bar draws a weapon's icon for the seven bits from `IT_SHOTGUN` to `IT_LIGHTNING` only (HUD-1.4). So
+a weapon on `IT_EXTRA_WEAPON` has no icon. The ammo icon is chosen by which of the four ammo bits is
+set (HUD-1.2). A mod that needs more than one new weapon keeps its own field of bits; look for one
+before adding one.
 
 ## Each frame
 
@@ -98,10 +98,10 @@ So nothing happens until `attack_finished`; then a key's impulse is handled, the
 6. **`W_BestWeapon`**: which weapon is chosen when ammo runs out or one is picked up. A
    weapon that hurts its user, as the rocket launcher does, is left out by id.
 
-id names its weapons in two more places, and a mod may in others: search the project for
-one weapon's bit, `IT_SUPER_NAILGUN`, and give the new one a branch wherever it has one.
-id's two are `RankForWeapon` (`items.qc`), the order deathmatch uses to decide whether a
-pickup replaces the weapon held, and `CheatCommand` (impulse 9), which gives every weapon.
+id names its weapons in two more places, and a mod may in others. Search the project for one
+weapon's bit, `IT_SUPER_NAILGUN`, and give the new weapon a branch wherever that one has one. id's
+two are `RankForWeapon` (`items.qc`), the order deathmatch uses to decide whether a pickup replaces
+the weapon held, and `CheatCommand` (impulse 9), which gives every weapon.
 
 And the **pickup**, in `items.qc` (the `items` topic): `weapon_touch` has a branch for each
 `classname`, and ends in `objerror ("weapon_touch: unknown classname")` for one it does not
@@ -213,12 +213,15 @@ one console line fire nothing, and held while the game runs it fires again and a
 ## What a unit of ammo can do
 
 `map.balance` counts the damage a map's ammunition can do with this table (`ID_WEAPONS` in
-`crates/qs-workbench/src/map_balance.rs`, which a test checks against these rows). It is the
-most one shot does to one target with every pellet or nail hitting, a random part at its
-least, quoted from `weapons.qc` of id 1.01 (`id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73`,
-`qcc/v101qc`) and of the rerelease
-(`id-Software/quake-rerelease-qc@634eefab09a77eb7b5f5ca7078ba3d8784a91142`, `quakec`), which
-give each weapon the same numbers. The lines are id 1.01's, then the rerelease's.
+`crates/qs-workbench/src/map_balance.rs`, which a test checks against these rows). It is the most
+one shot does to one target, with every pellet or nail hitting and a random part at its least. The
+numbers are quoted from two `weapons.qc` files, which give each weapon the same numbers:
+
+- id 1.01's (`id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/v101qc`);
+- the rerelease's (`id-Software/quake-rerelease-qc@634eefab09a77eb7b5f5ca7078ba3d8784a91142`,
+  `quakec`).
+
+The lines are id 1.01's, then the rerelease's.
 
 | Weapon | Ammo | Units a shot | Damage a shot |
 | --- | --- | --- | --- |

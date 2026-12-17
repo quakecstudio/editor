@@ -13,14 +13,18 @@ anything builds on it, and how does CI measure and ratchet them?
 
 ## Context
 
-[`docs/testing.md`](../testing.md) sets out the readiness rule (TEST-12: no issue that builds on a
-lower layer starts until that layer's readiness issue passes) and proposes a bar: lines 90% and
-branches 80% per crate (TEST-1), a 90% mutation score with every survivor killed or justified
-(TEST-2), a citing test for every normative spec statement (TEST-3), 20 consecutive clean runs per
-OS (TEST-7), and ratchets so a ready layer cannot decay (TEST-10). It says the numbers "must be
-confirmed in ADR-0009 (P0-24) before Phase 1 starts". Every readiness issue in the plan (32 of them,
-`plan/backlog/readiness.yaml`) depends on this one, and each phase gate depends on its readiness
-issues, so these numbers set the pace of the whole build.
+[`docs/testing.md`](../testing.md) sets out the readiness rule: no issue that builds on a lower
+layer starts until that layer's readiness issue passes (TEST-12). It also proposes a bar:
+
+- lines 90% and branches 80% per crate (TEST-1);
+- a 90% mutation score with every survivor killed or justified (TEST-2);
+- a citing test for every normative spec statement (TEST-3);
+- 20 consecutive clean runs per OS (TEST-7);
+- ratchets so a ready layer cannot decay (TEST-10).
+
+It says the numbers "must be confirmed in ADR-0009 (P0-24) before Phase 1 starts". Every readiness
+issue in the plan (32 of them, `plan/backlog/readiness.yaml`) depends on this one, and each phase
+gate depends on its readiness issues, so these numbers set the pace of the whole build.
 
 What exists: `make test-coverage` (`cargo llvm-cov`) and `make test-mutants` (`cargo mutants`) are
 in the Makefile from #2, and `make test-fuzz` already uses a nightly toolchain. The workspace pins
@@ -52,7 +56,7 @@ Facts the choice rests on, from the tools' documentation (fetched 2026-10-15):
 
 Decided: **option E. Confirm every threshold in `docs/testing.md` unchanged, and measure them only
 when a layer's readiness review runs.** The agent recommended option B (pull-request gates plus a
-nightly job); Justin chose to keep CI lean until the product has real code, so nothing new runs on
+nightly job). Justin chose to keep CI lean until the product has real code. So nothing new runs on
 pull requests or on a schedule.
 
 | Check | Threshold | Pull requests | Readiness review (on-demand workflow, three OSes where noted) |

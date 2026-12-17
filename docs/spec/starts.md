@@ -75,12 +75,16 @@ is id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73 `qcc/v101qc/
   north, south, then the diagonals) where a player stands and telefrags none of the coop
   starts.
 - **START-3.3** A start (`info_player_start`, `info_player_start2`, `info_player_coop`,
-  `info_player_deathmatch` or `testplayerstart`) whose player box (START-1.3) shares a volume
-  with a solid brush is an issue. A solid brush is one of the world, `func_group` or a
-  `func_detail` other than `func_detail_illusionary`, which the extended dialect merges into the
-  world, or of a `func_` brush entity other than `func_illusionary`, with a face that is not a
-  liquid (`*`); boxes that only touch share none. Its fix moves the start to the nearest height
-  within 64 units, above first, where a player stands and telefrags none of its group's starts.
+  `info_player_deathmatch` or `testplayerstart`) whose player box (START-1.3) shares a volume with a
+  solid brush is an issue. A solid brush is one with a face that is not a liquid (`*`), and it
+  belongs to one of these:
+  - the world;
+  - a `func_group`, or a `func_detail` other than `func_detail_illusionary`, which the extended
+    dialect merges into the world;
+  - a `func_` brush entity other than `func_illusionary`.
+
+  Boxes that only touch share none. Its fix moves the start to the nearest height within 64 units,
+  above first, where a player stands and telefrags none of its group's starts.
 - **START-3.4** Two starts of one group that telefrag (START-2.2) are an issue on the later one:
   the deathmatch starts are one group, and the coop starts with the first `info_player_start`
   another (START-1.1). Its fix moves the later one to the first place of START-3.2's eight around
@@ -101,10 +105,11 @@ is the one its spawn function sets.
   that only touch share none. Each such entity is an issue, and `map.place_entity` says so in its
   answer (`in_solid`) for the entity it places, start or not. An entity whose class has no box,
   or that has brushes, is not checked.
-- **START-4.2** The way out of solid is the nearest height within 64 units, above first, a unit
-  at a time, where the box shares no volume with a solid brush, else the first of START-3.2's
-  eight places 64 units away where it shares none; there is none when no such place is free. The
-  issue's fix moves the entity there, and `map.place_entity`'s answer gives it as `free`.
+- **START-4.2** The way out of solid is the nearest height within 64 units where the box shares no
+  volume with a solid brush. Heights are tried a unit at a time, above first. When there is none, it
+  is the first of START-3.2's eight places 64 units away where the box shares no volume with one.
+  When no such place is free, there is no way out. The issue's fix moves the entity there, and
+  `map.place_entity`'s answer gives it as `free`.
 - **START-4.3** A class whose spawn function stores into `self.origin` its own value plus, or
   minus, a constant vector has its box tested where that moves it: at the map's origin plus the
   vector. id's `info_teleport_destination` (`Quake-Tools@c0d1b91c`, `qcc/v101qc/triggers.qc`)

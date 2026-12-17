@@ -12,7 +12,14 @@ Issues labelled `needs:human` wait for Justin. They are:
 - work that needs hardware, credentials or a lawyer: the MVP demo on three OSes (#135), the license compliance review before release;
 - the MVP gate (#136), because it publishes the release.
 
-Other phase gates are not yours to do, though you say who reviews them: the reviewer closes a gate once every issue in the phase's milestone is closed, including follow-ups filed along the way, nothing was deferred to a later phase, and every gate criterion has evidence in `docs/gates/<phase>.md`. If something would have to be deferred, it labels the gate `escalated` and asks you instead.
+Other phase gates are not yours to do, though you say who reviews them. The reviewer closes a gate
+once all of these hold:
+
+- every issue in the phase's milestone is closed, including follow-ups filed along the way;
+- nothing was deferred to a later phase;
+- every gate criterion has evidence in `docs/gates/<phase>.md`.
+
+If something would have to be deferred, it labels the gate `escalated` and asks you instead.
 
 Any issue an agent cannot finish without a person gets the `escalated` label and a comment saying what is needed. `status.py` treats it like `needs:human`; remove the label once it is resolved.
 
@@ -78,13 +85,19 @@ When the run stops on `WAITING ON PEOPLE`, the issues it lists have a draft ADR 
 
 ## The knowledge base
 
-A sibling checkout, `../quakecstudio-kb` (the `quakecstudio/kb` repository), holds durable
-knowledge distilled from past sessions across the editor, site, infra, tree-sitter-quakec and
-.github repositories: decisions and their rationale, rejected alternatives, dead ends, user
-corrections, gotchas with their fixes, runbooks, integration quirks, testing and readiness
-knowledge. It is an Open Knowledge Format v0.2 bundle: one markdown concept per file with YAML
-frontmatter, in `architecture/`, `decisions/`, `conventions/`, `gotchas/`, `runbooks/`,
-`integrations/`, `testing/` and `references/`.
+A sibling checkout, `../quakecstudio-kb` (the `quakecstudio/kb` repository), holds durable knowledge
+distilled from past sessions across the editor, site, infra, tree-sitter-quakec and .github
+repositories:
+
+- decisions and their rationale, and rejected alternatives;
+- dead ends and user corrections;
+- gotchas with their fixes, and integration quirks;
+- runbooks;
+- testing and readiness knowledge.
+
+It is an Open Knowledge Format v0.2 bundle: one markdown concept per file with YAML frontmatter, in
+`architecture/`, `decisions/`, `conventions/`, `gotchas/`, `runbooks/`, `integrations/`, `testing/`
+and `references/`.
 
 **Read-only from here.** `.claude/settings.json` allows reading `../quakecstudio-kb` and denies
 Edit and Write there (#577). Nothing in this repository writes to it: the base is refreshed from

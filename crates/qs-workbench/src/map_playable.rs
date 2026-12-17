@@ -317,12 +317,13 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayability {
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Checks that the open map can be finished, as a player moves \
         through it compiled: walking, falling, swimming, riding lifts and teleporters, opening \
-        doors with keys, buttons and triggers, and jumping (or with moves \"generator\", no \
-        jump). Answers whether an exit is reached from the player start, each key, weapon, item \
-        and secret never reached, each place from which the exit can no longer be reached, with \
-        a point inside it, and each entity whose class the check does not follow. Its findings \
-        join map.issues until the map changes. With answer \"later\" it answers null at once and \
-        searches on its own thread; map.playability_found gives the answer.";
+        doors with keys, buttons and triggers, and jumping (or with moves \"generator\", no jump). \
+        Answers whether an exit is reached from the player start. It also answers each key, \
+        weapon, item and secret never reached. It answers each place from which the exit can no \
+        longer be reached, with a point inside it. It answers each entity whose class the check \
+        does not follow. Its findings join map.issues until the map changes. With answer \"later\" \
+        it answers null at once and searches on its own thread; map.playability_found gives the \
+        answer.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlayabilityParams;
     type Output = Option<Playability<EntityIndex>>;
@@ -347,9 +348,9 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayabilityFound {
     const ID: &'static str = MAP_PLAYABILITY_FOUND;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Answers what map.playability found of the open map as it is \
-        now: the answer of a search started with answer \"later\" once it is done, or the last \
-        answer while the map has not changed since; null while a search runs, and when there is \
-        none.";
+        now. That is the answer of a search started with answer \"later\" once it is done, or the \
+        last answer while the map has not changed since. It is null while a search runs, and when \
+        there is none.";
     type Params = NoParams;
     type Output = Option<Playability<EntityIndex>>;
     type Error = WorkbenchError;

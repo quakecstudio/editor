@@ -49,14 +49,14 @@ with, and every model's own bounds are the same to the engine (MDL-1.7).
   skeleton and animations. A model has no skeleton, so every frame of every animation
   becomes a frame of the model, named by its animation and its number (`run1`, `run2`): the
   answer's `frame_line` is the QuakeC's `$frame` line.
-- **An `.fbx` file** of version 7, binary or text, with the animations it holds. A rig as
-  Blender exports it, its bones under an armature that is scaled and turned, is posed as
-  Blender shows it: nothing need be applied or baked first. Its y is
-  taken to be up, as an `.obj`'s is, and it faces the same way as the same mesh as an
-  `.obj`; give `up` as `z` for one whose z is. An animation whose curves have a key for
-  each frame gives a frame for each key; any other is sampled ten times a second, the rate
-  QuakeC steps frames at, so bake or resample it in the program it came from for other
-  frames. Corners that share a vertex and a texture coordinate are one vertex.
+- **An `.fbx` file** of version 7, binary or text, with the animations it holds. A rig as Blender
+  exports it, its bones under an armature that is scaled and turned, is posed as Blender shows it:
+  nothing need be applied or baked first. Its y is taken to be up, as an `.obj`'s is, and it faces
+  the same way as the same mesh as an `.obj`; give `up` as `z` for one whose z is. An animation
+  whose curves have a key for each frame gives a frame for each key. Any other animation is sampled
+  ten times a second, the rate QuakeC steps frames at. To get other frames, bake or resample the
+  animation in the program it came from. Corners that share a vertex and a texture coordinate are
+  one vertex.
 - **An `.md5mesh` or an `.smd` model**, with its animations in files of their own, given
   as `animation_paths`: `.md5anim` files, or the `.smd` files that hold a skeleton and no
   triangles. Each animation's frames are named by its file (`walk.smd` gives `walk1`,
@@ -97,11 +97,11 @@ Each of these is one step that `edit.undo` takes back.
 - **Colours 224 to 255 glow**: they show at full brightness in the dark. A painted pixel
   takes one only when it is exactly that colour of the palette; any other colour takes the
   nearest of colours 0 to 223.
-- **A skin needs a background**: engines made from GLQuake fill the part of a skin that
-  is joined to its top left pixel and of that pixel's colour with black before drawing
-  (REND-4.1). id's skins have a background there that no triangle uses. A skin painted one
-  colour all over, top left pixel included, is drawn black: leave the top left pixel as it
-  is, or keep it another colour than what it touches.
+- **A skin needs a background.** Before drawing, engines made from GLQuake fill part of the skin
+  with black. It is the part that is joined to its top left pixel and has that pixel's colour
+  (REND-4.1). id's skins have a background there that no triangle uses. A skin painted one colour
+  all over, top left pixel included, is drawn black: leave the top left pixel as it is, or keep it
+  another colour than what it touches.
 - **Scale about the origin**: a model stands with its origin where the entity's is, so a
   monster made 1.3 times larger also reaches 1.3 times as far below it. Its feet are at the
   low z of the box `model.inspect` answers; when QuakeC's `setsize` box starts at -24, move

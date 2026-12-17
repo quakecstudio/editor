@@ -35,10 +35,10 @@ four identification bytes.
 - **PAK-1.2** If the first four bytes are not exactly `PACK` (the comparison is
   case-sensitive, so `pack` fails), loading fails with the error `<path> is not a
   packfile`. In id's engine this is a fatal `Sys_Error`.
-- **PAK-1.3** A file of fewer than 12 bytes fails to load. id's code does not check the
-  length of the read and decodes whatever was in the uninitialised header struct, which is
-  undefined; this spec fixes the answer as an error, the same as PAK-1.2, because no valid
-  archive is that short.
+- **PAK-1.3** A file of fewer than 12 bytes fails to load. id's code does not check the length of
+  the read and decodes whatever was in the uninitialised header struct. That is which is undefined.
+  This spec fixes the answer as an error, the same as PAK-1.2, because no valid archive is that
+  short.
 - **PAK-1.4** A PAK path that cannot be opened is not an error of the format:
   `COM_LoadPackFile` returns `NULL` and its caller decides what that means (FS-1.5, FS-2.2).
 
@@ -164,10 +164,10 @@ values shown below... in other words, the CCITT standard CRC used by XMODEM", wi
 
 ### Behaviour
 
-- **PAK-4.1** The directory CRC is CRC-16 with polynomial 0x1021, not reflected, initial
-  value 0xFFFF and no final XOR, computed over all `dirlen` bytes of the directory as they
-  are in the file (before byte swapping, and including any partial entry from PAK-2.2).
-  The CRC of an empty directory is 0xFFFF (65535).
+- **PAK-4.1** The directory CRC is CRC-16 with polynomial 0x1021, not reflected, initial value
+  0xFFFF and no final XOR. It is computed over all `dirlen` bytes of the directory as they are in
+  the file (before byte swapping, and including any partial entry from PAK-2.2). The CRC of an empty
+  directory is 0xFFFF (65535).
 - **PAK-4.2** An archive whose entry count is not 339 or whose directory CRC is not 32981
   marks the game as modified. The check runs on every archive loaded, not only `pak0.pak`,
   and it never stops an archive from loading.
@@ -183,12 +183,12 @@ values shown below... in other words, the CCITT standard CRC used by XMODEM", wi
 
 ### Test vectors
 
-Checked on 2026-10-16 against id's code: `COM_LoadPackFile` and the `dpackheader_t`,
-`dpackfile_t`, `packfile_t` and `pack_t` definitions, copied unchanged from `common.c` at
-the pinned commit together with `crctable`, `CRC_Init` and `CRC_ProcessByte` from `crc.c`,
-built with the system C compiler (64-bit macOS) with `Sys_File*` on `stdio`, `Hunk_Alloc`
-on `calloc` and `Sys_Error` printing its message. Each vector is a PAK built by a script;
-entries are written in the order shown, data first and directory last.
+Checked on 2026-10-16 against id's code: `COM_LoadPackFile` and the `dpackheader_t`, `dpackfile_t`,
+`packfile_t` and `pack_t` definitions are copied unchanged from `common.c` at the pinned commit. So
+are `crctable`, `CRC_Init` and `CRC_ProcessByte` from `crc.c`. They are built with the system C
+compiler (64-bit macOS). `Sys_File*` is on `stdio`, `Hunk_Alloc` is on `calloc`, and `Sys_Error`
+prints its message. Each vector is a PAK built by a script; entries are written in the order shown,
+data first and directory last.
 
 | Input | Result | Statements |
 | --- | --- | --- |

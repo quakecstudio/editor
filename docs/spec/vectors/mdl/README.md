@@ -6,11 +6,11 @@ model stored as an `xxd` hex dump: `xxd -r base.txt > base.mdl` rebuilds it byte
 other vectors are the base with one change each, listed below, so a test builds them from
 the base with a factory.
 
-**Checked:** on 2026-10-16 every vector was loaded by id's `Mod_LoadAliasModel` and the
-functions it calls, in `WinQuake/model.c` copied unchanged from
-id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, in the harness described in
-[`../bsp/README.md`](../bsp/README.md) with `MAXALIASVERTS` 2000, `MAX_LBM_HEIGHT` 480 and
-`ALIAS_BASE_SIZE_RATIO` `1.0 / 11.0` from `r_local.h` and `d_iface.h` and `r_pixbytes` 1. The
+**Checked:** on 2026-10-16 every vector was loaded by id's `Mod_LoadAliasModel` and the functions it
+calls. They are in `WinQuake/model.c`, copied unchanged from
+id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. The harness is the one
+[`../bsp/README.md`](../bsp/README.md) describes, with `MAXALIASVERTS` 2000, `MAX_LBM_HEIGHT` 480
+and `ALIAS_BASE_SIZE_RATIO` `1.0 / 11.0` from `r_local.h` and `d_iface.h`, and `r_pixbytes` 1. The
 results below are its output. GLQuake's loader was read, not run.
 
 ## base
@@ -25,11 +25,13 @@ MDL-5.2, MDL-5.4.
 | Texture coordinates | (onseam 0, s 0, t 0), (0x20, 1, 2), (0, 3, 1) |
 | Triangle 0 | facesfront 1, vertices 0 1 2 |
 | Frame 0 | type 0, bounds (0, 0, 0) to (16, 16, 16), name `stand1`, vertices (0, 0, 0) normal 0, (1, 2, 3) normal 1, (2, 4, 6) normal 2 |
-| Frame 1 | type 1, a group of 2 with bounds (1, 1, 1) to (9, 9, 9) and intervals 0.1 and 0.2; frame `run1` with bounds (0, 0, 0) to (9, 9, 9) and every vertex (5, 0, 0) normal 7; frame `run2` with bounds (1, 1, 1) to (9, 9, 9) and every vertex (6, 0, 0) normal 7 |
+| Frame 1 | type 1, a group of 2 with bounds (1, 1, 1) to (9, 9, 9) and intervals 0.1 and 0.2.<br>- Frame `run1` with bounds (0, 0, 0) to (9, 9, 9) and every vertex (5, 0, 0) normal 7.<br>- Frame `run2` with bounds (1, 1, 1) to (9, 9, 9) and every vertex (6, 0, 0) normal 7 |
 
-id's loader gives: flags 8, synctype 1, 2 frames, bounds (-16, -16, -16) to (16, 16, 16),
-size 1; texture coordinates kept as `s << 16` and `t << 16` (vertex 1: 65536 and 131072);
-frame 1 is a group named `run2` with the group's bounds (1, 1, 1) to (9, 9, 9).
+id's loader gives:
+
+- flags 8, synctype 1, 2 frames, bounds (-16, -16, -16) to (16, 16, 16), size 1;
+- texture coordinates kept as `s << 16` and `t << 16` (vertex 1: 65536 and 131072);
+- frame 1 as a group named `run2` with the group's bounds (1, 1, 1) to (9, 9, 9).
 
 ## Variants
 

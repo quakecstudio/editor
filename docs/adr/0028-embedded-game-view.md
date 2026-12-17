@@ -47,31 +47,31 @@ What exists on 2026-11-16, read from the code:
 
 | Option | Consequences |
 | --- | --- |
-| A. In-process: the IDE runs the game itself (recommended) | The host's `Game` loop moves from `apps/quakec-engine` into a library crate, in L7 since `game.rs` uses `qs-render` (L7) besides `qs-sim` and `qs-bridge`, which both the host app and the desktop app use; the embedded view draws `Play::frame`'s callback in an egui panel as the map view does, so a frame costs no copy and no latency beyond the IDE's own. The bridge's events become calls in the IDE for the embedded game; the socket stays for the docked window and the CLI. Costs: the game shares the IDE's process, so a defect in `qs-sim` or the VM that the no-panic rules miss, or a hang, reaches the IDE (QuakeC runaway is already bounded, VM-3.1); the IDE opens a sound output; and two ways to run the game are tested. Plan: a library-extraction issue, then the view issue, each with the latency benchmark #190 names. |
+| A. In-process: the IDE runs the game itself (recommended) | The host's `Game` loop moves from `apps/quakec-engine` into a library crate that both the host app and the desktop app use. The crate is in L7, since `game.rs` uses `qs-render` (L7) besides `qs-sim` and `qs-bridge`. The embedded view draws `Play::frame`'s callback in an egui panel as the map view does. So a frame costs no copy and no latency beyond the IDE's own. The bridge's events become calls in the IDE for the embedded game; the socket stays for the docked window and the CLI. Costs: the game shares the IDE's process. So a hang, or a defect in `qs-sim` or the VM that the no-panic rules miss, reaches the IDE (QuakeC runaway is already bounded, VM-3.1). The IDE also opens a sound output, and two ways to run the game are tested. Plan: a library-extraction issue, then the view issue, each with the latency benchmark #190 names. |
 | B. Frame streaming from the host's process | The host stays as it is; each frame it draws is read back from the GPU and sent to the IDE (over the local socket, or shared memory), which uploads it to a texture. Crash isolation is kept. Costs: a GPU read-back and an upload per frame, at least one frame behind the docked window, and for 1920 by 1080 RGBA about 8.3 MB a frame, 500 MB a second at 60 Hz (arithmetic, not measured). Shared memory would need `unsafe` mapping in our code, which the rules forbid; a socket alone carries the copy twice. #190's "within one frame of latency" is at risk. |
-| C. Shared GPU texture across processes | The host renders into a texture the IDE draws directly: IOSurface on macOS, a DXGI shared handle on Windows, dma-buf on Linux. No copy and crash isolation. Costs: the project uses wgpu through its safe API; a texture shared with another process would go through each platform's API and `wgpu-hal`'s interop, which is `unsafe` (not checked against wgpu's documentation for this ADR), so three new `unsafe` modules against the rules, and synchronisation between two GPU devices. The largest and riskiest option. |
+| C. Shared GPU texture across processes | The host renders into a texture the IDE draws directly: IOSurface on macOS, a DXGI shared handle on Windows, dma-buf on Linux. No copy and crash isolation. Costs: the project uses wgpu through its safe API. A texture shared with another process would go through each platform's API and `wgpu-hal`'s interop, which is `unsafe` (not checked against wgpu's documentation for this ADR). That means three new `unsafe` modules against the rules, and synchronisation between two GPU devices. The largest and riskiest option. |
 | D. Keep only the docked window | No work; ENG-10 stays unmet, and the post-MVP backlog keeps #190 open or drops it. |
 
 ## Decision
 
-A, as Justin chose on 2026-11-16. It is the road ADR-0003 and ADR-0004 chose the renderer and the host's language
-for: the renderer already draws inside egui through paint callbacks, and the IDE already does so
-for the map editor, so the embedded view is the same frame with no copy and no added latency,
-which is the only option that meets #190's "within one frame of latency" with certainty. B pays a
-read-back and a copy each frame and starts a frame behind; C buys the same result as A with three
-platform `unsafe` modules the project's rules forbid. A gives up the process boundary for the
-embedded game; the no-panic rules, the VM's runaway limit and the command guard (design document,
-"Never crash") are what keep a game fault from becoming an IDE crash, and the docked window stays
+A, as Justin chose on 2026-11-16. It is the road ADR-0003 and ADR-0004 chose the renderer and the
+host's language for. The renderer already draws inside egui through paint callbacks, and the IDE
+already does so for the map editor. So the embedded view is the same frame with no copy and no added
+latency. It is the only option that meets #190's "within one frame of latency" with certainty. B
+pays a read-back and a copy each frame and starts a frame behind; C buys the same result as A with
+three platform `unsafe` modules the project's rules forbid. A gives up the process boundary for the
+embedded game. What keeps a game fault from becoming an IDE crash is the no-panic rules, the VM's
+runaway limit and the command guard (design document, "Never crash"). The docked window stays
 available, out of process, for a mod a modder does not trust.
 
 ## Consequences
 
 
-- `plan/`: two post-MVP issues in place of #190's single deliverable: extract the host's game loop
-  (`Game` and what it needs) from `apps/quakec-engine` into a library crate used by both apps,
-  with the host's tests passing unchanged; then the embedded view in `apps/desktop`, a panel that
-  runs that game and draws `Play::frame`'s callback, with #190's latency benchmark against the
-  docked window.
+- `plan/`: two post-MVP issues take the place of #190's single deliverable:
+  - Extract the host's game loop (`Game` and what it needs) from `apps/quakec-engine` into a library
+    crate used by both apps, with the host's tests passing unchanged.
+  - Then build the embedded view in `apps/desktop`: a panel that runs that game and draws
+    `Play::frame`'s callback, with #190's latency benchmark against the docked window.
 - `docs/design/design-doc.md`: the Docking paragraph names in-process embedding as the chosen
   road, and the architecture says the embedded game runs in the IDE's process while the docked
   window and the CLI keep the socket.

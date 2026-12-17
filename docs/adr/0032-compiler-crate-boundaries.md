@@ -42,15 +42,19 @@ statements; it holds no tree. The checker reads 39 kinds of syntax node.
 
 ## Decision
 
-Option A. `qc-sema` takes the source, the project and the dialect, and gives the typed model: a
-typed tree of every function body (each statement and expression with its type, the definition a
-name resolves to, its conversion, its constant value and the opcode `QCC_PR_ChooseOpcode` picks)
-and the module's declarations in compilation order, with the semantic diagnostics. It generates no
-code. `qc-codegen` takes that model and gives `progs.dat`, its `.lno` and the diagnostics only
-code generation raises; it owns the lowering, the intermediate layer, allocation, layout and
-writing, and reads no syntax. This replaces the "Where `Ir` lives" entry of
-`docs/design/back-end.md`: the emission diagnostics now come from the compile, so the semantic
-model needs no model of emitted code, and the duplication editor#685 removed does not return.
+Option A. `qc-sema` takes the source, the project and the dialect, and gives the typed model:
+
+- a typed tree of every function body, in which each statement and expression has its type, the
+  definition a name resolves to, its conversion, its constant value and the opcode
+  `QCC_PR_ChooseOpcode` picks;
+- the module's declarations in compilation order;
+- the semantic diagnostics.
+
+It generates no code. `qc-codegen` takes that model and gives `progs.dat`, its `.lno` and the
+diagnostics only code generation raises; it owns the lowering, the intermediate layer, allocation,
+layout and writing, and reads no syntax. This replaces the "Where `Ir` lives" entry of
+`docs/design/back-end.md`: the emission diagnostics now come from the compile, so the semantic model
+needs no model of emitted code, and the duplication editor#685 removed does not return.
 
 ## Consequences
 

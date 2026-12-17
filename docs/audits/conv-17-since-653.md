@@ -4,7 +4,19 @@ P5-19 ([#869](https://github.com/quakecstudio/editor/issues/869)). Every shipped
 
 ## How it was read
 
-- **The checks' findings.** `git diff --name-only 85af7214..main -- crates apps` gives the Rust source files changed since #653: 297 shipped files, with test modules (`tests.rs`, `*_tests.rs`, `tests/`, fixtures and the files a `#[cfg(test)] mod` declares), examples and benches left out. Every entry of P5-18's baseline (`docs/audits/conv-17-baseline.tsv`) in one of them is located by its item: a function's `fn` line, a field's line in its struct, and a magic number's first line in its function (the function's own line where the literal is written another way, such as `49.0`). It is a finding when a line it stands on, or for a function its signature or body, was added or changed since #653 (`git diff -U0`); the 807 entries in code those files kept as it was are the rest of P5-18's baseline, not this audit's.
+- **The checks' findings.** `git diff --name-only 85af7214..main -- crates apps` gives the Rust
+  source files changed since #653: 297 shipped files, with test modules (`tests.rs`, `*_tests.rs`,
+  `tests/`, fixtures and the files a `#[cfg(test)] mod` declares), examples and benches left out.
+  Every entry of P5-18's baseline (`docs/audits/conv-17-baseline.tsv`) in one of them is located by
+  its item:
+  - a function by its `fn` line;
+  - a field by its line in its struct;
+  - a magic number by its first line in its function, or by the function's own line where the
+    literal is written another way, such as `49.0`.
+
+  An entry is a finding when a line it stands on was added or changed since #653 (`git diff -U0`).
+  For a function, that means its signature or its body. The other 807 entries are in code those
+  files kept as it was. They are the rest of P5-18's baseline, not this audit's.
 - **What no check finds**, searched in the same files:
   - named types for units: a visible `f32` or `f64` field or parameter named as a time, speed, angle, distance, volume, attenuation, field of view or gamma;
   - single-use one-line helpers: a private function whose body is one line, named only at its definition and one call in its crate;

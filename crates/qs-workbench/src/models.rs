@@ -474,9 +474,9 @@ struct ModelInspect;
 impl<C: 'static> Command<C> for ModelInspect {
     const ID: &'static str = MODEL_INSPECT;
     const ACCESS: Access = Access::Read;
-    const SUMMARY: &'static str = "Reads a .mdl model: its skins, their size and the rows \
-        of the palette each is of, its vertices and triangles, the box it fills, and its frames by name in the order QuakeC numbers \
-        them, as a $frame line lists them.";
+    const SUMMARY: &'static str = "Reads a .mdl model. It answers its skins, their size and the \
+        rows of the palette each is of, its vertices and triangles, and the box it fills. It \
+        answers its frames by name in the order QuakeC numbers them, as a $frame line lists them.";
     type Params = ModelParams;
     type Output = ModelInspected;
     type Error = ModelError;
@@ -563,8 +563,8 @@ struct ModelCopy;
 impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelCopy {
     const ID: &'static str = MODEL_COPY;
     const SUMMARY: &'static str = "Copies a model of the game, by its name there such as \
-        progs/soldier.mdl, into the project as a file of its own to change: a mod's file of \
-        the same name takes the game's place, and one of a new name is a new model.";
+        progs/soldier.mdl, into the project as a file of its own to change. A mod's file of the \
+        same name takes the game's place, and one of a new name is a new model.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = CopyParams;
     type Output = ModelWritten;
@@ -722,9 +722,9 @@ struct ModelSetSkin;
 
 impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelSetSkin {
     const ID: &'static str = MODEL_SET_SKIN;
-    const SUMMARY: &'static str = "Replaces a skin of a model with a PNG of the skin's size, \
-        each changed pixel matched to the nearest of the palette's colours that do not glow \
-        in the dark, or to a fullbright colour when it is exactly that colour.";
+    const SUMMARY: &'static str = "Replaces a skin of a model with a PNG of the skin's size. Each \
+        changed pixel is matched to the nearest of the palette's colours that do not glow in the \
+        dark, or to a fullbright colour when it is exactly that colour.";
     type Params = SetSkinParams;
     type Output = ModelWritten;
     type Error = ModelError;

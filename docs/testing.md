@@ -39,7 +39,7 @@ a layer's readiness review runs, not on every pull request. Exceptions are liste
 | TEST-3 | Spec traceability: every normative statement in the crate's `docs/spec/` sections has a test citing it | 100%, no baseline backlog for new crates | spec-citation ratchet in `qs-tests` |
 | TEST-4 | Property tests for every encoder/decoder (round trip) and every stated invariant | one property per invariant listed in the crate README | proptest |
 | TEST-5 | Fuzzing of every parser or decoder that reads files or network input | 24 h without a crash or divergence; minimized findings committed as regression tests | `make test-fuzz`, results in the readiness report |
-| TEST-6 | Differential tests wherever an oracle exists (id VM, id qcc, pinned FTEQCC, id map tools, ericw-tools) | zero divergences; ≥ 90% of corpus statements exercised: the QuakeC statements of the differential corpus that the suite executes, as DIFF-11 measures them and [ADR-0013](adr/0013-differential-coverage-bar.md) reads the bar, not the line or branch coverage of the crate under test, which is TEST-1's; except the id VM differential suite, whose hard bar is zero divergences and whose statement coverage is measured and reported but not gated at 90% because its mock does not drive the running world ([ADR-0013](adr/0013-differential-coverage-bar.md)) | differential suites |
+| TEST-6 | Differential tests wherever an oracle exists (id VM, id qcc, pinned FTEQCC, id map tools, ericw-tools) | zero divergences; ≥ 90% of corpus statements exercised.<br>- These are the QuakeC statements of the differential corpus that the suite executes, as DIFF-11 measures them and [ADR-0013](adr/0013-differential-coverage-bar.md) reads the bar. They are not the line or branch coverage of the crate under test, which is TEST-1's.<br>- The id VM differential suite is the exception. Its hard bar is zero divergences. Its statement coverage is measured and reported but not gated at 90%, because its mock does not drive the running world ([ADR-0013](adr/0013-differential-coverage-bar.md)) | differential suites |
 | TEST-7 | No flaky tests | full suite passes 20 consecutive runs on each of macOS, Windows and Linux; no wall-clock waits | 20 runs per OS, recorded in the readiness report |
 | TEST-8 | Performance where a budget applies | within budget on the reference machines; regression over 10% fails | `make bench` history |
 | TEST-9 | Independent adversarial review | a reviewer who did not write the code (person or separate agent session) spends a fixed time trying to break the layer and writes at least five new tests; any defect found blocks readiness until fixed and re-reviewed | readiness report |
@@ -49,15 +49,20 @@ a layer's readiness review runs, not on every pull request. Exceptions are liste
 ## Measuring a layer
 
 The reviewer measures the layer's crates with the tools themselves and records the commands and
-numbers in the readiness report (`docs/readiness/_template.md`): lines with `cargo llvm-cov
---locked -p <crate>` on the pinned stable toolchain (`make test-coverage` measures the whole
-workspace), branches with `cargo +nightly llvm-cov --branch -p <crate>` on a nightly the report
-names, mutants with `cargo mutants -p <crate> --profile mutants --test-tool nextest` (`make
-test-mutants` runs the workspace; a mutant that times out counts as caught, one that does not
-build does not count), the crate's tests 20 times on each OS, and the spec-citation ratchet in
-`qs-tests`. Property tests are run on a fixed seed (`PROPTEST_RNG_SEED`) so two measurements of
-one commit agree. Each crate's numbers come from its own tests (CONV-11), so tests in `qs-tests` do
-not count towards another crate's coverage or mutation score.
+numbers in the readiness report (`docs/readiness/_template.md`):
+
+- lines with `cargo llvm-cov --locked -p <crate>` on the pinned stable toolchain (`make
+  test-coverage` measures the whole workspace);
+- branches with `cargo +nightly llvm-cov --branch -p <crate>` on a nightly the report names;
+- mutants with `cargo mutants -p <crate> --profile mutants --test-tool nextest` (`make test-mutants`
+  runs the workspace). A mutant that times out counts as caught, and one that does not build does
+  not count;
+- the crate's tests, 20 times on each OS;
+- the spec-citation ratchet in `qs-tests`.
+
+Property tests are run on a fixed seed (`PROPTEST_RNG_SEED`) so two measurements of one commit
+agree. Each crate's numbers come from its own tests (CONV-11), so tests in `qs-tests` do not count
+towards another crate's coverage or mutation score.
 
 The `Readiness` workflow, `cargo xtask readiness` and `cargo xtask ratchet`, which automated
 these measurements while the layers were being built, were removed on 2026-11-16 with

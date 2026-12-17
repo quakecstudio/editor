@@ -33,11 +33,14 @@ deathmatch starts (START-3).
 
 ### Behaviour
 
-- **RELEASE-1.1** The checks of this section read the BSP that is released with the map: for a
-  `.map`, the BSP of its name beside it, which `map.compile` and the compile profiles write and
-  `project.export` packs; for a BSP opened alone, its own bytes. With no such BSP, or one that
-  does not read, none of this section's checks is made: there is nothing released yet to check.
-  The BSP is read again only when its file's time or length has changed.
+- **RELEASE-1.1** The checks of this section read the BSP that is released with the map:
+  - For a `.map`, this is the BSP of its name beside it, which `map.compile` and the compile
+    profiles write and `project.export` packs.
+  - For a BSP opened alone, it is that file's own bytes.
+
+  With no such BSP, or one that does not read, none of this section's checks is made: there is
+  nothing released yet to check. The BSP is read again only when its file's time or length has
+  changed.
 - **RELEASE-1.2** A BSP whose lighting lump is empty is an issue. Ironwail marks it
   ("`SV_PrintMapCheck (sv.worldmodel->lightdata != NULL ? MAPCHECK_OK : MAPCHECK_FAILED,
   "lightmap data");`"), and id's engine then draws every surface at full brightness
@@ -70,15 +73,18 @@ id `pr_edict.c`, `ED_NewString`; id `client.qc`, `FindIntermission`; id `world.q
   marks none ("`SV_PrintMapCheck (MAPCHECK_FAILED, "info_intermission");`"). At the level's end
   id's `FindIntermission` looks for one first (`spot = find (world, classname,
   "info_intermission");`) and with none views the level from the `info_player_start`.
-- **RELEASE-2.2** A map is an issue when every skill spawns the same entities and nothing sets
-  the skill. Ironwail counts, for each of easy, medium and hard, the entities with a classname
-  whose `spawnflags` do not leave them out of it (`SPAWNFLAG_NOT_EASY`, `SPAWNFLAG_NOT_MEDIUM`,
-  `SPAWNFLAG_NOT_HARD`, 256, 512 and 1024, the `spawnflags` read as a number and made an
-  integer), and the entities that set the skill: a `trigger_setskill`, a `target_setskill`, or
-  an `info_command` whose `message` reads as `sscanf (..., "skill %d", &skill) == 1`, which is
-  `skill`, then any white space, then a whole number with an optional sign. It marks the map
-  when there are none of the latter and the three counts are equal ("`skill_levels =
-  sv.mapchecks.skill_triggers > 0 || (sv.mapchecks.skill_ents[0] != sv.mapchecks.skill_ents[1]
+- **RELEASE-2.2** A map is an issue when every skill spawns the same entities and nothing sets the
+  skill. Ironwail counts two things:
+  - For each of easy, medium and hard: the entities with a classname whose `spawnflags` do not leave
+    them out of it. The flags are `SPAWNFLAG_NOT_EASY`, `SPAWNFLAG_NOT_MEDIUM` and
+    `SPAWNFLAG_NOT_HARD` (256, 512 and 1024). The `spawnflags` are read as a number and made an
+    integer.
+  - The entities that set the skill: a `trigger_setskill`, a `target_setskill`, or an `info_command`
+    whose `message` reads as `sscanf (..., "skill %d", &skill) == 1`. That message is `skill`, then
+    any white space, then a whole number with an optional sign.
+
+  It marks the map when there are none of the latter and the three counts are equal ("`skill_levels
+  = sv.mapchecks.skill_triggers > 0 || (sv.mapchecks.skill_ents[0] != sv.mapchecks.skill_ents[1]
   || sv.mapchecks.skill_ents[1] != sv.mapchecks.skill_ents[2]);`"). A `trigger_changelevel` is
   counted only among the skills, as Ironwail's `else if` chain counts it.
 - **RELEASE-2.3** The world's `sounds`, read as a number and made an integer, is the music
@@ -89,15 +95,16 @@ id `pr_edict.c`, `ED_NewString`; id `client.qc`, `FindIntermission`; id `world.q
   (`else if (track < 2 || track > 255)`). Each has the quick fix that sets `sounds` to 2, the
   first music track.
 - **RELEASE-2.4** The world's `message` is the level's title. The spawn reads it through
-  `ED_NewString`, which makes a backslash and `n` a newline and a backslash and any other byte a
-  backslash (`if (string[i] == '\\' && i < l-1) { i++; if (string[i] == 'n') *new_p++ =
-  '\n'; else *new_p++ = '\\'; }`), and Ironwail then takes it through
-  `Mod_SanitizeMapDescription`, which keeps the low 7 bits of each byte ("`char c =
-  src[srcpos] & 0x7f; // remove color`"), reads a newline, a carriage return and a backslash
-  followed by `n` as a space, and drops leading, repeated and trailing spaces; a byte of 128 is
-  0 once its colour bit is cleared and ends the title it writes. A title that is then empty is
-  an issue ("`map title (worldspawn "message" field)`"). Its quick fix sets `message` to the
-  map's file name without its extension, a title to write over.
+  `ED_NewString` (`if (string[i] == '\\' && i < l-1) { i++; if (string[i] == 'n') *new_p++ = '\n';
+  else *new_p++ = '\\'; }`). That makes a backslash and `n` a newline, and a backslash and any other
+  byte a backslash. Ironwail then takes it through `Mod_SanitizeMapDescription`, which:
+  - keeps the low 7 bits of each byte ("`char c = src[srcpos] & 0x7f; // remove color`");
+  - reads a newline, a carriage return and a backslash followed by `n` as a space;
+  - drops leading, repeated and trailing spaces.
+
+  A byte of 128 is 0 once its colour bit is cleared, and ends the title it writes. A title that is
+  then empty is an issue ("`map title (worldspawn "message" field)`"). Its quick fix sets `message`
+  to the map's file name without its extension, a title to write over.
 
 ### Constants
 

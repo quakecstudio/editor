@@ -8,10 +8,12 @@
 
 ## Question
 
-Does the first public release meet its license obligations (notices, corresponding source,
-dependency licenses and corpus handling), and may id's map tools in `Quake-Tools/qutils`, whose
-files carry no notice and whose `COPYING` is the GPL-2.0 text, be ported into this
-GPL-3.0-or-later project?
+There are two questions:
+
+- Does the first public release meet its license obligations: notices, corresponding source,
+  dependency licenses and corpus handling?
+- May id's map tools in `Quake-Tools/qutils` be ported into this GPL-3.0-or-later project? Their
+  files carry no notice, and their `COPYING` is the GPL-2.0 text.
 
 ## Context
 
@@ -59,10 +61,12 @@ What the review read, on 2026-11-16:
   - Quake's game data and the corpus mods are never committed or bundled. They are fetched by
     checksum into a cache outside the tree (`corpus/manifest.toml`), and a mod whose license
     allows only unmodified redistribution is recorded and not used (Quoth).
-  - What the packages did not hold: the license texts of the third-party crates the binaries
-    link, which MIT, BSD, Apache-2.0 and the other permissive licenses ask a binary copy to
-    carry, and the OFL texts of the fonts the app embeds. These texts were only in the
-    repository.
+  - The packages did not hold two things:
+    - the license texts of the third-party crates the binaries link, which MIT, BSD, Apache-2.0 and
+      the other permissive licenses ask a binary copy to carry;
+    - the OFL texts of the fonts the app embeds.
+
+    These texts were only in the repository.
 
 ## Options
 

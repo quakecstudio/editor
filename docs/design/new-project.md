@@ -48,11 +48,11 @@ is asked nothing new.
 
 ## The rules
 
-1. **Only what the machine has.** An add-on is offered when the game data's rerelease has its
-   folder with a `pak0.pak` (`hipnotic`, `rogue`, `mg1`, `mg3`, `ctf`, in any letter case):
-   the chosen game folder, or with none every install found, since a project built on an add-on
-   plays over the first install that has it (PRJ-2.14). An add-on the install lacks is not
-   listed, greyed or explained; it simply is not there.
+1. **Only what the machine has.** An add-on is offered when the game data's rerelease has its folder
+   with a `pak0.pak` (`hipnotic`, `rogue`, `mg1`, `mg3`, `ctf`, in any letter case). The game data
+   is the chosen game folder or, with none chosen, every install found. That is because a project
+   built on an add-on plays over the first install that has it (PRJ-2.14). An add-on the install
+   lacks is not listed, greyed or explained; it simply is not there.
 2. **The modder's words.** Each add-on is named as the game names it, never by its folder.
 3. **The rerelease stays one answer.** "Quake rerelease (2021)" is marked whichever of its
    starters is chosen. Clicking it again keeps the add-on chosen; clicking "Original Quake"

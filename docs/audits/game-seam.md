@@ -6,17 +6,20 @@ rule and which the look, shows how four established engines separate their games
 ways the seam could be drawn. It changes no code; the choice goes to Justin as
 [L-128](https://github.com/quakecstudio/editor/issues/1275), and the work follows from it.
 
-It describes `main` at d881c3ba (2026-12-11). Since then ADR-0033's work has changed the code
-it counts: `Client`'s two `Option`s are one `GameState` enum (L-130), so the client-state
-sites and the `hexen2_state()` and `quake_world_state()` accessors below are gone. qs-sim
-branches on a game only through `match`es naming every game (L-131): its comparisons are
-`match`es, a client slot's state is read through `match slot.lifecycle()`, the slot's
-`hexen2()`, `hexen2_mut()`, `quake_world()` and `quake_world_mut()` are test-only, and
-`SpawnParms.quakeworld` is `KeptLevel`, one variant per game.
+It describes `main` at d881c3ba (2026-12-11). Since then ADR-0033's work has changed the code it
+counts: `Client`'s two `Option`s are one `GameState` enum (L-130), so the client-state sites and the
+`hexen2_state()` and `quake_world_state()` accessors below are gone. qs-sim branches on a game only
+through `match`es naming every game (L-131):
+
+- Its comparisons are `match`es.
+- A client slot's state is read through `match slot.lifecycle()`.
+- The slot's `hexen2()`, `hexen2_mut()`, `quake_world()` and `quake_world_mut()` are test-only.
+- `SpawnParms.quakeworld` is `KeptLevel`, one variant per game.
+
 Every other crate follows the same rule (L-132): qs-bots' `Body.hexen2` is `GameBody`, the
-`is_hexen2()` methods are gone, and `cargo xtask conventions` fails on a branch over a game
-that is not a `match` naming every game (`python3 scripts/game-seam.py --check`).
-`python3 scripts/game-seam.py --rows` lists the sites as they are now.
+`is_hexen2()` methods are gone, and `cargo xtask conventions` fails on a branch over a game that is
+not a `match` naming every game (`python3 scripts/game-seam.py --check`). `python3
+scripts/game-seam.py --rows` lists the sites as they are now.
 
 ## What it found
 
@@ -39,11 +42,11 @@ that is not a `match` naming every game (`python3 scripts/game-seam.py --check`)
   of qs-game's call `hexen2_state()` or `quake_world_state()`. Nothing stops both being `Some`,
   and a fourth game would add a third `Option`. qs-bots' `Body` holds Hexen II's fields the
   same way (`hexen2: Option<Hexen2Body>`, 7 reads).
-- **332 branches would miss a new game silently.** 219 are `match`es, which the compiler
-  makes name every game. Of the rest, 153 are `==`, `!=`, `matches!` and `if let` (86 of them
-  in qs-sim), and 179 are reads of a per-game `Option` or calls of an accessor that is `None`
-  or `false` for any other game (`hexen2_state()`, `quake_world()`, `is_hexen2()` and the
-  rest). A new game takes the `else` path of each without a word.
+- **332 branches would miss a new game silently.** 219 are `match`es, which the compiler makes name
+  every game. Of the rest, 153 are `==`, `!=`, `matches!` and `if let` (86 of them in qs-sim).
+  The other 179 are reads of a per-game `Option` or calls of an accessor that is `None` or `false`
+  for any other game (`hexen2_state()`, `quake_world()`, `is_hexen2()` and the rest). A new game
+  takes the `else` path of each without a word.
 - **The look is a choice of its own.** `Look` has `QuakeSpasm`, `GlQuake` and `Hexen2`
   (`crates/qs-render/src/look.rs:221`): the first two are two Quake engines' looks, so the
   look cannot be derived from the game alone. The game gives its default
@@ -63,34 +66,44 @@ python3 scripts/game-seam.py --dropped       # the matches and comparisons that 
 It works in three steps.
 
 1. **The game types.** An ast-grep rule lists every enum outside test code with a variant named
-   `Quake`, `QuakeWorld`, `Hexen2`, `Hexen2V1xx`, `Uhexen2`, `Hipnotic` or `Rogue`. Each is read
-   by hand and sorted into the script's `GAME_TYPES` (it chooses between games or mission packs)
-   or `NOT_GAME_TYPES` (with the reason: a starter project's name, an opcode, a Hexen II effect
-   named `CE_QUAKE`, the engine a module is compiled for). Hexen II's `MissionPack` (`Absent`,
-   `Present`) is added by hand, since its variants name no game. `--candidates` fails when
-   an enum it finds is in neither list.
-2. **The branches.** ast-grep rules find, outside test code (`tests.rs`, `tests/` and modules
-   under `#[cfg(test)]`, inline or in files of their own): a `match` with an arm on a game
-   type's variant; an `if let`, `while let` or `let ... else` on one; `==` or `!=` against
-   one; `matches!` naming one; a call of an accessor that returns one game's state
-   (`hexen2_state()`, `quake_world()` and the rest); and a read of a field holding one game's
-   state (`Client.hexen2`, `Body.hexen2`, `SpawnParms.quakeworld`), through `self` in its
-   struct's impl or used as an `Option` anywhere. A `Self::` variant counts inside the game
-   type's own impl. A name resolves as the compiler would: a path through a crate
-   (`qc_progs::Game::Quake`) is that crate's, a bare name is the one the file's `use`
-   declarations bring in, else the crate's own enum of that name.
-3. **The class.** Each site takes its type's class, by what the type decides: a **game rule**
-   (the server, the VM, the compiler and the formats they read), the **look** (the client and
-   the renderer, the client's reading of the server's messages included), or the **choice**
-   (telling which game is installed or asked for, and handing each crate its type). Where the
-   host, qs-game, reads a rule's type, it is choosing which crate's path runs, so the site is a
-   choice. Accessors and fields take their crate's class.
+   `Quake`, `QuakeWorld`, `Hexen2`, `Hexen2V1xx`, `Uhexen2`, `Hipnotic` or `Rogue`. Each is read by
+   hand and sorted into one of the script's two lists. `GAME_TYPES` are those that choose between
+   games or mission packs. `NOT_GAME_TYPES` are the rest, each with the reason: a starter project's
+   name, an opcode, a Hexen II effect named `CE_QUAKE`, the engine a module is compiled for. Hexen
+   II's `MissionPack` (`Absent`, `Present`) is added by hand, since its variants name no game.
+   `--candidates` fails when an enum it finds is in neither list.
+2. **The branches.** ast-grep rules find these, outside test code (`tests.rs`, `tests/` and modules
+   under `#[cfg(test)]`, inline or in files of their own):
+   - a `match` with an arm on a game type's variant;
+   - an `if let`, `while let` or `let ... else` on one;
+   - `==` or `!=` against one;
+   - `matches!` naming one;
+   - a call of an accessor that returns one game's state (`hexen2_state()`, `quake_world()` and the
+     rest);
+   - a read of a field holding one game's state (`Client.hexen2`, `Body.hexen2`,
+     `SpawnParms.quakeworld`), through `self` in its struct's impl or used as an `Option` anywhere.
 
-What it cannot see: a per-game field read some other way (passed on whole, or matched with
-`match`), a branch on an `Option` that holds one game's data under a name that does not say
-so, such as qs-render's entity `looks` (`crates/qs-render/src/play.rs:997`, Hexen II's
-model flags, `None` for Quake's), and a branch on a number that only one game sends. These
-are not counted; the options below change them with the type they belong to.
+   A `Self::` variant counts inside the game type's own impl. A name resolves as the compiler would:
+   a path through a crate (`qc_progs::Game::Quake`) is that crate's, a bare name is the one the
+   file's `use` declarations bring in, else the crate's own enum of that name.
+3. **The class.** Each site takes its type's class, by what the type decides:
+   - a **game rule** (the server, the VM, the compiler and the formats they read);
+   - the **look** (the client and the renderer, the client's reading of the server's messages
+     included);
+   - the **choice** (telling which game is installed or asked for, and handing each crate its type).
+
+   Where the host, qs-game, reads a rule's type, it is choosing which crate's path runs, so the site
+   is a choice. Accessors and fields take their crate's class.
+
+What it cannot see:
+
+- a per-game field read some other way (passed on whole, or matched with `match`);
+- a branch on an `Option` that holds one game's data under a name that does not say so, such as
+  qs-render's entity `looks` (`crates/qs-render/src/play.rs:997`, Hexen II's model flags, `None` for
+  Quake's);
+- a branch on a number that only one game sends.
+
+These are not counted; the options below change them with the type they belong to.
 
 Recorded result: run on main at `23a464c9c6f9d5c2ed7be5e81573641f15d13ba6`, 551 sites, each classified in the table at the end.
 
@@ -354,49 +367,50 @@ into it from any crate makes no cycle.
 methods, and each is made from `Game` in its own crate.
 
 - `GameDefinition` goes: `--definition` reads a `Game`. 24 sites in qs-game.
-- Each crate's type gets `From<Game>` beside it, so the conversions qs-game makes now
-  (7 sites, `args.rs` and `load.rs`) move into the crates whose types they are, and
-  a new game's value for each is written, and checked by the compiler, where it is used. qs-bsp,
-  qs-mdl, qs-client and qs-render gain a dependency on qc-progs (L0 from L0, L4 and L7).
+- Each crate's type gets `From<Game>` beside it. So the conversions qs-game makes now (7 sites,
+  `args.rs` and `load.rs`) move into the crates whose types they are. A new game's value for each is
+  written where it is used, and the compiler checks it. qs-bsp, qs-mdl, qs-client and qs-render
+  gain a dependency on qc-progs (L0 from L0, L4 and L7).
 - `Client`'s two `Option`s become one enum of the game's own state, so the compiler names every
   place a new game must answer: 134 sites (115 field reads in qs-client, 19 accessor calls in
   qs-game).
 - In all 158 sites in qs-game and qs-client, plus a `From<Game>` beside each type in qs-bsp,
   qs-mdl, qs-client and qs-render. The other branches stay as they are.
 
-A later game is then one variant of `Game`, and the compiler lists every derivation and every
-`match` that must name it. 198 sites still would not be listed: the 153 comparisons (qs-sim
-86) and 45 other `Option` reads and accessor calls (qs-sim's `Lifecycle` accessors, qs-bots'
-`Body.hexen2`, the menu's `is_hexen2()`). Turning them into `match`es or methods on their
-types is a further 198 sites, which the decision may take or leave. This is FTEQW's model with Rust's checks:
-one answer to "which game", read where the games differ.
+A later game is then one variant of `Game`. The compiler lists every derivation and every `match`
+that must name it. 198 sites still would not be listed: the 153 comparisons (qs-sim 86) and 45 other
+`Option` reads and accessor calls (qs-sim's `Lifecycle` accessors, qs-bots' `Body.hexen2`, the
+menu's `is_hexen2()`). Turning them into `match`es or methods on their types is a further 198 sites,
+which the decision may take or leave. This is FTEQW's model with Rust's checks: one answer to "which
+game", read where the games differ.
 
 ### 2. Keep the branches as they are
 
-Nothing changes: 0 sites. Hexen II was added this way. A later game adds a variant to each of
-41 types and a case to each `match` the compiler lists, then has to be found by hand at the
-other 332 sites; `GameDefinition` and
-`qc_progs::Game` stay two copies of one list.
+Nothing changes: 0 sites. Hexen II was added this way. A later game adds a variant to each of 41
+types and a case to each `match` the compiler lists. It then has to be found by hand at the other
+332 sites. `GameDefinition` and `qc_progs::Game` stay two copies of one list.
 
 ### 3. One game type carried through every layer
 
-Every per-crate type goes and each branch reads `Game` itself: the 414 sites that read
-another type change, and the 40 types are deleted, in all 16 crates; every
-crate that names a game depends on qc-progs. It is QuakeSpasm's and Ironwail's model (globals
-read everywhere). Two things work against it: the look is not a function of the game (`Look`'s
-`QuakeSpasm` and `GlQuake` are both Quake), so `Look` stays; and the behaviour now on the
-types (`ConsoleFont::glyphs`, `GlowingColours`'s range) moves back into the branches, which
-CONV-17 ("behaviour that reads one type is a method on it") asks against.
+Every per-crate type goes and each branch reads `Game` itself: the 414 sites that read another type
+change, and the 40 types are deleted, in all 16 crates; every crate that names a game depends on
+qc-progs. It is QuakeSpasm's and Ironwail's model (globals read everywhere). Two things work against
+it:
+
+- The look is not a function of the game (`Look`'s `QuakeSpasm` and `GlQuake` are both Quake), so
+  `Look` stays.
+- The behaviour now on the types (`ConsoleFont::glyphs`, `GlowingColours`'s range) moves back into
+  the branches, which CONV-17 ("behaviour that reads one type is a method on it") asks against.
 
 ### 4. A trait per layer, implemented by each game
 
-`trait` per layer (formats, server, client, renderer), one struct per game implementing each,
-and the branches become method calls: the 466 sites outside a type's own impl change and
-the 85 inside move into the games' impls, 551 in all, in 16 crates. A later game
-is one impl per trait. None of the four engines does this, and it works against how the code
-is ported: most rule branches sit inside a port of one upstream function (158 of qs-sim's
-165 are in files whose header names the id or uHexen2 function they port), and a trait
-method per difference moves each line away from the function it ports.
+There is one `trait` per layer (formats, server, client, renderer) and one struct per game
+implementing each, and the branches become method calls. The 466 sites outside a type's own impl
+change, and the 85 inside move into the games' impls. That is 551 in all, in 16 crates. A later game
+is one impl per trait. None of the four engines does this. It works against how the code is ported.
+Most rule branches sit inside a port of one upstream function (158 of qs-sim's 165 are in files
+whose header names the id or uHexen2 function they port). A trait method per difference moves each
+line away from the function it ports.
 
 ## The decision
 

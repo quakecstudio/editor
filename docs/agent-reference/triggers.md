@@ -86,18 +86,17 @@ void() trigger_hurt =
   `delay`, `speed`, `count`, `message`, `sounds`, `spawnflags` and the rest are in
   `defs.qc`); the engine ignores a key that names none, with the message `'<key>' is not a
   field` (EDICT-8). Declare a new one, `.float charge;`, before the spawn function.
-- **`touch` runs every frame the thing stays inside**, so a trigger that should not fire
-  each frame holds itself off. id's turns itself off, `self.solid = SOLID_NOT`, and a think
-  turns it back on a second later; another way, which a mod may use in its place, is a time
-  in a field of the trigger that `touch` tests against `time` and sets again. Use the one
-  the project's `trigger_hurt` uses.
+- **`touch` runs every frame the thing stays inside**, so a trigger that should not fire each frame
+  holds itself off. id's turns itself off, `self.solid = SOLID_NOT`, and a think turns it back on a
+  second later. A mod may instead keep a time in a field of the trigger, which `touch` tests against
+  `time` and sets again. Use the one the project's `trigger_hurt` uses.
 - In `touch`, `self` is the trigger and `other` what touched it. Test `other` first: a
   monster, a grenade and a corpse all touch.
-- The `/*QUAKED` comment is the map editor's, and `project.entities` reads it: id writes `?`
-  in place of a box for a brush entity, and after it the names of its spawnflags in the
-  order of their bits (`notouch` is `SPAWNFLAG_NOTOUCH`, 1). A line under it that starts with
-  a key in quotes, `"wait" time between fires`, is what the map editor shows beside that key
-  when a mapper adds it; a bare `"sounds"` line takes the lines under it, up to a blank line.
+- The `/*QUAKED` comment is the map editor's, and `project.entities` reads it. For a brush entity id
+  writes `?` in place of a box. After it come the names of the entity's spawnflags in the order of
+  their bits (`notouch` is `SPAWNFLAG_NOTOUCH`, 1). A line under it that starts with a key in
+  quotes, `"wait" time between fires`, is what the map editor shows beside that key when a mapper
+  adds it; a bare `"sounds"` line takes the lines under it, up to a blank line.
 
 ## Firing targets
 
@@ -170,11 +169,13 @@ and `multi_trigger`, cut to what every firing trigger does:
   `SUB_UseTargets` prints the trigger's `message` to it, and each target's `use` may read
   it, as `counter_use` below does. A trigger keeps who
   touched it in a field, here `enemy`, because a delay may pass before it fires.
-- **`SUB_UseTargets`** does four things with `self`'s fields, in this order: with a `delay`,
-  spawn an entity that fires later and return; `centerprint` the `message` to a player
-  activator; `remove` every entity whose `targetname` is `killtarget`, and return if there
-  was a `killtarget`; then call the `use` of every entity whose `targetname` is `target`,
-  with `self` that entity and `other` the trigger, putting both back after.
+- **`SUB_UseTargets`** does four things with `self`'s fields, in this order:
+  - With a `delay`, spawn an entity that fires later, and return.
+  - `centerprint` the `message` to a player activator.
+  - `remove` every entity whose `targetname` is `killtarget`, and return if there was a
+    `killtarget`.
+  - Call the `use` of every entity whose `targetname` is `target`, with `self` that entity and
+    `other` the trigger, putting both back after.
 - **Do not `remove (self)` in a touch function.** The engine is walking its list of
   entities; id's comment above says so. Clear `touch` and let a think remove it: `self.think
   = SUB_Remove; self.nextthink = time + 0.1;`.
@@ -278,9 +279,13 @@ Nothing else names it.
 ## Trying it
 
 `project.compile`. In a map, `map.brush_create` a brush where the player will walk and
-`map.make_brush_entity` it into your classname, with its keys set by `map.set_key`; give it
-a `target` and something with that `targetname` whose `use` you can see, a door or a
-`trigger_relay` with a `message`, or a `trigger_counter` whose `count` falls by one each
-time it is fired. `preview.play`, walk the player in, and read the target with
-`engine.inspect`, or the `message` in `preview.console`. To hurt the player for a test,
-`give h 50` at `engine.console` sets its health once frames run.
+`map.make_brush_entity` it into your classname, with its keys set by `map.set_key`. Give it a
+`target`, and give that `targetname` to something whose `use` you can see:
+
+- a door;
+- a `trigger_relay` with a `message`;
+- a `trigger_counter`, whose `count` falls by one each time it is fired.
+
+`preview.play`, walk the player in, and read the target with `engine.inspect`, or the `message` in
+`preview.console`. To hurt the player for a test, `give h 50` at `engine.console` sets its health
+once frames run.

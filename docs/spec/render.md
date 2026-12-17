@@ -67,10 +67,10 @@ texture darkened by the lightmap. The map view and the preview host draw the wor
   the side too (`SURF_PLANEBACK`), except that the walk does not for a `SURF_UNDERWATER`
   surface, which the culling still removes. So a brush entity's face flush against the world's
   back to back, such as a door's underside on a floor, is never drawn.
-- **REND-1.11** The world is drawn before the entities (`R_DrawWorld`, then
-  `R_DrawEntitiesOnList` in `R_RenderScene`), with `glDepthFunc (GL_LEQUAL)`
-  (`R_Clear`): of a brush entity's face and a world face at the same depth, such as a lowered
-  lift's top flush with the floor, the entity's is seen.
+- **REND-1.11** The world is drawn before the entities (`R_DrawWorld`, then `R_DrawEntitiesOnList`
+  in `R_RenderScene`), with `glDepthFunc (GL_LEQUAL)` (`R_Clear`). A brush entity's face and a world
+  face may be at the same depth, such as a lowered lift's top flush with the floor. The entity's is
+  then seen.
 - **REND-1.12** **Withdrawn** 2026-11-20: it moved a brush entity by QuakeSpasm's `gl_zfix`;
   ADR-0026 takes Ironwail's work-around in its place; replaced by REND-1.15. GLQuake draws such a pair as it rasterizes them, so where their depths differ
   by rounding they flicker. QuakeSpasm (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
@@ -83,58 +83,56 @@ texture darkened by the lightmap. The map view and the preview host draw the wor
 - **REND-1.13** A lightmap texel is `t = (sum of sample * scale) >> 7`, capped at 255, summed
   over the face's styles until one is 255, at most four, `scale` being the style's value at
   the time (`R_BuildLightMap`; REND-5 gives the values and the arithmetic).
-- **REND-1.14** A face whose texinfo names no texture, or a texture with no data, is drawn
-  with QuakeSpasm's stand-in (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
-  BSP-20.7). `Quake/gl_model.c`, `Mod_LoadTexinfo`, gives such a texinfo
+- **REND-1.14** A face whose texinfo names no texture, or a texture with no data, is drawn with
+  QuakeSpasm's stand-in (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, BSP-20.7).
+  `Quake/gl_model.c`, `Mod_LoadTexinfo`, gives such a texinfo
   `loadmodel->textures[loadmodel->numtextures-1]` when `out->flags & TEX_SPECIAL` and
-  `loadmodel->textures[loadmodel->numtextures-2]` otherwise, the slots `Mod_LoadTextures`
-  fills with `r_notexture_mip2` and `r_notexture_mip`; `Mod_Init` makes both with
-  `height = ... width = 32;` and `Mod_PolyForUnlitSurface` uses `texscale = (1.0f/32.0f); //to
-  match r_notexture_mip`, so the face's texture coordinates are REND-1.2's divided by 32
-  either way. `Quake/gl_texmgr.c`, `TexMgr_Init`, sets
-  `r_notexture_mip->gltexture = r_notexture_mip2->gltexture = notexture;`, the 2 by 2 image
-  `notexture_data[16] = {159,91,83,255,0,0,0,255,0,0,0,255,159,91,83,255}; //black and pink
-  checker` loaded `TEXPREF_NEAREST`. `Quake/r_world.c`, `R_DrawTextureChains_NoTexture`, draws
-  such faces with `GL_Bind (t->gltexture);` and `DrawGLPoly (s->polys);` alone, and the
-  lightmap passes skip `SURF_NOTEXTURE`, so the face has no lightmap: it is drawn at the
-  checker's colour, lit by neither its samples nor a dynamic light. The renderer gives the
-  stand-in a slot after the BSP's own textures and draws it as a 32 by 32 image of the checker
-  in squares of 16 texels, at full brightness as REND-1.6's faces are. It diverges in one way:
-  the image is drawn with the world's sampler and mipmaps, not `TEXPREF_NEAREST`, so with
-  linear filtering the squares' edges blend and at a distance the checker averages to one
-  colour.
+  `loadmodel->textures[loadmodel->numtextures-2]` otherwise. `Mod_LoadTextures` fills those slots
+  with `r_notexture_mip2` and `r_notexture_mip`. `Mod_Init` makes both with `height = ... width =
+  32;` and `Mod_PolyForUnlitSurface` uses `texscale = (1.0f/32.0f); //to match r_notexture_mip`. So
+  the face's texture coordinates are REND-1.2's divided by 32 either way. `Quake/gl_texmgr.c`,
+  `TexMgr_Init`, sets `r_notexture_mip->gltexture = r_notexture_mip2->gltexture = notexture;`, the 2
+  by 2 image `notexture_data[16] = {159,91,83,255,0,0,0,255,0,0,0,255,159,91,83,255}; //black and
+  pink checker` loaded `TEXPREF_NEAREST`. `Quake/r_world.c`, `R_DrawTextureChains_NoTexture`, draws
+  such faces with `GL_Bind (t->gltexture);` and `DrawGLPoly (s->polys);` alone, and the lightmap
+  passes skip `SURF_NOTEXTURE`, so the face has no lightmap: it is drawn at the checker's colour,
+  lit by neither its samples nor a dynamic light. The renderer gives the stand-in a slot after the
+  BSP's own textures and draws it as a 32 by 32 image of the checker in squares of 16 texels, at
+  full brightness as REND-1.6's faces are. It diverges in one way: the image is drawn with the
+  world's sampler and mipmaps, not `TEXPREF_NEAREST`, so with linear filtering the squares' edges
+  blend and at a distance the checker averages to one colour.
 - **REND-1.15** **Withdrawn** 2026-11-20: it made GLQuake's drawing the option `--nozfix`; L-30
-  makes it Ironwail's setting `gl_zfix`; replaced by REND-1.16. GLQuake draws REND-1.11's pair as it rasterizes them, so where their depths
-  differ by rounding they flicker. Ironwail (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`)
-  has "a more precise ~hack~work-around for the z-fighting issues present in the original
-  levels" (`README.md`) under `gl_zfix`, "`1`" by default (`Quake/gl_rmain.c`, "`// QuakeSpasm
-  z-fighting fix`"), where QuakeSpasm's is "`0`" and moves the entity's origin by
-  `-DIST_EPSILON` on each axis. `Quake/r_world.c`, `R_DrawBrushModels_Real`, gives a model's
-  draw calls `zfix = !isworld && !isdecal`, a decal being a static entity's alpha-tested faces,
-  and `R_AddBModelCall` sets the call's `CF_USE_POLYGON_OFFSET` from it unless `gl_zfix` is 0
-  or `map_checks` is set; the world vertex shader (`Quake/gl_shaders.h`) then does "`if
-  ((call.flags & CF_USE_POLYGON_OFFSET) != 0u) gl_Position.z += ZBIAS;`", `ZBIAS` being
-  "`-1./1024`" with `REVERSED_Z` (the clip control path, depth from 1 near to 0 far) and
-  "`1./1024`" without. The preview host does the same by default, under ADR-0026: every brush
-  entity's clip depth is moved 1/1024 back, in its depth from 0 near to 1 far, the clip control
-  path's amount, so of such a pair the world's face is seen. It has no alpha-tested brush
-  faces, so no face is a decal, and no `map_checks`. GLQuake's drawing, REND-1.11's, is the
+  makes it Ironwail's setting `gl_zfix`; replaced by REND-1.16. GLQuake draws REND-1.11's pair as it
+  rasterizes them, so where their depths differ by rounding they flicker. Ironwail
+  (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`) has "a more precise
+  ~hack~work-around for the z-fighting issues present in the original levels" (`README.md`) under
+  `gl_zfix`, "`1`" by default (`Quake/gl_rmain.c`, "`// QuakeSpasm z-fighting fix`"), where
+  QuakeSpasm's is "`0`" and moves the entity's origin by `-DIST_EPSILON` on each axis.
+  `Quake/r_world.c`, `R_DrawBrushModels_Real`, gives a model's draw calls `zfix = !isworld &&
+  !isdecal`, a decal being a static entity's alpha-tested faces. `R_AddBModelCall` sets the call's
+  `CF_USE_POLYGON_OFFSET` from it unless `gl_zfix` is 0 or `map_checks` is set. The world vertex
+  shader (`Quake/gl_shaders.h`) then does "`if ((call.flags & CF_USE_POLYGON_OFFSET) != 0u)
+  gl_Position.z += ZBIAS;`". `ZBIAS` is "`-1./1024`" with `REVERSED_Z` (the clip control path, depth
+  from 1 near to 0 far) and "`1./1024`" without. The preview host does the same by default, under
+  ADR-0026. Every brush entity's clip depth is moved 1/1024 back, in its depth from 0 near to 1 far,
+  the clip control path's amount. So of such a pair the world's face is seen. It has no alpha-tested
+  brush faces, so no face is a decal, and no `map_checks`. GLQuake's drawing, REND-1.11's, is the
   option, `--nozfix`. The world is never moved.
-- **REND-1.16** GLQuake draws REND-1.11's pair as it rasterizes them, so where their depths
-  differ by rounding they flicker. Ironwail (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`)
-  has "a more precise ~hack~work-around for the z-fighting issues present in the original
-  levels" (`README.md`) under `gl_zfix`, "`1`" by default (`Quake/gl_rmain.c`, "`// QuakeSpasm
-  z-fighting fix`"), where QuakeSpasm's is "`0`" and moves the entity's origin by
-  `-DIST_EPSILON` on each axis. `Quake/r_world.c`, `R_DrawBrushModels_Real`, gives a model's
-  draw calls `zfix = !isworld && !isdecal`, a decal being a static entity's alpha-tested faces,
-  and `R_AddBModelCall` sets the call's `CF_USE_POLYGON_OFFSET` from it unless `gl_zfix` is 0
-  or `map_checks` is set; the world vertex shader (`Quake/gl_shaders.h`) then does "`if
-  ((call.flags & CF_USE_POLYGON_OFFSET) != 0u) gl_Position.z += ZBIAS;`", `ZBIAS` being
-  "`-1./1024`" with `REVERSED_Z` (the clip control path, depth from 1 near to 0 far) and
-  "`1./1024`" without. The preview host does the same by default, under ADR-0026: every brush
-  entity's clip depth is moved 1/1024 back, in its depth from 0 near to 1 far, the clip control
-  path's amount, so of such a pair the world's face is seen. It has no alpha-tested brush
-  faces, so no face is a decal, and no `map_checks`. GLQuake's drawing, REND-1.11's, is the
+- **REND-1.16** GLQuake draws REND-1.11's pair as it rasterizes them, so where their depths differ
+  by rounding they flicker. Ironwail
+  (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`) has "a more precise
+  ~hack~work-around for the z-fighting issues present in the original levels" (`README.md`) under
+  `gl_zfix`, "`1`" by default (`Quake/gl_rmain.c`, "`// QuakeSpasm z-fighting fix`"), where
+  QuakeSpasm's is "`0`" and moves the entity's origin by `-DIST_EPSILON` on each axis.
+  `Quake/r_world.c`, `R_DrawBrushModels_Real`, gives a model's draw calls `zfix = !isworld &&
+  !isdecal`, a decal being a static entity's alpha-tested faces. `R_AddBModelCall` sets the call's
+  `CF_USE_POLYGON_OFFSET` from it unless `gl_zfix` is 0 or `map_checks` is set. The world vertex
+  shader (`Quake/gl_shaders.h`) then does "`if ((call.flags & CF_USE_POLYGON_OFFSET) != 0u)
+  gl_Position.z += ZBIAS;`". `ZBIAS` is "`-1./1024`" with `REVERSED_Z` (the clip control path, depth
+  from 1 near to 0 far) and "`1./1024`" without. The preview host does the same by default, under
+  ADR-0026. Every brush entity's clip depth is moved 1/1024 back, in its depth from 0 near to 1 far,
+  the clip control path's amount. So of such a pair the world's face is seen. It has no alpha-tested
+  brush faces, so no face is a decal, and no `map_checks`. GLQuake's drawing, REND-1.11's, is the
   setting `gl_zfix 0` (CON-7.6), read each frame. The world is never moved.
 - **REND-1.17** A Quake 64 texture's `shift` (BSP-25.2) scales the texture coordinates of
   each face QuakeSpasm's `BuildSurfaceDisplayList` builds, every face not drawn tiled:
@@ -158,21 +156,20 @@ turbulent surfaces ripple, and the sky's two layers scroll.
   `reletive = (int)(cl.time*10) % anim_total`: from the base, `anim_next` is followed while
   `anim_min > reletive || anim_max <= reletive` (`R_TextureAnimation`). The world is drawn
   with frame 0, so its `alternate_anims` are not used.
-- **REND-2.2** A turbulent face's texture coordinates are the raw `s = DotProduct (verts,
-  vecs[0])` and `t` the same with `vecs[1]`, without the offset `vecs[n][3]`
-  (`SubdividePolygon`), and are drawn as `(s + turbsin[(int)((t*0.125+realtime) * TURBSCALE) &
-  255]) / 64` and `(t + turbsin[(int)((s*0.125+realtime) * TURBSCALE) & 255]) / 64`
-  (`EmitWaterPolys`), where `turbsin[i]` is `8 sin(2πi/256)` and `TURBSCALE` is
-  `256 / (2π)`, so the index is the angle `t*0.125 + realtime` in radians.
-- **REND-2.3** The sky texture is 256 by 128, cut into two 128 by 128 layers that each repeat:
-  its right half is the solid layer and its left half the alpha layer, where colour 0 is
-  transparent and takes the solid layer's average colour, "to avoid a fringe on the top level"
-  when the layers are filtered (`R_InitSky`). Each layer's
-  coordinates for a point `v` seen from the eye `r_origin` are: `dir = v - r_origin` with
-  `dir[2]` tripled, `length = 6*63 / |dir|`, and `s = (speedscale + dir[0]*length) / 128`,
-  `t = (speedscale + dir[1]*length) / 128`, where `speedscale` is `realtime*8` for the solid
-  layer and `realtime*16` for the alpha layer, less `(int)speedscale & ~127`. The alpha layer
-  is blended over the solid one (`EmitSkyPolys`, `R_DrawSkyChain`).
+- **REND-2.2** A turbulent face's texture coordinates are the raw `s = DotProduct (verts, vecs[0])`
+  and `t` the same with `vecs[1]`, without the offset `vecs[n][3]` (`SubdividePolygon`). They are
+  drawn as `(s + turbsin[(int)((t*0.125+realtime) * TURBSCALE) & 255]) / 64` and `(t +
+  turbsin[(int)((s*0.125+realtime) * TURBSCALE) & 255]) / 64` (`EmitWaterPolys`). `turbsin[i]` is `8
+  sin(2πi/256)` and `TURBSCALE` is `256 / (2π)`, so the index is the angle `t*0.125 + realtime` in
+  radians.
+- **REND-2.3** The sky texture is 256 by 128, cut into two 128 by 128 layers that each repeat. Its
+  right half is the solid layer and its left half the alpha layer. There colour 0 is transparent and
+  takes the solid layer's average colour, "to avoid a fringe on the top level" when the layers are
+  filtered (`R_InitSky`). Each layer's coordinates for a point `v` seen from the eye `r_origin` are:
+  `dir = v - r_origin` with `dir[2]` tripled, `length = 6*63 / |dir|`, and `s = (speedscale +
+  dir[0]*length) / 128`, `t = (speedscale + dir[1]*length) / 128`, where `speedscale` is
+  `realtime*8` for the solid layer and `realtime*16` for the alpha layer, less `(int)speedscale &
+  ~127`. The alpha layer is blended over the solid one (`EmitSkyPolys`, `R_DrawSkyChain`).
 - **REND-2.4** **Withdrawn** 2026-11-02: it said GLQuake cuts the faces at 64-unit
   boundaries; the size is `gl_subdivide_size`, 128 by default (`gl_model.c`). Replaced by
   REND-2.5.
@@ -183,63 +180,59 @@ turbulent surfaces ripple, and the sky's two layers scroll.
   deliberate divergence, which draws the warp and the sky without the subdivision and gives
   each pixel the value GLQuake gives the vertices near it.
 - **REND-2.6** **Withdrawn** 2026-11-20: it made `r_litwater 0` the option `--nolitwater`; L-30
-  makes it the setting `r_litwater`; replaced by REND-2.7. QuakeSpasm draws lit water, a liquid compiled with a lightmap
-  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`; `Quakespasm.txt`, 0.95.0:
-  "Add support for lit water"), as Ironwail does ("support for lightmapped liquid surfaces",
-  `andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, `README.md`).
-  `Quake/gl_model.c`, `Mod_LoadFaces`, gives a `*` or `!` face `SURF_DRAWTURB`, and
+  makes it the setting `r_litwater`; replaced by REND-2.7. QuakeSpasm draws lit water, a liquid
+  compiled with a lightmap (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`;
+  `Quakespasm.txt`, 0.95.0: "Add support for lit water"), as Ironwail does ("support for lightmapped
+  liquid surfaces", `andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`,
+  `README.md`). `Quake/gl_model.c`, `Mod_LoadFaces`, gives a `*` or `!` face `SURF_DRAWTURB`, and
   `SURF_DRAWTILED` only when its texinfo has `TEX_SPECIAL`; "`else if (out->samples &&
   !loadmodel->haslitwater)`" sets the model's `haslitwater` (BSP-20.11). `Quake/r_brush.c`,
-  `GL_CreateSurfaceLightmap`, skips only a `SURF_DRAWTILED` face, so such a liquid has a
-  lightmap, made again for its styles and dynamic lights as a lit face's (REND-5.5, REND-7),
-  and `BuildSurfaceDisplayList` gives it lightmap coordinates as any face (REND-1.3) and
-  texture coordinates "`// match Mod_PolyForUnlitSurface`", the raw dot products.
-  `Quake/r_world.c`, `R_DrawTextureChains_Water`, draws a texture's liquid faces with its
-  world program, the warped texture times the lightmap with `gl_overbright`, when
-  "`cl.worldmodel->haslitwater && r_litwater.value`", `r_litwater` "`1`" by default
-  (`Quake/gl_rmain.c`), and the liquid as unlit water otherwise; it asks for
-  `TEX_SPECIAL` on the first face of a texture's chain. The preview host does the same by
-  default, under ADR-0026: in a map whose world has a liquid face not drawn tiled with
-  samples, every liquid face of every model not drawn tiled is drawn with REND-2.2's warp times
-  its lightmap, as a lit face is (REND-1.7, REND-13.19), with no fullbright glow and with
-  REND-9.1's alpha; it asks for each face's own flags rather than its chain's first. With the
-  option `--nolitwater`, QuakeSpasm's `r_litwater 0`, every liquid is drawn at its texture's
-  colour, as GLQuake draws it (REND-1.6), its lightmap still made. id's qbsp gives every `*`
-  texture `TEX_SPECIAL`, so id's maps have no lit water; and GLQuake's loader draws every liquid
+  `GL_CreateSurfaceLightmap`, skips only a `SURF_DRAWTILED` face. So such a liquid has a lightmap,
+  made again for its styles and dynamic lights as a lit face's (REND-5.5, REND-7).
+  `BuildSurfaceDisplayList` gives it lightmap coordinates as any face (REND-1.3) and texture
+  coordinates "`// match Mod_PolyForUnlitSurface`", the raw dot products. `Quake/r_world.c`,
+  `R_DrawTextureChains_Water`, draws a texture's liquid faces with its world program when
+  "`cl.worldmodel->haslitwater && r_litwater.value`". That is the warped texture times the lightmap
+  with `gl_overbright`. `r_litwater` is "`1`" by default (`Quake/gl_rmain.c`). Otherwise it draws
+  the liquid as unlit water. It asks for `TEX_SPECIAL` on the first face of a texture's chain. The
+  preview host does the same by default, under ADR-0026, in a map whose world has a liquid face not
+  drawn tiled with samples. Every liquid face of every model not drawn tiled is then drawn with
+  REND-2.2's warp times its lightmap, as a lit face is (REND-1.7, REND-13.19), with no fullbright
+  glow and with REND-9.1's alpha. It asks for each face's own flags rather than its chain's first.
+  With the option `--nolitwater`, QuakeSpasm's `r_litwater 0`, every liquid is drawn at its
+  texture's colour, as GLQuake draws it (REND-1.6), its lightmap still made. id's qbsp gives every
+  `*` texture `TEX_SPECIAL`, so id's maps have no lit water; and GLQuake's loader draws every liquid
   tiled (BSP-9.5), so a map read with it has none either.
 - **REND-2.7** QuakeSpasm draws lit water, a liquid compiled with a lightmap
-  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`; `Quakespasm.txt`, 0.95.0:
-  "Add support for lit water"), as Ironwail does ("support for lightmapped liquid surfaces",
+  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`; `Quakespasm.txt`, 0.95.0: "Add
+  support for lit water"), as Ironwail does ("support for lightmapped liquid surfaces",
   `andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, `README.md`).
-  `Quake/gl_model.c`, `Mod_LoadFaces`, gives a `*` or `!` face `SURF_DRAWTURB`, and
-  `SURF_DRAWTILED` only when its texinfo has `TEX_SPECIAL`; "`else if (out->samples &&
-  !loadmodel->haslitwater)`" sets the model's `haslitwater` (BSP-20.11). `Quake/r_brush.c`,
-  `GL_CreateSurfaceLightmap`, skips only a `SURF_DRAWTILED` face, so such a liquid has a
-  lightmap, made again for its styles and dynamic lights as a lit face's (REND-5.5, REND-7),
-  and `BuildSurfaceDisplayList` gives it lightmap coordinates as any face (REND-1.3) and
-  texture coordinates "`// match Mod_PolyForUnlitSurface`", the raw dot products.
-  `Quake/r_world.c`, `R_DrawTextureChains_Water`, draws a texture's liquid faces with its
-  world program, the warped texture times the lightmap with `gl_overbright`, when
-  "`cl.worldmodel->haslitwater && r_litwater.value`", `r_litwater` "`1`" by default
-  (`Quake/gl_rmain.c`), and the liquid as unlit water otherwise; it asks for
-  `TEX_SPECIAL` on the first face of a texture's chain. The preview host does the same by
-  default, under ADR-0026: in a map whose world has a liquid face not drawn tiled with
-  samples, every liquid face of every model not drawn tiled is drawn with REND-2.2's warp times
-  its lightmap, as a lit face is (REND-1.7, REND-13.19), with no fullbright glow and with
-  REND-9.1's alpha; it asks for each face's own flags rather than its chain's first. With the
-  setting `r_litwater 0` (CON-7.6), read each frame as QuakeSpasm reads it as it draws, every
-  liquid is drawn at its texture's colour, as GLQuake draws it (REND-1.6), its lightmap still
-  made. id's qbsp gives every `*`
-  texture `TEX_SPECIAL`, so id's maps have no lit water; and GLQuake's loader draws every liquid
-  tiled (BSP-9.5), so a map read with it has none either.
-- **REND-2.8** QuakeSpasm loads a Quake 64 BSP's (BSP-25) sky with `Sky_LoadTextureQ64`
-  instead of REND-2.3's cut: "Quake64 sky textures are 32*64", and one of another size draws a
-  developer warning, `Q64 sky texture %s is %d x %d, expected 32 x 64`, and is still cut unless
-  it is narrower than 1 or shorter than 2, when it has no layers. With `halfheight =
-  mt->height / 2`, the texture's upper `width * halfheight` texels are the alpha layer, each
-  at its palette colour with alpha 128 ("this look ok to me!"), and the next `width *
-  halfheight` the solid layer, each `width` by `halfheight` and each scrolling and blended as
-  REND-2.3's (`gl_sky.c`, `Sky_LoadTextureQ64`;
+  `Quake/gl_model.c`, `Mod_LoadFaces`, gives a `*` or `!` face `SURF_DRAWTURB`, and `SURF_DRAWTILED`
+  only when its texinfo has `TEX_SPECIAL`; "`else if (out->samples && !loadmodel->haslitwater)`"
+  sets the model's `haslitwater` (BSP-20.11). `Quake/r_brush.c`, `GL_CreateSurfaceLightmap`, skips
+  only a `SURF_DRAWTILED` face. So such a liquid has a lightmap, made again for its styles and
+  dynamic lights as a lit face's (REND-5.5, REND-7). `BuildSurfaceDisplayList` gives it lightmap
+  coordinates as any face (REND-1.3) and texture coordinates "`// match Mod_PolyForUnlitSurface`",
+  the raw dot products. `Quake/r_world.c`, `R_DrawTextureChains_Water`, draws a texture's liquid
+  faces with its world program when "`cl.worldmodel->haslitwater && r_litwater.value`". That is the
+  warped texture times the lightmap with `gl_overbright`. `r_litwater` is "`1`" by default
+  (`Quake/gl_rmain.c`). Otherwise it draws the liquid as unlit water. It asks for `TEX_SPECIAL` on
+  the first face of a texture's chain. The preview host does the same by default, under ADR-0026, in
+  a map whose world has a liquid face not drawn tiled with samples. Every liquid face of every model
+  not drawn tiled is then drawn with REND-2.2's warp times its lightmap, as a lit face is (REND-1.7,
+  REND-13.19), with no fullbright glow and with REND-9.1's alpha. It asks for each face's own flags
+  rather than its chain's first. With the setting `r_litwater 0` (CON-7.6), read each frame as
+  QuakeSpasm reads it as it draws, every liquid is drawn at its texture's colour, as GLQuake draws
+  it (REND-1.6), its lightmap still made. id's qbsp gives every `*` texture `TEX_SPECIAL`, so id's
+  maps have no lit water; and GLQuake's loader draws every liquid tiled (BSP-9.5), so a map read
+  with it has none either.
+- **REND-2.8** QuakeSpasm loads a Quake 64 BSP's (BSP-25) sky with `Sky_LoadTextureQ64` instead of
+  REND-2.3's cut: "Quake64 sky textures are 32*64", and one of another size draws a developer
+  warning, `Q64 sky texture %s is %d x %d, expected 32 x 64`, and is still cut unless it is narrower
+  than 1 or shorter than 2, when it has no layers. With `halfheight = mt->height / 2`, the texture's
+  upper `width * halfheight` texels are the alpha layer, each at its palette colour with alpha 128
+  ("this look ok to me!"). The next `width * halfheight` are the solid layer. Each is `width` by
+  `halfheight`, and scrolls and is blended as REND-2.3's (`gl_sky.c`, `Sky_LoadTextureQ64`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 ### Constants
@@ -272,11 +265,11 @@ decide how bright and how smooth a frame looks.
   3Dfx card, so its gamma is 0.7 unless the caller gives another. The lightmaps are not
   corrected.
 - **REND-3.2** A world texture is loaded with mipmaps (`GL_LoadTexture (..., true, false)` in
-  `Mod_LoadTextures`): its width and height are each raised to the next power of two and the
-  image point-sampled to that size (`GL_ResampleTexture`), then each smaller level, down to 1
-  by 1, is the average of each 2 by 2 block of the one above with `(a+b+c+d)>>2` per channel
-  (`GL_MipMap`). A level whose height is 1 averages no rows and keeps the bytes it starts with,
-  as `GL_MipMap`'s `height >>= 1` loop does.
+  `Mod_LoadTextures`). Its width and height are each raised to the next power of two and the image
+  point-sampled to that size (`GL_ResampleTexture`). Each smaller level, down to 1 by 1, is then the
+  average of each 2 by 2 block of the one above with `(a+b+c+d)>>2` per channel (`GL_MipMap`). A
+  level whose height is 1 averages no rows and keeps the bytes it starts with, as `GL_MipMap`'s
+  `height >>= 1` loop does.
 - **REND-3.3** World textures are drawn with `gl_filter_min = GL_LINEAR_MIPMAP_NEAREST` and
   `gl_filter_max = GL_LINEAR`: linear within the nearest mip level. The sky's layers and the
   lightmaps are drawn `GL_LINEAR` with no mipmaps (`R_InitSky`, `GL_BuildLightmaps`).
@@ -352,18 +345,17 @@ world's light below the entity.
   then `-angles[0]` about y, then yaw about z, then the origin. Unlike a brush model
   (REND-1.9) the pitch is not negated first.
 - **REND-4.6** **Withdrawn** 2026-10-30: it held every style at `REND_UNSET_STYLE`, which
-  lightstyles now replace with their values; replaced by REND-4.10 and REND-5.6.
-  `R_LightPoint (p)` is 255 in a map with no lighting lump. Otherwise it follows
-  the line from `p` to 2048 units below it through the world's nodes from node 0: on a node it
-  goes down the side `front < 0` of `start`, and when `end` is on the same side, only there;
-  else to the crossing `mid = start + (end - start) * front/(front-back)`, then the node's faces,
-  then the far side from `mid`. A face drawn tiled (sky, water) is skipped. For the others,
-  `s` and `t` are the texinfo's dot products at `mid` with their offsets, truncated to ints; a
-  face is hit when `s - texturemins[0]` and `t - texturemins[1]` are each from 0 to its
-  extents. A face hit with no samples gives 0; one with samples gives
-  `(sum over its styles of sample * style value) >> 8` at sample `(dt>>4) *
-  ((extents[0]>>4)+1) + (ds>>4)`, every style at `REND_UNSET_STYLE`. A leaf hit with nothing
-  gives 0.
+  lightstyles now replace with their values; replaced by REND-4.10 and REND-5.6. `R_LightPoint (p)`
+  is 255 in a map with no lighting lump. Otherwise it follows the line from `p` to 2048 units below
+  it through the world's nodes from node 0. On a node it goes down the side `front < 0` of `start`,
+  and only there when `end` is on the same side. Else it goes to the crossing `mid = start + (end -
+  start) * front/(front-back)`, then the node's faces, then the far side from `mid`. A face drawn
+  tiled (sky, water) is skipped. For the others, `s` and `t` are the texinfo's dot products at `mid`
+  with their offsets, truncated to ints; a face is hit when `s - texturemins[0]` and `t -
+  texturemins[1]` are each from 0 to its extents. A face hit with no samples gives 0; one with
+  samples gives `(sum over its styles of sample * style value) >> 8` at sample `(dt>>4) *
+  ((extents[0]>>4)+1) + (ds>>4)`, every style at `REND_UNSET_STYLE`. A leaf hit with nothing gives
+  0.
 - **REND-4.7** `ambientlight` and `shadelight` start as `R_LightPoint (origin)`. `ambientlight`
   is capped at 128, and when `ambientlight + shadelight > 192`, `shadelight` becomes
   `192 - ambientlight`. Then `progs/flame2.mdl` and `progs/flame.mdl` are set to 256 ("make
@@ -378,43 +370,43 @@ world's light below the entity.
 - **REND-4.9** A model whose header has `EF_ROTATE` (items and weapons) is drawn with yaw
   `bobjrotate = anglemod(100*cl.time)` (`CL_RelinkEntities`), with `anglemod (a)` of the float
   `a` being `(360.0/65536) * ((int)(a*(65536/360.0)) & 65535)`.
-- **REND-4.11** Before REND-4.7's caps, `R_DrawAliasModel` raises the view model's
-  (`cl.viewent`) `ambientlight` and `shadelight` to 24 when below it; then for every live
-  dynamic light (`die >= cl.time`) adds `add = radius - |origin - light origin|` to both when
-  `add > 0`; `ambientlight` and `shadelight` are `gl_rmain.c`'s file-scope floats (the `int`
-  pair in `R_DrawViewModel` is unused), so nothing is truncated; then raises a player's
-  (entity 1 to `cl.maxclients`) to 8 when below it. `R_DrawViewModel` draws nothing
-  while `cl.items & IT_INVISIBILITY` or `cl.stats[STAT_HEALTH] <= 0`, and draws the view model
-  with `glDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin))`, the nearest 0.3
-  of the depth range, after the scene and before the water ("hack the depth range to prevent
-  view model from poking into walls").
+- **REND-4.11** Before REND-4.7's caps, `R_DrawAliasModel` does this, in order:
+  - It raises the view model's (`cl.viewent`) `ambientlight` and `shadelight` to 24 when below it.
+  - For every live dynamic light (`die >= cl.time`) it adds `add = radius - |origin - light origin|`
+    to both when `add > 0`.
+  - It raises a player's (entity 1 to `cl.maxclients`) to 8 when below it.
+
+  `ambientlight` and `shadelight` are `gl_rmain.c`'s file-scope floats (the `int` pair in
+  `R_DrawViewModel` is unused), so nothing is truncated. `R_DrawViewModel` draws nothing while
+  `cl.items & IT_INVISIBILITY` or `cl.stats[STAT_HEALTH] <= 0`, and draws the view model with
+  `glDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin))`, the nearest 0.3 of the
+  depth range, after the scene and before the water ("hack the depth range to prevent view model
+  from poking into walls").
 - **REND-4.12** QuakeSpasm's `GL_DrawAliasFrame` blends two poses when they differ: a vertex
   is `verts1->v * iblend + verts2->v * blend` with `blend` the entity's lerp fraction
   (CLIENT-7.3) and `iblend = 1 - blend`, and its shade dot `shadedots[n1] * iblend +
   shadedots[n2] * blend` from the two poses' normals; equal poses draw the first with no
   blend. The preview host draws the blend; GLQuake (REND-4.4) is the `blend` 0 case.
 
-- **REND-4.10** `R_LightPoint (p)` is 255 in a map with no lighting lump. Otherwise it follows
-  the line from `p` to 2048 units below it through the world's nodes from node 0: on a node it
-  goes down the side `front < 0` of `start`, and when `end` is on the same side, only there;
-  else to the crossing `mid = start + (end - start) * front/(front-back)`, then the node's faces,
-  then the far side from `mid`. A face drawn tiled (sky, water) is skipped. For the others,
-  `s` and `t` are the texinfo's dot products at `mid` with their offsets, truncated to ints; a
-  face is hit when `s - texturemins[0]` and `t - texturemins[1]` are each from 0 to its
-  extents. A face hit with no samples gives 0; one with samples gives
-  `(sum over its styles of sample * style value) >> 8` at sample `(dt>>4) *
-  ((extents[0]>>4)+1) + (ds>>4)`, the style values as REND-5.6 says. A leaf hit with nothing
-  gives 0.
-- **REND-4.13** `R_TranslatePlayerSkin (playernum)` (`gl_rmisc.c`) builds an identity table,
-  then for `i` in 0 to 15 sets `translate[TOP_RANGE+i]` to `top+i` and
-  `translate[BOTTOM_RANGE+i]` to `bottom+i`, or `top+15-i` and `bottom+15-i` for a row of 128 or
-  more ("the artists made some backwards ranges"), with `top = colors & 0xf0`, `bottom = (colors
-  &15)<<4`, `colors` the slot's `cl.scores[playernum].colors`, and `TOP_RANGE` 16 and
-  `BOTTOM_RANGE` 96 (`render.h`). It translates `texels[skinnum]` of
-  `cl_entities[1+playernum]`'s alias model, the 8-bit pixels after REND-4.1's flood fill and a
-  group's first image, or `texels[0]` for a skin number out of range, into `playertextures +
-  playernum`. `CL_ParseUpdate` calls it when a player's model or skin number changes and
-  `CL_NewTranslation` when its colours do (`cl_parse.c`). `R_DrawAliasModel` binds
+- **REND-4.10** `R_LightPoint (p)` is 255 in a map with no lighting lump. Otherwise it follows the
+  line from `p` to 2048 units below it through the world's nodes from node 0. On a node it goes down
+  the side `front < 0` of `start`, and only there when `end` is on the same side. Else it goes to
+  the crossing `mid = start + (end - start) * front/(front-back)`, then the node's faces, then the
+  far side from `mid`. A face drawn tiled (sky, water) is skipped. For the others, `s` and `t` are
+  the texinfo's dot products at `mid` with their offsets, truncated to ints; a face is hit when `s -
+  texturemins[0]` and `t - texturemins[1]` are each from 0 to its extents. A face hit with no
+  samples gives 0; one with samples gives `(sum over its styles of sample * style value) >> 8` at
+  sample `(dt>>4) * ((extents[0]>>4)+1) + (ds>>4)`, the style values as REND-5.6 says. A leaf hit
+  with nothing gives 0.
+- **REND-4.13** `R_TranslatePlayerSkin (playernum)` (`gl_rmisc.c`) builds an identity table. Then
+  for `i` in 0 to 15 it sets `translate[TOP_RANGE+i]` to `top+i` and `translate[BOTTOM_RANGE+i]` to
+  `bottom+i`. For a row of 128 or more it sets `top+15-i` and `bottom+15-i` ("the artists made some
+  backwards ranges"). There `top = colors & 0xf0`, `bottom = (colors &15)<<4`, `colors` is the
+  slot's `cl.scores[playernum].colors`, and `TOP_RANGE` is 16 and `BOTTOM_RANGE` 96 (`render.h`). It
+  translates `texels[skinnum]` of `cl_entities[1+playernum]`'s alias model, the 8-bit pixels after
+  REND-4.1's flood fill and a group's first image, or `texels[0]` for a skin number out of range,
+  into `playertextures + playernum`. `CL_ParseUpdate` calls it when a player's model or skin number
+  changes and `CL_NewTranslation` when its colours do (`cl_parse.c`). `R_DrawAliasModel` binds
   `playertextures - 1 + i` instead of the skin for entity `i` from 1 to `cl.maxclients` when its
   colormap is not `vid.colormap`, that is, a nonzero colormap ("Heads are just uncolored"). The
   renderer keeps one translated skin per slot, up to 16, remade when the entity's model, skin or
@@ -453,10 +445,10 @@ style every frame and rebuilds the lightmaps of the faces whose styles changed.
   bright") 550. A letter before `a` gives a negative value, as id's code does. A negative time
   makes id's `k` negative and reads before the string; this renderer reads the first letter
   then, our choice, since the result in id's code is undefined.
-- **REND-5.4** `d_lightstylevalue` is an `int` and `R_BuildLightMap`'s `scale` an `unsigned`, so
-  the products and their sum are unsigned and wrap. The sum is then read into the signed `int t`,
-  shifted right by 7 and capped at 255; GLQuake's luminance texture keeps `255 - t` as a byte,
-  so the light drawn is the low byte of `t` when `t` is below 256, and 255 above it.
+- **REND-5.4** `d_lightstylevalue` is an `int` and `R_BuildLightMap`'s `scale` an `unsigned`, so the
+  products and their sum are unsigned and wrap. The sum is then read into the signed `int t`,
+  shifted right by 7 and capped at 255. GLQuake's luminance texture keeps `255 - t` as a byte. So
+  the light drawn is the low byte of `t` when `t` is below 256, and 255 above it.
 - **REND-5.5** GLQuake rebuilds a face's lightmap when one of its styles' values differs from
   the value it was built with (`R_RenderBrushPoly`: `d_lightstylevalue[fa->styles[maps]] !=
   fa->cached_light[maps]`). This renderer builds the faces whose styles changed again in the
@@ -467,27 +459,26 @@ style every frame and rebuilds the lightmaps of the faces whose styles changed.
   (`R_UploadLightmap`, Quake/r_brush.c at
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`): each block grows a rectangle,
   `lm->rectchange`, to every face built in it, and only that is written,
-  "`glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lm->rectchange.t, LMBLOCK_WIDTH, lm->rectchange.h,
-  ...)`", with `LMBLOCK_WIDTH` and `LMBLOCK_HEIGHT` 256 (Quake/glquake.h). This renderer keeps
-  one atlas cut into 256 by 256 blocks; a face counts in the block of its top left texel, and
-  each block's rectangle, clipped to the atlas, is written once a frame, its columns as well as
-  its rows, where QuakeSpasm writes the block's full width. The texels drawn are the same.
+  "`glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lm->rectchange.t, LMBLOCK_WIDTH, lm->rectchange.h, ...)`",
+  with `LMBLOCK_WIDTH` and `LMBLOCK_HEIGHT` 256 (Quake/glquake.h). This renderer keeps one atlas cut
+  into 256 by 256 blocks. A face counts in the block of its top left texel. Each block's rectangle,
+  clipped to the atlas, is written once a frame, its columns as well as its rows, where QuakeSpasm
+  writes the block's full width. The texels drawn are the same.
 - **REND-5.8** Ironwail blends a style from one letter to the next
   (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, `Quake/gl_rlight.c`,
-  `R_AnimateLight`), with the option `r_lerplightstyles`, "`1`" by default
-  (`Quake/gl_rmain.c`: "`0=off; 1=skip abrupt transitions; 2=always lerp`"): `f = cl.time *
-  10.0; base = floor(f); i = (int)base; f -= base;`, `f = 0.0` when the option is 0; for a
-  style with a string, `k = i % cl_lightstyle[j].length; n = k + 1; if (n ==
-  cl_lightstyle[j].length) n = 0;`, both turned into letters less `'a'`; below 2, "only
-  interpolate abrupt changes (e.g. flickering light in e1m1) if r_lerplightstyles >= 2": `if
-  (r_lerplightstyles.value < 2.f && abs(n - k) >= ('m' - 'a') / 2) n = k;`; and
-  `d_lightstylevalue[j] = (int)(k*22 + (n-k)*22*f);`, in double. The preview host blends as
-  `r_lerplightstyles 1` does by default, under ADR-0026 (a visible defect, the ten steps a
-  second of a fading light, fixed as the later engine fixes it), offers 2, and keeps id's
-  REND-5.3 as the option 0, `floor` and all: with 0 it truncates `cl.time*10` as id does. A
-  negative time reads the first letter for `k`, and for `n` when it would read before the
-  string, as REND-5.3 does. A style's value changes every frame while it fades, so its faces
-  are made again each frame (REND-5.5).
+  `R_AnimateLight`), with the option `r_lerplightstyles`, "`1`" by default (`Quake/gl_rmain.c`:
+  "`0=off; 1=skip abrupt transitions; 2=always lerp`"): `f = cl.time * 10.0; base = floor(f); i =
+  (int)base; f -= base;`, `f = 0.0` when the option is 0; for a style with a string, `k = i %
+  cl_lightstyle[j].length; n = k + 1; if (n == cl_lightstyle[j].length) n = 0;`, both turned into
+  letters less `'a'`; below 2, "only interpolate abrupt changes (e.g. flickering light in e1m1) if
+  r_lerplightstyles >= 2": `if (r_lerplightstyles.value < 2.f && abs(n - k) >= ('m' - 'a') / 2) n =
+  k;`; and `d_lightstylevalue[j] = (int)(k*22 + (n-k)*22*f);`, in double. The preview host blends as
+  `r_lerplightstyles 1` does by default, under ADR-0026 (a visible defect, the ten steps a second of
+  a fading light, fixed as the later engine fixes it). It offers 2, and keeps id's REND-5.3 as the
+  option 0, `floor` and all. With 0 it truncates `cl.time*10` as id does. A negative time reads the
+  first letter for `k`, and for `n` when it would read before the string, as REND-5.3 does. A
+  style's value changes every frame while it fades, so its faces are made again each frame
+  (REND-5.5).
 
 ## REND-6 Coloured light
 
@@ -504,11 +495,11 @@ beside it: a red, green and blue sample for each byte of the lighting lump.
   each byte, before Half-Life's and Quake 64's coloured lighting was drawn; replaced by
   REND-6.3. It read: with a `.lit` file the samples of a face are its triples, from `lightdata +
   (lofs * 3)`; without one, each byte of the lighting lump is its own red, green and blue.
-- **REND-6.2** **Withdrawn** 2026-12-04: it drew a map without a `.lit` as GLQuake does, a
-  Half-Life or Quake 64 map's coloured light included; replaced by REND-6.4. It read: each
-  channel is summed as REND-1.13 sums a texel, into an `unsigned` that wraps, shifted right by 7
-  and capped at 255; the renderer draws a map without a `.lit` file as GLQuake does (REND-5.4),
-  and one with it as QuakeSpasm does.
+- **REND-6.2** **Withdrawn** 2026-12-04: it drew a map without a `.lit` as GLQuake does, a Half-Life
+  or Quake 64 map's coloured light included; replaced by REND-6.4. It read: each channel is summed
+  as REND-1.13 sums a texel, into an `unsigned` that wraps, shifted right by 7 and capped at 255.
+  The renderer draws a map without a `.lit` file as GLQuake does (REND-5.4), and one with it as
+  QuakeSpasm does.
 - **REND-6.3** A face's samples are three bytes each in QuakeSpasm's `lightdata`, from
   `lightdata + (lofs * 3)` ("lit support via lordhavoc"), or `+ lofs` in a Half-Life BSP
   (BSP-22.3), `lofs` halved in a Quake 64 BSP (BSP-25.6). `lightdata` is a used `.lit`'s
@@ -517,8 +508,8 @@ beside it: a red, green and blue sample for each byte of the lighting lump.
   samples unpacked (BSP-25.5): `qs_bsp::Bsp::light_data`. The light point of REND-13.20 reads
   the same samples.
 - **REND-6.4** Each channel is summed as REND-1.13 sums a texel, into an `unsigned` that wraps,
-  shifted right by 7 (`r = *bl++ >> 7`) and capped at 255. The renderer draws a map whose light
-  is grey, a BSP29 or BSP2 map without a `.lit` file, as GLQuake does (REND-5.4), and one whose
+  shifted right by 7 (`r = *bl++ >> 7`) and capped at 255. The renderer draws a map whose light is
+  grey, a BSP29 or BSP2 map without a `.lit` file, as GLQuake does (REND-5.4). It draws one whose
   light is coloured, from a `.lit` or a Half-Life or Quake 64 BSP, as QuakeSpasm does.
 
 ## REND-7 Dynamic lights
@@ -531,43 +522,46 @@ The client's dynamic lights (CLIENT-5.5, CLIENT-5.7) light the faces near them f
 
 ### Behaviour
 
-- **REND-7.1** Each frame, before the view is drawn, every live light (`die` not before
-  `cl.time`, radius not 0) is pushed through the world's nodes from the root: at a node, with
-  `dist` the light's origin against the node's plane, only the front child is visited when
-  `dist > radius` and only the back child when `dist < -radius`; otherwise every face of the
-  node gets the light's bit (`1 << i`) for this frame, and both children are visited. A leaf
-  ends the walk.
-- **REND-7.2** A face with light bits this frame has its lightmap rebuilt with the lights
-  added (`R_AddDynamicLights`): for each marked light, `rad = radius - |dist|` with `dist`
-  the light's origin against the face's plane, and a light with `rad < minlight` (the light's
-  `minlight`) adds nothing; else `minlight = rad - minlight`, the light's impact on the plane
-  is `origin - normal * dist`, and `local` is its texture coordinates less the face's
-  `texturemins`. For each lightmap texel `(s, t)`, with `sd = |local.s - 16 s|` and `td =
+- **REND-7.1** Each frame, before the view is drawn, every live light (`die` not before `cl.time`,
+  radius not 0) is pushed through the world's nodes from the root. At a node, with `dist` the
+  light's origin against the node's plane:
+  - Only the front child is visited when `dist > radius`.
+  - Only the back child is visited when `dist < -radius`.
+  - Otherwise every face of the node gets the light's bit (`1 << i`) for this frame, and both
+    children are visited.
+
+  A leaf ends the walk.
+- **REND-7.2** A face with light bits this frame has its lightmap rebuilt with the lights added
+  (`R_AddDynamicLights`). For each marked light, `rad = radius - |dist|` with `dist` the light's
+  origin against the face's plane. A light with `rad < minlight` (the light's `minlight`) adds
+  nothing. Else `minlight = rad - minlight`, the light's impact on the plane is `origin - normal *
+  dist`, and `local` is its texture coordinates less the face's `texturemins`. For each lightmap
+  texel `(s, t)`, with `sd = |local.s - 16 s|` and `td =
   |local.t - 16 t|` as ints, the distance is `sd + (td >> 1)` when `sd > td` and `td + (sd >>
   1)` otherwise; a texel with `dist < minlight` gets `(rad - dist) * 256` added to its
   `blocklights` sum, which REND-5.4 then shifts and caps.
 - **REND-7.3** `R_LightPoint` (REND-5.6) is not changed by dynamic lights.
-- **REND-7.4** With `gl_flashblend` (1 by default in GLQuake, off in the FitzQuake lineage
-  and off here by ADR-0012's rule, since the lineage lights the lightmaps instead) a light is
-  drawn as a fan of 16 triangles of radius `radius * 0.35` facing the view, additive, with
-  the centre `(0.2, 0.1, 0)` and the rim black, and no face is marked; a light the eye is
-  inside adds `(1, 0.5, 0)` at `radius * 0.0003` to the view blend (VIEW-4.6).
-- **REND-7.5** `R_DrawBrushModel` marks a brush entity's own faces the same way (REND-7.1)
-  from its model's `hulls[0].firstclipnode`, the model's first node, when the model's
-  `firstmodelsurface` is not 0, with the light's origin as it is in the world: the planes are
-  the model's own, so a moved entity is lit as if it stood where its model was built.
-- **REND-7.6** As QuakeSpasm's `R_MarkLights` (Quake/gl_rlight.c at
-  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, from FitzQuake) does, a face of
-  a node the sphere straddles (REND-7.1) is marked only when the light reaches it: with `impact
-  = origin - normal * dist`, "`l = DotProduct (impact, surf->texinfo->vecs[0]) +
+- **REND-7.4** `gl_flashblend` is 1 by default in GLQuake and off in the FitzQuake lineage. It is
+  off here by ADR-0012's rule, since the lineage lights the lightmaps instead. With it a light is
+  drawn as a fan of 16 triangles of radius `radius * 0.35` facing the view, additive, with the
+  centre `(0.2, 0.1, 0)` and the rim black, and no face is marked. A light the eye is inside adds
+  `(1, 0.5, 0)` at `radius * 0.0003` to the view blend (VIEW-4.6).
+- **REND-7.5** When the model's `firstmodelsurface` is not 0, `R_DrawBrushModel` marks a brush
+  entity's own faces the same way (REND-7.1). It starts from its model's `hulls[0].firstclipnode`,
+  the model's first node, with the light's origin as it is in the world. The planes are the model's
+  own, so a moved entity is lit as if it stood where its model was built.
+- **REND-7.6** A face of a node the sphere straddles (REND-7.1) is marked only when the light
+  reaches it. QuakeSpasm's `R_MarkLights` (Quake/gl_rlight.c at
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, from FitzQuake) does the same. With
+  `impact = origin - normal * dist`, it computes "`l = DotProduct (impact, surf->texinfo->vecs[0]) +
   surf->texinfo->vecs[0][3] - surf->texturemins[0]; s = l+0.5;if (s < 0) s = 0;else if (s >
-  surf->extents[0]) s = surf->extents[0]; s = l - s;`", `t` the same on the second axis, each
-  assigned to an int toward zero, and the face marked when "`(s*s+t*t+dist*dist) < maxdist`",
+  surf->extents[0]) s = surf->extents[0]; s = l - s;`". `t` is the same on the second axis, and each
+  is assigned to an int toward zero. The face is marked when "`(s*s+t*t+dist*dist) < maxdist`",
   `maxdist` the radius squared. The squares are summed in a double here, where C's ints would
-  overflow for a light some 46,000 texture units off, our choice. id's code marks every face of
-  the node. A face this skips is one REND-7.2 adds no light to, since REND-7.2's texel distance
-  is never less than the straight one, except within a texture unit of the radius, where the two
-  truncations to ints can differ; fewer faces are made again.
+  overflow for a light some 46,000 texture units off, our choice. id's code marks every face of the
+  node. A face this skips is one REND-7.2 adds no light to, since REND-7.2's texel distance is never
+  less than the straight one. The exception is within a texture unit of the radius, where the two
+  truncations to ints can differ. So fewer faces are made again.
 - **REND-7.7** The renderer takes the first 64 of the client's lights, QuakeSpasm's
   `MAX_DLIGHTS` (Quake/client.h at sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`:
   "`#define MAX_DLIGHTS 64 //johnfitz -- was 32`"), each face keeping a bit for each
@@ -596,46 +590,46 @@ sky are REND-2.3.
 
 ### Behaviour
 
-- **REND-8.1** QuakeSpasm reads the worldspawn's `sky` key (also `skyname` and `qlsky`) as a
-  skybox name and loads the six faces `gfx/env/<name><side>` for the sides `rt`, `bk`, `lf`,
-  `ft`, `up`, `dn`; a map with one draws the box where its sky faces are instead of the
-  layers, and its `skyfog` key (the `r_skyfog` setting, 0.5, when absent) is the fraction of
-  the fog colour (REND-10) blended over the sky, only while the fog density is above 0 and
-  `skyfog` is above 0 (`Fog_GetDensity() > 0 && skyfog > 0`). The preview host draws a skybox
-  when the map names one, under ADR-0012.
+- **REND-8.1** QuakeSpasm reads the worldspawn's `sky` key (also `skyname` and `qlsky`) as a skybox
+  name. It loads the six faces `gfx/env/<name><side>` for the sides `rt`, `bk`, `lf`, `ft`, `up`,
+  `dn`. A map with one draws the box where its sky faces are instead of the layers. Its `skyfog` key
+  (the `r_skyfog` setting, 0.5, when absent) is the fraction of the fog colour (REND-10) blended
+  over the sky. That is done only while the fog density is above 0 and `skyfog` is above 0
+  (`Fog_GetDensity() > 0 && skyfog > 0`). The preview host draws a skybox when the map names one,
+  under ADR-0012.
 - **REND-8.2** QuakeSpasm's `Sky_NewMap` reads the worldspawn's keys, a leading `_` and trailing
-  spaces dropped, and calls `Sky_LoadSkyBox (value)` for each `sky`, `skyname` and `qlsky` in
-  turn, so the last one read decides, an empty value turning the box off; `skyfog` is `atof
-  (value)`, 0 for text that is not a number. `Sky_LoadSkyBox` reads `gfx/env/<name><suf[i]>` for
-  `suf` `rt`, `bk`, `lf`, `ft`, `up`, `dn` through `Image_LoadImage`, which tries `<file>.tga`,
-  then `<file>.pcx`. A face it cannot read is `notexture`; when none is read it "go[es] back to
-  scrolling sky". `Image_LoadPCX` takes only signature 0x0A, version 5, encoding 1, 8 bits a
-  pixel and one colour plane (`Sys_Error` otherwise); the picture is `xmax - xmin + 1` by `ymax
-  - ymin + 1`, the palette the file's last 768 bytes, and each row decodes until
-  `bytes_per_line` pixels, a byte from 0xC0 a run of `byte & 0x3F` of the next byte, writing
-  from the row's start, so the next row overwrites the padding and anything past the width.
-  `Image_LoadTGA` stores rows from the top, flipping a file without attribute bit 0x20. The
-  first file found decides: a `.tga` that does not read is a face not read, not the `.pcx`
-  beside it. The preview host reads the TGA with the `image` crate, and diverges where
-  QuakeSpasm stops or reads outside the file: a file it cannot read, a PCX that ends before its
-  pixels or its palette, or one whose `bytes_per_line` is less than its width (whose rows
-  QuakeSpasm leaves zero, so a small file could ask for gigabytes), is a face not read. A face
-  not read is black instead of `notexture`'s debug checkerboard, and the faces share one texture
-  array at the first read face's size, a face of another size taken at its nearest texels; a box
-  larger than the device's largest texture keeps the scrolling layers.
-- **REND-8.3** `Sky_DrawSky` draws the sky faces into the depth buffer before the world, then
+  spaces dropped. It calls `Sky_LoadSkyBox (value)` for each `sky`, `skyname` and `qlsky` in turn,
+  so the last one read decides, an empty value turning the box off. `skyfog` is `atof (value)`, 0
+  for text that is not a number. `Sky_LoadSkyBox` reads `gfx/env/<name><suf[i]>` for `suf` `rt`,
+  `bk`, `lf`, `ft`, `up`, `dn` through `Image_LoadImage`, which tries `<file>.tga`, then
+  `<file>.pcx`. A face it cannot read is `notexture`; when none is read it "go[es] back to scrolling
+  sky". `Image_LoadPCX` takes only signature 0x0A, version 5, encoding 1, 8 bits a pixel and one
+  colour plane (`Sys_Error` otherwise); the picture is `xmax - xmin + 1` by
+  `ymax - ymin + 1`, the palette the file's last 768 bytes, and each row decodes until
+  `bytes_per_line`
+    pixels, a byte from 0xC0 a run of `byte & 0x3F` of the next byte, writing from the row's start,
+    so the next row overwrites the padding and anything past the width. `Image_LoadTGA` stores rows
+    from the top, flipping a file without attribute bit 0x20. The first file found decides. So a
+    `.tga` that does not read is a face not read, not the `.pcx` beside it. The preview host reads
+    the TGA with the `image` crate. It diverges where QuakeSpasm stops or reads outside the file: a
+    file it cannot read, a PCX that ends before its pixels or its palette, or one whose
+    `bytes_per_line` is less than its width (whose rows QuakeSpasm leaves zero, so a small file
+    could ask for gigabytes), is a face not read. A face not read is black instead of `notexture`'s
+    debug checkerboard, and the faces share one texture array at the first read face's size, a face
+    of another size taken at its nearest texels. A box larger than the device's largest texture
+    keeps the scrolling layers.
+- **REND-8.3** `Sky_DrawSky` draws the sky faces into the depth buffer before the world. It then
   draws the box's six faces at `gl_farclip / sqrt(3)` around `r_origin` with
-  `glDepthFunc(GL_GEQUAL)` and no depth write, so the box shows only through the sky faces; `#if
-  1 /* FIXME */` always draws whole faces, `skymins` -1 and `skymaxs` 1. A direction `v` falls
-  on `Sky_ProjectPoly`'s axis: 0 or 1 (+x, -x) when `|v[0]|` is larger than both others, else 2
-  or 3 (+y, -y) when `|v[1]|` is, else 4 or 5 (+z, -z). Its `vec_to_st[axis]` gives `s` and `t`
-  from -1 to 1 as signed components over the axis's: {-2,3,1}, {2,3,-1}, {1,3,2}, {-1,3,-2},
-  {-2,-1,3}, {-2,1,-3}. `Sky_EmitSkyBoxVertex` makes them `(s+1)*0.5` and `(t+1)*0.5`, then `s *
-  (w-1)/w + 0.5/w` to "avoid bilerp seam", and `1 - t`, on the texture
-  `skybox_textures[skytexorder[axis]]`, `skytexorder` {0,2,1,3,4,5}. With fog, `skyfog` of the
-  fog colour is blended over the box (REND-8.1), and the box is not drawn when `skyfog >= 1`.
-  The preview host samples the box for each sky fragment along the direction from the eye, which
-  is the same picture.
+  `glDepthFunc(GL_GEQUAL)` and no depth write, so the box shows only through the sky faces. `#if 1
+  /* FIXME */` always draws whole faces, `skymins` -1 and `skymaxs` 1. A direction `v` falls on
+  `Sky_ProjectPoly`'s axis: 0 or 1 (+x, -x) when `|v[0]|` is larger than both others, else 2 or 3
+  (+y, -y) when `|v[1]|` is, else 4 or 5 (+z, -z). Its `vec_to_st[axis]` gives `s` and `t` from -1
+  to 1 as signed components over the axis's: {-2,3,1}, {2,3,-1}, {1,3,2}, {-1,3,-2}, {-2,-1,3},
+  {-2,1,-3}. `Sky_EmitSkyBoxVertex` makes them `(s+1)*0.5` and `(t+1)*0.5`, then `s * (w-1)/w +
+  0.5/w` to "avoid bilerp seam", and `1 - t`, on the texture `skybox_textures[skytexorder[axis]]`,
+  `skytexorder` {0,2,1,3,4,5}. With fog, `skyfog` of the fog colour is blended over the box
+  (REND-8.1), and the box is not drawn when `skyfog >= 1`. The preview host samples the box for each
+  sky fragment along the direction from the eye, which is the same picture.
 
 ### Constants
 
@@ -690,21 +684,23 @@ preview host draws it (ADR-0012).
 - **REND-10.5** **Withdrawn** (L-184, #1374): it read only `fog <density>`, so a mod's stuffed
   `fog` with a colour or a fade was an unknown command. Replaced by REND-10.6.
 - **REND-10.6** `fog` is the client's console command, `Cmd_AddCommand ("fog",Fog_FogCommand_f);`,
-  so a mod that stuffs it changes the fog in play, in the window and headless. Its words after
-  `fog` are read with `Q_atof`, and by their count (`switch (Cmd_Argc())`): one is the density,
-  the colour last set kept (`case 2:`, "`d = Q_atof(Cmd_Argv(1));`", "`t = 0.0f;`", "`r =
-  fog_red;`"); two are the density and a fade's time (`case 3: //TEST`, "`t =
-  Q_atof(Cmd_Argv(2));`"); three are the colour, the density last set kept (`case 4:`, "`d =
-  fog_density;`"); four are the density and the colour (`case 5:`); five are those and the
-  time (`case 6: //TEST`). With no words, or more than five (`default: case 1:`), it prints
-  "`usage:`", "`   fog <density>`", "`   fog <red> <green> <blue>`", "`   fog <density> <red>
-  <green> <blue>`", "`current values:`" and "`   \"density\" is \"%f\"`" and the same for red,
-  green and blue, each on its line, and changes nothing. Otherwise, on every path, "`if      (d
-  < 0.0f) d = 0.0f;`", "`if      (r < 0.0f) r = 0.0f;`", "`else if (r > 1.0f) r = 1.0f;`"
-  and the same for green and blue, then "`Fog_Update(d, r, g, b, t);`" (REND-10.2), at the
-  client's `cl.time`. `fog_red` and the others are the values a fade ends at, so a fade in
-  progress ends at once when no time is given. The preview host's view script sends its one-word
-  form (VIEWDIFF-1.4). Replaces REND-10.5.
+  so a mod that stuffs it changes the fog in play, in the window and headless. Its words after `fog`
+  are read with `Q_atof`, by their count (`switch (Cmd_Argc())`):
+  - One is the density, the colour last set kept (`case 2:`, "`d = Q_atof(Cmd_Argv(1));`", "`t =
+    0.0f;`", "`r = fog_red;`").
+  - Two are the density and a fade's time (`case 3: //TEST`, "`t = Q_atof(Cmd_Argv(2));`").
+  - Three are the colour, the density last set kept (`case 4:`, "`d = fog_density;`").
+  - Four are the density and the colour (`case 5:`).
+  - Five are those and the time (`case 6: //TEST`).
+
+  With no words, or more than five (`default: case 1:`), it prints "`usage:`", "`   fog <density>`",
+  "`   fog <red> <green> <blue>`", "`   fog <density> <red> <green> <blue>`", "`current values:`"
+  and "`   \"density\" is \"%f\"`" and the same for red, green and blue, each on its line, and
+  changes nothing. Otherwise, on every path, "`if      (d < 0.0f) d = 0.0f;`", "`if      (r < 0.0f)
+  r = 0.0f;`", "`else if (r > 1.0f) r = 1.0f;`" and the same for green and blue, then
+  "`Fog_Update(d, r, g, b, t);`" (REND-10.2), at the client's `cl.time`. `fog_red` and the others
+  are the values a fade ends at, so a fade in progress ends at once when no time is given. The
+  preview host's view script sends its one-word form (VIEWDIFF-1.4). Replaces REND-10.5.
 
 ### Constants
 
@@ -732,16 +728,19 @@ type, which the preview host does (ADR-0012).
   angled group (`SPR_ANGLED`) picks subframe `dir & 7` with `dir = (int) ((atan2 (r, f) +
   1.125 pi) * 4 / pi)`, `f` and `r` the dot products of the sprite's forward with the view's
   forward and right.
-- **REND-11.2** The quad's axes by the sprite's type: `SPR_VP_PARALLEL_UPRIGHT` (0) up is
-  world up and right is `forward x up` normalised; `SPR_FACING_UPRIGHT` (1) forward is the
-  sprite's origin less the eye, flattened and normalised, right `(forward.y, -forward.x, 0)`,
-  up world up; `SPR_VP_PARALLEL` (2) the view's up and right; `SPR_ORIENTED` (3) the sprite's
-  own angles' vectors, drawn with a polygon offset so it sits on walls; `SPR_VP_PARALLEL_ORIENTED`
-  (4) the view's right and up rotated by the sprite's roll. The corners are `origin + down *
-  up + left * right`, `origin + up * up + left * right`, `origin + up * up + right * right`
-  and `origin + down * up + right * right` with the frame's `up`, `down`, `left` and `right`
-  (SPR-2) and the texture's `(0, tmax)`, `(0, 0)`, `(smax, 0)`, `(smax, tmax)`; transparent
-  texels are cut by alpha test.
+- **REND-11.2** The quad's axes by the sprite's type: The types are:
+  - `SPR_VP_PARALLEL_UPRIGHT` (0): up is world up and right is `forward x up` normalised.
+  - `SPR_FACING_UPRIGHT` (1): forward is the sprite's origin less the eye, flattened and normalised,
+    right is `(forward.y, -forward.x, 0)` and up is world up.
+  - `SPR_VP_PARALLEL` (2): the view's up and right.
+  - `SPR_ORIENTED` (3): the sprite's own angles' vectors, drawn with a polygon offset so it sits on
+    walls.
+  - `SPR_VP_PARALLEL_ORIENTED` (4): the view's right and up rotated by the sprite's roll.
+
+  The corners are `origin + down * up + left * right`, `origin + up * up + left * right`, `origin +
+  up * up + right * right` and `origin + down * up + right * right` with the frame's `up`, `down`,
+  `left` and `right` (SPR-2) and the texture's `(0, tmax)`, `(0, 0)`, `(smax, 0)`, `(smax, tmax)`;
+  transparent texels are cut by alpha test.
 
 ## REND-12 MD5 models
 
@@ -759,36 +758,33 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
 ### Behaviour
 
 - **REND-12.1** QuakeSpasm-Spiked's `Mod_LoadModel` tries each extension of `r_replacemodels`
-  (default empty) in place of a model's, and passes over a file found when the original is on a
-  later search-path element ("Ignoring %s from lower priority path"); it then picks the loader
-  by the file's first four bytes, `MD5V` for MD5 (MD5-2.1). The preview host replaces
-  `progs/x.mdl` with `progs/x.md5mesh` by default, so a rerelease install shows its MD5 models,
-  with `md5_models` off as QuakeSpasm-Spiked's default: the MD5 model is used when it is found
-  and the `.mdl` is not found on an earlier search-path element. A mesh or animation that does
-  not read (MD5-2, MD5-3), which QuakeSpasm-Spiked stops on, leaves the `.mdl` drawn; with no
-  `.mdl` it is an error naming the file. A torch `.mdl` (REND-4.7) gives its MD5 model full
-  light.
+  (default empty) in place of a model's. It passes over a file found when the original is on a later
+  search-path element ("Ignoring %s from lower priority path"). It then picks the loader by the
+  file's first four bytes, `MD5V` for MD5 (MD5-2.1). The preview host replaces `progs/x.mdl` with
+  `progs/x.md5mesh` by default, so a rerelease install shows its MD5 models. With `md5_models` off
+  it does as QuakeSpasm-Spiked's default. The MD5 model is used when it is found and the `.mdl` is
+  not found on an earlier search-path element. A mesh or animation that does not read (MD5-2,
+  MD5-3), which QuakeSpasm-Spiked stops on, leaves the `.mdl` drawn; with no `.mdl` it is an error
+  naming the file. A torch `.mdl` (REND-4.7) gives its MD5 model full light.
 - **REND-12.2** Every frame is made when the model is read, so an animation whose `numFrames` is
-  larger than its file in bytes is refused (`<file> has too many frames`), as MD5-3.11 bounds
-  the components. Without an `.md5anim` (MD5-3.1) the model has one frame, the mesh's joints,
-  which are absolute: `Mod_LoadMD5MeshModel` inverts them directly ("absolute, so we can just
-  invert now"). An animation frame's poses (MD5-3.7) are relative: QuakeSpasm-Spiked
-  concatenates each onto its parent's, in joint order ("concat it onto the parent
-  (relative->abs)"), the position turned by the parent's orientation and moved to its position,
-  the orientations multiplied. A joint whose parent is not before it reads a pose not yet made
-  in QuakeSpasm-Spiked; the preview host places it as if it had none. A vertex in a frame is the
-  sum over its weights (MD5-2.12) of `bias * (joint orientation * weight position + joint
-  position)`, as the mesh's own pose bakes it (`weight[idx].pos[...] =
-  MD5FLOAT()*weight[idx].pos[3]`, then `Matrix3x4_RM_Transform4`); QuakeSpasm-Spiked then keeps
-  four influences a vertex and skins the baked pose by the frame's joints, which agrees for a
-  vertex on one joint, and the preview host computes every frame by the sum, every weight kept.
-  A vertex's normal is `MD5_ComputeNormals`': the sum of `cross(v1 - v0, v2 - v0)` normalised
-  over its triangles, normalised, a zero vector left zero. The triangles are wound as an
-  `.mdl`'s are, which the alias pipeline's culling draws (REND-1.10), and for that winding the
-  cross product points into the model, so every vertex took the facing-away shade of REND-12.6
-  and a rerelease view model drew nearly black; the preview host takes `cross(v2 - v0, v1 -
-  v0)`, the outward normal, so an MD5 model lights as its `.mdl` does, and makes it for every
-  frame.
+  larger than its file in bytes is refused (`<file> has too many frames`), as MD5-3.11 bounds the
+  components. Without an `.md5anim` (MD5-3.1) the model has one frame, the mesh's joints, which are
+  absolute: `Mod_LoadMD5MeshModel` inverts them directly ("absolute, so we can just invert now"). An
+  animation frame's poses (MD5-3.7) are relative: QuakeSpasm-Spiked concatenates each onto its
+  parent's, in joint order ("concat it onto the parent (relative->abs)"), the position turned by the
+  parent's orientation and moved to its position, the orientations multiplied. A joint whose parent
+  is not before it reads a pose not yet made in QuakeSpasm-Spiked; the preview host places it as if
+  it had none. A vertex in a frame is the sum over its weights (MD5-2.12) of `bias * (joint
+  orientation * weight position + joint position)`, as the mesh's own pose bakes it
+  (`weight[idx].pos[...] = MD5FLOAT()*weight[idx].pos[3]`, then `Matrix3x4_RM_Transform4`).
+  QuakeSpasm-Spiked then keeps four influences a vertex and skins the baked pose by the frame's
+  joints, which agrees for a vertex on one joint. The preview host computes every frame by the sum,
+  every weight kept. A vertex's normal is `MD5_ComputeNormals`': the sum of `cross(v1 - v0, v2 -
+  v0)` normalised over its triangles, normalised, a zero vector left zero. The triangles are wound
+  as an `.mdl`'s are, which the alias pipeline's culling draws (REND-1.10). For that winding the
+  cross product points into the model. So every vertex took the facing-away shade of REND-12.6, and
+  a rerelease view model drew nearly black. The preview host takes `cross(v2 - v0, v1 - v0)`, the
+  outward normal, so an MD5 model lights as its `.mdl` does. It makes it for every frame.
 - **REND-12.3** Each animation frame is one frame of one pose shown for 0.1 seconds (MD5-3.10);
   a frame out of range draws frame 0. The triangles are the mesh's, in its order, each corner
   with its vertex's `s` and `t`, and are turned and moved as an alias model is (REND-4.5). Two
@@ -833,16 +829,21 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
 
 ## REND-13 The QuakeSpasm look
 
-**Source:** `Quake/gl_vidsdl.c`, `vid_gamma`; `Quake/gl_rmain.c`, `gl_fullbrights`,
-`gl_overbright` and `GLSLGamma_GammaCorrect`; `Quake/gl_texmgr.c`, `glmodes`, `glmode_idx`
-and `TexMgr_LoadPalette`; `Quake/gl_model.c`, `Mod_LoadTextures` and `Mod_CheckFullbrights`;
-`Quake/r_brush.c`, `R_BuildLightMap`; `Quake/r_world.c` and `Quake/r_alias.c`, their GLSL;
-`Quake/gl_screen.c`, `scr_fov_adapt`, `AdaptFovx`, the screen settings `SCR_Init` registers,
-`SCR_Conwidth_f`, `SCR_CalcRefdef`, `SCR_DrawCenterString`, `SCR_SetUpToDrawConsole` and
-`SCR_DrawCrosshair`; `Quake/gl_draw.c`, `scr_conalpha`, `GL_SetCanvas` and
-`Draw_ConsoleBackground`; `Quake/sbar.c`, `Sbar_DrawPicAlpha`, `Sbar_Draw` and
-`Sbar_DrawInventory`; `Quake/console.c`, `Con_DrawNotify` and `Con_DrawConsole`;
-`Quake/common.h`, `CLAMP` (sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+**Source** (sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`):
+
+- `Quake/gl_vidsdl.c`, `vid_gamma`;
+- `Quake/gl_rmain.c`, `gl_fullbrights`, `gl_overbright` and `GLSLGamma_GammaCorrect`;
+- `Quake/gl_texmgr.c`, `glmodes`, `glmode_idx` and `TexMgr_LoadPalette`;
+- `Quake/gl_model.c`, `Mod_LoadTextures` and `Mod_CheckFullbrights`;
+- `Quake/r_brush.c`, `R_BuildLightMap`;
+- `Quake/r_world.c` and `Quake/r_alias.c`, their GLSL;
+- `Quake/gl_screen.c`, `scr_fov_adapt`, `AdaptFovx`, the screen settings `SCR_Init` registers,
+  `SCR_Conwidth_f`, `SCR_CalcRefdef`, `SCR_DrawCenterString`, `SCR_SetUpToDrawConsole` and
+  `SCR_DrawCrosshair`;
+- `Quake/gl_draw.c`, `scr_conalpha`, `GL_SetCanvas` and `Draw_ConsoleBackground`;
+- `Quake/sbar.c`, `Sbar_DrawPicAlpha`, `Sbar_Draw` and `Sbar_DrawInventory`;
+- `Quake/console.c`, `Con_DrawNotify` and `Con_DrawConsole`;
+- `Quake/common.h`, `CLAMP`.
 
 The engines players run exported mods on draw a frame brighter, sharper and wider than GLQuake:
 QuakeSpasm keeps the palette as it is, filters between mip levels, lets fullbright texels glow,
@@ -909,61 +910,65 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   held every canvas at scale 1, which only the settings' defaults give; replaced by REND-13.10
   and REND-13.11.
 
-  It read: QuakeSpasm draws its 2D layer on canvases (`GL_SetCanvas` in
-  `Quake/gl_draw.c`) at the window's own size, not GLQuake's 640 wide layer: the console, the
-  notify lines and the centre print at scale 1 (`scr_conscale` "1"); the menus' 320 by 200
-  canvas centred both ways ("`glViewport (glx + (glwidth - 320*s) / 2, gly + (glheight -
-  200*s) / 2, ...)`", `s` 1 with `scr_menuscale` "1"); and the bar's 320 wide canvas at the
-  bottom centre at scale 1 (`scr_sbarscale` "1"). The fade behind a menu is "`glColor4f (0, 0,
-  0, 0.5)`" (`Draw_FadeScreen`), and the console's background is `scr_conalpha` "0.5", opaque
-  only when the console is forced up (`Draw_ConsoleBackground`: "`alpha = (con_forcedup) ? 1.0f :
-  scr_conalpha.value;`"). In GLQuake's look the fade is 0.8 and the background as CON-3.2
-  says.
+  It read: QuakeSpasm draws its 2D layer on canvases (`GL_SetCanvas` in `Quake/gl_draw.c`) at the
+  window's own size, not GLQuake's 640 wide layer:
+
+  - the console, the notify lines and the centre print at scale 1 (`scr_conscale` "1");
+  - the menus' 320 by 200 canvas centred both ways ("`glViewport (glx + (glwidth - 320*s) / 2, gly +
+    (glheight - 200*s) / 2, ...)`", `s` 1 with `scr_menuscale` "1");
+  - the bar's 320 wide canvas at the bottom centre at scale 1 (`scr_sbarscale` "1").
+
+  The fade behind a menu is "`glColor4f (0, 0, 0, 0.5)`" (`Draw_FadeScreen`), and the console's
+  background is `scr_conalpha` "0.5", opaque only when the console is forced up
+  (`Draw_ConsoleBackground`: "`alpha = (con_forcedup) ? 1.0f : scr_conalpha.value;`"). In GLQuake's
+  look the fade is 0.8 and the background as CON-3.2 says.
 - **REND-13.9** **Withdrawn** 2026-12-04: it left QuakeSpasm's `contrast` unread at 1; replaced
   by REND-13.14.
 
-  It read: In QuakeSpasm's look the `gamma` setting is applied to the whole frame, the
-  world, the models, the particles and the 2D layer, as `GLSLGamma_GammaCorrect`
-  (`Quake/gl_rmain.c`) applies it once the frame is drawn: "`gl_FragColor =
-  vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`", skipped when it is 1. The host draws inside
-  egui's render pass and cannot copy the frame back, so it raises each fragment as it is
-  written, which is the same for an opaque pixel; a blended one is raised before the blend
-  rather than after, our choice. QuakeSpasm's `contrast` is not read here and stays at 1. The
-  client's blend table is built at gamma 1 in this look, since QuakeSpasm's `R_PolyBlend`
-  draws the blend as it is. In GLQuake's look `gamma` only builds the blend table (VIEW-4.7),
-  as GLQuake's `V_UpdatePalette` ramps reach no screen.
+  It read: In QuakeSpasm's look the `gamma` setting is applied to the whole frame, the world, the
+  models, the particles and the 2D layer, as `GLSLGamma_GammaCorrect` (`Quake/gl_rmain.c`) applies
+  it once the frame is drawn: "`gl_FragColor = vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`",
+  skipped when it is 1. The host draws inside egui's render pass and cannot copy the frame back. So
+  it raises each fragment as it is written, which is the same for an opaque pixel. A blended one is
+  raised before the blend rather than after, our choice. QuakeSpasm's `contrast` is not read here
+  and stays at 1. The client's blend table is built at gamma 1 in this look, since QuakeSpasm's
+  `R_PolyBlend` draws the blend as it is. In GLQuake's look `gamma` only builds the blend table
+  (VIEW-4.7), as GLQuake's `V_UpdatePalette` ramps reach no screen.
 - **REND-13.10** QuakeSpasm's screen settings, each read every frame in its look and none in
   GLQuake's, with its defaults: "`{"scr_menuscale", "1", CVAR_ARCHIVE}`", `scr_sbarscale` "1",
   `scr_sbaralpha` "0.75", `scr_conwidth` "0", `scr_conscale` "1", `scr_crosshairscale` "1" and
   `cl_gun_fovscale` "1", archived; `scr_showfps` "0" and `scr_clock` "0", not (VIEW-7.8); and
-  `gl_draw.c`'s `scr_conalpha` "0.5", archived. `cl_gun_fovscale` is registered and read
-  nowhere at the pinned commit. `GL_SetCanvas` draws the 2D layer on canvases of the window's
-  size, each viewport's float size truncated as `glViewport` takes it, `CLAMP (minval, val,
-  maxval)` being "`(val < minval) ? minval : ((val > maxval) ? maxval : val)`": the bar's 320 by
-  48 at the bottom centre at "`s = CLAMP (1.0f, scr_sbarscale.value, (float)glwidth /
-  320.0f)`", across the screen "`glOrtho (0, glwidth / s, 48, 0, ...)`" in deathmatch; the
-  menus' 640 by 200, its 320 centred both ways, at "`s = q_min((float)glwidth / 320.0f,
-  (float)glheight / 200.0f); s = CLAMP (1.0f, scr_menuscale.value, s);`"; the crosshair's
-  centred on the view rectangle at "`s = CLAMP (1.0f, scr_crosshairscale.value, 10.0f)`", its
-  viewport "`scr_vrect.width & ~1, scr_vrect.height & ~1`" high from the bottom, `'+'` at
-  "`(-4, -4)`"; and the console and its notify lines on `vid.conwidth` by `vid.conheight`
-  stretched over the screen, `SCR_Conwidth_f`'s "`(scr_conwidth.value > 0) ?
-  (int)scr_conwidth.value : (scr_conscale.value > 0) ? (int)(vid.width/scr_conscale.value) :
-  vid.width`", "`CLAMP (320, vid.conwidth, vid.width)`", "`&= 0xFFFFFFF8`", "`vid.conheight =
-  vid.conwidth * vid.height / vid.width`", the console drawn "`con_vislines = lines *
-  vid.conheight / glheight`" high. `SCR_CalcRefdef`'s `sb_lines` is 0 "`if (size >= 120 ||
-  cl.intermission || scr_sbaralpha.value < 1)`", else "`24 * scale`" from 110 and "`48 *
-  scale`" below at the bar's scale, and the view is "`q_min((int)(glheight * size), glheight -
-  sb_lines)`" high, centred above them. `Sbar_DrawPicAlpha` draws the bar's backgrounds,
-  `sbar`, `scorebar`, `ibar` and Rogue's two, "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND);
-  glColor4f(1,1,1,alpha);`" at `scr_sbaralpha`. `Sbar_Draw` tiles beside a bar narrower than
-  the screen, "`w = CLAMP (320.0f, scr_sbarscale.value * 320.0f, (float)glwidth); if (sb_lines &&
-  glwidth > w)`", left and right of it, or right of it in deathmatch; its "`if
-  (scr_sbaralpha.value < 1)`" row is never reached, `sb_lines` being 0 then. The console's
-  background is `scr_conalpha`, opaque only when the console is forced up
-  (`Draw_ConsoleBackground`: "`alpha = (con_forcedup) ? 1.0f : scr_conalpha.value;`"), and
-  the fade behind a menu "`glColor4f (0, 0, 0, 0.5)`" (`Draw_FadeScreen`). In GLQuake's look
-  the fade is 0.8, the background as CON-3.2 says, and the bar's backgrounds opaque.
+  `gl_draw.c`'s `scr_conalpha` "0.5", archived. `cl_gun_fovscale` is registered and read nowhere at
+  the pinned commit. `GL_SetCanvas` draws the 2D layer on canvases of the window's size. Each
+  viewport's float size is truncated as `glViewport` takes it, `CLAMP (minval, val, maxval)` being
+  "`(val < minval) ? minval : ((val > maxval) ? maxval : val)`". The canvases are:
+  - The bar's is 320 by 48 at the bottom centre at "`s = CLAMP (1.0f, scr_sbarscale.value,
+    (float)glwidth / 320.0f)`". It is across the screen, "`glOrtho (0, glwidth / s, 48, 0, ...)`",
+    in deathmatch.
+  - The menus' is 640 by 200, its 320 centred both ways, at "`s = q_min((float)glwidth / 320.0f,
+    (float)glheight / 200.0f); s = CLAMP (1.0f, scr_menuscale.value, s);`".
+  - The crosshair's is centred on the view rectangle at "`s = CLAMP (1.0f, scr_crosshairscale.value,
+    10.0f)`", its viewport "`scr_vrect.width & ~1, scr_vrect.height & ~1`" high from the bottom,
+    with `'+'` at "`(-4, -4)`".
+  - The console and its notify lines are on `vid.conwidth` by `vid.conheight` stretched over the
+    screen.
+
+  The console's size is `SCR_Conwidth_f`'s "`(scr_conwidth.value > 0) ? (int)scr_conwidth.value :
+  (scr_conscale.value > 0) ? (int)(vid.width/scr_conscale.value) : vid.width`", "`CLAMP (320,
+  vid.conwidth, vid.width)`", "`&= 0xFFFFFFF8`" and "`vid.conheight = vid.conwidth * vid.height /
+  vid.width`". The console is drawn "`con_vislines = lines * vid.conheight / glheight`" high.
+  `SCR_CalcRefdef`'s `sb_lines` is 0 "`if (size >= 120 || cl.intermission || scr_sbaralpha.value <
+  1)`", else "`24 * scale`" from 110 and "`48 * scale`" below at the bar's scale, and the view is
+  "`q_min((int)(glheight * size), glheight - sb_lines)`" high, centred above them.
+  `Sbar_DrawPicAlpha` draws the bar's backgrounds, `sbar`, `scorebar`, `ibar` and Rogue's two,
+  "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND); glColor4f(1,1,1,alpha);`" at `scr_sbaralpha`.
+  `Sbar_Draw` tiles beside a bar narrower than the screen, "`w = CLAMP (320.0f,
+  scr_sbarscale.value * 320.0f, (float)glwidth); if (sb_lines && glwidth > w)`", left and right of
+  it, or right of it in deathmatch; its "`if (scr_sbaralpha.value < 1)`" row is never reached,
+  `sb_lines` being 0 then. The console's background is `scr_conalpha`, opaque only when the console
+  is forced up (`Draw_ConsoleBackground`: "`alpha = (con_forcedup) ? 1.0f : scr_conalpha.value;`"),
+  and the fade behind a menu "`glColor4f (0, 0, 0, 0.5)`" (`Draw_FadeScreen`). In GLQuake's look the
+  fade is 0.8, the background as CON-3.2 says, and the bar's backgrounds opaque.
 - **REND-13.11** QuakeSpasm's `SCR_DrawCenterString` draws on the menu canvas ("`GL_SetCanvas
   (CANVAS_MENU);`"), laid out as HUD-3.3 lays it out on a 320 by 200 screen ("`y = 200*0.35;
   //johnfitz -- 320x200 coordinate system`", "`x = (320 - l*8)/2;`") and a line higher with
@@ -986,20 +991,19 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   window too soon to run one. GLQuake's slides `scr_conspeed` lines a second of the same frame
   time (CON-3.1).
 
-- **REND-13.14** In QuakeSpasm's look the `gamma` and `contrast` settings are applied to the
-  whole frame, the world, the models, the particles and the 2D layer, as
-  `GLSLGamma_GammaCorrect` (`Quake/gl_rmain.c`) applies them once the frame is drawn: "`if
-  (vid_gamma.value == 1 && vid_contrast.value == 1) return;`", else "`frag.rgb = frag.rgb *
-  ContrastValue;`" then "`gl_FragColor = vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`" with
-  "`GL_Uniform1fFunc (contrastLoc, q_min(2.0f, q_max(1.0f, vid_contrast.value)));`", the
-  result stored in the 8-bit frame, so a channel past 1 is 1. `contrast` is registered
-  "`{"contrast", "1", CVAR_ARCHIVE}`" (`Quake/gl_vidsdl.c`). The host draws inside egui's
-  render pass and cannot copy the frame back, so it corrects each fragment as it is written,
-  which is the same for an opaque pixel; a blended one is corrected before the blend rather
-  than after, our choice. The client's blend table is built at gamma 1 in this look, since
-  QuakeSpasm's `R_PolyBlend` draws the blend as it is. In GLQuake's look `gamma` only builds
-  the blend table (VIEW-4.7), as GLQuake's `V_UpdatePalette` ramps reach no screen, and there
-  is no `contrast`.
+- **REND-13.14** In QuakeSpasm's look the `gamma` and `contrast` settings are applied to the whole
+  frame, the world, the models, the particles and the 2D layer, as `GLSLGamma_GammaCorrect`
+  (`Quake/gl_rmain.c`) applies them once the frame is drawn: "`if (vid_gamma.value == 1 &&
+  vid_contrast.value == 1) return;`", else "`frag.rgb = frag.rgb * ContrastValue;`" then
+  "`gl_FragColor = vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`" with "`GL_Uniform1fFunc
+  (contrastLoc, q_min(2.0f, q_max(1.0f, vid_contrast.value)));`", the result stored in the 8-bit
+  frame, so a channel past 1 is 1. `contrast` is registered "`{"contrast", "1", CVAR_ARCHIVE}`"
+  (`Quake/gl_vidsdl.c`). The host draws inside egui's render pass and cannot copy the frame back. So
+  it corrects each fragment as it is written, which is the same for an opaque pixel. A blended one
+  is corrected before the blend rather than after, our choice. The client's blend table is built at
+  gamma 1 in this look, since QuakeSpasm's `R_PolyBlend` draws the blend as it is. In GLQuake's look
+  `gamma` only builds the blend table (VIEW-4.7), as GLQuake's `V_UpdatePalette` ramps reach no
+  screen, and there is no `contrast`.
 - **REND-13.15** `gl_fullbrights` and `gl_overbright` are settings in QuakeSpasm's look,
   "`{"gl_fullbrights", "1", CVAR_ARCHIVE}`" and "`{"gl_overbright", "1", CVAR_ARCHIVE}`"
   (`Quake/gl_rmain.c`), with "`{"gl_overbright_models", "1", CVAR_ARCHIVE}`" registered
@@ -1019,23 +1023,26 @@ QuakeSpasm's look by default and GLQuake's as a mode.
 - **REND-13.16** `gl_texturemode` is a setting, "`{"gl_texturemode", "", CVAR_ARCHIVE}`" given
   "`gl_texturemode.string = glmodes[glmode_idx].name;`" before it is registered, so
   `GL_LINEAR_MIPMAP_LINEAR` (`Quake/gl_texmgr.c`). The six modes, in QuakeSpasm's order, are
-  "`{GL_NEAREST, GL_NEAREST, "GL_NEAREST"}`", "`{GL_NEAREST, GL_NEAREST_MIPMAP_NEAREST,
-  ...}`", "`{GL_NEAREST, GL_NEAREST_MIPMAP_LINEAR, ...}`", "`{GL_LINEAR, GL_LINEAR, ...}`",
-  "`{GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST, ...}`" and "`{GL_LINEAR, GL_LINEAR_MIPMAP_LINEAR,
-  ...}`", each its magnification and minification filter; GLQuake's `modes` (`gl_draw.c`) are
-  the same six with the same filters in another order. A mode with no `MIPMAP` takes the first
-  level alone. On a change QuakeSpasm's `TexMgr_TextureMode_f` takes a name equal to a mode's
-  ("`!Q_strcmp (glmodes[i].name, gl_texturemode.string)`"); else writes the setting as the
-  mode a name in another case names ("`q_strcasecmp`", "`Cvar_SetQuick (&gl_texturemode,
-  glmodes[i].name)`"), or as the mode "`i = atoi(gl_texturemode.string); if (i >= 1 && i <=
-  NUM_GLMODES)`" numbers; else prints "`"\"%s\" is not a valid texturemode\n"`" and writes
-  the mode in use back. GLQuake's `gl_texturemode` is a command, `Draw_TextureMode_f`, which
-  takes a name in any case ("`Q_strcasecmp (modes[i].name, Cmd_Argv(1) )`") and else prints
-  "`"bad filter name\n"`"; it starts at "`gl_filter_min = GL_LINEAR_MIPMAP_NEAREST`". Here one
-  setting serves both looks, read in each look's way on a change: in GLQuake's look the
-  registered text stands for `GL_LINEAR_MIPMAP_NEAREST` until it changes, a refused name
-  writes the mode in use back as QuakeSpasm's does, and `gl_texturemode` alone prints the
-  setting as any setting is printed, not GLQuake's mode name, our choice.
+  "`{GL_NEAREST, GL_NEAREST, "GL_NEAREST"}`", "`{GL_NEAREST, GL_NEAREST_MIPMAP_NEAREST, ...}`",
+  "`{GL_NEAREST, GL_NEAREST_MIPMAP_LINEAR, ...}`", "`{GL_LINEAR, GL_LINEAR, ...}`", "`{GL_LINEAR,
+  GL_LINEAR_MIPMAP_NEAREST, ...}`" and "`{GL_LINEAR, GL_LINEAR_MIPMAP_LINEAR, ...}`", each its
+  magnification and minification filter; GLQuake's `modes` (`gl_draw.c`) are the same six with the
+  same filters in another order. A mode with no `MIPMAP` takes the first level alone. On a change
+  QuakeSpasm's `TexMgr_TextureMode_f` does the first of these that fits:
+  - It takes a name equal to a mode's ("`!Q_strcmp (glmodes[i].name, gl_texturemode.string)`").
+  - It writes the setting as the mode a name in another case names ("`q_strcasecmp`",
+    "`Cvar_SetQuick (&gl_texturemode, glmodes[i].name)`").
+  - It writes it as the mode "`i = atoi(gl_texturemode.string); if (i >= 1 && i <= NUM_GLMODES)`"
+    numbers.
+  - It prints "`"\"%s\" is not a valid texturemode\n"`" and writes the mode in use back.
+
+  GLQuake's `gl_texturemode` is a command, `Draw_TextureMode_f`, which takes a name in any case
+  ("`Q_strcasecmp (modes[i].name, Cmd_Argv(1) )`") and else prints "`"bad filter name\n"`"; it
+  starts at "`gl_filter_min = GL_LINEAR_MIPMAP_NEAREST`". Here one setting serves both looks, read
+  in each look's way on a change. In GLQuake's look the registered text stands for
+  `GL_LINEAR_MIPMAP_NEAREST` until it changes, and a refused name writes the mode in use back as
+  QuakeSpasm's does. `gl_texturemode` alone prints the setting as any setting is printed, not
+  GLQuake's mode name, our choice.
 - **REND-13.17** `gl_texture_anisotropy` is a setting in QuakeSpasm's look,
   "`{"gl_texture_anisotropy", "1", CVAR_ARCHIVE}`"; on a change `TexMgr_Anisotropy_f` writes it
   "1" when "`< 1`", the most when "`> gl_max_anisotropy`" (`Cvar_SetValueQuick`, a whole
@@ -1045,69 +1052,74 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   without anisotropic filtering. The sampler's anisotropy is a whole number, the setting's
   fraction dropped, and wgpu takes one only when every filter is linear, so the other modes
   draw without it, our choice. GLQuake's look has none.
-- **REND-13.18** Each look filters each kind of texture as its texture manager does, in the
-  texture mode (REND-13.16). A mipmapped texture, the world's in both looks and a skin in
-  GLQuake's (REND-4.3), takes the mode's filters ("`TEXPREF_MIPMAP`" in
-  `TexMgr_SetFilterModes`; `Draw_TextureMode_f` changes "`if (glt->mipmap)`" textures). A
-  texture neither mipmapped nor fixed takes the mode's magnification filter for both and its
-  first level alone: in QuakeSpasm "`glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-  glmodes[glmode_idx].magfilter);`", for a skin ("`texflags = TEXPREF_PAD`",
-  `Mod_LoadAllSkins`), a picture, a sprite frame, the sky's layers (`Sky_LoadTexture`) and a
-  skybox (`Sky_LoadSkyBox`); in GLQuake `GL_Upload32`'s "`glTexParameterf(GL_TEXTURE_2D,
-  GL_TEXTURE_MIN_FILTER, gl_filter_max);`" for a picture and a sprite frame, a texture GLQuake
-  uploaded before the mode changed keeping its filter where here it takes the new one, our
-  choice. Fixed: QuakeSpasm's `conchars` "`TEXPREF_NEAREST`", its particles and lightmaps
-  "`TEXPREF_LINEAR`"; GLQuake's sky layers and lightmaps `GL_LINEAR` (REND-3.3) and its
-  particles linear.
+- **REND-13.18** Each look filters each kind of texture as its texture manager does, in the texture
+  mode (REND-13.16). A mipmapped texture, the world's in both looks and a skin in GLQuake's
+  (REND-4.3), takes the mode's filters ("`TEXPREF_MIPMAP`" in `TexMgr_SetFilterModes`;
+  `Draw_TextureMode_f` changes "`if (glt->mipmap)`" textures). A texture neither mipmapped nor fixed
+  takes the mode's magnification filter for both and its first level alone:
+  - In QuakeSpasm, "`glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+    glmodes[glmode_idx].magfilter);`" does so. It is for a skin ("`texflags = TEXPREF_PAD`",
+    `Mod_LoadAllSkins`), a picture, a sprite frame, the sky's layers (`Sky_LoadTexture`) and a
+    skybox (`Sky_LoadSkyBox`).
+  - In GLQuake, `GL_Upload32`'s "`glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+    gl_filter_max);`" does so for a picture and a sprite frame. A texture GLQuake uploaded before
+    the mode changed keeps its filter, where here it takes the new one, our choice.
+
+  Fixed: QuakeSpasm's `conchars` "`TEXPREF_NEAREST`", its particles and lightmaps
+  "`TEXPREF_LINEAR`"; GLQuake's sky layers and lightmaps `GL_LINEAR` (REND-3.3) and its particles
+  linear.
 - **REND-13.19** With `gl_overbright` "1" (`Quake/gl_rmain.c`), `R_BuildLightMap` shifts
   each texel's unsigned sum by 8, not 7, and caps it at 255 (`Quake/r_brush.c`: "`if
   (overbright) { r = *bl++ >> 8; ...`", "`*dest++ = (r > 255)? 255 : r;`"), grey light and
   coloured alike, and the world's shader doubles it: "`if (UseOverbright) result.rgb *= 2.0;`"
   (`Quake/r_world.c`), so light can reach twice a texture's colour, before the fullbrights and
   the clamp (REND-13.24). A map with no light data is 255 either way.
-- **REND-13.20** In QuakeSpasm's look an alias model's light point is QuakeSpasm's
-  `R_LightPoint` (`Quake/gl_rlight.c`), coloured: 255 in each channel in a map with no light
-  data; else `lightcolor` starts at 0 and the line from `p` goes "`float maxdist = 8192.f;
-  //johnfitz -- was 2048`" down, walked as REND-4.10 says, the front side's hit ending the walk.
-  At a node's faces, after the extents test of REND-4.10 with `s` and `t` from "`(int) ((double)
-  DoublePrecisionDotProduct (mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3])`", the
-  face's distance along the ray is `dist = sfront / (sfront - sback) * VectorLength(raydelta)`,
-  `sfront` and `sback` the face plane's distances of the ray's start `rayorg` and the walk's
-  `end`. A face with no samples ("`if (!surf->samples)`") sets "`*maxdist = q_min(*maxdist,
-  dist)`" after "`dist += nearby;`", `nearby` 8, and the next face is tried. A face with samples
-  ends the walk as a hit, and adds its light only "`if (dist < *maxdist)`": for each style the
-  four samples at `(ds>>4, dt>>4)`, one to the right and the row below, each times "`scale =
-  (float) d_lightstylevalue[surf->styles[maps]] * 1.0 / 256.0;`" added to an `int` per
-  channel ("`r00 += (float) lightmap[0] * scale;`"), the next style's samples a whole lightmap
-  on; then each channel gets "`(float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00)
-  * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)))`" with `dsfrac
-  = ds & 15` and `dtfrac = dt & 15`. The samples are QuakeSpasm's `lightdata`'s triples
-  (REND-6.3): a `.lit`'s when the map has one, else a one-byte sample's the same in the three
-  channels (`Mod_LoadLighting` spreads it), or a Half-Life or Quake 64 BSP's colour. It returns "`((lightcolor[0] + lightcolor[1] +
-  lightcolor[2]) * (1.0f / 3.0f))`" as an `int`. A sample read past the face is the light data's
-  next triple, and past the light data 0, where QuakeSpasm reads what follows its buffer; at the
-  face's last sample row or column `dsfrac` or `dtfrac` is 0, so it is weighted 0.
+- **REND-13.20** In QuakeSpasm's look an alias model's light point is QuakeSpasm's `R_LightPoint`
+  (`Quake/gl_rlight.c`), coloured. In a map with no light data it is 255 in each channel. Else
+  `lightcolor` starts at 0 and the line from `p` goes "`float maxdist = 8192.f; //johnfitz -- was
+  2048`" down, walked as REND-4.10 says, the front side's hit ending the walk. At a node's faces,
+  after the extents test of REND-4.10 with `s` and `t` from "`(int) ((double)
+  DoublePrecisionDotProduct (mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3])`", the face's
+  distance along the ray is `dist = sfront / (sfront - sback) * VectorLength(raydelta)`, `sfront`
+  and `sback` the face plane's distances of the ray's start `rayorg` and the walk's `end`. A face
+  with no samples ("`if (!surf->samples)`") sets "`*maxdist = q_min(*maxdist, dist)`" after "`dist
+  += nearby;`", `nearby` 8, and the next face is tried. A face with samples ends the walk as a hit.
+  It adds its light only "`if (dist < *maxdist)`". For each style the four samples at `(ds>>4,
+  dt>>4)`, one to the
+  right and the row below, are taken. Each is multiplied by "`scale = (float)
+  d_lightstylevalue[surf->styles[maps]] * 1.0 / 256.0;`" and added to an `int` per channel ("`r00 +=
+  (float) lightmap[0] * scale;`"), the next style's samples a whole lightmap on. Then each channel
+  gets "`(float) ((int) ((((((((r11-r10) * dsfrac) >> 4) +
+  r10)-((((r01-r00) * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) +
+  r00)))`" with `dsfrac = ds & 15` and `dtfrac = dt & 15`. The samples are QuakeSpasm's
+  `lightdata`'s triples (REND-6.3): a `.lit`'s when the map has one, else a one-byte sample's the
+  same in the three channels (`Mod_LoadLighting` spreads it), or a Half-Life or Quake 64 BSP's
+  colour. It returns "`((lightcolor[0] + lightcolor[1] + lightcolor[2]) * (1.0f / 3.0f))`" as an
+  `int`. A sample read past the face is the light data's next triple, and past the light data 0,
+  where QuakeSpasm reads what follows its buffer; at the face's last sample row or column `dsfrac`
+  or `dtfrac` is 0, so it is weighted 0.
 - **REND-13.21** In QuakeSpasm's look `R_SetupAliasLighting` (`Quake/r_alias.c`) lights an alias
   model and an MD5 model in place of REND-4.7 and REND-4.11: REND-13.20's point at the
-  origin, and "`if the initial trace is completely black, try again from above`", at `origin[2]
-  + maxs[2] * 0.5f`, `maxs[2]` `Mod_CalcAliasBounds`' highest vertex of every pose (an MD5
-  model's of every frame, our choice); then every live dynamic light's `add = radius -
-  VectorLength(dist)` when above 0 to each channel, `VectorMA` of its colour (CLIENT-5.8); then the
-  view model's "`add = 72.0f - (lightcolor[0] + lightcolor[1] + lightcolor[2])`" and a
-  player's `24.0f - ...`, each a third to every channel when above 0; with
-  `gl_overbright_models` "1" (`Quake/gl_rmain.c`) "`add = 288.0f / (...)`" scales the colour
-  when below 1; with `gl_fullbrights` and not `gl_overbright_models` a `MOD_FBRIGHTHACK` model
-  (`Mod_SetExtraFlags`: `progs/flame2.mdl`, `progs/flame.mdl` and `progs/boss.mdl`) is 256 in
-  each channel; and "`VectorScale (lightcolor, 1.0f / 200.0f, lightcolor)`". There are no
-  caps of 128 and 192. The shader lights a vertex "`LightColor * vec4(vec3(mix(dot1, dot2,
-  Blend)), 1.0)`", the dots REND-12.6's `r_avertexnormal_dot` of each pose's normal; an
-  `.mdl`'s normal is stored "`127 * r_avertexnormals[...]`" in a `signed char`
-  (`GLMesh_LoadVertexBuffer`), truncated, and read normalised, over 127. The colour is clamped
-  to 0 to 1 as a vertex colour, the skin multiplied by it, and with `gl_overbright_models`
-  "`result.rgb *= 2.0;`" before the fullbright glow (REND-13.24) and the clamp; the preview
-  host doubles the clamped colour at the vertex, the same after the interpolation, which is
-  linear. `gl_overbright_models` is a setting in QuakeSpasm's look, read each frame; GLQuake's
-  look has none.
+  origin, and "`if the initial trace is completely black, try again from above`", at
+  `origin[2] + maxs[2] * 0.5f`, `maxs[2]` `Mod_CalcAliasBounds`' highest vertex of every pose (an
+  MD5
+  model's of
+    every frame, our choice). Then comes every live dynamic light's `add = radius -
+    VectorLength(dist)` when above 0 to each channel, `VectorMA` of its colour (CLIENT-5.8). Then
+    comes the view model's "`add = 72.0f - (lightcolor[0] + lightcolor[1] + lightcolor[2])`" and a
+    player's `24.0f - ...`, each a third to every channel when above 0. With `gl_overbright_models`
+    "1" (`Quake/gl_rmain.c`) "`add = 288.0f / (...)`" scales the colour when below 1. With
+    `gl_fullbrights` and not `gl_overbright_models` a `MOD_FBRIGHTHACK` model (`Mod_SetExtraFlags`:
+    `progs/flame2.mdl`, `progs/flame.mdl` and `progs/boss.mdl`) is 256 in each channel. Last is
+    "`VectorScale (lightcolor, 1.0f / 200.0f, lightcolor)`". There are no caps of 128 and 192. The
+    shader lights a vertex "`LightColor * vec4(vec3(mix(dot1, dot2, Blend)), 1.0)`", the dots
+    REND-12.6's `r_avertexnormal_dot` of each pose's normal; an `.mdl`'s normal is stored "`127 *
+    r_avertexnormals[...]`" in a `signed char` (`GLMesh_LoadVertexBuffer`), truncated, and read
+    normalised, over 127. The colour is clamped to 0 to 1 as a vertex colour, the skin multiplied by
+    it, and with `gl_overbright_models` "`result.rgb *= 2.0;`" before the fullbright glow
+    (REND-13.24) and the clamp. The preview host doubles the clamped colour at the vertex, the same
+    after the interpolation, which is linear. `gl_overbright_models` is a setting in QuakeSpasm's
+    look, read each frame. GLQuake's look has none.
 - **REND-13.22** QuakeSpasm reads a texture with a palette of its own, a Half-Life BSP's
   (BSP-22) or a WAD3 palette lump's (WAD3-4.3), through it, as `SRC_INDEXED_PALETTE`:
   `TexMgr_LoadImage8Valve` reads the 16-bit colour count after the pixels and
@@ -1117,14 +1129,13 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   and a texel above 223, its two palettes the first `q_min (224, numcolors)` colours with the
   rest black and the inverse (`gl_model.c`, `Mod_LoadTextures`; `gl_texmgr.c`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
-- **REND-13.23** A player's translated skin (REND-4.13) is the whole skin in its colours,
+- **REND-13.23** A player's translated skin (REND-4.13) is the whole skin in its colours. It is
   loaded with "`TEXPREF_PAD | TEXPREF_OVERWRITE`" and no `TEXPREF_NOBRIGHT`
-  (`R_TranslateNewPlayerSkin`, `gl_rmisc.c`), so its fullbright texels are lit; and
-  `R_DrawAliasModel` keeps "`fb = paliashdr->fbtextures[skinnum][anim];`" when `tx` becomes
-  `playertextures[...]`, so the glow of the model's skin image drawn, REND-13.24's split, is
-  added over it (`r_alias.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
-  GLQuakeWorld's player textures (QW-25.6) draw no glow, as GLQuake's look has none
-  (REND-13.15).
+  (`R_TranslateNewPlayerSkin`, `gl_rmisc.c`), so its fullbright texels are lit. `R_DrawAliasModel`
+  keeps "`fb = paliashdr->fbtextures[skinnum][anim];`" when `tx` becomes `playertextures[...]`. So
+  the glow of the model's skin image drawn, REND-13.24's split, is added over it (`r_alias.c`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`). GLQuakeWorld's player textures
+  (QW-25.6) draw no glow, as GLQuake's look has none (REND-13.15).
 - **REND-13.24** With `gl_fullbrights` "1" (`Quake/gl_rmain.c`), a texture with a texel above 223
   (`Mod_CheckFullbrights`: "`if (*pixels++ > 223)`") is loaded twice (`Mod_LoadTextures`):
   through the palette with "224-255 ... black" (`d_8to24table_nobright`) and through the one
@@ -1136,30 +1147,31 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   A texture with a palette of its own is split as REND-13.22 says, and a player's translated
   skin adds its model skin's glow as REND-13.23 says.
 - **REND-13.25** QuakeSpasm's look loads a sky with `Sky_LoadTexture` in place of REND-2.3's
-  `R_InitSky`: "A sky texture is 256*128", and one of another size warns, `Sky texture %s is
-  %d x %d, expected 256 x 128`, and is still cut unless it is narrower than 2 or shorter than
-  1, when it has no layers. With `halfwidth = mt->width / 2`, each row's texels from
-  `halfwidth` are the solid layer, and its first `halfwidth` the alpha layer, where "`if (p ==
-  0) p = 255;`" and `TexMgr_LoadPalette` makes index 255 transparent ("`255 is
-  transparent`"), so a texel of 255 already is too. `TexMgr_LoadImage8` drops `TEXPREF_ALPHA`
-  from a layer with no 255 ("`detect false alpha cases`"), which is then opaque; otherwise
-  `TexMgr_AlphaEdgeFix` gives each transparent texel the average, `c[0]/n` in integers, of
-  those of its eight neighbours that are not transparent, the neighbours of an edge texel taken
-  from the opposite edge, so a layer 2 wide counts each side neighbour twice; one with none
-  keeps palette 255's colour. Each layer is `halfwidth` by the texture's height
-  (`gl_sky.c`, `gl_texmgr.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
-- **REND-13.26** QuakeSpasm's look loads a regular texture whose name starts `{` with
-  `TEXPREF_ALPHA` ("`// ericw -- fence textures`", `Mod_LoadTextures`). `TexMgr_LoadImage8`
-  then drops the flag when no texel is 255 ("`detect false alpha cases`"); otherwise a texel of
-  255 is transparent: through `d_8to24table` palette 255's colour with alpha 0, and in a
-  fullbright split (REND-13.24) through `d_8to24table_nobright_fence` and
-  `d_8to24table_fbright_fence`, whose "`[255] = 0`" is black with alpha 0; and
-  `TexMgr_AlphaEdgeFix` colours each such texel as REND-13.25 says. The world's shader
-  discards a texel "`if (UseAlphaTest && (result.a < 0.666))`", the test on for a
-  `SURF_DRAWFENCE` chain (`r_world.c`); every other texture's alpha is 1, so the preview host
-  tests every lit surface's. GLQuake's look has no fence textures: a `{` texture is opaque
-  (`gl_model.c`, `gl_texmgr.c`, `r_world.c`;
+  `R_InitSky`: "A sky texture is 256*128", and one of another size warns, `Sky texture %s is %d x
+  %d, expected 256 x 128`, and is still cut unless it is narrower than 2 or shorter than 1, when it
+  has no layers. With `halfwidth = mt->width / 2`, each row's texels from `halfwidth` are the solid
+  layer, and its first `halfwidth` the alpha layer, where "`if (p == 0) p = 255;`" and
+  `TexMgr_LoadPalette` makes index 255 transparent ("`255 is transparent`"), so a texel of 255
+  already is too. `TexMgr_LoadImage8` drops `TEXPREF_ALPHA` from a layer with no 255 ("`detect false
+  alpha cases`"), which is then opaque. Otherwise `TexMgr_AlphaEdgeFix` gives each transparent texel
+  the average, `c[0]/n` in integers, of those of its eight neighbours that are not transparent. The
+  neighbours of an edge texel are taken from the opposite edge, so a layer 2 wide counts each side
+  neighbour twice. One with none keeps palette 255's colour. Each layer is `halfwidth` by the
+  texture's height (`gl_sky.c`, `gl_texmgr.c`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+- **REND-13.26** QuakeSpasm's look loads a regular texture whose name starts `{` with
+  `TEXPREF_ALPHA` ("`// ericw -- fence textures`", `Mod_LoadTextures`). `TexMgr_LoadImage8` then
+  drops the flag when no texel is 255 ("`detect false alpha cases`"). Otherwise a texel of 255 is
+  transparent:
+  - Through `d_8to24table` it is palette 255's colour with alpha 0.
+  - In a fullbright split (REND-13.24) it is through `d_8to24table_nobright_fence` and
+    `d_8to24table_fbright_fence`, whose "`[255] = 0`" is black with alpha 0.
+
+  `TexMgr_AlphaEdgeFix` colours each such texel as REND-13.25 says. The world's shader discards a
+  texel "`if (UseAlphaTest && (result.a < 0.666))`", the test on for a `SURF_DRAWFENCE` chain
+  (`r_world.c`); every other texture's alpha is 1, so the preview host tests every lit surface's.
+  GLQuake's look has no fence textures: a `{` texture is opaque (`gl_model.c`, `gl_texmgr.c`,
+  `r_world.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 - **REND-13.27** QuakeSpasm's `TexMgr_LoadImage8` changes one texture, "`HACK HACK HACK --
   taken from tomazquake`": one whose name has `shot1sid` (`strstr(glt->name, "shot1sid")`, the
   name `model:texture`; here the texture's name), 32 by 32, whose 1024 pixels' `CRC_Block` is
@@ -1167,18 +1179,17 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   32*31, 32);`", as "`They are invisible in software, but look really ugly in GL`".
   GLQuake's look keeps it (`gl_texmgr.c`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
-- **REND-13.28** QuakeSpasm's `Mod_LoadTextures` replaces a brush model's texture with an
-  image from the search path, "`external textures -- first look in "textures/mapname/" then
-  look in "textures/"`", `mapname` the model's name past its first 5 bytes
-  (`loadmodel->name + 5`) less its extension (`COM_StripExtension`: cut at the last `.`
-  unless a `/` or `\` follows it), each through `Image_LoadImage`, `<name>.tga` else
-  `<name>.pcx`, the first file found deciding. A sky (`sky` prefix, BSP-20.6) has none. A
-  warping texture, `*` or `!`, is looked for as `#` and the rest of its name ("`this also
-  replaces the '*' with a '#'`") and loaded with `TEXPREF_NONE`, no glow. Any other is looked
-  for by its name and loaded "`TEXPREF_MIPMAP | extraflags`", a fence's `TEXPREF_ALPHA` keeping
-  the image's alpha and any other opaque, as `gl_solid_format` drops it; then `<file>_glow`,
-  else `<file>_luma`, beside the file found is its fullbright glow (REND-13.24), and with none
-  it has no glow. GLQuake's look reads no such image. The game looks for them for the world and
+- **REND-13.28** QuakeSpasm's `Mod_LoadTextures` replaces a brush model's texture with an image from
+  the search path, "`external textures -- first look in "textures/mapname/" then look in
+  "textures/"`". `mapname` is the model's name past its first 5 bytes (`loadmodel->name + 5`) less
+  its extension (`COM_StripExtension`: cut at the last `.` unless a `/` or `\` follows it). Each is
+  through `Image_LoadImage`, `<name>.tga` else `<name>.pcx`, the first file found deciding. A sky
+  (`sky` prefix, BSP-20.6) has none. A warping texture, `*` or `!`, is looked for as `#` and the
+  rest of its name ("`this also replaces the '*' with a '#'`") and loaded with `TEXPREF_NONE`, no
+  glow. Any other is looked for by its name and loaded "`TEXPREF_MIPMAP | extraflags`". A fence's
+  `TEXPREF_ALPHA` keeps the image's alpha, and any other is opaque, as `gl_solid_format` drops it.
+  `<file>_glow`, else `<file>_luma`, beside the file found is its fullbright glow (REND-13.24). With
+  none it has no glow. GLQuake's look reads no such image. The game looks for them for the world and
   each brush model an entity shows (`gl_model.c`, `image.c`, `common.c`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
@@ -1202,8 +1213,8 @@ default alpha and scale is drawn as REND-1 to REND-13 say.
   an alpha below 1 after them, in its depth range (REND-4.11). A sprite is drawn with the
   opaque entities whatever its alpha: `R_DrawSpriteModel` reads no alpha, so its pixels are
   the same, drawn earlier.
-- **REND-14.2** The alpha is `ENTALPHA_DECODE` (NET-6.8): 1 for `ENTALPHA_DEFAULT`, else `(a -
-  1) / 254`. `R_DrawAliasModel` draws nothing when it is 0 ("`if (entalpha == 0) goto
+- **REND-14.2** The alpha is `ENTALPHA_DECODE` (NET-6.8): 1 for `ENTALPHA_DEFAULT`, else
+  `(a - 1) / 254`. `R_DrawAliasModel` draws nothing when it is 0 ("`if (entalpha == 0) goto
   cleanup`") and below 1 blends the model with "`glDepthMask(GL_FALSE); glEnable(GL_BLEND);`",
   its colour's alpha the entity's, its faces culled as an opaque model's (REND-1.10); the weapon takes `cl.viewent.alpha` (CLIENT-9.6).
   `R_DrawTextureChains_GLSL` blends a brush entity's lit faces the same way, and

@@ -92,10 +92,10 @@ Code uses these names, never the bare numbers. Implemented by `qc-progs` (LIMIT-
   `runaway loop error` without executing, so one call executes at most 99999 statements.
 - **LIMIT-4.2** Statements run by a nested `PR_ExecuteProgram` count against the nested call's
   own counter, not the outer one.
-- **LIMIT-4.3** An engine with another limit starts each run's counter from its own count
-  instead, with LIMIT-4.1's rule unchanged: a run executes at most one statement fewer than
-  the count. vkQuake's is BUILTIN-18.26. id's code has one count, so the choice is the mock's
-  engine profile (BUILTIN-18), and a count of 0 is taken as 1, which no engine has.
+- **LIMIT-4.3** An engine with another limit starts each run's counter from its own count instead.
+  LIMIT-4.1's rule is unchanged: a run executes at most one statement fewer than the count.
+  vkQuake's is BUILTIN-18.26. id's code has one count, so the choice is the mock's engine profile
+  (BUILTIN-18). A count of 0 is taken as 1, which no engine has.
 
 ### Constants
 
@@ -143,10 +143,10 @@ Code uses these names, never the bare numbers. Implemented by `qc-progs` (LIMIT-
   its profile's (`PrecacheRoom`), an engine's (ENGT-5.8), so that a map past id's 255 models
   or sounds is played (NET-6.12), or spawned and its precaches counted (BUDGET-2). LIMIT-6.2 then holds with those
   entries; entry 0 stays the empty string.
-- **LIMIT-6.4** Not id's: the mock engine's light style array may likewise be given more
-  entries than `LIMIT_MAX_LIGHTSTYLES`, an engine's (ENGT-5.8); BUILTIN-12.6's range is then
-  that array's, so a map that sets style 100 is spawned and counted for an engine that has
-  256 (BUDGET-2.4).
+- **LIMIT-6.4** Not id's: the mock engine's light style array may likewise be given more entries
+  than `LIMIT_MAX_LIGHTSTYLES`, as many as an engine has (ENGT-5.8). BUILTIN-12.6's range is then
+  that array's. So a map that sets style 100 is spawned and counted for an engine that has 256
+  (BUDGET-2.4).
 
 ### Constants
 

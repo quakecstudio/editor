@@ -10,12 +10,12 @@ through the Rust encoder in `qc-trace`, and the id VM oracle (P1-11), a C runner
 `WinQuake/pr_exec.c` with an encoder of its own. Neither links the other's code, so this page
 is the whole contract between them. Implemented by `qc-trace`.
 
-This is a format of ours, not one of id's: there is no id source to port, and the statements
-below are decisions, each made so that two VMs with different memory layouts produce the same
-trace for the same execution. What a VM does is in [`vm.md`](vm.md); the words "run",
-"statement", "current function", "builtin" and "runtime error" mean what they mean there.
-Value encodings are in [`progs.md`](progs.md) (PROGS-17). How the runner sets up a run and
-compares two traces is in [`differential.md`](differential.md) and the runner itself.
+This is a format of ours, not one of id's, so there is no id source to port. The statements below
+are decisions. Each is made so that two VMs with different memory layouts produce the same trace for
+the same execution. What a VM does is in [`vm.md`](vm.md); the words "run", "statement", "current
+function", "builtin" and "runtime error" mean what they mean there. Value encodings are in
+[`progs.md`](progs.md) (PROGS-17). How the runner sets up a run and compares two traces is in
+[`differential.md`](differential.md) and the runner itself.
 
 ## TRACE-1 The trace
 
@@ -33,10 +33,10 @@ compares two traces is in [`differential.md`](differential.md) and the runner it
 - **TRACE-1.3** The header is written after the progs is loaded (its globals hold the values
   the file gives them) and before the first run. Every run the host starts after that is
   traced, including runs nested inside builtins (VM-18).
-- **TRACE-1.4** Globals are named by slot number, edicts by edict number (0 is the world) and
-  entity fields by field slot number (PROGS-13), never by an address or an entity value, so
-  the names do not depend on how a VM lays out its memory. Values are the raw 32-bit patterns
-  of the slots (PROGS-17.1), written exactly, NaN payloads included.
+- **TRACE-1.4** Globals are named by slot number, edicts by edict number (0 is the world) and entity
+  fields by field slot number (PROGS-13). None is named by an address or an entity value. So the
+  names do not depend on how a VM lays out its memory. Values are the raw 32-bit patterns of the
+  slots (PROGS-17.1), written exactly, NaN payloads included.
 
 ## TRACE-2 Header
 
@@ -48,13 +48,14 @@ by this emitter (TRACE-7), since those are engine-specific (PROGS-17.4, PROGS-17
 
 ### Behaviour
 
-- **TRACE-2.1** The header holds the format version and five numbers: `progs_crc`, the CRC of the
-  whole progs.dat file (PROGS-6.1, id's `pr_crc`), so a reader can check that two traces ran
-  the same file; `edict_size`, the bytes between the entity
-  values of consecutive edicts in this VM (id's `pr_edict_size`); `field_offset`, the bytes
-  from an entity value to the pointer value of its field slot 0; `entityfields`, the number of
-  field slots per edict (the progs header's `entityfields`); and `numstrings`, the size of
-  the loaded string table in bytes.
+- **TRACE-2.1** The header holds the format version and five numbers: The fields are:
+  - `progs_crc`: the CRC of the whole progs.dat file (PROGS-6.1, id's `pr_crc`), so a reader can
+    check that two traces ran the same file;
+  - `edict_size`: the bytes between the entity values of consecutive edicts in this VM (id's
+    `pr_edict_size`);
+  - `field_offset`: the bytes from an entity value to the pointer value of its field slot 0;
+  - `entityfields`: the number of field slots per edict (the progs header's `entityfields`);
+  - `numstrings`: the size of the loaded string table in bytes.
 - **TRACE-2.2** The version is `TRACE_VERSION`. A reader rejects any other version: a change
   to the format that an old reader would misread is a new version.
 - **TRACE-2.3** `edict_size` is at least 1, `progs_crc` fits in 16 bits, and the fields fit
@@ -80,10 +81,10 @@ what the vectors in [`vectors/vm/`](vectors/vm/README.md) list after each statem
 ### Behaviour
 
 - **TRACE-3.1** A change set lists every global slot and every entity field slot whose 32-bit
-  pattern, at the moment the record is written, differs from its pattern when the previous
-  change-carrying record was written, or, for the first one, when the header was written. The
-  patterns are compared as bits, so `-0.0` differs from `0.0` and a NaN equals itself only
-  when its bits do.
+  pattern has changed. The pattern at the moment the record is written is compared with the pattern
+  when the previous change-carrying record was written. For the first record, it is compared with
+  the pattern when the header was written. The patterns are compared as bits, so `-0.0` differs from
+  `0.0` and a NaN equals itself only when its bits do.
 - **TRACE-3.2** Each slot appears at most once, with its value at the moment the record is
   written. A slot that changed and then changed back to its earlier pattern is not listed.
 - **TRACE-3.3** Global changes are in ascending order of slot. Field changes are in ascending
@@ -96,12 +97,11 @@ what the vectors in [`vectors/vm/`](vectors/vm/README.md) list after each statem
 - **TRACE-3.5** Only the globals and the fields are compared. The call stack, the local stack,
   the runaway counter, `pr_argc` and whether an edict is free are not in a change set; the
   differences they make show up in later globals and fields, or in the records' order.
-- **TRACE-3.6** A recorder may be asked for the steps alone: it writes the records of TRACE-4
-  in their order, every change set empty, and reads no global and no field to do so. What it
-  writes says which statements ran and is not a trace to compare with another (TRACE-3.1 does
-  not hold of it); the compiler differential's calls record their world's setup this way,
-  for the statements it ran (DIFF-12.5), and compare the globals and fields themselves after
-  each call (DIFF-12.3).
+- **TRACE-3.6** A recorder may be asked for the steps alone: it writes the records of TRACE-4 in
+  their order, every change set empty, and reads no global and no field to do so. What it writes
+  says which statements ran and is not a trace to compare with another (TRACE-3.1 does not hold of
+  it). The compiler differential's calls record their world's setup this way, for the statements it
+  ran (DIFF-12.5). They compare the globals and fields themselves after each call (DIFF-12.3).
 
 ## TRACE-4 Records
 
@@ -111,23 +111,25 @@ runtime error), and the engine strings of PROGS-11.6.
 
 ### Behaviour
 
-- **TRACE-4.1** A run record is written when the host or a builtin calls `PR_ExecuteProgram`,
-  before any of the checks of VM-2. It holds the function index as passed, a signed 32-bit
-  number, and a change set: for a run started by the host, the host's own changes since the
-  previous record (setting `self` and `time`, spawning edicts); for a nested run, what the
+- **TRACE-4.1** A run record is written when the host or a builtin calls `PR_ExecuteProgram`, before
+  any of the checks of VM-2. It holds the function index as passed, a signed 32-bit number, and a
+  change set. For a run started by the host, the change set is the host's own changes since the
+  previous record (setting `self` and `time`, spawning edicts). For a nested run, it is what the
   builtin changed before starting it.
-- **TRACE-4.2** A step record is written when a statement finishes without an error. It holds
-  the index of the function that was current when the statement became current (VM-3.1),
-  before any call or return the statement makes; the statement's index; its opcode as the
-  statement stores it (PROGS-7.1); the builtin number when there is one (TRACE-4.3); and a
-  change set.
+- **TRACE-4.2** A step record is written when a statement finishes without an error. It holds:
+  - the index of the function that was current when the statement became current (VM-3.1), before
+    any call or return the statement makes;
+  - the statement's index;
+  - its opcode as the statement stores it (PROGS-7.1);
+  - the builtin number when there is one (TRACE-4.3);
+  - a change set.
 - **TRACE-4.3** A step record has a builtin number exactly when its statement is a `CALL0` to
   `CALL8` that called a builtin (VM-14.7): the number `-first_statement` of the function it
   called. The step's change set includes what the builtin wrote, `OFS_RETURN` among it.
-- **TRACE-4.4** When a builtin starts nested runs, each run's records (its run record, its
-  statements' records and its exit or error record) are written while the builtin is running,
-  so they come before the step record of the `CALL` that called the builtin. That step
-  record's change set holds what the builtin changed after the last nested run returned.
+- **TRACE-4.4** When a builtin starts nested runs, each run's records are written while the builtin
+  is running. Those are its run record, its statements' records and its exit or error record. So
+  they come before the step record of the `CALL` that called the builtin. That step record's change
+  set holds what the builtin changed after the last nested run returned.
 - **TRACE-4.5** An exit record is written when `PR_ExecuteProgram` returns to its caller
   (VM-16.4). It holds only a change set, which is normally empty: the `DONE` or `RETURN` that
   ended the run has its own step record.
@@ -147,13 +149,15 @@ runtime error), and the engine strings of PROGS-11.6.
 - **TRACE-4.9** After an error record, no record follows for any run that was active when the
   error happened (VM-19.2). The host may then start a new run, which begins with its own run
   record.
-- **TRACE-4.10** A string record is written whenever the VM makes a string value that lies
-  outside the string table (PROGS-11.6) name some text: when a builtin or the host allocates
-  an engine string, and whenever the text at such a value changes (id's `ftos`, `vtos` and
-  `etos` all write `pr_string_temp` in `WinQuake/pr_cmds.c`). It holds the 32-bit string value and the text up to, not including, its
-  NUL. It is written before the change-carrying record whose change set first shows the
-  value, and it carries no change set: it does not reset what the next change set compares
-  against (TRACE-3.1).
+- **TRACE-4.10** A string record is written whenever the VM makes a string value that lies outside
+  the string table (PROGS-11.6) name some text. That is in two cases:
+  - A builtin or the host allocates an engine string.
+  - The text at such a value changes (id's `ftos`, `vtos` and `etos` all write `pr_string_temp` in
+    `WinQuake/pr_cmds.c`).
+
+  It holds the 32-bit string value and the text up to, not including, its NUL. It is written before
+  the change-carrying record whose change set first shows the value, and it carries no change set:
+  it does not reset what the next change set compares against (TRACE-3.1).
 - **TRACE-4.11** A frame record is written by the engine oracle after each server frame it runs
   (`Host_ServerFrame`): the frame's number, counting from 1, and a change set holding every
   global and field the frame changed. A trace of the engine has frame records and string records
@@ -175,16 +179,19 @@ runtime error), and the engine strings of PROGS-11.6.
   first, the high bit set on every byte but the last. A *svar* is a signed 32-bit number
   `n` written as the uvar of its zigzag form, `(n << 1) ^ (n >> 31)` with an arithmetic
   shift, so 0, -1, 1, -2 become 0, 1, 2, 3.
-- **TRACE-5.2** A uvar is at most 5 bytes and uses the fewest bytes that hold its value: a
-  reader rejects a uvar that runs past 5 bytes, one whose fifth byte is above 0x0F (the value
-  would not fit in 32 bits), and one with more than one byte whose last byte is 0x00.
+- **TRACE-5.2** A uvar is at most 5 bytes and uses the fewest bytes that hold its value. A reader
+  rejects a uvar that:
+  - runs past 5 bytes;
+  - has a fifth byte above 0x0F (the value would not fit in 32 bits);
+  - has more than one byte and a last byte of 0x00.
 - **TRACE-5.3** *Text* is a uvar byte count followed by that many bytes, none of them NUL.
 - **TRACE-5.4** The header is 28 bytes: the magic `QCTR` (0x51 0x43 0x54 0x52), then six
   words: the version, `progs_crc`, `edict_size`, `field_offset`, `entityfields` and
   `numstrings`.
-- **TRACE-5.5** A change set is a uvar count of global changes, each a uvar slot and a word
-  holding the slot's bits, then a uvar count of field changes, each a uvar edict number, a uvar
-  field slot and a word holding the bits.
+- **TRACE-5.5** A change set is, in order:
+  - a uvar count of global changes, each a uvar slot and a word holding the slot's bits;
+  - a uvar count of field changes, each a uvar edict number, a uvar field slot and a word holding
+    the bits.
 - **TRACE-5.6** Each record is a tag byte followed by its fields, in this order:
 
   | Tag | Record | Fields |
@@ -195,11 +202,16 @@ runtime error), and the engine strings of PROGS-11.6.
   | 0x04 | Error | svar function, svar statement, text message, change set |
   | 0x05 | String | word value, text |
 
-- **TRACE-5.7** A reader rejects a stream that is shorter than the header or has the wrong
-  magic, a record that ends before its last field, an unknown tag, a builtin flag byte other
-  than 0x00 or 0x01, an opcode above 65535, and a change set that breaks the order of
-  TRACE-3.3 or lists a slot twice. Because every value has exactly one encoding, encoding what
-  a reader accepted gives back the same bytes.
+- **TRACE-5.7** A reader rejects:
+  - a stream that is shorter than the header or has the wrong magic;
+  - a record that ends before its last field;
+  - an unknown tag;
+  - a builtin flag byte other than 0x00 or 0x01;
+  - an opcode above 65535;
+  - a change set that breaks the order of TRACE-3.3 or lists a slot twice.
+
+  Because every value has exactly one encoding, encoding what a reader accepted gives back the same
+  bytes.
 - **TRACE-5.8** A frame record is the tag 0x06, a uvar frame number, then a change set; a reader
   accepts it with the records of TRACE-5.6.
 
@@ -244,12 +256,14 @@ and slower than the binary form and is not what the runner compares by default.
   is the four characters `\x` and two lowercase hexadecimal digits. In the JSON source the
   backslash is itself escaped, so the text `a\b` followed by a line feed is
   `"a\\x5cb\\x0a"`.
-- **TRACE-6.6** A writer puts the keys in the order TRACE-6.2 and TRACE-6.3 list them (`t`
-  first), with no whitespace, and escapes text with JSON's own escapes only where RFC 8259
-  requires them (`\"` and `\\`). A reader accepts any key order and any JSON whitespace within
-  a line, and rejects a missing key, an unknown key, a value of the wrong JSON type, a number
-  out of range for its field, bits or text not written as TRACE-6.4 and TRACE-6.5 say, and the
-  violations of TRACE-2.3 and TRACE-5.7 that the JSON form can express.
+- **TRACE-6.6** A writer puts the keys in the order TRACE-6.2 and TRACE-6.3 list them (`t` first),
+  with no whitespace, and escapes text with JSON's own escapes only where RFC 8259 requires them
+  (`\"` and `\\`). A reader accepts any key order and any JSON whitespace within a line. It rejects:
+  - a missing key or an unknown key;
+  - a value of the wrong JSON type;
+  - a number out of range for its field;
+  - bits or text not written as TRACE-6.4 and TRACE-6.5 say;
+  - the violations of TRACE-2.3 and TRACE-5.7 that the JSON form can express.
 - **TRACE-6.7** A frame record's `t` is `frame`, and it has `frame`, the frame number, then
   `globals` and `fields`.
 

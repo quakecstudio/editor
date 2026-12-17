@@ -7,11 +7,11 @@ command ([`commands.md`](commands.md)), so each one is undoable and the agent an
 it too.
 
 - **What it draws:** a `.map`'s brushes, cut from their planes (MAP-3.4), or a BSP's faces, as
-  lines. Each point entity is a box in its class's colour, at the size its `/*QUAKED*/` comment
-  or `setsize` gives (`project.entities`, P5-03). When the project's folder or the game holds
-  the class's model, the first frame of that model is drawn at the entity, turned to its
-  angle: as a wireframe in Lines, and with its first skin in Textured and Lit, as TrenchBroom
-  draws models (P7-08). The selection is drawn in the accent colour.
+  lines. Each point entity is a box in its class's colour, at the size its `/*QUAKED*/` comment or
+  `setsize` gives (`project.entities`, P5-03). When the project's folder or the game holds the
+  class's model, the first frame of that model is drawn at the entity, turned to its angle. It is a
+  wireframe in Lines, and has its first skin in Textured and Lit, as TrenchBroom draws models
+  (P7-08). The selection is drawn in the accent colour.
 - **The key editor:**
   - It lists the entity's pairs with their values, and a Remove button for each.
   - It shows the keys the entity's class reads but does not set, each with its type and
@@ -34,41 +34,46 @@ it too.
   - Duplicating an entity whose `targetname` ends in a number gives the copy the next free
     number, and moves the numbers of its target keys on by as many, so a copied link in a
     chain names the next one. Zero padding is kept: `t09` becomes `t10`, `t010` becomes `t011`.
-- **The fields (P5-13, UI-24):** spawnflags are checkboxes named as the QuakeC names them, with
-  the engine's own after them on every class but `worldspawn` (Not in easy, Not in normal, Not
-  in hard or nightmare, Not in deathmatch, EDICT-8.4), `angle` has Up and Down, a key ending in
-  `color` has a colour picker that keeps the key's scale (0 to 1 or 0 to 255), and a float the
-  map gives several values offers those values. A targeting key offers the map's targetnames as
-  it is typed, each with the classnames of the entities that have it, and marks a name no entity
-  has; `classname` offers the project's classes, each a point or a brush entity. A key whose
-  values the class's `/*QUAKED*/` comment numbers (`"sounds"`, then `1) stone`) offers those
-  values with their names, and shows the name of the one set beside it. A key the QuakeC passes
-  to `changelevel`, `precache_model` or `precache_sound` (MAP-8.11) offers the project's and
-  the game's levels, models or sounds, each said to be in the project or the game, and, once a
-  game is found, marks a name no file has. A new key
-  offers, as it is typed, the keys the class reads and the entity does not set, each with its
-  type, default and what the class's `/*QUAKED*/` comment says of it, and taking one fills in
-  its default; any other key, such as a compiler's `_minlight`, is typed and added as before.
-  The arrow keys and Enter, or a click, take an offer. Shift+click adds an entity to the
-  selection; a key edit then sets every selected entity in one undo step (`map.set_key` with
-  `also`), and a spawnflag ticked or cleared changes that bit alone in each entity's own flags
-  (`map.set_flag`).
+- **The fields (P5-13, UI-24):** the fields are drawn by kind:
+  - Spawnflags are checkboxes named as the QuakeC names them. The engine's own come after them on
+    every class but `worldspawn` (Not in easy, Not in normal, Not in hard or nightmare, Not in
+    deathmatch, EDICT-8.4).
+  - `angle` has Up and Down.
+  - A key ending in `color` has a colour picker that keeps the key's scale (0 to 1 or 0 to 255).
+  - A float the map gives several values offers those values.
+
+  A targeting key offers the map's targetnames as it is typed, each with the classnames of the
+  entities that have it, and marks a name no entity has; `classname` offers the project's classes,
+  each a point or a brush entity. A key whose values the class's `/*QUAKED*/` comment numbers
+  (`"sounds"`, then `1) stone`) offers those values with their names, and shows the name of the one
+  set beside it. A key the QuakeC passes to `changelevel`, `precache_model` or `precache_sound`
+  (MAP-8.11) offers the project's and the game's levels, models or sounds. Each is said to be in the
+  project or the game. Once a game is found, the field marks a name no file has. A new key offers,
+  as it is typed, the keys the class reads and the entity does not set. Each has its type, default
+  and what the class's `/*QUAKED*/` comment says of it, and taking one fills in its default. Any
+  other key, such as a compiler's `_minlight`, is typed and added as before. The arrow keys and
+  Enter, or a click, take an offer. Shift+click adds an entity to the selection; a key edit then
+  sets every selected entity in one undo step (`map.set_key` with `also`), and a spawnflag ticked or
+  cleared changes that bit alone in each entity's own flags (`map.set_flag`).
 - **Show (P5-13):** the view can show only the entities the game spawns on easy, normal, hard or
-  nightmare, or in coop or deathmatch. `map.entities_removed_by_skill` compiles the project's server QuakeC in
-  memory, writing nothing, and spawns the entity lump qbsp would write for the map in `qs-sim`
-  with those settings, in the map compiled in memory so that doors and other brush entities
-  have their models, so what the spawnflags rule out and what the QuakeC removes itself are
-  both hidden. It is found again after each edit.
-- **Fire (L-76, MAP-35):** `map.fire` fires an entity as the game would, its `use` or, when it
-  has none, its `touch`, in `qs-sim` with the project's server QuakeC, and answers what the code
-  did about it in order ([FIRE](spec/fire.md)): each `use`, `touch` and `think` the firing
-  reached, each entity looked up by its `targetname`, removed or spawned, each `centerprint` and
-  sound, and the fields written, each entity with its place in the map. Time is simulated: a
-  delay of two seconds is two seconds of the trace, which ends when nothing the firing reached
-  has a think pending, or after the length given (10 seconds when none is). Nothing is read from
-  a classname, so a mod's own triggers are traced as id's are. It changes neither the map nor a
-  game that is playing it. `map.logic_issues` fires every entity that has targets, each in a
-  copy of the spawned map, and lists what only running shows:
+  nightmare, or in coop or deathmatch. `map.entities_removed_by_skill` compiles the project's server
+  QuakeC in memory, writing nothing. It spawns the entity lump qbsp would write for the map in
+  `qs-sim` with those settings. It does so in the map compiled in memory, so that doors and other
+  brush entities have their models. So what the spawnflags rule out and what the QuakeC removes
+  itself are both hidden. It is found again after each edit.
+- **Fire (L-76, MAP-35):** `map.fire` fires an entity as the game would, its `use` or, when it has
+  none, its `touch`, in `qs-sim` with the project's server QuakeC. It answers what the code did
+  about it in order, each entity with its place in the map ([FIRE](spec/fire.md)):
+  - each `use`, `touch` and `think` the firing reached;
+  - each entity looked up by its `targetname`, removed or spawned;
+  - each `centerprint` and sound;
+  - the fields written.
+
+  Time is simulated: a delay of two seconds is two seconds of the trace, which ends when nothing the
+  firing reached has a think pending, or after the length given (10 seconds when none is). Nothing
+  is read from a classname, so a mod's own triggers are traced as id's are. It changes neither the
+  map nor a game that is playing it. `map.logic_issues` fires every entity that has targets, each in
+  a copy of the spawned map, and lists what only running shows:
   - a target with no `use` function, so that firing it does nothing;
   - a chain that removes an entity and then fires it;
   - a chain that comes back to the same entity again and again, or stops the game with an
@@ -78,55 +83,65 @@ it too.
 
   The issues join the issue browser's until the map or the code changes.
 
-  In the window, Fire is on the selected entity's context menu, beside its classname in
-  Properties, and in the Logic tab below the view, which lists the trace step by step: a click
-  on a step selects its entity, and the scrubber steps through the trace while the view draws
-  the links fired so far in the warning colour. Check logic, in the same tab, lists the
-  issues. The entity is fired at the skill and in the kind of game the view shows, normal
-  single player when it shows every entity. A `.map` is compiled in memory first, as id's qbsp
-  compiles it, so doors and other brush entities have their models; nothing is written.
-- **Can it be finished (L-77, MAP-36):** `map.playability` compiles the open map as
-  `map.compile` does, or reads the BSP it was opened from, and searches the places a player
-  reaches from the start: walking up steps of 18, falling, swimming, climbing out of water over
-  a rim of 28, riding lifts, trains and teleporters, jumping onto a ledge of 43 and across a gap
-  of 240, and opening doors with keys, buttons, triggers, shot buttons and doors, monsters
-  killed and relays, as id's QuakeC does. It answers whether an exit (`trigger_changelevel`)
-  is reached; each key, weapon, item and secret never reached; each place a player can come to
-  and not leave, with a point inside it; and each entity whose effect on a player it does not
-  follow, such as where a `trigger_push` carries a player (it goes against none that is always
-  on), a mod's class or a train between its corners, which may make its answer wrong. The findings join the issue browser's until the map changes, and the
-  entities the game removes at the skill chosen (normal when none is) are left out.
+  In the window, Fire is in three places: on the selected entity's context menu, beside its
+  classname in Properties, and in the Logic tab below the view. The Logic tab lists the trace step
+  by step. A click on a step selects its entity. The scrubber steps through the trace while the view
+  draws the links fired so far in the warning colour. Check logic, in the same tab, lists the
+  issues. The entity is fired at the skill and in the kind of game the view shows, normal single
+  player when it shows every entity. A `.map` is compiled in memory first, as id's qbsp compiles it,
+  so doors and other brush entities have their models; nothing is written.
+- **Can it be finished (L-77, MAP-36):** `map.playability` compiles the open map as `map.compile`
+  does, or reads the BSP it was opened from. It searches the places a player reaches from the start,
+  as id's QuakeC does:
+  - walking up steps of 18, falling, swimming, and climbing out of water over a rim of 28;
+  - riding lifts, trains and teleporters;
+  - jumping onto a ledge of 43 and across a gap of 240;
+  - opening doors with keys, buttons, triggers, shot buttons and doors, monsters killed and relays.
 
-  In the window, Check for leaks and a compile profile's run also run it: the Properties panel
-  says whether the exit is reached, how many places a player cannot leave and how many things
-  are never reached, every pane draws each such place as a box with a dot where a player comes
-  into it, and a click on its issue frames it in the view.
-- **Balance on each skill (L-78, MAP-37):** `map.balance` spawns the open map with your mod's
-  QuakeC on each skill, 0 to 3, in single player, coop and deathmatch, and counts what the game
-  holds: the monsters by class with the health their spawn functions give them, counted as the
-  program counts `total_monsters`; the pickups that give a weapon; the ammunition by kind with
-  the damage id's weapons do with it ([`agent-reference/weapons.md`](agent-reference/weapons.md));
-  the health and armour given, each what touching the pickup gives a player; the secrets; and
-  the damage over the monsters' health. Each is counted for the whole map, each layer and group,
-  and the selection. Nothing is read from a classname, so a mod's own monsters and items count
-  as its code makes them; a mod's own ammunition is counted with no damage. The rules are
-  [`spec/balance.md`](spec/balance.md).
+  It answers:
+  - whether an exit (`trigger_changelevel`) is reached;
+  - each key, weapon, item and secret never reached;
+  - each place a player can come to and not leave, with a point inside it;
+  - each entity whose effect on a player it does not follow, which may make its answer wrong.
 
-  In the window, Count in the Balance tab below the view makes the sheets and shows them a
-  column a skill for the kind of game chosen, counted over the whole map, the entities
-  selected when Count was pressed, or one layer or group. A row's name selects its entities,
-  and a skill's heading shows the map as that skill spawns it with the view's entity filter:
-  every skill in single player, and normal in coop and deathmatch, which is the one the filter
-  offers there.
+  Such an entity is, for example, a `trigger_push`, since it does not follow where that carries a
+  player (it goes against none that is always on). Others are a mod's class and a train between its
+  corners. The findings join the issue browser's until the map changes, and the entities the game
+  removes at the skill chosen (normal when none is) are left out.
+
+  In the window, Check for leaks and a compile profile's run also run it. The Properties panel says
+  whether the exit is reached, how many places a player cannot leave and how many things are never
+  reached. Every pane draws each such place as a box with a dot where a player comes into it. A
+  click on its issue frames it in the view.
+- **Balance on each skill (L-78, MAP-37):** `map.balance` spawns the open map with your mod's QuakeC
+  on each skill, 0 to 3, in single player, coop and deathmatch. It counts what the game holds:
+  - the monsters by class with the health their spawn functions give them, counted as the program
+    counts `total_monsters`;
+  - the pickups that give a weapon;
+  - the ammunition by kind with the damage id's weapons do with it
+    ([`agent-reference/weapons.md`](agent-reference/weapons.md));
+  - the health and armour given, each what touching the pickup gives a player;
+  - the secrets;
+  - the damage over the monsters' health.
+
+  Each is counted for the whole map, each layer and group, and the selection. Nothing is read from a
+  classname, so a mod's own monsters and items count as its code makes them; a mod's own ammunition
+  is counted with no damage. The rules are [`spec/balance.md`](spec/balance.md).
+
+  In the window, Count in the Balance tab below the view makes the sheets. It shows them a column a
+  skill for the kind of game chosen. They are counted over the whole map, the entities selected when
+  Count was pressed, or one layer or group. A row's name selects its entities. A skill's heading
+  shows the map as that skill spawns it with the view's entity filter. In single player that is
+  every skill. In coop and deathmatch it is normal, the one the filter offers there.
 - **Release checklist (L-99, MAP-36, MAP-39):** `map.issues` makes the checks of Ironwail's
   "Map checklist", which it prints when a map editor starts it, so they are seen before any
   engine runs. Each issue says it is Ironwail's checklist that asks for it, since these are its
   author's judgement of a released map, not id's rules, and quotes the line it comes from. The
   rules are [`spec/map-release.md`](spec/map-release.md):
-  - the BSP of the map's name beside it, the one `project.export` packs, with no lightmap data
-    (id's engine draws it at full brightness) or no vis data (it draws the whole level from
-    everywhere), the second saying the map leaks when its pointfile is there, or whose world
-    uses more than one sky texture or one other than 256 by 128;
+  - the BSP of the map's name beside it, the one `project.export` packs, in these cases:<br>- It has
+    no lightmap data (id's engine draws it at full brightness).<br>- It has no vis data (it draws
+    the whole level from everywhere). The message says the map leaks when its pointfile is
+    there.<br>- Its world uses more than one sky texture or one other than 256 by 128;
   - no `info_intermission`, so the level's end views the level from the player's start;
   - every skill spawning the same entities with nothing setting the skill;
   - no music track, or one outside 2 to 255; Set sounds to 2 puts it right;
@@ -134,10 +149,10 @@ it too.
 
   The `trigger_changelevel` and the coop and deathmatch starts on Ironwail's list are checked
   as playability (MAP-36) and the starts below are.
-- **Coop and deathmatch starts (L-88, MAP-39):** `map.issues` checks the player starts for
-  the game the run toolbar's play options chose (`preview.set_game`), checked again when the
-  choice changes, and the issue browser lists what it finds, each quoting what id1's QuakeC
-  does then. The rules are [`spec/starts.md`](spec/starts.md):
+- **Coop and deathmatch starts (L-88, MAP-39):** `map.issues` checks the player starts for the game
+  the run toolbar's play options chose (`preview.set_game`), and checks them again when the choice
+  changes. The issue browser lists what it finds, each quoting what id1's QuakeC does then. The
+  rules are [`spec/starts.md`](spec/starts.md):
   - a deathmatch map, one with an `info_player_deathmatch` or played as deathmatch, with fewer
     deathmatch starts than its players and bots, 4 when deathmatch is not the game chosen:
     `SelectSpawnPoint` takes them in turn, so players share one and telefrag each other, and
@@ -149,32 +164,37 @@ it too.
     solid brush: the world's, `func_group`'s, `func_detail`'s and any other `func_` entity's but
     the illusionary ones, liquids aside. The player is stuck. Move to puts it at the nearest
     height within 64 units where a player stands and telefrags no start of its group;
-  - two starts of one group close enough that a player spawning at one telefrags one standing on
-    the other: at most 35 units apart across and 59 up and down, as the engine links both boxes
+  - two starts of one group close enough that a player spawning at one telefrags one standing on the
+    other. That is at most 35 units apart across and 59 up and down, as the engine links both boxes
     1 unit bigger and counts boxes that touch. The deathmatch starts are one group, and the coop
     starts with the first `info_player_start` another. Move to puts the later one 64 units aside
     where it telefrags none.
-- **Play coop and deathmatch with bots (L-86, L-88):** the run toolbar's play options choose
-  single player, coop or deathmatch, the players on this computer (1 to 4, each after the first
-  in a window of its own) and the bots with their skill. Play from here plays the map in that
-  game from the camera, the first player put there; `map.play_from_here` takes a `game` of its
-  own, and with none plays the one chosen. An agent chooses it with `preview.set_game`.
-- **Engine limits (L-79, MAP-38):** `map.budget` shows how much of your target engine's limits
-  the map uses, and of id's: each BSP lump of the last compile, the largest face extent, and the
-  edicts, precached models and sounds and light styles of the map spawned by your mod's QuakeC
-  on each skill. Each engine's limits are read from its own source at a pinned commit
-  ([ENGT-5](spec/engine-targets.md)); KEX has no source, so its limits are shown as not known.
-  A limit passed, or within 10% of its bound, joins the issue browser until the map, the
-  target or your QuakeC changes,
-  and so does a map compiled as BSP2 because BSP29 could not hold a lump, which is an error
-  when the target does not read BSP2. The rules are [`spec/budget.md`](spec/budget.md).
+- **Play coop and deathmatch with bots (L-86, L-88):** the run toolbar's play options choose:
+  - single player, coop or deathmatch;
+  - the players on this computer (1 to 4, each after the first in a window of its own);
+  - the bots with their skill.
 
-  In the window, after any compile (Check for leaks, a compile profile, or the agent's) the
-  Properties panel shows Engine limits: a meter for each of the target's limits, the worst
-  first, past in the error colour and near in the warning colour, and the rest folded under
-  The other limits. The spawns run on their own thread, so the window stays live while a large
-  map is measured, and the meters are measured again when the map, the target or the QuakeC
-  changes.
+  Play from here plays the map in that game from the camera, the first player put there;
+  `map.play_from_here` takes a `game` of its own, and with none plays the one chosen. An agent
+  chooses it with `preview.set_game`.
+- **Engine limits (L-79, MAP-38):** `map.budget` shows how much of your target engine's limits the
+  map uses, and of id's:
+  - each BSP lump of the last compile;
+  - the largest face extent;
+  - the edicts, precached models and sounds and light styles of the map spawned by your mod's QuakeC
+    on each skill.
+
+  Each engine's limits are read from its own source at a pinned commit
+  ([ENGT-5](spec/engine-targets.md)); KEX has no source, so its limits are shown as not known. A
+  limit passed, or within 10% of its bound, joins the issue browser until the map, the target or
+  your QuakeC changes. So does a map compiled as BSP2 because BSP29 could not hold a lump. That is
+  an error when the target does not read BSP2. The rules are [`spec/budget.md`](spec/budget.md).
+
+  In the window, the Properties panel shows Engine limits after any compile (Check for leaks, a
+  compile profile, or the agent's). It is a meter for each of the target's limits, the worst first,
+  past in the error colour and near in the warning colour. The rest are folded under The other
+  limits. The spawns run on their own thread, so the window stays live while a large map is
+  measured, and the meters are measured again when the map, the target or the QuakeC changes.
 - **Groups and layers (P5-14, MAP-26):** a map made in TrenchBroom keeps its groups, linked
   groups and layers as written ([MAP-9](spec/map.md)).
   - An edit inside a linked group is copied into every group linked to it, moved by each
@@ -193,16 +213,16 @@ it too.
     entity, or a copy of one in a linked group, is refused. A layer's settings hold for
     everything in it, groups and their members included. What is hidden and locked is not undone
     with the map's edits; an undo or redo that changes how many entities there are forgets it.
-- **The outline (P5-16, MAP-31):** the Map section of the left panel lists the default layer
-  (the world and what no layer names), then each layer; in each, its groups and linked groups
-  (in italics), then its entities by classname and targetname, with brush counts
-  (`map.outline`). The filter keeps what holds its text in a classname, key or value, with the
-  layers and groups around it. Choosing a row selects the entity and frames it in the view,
-  keeping where the camera looks; a selection made in the view opens and scrolls to its row.
-  Dragging a row onto a layer or group moves it there (`map.move_to_layer_or_group`), into a linked group
-  copied into the groups linked to it; the world and a layer stay where they are. An entity
-  naming both a layer and a group is shown in the layer, as hiding and locking treat it (MAP-9.2);
-  groups that name each other are shown under the default layer.
+- **The outline (P5-16, MAP-31):** the Map section of the left panel lists the default layer (the
+  world and what no layer names), then each layer. In each it lists its groups and linked groups (in
+  italics), then its entities by classname and targetname, with brush counts (`map.outline`). The
+  filter keeps what holds its text in a classname, key or value, with the layers and groups around
+  it. Choosing a row selects the entity and frames it in the view, keeping where the camera looks; a
+  selection made in the view opens and scrolls to its row. Dragging a row onto a layer or group
+  moves it there (`map.move_to_layer_or_group`), into a linked group copied into the groups linked
+  to it; the world and a layer stay where they are. An entity naming both a layer and a group is
+  shown in the layer, as hiding and locking treat it (MAP-9.2); groups that name each other are
+  shown under the default layer.
 - **Brushes (P6-08, MAP-2):** the toolbar holds Select, Brush, Clip and Vertex. With a brush
   tool, a click selects the first brush the pointer's ray enters, by its faces, and Shift+click
   adds or removes one. Each edit is a `map.brush_*` command on the grid, undone in one step, and
@@ -221,11 +241,14 @@ it too.
   (`view.map_camera`, kept in the layout). Cmd+U frames the selection, every selected entity and brush, keeping
   where the camera looks (TrenchBroom's Focus on Selection, Ctrl+U). The Properties panel shows
   the camera's x, y and z, and a value typed or dragged there moves it.
-- **The view's menu (P7-08):** right-click in the view for Group and Ungroup, Create brush
-  entity (the selected world brushes as an entity of a brush class, `map.make_brush_entity`),
-  Make structural (a brush entity's brushes back to the world, `map.make_structural`), Create
-  point entity (one of a point class where the menu opened), Select all of the selection's
-  class, Hide, Isolate and Move to layer, as TrenchBroom's map view menu.
+- **The view's menu (P7-08):** right-click in the view for these, as TrenchBroom's map view menu:
+  - Group and Ungroup;
+  - Create brush entity (the selected world brushes as an entity of a brush class,
+    `map.make_brush_entity`);
+  - Make structural (a brush entity's brushes back to the world, `map.make_structural`);
+  - Create point entity (one of a point class where the menu opened);
+  - Select all of the selection's class;
+  - Hide, Isolate and Move to layer.
 - **Making groups and layers (P7-08):** Cmd+G (or Group in Properties) puts the selected
   entities and world brushes in a new group, named "Group 1" and on (`map.group`). With a
   group's own entity selected, Cmd+Shift+G (Ungroup) takes its contents out (`map.ungroup`),
@@ -243,33 +266,36 @@ it too.
   `classname is "light" && properties.light > 300` finds entities, groups and brushes,
   `material like "sky*"` finds faces, and `type is layer && name is "Details"` selects what a
   layer holds. Nothing hidden or locked is found; hovering over the box shows the syntax.
-- **Clip points (P7-08):** with a brush selected and the Clip tool, a click on one of its faces
-  in the 3D view places a clip point there, on the face and its grid, and a click in a 2D view
-  places one anywhere on the grid; a double-click on a face makes the clip plane that face's.
-  Return clips the brush by the plane through the points (two guess a third straight up), and
-  Escape takes the last point back, as TrenchBroom's clip tool. A drag still cuts along a
-  line on the ground.
+- **Clip points (P7-08):** with a brush selected and the Clip tool, a click on one of its faces in
+  the 3D view places a clip point there, on the face and its grid. A click in a 2D view places one
+  anywhere on the grid. A double-click on a face makes the clip plane that face's. Return clips the
+  brush by the plane through the points (two guess a third straight up), and Escape takes the last
+  point back, as TrenchBroom's clip tool. A drag still cuts along a line on the ground.
 - **Extruding by drag (P7-08):** with a brush selected, Shift and a drag on one of its faces move
-  the face along its normal, on the grid, as TrenchBroom's extrude tool; with Cmd as well the
-  drag splits off a new brush (or, pushed in, cuts the brush in two), with Cmd+Alt it stamps a
-  new brush of the face and its copy, and with Alt it moves the face's corners
-  (`map.brush_extrude`'s modes).
-- **Hull (P7-08):** the Hull tool places a point where each click meets a brush, or the ground,
-  on the grid, and Return makes the convex brush around them with the current texture
-  (`map.brush_hull`), as TrenchBroom's complex shape tool; Escape clears the points.
+  the face along its normal, on the grid, as TrenchBroom's extrude tool. More keys change what the
+  drag does (`map.brush_extrude`'s modes):
+  - Cmd splits off a new brush (or, pushed in, cuts the brush in two).
+  - Cmd+Alt stamps a new brush of the face and its copy.
+  - Alt moves the face's corners.
+- **Hull (P7-08):** the Hull tool places a point where each click meets a brush, or the ground, on
+  the grid. Return makes the convex brush around them with the current texture (`map.brush_hull`),
+  as TrenchBroom's complex shape tool. Escape clears the points.
 - **Panes (P7-08):** the view is the 3D view alone, with a top view inset, beside a top view
   ("2 views"), beside top and front views ("3 views"), or with top, front and side views ("4
   views"). The pane with the keyboard is outlined, and the 2D views are linked as TrenchBroom's
   are by default: panning or zooming one moves the others along the axes they share.
 - **Picking behind (P7-08):** in the 3D view, with a brush selected under the pointer, Cmd and the
-  wheel step the selection to the brush behind it (up) or in front (down), TrenchBroom's
-  selection drilling; a click in a 2D view takes the smallest brush across it under the pointer,
-  so one behind another can be picked.
-- **Selecting (P7-08):** Cmd+A selects every entity and world brush not hidden, Cmd+Alt+A
-  inverts the selection and Cmd+Shift+A clears it. With brushes selected, Cmd+T selects what
-  they touch, Cmd+E what lies inside them and Cmd+Shift+E what lies inside them stretched along
-  the view's axis, then deletes them, as TrenchBroom's Select Touching, Inside and Tall; Select
-  siblings in Properties takes every brush of their entities (TrenchBroom's Ctrl+B is Compile
+  wheel step the selection to the brush behind it (up) or in front (down). That is TrenchBroom's
+  selection drilling. A click in a 2D view takes the smallest brush across it under the pointer, so
+  one behind another can be picked.
+- **Selecting (P7-08):** Cmd+A selects every entity and world brush not hidden, Cmd+Alt+A inverts
+  the selection and Cmd+Shift+A clears it. With brushes selected, these select others, as
+  TrenchBroom's Select Touching, Inside and Tall:
+  - Cmd+T selects what they touch.
+  - Cmd+E selects what lies inside them.
+  - Cmd+Shift+E selects what lies inside them stretched along the view's axis, then deletes them.
+
+  Select siblings in Properties takes every brush of their entities (TrenchBroom's Ctrl+B is Compile
   here).
 - **Flip and turn (P7-08):** Cmd+F flips the selection across the view, along the map axis
   nearest the camera's right, and Cmd+Alt+F up and down (TrenchBroom's Ctrl+F and Ctrl+Alt+F);
@@ -277,9 +303,9 @@ it too.
   Properties panel turns the selection by any angle, 15 degrees at first, and flips it along x,
   y or z. Both go about the middle of the selection's box, point entities' facing with it
   (`map.flip`, `map.rotate_objects`).
-- **Moving on an axis (P7-08):** the Move tool moves the selection across the ground in the 3D
-  view and across its own plane in a 2D view; Alt moves it up and down, and Shift keeps it on the
-  axis it has moved farthest, as TrenchBroom's axis restriction.
+- **Moving on an axis (P7-08):** the Move tool moves the selection across the ground in the 3D view
+  and across its own plane in a 2D view. Alt moves it up and down. Shift keeps it on the axis it has
+  moved farthest, as TrenchBroom's axis restriction.
 - **Textures (P7-08):** the texture chosen in the browser is the current one, which a new brush
   or shape takes (else the map's last face's). With more than one WAD the browser shows one at a
   time or every one, and a WAD file dropped on the window joins the map's `wad` key. With faces
@@ -288,9 +314,9 @@ it too.
   keys. A texture's menu (right-click) replaces the
   current texture with it on the selected brushes, or on every brush when none is selected
   (`map.replace_texture`), as TrenchBroom's Replace Material.
-- **Copy and paste (P7-08):** Cmd+C puts the selected entities and brushes on the clipboard as
-  a `.map`'s text, where they are (`map.copy`); Cmd+V pastes map text with the middle of its
-  floor at the pointer, on the grid, and Cmd+Alt+V where the text has it (`map.paste`), as
+- **Copy and paste (P7-08):** Cmd+C puts the selected entities and brushes on the clipboard as a
+  `.map`'s text, where they are (`map.copy`). Cmd+V pastes map text with the middle of its floor at
+  the pointer, on the grid. Cmd+Alt+V pastes it where the text has it (`map.paste`). These are
   TrenchBroom's Paste and Paste at Original Position. Text copied from a `.map` file pastes too.
 - **Escape (P7-08):** in the view, Escape drops a drag in progress, else the Vertex tool's picked
   corners, else goes back to Select, else clears the selection, in TrenchBroom's order.
@@ -309,25 +335,29 @@ it too.
   - The Properties panel subtracts the selected brush from the other brushes of its entity
     (`map.brush_subtract`), merges the selected brushes of one entity into their hull
     (`map.brush_merge`), and deletes the selected brushes (`map.brush_delete`).
-- **Reviewing the agent's map edits (P6-21, MAP-29):** the built-in agent builds geometry with
-  the same brush, shape and CSG commands as the editor (`map.brush_create`, `map.brush_shape`,
-  `map.brush_subtract` and the rest). An outside agent's map edits, through the MCP server,
-  are made at once and begin no review (L-43); undo, or the agent panel's Restore checkpoint,
-  takes them back. The built-in agent's first map command begins a review (`map.stage`): the
-  map is edited at once, so a compile and the game see the change, and each run of changed parts
-  since, an entity's keys or one of its brushes, waits as a hunk (`map.staged_hunks`). The Properties
-  panel lists them with Accept and Reject, and both for every hunk; a rejected hunk's parts are
-  put back as an edit undo takes back (`map.accept_hunks`, `map.reject_hunks`). Review ends when no hunk is
-  left.
-- **Compile profiles (P6-20, MAP-28):** a profile is a list of tasks run in order on the open
-  map (`map.run_profile`), as TrenchBroom's compile profiles are: `bsp` (qs-map-bsp, the map as it
-  is in the editor, to a BSP beside it with its portal and leak files), `vis` and `light` (on that
-  BSP, each `full` or `fast`), `tool` (a program and its arguments, run in the map's folder),
-  `copy`, `rename` (a file moved, its folder made), `delete` (files by a name with `*` and `?`,
-  TrenchBroom's Delete Files), and `launch` (the BSP and its `.lit` copied into the project's
-  build and the game started on it). A relative path in `rename` and `delete` is taken from the
-  map's folder. Paths take `${MAP}`, `${MAP_DIR}`, `${MAP_NAME}`, `${BSP}`, `${PROJECT}` and
-  `${GAME}`. Full and Fast are built in; a project adds its own in `compile-profiles.toml`:
+- **Reviewing the agent's map edits (P6-21, MAP-29):** the built-in agent builds geometry with the
+  same brush, shape and CSG commands as the editor (`map.brush_create`, `map.brush_shape`,
+  `map.brush_subtract` and the rest). An outside agent's map edits, through the MCP server, are made
+  at once and begin no review (L-43); undo, or the agent panel's Restore checkpoint, takes them
+  back. The built-in agent's first map command begins a review (`map.stage`). The map is edited at
+  once, so a compile and the game see the change. Each run of changed parts since, an entity's keys
+  or one of its brushes, waits as a hunk (`map.staged_hunks`). The Properties panel lists them with
+  Accept and Reject, and both for every hunk; a rejected hunk's parts are put back as an edit undo
+  takes back (`map.accept_hunks`, `map.reject_hunks`). Review ends when no hunk is left.
+- **Compile profiles (P6-20, MAP-28):** a profile is a list of tasks run in order on the open map
+  (`map.run_profile`), as TrenchBroom's compile profiles are: The steps are:
+  - `bsp`: qs-map-bsp, the map as it is in the editor, to a BSP beside it with its portal and leak
+    files;
+  - `vis` and `light`: on that BSP, each `full` or `fast`;
+  - `tool`: a program and its arguments, run in the map's folder;
+  - `copy`;
+  - `rename`: a file moved, its folder made;
+  - `delete`: files by a name with `*` and `?`, TrenchBroom's Delete Files;
+  - `launch`: the BSP and its `.lit` copied into the project's build and the game started on it.
+
+  A relative path in `rename` and `delete` is taken from the map's folder. Paths take `${MAP}`,
+  `${MAP_DIR}`, `${MAP_NAME}`, `${BSP}`, `${PROJECT}` and `${GAME}`. Full and Fast are built in; a
+  project adds its own in `compile-profiles.toml`:
 
   ```toml
   [[profile]]
@@ -391,26 +421,32 @@ The view takes the keys while it has the keyboard; click it to give it the keybo
 | Hide Selection (`Menu/View/Hide`) | Ctrl+Alt+I | the same, Cmd+Alt+I on macOS |
 | Show All (`Menu/View/Show All`) | Ctrl+Shift+I | the same, Cmd+Shift+I on macOS |
 
-While the game plays the open map (the map named by the file's stem), every edit, undo and
-redo of an entity reaches it with no recompile (P5-07, MAP-12): a placed or duplicated entity
-is spawned at its place as the map's load spawns one, a deleted one is removed, and a moved,
-turned or keyed one has the keys that changed set; a key taken out is set empty. The host keeps
-which edict each of the map's entities became (BRIDGE-4.13), so an entity the game has freed
-since, a picked-up item or a killed monster, is left alone, with a warning in the console, as
-is a spawn that needs a model the map has not precached (BRIDGE-4.12). A brush's faces reach
-the game at the next compile. The editor sends its edits only while its entities are the ones
-the game loaded, by classname in order: a map edited since its last compile, one whose
-compiler merged `func_group` or `func_detail` into the world, a placed brush entity, or an edit
-the game refuses puts the two out of step, said once in the console, and the edits reach the
-game at the next compile and map load.
+While the game plays the open map (the map named by the file's stem), every edit, undo and redo of
+an entity reaches it with no recompile (P5-07, MAP-12):
 
-Another program's writes are noticed (P5-17, MAP-32): about once a second the open map's
-file and the project's QuakeC are looked at. A map with no unsaved edits is read again, its
-camera and selection kept; one with unsaved edits keeps them, and the Properties panel offers
-Reload from disk, Keep mine and Compare, which lists how the file differs entity by entity.
-Saving never overwrites a file another program wrote since it was read. Changed QuakeC is read
-again, and the entity classes with it. The map's WADs are watched by the texture browser
-(P6-10).
+- A placed or duplicated entity is spawned at its place as the map's load spawns one.
+- A deleted one is removed.
+- A moved, turned or keyed one has the keys that changed set. A key taken out is set empty.
+
+The host keeps which edict each of the map's entities became (BRIDGE-4.13). So an entity the game
+has freed since, a picked-up item or a killed monster, is left alone, with a warning in the console.
+So is a spawn that needs a model the map has not precached (BRIDGE-4.12). A brush's faces reach the
+game at the next compile. The editor sends its edits only while its entities are the ones the game
+loaded, by classname in order. These put the two out of step:
+
+- a map edited since its last compile;
+- one whose compiler merged `func_group` or `func_detail` into the world;
+- a placed brush entity;
+- an edit the game refuses.
+
+It is said once in the console, and the edits reach the game at the next compile and map load.
+
+Another program's writes are noticed (P5-17, MAP-32): about once a second the open map's file and
+the project's QuakeC are looked at. A map with no unsaved edits is read again, its camera and
+selection kept. One with unsaved edits keeps them. The Properties panel then offers Reload from
+disk, Keep mine and Compare, which lists how the file differs entity by entity. Saving never
+overwrites a file another program wrote since it was read. Changed QuakeC is read again, and the
+entity classes with it. The map's WADs are watched by the texture browser (P6-10).
 
 Not yet here:
 - orbiting (`shouldOrbit`, Alt with a right drag);

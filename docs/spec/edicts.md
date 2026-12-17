@@ -42,12 +42,12 @@ the progs' field slots, and QuakeC refers to an edict by its byte offset in that
   and up to 16 leaf numbers (`LIMIT_MAX_ENT_LEAFS`), the network baseline, and `freetime`, the
   server time the edict was last freed (an `f32`). QuakeC cannot address the header: field
   slot 0 is the first byte after it.
-- **EDICT-1.3** id computes the header size as `sizeof(edict_t) - sizeof(entvars_t)`, which
-  depends on the build. This spec fixes 96, the size on the 32-bit x86 build id shipped; a
-  64-bit build of the same code has 108. The header size is visible to QuakeC only through
-  entity and pointer values (EDICT-1.5, EDICT-1.6), so a comparison with an oracle built for
-  64 bits compares those values as edict numbers and field slots; the trace header records
-  each VM's edict size and field offset for this (TRACE-2.1).
+- **EDICT-1.3** id computes the header size as `sizeof(edict_t) - sizeof(entvars_t)`, which depends
+  on the build. This spec fixes 96, the size on the 32-bit x86 build id shipped; a 64-bit build of
+  the same code has 108. The header size is visible to QuakeC only through entity and pointer values
+  (EDICT-1.5, EDICT-1.6). So a comparison with an oracle built for 64 bits compares those values as
+  edict numbers and field slots. The trace header records each VM's edict size and field offset for
+  this (TRACE-2.1).
 - **EDICT-1.4** The array has `LIMIT_MAX_EDICTS` (600) edicts, numbered from 0. Edict 0 is
   the world (EDICT-4) and edicts 1 to `maxclients` are the client slots (EDICT-5).
   `num_edicts` starts at `maxclients + 1` (EDICT-1.8) and grows by one each time allocation
@@ -203,13 +203,13 @@ globals, so each one is at a fixed slot. It never looks them up by name.
   and the mission-pack ammo fields set by the `give` cheat (`Host_Give_f`). Lookup is by exact
   name over the field definitions, first match (`ED_FindField`); a missing field is skipped, not
   an error.
-- **EDICT-3.5** With more than 894760 field slots, `LIMIT_MAX_EDICTS` edicts of EDICT-1.1's
-  size take more than 2147483647 bytes, so an entity value (EDICT-1.5), a 32-bit integer, cannot
-  name every edict, and id's `PR_LoadProgs` computes `entityfields * 4` as an `int`, which
-  overflows for a large enough count, which is undefined. This spec fixes the answer: a progs
-  whose `entityfields` is greater than 894760 is refused with a typed error when the edict store
-  is set up, whether or not the header CRC was checked. No progs a compiler writes comes near
-  it. 894760 is `(2147483647 / 600 - 96) / 4`, each division rounded down.
+- **EDICT-3.5** With more than 894760 field slots, `LIMIT_MAX_EDICTS` edicts of EDICT-1.1's size
+  take more than 2147483647 bytes. So an entity value (EDICT-1.5), a 32-bit integer, cannot name
+  every edict. id's `PR_LoadProgs` computes `entityfields * 4` as an `int`. That overflows for a
+  large enough count, which is undefined. This spec fixes the answer: a progs whose `entityfields`
+  is greater than 894760 is refused with a typed error when the edict store is set up, whether or
+  not the header CRC was checked. No progs a compiler writes comes near it. 894760 is `(2147483647 /
+  600 - 96) / 4`, each division rounded down.
 
 ### Constants
 
@@ -253,10 +253,10 @@ globals, so each one is at a fixed slot. It never looks them up by name.
 
 - **EDICT-5.1** Edicts 1 to `maxclients` belong to the client slots in order: client slot `i`
   (from 0) is edict `i + 1`, whether or not a player is connected. `maxclients` is 1 to 16.
-- **EDICT-5.2** When a player enters a map that was not loaded from a saved game, the engine
-  zeroes the client edict's fields and sets `colormap` to the edict's number, `team` to the
-  player's bottom colour plus 1 (`(colors & 15) + 1`) and `netname` to the player's name. It
-  does not change the edict's free flag.
+- **EDICT-5.2** When a player enters a map that was not loaded from a saved game, the engine zeroes
+  the client edict's fields. It then sets `colormap` to the edict's number, `team` to the player's
+  bottom colour plus 1 (`(colors & 15) + 1`) and `netname` to the player's name. It does not change
+  the edict's free flag.
 - **EDICT-5.3** A client edict is never handed out by allocation (EDICT-6.1), even when it is
   free or no player uses it. When a player disconnects the edict keeps its fields ("the body
   stays around").
@@ -350,24 +350,29 @@ can cause the client to think the entity morphed into something else".
   - trailing spaces are removed from the key;
   - a key starting with `_` is ignored;
   - a key that names no field is ignored, with the message `'<key>' is not a field`;
-  - otherwise the value is converted by the field's type: a string becomes a new engine
-    string with the escapes of EXAMPLE-1, a float is C `atof`, a vector is three `atof`
-    values separated by single spaces, an entity is the entity value (EDICT-1.5) of edict
-    `atoi(value)` (id's `EDICT_TO_PROG(EDICT_NUM(atoi (s)))`, so a number out of range is
-    EDICT-1.7's `EDICT_NUM: bad number <n>`), a function is the function of that name, and
-    a field is the value of the global whose slot is the named field's offset (id reads
-    `G_INT(def->ofs)`, the field's offset in the entity used as a global slot). An unknown function or field name is the error
-    `ED_ParseEdict: parse error`.
+  - otherwise the value is converted by the field's type:
+    - A string becomes a new engine string with the escapes of EXAMPLE-1.
+    - A float is C `atof`.
+    - A vector is three `atof` values separated by single spaces.
+    - An entity is the entity value (EDICT-1.5) of edict `atoi(value)` (id's
+      `EDICT_TO_PROG(EDICT_NUM(atoi (s)))`). So a number out of range is EDICT-1.7's `EDICT_NUM: bad
+      number <n>`.
+    - A function is the function of that name.
+    - A field is the value of the global whose slot is the named field's offset (id reads
+      `G_INT(def->ofs)`, the field's offset in the entity used as a global slot).
+
+    An unknown function or field name is the error `ED_ParseEdict: parse error`.
 - **EDICT-8.3** A vector value with fewer than three space-separated components reads past the
   end of the value in id's code, which is undefined; this spec fixes the answer: the missing
   components are 0.
-- **EDICT-8.4** After its keys are applied, an entity is freed (EDICT-7) instead of spawned,
-  and counted as inhibited, when deathmatch is on and its `spawnflags` has
-  `SPAWNFLAG_NOT_DEATHMATCH` (2048); or when deathmatch is off and the skill is 0 with
-  `SPAWNFLAG_NOT_EASY` (256), 1 with `SPAWNFLAG_NOT_MEDIUM` (512), or 2 or more with
-  `SPAWNFLAG_NOT_HARD` (1024). The skill is the `skill` setting rounded (`(int)(skill + 0.5)`)
-  and clamped to 0 to 3 when the map starts. `spawnflags` is truncated to an integer for the
-  test.
+- **EDICT-8.4** After its keys are applied, an entity is freed (EDICT-7) instead of spawned, and
+  counted as inhibited, in these cases:
+  - Deathmatch is on and its `spawnflags` has `SPAWNFLAG_NOT_DEATHMATCH` (2048).
+  - Deathmatch is off and the skill is 0 with `SPAWNFLAG_NOT_EASY` (256), 1 with
+    `SPAWNFLAG_NOT_MEDIUM` (512), or 2 or more with `SPAWNFLAG_NOT_HARD` (1024).
+
+  The skill is the `skill` setting rounded (`(int)(skill + 0.5)`) and clamped to 0 to 3 when the map
+  starts. `spawnflags` is truncated to an integer for the test.
 - **EDICT-8.5** An entity with no `classname`, or whose `classname` names no function, is
   freed with the message `No classname for:` or `No spawn function for:` followed by the
   entity's fields. Function names are matched exactly and the first match wins.
@@ -442,10 +447,10 @@ keeps whatever value it had.
 - **EDICT-9.3** A trigger's `touch` runs only if the trigger is `SOLID_TRIGGER` (1) and
   `touch` is not 0. A collision runs each side's `touch` only if it is not 0 and the side is
   not `SOLID_NOT` (0), the moving entity first.
-- **EDICT-9.4** The engine calls the function in the global or field even when it is 0 or out
-  of range, which fails with `PR_ExecuteProgram: NULL function` (VM-2.1): a progs with no
-  `StartFrame` fails on the first frame, and an entity with `nextthink` due and `think` 0
-  fails when it would think. The function global `main` is never called.
+- **EDICT-9.4** The engine calls the function in the global or field even when it is 0 or out of
+  range. That fails with `PR_ExecuteProgram: NULL function` (VM-2.1). So a progs with no
+  `StartFrame` fails on the first frame, and an entity with `nextthink` due and `think` 0 fails when
+  it would think. The function global `main` is never called.
 
 ## EDICT-10 The physics frame and think timing
 
@@ -461,23 +466,25 @@ keeps whatever value it had.
   QuakeC); run the physics frame unless paused; send the updates to clients. In single
   player the physics frame does not run while the console or a menu has focus.
 - **EDICT-10.2** A physics frame calls `StartFrame` (EDICT-9.1), then visits edicts 0 to
-  `num_edicts - 1` in increasing order, reading `num_edicts` again after each one, and skips
-  free edicts. Each visited edict gets its turn: client edicts 1 to `maxclients` by
-  `SV_Physics_Client`, and every other edict by its `movetype`. On an edict that is not a
-  client, a `movetype` other than `NONE` (0), `STEP` (4), `FLY` (5), `TOSS` (6), `PUSH` (7),
-  `NOCLIP` (8), `FLYMISSILE` (9) or `BOUNCE` (10) is the error
-  `SV_Physics: bad movetype <n>`; on a client edict, one other than `NONE`, `WALK` (3),
-  `FLY`, `TOSS`, `NOCLIP` or `BOUNCE` is the error `SV_Physics_client: bad movetype <n>`.
+  `num_edicts - 1` in increasing order, reading `num_edicts` again after each one, and skips free
+  edicts. Each visited edict gets its turn: client edicts 1 to `maxclients` by `SV_Physics_Client`,
+  and every other edict by its `movetype`. The `movetype` values an edict may have are:
+  - On an edict that is not a client: `NONE` (0), `STEP` (4), `FLY` (5), `TOSS` (6), `PUSH` (7),
+    `NOCLIP` (8), `FLYMISSILE` (9) and `BOUNCE` (10). Any other is the error `SV_Physics: bad
+    movetype <n>`.
+  - On a client edict: `NONE`, `WALK` (3), `FLY`, `TOSS`, `NOCLIP` and `BOUNCE`. Any other is the
+    error `SV_Physics_client: bad movetype <n>`.
+
   After the last edict, the server clock advances by the frame's length.
 - **EDICT-10.3** An entity thinks when its `nextthink` is greater than 0 and not more than the
   clock plus the frame's length (so up to one frame early). The engine sets `nextthink` to 0,
   sets `time` to `nextthink`, or to the clock if `nextthink` is earlier, sets `self` and
   `other`, and calls `think`. A `nextthink` of 0 or less never thinks, which is why a freed edict
   (`nextthink` -1) does not.
-- **EDICT-10.4** A `MOVETYPE_PUSH` entity thinks by its own clock `ltime` instead: when
-  `nextthink` is less than `ltime` plus the frame's length, it moves only up to `nextthink` (not
-  at all if `nextthink` is behind `ltime`); after the move, if `nextthink` is above the old
-  `ltime` and not above the new one, it sets `nextthink` to 0, `time` to the server clock (not
+- **EDICT-10.4** A `MOVETYPE_PUSH` entity thinks by its own clock `ltime` instead. When `nextthink`
+  is less than `ltime` plus the frame's length, it moves only up to `nextthink` (not at all if
+  `nextthink` is behind `ltime`). After the move, it thinks if `nextthink` is above the old `ltime`
+  and not above the new one. It then sets `nextthink` to 0, `time` to the server clock (not
   `nextthink`), `self` and `other`, and calls `think`. A pusher that is blocked does not advance
   `ltime`, so it does not think.
 - **EDICT-10.5** Where in its turn an entity thinks depends on `movetype`: `MOVETYPE_NONE`,
@@ -521,9 +528,9 @@ write any of them at any time; the engine's writes are listed here.
   `maps/` or `.bsp`, and `serverflags` the value saved from the previous map (EDICT-11.6).
 - **EDICT-11.5** `frametime`: written by the engine at the start of each server frame
   (EDICT-10.1), not during the spawn frames (EDICT-8.9).
-- **EDICT-11.6** `serverflags`: QuakeC writes it; the engine reads it at `changelevel` to carry
-  it to the next map, and sends its low 4 bits to clients as the sigils of the status bar
-  (bits 28 to 31 of the items) unless the progs defines `items2`. The `map` command starts a
+- **EDICT-11.6** `serverflags`: QuakeC writes it. The engine reads it at `changelevel` to carry it
+  to the next map. Unless the progs defines `items2`, the engine also sends its low 4 bits to
+  clients as the sigils of the status bar (bits 28 to 31 of the items). The `map` command starts a
   new game with it 0.
 - **EDICT-11.7** `force_retouch`: QuakeC writes it; the engine reads it and decreases it by 1
   each physics frame while it is non-zero (EDICT-10.6).
@@ -571,10 +578,10 @@ zeroed by allocation (EDICT-6.5).
   and by 1 on every axis otherwise. Not written for the world or a free edict.
 - **EDICT-12.3** `ltime`: written by physics for `MOVETYPE_PUSH` entities, advanced by each
   move that is not blocked (EDICT-10.4).
-- **EDICT-12.4** `movetype`, `solid`: `movetype` is written for the world (EDICT-4.1) and by
-  the `noclip` and `fly` cheats; `solid` for the world, by freeing (to 0), and by physics,
-  which sets a `MOVETYPE_PUSH` entity's `solid` to `SOLID_NOT` while it pushes each entity
-  and then to `SOLID_BSP` (4), whatever it was before.
+- **EDICT-12.4** `movetype`, `solid`: `movetype` is written for the world (EDICT-4.1) and by the
+  `noclip` and `fly` cheats. `solid` is written for the world, by freeing (to 0), and by physics.
+  Physics sets a `MOVETYPE_PUSH` entity's `solid` to `SOLID_NOT` while it pushes each entity and
+  then to `SOLID_BSP` (4), whatever it was before.
 - **EDICT-12.5** `origin`: written by the `setorigin` and `droptofloor` builtins, by physics
   and client input, and by freeing (to 0). `oldorigin`: written by physics for client
   entities (`SV_CheckStuck`) to the last position that was not stuck.
@@ -596,16 +603,22 @@ zeroed by allocation (EDICT-6.5).
   (`size` is `maxs - mins`). When a pusher is blocked by a `SOLID_NOT` or `SOLID_TRIGGER`
   entity, physics sets that entity's `mins` x and y to 0 and `maxs` to `mins`, without
   changing `size`.
-- **EDICT-12.11** `touch`, `use`, `blocked`, `target`, `targetname`, `message`, `sounds`,
-  `noise`, `noise1` to `noise3`, `deadflag`, `max_health`, `armortype`, `aiment`,
-  `spawnflags`, `owner`, `movedir`, `enemy`, `goalentity`, `yaw_speed`, `view_ofs`,
-  `weaponmodel`, `weaponframe`, `currentammo`, `frags`, `armorvalue`, `dmg_inflictor`,
-  `takedamage` (except freeing, to 0): never written by the engine. Of these the engine reads
-  `touch` and `blocked` (EDICT-9.1), `message` and `sounds` of the world (sent to clients as
-  the level name and CD track), `spawnflags` (EDICT-8.4), `owner` (collision filtering),
-  `enemy`, `goalentity` and `yaw_speed` (the movement builtins), `view_ofs` (water level, the
-  `checkclient` builtin and the client update), `movedir` (water jumps), `takedamage` (the
-  `aim` builtin), `frags` and the status-bar fields (client update). `use` is never read.
+- **EDICT-12.11** `touch`, `use`, `blocked`, `target`, `targetname`, `message`, `sounds`, `noise`,
+  `noise1` to `noise3`, `deadflag`, `max_health`, `armortype`, `aiment`, `spawnflags`, `owner`,
+  `movedir`, `enemy`, `goalentity`, `yaw_speed`, `view_ofs`, `weaponmodel`, `weaponframe`,
+  `currentammo`, `frags`, `armorvalue`, `dmg_inflictor`, `takedamage` (except freeing, to 0): never
+  written by the engine. Of these the engine reads:
+  - `touch` and `blocked` (EDICT-9.1);
+  - `message` and `sounds` of the world (sent to clients as the level name and CD track);
+  - `spawnflags` (EDICT-8.4);
+  - `owner` (collision filtering);
+  - `enemy`, `goalentity` and `yaw_speed` (the movement builtins);
+  - `view_ofs` (water level, the `checkclient` builtin and the client update);
+  - `movedir` (water jumps);
+  - `takedamage` (the `aim` builtin);
+  - `frags` and the status-bar fields (client update).
+
+  `use` is never read.
 - **EDICT-12.12** `think`, `nextthink`: `think` is written only by `OP_STATE` (VM-17.3);
   `nextthink` by `OP_STATE` (VM-17.1), set to 0 just before each think (EDICT-10.3, EDICT-10.4),
   and set to -1 by freeing.
@@ -659,14 +672,13 @@ zeroed by allocation (EDICT-6.5).
 
 ### Layout
 
-The slots of EDICT-2.1 and EDICT-3.1 and the header size of EDICT-1.3 were checked on
-2026-10-16 by a local harness that included `WinQuake/progdefs.q1` unchanged and the `edict_t`,
-`entity_state_t` and `link_t` definitions copied verbatim from the pinned commit, printing
-`offsetof(...) / 4` of every member of `globalvars_t` and `entvars_t` and
-`sizeof(edict_t) - sizeof(entvars_t)`. It printed the slots in the two tables, 92 for
-`sizeof(globalvars_t) / 4` and 105 for `sizeof(entvars_t) / 4`. Compiled with Apple clang 21
-for `i386-unknown-linux-gnu` the header is 96 bytes, and for `x86_64-unknown-linux-gnu` and
-the 64-bit macOS host it is 108.
+The slots of EDICT-2.1 and EDICT-3.1 and the header size of EDICT-1.3 were checked on 2026-10-16 by
+a local harness. It included `WinQuake/progdefs.q1` unchanged and the `edict_t`, `entity_state_t`
+and `link_t` definitions copied verbatim from the pinned commit. It printed `offsetof(...) / 4` of
+every member of `globalvars_t` and `entvars_t`, and `sizeof(edict_t) - sizeof(entvars_t)`. It
+printed the slots in the two tables, 92 for `sizeof(globalvars_t) / 4` and 105 for
+`sizeof(entvars_t) / 4`. Compiled with Apple clang 21 for `i386-unknown-linux-gnu` the header is 96
+bytes, and for `x86_64-unknown-linux-gnu` and the 64-bit macOS host it is 108.
 
 | Input | Output | Statements |
 | --- | --- | --- |
@@ -681,8 +693,8 @@ the 64-bit macOS host it is 108.
 
 Checked on 2026-10-16 by running id's `ED_ClearEdict`, `ED_Alloc`, `ED_Free`, `EDICT_NUM` and
 `NUM_FOR_EDICT`, copied unchanged from `WinQuake/pr_edict.c` at the pinned commit into a local
-harness with `sv`, `svs` and `progs` reduced to the members those functions read,
-`SV_UnlinkEdict` stubbed out and `Sys_Error` printing its message. The edicts had 105 field
+harness. There `sv`, `svs` and `progs` were reduced to the members those functions read,
+`SV_UnlinkEdict` was stubbed out and `Sys_Error` printed its message. The edicts had 105 field
 slots. Each row starts from a new map: `num_edicts` is `maxclients + 1` and nothing is free.
 
 Since P1-32 every row is a vector in [`vectors/vm/edicts.txt`](vectors/vm/edicts.txt), which
@@ -715,11 +727,11 @@ visible to QuakeC, since only allocation reads `freetime` and only of a free edi
 
 ### Entity values
 
-EDICT-1.9 is checked through the builtins that read entity values, by the vectors
-`entity_unused_edict`, `entity_past_the_array`, `entity_not_a_multiple` and `entity_negative`
-in [`vectors/vm/builtins.txt`](vectors/vm/builtins.txt), which the VM oracle passed on
-2026-10-16 (`builtins.md`, Test vectors): with three edicts in use, edict 10 names an edict and
-its fields can be written and read; edict 600, the value 4 and -1 name none.
+EDICT-1.9 is checked through the builtins that read entity values. The vectors are
+`entity_unused_edict`, `entity_past_the_array`, `entity_not_a_multiple` and `entity_negative` in
+[`vectors/vm/builtins.txt`](vectors/vm/builtins.txt), which the VM oracle passed on 2026-10-16
+(`builtins.md`, Test vectors). With three edicts in use, edict 10 names an edict and its fields can
+be written and read. Edict 600, the value 4 and -1 name none.
 
 The rest of this spec (EDICT-4, EDICT-5.2, EDICT-8 to EDICT-13) is behaviour of the running
 server. It was written from the source at the pinned commit and is checked against id's engine

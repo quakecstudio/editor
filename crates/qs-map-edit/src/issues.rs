@@ -529,9 +529,9 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
     const ID: &'static str = MAP_ISSUES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "Lists every issue of the open map, each with the entity or \
-        brush it is about and a quick fix where one exists: its format's, brushes with no \
-        volume, a missing player start, missing textures and, with a project open, its \
-        entities' against the server QuakeC.";
+        brush it is about and a quick fix where one exists. The issues are its format's, brushes \
+        with no volume, a missing player start and missing textures. With a project open they are \
+        also its entities' against the server QuakeC.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapIssues;
@@ -591,10 +591,10 @@ pub(crate) struct MapSearch;
 impl<C: HasMap + 'static> Command<C> for MapSearch {
     const ID: &'static str = MAP_SEARCH;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Finds the open map's objects as TrenchBroom's search does: \
-        text found in names, classnames, keys, values, textures, smart tags and layer and group \
-        names, ignoring case, or a query in its query language, which finds entities, groups, \
-        brushes, the contents of layers, or faces.";
+    const SUMMARY: &'static str = "Finds the open map's objects as TrenchBroom's search does, by \
+        text or by a query in its query language. Text is found in names, classnames, keys, \
+        values, textures, smart tags and layer and group names, ignoring case. A query finds \
+        entities, groups, brushes, the contents of layers, or faces.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = MapSearchParams;
     type Output = MapFound;

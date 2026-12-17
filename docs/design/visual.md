@@ -82,10 +82,13 @@ QuakeC is coloured by syntax category ([`tokens.toml`](tokens.toml) `[syntax]`):
 
 ### Lines
 
-`border` (`#33302D` / `#E0DCD5`) divides panels and outlines cards; `border.strong` (`#423F3B` /
-`#CFC9C0`) outlines secondary buttons and key caps; `border.window` (`#3A3734` / `#D6D1C9`) outlines
-the docked engine window and the main window where the OS draws none; `border.warn` (`#5A4A2A` /
-`#E3CC94`) outlines the pressed Paused button.
+The border colours:
+
+- `border` (`#33302D` / `#E0DCD5`) divides panels and outlines cards.
+- `border.strong` (`#423F3B` / `#CFC9C0`) outlines secondary buttons and key caps.
+- `border.window` (`#3A3734` / `#D6D1C9`) outlines the docked engine window, and the main window
+  where the OS draws none.
+- `border.warn` (`#5A4A2A` / `#E3CC94`) outlines the pressed Paused button.
 
 ### Contrast
 
@@ -95,11 +98,11 @@ step of `cargo xtask ci` and fails on any pair below 4.5:1, on a rule that asks 
 colour token that is in no rule, and on a theme missing a token. Its output gives the lowest ratio
 of each rule; at the time of writing the lowest pair is 4.53:1 in both themes.
 
-The app follows the system's appearance, light or dark, and on macOS its Increase contrast
-setting (P7-12): then it draws with `[color.dark_contrast]` or `[color.light_contrast]`, each
-colour of the standard theme moved toward white or black until every listed pair reaches
-`[increased].min`, 7:1 (WCAG AAA), with borders strong enough to see. `cargo xtask contrast` holds
-those two themes to that floor.
+The app follows the system's appearance, light or dark, and on macOS its Increase contrast setting
+(P7-12). With that setting on, the app draws with `[color.dark_contrast]` or
+`[color.light_contrast]`. Each colour of the standard theme is moved toward white or black until
+every listed pair reaches `[increased].min`, 7:1 (WCAG AAA). The borders are then strong enough to
+see. `cargo xtask contrast` holds those two themes to that floor.
 
 Rules the UI layer follows so that only checked pairs are drawn:
 
@@ -153,11 +156,11 @@ added.
 
 ## Motion
 
-Short and functional: 100 ms for hover and press feedback, 160 ms ease-out for popovers, panels
-and the inline-edit diff. Nothing animates on its own while the game runs, and every duration is
-zero when the OS asks for reduced motion: on macOS, with Reduce motion on, egui's animation time
-and scroll animation are zero (`theme::Motion::apply`), read from `NSWorkspace` when the window
-gains focus (`display.rs`).
+Short and functional: 100 ms for hover and press feedback, 160 ms ease-out for popovers, panels and
+the inline-edit diff. Nothing animates on its own while the game runs, and every duration is zero
+when the OS asks for reduced motion. On macOS, with Reduce motion on, egui's animation time and
+scroll animation are zero (`theme::Motion::apply`). The setting is read from `NSWorkspace` when the
+window gains focus (`display.rs`).
 
 ## Window chrome
 

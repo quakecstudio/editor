@@ -53,19 +53,20 @@ WAD2 or WAD3, as this section says. Integers are little-endian, read through `Li
 - **WAD3-2.2** Each name is cleaned in place, `W_CleanupName (info->name, info->name);`: the
   bytes up to the first NUL, at most 16, with `A` to `Z` lowered, and the rest NUL, as
   WAD-2.5 says.
-- **WAD3-2.3** Each entry is then made to fit the file, in this order: when it runs past the
-  file but its `disksize` would not, `if (info->filepos + info->size > fh->length &&
-  !(info->filepos + disksize > fh->length)) info->size = disksize;`. Then, when it still
-  starts before the file or runs past it, `if (info->filepos < 0 || info->size < 0 ||
-  info->filepos + info->size > fh->length)`: one that starts past the file or has a negative
-  size gets `info->filepos = 0; info->size = q_max (0, info->size - info->filepos);`, which,
-  the offset being 0 by then, is its size or 0; any other gets
-  `info->size = q_max (0, info->size - info->filepos);`, its size less its offset. QS adds in
-  `int` and `long`; `qs-wad` adds in 64 bits, so no sum overflows. `MapWad::entries` gives the
-  fixed entries.
-- **WAD3-2.4** `FS_fread` reads only to the end of the file, so a directory that runs past it
-  leaves the rest of the `malloc`ed array unread, which is undefined; this spec fixes the
-  answer: only the entries the file holds whole are entries.
+- **WAD3-2.3** Each entry is then made to fit the file, in this order: when it runs past the file
+  but its `disksize` would not, `if (info->filepos + info->size > fh->length && !(info->filepos +
+  disksize > fh->length)) info->size = disksize;`. Then the entry is fixed when it still starts
+  before the file or runs past it, `if (info->filepos < 0 || info->size < 0 || info->filepos +
+  info->size > fh->length)`:
+  - One that starts past the file or has a negative size gets `info->filepos = 0; info->size = q_max
+    (0, info->size - info->filepos);`. The offset is 0 by then, so this is its size or 0.
+  - Any other gets `info->size = q_max (0, info->size - info->filepos);`, its size less its offset.
+
+  QS adds in `int` and `long`; `qs-wad` adds in 64 bits, so no sum overflows. `MapWad::entries`
+  gives the fixed entries.
+- **WAD3-2.4** `FS_fread` reads only to the end of the file. So a directory that runs past it leaves
+  the rest of the `malloc`ed array unread, which is undefined. This spec fixes the answer: only the
+  entries the file holds whole are entries.
 
 ## WAD3-3 Reading a texture
 
@@ -93,14 +94,14 @@ WAD2 or WAD3, as this section says. Integers are little-endian, read through `Li
   pixels. A count the file does not hold leaves `colors` unread, which is undefined; this spec
   fixes the answer: 0 colours. A product of `width * height` that does not fit an `int` is
   undefined; this spec fixes the answer: no texture.
-- **WAD3-3.4** When the texture runs past the lump, `if (lump_bytes > info->size)` with
-  `lump_bytes` the mip levels and palette (or the pixels alone without a palette), it is cut
-  against the lump's size, counted from the lump's start: `lump_bytes = info->size;`,
-  `palette = q_min(palette, q_max(0, lump_bytes - pixels / 64 * 85));` and
-  `pixels = q_min(pixels, lump_bytes);`. The pixels and the palette are then read with
-  `FS_fseek` and `FS_fread`, which stop at the end of the file, not of the lump: what lies
-  between the lump's end and the file's is read too, and what is past the file is not, the
-  hunk keeping zeros there. `WadTexture::pixels` and `WadTexture::palette` are the bytes read.
+- **WAD3-3.4** When the texture runs past the lump, `if (lump_bytes > info->size)` with `lump_bytes`
+  the mip levels and palette (or the pixels alone without a palette), it is cut against the lump's
+  size, counted from the lump's start: `lump_bytes = info->size;`, `palette = q_min(palette,
+  q_max(0, lump_bytes - pixels / 64 * 85));` and `pixels = q_min(pixels, lump_bytes);`. The pixels
+  and the palette are then read with `FS_fseek` and `FS_fread`, which stop at the end of the file,
+  not of the lump. So what lies between the lump's end and the file's is read too. What is past the
+  file is not read, and the hunk keeps zeros there. `WadTexture::pixels` and `WadTexture::palette`
+  are the bytes read.
 - **WAD3-3.5** An entry whose `filepos` is negative after WAD3-2.3 makes `FS_fseek` fail
   (`if (offset < 0)` returns -1), so QS reads the header from wherever the file was left; and a
   header the file does not hold whole is read in part. This spec fixes the answer for both: no
@@ -117,33 +118,39 @@ WAD2 or WAD3, as this section says. Integers are little-endian, read through `Li
 
 ### Behaviour
 
-- **WAD3-4.1** `Mod_LoadTextures` loads the WADs once, `wads = Mod_LoadWadFiles (loadmodel);`,
-  and only when `external_textures` is set (its default is `"1"`) and the model is the world
-  (`if (strcmp (mod->name, sv.modelname)) return NULL;`). `Mod_LoadWadFiles` reads the entity
-  text, which `Mod_LoadBrushModel` loads before the textures (and which a `.ent` file can
-  replace, BSP-19), token by token with `COM_Parse`: whitespace (any byte up to `' '`, and,
-  `char` being signed, any byte of 0x80 or more) and `//` and `/* */` comments are skipped,
-  a quoted string is one token, and `{ } ( ) ' :` are tokens of their own. The first token
-  must be `{`; then each key loses a leading `_` and its trailing spaces, and the first key
-  that is then `wad` gives its value as the list (`if (!strcmp ("wad", key)) return
+- **WAD3-4.1** `Mod_LoadTextures` loads the WADs once, `wads = Mod_LoadWadFiles (loadmodel);`, and
+  only when `external_textures` is set (its default is `"1"`) and the model is the world (`if
+  (strcmp (mod->name, sv.modelname)) return NULL;`). `Mod_LoadWadFiles` reads the entity text, which
+  `Mod_LoadBrushModel` loads before the textures (and which a `.ent` file can replace, BSP-19). It
+  reads it token by token with `COM_Parse`:
+  - Whitespace and `//` and `/* */` comments are skipped. Whitespace is any byte up to `' '` and,
+    `char` being signed, any byte of 0x80 or more.
+  - A quoted string is one token.
+  - `{ } ( ) ' :` are tokens of their own.
+
+  The first token must be `{`; then each key loses a leading `_` and its trailing spaces, and the
+  first key that is then `wad` gives its value as the list (`if (!strcmp ("wad", key)) return
   W_LoadWadList (value);`). Text that ends first, or a world with no such key, gives none.
   `qs_bsp::wads::wad_key`.
-- **WAD3-4.2** `W_LoadWadList` splits the value at `;` and, for each name, stopping at an
-  empty one (`for (name = newnames; name && *name;)`), takes its base, `COM_FileBase`: the
-  bytes between the last `/` or `\` and the last `.`, or `?model?` when that is shorter than
-  2 bytes; adds `.wad` unless that base already ends in it,
-  `if (strcmp(COM_FileGetExtension(path), extension + 1) != 0)` in `COM_AddExtension`, where
-  `COM_FileGetExtension` is the text after the last `.` that is not the last byte; and opens that file through the search path, else the same name under
-  `gfx/` (`memcpy (filename, "gfx/", 4);`), each within `MAX_QPATH`. A file that does not open
-  or is not used (WAD3-1) is skipped. Each WAD it uses goes to the front of the list
-  (`wad->next = wads; wads = wad;`), so `W_GetLumpinfoList` searches the last one named first.
-  `qs_bsp::wads::wad_files` gives the two names for each, in the value's order.
+- **WAD3-4.2** `W_LoadWadList` splits the value at `;`. It does this for each name, stopping at an
+  empty one (`for (name = newnames; name && *name;)`):
+  - It takes the name's base, `COM_FileBase`: the bytes between the last `/` or `\` and the last
+    `.`, or `?model?` when that is shorter than 2 bytes.
+  - It adds `.wad` unless that base already ends in it, `if (strcmp(COM_FileGetExtension(path),
+    extension + 1) != 0)` in `COM_AddExtension`. `COM_FileGetExtension` is the text after the last
+    `.` that is not the last byte.
+  - It opens that file through the search path, else the same name under `gfx/` (`memcpy (filename,
+    "gfx/", 4);`), each within `MAX_QPATH`.
+
+  A file that does not open or is not used (WAD3-1) is skipped. Each WAD it uses goes to the front
+  of the list (`wad->next = wads; wads = wad;`), so `W_GetLumpinfoList` searches the last one named
+  first. `qs_bsp::wads::wad_files` gives the two names for each, in the value's order.
 - **WAD3-4.3** For each texture whose first offset is 0 (`from_wad = mt->offsets[0] == 0;`),
-  `Mod_LoadTextures` asks `Mod_LoadWadTexture` (WAD3-3) and, when a WAD has it, uses its
-  pixels, palette, name and size in place of the BSP's (`goto _load_texture;`), for any BSP
-  version; the sky test then reads the WAD texture's name (BSP-22.4). When no WAD has it, the
-  BSP's own is used (BSP-22.5). `Bsp::read_with_wads` takes the opened WADs in the value's
-  order and does this with `BspLoader::FitzQuake`; id's loaders read no WAD.
+  `Mod_LoadTextures` asks `Mod_LoadWadTexture` (WAD3-3). When a WAD has it, its pixels, palette,
+  name and size are used in place of the BSP's (`goto _load_texture;`), for any BSP version. The sky
+  test then reads the WAD texture's name (BSP-22.4). When no WAD has it, the BSP's own is used
+  (BSP-22.5). `Bsp::read_with_wads` takes the opened WADs in the value's order and does this with
+  `BspLoader::FitzQuake`; id's loaders read no WAD.
 
 ### Constants
 

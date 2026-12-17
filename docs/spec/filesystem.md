@@ -3,14 +3,13 @@
 Prefix: `FS` (registered in [`README.md`](README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes how the engine turns a base directory and command-line options into a search
-path of directories and PAK archives, and how it finds a file on that path, as implemented
-by `WinQuake/common.c` in [id-Software/Quake](https://github.com/id-Software/Quake) at
-commit `bf4ac424ce754894ac8f1dae6a3981954bc9852d`, with the 2021 rerelease's layout in
-FS-5, and how QuakeC Studio recognises an install and its files in FS-6. The archive
-format is [`pak.md`](pak.md). FS-1 to FS-5 are implemented by `crates/qs-vfs`
-([#42](https://github.com/quakecstudio/editor/issues/42)); FS-6 by `crates/qs-install`
-([#43](https://github.com/quakecstudio/editor/issues/43)).
+Describes how the engine turns a base directory and command-line options into a search path of
+directories and PAK archives, and how it finds a file on that path. It is as implemented by
+`WinQuake/common.c` in [id-Software/Quake](https://github.com/id-Software/Quake) at commit
+`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. FS-5 has the 2021 rerelease's layout, and FS-6 how
+QuakeC Studio recognises an install and its files. The archive format is [`pak.md`](pak.md). FS-1 to
+FS-5 are implemented by `crates/qs-vfs` ([#42](https://github.com/quakecstudio/editor/issues/42));
+FS-6 by `crates/qs-install` ([#43](https://github.com/quakecstudio/editor/issues/43)).
 
 Paths below are written with `/`, which is what the engine's `sprintf` calls insert.
 
@@ -36,11 +35,11 @@ directory added later comes before everything added earlier.
 - **FS-1.3** If the base directory ends with `/` or `\`, exactly one such character is
   removed; any others stay. `-basedir ..//base//` gives the game directory
   `..//base//id1`. An empty base directory stays empty, giving `/id1`.
-- **FS-1.4** Adding a game directory `D` puts `D` at the head of the search path, then
-  for N = 0, 1, 2, ... puts the archive `D/pakN.pak` (N in decimal, no padding) at the
-  head, stopping at the first N whose file cannot be opened. The result, from the head, is
-  `D/pakK.pak`, ..., `D/pak1.pak`, `D/pak0.pak`, `D`: a game directory's archives are
-  searched before its loose files, and higher-numbered archives before lower ones.
+- **FS-1.4** Adding a game directory `D` puts `D` at the head of the search path. Then for N = 0, 1,
+  2, ... it puts the archive `D/pakN.pak` (N in decimal, no padding) at the head. It stops at the
+  first N whose file cannot be opened. The result, from the head, is `D/pakK.pak`, ...,
+  `D/pak1.pak`, `D/pak0.pak`, `D`: a game directory's archives are searched before its loose files,
+  and higher-numbered archives before lower ones.
 - **FS-1.5** The archive scan stops at the first missing number: with `pak0.pak` and
   `pak2.pak` but no `pak1.pak`, `pak2.pak` is never loaded. With no `pak0.pak` the game
   directory has only its loose files. A missing archive is not an error, and neither is a
@@ -61,20 +60,20 @@ directory added later comes before everything added earlier.
   name, exactly and case-sensitively (`Q_strcmp`), and the first occurrence wins, except
   `-game`'s (FS-1.11). An option that takes a value (`-basedir`, `-game`, `-cachedir`) is
   ignored when it is the last argument.
-- **FS-1.11** Every `-game <value>` after the first adds `<base>/<value>` too, in the order
-  of the command line, each in front of the ones before: `-game mg3 -game mymod` searches
-  `mymod`, then `mg3`, then `id1`. This is a deliberate divergence from id's engine, which
-  reads the first `-game` alone: it is Ironwail's `COM_InitFilesystem`, "`for(i = 0;;) { i =
-  COM_CheckParmNext (i, "-game"); if (!i || i >= com_argc-1) break; ... COM_AddGameDirectory
-  (p); }`" (`Quake/common.c`,
-  andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`), and it is how a mod
-  built on an add-on of the game is played over that add-on's files (PRJ-2.13). A command
-  line with one `-game` reads as id's does. A `-game` that is the last argument adds nothing,
-  as "`i >= com_argc-1`" stops there. Ironwail's loop also stops the engine for a value that
-  is not one directory name ("`gamedir should be a single directory name, not a path`") and
-  for one that names no directory ("`No such game directory`"); neither check is made here,
-  where every value is added as id adds the first (FS-1.5, FS-1.8). The preview host checks
-  the name on its own command line (ADR-0008).
+- **FS-1.11** Every `-game <value>` after the first adds `<base>/<value>` too, in the order of the
+  command line, each in front of the ones before: `-game mg3 -game mymod` searches `mymod`, then
+  `mg3`, then `id1`. This is a deliberate divergence from id's engine, which reads the first `-game`
+  alone. It is Ironwail's `COM_InitFilesystem`, "`for(i = 0;;) { i = COM_CheckParmNext (i, "-game");
+  if (!i || i >= com_argc-1) break; ... COM_AddGameDirectory (p); }`" (`Quake/common.c`,
+  andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`). It is how a mod built on an
+  add-on of the game is played over that add-on's files (PRJ-2.13). A command line with one `-game`
+  reads as id's does. A `-game` that is the last argument adds nothing, as "`i >= com_argc-1`" stops
+  there. Ironwail's loop also stops the engine for two kinds of value:
+  - one that is not one directory name ("`gamedir should be a single directory name, not a path`");
+  - one that names no directory ("`No such game directory`").
+
+  Neither check is made here, where every value is added as id adds the first (FS-1.5, FS-1.8). The
+  preview host checks the name on its own command line (ADR-0008).
 - **FS-1.12** The game directory the engine writes to (`com_gamedir`, used by
   `COM_WriteFile`) is the last directory FS-1.7 and FS-1.11 add.
 - **FS-1.13** The game's names are those of the directories FS-1.7 and FS-1.11 add after
@@ -95,12 +94,12 @@ directory added later comes before everything added earlier.
 
 ### Test vectors
 
-Checked on 2026-10-16 against id's code: `COM_CheckParm`, `COM_FileExtension` and the
-whole "QUAKE FILESYSTEM" block of `common.c` (`COM_FindFile`, `COM_LoadFile`,
-`COM_LoadPackFile`, `COM_AddGameDirectory`, `COM_InitFilesystem` and their data), copied
-unchanged from the pinned commit and built with the system C compiler with `Sys_File*` on
-`stdio`, `Hunk_Alloc` on `calloc`, `host_parms.basedir` = `.` and no cache directory. The
-tree, built by a script under the base directory:
+Checked on 2026-10-16 against id's code: `COM_CheckParm`, `COM_FileExtension` and the whole "QUAKE
+FILESYSTEM" block of `common.c` (`COM_FindFile`, `COM_LoadFile`, `COM_LoadPackFile`,
+`COM_AddGameDirectory`, `COM_InitFilesystem` and their data) were copied unchanged from the pinned
+commit. They were built with the system C compiler, with `Sys_File*` on `stdio`, `Hunk_Alloc` on
+`calloc`, `host_parms.basedir` = `.` and no cache directory. The tree, built by a script under the
+base directory:
 
 | Path | Contents |
 | --- | --- |
@@ -143,12 +142,11 @@ tree, built by a script under the base directory:
   directories.
 - **FS-2.4** With `-proghack`, a lookup of exactly `progs.dat` starts at the second
   element of the search path instead of the first. No other name is affected.
-- **FS-2.5** QuakeC Studio does not implement `-cachedir` (a deliberate divergence). In
-  id's engine it copies loose files from the search path into a local cache directory and
-  reads the copy; it is off unless asked for on every platform (`sys_win.c` sets
-  `parms.cachedir = NULL`, and `sys_linux.c` has "caching is disabled by default, use
-  -cachedir to enable"), and it exists to speed up installs on network drives, which is
-  not a property of game data.
+- **FS-2.5** QuakeC Studio does not implement `-cachedir` (a deliberate divergence). In id's engine
+  it copies loose files from the search path into a local cache directory and reads the copy. It is
+  off unless asked for on every platform (`sys_win.c` sets `parms.cachedir = NULL`, and
+  `sys_linux.c` has "caching is disabled by default, use -cachedir to enable"). It exists to speed
+  up installs on network drives, which is not a property of game data.
 
 ### Test vectors
 
@@ -191,12 +189,12 @@ open it for reading".
 - **FS-3.6** A found file's size is the entry's `filelen` for an archive, or the file's
   length for a directory. `COM_LoadFile` returns its bytes followed by one NUL byte that is
   not counted in the size, so text files can be parsed as C strings.
-- **FS-3.7** Names in directory elements, the archive names of FS-1.4 and the game
-  directory names of FS-1.7 are matched ASCII case-insensitively on every OS. id's code
-  leaves this to the host filesystem, so the answer differs by platform; this spec fixes
-  the answer of the DOS and Windows reference builds, whose filesystems ignore case, so
-  that an install copied from a CD (`ID1/PAK0.PAK`) or a mod made on Windows behaves the
-  same on macOS and Linux. Archive entries stay case-sensitive (PAK-3.1).
+- **FS-3.7** Names in directory elements, the archive names of FS-1.4 and the game directory names
+  of FS-1.7 are matched ASCII case-insensitively on every OS. id's code leaves this to the host
+  filesystem, so the answer differs by platform. This spec fixes the answer of the DOS and Windows
+  reference builds, whose filesystems ignore case. So an install copied from a CD (`ID1/PAK0.PAK`)
+  or a mod made on Windows behaves the same on macOS and Linux. Archive entries stay case-sensitive
+  (PAK-3.1).
 - **FS-3.8** A name that is absolute (starts with `/` or `\`, or a drive letter and `:`),
   or that has a `..` path component, never matches a directory element (a deliberate
   divergence). id's code joins it unchanged, so it can read files outside the game
@@ -211,11 +209,11 @@ open it for reading".
   `findhandle` uses slots 1 to 9; every loaded archive holds one for the whole session, and
   running out is the fatal error `out of handles`. That is a limit of one host's file
   layer, not of the format.
-- **FS-3.11** A symbolic link, or a Windows junction, to a directory is a directory to every
-  lookup: a game directory, an archive's folder or a loose file's path may pass through
-  one, as the host follows it when id's engine opens the joined path (FS-3.3). A listing of
-  a directory element's files does not descend into one, so a link loop cannot hang it; a
-  link to a file is a file.
+- **FS-3.11** A symbolic link, or a Windows junction, to a directory is a directory to every lookup.
+  A game directory, an archive's folder or a loose file's path may pass through one. The host
+  follows it in the same way when id's engine opens the joined path (FS-3.3). A listing of a
+  directory element's files does not descend into one, so a link loop cannot hang it; a link to a
+  file is a file.
 
 ### Constants
 
@@ -251,12 +249,12 @@ restricted by FS-3.4.
 
 - **FS-4.1** Once the search path is built, the engine looks up `gfx/pop.lmp` by FS-3,
   with the shareware restriction of FS-3.4 off, so a loose `id1/gfx/pop.lmp` counts.
-- **FS-4.2** If `gfx/pop.lmp` is not found, the game is shareware. If it is found, its
-  first 256 bytes, read as 128 big-endian 16-bit values, must equal the 128 values of the
-  `pop` table in `common.c`; if they do, the game is registered, and if they do not, the
-  engine stops with the fatal error `Corrupted data file.`. A `gfx/pop.lmp` shorter than
-  256 bytes is the same error: id's code compares whatever the short read left in its
-  uninitialised buffer, which is undefined, and this spec fixes the answer as the mismatch.
+- **FS-4.2** If `gfx/pop.lmp` is not found, the game is shareware. If it is found, its first 256
+  bytes, read as 128 big-endian 16-bit values, must equal the 128 values of the `pop` table in
+  `common.c`. If they do, the game is registered. If they do not, the engine stops with the fatal
+  error `Corrupted data file.`. A `gfx/pop.lmp` shorter than 256 bytes is the same error: id's code
+  compares whatever the short read left in its uninitialised buffer, which is undefined, and this
+  spec fixes the answer as the mismatch.
 - **FS-4.3** A shareware game that is marked as modified (by PAK-4.2, `-game` or `-path`)
   stops with the fatal error `You must have the registered version to use modified games`.
 - **FS-4.4** After the check, FS-3.4 applies to every lookup in a shareware game and to
@@ -312,42 +310,50 @@ layout below is from these pages, read on 2026-10-16:
   the rerelease also treats folders in `%userprofile%\saved games\Nightdive Studios\Quake\`
   as game directories.
 
-The real-install runs of P1-30 ([#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6222650777),
-macOS, Justin's GOG Quake Enhanced, from main at `5dbf5a3` on 2026-10-16) confirm this layout:
-the rerelease is the install folder itself, its `id1` holds `pak0.pak` (1282 entries) and no
-`pak1.pak`, `-game hipnotic`, `rogue`, `dopa` and `mg1` each load over it, and `QuakeEX.kpf`
-is in the base directory. Steam's `rerelease` folder and runs on Windows and Linux were not
-checked.
+The real-install runs of P1-30
+([#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6222650777), macOS, Justin's
+GOG Quake Enhanced, from main at `5dbf5a3` on 2026-10-16) confirm this layout:
+
+- The rerelease is the install folder itself.
+- Its `id1` holds `pak0.pak` (1282 entries) and no `pak1.pak`.
+- `-game hipnotic`, `rogue`, `dopa` and `mg1` each load over it.
+- `QuakeEX.kpf` is in the base directory.
+
+Steam's `rerelease` folder and runs on Windows and Linux were not checked.
 
 ### Behaviour
 
 - **FS-5.1** A rerelease install is a base directory of its own: on Steam it is the
   `rerelease` folder inside the original install, and elsewhere (GOG's Quake Enhanced, Epic,
   Game Pass) it is the game's install folder. Its `id1` holds `pak0.pak` and no `pak1.pak`.
-- **FS-5.2** The rerelease's game directories (`id1`, `hipnotic`, `rogue`, `dopa`, `mg1`
-  and any others it ships) are searched by FS-1 and FS-3 unchanged, with the rerelease
-  folder as the base directory and the expansion chosen by `-game`, as QuakeSpasm and
-  vkQuake run them.
+- **FS-5.2** The rerelease's game directories (`id1`, `hipnotic`, `rogue`, `dopa`, `mg1` and any
+  others it ships) are searched by FS-1 and FS-3 unchanged. The rerelease folder is the base
+  directory and `-game` chooses the expansion, as QuakeSpasm and vkQuake run them.
 - **FS-5.3** `QuakeEX.kpf` in the rerelease base directory is a zip archive (it holds the
   localization strings, such as `localization/loc_english.txt`, that the rerelease's
   progs and maps refer to). It is not an element of the search path: FS-3 never finds a
   file inside it.
-- **FS-5.5** A member of `QuakeEX.kpf` is read as QuakeSpasm's miniz reads it
-  (`mz_zip_reader_init`, `mz_zip_reader_extract_file_to_heap` with flags 0, PKWARE APPNOTE
-  6.3.3): the end of central directory record is found in the file's last 22 bytes plus its
-  comment, at most 65535, a file shorter than the record being no zip; an archive on another
-  disk than 0, unless both disk numbers are 1, or with entries on other disks is refused
-  (`MZ_ZIP_UNSUPPORTED_MULTIDISK`), as is one whose central directory is smaller than its
-  records; the central directory lists each member's name, flags, method, CRC-32, sizes and
-  local header offset; a member is found by its exact name, else the first whose name matches
-  ignoring ASCII case (`MZ_TOLOWER`, no `MZ_ZIP_FLAG_CASE_SENSITIVE`). A member of no
-  compressed bytes is empty, before any other check ("A directory or zero length file"); an
-  encrypted (flag bit 0 or 6) or patch (bit 5) member is refused; otherwise it is read past
-  its local header, stored (method 0) or deflated (8), to its stated size, and its bytes must
-  have its stated CRC-32 (`MZ_ZIP_CRC_CHECK_FAILED`). A zip64 archive or member, another
-  method, a central directory outside the file or ending early, a bad local header, or a
-  member shorter than its compressed size or inflating to another size is an error. QuakeC
-  Studio's reader is `qs_vfs::zip`, which the corpus tooling's zip downloads share.
+- **FS-5.5** A member of `QuakeEX.kpf` is read as QuakeSpasm's miniz reads it (`mz_zip_reader_init`,
+  `mz_zip_reader_extract_file_to_heap` with flags 0, PKWARE APPNOTE 6.3.3):
+  - The end of central directory record is found in the file's last 22 bytes plus its comment, at
+    most 65535. A file shorter than the record is no zip.
+  - An archive on another disk than 0, unless both disk numbers are 1, or with entries on other
+    disks is refused (`MZ_ZIP_UNSUPPORTED_MULTIDISK`). So is one whose central directory is smaller
+    than its records.
+  - The central directory lists each member's name, flags, method, CRC-32, sizes and local header
+    offset.
+  - A member is found by its exact name, else the first whose name matches ignoring ASCII case
+    (`MZ_TOLOWER`, no `MZ_ZIP_FLAG_CASE_SENSITIVE`).
+
+  The checks on a member are, in order:
+  - One of no compressed bytes is empty, before any other check ("A directory or zero length file").
+  - An encrypted (flag bit 0 or 6) or patch (bit 5) member is refused.
+  - Otherwise it is read past its local header, stored (method 0) or deflated (8), to its stated
+    size. Its bytes must have its stated CRC-32 (`MZ_ZIP_CRC_CHECK_FAILED`).
+
+  A zip64 archive or member, another method, a central directory outside the file or ending early, a
+  bad local header, or a member shorter than its compressed size or inflating to another size is an
+  error. QuakeC Studio's reader is `qs_vfs::zip`, which the corpus tooling's zip downloads share.
 - **FS-5.4** QuakeC Studio does not model the KEX engine's per-user game directories
   (`Saved Games\Nightdive Studios\Quake`); the rerelease engine is a compile target only
   (ENG-8), and the search path is the one id's engine builds.
@@ -379,14 +385,17 @@ these pages, read on 2026-10-16:
 - innoextract's [manual](https://constexpr.org/innoextract/innoextract.1): "`{app}` is
   expanded to `app`", so an extracted GOG installer has the game in an `app` folder.
 
-The rerelease's archives change with its updates (the two `mg1` rows are two of them), so
-the table cannot list every rerelease file; FS-6.3 makes an unlisted one an ordinary
-result. The P1-30 runs ([#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6222650777),
-macOS, from main at `5dbf5a3` on 2026-10-16) recognised Justin's two GOG installs: the
-innoextract one with the original game in `app`, its `PAK0.PAK` (1.06) and `PAK1.PAK` known
-by checksum and the edition Registered, and the Quake Enhanced folder with the original game
-in `dos`, the rerelease at its root and the editions Registered and Rerelease. Steam's
-layout and runs on Windows and Linux were not checked.
+The rerelease's archives change with its updates (the two `mg1` rows are two of them), so the table
+cannot list every rerelease file; FS-6.3 makes an unlisted one an ordinary result. The P1-30 runs
+([#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6222650777), macOS, from main
+at `5dbf5a3` on 2026-10-16) recognised Justin's two GOG installs:
+
+- The innoextract one has the original game in `app`. Its `PAK0.PAK` (1.06) and `PAK1.PAK` are known
+  by checksum, and the edition is Registered.
+- The Quake Enhanced folder has the original game in `dos` and the rerelease at its root. The
+  editions are Registered and Rerelease.
+
+Steam's layout and runs on Windows and Linux were not checked.
 
 ### Behaviour
 
@@ -405,42 +414,43 @@ layout and runs on Windows and Linux were not checked.
 - **FS-6.2** A file is a known file when its size in bytes and its MD5 checksum (RFC 1321)
   both equal one row of `FS_KNOWN_FILES`. Only a file whose size equals some row's size is
   hashed. Where the file sits does not change what it is.
-- **FS-6.3** A file that matches no row is not an error. If it loads as a PAK archive
-  (PAK-1, PAK-2) it is reported as unrecognised, with its entry count and whether it marks
-  the game as modified (PAK-4.2); if it cannot be opened or does not load, it is reported
-  as unusable, with the error.
-- **FS-6.4** An install holds the registered game when its original base's `id1/pak1.pak`
-  is the known registered `pak1.pak`; the shareware game when its original base has no
-  `id1/pak1.pak` and its `id1/pak0.pak` is a known original `pak0.pak`; and the rerelease
-  when its rerelease base's `id1/pak0.pak` is known or unrecognised, not unusable.
+- **FS-6.3** A file that matches no row is not an error. If it loads as a PAK archive (PAK-1, PAK-2)
+  it is reported as unrecognised, with its entry count and whether it marks the game as modified
+  (PAK-4.2). If it cannot be opened or does not load, it is reported as unusable, with the error.
+- **FS-6.4** An install holds:
+  - the registered game, when its original base's `id1/pak1.pak` is the known registered `pak1.pak`;
+  - the shareware game, when its original base has no `id1/pak1.pak` and its `id1/pak0.pak` is a
+    known original `pak0.pak`;
+  - the rerelease, when its rerelease base's `id1/pak0.pak` is known or unrecognised, not unusable.
 - **FS-6.5** An install whose original base has no `id1/pak1.pak` reports `id1/pak1.pak`
   as missing. An install with a rerelease and no original base reports the original game's
   `id1/pak0.pak` and `id1/pak1.pak` as missing, since the rerelease's `id1` holds only its
   own `pak0.pak` (FS-5.1); this is what the Epic Games Store and Game Pass sell.
-- **FS-6.6** A rerelease base directory (one that holds `QuakeEX.kpf`) whose `dos` folder,
-  matched as FS-3.7 matches names, is a base directory has that folder as the original game
-  of the same install, with its own `id1` and game directories by FS-6.1. GOG's Quake
-  Enhanced (product `1739637082`) installs this way: the rerelease at the top, beside
-  `goggame-1739637082.info`, `QuakeEX.kpf`, `id1`, `hipnotic`, `rogue`, `dopa`, `mg1`, `mg3`
-  and `ctf`, and the original DOS game in `dos`, with `dos/id1/PAK0.PAK` of 18,689,235 bytes
-  and `dos/id1/PAK1.PAK` of 34,257,856 bytes (the 1.06 `pak0.pak` and the registered
-  `pak1.pak` of `FS_KNOWN_FILES`), `dos/hipnotic/pak0.pak` and `dos/rogue/pak0.pak`. No
-  published source gives this layout; it was read from Justin's GOG install on 2026-10-16,
+- **FS-6.6** A rerelease base directory (one that holds `QuakeEX.kpf`) whose `dos` folder, matched
+  as FS-3.7 matches names, is a base directory has that folder as the original game of the same
+  install, with its own `id1` and game directories by FS-6.1. GOG's Quake Enhanced (product
+  `1739637082`) installs this way:
+  - The rerelease is at the top, beside `goggame-1739637082.info`: `QuakeEX.kpf`, `id1`, `hipnotic`,
+    `rogue`, `dopa`, `mg1`, `mg3` and `ctf`.
+  - The original DOS game is in `dos`. `dos/id1/PAK0.PAK` is 18,689,235 bytes and `dos/id1/PAK1.PAK`
+    is 34,257,856 bytes (the 1.06 `pak0.pak` and the registered `pak1.pak` of `FS_KNOWN_FILES`).
+    Beside them are `dos/hipnotic/pak0.pak` and `dos/rogue/pak0.pak`.
+
+  No published source gives this layout; it was read from Justin's GOG install on 2026-10-16,
   [#277](https://github.com/quakecstudio/editor/issues/277#issuecomment-6221264809).
-- **FS-6.7** A folder the user chooses that FS-6.1 does not accept, and that holds
-  what makes a game directory (FS-6.1), is taken as one, and the folder
-  above it is examined in its place by FS-6.1: choosing `id1`, or a mission pack's folder,
-  finds the install it belongs to. The folder above is found with links resolved. When it
-  is named `rerelease` (matched as FS-3.7 matches names) and the folder above that is
-  accepted by FS-6.1, that folder is the install, so the `id1` of a Steam install's
-  `rerelease` finds the original game too (FS-5.1). No other folder is looked at, and only
-  such a folder is looked above. This is this project's own rule; id's engine is given its base
-  directory and never asked to find one. It was added on 2026-11-20 because the system's
-  folder dialog opens where the last one was left, which after a project is made beside the
+- **FS-6.7** The user may choose a folder that FS-6.1 does not accept but that holds what makes a
+  game directory (FS-6.1). It is taken as a game directory, and the folder above it is examined in
+  its place by FS-6.1. So choosing `id1`, or a mission pack's folder, finds the install it belongs
+  to. The folder above is found with links resolved. When it is named `rerelease` (matched as FS-3.7
+  matches names) and the folder above that is accepted by FS-6.1, that folder is the install, so the
+  `id1` of a Steam install's `rerelease` finds the original game too (FS-5.1). No other folder is
+  looked at, and only such a folder is looked above. This is this project's own rule; id's engine is
+  given its base directory and never asked to find one. It was added on 2026-11-20 because the
+  system's folder dialog opens where the last one was left, which after a project is made beside the
   game is often inside `id1`.
 - **FS-6.8** An add-on a project names (PRJ-2.14) is the base's game directory of that name, matched
-  as FS-3.7 matches it. One of the add-ons published in a `pak0.pak`, `hipnotic`, `rogue`, `dopa`,
-  `mg1`, `mg3`, `ctf` and `q64`, is found only with its `pak0.pak`: a folder of that name with loose
+  as FS-3.7 matches it. One of the add-ons published in a `pak0.pak` (`hipnotic`, `rogue`, `dopa`,
+  `mg1`, `mg3`, `ctf` and `q64`) is found only with its `pak0.pak`. A folder of that name with loose
   files alone (FS-6.1) holds what some mod left there, not the add-on. This is this project's own
   rule.
 

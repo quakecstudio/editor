@@ -54,7 +54,12 @@ Yes, the Quake engine is open source: John Carmack released it on December 21, 1
 
 1. **Port from the real thing.** We port id's formats, VM and tools to Rust with the C open beside us. Ported files keep id's copyright notice and cite the file and function they came from, and the behaviour is written up in `docs/spec/` so tests can cite it and agents have it as context.
 2. **Differential testing against the original.** We build id's original VM and qcc from source as test oracles (in `oracles/`, CI only) and compare results instruction by instruction on the same progs.dat. A port is only done when it matches.
-3. **Preview host: our own engine.** The engine is ported from id's source to Rust like the foundations, renders through wgpu and runs our own VM crates ([ADR-0004](../adr/0004-preview-host-base.md)). It runs as a separate program beside the IDE and talks to it over a local socket, and it is the only engine the IDE runs ([ADR-0005](../adr/0005-default-preview-target.md)). id's own engine, built from the pinned source as an oracle in CI only, is what its behaviour is compared against.
+3. **Preview host: our own engine.** The engine is ported from id's source to Rust like the
+   foundations, renders through wgpu and runs our own VM crates
+   ([ADR-0004](../adr/0004-preview-host-base.md)). It runs as a separate program beside the IDE and
+   talks to it over a local socket. It is the only engine the IDE runs
+   ([ADR-0005](../adr/0005-default-preview-target.md)). Its behaviour is compared against id's own
+   engine, built from the pinned source as an oracle in CI only.
 
 A permissive core behind a clean room was considered and rejected: it needed separate spec authors and implementers and a legal review of the process boundary, for a benefit (closed forks) the project does not need. Every package ships the GPL-3.0 text, notices and a corresponding-source link; a license compliance review comes before the first public release.
 
@@ -69,7 +74,13 @@ Yes, Quake runs natively on Apple silicon Macs, but only through community sourc
 | FTEQW | Unverified on Apple silicon | Yes | Yes | None: an engine players use |
 | KEX rerelease | None (CrossOver only) | Yes | No | Compile target only |
 
-Steam and GOG both sell Quake as a Windows-only game, but its `id1` and `rerelease` data folders work with the native Mac ports. On a Mac there is usually no store install to find: players download the Steam files with `steamcmd` (forcing the Windows platform) or extract the GOG installer with `innoextract`, and Epic and Game Pass sell only the rerelease, without the original game's `pak1.pak`. The IDE detects Steam and GOG installs on Windows and Linux, recognises the steamcmd and innoextract layouts on macOS, accepts any folder that contains `id1/pak0.pak`, and walks the player through it on first run. Game data is always read where it is, never copied.
+Steam and GOG both sell Quake as a Windows-only game, but its `id1` and `rerelease` data folders
+work with the native Mac ports. On a Mac there is usually no store install to find. Players download
+the Steam files with `steamcmd` (forcing the Windows platform) or extract the GOG installer with
+`innoextract`. Epic and Game Pass sell only the rerelease, without the original game's `pak1.pak`.
+The IDE detects Steam and GOG installs on Windows and Linux, recognises the steamcmd and innoextract
+layouts on macOS, accepts any folder that contains `id1/pak0.pak`, and walks the player through it
+on first run. Game data is always read where it is, never copied.
 
 The IDE launches none of these: live preview always runs our own engine, the preview host (see Engine bridge), the same on every OS. The IDE itself targets macOS on Apple silicon (arm64), Windows x64/arm64 and Linux x86\_64/aarch64 from one codebase.
 
@@ -181,7 +192,17 @@ Live preview means save, compile, reload, and see it in the running game in abou
 
 **The preview host** is our own engine, written in Rust from id's GPL source ([ADR-0004](../adr/0004-preview-host-base.md)). It runs `qc-vm`, `qc-edict` and `qc-builtins`, renders through wgpu (Metal, DX12, Vulkan) with the same renderer as the map editor, and includes the IDE bridge. It reports every progs load, edict change and QC error as structured events, and accepts reload and debug commands. It is what makes live preview identical on macOS, Windows and Linux. Its server simulation is compared frame by frame with id's engine built from the pinned source as an oracle in CI; its rendering and sound are compared within stated tolerances.
 
-**Docking.** By default the game runs in the IDE's Game tab, as Unity, Roblox Studio and Godot play inside the editor; it pops out into a window of its own, still in the IDE's process, which can fill the screen (`view.pop_out_game`, `view.toggle_game_full_screen`). The layout can instead put it in the preview host's own window, placed beside the IDE and following focus (`view.toggle_embedded_game`). With macOS Stage Manager on, the preview host's window would come forward on a stage of its own and move the IDE into the strip at the side, so the game then plays in the Game tab, whatever the layout says, and the IDE stays on screen beside it (L-144); the app reads Stage Manager's setting as it starts. In the tab or popped out the IDE runs the preview host's game (`qs-game`) in its own process and draws `qs-render`'s frame through the same `egui_wgpu` paint callback the map editor uses, with no copy, and speaks the same bridge to it over two pipes; the docked window and the CLI keep the socket ([ADR-0028](../adr/0028-embedded-game-view.md)).
+**Docking.** By default the game runs in the IDE's Game tab, as Unity, Roblox Studio and Godot play
+inside the editor. It pops out into a window of its own, still in the IDE's process, which can fill
+the screen (`view.pop_out_game`, `view.toggle_game_full_screen`). The layout can instead put it in
+the preview host's own window, placed beside the IDE and following focus
+(`view.toggle_embedded_game`). With macOS Stage Manager on, the preview host's window would come
+forward on a stage of its own and move the IDE into the strip at the side. So the game then plays in
+the Game tab, whatever the layout says, and the IDE stays on screen beside it (L-144). The app reads
+Stage Manager's setting as it starts. In the tab or popped out, the IDE runs the preview host's game
+(`qs-game`) in its own process. It draws `qs-render`'s frame through the same `egui_wgpu` paint
+callback the map editor uses, with no copy, and speaks the same bridge to the game over two pipes.
+The docked window and the CLI keep the socket ([ADR-0028](../adr/0028-embedded-game-view.md)).
 
 **State honesty.** Before a reload that will drop state (new fields, changed field types, a removed function an entity points at), the UI lists what will reset and offers a map restart instead.
 

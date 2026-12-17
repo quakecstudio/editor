@@ -57,10 +57,10 @@ void(entity targ, float damage) hurt =
 - Locals are declared with `local`, and may sit anywhere in the body; they last to the end of
   the function, since a block opens no scope (QC-12.1). A local's `= literal` is stored once,
   not on each call (QC-11.10): assign in a statement instead.
-- A local or a parameter cannot hide a global of the same name: it is the global, or "Type
-  mismatch on redeclaration" when the types differ (QC-12.3). id's code has globals named
-  `s`, `old`, `stemp` and `otemp`; a `local string s;` in a file compiled after them fails.
-  Pick names the project does not use.
+- A local or a parameter cannot hide a global of the same name. It is the global, or "Type mismatch
+  on redeclaration" when the types differ (QC-12.3). id's code has globals named `s`, `old`, `stemp`
+  and `otemp`. A `local string s;` in a file compiled after them fails. Pick names the project does
+  not use.
 - `type name = #n;` binds an engine builtin (QC-13.3).
 - `void() name = [$frame, next] { ... };` is a frame function: it sets `self.frame`, sets
   `self.think` to `next` and `self.nextthink` to `time + 0.1`, then runs the body (QC-13.6).

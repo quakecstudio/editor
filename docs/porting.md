@@ -36,34 +36,35 @@ one.
 | [`sezero/uhexen2`](https://github.com/sezero/uhexen2), Hammer of Thyrion, Hexen II's engine, for the Hexen II game definition (L-91) | `cdf6788628638b30fc5be9f739df5e547b381a03` | GPL-2.0-or-later: a file's own header must say "either version 2 of the License, or (at your option) any later version", as `engine/h2shared/pr_edict.c` and `engine/h2shared/pr_cmds.c` do; `docs/COPYING` is the GPL-2.0 text. A file whose header has no such grant (`common/strlcpy.c`, `engine/h2shared/snd_wave.h` and others) is not ported | `Copyright (C) 1996-1997  Id Software, Inc.`, `Copyright (C) 1997-1998  Raven Software Corp.`, `Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>`, and `engine/h2shared/snd_dma.c`'s `Copyright (C) 1996-2001  Id Software, Inc.` and `Copyright (C) 2010-2011  O. Sezer <sezero@users.sourceforge.net>` |
 | [`graphitemaster/gmqcc`](https://github.com/graphitemaster/gmqcc), for the GMQCC dialect's code generation and its `tests/` corpus (L-90) | `888ad563c7ff825ef049105adc9142e46a7cfb83` | MIT: `LICENSE` is the MIT text, "Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler Wolfgang Bumiller", granting the rights "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies" on the condition that "The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software"; kept as `crates/qc-codegen/LICENSE-gmqcc.txt`, `crates/qc-preproc/LICENSE-gmqcc.txt` and `crates/qc-sema/LICENSE-gmqcc.txt`. Its source files carry no notice, so a port keeps `LICENSE`'s line | `Copyright (C) 2012, 2013, 2014, 2015 Dale Weiler, Wolfgang Bumiller` |
 
-The QuakeSpasm lineage's files carry different sets of copyright lines, so their rows list the
-lines most of them carry. A file ported from one of them keeps every `Copyright` line of the
-header of each upstream file it ports, in that file's order, including lines the row does not
-list (`Copyright (C) 2007-2008 Kristian Duske`, ...); rule H4 checks that at least one of the
-row's lines is there and that the header's first `Copyright` line is one of them, and review
-checks the rest against the cited file. An upstream file whose first `Copyright` line is not in
-the row (vkQuake's files that carry only `Copyright (C) 2023 Axel Gneiting`, say) needs that
-line added to the row before it is ported. Bundled third-party files (`lodepng.c`, `miniz.c`,
-`strlcpy.c`, ...) and files with no notice are not portable.
+The QuakeSpasm lineage's files carry different sets of copyright lines, so their rows list the lines
+most of them carry. A file ported from one of them keeps every `Copyright` line of the header of
+each upstream file it ports, in that file's order, including lines the row does not list (`Copyright
+(C) 2007-2008 Kristian Duske`, ...). Rule H4 checks that at least one of the row's lines is there
+and that the header's first `Copyright` line is one of them. Review checks the rest against the
+cited file. An upstream file whose first `Copyright` line is not in the row (vkQuake's files that
+carry only `Copyright (C) 2023 Axel Gneiting`, say) needs that line added to the row before it is
+ported. Bundled third-party files (`lodepng.c`, `miniz.c`, `strlcpy.c`, ...) and files with no
+notice are not portable.
 
 A source whose license is compatible with GPL-3.0-or-later may always be read and ported (Justin
 Plock's rule of 2026-11-29): it needs no decision and no ADR of its own. Adding an upstream
-(uHexen2, ...) is a PR that adds a row here after reading its license from its own files
-and checking that it allows use under GPL-3.0-or-later, and records the commit and the copyright
-lines its files carry; the port then follows the clean-port policy of ADR-0017. An ADR is for a
-license that needs a ruling, as ADR-0029 gave `qutils/`. The upstreams below were each added by a
-decision, before that rule. FTEQW was added by Justin Plock's decision of 2026-10-20 (ADR-0017); the licence
-compliance review (P4-22) confirms how its version 2 terms combine with ours. QuakeSpasm,
-Ironwail and vkQuake were added by his decision of the same day (ADR-0018), as porting sources
-for the preview host; id's engine stays its oracle ([ADR-0005](adr/0005-default-preview-target.md)),
-and none of the three is built or run in CI. Zed was added by his decision of 2026-11-06
-(ADR-0021), as a porting source for the IDE layers (L5 to L7 and `apps/`) under the same
-clean-port policy; it has no oracle, so a port from it is proved by tests that cite the Zed
-setting, function or test they pin. ericw-tools was added by his decision of 2026-11-13 (ADR-0023), as
-the porting source for `qs-map-bsp`'s extended dialect under the same clean-port policy; its
-qbsp stays the extended dialect's oracle in the map compiler differential, and the id dialect
-stays id's. His decision of 2026-11-14 (ADR-0025) added its `vis/` and `light/` for
-`qs-map-vis` and `qs-map-light`, whose output stays proved against id's vis and light.
+(uHexen2, ...) is a PR that adds a row here after reading its license from its own files and
+checking that it allows use under GPL-3.0-or-later. The row records the commit and the copyright
+lines its
+files carry. The port then follows the clean-port policy of ADR-0017. An ADR is for a license that
+needs a ruling, as ADR-0029 gave `qutils/`. The upstreams below were each added by a decision,
+before that rule. FTEQW was added by Justin Plock's decision of 2026-10-20 (ADR-0017); the licence
+compliance review (P4-22) confirms how its version 2 terms combine with ours. QuakeSpasm, Ironwail
+and vkQuake were added by his decision of the same day (ADR-0018), as porting sources for the
+preview host; id's engine stays its oracle ([ADR-0005](adr/0005-default-preview-target.md)), and
+none of the three is built or run in CI. Zed was added by his decision of 2026-11-06 (ADR-0021), as
+a porting source for the IDE layers (L5 to L7 and `apps/`) under the same clean-port policy. It has
+no oracle. So a port from it is proved by tests that cite the Zed setting, function or test they
+pin. ericw-tools was added by his decision of 2026-11-13 (ADR-0023), as the porting source for
+`qs-map-bsp`'s extended dialect under the same clean-port policy; its qbsp stays the extended
+dialect's oracle in the map compiler differential, and the id dialect stays id's. His decision of
+2026-11-14 (ADR-0025) added its `vis/` and `light/` for `qs-map-vis` and `qs-map-light`, whose
+output stays proved against id's vis and light.
 
 ### Porting FTEQCC and the QuakeSpasm lineage: behaviour, not structure
 
@@ -79,11 +80,11 @@ FTEQCC dialect stays one supportable implementation, not an amalgamation of two 
 - the oracle differentials (`cargo xtask oracles`) stay as the proof.
 
 QuakeSpasm, Ironwail and vkQuake are ported under the same policy
-([ADR-0018](adr/0018-quakespasm-lineage-porting-upstreams.md)): their behaviour, cited function
-by function, written fresh inside the preview host's own design. id's code stays the first
-source; a port from them is for behaviour id's engine lacks (the rerelease's engine support) or
-an improvement L-13 adopts, and each place the host departs from id's engine is a spec statement
-with its reason and an expected difference in the engine differential against id's engine.
+([ADR-0018](adr/0018-quakespasm-lineage-porting-upstreams.md)): their behaviour, cited function by
+function, written fresh inside the preview host's own design. id's code stays the first source. A
+port from them is for behaviour id's engine lacks (the rerelease's engine support) or an improvement
+L-13 adopts. Each place the host departs from id's engine is a spec statement with its reason and an
+expected difference in the engine differential against id's engine.
 
 ## Which source is authoritative
 
@@ -189,19 +190,20 @@ block for C), ending at the first line that is blank or not a comment.
    `^(//|#|\s*\*)?\s*Ported from [\w.-]+/[\w.-]+@[0-9a-f]{40}: \S+, \w+(, \w+)*$`.
 3. **H3.** A ported file has at least one line that passes H2.
 4. **H4.** For each upstream named in an H2 line, the header contains one of that upstream's
-   copyright lines from the table above (for `id-Software/*`, its only line,
-   `Copyright (C) 1996-1997 Id Software, Inc.`), compared with runs of spaces collapsed;
-   upstreams whose rows list the same lines (`id-Software/Quake` and
-   `id-Software/Quake-Tools`) count once.
+   copyright lines from the table above (for `id-Software/*`, its only line, `Copyright (C)
+   1996-1997 Id Software,
+   Inc.`), compared with runs of spaces collapsed. Upstreams whose
+   rows list the same lines (`id-Software/Quake` and `id-Software/Quake-Tools`) count once.
    - When every upstream named has a one-line row (id's, FTEQW's), those lines, each once, are
      the header's first `Copyright` lines, in the order the `Ported from` lines first name
      their upstreams, so every upstream's line is above ours.
-   - When one has a row of several lines (the QuakeSpasm lineage), the header's first
-     `Copyright` line is one of the first-named upstream's; each later upstream's first line
-     is found searching on from the earlier upstream's, so the upstreams come in the order
-     their `Ported from` lines name them and may share lines; other lines the upstream files
-     carry may sit among them; and no line a named upstream's row lists is below ours, the
-     line naming `QuakeC Studio contributors`.
+   - When one has a row of several lines (the QuakeSpasm lineage), these hold:
+     - The header's first `Copyright` line is one of the first-named upstream's.
+     - Each later upstream's first line is found searching on from the earlier upstream's. So the
+       upstreams come in the order their `Ported from` lines name them, and may share lines.
+     - Other lines the upstream files carry may sit among them.
+     - No line a named upstream's row lists is below ours, the line naming `QuakeC Studio
+       contributors`.
 5. **H5.** An upstream named in an H2 line must be in the table above.
 
 The error names the file, the rule and what is missing. These headers are the fixtures for
@@ -285,10 +287,10 @@ agree. Together they must cover:
 - **Every statement.** Each statement has a unit test that cites it, with vectors checked
   against id's code.
 - **The same inputs through both.** id's function runs in the oracles
-  ([#35](https://github.com/quakecstudio/editor/issues/35)) and the port runs in Rust on the
-  same inputs; results are compared byte for byte, or for the VM, globals and edicts after
-  every statement ([#37](https://github.com/quakecstudio/editor/issues/37), using the harness
-  in [#51](https://github.com/quakecstudio/editor/issues/51)).
+  ([#35](https://github.com/quakecstudio/editor/issues/35)) and the port runs in Rust on the same
+  inputs. Results are compared byte for byte. For the VM the results are globals and edicts after
+  every statement ([#37](https://github.com/quakecstudio/editor/issues/37), using the harness in
+  [#51](https://github.com/quakecstudio/editor/issues/51)).
 - **Edges.** Each named constant at, below and above its limit; empty and maximal input;
   malformed input; every undefined-behaviour statement.
 - **Breadth.** The corpus (id 1.01 and rerelease QuakeC, public mods) and, for parsers and
@@ -300,12 +302,15 @@ agree. Together they must cover:
 - **Sensitivity.** A deliberately broken port fails the differential test. cargo-mutants on
   the port finds no surviving mutant that the differential test should catch.
 
-The oracles are built by `cargo xtask oracles` ([`oracles/README.md`](../oracles/README.md)):
-id's VM as a trace runner, with id's engine functions extracted unchanged from the pinned
-source where the mock engine runs them, and id's qcc. A function the oracles do not compile
-yet is checked as the earlier ports were: build it from the pinned commit locally, run it on
-the vectors, and record the command, the inputs and the result in the PR and the spec's test
-vectors section; then add it to the oracles.
+The oracles are built by `cargo xtask oracles` ([`oracles/README.md`](../oracles/README.md)): id's
+VM as a trace runner, with id's engine functions extracted unchanged from the pinned source where
+the mock engine runs them, and id's qcc. A function the oracles do not compile yet is checked as the
+earlier ports were:
+
+- Build it from the pinned commit locally.
+- Run it on the vectors.
+- Record the command, the inputs and the result in the PR and the spec's test vectors section.
+- Then add it to the oracles.
 
 ## Porting PR checklist
 
@@ -338,12 +343,11 @@ What porting it showed:
   input ends at the first NUL.
 
 Differential result, recorded on 2026-10-15 because the oracles do not exist yet: id's
-`ED_NewString` was copied unchanged from the pinned commit (lines 693 to 717), built with
-the system C compiler with `Hunk_Alloc` replaced by `calloc` (the engine's hunk is zeroed),
-and run on every input of up to six bytes drawn from `\`, `n`, `a`, 0xFF and NUL. All 19,531
-outputs matched `ed_new_string`. Removing the trailing-backslash case from the port produced
-3,255 divergences and failed two unit tests, and cargo-mutants caught all five mutants of the
-crate.
+`ED_NewString` was copied unchanged from the pinned commit (lines 693 to 717). It was built with the
+system C compiler with `Hunk_Alloc` replaced by `calloc` (the engine's hunk is zeroed). It was run
+on every input of up to six bytes drawn from `\`, `n`, `a`, 0xFF and NUL. All 19,531 outputs matched
+`ed_new_string`. Removing the trailing-backslash case from the port produced 3,255 divergences and
+failed two unit tests, and cargo-mutants caught all five mutants of the crate.
 
 The crate is a workspace member, so `cargo xtask ci` builds and tests it once the workspace
 ([#1](https://github.com/quakecstudio/editor/issues/1)) and xtask

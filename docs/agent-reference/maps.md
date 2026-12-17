@@ -104,19 +104,19 @@ median over the levels.
 | Monsters | 56 | 57 |
 | Doors, lifts and trains, buttons | 23, 3, 6 | 12, 1, 2 |
 
-- **No level is one height.** In `e1m1` half of what stands is under a ceiling of 184 or
-  less, a quarter under 128 or less and a quarter under 216 or more, up to 392; in `e1m2`
-  the same three are 160, 192 and 288, up to 576. A level of rooms all 128 high reads as a
-  corridor: give the rooms that matter 256 and more, and keep passages at 112 to 128.
+- **No level is one height.** In `e1m1` half of what stands is under a ceiling of 184 or less. A
+  quarter is under 128 or less, and a quarter under 216 or more, up to 392. In `e1m2` the same three
+  are 160, 192 and 288, up to 576. A level of rooms all 128 high reads as a corridor: give the rooms
+  that matter 256 and more, and keep passages at 112 to 128.
 - **About one face in seven is slanted in id's levels**, one in four in LibreQuake's: cut
   corners, arches, sloped ceilings and ramps. A level of boxes has none.
-- **Light is many small lights, not a few large ones**: `e1m1` has 252 lights for 6148
-  faces. A sample at distance `d` from a light gets `(light - d) * ((1 - scalecos) +
-  scalecos * cos)`, `cos` the cosine between the face's normal and the direction to the light
-  (LIGHT-4.3, [`docs/spec/light.md`](../spec/light.md)), and `scalecos` is 0.5 (LIGHT-1.2). So
-  a light adds nothing to what is `light` units or more from it, half as much at half that
-  distance as beside it, and half as much to a wall it grazes as to one it faces: a light
-  of 300 hung 300 above a floor leaves it dark. Put lights within 150 of what they light.
+- **Light is many small lights, not a few large ones**: `e1m1` has 252 lights for 6148 faces. A
+  sample at distance `d` from a light gets `(light - d) * ((1 - scalecos) + scalecos * cos)`, `cos`
+  the cosine between the face's normal and the direction to the light (LIGHT-4.3,
+  [`docs/spec/light.md`](../spec/light.md)), and `scalecos` is 0.5 (LIGHT-1.2). So a light adds
+  nothing to what is `light` units or more from it, and half as much at half that distance as beside
+  it. It adds half as much to a wall it grazes as to one it faces. A light of 300 hung 300 above a
+  floor leaves it dark. Put lights within 150 of what they light.
 - **A level is busy with things that move**: `e1m1` has 21 doors, 2 lifts and 6 buttons.
 
 ## Rooms other than boxes
@@ -136,11 +136,11 @@ asked for, with its lights; `map.build_passage` joins two doorways. Each is one 
 | `cross` | Two aisles 256 wide through the middle, the one toward `turned` the higher, a lantern over the crossing | 224 | 192 |
 | `vault` | A long room under a pitched ceiling, its ridge toward `turned` | 192 | 224 |
 
-- Give `map.build_room` the room's `middle`, `floor`, `half` widths and `height`, all
-  multiples of 16, and the `doors`: the sides (`east`, `north`, `west`, `south`) to open. The
-  room takes 64 of rock more than its half-widths on every side, so no other room or passage
-  may come within that; put the middles of two rooms side by side 1024 apart and there is
-  room between any two shapes for a passage with stairs.
+- Give `map.build_room` the room's `middle`, `floor`, `half` widths and `height`, all multiples of
+  16, and the `doors`: the sides (`east`, `north`, `west`, `south`) to open. The room takes 64 of
+  rock more than its half-widths on every side, so no other room or passage may come within that.
+  Put the middles of two rooms side by side 1024 apart, and there is room between any two shapes for
+  a passage with stairs.
 - It answers each doorway's place (`at`): the middle of the opening on the room's outer
   face, at the floor there. A doorway of a `split` on the side it is turned to is 64 above
   its floor.
@@ -168,21 +168,21 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 - `map.generate` makes a random playable level in the project and opens it. One `seed` and
   `size` (`small`, `medium`, `large`) give one level, the best of eight plans drawn from the
   seed by a score of its loops, floors, teasers, secret, kinds of lock and shapes of room.
-- Its rooms are on storeys 128 apart. The path hooks back on itself: it leaves an `atrium`
-  on its floor, climbs a storey through two rooms and comes onto the atrium's balcony, which
-  the player has seen from below and drops from, one way, back to its floor.
+- Its rooms are on storeys 128 apart. The path hooks back on itself. It leaves an `atrium` on its
+  floor, climbs a storey through two rooms and comes onto the atrium's balcony. The player has seen
+  the balcony from below, and drops from it, one way, back to its floor.
 - Its mission is locks along the path, each opened from a room before it: the silver and
   the gold key, a button that opens a door elsewhere, and an arena whose door opens when its
   monsters are dead. A secret room behind a wall that opens when shot holds a megahealth; a
   teleporter in the room before the exit takes the player back to the start; monsters just
   past a lock lie in ambush. Rooms the same locks have opened are joined into loops, and a
   passage that climbs a storey may have a lift.
-- Rooms differ in scale: great rooms as wide as their cell (up to 704 across), often
-  courtyards, beside ordinary rooms and `junction`s where a corridor turns; two great rooms
-  side by side open into each other through an arch. Each level takes a `form` besides its
-  hook: a `hub`, a great room early on with its keys' and buttons' rooms off it; a `lake`, a
-  courtyard with a lake of water and a walk around it; or a `canyon`, three courtyards open
-  into each other under the sky.
+- Rooms differ in scale: great rooms as wide as their cell (up to 704 across), often courtyards,
+  beside ordinary rooms and `junction`s where a corridor turns; two great rooms side by side open
+  into each other through an arch. Each level takes a `form` besides its hook:
+  - a `hub`, a great room early on with its keys' and buttons' rooms off it;
+  - a `lake`, a courtyard with a lake of water and a walk around it;
+  - a `canyon`, three courtyards open into each other under the sky.
 - It answers each room's `shape` and a place to `stand` in it, and what the mission came to:
   `floors`, `loops`, `locks`, `teasers`, `secrets`, `form`. Look at a room with `map.play_from_here`,
   the eye 22 units above that place, and `engine.screenshot`.
@@ -206,18 +206,24 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 A key that names nothing, and a `targetname` nothing names, are in `map.issues`. What happens
 when a trigger fires is in the QuakeC, so run it rather than read it:
 
-- `map.fire` with `entity` (its place in the map) fires one entity in the simulation, its `use`
-  or, when it has none, its `touch`, with the player as `other` and `activator`, and answers
-  the trace: each `use`, `touch` and `think` the firing reached with the entity and the time,
-  each lookup by `targetname` with what it found, each entity removed or spawned, each
-  `centerprint` and sound, and the fields written. `skill` and `mode` choose what is spawned,
-  `by` is `use`, `touch` or `either`, and `seconds` is the longest the trace runs (10 when not
-  given). A door that should open shows its `use` and then its `think`s; a door that does not
-  shows where the chain stopped.
-- `map.logic_issues` fires every entity that has targets and lists the chains that cannot
-  work: a target with no `use` function, a chain that removes what it then fires, a chain that
-  loops or stops the game, and a counter fired by fewer entities than its count. Run it after
-  wiring buttons, doors, counters and relays, before the map is played.
+- `map.fire` with `entity` (its place in the map) fires one entity in the simulation, its `use` or,
+  when it has none, its `touch`, with the player as `other` and `activator`. It answers the trace:
+  - each `use`, `touch` and `think` the firing reached with the entity and the time;
+  - each lookup by `targetname` with what it found;
+  - each entity removed or spawned;
+  - each `centerprint` and sound;
+  - the fields written.
+
+  `skill` and `mode` choose what is spawned, `by` is `use`, `touch` or `either`, and `seconds` is
+  the longest the trace runs (10 when not given). A door that should open shows its `use` and then
+  its `think`s; a door that does not shows where the chain stopped.
+- `map.logic_issues` fires every entity that has targets and lists the chains that cannot work:
+  - a target with no `use` function;
+  - a chain that removes what it then fires;
+  - a chain that loops or stops the game;
+  - a counter fired by fewer entities than its count.
+
+  Run it after wiring buttons, doors, counters and relays, before the map is played.
 
 Both need the project's server QuakeC to compile, and neither changes the map or a running
 game. The rules are [`docs/spec/fire.md`](../spec/fire.md).
@@ -227,16 +233,21 @@ game. The rules are [`docs/spec/fire.md`](../spec/fire.md).
 Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md), `playable` (L-77, MAP-36).
 
 - `map.playability` compiles the open map and searches the places a player reaches from the
-  `info_player_start`. It answers `exit` (`reached`, `not_reached`, or `no_exit` for a map
-  with no `trigger_changelevel`), `unreached` (each key, weapon, item and secret never reached,
-  with its entity), `traps` (each place a player can come to and not leave, `at` a point inside
-  it, `min` and `max` the box of the player's origins there), and `not_judged` (each entity whose
-  effect on a player the check does not follow). Run it after a compile, and fix every finding
-  before the map is played: a trap is a pit or a one-way drop with no way back to the exit.
-- `moves` is `player` (the default: steps of 18, a jump onto a ledge of 43 and across a gap of
-  240, falls, swimming and climbing out over a rim of 28, lifts, trains and teleporters) or
-  `generator` (no jump, so a ledge a player must jump onto counts as a wall). `skill` (`easy`,
-  `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
+  `info_player_start`. It answers:
+  - `exit`: `reached`, `not_reached`, or `no_exit` for a map with no `trigger_changelevel`.
+  - `unreached`: each key, weapon, item and secret never reached, with its entity.
+  - `traps`: each place a player can come to and not leave, `at` a point inside it, `min` and `max`
+    the box of the player's origins there.
+  - `not_judged`: each entity whose effect on a player the check does not follow.
+
+  Run it after a compile, and fix every finding before the map is played: a trap is a pit or a
+  one-way drop with no way back to the exit.
+- `moves` is one of:
+  - `player`, the default: steps of 18, a jump onto a ledge of 43 and across a gap of 240, falls,
+    swimming and climbing out over a rim of 28, lifts, trains and teleporters.
+  - `generator`: no jump, so a ledge a player must jump onto counts as a wall.
+
+  `skill` (`easy`, `normal`, `hard`, `nightmare`) chooses the entities the game keeps (EDICT-8.4).
 - Doors open as id's QuakeC opens them: with their key, when something fires their
   `targetname`, when shot (`health`), or when touched. An open door is solid where it opened
   to, so one that sinks into the floor leaves a step; one with `wait` other than -1 comes back.
@@ -253,17 +264,21 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md), `playable` (L-
 Source: [`docs/spec/balance.md`](../spec/balance.md) (L-78, MAP-37).
 
 - `map.balance` spawns the open map with the project's server program on each skill, 0 to 3, in
-  single player, coop and deathmatch, and answers a sheet for each: the monsters by class with
-  their count and health, the pickups that give a weapon, the ammunition by field with the
-  damage id's weapons do with it, the health and armour given, the secrets, and the damage over
-  the monsters' health (`ratio`). Each line lists its entities. `start` is what the player has
-  on entering, and the sheet's own `ratio` counts it.
-- Everything is the program's own: a monster is what its spawn function counts in
-  `total_monsters`, with the `health` it sets, so a mod's monsters count with the health its
-  code gives them; a pickup gives what its `touch` gives a player emptied of everything. A mod's
-  own ammunition (an `ammo_` field the engine does not define) is counted in units with no
-  damage. The damage table is the one in [`weapons.md`](weapons.md), "What a unit of ammo can
-  do", and is in the answer as `weapons`.
+  single player, coop and deathmatch. It answers a sheet for each:
+  - the monsters by class with their count and health;
+  - the pickups that give a weapon;
+  - the ammunition by field with the damage id's weapons do with it;
+  - the health and armour given;
+  - the secrets;
+  - the damage over the monsters' health (`ratio`).
+
+  Each line lists its entities. `start` is what the player has on entering, and the sheet's own
+  `ratio` counts it.
+- Everything is the program's own. A monster is what its spawn function counts in `total_monsters`,
+  with the `health` it sets, so a mod's monsters count with the health its code gives them. A pickup
+  gives what its `touch` gives a player emptied of everything. A mod's own ammunition (an `ammo_`
+  field the engine does not define) is counted in units with no damage. The damage table is the one
+  in [`weapons.md`](weapons.md), "What a unit of ammo can do", and is in the answer as `weapons`.
 - Each sheet also has `rooms`, a tally of each layer and group, and with `selection` (places in
   the map) a tally of those entities. Balance a map by reading `ratio` and the monster health
   on easy and on hard: nightmare spawns hard's entities.
@@ -275,26 +290,26 @@ Source: [`docs/spec/balance.md`](../spec/balance.md) (L-78, MAP-37).
 Source: [`docs/spec/budget.md`](../spec/budget.md) and
 [`docs/spec/engine-targets.md`](../spec/engine-targets.md) ENGT-5 (L-79, MAP-38).
 
-- `map.budget` answers how much of the target engine's limits the open map uses, and of id's
-  when the target is another: one line for each BSP lump, the world's `visleafs`, the largest
-  face extent, edicts, precached models and sounds and light styles. Each line gives `used`
-  (a count, or `not_measured` with the reason), `bound` (the most, what the engine does past it
-  and where that is stated, or `unlimited`, or `unknown` for KEX, which has no source), `share`
-  and `standing`: `past`, `near` (at least 90% of the bound), `within` or `unknown`. The lines
-  come worst first.
+- `map.budget` answers how much of the target engine's limits the open map uses, and of id's when
+  the target is another. It has one line for each BSP lump, the world's `visleafs`, the largest face
+  extent, edicts, precached models and sounds and light styles. Each line gives `used` (a count, or
+  `not_measured` with the reason), `bound` (the most, what the engine does past it and where that is
+  stated, or `unlimited`, or `unknown` for KEX, which has no source), `share` and `standing`:
+  `past`, `near` (at least 90% of the bound), `within` or `unknown`. The lines come worst first.
 - With `answer: "later"` it answers null and makes the spawns on its own thread;
   `map.budget_found` then gives the budget, and keeps giving it while the map, the target and
   the sources are unchanged.
-- The lumps come from the last `map.compile` or `map.find_leaks` while the map is unchanged,
-  so compile first; a compile neither lights nor vises, so lighting and visibility are not
-  measured. Edicts, precaches and light styles come from spawning the map with the project's
-  program on each skill, with room past the bounds: a map of 601 edicts shows past Vanilla's
-  600 and inside QuakeSpasm's 8192, and a spawn that runs out of that room is `at_least`, past
-  every bound.
+- The lumps come from the last `map.compile` or `map.find_leaks` while the map is unchanged, so
+  compile first; a compile neither lights nor vises, so lighting and visibility are not measured.
+  Edicts, precaches and light styles come from spawning the map with the project's program on each
+  skill, with room past the bounds. A map of 601 edicts shows past Vanilla's 600 and inside
+  QuakeSpasm's 8192. A spawn that runs out of that room is `at_least`, past every bound.
 - `format` is the compile's. A lump too wide for BSP29 makes the compile write BSP2: with a
   target that reads it (QuakeSpasm, Ironwail, vkQuake, FTEQW, DarkPlaces) that is a note;
   with Vanilla, an error; with KEX, not known.
-- Lines past and near the target's bound, and the BSP2 note, join `map.issues` while the map,
-  the target and the sources are unchanged. To get a map under a limit: fewer entities or `spawnflags` that drop them on a
-  skill for edicts; fewer distinct models and sounds for precaches; `func_detail` and fewer
-  small brushes for faces, clipnodes and marksurfaces; or a target engine with a higher bound.
+- Lines past and near the target's bound, and the BSP2 note, join `map.issues` while the map, the
+  target and the sources are unchanged. To get a map under a limit:
+  - For edicts, use fewer entities or `spawnflags` that drop them on a skill.
+  - For precaches, use fewer distinct models and sounds.
+  - For faces, clipnodes and marksurfaces, use `func_detail` and fewer small brushes.
+  - Or choose a target engine with a higher bound.

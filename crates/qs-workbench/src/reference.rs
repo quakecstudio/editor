@@ -111,16 +111,16 @@ impl<C: 'static> Command<C> for ProjectReference {
     const ID: &'static str = REFERENCE;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
     const SUMMARY: &'static str = "The reference to read before writing or debugging QuakeC or \
-        building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); \
-        the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) \
-        when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for \
-        id's VM), and fteqcc too (integers, pointers, classes) where the project's own code \
-        uses them; entities (what the engine calls, movetype and solid, the builtins \
-        by purpose, debugging); monsters, weapons, items and triggers (how each is written, \
-        from id's own, and every place a new one is added); models (what a model is, and how \
-        to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written \
-        from id's QuakeC and the engine's specs; a mod's own code comes first where it \
-        differs.";
+        building a map, by topic. quakec is the language in short, how a mod runs, and pitfalls. A \
+        dialect's topic has it in full, with the mistakes a model makes in it. Read vanilla (id's \
+        QuakeC) when project.info says vanilla. When it says fteqcc, read rerelease (what FTEQCC \
+        adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own \
+        code uses them. entities is what the engine calls, movetype and solid, the builtins by \
+        purpose, and debugging. monsters, weapons, items and triggers are how each is written, \
+        from id's own, and every place a new one is added. models is what a model is, and how to \
+        recolour, scale and reframe one. maps is how to build a map. workflow is tests and \
+        scenarios. Written from id's QuakeC and the engine's specs; a mod's own code comes first \
+        where it differs.";
     type Params = ReferenceParams;
     type Output = Reference;
     type Error = WorkbenchError;

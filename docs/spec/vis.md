@@ -63,9 +63,9 @@ for a map with detail (QBSP-15.52); it is ported from ericw-tools (ADR-0025).
   rounded up to a multiple of 64 and divided by 8; the row written to the BSP is
   `(leafs + 7) >> 3` bytes before compression (BSP-6.2).
 - **VIS-2.6** A leaf number equal to the number of leaves passes VIS-2.2's check but names a leaf
-  past the end of vis's array, which is undefined in C; this spec fixes the answer: it stops the
-  run as a greater one does. Both one-way portals share the file portal's winding, its points in
-  the file's order.
+  past the end of vis's array. That is undefined in C. This spec fixes the answer: it stops the run
+  as a greater one does. Both one-way portals share the file portal's winding, its points in the
+  file's order.
 - **VIS-2.7** `ON_EPSILON` (`VIS.H`) and `EQUAL_EPSILON` (`COMMON/MATHLIB.H`) are `double`
   constants, so every `float` distance or difference compared with them is widened first: a
   distance of exactly `0.1f`, which is a little over 0.1, is beyond `ON_EPSILON`. The sums of
@@ -106,37 +106,41 @@ A first-order bound: the leaves a flood through portals that face each other can
 
 ### Behaviour
 
-- **VIS-4.1** Portals are flowed one at a time, each time the one not yet flowed that might see
-  the fewest leaves (VIS-3.2), the earlier of equal ones; a portal already flowed passes on its
-  exact result, a later one its might-see set.
+- **VIS-4.1** Portals are flowed one at a time. The next is always the one not yet flowed that might
+  see the fewest leaves (VIS-3.2), the earlier of equal ones. A portal already flowed passes on its
+  exact result, and a later one its might-see set.
 - **VIS-4.2** A flow from portal `p` walks leaves depth first from the leaf `p` looks into. Each
-  leaf reached is marked visible to `p`. From a leaf, each of its portals is followed only when
-  the leaf it looks into is in every might-see set on the path so far, and the path's might-see
-  set, narrowed by this portal's (its exact set when it has been flowed), still holds a leaf not
-  yet marked.
+  leaf reached is marked visible to `p`. From a leaf, each of its portals is followed only when both
+  hold:
+  - The leaf it looks into is in every might-see set on the path so far.
+  - The path's might-see set, narrowed by this portal's (its exact set when it has been flowed),
+    still holds a leaf not yet marked.
 - **VIS-4.3** A portal whose plane is the reverse of the previous portal's (normals compared with
-  `EQUAL_EPSILON`) is not followed. The portal's winding is clipped to the front of `p`'s plane;
-  for the first step past `p` that is all, and from the second step on it is also clipped to the
+  `EQUAL_EPSILON`) is not followed. The portal's winding is clipped to the front of `p`'s plane. For
+  the first step past `p` that is all. From the second step on, the winding is also clipped to the
   front of the previous portal's plane, and the source (the windings of `p` so far) is clipped to
   the back of this portal's plane. A winding clipped away ends that path.
-- **VIS-4.4** At test level 1 and up the target is clipped by the separating planes from the
-  source to the pass (the previous portal); at level 2 and up also by those from the pass to the
-  source, flipped; at level 3 and up the source is clipped by the planes from the target to the
-  pass, and at level 4 by those from the pass to the target, flipped. A separating plane goes
-  through an edge of the first winding and a point of the second, has every other point of the
-  first on one side (more than `ON_EPSILON`) and every other point of the second on the other or
-  on it, with at least one off it; a plane whose normal's squared length is below `ON_EPSILON`
-  is skipped.
+- **VIS-4.4** Each test level adds a clip to those below it:
+  - 1 and up: the target is clipped by the separating planes from the source to the pass (the
+    previous portal).
+  - 2 and up: the target is also clipped by those from the pass to the source, flipped.
+  - 3 and up: the source is clipped by the planes from the target to the pass.
+  - 4: the source is also clipped by those from the pass to the target, flipped.
+
+  A separating plane goes through an edge of the first winding and a point of the second. It has
+  every other point of the first on one side (more than `ON_EPSILON`). It has every other point of
+  the second on the other side or on it, with at least one off it. A plane whose normal's squared
+  length is below `ON_EPSILON` is skipped.
 - **VIS-4.5** A leaf already on the path stops the run with `CheckStack: leaf recursion`.
 - **VIS-4.6** A leaf sees every leaf one of its portals sees, and itself. A leaf whose portals
   see it already stops the run with `Leaf portals saw into leaf`.
-- **VIS-4.7** vis flows portals on one thread unless built for the Alpha's threads, so each
-  portal sees every earlier one as flowed. Our `qs-map-vis` gives that single-thread result on
-  as many threads as the machine has: it flows the portals of a batch of 32, in VIS-4.1's order,
-  at once, each seeing the others of its batch as not yet flowed; then, in order, any portal
-  whose flow read the might-see set of a batch portal one thread would have flowed first is
-  flowed again with that portal's exact set. A flow that read none of them is the one a single
-  thread makes.
+- **VIS-4.7** vis flows portals on one thread unless built for the Alpha's threads, so each portal
+  sees every earlier one as flowed. Our `qs-map-vis` gives that single-thread result on as many
+  threads as the machine has. It flows the portals of a batch of 32, in VIS-4.1's order, at once,
+  each seeing the others of its batch as not yet flowed. Then it looks at them in order. One thread
+  would have flowed some portals of the batch before others. A portal whose flow read the might-see
+  set of such an earlier one is flowed again with that portal's exact set. A flow that read none of
+  them is the one a single thread makes.
 - **VIS-4.8** vis counts its flow in `FLOW.C`, `RecursiveLeafFlow`, and prints the counts at its
   end (`c_chains`) and with `-v` (the others). `c_chains` counts each walk into a leaf, before
   the recursion check. Of the portals past the might-see check, `c_vistest` counts those tested
@@ -165,11 +169,11 @@ A first-order bound: the leaves a flood through portals that face each other can
   input's visibility lump, and `AddLump` writes `(len+3)&~3` bytes of it. So the padding after
   the new lump is the bytes the input's lump held at those offsets, and zero past its end;
   every other lump's padding is zero.
-- **VIS-5.6** vis writes the file as `COMMON/BSPFILE.C`, `WriteBSPFile`, does: the header, then
-  the lumps in the order planes, leafs, vertexes, nodes, texinfo, faces, clipnodes,
-  marksurfaces, surfedges, edges, models, lighting, visibility, entities and textures, each
-  padded to a multiple of four bytes (`(len+3)&~3`) as VIS-5.5 states, its directory entry
-  giving its unpadded length. Every lump but the leaves and the visibility is the one read.
+- **VIS-5.6** vis writes the file as `COMMON/BSPFILE.C`, `WriteBSPFile`, does: the header, then the
+  lumps. Their order is planes, leafs, vertexes, nodes, texinfo, faces, clipnodes, marksurfaces,
+  surfedges, edges, models, lighting, visibility, entities and textures. Each is padded to a
+  multiple of four bytes (`(len+3)&~3`) as VIS-5.5 states, and its directory entry gives its
+  unpadded length. Every lump but the leaves and the visibility is the one read.
 - **VIS-5.3** The average printed, `average leafs visible`, counts a leaf's visible leaves with
   bit `i & 3` of byte `i >> 3` instead of bit `i & 7`, so it is not the true average; nothing
   else reads the count.
@@ -245,30 +249,37 @@ are far fewer, and each leaf sees what its cluster sees.
   by VIS-7.7.
 - **VIS-7.5** A `PRT2` file's flow makes ericw-tools' target checks (`vis/flow.cc`,
   `RecursiveLeafFlow`, `IterativeTargetChecks`, `TargetChecks`), which `-targetchecks` sets and
-  which are on unless it is 0: `setting_scalar targetratio{this, "targetchecks", 0.5, 0.0,
-  9999.0, ...}`. Each step of a flow's path but the base portal's is expected to take as many
-  target checks as the leaves its might-see set holds, added to those the step before it
-  expects. On walking into a leaf, when the step expects any and the portals the flow has
-  checked so far (`c_portalcheck`) are at least twice the target checks made so far and those
-  the step expects, the checks are made for each step of the path that has not had them, the
-  base portal's first. A step's checks go over every portal of the file: one that looks into a
-  leaf the step might see, that the step checked before it in this pass could see (every
-  portal, when none was), and
-  whose plane is not the reverse of the step's, is clipped as a flow through it would clip it
-  (VIS-4.3, VIS-7.6); a portal that is not clipped away is one the step can see, with each
-  later portal into the same leaf that the step before could see, and its leaf stays in the
-  step's might-see set, which loses every other leaf. The base portal's step has no pass and
-  keeps its set. Each step's set then narrows the next step's, and the step expects no more.
+  which are on unless it is 0: `setting_scalar targetratio{this, "targetchecks", 0.5, 0.0, 9999.0,
+  ...}`. Each step of a flow's path but the base portal's is expected to take as many target checks
+  as the leaves its might-see set holds, added to those the step before it expects. On walking into
+  a leaf, the checks are made when both hold:
+  - The step expects any.
+  - The portals the flow has checked so far (`c_portalcheck`) are at least twice the target checks
+    made so far and those the step expects.
+
+  They are made for each step of the path that has not had them, the base portal's first. A step's
+  checks go over every portal of the file. One is clipped as a flow through it would clip it
+  (VIS-4.3, VIS-7.6) when all of these hold:
+  - It looks into a leaf the step might see.
+  - The step checked before it in this pass could see it (every portal, when none was).
+  - Its plane is not the reverse of the step's.
+
+  A portal that is not clipped away is one the step can see, and so is each later portal into the
+  same leaf that the step before could see. Its leaf stays in the step's might-see set, which loses
+  every other leaf. The base portal's step has no pass and keeps its set. Each step's set then
+  narrows the next step's, and the step expects no more.
 - **VIS-7.6** A `PRT2` file's flow finds its separating planes as ericw-tools' `ClipToSeparators`
-  does (`vis/flow.cc`), not as VIS-4.4: for each edge of the source, the first point of the
-  pass more than `ON_EPSILON` off the source's plane whose plane through the edge has no point
-  of the pass behind it and one in front; the side of the source's plane the point is on says
-  which side of the separating plane the source is on. For the first two tests the planes are
-  those of the step's source before this portal cuts it (`/* Using prevstack source for
-  separator cache correctness */`), found once for all the portals of a leaf. ericw-tools
-  reverses the winding of a portal looking back, so a winding goes round its plane one way;
-  ours share their points (VIS-2.2), and which way a winding goes round its plane is found
-  from the points.
+  does (`vis/flow.cc`), not as VIS-4.4. For each edge of the source, it takes the first point of the
+  pass that meets both conditions:
+  - The point is more than `ON_EPSILON` off the source's plane.
+  - The plane through the edge and the point has no point of the pass behind it and one in front.
+
+  The side of the source's plane the point is on says which side of the separating plane the source
+  is on. For the first two tests the planes are those of the step's source before this portal cuts
+  it (`/* Using prevstack source for separator cache correctness */`), found once for all the
+  portals of a leaf. ericw-tools reverses the winding of a portal looking back, so a winding goes
+  round its plane one way; ours share their points (VIS-2.2), and which way a winding goes round its
+  plane is found from the points.
 - **VIS-7.7** ericw-tools' vis gives its threads the next portal as each comes free
   (`GetNextPortal`) and a flow sees whatever has finished, so its result depends on their
   timing: two runs on LibreQuake's `lq-e1m1` wrote 132321 and 132325 bytes of visibility. Ours
@@ -277,16 +288,18 @@ are far fewer, and each leaf sees what its cluster sees.
   and waits for them. A flow that walks into 8192 leaves is a long one: the flows after it do
   not wait for it, and see it as flowed only from 1024 places after it. A flow that fails is
   made again once every portal before it is flowed, seeing them all.
-- **VIS-7.8** When a portal's flow ends, ericw-tools narrows the might-see sets of portals
-  not yet flowed (`vis/vis.cc`, `PortalCompleted`, `UpdateMightsee`): for the leaf the portal
-  looks into, each leaf that a flowed portal of it might have seen and did not, and that no
-  other portal of it sees, or might see when not flowed, cannot see that leaf either
-  (`Visibility is symetrical, so the reverse must also be true`), so that leaf is taken out of
-  the might-see set of each portal leaving it that has not started. Ours notes the same
-  leaves at the end of each `PRT2` flow, a portal counting as flowed as that flow saw it and
-  a might-see set being VIS-3's, and a flow takes them out of its own portal's might-see set
-  when it sees the flow that noted them as flowed (VIS-7.7), so the result does not depend on
-  timing. The might-see set a flow reads of a portal not yet flowed is VIS-3's.
+- **VIS-7.8** When a portal's flow ends, ericw-tools narrows the might-see sets of portals not yet
+  flowed (`vis/vis.cc`, `PortalCompleted`, `UpdateMightsee`). It looks at the leaf the portal looks
+  into. Another leaf cannot see that leaf when both hold (`Visibility is symetrical, so the reverse
+  must also be true`):
+  - A flowed portal of that leaf might have seen the other leaf and did not.
+  - No other portal of that leaf sees it, or might see it when not flowed.
+
+  That leaf is then taken out of the might-see set of each portal leaving the other leaf that has
+  not started. Ours notes the same leaves at the end of each `PRT2` flow. A portal counts as flowed
+  as that flow saw it, and a might-see set is VIS-3's. A flow takes the leaves out of its own
+  portal's might-see set when it sees the flow that noted them as flowed (VIS-7.7). So the result
+  does not depend on timing. The might-see set a flow reads of a portal not yet flowed is VIS-3's.
 - **VIS-7.9** ericw-tools' vis flows a `PRT1` file as it flows a `PRT2` one. `qs-map-vis` flows
   a `PRT1` file as id's vis does (VIS-4), with no target check, unless it is asked for
   ericw-tools' flow, as the extended dialect's compile asks; VIS-7.5 to VIS-7.8 then hold for

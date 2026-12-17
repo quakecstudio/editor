@@ -34,7 +34,10 @@ The lite build has no deathmatch map, so `librequake-deathmatch` takes one, `lqd
 
 ### License review
 
-Read from the release archive on 2026-10-15. Each license file is pinned twice: in the manifest's `librequake` source at commit `681890f` and as a member of the archive, and the two SHA-256 values are equal, so the release carries the same license files as the pinned commit (which is 139 commits after the `v0.09-beta` tag).
+Read from the release archive on 2026-10-15. Each license file is pinned twice: in the manifest's
+`librequake` source at commit `681890f`, and as a member of the archive. The two SHA-256 values are
+equal. So the release carries the same license files as the pinned commit, which is 139 commits
+after the `v0.09-beta` tag.
 
 | Content | License | Evidence |
 | --- | --- | --- |
@@ -59,7 +62,15 @@ so an engine starts with `-basedir <cache>/librequake-lite`. After extracting, `
 
 ## Rerelease precache coverage
 
-`cargo xtask assets precache` reads the rerelease QuakeC (corpus codebase `rerelease`, the base campaign) at its pinned commit through the same download cache as `cargo xtask corpus fetch`, checks the pinned `defs.qc` checksum, lists every `precache_model`, `precache_model2`, `precache_sound` and `precache_sound2` call, and fails if a precached file is neither in the paks nor given a stand-in. Calls inside comments and strings are skipped.
+`cargo xtask assets precache` checks that every file the game precaches can be found:
+
+- It reads the rerelease QuakeC (corpus codebase `rerelease`, the base campaign) at its pinned
+  commit, through the same download cache as `cargo xtask corpus fetch`.
+- It checks the pinned `defs.qc` checksum.
+- It lists every `precache_model`, `precache_model2`, `precache_sound` and `precache_sound2` call.
+- It fails if a precached file is neither in the paks nor given a stand-in.
+
+Calls inside comments and strings are skipped.
 
 Recorded result, 2026-10-16 (the same as the Python script it replaced recorded on 2026-10-15):
 

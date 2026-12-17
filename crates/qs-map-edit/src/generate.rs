@@ -168,13 +168,13 @@ pub(crate) struct MapGenerate;
 
 impl<C: HasMap + 'static> Command<C> for MapGenerate {
     const ID: &'static str = MAP_GENERATE;
-    const SUMMARY: &'static str = "Makes a random playable level and opens it: rooms of several \
-        shapes on several floors joined by passages, stairs and doors, from a start to an exit, \
-        with loops, a balcony dropped from, locks (keys, a button, an arena), a secret room, \
-        lights, monsters and weapons, textured from the game's own levels, and no trap a player \
-        cannot leave: each level is compiled and checked as map.playability checks a map, with \
-        no jump, and a seed whose level fails gives way to the seeds after it. One seed gives \
-        one level.";
+    const SUMMARY: &'static str = "Makes a random playable level and opens it. Its rooms are of \
+        several shapes on several floors, joined by passages, stairs and doors, from a start to an \
+        exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret \
+        room, lights, monsters and weapons. It is textured from the game's own levels, and has no \
+        trap a player cannot leave. Each level is compiled and checked as map.playability checks a \
+        map, with no jump. A seed whose level fails gives way to the seeds after it. One seed \
+        gives one level.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = GenerateParams;
     type Output = MapGenerated;

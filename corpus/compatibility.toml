@@ -58,7 +58,7 @@ issues = []
 
 [[gap]]
 codebase = "hexen2"
-behaviour = "Built for Hexen II's formats (`-Thexen2`, FTE-24.4) through its project file. Not compared call by call: it is not one of the nightly compiler differential's codebases. Its program loads only under Hexen II's game definition, and played in qs-sim on the recorded `demo1` route it gives what the shipped `PROGS.DAT` and Raven's hcc's build of the same source give, field by field on every frame; qs-sim runs the shipped program frame by frame against uHexen2's server (`cargo xtask sim-diff --game hexen2`). The preview host plays it with `--definition hexen2`: a new game with each of the four classes and `demo1` to its exit (`cargo xtask hexen2-play`)."
+behaviour = "Built for Hexen II's formats (`-Thexen2`, FTE-24.4) through its project file. Not compared call by call: it is not one of the nightly compiler differential's codebases. Its program loads only under Hexen II's game definition. Played in qs-sim on the recorded `demo1` route, it gives what the shipped `PROGS.DAT` and Raven's hcc's build of the same source give, field by field on every frame. qs-sim runs the shipped program frame by frame against uHexen2's server (`cargo xtask sim-diff --game hexen2`). The preview host plays it with `--definition hexen2`: a new game with each of the four classes and `demo1` to its exit (`cargo xtask hexen2-play`)."
 issues = []
 
 [[gap]]

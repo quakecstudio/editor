@@ -14,14 +14,18 @@ Steam or GOG install, for the original game and the rerelease, without modifying
 ## Context
 
 PLAT-6 asks for build output and engine launch against the user's install "without modifying or
-copying it", and LIC-4 and PLAT-8 say game data is never bundled and always read where it is. Modders
-traditionally put their mod folder inside the Quake folder (`Quake/mymod/progs.dat`) and launch with
-`-game mymod`; the IDE must not do that, because the install belongs to Steam or GOG (which can
-verify or delete it) and on macOS is a folder the player assembled by hand. The answer is needed by
-the engine adapters (P3-06 [#94](https://github.com/quakecstudio/editor/issues/94), which depends on
-this issue; P3-07 FTEQW, P3-08 restart-loop engines), by finding the game data (P1-19
-[#43](https://github.com/quakecstudio/editor/issues/43), which reports the `id1` and `rerelease`
-paths), by new-project templates (P4-17) and by mod export (P4-28).
+copying it", and LIC-4 and PLAT-8 say game data is never bundled and always read where it is.
+Modders traditionally put their mod folder inside the Quake folder (`Quake/mymod/progs.dat`) and
+launch with `-game mymod`. The IDE must not do that. The install belongs to Steam or GOG, which can
+verify or delete it, and on macOS the install is a folder the player assembled by hand. Several
+issues need the answer:
+
+- the engine adapters (P3-06 [#94](https://github.com/quakecstudio/editor/issues/94), which depends
+  on this issue; P3-07 FTEQW, P3-08 restart-loop engines);
+- finding the game data (P1-19 [#43](https://github.com/quakecstudio/editor/issues/43), which
+  reports the `id1` and `rerelease` paths);
+- new-project templates (P4-17);
+- mod export (P4-28).
 
 ### How the engines find files
 

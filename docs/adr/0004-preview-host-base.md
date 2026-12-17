@@ -25,20 +25,25 @@ unverified ([#13](https://github.com/quakecstudio/editor/issues/13), risk R-6 in
 enough to list one by one in `PATCHES.md`.
 
 On #13 Justin asked why the project should depend on FTEQW at all, and whether the engine should
-also be ported to a native Rust engine on native GPU APIs such as Metal. This ADR answers the
-second question as option D. On the first: the IDE does not depend on FTEQW under any option here.
-The preview host is the engine that guarantees live preview on all three operating systems; FTEQW
-is one optional adapter (P3-07), useful on Windows and Linux because modders already use it and
-its CSQC and extensions go beyond QuakeSpasm's. #13 only decides whether that adapter is also
-offered on macOS. Whether the FTEQW adapter stays on the MVP path is a question for #21.
+also be ported to a native Rust engine on native GPU APIs such as Metal. This ADR answers the second
+question as option D. On the first: the IDE does not depend on FTEQW under any option here. The
+preview host is the engine that guarantees live preview on all three operating systems. FTEQW is one
+optional adapter (P3-07). It is useful on Windows and Linux because modders already use it and its
+CSQC and extensions go beyond QuakeSpasm's. #13 only decides whether that adapter is also offered on
+macOS. Whether the FTEQW adapter stays on the MVP path is a question for #21.
 
 ### What the bridge needs
 
 The bridge needs the same things from every QuakeSpasm-lineage candidate, because they share
-QuakeSpasm's code: a socket polled once per `Host_Frame`, and hooks in `PR_LoadProgs` (progs
-loaded), `ED_Alloc` and `ED_Free` (edict spawned and removed), the field writes in the interpreter
-(edict changed), `PR_RunError` (QC error) and the statement loop of `PR_ExecuteProgram`
-(breakpoints and stepping). The candidates differ in what surrounds those functions.
+QuakeSpasm's code. It needs a socket polled once per `Host_Frame`, and hooks in:
+
+- `PR_LoadProgs` (progs loaded);
+- `ED_Alloc` and `ED_Free` (edict spawned and removed);
+- the field writes in the interpreter (edict changed);
+- `PR_RunError` (QC error);
+- the statement loop of `PR_ExecuteProgram` (breakpoints and stepping).
+
+The candidates differ in what surrounds those functions.
 
 ### The C candidates, as of 2026-10-15
 
@@ -58,15 +63,18 @@ few bundled helper libraries, so compare them as relative sizes only.
 
 ### A Rust host: what it would take
 
-A Rust preview host would port id's GPL engine (with QuakeSpasm, also GPL-2.0-or-later, as the
-reference for the rerelease and modern-mod behaviour) under the project's porting process
-(`docs/porting.md`), render through wgpu (Metal on macOS, DX12 or Vulkan on Windows, Vulkan on
-Linux), and run the project's own L1 crates (`qc-vm`, `qc-edict`, `qc-builtins`, Phase 1) as its
-QuakeC VM. It could share the Phase 5 renderer (`qs-render`, P5-05
+A Rust preview host would:
+
+- port id's GPL engine under the project's porting process (`docs/porting.md`), with QuakeSpasm,
+  also GPL-2.0-or-later, as the reference for the rerelease and modern-mod behaviour;
+- render through wgpu (Metal on macOS, DX12 or Vulkan on Windows, Vulkan on Linux);
+- run the project's own L1 crates (`qc-vm`, `qc-edict`, `qc-builtins`, Phase 1) as its QuakeC VM.
+
+It could share the Phase 5 renderer (`qs-render`, P5-05
 [#146](https://github.com/quakecstudio/editor/issues/146)) and run in the IDE's process, which is
 the natural road to the post-MVP embedded game view (L-06
-[#190](https://github.com/quakecstudio/editor/issues/190)). For that host the bridge would be a
-Rust API rather than a socket protocol; the socket stays for the other engines.
+[#190](https://github.com/quakecstudio/editor/issues/190)). For that host the bridge would be a Rust
+API rather than a socket protocol; the socket stays for the other engines.
 
 What exists already, and what would have to be written, measured in QuakeSpasm's own lines as a
 rough guide to the behaviour that has to be matched:
@@ -89,8 +97,8 @@ with 27 bit-for-bit differential suites, on macOS only. The project's own estima
 measured, is six to twelve months of focused work on top of the current plan to reach "plays id1
 and the rerelease like QuakeSpasm".
 
-Fidelity would be proved the way the VM is: the server side (physics, movement, QC) is
-deterministic, so a differential runner can step the Rust host and an oracle build (id's engine or
+Fidelity would be proved the way the VM is. The server side (physics, movement, QC) is
+deterministic. So a differential runner can step the Rust host and an oracle build (id's engine or
 the QuakeSpasm fork) on the same map, progs and inputs and compare edicts after every frame.
 Rendering and sound cannot be compared bit for bit; they would need image comparisons with
 tolerances and listening tests. Mods are the other fidelity problem: many rely on engine extension
@@ -111,16 +119,16 @@ is accepted. The Rust estimates are judgement, not measurement.
 | A. Fork QuakeSpasm | Smallest and simplest code to fork; every hook is one call site, so `PATCHES.md` stays short and upstream merges stay cheap. Native on Apple silicon today; rerelease support current (0.97.0). Plan unchanged: P3-02 is one L-size issue. Risks: OpenGL, deprecated by Apple since 2018, could be removed from a future macOS (fallback: vkQuake, option C); a C codebase beside a Rust one, so the bridge is written twice (C in the host, Rust in the adapter) |
 | B. Fork Ironwail | Fastest renderer and the best store detection, but it does not run on macOS, the one platform the host exists to cover (PLAT-3). Not viable |
 | C. Fork vkQuake | Most active upstream; Vulkan through MoltenVK has a future on macOS; signed Mac builds exist. Twice QuakeSpasm's size, multithreaded, with several QC VMs, so the bridge's edict and breakpoint hooks must be thread-aware, P3-03 hot reload and P3-04 stepping get harder, and the commit rate makes a patched fork costly to keep current. The Vulkan toolchain is needed on all three CI runners |
-| D. Port a Rust host now, on wgpu and the project's L1 crates (chosen) | One language, one codebase, native GPU APIs everywhere, no OpenGL risk, the VM proved in Phase 1 reused, and a direct path to the embedded game view (L-06). The bridge becomes an in-process API. Cost: Phase 3 grows from one fork issue to a sequence of spec and port issues (physics and collision, server and protocol, client, renderer, sound, HUD and localization, rerelease builtins), each with a differential suite; P5-05's renderer moves into Phase 3; the MVP moves out by the six to twelve months above. Mods that depend on engine extensions the Rust host has not ported preview wrongly until they are added |
-| E. Phased: fork QuakeSpasm for the MVP; plan the Rust host after it, with its own ADR (recommended by the agent, not chosen) | A's schedule and risk for the MVP. After the MVP, a post-MVP issue specifies the Rust host; it is built behind the same `EngineAdapter` trait as one more engine, and the QuakeSpasm fork becomes its oracle for differential tests, so fidelity is proved against the engine modders already use. The Rust host can then replace the fork as the default, and carries the embedded game view. Cost: the C fork is maintained until then, and some bridge work is done twice |
+| D. Port a Rust host now, on wgpu and the project's L1 crates (chosen) | One language, one codebase, native GPU APIs everywhere, no OpenGL risk, the VM proved in Phase 1 reused, and a direct path to the embedded game view (L-06). The bridge becomes an in-process API. Cost: Phase 3 grows from one fork issue to a sequence of spec and port issues (physics and collision, server and protocol, client, renderer, sound, HUD and localization, rerelease builtins), each with a differential suite. P5-05's renderer moves into Phase 3. The MVP moves out by the six to twelve months above. Mods that depend on engine extensions the Rust host has not ported preview wrongly until they are added |
+| E. Phased: fork QuakeSpasm for the MVP; plan the Rust host after it, with its own ADR (recommended by the agent, not chosen) | A's schedule and risk for the MVP. After the MVP, a post-MVP issue specifies the Rust host. It is built behind the same `EngineAdapter` trait as one more engine. The QuakeSpasm fork becomes its oracle for differential tests. So fidelity is proved against the engine modders already use. The Rust host can then replace the fork as the default, and carries the embedded game view. Cost: the C fork is maintained until then, and some bridge work is done twice |
 
 ## Decision
 
-**Option D. The preview host is our own engine, written in Rust from id's GPL source, rendering
-through wgpu and running the project's `qc-vm`, `qc-edict` and `qc-builtins`.** It is a separate
-program in this repository (`apps/quakec-engine`), launched beside the IDE as the v1 docking design
-requires (ENG-9), and it talks to the IDE over the bridge protocol (P3-01) like any other engine. No
-C engine is forked and there is no `quakecstudio/preview-host` repository.
+**Option D. The preview host is our own engine, written in Rust from id's GPL source.** It renders
+through wgpu and runs the project's `qc-vm`, `qc-edict` and `qc-builtins`. It is a separate program
+in this repository (`apps/quakec-engine`), launched beside the IDE as the v1 docking design requires
+(ENG-9). It talks to the IDE over the bridge protocol (P3-01) like any other engine. No C engine is
+forked and there is no `quakecstudio/preview-host` repository.
 
 The host is ported the way the foundations are ported (`docs/porting.md`): id's engine and, for the
 rerelease and modern-mod behaviour, QuakeSpasm are the reference, each subsystem is specified in
@@ -129,19 +137,27 @@ Fidelity is proved against an engine oracle. That oracle is a pinned QuakeSpasm 
 CI only, never shipped. The server simulation must match it frame by frame. Rendering and sound are
 compared with stated tolerances.
 
-Why D, as Justin decided it: one language and one codebase, native GPU APIs on every platform
-(Metal on macOS, so no dependence on Apple's deprecated OpenGL), the VM the project already proves
-in Phase 1 reused instead of a second VM in C, and a direct road to the embedded game view (L-06).
+Why D, as Justin decided it:
+
+- one language and one codebase;
+- native GPU APIs on every platform (Metal on macOS, so no dependence on Apple's deprecated OpenGL);
+- the VM the project already proves in Phase 1 reused instead of a second VM in C;
+- a direct road to the embedded game view (L-06).
+
 FTEQW and the QuakeSpasm-lineage engines become optional adapters, not dependencies.
 
 The agent preparing this ADR recommended option E (a QuakeSpasm fork for the MVP, the Rust host
 after it) because D puts most of an engine on the MVP path; that recommendation and its reasoning
-are kept in Options above. The cost is real and is planned for, not waved away: the engine work is
-in Phase 3 as its own spec, port and differential-test issues, the BSP and model formats move to
-Phase 1, the renderer moves from Phase 5 to Phase 3, and the schedule risk is risk R-11 in
-`docs/risks.md`. Options A, B, C and E were not chosen: A and E keep a C engine on the critical path
-of a Rust project and defer the native renderer, B does not run on macOS, and C has the largest and
-most concurrent code to patch.
+are kept in Options above. The cost is real and is planned for, not waved away:
+
+- The engine work is in Phase 3 as its own spec, port and differential-test issues.
+- The BSP and model formats move to Phase 1.
+- The renderer moves from Phase 5 to Phase 3.
+- The schedule risk is risk R-11 in `docs/risks.md`.
+
+Options A, B, C and E were not chosen: A and E keep a C engine on the critical path of a Rust
+project and defer the native renderer, B does not run on macOS, and C has the largest and most
+concurrent code to patch.
 
 ## Consequences
 
@@ -178,9 +194,11 @@ The plan changes are in this ADR's pull request:
 - **Not changed here:** `CLAUDE.md`, `.claude/rules/layering.md` and the `work-issue` skill still
   describe the host as a C fork in `quakecstudio/preview-host`. Agent instructions are Justin's to
   edit, so they are left for him.
-- **Harder or impossible now:** the MVP waits for a playable Rust engine; mods that need engine
-  extension builtins the host has not ported preview wrongly until they are added, and the
-  engine-target database (P2-04) must list the host's builtins as its own target.
+- **Harder or impossible now:**
+  - The MVP waits for a playable Rust engine.
+  - Mods that need engine extension builtins the host has not ported preview wrongly until they are
+    added.
+  - The engine-target database (P2-04) must list the host's builtins as its own target.
 
 ## Links
 

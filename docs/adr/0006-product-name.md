@@ -15,15 +15,20 @@ that "Quake" is a registered trademark of ZeniMax?
 
 The design document lists the product name as an open question: "QuakeC Studio is unclaimed in
 search, worth a trademark check" (OPEN-1). The name is about to be fixed in places that are costly
-to change later: the CLI and LSP binaries (P2-13 [#69](https://github.com/quakecstudio/editor/issues/69),
-P2-14 [#70](https://github.com/quakecstudio/editor/issues/70)), the app shell (P2-17
-[#73](https://github.com/quakecstudio/editor/issues/73)), the signing credentials and their bundle
-identifier (P0-23 [#23](https://github.com/quakecstudio/editor/issues/23)), the release packages
-(P4-18 [#129](https://github.com/quakecstudio/editor/issues/129)) and the application directories
-already set by [ADR-0011](0011-app-directories.md) (`QuakeC Studio`, `quakec-studio`). Today the
-repository uses "QuakeC Studio", the `quakecstudio` GitHub organization, the crate prefixes `qs-`
-(project crates) and `qc-` (QuakeC formats and VM), and the CLI name `quakec-ide` from the design
-document. Nothing has been published or signed yet.
+to change later:
+
+- the CLI and LSP binaries (P2-13 [#69](https://github.com/quakecstudio/editor/issues/69), P2-14
+  [#70](https://github.com/quakecstudio/editor/issues/70));
+- the app shell (P2-17 [#73](https://github.com/quakecstudio/editor/issues/73));
+- the signing credentials and their bundle identifier (P0-23
+  [#23](https://github.com/quakecstudio/editor/issues/23));
+- the release packages (P4-18 [#129](https://github.com/quakecstudio/editor/issues/129));
+- the application directories already set by [ADR-0011](0011-app-directories.md) (`QuakeC Studio`,
+  `quakec-studio`).
+
+Today the repository uses "QuakeC Studio", the `quakecstudio` GitHub organization, the crate
+prefixes `qs-` (project crates) and `qc-` (QuakeC formats and VM), and the CLI name `quakec-ide`
+from the design document. Nothing has been published or signed yet.
 
 ### Search results, 2026-10-15
 
@@ -74,9 +79,9 @@ The project crates `qs-*` and `qc-*` checked (`qs-paths`, `qc-vm`, `qc-progs`, `
 ## Decision
 
 Decided: **option A. The product stays QuakeC Studio**, with a non-affiliation notice, and the name
-is not registered as a trademark. The agent's recommendation was option C (a neutral name such as
-Progsmith, for the reasons under Options); Justin chose to keep the name, accepting the risk that a
-rename request after release would reach the packages, bundle identifiers, crates and domain at
+is not registered as a trademark. The agent's recommendation was option C, a neutral name such as
+Progsmith, for the reasons under Options. Justin chose to keep the name. That accepts the risk that
+a rename request after release would reach the packages, bundle identifiers, crates and domain at
 once (risk R-5). "QuakeC" is used as the name of the language the tool works with.
 
 | Item | Name |

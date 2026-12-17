@@ -42,11 +42,10 @@ disposition.
   or "Accepted" with the reason. A finding about code in one crate whose fix belongs to
   another is listed under the crate that owns the fix.
 
-There is one refactoring issue per layer, P2-139 (L0) to P2-142 (L3), each delivered as one PR
-with one commit per crate group, in the order the summary lists them; the four are chained L0
-to L3, since each layer adapts to the one below. Each requires that behaviour is unchanged
-and every ratchet in `ratchets.toml` (spec citations, coverage, mutation score, fuzz,
-differential) is kept.
+There is one refactoring issue per layer, P2-139 (L0) to P2-142 (L3). Each is delivered as one PR
+with one commit per crate group, in the order the summary lists them. The four are chained L0 to L3,
+since each layer adapts to the one below. Each requires that behaviour is unchanged and every
+ratchet in `ratchets.toml` (spec citations, coverage, mutation score, fuzz, differential) is kept.
 
 ## Summary
 
@@ -74,10 +73,10 @@ differential) is kept.
 | qc-engines | L3 | 5 | 3 | 2 | 4 | 1 | P2-142 |
 | **Total** | | **168** | **51** | **117** | **134** | **34** | 4 issues |
 
-Two defects that change behaviour were found on the way. They are outside CONV-17, and the
-refactoring issues must not fix them, since each requires behaviour to stay the same; they are
-filed as their own `type:bug` issues, fixed in commits of their own in the L2 PR (see
-[Defects found on the way](#defects-found-on-the-way)).
+Two defects that change behaviour were found on the way. They are outside CONV-17. The refactoring
+issues must not fix them, since each of those issues requires behaviour to stay the same. They are
+filed as their own `type:bug` issues, fixed in commits of their own in the L2 PR (see [Defects found
+on the way](#defects-found-on-the-way)).
 
 The most important findings:
 
@@ -217,7 +216,7 @@ The most important findings:
 
 | ID | Where | Rule | Sev | Conf | Finding and change | Disposition |
 | --- | --- | --- | --- | --- | --- | --- |
-| qc-vm/1 | qc-vm `src/error.rs:101-106`, `:131`; 12 construction sites in `src/exec.rs` and `src/ops.rs` | R1, R6 | P2 | high | `ErrorKind::Divergence { statement: &'static str, detail: String }`: the spec ID is a string that `is_executed_statement` compares against `"VM-3.3"`, and the cause is free text. Change: a `Divergence` enum with one variant per rule (VM-1.4, VM-2.4, VM-3.3, VM-7.3, VM-11.4, VM-12.5, VM-14.3, VM-14.4, VM-15.6, VM-17.4), each carrying its numbers, with `const fn statement()` and a `Display` that writes today's text byte for byte (the text reaches trace error records). | Fixed: #635 (P2-140) |
+| qc-vm/1 | qc-vm `src/error.rs:101-106`, `:131`; 12 construction sites in `src/exec.rs` and `src/ops.rs` | R1, R6 | P2 | high | `ErrorKind::Divergence { statement: &'static str, detail: String }`: the spec ID is a string that `is_executed_statement` compares against `"VM-3.3"`, and the cause is free text. Change: a `Divergence` enum with one variant per rule (VM-1.4, VM-2.4, VM-3.3, VM-7.3, VM-11.4, VM-12.5, VM-14.3, VM-14.4, VM-15.6, VM-17.4). Each variant carries its numbers. The enum has each carrying its numbers, with `const fn statement()` and a `Display` that writes today's text byte for byte (the text reaches trace error records). | Fixed: #635 (P2-140) |
 | qc-vm/2 | qc-vm `src/ops.rs:476`, `:755`, `:898`, `:910`, `:1111`; `src/exec.rs:543` | R5 | P3 | high | Six divergence builders differ only in the statement literal; `address_divergence` and `storep_divergence` are identical. Change: qc-vm/1's enum and one builder. | Fixed: #635 (P2-140) |
 | qc-vm/3 | qc-vm `src/ops.rs` (28 sites, for example `:397`, `:462`, `:639`, `:820`, `:938`, `:1046`) | R5 | P3 | high | `.map_err(\|e\| exec::global_error(machine, progs, e))` around `machine.global(..)` is written 28 times; `read_float` (`:151`) wraps it for f32 only. Change: `read_slot`, with `read_float` built on it. | Fixed: #635 (P2-140) |
 | qc-vm/4 | qc-vm `src/ops.rs:340`, `:394`, `:459`, `:554`, `:576`, `:935`; calls `:75-84`, `:92-97`, `:124-125` | R1 | P3 | high | `equal`, `and` and `on_nonzero` bool parameters each pick between two opcodes, and the call sites read `true` or `false`. The file already has a `Cmp` enum (`:286`). Change: small enums, or pass the `Opcode`. | Fixed: #635 (P2-140) |
@@ -411,9 +410,9 @@ reviews measured each), but none of those checks could see these two defects:
 P2-141 adds two checks aimed at this class of defect, approved by Justin on 2026-10-20, both
 in #651:
 
-- a grammar-based FTEQCC differential that compares accept or reject, and the first error's
-  message, which names its code, with the pinned FTEQCC on 1000 generated programs
-  (`cargo xtask oracles grammar`, DIFF-13); its first runs found seven differences, each fixed
-  in a commit of its own with its spec statement;
+- a grammar-based FTEQCC differential that compares accept or reject, and the first error's message,
+  which names its code, with the pinned FTEQCC on 1000 generated programs (`cargo xtask oracles
+  grammar`, DIFF-13). Its first runs found seven differences, each fixed in a commit of its own with
+  its spec statement;
 - a fuzz and property invariant that no code is reported twice at one span (QCD-1.6), which
   catches P2-144 and found three more duplicates in the parser's recovery.

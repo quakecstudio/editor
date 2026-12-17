@@ -36,13 +36,12 @@ QuakeSpasm, Ironwail and vkQuake, which are C.
 | `vkquake` | `Novum/vkQuake@27789d7333a46674474d871137bb71e056719628` | `Quake/pr_cmds.c` | `fdcfdd176306cfc7ba7c56bc1acd73c4008e9e1749f3bfadc19e262cad862b80` |
 | `vkquake-ext` | `Novum/vkQuake@27789d7333a46674474d871137bb71e056719628` | `Quake/pr_ext.c` | `15001b28c32f3c9a691b481286e9b1e9fa774a17b32c7c3a530d3d064e775dab` |
 
-The FTEQW, DarkPlaces, QuakeSpasm, Ironwail and vkQuake commits were the tips of each
-repository's `master` on 2026-10-19; the three DarkPlaces files are read at the same commit
-and share its license file, `COPYING`, and the two files of QuakeSpasm and of vkQuake theirs,
-`LICENSE.txt`. Each of the five C files carries id's header granting the GPL "either version
-2 of the License, or (at your option) any later version" (ADR-0016 quotes them).
-The vanilla builtins are not extracted: they are id's own table, ported from id's engine in
-`qc-builtins` (BUILTIN-5).
+The FTEQW, DarkPlaces, QuakeSpasm, Ironwail and vkQuake commits were the tips of each repository's
+`master` on 2026-10-19. The three DarkPlaces files are read at the same commit and share its license
+file, `COPYING`. The two files of QuakeSpasm and of vkQuake share theirs, `LICENSE.txt`. Each of the
+five C files carries id's header granting the GPL "either version 2 of the License, or (at your
+option) any later version" (ADR-0016 quotes them). The vanilla builtins are not extracted: they are
+id's own table, ported from id's engine in `qc-builtins` (BUILTIN-5).
 
 ### Behaviour
 
@@ -80,13 +79,16 @@ commits.
 - **ENGT-2.2** A `//` comment runs to the end of its line and a `/* */` comment may span
   lines; a string literal is code, so a `//` inside one starts no comment. Comments are read
   only for the extension names of ENGT-2.6 and ENGT-2.7.
-- **ENGT-2.3** `#if`, `#ifdef`, `#ifndef`, `#else` and `#endif` are evaluated, with `#if`
-  expressions built from `defined(NAME)`, `defined NAME`, `!`, `&&`, `||`, parentheses and
-  decimal numbers, over the macros the source defines before it is read (`NQSSQC` and `SSQC`
-  for `fteqw`, choosing its server QuakeC builtins; none for the others) and the `#define` and
-  `#undef` lines of the parts that are read. Only those parts are read. `#pragma` is ignored;
-  any other directive, an `#if` that cannot be read, an `#else` or `#endif` with no open block,
-  or a block still open at the end of the file is an error.
+- **ENGT-2.3** `#if`, `#ifdef`, `#ifndef`, `#else` and `#endif` are evaluated. An `#if` expression
+  is built from `defined(NAME)`, `defined NAME`, `!`, `&&`, `||`, parentheses and decimal numbers.
+  It is evaluated over two sets of macros:
+  - the macros the source defines before it is read (`NQSSQC` and `SSQC` for `fteqw`, choosing its
+    server QuakeC builtins; none for the others);
+  - the `#define` and `#undef` lines of the parts that are read.
+
+  Only those parts are read. `#pragma` is ignored; any other directive, an `#if` that cannot be
+  read, an `#else` or `#endif` with no open block, or a block still open at the end of the file is
+  an error.
 - **ENGT-2.4** A statement `TYPE NAME = #N`, with `N` at least 1, is the builtin with key
   number `N`; `TYPE NAME = #0:ENGINE_NAME` is the builtin the engine looks up by
   `ENGINE_NAME`. `TYPE` is a function type, and its whitespace is collapsed to single spaces;
@@ -95,103 +97,110 @@ commits.
   an error. When a file declares one key twice, the first declaration is kept.
 - **ENGT-2.5** The deprecation markers `DEP`, `DEP_CSQC`, `FTEDEP(...)` and
   `__deprecated(...)` before a builtin's type are dropped, with their argument.
-- **ENGT-2.6** A file's extension names, each kept once in file order, are the names of its
-  `#define NAME` lines with no parameters and no body and the comment lines that hold nothing
-  but a name, when the name has the shape of an extension: upper-case ASCII letters, digits
-  and underscores, starting with a letter, with an underscore, and not ending in one.
-- **ENGT-2.7** A builtin's extensions are the names after `Part of ` in the comment on the
-  line where its declaration ends, separated by commas, up to the first word that is not
-  upper-case letters, digits, underscores and `?`; without one, the last comment-line name of
-  ENGT-2.6 above it; without either, none.
+- **ENGT-2.6** A file's extension names are kept once each, in file order. They are:
+  - the names of its `#define NAME` lines with no parameters and no body;
+  - the comment lines that hold nothing but a name.
+
+  The name must have the shape of an extension: upper-case ASCII letters, digits and underscores,
+  starting with a letter, with an underscore, and not ending in one.
+- **ENGT-2.7** A builtin's extensions are the first of these there is:
+  - The names after `Part of ` in the comment on the line where its declaration ends. They are
+    separated by commas, up to the first word that is not upper-case letters, digits, underscores
+    and `?`.
+  - The last comment-line name of ENGT-2.6 above it.
+  - None.
 - **ENGT-2.8** **Withdrawn** 2026-10-19: it read every source for server QuakeC, but the
   DarkPlaces client and menu sources of ADR-0015 give only a client or a menu table; replaced
   by ENGT-2.10.
-- **ENGT-2.9** A statement ends at a `;` outside a string literal, or at a `}` outside
-  parentheses that closes the statement's outermost `{`, so a function body with no `;` after
-  it ends at its closing brace; a `{` or `}` inside parentheses, as in FTEQW's
-  `enumflags:float{...}` parameter types, ends nothing. A comment line is read for an
-  extension name (ENGT-2.6) only outside a statement: when no code of an unfinished statement
-  precedes it and no brace or parenthesis is open.
+- **ENGT-2.9** A statement ends at either of:
+  - a `;` outside a string literal;
+  - a `}` outside parentheses that closes the statement's outermost `{`, so a function body with no
+    `;` after it ends at its closing brace.
+
+  A `{` or `}` inside parentheses, as in FTEQW's `enumflags:float{...}` parameter types, ends
+  nothing. A comment line is read for an extension name (ENGT-2.6) only outside a statement: when no
+  code of an unfinished statement precedes it and no brace or parenthesis is open.
 - **ENGT-2.10** Each source is read once per module kind (PRJ-3.1) it gives a table for, each
   reading by ENGT-2.1 to ENGT-2.7 and ENGT-2.9 with its own predefined macros, giving its own
-  builtins and extension names. `fteqw` is read for server QuakeC (`ssqc`) with the macros of
-  ENGT-2.3, for client QuakeC (`csqc`) with `CSQC` alone defined and for menu QuakeC
-  (`menuqc`) with `MENU` alone defined, the macros its own `#if` lines test for those kinds;
-  `darkplaces` and `rerelease` are read for server QuakeC, `darkplaces-client` for client
-  QuakeC and `darkplaces-menu` for menu QuakeC, each with no macro defined. `sources.toml`
-  lists each source's readings as `tables`; a source with no table, a table of any other
-  kind, or two tables of one kind is an error, and nothing is written.
+  builtins and extension names. Each source is read for these kinds:
+  - `fteqw` for server QuakeC (`ssqc`) with the macros of ENGT-2.3, for client QuakeC (`csqc`) with
+    `CSQC` alone defined and for menu QuakeC (`menuqc`) with `MENU` alone defined. Those are the
+    macros its own `#if` lines test for those kinds.
+  - `darkplaces` and `rerelease` for server QuakeC, with no macro defined.
+  - `darkplaces-client` for client QuakeC and `darkplaces-menu` for menu QuakeC, with no macro
+    defined.
+
+  `sources.toml` lists each source's readings as `tables`; a source with no table, a table of any
+  other kind, or two tables of one kind is an error, and nothing is written.
 - **ENGT-2.11** A source whose file is C (`.c`) is read by ENGT-2.12 to ENGT-2.17 instead of
-  ENGT-2.2 to ENGT-2.7 and ENGT-2.9, which read the QuakeC (`.qc`) sources. A reading of a
-  QuakeC source gives its `defines` and no C column; a reading of a C source gives the
-  `array` it reads and no `defines`; a file of any other kind, or a reading that does not fit
-  its file, is an error, and nothing is written. In a C file a `//` comment runs to the end of
-  its line and a `/* */` comment may span lines; both are dropped unread, so no comment text
-  of a C source is ever kept. String and character literals are single tokens, and a line
-  whose first non-blank character is `#` is a directive, continued by a final `\`.
-- **ENGT-2.12** `#define NAME BODY`, `#define NAME(PARAMS) BODY` (function-like when the `(`
-  follows the name directly) and `#undef NAME` take effect in file order. In the array's
-  initialiser a name that is a macro is replaced by its body, a function-like macro followed
-  by `(` with each parameter replaced by its argument, and the result is expanded again with
-  that macro left alone; Ironwail's `PF_SSQC(x)` becomes `x,NULL`, and vkQuake's
-  `D(typestr, desc)` becomes `typestr, desc`. Conditional directives are not evaluated: using
-  a macro defined inside an `#if`, `#ifdef` or `#ifndef` block, or one whose body has `#` or
-  `##`, is an error. Outside the initialiser any other directive is passed over; inside it,
-  any directive but `#define` and `#undef` is an error.
+  ENGT-2.2 to ENGT-2.7 and ENGT-2.9, which read the QuakeC (`.qc`) sources. A reading of a QuakeC
+  source gives its `defines` and no C column. A reading of a C source gives the `array` it reads and
+  no `defines`. A file of any other kind, or a reading that does not fit its file, is an error, and
+  nothing is written. In a C file a `//` comment runs to the end of its line and a `/* */` comment
+  may span lines; both are dropped unread, so no comment text of a C source is ever kept. String and
+  character literals are single tokens, and a line whose first non-blank character is `#` is a
+  directive, continued by a final `\`.
+- **ENGT-2.12** `#define NAME BODY`, `#define NAME(PARAMS) BODY` (function-like when the `(` follows
+  the name directly) and `#undef NAME` take effect in file order. In the array's initialiser a name
+  that is a macro is replaced by its body (a function-like macro followed by `(` with each parameter
+  replaced by its argument). The result is expanded again with that macro left alone. Ironwail's
+  `PF_SSQC(x)` becomes `x,NULL`, and vkQuake's `D(typestr, desc)` becomes `typestr, desc`.
+  Conditional directives are not evaluated: using a macro defined inside an `#if`, `#ifdef` or
+  `#ifndef` block, or one whose body has `#` or `##`, is an error. Outside the initialiser any other
+  directive is passed over; inside it, any directive but `#define` and `#undef` is an error.
 - **ENGT-2.13** The array is the first `NAME [ ] =` followed by a braced initialiser. Its
   elements are split at the commas outside brackets, a final comma ending no element; an
   element in braces is a row, whose columns are split the same way. A column a row does not
   have is zero, as in C: no function, the number 0, no type string and no extension. An array
   that is not found, or an initialiser with no end, is an error.
-- **ENGT-2.14** A reading with no `name` column reads a positional array: element `N` is the
-  builtin with key number `N`, named by its C function, with no signature and no extensions,
-  unless the function is one the reading lists as `absent`; element 0 is no builtin, and an
-  element that is not one name is an error. The engines index these arrays by builtin
-  number: QuakeSpasm's `PR_ExecuteProgram` (`pr_exec.c`, at the pinned commit) runs `int i =
-  -newf->first_statement; if (i >= pr_numbuiltins) PR_RunError("Bad builtin call number
-  %d", i); pr_builtins[i]();`, and its `PF_Fixme` is `PR_RunError ("unimplemented
-  builtin");`. `quakespasm` is read for server QuakeC from `pr_builtin`, and `vkquake` for
-  server QuakeC from `pr_ssqcbuiltins` and for client QuakeC from `pr_csqcbuiltins`, each with
-  `PF_Fixme` absent; vkQuake's `PF_NoCSQC` and `PF_CSQCToDo` are macros for `PF_Fixme` there.
-- **ENGT-2.15** A reading with a `name` column and no `target` column reads an array of rows.
-  A row's name is its string literals, joined as C joins them, and must be a QuakeC name; a
-  row whose name is `NULL` ends the list. A reading with a `function` column takes no
-  builtin from a row whose function is missing or listed as `absent`. A `number` of at least 1
-  is the key number; 0, or no `number` column in the row, keys the builtin by its name,
-  `#0:NAME`, since both engines map a `#0` function to the row of its name (Ironwail's
-  `PR_InitBuiltins`: `if (!strcmp (name, def->name)) { func->first_statement =
-  -def->number;`; vkQuake's `PR_EnableExtensions`: `if (!strcmp (extensionbuiltins[j].name,
-  name))`, then `qcvm->functions[i].first_statement = -extensionbuiltins[j].number;`). A row
-  with a number is keyed by the number alone, as ENGT-2.4 keys a QuakeC declaration, though
-  the same lookup maps a `#0` function of its name to it too. A negative number is an error. The signature is the last
-  line of the `signature` column's type string, split at `\n`, with whitespace collapsed,
-  and must end in `)`; without that column it is empty. The `extension` column, one name with
-  the shape of ENGT-2.6, is the builtin's one extension. When a key repeats, the first row is
-  kept. A row that cannot be read is an error. `ironwail` is read from `pr_builtindefs` for
-  server QuakeC with column 1 (the server function of `PF_SSQC`, `PF_CSQC` and `PF_BOTH`) and
-  for client QuakeC with column 2, number column 3 and extension column 4, `NULL` absent;
-  `vkquake-ext` from `extensionbuiltins` for server QuakeC with column 1 and for client
-  QuakeC with column 2, number column 3 and type string column 4, `NULL` and
-  `PF_NotImplemented` absent, since `PF_NotImplemented` is an empty "placeholder for
-  intentionally not-implemented functions" (`pr_ext.c`).
-- **ENGT-2.16** A reading with a `target` column reads name patches, and needs `name`,
-  `number` and `target` columns and a `target_of` naming an earlier source with a reading of
-  its kind; otherwise it is an error. A row whose `number` is 0 says the engine gives the `#0`
-  function of its name the builtin `#N` of its `target`, written `-N`: it is the builtin with
-  key `#0:NAME`, with the signature and extensions of `#N` in the `target_of` reading, and no
-  builtin when that reading lacks `#N`. A row with any other `number` renumbers a numbered
-  builtin and gives no key; a `target` that is not a negative number is an error.
-  `quakespasm-rerelease` is read for server QuakeC from `exbuiltins`, with name column 0,
-  number column 1, target column 2 and `target_of` `quakespasm`, as QuakeSpasm's
-  `PR_PatchRereleaseBuiltins` (`pr_edict.c`) applies them: `f = ED_FindFunction (ex->name);
-  if (f && f->first_statement == ex->first_statement) f->first_statement =
-  ex->patch_statement;`. So `ex_bprint` is `#23`, and `ex_draw_point` to `ex_draw_cylinder`,
+- **ENGT-2.14** A reading with no `name` column reads a positional array. Element `N` is the builtin
+  with key number `N`, named by its C function, with no signature and no extensions. It is no
+  builtin when the function is one the reading lists as `absent`. Element 0 is no builtin, and an
+  element that is not one name is an error. The engines index these arrays by builtin number:
+  QuakeSpasm's `PR_ExecuteProgram` (`pr_exec.c`, at the pinned commit) runs `int i =
+  -newf->first_statement; if (i >= pr_numbuiltins) PR_RunError("Bad builtin call number %d", i);
+  pr_builtins[i]();`, and its `PF_Fixme` is `PR_RunError ("unimplemented builtin");`. `quakespasm`
+  is read for server QuakeC from `pr_builtin`, and `vkquake` for server QuakeC from
+  `pr_ssqcbuiltins` and for client QuakeC from `pr_csqcbuiltins`, each with `PF_Fixme` absent;
+  vkQuake's `PF_NoCSQC` and `PF_CSQCToDo` are macros for `PF_Fixme` there.
+- **ENGT-2.15** A reading with a `name` column and no `target` column reads an array of rows. A
+  row's name is its string literals, joined as C joins them, and must be a QuakeC name; a row whose
+  name is `NULL` ends the list. A reading with a `function` column takes no builtin from a row whose
+  function is missing or listed as `absent`. A `number` of at least 1 is the key number; 0, or no
+  `number` column in the row, keys the builtin by its name, `#0:NAME`, since both engines map a `#0`
+  function to the row of its name (Ironwail's `PR_InitBuiltins`: `if (!strcmp (name, def->name)) {
+  func->first_statement = -def->number;`; vkQuake's `PR_EnableExtensions`: `if (!strcmp
+  (extensionbuiltins[j].name, name))`, then `qcvm->functions[i].first_statement =
+  -extensionbuiltins[j].number;`). A row with a number is keyed by the number alone, as ENGT-2.4
+  keys a QuakeC declaration, though the same lookup maps a `#0` function of its name to it too. A
+  negative number is an error. The signature is the last line of the `signature` column's type
+  string, split at `\n`, with whitespace collapsed, and must end in `)`; without that column it is
+  empty. The `extension` column, one name with the shape of ENGT-2.6, is the builtin's one
+  extension. When a key repeats, the first row is kept. A row that cannot be read is an error. Two
+  sources have one table for both kinds:
+  - `ironwail` is read from `pr_builtindefs`, for server QuakeC with column 1 (the server function
+    of `PF_SSQC`, `PF_CSQC` and `PF_BOTH`) and for client QuakeC with column 2. The number is column
+    3 and the extension column 4. `NULL` is absent.
+  - `vkquake-ext` is read from `extensionbuiltins`, for server QuakeC with column 1 and for client
+    QuakeC with column 2. The number is column 3 and the type string column 4. `NULL` and
+    `PF_NotImplemented` are absent, since `PF_NotImplemented` is an empty "placeholder for
+    intentionally not-implemented functions" (`pr_ext.c`).
+- **ENGT-2.16** A reading with a `target` column reads name patches, and needs `name`, `number` and
+  `target` columns and a `target_of` naming an earlier source with a reading of its kind; otherwise
+  it is an error. A row whose `number` is 0 says the engine gives the `#0` function of its name the
+  builtin `#N` of its `target`, written `-N`. It is the builtin with key `#0:NAME`, with the
+  signature and extensions of `#N` in the `target_of` reading. It is no builtin when that reading
+  lacks `#N`. A row with any other `number` renumbers a numbered builtin and gives no key; a
+  `target` that is not a negative number is an error. `quakespasm-rerelease` is read for server
+  QuakeC from `exbuiltins`, with name column 0, number column 1, target column 2 and `target_of`
+  `quakespasm`, as QuakeSpasm's `PR_PatchRereleaseBuiltins` (`pr_edict.c`) applies them: `f =
+  ED_FindFunction (ex->name); if (f && f->first_statement == ex->first_statement) f->first_statement
+  = ex->patch_statement;`. So `ex_bprint` is `#23`, and `ex_draw_point` to `ex_draw_cylinder`,
   patched to the `PF_Fixme` slots 81 to 89, are no builtin.
-- **ENGT-2.17** A C reading's extension names are the string in the first column of each
-  row of its `extension_array`, each kept once in file order; a row whose first column is not
-  a string with the shape of ENGT-2.6 is an error. A C reading without an `extension_array`
-  has no extension names. `vkquake-ext` takes both readings' extension names from
-  `qcextensions`.
+- **ENGT-2.17** A C reading's extension names are the string in the first column of each row of its
+  `extension_array`. Each is kept once, in file order. A row whose first column is not a string with
+  the shape of ENGT-2.6 is an error. A C reading without an `extension_array` has no extension
+  names. `vkquake-ext` takes both readings' extension names from `qcextensions`.
 
 ## ENGT-3 Engines
 
@@ -234,43 +243,47 @@ own builtin tables are fact sources, so its table is what its source implements.
   DarkPlaces' the `darkplaces` file's, KEX's the `rerelease` file's, which declares none
   (ENGT-2.6), and vkQuake's the `vkquake-ext` list (ENGT-2.17). Vanilla, QuakeSpasm and
   Ironwail have none: no table of their sources lists extension names.
-- **ENGT-3.11** The tables and extension names of ENGT-3.9 and ENGT-3.10 are those for
-  server QuakeC. FTEQW also has a client QuakeC table, the `fteqw` builtins of its `csqc`
-  reading (ENGT-2.10), and a menu QuakeC table, those of its `menuqc` reading. DarkPlaces also
-  has a client QuakeC table, the `darkplaces-client` builtins, and a menu QuakeC table, the
-  `darkplaces-menu` builtins, with no layer of id's table under either, since each file
-  declares the builtins of its kind from `#1`. Ironwail has a client QuakeC table, the
-  `ironwail` client builtins, and vkQuake one made of the `vkquake-ext` client builtins and
-  then the `vkquake` client builtins, with no layer of id's table under either, since each
-  source says which builtins its client QuakeC has. Each table has its reading's extension
-  names. No other engine has a client or menu QuakeC table, since no fact source gives one. A
-  builtin number can mean a different builtin in each kind: in `fteqw`, `#5` is
-  `lightstylestatic` for server and `bprint` for menu QuakeC, and in DarkPlaces `#1` is
+- **ENGT-3.11** The tables and extension names of ENGT-3.9 and ENGT-3.10 are those for server
+  QuakeC. FTEQW also has a client QuakeC table, the `fteqw` builtins of its `csqc` reading
+  (ENGT-2.10), and a menu QuakeC table, those of its `menuqc` reading. DarkPlaces also has a client
+  QuakeC table, the `darkplaces-client` builtins, and a menu QuakeC table, the `darkplaces-menu`
+  builtins, with no layer of id's table under either, since each file declares the builtins of its
+  kind from `#1`. Ironwail has a client QuakeC table, the `ironwail` client builtins. vkQuake has
+  one made of the `vkquake-ext` client builtins and then the `vkquake` client builtins. Neither has
+  a layer of id's table under it, since each source says which builtins its client QuakeC has. Each
+  table has its reading's extension names. No other engine has a client or menu QuakeC table, since
+  no fact source gives one. A builtin number can mean a different builtin in each kind: in `fteqw`,
+  `#5` is `lightstylestatic` for server and `bprint` for menu QuakeC, and in DarkPlaces `#1` is
   `makevectors` for client and `checkextension` for menu QuakeC.
-- **ENGT-3.12** KEX loads what the rerelease's own build makes: a version 6 progs whose
-  statements use only id's opcodes, 0 to 65 (PROGS-8), and whose globals a statement's signed
-  16-bit operand reaches, at most 32768 (FTE-24.2: FTEQCC writes more as wrapped operands and
-  warns "Globals exceeds 32k - an enhanced QCVM will be required"). The rerelease's codebases are built with
-  FTEQCC's `-Tid` (`xtask/src/oracles/rerelease.rs`, which checks each output is so); KEX's
-  engine is not open source, so nothing says it loads more. A program for KEX that is another
-  version, such as FTE's 32-bit layout for more than 65530 globals (FTE-24.1), that has more
-  globals, or that uses another opcode, is refused when built, with the reason (an opcode's
-  function and line among it), and not written; an output an earlier build wrote stays, as a
-  build with errors leaves it (PRJ-3.7). Its strings are
-  written as they are, a `$` key included, which the engine localizes (RRE-1.3).
+- **ENGT-3.12** KEX loads what the rerelease's own build makes: a version 6 progs whose statements
+  use only id's opcodes, 0 to 65 (PROGS-8), and whose globals a statement's signed 16-bit operand
+  reaches, at most 32768 (FTE-24.2: FTEQCC writes more as wrapped operands and warns "Globals
+  exceeds 32k - an enhanced QCVM will be required"). The rerelease's codebases are built with
+  FTEQCC's `-Tid` (`xtask/src/oracles/rerelease.rs`, which checks each output is so); KEX's engine
+  is not open source, so nothing says it loads more. A program for KEX is refused when built in
+  these cases:
+  - It is another version, such as FTE's 32-bit layout for more than 65530 globals (FTE-24.1).
+  - It has more globals.
+  - It uses another opcode.
+
+  The refusal gives the reason (an opcode's function and line among it), and the program is not
+  written. An output an earlier build wrote stays, as a build with errors leaves it (PRJ-3.7). Its
+  strings are written as they are, a `$` key included, which the engine localizes (RRE-1.3).
 - **ENGT-3.13** Each engine has a display name (`Vanilla`, `QuakeSpasm`, `Ironwail`, `vkQuake`,
   `FTEQW`, `DarkPlaces`, `KEX`, `QuakeWorld`, `Hexen II`) and an id (`vanilla`, `quakespasm`,
   `ironwail`, `vkquake`, `fteqw`, `darkplaces`, `kex`, `quakeworld`, `hexen2`); reading any
   other id gives no engine. Replaces ENGT-3.4.
-- **ENGT-3.14** There are nine engines, in this order: the seven of Quake, Vanilla (id's
-  engine), QuakeSpasm, Ironwail, vkQuake, FTEQW, DarkPlaces and KEX (the 2021 rerelease), with
-  their server QuakeC tables as ENGT-3.9 gave them; then QuakeWorld (id's `qwsv`), whose table
-  is id's but #48 and then #79 `logfrag`, #80 `infokey`, #81 `stof` and #82 `multicast` (QW-3.2,
-  QW-3.3); then Hexen II, whose table is id's builtin at the numbers H2-4.1 keeps, under id's
-  name, and its own at the others H2-4.1 lists, under the names it gives, its `PF_Fixme` slots
-  being no entry. An entry of QuakeWorld's or Hexen II's own has no prototype, as their engines'
-  tables are positional C arrays. Neither has a client or menu QuakeC table or an extension
-  name. Replaces ENGT-3.9.
+- **ENGT-3.14** There are nine engines, in this order:
+  - The seven of Quake: Vanilla (id's engine), QuakeSpasm, Ironwail, vkQuake, FTEQW, DarkPlaces and
+    KEX (the 2021 rerelease). Their server QuakeC tables are as ENGT-3.9 gave them.
+  - QuakeWorld (id's `qwsv`). Its table is id's but #48 and then #79 `logfrag`, #80 `infokey`, #81
+    `stof` and #82 `multicast` (QW-3.2, QW-3.3).
+  - Hexen II. Its table is id's builtin at the numbers H2-4.1 keeps, under id's name, and its own at
+    the others H2-4.1 lists, under the names it gives. Its `PF_Fixme` slots are no entry.
+
+  An entry of QuakeWorld's or Hexen II's own has no prototype, as their engines' tables are
+  positional C arrays. Neither has a client or menu QuakeC table or an extension name. Replaces
+  ENGT-3.9.
 - **ENGT-3.15** A module is checked against the engine of its target (ENGT-3.5, ENGT-3.6) when
   the project's game (PRJ-3.15) is Quake, and against its game's engine, QuakeWorld or Hexen II,
   otherwise, whatever its target. The hover of a builtin names the engines of the project's game
@@ -282,15 +295,20 @@ own builtin tables are fact sources, so its table is what its source implements.
 
 ### Behaviour
 
-- **ENGT-4.1** In a module checked against a target engine, a call `f(...)` whose callee is a
-  name that resolves (QC-12.5) to a global function declared with a builtin number `#N`
-  (QC-13.3) that the engine's table lacks is warning `W0311` (QCD-7.17) at the callee's name,
-  with the message `NAME is builtin #N, which ENGINE does not have`, `ENGINE` being the display
-  name. When an engine's table has `#N` with extensions, the first such engine in the order
-  of ENGT-3.9 adds them: ` (EXT, EXT)`.
-- **ENGT-4.2** There is no `W0311` when the engine has `#N`, for a call of a name that is not
-  a builtin, for a use of a builtin that is not a call's callee, or for a builtin that is
-  declared and never called.
+- **ENGT-4.1** Warning `W0311` (QCD-7.17) is raised at the callee's name of a call `f(...)`, in a
+  module checked against a target engine, when both of these hold:
+  - The callee is a name that resolves (QC-12.5) to a global function declared with a builtin number
+    `#N` (QC-13.3).
+  - The engine's table lacks `#N`.
+
+  Its message is `NAME is builtin #N, which ENGINE does not have`, `ENGINE` being the display name.
+  When an engine's table has `#N` with extensions, the first such engine in the order of ENGT-3.9
+  adds them: ` (EXT, EXT)`.
+- **ENGT-4.2** There is no `W0311`:
+  - when the engine has `#N`;
+  - for a call of a name that is not a builtin;
+  - for a use of a builtin that is not a call's callee;
+  - for a builtin that is declared and never called.
 - **ENGT-4.3** **Withdrawn** 2026-10-19: it read every builtin number as a decimal literal,
   but under an FTEQCC dialect FTEQCC reads `#0x10` as 16 and `#010` as 8; replaced by
   ENGT-4.10 and ENGT-4.11.
@@ -333,13 +351,15 @@ own builtin tables are fact sources, so its table is what its source implements.
   QCC_PR_ParseWarning(WARN_OCTAL_IMMEDIATE, "A leading 0 is interpreted as base-8."); base =
   8;`. A value that is not whole, such as `1.5`, is FTEQCC's "Bad builtin immediate" and no
   number here.
-- **ENGT-4.12** A builtin's number is that of the first `#N` initialiser of its name, in
-  compilation order (QC-11.5), `N` being the number the dialect's compiler binds for the
-  literal when it is at least 1: under the vanilla dialect `qcc`'s `(int)` of the literal's
-  float value (QC-13.10), so `#16777217` is 16777216 and `#123456789` is 123456792, and under
-  an FTEQCC dialect FTEQCC's `binum` (ENGT-4.13). A literal that gives no number by these
-  rules, a value outside -2^31 to 2^31 - 1 among them, is no number here and gives no `W0311`
-  (the parser reports it, QCD-3.9).
+- **ENGT-4.12** A builtin's number is that of the first `#N` initialiser of its name, in compilation
+  order (QC-11.5). `N` is the number the dialect's compiler binds for the literal when it is at
+  least 1:
+  - Under the vanilla dialect, it is `qcc`'s `(int)` of the literal's float value (QC-13.10). So
+    `#16777217` is 16777216 and `#123456789` is 123456792.
+  - Under an FTEQCC dialect, it is FTEQCC's `binum` (ENGT-4.13).
+
+  A literal that gives no number by these rules, a value outside -2^31 to 2^31 - 1 among them, is no
+  number here and gives no `W0311` (the parser reports it, QCD-3.9).
 - **ENGT-4.13** Under an FTEQCC dialect the number of ENGT-4.11's value is FTEQCC's `binum`
   (FTE-17.6): `(int)` of a float literal's value, so `#123456789` is 123456792, not the
   shortest decimal of the float, 123456790; the `int` of an `i` literal, so `#16777217i` is
@@ -357,17 +377,18 @@ own builtin tables are fact sources, so its table is what its source implements.
   builtin immediate" (`dialect-fteqcc-rerelease.md` FTE-23.3). In hex `d` is a digit, so
   `#0x11d` is 285.
 - **ENGT-4.16** Under an FTEQCC dialect the `NAME` of ENGT-4.14 is the one FTEQCC reads
-  (`dialect-fteqcc-rerelease.md` FTE-23.5, FTE-23.6): adjacent strings joined, so
-  `= #"ex_" "bprint";` is keyed by `ex_bprint`, the name after `:` when the strings are empty
-  (`= #"":ex_bprint;`), and at most its first 255 bytes.
-- **ENGT-4.17** Under an FTEQCC dialect a builtin may be declared `= #0:NAME` (FTE-17.4), which
-  the engine looks up by `NAME` (ENGT-2.4). A global function whose name has no number by
-  ENGT-4.12 takes as its key the `NAME` of its first such initialiser in compilation order,
-  `0` being any literal whose value is 0 (ENGT-4.9). A call of it, as in ENGT-4.1, whose engine
-  table has no builtin keyed `#0:NAME`, names compared exactly, is `W0311` with the message
-  `FUNC is builtin #0:NAME, which ENGINE does not have`, `FUNC` being the function's name,
-  and the extensions of the first engine, in the order of ENGT-3.9, whose table has `NAME`
-  with some. ENGT-4.2 holds for these keys as for numbers.
+  (`dialect-fteqcc-rerelease.md` FTE-23.5, FTE-23.6):
+  - Adjacent strings are joined, so `= #"ex_" "bprint";` is keyed by `ex_bprint`.
+  - It is the name after `:` when the strings are empty (`= #"":ex_bprint;`).
+  - It is at most its first 255 bytes.
+- **ENGT-4.17** Under an FTEQCC dialect a builtin may be declared `= #0:NAME` (FTE-17.4), which the
+  engine looks up by `NAME` (ENGT-2.4). A global function whose name has no number by ENGT-4.12
+  takes as its key the `NAME` of its first such initialiser in compilation order, `0` being any
+  literal whose value is 0 (ENGT-4.9). A call of it, as in ENGT-4.1, is `W0311` when the engine's
+  table has no builtin keyed `#0:NAME`, names compared exactly. The message is `FUNC is builtin
+  #0:NAME, which ENGINE does not have`, `FUNC` being the function's name. It also gives the
+  extensions of the first engine, in the order of ENGT-3.9, whose table has `NAME` with some.
+  ENGT-4.2 holds for these keys as for numbers.
 - **ENGT-4.18** An initialiser `#N:NAME` with `N` at least 1 is keyed by its number alone, as
   in ENGT-4.12, and its name is not read. FTE-17.4 says FTEQCC accepts the form and is silent
   on which key an engine uses for it; keying by number is this project's choice, since a
@@ -463,43 +484,60 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   and DarkPlaces. A file naming another source or engine, a limit or a `past` not of ENGT-5.4
   and ENGT-5.5, or neither a limit nor a `bsp2` quote, is an error, and nothing is written.
   The generated `tables.rs` records each file in `LIMIT_SOURCES` with its SHA-256.
-- **ENGT-5.2** A limit is read from a quote of its file's code: the quote and the file are each
-  split into C tokens with comments dropped, as ENGT-2.11 splits a C source, a directive's
-  rest compared with its runs of whitespace collapsed, and the quote must occur in the file
-  exactly once; its `at`, the whole quote when not given, must be part of it. Otherwise it is
-  an error, and nothing is written. So a quote reads the code, never a comment.
-- **ENGT-5.3** The limit is taken from the numbers of `at` in order (each number literal,
-  decimal or after `0x`, its `u` and `l` suffixes dropped; each string literal that is a
-  decimal number; and those of a directive's rest), by its `reading`: `number`, the first is
-  the most; `entries`, the first is a list's entries with entry 0 kept empty, so one fewer is
-  the most; `luxels`, the first is a lightmap's most samples on an axis, so the most extent is
-  one fewer times 16 texels; `shift`, the first shifted left by the second; `unsigned_short`,
-  the quote declares an index `unsigned short`, so 65536. A reading with no number to take is
-  an error.
-- **ENGT-5.4** The limits are each lump's count of BSP-16 (models, entities, entity text in
-  bytes, planes, nodes, clipnodes, leafs, vertexes, faces, marksurfaces, texinfo, edges,
-  surfedges, textures, lighting and visibility in bytes), the world model's `visleafs`, the
-  largest extent of a face that is not `TEX_SPECIAL` (BSP-9.4), and the server's edicts,
-  precached models, precached sounds and light styles (LIMIT-6). The lumps and the face extent
-  are measured in a compiled BSP; the others in the map spawned by the game's code.
-- **ENGT-5.5** Past its limit an engine refuses the map (it does not load, or the game stops
-  with an error); warns and goes on; checks nothing while id's compiler cannot write the map
-  (`tools`, BSP-16.1); or checks nothing and writes past an array, which is undefined. A
-  limit applies to every format, or to BSP29 only when its check is in a loader of BSP29's
-  16-bit lumps.
+- **ENGT-5.2** A limit is read from a quote of its file's code. The quote and the file are each
+  split into C tokens with comments dropped, as ENGT-2.11 splits a C source, a directive's rest
+  compared with its runs of whitespace collapsed. The quote must occur in the file exactly once. Its
+  `at`, the whole quote when not given, must be part of it. Otherwise it is an error, and nothing is
+  written. So a quote reads the code, never a comment.
+- **ENGT-5.3** The limit is taken from the numbers of `at` in order, by its `reading`. The numbers
+  are:
+  - each number literal, decimal or after `0x`, its `u` and `l` suffixes dropped;
+  - each string literal that is a decimal number;
+  - those of a directive's rest.
+
+  The readings are:
+  - `number`: the first is the most.
+  - `entries`: the first is a list's entries with entry 0 kept empty, so one fewer is the most.
+  - `luxels`: the first is a lightmap's most samples on an axis, so the most extent is one fewer
+    times 16 texels.
+  - `shift`: the first shifted left by the second.
+  - `unsigned_short`: the quote declares an index `unsigned short`, so 65536.
+
+  A reading with no number to take is an error.
+- **ENGT-5.4** The limits are:
+  - each lump's count of BSP-16 (models, entities, entity text in bytes, planes, nodes, clipnodes,
+    leafs, vertexes, faces, marksurfaces, texinfo, edges, surfedges, textures, lighting and
+    visibility in bytes);
+  - the world model's `visleafs`;
+  - the largest extent of a face that is not `TEX_SPECIAL` (BSP-9.4);
+  - the server's edicts, precached models, precached sounds and light styles (LIMIT-6).
+
+  The lumps and the face extent are measured in a compiled BSP; the others in the map spawned by the
+  game's code.
+- **ENGT-5.5** Past its limit an engine does one of these:
+  - It refuses the map (it does not load, or the game stops with an error).
+  - It warns and goes on.
+  - It checks nothing while id's compiler cannot write the map (`tools`, BSP-16.1).
+  - It checks nothing and writes past an array, which is undefined.
+
+  A limit applies to every format, or to BSP29 only when its check is in a loader of BSP29's 16-bit
+  lumps.
 - **ENGT-5.6** An engine reads BSP2 (BSP-17) when its limit file quotes the code that loads
   it: QuakeSpasm's, Ironwail's and vkQuake's `case BSP2VERSION_BSP2: bsp2 = 2;`
   (`Mod_LoadBrushModel`), DarkPlaces' `void Mod_BSP2_Load(` and FTEQW's registration of
   `"Quake1 BSP2 Map (bsp)"` (`gl_model.c`). id's engine reads BSP29 alone (BSP-1.2). Whether
   KEX reads BSP2 is unknown.
-- **ENGT-5.7** An engine's bound on a limit for a map of a format is the least of its limits
-  of ENGT-5.4 that apply to that format. id's are BSP-16's compiler limits, `tools` past
-  them; `visleafs` at `MAX_MAP_LEAFS`, 8192, undefined past it (BSP-6); a face extent of 256,
-  refused past it (BSP-9.4); 600 edicts (LIMIT-6.1), 255 models and 255 sounds (LIMIT-6.2),
-  all refused past them; and 64 light styles, undefined past them (`LIMIT_MAX_LIGHTSTYLES`,
-  which `PF_lightstyle` does not check, BUILTIN-12.6). An engine with a source and no limit of
-  ENGT-5.4 for a limit sets none: its loader at the pinned commit has no check on that count.
-  Every limit of KEX is unknown, never guessed.
+- **ENGT-5.7** An engine's bound on a limit for a map of a format is the least of its limits of
+  ENGT-5.4 that apply to that format. id's are:
+  - BSP-16's compiler limits, `tools` past them;
+  - `visleafs` at `MAX_MAP_LEAFS`, 8192, undefined past it (BSP-6);
+  - a face extent of 256, refused past it (BSP-9.4);
+  - 600 edicts (LIMIT-6.1), 255 models and 255 sounds (LIMIT-6.2), all refused past them;
+  - 64 light styles, undefined past them (`LIMIT_MAX_LIGHTSTYLES`, which `PF_lightstyle` does not
+    check, BUILTIN-12.6).
+
+  An engine with a source and no limit of ENGT-5.4 for a limit sets none: its loader at the pinned
+  commit has no check on that count. Every limit of KEX is unknown, never guessed.
 - **ENGT-5.8** The limits read are:
 
   | Limit | QuakeSpasm | Ironwail | vkQuake | FTEQW | DarkPlaces |
@@ -529,17 +567,17 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   limit is (ENGT-5.2, ENGT-5.3, ENGT-5.9), applies to every format, and is an error with
   `applies`. The generated `tables.rs` holds each engine's model limits beside its map limits.
 - **ENGT-5.11** id's model limits are those of its two programs, WinQuake and GLQuake, at
-  id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the lower of the two, since a
-  model of the game loads in both: 1024 vertices, refused (`MDL_GL_MAX_VERTS`, GLQuake's
-  `if (pheader->numverts > MAXALIASVERTS) Sys_Error ("model %s has too many vertices",
-  mod->name);`; WinQuake takes 2000, `MDL_MAX_VERTS`); 2048 triangles and 256 poses,
-  undefined past them (`MDL_GL_MAX_TRIS` and `MDL_GL_MAX_POSES`: GLQuake's `mtriangle_t
-  triangles[MAXALIASTRIS];` and `trivertx_t *poseverts[MAXALIASFRAMES];` are filled unchecked,
-  and WinQuake has neither array); 32 skins, refused (`MDL_GL_MAX_SKINS`, `if (numskins < 1 ||
-  numskins > MAX_SKINS) Sys_Error ("Mod_LoadAliasModel: Invalid # of skins: %d\n",
-  numskins);`); and 480 texels of skin height, refused by both (`MDL_MAX_SKIN_HEIGHT`, `if
-  (pheader->skinheight > MAX_LBM_HEIGHT) Sys_Error ("model %s has a skin taller than %d", ...`).
-  Neither bounds the header's frames beyond there being one.
+  id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. The lower of the two is taken, since
+  a model of the game loads in both. They are 1024 vertices, refused (`MDL_GL_MAX_VERTS`, GLQuake's
+  `if (pheader->numverts > MAXALIASVERTS) Sys_Error ("model %s has too many vertices", mod->name);`;
+  WinQuake takes 2000, `MDL_MAX_VERTS`). There are also 2048 triangles and 256 poses, undefined past
+  them (`MDL_GL_MAX_TRIS` and `MDL_GL_MAX_POSES`: GLQuake's `mtriangle_t triangles[MAXALIASTRIS];`
+  and `trivertx_t *poseverts[MAXALIASFRAMES];` are filled unchecked, and WinQuake has neither
+  array); 32 skins, refused (`MDL_GL_MAX_SKINS`, `if (numskins < 1 || numskins > MAX_SKINS)
+  Sys_Error ("Mod_LoadAliasModel: Invalid # of skins: %d\n", numskins);`); and 480 texels of skin
+  height, refused by both (`MDL_MAX_SKIN_HEIGHT`, `if (pheader->skinheight > MAX_LBM_HEIGHT)
+  Sys_Error ("model %s has a skin taller than %d", ...`). Neither bounds the header's frames beyond
+  there being one.
 - **ENGT-5.12** An engine's bound on a model limit is the least of its model limits of that
   limit. An engine with a source and no model limit for a limit sets none: its loader at the
   pinned commit has no check on that count. Every model limit of KEX is unknown.

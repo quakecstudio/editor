@@ -41,11 +41,11 @@ None. `ED_NewString` has no limits of its own; its output size is the input leng
 
 ### Test vectors
 
-Inputs are written as C string literals without the quotes. Checked on 2026-10-15 against
-id's `ED_NewString`, copied unchanged from the pinned commit and built with the system C
-compiler (with `Hunk_Alloc` replaced by `calloc`), over every input of up to six bytes drawn
-from `\`, `n`, `a`, 0xFF and NUL: 19,531 inputs, no divergence from the port. The table is
-the subset the unit tests pin.
+Inputs are written as C string literals without the quotes. Checked on 2026-10-15 against id's
+`ED_NewString`, copied unchanged from the pinned commit and built with the system C compiler (with
+`Hunk_Alloc` replaced by `calloc`). The inputs were every string of up to six bytes drawn from `\`,
+`n`, `a`, 0xFF and NUL: 19,531 inputs, no divergence from the port. The table is the subset the unit
+tests pin.
 
 | Input | Output | Statements |
 | --- | --- | --- |
