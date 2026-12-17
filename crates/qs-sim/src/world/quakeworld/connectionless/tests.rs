@@ -579,6 +579,23 @@ fn rcon_goes_to_the_server_from_the_client() {
     );
 }
 
+// spec QW-21.14, NET-7.12: `rcon` from a local player's own console sends the password that console
+// set, over the host's
+#[test]
+fn rcon_sends_the_consoles_own_password() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    world.connect(&progs).unwrap();
+    set(&mut world, "rcon_password", "hosts");
+    drop(printed(&mut world));
+    world.execute_console_as(&progs, first(), "rcon_password own; rcon status");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    let lines = printed(&mut world);
+    assert!(lines.contains(&"rcon own status ".to_owned()), "{lines:?}");
+}
+
 // spec QW-21.14: a client not connected sends `rcon` to `rcon_address`, and with none set says
 // so; a host name it cannot read sends nothing
 #[test]

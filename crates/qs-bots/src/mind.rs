@@ -11,6 +11,7 @@ use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
+use crate::menu;
 use crate::rng::BotRng;
 use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, STEP, Stride, Swim, Walk};
 use crate::weapons::{Reach, Weapons};
@@ -37,32 +38,36 @@ const ERROR_TIME: f64 = 0.5;
 const IMPULSE_TIME: f64 = 0.5;
 /// A player's origin above the floor it stands on (`VEC_HULL_MIN`), where an item's place is
 /// looked for.
-const STANDING: f32 = 24.0;
-/// What `SV_LinkEdict` takes off the bottom of a body's `absmin` that is not an item.
-const LINK_MARGIN: f32 = 1.0;
+pub(crate) const STANDING: f32 = 24.0;
 /// Half the width of a player's box.
-const HALF_WIDTH: f32 = 16.0;
+pub(crate) const HALF_WIDTH: f32 = 16.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 
-/// Which kind of game a bot plays, from the `deathmatch` setting (BOT-3.1).
+/// Which kind of game a bot plays, from the `deathmatch` and `teamplay` settings (BOT-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// `deathmatch` is not 0: every other player is a foe.
     Deathmatch,
+    /// `deathmatch` and `teamplay` are not 0: every player not on the bot's own team is a foe.
+    Teamplay,
     /// Coop or single player: monsters are foes and players friends.
     Coop,
 }
 
 impl Mode {
-    /// The kind of game `world` plays, from its `deathmatch` setting (BOT-3.1).
+    /// The kind of game `world` plays, from its `deathmatch` and `teamplay` settings (BOT-3.1).
     #[must_use]
     pub fn of(world: &World) -> Self {
-        match world.setting("deathmatch") {
-            Some(value) if value != 0.0 => Self::Deathmatch,
-            Some(_) | None => Self::Coop,
+        let on = |name| world.setting(name).is_some_and(|value| value != 0.0);
+        if !on("deathmatch") {
+            Self::Coop
+        } else if on("teamplay") {
+            Self::Teamplay
+        } else {
+            Self::Deathmatch
         }
     }
 
@@ -72,8 +77,10 @@ impl Mode {
         if body.number == me.number || !alive(body) {
             return false;
         }
+        let rival = is_client(body) && body.modelindex != 0.0;
         match self {
-            Self::Deathmatch => is_client(body) && body.modelindex != 0.0,
+            Self::Deathmatch => rival,
+            Self::Teamplay => rival && !me.team.is_with(&body.team),
             Self::Coop => has_flag(body, FL_MONSTER) && body.takedamage != 0.0,
         }
     }
@@ -181,13 +188,8 @@ pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -
 
 /// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
 /// over it.
-fn is_under(body: &Body, [x, y, z]: [f32; 3]) -> bool {
-    let [min_x, min_y, _] = body.absmin.map(|side| side + LINK_MARGIN - HALF_WIDTH);
-    let [max_x, max_y, _] = body.absmax.map(|side| side - LINK_MARGIN + HALF_WIDTH);
-    let top = body.absmax[2] - LINK_MARGIN;
-    (min_x..=max_x).contains(&x)
-        && (min_y..=max_y).contains(&y)
-        && (z - STANDING - top).abs() <= LINK_MARGIN
+fn is_under(body: &Body, at: [f32; 3]) -> bool {
+    body.is_across(at, HALF_WIDTH) && (at[2] - STANDING - body.top()).abs() <= Body::LINK_MARGIN
 }
 
 impl<'a> View<'a> {
@@ -237,6 +239,8 @@ pub struct Mind {
     error: ([f32; 2], f64),
     /// When it last sent a weapon's impulse.
     impulse_at: f64,
+    /// The impulse of the menu's choice it took and has not yet sent (BOT-7.3).
+    choice: Option<u8>,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
     /// The items it reached, each with when (BOT-4.5).
@@ -263,7 +267,7 @@ pub(crate) fn middle(body: &Body) -> [f32; 3] {
 #[must_use]
 pub fn standing(body: &Body) -> [f32; 3] {
     let [x, y, _] = body.origin;
-    [x, y, body.absmin[2] + LINK_MARGIN + STANDING]
+    [x, y, body.absmin[2] + Body::LINK_MARGIN + STANDING]
 }
 
 /// `body`'s eye.
@@ -294,6 +298,7 @@ impl Mind {
             foe: None,
             error: (NO_ERROR, f64::NEG_INFINITY),
             impulse_at: f64::NEG_INFINITY,
+            choice: None,
             pressed: false,
             visited: Vec::new(),
             stale: true,
@@ -311,6 +316,15 @@ impl Mind {
     #[must_use]
     pub const fn skill(&self) -> BotSkill {
         self.skill
+    }
+
+    /// Reads the `text` a `centerprint` shows it: of a menu it takes one choice at random, which
+    /// its next move that may send an impulse sends (BOT-7.3).
+    pub fn read(&mut self, text: &[u8]) {
+        let choices = menu::choices(text);
+        if !choices.is_empty() {
+            self.choice = choices.get(self.rng.below(choices.len())).copied();
+        }
     }
 
     /// The move it sends this frame (BOT-3 to BOT-7).
@@ -359,9 +373,11 @@ impl Mind {
                 cmd.buttons |= ATTACK;
             }
         }
-        // A flask (BOT-10.5), else the weapon (BOT-6.2).
+        // A menu's choice (BOT-7.3), else a flask (BOT-10.5), else the weapon (BOT-6.2).
         if view.time - self.impulse_at >= IMPULSE_TIME {
-            let impulse = if drinks(me) {
+            let impulse = if let Some(choice) = self.choice.take() {
+                Some(choice)
+            } else if drinks(me) {
                 Some(IMPULSE_FLASK)
             } else {
                 weapons

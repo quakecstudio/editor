@@ -2510,6 +2510,10 @@ impl<'a> Ground<'a> {
         // `WAIST` above its origin, is under the surface (PHYS-8.4).
         let z = self.surface(at) - WAIST;
         let mut pressed = [at[0], at[1], z];
+        // Under a bridge the swimmer cannot come up (BOT-2.14).
+        if self.blocked(held, pressed) {
+            return false;
+        }
         let mut swum = 0.0;
         while swum < PACE {
             let next = [

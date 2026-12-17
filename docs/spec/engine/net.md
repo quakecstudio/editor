@@ -483,7 +483,10 @@ deathmatch with its players on one machine and with bots (ADR-0031).
   forwards goes to that player's slot ("`Can't \"<name>\", not connected`" when the slot is not
   active), and the client's commands it meets, its buttons and impulses among them, are that
   player's. Its `name` and `color` go to its slot as typed, and leave the host's `_cl_name` and
-  `_cl_color`, the first player's, as they are. A player leaving takes its console with it.
+  `_cl_color`, the first player's, as they are. A setting or an alias its console sets is its
+  own too, as each of id's hosts has its own `cvar_vars` and `cmd_alias`: its moves and its view
+  read it, the host's stays as it is, and one its console never set is the host's. Both stay
+  over a level change. A player leaving takes its console with it.
   Every other line, typed or from the progs, the bridge or the menus, is the first client's.
   This is the preview host's own rule; id's source has no second local client.
 - **NET-7.13** The preview host has 1 to 4 local players. The first enters as a map loads;

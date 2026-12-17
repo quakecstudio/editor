@@ -150,10 +150,15 @@ from the server what the client does not hold, so an agent's reading agrees with
   under the pentagram, as it draws), the ammunition number, the active weapon by the name of
   the picture the bar marks it with (`axe` for the axe, which has none: `IT_AXE`, and under
   Rogue `RIT_AXE`, 2048, since Rogue's lava nailgun, `RIT_LAVA_NAILGUN`, has `IT_AXE`'s bit,
-  4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), the shells, nails, rockets and cells, and the items it draws by their
+  4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), `weapons`, the
+  player's own weapons its inventory row draws (HUD-1.4, HUD-4.2) by the same names, the axe not
+  among them as it has no picture, and under Rogue the powered-up weapon only while it is the active
+  one (HUD-5.1), the shells, nails, rockets and cells, and the items it draws by their
   pictures' names; in Hexen II the class, the health (-99 at the least, as it draws), the armour
   class `CalcAC` reckons for the class, the blue and green mana (at most the maximum, as it
-  draws), the level and each artifact carried with its count.
+  draws), the level, each artifact carried with its count, and `pieces`, the puzzle pieces held. A
+  piece has its full name in `puzzles.txt` (H2-23.7). One that file does not list has its short
+  name.
 - **AGPLAY-2.5** The digest's `origin`, `velocity` and `water_level` are the player's edict's
   on the server (edict 1, the first client's), `on_ground` whether its `flags` hold
   `FL_ONGROUND`, and `angles` the client's view angles.
@@ -199,7 +204,9 @@ from the server what the client does not hold, so an agent's reading agrees with
   read, an empty one not counted: each with `shown`, `console` for a `svc_print` and `centre`
   for a `svc_centerprint` or the finale's text (HUD-3), and its `text` as a player reads it: a
   console line's first byte of 1 or 2, which colours the rest and is not printed (CON-1.2),
-  dropped; each byte's top bit cleared; the console font's rule characters, 0x1D to 0x1F (the
+  dropped; each byte's top bit cleared; the console font's small yellow digits, 0x12 to 0x1B
+  (HUD-1.4), and brackets, 0x10 and 0x11 (HUD-1.5), as the digits and `[` and `]`, so a menu's
+  numbered choices keep their numbers; the font's rule characters, 0x1D to 0x1F (the
   left end, middle and right end of the line a level's name is printed under), as `-`; and
   every other byte below a space but a line's end dropped. A player reads a hint, a locked door's "You need the gold key" or a secret's message on the screen; an agent
   reads them here. A digest that is only `level` and `player` (AGPLAY-2.3) gives no lines, and
@@ -244,6 +251,12 @@ from the server what the client does not hold, so an agent's reading agrees with
 - **AGPLAY-2.17** How much of `heard`, `hurt` and `sounds` a digest has given is kept with a
   checkpoint and put back by its restore (AGPLAY-3.6), so the digest a `restore` answers gives
   again only what no digest had given when the checkpoint was made.
+- **AGPLAY-2.18** The digest of AGPLAY-2.5 to AGPLAY-2.11 has `scores`, the frags list the
+  player's screen draws with more than one client (HUD-1.5, HUD-2.2, QW-16.5, H2-24): each
+  player with a name, most frags first, ties in slot order, with its `name`, its `frags` and
+  `you`, true for the player's own, which the bar brackets; a QuakeWorld spectator is not in it.
+  In a game of one, where no frags are drawn, it is empty. It tells nothing else of another
+  player: no screen shows what another holds.
 
 ### Constants
 

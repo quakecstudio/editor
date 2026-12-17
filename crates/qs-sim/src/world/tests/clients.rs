@@ -809,6 +809,23 @@ fn a_host_bot_moves_by_the_hosts_command() {
     );
 }
 
+// spec BOT-3.1: a Quake player's team is its `team` field, its trousers' colour and 1, and an
+// edict with none is on no team
+#[test]
+fn a_bodys_team_is_its_field() {
+    let mut run = players(4, 2, "", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    run.world.execute_console_as(&progs, id(1), "color 4 5");
+    run.frames(1, FRAME).unwrap();
+    let bodies = run.world.bodies(&progs);
+    let team = |n: usize| &bodies.iter().find(|b| b.number == n).unwrap().team;
+    assert_eq!(*team(id(1).edict()), crate::Team::Number(6.0));
+    assert!(team(id(1).edict()).is_with(&crate::Team::Number(6.0)));
+    assert_eq!(*team(0), crate::Team::None);
+    assert!(!team(0).is_with(team(0)), "no team is nobody's");
+}
+
 // spec BOT-1.2, BOT-1.3: a slot's kind and name are read while it is active, and none after
 #[test]
 fn a_bots_slot_tells_its_kind_and_name() {
@@ -1029,6 +1046,86 @@ fn a_local_players_name_is_its_own() {
     assert_eq!(run.world.client_name(id(1)), Some(b"Bob".to_vec()));
 }
 
+// spec NET-7.12: a setting and an alias another local player's console sets are its own over the
+// host's, over a level change too, and leave with it; one it never set is the host's
+#[test]
+fn a_local_players_settings_are_its_own() {
+    let mut run = players(4, 2, "", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    let host = run.world.setting("cl_forwardspeed");
+    assert_eq!(run.world.setting_of(id(1), "cl_forwardspeed"), host);
+    run.world.console("alias zoom \"fov 100\"\n");
+    run.world.execute_console(&progs);
+    run.world.execute_console_as(
+        &progs,
+        id(1),
+        "cl_forwardspeed 0; alias zoom \"fov 30\"; zoom",
+    );
+    assert_eq!(run.world.setting_of(id(1), "cl_forwardspeed"), Some(0.0));
+    assert_eq!(run.world.setting_of(id(1), "fov"), Some(30.0));
+    assert_eq!(run.world.setting_text_of(id(1), "fov"), Some("30"));
+    assert_eq!(
+        run.world.setting_text_of(id(1), "hostname"),
+        run.world.setting_text("hostname")
+    );
+    assert_eq!(run.world.setting("cl_forwardspeed"), host);
+    run.world.console("zoom\n");
+    run.world.execute_console(&progs);
+    assert_eq!(run.world.setting("fov"), Some(100.0), "the host's own zoom");
+    drop(run.world.take_console_output());
+    run.world.execute_console_as(&progs, id(1), "fov");
+    assert_eq!(
+        run.world.take_console_output(),
+        vec![b"\"fov\" is \"30\"".to_vec()]
+    );
+    run.world.execute_console_as(&progs, id(1), "alias");
+    assert_eq!(
+        run.world.take_console_output(),
+        vec![
+            b"Current alias commands:".to_vec(),
+            b"zoom : fov 30 ".to_vec(),
+            Vec::new()
+        ]
+    );
+    let size = run.world.setting("viewsize").unwrap();
+    run.world.execute_console_as(&progs, id(1), "sizedown");
+    assert_eq!(run.world.setting_of(id(1), "viewsize"), Some(size - 10.0));
+    assert_eq!(run.world.setting("viewsize"), Some(size));
+    assert!(
+        run.world
+            .set_setting_of(&progs, id(1), "viewsize", 50.0)
+            .unwrap()
+    );
+    assert_eq!(run.world.setting_of(id(1), "viewsize"), Some(50.0));
+    assert_eq!(run.world.setting("viewsize"), Some(size));
+    assert_eq!(
+        run.world.host_state().local_consoles,
+        run.world.local_consoles,
+        "the next level's host has them"
+    );
+    run.world.disconnect(&progs, id(1)).unwrap();
+    assert_eq!(run.world.setting_of(id(1), "cl_forwardspeed"), host);
+}
+
+// spec BOT-1.8: a setting a bot is stuffed stops no other player, as Team Fortress's
+// `cl_forwardspeed 0` for a client that cannot move
+#[test]
+fn a_bots_stuffed_setting_is_its_own() {
+    let mut run = players(2, 1, "stuffcmd(self, \"cl_forwardspeed 0\\n\");", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    let host = run.world.setting("cl_forwardspeed");
+    let bot = run
+        .world
+        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .unwrap()
+        .unwrap();
+    run.frames(10, FRAME).unwrap();
+    assert_eq!(run.world.setting_of(bot, "cl_forwardspeed"), Some(0.0));
+    assert_eq!(run.world.setting("cl_forwardspeed"), host);
+}
+
 // spec NET-7.13: a local player comes back to the slot it had; a slot active or past the last
 // is refused and nothing changes
 #[test]
@@ -1085,4 +1182,22 @@ fn a_bot_runs_what_it_is_stuffed() {
             .any(|line| line.starts_with(b"Unknown command")),
         "{printed:?}"
     );
+}
+
+// spec BOT-1.9: the text `centerprint` shows a bot is kept for its mind and read once; what it
+// shows a player with a client of its own is not
+#[test]
+fn a_bots_centre_print_is_kept_for_its_mind() {
+    let mut run = players(2, 1, "centerprint(self, \"choose\");", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    let bot = run
+        .world
+        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .unwrap()
+        .unwrap();
+    run.frames(10, FRAME).unwrap();
+    assert_eq!(run.world.take_centre_print(bot), Some(b"choose".to_vec()));
+    assert_eq!(run.world.take_centre_print(bot), None);
+    assert_eq!(run.world.take_centre_print(ClientId::FIRST), None);
 }

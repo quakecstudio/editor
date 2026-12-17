@@ -8,8 +8,10 @@
 //! Implements AGPLAY-2.
 
 use qc_progs::Progs;
-use qs_client::{BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity};
-use qs_sim::{CLIENT_EDICT, ClientId, QcValue};
+use qs_client::{
+    BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity, Whose,
+};
+use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
@@ -89,6 +91,7 @@ impl BarJson for BarReading {
             "armor": self.armor,
             "ammo": self.ammo,
             "weapon": self.weapon,
+            "weapons": self.weapons,
             "shells": shells,
             "nails": nails,
             "rockets": rockets,
@@ -114,6 +117,7 @@ impl BarJson for Hexen2Reading {
             "green_mana": green_mana,
             "level": self.level,
             "inventory": inventory,
+            "pieces": self.pieces.iter().map(|name| plain_text(name)).collect::<Vec<_>>(),
         })
     }
 }
@@ -275,6 +279,17 @@ impl Game {
             .collect();
         self.agent.told.hurt = client.damage_read();
         let sounds = self.sounds_told(client, origin);
+        let scores: Vec<Value> = client
+            .standings()
+            .into_iter()
+            .map(|row| {
+                json!({
+                    "name": plain_text(&row.name),
+                    "frags": row.frags,
+                    "you": row.whose == Whose::Own,
+                })
+            })
+            .collect();
         json!({
             "level": level,
             "player": status.name(),
@@ -282,6 +297,7 @@ impl Game {
             "hurt": hurt,
             "sounds": sounds,
             "bar": reading.to_json(),
+            "scores": scores,
             "origin": origin,
             "velocity": velocity,
             "angles": client.viewangles(),

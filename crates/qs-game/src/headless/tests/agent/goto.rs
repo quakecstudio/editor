@@ -181,6 +181,15 @@ void() plat_touch = {
     if (self.state == 0)
         plat_go_up();
 };
+void() plat_center_touch = {
+    if (other.classname != \"player\")
+        return;
+    self = self.enemy;
+    if (self.state == 0)
+        plat_go_up();
+    else if (self.state == 1)
+        self.nextthink = self.ltime + 1;
+};
 void() far_touch = {
     if (other.classname == \"player\" && self.enemy.state == 0) {
         self = self.enemy;
@@ -200,6 +209,15 @@ void() func_plat = {
     if (self.spawnflags & 64) {
         self.state = 1;
         setorigin(self, self.pos1);
+    }
+    if (self.spawnflags & 128) {
+        local entity inside;
+        inside = spawn();
+        inside.solid = 1;
+        inside.enemy = self;
+        inside.touch = plat_center_touch;
+        setsize(inside, self.mins + '25 25 -128', self.maxs - '25 25 -8');
+        return;
     }
     if (!(self.spawnflags & 32)) {
         self.touch = plat_touch;
@@ -270,11 +288,13 @@ const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Quake,
         pack: None,
+        listen: None,
         setup: course_setup!(jump!(), "WriteByte(2, 30);"),
     },
     HostSpec {
         game: GameKind::QuakeWorld,
         pack: None,
+        listen: None,
         setup: course_setup!(
             released!(),
             "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
@@ -284,6 +304,7 @@ const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Hexen2,
         pack: None,
+        listen: None,
         setup: course_setup!(jump!(), "WriteByte(2, 30); WriteByte(2, 1);"),
     },
 ];
@@ -1545,6 +1566,32 @@ fn a_walk_rides_a_lift_from_its_own_trigger() {
         let mut host = on_map(spec, "far", &far);
         let (ended, _) = walked(&mut host, &json!({ "point": FAR }));
         assert_eq!(ended["end"], "arrived", "{:?}: {ended}", spec.game);
+    }
+}
+
+// spec BOT-4.11: a walk whose route crosses the top of a lift goes down with the lift when that
+// leaves on the way, and walks off it unhurt, in each game
+#[test]
+fn a_walk_goes_back_down_a_lift() {
+    let before_it = json!({ "point": [800.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut held = course();
+        for entity in &mut held.entities {
+            if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                entity.set(b"spawnflags", b"128").unwrap();
+            }
+        }
+        let mut host = on_map(spec, "down", &held);
+        let (up, _) = walked(&mut host, &json!({ "point": FAR }));
+        assert_eq!(up["end"], "arrived", "{game:?}: {up}");
+        let (mut down, _) = walked(&mut host, &before_it);
+        if down["end"] == "done" {
+            (down, _) = walked(&mut host, &before_it);
+        }
+        assert_eq!(down["end"], "arrived", "{game:?}: {down}");
+        let health = |ended: &Value| ended["state"]["bar"]["health"].clone();
+        assert_eq!(health(&down), health(&up), "{game:?}: {down}");
     }
 }
 

@@ -11,7 +11,9 @@ use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
 use qs_sim::{Body, World, WorldError};
 
 use crate::aim::angles_to;
-use crate::mind::{FL_ONGROUND, apart, distance, has_flag, lift_comes, standing};
+use crate::mind::{
+    FL_ONGROUND, HALF_WIDTH, STANDING, apart, distance, has_flag, lift_comes, standing,
+};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
@@ -102,6 +104,49 @@ const CLEAR_OF_PLAT: f32 = 128.0;
 /// the walker's width, as a place it bears is up to that much inside the edge.
 const LIFT_AHEAD: f32 = 96.0;
 const CLEAR_OF_LIFT: f32 = 40.0;
+/// How far inside a plat's edge a walker's middle may be without its box touching the trigger that
+/// holds the plat at its top (BOT-4.10): the trigger is 25 in (BOT-2.13) and a walker's box 16 to
+/// a side, and it stands up to 4 off its place.
+const CLEAR_OF_TRIGGER: f32 = 25.0 - 16.0 - ABOARD;
+
+/// How long a walker waits for a plat that stays at its top (BOT-4.10): the three seconds
+/// `plat_hit_top` leaves it there (`self.nextthink = self.ltime + 3`) and one more.
+const PLAT_REST: f64 = 4.0;
+
+/// Where a walker may not stand while a plat under its next place is to go down (BOT-4.10).
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    /// Its sides, west and east then south and north.
+    sides: [[f32; 2]; 2],
+    /// The plat's number.
+    number: usize,
+    /// Whether the plat is still on its way up.
+    plat: HeldPlat,
+}
+
+/// A walker's wait for a plat that stays at its top (BOT-4.10).
+#[derive(Clone, Copy, Debug)]
+struct Wait {
+    /// The plat's number.
+    number: usize,
+    /// When it began.
+    since: f64,
+}
+
+/// What the plat a walker waits for does (BOT-4.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeldPlat {
+    Rising,
+    AtTop,
+}
+
+impl Hold {
+    /// Whether the point is at or past one of its sides.
+    fn is_out(&self, [x, y, _]: [f32; 3]) -> bool {
+        let [[west, east], [south, north]] = self.sides;
+        x <= west || x >= east || y <= south || y >= north
+    }
+}
 
 /// Whether a stride jumps (BOT-4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +301,11 @@ pub struct Walk {
     /// The places of its route close ahead that a plat on its way back down will bear it at
     /// (BOT-4.9).
     coming: Vec<[f32; 3]>,
+    /// Where it may not stand, for a plat that is up under its next place to go down (BOT-4.10).
+    hold: Option<Hold>,
+    /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
+    /// plat moves.
+    waiting: Option<Wait>,
 }
 
 impl Default for Walk {
@@ -278,6 +328,8 @@ impl Walk {
             call: None,
             now: None,
             coming: Vec::new(),
+            hold: None,
+            waiting: None,
         }
     }
 
@@ -321,6 +373,108 @@ impl Walk {
                 self.coming.push(place);
             }
         }
+        self.pass_sunk_plat(bodies, me);
+        self.watch_descent(bodies, me);
+    }
+
+    /// Passes the next place when it was on top of a plat that has since gone down with the walker
+    /// (BOT-4.11). The place before it is level with it: one the plat carries the walker up to has
+    /// the plat's bottom before it.
+    fn pass_sunk_plat(&mut self, bodies: &[Body], me: &Body) {
+        let before = self.next.checked_sub(1).and_then(|at| self.route.get(at));
+        let (Some(&before), Some(place)) = (before, self.next_place()) else {
+            return;
+        };
+        let sunk = |body: &Body| {
+            let named = body.classname.as_slice();
+            (named == b"plat" || named == b"func_plat")
+                && body.velocity[2] <= 0.0
+                && body.is_across(place, 0.0)
+                && place[2] - STANDING - body.top() > STEP
+        };
+        if (before[2] - place[2]).abs() <= STEP
+            && place[2] - standing(me)[2] > STEP
+            && bodies.iter().any(sunk)
+        {
+            self.next = self.next.saturating_add(1);
+        }
+    }
+
+    /// Looks for a plat that is up under its next place, a drop down the plat's shaft (BOT-4.10).
+    /// The walker stands clear of one that waits at its top or goes up. It steps onto one that goes
+    /// down, and passes the place once it stands there.
+    fn watch_descent(&mut self, bodies: &[Body], me: &Body) {
+        let held = self.hold.take();
+        self.waiting = self.waiting.filter(|wait| {
+            bodies
+                .iter()
+                .any(|body| body.number == wait.number && body.velocity[2] == 0.0)
+        });
+        let at = standing(me);
+        let Some(place) = self.next_place() else {
+            return;
+        };
+        if at[2] - place[2] <= REACHED_HEIGHT {
+            return;
+        }
+        let Some((plat, rise)) = bodies
+            .iter()
+            .filter(|body| {
+                let named = body.classname.as_slice();
+                (named == b"plat" || named == b"func_plat")
+                    && body.nextthink > 0.0
+                    && body.is_across(place, HALF_WIDTH)
+            })
+            .map(|body| (body, at[2] - STANDING - body.top()))
+            .find(|&(body, rise)| rise >= -STEP && body.top() + STANDING - place[2] > STEP)
+        else {
+            return;
+        };
+        if plat.velocity[2] < 0.0 {
+            if rise <= STEP && apart(at, place).0 <= ABOARD {
+                self.next = self.next.saturating_add(1);
+            } else if let Some(back) = held.and_then(|hold| self.off_trigger(&hold)) {
+                self.next = back.saturating_add(1);
+            }
+            return;
+        }
+        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.absmin, plat.absmax);
+        self.hold = Some(Hold {
+            sides: [
+                [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
+                [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
+            ],
+            number: plat.number,
+            plat: if plat.velocity[2] > 0.0 {
+                HeldPlat::Rising
+            } else {
+                HeldPlat::AtTop
+            },
+        });
+    }
+
+    /// The last place of its route before the next that is out of `hold` (BOT-4.10).
+    fn off_trigger(&self, hold: &Hold) -> Option<usize> {
+        let walked = self.route.get(..self.next)?;
+        walked.iter().rposition(|&place| hold.is_out(place))
+    }
+
+    /// The stride of a walker that waits for a plat to go down under its next place (BOT-4.10): to
+    /// the last place of its route before it that is clear of the plat's trigger, then a wait;
+    /// `None` when it waits for none, or no place is.
+    fn stand_off(&self, me: &Body) -> Option<Stride> {
+        let hold = self.hold.as_ref()?;
+        if hold.is_out(standing(me)) {
+            return Some(Stride::Wait);
+        }
+        let toward = *self.route.get(self.off_trigger(hold)?)?;
+        let [_, yaw] = angles_to(me.origin, toward);
+        Some(Stride::Run {
+            toward,
+            yaw,
+            leap: Leap::Run,
+            swim: Swim::Level,
+        })
     }
 
     /// The stride of a walker clear of the plat on its way back down (BOT-4.9): back to the last
@@ -494,14 +648,37 @@ impl Walk {
             .is_some_and(|(point, &ledge)| too_low_to_jump(point, ledge, at))
     }
 
+    /// Whether `me` stands clear of a plat that is to go down (BOT-4.10): one on its way up, or
+    /// one at its top for [`PLAT_REST`] at most.
+    fn waits_at_top(&mut self, time: f64, me: &Body) -> bool {
+        let Some(hold) = self.hold.filter(|hold| hold.is_out(standing(me))) else {
+            return false;
+        };
+        match hold.plat {
+            HeldPlat::Rising => true,
+            HeldPlat::AtTop => {
+                let began = Wait {
+                    number: hold.number,
+                    since: time,
+                };
+                let wait = self
+                    .waiting
+                    .filter(|wait| wait.number == hold.number)
+                    .unwrap_or(began);
+                self.waiting = Some(wait);
+                time - wait.since < PLAT_REST
+            }
+        }
+    }
+
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
-    /// waits for a plat it called (BOT-4.8), or for one on its way back (BOT-4.9), is not stuck,
-    /// and is measured from when it is down.
+    /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), or for one to go
+    /// down (BOT-4.10), is not stuck, and is measured from when the wait ends.
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
-        if !self.coming.is_empty() {
+        if !self.coming.is_empty() || self.waits_at_top(time, me) {
             self.moved = Some((time, me.origin));
             return Progress::Moving;
         }
@@ -537,6 +714,9 @@ impl Walk {
     #[must_use]
     pub fn stride(&mut self, me: &Body) -> Option<Stride> {
         if let Some(stride) = self.stand_clear(me) {
+            return Some(stride);
+        }
+        if let Some(stride) = self.stand_off(me) {
             return Some(stride);
         }
         if let Some(stride) = self.call_plat(me) {

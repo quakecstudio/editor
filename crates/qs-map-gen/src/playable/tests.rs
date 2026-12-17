@@ -1223,6 +1223,41 @@ fn slimed(north: f64) -> Ground<'static> {
     Ground::new(bsp, Moves::Player, Skill::Normal).unwrap()
 }
 
+// spec BOT-2.14: a swimmer under a bridge has no room to rise to the surface there, so it climbs
+// out over the rim beside the bridge
+#[test]
+fn a_swimmer_climbs_out_beside_a_bridge_not_under_it() {
+    let water = Brush::cuboid(
+        [-128.0, -WIDE, -96.0],
+        [128.0, WIDE, -24.0],
+        &Surface {
+            texture: b"*water1".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-128.0, WIDE, 0.0]),
+            cuboid([128.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([-128.0, -WIDE, -HIGH], [128.0, WIDE, -96.0]),
+        ],
+        world: vec![cuboid([-128.0, -48.0, -16.0], [128.0, 48.0, 0.0]), water],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let route = ground
+        .path([-112.0, 0.0, -48.0], [-200.0, 0.0, 24.0])
+        .unwrap();
+    let points = route.points();
+    let out = points.iter().position(|at| at[2] > 0.0).unwrap();
+    assert!(out > 0, "it starts in the water: {points:?}");
+    assert!(points[out - 1][1].abs() >= 64.0, "under it: {points:?}");
+}
+
 /// How many of the places a route from the start to the room's east end passes hurt.
 fn hurt_on_the_way(ground: &Ground<'_>) -> usize {
     let start = ground.spawns()[0];
@@ -1327,6 +1362,33 @@ fn a_gap_is_leapt_from_either_side() {
             assert!((end - to).abs() <= 16.0, "{edge}: to {end}, not {to}");
         }
     }
+}
+
+// spec BOT-2.4: the corner of a pit is walked round, though a leap across it is shorter: a leap
+// counts twice its distance, as it can miss
+#[test]
+fn a_corner_is_walked_round_not_leapt() {
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+            cuboid([0.0, 0.0, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([0.0, -WIDE, -HIGH], [LONG, 0.0, -HIGH + 16.0]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let route = ground
+        .path([-32.0, -96.0, 24.0], [96.0, 32.0, 24.0])
+        .unwrap();
+    let points = route.points();
+    let paces = points.windows(2).map(|pair| {
+        let (from, to) = (pair[0], pair[1]);
+        (to[0] - from[0]).hypot(to[1] - from[1])
+    });
+    assert!(paces.into_iter().all(|pace| pace <= 24.0), "{points:?}");
 }
 
 // spec BOT-2.4: a gap is leapt where the player's box flies clear of a pillar beside it by 8, and

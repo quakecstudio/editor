@@ -27,6 +27,7 @@
 
 use qc_builtins::MockEngine;
 use qc_builtins::info::{InfoString, InfoTable};
+use qc_builtins::math::q_atof;
 use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng, SetString};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
@@ -235,6 +236,10 @@ pub(crate) struct LocalConsole {
     pub(crate) buffer: Vec<u8>,
     /// The client's commands its lines met, oldest first.
     pub(crate) commands: Vec<ClientCommand>,
+    /// The settings its lines set, by name, over the host's.
+    pub(crate) settings: BTreeMap<String, String>,
+    /// The aliases its lines made, newest first, over the host's.
+    pub(crate) aliases: Vec<(String, String)>,
 }
 
 /// What the host gives a world besides its map and progs.
@@ -348,6 +353,8 @@ pub struct HostState {
     /// The console's text not yet run and its aliases (PHYS-13.6).
     buffer: Vec<u8>,
     aliases: Vec<(String, String)>,
+    /// The other local players' consoles (NET-7.12).
+    local_consoles: BTreeMap<ClientId, LocalConsole>,
     /// `sv_protocol` (NET-6.11).
     protocol: ProtocolVersion,
     /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
@@ -773,6 +780,10 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
+        let local_consoles = options
+            .host
+            .as_ref()
+            .map_or_default(|h| h.local_consoles.clone());
         // H2-16.7: the hub's levels and clients stay in the user directory between levels.
         let hub = options.host.as_ref().map_or_default(|h| h.hub.clone());
         let objectives = options.host.as_ref().and_then(|h| h.objectives);
@@ -866,7 +877,7 @@ impl World {
             console_client: ClientId::FIRST,
             console_kind: ConsoleKind::Host,
             local_userinfo: BTreeMap::new(),
-            local_consoles: BTreeMap::new(),
+            local_consoles,
             client_commands: Vec::new(),
             aliases,
             command_line: options.command_line,
@@ -1424,6 +1435,7 @@ impl World {
             cvars: engine.cvars.clone(),
             buffer: engine.command_buffer.clone(),
             aliases: self.aliases.clone(),
+            local_consoles: self.local_consoles.clone(),
             protocol: self.protocol,
             quakeworld: self.builtins.quakeworld.clone(),
             hub: self.hub.clone(),
@@ -1482,6 +1494,8 @@ impl World {
         let Some(id) = self.builtins.messages.clients.free() else {
             return Ok(None);
         };
+        // NET-7.12: what a client that had the slot set is not the new one's.
+        drop(self.local_consoles.remove(&id));
         match self.game() {
             Game::QuakeWorld => {
                 return Ok(self.connect_local_quakeworld(progs, id)?.then_some(id));
@@ -1762,6 +1776,52 @@ impl World {
     #[must_use]
     pub fn setting_text(&self, name: &str) -> Option<&str> {
         self.builtins.mock.engine().cvars.text(name)
+    }
+
+    /// A setting's value as local client `id` has it: what its own console set, else the
+    /// host's (NET-7.12).
+    #[must_use]
+    pub fn setting_of(&self, id: ClientId, name: &str) -> Option<f32> {
+        self.own_setting(id, name)
+            .map_or_else(|| self.setting(name), |text| Some(q_atof(text)))
+    }
+
+    /// A setting's text as local client `id` has it: what its own console set, else the host's
+    /// (NET-7.12).
+    #[must_use]
+    pub fn setting_text_of(&self, id: ClientId, name: &str) -> Option<&str> {
+        self.own_setting(id, name)
+            .or_else(|| self.setting_text(name))
+    }
+
+    /// The text local client `id`'s own console set a setting to, `None` where it set none.
+    fn own_setting(&self, id: ClientId, name: &str) -> Option<&str> {
+        let console = self.local_consoles.get(&id)?;
+        console.settings.get(name).map(String::as_str)
+    }
+
+    /// `Cvar_SetValue` as local client `id`'s own view of a setting writes it back: to its own
+    /// where its console set one, else to the host's (NET-7.12).
+    ///
+    /// # Errors
+    ///
+    /// As [`World::set_setting`].
+    pub fn set_setting_of(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        name: &str,
+        value: f32,
+    ) -> Result<bool, WorldError> {
+        let own = self
+            .local_consoles
+            .get_mut(&id)
+            .and_then(|console| console.settings.get_mut(name));
+        if let Some(own) = own {
+            *own = format!("{value:.6}");
+            return Ok(true);
+        }
+        self.set_setting(progs, name, value)
     }
 
     /// `Cvar_WriteVariables` (INPUT-4.1): each archived setting as "`<name> "<value>"`" and a
@@ -2363,7 +2423,7 @@ pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
 }
 
 mod bots;
-pub use bots::{BOT_NAMES, Body, BotChange, BotSkill, GameBody, Hexen2Body};
+pub use bots::{BOT_NAMES, Body, BotChange, BotSkill, GameBody, Hexen2Body, Team};
 mod changes;
 mod edit;
 mod evaluate;

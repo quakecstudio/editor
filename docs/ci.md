@@ -314,10 +314,10 @@ applies to `main`:
 - **No force pushes** and **no deletion**. Organization admins and the repository admin role
   can bypass the ruleset. Agents do so only in one case (Justin, 2026-12-08): when GitHub
   cancels the required macOS jobs without a runner and every other check passed, `land.sh`
-  reruns them up to three times; if they still get no runner, it runs the unit tests and the
-  macOS build on the Mac it runs on (`.claude/skills/work-issue/scripts/macos-ci.sh`, on the PR's
-  head with `main` merged in), comments the result on the PR, and merges with `--admin` only if
-  both passed.
+  runs the unit tests, the macOS build and the asset checks on the Mac it runs on
+  (`.claude/skills/work-issue/scripts/macos-ci.sh`, on the PR's head with `main` merged in),
+  comments the result on the PR, and merges with `--admin` only if all passed. It never reruns
+  the cancelled jobs on GitHub (Justin, 2026-12-16).
 
 The repository allows squash merges only and deletes branches after merging.
 

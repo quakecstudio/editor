@@ -72,6 +72,7 @@ const GAMES: [(&str, HostSpec); 3] = [
         HostSpec {
             game: GameKind::Quake,
             pack: None,
+            listen: None,
             setup: until_setup!("WriteByte(2, 30);"),
         },
     ),
@@ -80,6 +81,7 @@ const GAMES: [(&str, HostSpec); 3] = [
         HostSpec {
             game: GameKind::QuakeWorld,
             pack: None,
+            listen: None,
             setup: until_setup!(
                 "WriteByte(2, 30); WriteCoord(2, 0); WriteCoord(2, 0); WriteCoord(2, 0);
     WriteAngle(2, 0); WriteAngle(2, 0); WriteAngle(2, 0);"
@@ -91,6 +93,7 @@ const GAMES: [(&str, HostSpec); 3] = [
         HostSpec {
             game: GameKind::Hexen2,
             pack: None,
+            listen: None,
             setup: until_setup!("WriteByte(2, 30); WriteByte(2, 1);"),
         },
     ),

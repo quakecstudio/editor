@@ -9,6 +9,7 @@
 //! branches the keys and the intermission take.
 
 use super::QuakeWorld;
+use super::Role;
 use crate::client::GameState;
 use crate::client::{Client, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, Score};
 use crate::console::KeyDest;
@@ -16,6 +17,18 @@ use crate::hud::{BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
 use crate::view::ViewSize;
 
 impl QuakeWorld {
+    /// `scores` with each spectator's row blank, as the frags list leaves it out (QW-16.5).
+    pub(in crate::client) fn playing(&self, scores: &[Score]) -> Vec<Score> {
+        self.players
+            .iter()
+            .zip(scores)
+            .map(|(player, score)| match player.role() {
+                Role::Player => score.clone(),
+                Role::Spectator => Score::default(),
+            })
+            .collect()
+    }
+
     /// `cl.players` as the bar reads them, with the frags and names of `scores`
     /// (`CL_ProcessUserInfo`, QW-14.4): the colours the `atoi` of `topcolor` and
     /// `bottomcolor`, a spectator one whose `*spectator` is not empty.

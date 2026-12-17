@@ -203,6 +203,9 @@ pub(crate) struct ClientSlot {
     /// The text `stuffcmd` sent a bot the host drives since the last frame, which runs in the
     /// bot's own console as a client runs its `svc_stufftext` (BOT-1.8).
     pub(crate) stuffed: Vec<u8>,
+    /// The last text `centerprint` sent a bot the host drives that its mind has not read
+    /// (BOT-1.9).
+    pub(crate) centre: Option<Vec<u8>>,
     /// `cls.challenge` of the world's own client for the slot, from the server's last
     /// `S2C_CHALLENGE` to it; `None` before one (QW-21.17).
     pub(crate) challenge: Option<i32>,
@@ -362,6 +365,7 @@ impl Default for ClientSlot {
             num_pings: 0,
             last_time: 0.0,
             stuffed: Vec::new(),
+            centre: None,
             challenge: None,
         }
     }
@@ -386,6 +390,14 @@ impl ClientSlot {
     pub(crate) fn stuff_bot(&mut self, text: &[u8]) {
         if self.kind == SlotKind::HostBot {
             self.stuffed.extend_from_slice(text);
+        }
+    }
+
+    /// Keeps `text` a `centerprint` sent the slot for its mind when a bot the host drives is in
+    /// it (BOT-1.9).
+    pub(crate) fn show_bot(&mut self, text: &[u8]) {
+        if self.kind == SlotKind::HostBot {
+            self.centre = Some(text.to_vec());
         }
     }
 

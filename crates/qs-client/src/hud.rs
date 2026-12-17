@@ -291,6 +291,9 @@ pub struct BarReading {
     /// with (`shotgun`, `rlaunch`, Hipnotic's `laser`, Rogue's `r_lava`), `axe` for the axe;
     /// `None` for a weapon the bar has no picture for.
     pub weapon: Option<&'static str>,
+    /// The weapons the inventory row draws as held (HUD-1.4, HUD-4.2), by the same names, in its
+    /// order; the axe has no picture there.
+    pub weapons: Vec<&'static str>,
     /// The shells, nails, rockets and cells the inventory row counts.
     pub ammo_counts: [i32; AMMO_KINDS_USIZE],
     /// The items the bar draws, by their pictures' names: the keys, the powerups, the sigils
@@ -739,6 +742,24 @@ impl HudInput<'_> {
         };
         let axe = if rogue { RIT_AXE } else { IT_AXE };
         let weapon = pack.or(plain).or_else(|| (active == axe).then_some(AXE));
+        let held = |bit: u32| self.items & bit_of(bit) != 0;
+        let mut weapons: Vec<&'static str> = (0..)
+            .zip(HUD_WEAPONS)
+            .filter(|(bit, _)| held(*bit))
+            .map(|(_, name)| name)
+            .collect();
+        if hipnotic {
+            for (bit, name) in HIPNOTIC_WEAPON_BITS.into_iter().zip(HIPNOTIC_WEAPON_NAMES) {
+                // HUD-4.3: the grenade launcher is in both rows.
+                if held(bit) && !weapons.contains(&name) {
+                    weapons.push(name);
+                }
+            }
+        }
+        if rogue && active >= RIT_LAVA_NAILGUN {
+            // HUD-5.1: the row draws a powered-up weapon only while it is the active one.
+            weapons.extend(pack);
+        }
         let mut items = Vec::new();
         for (bit, name) in (ITEM_FIRST_BIT..).zip(HUD_ITEMS) {
             if self.items & bit_of(bit) != 0 {
@@ -773,6 +794,7 @@ impl HudInput<'_> {
             armor: self.armor_number(),
             ammo: stats[stat::AMMO],
             weapon,
+            weapons,
             ammo_counts: [
                 stats[stat::SHELLS],
                 stats[stat::NAILS],

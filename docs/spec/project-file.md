@@ -164,7 +164,7 @@ command = "+hook"
   (ADR-0008) that also links the install's directory of that name, found whatever its case
   (FS-3.7) among the install's game directories (FS-6.1, FS-6.8, H2-9.1) and linked under the name it
   has on disk, and the host is given a `-game` for it before the mod's, so the mod's files
-  are searched first, then the add-on's, then `id1`'s (FS-1.11). Where several installs are
+  are searched first, then the add-on's, then `id1`'s (FS-1.11; QuakeWorld's, QW-15.13). Where several installs are
   found, the first that has the add-on is the one played over. With none that has it the
   error names the add-on and the first install, and nothing is played; a scenario test is
   then skipped with that reason (QCT-3.3). A mod whose folder has the add-on's own name is

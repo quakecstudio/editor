@@ -61,7 +61,11 @@ bits `IT_SHOTGUN` 1 to `IT_LIGHTNING` 64 and `IT_AXE` 4096.
   and runs at the start of the next frame, so a mod that has its clients set their colours or
   team (`color`, QW-15.9) sees the bot do so. What the console itself prints, and a command it
   would send as a client's input, go nowhere: the bot has no screen and its mind sends its
-  moves. What the server prints while the console runs is the server's and is kept.
+  moves. What the server prints while the console runs is the server's and is kept. A setting
+  or an alias it is stuffed is its own (NET-7.12): Team Fortress stops a client with
+  `cl_forwardspeed 0`, which stops no other player.
+- **BOT-1.9** The text `centerprint` shows a bot the host drives is kept for its mind, which
+  reads each once; a later one takes the place of one not read. No screen draws it.
 
 ## BOT-2 The ground as a graph
 
@@ -112,8 +116,9 @@ opens them.
   onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
   way along an axis has nothing under it within a step down and meets no wall, counts 4 times
   its distance, so a route keeps back from the edge where it can, as a walker carried on by its
-  speed at a turn would go over it. A leap more than 40 across that
-  scrapes by something counts 4 times its distance too: one on which the player's box, flown 8 to
+  speed at a turn would go over it. A leap counts twice its
+  distance, because it can miss. A leap more than 40 across that
+  scrapes by something counts 4 times its distance: one on which the player's box, flown 8 to
   one side of the line where it fits at the start, meets something that it passes on the line, as a
   player that takes off a little off the line is stopped by it and falls. A leap onto higher ground clears less than `LEAP`, 240 edge to
   edge, as the jump is over its landing for a shorter time: the player's box, 32 wide, flies
@@ -214,6 +219,9 @@ opens them.
   with `solid` 1 whose `enemy` is the plat ("`trigger.enemy = self;`"), where there is one: Copper's plat
   with a `target` takes the trigger of that name in place of its own (`plat_try_find_trigger`). The
   `mins`, `maxs` and `size` are the engine's, which spreads the file's a unit a side (BSP-15.4).
+- **BOT-2.14** A swimmer climbs out of the water only from a place where it can come up to the
+  surface. A player jumps out with the middle of its box at the surface (PHYS-8.4, QW-10.11). Under
+  a bridge its head meets the bridge first, so the graph has no move out of the water there.
 
 ## BOT-3 What a bot sees
 
@@ -222,9 +230,12 @@ opens them.
 ### Behaviour
 
 - **BOT-3.1** A bot's foes are, in deathmatch, every other client edict that is alive
-  (`deadflag` 0, `health` above 0) and drawn (`modelindex` not 0), and in coop every edict that
-  is a monster (`flags & FL_MONSTER`), alive and can be hurt (`takedamage` not 0). Its friends,
-  in coop, are the other clients that are alive.
+  (`deadflag` 0, `health` above 0) and drawn (`modelindex` not 0), but with `teamplay` not 0
+  none of its own team: in Quake and Hexen II the same `team` above 0, as `PF_aim` tells them
+  (WORLD-8.8), and in QuakeWorld the same `team` in their userinfo, not empty, as the scoreboard
+  does (QW-16.8). In coop its foes are every edict that is a monster (`flags & FL_MONSTER`),
+  alive and can be hurt (`takedamage` not 0). Its friends, in coop, are the other clients that
+  are alive.
 - **BOT-3.2** A bot sees a foe within 2048 units whose middle, its box's, is within 90 degrees
   of where the bot looks, side to side, when a line from the bot's eye to that middle meets
   nothing before the foe. Of the foes it sees, it fights the nearest, and keeps fighting the
@@ -354,6 +365,23 @@ opens them.
   it up for good. Nearer than 40 across to such a place it goes back along its route to the last
   place that is not, and there it waits, not stuck, until the plat is down; then it walks on. One
   on the plat rides it, and one whose route has no place clear of it walks on.
+- **BOT-4.10** A walker goes down a lift by standing on it. This holds when its next place is more
+  than 48 below it, at the bottom of a plat that is not there yet and will go there by itself (its
+  `nextthink` is above 0).
+  - While the plat is at its top, or goes up, the walker waits. It stands at the last place of its
+    route that is clear of the plat's trigger. A player who touches the trigger holds the plat at
+    its top ("`self.nextthink = self.ltime + 1;	// delay going down`", `plats.qc`,
+    `plat_center_touch`).
+  - The walker is not stuck while it waits there. A plat rests at its top for 3 seconds
+    ("`self.nextthink = self.ltime + 3;`", `plats.qc`, `plat_hit_top`). When the plat has stayed at
+    its top for 4 seconds, something else holds it, and the stuck check of BOT-4.1 applies again.
+  - Once the plat goes down, the walker follows its route onto the plat.
+  - When it stands on the plat, within 4 across of its next place, it turns to the place after that.
+    It then leaves the plat as soon as it can. If it stayed, it would touch the trigger at the
+    bottom, and the plat would carry it up again.
+- **BOT-4.11** A route may cross the top of a plat. If the plat goes down with the walker, the places
+  on its top hang in the air. The walker passes each of them once it is more than 18 below it, and
+  goes on from where it is.
 
 ## BOT-5 Aim
 
@@ -416,6 +444,14 @@ cell).
   speeds from the angle between where it moves and where it looks, which `sv_maxspeed` then
   limits; it does not move while it waits.
 - **BOT-7.2** A bot with no graph stands where it is and still fights and respawns.
+- **BOT-7.3** A bot that a `centerprint` (BOT-1.9) shows a menu takes one of its choices at
+  random, with its own random numbers, and sends the choice's number as its impulse, as
+  `default.cfg`'s `bind 1 "impulse 1"` has a person's key do, when it may next send one
+  (BOT-6.2), before a weapon's or a flask's. A text is a menu when two or more of its lines
+  start with a number from 1 to 9 of their own, plain or in the font's yellow digits, in
+  brackets or before a space, `.`, `:`, `)` or `-`, followed by words: Team Fortress's
+  `Menu_Team` (`MENU.QC`) lists "Team One", "Team Two" and "Auto Team" so, and a player who
+  takes none stays an observer. A menu shown again is chosen from again.
 
 ## BOT-8 Random numbers
 

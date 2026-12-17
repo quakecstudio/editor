@@ -785,6 +785,9 @@ impl SimCall<'_, '_, '_> {
         if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
             client.message.write_byte(svc);
             client.message.write_string(&text);
+            if svc == SVC_CENTERPRINT {
+                client.show_bot(&text);
+            }
         }
     }
 

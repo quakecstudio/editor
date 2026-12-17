@@ -148,6 +148,9 @@ pub struct Hexen2Reading {
     pub level: i32,
     /// Each artifact's count, `cnt_torch` to `cnt_invincibility`.
     pub counts: [i32; INVENTORY_SLOTS],
+    /// The puzzle pieces held, each by its full name in `puzzles.txt`, or its short name, its
+    /// picture's, when that lists none.
+    pub pieces: Vec<Vec<u8>>,
 }
 
 /// The artifacts' names, `cnt_torch` to `cnt_invincibility` without `cnt_`, in the order of
@@ -396,7 +399,12 @@ impl BarValues {
     /// What the top bar shows for `class` with the mission pack or without
     /// ([`Hexen2Reading`]).
     #[must_use]
-    pub fn reading(&self, class: i32, mission_pack: MissionPack) -> Hexen2Reading {
+    pub fn reading(
+        &self,
+        class: i32,
+        mission_pack: MissionPack,
+        pieces: Vec<Vec<u8>>,
+    ) -> Hexen2Reading {
         Hexen2Reading {
             class,
             health: if self.health < int_to_float(LEAST_HEALTH) {
@@ -408,6 +416,7 @@ impl BarValues {
             mana: [self.mana(self.bluemana), self.mana(self.greenmana)],
             level: float_to_int(self.level),
             counts: self.counts.map(float_to_int),
+            pieces,
         }
     }
 
@@ -586,7 +595,7 @@ impl Hexen2Bar<'_> {
                 out.pic([x, MANA_COVER_Y], format!("gfx/{vial}manacov.lmp"));
             }
         }
-        let reading = v.reading(self.class, self.mission_pack);
+        let reading = v.reading(self.class, self.mission_pack, Vec::new());
         out.num(HEALTH_NUM, reading.health, HEALTH_DIGITS);
         state.set_chain(v.health, v.max_health, (Chain::Eased, self.frametime));
         let chain = float_to_int(state.chain());

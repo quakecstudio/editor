@@ -13,6 +13,7 @@
 
 mod aim;
 mod goals;
+mod menu;
 mod mind;
 mod rng;
 #[cfg(test)]
@@ -305,6 +306,9 @@ impl Bots {
                 time,
                 frametime,
             };
+            if let Some(text) = world.take_centre_print(*id) {
+                mind.read(&text);
+            }
             mind.watch_floor(world, progs, me)?;
             let cmd = mind.decide(&view, self.graph.as_ref(), &self.weapons);
             world.set_command(*id, cmd);

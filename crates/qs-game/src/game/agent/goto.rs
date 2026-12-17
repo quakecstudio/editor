@@ -1070,7 +1070,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use qs_bots::Walk;
-    use qs_sim::{Body, GameBody};
+    use qs_sim::{Body, GameBody, Team};
 
     use super::{Goal, Walking};
 
@@ -1096,7 +1096,7 @@ mod tests {
             solid: 4.0,
             takedamage: 0.0,
             frags: 0.0,
-            team: 0.0,
+            team: Team::None,
             modelindex: 1.0,
             waterlevel: 0.0,
             game: GameBody::Quake,

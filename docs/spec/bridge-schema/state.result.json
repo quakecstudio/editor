@@ -63,6 +63,13 @@
                 "null"
               ]
             },
+            "weapons": {
+              "description": "The player's own weapons the inventory row draws",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "shells": {
               "type": "integer"
             },
@@ -87,6 +94,7 @@
             "armor",
             "ammo",
             "weapon",
+            "weapons",
             "shells",
             "nails",
             "rockets",
@@ -126,6 +134,13 @@
               "additionalProperties": {
                 "type": "integer"
               }
+            },
+            "pieces": {
+              "description": "The puzzle pieces the player holds, by name",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -136,7 +151,8 @@
             "blue_mana",
             "green_mana",
             "level",
-            "inventory"
+            "inventory",
+            "pieces"
           ]
         }
       ]
@@ -192,6 +208,19 @@
           "distance": { "type": ["number", "null"], "minimum": 0 }
         },
         "required": ["armor", "blood", "from", "distance"]
+      }
+    },
+    "scores": {
+      "description": "The frags list the player's screen draws, most first; empty in a game of one (AGPLAY-2.18)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "frags": { "type": "integer" },
+          "you": { "type": "boolean" }
+        },
+        "required": ["name", "frags", "you"]
       }
     },
     "sounds": {

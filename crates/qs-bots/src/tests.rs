@@ -13,7 +13,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill};
 use qs_sim::spawn::{Deathmatch, Inhibit};
-use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, Team, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -280,6 +280,84 @@ fn a_bot_choosing_again_goes_on_with_its_call() {
             .any(|time| !stands(time)),
         "it steps clear"
     );
+}
+
+// spec BOT-4.10: a walker whose route drops down a plat's shaft waits off the plat's trigger while
+// the plat is up, steps onto it as it goes down, and then turns to the next place
+#[test]
+fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
+    let graph = plat_graph();
+    let rim = [88.0, 0.0, 152.0];
+    let (drop, across) = ([40.0, 0.0, 8.0], [0.0, 0.0, 8.0]);
+    let plat = |top: f32, speed: f32| Body {
+        classname: b"plat".to_vec(),
+        absmin: [-64.0, -64.0, top - 8.0],
+        absmax: [64.0, 64.0, top],
+        velocity: [0.0, 0.0, speed],
+        nextthink: 1.0,
+        ..body(3, [0.0; 3])
+    };
+    let start = [120.0, 0.0, 152.0];
+    let mut walk = Walk::new(vec![start, rim, drop, across]);
+    walk.advance(&body(2, start));
+    let mut toward = |at: [f32; 3], plat: Body| {
+        let me = body(2, at);
+        walk.advance(&me);
+        walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+        stride_at(&mut walk, 0.0, &me)
+    };
+    let on_top = [50.0, 0.0, 152.0];
+    for (held, speed) in [("at its top", 0.0), ("on its way up", 150.0)] {
+        assert_eq!(toward(rim, plat(128.0, speed)), None, "{held}");
+        assert_eq!(toward(on_top, plat(128.0, speed)), Some(rim), "{held}");
+    }
+    assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");
+    let aboard = [40.0, 0.0, 144.0];
+    assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
+}
+
+// spec BOT-4.10: a walker that stands clear of a plat at its top is not stuck for four seconds, and
+// is after them when the plat stays, its route chosen afresh meanwhile or not; one that cannot leave
+// the trigger is stuck as anywhere
+#[test]
+fn a_walk_gives_up_on_a_plat_that_stays_up() {
+    let graph = plat_graph();
+    let plat = |speed: f32| Body {
+        classname: b"plat".to_vec(),
+        absmin: [-64.0, -64.0, 120.0],
+        absmax: [64.0, 64.0, 128.0],
+        velocity: [0.0, 0.0, speed],
+        nextthink: 1.0,
+        ..body(3, [0.0; 3])
+    };
+    let (rim, on_top) = ([88.0, 0.0, 152.0], [50.0, 0.0, 152.0]);
+    let route = vec![[120.0, 0.0, 152.0], rim, [40.0, 0.0, 8.0]];
+    // `chosen` is how many half seconds pass before the route is chosen afresh.
+    let stuck_at = |at: [f32; 3], rises_until: f64, chosen: u32| {
+        let mut walk = Walk::new(route.clone());
+        let me = body(2, at);
+        walk.advance(&body(2, [120.0, 0.0, 152.0]));
+        walk.advance(&body(2, rim));
+        (0_u32..40).find_map(|half| {
+            let time = f64::from(half) / 2.0;
+            if half % chosen == chosen - 1 {
+                walk.follow(vec![rim, [40.0, 0.0, 8.0]], time);
+                walk.advance(&me);
+            }
+            let speed = if time < rises_until { 150.0 } else { 0.0 };
+            walk.watch_lifts(&graph, &[me.clone(), plat(speed)], &me);
+            (walk.progress(time, &me) == Progress::Stuck).then_some(time)
+        })
+    };
+    assert_eq!(stuck_at(rim, 0.0, 99), Some(5.5), "two past its last check");
+    assert_eq!(
+        stuck_at(rim, 3.0, 99),
+        Some(8.5),
+        "its way up is not counted"
+    );
+    assert_eq!(stuck_at(rim, 0.0, 8), Some(5.5), "a bot's choice");
+    assert_eq!(stuck_at(rim, 0.0, 1), Some(5.5), "a chasing bot's choice");
+    assert_eq!(stuck_at(on_top, 0.0, 99), Some(4.0), "held in the trigger");
 }
 
 // spec BOT-4.8: a walk asked for again once a plat it called has had its time to come down calls
@@ -920,7 +998,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         solid: 3.0,
         takedamage: 2.0,
         frags: 0.0,
-        team: 0.0,
+        team: Team::None,
         modelindex: 1.0,
         waterlevel: 0.0,
         game: GameBody::Quake,
@@ -1129,6 +1207,16 @@ fn foes_in_each_kind_of_game() {
     assert!(!Mode::Deathmatch.is_foe(&me, &dead));
     assert!(!Mode::Deathmatch.is_foe(&me, &unseen));
     assert!(Mode::Coop.is_foe(&me, &monster));
+    let on = |number, team: &Team| Body {
+        team: team.clone(),
+        ..body(number, [0.0; 3])
+    };
+    let (blue, red) = (Team::Name(b"blue".to_vec()), Team::Name(b"red".to_vec()));
+    assert!(!Mode::Teamplay.is_foe(&on(2, &blue), &on(3, &blue)));
+    assert!(Mode::Teamplay.is_foe(&on(2, &blue), &on(3, &red)));
+    assert!(Mode::Deathmatch.is_foe(&on(2, &blue), &on(3, &blue)));
+    assert!(!Mode::Teamplay.is_foe(&on(2, &Team::Number(5.0)), &on(3, &Team::Number(5.0))));
+    assert!(Mode::Teamplay.is_foe(&me, &other), "neither is on a team");
     assert!(!Mode::Coop.is_foe(&me, &other));
     assert!(!Mode::Coop.is_foe(&me, &hardy));
 }
@@ -1172,6 +1260,39 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
         0,
         "the near one, just seen"
     );
+}
+
+// spec BOT-7.3: a bot shown a menu sends one of its numbers at its next impulse, ahead of a
+// weapon's, once each time it is shown, not always the same one; another text changes nothing
+#[test]
+fn a_bot_takes_a_menus_choice() {
+    let weapons = Weapons::id();
+    let bodies = [Body {
+        items: SHOTGUN + AXE,
+        weapon: AXE,
+        ammo: [10.0, 0.0, 0.0, 0.0],
+        ..body(2, [0.0; 3])
+    }];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let impulse = |mind: &mut Mind, time: f64| {
+        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+            .impulse
+    };
+    let menu = b"Choose\n\x90\x95\x91 Red\n\x90\x96\x91 Blue\n";
+    let mut taken = Vec::new();
+    for round in 1..=16 {
+        let time = f64::from(2 * round);
+        mind.read(menu);
+        taken.push(impulse(&mut mind, time));
+        assert_eq!(impulse(&mut mind, time + 0.6), 2, "then its weapon's");
+    }
+    assert!(
+        taken.iter().all(|choice| [3, 4].contains(choice)),
+        "{taken:?}"
+    );
+    assert!(taken.contains(&3) && taken.contains(&4), "{taken:?}");
+    mind.read(b"You need the gold key");
+    assert_eq!(impulse(&mut mind, 40.0), 2);
 }
 
 // spec BOT-6.1, BOT-6.2: id's table is best first with W_ChangeWeapon's impulses; a bot sends

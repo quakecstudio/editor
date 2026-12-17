@@ -761,6 +761,9 @@ impl SimCall<'_, '_, '_> {
                 let text = self.joined_text(1);
                 match self.quake_world_client(n) {
                     ClientEdict::Slot(id) => {
+                        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                            slot.show_bot(&text);
+                        }
                         let msg = Msg::of(SVC_CENTERPRINT).string(&text);
                         self.reliable_block(
                             id,

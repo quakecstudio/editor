@@ -991,25 +991,28 @@ impl Game {
     /// A menu's setting, `Cvar_SetValue` (MENU); a failure stops the game as a frame's does
     /// (BRIDGE-3.3).
     pub(crate) fn set_setting(&mut self, name: &str, value: f32) {
-        let set = self.with_progs(|game, progs| {
-            if let Err(error) = game.world.set_setting(progs, name, value) {
-                game.fail(Some(progs), &error);
-            }
-        });
-        if let Err(error) = set {
-            self.fail(None, &WorldError::Progs(error.message));
-        }
+        self.set_by(|world, progs| world.set_setting(progs, name, value));
+    }
+
+    /// [`Game::set_setting`] for local player `loopback`'s own view (NET-7.12).
+    pub(crate) fn set_setting_of(&mut self, loopback: Loopback, name: &str, value: f32) {
+        self.set_by(|world, progs| world.set_setting_of(progs, loopback.id(), name, value));
     }
 
     /// A setting's text, `Cvar_Set`, as a texture manager's callback writes it back
     /// (REND-13.16, REND-13.17); a failure stops the game as a frame's does (BRIDGE-3.3).
     pub(crate) fn set_setting_text(&mut self, name: &str, text: &str) {
-        let set = self.with_progs(|game, progs| {
-            if let Err(error) = game.world.cvar_set(progs, name, text) {
+        self.set_by(|world, progs| world.cvar_set(progs, name, text));
+    }
+
+    /// A setting set by `set`, whose failure stops the game as a frame's does (BRIDGE-3.3).
+    fn set_by(&mut self, set: impl FnOnce(&mut World, &Progs<'_>) -> Result<bool, WorldError>) {
+        let read = self.with_progs(|game, progs| {
+            if let Err(error) = set(&mut game.world, progs) {
                 game.fail(Some(progs), &error);
             }
         });
-        if let Err(error) = set {
+        if let Err(error) = read {
             self.fail(None, &WorldError::Progs(error.message));
         }
     }
