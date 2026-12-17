@@ -28,7 +28,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
-use qs_sim::{BotChange, BotSkill, ClientId, QcValue, SlotKind, World, WorldError};
+use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
 
 pub use aim::Aim;
 #[cfg(test)]
@@ -50,6 +50,8 @@ pub struct InPlay {
     pub stood: Vec<[f32; 3]>,
     /// Where the mod's QuakeC moves each lift, and from where it sends it up (BOT-2.11, BOT-2.13).
     pub lifts: Vec<LiftTravel>,
+    /// The numbers the level moves a player by (BOT-4.16).
+    pub motion: Motion,
 }
 
 impl InPlay {
@@ -98,7 +100,11 @@ impl InPlay {
                 });
             }
         }
-        Self { stood, lifts }
+        Self {
+            stood,
+            lifts,
+            motion: world.motion(),
+        }
     }
 }
 
@@ -221,6 +227,7 @@ impl Bots {
         let mut ground = Ground::in_game(&bsp, Moves::Player, inhibit).map_err(BotError::Ground)?;
         ground.fire_unjudged();
         ground.lifts_travel(&in_play.lifts);
+        ground.moves_by(&in_play.motion);
         let mut starts = ground.spawns().to_vec();
         starts.extend_from_slice(&in_play.stood);
         ground.graph(&starts).ok_or(BotError::TooLarge)

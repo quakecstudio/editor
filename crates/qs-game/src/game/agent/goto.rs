@@ -15,7 +15,7 @@ use qs_bridge::{
     self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
 use qs_client::Client;
-use qs_sim::{Body, CLIENT_EDICT, QcValue};
+use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
 use serde_json::{Value, json};
 
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
@@ -44,7 +44,7 @@ const STOP_MOST: f64 = 0.25;
 
 /// How far each way from where a walk was stuck on the world a move of the graph passes to be
 /// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.21): half a player's width.
-const STUCK_REACH: f32 = 16.0;
+const STUCK_REACH: f32 = PLAYER_HALF_WIDTH;
 
 /// How near the player a foe a digest has listed comes, in sight, to end a walk again,
 /// `AGPLAY_KNOWN_FOE_NEAR` (AGPLAY-4.10): from its origin to the nearest point of the foe's box.
@@ -68,9 +68,6 @@ const GROWN: f32 = 1.0;
 /// How far ahead of a player running at an edict there has to be floor, within a step under its
 /// feet (AGPLAY-4.10).
 const FLOOR_AHEAD: f32 = 24.0;
-
-/// The highest step a player walks down (`STEPSIZE`, PHYS-6).
-const STEP: f32 = 18.0;
 
 /// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,7 +360,7 @@ fn floor_ahead(me: &Body, at: [f32; 3], away: f32) -> [[f32; 3]; 2] {
     let part = (FLOOR_AHEAD.min(away - GROWN) / away).max(0.0);
     let [x, y, z] = me.origin;
     let (x, y) = (x + (at[0] - x) * part, y + (at[1] - y) * part);
-    [[x, y, z], [x, y, me.absmin[2] - STEP]]
+    [[x, y, z], [x, y, me.absmin[2] - STEP_HEIGHT]]
 }
 
 /// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
@@ -1070,7 +1067,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use qs_bots::Walk;
-    use qs_sim::{Body, GameBody, Team};
+    use qs_sim::{Body, GameBody, Motion, Team};
 
     use super::{Goal, Walking};
 
@@ -1099,6 +1096,7 @@ mod tests {
             team: Team::None,
             modelindex: 1.0,
             waterlevel: 0.0,
+            motion: Motion::DECLARED,
             game: GameBody::Quake,
         }
     }

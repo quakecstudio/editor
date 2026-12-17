@@ -8,12 +8,12 @@
 
 use qc_progs::Progs;
 use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
-use qs_sim::{Body, World, WorldError};
+use qs_sim::{
+    Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
+};
 
 use crate::aim::angles_to;
-use crate::mind::{
-    FL_ONGROUND, HALF_WIDTH, STANDING, apart, distance, has_flag, lift_comes, standing,
-};
+use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, standing};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
@@ -22,8 +22,6 @@ const STUCK_DISTANCE: f32 = 32.0;
 /// How near across, and how far below or a step above, a place is come to (BOT-4.8).
 pub(crate) const REACHED_ACROSS: f32 = 24.0;
 pub(crate) const REACHED_HEIGHT: f32 = 48.0;
-/// The highest step a player walks up (`STEPSIZE`, PHYS-6).
-pub(crate) const STEP: f32 = 18.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
@@ -39,55 +37,30 @@ const GAP: f32 = 40.0;
 const WAIST_DEEP: f32 = 2.0;
 /// How fast a walker runs toward a gap's far side before it jumps it, and how far back from
 /// the near side it goes to run up when slower (BOT-4.8): at least [`LEAP_SPEED`], and for a
-/// longer gap its share of [`RUN_SPEED`] as the graph's [`LEAP`] is of the move across it, less for
-/// a lower landing, which it is in the air for longer, and more for a higher, up to
-/// [`MOST_LEAP_SPEED`]. A player runs at `sv_maxspeed`, 320, the speed [`LEAP`] was measured
-/// at, and reaches [`MOST_LEAP_SPEED`] in less than a pace.
+/// longer gap its share of [`Motion::DECLARED`]'s top speed as the graph's [`LEAP`] is of the move across
+/// it, less for a lower landing or a weaker gravity, which it is in the air for longer, and more for
+/// a higher or a stronger, up to [`MOST_LEAP_SHARE`] of the speed it runs at, which it reaches in
+/// less than a pace.
 const LEAP_SPEED: f32 = 200.0;
-const RUN_SPEED: f32 = 320.0;
-const MOST_LEAP_SPEED: f32 = 288.0;
+const MOST_LEAP_SHARE: f32 = 0.9;
 const RUN_UP: f32 = 64.0;
 /// How far behind a walker going back to run up there has to be floor within a step of its feet
 /// (BOT-4.8): more than it slides on as it turns round, and short of where its box, 16 each way,
 /// would be off the floor.
 const FLOOR_BEHIND: f32 = 24.0;
-/// How far ahead of its middle a walker running up from where it stands has floor while it runs on
-/// (BOT-4.8): half its width, so one whose back overhangs the floor's near edge runs across it.
-const FLOOR_AHEAD: f32 = 16.0;
 /// How far wide of a jump's line a walker in the air may come down before it steers across the
-/// line, and for how long at most it is taken to fly on (BOT-4.8): a third of the reach a place
-/// is come to in, and a standing jump's time, 270 up at 800 a second each second.
+/// line (BOT-4.8): a third of the reach a place is come to in.
 const WIDE: f32 = 8.0;
-const FLIGHT: f32 = 0.675;
-/// How fast a jump takes a player up (`client.qc`: `self.velocity_z = self.velocity_z + 270;`).
-const JUMP_SPEED: f32 = 270.0;
 /// The most a run speeds a player up to in the air (PHYS-9.4): a walker in the air slower than that
 /// toward the place, as against the face of a ledge, runs at it (BOT-4.8).
 const AIR_SPEED: f32 = 30.0;
-/// What running back along its flight takes off a walker's speed in the air in a twentieth of a
-/// second, as long a frame as a game runs at (BOT-4.8): `sv_accelerate`, 10, times [`RUN_SPEED`] a
-/// second (PHYS-9.4).
-const AIR_BRAKE: f32 = GROUND_BRAKE / 20.0;
-
-/// What running back on the ground takes off a walker's speed in a second (BOT-4.14):
-/// `sv_accelerate`, 10, times [`RUN_SPEED`].
-const GROUND_BRAKE: f32 = 10.0 * RUN_SPEED;
-
-/// `sv_friction`'s default: the share of its speed a walker on the ground loses in a second.
-const FRICTION: f32 = 4.0;
-
-/// Half the width of a player's box: it stands on an edge its middle is no farther past.
-const BODY_HALF: f32 = 16.0;
-/// How long, in seconds, it takes to brake so much, and goes on meanwhile.
+/// How long, in seconds, a walker in the air brakes for at a time, and goes on meanwhile: as long a
+/// frame as a game runs at (BOT-4.8).
 const BRAKE_TIME: f32 = 0.05;
 /// Back along a jump's line, in degrees from it (BOT-4.8).
 const HALF_TURN: f32 = 180.0;
 /// Square across a jump's line, in degrees from it (BOT-4.8).
 const QUARTER_TURN: f32 = 90.0;
-/// `sv_gravity`'s default (`sv_phys.c`: `{"sv_gravity","800",false,true}`): a leap whose far
-/// side a walker running off the edge at [`LEAP_SPEED`] reaches while it falls that far is no
-/// gap, but a drop it runs off (BOT-4.8).
-const GRAVITY: f32 = 800.0;
 /// How far ahead along the move from the place before a walker aims, from the point of the move
 /// beside it, so it closes on the move's line as it goes (BOT-4.8).
 const LOOK_AHEAD: f32 = 32.0;
@@ -118,7 +91,7 @@ const CLEAR_OF_LIFT: f32 = 40.0;
 /// How far inside a plat's edge a walker's middle may be without its box touching the trigger that
 /// holds the plat at its top (BOT-4.10): the trigger is 25 in (BOT-2.13) and a walker's box 16 to
 /// a side, and it stands up to 4 off its place.
-const CLEAR_OF_TRIGGER: f32 = 25.0 - 16.0 - ABOARD;
+const CLEAR_OF_TRIGGER: f32 = 25.0 - PLAYER_HALF_WIDTH - ABOARD;
 
 /// How long a walker waits for a plat that stays at its top (BOT-4.10): the three seconds
 /// `plat_hit_top` leaves it there (`self.nextthink = self.ltime + 3`) and one more.
@@ -383,7 +356,7 @@ impl Walk {
             if across > LIFT_AHEAD {
                 break;
             }
-            if (-STEP..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, place, at) {
+            if (-STEP_HEIGHT..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, place, at) {
                 self.coming.push(place);
             }
         }
@@ -423,10 +396,10 @@ impl Walk {
             (named == b"plat" || named == b"func_plat")
                 && body.velocity[2] <= 0.0
                 && body.is_across(place, 0.0)
-                && place[2] - STANDING - body.top() > STEP
+                && place[2] - PLAYER_FEET - body.top() > STEP_HEIGHT
         };
-        if (before[2] - place[2]).abs() <= STEP
-            && place[2] - standing(me)[2] > STEP
+        if (before[2] - place[2]).abs() <= STEP_HEIGHT
+            && place[2] - standing(me)[2] > STEP_HEIGHT
             && bodies.iter().any(sunk)
         {
             self.next = self.next.saturating_add(1);
@@ -456,15 +429,17 @@ impl Walk {
                 let named = body.classname.as_slice();
                 (named == b"plat" || named == b"func_plat")
                     && body.nextthink > 0.0
-                    && body.is_across(place, HALF_WIDTH)
+                    && body.is_across(place, PLAYER_HALF_WIDTH)
             })
-            .map(|body| (body, at[2] - STANDING - body.top()))
-            .find(|&(body, rise)| rise >= -STEP && body.top() + STANDING - place[2] > STEP)
+            .map(|body| (body, at[2] - PLAYER_FEET - body.top()))
+            .find(|&(body, rise)| {
+                rise >= -STEP_HEIGHT && body.top() + PLAYER_FEET - place[2] > STEP_HEIGHT
+            })
         else {
             return;
         };
         if plat.velocity[2] < 0.0 {
-            if rise <= STEP && apart(at, place).0 <= ABOARD {
+            if rise <= STEP_HEIGHT && apart(at, place).0 <= ABOARD {
                 self.next = self.next.saturating_add(1);
             } else if let Some(back) = held.and_then(|hold| self.off_trigger(&hold)) {
                 self.next = back.saturating_add(1);
@@ -625,12 +600,13 @@ impl Walk {
     /// the place of a leap while its speed carries it over the floor there. On
     /// the ground past the far side of a leap, the leap's place is come to wherever the walker
     /// is past it along the leap within [`REACHED_ACROSS`] of its line, as a leap carries a
-    /// walker on past where it lands. A place a ledge is jumped from is not come to from too
+    /// walker on past where it lands. So is each place its route walks straight on to from there that
+    /// it has flown past (BOT-4.17). A place a ledge is jumped from is not come to from too
     /// far below to make the jump, and is walked to again by a walker that is, or that stands
     /// below the ledge out of reach of that place, as where a jump that fell short came down.
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
-            STEP
+            STEP_HEIGHT
         } else {
             REACHED_HEIGHT
         };
@@ -645,24 +621,35 @@ impl Walk {
         {
             self.next = self.next.saturating_sub(1);
         }
+        let mut landed = None;
         while let Some(point) = self.next_place() {
             let before = self
                 .next
                 .checked_sub(1)
                 .and_then(|before| self.route.get(before))
                 .copied();
-            let ledge = before.is_some_and(|from| point[2] - from[2] > STEP);
+            let ledge = before.is_some_and(|from| point[2] - from[2] > STEP_HEIGHT);
             let over = before.is_some_and(|from| {
                 apart(from, point).0 > GAP
                     && Fall::of(from, point, self.floor_past(from, point), me)
                         .is_some_and(|fall| fall.over > 0.0)
             });
-            let past = !aloft && before.is_some_and(|from| past_a_leap(from, point, at));
+            let leap = before.filter(|&from| !aloft && past_a_leap(from, point, at));
+            if let Some(from) = leap {
+                landed = Some((from, point));
+            }
+            let flown_past = landed.zip(before).is_some_and(|((from, to), before)| {
+                is_walked(before, point)
+                    && straight_on(from, to, point)
+                        .zip(straight_on(from, to, at))
+                        .is_some_and(|(place, me)| me >= place)
+            });
+            let past = leap.is_some() || flown_past;
             let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
             if (across <= REACHED_ACROSS || past)
                 && !too_low
-                && (-below..=STEP).contains(&up)
+                && (-below..=STEP_HEIGHT).contains(&up)
                 && !(aloft && (ledge || over))
             {
                 self.next = self.next.saturating_add(1);
@@ -708,7 +695,8 @@ impl Walk {
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
     /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), or for one to go
-    /// down (BOT-4.10), is not stuck, and is measured from when the wait ends.
+    /// down (BOT-4.10), is not stuck, and is measured from when the wait ends. One in the air is
+    /// measured once it lands, a standing jump's time later at most (BOT-4.18).
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
         if !self.coming.is_empty() || self.waits_at_top(time, me) {
@@ -723,7 +711,9 @@ impl Walk {
             Some(CallStage::Ready | CallStage::Down) | None => {}
         }
         let since = self.moved.map_or(0.0, |(when, _)| when);
-        if time - since < STUCK_TIME {
+        let aloft = !has_flag(me, FL_ONGROUND) && me.waterlevel <= 0.0;
+        let flight = if aloft { me.motion.jump_time() } else { 0.0 };
+        if time - since < STUCK_TIME + f64::from(flight) {
             return Progress::Moving;
         }
         let Some((_, at)) = self.moved else {
@@ -778,14 +768,14 @@ impl Walk {
             .copied();
         // A ledge is a move of the graph that climbs more than a step: up a slope, where each
         // move climbs less, a place ahead is more than a step above the walker and no ledge.
-        let ledge = before.is_none_or(|from| point[2] - from[2] > STEP)
-            && up > STEP
+        let ledge = before.is_none_or(|from| point[2] - from[2] > STEP_HEIGHT)
+            && up > STEP_HEIGHT
             && up <= JUMP_HEIGHT
             && across <= JUMP_NEAR;
         // A gap the graph leapt is jumped from its near side, at a run, unless its far side is
         // so far below that running off the edge carries the walker across it (BOT-4.8).
         let gap = before
-            .filter(|&from| apart(from, point).0 > GAP && !run_off(from, point))
+            .filter(|&from| apart(from, point).0 > GAP && !run_off(from, point, me))
             .map(|from| Gap::of(from, point, me));
         if let Some(gap) = &gap
             && let Some(back) = self.run_up(me, gap)
@@ -847,7 +837,9 @@ impl Walk {
             Some(_) | None => angles_to(me.origin, point),
         };
         let across_the_line = before
-            .filter(|&from| !swimming && (apart(from, point).0 > GAP || point[2] - from[2] > STEP))
+            .filter(|&from| {
+                !swimming && (apart(from, point).0 > GAP || point[2] - from[2] > STEP_HEIGHT)
+            })
             .and_then(|from| {
                 Fall::of(from, point, self.floor_past(from, point), me)
                     .and_then(|fall| fall.braked())
@@ -864,16 +856,13 @@ impl Walk {
     /// How far past the next place, `to`, its route walks on along the line of the move there from
     /// `from` (BOT-4.8): floor a leap may come down on.
     fn floor_past(&self, from: [f32; 3], to: [f32; 3]) -> f32 {
-        let Some([way_x, way_y]) = way_to(from, to) else {
-            return 0.0;
-        };
         let (mut before, mut past) = (to, 0.0_f32);
         for &place in self.route.iter().skip(self.next.saturating_add(1)) {
-            let (x, y) = (place[0] - to[0], place[1] - to[1]);
-            if !is_walked(before, place) || (x * way_y - y * way_x).abs() > WIDE {
+            let Some(along) = straight_on(from, to, place).filter(|_| is_walked(before, place))
+            else {
                 break;
-            }
-            past = past.max(x * way_x + y * way_y);
+            };
+            past = past.max(along);
             before = place;
         }
         past
@@ -881,7 +870,7 @@ impl Walk {
 
     /// Looks for the floor a walker runs up to a gap on (BOT-4.8), as the world is now: with none
     /// [`FLOOR_BEHIND`] it on its way back, it runs up from where it stands, and with none under
-    /// its middle or [`FLOOR_AHEAD`] of it then, it leaps. With none where it would stop as it
+    /// its middle or half its width ahead of it then, it leaps. With none where it would stop as it
     /// turns back, it goes back no farther and leaps (BOT-4.14). Called before each stride.
     ///
     /// # Errors
@@ -909,13 +898,13 @@ impl Walk {
                 if !floor_at(-FLOOR_BEHIND)? {
                     self.held = Held::RunUpBlocked(place);
                 } else if let Some(stop) = stops_at(from, to, me)
-                    && !floor_at(stop - BODY_HALF)?
+                    && !floor_at(stop - PLAYER_HALF_WIDTH)?
                 {
                     self.held = Held::RunUpSpent(place);
                 }
             }
             Held::RunUpBlocked(place) => {
-                if !floor_at(0.0)? && !floor_at(FLOOR_AHEAD)? {
+                if !floor_at(0.0)? && !floor_at(PLAYER_HALF_WIDTH)? {
                     self.held = Held::RunUpSpent(place);
                 }
             }
@@ -1090,7 +1079,7 @@ impl Walk {
     fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
         match self.held {
             Held::RunUp(place)
-                if place == self.next && gap.along > -RUN_UP && gap.rise.abs() <= STEP =>
+                if place == self.next && gap.along > -RUN_UP && gap.rise.abs() <= STEP_HEIGHT =>
             {
                 let strides = match self.stall {
                     Stall::Still(strides) if Self::still(me) => strides.saturating_add(1),
@@ -1122,14 +1111,16 @@ impl Walk {
             // On floor the leap goes over, as where it came down on it, it runs on. Lower, as in
             // a trench, it jumps again.
             Held::Nothing | Held::RanUp(_)
-                if has_flag(me, FL_ONGROUND) && gap.along > GAP && gap.rise.abs() <= STEP =>
+                if has_flag(me, FL_ONGROUND)
+                    && gap.along > GAP
+                    && gap.rise.abs() <= STEP_HEIGHT =>
             {
                 self.held = Held::RunUpBlocked(self.next);
                 None
             }
             Held::Nothing | Held::RanUp(_)
                 if has_flag(me, FL_ONGROUND)
-                    && gap.rise.abs() <= STEP
+                    && gap.rise.abs() <= STEP_HEIGHT
                     && gap.along >= -REACHED_ACROSS
                     && (gap.speed < gap.needs || gap.aside > WIDE) =>
             {
@@ -1190,7 +1181,7 @@ impl Walk {
 /// higher than a step (BOT-4.8).
 pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
     let (across, up) = apart(from, to);
-    across <= GAP && up.abs() <= STEP
+    across <= GAP && up.abs() <= STEP_HEIGHT
 }
 
 /// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
@@ -1200,7 +1191,7 @@ fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
     let climb = to[2] - from[2];
     let below = from[2] - at[2];
     let reached = below <= SLOPED_BELOW && to[2] - at[2] <= QW_JUMP;
-    climb > STEP && climb <= JUMP_HEIGHT && below > JUMPED_BELOW && !reached
+    climb > STEP_HEIGHT && climb <= JUMP_HEIGHT && below > JUMPED_BELOW && !reached
 }
 
 /// Whether a walker on the ground at `at`, still below the ledge `to`, is out of reach of the
@@ -1208,9 +1199,9 @@ fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
 fn strayed(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
     let (across, climb) = apart(from, to);
     across <= GAP
-        && climb > STEP
+        && climb > STEP_HEIGHT
         && climb <= JUMP_HEIGHT
-        && to[2] - at[2] > STEP
+        && to[2] - at[2] > STEP_HEIGHT
         && apart(from, at).0 > REACHED_ACROSS
 }
 
@@ -1221,6 +1212,14 @@ fn way_to(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
     way.iter().all(|part| part.is_finite()).then_some(way)
 }
 
+/// How far past `to` along the move there from `from` the point `at` is, `None` when it is more than
+/// [`WIDE`] off the move's line.
+fn straight_on(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> Option<f32> {
+    let [way_x, way_y] = way_to(from, to)?;
+    let (x, y) = (at[0] - to[0], at[1] - to[1]);
+    ((x * way_y - y * way_x).abs() <= WIDE).then_some(x * way_x + y * way_y)
+}
+
 /// The line down `along` from `me` the way of a move from `from` to `to`, behind it when below 0,
 /// in which there is floor to run on: from its origin's height to a step under its feet
 /// (BOT-4.8).
@@ -1228,16 +1227,18 @@ pub(crate) fn under(from: [f32; 3], to: [f32; 3], me: &Body, along: f32) -> Opti
     let [way_x, way_y] = way_to(from, to)?;
     let [x, y, z] = me.origin;
     let (x, y) = (x + way_x * along, y + way_y * along);
-    Some([[x, y, z], [x, y, me.absmin[2] - STEP]])
+    Some([[x, y, z], [x, y, me.absmin[2] - STEP_HEIGHT]])
 }
 
 /// How far along the move from `from` to `to` a walker that turns back comes before it stops
-/// (BOT-4.14), `None` when it does not run toward `to`: running back takes [`GROUND_BRAKE`] a
-/// second off its speed, and friction [`FRICTION`] times the speed, which halves on average.
+/// (BOT-4.14), `None` when it does not run toward `to`: running back takes
+/// [`Motion::braking`] a second off its speed, and friction its share of the speed, which halves on
+/// average.
 fn stops_at(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
     let [way_x, way_y] = way_to(from, to)?;
     let speed = me.velocity[0] * way_x + me.velocity[1] * way_y;
-    (speed > 0.0).then(|| speed * speed / (2.0 * GROUND_BRAKE + FRICTION * speed))
+    (speed > 0.0)
+        .then(|| speed * speed / (2.0 * me.motion.braking(RUN) + me.motion.friction * speed))
 }
 
 /// Where a walker in the air on its way along a move comes down (BOT-4.8).
@@ -1248,6 +1249,9 @@ struct Fall {
     over: f32,
     /// The yaw of the move.
     line: f32,
+    /// What running back takes off its speed in [`BRAKE_TIME`]: no more than leaves it going back at
+    /// [`AIR_SPEED`].
+    brake: f32,
 }
 
 impl Fall {
@@ -1258,7 +1262,8 @@ impl Fall {
         let [way_x, way_y] = way_to(from, to)?;
         let at = standing(me);
         let [speed_x, speed_y, rising] = me.velocity;
-        let time = (rising + (rising * rising + 2.0 * GRAVITY * (at[2] - to[2])).sqrt()) / GRAVITY;
+        let gravity = me.motion.gravity;
+        let time = (rising + (rising * rising + 2.0 * gravity * (at[2] - to[2])).sqrt()) / gravity;
         if has_flag(me, FL_ONGROUND) || !time.is_finite() {
             return None;
         }
@@ -1268,15 +1273,16 @@ impl Fall {
             time,
             over: past + speed * time - floor,
             line: way_y.atan2(way_x).to_degrees(),
+            brake: (me.motion.braking(RUN) * BRAKE_TIME).min((speed + AIR_SPEED).max(0.0)),
         })
     }
 
-    /// The yaw back along the move when the walker comes down over the floor by more than an
-    /// [`AIR_BRAKE`] takes off that once it is done, so it comes down on it, nor short of the
+    /// The yaw back along the move when the walker comes down over the floor by more than braking
+    /// for [`BRAKE_TIME`] takes off that once it is done, so it comes down on it, nor short of the
     /// place.
     fn braked(&self) -> Option<f32> {
         let left = (self.time - BRAKE_TIME).max(0.0);
-        (self.over > AIR_BRAKE * left).then_some(self.line + HALF_TURN)
+        (self.over > self.brake * left).then_some(self.line + HALF_TURN)
     }
 }
 
@@ -1286,7 +1292,7 @@ impl Fall {
 /// holds:
 ///
 /// - Square across the jump's line, when its drift carries it more than [`WIDE`] of the line by the
-///   time it comes down to the height of `to`, or in [`FLIGHT`] while it is under it.
+///   time it comes down to the height of `to`, or in a standing jump's time while it is under it.
 /// - Along the line of a leap, once it is past the far side, so it does not turn back over the gap.
 /// - Square across its own course, when that passes the place of a leap more than [`WIDE`] to one
 ///   side, as while it slides along the side of a ledge it struck (BOT-4.15).
@@ -1304,7 +1310,7 @@ fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
     let leapt = length > GAP;
     let ahead = length - (x * way_x + y * way_y);
     let fast = speed_x * way_x + speed_y * way_y > AIR_SPEED;
-    let flies = Fall::of(from, to, 0.0, me).map_or(FLIGHT, |fall| fall.time);
+    let flies = Fall::of(from, to, 0.0, me).map_or_else(|| me.motion.jump_time(), |fall| fall.time);
     // To the left of the line, and the speed that way.
     let left = y * way_x - x * way_y;
     let drift = speed_y * way_x - speed_x * way_y;
@@ -1341,12 +1347,12 @@ fn is_past(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
     way_to(from, to).is_some_and(|[way_x, way_y]| (x - to[0]) * way_x + (y - to[1]) * way_y > 0.0)
 }
 
-/// Whether a walker running off the edge at `from` at [`LEAP_SPEED`] comes across to `to`'s
-/// place in the time it falls to `to`'s height (BOT-4.8): a drop, not a gap to jump.
-fn run_off(from: [f32; 3], to: [f32; 3]) -> bool {
+/// Whether `me` running off the edge at `from` at [`LEAP_SPEED`], or as fast as it runs, comes across to `to`'s place in the
+/// time it falls to `to`'s height (BOT-4.8): a drop, not a gap to jump.
+fn run_off(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
     let (across, up) = apart(from, to);
     let fall = (-up).max(0.0);
-    across <= LEAP_SPEED * (fall * 2.0 / GRAVITY).sqrt()
+    across <= LEAP_SPEED.min(me.motion.run_speed(RUN)) * (fall * 2.0 / me.motion.gravity).sqrt()
 }
 
 /// Whether `at` is past `to` along a leap from `from` across a gap, more than [`GAP`] long, and
@@ -1391,9 +1397,10 @@ impl Gap {
         let (across, up) = apart(from, point);
         let way = [(point[0] - from[0]) / across, (point[1] - from[1]) / across];
         let at = standing(me);
+        let gravity = me.motion.gravity;
         // How many times as long as over a level gap it flies, landing lower or higher.
         let flies = 1.0_f32.midpoint(
-            (1.0 - 2.0 * GRAVITY * up / (JUMP_SPEED * JUMP_SPEED))
+            (1.0 - 2.0 * gravity * up / (JUMP_SPEED * JUMP_SPEED))
                 .max(0.0)
                 .sqrt(),
         );
@@ -1402,7 +1409,10 @@ impl Gap {
             along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
             aside: ((at[1] - from[1]) * way[0] - (at[0] - from[0]) * way[1]).abs(),
             speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
-            needs: (across / LEAP * RUN_SPEED / flies).clamp(LEAP_SPEED, MOST_LEAP_SPEED),
+            needs: (across / LEAP * Motion::DECLARED.max_speed / flies * gravity
+                / Motion::DECLARED.gravity)
+                .max(LEAP_SPEED)
+                .min(MOST_LEAP_SHARE * me.motion.run_speed(RUN)),
             near: from,
             back: [
                 from[0] - way[0] * RUN_UP,

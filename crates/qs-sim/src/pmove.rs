@@ -19,6 +19,7 @@ use crate::collision::{
     BoxHull, BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision, CollisionError,
     HULL1, Hull, Trace, TracePlane, recursive_hull_check,
 };
+use crate::motion::{JUMP_SPEED, STEP_HEIGHT};
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
 pub const PLAYER_MINS: [f32; 3] = HULL1.0;
@@ -28,8 +29,6 @@ pub const PLAYER_MAXS: [f32; 3] = HULL1.1;
 pub(crate) const MAX_PHYSENTS: usize = 32;
 /// `BUTTON_JUMP`, the command's jump button (QW-10.7).
 pub(crate) const BUTTON_JUMP: u8 = 2;
-/// `STEPSIZE`, the height a ground move steps up (QW-10.5).
-const STEPSIZE: f32 = 18.0;
 /// `STOP_EPSILON`: a clipped velocity component nearer 0 than this stops (QW-10.4).
 const STOP_EPSILON: f64 = 0.1;
 /// `MAX_CLIP_PLANES`, the planes one fly move slides along (QW-10.4).
@@ -44,8 +43,6 @@ const LEAVING_GROUND: f32 = 180.0;
 const CONTENTS_SLIME: i32 = -4;
 /// The upward speeds of a swim in water, slime and lava (QW-10.7).
 const SWIM_UP: [f32; 3] = [100.0, 80.0, 50.0];
-/// `pmove.velocity[2] += 270;`, a jump (QW-10.7).
-const JUMP_SPEED: f32 = 270.0;
 /// `if (wishspd > 30)`, the most an air move accelerates toward (QW-10.8).
 const AIR_WISH: f32 = 30.0;
 /// `wishvel[2] -= 60;`, the drift down of a swimmer giving no move (QW-10.9).
@@ -442,7 +439,7 @@ impl<'a> PlayerMove<'a> {
         self.velocity = originalvel;
         // "move up a stair height"
         let mut dest = self.origin;
-        dest[2] += STEPSIZE;
+        dest[2] += STEP_HEIGHT;
         let trace = self.player_trace(self.origin, dest)?;
         if !trace.startsolid && !trace.allsolid {
             self.origin = trace.endpos;
@@ -450,7 +447,7 @@ impl<'a> PlayerMove<'a> {
         self.fly_move()?;
         // "press down the stepheight"
         let mut dest = self.origin;
-        dest[2] -= STEPSIZE;
+        dest[2] -= STEP_HEIGHT;
         let trace = self.player_trace(self.origin, dest)?;
         if f64::from(trace.plane.normal[2]) < FLOOR_NORMAL {
             self.origin = down;
@@ -582,7 +579,7 @@ impl<'a> PlayerMove<'a> {
         // "assume it is a stair or a slope, so press down from stepheight above"
         let dest = add(self.origin, scale(self.velocity, self.frametime));
         let mut start = dest;
-        start[2] += STEPSIZE + 1.0;
+        start[2] += STEP_HEIGHT + 1.0;
         let trace = self.player_trace(start, dest)?;
         if !trace.startsolid && !trace.allsolid {
             // "walked up the step"

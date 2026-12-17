@@ -28,6 +28,7 @@ use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError
 use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Lifecycle, Link, NO_PING, Role};
 use crate::collision::Solid;
+use crate::motion::PLAYER_FEET;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
@@ -112,7 +113,7 @@ const MSEC_MAX: i32 = 255;
 /// Milliseconds in a second, `msec = 1000*(sv.time - cl->localtime);`.
 const MS_PER_SECOND: f64 = 1000.0;
 /// `if (ent->v.mins[2] != -24) pflags |= PF_GIB;`.
-const PLAYER_MINS_Z: f32 = -24.0;
+const PLAYER_MINS_Z: f32 = -PLAYER_FEET;
 /// `client.spectator`'s bit in `SV_New_f`'s player number, `playernum |= 128;`.
 const SPECTATOR_BIT: i32 = 128;
 /// `MAX_DATAGRAM`, the size of a client's datagram and of the message `SV_SendClientDatagram`

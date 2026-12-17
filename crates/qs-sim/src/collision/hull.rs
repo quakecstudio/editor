@@ -13,7 +13,7 @@
 
 use qc_vm::convert::float_to_int;
 pub use qs_bsp::Plane;
-use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, BspFormat};
+use qs_bsp::{BSP_HEADNODE_SLOTS, BSP_HULL1_MAXS, BSP_HULL1_MINS, Bsp, BspFormat};
 
 use super::area::{FL_MONSTER, MoveKind};
 use super::{Body, CollisionError, Solid};
@@ -30,7 +30,7 @@ pub const CONTENTS_CURRENT_0: i32 = -9;
 pub const CONTENTS_CURRENT_DOWN: i32 = -14;
 
 /// Hull 1's box, the player's (WORLD-1.2).
-pub const HULL1: ([f32; 3], [f32; 3]) = ([-16.0, -16.0, -24.0], [16.0, 16.0, 32.0]);
+pub const HULL1: ([f32; 3], [f32; 3]) = (BSP_HULL1_MINS, BSP_HULL1_MAXS);
 /// Hull 2's box (WORLD-1.2).
 pub const HULL2: ([f32; 3], [f32; 3]) = ([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
 /// `size[0] < 3` picks hull 0 (WORLD-1.4).

@@ -325,6 +325,18 @@ opens them.
     is a floor only where it stands both before it is pressed and after.
   - A player passes where the button leaves room in either place. So no route goes through a button
     in a wall, which goes most of the way into the wall and no farther.
+- **BOT-2.19** The jumps of a map's graph (BOT-2.4) follow the game's gravity and top speed
+  (BOT-4.16), as the level has them when the graph is made. They were measured at a gravity of 800
+  and a top speed of 320.
+  - Under a stronger gravity a jump is lower, by as much as its speed up, 270, rises less: 270
+    squared over twice the gravity. A leap is also shorter, as it is in the air for 800 over the
+    gravity of the time.
+  - At a lower top speed a leap is shorter by that speed's share of 320.
+  - Under a weaker gravity, or at a higher top speed, the jumps stay as measured. A player still
+    makes each of them, since it is in the air for longer or runs faster. It could also make longer
+    and higher ones, and the graph has no moves for those. Such a jump rises past walls and
+    ceilings that the measured one stays under, so the room the graph looks for along a leap would
+    not be the room the jump needs.
 
 ## BOT-3 What a bot sees
 
@@ -544,6 +556,37 @@ opens them.
 
   In the air a player gains speed only up to 30 the way it runs (PHYS-9.4). It slides faster than
   that, so running at the place would not bring it on to the ledge.
+- **BOT-4.16** A walker works its jumps, run-ups and falls out from the numbers the game moves its
+  player by at that moment. BOT-4.8 and BOT-4.14 give them as they are with id's own settings. The
+  numbers are these:
+  - The gravity is `sv_gravity`, 800 as id declares it. The player's own `gravity` field scales it
+    (PHYS-6.4).
+  - The friction is `sv_friction`, 4.
+  - The acceleration is `sv_accelerate`, 10.
+  - The top speed is `sv_maxspeed`, 320, and 640 in Hexen II. A walker asks to run at 400 (BOT-7.1),
+    so it runs at 400 in Hexen II and at 320 in the other games.
+
+  QuakeWorld's server reads its settings once, when the level spawns (QW-7.3), and keeps a gravity
+  scale and a top speed for each client (QW-11.4). There a walker uses what the server keeps, and not
+  a setting changed since. These follow from the numbers:
+  - The speed a leap needs (BOT-4.8) is taken times the gravity over 800. It is still at least 200,
+    and at most nine tenths of the speed the walker runs at, which is the 288 of BOT-4.8 at 320.
+  - Running back takes the acceleration times the speed the walker runs at off its speed in a
+    second, on the ground (BOT-4.14) and in the air. In the air a walker does not go back faster than
+    30 (PHYS-9.4). So it counts on no more than what leaves it going back at 30 when it judges, as
+    BOT-4.8 has it, whether it may run back later.
+  - A standing jump is in the air for twice 270 over the gravity, the 0.675 seconds of BOT-4.8. It is
+    taken to last 10 seconds at most, and 10 where the gravity is 0 or less.
+  - A walker whose top speed is below 200 runs off an edge (BOT-4.8) at that speed and not at 200.
+- **BOT-4.17** A leap may carry a walker far past where the leap's place is, as under a weak gravity.
+  On the ground past the leap's place, the walker has come to each next place of its route that
+  holds all of these, and does not turn back for it:
+  - The route walks to it from the leap's place, with no gap, ledge or drop on the way (BOT-4.8).
+  - It is within 8 of the leap's line, and so is the walker.
+  - The walker is level with it or past it along that line.
+- **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
+  gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
+  when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
 
 ## BOT-5 Aim
 

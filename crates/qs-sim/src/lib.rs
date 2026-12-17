@@ -17,6 +17,7 @@ mod host_commands;
 pub mod input;
 pub mod keys;
 mod messages;
+mod motion;
 mod movement;
 mod offsets;
 mod physics;
@@ -50,6 +51,7 @@ pub use messages::{
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
     NET_SIGNON_SIZE, NET_VERSION, Overflow, PacketSize, ServerCounts,
 };
+pub use motion::{JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
 pub use plain::plain_text;

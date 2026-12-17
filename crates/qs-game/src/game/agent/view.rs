@@ -13,7 +13,7 @@ use qc_progs::Progs;
 use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
-use qs_sim::{Body, CLIENT_EDICT, World, WorldError};
+use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
 use serde_json::{Value, json};
 
 use super::super::Game;
@@ -21,9 +21,6 @@ use super::until::{box_distance, vector};
 
 /// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;
-
-/// How far a player's feet are below a place of the graph (BOT-2.4).
-const FEET_BELOW: f32 = 24.0;
 
 /// How short of a surface's middle a line may stop and still see it (AGPLAY-5.4,
 /// `AGPLAY_SURFACE_REACH`).
@@ -269,7 +266,7 @@ impl Sights {
         things.retain(qs_sim::Body::is_thing);
         // AGPLAY-5.2: a place a thing stands on is none to walk to.
         let is_free = |[x, y, z]: [f32; 3]| {
-            let feet = [x, y, z - FEET_BELOW];
+            let feet = [x, y, z - PLAYER_FEET];
             !things
                 .iter()
                 .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))

@@ -73,6 +73,10 @@ use qs_bsp::{Bsp, BspFormat};
 use qs_map::{Entity, MapFile};
 use qs_sim::collision::{CONTENTS_SOLID, Hull, HullSet, Trace, recursive_hull_check};
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
+use qs_sim::{
+    JUMP_SPEED, Motion, PLAYER_FEET as FEET, PLAYER_HALF_WIDTH as HALF, PLAYER_HEAD as HEAD,
+    STEP_HEIGHT as CLIMB,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -141,16 +145,54 @@ pub const QW_JUMP: f32 = 40.0;
 /// `qs-sim` by a player running at `sv_maxspeed` (the jump test of `qs-tests`).
 pub const LEAP: f32 = 240.0;
 
-/// How wide a gap a running jump clears, in map units, edge to edge, onto ground `rise` above
-/// where it began (BOT-2.4): [`LEAP`] when it is no higher, less when it is, as the jump is over
-/// its landing for a shorter time on its way down; `None` higher than [`JUMP`].
-#[must_use]
-pub fn leap_onto(rise: f32) -> Option<f32> {
-    let left = 1.0 - rise.max(0.0) / JUMP;
-    (left >= 0.0).then(|| {
-        let aloft = left.sqrt().midpoint(1.0);
-        (LEAP - HALF - HALF) * aloft + HALF + HALF
-    })
+/// What a player's jumps reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jumps {
+    /// How high a ledge one gets onto.
+    height: f32,
+    /// How wide a level gap one clears at a run, edge to edge.
+    width: f32,
+}
+
+impl Jumps {
+    /// A jump onto a ledge up to `height` high under the settings id declares, [`JUMP`] or
+    /// [`QW_JUMP`], and [`LEAP`] wide.
+    #[must_use]
+    pub const fn measured(height: f32) -> Self {
+        Self {
+            height,
+            width: LEAP,
+        }
+    }
+
+    /// The same jumps where a player moves by `motion` (BOT-2.19): a stronger gravity ends them
+    /// sooner, so they are lower and shorter, and a slower run makes them shorter. They are no
+    /// higher and no wider than measured under a weaker gravity or a faster run, where each of them
+    /// still comes down on its far side.
+    #[must_use]
+    pub fn under(self, motion: &Motion) -> Self {
+        let declared = Motion::DECLARED;
+        // The height the speed up is worth, and the time in the air at the run's speed.
+        let rises = |gravity: f32| JUMP_SPEED * JUMP_SPEED / (2.0 * gravity);
+        let lost = (rises(declared.gravity) - rises(motion.gravity)).max(0.0);
+        let flown = (declared.gravity / motion.gravity) * (motion.max_speed / declared.max_speed);
+        Self {
+            height: (self.height - lost).max(0.0),
+            width: (self.width - HALF - HALF) * flown.clamp(0.0, 1.0) + HALF + HALF,
+        }
+    }
+
+    /// How wide a gap a running jump clears, in map units, edge to edge, onto ground `rise` above
+    /// where it began (BOT-2.4): its whole width when it is no higher, less when it is, as the jump
+    /// is over its landing for a shorter time on its way down; `None` higher than it reaches.
+    #[must_use]
+    pub fn onto(self, rise: f32) -> Option<f32> {
+        let left = 1.0 - rise.max(0.0) / self.height;
+        (left >= 0.0).then(|| {
+            let aloft = left.sqrt().midpoint(1.0);
+            (self.width - HALF - HALF) * aloft + HALF + HALF
+        })
+    }
 }
 
 /// The most places and states a check visits before it stops, which a map larger than any
@@ -163,24 +205,18 @@ const WATER: i32 = -3;
 const SLIME: i32 = -4;
 const LAVA: i32 = -5;
 const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
-/// How far apart a walk's paces are, the height a pace climbs (`STEPSIZE`, PHYS-8.3), and how
-/// finely heights are tried.
+/// How far apart a walk's paces are, and how finely heights are tried.
 const PACE: f32 = 16.0;
-const CLIMB: f32 = 18.0;
 const FINE: f32 = 2.0;
-/// The player's box below and above its origin (`VEC_HULL_MIN`, `VEC_HULL_MAX`), half of it
-/// across, and its middle above the origin, where `SV_CheckWater` finds it waist deep
-/// (PHYS-8.4).
-const FEET: f32 = 24.0;
-const HALF: f32 = 16.0;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
 /// How near across a walker comes to its place on a lift that is to carry it up, and waits there
 /// (BOT-4.8): the graph rides a plat only from a place so far within its trigger's reach.
 pub const ABOARD: f32 = 4.0;
-const HEAD: f32 = 32.0;
-const WAIST: f32 = 4.0;
+/// The middle of a player's box above its origin, where `SV_CheckWater` finds it waist deep
+/// (PHYS-8.4).
+const WAIST: f32 = (HEAD - FEET) / 2.0;
 /// How far ahead `CheckWaterJump` looks for a wall, and how high above the origin it looks
 /// for one and for room over it (`start_z = start_z + 8;`, `end = start + v_forward*24;`,
 /// `start_z = start_z + self.maxs_z - 8;`; QW-10.11).
@@ -1198,8 +1234,8 @@ pub struct Ground<'a> {
     hulls: HullSet,
     bsp: &'a Bsp<'a>,
     moves: Moves,
-    /// How high a jump climbs, if the moves have one: [`JUMP`], or [`QW_JUMP`] in QuakeWorld.
-    jump: Option<f32>,
+    /// What a jump reaches, if the moves have one: [`JUMP`] high, or [`QW_JUMP`] in QuakeWorld.
+    jump: Option<Jumps>,
     doors: Vec<Door>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
@@ -1237,6 +1273,11 @@ impl<'a> Ground<'a> {
     /// then. The check itself never does, so what it finds stays what it follows.
     pub fn fire_unjudged(&mut self) {
         self.firings.append(&mut self.unjudged_firings);
+    }
+
+    /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.19).
+    pub fn moves_by(&mut self, motion: &Motion) {
+        self.jump = self.jump.map(|jump| jump.under(motion));
     }
 
     /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
@@ -1329,9 +1370,11 @@ impl<'a> Ground<'a> {
             hulls: HullSet::new(bsp),
             bsp,
             moves,
-            jump: moves.jump().map(|jump| match inhibit {
-                Inhibit::QuakeWorld => QW_JUMP,
-                Inhibit::Quake { .. } | Inhibit::Hexen2 { .. } => jump,
+            jump: moves.jump().map(|jump| {
+                Jumps::measured(match inhibit {
+                    Inhibit::QuakeWorld => QW_JUMP,
+                    Inhibit::Quake { .. } | Inhibit::Hexen2 { .. } => jump,
+                })
             }),
             doors: Vec::new(),
             walls: Vec::new(),
@@ -2481,7 +2524,7 @@ impl<'a> Ground<'a> {
         let Some(jump) = self.jump else {
             return landed;
         };
-        let mut top = at[2] + jump;
+        let mut top = at[2] + jump.height;
         while self.blocked(held, [at[0], at[1], top]) {
             top -= FINE;
             if top <= at[2] {
@@ -2495,7 +2538,7 @@ impl<'a> Ground<'a> {
         let mut across = pace;
         // Where a walker along `step` has come to, while the ground under the leap is level.
         let mut walker = Some(at);
-        while across <= LEAP - HALF - HALF {
+        while across <= jump.width - HALF - HALF {
             over = [over[0] + dx, over[1] + dy, top];
             if self.blocked(held, over) {
                 break;
@@ -2519,7 +2562,8 @@ impl<'a> Ground<'a> {
                 let on_edge = across_the_gap
                     && !self.on_plat_down(held, landing.at)
                     && !self.slips_toward(held, landing.at).is_empty();
-                let reached = leap_onto(landing.at[2] - at[2])
+                let reached = jump
+                    .onto(landing.at[2] - at[2])
                     .is_some_and(|widest| across <= widest - HALF - HALF);
                 // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
                 if !self.hurts(landing.at) && !on_edge && reached {
@@ -2550,7 +2594,7 @@ impl<'a> Ground<'a> {
             return false;
         }
         let way = [x / length, y / length];
-        let mut top = from[2] + jump;
+        let mut top = from[2] + jump.height;
         while top > from[2] && self.blocked(held, [from[0], from[1], top]) {
             top -= FINE;
         }
@@ -2770,7 +2814,7 @@ impl<'a> Ground<'a> {
                 }
                 next.extend(walked);
                 if let Some(jump) = self.jump {
-                    next.extend(self.paced(held, at, step, jump));
+                    next.extend(self.paced(held, at, step, jump.height));
                 }
             }
             // Across a corner, as a running player cuts it: a diagonal leap wherever either of
