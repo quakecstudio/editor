@@ -169,6 +169,37 @@ void() plat_go_up = {
     self.think = plat_hit_top;
     self.nextthink = self.ltime + (self.pos1_z - self.origin_z) / 128;
 };
+.float wait;
+void() sink_back = { self.velocity = '0 0 0'; setorigin(self, '0 0 0'); self.state = 0; };
+void() sink_return = {
+    self.state = 0;
+    self.velocity = '0 0 40';
+    self.think = sink_back;
+    self.nextthink = self.ltime - self.origin_z / 40;
+};
+void() sink_done = {
+    self.velocity = '0 0 0';
+    setorigin(self, self.pos2);
+    if (self.wait >= 0) {
+        self.think = sink_return;
+        self.nextthink = self.ltime + 1;
+    }
+};
+void() sink_touch = {
+    if (other.classname != \"player\" || self.state)
+        return;
+    self.state = 2;
+    self.velocity = '0 0 -40';
+    self.think = sink_done;
+    self.nextthink = self.ltime + (self.origin_z - self.pos2_z) / 40;
+};
+void() func_button = {
+    self.solid = 4;
+    self.movetype = 7;
+    setmodel(self, self.model);
+    self.pos2 = '0 0 4' - '0 0 1' * self.size_z;
+    self.touch = sink_touch;
+};
 void() plat_crush = {
     if (self.state == 3)
         plat_go_down();
@@ -592,6 +623,30 @@ fn chasm_from(back: f64, [near, far]: [f64; 2]) -> MapFile {
     file
 }
 
+/// A room with the player's start on its west floor and a pool past it, up to x 0, whose water
+/// stands 8 below the bank there. The bank is 32 wide, with a pit `gap` across behind it and then a
+/// ledge `height` high.
+fn banked(gap: f64, height: f64) -> MapFile {
+    let (wide, bottom, bed) = (256.0, -256.0, -96.0);
+    let mut file = chasm_from(-512.0, [-256.0, 496.0]);
+    for brush in [
+        cuboid([-256.0, -wide, bottom], [0.0, wide, bed]),
+        cuboid([0.0, -wide, bottom], [32.0, wide, 0.0]),
+        cuboid([32.0 + gap, -wide, bottom], [512.0, wide, height]),
+    ] {
+        file.entities[0].items.push(Item::Brush(brush));
+    }
+    // Steps up out of the pool, each 16 higher and 16 deep, under the water.
+    for step in 1..6_u8 {
+        let (from, up) = (16.0 * f64::from(step) - 96.0, 16.0 * f64::from(step));
+        let step = cuboid([from, -wide, bottom], [from + 16.0, wide, bed + up]);
+        file.entities[0].items.push(Item::Brush(step));
+    }
+    let water = Brush::cuboid([-256.0, -wide, bed], [0.0, wide, -8.0], &surface("*water"));
+    file.push_entity(entity("func_group", &[], vec![water.unwrap()]));
+    file
+}
+
 /// A room with the player's start on its west floor, up to x 0, and a strip 40 wide and 24 lower
 /// along it past a pit 96 across, with a pit behind the strip to the east wall.
 fn stripped() -> MapFile {
@@ -973,6 +1028,35 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         assert!(host.origin()[0] > 340.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec BOT-2.7, BOT-2.18: a walk crosses a pit too wide to leap over a button in it, which sinks as
+// it is stood on; it goes back over one that has come back up by itself, and has no route over one
+// that stays down, out of a jump's reach, in each game
+#[test]
+fn a_walk_crosses_a_pit_over_a_button() {
+    for spec in COURSES {
+        let game = spec.game;
+        for (wait, back) in [("1", "arrived"), ("-1", "no_route")] {
+            let mut map = chasm_from(-512.0, [-128.0, 272.0]);
+            let block = cuboid([40.0, -32.0, -100.0], [104.0, 32.0, 0.0]);
+            let pairs = [("angle", "-2"), ("wait", wait)];
+            map.push_entity(entity("func_button", &pairs, vec![block]));
+            let mut host = on_map(spec, "button", &map);
+            for (x, frames, end) in [(400.0, 504, "arrived"), (-448.0, 0, back)] {
+                let (ended, origins) = walked(&mut host, &json!({ "point": [x, 0.0, 24.0] }));
+                assert_eq!(ended["end"], end, "{game:?}, wait {wait}, to {x}: {ended}");
+                let lowest = origins
+                    .iter()
+                    .map(|(origin, _)| origin[2])
+                    .fold(f32::INFINITY, f32::min);
+                assert!(lowest > -60.0, "{game:?}, wait {wait}: it fell to {lowest}");
+                if frames > 0 {
+                    host.call("advance", &json!({ "frames": frames }));
+                }
+            }
+        }
     }
 }
 
@@ -1965,6 +2049,35 @@ fn a_narrow_beam_is_walked_along_its_line() {
             .fold(f32::INFINITY, f32::min);
         assert!(lowest > -40.0, "{game:?}: it fell off the beam: {ended}");
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec BOT-4.13, BOT-4.14, BOT-4.15: a walker that climbs out of water on to a bank 32 wide lands
+// on a ledge across a gap at its first jump, straight ahead or on a slant, where its speed would
+// carry it off the bank on its way back to run up, and where it strikes the ledge's side, in each
+// game
+#[test]
+fn a_ledge_across_a_gap_from_a_bank_is_leapt_at_once() {
+    for spec in COURSES {
+        let game = spec.game;
+        for (gap, height) in [(42.0_f32, 32.0_f32), (46.0, 20.0), (46.0, 40.0)] {
+            let mut host = on_map(spec, "banked", &banked(gap.into(), height.into()));
+            for aside in [0.0_f32, 200.0] {
+                let start = json!({ "origin": [-200.0, 0.0, -50.0], "angles": [0, 0, 0] });
+                host.call("player/spawn_at", &start);
+                host.call("advance", &json!({ "frames": SENDS }));
+                let point = json!({ "point": [92.0 + gap, aside, height + 24.0] });
+                let (ended, origins) = walked(&mut host, &point);
+                let lowest = origins
+                    .iter()
+                    .filter(|(origin, _)| origin[0] > 32.0)
+                    .map(|(origin, _)| origin[2])
+                    .fold(f32::INFINITY, f32::min);
+                let case = format!("{game:?}, {gap} across, {height} up, {aside} aside");
+                assert!(lowest > 20.0, "{case}: it fell short: {ended}");
+                assert_eq!(ended["end"], "arrived", "{case}: {ended}");
+            }
+        }
     }
 }
 

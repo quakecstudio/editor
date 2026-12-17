@@ -171,7 +171,7 @@ fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> boo
 }
 
 /// The dot product of `a` and `b`.
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

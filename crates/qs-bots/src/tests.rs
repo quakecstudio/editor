@@ -2317,6 +2317,62 @@ fn a_bot_runs_up_to_a_gap() {
     assert_eq!(stride(&mut walk, &fast).1, Leap::Jump, "200 jumps");
 }
 
+// spec BOT-4.13: at a gap whose far side is a ledge within a jump's reach, a bot at 51 units a
+// second, as it comes out of water, goes back to run up and does not jump short; at speed it jumps
+// at once
+#[test]
+fn a_bot_runs_up_to_a_ledge_across_a_gap() {
+    for (speed, toward, jumps) in [(51.0, -64.0, Leap::Run), (320.0, 60.0, Leap::Jump)] {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [60.0, 0.0, 56.0]]);
+        let mut me = body(2, [0.0, 0.0, 24.0]);
+        me.velocity = [speed, 0.0, 0.0];
+        walk.advance(&me);
+        let run = match walk.stride(&me) {
+            Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+            Some(Stride::Wait) | None => None,
+        };
+        assert_eq!(run, Some((toward, jumps)), "{speed}");
+    }
+}
+
+// spec BOT-4.13: a bot that came down short of a ledge it leapt for, on floor at the ledge's foot,
+// jumps up it from there however slow it is
+#[test]
+fn a_bot_at_the_foot_of_a_ledge_it_leapt_for_jumps() {
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [120.0, 0.0, 56.0]]);
+    walk.advance(&body(2, [0.0, 0.0, 24.0]));
+    let foot = body(2, [80.0, 0.0, 24.0]);
+    assert!(matches!(
+        walk.stride(&foot),
+        Some(Stride::Run {
+            leap: Leap::Jump,
+            ..
+        })
+    ));
+}
+
+// spec BOT-4.15: in the air on a leap, a bot whose course passes the place wide runs square across
+// it, toward the place; one slower than 30, or on its way from the place, runs at the place
+#[test]
+fn a_bot_sliding_past_a_ledge_turns_to_it() {
+    for (velocity, square) in [
+        ([0.0, 88.0, 0.0], true),
+        ([0.0, 20.0, 0.0], false),
+        ([0.0, -88.0, 0.0], false),
+    ] {
+        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [48.0, 48.0, 56.0]]);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        let mut me = body(2, [26.0, 20.0, 60.0]);
+        (me.flags, me.velocity) = (0.0, velocity);
+        let yaw = match walk.stride(&me) {
+            Some(Stride::Run { yaw, .. }) => Some(yaw),
+            Some(Stride::Wait) | None => None,
+        };
+        let turned = yaw.is_some_and(|yaw| yaw.abs() < 1.0);
+        assert_eq!(turned, square, "{velocity:?}: {yaw:?}");
+    }
+}
+
 // spec BOT-4.8: a bot going back to run up to a gap that stays still on the ground for four
 // strides, as against a wall behind it, gives up the run-up, runs up from where it stands and
 // leaps once it is fast enough

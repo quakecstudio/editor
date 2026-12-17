@@ -129,19 +129,7 @@ impl Rules {
             }
             level = r.float(b"level").filter(|level| *level != 0.0);
         }
-        let size: f32 = volume
-            .max
-            .iter()
-            .zip(volume.min)
-            .zip(way)
-            .map(|((max, min), part)| part * (max - min))
-            .sum();
-        let lip = r
-            .float(b"lip")
-            .filter(|lip| *lip != 0.0)
-            .unwrap_or(DOOR_LIP);
-        let along = level.unwrap_or_else(|| size.abs()) - lip;
-        Some(way.map(|part| part * along))
+        Some(r.slides(way, volume, level, DOOR_LIP))
     }
 
     /// Whether what has the `targetname` `name` is fired once in a game at most (BOT-2.10): the one

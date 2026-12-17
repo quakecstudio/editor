@@ -57,6 +57,9 @@
 //!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
 //!   and is the one thing that moves an elevator.
 //!
+//! - a button is pressed from beside it, and one that goes up or down bears a player on its top
+//!   (`Button`, BOT-2.18).
+//!
 //! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.8).
 //!
 //! An entity of any other class, a mod's or id's `misc_teleporttrain`, which moves a player in
@@ -73,9 +76,11 @@ use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod button;
 mod graph;
 mod locks;
 mod new_plat;
+use button::{BUTTONS, Button};
 pub use graph::{Avoid, Graph, Place, Route, Wading};
 use locks::{Lock, Rules};
 use new_plat::NewPlat;
@@ -772,8 +777,8 @@ impl Train {
     }
 }
 
-/// A door, a train or a plat that alone bears a player at a place (BOT-2.7): its brush model,
-/// and how far it is then from where it is drawn.
+/// A door, a train, a plat or a button that alone bears a player at a place (BOT-2.7): its brush
+/// model, and how far it is then from where it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bearer {
     model: usize,
@@ -1011,6 +1016,19 @@ impl Read<'_> {
         Some([next(), next(), next()])
     }
 
+    /// How far a door or a button goes along `way`, by `along` when given or else by its size that
+    /// way, less its `lip`, which is `lip` when it has none (`pos2` of `func_door` and
+    /// `func_button`).
+    fn slides(&self, way: [f32; 3], volume: Volume, along: Option<f32>, lip: f32) -> [f32; 3] {
+        let size = [0, 1, 2].map(|axis| {
+            let side = |of: &[f32; 3]| of.get(axis).copied().unwrap_or(0.0);
+            side(&volume.max) - side(&volume.min)
+        });
+        let lip = self.float(b"lip").filter(|lip| *lip != 0.0).unwrap_or(lip);
+        let by = along.unwrap_or_else(|| graph::dot(way, size).abs()) - lip;
+        way.map(|part| part * by)
+    }
+
     /// How far the entity moves by its `movedir` key (BOT-2.9), which the rerelease's add-ons
     /// take for a door in place of the way of its `angles`; `None` with none, or one of 0.
     fn movedir(&self) -> Option<[f32; 3]> {
@@ -1188,6 +1206,7 @@ pub struct Ground<'a> {
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
     new_plats: Vec<NewPlat>,
+    buttons: Vec<Button>,
     trains: Vec<Train>,
     teleports: Vec<Teleport>,
     pushes: Vec<Push>,
@@ -1319,6 +1338,7 @@ impl<'a> Ground<'a> {
             firings: Vec::new(),
             lifts: Vec::new(),
             new_plats: Vec::new(),
+            buttons: Vec::new(),
             trains: Vec::new(),
             teleports: Vec::new(),
             pushes: Vec::new(),
@@ -1550,31 +1570,45 @@ impl<'a> Ground<'a> {
                 }
             }
         }
-        // A wall something removes (`killtarget`) is a door that opens out of the way.
+        // A wall something removes (`killtarget`) is a door that opens out of the way; a button is
+        // gone.
         let killed: BTreeSet<String> = read.iter().filter_map(|r| r.text(b"killtarget")).collect();
         let mut removable: BTreeSet<usize> = BTreeSet::new();
+        let mut removed: BTreeMap<usize, Held> = BTreeMap::new();
         for r in &read {
             let (Some(model), Some(name)) = (r.model, r.text(b"targetname")) else {
                 continue;
             };
-            if !matches!(r.classname.as_str(), "func_wall" | "func_bossgate")
+            let is_button = BUTTONS.contains(&r.classname.as_str());
+            if !(is_button || matches!(r.classname.as_str(), "func_wall" | "func_bossgate"))
                 || !killed.contains(&name)
                 || next_bit >= MOST_DOORS
             {
                 continue;
             }
+            let bit = Held::door(next_bit);
             chains.link(Event::Kill(name), Event::Door(next_bit));
+            next_bit = next_bit.saturating_add(1);
+            if is_button {
+                removed.insert(model, bit);
+                continue;
+            }
             ground.doors.push(Door {
                 model,
                 from: NOT_MOVED,
-                opener: Some(Held::door(next_bit)),
+                opener: Some(bit),
                 open: Open::Gone,
                 stays: Stays::Open,
                 starts: Starts::Shut,
             });
             removable.insert(model);
-            next_bit = next_bit.saturating_add(1);
         }
+        // Before the items, one of which may lie on a button.
+        ground.buttons = read
+            .iter()
+            .filter(|r| BUTTONS.contains(&r.classname.as_str()))
+            .filter_map(|r| Button::new(r, bsp, removed.get(&r.model?).copied()))
+            .collect();
         // A plat with a `targetname` waits at its top until fired (`plats.qc`: `self.state =
         // STATE_UP`), and a train spawns at its first corner, where it stays until fired
         // when it has one (`func_train_find`), and is out of the way once it moves.
@@ -2076,6 +2110,10 @@ impl<'a> Ground<'a> {
                 .new_plats
                 .iter()
                 .any(|plat| plat.blocks(self, held, at))
+            || self
+                .buttons
+                .iter()
+                .any(|button| button.blocks(self, held, at))
     }
 
     /// The contents of the point `at`, as the world's drawn hull has them.
@@ -2127,11 +2165,18 @@ impl<'a> Ground<'a> {
     }
 
     /// Where the box at `[x, y, z]` comes to rest falling from there: on a floor, on a plat at
-    /// its bottom, or at the first height in a liquid it falls into, since a swimmer is then
-    /// held up.
+    /// its bottom, on a button, or at the first height in a liquid it falls into, since a swimmer
+    /// is then held up.
     fn rest(&self, held: Held, at: [f32; 3]) -> [f32; 3] {
         let below = self.rest_in_world(held, at);
-        let [x, y, z] = at;
+        let [x, y, _] = at;
+        self.caught(held, at)
+            .filter(|&on| below[2] <= on)
+            .map_or(below, |on| [x, y, on])
+    }
+
+    /// Where a player falling from `at` lands on the highest plat or button under it.
+    fn caught(&self, held: Held, at: [f32; 3]) -> Option<f32> {
         self.plats_down(held, at)
             .map(|lift| lift.bottom + FEET)
             .chain(
@@ -2139,9 +2184,13 @@ impl<'a> Ground<'a> {
                     .iter()
                     .filter_map(|plat| plat.catches(held, at)),
             )
-            .filter(|&on| (below[2]..=z + FINE).contains(&on))
+            .chain(
+                self.buttons
+                    .iter()
+                    .filter_map(|button| button.catches(self, held, at)),
+            )
+            .filter(|&on| on <= at[2] + FINE)
             .max_by(f32::total_cmp)
-            .map_or(below, |on| [x, y, on])
     }
 
     /// The plats that stand at their bottom under a player at `at` holding `held`: a plat waits
@@ -2154,12 +2203,16 @@ impl<'a> Ground<'a> {
         })
     }
 
-    /// Whether a player at `at` holding `held` stands on a plat at its bottom, or on a
-    /// `func_new_plat` where it stops.
+    /// Whether a player at `at` holding `held` stands on a plat at its bottom, on a
+    /// `func_new_plat` where it stops, or on a button.
     fn on_plat_down(&self, held: Held, at: [f32; 3]) -> bool {
         self.plats_down(held, at)
             .any(|lift| (at[2] - (lift.bottom + FEET)).abs() < FINE)
             || self.new_plats.iter().any(|plat| plat.bears(held, at))
+            || self
+                .buttons
+                .iter()
+                .any(|button| button.bearers(self, held, at).next().is_some())
     }
 
     /// Where the box at `[x, y, z]` comes to rest falling from there through the world and its
@@ -2295,6 +2348,11 @@ impl<'a> Ground<'a> {
                 }
             }
         }
+        bearers.extend(
+            self.buttons
+                .iter()
+                .flat_map(|button| button.bearers(self, held, at)),
+        );
         // A plat that waits at its top until fired is under no one at its bottom until then.
         for lift in &self.lifts {
             if let (Some(model), Some(opener)) = (lift.plat, lift.opener)
@@ -2458,7 +2516,9 @@ impl<'a> Ground<'a> {
                 let across_the_gap = landing.at[2] >= at[2] - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
-                let on_edge = across_the_gap && !self.slips_toward(held, landing.at).is_empty();
+                let on_edge = across_the_gap
+                    && !self.on_plat_down(held, landing.at)
+                    && !self.slips_toward(held, landing.at).is_empty();
                 let reached = leap_onto(landing.at[2] - at[2])
                     .is_some_and(|widest| across <= widest - HALF - HALF);
                 // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
@@ -2513,7 +2573,10 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether the box falling from `top` comes to rest above `lowest`.
-    fn floor_above(&self, held: Held, [x, y, mut z]: [f32; 3], lowest: f32) -> bool {
+    fn floor_above(&self, held: Held, top @ [x, y, mut z]: [f32; 3], lowest: f32) -> bool {
+        if self.caught(held, top).is_some_and(|on| on >= lowest) {
+            return true;
+        }
         while !self.blocked(held, [x, y, z - PACE]) && !self.swimming([x, y, z - PACE]) {
             z -= PACE;
             if z < lowest {
@@ -2749,6 +2812,19 @@ impl<'a> Ground<'a> {
         for plat in &self.new_plats {
             next.extend(plat.rides(self, held, at));
         }
+        // A button come to may be pressed already, or go up or down with the player once it is.
+        let pressed: Vec<Landing> = next
+            .iter()
+            .copied()
+            .chain([Landing::still(at)])
+            .flat_map(|landing| {
+                self.buttons.iter().filter_map(move |button| {
+                    let at = button.takes(self, held, landing.at)?;
+                    Some(Landing { at, ..landing })
+                })
+            })
+            .collect();
+        next.extend(pressed);
         next
     }
 
