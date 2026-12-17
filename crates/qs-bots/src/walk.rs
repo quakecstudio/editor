@@ -104,6 +104,7 @@ const CLEAR_OF_PLAT: f32 = 128.0;
 /// the walker's width, as a place it bears is up to that much inside the edge.
 const LIFT_AHEAD: f32 = 96.0;
 const CLEAR_OF_LIFT: f32 = 40.0;
+
 /// How far inside a plat's edge a walker's middle may be without its box touching the trigger that
 /// holds the plat at its top (BOT-4.10): the trigger is 25 in (BOT-2.13) and a walker's box 16 to
 /// a side, and it stands up to 4 off its place.
@@ -301,6 +302,8 @@ pub struct Walk {
     /// The places of its route close ahead that a plat on its way back down will bear it at
     /// (BOT-4.9).
     coming: Vec<[f32; 3]>,
+    /// Where it comes to the teleporter that its next place is the far end of (BOT-4.12).
+    entering: Option<[f32; 3]>,
     /// Where it may not stand, for a plat that is up under its next place to go down (BOT-4.10).
     hold: Option<Hold>,
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
@@ -328,6 +331,7 @@ impl Walk {
             call: None,
             now: None,
             coming: Vec::new(),
+            entering: None,
             hold: None,
             waiting: None,
         }
@@ -373,8 +377,27 @@ impl Walk {
                 self.coming.push(place);
             }
         }
+        self.watch_teleporter(graph, at);
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
+    }
+
+    /// Looks for the teleporter that makes the move to the next place, for a walker that stands at
+    /// `at` (BOT-4.12). One nearer its far end than the teleporter was sent there, and has come to
+    /// that place though it flies on past it.
+    fn watch_teleporter(&mut self, graph: &Graph, at: [f32; 3]) {
+        self.entering = None;
+        let Some((from, to)) = self.move_made() else {
+            return;
+        };
+        let away = |place| {
+            let (across, up) = apart(at, place);
+            across.hypot(up)
+        };
+        match graph.sent(from, to) {
+            Some(entry) if away(to) < away(entry) => self.next = self.next.saturating_add(1),
+            entering => self.entering = entering,
+        }
     }
 
     /// Passes the next place when it was on top of a plat that has since gone down with the walker
@@ -722,7 +745,7 @@ impl Walk {
         if let Some(stride) = self.call_plat(me) {
             return Some(stride);
         }
-        let point = self.next_place()?;
+        let point = self.entering.or_else(|| self.next_place())?;
         let (across, up) = apart(standing(me), point);
         let swimming = me.waterlevel >= WAIST_DEEP;
         if up > JUMP_HEIGHT && across <= REACHED_ACROSS && !swimming {
@@ -861,6 +884,7 @@ impl Walk {
         let Some((from, to)) = self.move_made() else {
             return Ok(());
         };
+        let to = self.entering.unwrap_or(to);
         let (looks, without) = match self.held {
             Held::RunUp(place) => (&[-FLOOR_BEHIND][..], Held::RunUpBlocked(place)),
             Held::RunUpBlocked(place) => (&[0.0, FLOOR_AHEAD][..], Held::RunUpSpent(place)),

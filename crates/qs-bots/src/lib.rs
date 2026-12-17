@@ -298,18 +298,19 @@ impl Bots {
                 continue;
             };
             let seen = mode.foes_seen(world, progs, me, &bodies)?;
+            if let Some(text) = world.take_centre_print(*id) {
+                mind.read(&text);
+            }
+            mind.watch_floor(world, progs, me)?;
             let view = View {
                 me,
                 bodies: &bodies,
+                collision: world.collision(),
                 seen: &seen,
                 mode,
                 time,
                 frametime,
             };
-            if let Some(text) = world.take_centre_print(*id) {
-                mind.read(&text);
-            }
-            mind.watch_floor(world, progs, me)?;
             let cmd = mind.decide(&view, self.graph.as_ref(), &self.weapons);
             world.set_command(*id, cmd);
         }

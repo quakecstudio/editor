@@ -66,6 +66,11 @@ bits `IT_SHOTGUN` 1 to `IT_LIGHTNING` 64 and `IT_AXE` 4096.
   `cl_forwardspeed 0`, which stops no other player.
 - **BOT-1.9** The text `centerprint` shows a bot the host drives is kept for its mind, which
   reads each once; a later one takes the place of one not read. No screen draws it.
+- **BOT-1.10** A bot the host drives turns to the angles that the QuakeC sets with `fixangle`, as a
+  spawn or a teleporter does. The server tells a client its angles once, clears `fixangle`, and from
+  then on turns the player as the client's moves say (NET-4.3, PHYS-9.2). A bot is sent nothing, so at
+  the end of the frame the server sets the bot's `v_angle` to its `angles` and clears `fixangle`
+  itself. In QuakeWorld a bot has a modelled client, which is told.
 
 ## BOT-2 The ground as a graph
 
@@ -222,6 +227,52 @@ opens them.
 - **BOT-2.14** A swimmer climbs out of the water only from a place where it can come up to the
   surface. A player jumps out with the middle of its box at the surface (PHYS-8.4, QW-10.11). Under
   a bridge its head meets the bridge first, so the graph has no move out of the water there.
+- **BOT-2.15** A route goes round a thing that stands in the level, such as an exploding box in Quake
+  or a tombstone in Hexen II. Such a thing is an edict with `solid` 2 or 3 (`SOLID_BBOX` or
+  `SOLID_SLIDEBOX`) that does not move and is neither a client nor a monster (its `flags` hold
+  neither `FL_CLIENT` nor `FL_MONSTER`). A brush model (`solid` 4, `SOLID_BSP`) is one too when it
+  can be broken (its `takedamage` is not 0), such as Hexen II's `breakable_brush`. A door
+  (`door`, `door_rotating`) or a button (`func_button`) that takes damage is none, because the graph
+  already has it or the player uses it.
+  - A player cannot pass a place when its box there, 8 wider on each side, meets the thing.
+  - A brush model is met by its own shape, not by its box. A player walks between the posts of an arch.
+  - A thing whose top is at most 18 above the player's feet is stepped over, so it is not in the way.
+  - A move to a place the thing takes up counts 64 times its length. A route goes through the thing
+    only when every other way is longer than that. The player may then shoot it or push it. The length of the route itself stays as
+    BOT-2.3 has it.
+  - A walker on top of the thing starts its route from the nearest place that the thing does not take
+    up. It walks off the edge to get there.
+- **BOT-2.16** A player does not stand on a floor that is too steep. The engine takes a plane for
+  ground only when its normal points more than 0.7 up (PHYS-7.2), which is a slope of about 45
+  degrees.
+  - A player that comes down on a steeper floor slides down it, along the axis it falls most
+    along, until it comes to ground or into a liquid. Where a wall is in the way, it slides along
+    the other axis that the floor falls along. The graph has that move down.
+  - No place of the graph is on such a floor, so no route climbs it. A player has no ground there
+    to walk or jump from. It jumps over a low curb whose side is that steep.
+- **BOT-2.17** The graph reads a door's keys as the QuakeC of the map's game reads them. A compiled
+  level in Hexen II's BSP format is Hexen II's; any other is Quake's.
+  - In Quake (`doors.qc`), flag 32 makes a door toggle. Flag 8 makes it need the gold key, and flag
+    16 the silver key. A door with both flags needs the gold key.
+  - In Hexen II (`doors.hc`), flag 8 makes a door toggle, and flag 2 makes it open the other way.
+    Flag 16 names no key. `level` is how far the door moves, in place of its size, before its `lip`
+    is taken off. A door with `health` and a `thingtype` opens when it is touched as well as when
+    it is shot. A door with a `v_angle` turns, and the graph takes an open one to be out of the way.
+  - A Hexen II door, `trigger_once` or `trigger_multiple` needs every puzzle piece that its
+    `puzzle_piece_1` to `puzzle_piece_4` name. It opens or fires for a player that holds them all.
+    Flag 128 on a door, or 32 on a trigger, turns this round: the pieces then keep it shut, so the
+    graph takes it to need none.
+  - A trigger with `health` needs no piece, because a shot fires it ("`multi_killed`").
+  - A trigger that needs a piece fires only to a player that touches it. When something else fires
+    it, Raven's games differ: one looks for the piece on what fired it, and the mission pack on no
+    one. The check does not judge such a trigger.
+  - A `puzzle_piece` with flag 2 floats 6 above where it is placed. Any other falls to the floor.
+  - A `puzzle_piece` gives the piece its `puzzle_id` names. One that waits to be fired (flag 1) is
+    taken to lie there from the start.
+  - What a key or a piece opens stays open in the graph, with all that it fires.
+  - `map.build_passage` builds a locked door that needs the silver key in Quake, and the piece that
+    its `piece` names in Hexen II. It is an error to give no piece for a locked Hexen II door, or a
+    piece for anything else.
 
 ## BOT-3 What a bot sees
 
@@ -382,6 +433,15 @@ opens them.
 - **BOT-4.11** A route may cross the top of a plat. If the plat goes down with the walker, the places
   on its top hang in the air. The walker passes each of them once it is more than 18 below it, and
   goes on from where it is.
+- **BOT-4.12** When a route goes through a teleporter, the walker walks on into the teleporter until
+  it is sent. The route has no place inside the teleporter: it goes from a place beside it straight to
+  the far end.
+  - The graph keeps, for each move that a teleporter makes, where the player comes to the teleporter.
+    The walker walks to that point as it walks to any place (BOT-4.8). It jumps onto a ledge and swims
+    up or down on the way.
+  - A walker nearer the far end than the teleporter was sent there. It has come to that place, though
+    its speed carries it on past, and goes on along its route.
+  - A walker that passes a teleporter on a move that the teleporter does not make walks past it.
 
 ## BOT-5 Aim
 

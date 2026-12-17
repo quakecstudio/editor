@@ -76,6 +76,16 @@ fn the_game_filesystem_gets_the_engine_options() {
     assert!(passed.game.is_empty() && !passed.hipnotic);
 }
 
+// spec H2-8.8: a project built on the mission pack is launched with -portals and its own -game,
+// and both reach the game filesystem
+#[test]
+fn the_mission_pack_of_hexen_ii_is_given_by_portals() {
+    let args = parse(&["-portals", "-game", "mod", "keep1"]).unwrap();
+    assert!(args.portals);
+    assert_eq!(args.engine(), ["-game", "mod", "-portals"]);
+    assert_eq!(args.map.as_deref(), Some("keep1"));
+}
+
 // spec FS-1.11: -game given more than once reaches the game filesystem each time, in order
 #[test]
 fn every_game_option_reaches_the_game_filesystem() {

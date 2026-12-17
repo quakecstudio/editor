@@ -8,16 +8,27 @@
 
 use std::path::PathBuf;
 
+use qs_bsp::BspFormat;
 use qs_commands::Session;
 use serde_json::{Value, json};
 
 use super::{MAP_BUILD_PASSAGE, MAP_BUILD_ROOM};
-use crate::testing::{MapContext, TestGame, TestProject, level_bsp};
+use crate::testing::{MapContext, TestGame, TestPlayed, TestProject, level_bsp};
 use crate::{ClassInfo, GameFolders, MAP_NEW};
 
 /// A session with a new map open in a project of its own, whose code defines `classes`, and
 /// a game one of whose levels holds brick, stone, wood, lava and a sky when `game` is asked for.
 fn opened(name: &str, classes: &[&str], game: bool) -> (PathBuf, Session<MapContext>) {
+    opened_for(BspFormat::default(), name, classes, game)
+}
+
+/// [`opened`], in a project of a game whose maps are `maps`.
+fn opened_for(
+    maps: BspFormat,
+    name: &str,
+    classes: &[&str],
+    game: bool,
+) -> (PathBuf, Session<MapContext>) {
     let dir = std::env::temp_dir().join(format!("qs-wb-build-{name}-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
     let root = dir.join("mod");
@@ -52,6 +63,10 @@ fn opened(name: &str, classes: &[&str], game: bool) -> (PathBuf, Session<MapCont
     };
     let mut session = MapContext {
         project: TestProject {
+            game: TestPlayed {
+                maps,
+                ..TestPlayed::default()
+            },
             root: Some(root.clone()),
             classes: classes.iter().map(class).collect(),
             ..TestProject::default()
@@ -207,6 +222,47 @@ fn a_passage_is_built_between_two_doorways() {
     assert_eq!(plain["steps"], 0);
     let file = session.context().map().unwrap().file();
     assert_eq!(file.entities[2].value(b"spawnflags"), None);
+}
+
+// spec BOT-2.17: a passage built locked in a Hexen II project opens only to a player with the piece
+// given, which its door names in place of a key's flag
+#[test]
+fn a_locked_hexen_ii_door_needs_a_piece() {
+    let passage = |door: &str, piece: Option<&str>| {
+        json!({
+            "from": [0, 0, 0], "to": [256, 0, 0], "door": door, "piece": piece,
+            "textures": named(),
+        })
+    };
+    let (_, mut session) = opened("piece", &[], false);
+    for door in ["locked", "door"] {
+        let error = session
+            .execute(MAP_BUILD_PASSAGE, passage(door, Some("soul")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("in a Hexen II project"), "{error}");
+    }
+    let (_, mut session) = opened_for(BspFormat::Hexen2, "piece-hexen2", &[], false);
+    for piece in [None, Some("")] {
+        let error = session
+            .execute(MAP_BUILD_PASSAGE, passage("locked", piece))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("give the piece's puzzle_id"), "{error}");
+    }
+    let error = session
+        .execute(MAP_BUILD_PASSAGE, passage("door", Some("soul")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("for a locked door"), "{error}");
+    assert_eq!(held(&session), (vec!["worldspawn".to_owned()], 0));
+    session
+        .execute(MAP_BUILD_PASSAGE, passage("locked", Some("soul")))
+        .unwrap();
+    let file = session.context().map().unwrap().file();
+    let door = &file.entities[2];
+    assert_eq!(door.value(b"puzzle_piece_1"), Some(b"soul".as_slice()));
+    assert_eq!(door.value(b"spawnflags"), None);
 }
 
 // No spec statement: L-49, what is not named of the textures is a theme's from the game's

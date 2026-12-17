@@ -63,7 +63,7 @@ void() wall = {
     setsize(self, '-8 -128 0', '8 128 256');
     setorigin(self, self.origin);
 };
-void() hedge = { wall(); self.solid = 3; setorigin(self, self.origin); };
+void() hedge = { wall(); self.solid = 3; self.flags = 32; setorigin(self, self.origin); };
 void() gate_think = { setorigin(self, self.origin + '0 0 8000'); };
 void() gate = { wall(); self.think = gate_think; self.nextthink = time + 12; };
 void() veil_think = { self.solid = 0; setorigin(self, self.origin); };
@@ -1134,6 +1134,24 @@ fn a_move_stuck_on_stays_out_until_an_edict_is_reached() {
             "{game:?}"
         );
         assert_eq!(ends(&mut host, &far), "stuck", "{game:?}");
+    }
+}
+
+// spec AGPLAY-5.2: the place a thing stands on is not listed, in each game
+#[test]
+fn a_place_a_thing_stands_on_is_not_listed() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let points = |host: &mut Host| -> Vec<Value> {
+            let view = super::view::state(host, Some(4096.0));
+            let places = view["view"]["places"].as_array().unwrap();
+            places.iter().map(|place| place["point"].clone()).collect()
+        };
+        let point = points(&mut host).pop().unwrap();
+        let at = [0, 1, 2].map(|axis| point[axis].as_f64().unwrap() as f32);
+        spawned(&mut host, "slab", [at[0], at[1], at[2] - 24.0]);
+        assert!(!points(&mut host).contains(&point), "{game:?}: {point}");
     }
 }
 

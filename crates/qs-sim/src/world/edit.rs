@@ -411,18 +411,11 @@ impl World {
         let mut pass = CLIENT;
         let mut hit = LineHit::default();
         for _ in 0..=SIGHT_THROUGH {
+            hit = self.line(progs, (from, end), MoveKind::NoMonsters, pass)?;
             let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-            let trace = call
-                .trace((from, POINT, POINT, end), MoveKind::NoMonsters, pass)
-                .map_err(super::WorldError::Frame)?;
-            let edict = trace.ent.filter(|&n| n != 0);
-            hit = LineHit {
-                edict: edict.map(EdictNumber::new),
-                point: (trace.fraction < 1.0).then_some(trace.endpos),
-            };
-            match edict {
-                Some(n) if hit.point.is_some() && !call.has_model(n) => {
-                    from = trace.endpos;
+            match (hit.edict.map(EdictNumber::index), hit.point) {
+                (Some(n), Some(point)) if !call.has_model(n) => {
+                    from = point;
                     pass = n;
                 }
                 _ => break,
@@ -432,6 +425,7 @@ impl World {
     }
 
     /// The line from `start` to `end` as a `kind` move traces it, edict `pass` passed through.
+    /// Hexen II's `traceline` does not trace it with the hull `pass` names (H2-14.1).
     fn line(
         &mut self,
         progs: &Progs<'_>,
@@ -439,9 +433,11 @@ impl World {
         kind: MoveKind,
         pass: usize,
     ) -> Result<LineHit, super::WorldError> {
-        let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let trace = call
-            .trace((start, POINT, POINT, end), kind, pass)
+            .hull_cleared(pass, |call| {
+                call.trace((start, POINT, POINT, end), kind, pass)
+            })
             .map_err(super::WorldError::Frame)?;
         Ok(LineHit {
             edict: trace.ent.filter(|&n| n != 0).map(EdictNumber::new),

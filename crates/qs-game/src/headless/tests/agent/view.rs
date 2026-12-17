@@ -454,6 +454,29 @@ fn the_cubes_the_player_was_in_are_visited() {
     }
 }
 
+// spec AGPLAY-5.3: the cube of a point a walk arrives at is visited, though the player stops short of
+// the point in the cube before, as Quake's does here, in each game
+#[test]
+fn the_cube_of_a_point_arrived_at_is_visited() {
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        // The graph is waited for before the walk.
+        drop(state(&mut host, None));
+        let (edge, aside) = (-256.0, -32.0);
+        // The second point is on the floor, whose cube is the one below the place's.
+        for (at, up) in [(-304.0, 24.0), (edge, -1.0)] {
+            let (walked, _) = host.call("goto", &json!({ "point": [at, aside, up] }));
+            assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);
+        }
+        let there = state(&mut host, None);
+        let cube = places(&there).into_iter().find(|place| {
+            let side = place["point"][1].as_f64().unwrap();
+            (-256.0..-128.0).contains(&x(place)) && (-128.0..0.0).contains(&side)
+        });
+        assert_eq!(cube.unwrap()["visited"], true, "{:?}", spec.game);
+    }
+}
+
 // spec AGPLAY-5.4: the turbulent surfaces in sight are listed by kind, water, lava and teleport
 // in the first room, and the second room's slime once the door is gone, in each game
 #[test]

@@ -5367,7 +5367,7 @@ Parameters:
         },
         {
           "const": "locked",
-          "description": "A door that needs the silver key.",
+          "description": "A door that needs the silver key, or in a Hexen II project the puzzle piece `piece` names.",
           "type": "string"
         }
       ]
@@ -5411,6 +5411,14 @@ Parameters:
       "maxItems": 3,
       "minItems": 3,
       "type": "array"
+    },
+    "piece": {
+      "default": null,
+      "description": "The `puzzle_id` of the puzzle piece that a locked door needs in a Hexen II project, such as\n`soul`. No key opens a door there. No piece when not given, as any other door needs none.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "textures": {
       "$ref": "#/$defs/BuildTextures",
