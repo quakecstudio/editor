@@ -22,14 +22,13 @@ use qc_vm::{ErrorKind, RunError};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
+use crate::motion::STEP_HEIGHT;
 use crate::physics::MoveType;
 use crate::protocol::Protocol;
 use crate::settings::Setting;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
 const AIR_SPEED: f32 = 30.0;
-/// `STEPSIZE` in `SV_WalkMove` (PHYS-8.3).
-const STEPSIZE: f32 = 18.0;
 /// `FL_WATERJUMP` (PHYS-8.2).
 const FL_WATERJUMP: i32 = 2048;
 /// Hexen II's `MOVETYPE_FLY` and `MOVETYPE_SWIM`, the client movetypes that hover (H2-12.6).
@@ -809,12 +808,12 @@ impl SimCall<'_, '_, '_> {
         let nostepvel = self.vector(ent, "velocity");
         // "try moving up and forward to go up a step"
         self.set_vector(ent, "origin", oldorg);
-        let upmove = [0.0, 0.0, STEPSIZE];
-        // PHYS-9.7: `-STEPSIZE + oldvel[2]*host_frametime`, in double.
+        let upmove = [0.0, 0.0, STEP_HEIGHT];
+        // PHYS-9.7: `-STEP_HEIGHT + oldvel[2]*host_frametime`, in double.
         let downmove = [
             0.0,
             0.0,
-            double_to_float(f64::from(-STEPSIZE) + f64::from(oldvel[2]) * host_frametime),
+            double_to_float(f64::from(-STEP_HEIGHT) + f64::from(oldvel[2]) * host_frametime),
         ];
         self.push_entity(ent, upmove)?;
         self.set_vector(ent, "velocity", [oldvel[0], oldvel[1], 0.0]);

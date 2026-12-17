@@ -19,7 +19,7 @@ use std::rc::Rc;
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile};
-use qs_map_gen::playable::{JUMP, LEAP, leap_onto};
+use qs_map_gen::playable::{JUMP, Jumps, LEAP};
 use qs_sim::{LoadOptions, UserCmd, World};
 
 use crate::shape_stairs::{EYE, FRAME};
@@ -216,15 +216,19 @@ fn a_running_jump_clears_a_gap_up_to_leap_and_not_wider() {
     );
 }
 
-// spec BOT-2.4: a running jump clears a gap as wide as `leap_onto` says onto a far side 8 to 40
+// spec BOT-2.4: a running jump clears a gap as wide as `Jumps::onto` says onto a far side 8 to 40
 // higher, and not one 8 wider; none is leapt onto a ledge higher than a jump gets onto
 #[test]
 fn a_running_jump_onto_higher_ground_clears_less() {
-    assert_eq!(leap_onto(0.0), Some(LEAP));
-    assert_eq!(leap_onto(-200.0), Some(LEAP), "no farther down");
-    assert_eq!(leap_onto(JUMP + 1.0), None);
+    assert_eq!(Jumps::measured(JUMP).onto(0.0), Some(LEAP));
+    assert_eq!(
+        Jumps::measured(JUMP).onto(-200.0),
+        Some(LEAP),
+        "no farther down"
+    );
+    assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
     for rise in [8.0, 16.0, 24.0, 32.0, 40.0] {
-        let widest = f64::from(leap_onto(rise).unwrap());
+        let widest = f64::from(Jumps::measured(JUMP).onto(rise).unwrap());
         let cleared = (widest / GAP_STEP).floor() * GAP_STEP;
         assert!(leaps(cleared, rise), "{rise} up: {cleared}");
         assert!(!leaps(cleared + 8.0, rise), "{rise} up: {cleared} and 8");

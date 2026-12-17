@@ -2228,3 +2228,52 @@ fn a_walk_is_refused_while_another_runs() {
         assert_eq!(refused.code, ErrorCode::InvalidParams);
     }
 }
+
+/// A host of `spec`'s game on `map`, loaded again once its console ran `settings`, as QuakeWorld's
+/// server reads them when a level spawns.
+fn on_map_with(spec: HostSpec, map: &MapFile, settings: &[(&str, f32)]) -> Host {
+    /// Long enough for a QuakeWorld client to join the level.
+    const JOINED: u32 = 120;
+    let mut host = on_map(spec, "course", map);
+    for (name, value) in settings {
+        host.call("console", &json!({ "command": format!("{name} {value}") }));
+        host.call("advance", &json!({ "frames": SENDS }));
+    }
+    host.call("console", &json!({ "command": "map course" }));
+    host.call("advance", &json!({ "frames": JOINED }));
+    host
+}
+
+// spec BOT-2.19, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
+// past it, or on one that goes on, 40 up or level, at a gravity of 100 and 50 and with a run of 200.
+// So it does over a gap a leap clears at a gravity of 1600, and it has no route across a wider one
+// there, in each game
+#[test]
+fn a_leap_follows_the_games_gravity_and_speed() {
+    let cases: [(f32, f32, [f64; 4], &str); 5] = [
+        (100.0, 320.0, [80.0, 64.0, 16.0, 0.0], "arrived"),
+        (50.0, 320.0, [48.0, 452.0, 256.0, 40.0], "arrived"),
+        (100.0, 200.0, [80.0, 420.0, 256.0, 0.0], "arrived"),
+        (1600.0, 320.0, [80.0, 64.0, 16.0, 0.0], "arrived"),
+        (1600.0, 320.0, [144.0, 64.0, 16.0, 0.0], "no_route"),
+    ];
+    for spec in COURSES {
+        let game = spec.game;
+        for (gravity, speed, [gap, long, half, rise], end) in cases {
+            let mut map = chasm_from(-512.0, [0.0, 500.0]);
+            let far = cuboid([gap, -half, -256.0], [gap + long, half, rise]);
+            map.entities[0].items.push(Item::Brush(far));
+            let settings = [("sv_gravity", gravity), ("sv_maxspeed", speed)];
+            let mut host = on_map_with(spec, &map, &settings);
+            let point = json!({ "point": [gap + long / 2.0, 0.0, rise + 24.0] });
+            let (ended, origins) = walked(&mut host, &point);
+            let lowest = origins
+                .iter()
+                .map(|(origin, _)| origin[2])
+                .fold(f32::INFINITY, f32::min);
+            let case = format!("{game:?}, {gravity}, {speed}, {gap} across, {rise} up");
+            assert!(lowest > 0.0, "{case}: it fell into the gap: {ended}");
+            assert_eq!(ended["end"], end, "{case}: {ended}");
+        }
+    }
+}

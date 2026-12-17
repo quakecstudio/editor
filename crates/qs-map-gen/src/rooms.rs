@@ -8,6 +8,7 @@
 //! under a pitched vault.
 
 use qs_map::{Brush, BrushError};
+use qs_sim::PLAYER_FEET;
 
 mod parts;
 pub use parts::RoomPart;
@@ -22,7 +23,7 @@ use crate::theme::{Hazard, LAMP_SIZE, Paints};
 const SPOT_INSET: f64 = 48.0;
 /// How far an entity's origin is above the floor it stands on: the player's and a monster's
 /// box reach 24 below their origin.
-pub(crate) const STAND: f64 = 24.0;
+pub(crate) const STAND: f64 = PLAYER_FEET as f64;
 
 /// A hall's pillars stand this far in from its walls.
 const PILLAR_INSET: f64 = 128.0;

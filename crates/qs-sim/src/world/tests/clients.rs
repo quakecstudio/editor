@@ -802,11 +802,47 @@ fn a_host_bot_moves_by_the_hosts_command() {
     let body = bodies.iter().find(|b| b.number == bot.edict()).unwrap();
     assert_eq!(body.origin, after);
     assert_eq!(body.health, 100.0);
+    assert_eq!(body.motion, crate::Motion::DECLARED);
     assert_eq!(bodies.first().unwrap().number, 0, "the world first");
     assert!(
         bodies.iter().all(|b| b.game == crate::GameBody::Quake),
         "BOT-10.2: only Hexen II's"
     );
+}
+
+// spec BOT-4.16: a player is moved by the settings as they are, and its own `gravity`, when it is not
+// 0, scales the level's; what is no player has the level's
+#[test]
+fn a_players_motion_follows_the_settings_and_its_gravity() {
+    let mut run = players(1, 1, "self.gravity = 0.5;", "");
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    for (setting, value) in [
+        ("sv_gravity", 100.0),
+        ("sv_friction", 2.0),
+        ("sv_accelerate", 5.0),
+        ("sv_maxspeed", 640.0),
+    ] {
+        assert!(run.world.set_setting(&progs, setting, value).unwrap());
+    }
+    let level = crate::Motion {
+        gravity: 100.0,
+        friction: 2.0,
+        accelerate: 5.0,
+        max_speed: 640.0,
+    };
+    assert_eq!(run.world.motion(), level);
+    run.frames(1, FRAME).unwrap();
+    let motion_of = |n: usize| {
+        let bodies = run.world.bodies(&progs);
+        bodies.iter().find(|body| body.number == n).unwrap().motion
+    };
+    let own = crate::Motion {
+        gravity: 50.0,
+        ..level
+    };
+    assert_eq!(motion_of(ClientId::FIRST.edict()), own);
+    assert_eq!(motion_of(0), level, "the world");
 }
 
 // spec BOT-1.10: a bot the host drives turns to the angles its spawn sets, once, and then runs where

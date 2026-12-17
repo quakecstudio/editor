@@ -18,9 +18,8 @@ use qc_vm::{Builtins as _, RunError};
 use crate::ZERO;
 use crate::builtins::{FL_ONGROUND, PARM0, PARM1, PARM2, PARM3, SimCall, Vm};
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, MoveKind, Trace};
+use crate::motion::STEP_HEIGHT;
 
-/// `STEPSIZE` (MOVE-1.3, MOVE-2.2).
-const STEPSIZE: f32 = 18.0;
 /// How far a flying monster's step bends toward its enemy (MOVE-2.1).
 const FLY_ADJUST: f32 = 8.0;
 /// `dz > 40` lowers a flying monster's step (MOVE-2.1).
@@ -159,7 +158,7 @@ impl SimCall<'_, '_, '_> {
         // MOVE-1.2
         let middle = [(mins[0] + maxs[0]) * 0.5, (mins[1] + maxs[1]) * 0.5];
         let top = mins[2];
-        let floor = top - 2.0 * STEPSIZE;
+        let floor = top - 2.0 * STEP_HEIGHT;
         let centre = self.point(
             ([middle[0], middle[1], top], [middle[0], middle[1], floor]),
             ent,
@@ -171,7 +170,7 @@ impl SimCall<'_, '_, '_> {
         // MOVE-1.3
         for (x, y) in corners {
             let trace = self.point(([x, y, top], [x, y, floor]), ent)?;
-            if is_whole(trace.fraction) || mid - trace.endpos[2] > STEPSIZE {
+            if is_whole(trace.fraction) || mid - trace.endpos[2] > STEP_HEIGHT {
                 return Ok(false);
             }
         }
@@ -200,15 +199,15 @@ impl SimCall<'_, '_, '_> {
         }
         // MOVE-2.2: push down from a step height above the wished position.
         let mut neworg = add(oldorg, step);
-        neworg[2] += STEPSIZE;
+        neworg[2] += STEP_HEIGHT;
         let mut end = neworg;
-        end[2] -= STEPSIZE * 2.0;
+        end[2] -= STEP_HEIGHT * 2.0;
         let mut trace = self.step_trace((neworg, mins, maxs, end), ent, call.trace)?;
         if trace.allsolid {
             return Ok(false);
         }
         if trace.startsolid {
-            neworg[2] -= STEPSIZE;
+            neworg[2] -= STEP_HEIGHT;
             trace = self.step_trace((neworg, mins, maxs, end), ent, call.trace)?;
             if trace.allsolid || trace.startsolid {
                 return Ok(false);

@@ -16,7 +16,7 @@ use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
-use qs_sim::{Body, BotSkill, ClientId, GameBody, Team, UserCmd};
+use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -758,8 +758,8 @@ fn a_drift_is_taken_off_in_the_air() {
     assert_eq!(turn(gap, over, [200.0, -28.0], 0.0), Turn::Left);
     assert_eq!(turn(gap, over, [200.0, 25.0], 0.0), Turn::Ahead);
     assert_eq!(turn(gap, over, [200.0, -25.0], 0.0), Turn::Ahead);
-    // Past the place, over floor it comes down on farther along, it drifts as long.
-    let beyond = [210.0, 0.0, 60.0];
+    // Just past the place, which it can still go back to, it drifts as long.
+    let beyond = [202.0, 0.0, 60.0];
     assert_eq!(turn(gap, beyond, [100.0, 28.0], 0.0), Turn::Right);
     assert_eq!(turn(gap, beyond, [100.0, 25.0], 0.0), Turn::Ahead);
     for exactly in [8.0, -8.0] {
@@ -1212,6 +1212,7 @@ fn body(n: usize, origin: [f32; 3]) -> Body {
         team: Team::None,
         modelindex: 1.0,
         waterlevel: 0.0,
+        motion: Motion::DECLARED,
         game: GameBody::Quake,
     }
 }
@@ -2496,6 +2497,103 @@ fn a_longer_gap_needs_a_faster_run() {
     let up = 34.171_875;
     assert_eq!(leaps_to([150.0, up], 265.0), Leap::Run, "150, 34 up");
     assert_eq!(leaps_to([150.0, up], 268.0), Leap::Jump, "150, 34 up");
+}
+
+/// Whether a bot that stands at a gap's near side, running at `speed` toward a far side `across`
+/// away in a game that moves it by `motion`, leaps.
+fn leaps_by(motion: Motion, across: f32, speed: f32) -> Option<Leap> {
+    let me = Body {
+        velocity: [speed, 0.0, 0.0],
+        motion,
+        ..body(2, [0.0, 0.0, 24.0])
+    };
+    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0]]);
+    walk.advance(&me);
+    match walk.stride(&me) {
+        Some(Stride::Run { leap, .. }) => Some(leap),
+        Some(Stride::Wait) | None => None,
+    }
+}
+
+// spec BOT-4.16: the speed a leap needs follows the gravity, from 200, and is at most nine tenths of
+// the speed the walker runs at: 288 at 320, 180 at 200, and 360 in Hexen II, whose 640 lets it run
+// at the 400 it asks for
+#[test]
+fn a_leap_needs_the_speed_the_games_numbers_ask() {
+    let with = |gravity: f32, max_speed: f32| Motion {
+        gravity,
+        max_speed,
+        ..Motion::DECLARED
+    };
+    for (motion, across, needs) in [
+        (with(800.0, 320.0), 240.0, 288.0),
+        (with(400.0, 320.0), 240.0, 200.0),
+        (with(1600.0, 320.0), 96.0, 256.0),
+        (with(800.0, 200.0), 240.0, 180.0),
+        (with(800.0, 640.0), 240.0, 320.0),
+        (with(800.0, 640.0), 400.0, 360.0),
+    ] {
+        let leaps = |speed: f32| leaps_by(motion, across, speed);
+        assert_eq!(
+            leaps(needs - 1.0),
+            Some(Leap::Run),
+            "{motion:?}, {across} across"
+        );
+        assert_eq!(
+            leaps(needs + 1.0),
+            Some(Leap::Jump),
+            "{motion:?}, {across} across"
+        );
+    }
+}
+
+// spec BOT-4.18: a bot that has moved less than 32 in two seconds is stuck on the ground and in water,
+// and in the air only a standing jump's time later: 0.675 seconds, or 5.4 at a gravity of 100
+#[test]
+fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
+    let ground = body(2, [0.0; 3]).flags;
+    let at = |gravity: f32, flags: f32, waterlevel: f32, time: f64| {
+        let me = Body {
+            flags,
+            waterlevel,
+            motion: Motion {
+                gravity,
+                ..Motion::DECLARED
+            },
+            ..body(2, [0.0, 0.0, 24.0])
+        };
+        let mut walk = Walk::new(vec![[100.0, 0.0, 24.0]]);
+        assert_eq!(walk.progress(10.0, &me), Progress::Moving, "noted");
+        walk.progress(10.0 + time, &me)
+    };
+    assert_eq!(at(800.0, ground, 0.0, 2.1), Progress::Stuck);
+    assert_eq!(at(800.0, 0.0, 1.0, 2.1), Progress::Stuck, "in water");
+    assert_eq!(at(800.0, 0.0, 0.0, 2.6), Progress::Moving);
+    assert_eq!(at(800.0, 0.0, 0.0, 2.7), Progress::Stuck);
+    assert_eq!(at(100.0, 0.0, 0.0, 7.3), Progress::Moving);
+    assert_eq!(at(100.0, 0.0, 0.0, 7.5), Progress::Stuck);
+}
+
+// spec BOT-4.17: on the ground far past the place of a leap, a bot has come to each place its route
+// walks straight on to that it has flown past, and to none ahead of it, off the leap's line, or down
+// a drop, nor to any when it stands off the line itself
+#[test]
+fn a_bot_far_past_a_leap_does_not_turn_back() {
+    let next = |after: &[[f32; 3]], at: [f32; 2]| {
+        let mut route = vec![[0.0, 0.0, 24.0], [100.0, 0.0, 24.0]];
+        route.extend_from_slice(after);
+        let mut walk = Walk::new(route);
+        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        walk.advance(&body(2, [at[0], at[1], 24.0]));
+        walk.next_place()
+    };
+    let places = [132.0, 164.0, 196.0, 228.0].map(|x| [x, 0.0, 24.0]);
+    assert_eq!(next(&places, [171.0, 0.0]), Some(places[2]), "past two");
+    assert_eq!(next(&places, [171.0, 9.0]), Some(places[0]), "it is off");
+    let aside = [[132.0, 0.0, 24.0], [132.0, 32.0, 24.0]];
+    assert_eq!(next(&aside, [180.0, 0.0]), Some(aside[1]), "a corner");
+    let drop = [[132.0, 0.0, 5.0]];
+    assert_eq!(next(&drop, [180.0, 0.0]), Some(drop[0]), "a drop");
 }
 
 // spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds

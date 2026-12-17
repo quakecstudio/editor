@@ -13,11 +13,12 @@
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock, WorldAxis};
+use qs_sim::Motion;
 
 use super::{
-    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, LEAP, LiftTravel,
-    LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, SPREAD, Search, Skill, Sought,
-    Starts, Stays, Train, Volume, Wading, leap_onto,
+    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
+    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, SPREAD, Search,
+    Skill, Sought, Starts, Stays, Train, Volume, Wading,
 };
 
 mod locks;
@@ -1621,14 +1622,41 @@ fn a_gap_is_leapt_onto_higher_ground_when_narrower() {
 #[test]
 fn a_leap_is_as_wide_as_the_time_over_its_landing() {
     let near = |rise: f32, wide: f32| {
-        let leapt = leap_onto(rise).unwrap();
+        let leapt = Jumps::measured(JUMP).onto(rise).unwrap();
         assert!((leapt - wide).abs() < FINE, "{rise}: {leapt}, not {wide}");
     };
     near(0.0, LEAP);
     near(-40.0, LEAP);
     near(JUMP * 0.75, (LEAP - 32.0) * 0.75 + 32.0);
     near(JUMP, (LEAP - 32.0) * 0.5 + 32.0);
-    assert_eq!(leap_onto(JUMP + 1.0), None);
+    assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
+}
+
+// spec BOT-2.19: at twice the gravity a jump is half of its 45.56 up lower and a leap half as far,
+// at half the top speed a leap is half as far and a jump as high, and at less gravity or more speed
+// both are as measured
+#[test]
+fn the_jumps_follow_the_games_gravity_and_speed() {
+    let jumps = Jumps::measured(JUMP);
+    let under = |gravity: f32, max_speed: f32| {
+        jumps.under(&Motion {
+            gravity,
+            max_speed,
+            ..Motion::DECLARED
+        })
+    };
+    let half = Some((LEAP - 32.0) / 2.0 + 32.0);
+    let heavy = under(1600.0, 320.0);
+    assert_eq!(heavy.onto(0.0), half);
+    let high = JUMP - 270.0 * 270.0 / 3200.0;
+    assert!(heavy.onto(high - 0.1).is_some());
+    assert_eq!(heavy.onto(high + 0.1), None);
+    let slow = under(800.0, 160.0);
+    assert_eq!(slow.onto(0.0), half);
+    assert!(slow.onto(JUMP).is_some(), "as high as ever");
+    for (gravity, max_speed) in [(800.0, 320.0), (100.0, 320.0), (800.0, 640.0), (0.0, 320.0)] {
+        assert_eq!(under(gravity, max_speed), jumps, "{gravity}, {max_speed}");
+    }
 }
 
 // spec BOT-2.7: the far side of a pit is gone to over a bridge only while it is where it bears a

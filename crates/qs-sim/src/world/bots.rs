@@ -16,6 +16,7 @@ use crate::builtins::SimCall;
 use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
 use crate::collision::{Collision, FL_MONSTER, Solid};
 use crate::host_commands::{ClientStage, Words, atoi};
+use crate::motion::{Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
 use crate::offsets::FieldOffset;
 
 /// The names `addbot` gives a bot that is not named, the first not taken (BOT-1.3).
@@ -31,11 +32,8 @@ const FL_CLIENT: i32 = 8;
 /// once it is linked (`doors.qc`, `doors.hc`), Hexen II's door that turns, and a button.
 const OPENED: [&[u8]; 3] = [b"door", b"door_rotating", b"func_button"];
 
-/// Half a player's width and its height, `VEC_HULL_MIN` to `VEC_HULL_MAX`.
-const PLAYER_HALF_WIDTH: f32 = 16.0;
-const PLAYER_HEIGHT: f32 = 56.0;
-/// How high a walker steps, `STEPSIZE`.
-const STEP: f32 = 18.0;
+/// A player's height, `VEC_HULL_MIN` to `VEC_HULL_MAX`.
+const PLAYER_HEIGHT: f32 = PLAYER_FEET + PLAYER_HEAD;
 
 /// The shirt and pants colours of each slot's bot, 0 to 13 as `color` takes them (BOT-1.3).
 const BOT_COLOURS: [(i32, i32); 16] = [
@@ -169,6 +167,8 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
+    /// The numbers its moves are made with, as a player (BOT-4.16).
+    pub motion: Motion,
     /// What its game keeps of it besides (BOT-10.2).
     pub game: GameBody,
 }
@@ -203,7 +203,7 @@ impl Body {
     /// may leave room inside its box.
     #[must_use]
     pub fn blocks_at(&self, collision: &Collision, feet: [f32; 3], clear: f32) -> bool {
-        if !self.meets(feet, clear) || self.top() - feet[2] <= STEP {
+        if !self.meets(feet, clear) || self.top() - feet[2] <= STEP_HEIGHT {
             return false;
         }
         let model = match Solid::from_float(self.solid) {
@@ -215,7 +215,7 @@ impl Body {
         let sides = [-clear, 0.0, clear];
         sides.iter().any(|dx| {
             sides.iter().any(|dy| {
-                [0.0, STEP]
+                [0.0, STEP_HEIGHT]
                     .iter()
                     .all(|up| collision.holds_player(model, self.origin, [x + dx, y + dy, z + up]))
             })
@@ -525,6 +525,7 @@ impl World {
             Game::Quake | Game::QuakeWorld => None,
         };
         let clients = self.builtins.messages.clients.max().get();
+        let level = self.motion();
         let hexen2_body = |n: usize| {
             let slots = hexen2.as_ref().filter(|_| (1..=clients).contains(&n))?;
             let [
@@ -553,6 +554,10 @@ impl World {
                 armour: [a, b, c, d],
             })
         };
+        let client = |n: usize| {
+            let ids = self.builtins.messages.clients.max().ids();
+            ids.into_iter().find(|id| id.edict() == n)
+        };
         let team = |n: usize| match self.game() {
             Game::Quake | Game::Hexen2 => {
                 let number = float(n, "team");
@@ -562,13 +567,7 @@ impl World {
                     Team::None
                 }
             }
-            Game::QuakeWorld => self
-                .builtins
-                .messages
-                .clients
-                .max()
-                .ids()
-                .find(|id| id.edict() == n)
+            Game::QuakeWorld => client(n)
                 .map(|id| {
                     let info = self.builtins.mock.engine().cvars.info();
                     let userinfo = info.table(InfoTable::User(id.info_slot()));
@@ -609,6 +608,7 @@ impl World {
                 team: team(n),
                 modelindex: float(n, "modelindex"),
                 waterlevel: float(n, "waterlevel"),
+                motion: client(n).map_or(level, |id| self.motion_of(progs, id, level)),
                 game: match self.game() {
                     Game::Quake => GameBody::Quake,
                     Game::QuakeWorld => GameBody::QuakeWorld,

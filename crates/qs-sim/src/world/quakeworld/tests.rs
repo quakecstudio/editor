@@ -20,7 +20,7 @@ use qc_vm::convert::double_to_float;
 use crate::builtins::SimCall;
 use crate::clients::Phase;
 use crate::clients::connection::NetAdr;
-use crate::clients::{ClientId, ClientSlot, Link};
+use crate::clients::{ClientId, ClientSlot, Lifecycle, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
@@ -568,6 +568,29 @@ fn an_overflowed_client_is_sent_only_its_disconnect() {
         "{sent} bytes, cleartime {} at {realtime}",
         netchan.cleartime
     );
+}
+
+// spec BOT-4.16: a player is moved by what the server read of the settings when the level spawned,
+// and not by one changed since, scaled and limited as the server has it for the client
+#[test]
+fn a_players_motion_is_what_the_server_keeps() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let before = world.motion();
+    assert_eq!(before, crate::Motion::DECLARED);
+    for (setting, value) in [("sv_gravity", 100.0), ("sv_maxspeed", 200.0)] {
+        assert!(world.set_setting(&progs, setting, value).unwrap());
+    }
+    assert_eq!(world.motion(), before, "until the next level");
+    let id = ClientId::FIRST;
+    let slot = world.builtins.messages.clients.get_mut(id).unwrap();
+    if let Lifecycle::QuakeWorld(client) = slot.lifecycle_mut() {
+        client.entgravity = 0.5;
+        client.maxspeed = 400.0;
+    }
+    let own = world.motion_of(&progs, id, before);
+    assert_eq!((own.gravity, own.max_speed), (400.0, 400.0));
 }
 
 // spec QW-13.16: a serverinfo change is `svc_serverinfo`, the key and the value

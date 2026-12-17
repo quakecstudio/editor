@@ -8,20 +8,23 @@ use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Wading};
 use qs_sim::collision::Collision;
-use qs_sim::{Body, BotSkill, ClientId, GameBody, UserCmd, World, WorldError};
+use qs_sim::{
+    Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
+    World, WorldError,
+};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
 use crate::menu;
 use crate::rng::BotRng;
-use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, STEP, Stride, Swim, Walk};
+use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, Stride, Swim, Walk};
 use crate::weapons::{Reach, Weapons};
 
 /// The buttons of a move (PHYS-9.6): attack, and jump.
 const ATTACK: u8 = 1;
 const JUMP: u8 = 2;
 /// How fast a bot asks to move (BOT-7.1), in units a second, and to swim up.
-const RUN: f32 = 400.0;
+pub(crate) const RUN: f32 = 400.0;
 const SWIM_UP: f32 = 200.0;
 /// How long a bot keeps a route before choosing again, in seconds (BOT-4.1).
 const RECHOOSE: f64 = 4.0;
@@ -37,11 +40,6 @@ const CLOSE_IN: f32 = 128.0;
 /// (BOT-5.1, BOT-6.2).
 const ERROR_TIME: f64 = 0.5;
 const IMPULSE_TIME: f64 = 0.5;
-/// A player's origin above the floor it stands on (`VEC_HULL_MIN`), where an item's place is
-/// looked for.
-pub(crate) const STANDING: f32 = 24.0;
-/// Half the width of a player's box.
-pub(crate) const HALF_WIDTH: f32 = 16.0;
 /// How far a route keeps the side of a walker's box from a thing that stands in its way (BOT-2.15): half a pace of the
 /// graph, as a walker passes near the places of its route and not through them.
 const THING_CLEAR: f32 = 8.0;
@@ -146,7 +144,7 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
     graph
         .away(|model| mover(bodies, model))
         .and_taken(graph.places_where(|[x, y, z]| {
-            let feet = [x, y, z - STANDING];
+            let feet = [x, y, z - PLAYER_FEET];
             things
                 .iter()
                 .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
@@ -211,7 +209,8 @@ pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -
 /// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
 /// over it.
 fn is_under(body: &Body, at: [f32; 3]) -> bool {
-    body.is_across(at, HALF_WIDTH) && (at[2] - STANDING - body.top()).abs() <= Body::LINK_MARGIN
+    body.is_across(at, PLAYER_HALF_WIDTH)
+        && (at[2] - PLAYER_FEET - body.top()).abs() <= Body::LINK_MARGIN
 }
 
 impl<'a> View<'a> {
@@ -285,11 +284,11 @@ pub(crate) fn middle(body: &Body) -> [f32; 3] {
 }
 
 /// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
-/// `SV_LinkEdict` took off it, and [`STANDING`] above them, a Quake player's origin.
+/// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
 pub fn standing(body: &Body) -> [f32; 3] {
     let [x, y, _] = body.origin;
-    [x, y, body.absmin[2] + Body::LINK_MARGIN + STANDING]
+    [x, y, body.absmin[2] + Body::LINK_MARGIN + PLAYER_FEET]
 }
 
 /// `body`'s eye.
@@ -583,7 +582,7 @@ impl Mind {
                 continue;
             }
             let [x, y, z] = body.origin;
-            if let Some(place) = graph.nearest([x, y, z + STANDING]) {
+            if let Some(place) = graph.nearest([x, y, z + PLAYER_FEET]) {
                 goals.push((Goal::Item(body.number), need, place));
             }
         }
@@ -673,7 +672,7 @@ impl Mind {
 /// runs straight at it (BOT-6.4).
 fn is_close(me: &Body, foe: &Body) -> bool {
     let (across, up) = apart(me.origin, foe.origin);
-    across <= CLOSE_IN && up.abs() <= STEP
+    across <= CLOSE_IN && up.abs() <= STEP_HEIGHT
 }
 
 /// The forward and side speeds of a run along `heading`, from where it looks at `yaw`
