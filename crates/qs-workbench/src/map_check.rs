@@ -338,13 +338,13 @@ impl<C: HasWorkbench + 'static> Command<C> for MapCheck {
     const ID: &'static str = MAP_CHECK;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("path", ValueSource::Maps)];
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Checks a .map: what id's qbsp and ericw-tools read \
-        otherwise, and its entities against the project's server QuakeC as the engine reads \
-        them: unknown classnames and keys with the closest name, values their field cannot \
-        read, and targets and targetnames nothing matches. The open map is checked as the map \
-        view holds it, unsaved edits included. It says a world with brushes that names no WAD \
-        is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the \
-        open map is missing.";
+    const SUMMARY: &'static str = "Checks a .map for what id's qbsp and ericw-tools read \
+        otherwise. It also checks its entities against the project's server QuakeC as the engine \
+        reads them. It finds unknown classnames and keys with the closest name, values their field \
+        cannot read, and targets and targetnames nothing matches. The open map is checked as the \
+        map view holds it, unsaved edits included. It says a world with brushes that names no WAD \
+        is one as id's qbsp does; map.issues and map.find_leaks say whether a texture of the open \
+        map is missing.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = MapCheckParams;
     type Output = MapChecked;

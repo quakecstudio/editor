@@ -41,9 +41,12 @@ Prior art, read in this session:
 | Godot | Export presets in `export_presets.cfg` | None | One preset per platform | In the project |
 | Roblox Studio | None | None | One list beside Play | Per user |
 
-The common model is: the game is written in a project file, not guessed; the install is one path
-per game in the user's settings; and one choice of what runs, honoured by every way of running,
-with a default in the project and a per-user choice over it.
+The common model has three parts:
+
+- The game is written in a project file, not guessed.
+- The install is one path per game in the user's settings.
+- One choice of what runs is honoured by every way of running, with a default in the project and a
+  per-user choice over it.
 
 ## Verified premises
 

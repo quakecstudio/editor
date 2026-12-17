@@ -56,9 +56,10 @@ with no engine picker.
 `docs/design/tokens.toml` holds every value and is the only place the UI layer reads them from;
 `docs/design/visual.md` explains them. Justin approved the six boards on #199 on 2026-10-15; that
 approval is this decision. Three details were filled in afterwards, within the approved direction:
-the light theme's values beyond the sample on the theme board (chosen to pass the contrast check),
-Lucide as the icon set the boards' icons follow, and the toolbar and palette change for ADR-0005
-described below.
+
+- the light theme's values beyond the sample on the theme board, chosen to pass the contrast check;
+- Lucide as the icon set the boards' icons follow;
+- the toolbar and palette change for ADR-0005, described below.
 
 ## Consequences
 

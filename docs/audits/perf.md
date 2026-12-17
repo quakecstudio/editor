@@ -64,25 +64,24 @@ its before and after numbers, and what was left with the reason.
 4. The simulation: `qs-sim`, `qs-client`.
 5. The rest.
 
-The first pass turned on twelve lints and fixed the few sites they found: two in shipped code
-(`qs-map-bsp`'s T-junction fan consumes its triangles instead of draining them; the preview host
-clones its progs without the slice copy) and the rest in tests and `xtask`. The second pass
-turned on three more across every crate, 159 sites, most a default computed only when it is
-needed (`unwrap_or_else`) or a clone of a value not used again. The workspace's tests pass,
-and each rewrite to a lazy default was read for an argument with an effect of its own; the one
-found is kept eager, above.
+The first pass turned on twelve lints and fixed the few sites they found. Two were in shipped code:
+`qs-map-bsp`'s T-junction fan consumes its triangles instead of draining them, and the preview host
+clones its progs without the slice copy. The rest were in tests and `xtask`. The second pass turned
+on three more across every crate, 159 sites, most a default computed only when it is needed
+(`unwrap_or_else`) or a clone of a value not used again. The workspace's tests pass, and each
+rewrite to a lazy default was read for an argument with an effect of its own; the one found is kept
+eager, above.
 
 After the second pass every budget holds on the reference Mac (`cargo xtask bench`, 2026-11-17,
 `570f726a`, all 19 met). Against the gate's run of 2026-11-16 (`docs/gates/perf-mvp.md`) none is
 slower by more than a tenth except `textured_view_e1m1`, 12.02 ms against 10.79 ms (11% more, a
-quarter of its 50 ms budget). `open_project_and_type` and `keystroke` are 8% and 9% slower. The
-pass does not touch those paths beyond lazy defaults, and the two runs are a day and a machine's
-other work apart, so the difference is not attributed; the next scheduled run on the CI runner
-is the 10% rule's judge. `map_load_mg1` is half the gate's figure, which three direct runs of
-the host confirm (below); the gate's run is the outlier there. The numbers:
-`full_compile_e1m1` 6.167 s against 6.028 s, `id1_recompile` 51.43 ms against 50.87 ms,
-`open_project_and_type` 282.38 ms against 260.46 ms, `keystroke` 0.140 ms against 0.128 ms,
-`map_load_mg1` 338.60 ms against 715.74 ms.
+quarter of its 50 ms budget). `open_project_and_type` and `keystroke` are 8% and 9% slower. The pass
+does not touch those paths beyond lazy defaults. The two runs are a day and a machine's other work
+apart. So the difference is not attributed. The next scheduled run on the CI runner is the 10%
+rule's judge. `map_load_mg1` is half the gate's figure, which three direct runs of the host confirm
+(below); the gate's run is the outlier there. The numbers: `full_compile_e1m1` 6.167 s against 6.028
+s, `id1_recompile` 51.43 ms against 50.87 ms, `open_project_and_type` 282.38 ms against 260.46 ms,
+`keystroke` 0.140 ms against 0.128 ms, `map_load_mg1` 338.60 ms against 715.74 ms.
 
 ### The compiler: `qc-preproc`, `qc-sema`, `qc-codegen`
 
@@ -115,12 +114,17 @@ Left, with the reason:
 - **Each file's lowered declarations are cloned** for the code generator (`compile_module`,
   `decls.push(lowered.clone())`), about 3% of a recompile. Avoiding the clone means changing
   `qc_sema::resolve_module`'s public signature for that 3%.
-- **The clippy lints off at the time** found 38 sites in the shipped code of `qc-preproc`, `qc-syntax`,
-  `qc-sema` and `qc-codegen` (2026-11-15): 21 `or_fun_call` (most a span computed for a default,
-  a few nanoseconds), 7 `needless_pass_by_value`, 5 `format_push_string` (`qc-codegen`'s
-  `progdefs.h` writer and one in `qc-preproc`, once per compile), 3 `assigning_clones` and one
-  each of `redundant_clone` and `needless_collect`. None is in the profile above; all were fixed
-  when the lints were turned on for the whole workspace (the second and third passes).
+- **The clippy lints off at the time** found 38 sites in the shipped code of `qc-preproc`,
+  `qc-syntax`, `qc-sema` and `qc-codegen` (2026-11-15):
+  - 21 `or_fun_call`, most a span computed for a default, a few nanoseconds;
+  - 7 `needless_pass_by_value`;
+  - 5 `format_push_string`: `qc-codegen`'s `progdefs.h` writer and one in `qc-preproc`, once per
+    compile;
+  - 3 `assigning_clones`;
+  - one each of `redundant_clone` and `needless_collect`.
+
+  None is in the profile above; all were fixed when the lints were turned on for the whole workspace
+  (the second and third passes).
 
 ### The VM: `qc-progs`, `qc-vm`, `qc-edict`, `qc-builtins`, `qc-trace`
 
@@ -146,19 +150,22 @@ Left, with the reason:
   `Table::get` in `Machine::run_inner`), where id's VM reads a loaded array. It is the obvious
   candidate when a heavier route (the rerelease's mg1, `QS_BENCH_RERELEASE`) or a profile of a
   mod shows the VM; on e1m1 it does not register.
-- **The clippy lints off at the time** found 18 sites in the shipped code of these crates (2026-11-15):
-  12 `format_push_string`, 9 in `qc-trace`'s JSON writer (a trace, not a frame), 2 in `qc-edict`'s
-  system definitions text (once per load) and 1 in `qc-builtins`' `printf`; 5
-  `trivially_copy_pass_by_ref`, 4 in `printf`'s format spec and 1 in `qc-progs`' read options; and
-  1 `needless_pass_by_value` in the mock engine. None is on a per-statement path; all were fixed
-  when the lints were turned on for the whole workspace (the third pass).
+- **The clippy lints off at the time** found 18 sites in the shipped code of these crates
+  (2026-11-15):
+  - 12 `format_push_string`: 9 in `qc-trace`'s JSON writer (a trace, not a frame), 2 in `qc-edict`'s
+    system definitions text (once per load) and 1 in `qc-builtins`' `printf`;
+  - 5 `trivially_copy_pass_by_ref`: 4 in `printf`'s format spec and 1 in `qc-progs`' read options;
+  - 1 `needless_pass_by_value` in the mock engine.
+
+  None is on a per-statement path; all were fixed when the lints were turned on for the whole
+  workspace (the third pass).
 
 ### The map editor's view: `apps/desktop` (`quakec-studio`)
 
-Measured in the app itself, release build with line tables, on `lq_e2m5.map` (11,539 brushes,
-every LibreQuake texture), Textured, the window on the 120 Hz panel, the 3D camera turned by a
-temporary hook for 6.5 s with no input, and each frame's UI time logged (`App::ui`, which builds
-the frame's shapes; the GPU draws after it). Reference Mac, 2026-11-15, two runs each.
+Measured in the app itself, a release build with line tables, on `lq_e2m5.map` (11,539 brushes,
+every LibreQuake texture), Textured. The window was on the 120 Hz panel. A temporary hook turned the
+3D camera for 6.5 s with no input. Each frame's UI time was logged (`App::ui`, which builds the
+frame's shapes; the GPU draws after it). Reference Mac, 2026-11-15, two runs each.
 
 `sample` over the turn put most of the main thread in `MapEditor::pane`'s own code and
 `Projection::line`: every frame tested each of the scene's brush edges against the set of
@@ -173,9 +180,9 @@ and the textured and lit views draw those alone.
 The app's 227 tests pass, its snapshots among them, so the view draws what it drew.
 
 Tried and not kept: working out the camera's axes and the tangent of its field of view once per
-frame, not once per point projected (`map_panes.rs`, `Projection::view` and `screen`). Over
-three pairs of runs the median frame fell from 1.53 ms to 1.37 ms, but the 95th percentile rose
-from 2.1 ms to 2.4 ms and the 99th from 2.2 ms to 2.7 ms, so it is not a measured win.
+frame, not once per point projected (`map_panes.rs`, `Projection::view` and `screen`). Over three
+pairs of runs the median frame fell from 1.53 ms to 1.37 ms. But the 95th percentile rose from 2.1
+ms to 2.4 ms and the 99th from 2.2 ms to 2.7 ms. So it is not a measured win.
 
 Left, with the reason: what remains of the frame is egui's tessellation of the lines still drawn
 (point entities' boxes, the outlined brushes, links), one shape each, and their projection. Drawing
@@ -187,18 +194,21 @@ an 8.33 ms frame it waits for a map where it shows.
 The P7-04 pass is this group's audit (Cow windings, pooled sets, a `thread_local` stack: lq-e1m1's
 full compile from 287 s to 6.16 s). A `sample` of `full_compile_e1m1` over 60 s with line tables
 (2026-11-15, 6.04 s median against the 8 s budget) finds the time where the algorithms put it:
-light's `Tree::cast_ray` (21,209 samples of its own), vis's `Winding::clip` (12,479) and its
-separating planes (12,129), and qbsp's tree growth across its threads. Allocation is about a
-tenth of the samples, most of it in qbsp's `Builder::grow`, `Winding::clip` and
-`Winding::clipped`, which already reserve their room and consume what they cut. Nothing was
+
+- light's `Tree::cast_ray` (21,209 samples of its own);
+- vis's `Winding::clip` (12,479) and its separating planes (12,129);
+- qbsp's tree growth across its threads.
+
+Allocation is about a tenth of the samples, most of it in qbsp's `Builder::grow`, `Winding::clip`
+and `Winding::clipped`, which already reserve their room and consume what they cut. Nothing was
 changed: no single site is large enough to move the budget's median by a measurable step.
 
 **The `Allocator` trait (Rust 1.100), evaluated 2026-11-17.** Tried: a per-thread arena for the
-windings `qs-map-vis` cuts in a portal's flow, the allocation `Winding::clip` makes each time a
-plane splits a winding and the largest single source of allocation in the compile after qbsp's
-tree growth. The arena was one 4 MiB block per flow thread, handed out front to back and given
-back as the flow's steps return, with the global allocator for what did not fit; each step's
-windings became slices lent by a portal or an earlier step, or `Vec<_, &Arena>` cut in the
+windings `qs-map-vis` cuts in a portal's flow. That is the allocation `Winding::clip` makes each
+time a plane splits a winding. It is the largest single source of allocation in the compile after
+qbsp's tree growth. The arena was one 4 MiB block per flow thread. It was handed out front to back
+and given back as the flow's steps return, with the global allocator for what did not fit. Each
+step's windings became slices lent by a portal or an earlier step, or `Vec<_, &Arena>` cut in the
 arena (`Vec::with_capacity_in`), in place of `Cow<Winding>`.
 
 | `full_compile_e1m1`, criterion, 10 samples a run, reference Mac | Median | Least | Most |
@@ -208,23 +218,23 @@ arena (`Vec::with_capacity_in`), in place of `Cow<Winding>`.
 | Without the arena, second run | 6.011 s | 5.970 s | 6.120 s |
 | With the arena, second run | 5.994 s | 5.858 s | 6.098 s |
 
-Not kept. The two pairs of runs differ by 1.6% and 0.3%, and the runs' own spread is 2%, so it
-is not a measured win. Adopting it would also cost more than it gives: an arena is an
-`unsafe impl Allocator`, and the workspace denies `unsafe`; the one released arena crate in the
-lockfile, `bumpalo` (3.20.3, and 3.20.4 of 2026-11-13), offers the trait only behind
+Not kept. The two pairs of runs differ by 1.6% and 0.3%, and the runs' own spread is 2%, so it is
+not a measured win. Adopting it would also cost more than it gives. An arena is an `unsafe impl
+Allocator`, and the workspace denies `unsafe`. The one released arena crate in the lockfile is
+`bumpalo` (3.20.3, and 3.20.4 of 2026-11-13). It offers the trait only behind
 `#![feature(allocator_api)]`, which does not build on stable 1.100 (`E0554`). The map compilers
 (`qs-map-bsp`, `qs-map-light`) were not tried: their allocation is a smaller share of their time
-than vis's, and the same two costs apply. It is worth trying again when a released arena
-implements the stable trait and a profile shows allocation as more than a tenth of a compile.
+than vis's, and the same two costs apply. It is worth trying again when a released arena implements
+the stable trait and a profile shows allocation as more than a tenth of a compile.
 
 ### The benchmarks themselves
 
-`check_after_typing` leaves its check thread working after it returns: its 220 pauses, made
-instantly with a set clock, are checked in a few passes of the 50,000-line project, about 17 s
-of one thread in the run sampled above, beside the benchmarks after it. Waiting for that thread
-before returning changed none of them on the reference Mac (`id1_recompile` 50.66 ms against
-50.45 ms, `full_compile_e1m1` 6.041 s against 6.045 s), which has the cores to spare, so the
-benchmark is left as it is; a runner with fewer cores is where it would show first.
+`check_after_typing` leaves its check thread working after it returns. Its 220 pauses, made
+instantly with a set clock, are checked in a few passes of the 50,000-line project. That is about 17
+s of one thread in the run sampled above, beside the benchmarks after it. Waiting for that thread
+before returning changed none of them on the reference Mac, which has the cores to spare
+(`id1_recompile` 50.66 ms against 50.45 ms, `full_compile_e1m1` 6.041 s against 6.045 s). So the
+benchmark is left as it is. A runner with fewer cores is where it would show first.
 
 ### The renderer: `qs-render`
 
@@ -244,9 +254,9 @@ light is drawn as before: the face loop runs whenever a style changes or a light
 | --- | --- | --- |
 | `relight_with` skips the frame when nothing it reads changed | 908, 900 samples of 5,732 and 5,731 (16%), 11,741 to 12,114 fps | 0 samples of 5,698 and 5,713, 14,289 to 14,603 fps (+20%) |
 
-`frame_e1m1`, the budget's `timerefresh` pass (128 frames offscreen at one time, 383 us at
-the 99th percentile), is the GPU's: five passes each took a median of 0.0203 s (159 us a frame)
-before and after, so the budget is unchanged. `qs-render`'s 166 tests pass unchanged.
+`frame_e1m1` is the budget's `timerefresh` pass (128 frames offscreen at one time, 383 us at the
+99th percentile). Its time is the GPU's: five passes each took a median of 0.0203 s (159 us a frame)
+before and after. So the budget is unchanged. `qs-render`'s 166 tests pass unchanged.
 
 Left, with the reason: what remains of the frame is the view model's vertices, built on the CPU
 each frame (`play.rs:615`, `Model::draw_alias`, 128 samples), and the preparation of the frame's
@@ -270,10 +280,10 @@ The host's 74 tests pass.
 counted far more often than in play at 72 Hz: the change is a small, certain saving, not a
 visible one.
 
-Left, with the reason: `Play::frame`'s largest part in that run is `MapMesh::relight_with`,
-which already makes again only the faces whose light changed, as `R_RenderDynamicLightmaps`
-does, and pays a pass over every face's styles each frame; at the route's 159 us p99 frame
-against its 383 us budget there is nothing to win that a person would see.
+Left, with the reason: `Play::frame`'s largest part in that run is `MapMesh::relight_with`. It
+already makes again only the faces whose light changed, as `R_RenderDynamicLightmaps` does, and it
+pays a pass over every face's styles each frame. At the route's 159 us p99 frame against its 383 us
+budget there is nothing to win that a person would see.
 
 The host's code is `qs-game` since #1018; `apps/quakec-engine` is its command line. The second
 pass's lints fixed five sites in `qs-game`, one in `qs-sim` and one in `qs-client`.
@@ -283,8 +293,8 @@ pass's lints fixed five sites in `qs-game`, one in `qs-sim` and one in `qs-clien
 Held to the lints above and to the budgets that run through them, measured on the reference Mac
 (`docs/gates/perf-mvp.md`, 2026-11-16). None of these crates appears in a profile taken for the
 sections above, so beyond the lint fixes nothing was changed: the rule is a change only with a
-measurement that shows it. The checklist's items a lint does not cover (a collection grown
-without its size, a lookup repeated in a loop, a quadratic scan, work done every frame) were
+measurement that shows it. Some of the checklist's items a lint does not cover: a collection grown
+without its size, a lookup repeated in a loop, a quadratic scan, work done every frame. These were
 looked for where a budget or a profile pointed, which in these crates was nowhere.
 
 **The formats (L0): `qc-diag`, `qc-lno`, `qc-types`, `qs-bsp`, `qs-mdl`, `qs-pak`, `qs-wad`,
@@ -297,14 +307,16 @@ profiled: `sample` attaches after a third of a second has passed. Fixed: 11 `or_
 `clone_from` in `qs-diff`. The third pass fixed the sites of the lints then off
 (`qs-checkpoint` 3, `qs-log` 1).
 
-**The language's front end and services (L2, L3, `apps/lsp`, `apps/cli`): `qc-lexer`,
-`qc-syntax`, `qc-project`, `qc-engines`, `qc-ide`, `quakec-lsp`, `quakec-ide`.** The compiler's
-section covers `qc-preproc` and `qc-sema`. The budgets through these: `open_project_and_type`
-260.46 ms against 1 s, `check_after_typing` 0.356 ms and `keystroke` 0.128 ms against 8.33 ms.
-Fixed: one `or_fun_call` in `qc-syntax`; and in the third pass `quakec-lsp`'s 10 handlers,
-which take their request by reference, one parameter each in `qc-ide` and `qc-project`, the
-collect in `qc-syntax`'s tree walk, which now reverses its children in place, and one line
-count in `qc-ide`.
+**The language's front end and services (L2, L3, `apps/lsp`, `apps/cli`): `qc-lexer`, `qc-syntax`,
+`qc-project`, `qc-engines`, `qc-ide`, `quakec-lsp`, `quakec-ide`.** The compiler's section covers
+`qc-preproc` and `qc-sema`. The budgets through these: `open_project_and_type` 260.46 ms against 1
+s, `check_after_typing` 0.356 ms and `keystroke` 0.128 ms against 8.33 ms. Fixed: one `or_fun_call`
+in `qc-syntax`. In the third pass:
+
+- `quakec-lsp`'s 10 handlers, which take their request by reference;
+- one parameter each in `qc-ide` and `qc-project`;
+- the collect in `qc-syntax`'s tree walk, which now reverses its children in place;
+- one line count in `qc-ide`.
 
 **The bridge and the sound (L4): `qs-bridge`, `qs-engine`, `qs-sound`.** `save_to_game`, an edit
 seen in the running game over the bridge, is 80.59 ms against 1 s. Fixed: `qs-sound`'s null output's frame count by value, and in the third pass one parameter

@@ -42,9 +42,15 @@ void() item_health =
 };
 ```
 
-In order: the touch function; a precache of every model and sound it uses, here in the
-spawn function, which runs while the map loads; `setmodel`; what it gives, in fields of its
-own (`.float healamount, healtype;` is declared just above); `setsize`; and `StartItem ()`.
+The parts, in order:
+
+- the touch function;
+- a precache of every model and sound it uses. Here that is in the spawn function, which runs while
+  the map loads;
+- `setmodel`;
+- what it gives, in fields of its own (`.float healamount, healtype;` is declared just above);
+- `setsize`;
+- `StartItem ()`.
 
 - The model is a small `.bsp` (`maps/b_bh25.bsp`) or a `.mdl` (`progs/armor.mdl`); either
   works with `setmodel`. For one of your own see the `models` topic.
@@ -176,16 +182,16 @@ keys and powerups from `items` at a level's end; anything else in `items` is car
   its own functions. A weapon's pickup also needs its branch in `weapon_touch`, and ammo in
   `ammo_touch` (the `weapons` topic).
 
-id's forms above (`deathmatch != 2`, `sprint` with two arguments, strings written in
-place) are what a mod most often changes: one may have its own helpers for the deathmatch
-rules, a `sprint` that takes a print level, or names for its messages. Write what its own
-items write.
+id's forms above are what a mod most often changes: `deathmatch != 2`, `sprint` with two arguments,
+and strings written in place. A mod may have its own helpers for the deathmatch rules, a `sprint`
+that takes a print level, or names for its messages. Write what its own items write.
 
 ## Trying it
 
 `project.compile`; place it in a map with `map.place_entity` a little above a floor, and
-`preview.play`. `engine.inspect` on the item shows `solid` 1 and `flags` 768 once it has
-settled (`FL_ITEM` 256 and `FL_ONGROUND` 512, which landing sets); walk the player onto it, or move the player with `preview.set_field` on `origin`,
-and read the player's field it gives and the item's `model`, which is empty once taken.
-To test the deathmatch return, the map needs an `info_player_deathmatch`, and `deathmatch`
-is set at the console before a `map` command starts the level.
+`preview.play`. `engine.inspect` on the item shows `solid` 1 and `flags` 768 once it has settled
+(`FL_ITEM` 256 and `FL_ONGROUND` 512, which landing sets). Walk the player onto it, or move the
+player with `preview.set_field` on `origin`. Then read the player's field it gives, and the item's
+`model`, which is empty once taken. To test the deathmatch return, the map needs an
+`info_player_deathmatch`, and `deathmatch` is set at the console before a `map` command starts the
+level.

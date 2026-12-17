@@ -25,20 +25,22 @@ The two meet at the engine bridge. The guiding principle is that the running gam
 code, is the product (design doc, Product principles): edit, press Play, see it, click an
 entity, inspect it, change it. Code, world and agent are one loop.
 
-Everything a user, the CLI or the agent can do is a command in one registry (design doc,
-Product principles): if the UI can do it, the agent and the CLI can too. That registry is what
-ties the two sides together under a single surface. Three more principles shape the structure
-below: the agent sees the live world and not just the files; the app never crashes a session
-(clippy denies panics in shipped crates and every command runs behind a guard); and it is
-honest about state, warning before a reload or an engine target would silently lose work.
+Everything a user, the CLI or the agent can do is a command in one registry (design doc, Product
+principles): if the UI can do it, the agent and the CLI can too. That registry is what ties the two
+sides together under a single surface. Three more principles shape the structure below:
+
+- The agent sees the live world and not just the files.
+- The app never crashes a session: clippy denies panics in shipped crates, and every command runs
+  behind a guard.
+- The app is honest about state: it warns before a reload or an engine target would silently lose
+  work.
 
 ## The layer stack
 
-Crates sit in layers L0 to L7 plus `apps`, from id's file formats at the bottom to the UI and
-the binaries at the top; a crate may depend only on its own layer or a lower one, so the
-foundations never learn about the editor above them. [`layers.md`](layers.md) is the detailed
-source for this and [`layers.toml`](../layers.toml) records every crate's layer. The condensed
-picture:
+Crates sit in layers L0 to L7 plus `apps`, from id's file formats at the bottom to the UI and the
+binaries at the top. A crate may depend only on its own layer or a lower one. So the foundations
+never learn about the editor above them. [`layers.md`](layers.md) is the detailed source for this
+and [`layers.toml`](../layers.toml) records every crate's layer. The condensed picture:
 
 ```mermaid
 flowchart TB
@@ -83,37 +85,40 @@ agrees with the game (design doc, Foundation layers from first principles). Each
 specified from id's source in [`spec/`](spec/README.md), implemented in Rust, then checked
 against an oracle in CI.
 
-L0 holds the file formats as id defined them. `qc-progs` models the progs.dat v6 header,
-statements, globaldefs, fielddefs, functions and the string table (from id's `pr_comp.h`),
-with the FTE v7 extensions behind a flag; `qc-types` models the eight QC types (void, string,
-float, vector, entity, field, function, pointer) and their global-slot layout. `qc-lno` holds
-the `.lno` statement-to-source line maps the debugger reads (see [`spec/lno.md`](spec/lno.md)).
-Alongside sit the asset and container formats the engine reads (`qs-bsp`, `qs-map`, `qs-mdl`,
-`qs-wad`, `qs-wav`, `qs-pak`), with `qs-vfs` building the search path over them.
+L0 holds the file formats as id defined them. `qc-progs` models the progs.dat v6 header, statements,
+globaldefs, fielddefs, functions and the string table (from id's `pr_comp.h`). The FTE v7 extensions
+are behind a flag. `qc-types` models the eight QC types (void, string, float, vector, entity, field,
+function, pointer) and their global-slot layout. `qc-lno` holds the `.lno` statement-to-source line
+maps the debugger reads (see [`spec/lno.md`](spec/lno.md)). Alongside sit the asset and container
+formats the engine reads (`qs-bsp`, `qs-map`, `qs-mdl`, `qs-wad`, `qs-wav`, `qs-pak`), with `qs-vfs`
+building the search path over them.
 
-L1 is the virtual machine. `qc-vm` runs the opcodes, call stack, local stack, parameter and
-return slots and builtin dispatch (from `pr_exec.c`, [`spec/vm.md`](spec/vm.md)); `qc-edict` is
-the entity memory, field access and system globals it shares with the engine (from `pr_edict.c`
-and `progdefs.h`, [`spec/edicts.md`](spec/edicts.md)); `qc-builtins` is the vanilla builtin
-table with signatures and side effects, mockable for tests (from `pr_cmds.c`). Every fixed
-limit lives in [`spec/limits.md`](spec/limits.md) as a named constant with the file and
-identifier it comes from, never a magic number: a call depth of 32 frames (`LIMIT_MAX_STACK_DEPTH`,
-so 31 QC functions active at once), a 2048-slot local stack (`LIMIT_LOCALSTACK_SIZE`), the
-100000-statement runaway guard (`LIMIT_RUNAWAY`), 79 builtins (`LIMIT_NUM_BUILTINS`), 600 edicts
-(`LIMIT_MAX_EDICTS`) and the 256-entry sound and model precache lists.
+L1 is the virtual machine. `qc-vm` runs the opcodes, the call stack, the local stack, the parameter
+and return slots and the builtin dispatch (from `pr_exec.c`, [`spec/vm.md`](spec/vm.md)). `qc-edict`
+is the entity memory, field access and system globals that the VM shares with the engine (from
+`pr_edict.c` and `progdefs.h`, [`spec/edicts.md`](spec/edicts.md)). `qc-builtins` is the vanilla
+builtin table with signatures and side effects, which tests can mock (from `pr_cmds.c`). Every fixed
+limit lives in [`spec/limits.md`](spec/limits.md) as a named constant, with the file and identifier
+it comes from. None is a magic number in the code. The limits include:
+
+- a call depth of 32 frames (`LIMIT_MAX_STACK_DEPTH`), so 31 QC functions can be active at once;
+- a local stack of 2048 slots (`LIMIT_LOCALSTACK_SIZE`);
+- the runaway guard of 100000 statements (`LIMIT_RUNAWAY`);
+- 79 builtins (`LIMIT_NUM_BUILTINS`);
+- 600 edicts (`LIMIT_MAX_EDICTS`);
+- the sound and model precache lists of 256 entries.
 
 #### How we know it matches id
 
 The foundation's correctness rests on differential oracles run in CI only, never shipped
 ([`spec/differential.md`](spec/differential.md), DIFF-1 to DIFF-11):
 
-- **The differential runner** executes one scenario twice, once in a C oracle built unchanged
-  from id's `pr_exec.c` and once in our `qc-vm`, and compares the two traces statement by
-  statement, globals and edicts included. Neither program links or calls the other: the spec
-  pages are the whole contract between them. Both sides implement the same deterministic mock
-  engine (the world and edicts at map start, the clients, the server frames that call QuakeC,
-  and all 79 builtins), so a run's trace depends only on the scenario's files, never a clock or
-  the environment.
+- **The differential runner** executes one scenario twice, once in a C oracle built unchanged from
+  id's `pr_exec.c` and once in our `qc-vm`, and compares the two traces statement by statement,
+  globals and edicts included. Neither program links or calls the other: the spec pages are the
+  whole contract between them. Both sides implement the same deterministic mock engine: the world
+  and edicts at map start, the clients, the server frames that call QuakeC, and all 79 builtins. So
+  a run's trace depends only on the scenario's files, never on a clock or the environment.
 - **A scenario** ([`spec/scenario.md`](spec/scenario.md), [`spec/differential.md`](spec/differential.md)
   DIFF-2) is a small text file naming a progs, a map's entities and the settings of one run,
   down to the random seed and per-frame client inputs, so a divergence reproduces exactly.
@@ -136,12 +141,15 @@ semantic model does all the checking, and the code generator only emits. Every e
 id's `qcc` and FTEQCC can raise is raised here, where the editor and the language server see it
 without a build, so the errors you see while typing are exactly the errors the build reports.
 
-L2 turns text into structure: the lexer and preprocessor (`qc-lexer`, `qc-preproc`) handle
-`#include`, `#define`, `#ifdef` and FTEQCC pragmas with macro expansion tracked back to source
-spans; the hand-written, error-tolerant parser produces a lossless CST (rowan-style) so
-formatting, comments and broken code survive every edit (`qc-syntax`); and `qc-project` models
-the `progs.src` project graph, its include order and the several modules (SSQC, CSQC, MenuQC) of
-one workspace, each with its own symbol table.
+L2 turns text into structure:
+
+- The lexer and preprocessor (`qc-lexer`, `qc-preproc`) handle `#include`, `#define`, `#ifdef` and
+  FTEQCC pragmas. They track each macro expansion back to its place in the source.
+- The parser (`qc-syntax`) is written by hand and tolerates errors. It produces a lossless CST (a
+  syntax tree that keeps every character, in the style of rowan), so formatting, comments and broken
+  code survive every edit.
+- `qc-project` models the `progs.src` project graph, its include order, and the several modules
+  (SSQC, CSQC, MenuQC) of one workspace, each with its own symbol table.
 
 L3 is meaning, implemented across `qc-sema` as a pipeline of named stages, with `qc-engines` for
 targets and `qc-ide` for the LSP outputs:
@@ -213,19 +221,20 @@ operands are values rather than global offsets, with each temporary's life expli
 statement keeping its source origin for the `.lno`. An opcode the target lacks is emulated
 there, once.
 
-`qc-codegen` then writes the progs from that layer through passes chosen by the dialect's
-profile: allocation (vanilla takes a new slot per temporary; FTEQCC reuses a slot once its value
-is dead) and layout (vanilla interleaves locals among the globals; FTEQCC lays a per-function
-block after every global). It emits progs.dat v6, FTE's extended format when a project targets
-it, and the `.lno` line maps for the debugger. Correctness means a program compiled by us and
-run in `qc-vm` leaves the same globals and edicts as id's VM running qcc's output; byte-identical
-files are not a goal, and compatibility is defined in tiers ([ADR-0020](adr/0020-compiler-compatibility-tiers.md)),
-where even the oracles' quirks that real mods depend on are matched, and an oracle miscompile
-counts as a defect only when the test harness proves it. The reuse of temporary slots is not
-cosmetic: with a new slot per temporary Arcane Dimensions needs 94,535 globals, while FTEQCC's
-output is 22,799 and fits the version 6 operand range. The target is an incremental recompile of
-id1-sized code in under 200 ms (a target, to be measured). id's original `qcc`, built from GPL
-source in the test harness, is the vanilla oracle in CI only and is never shipped.
+`qc-codegen` then writes the progs from that layer, through passes that the dialect's profile
+chooses. One pass is allocation: vanilla takes a new slot for each temporary, and FTEQCC reuses a
+slot once its value is dead. Another is layout: vanilla interleaves locals among the globals, and
+FTEQCC lays a block for each function after every global. It emits progs.dat v6, FTE's extended
+format when a project targets it, and the `.lno` line maps for the debugger. Correctness means that
+a program compiled by us and run in `qc-vm` leaves the same globals and edicts as id's VM running
+qcc's output. Byte-identical files are not a goal. Compatibility is defined in tiers
+([ADR-0020](adr/0020-compiler-compatibility-tiers.md)). We match even the oracles' quirks that real
+mods depend on. An oracle's miscompile counts as a defect only when the test harness proves it. The
+reuse of temporary slots is not cosmetic: with a new slot per temporary Arcane Dimensions needs
+94,535 globals, while FTEQCC's output is 22,799 and fits the version 6 operand range. The target is
+an incremental recompile of id1-sized code in under 200 ms (a target, to be measured). id's original
+`qcc`, built from GPL source in the test harness, is the vanilla oracle in CI only and is never
+shipped.
 
 ### Command engine and agent (L5, L6)
 
@@ -234,9 +243,9 @@ id, typed parameters and an undo step, with session and undo state (`qs-commands
 `qs-workbench`, `qs-layout`, `qs-settings`). A command runs behind a guard, so a bug fails one
 action rather than the session (design doc, Never crash).
 
-L6 is the agent harness, a client of that registry rather than a special subsystem: it sees the
-project through the semantic core and acts through the same commands as the user, in a loop of
-plan, edit, compile, test, preview, then propose (design doc, Agent harness). Its tools return
+L6 is the agent harness. It is a client of that registry and not a special subsystem. It sees the
+project through the semantic core and acts through the same commands as the user. It works in a
+loop: plan, edit, compile, test, preview, then propose (design doc, Agent harness). Its tools return
 semantic answers and live state, not grep over files:
 
 | Tool | What it returns |
@@ -267,13 +276,16 @@ framework was chosen after a spike against a 50,000-line project: type with sema
 highlighting, multi-cursor and IME, scroll at 120 Hz and render an inline diff, within the frame
 budget on all three OSes.
 
-The `apps` binaries assemble the stack: `quakec-studio` is the desktop app, `quakec-ide` is the
-CLI and MCP entry point, `quakec-lsp` is the language server, and `quakec-engine` is the engine
-(below). The layout puts the game in the middle: Play, Pause, Step and Restart in the toolbar,
-project files and a live Entities outliner (edicts grouped by classname, updated by the host) on
-the left, the code editor beside the live game view in the centre, entity Properties and the
-agent panel on the right, and Problems, Console and Debugger (call stack, watches, breakpoints)
-along the bottom.
+The `apps` binaries assemble the stack: `quakec-studio` is the desktop app, `quakec-ide` is the CLI
+and MCP entry point, `quakec-lsp` is the language server, and `quakec-engine` is the engine (below).
+The layout puts the game in the middle. The window holds:
+
+- in the toolbar, Play, Pause, Step and Restart;
+- on the left, the project files and a live Entities outliner, with the edicts grouped by classname
+  and updated by the host;
+- in the centre, the code editor beside the live game view;
+- on the right, the entity Properties and the agent panel;
+- along the bottom, Problems, Console and Debugger (call stack, watches, breakpoints).
 
 ## The engine side
 
@@ -286,22 +298,22 @@ Linux. The preview host is a Rust program built from id's GPL source
 (`qs-render`) and plays sound (`qs-sound`). `qs-engine` holds the shared engine pieces and the
 bridge client. It is an `apps` binary that runs as its own process beside the IDE.
 
-The engine's behaviour is pinned by its own specs under [`spec/engine/`](spec/engine/world.md),
-one per subsystem: [`physics.md`](spec/engine/physics.md) and [`move.md`](spec/engine/move.md)
-for simulation, [`world.md`](spec/engine/world.md) for linking and collision,
+The engine's behaviour is pinned by its own specs under [`spec/engine/`](spec/engine/world.md), one
+per subsystem: [`physics.md`](spec/engine/physics.md) and [`move.md`](spec/engine/move.md) for
+simulation, [`world.md`](spec/engine/world.md) for linking and collision,
 [`client.md`](spec/engine/client.md), [`input.md`](spec/engine/input.md),
 [`view.md`](spec/engine/view.md), [`sound.md`](spec/engine/sound.md),
 [`console.md`](spec/engine/console.md), [`menu.md`](spec/engine/menu.md),
-[`net.md`](spec/engine/net.md) and [`rerelease.md`](spec/engine/rerelease.md). Its server
-simulation is compared frame by frame with id's engine (built from the pinned source as a CI
-oracle), and its rendering and sound within stated tolerances; this is a separate suite from the
-VM differential above, since `qs-sim` models movement and collision that the VM oracle's mock
-engine deliberately leaves out.
+[`net.md`](spec/engine/net.md) and [`rerelease.md`](spec/engine/rerelease.md). Its server simulation
+is compared frame by frame with id's engine, which CI builds from the pinned source as an oracle.
+Its rendering and sound are compared within stated tolerances. This suite is separate from the VM
+differential above: `qs-sim` models movement and collision, which the VM oracle's mock engine
+deliberately leaves out.
 
-The map editor and its map compiler (post-MVP, Phases 5 to 7) belong to this side too: maps and
-code share one project, one semantic model and one play loop, so entity definitions are derived
-from the semantic core rather than hand-maintained FGD files (design doc, Map editor). Its
-renderer is the same `qs-render` built for the preview host, and its formats are specified in
+The map editor and its map compiler (post-MVP, Phases 5 to 7) belong to this side too. Maps and code
+share one project, one semantic model and one play loop. So entity definitions are derived from the
+semantic core, and nobody maintains FGD files by hand (design doc, Map editor). Its renderer is the
+same `qs-render` built for the preview host, and its formats are specified in
 [`spec/map.md`](spec/map.md) and [`spec/bsp.md`](spec/bsp.md).
 
 ## Process model
@@ -323,31 +335,32 @@ compiler and the semantic core, in-process. Two kinds of thing run as separate p
 ### The bridge protocol
 
 The bridge is this project's own design, shaped after the Debug Adapter Protocol (requests,
-responses and events, capabilities announced at initialization) carried the way LSP carries
-JSON-RPC 2.0 ([`spec/bridge-protocol.md`](spec/bridge-protocol.md)). Each message is a
-`Content-Length` header and a JSON-RPC 2.0 content part (BRIDGE-1); the client's first request is
-`initialize`, after which the host announces its version and a boolean capability per
-flagged command, so a host built without reload or debugging says so and the client disables
-those actions (BRIDGE-2).
+responses and events, capabilities announced at initialization) carried the way LSP carries JSON-RPC
+2.0 ([`spec/bridge-protocol.md`](spec/bridge-protocol.md)). Each message is a `Content-Length`
+header and a JSON-RPC 2.0 content part (BRIDGE-1). The client's first request is `initialize`. The
+host then announces its version and a boolean capability for each flagged command. So a host built
+without reload or debugging says so, and the client disables those actions (BRIDGE-2).
 
 Commands flow down and events flow up (BRIDGE-3, BRIDGE-4):
 
-- **Commands** the client sends: `reload` (load a new progs over the running map, migrating
-  state and listing what was cleared), `breakpoint/set` and `breakpoint/clear`, `step`
-  (`statement`, `in`, `over`, `out` or `frame`), `inspect` (an edict's fields, the named
-  globals, the call stack or the entity list), `evaluate` (the value of a QuakeC expression such
-  as `self.owner.health`), `console`, `pause` and `resume`, `field/set`, `pick` (the edict under
-  a window point), `entity/spawn`, `entity/remove`, `entity/edit`, `player/spawn_at`,
-  `screenshot` and `window/place`.
+- **Commands** the client sends: The commands are:
+  - `reload`: loads a new progs over the running map, migrates the state and lists what was cleared;
+  - `breakpoint/set` and `breakpoint/clear`;
+  - `step`: `statement`, `in`, `over`, `out` or `frame`;
+  - `inspect`: an edict's fields, the named globals, the call stack or the entity list;
+  - `evaluate`: the value of a QuakeC expression such as `self.owner.health`;
+  - `pick`: the edict under a window point;
+  - `console`, `pause`, `resume`, `field/set`, `entity/spawn`, `entity/remove`, `entity/edit`,
+    `player/spawn_at`, `screenshot` and `window/place`.
 - **Events** the host emits: `progs/loaded`, `map/loaded`, `edict/spawned`, `edict/changed`
   (once per edict per server frame), `edict/removed`, `qc/error`, `breakpoint/hit`,
   `console/line` and `state/changed` (paused or running, with the reason).
 
-Some commands need a paused host (`step`, `inspect stack`, `evaluate`); some are refused while a
-frame is stopped at a statement, because replaying the frame would drop their changes; and errors
-use JSON-RPC's codes plus the host's own range (`-32002` not paused, `-32005` unsupported,
-`-32008` stopped in frame). The schemas live in `spec/bridge-schema/`, one file per message, and
-a test holds the schemas, their examples and the prose to each other.
+Some commands need a paused host (`step`, `inspect stack`, `evaluate`). Some are refused while a
+frame is stopped at a statement, because replaying the frame would drop their changes. Errors use
+JSON-RPC's codes and the host's own range: `-32002` not paused, `-32005` unsupported, `-32008`
+stopped in frame. The schemas live in `spec/bridge-schema/`, one file per message, and a test holds
+the schemas, their examples and the prose to each other.
 
 ## The play loop: edit to live preview
 
@@ -359,32 +372,32 @@ The loop that joins the two sides, data and control flowing top to bottom and ev
 2. **Compile.** Saving runs a command on the registry (`qs-commands`) that feeds the semantic
    core's checked model to the compiler (`qc-codegen`). It produces a progs.dat and `.lno` line
    maps, reporting the same diagnostics you saw while typing.
-3. **Reload.** The command engine sends `reload` to the preview host over the bridge
-   (`qs-bridge`). The host loads the new progs over the running map and migrates globals and
-   fields by name and type where they still match. When a reload would drop state (new fields,
-   changed types, a removed function an entity points at), the UI lists what will reset and
-   offers a map restart instead, before you lose work (design doc, State honesty; BRIDGE-4.8
-   reports `migrated`, `lost` and `added` with a reason for each).
+3. **Reload.** The command engine sends `reload` to the preview host over the bridge (`qs-bridge`).
+   The host loads the new progs over the running map and migrates globals and fields by name and
+   type where they still match. A reload can drop state: new fields, changed types, or a removed
+   function that an entity points at. The UI then lists what will reset and offers a map restart
+   instead, before you lose work (design doc, State honesty). BRIDGE-4.8 reports `migrated`, `lost`
+   and `added`, with a reason for each.
 4. **See and inspect.** The host simulates (`qs-sim`) and renders (`qs-render`) the result and
    streams events back over the bridge: entities spawned and changed, console lines, QC errors
    and breakpoint hits. Clicking an entity in the game or the Entities outliner selects it
    everywhere, down to its spawn and think functions in the code. Pause freezes the world so
    you, or the agent, can inspect it.
 
-The agent drives the same loop through the same commands: it edits, compiles with `project.compile`,
-runs unit-level checks with `vm.run` in `qc-vm`, runs scripted scenarios against the headless
-preview host with `scenario.run`, and inspects live state with `engine.inspect`, then proposes a
-reviewable diff.
+The agent drives the same loop through the same commands. It edits, then compiles with
+`project.compile`. It runs unit-level checks with `vm.run` in `qc-vm`, and scripted scenarios
+against the headless preview host with `scenario.run`. It inspects live state with `engine.inspect`.
+Then it proposes a diff to review.
 
 ## Quality gates
 
 One command, `cargo xtask ci`, must pass before any merge (design doc, Quality, testing and
 release): `fmt`, `clippy` with panics denied, all tests, the `layers` check, license and
-asset-attribution checks, and the differential VM suite. Parser fuzzing must never crash the
-parser and must round-trip losslessly; UI snapshot tests render the app offscreen through its own
-harness; and headless quakec-engine integration tests run scripted scenarios in CI on all three
-OSes using open test assets, since id's data cannot be redistributed. Agent evals score a fixed
-set of modding tasks on compile success, test pass and reviewer acceptance.
+asset-attribution checks, and the differential VM suite. Parser fuzzing must never crash the parser,
+and must round-trip losslessly. UI snapshot tests render the app offscreen through its own harness.
+Headless quakec-engine integration tests run scripted scenarios in CI on all three OSes. They use
+open test assets, because id's data cannot be redistributed. Agent evals score a fixed set of
+modding tasks on compile success, test pass and reviewer acceptance.
 
 ## Where to go next
 

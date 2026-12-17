@@ -1,9 +1,12 @@
 # Trace vectors
 
 One trace for [`../../trace.md`](../../trace.md), in both forms, with every kind of record:
-a host run, a statement, an engine string, a nested run started by a builtin with its
-statements and exit, the builtin's `CALL` step after it, a runtime error, and a run that
-fails before its first statement with negative numbers in it.
+
+- a host run, a statement and an engine string;
+- a nested run started by a builtin, with its statements and exit, and the builtin's `CALL` step
+  after it;
+- a runtime error;
+- a run that fails before its first statement, with negative numbers in it.
 
 | File | Form |
 | --- | --- |
@@ -24,12 +27,12 @@ it gives back each file exactly (`crates/qc-trace/src/tests.rs`).
 
 ## How they were checked
 
-On 2026-10-16 both files were written by a C program built from `trace.md` alone, without
-reading `qc-trace`: it encodes words, uvars, svars, text and change sets as TRACE-5 says and
-prints the JSON as TRACE-6 says, for the header and the eleven records above. Built with
-Apple clang 21 (`cc -std=c11 -Wall -Wextra -O2`, no warnings), its binary output was
-byte-identical to the bytes of `sample.hex`, and its JSON output is `sample.jsonl` as committed. `qc-trace`'s
-encoder produces the same bytes from the same values. The program is not committed; the
-oracles' encoder ([`oracles/trace/trace.c`](../../../../oracles/trace/trace.c)), also written from
-`trace.md` alone, is checked on every oracle run: `cargo xtask oracles` decodes each trace it
-writes with `qc-trace` and requires encoding the result to give back the same bytes.
+On 2026-10-16 both files were written by a C program built from `trace.md` alone, without reading
+`qc-trace`. For the header and the eleven records above, the program encodes words, uvars, svars,
+text and change sets as TRACE-5 says, and prints the JSON as TRACE-6 says. Built with Apple clang 21
+(`cc -std=c11 -Wall -Wextra -O2`, no warnings), its binary output was byte-identical to the bytes of
+`sample.hex`, and its JSON output is `sample.jsonl` as committed. `qc-trace`'s encoder produces the
+same bytes from the same values. The program is not committed; the oracles' encoder
+([`oracles/trace/trace.c`](../../../../oracles/trace/trace.c)), also written from `trace.md` alone,
+is checked on every oracle run: `cargo xtask oracles` decodes each trace it writes with `qc-trace`
+and requires encoding the result to give back the same bytes.

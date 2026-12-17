@@ -3,12 +3,16 @@
 Prefix: `VM` (registered in [`README.md`](README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes how the engine executes a loaded `progs.dat`: the statement loop, every vanilla
-opcode, calls and returns, the parameter and return slots, the local stack, builtin dispatch,
-the runaway loop guard and what happens on an error, as implemented by `WinQuake/pr_exec.c`
-(`PR_ExecuteProgram`, `PR_EnterFunction`, `PR_LeaveFunction`, `PR_RunError`) with the
-structures of `WinQuake/pr_comp.h` and `WinQuake/progs.h`, in
-[id-Software/Quake](https://github.com/id-Software/Quake) at commit
+Describes how the engine executes a loaded `progs.dat`:
+
+- the statement loop and every vanilla opcode;
+- calls and returns, the parameter and return slots, and the local stack;
+- builtin dispatch;
+- the runaway loop guard and what happens on an error.
+
+It is as implemented by `WinQuake/pr_exec.c` (`PR_ExecuteProgram`, `PR_EnterFunction`,
+`PR_LeaveFunction`, `PR_RunError`) with the structures of `WinQuake/pr_comp.h` and
+`WinQuake/progs.h`, in [id-Software/Quake](https://github.com/id-Software/Quake) at commit
 `bf4ac424ce754894ac8f1dae6a3981954bc9852d`. Implemented by `qc-vm` (P1-10).
 
 The file format, opcode numbers and value encodings are in [`progs.md`](progs.md) (PROGS-7,
@@ -36,12 +40,16 @@ for VM-9.2 run on an x86 host. The test vectors were checked with exactly that b
 
 ### Behaviour
 
-- **VM-1.1** The VM state is the globals (PROGS-12), the edicts, a call stack of frames (each
-  the statement to return to and the function it belongs to), the call depth, a local stack
-  of `LIMIT_LOCALSTACK_SIZE` slots and the number of them in use, the current function, the
-  current statement and the argument count of the last call (`pr_argc`). All of it persists
-  from one `PR_ExecuteProgram` call to the next; only the runaway counter belongs to one call
-  (VM-2.3).
+- **VM-1.1** The VM state is:
+  - the globals (PROGS-12) and the edicts;
+  - a call stack of frames (each the statement to return to and the function it belongs to), and the
+    call depth;
+  - a local stack of `LIMIT_LOCALSTACK_SIZE` slots, and the number of them in use;
+  - the current function and the current statement;
+  - the argument count of the last call (`pr_argc`).
+
+  All of it persists from one `PR_ExecuteProgram` call to the next; only the runaway counter belongs
+  to one call (VM-2.3).
 - **VM-1.2** Execution reads the statements and functions tables and never writes them,
   except each function's `profile` counter (VM-3.1).
 - **VM-1.3** Each opcode uses its operands as VM-3.6 says. An operand used as a global slot
@@ -53,19 +61,19 @@ for VM-9.2 run on an x86 host. The test vectors were checked with exactly that b
   undefined in C. This spec fixes the answer: a statement that would read or write a global
   slot outside that range fails with a runtime error (VM-19.7) before it changes any global or
   field. It is a deliberate divergence; qcc never writes such an operand.
-- **VM-1.5** The two slots past the last global, `numglobals` and `numglobals + 1`, are in
-  id's engine whatever memory follows the loaded file: `PR_LoadProgs` points `pr_globals` into
-  it (`pr_global_struct = (globalvars_t *)((byte *)progs + progs->ofs_globals); pr_globals =
-  (float *)pr_global_struct;`), `COM_LoadFile` holds it in a hunk block of `len+1` bytes
-  (`Hunk_AllocName (len+1, base)`), rounded up to 16, and the next hunk block follows, so the
-  two words hold the file's trailing bytes, the block's padding or the next block, and a read
-  of them fails nothing while a write would change what follows. FTEQCC reads them: when a
-  function's `RETURN` operand is its last temporary, allocated as the last global, `OP_RETURN`
-  copies three words from it (VM-16.1), two of them past the globals. This spec fixes the
-  answer, a deliberate decision where id's C is undefined: every progs has those two slots,
-  zero, which a statement reads or writes without VM-1.4's error; no definition names them and
-  the globals a trace or snapshot reads stop before them. Source: `WinQuake/pr_edict.c`,
-  `PR_LoadProgs`; `WinQuake/common.c`, `COM_LoadFile`; `WinQuake/zone.c`, `Hunk_AllocName`.
+- **VM-1.5** The two slots past the last global, `numglobals` and `numglobals + 1`, are in id's
+  engine whatever memory follows the loaded file: `PR_LoadProgs` points `pr_globals` into it
+  (`pr_global_struct = (globalvars_t *)((byte *)progs + progs->ofs_globals); pr_globals = (float
+  *)pr_global_struct;`). `COM_LoadFile` holds it in a hunk block of `len+1` bytes (`Hunk_AllocName
+  (len+1, base)`), rounded up to 16, and the next hunk block follows. So the two words hold the
+  file's trailing bytes, the block's padding or the next block. A read of them fails nothing, while
+  a write would change what follows. FTEQCC reads them: when a function's `RETURN` operand is its
+  last temporary, allocated as the last global, `OP_RETURN` copies three words from it (VM-16.1),
+  two of them past the globals. This spec fixes the answer, a deliberate decision where id's C is
+  undefined. Every progs has those two slots, zero, which a statement reads or writes without
+  VM-1.4's error. No definition names them, and the globals a trace or snapshot reads stop before
+  them. Source: `WinQuake/pr_edict.c`, `PR_LoadProgs`; `WinQuake/common.c`, `COM_LoadFile`;
+  `WinQuake/zone.c`, `Hunk_AllocName`.
 
 ## VM-2 Starting a run
 
@@ -148,20 +156,22 @@ The engine runs QuakeC by calling `PR_ExecuteProgram` with a function index: `ma
 **Source:** `WinQuake/pr_exec.c`, `PR_ExecuteProgram`, `OP_ADD_F`, `OP_SUB_F`, `OP_MUL_F`,
 `OP_DIV_F`.
 
-`ADD_F`, `SUB_F`, `MUL_F` and `DIV_F` are C's `+`, `-`, `*` and `/` on two `float`s. id's
-shipped x86 build ran them on the x87 FPU at a higher internal precision, but for a single
-operation on two f32 values rounding that result to f32 gives the same bits as computing in
-f32, so the only arithmetic where the precision shows is `MUL_V` (VM-5.2).
+`ADD_F`, `SUB_F`, `MUL_F` and `DIV_F` are C's `+`, `-`, `*` and `/` on two `float`s. id's shipped
+x86 build ran them on the x87 FPU at a higher internal precision. But for a single operation on two
+f32 values rounding that result to f32 gives the same bits as computing in f32. So the only
+arithmetic where the precision shows is `MUL_V` (VM-5.2).
 
 ### Behaviour
 
 - **VM-4.1** `c = a + b`, `a - b`, `a * b` or `a / b` in IEEE 754 single precision with
   round-to-nearest-even, the result rounded to f32 once. Subnormal operands and results are
   kept, not flushed to zero, and signed zeros follow IEEE 754 (`-0 - +0` is `-0`).
-- **VM-4.2** No arithmetic opcode fails. Overflow gives an infinity; a non-zero finite value
-  divided by zero gives an infinity whose sign is the exclusive or of the operands' signs (so
-  `1 / -0` is `-inf`); `0 / 0`, `inf - inf`, `inf / inf` and `0 * inf` give a NaN; and any NaN
-  operand gives a NaN.
+- **VM-4.2** No arithmetic opcode fails. Four rules give the special results:
+  - Overflow gives an infinity.
+  - A non-zero finite value divided by zero gives an infinity whose sign is the exclusive or of the
+    operands' signs (so `1 / -0` is `-inf`).
+  - `0 / 0`, `inf - inf`, `inf / inf` and `0 * inf` give a NaN.
+  - Any NaN operand gives a NaN.
 - **VM-4.3** The sign and payload of a NaN that an operation produces are not specified: C
   leaves them to the CPU, and they differ between hosts (x86 produces 0xFFC00000 for `0 / 0`,
   ARM 0x7FC00000). An implementation may produce any NaN, and comparing a result with an
@@ -253,12 +263,11 @@ f32, so the only arithmetic where the precision shows is `MUL_V` (VM-5.2).
 - **VM-8.1** `NOT_F` writes `1.0` when the float `a` equals `0.0` (so for `+0` and `-0`) and
   `0.0` otherwise, including for a NaN.
 - **VM-8.2** `NOT_V` writes `1.0` when all three components of `a` equal `0.0`.
-- **VM-8.3** `NOT_S` writes `1.0` when the string value is 0 or names an empty string (its
-  first byte is NUL), and `0.0` otherwise. It resolves the value the same way `EQ_S` does
-  (VM-7.3): a table offset reads the string table, and a value outside the table reads the
-  engine-allocated string it names (PROGS-11.6, EDICT-13.1), so an engine-made string is
-  false only when its text is empty (EDICT-13.2); a value that is neither fails with a runtime
-  error (VM-19.7).
+- **VM-8.3** `NOT_S` writes `1.0` when the string value is 0 or names an empty string (its first
+  byte is NUL), and `0.0` otherwise. It resolves the value the same way `EQ_S` does (VM-7.3). A
+  table offset reads the string table, and a value outside the table reads the engine-allocated
+  string it names (PROGS-11.6, EDICT-13.1). So an engine-made string is false only when its text is
+  empty (EDICT-13.2). A value that is neither fails with a runtime error (VM-19.7).
 - **VM-8.4** `NOT_ENT` writes `1.0` when the entity value is 0, the world, and `0.0`
   otherwise. It compares the value only, without checking that it names an edict or whether
   that edict is free.
@@ -278,9 +287,8 @@ f32, so the only arithmetic where the precision shows is `MUL_V` (VM-5.2).
 ### Behaviour
 
 - **VM-9.1** `BITAND` and `BITOR` convert each float operand to a 32-bit signed integer by
-  truncation toward zero, take the two's complement AND or OR, and write the integer
-  converted back to float, rounded to nearest even, so a result above 2^24 can lose its low
-  bits.
+  truncation toward zero and take the two's complement AND or OR. They write the integer converted
+  back to float, rounded to nearest even. So a result above 2^24 can lose its low bits.
 - **VM-9.2** Converting a NaN, an infinity or a value whose truncation is outside -2^31 to
   2^31 - 1 is undefined in C. This spec fixes the result of the conversion as -2147483648
   (0x80000000), the value an x86 build produces: the "integer indefinite" result of SSE's
@@ -308,11 +316,10 @@ f32, so the only arithmetic where the precision shows is `MUL_V` (VM-5.2).
   that order. When `b` is `a+1` or `a+2` a later copy reads a slot already written, so
   `STORE_V 100 101` sets slots 101 to 103 to the old value of slot 100. This is the source
   order, fixed as in VM-5.1.
-- **VM-10.3** Every copy is bit-exact, including `-0.0` and every NaN pattern, signalling NaNs
-  among them. `STORE_V` copies through float assignments in C, which id's x87 build may have
-  done by loading and storing through the FPU, quietening a signalling NaN; this spec fixes
-  the bit-exact copy, which no QC arithmetic can tell apart because no arithmetic produces a
-  signalling NaN.
+- **VM-10.3** Every copy is bit-exact, including `-0.0` and every NaN pattern, signalling NaNs among
+  them. `STORE_V` copies through float assignments in C. id's x87 build may have done this by
+  loading and storing through the FPU, quietening a signalling NaN. This spec fixes the bit-exact
+  copy. No QC arithmetic can tell the two apart, because no arithmetic produces a signalling NaN.
 - **VM-10.4** In a store, `b` is the destination and `c` is unused, unlike the other opcodes,
   which write their result to `c`.
 
@@ -458,14 +465,16 @@ qcc compiles an assignment to an entity field, `e.f = x`, as `ADDRESS` followed 
 - **VM-16.1** `DONE` and `RETURN` are the same operation. They copy slots `a`, `a+1`, `a+2` to
   `OFS_RETURN` (slots 1, 2, 3), one slot at a time in that order. All three are copied, even
   for a function returning a float or nothing.
-- **VM-16.2** qcc ends every function with `DONE 0 0 0`, so falling off the end copies slot 0
-  to slot 1, then slot 1 (now slot 0's value) to slot 2, then slot 2 to slot 3: all three
-  return slots get slot 0's value, normally 0. A function that returns nothing therefore
-  clears the return slots.
-- **VM-16.3** After the copy, the current function's `locals` slots are restored from the top
-  of the local stack to `parm_start` up, the slots in use drop by `locals`, and the frame is
-  popped: the current function and statement become the ones the frame saved. The return
-  value is copied before the restore, so a function can return one of its own locals.
+- **VM-16.2** qcc ends every function with `DONE 0 0 0`. So falling off the end copies slot 0 to
+  slot 1, then slot 1 (now slot 0's value) to slot 2, then slot 2 to slot 3. All three return slots
+  get slot 0's value, normally 0. A function that returns nothing therefore clears the return slots.
+- **VM-16.3** After the copy:
+  - The current function's `locals` slots are restored from the top of the local stack to
+    `parm_start` up.
+  - The slots in use drop by `locals`.
+  - The frame is popped: the current function and statement become the ones the frame saved.
+
+  The return value is copied before the restore, so a function can return one of its own locals.
 - **VM-16.4** When the call depth is then back at the exit depth of the current run
   (VM-2.3), `PR_ExecuteProgram` returns to its caller. Otherwise execution continues with the
   statement after the call in the restored function.
@@ -488,8 +497,8 @@ start of the body. `FPS_20` is not defined anywhere in id's build, so the interv
   `nextthink` field to the global `time` plus 0.1, added in double precision:
   `(float)((double)time + 0.1)`, where 0.1 is the double nearest to 0.1, not the float.
 - **VM-17.2** It sets the entity's `frame` field to the float in `a` only when that float is not
-  equal to the current `frame` as VM-6.2 compares: when `a` is `-0.0` and `frame` is `+0.0`, or
-  the reverse, `frame` keeps its bits, and when `a` is a NaN `frame` becomes that NaN.
+  equal to the current `frame` as VM-6.2 compares. So when one of `a` and `frame` is `-0.0` and the
+  other is `+0.0`, `frame` keeps its bits. When `a` is a NaN, `frame` becomes that NaN.
 - **VM-17.3** It sets the entity's `think` field to the 32-bit pattern in `b`, a function index
   that is not checked.
 - **VM-17.4** `STATE` does not check for the world: with `self` 0 it writes the world's fields.
@@ -515,9 +524,9 @@ moving an entity (`builtins.md`). That run is nested inside the run that called 
 - **VM-18.1** A nested run shares the call stack, the call depth, the local stack and the
   globals with the outer run, and has its own runaway counter and exit depth (LIMIT-2.2,
   LIMIT-4.2).
-- **VM-18.2** When the nested run returns, the current function and statement are again the
-  outer function and its call statement, restored from the frame the nested entry pushed; the
-  builtin then returns and the outer run continues with the statement after the call.
+- **VM-18.2** When the nested run returns, the current function and statement are again the outer
+  function and its call statement, restored from the frame the nested entry pushed. The builtin then
+  returns and the outer run continues with the statement after the call.
 - **VM-18.3** A nested run clears the statement trace flag (VM-2.3), so tracing started before
   it is off after it.
 - **VM-18.4** An error in a nested run ends every run, not only the nested one (VM-19.2).
@@ -529,14 +538,13 @@ moving an entity (`builtins.md`). That run is nested inside the run that called 
 
 ### Behaviour
 
-- **VM-19.1** A runtime error from the VM (`stack overflow`,
-  `PR_ExecuteProgram: locals stack overflow`, `runaway loop error`, `NULL function`,
-  `Bad builtin call number`, `Bad opcode <op>`, `assignment to world entity`), like one from a
-  builtin, goes through `PR_RunError`. It prints the current statement (the last one VM-3.1
-  made current, so for `runaway loop error` the statement before the one that was not run),
-  then the call stack from the innermost function out as `<file> : <function>`, then the
-  message; it sets the call depth to 0 ("dump the stack so host_error can shutdown
-  functions") and calls `Host_Error ("Program error")`.
+- **VM-19.1** A runtime error from the VM (`stack overflow`, `PR_ExecuteProgram: locals stack
+  overflow`, `runaway loop error`, `NULL function`, `Bad builtin call number`, `Bad opcode <op>`,
+  `assignment to world entity`), like one from a builtin, goes through `PR_RunError`. It prints the
+  current statement (the last one VM-3.1 made current, so for `runaway loop error` the statement
+  before the one that was not run). It then prints the call stack from the innermost function out as
+  `<file> : <function>`, then the message. It sets the call depth to 0 ("dump the stack so
+  host_error can shutdown functions") and calls `Host_Error ("Program error")`.
 - **VM-19.2** `Host_Error` ("This shuts down both the client and server") never returns: no
   further statement of any run executes, at any level of nesting, and `PR_ExecuteProgram` does
   not return to its caller.
@@ -583,11 +591,11 @@ environment every vector runs in and how they were checked.
 
 Checked on 2026-10-16 by running the 128 vectors that have a defined answer in id's C through
 `PR_ExecuteProgram`, copied unchanged from `WinQuake/pr_exec.c` at the pinned commit with
-`pr_comp.h`, `progs.h` and `progdefs.q1`, in a local harness on x86-64 (GCC 14.4,
-`-O2 -fno-strict-aliasing -ffp-contract=off`): every vector matched. The same harness built
-for arm64 (Apple clang) matched every vector except the two for VM-9.2, as VM-9.2 says. The
-other 14 vectors pin the divergences of VM-19.7 and expect only an error. CI now runs the
-128 through the VM oracle (`cargo xtask oracles`, see the vectors' README).
+`pr_comp.h`, `progs.h` and `progdefs.q1`. The local harness ran on x86-64 (GCC 14.4, `-O2
+-fno-strict-aliasing -ffp-contract=off`). Every vector matched. The same harness built for arm64
+(Apple clang) matched every vector except the two for VM-9.2, as VM-9.2 says. The other 14 vectors
+pin the divergences of VM-19.7 and expect only an error. CI now runs the 128 through the VM oracle
+(`cargo xtask oracles`, see the vectors' README).
 
 | Group | File | Statements |
 | --- | --- | --- |

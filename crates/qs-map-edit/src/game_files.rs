@@ -179,10 +179,10 @@ pub(super) struct MapGameFiles;
 impl<C: HasMap + 'static> Command<C> for MapGameFiles {
     const ID: &'static str = MAP_GAME_FILES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Lists the levels, models and sounds, or those of one kind, \
-        of the project's folder and the game's search path, each by the name the engine is given (a level as map takes \
-        it, a model by its path, a sound by its path under sound/) and where it is; the \
-        project's takes the game's place for a name both have.";
+    const SUMMARY: &'static str = "Lists the levels, models and sounds, or those of one kind, of \
+        the project's folder and the game's search path. Each has where it is and the name the \
+        engine is given: a level as map takes it, a model by its path, a sound by its path under \
+        sound/. The project's takes the game's place for a name both have.";
     type Params = GameFilesParams;
     type Output = Vec<GameFile>;
     type Error = MapEditError;

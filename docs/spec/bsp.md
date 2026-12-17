@@ -79,12 +79,12 @@ from the first four bytes (SPR-1): a file that is neither `IDPO` nor `IDSP` goes
   that is not a sprite or an alias model is checked as a BSP.
 - **BSP-1.3** Lump `n` is the `filelen` bytes at `fileofs`. Lumps may appear in the file in
   any order and need not be adjacent; the bytes between and after them are ignored.
-- **BSP-1.4** Each lump of fixed-size elements (planes, vertexes, nodes, texinfo, faces,
-  clipnodes, leafs, marksurfaces, edges, surfedges and models) must have a `filelen` that is a
-  whole multiple of its element size; otherwise loading fails with the error
-  `MOD_LoadBmodel: funny lump size in <name>` (fatal in id's engine). The element count is
-  `filelen` divided by the element size, and an empty lump has none. The entities,
-  textures, visibility and lighting lumps have no such check.
+- **BSP-1.4** Each lump of fixed-size elements must have a `filelen` that is a whole multiple of its
+  element size. Otherwise loading fails with the error `MOD_LoadBmodel: funny lump size in <name>`
+  (fatal in id's engine). Those lumps are the planes, vertexes, nodes, texinfo, faces, clipnodes,
+  leafs, marksurfaces, edges, surfedges and models. The element count is `filelen` divided by the
+  element size, and an empty lump has none. The entities, textures, visibility and lighting lumps
+  have no such check.
 - **BSP-1.5** id's loader reads the lumps in this order, so of two faults the one in the
   earlier lump is reported: vertexes, edges, surfedges, textures, lighting, planes, texinfo,
   faces, marksurfaces, visibility, leafs, nodes, clipnodes, entities, models.
@@ -95,14 +95,13 @@ from the first four bytes (SPR-1): a file that is neither `IDPO` nor `IDSP` goes
 - **BSP-1.7** **Withdrawn** 2026-10-16: it made every visibility offset name a byte of the
   lump, but `qbsp` gives leaf 0 the offset 0 even when the visibility lump is empty, which
   id's loader never reads; replaced by BSP-1.8 and BSP-6.6.
-- **BSP-1.8** An index stored in one lump that refers to another (a plane, texinfo, edge,
-  surfedge, face, node, leaf, clipnode or vertex number, or an offset into the visibility or
-  lighting lump) must name an element that exists; one that does not fails to load, except
-  for the visibility offsets of BSP-6.6. An index is checked where the loader uses it: an
-  edge's vertices and a surfedge's edge when a face uses them, and a model's first node or
-  clipnode for hulls 0 to 2, since hull 3 is not used (BSP-11.3). id's code checks only the
-  cases BSP-8.3 and BSP-13.2 name and uses every other index unchecked, which is undefined;
-  this spec fixes the answer as an error.
+- **BSP-1.8** An index stored in one lump that refers to another must name an element that exists.
+  It is a plane, texinfo, edge, surfedge, face, node, leaf, clipnode or vertex number, or an offset
+  into the visibility or lighting lump. One that does not fails to load, except for the visibility
+  offsets of BSP-6.6. An index is checked where the loader uses it: an edge's vertices and a
+  surfedge's edge when a face uses them, and a model's first node or clipnode for hulls 0 to 2,
+  since hull 3 is not used (BSP-11.3). id's code checks only the cases BSP-8.3 and BSP-13.2 name and
+  uses every other index unchecked, which is undefined; this spec fixes the answer as an error.
 
 ### Constants
 
@@ -209,18 +208,20 @@ names (MAP-6.3). Each texture is the same `miptex_t` a WAD2 texture lump holds (
   load, as does an offset other than -1 that points outside the lump (BSP-1.8).
 - **BSP-4.7** A texture whose name starts with `sky` (compared exactly, case included) is a
   sky: the loader hands it to the renderer's `R_InitSky`.
-- **BSP-4.8** A texture whose name starts with `+` is a frame of an animation. The second
-  character, upper-cased if it is a letter, is `0` to `9` for frame 0 to 9 of the primary
-  animation, or `A` to `J` for frame 0 to 9 of the alternate animation; anything else fails
-  with the error `Bad animating texture <name>` (fatal in id's engine). Frames belong to the
-  same animation when their names match from the third character on, case included.
-- **BSP-4.9** An animation of `n` primary frames needs every frame from 0 to `n - 1`, where
-  `n` is one more than the highest frame present, and likewise for the alternate frames; a
-  gap fails with the error `Missing frame <i> of <name>`, where `<name>` is the first texture
-  of that animation in lump order (fatal in id's engine). Each frame's next frame is the
-  following one, wrapping to frame 0; each frame lasts `ANIM_CYCLE` (2) units of the
-  animation's total of `2 * n`. When an animation has both kinds, every primary frame's
-  alternate is alternate frame 0 and every alternate frame's alternate is primary frame 0.
+- **BSP-4.8** A texture whose name starts with `+` is a frame of an animation. The second character,
+  upper-cased if it is a letter, is one of:
+  - `0` to `9` for frame 0 to 9 of the primary animation;
+  - `A` to `J` for frame 0 to 9 of the alternate animation.
+
+  Anything else fails with the error `Bad animating texture <name>` (fatal in id's engine). Frames
+  belong to the same animation when their names match from the third character on, case included.
+- **BSP-4.9** An animation of `n` primary frames needs every frame from 0 to `n - 1`, where `n` is
+  one more than the highest frame present. The same holds for the alternate frames. A gap fails with
+  the error `Missing frame <i> of <name>`, where `<name>` is the first texture of that animation in
+  lump order (fatal in id's engine). Each frame's next frame is the following one, wrapping to frame
+  0; each frame lasts `ANIM_CYCLE` (2) units of the animation's total of `2 * n`. When an animation
+  has both kinds, every primary frame's alternate is alternate frame 0 and every alternate frame's
+  alternate is primary frame 0.
 - **BSP-4.10** When two textures claim the same frame of one animation, the later one in
   lump order takes the frame and the earlier one is not part of the cycle.
 
@@ -280,19 +281,18 @@ when one of the entity's leaves is in the set of the client's leaf.
   `visofs` but -1 into an empty lump fails to load (BSP-1.8). `qbsp`'s `BeginBSPFile` sets
   only leaf 0's `contents` in its zeroed leaf array, so leaf 0's `visofs` is 0, also in a
   BSP that `vis` has not processed.
-- **BSP-6.7** A row's width follows model 0's `visleafs` alone, not the number of leaves the
-  file holds: id's `Mod_DecompressVis` has `row = (model->numleafs+7)>>3;` and
-  `Mod_LoadBrushModel` sets `mod->numleafs = bm->visleafs;`, and QS does the same, growing its
-  buffer to the row (`mod_decompressed = (byte *) realloc (mod_decompressed,
-  mod_decompressed_capacity);`). So a file of a few hundred bytes can make every row, and the
-  all-visible row of BSP-6.4 that reads no input, as wide as `visleafs` says. `visleafs` is a
-  signed 32-bit count, so a row is at most `BSP_MAX_VIS_ROW` bytes, the bound on what one
-  leaf's set costs; id's `numleafs+7` overflows `int` for the seven largest counts, which is
-  undefined in C, and this spec fixes the answer as `BSP_MAX_VIS_ROW`. A `visleafs` of -7 to
-  -1 gives a row of 0 bytes; one of -8 or less makes `row` negative, for which id's
-  all-visible loop `while (row)` does not end, and this spec fixes the answer as a row of 0
-  bytes too. id's buffer holds `MAX_MAP_LEAFS/8` bytes, so in id's code a row
-  wider than that is undefined (BSP-20.18); this spec follows QS for every loader.
+- **BSP-6.7** A row's width follows model 0's `visleafs` alone, not the number of leaves the file
+  holds: id's `Mod_DecompressVis` has `row = (model->numleafs+7)>>3;` and `Mod_LoadBrushModel` sets
+  `mod->numleafs = bm->visleafs;`, and QS does the same, growing its buffer to the row
+  (`mod_decompressed = (byte *) realloc (mod_decompressed, mod_decompressed_capacity);`). So a file
+  of a few hundred bytes can make every row, and the all-visible row of BSP-6.4 that reads no input,
+  as wide as `visleafs` says. `visleafs` is a signed 32-bit count, so a row is at most
+  `BSP_MAX_VIS_ROW` bytes, the bound on what one leaf's set costs. id's `numleafs+7` overflows `int`
+  for the seven largest counts, which is undefined in C. This spec fixes the answer as
+  `BSP_MAX_VIS_ROW`. A `visleafs` of -7 to -1 gives a row of 0 bytes. One of -8 or less makes `row`
+  negative, for which id's all-visible loop `while (row)` does not end. This spec fixes the answer
+  as a row of 0 bytes too. id's buffer holds `MAX_MAP_LEAFS/8` bytes, so in id's code a row wider
+  than that is undefined (BSP-20.18); this spec follows QS for every loader.
 
 ### Constants
 
@@ -411,10 +411,10 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `bad-miptex` (BSP-8.3), `missing-te
   the plane's front when `side` is 0 and its back for any other value.
 - **BSP-9.2** The face's vertices are the `numedges` surfedges from `firstedge` (BSP-14.2),
   in order.
-- **BSP-9.3** **Withdrawn** 2026-10-16: it said the texture coordinates are computed in
-  single precision, but id's original x86 builds compute them on the x87 with exact products
-  and one rounding to single precision, which gives 247 faces of LibreQuake's maps another
-  `texturemins` or extent; replaced by BSP-9.10, BSP-9.11 and BSP-9.12.
+- **BSP-9.3** **Withdrawn** 2026-10-16: it said the texture coordinates are computed in single
+  precision. id's original x86 builds compute them on the x87 with exact products and one rounding
+  to single precision, which gives 247 faces of LibreQuake's maps another `texturemins` or extent.
+  Replaced by BSP-9.10, BSP-9.11 and BSP-9.12.
 - **BSP-9.4** When the texinfo's flags (after BSP-8.4) do not have `TEX_SPECIAL`, an extent
   over 256 fails with the error `Bad surface extents` (fatal in id's engine); 256 loads.
 - **BSP-9.5** A face whose texture name starts with `sky` is drawn as sky; one whose name
@@ -429,67 +429,62 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `bad-miptex` (BSP-8.3), `missing-te
   another from `lightofs`.
 - **BSP-9.8** `planenum`, `numedges` and `texinfo` are signed 16-bit and `firstedge` signed
   32-bit; a negative value, or one that names no element, fails to load (BSP-1.8).
-- **BSP-9.9** **Withdrawn** 2026-10-16: it said the products and the difference that follow
-  the conversion wrap as 32-bit x86 integers and that such a face fails BSP-9.4 unless its
-  texinfo has `TEX_SPECIAL`, but id's loader stores `texturemins` and `extents` in 16-bit
-  fields and checks the stored value, so an extent of 65536 + 16 loads, and a face whose
-  bounds both convert to the indefinite value has extent 0 and loads; replaced by BSP-9.13
-  and BSP-9.14.
+- **BSP-9.9** **Withdrawn** 2026-10-16: it said the products and the difference that follow the
+  conversion wrap as 32-bit x86 integers and that such a face fails BSP-9.4 unless its texinfo has
+  `TEX_SPECIAL`. id's loader stores `texturemins` and `extents` in 16-bit fields and checks the
+  stored value. So an extent of 65536 + 16 loads, and a face whose bounds both convert to the
+  indefinite value has extent 0 and loads. Replaced by BSP-9.13 and BSP-9.14.
 - **BSP-9.10** The face's texture extents are computed from its vertices' texture
   coordinates (BSP-8.1, BSP-9.11). For each axis the running minimum starts at 999999 and the
   maximum at -99999, and each vertex's coordinate in turn may replace them (BSP-9.12); then
   `bmin = floor(min / 16)` and `bmax = ceil(max / 16)`, `texturemins = bmin * 16` and
   `extents = (bmax - bmin) * 16`.
-- **BSP-9.11** A vertex `(x, y, z)`'s texture coordinate on an axis `(s0, s1, s2, offset)`
-  is computed as id's x86 builds of WinQuake and GLQuake compute it: the three products, each
-  exact, are added in the order `((x * s0 + z * s2) + y * s1) + offset`, each sum rounded to
-  53 bits (double precision, round to nearest even), and the result is rounded once to single
-  precision. It is not single-precision arithmetic, and the order is not C's. Once WinQuake
-  has drawn a frame it adds at 64 bits instead, and id's DOS and Linux builds add in C's
-  order (see the evidence below); these answers differ only when a sum lies so close to a
-  midpoint of two singles that the order or the precision of the additions decides how it
-  rounds (vectors `x87-order` and `x87-pc64`), which no face of LibreQuake's maps does. This
-  spec takes 53 bits, the precision GLQuake always uses.
-- **BSP-9.12** A coordinate replaces the running minimum unless it is greater than or equal
-  to it, and the running maximum unless the maximum is greater than or equal to it, as
-  WinQuake's and GLQuake's x86 code compares: a NaN coordinate replaces both, and the next
-  coordinate replaces a NaN minimum or maximum. A bound that is still NaN after the last
-  vertex gives the integer indefinite value of BSP-9.13.
+- **BSP-9.11** A vertex `(x, y, z)`'s texture coordinate on an axis `(s0, s1, s2, offset)` is
+  computed as id's x86 builds of WinQuake and GLQuake compute it. The three products, each exact,
+  are added in the order `((x * s0 + z * s2) + y * s1) + offset`. Each sum is rounded to 53 bits
+  (double precision, round to nearest even), and the result is rounded once to single precision. It
+  is not single-precision arithmetic, and the order is not C's. Once WinQuake has drawn a frame it
+  adds at 64 bits instead, and id's DOS and Linux builds add in C's order (see the evidence below).
+  These answers differ only when a sum lies so close to a midpoint of two singles that the order or
+  the precision of the additions decides how it rounds (vectors `x87-order` and `x87-pc64`). No face
+  of LibreQuake's maps does. This spec takes 53 bits, the precision GLQuake always uses.
+- **BSP-9.12** A coordinate replaces the running minimum unless it is greater than or equal to it.
+  It replaces the running maximum unless the maximum is greater than or equal to it. WinQuake's and
+  GLQuake's x86 code compares so. A NaN coordinate replaces both, and the next coordinate replaces a
+  NaN minimum or maximum. A bound that is still NaN after the last vertex gives the integer
+  indefinite value of BSP-9.13.
 - **BSP-9.13** `CalcSurfaceExtents` stores `floor(min / 16)` and `ceil(max / 16)` in `int`
   variables, which is undefined in C when the value is NaN or outside the `int` range. This
   spec takes the answer of the original x86 build, whose conversion gives the integer
   indefinite value 0x80000000 (-2147483648) there; BSP-9.14 then keeps the low 16 bits of
   what BSP-9.10 computes from it.
-- **BSP-9.14** `texturemins` and `extents` are `short` fields of `msurface_t`
-  (`WinQuake/model.h` and `WinQuake/gl_model.h`: `short texturemins[2];` and
-  `short extents[2];`), so `CalcSurfaceExtents` stores the low 16 bits of each value
-  BSP-9.10 computes, read as a signed two's-complement value: a value from -32768 to 32767
-  is kept, an extent of 65552 is stored as 16 and one of 32784 as -32752, and a
-  `texturemins` of 32768 as -32768. The check of BSP-9.4 and the lightmap size of BSP-9.7
-  use the stored value, so a stored extent of 256 or less, negative ones included, passes
-  BSP-9.4. The conversion to `short` is implementation-defined in C; this spec takes the
-  answer of id's x86 builds, which compute, store and compare the 16-bit value (see the
+- **BSP-9.14** `texturemins` and `extents` are `short` fields of `msurface_t` (`WinQuake/model.h`
+  and `WinQuake/gl_model.h`: `short texturemins[2];` and `short extents[2];`). So
+  `CalcSurfaceExtents` stores the low 16 bits of each value BSP-9.10 computes, read as a signed
+  two's-complement value. A value from -32768 to 32767 is kept. An extent of 65552 is stored as 16
+  and one of 32784 as -32752, and a `texturemins` of 32768 as -32768. The check of BSP-9.4 and the
+  lightmap size of BSP-9.7 use the stored value, so a stored extent of 256 or less, negative ones
+  included, passes BSP-9.4. The conversion to `short` is implementation-defined in C; this spec
+  takes the answer of id's x86 builds, which compute, store and compare the 16-bit value (see the
   evidence below).
 - **BSP-9.15** **Withdrawn** 2026-10-16: it said `crates/qs-bsp` has no default loader, but
   ADR-0012 made the FitzQuake lineage's the default; replaced by BSP-9.17.
-- **BSP-9.16** A face whose stored extent (BSP-9.14) is negative on either axis has no
-  lightmap: this spec gives it 0 by 0 samples, so it has no samples and BSP-10.2 requires only
-  that its `lightofs` is -1 or at most the size of the lighting lump. BSP-9.7 would give that
-  axis `(extent >> 4) + 1` samples, 0 or fewer (id's x86 builds shift the `short`
-  arithmetically), and neither of id's renderers draws light from the face's samples:
-  WinQuake stops with `D_SCAlloc: bad cache width` or `D_SCAlloc: bad cache size` the first
-  time it caches the face to draw it, before it reads a sample; GLQuake stops with
-  `AllocBlock: full` when a map starts if `smax` is below 0 and `tmax` above 0, and otherwise
-  stores none of the face's samples in its lightmap texture; and neither lights a model from
-  the face. id's loaders load the face (BSP-9.14); what each renderer does is in the
-  evidence below.
-- **BSP-9.17** GLQuake's `CalcSurfaceExtents` (`WinQuake/gl_model.c`) checks
-  `s->extents[i] > 512 /* 256 */` where WinQuake's checks `s->extents[i] > 256` (BSP-9.4):
-  when the texinfo's flags do not have `TEX_SPECIAL`, a stored extent (BSP-9.14) over 512
-  fails with `Bad surface extents` and 512 loads, so a face with an extent from 272 to 512
-  loads in GLQuake and fails in WinQuake. `crates/qs-bsp` applies the limit of the loader its
-  caller names: 256 for `BspLoader::WinQuake`, 512 for `BspLoader::GlQuake`, and 2000 for
-  `BspLoader::FitzQuake`, the default (BSP-20.10).
+- **BSP-9.16** A face whose stored extent (BSP-9.14) is negative on either axis has no lightmap.
+  This spec gives it 0 by 0 samples. So it has no samples, and BSP-10.2 requires only that its
+  `lightofs` is -1 or at most the size of the lighting lump. BSP-9.7 would give that axis `(extent
+  >> 4) + 1` samples, 0 or fewer (id's x86 builds shift the `short` arithmetically), and neither of
+  id's renderers draws light from the face's samples: WinQuake stops with `D_SCAlloc: bad cache
+  width` or `D_SCAlloc: bad cache size` the first time it caches the face to draw it, before it
+  reads a sample. GLQuake stops with `AllocBlock: full` when a map starts if `smax` is below 0 and
+  `tmax` above 0. Otherwise it stores none of the face's samples in its lightmap texture. Neither
+  lights a model from the face. id's loaders load the face (BSP-9.14); what each renderer does is in
+  the evidence below.
+- **BSP-9.17** GLQuake's `CalcSurfaceExtents` (`WinQuake/gl_model.c`) checks `s->extents[i] > 512 /*
+  256 */` where WinQuake's checks `s->extents[i] > 256` (BSP-9.4). So when the texinfo's flags do
+  not have `TEX_SPECIAL`, a stored extent (BSP-9.14) over 512 fails with `Bad surface extents` and
+  512 loads. A face with an extent from 272 to 512 loads in GLQuake and fails in WinQuake.
+  `crates/qs-bsp` applies the limit of the loader its caller names: 256 for `BspLoader::WinQuake`,
+  512 for `BspLoader::GlQuake`, and 2000 for `BspLoader::FitzQuake`, the default (BSP-20.10).
 
 ### Evidence for BSP-9.11 and BSP-9.12
 
@@ -537,39 +532,38 @@ testb  $0x1, %ah       ; C0: maxs[j] less than val, or unordered
   at 53 or 64 bits. `floor` and `ceil` are given `mins` and `maxs` reloaded from memory,
   already single.
 - **53 bits.** Both executables' C run-time start-up calls `_controlfp(0x10000, 0x30000)`
-  (`WINQUAKE.EXE` from `0x458bef`, reached through the floating-point initialisation pointer
-  that `0x459260` calls; `GLQUAKE.EXE` from `0x43a6af`), which is `_PC_53` under the mask
-  `_MCW_PC` in the table of Microsoft's
-  [`_control87`, `_controlfp`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/control87-controlfp-control87-2)
-  ("`_PC_53` (53 bits)" 0x00010000, "`_MCW_PC` (Precision control)" 0x00030000). In the
-  Windows builds' source, `fldcw` appears only in `WinQuake/sys_wina.s` and in the software
-  renderer's `r_drawa.s` and `d_polysa.s` (`sys_dosa.s` is DOS's). `Sys_SetFPCW` computes
-  `full_cw` ("round mode, 64-bit precision") and `single_cw` ("chop mode, single precision")
-  without loading either; `Sys_PushFPCW_SetHigh` and `Sys_PopFPCW` put back what they found;
-  and the only callers of `Sys_LowFPPrecision` and `Sys_HighFPPrecision` are in the software
-  renderer's `R_RenderView` (`WinQuake/r_main.c`), which loads `single_cw` before it draws
-  and `full_cw` after. GLQuake's renderer (`WinQuake/gl_rmain.c`) calls neither, so GLQuake
-  loads every map at 53 bits (unless an OpenGL driver changes the control word, which is
-  outside id's code); WinQuake loads at 53 bits until it has drawn its first frame
-  and at 64 bits after. The start-up precision of the DOS and Linux builds was not checked.
+  (`WINQUAKE.EXE` from `0x458bef`, reached through the floating-point initialisation pointer that
+  `0x459260` calls; `GLQUAKE.EXE` from `0x43a6af`). That is `_PC_53` under the mask `_MCW_PC` in the
+  table of Microsoft's [`_control87`,
+  `_controlfp`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/control87-controlfp-control87-2)
+  ("`_PC_53` (53 bits)" 0x00010000, "`_MCW_PC` (Precision control)" 0x00030000). In the Windows
+  builds' source, `fldcw` appears only in `WinQuake/sys_wina.s` and in the software renderer's
+  `r_drawa.s` and `d_polysa.s` (`sys_dosa.s` is DOS's). `Sys_SetFPCW` computes `full_cw` ("round
+  mode, 64-bit precision") and `single_cw` ("chop mode, single precision") without loading either.
+  `Sys_PushFPCW_SetHigh` and `Sys_PopFPCW` put back what they found. The only callers of
+  `Sys_LowFPPrecision` and `Sys_HighFPPrecision` are in the software renderer's `R_RenderView`
+  (`WinQuake/r_main.c`), which loads `single_cw` before it draws and `full_cw` after. GLQuake's
+  renderer (`WinQuake/gl_rmain.c`) calls neither. So GLQuake loads every map at 53 bits (unless an
+  OpenGL driver changes the control word, which is outside id's code). WinQuake loads at 53 bits
+  until it has drawn its first frame and at 64 bits after. The start-up precision of the DOS and
+  Linux builds was not checked.
 - **The order.** Visual C++ adds `x * s0 + z * s2` first; the gcc builds add in C's order
   (`quake.x11` from `0x8066a71`, `quake.exe` from `0x1be78`).
 - **The comparisons.** `fcom` sets C0 when the first operand is less than the second or the
   two are unordered, and Visual C++ tests C0 alone, so a NaN replaces the bound (BSP-9.12).
   The gcc builds test C3, C2 and C0 together and follow C, where a NaN replaces nothing.
 
-**Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` (`WinQuake/model.c` from the pinned
-commit, in the harness the vectors' README describes) was built with gcc 14.4 for x86-64 and
-run in an emulated `linux/amd64` container on Apple silicon, with `val` computed by the
-instruction sequences above in inline x87 assembly under control word 0x027F (53 bits) or
-0x037F (64 bits), and with C's or Visual C++'s comparisons. A probe first showed that the
-emulated x87 honours the precision field: `(1 + 2^-60) - 1` gives 2^-60 at 64 bits and 0 at
-53 and 24 bits, and `1 / 3` at 24 bits differs from the double. Over the 23 BSPs of
-LibreQuake's `lite` release, WinQuake's and the gcc builds' sequences at 53 and at 64 bits
-give every coordinate the same value; single precision gives 8,585 coordinate evaluations
-another value and 247 faces of ten maps another `texturemins` or extent. `crates/qs-bsp`
-printed every face as the WinQuake sequence at 53 bits with its comparisons did, on all 23
-maps and the three vectors `x87-order`, `x87-pc64` and `nan-vertex`.
+**Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` was built with gcc 14.4 for x86-64 and run in
+an emulated `linux/amd64` container on Apple silicon. The source is `WinQuake/model.c` from the
+pinned commit, in the harness the vectors' README describes. `val` was computed by the instruction
+sequences above in inline x87 assembly under control word 0x027F (53 bits) or 0x037F (64 bits), and
+with C's or Visual C++'s comparisons. A probe first showed that the emulated x87 honours the
+precision field: `(1 + 2^-60) - 1` gives 2^-60 at 64 bits and 0 at 53 and 24 bits, and `1 / 3` at 24
+bits differs from the double. Over the 23 BSPs of LibreQuake's `lite` release, WinQuake's and the
+gcc builds' sequences at 53 and at 64 bits give every coordinate the same value. Single precision
+gives 8,585 coordinate evaluations another value, and 247 faces of ten maps another `texturemins` or
+extent. `crates/qs-bsp` printed every face as the WinQuake sequence at 53 bits with its comparisons
+did, on all 23 maps and the three vectors `x87-order`, `x87-pc64` and `nan-vertex`.
 
 ### Evidence for BSP-9.14
 
@@ -609,14 +603,13 @@ jle    ...                   ; signed: not greater, no error
 difference do not depend on the bits above them, so computing in 32 bits and keeping the low
 16 bits, as BSP-9.10 and BSP-9.14 state it, gives the same values.
 
-**Checked:** on 2026-10-16 the vectors `extents-65552`, `extents-32784` and
-`texturemins-32768` were loaded by id's `Mod_LoadBrushModel`, in `WinQuake/model.c` copied
-unchanged from the pinned commit and built for arm64 with Apple clang and for x86-64 with gcc
-14.4 (in an emulated `linux/amd64` container), in the harness the vectors' README describes;
-both builds gave the results the README records. The same x86-64 build, given the base with
-the s axis offset -1e30 and `lightofs` -1, failed with `Bad surface extents`, and with
-texinfo flags 1 loaded with `texturemins` 0 0 and extents 31088 64 (BSP-9.13: the minimum's
-indefinite value, and a maximum still -99999).
+**Checked:** on 2026-10-16 the vectors `extents-65552`, `extents-32784` and `texturemins-32768` were
+loaded by id's `Mod_LoadBrushModel`. `WinQuake/model.c` was copied unchanged from the pinned commit,
+in the harness the vectors' README describes. It was built for arm64 with Apple clang and for x86-64
+with gcc 14.4 (in an emulated `linux/amd64` container). Both builds gave the results the README
+records. The same x86-64 build was given the base with the s axis offset -1e30 and `lightofs` -1. It
+failed with `Bad surface extents`. With texinfo flags 1 it loaded with `texturemins` 0 0 and extents
+31088 64 (BSP-9.13: the minimum's indefinite value, and a maximum still -99999).
 
 ### Evidence for BSP-9.17
 
@@ -641,25 +634,25 @@ than its 324 for a face of more than 324 samples, such as one of 512 by 512 texe
 samples): the load succeeds and the drawing runs past the array. This section describes the
 load only.
 
-**Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` in `WinQuake/gl_model.c`, copied
-unchanged from the pinned commit with `gl_model.h`, `bspfile.h`, `modelgen.h` and
-`spritegn.h`, was built in the harness the vectors' README describes, with the GL calls it
-makes (`GL_LoadTexture`, `GL_SubdivideSurface`, `Cvar_RegisterVariable`) stubbed, for arm64
-with Apple clang and for x86-64 with gcc 14.4 in an emulated `linux/amd64` container, beside
-the WinQuake build of `WinQuake/model.c`. Both builds of each loader gave the results the
-README records for `extents-256`, `extents-272`, `extents-272-special`, `extents-512`,
-`extents-528` and `extents-528-special`.
+**Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` in `WinQuake/gl_model.c` was built in the
+harness the vectors' README describes, beside the WinQuake build of `WinQuake/model.c`. It was
+copied unchanged from the pinned commit with `gl_model.h`, `bspfile.h`, `modelgen.h` and
+`spritegn.h`. The GL calls it makes (`GL_LoadTexture`, `GL_SubdivideSurface`,
+`Cvar_RegisterVariable`) were stubbed. It was built for arm64 with Apple clang and for x86-64 with
+gcc 14.4 in an emulated `linux/amd64` container. Both builds of each loader gave the results the
+README records for `extents-256`, `extents-272`, `extents-272-special`, `extents-512`, `extents-528`
+and `extents-528-special`.
 
 ### Evidence for BSP-9.16
 
 The functions that build a face's lightmap compute its size from the stored extents as
-`CalcSurfaceExtents` leaves them, without a check: `smax = (surf->extents[0]>>4)+1;`
-and `tmax = (surf->extents[1]>>4)+1;` in `R_BuildLightMap` (`WinQuake/r_surf.c` and
-`WinQuake/gl_rsurf.c`) and `GL_CreateSurfaceLightmap`. Shifting a negative value right is
-implementation-defined in C; `GLQUAKE.EXE` (the executable in the table under "Evidence for
-BSP-9.11 and BSP-9.12") shifts arithmetically, `sarw $0x4, %ax` then `movswl` and `incl`, in
-`GL_CreateSurfaceLightmap` from `0x418c1e` and in `R_BuildLightMap` from `0x417539`, so an
-extent of -32752 gives `smax` -2046, -16 gives 0 and -32 gives -1.
+`CalcSurfaceExtents` leaves them, without a check: `smax = (surf->extents[0]>>4)+1;` and `tmax =
+(surf->extents[1]>>4)+1;` in `R_BuildLightMap` (`WinQuake/r_surf.c` and `WinQuake/gl_rsurf.c`) and
+`GL_CreateSurfaceLightmap`. Shifting a negative value right is implementation-defined in C.
+`GLQUAKE.EXE` (the executable in the table under "Evidence for BSP-9.11 and BSP-9.12") shifts
+arithmetically, `sarw $0x4, %ax` then `movswl` and `incl`. It does so in `GL_CreateSurfaceLightmap`
+from `0x418c1e` and in `R_BuildLightMap` from `0x417539`. So an extent of -32752 gives `smax` -2046,
+-16 gives 0 and -32 gives -1.
 
 **WinQuake.** The software renderer reads a face's samples only to draw it, through
 `D_CacheSurface` (`WinQuake/d_surf.c`), which first allocates the face's surface cache:
@@ -683,15 +676,15 @@ and `D_SCAlloc` begins:
 		Sys_Error ("D_SCAlloc: bad cache size %d\n", size);
 ```
 
-A negative `extents[0]` gives a negative width at every mip level, and a negative
-`extents[1]` with `extents[0]` of 0 or more gives a size of 0 or less, so the first time
-WinQuake draws the face it stops with one of these errors, before `R_DrawSurface` and
-`R_BuildLightMap` run. `WINQUAKE.EXE` does the same: `D_CacheSurface` shifts with
-`sarw %cl, %dx` and `movswl` from `0x4328a9` and calls `D_SCAlloc` at `0x4328dc`, which tests
-`testl %ebx, %ebx; jl` and `cmpl $0x100, %ebx; jle` for the width and `testl %ebp, %ebp; jle`
-and `cmpl $0x10000, %ebp; jle` for the size before calling `Sys_Error` (from `0x43258b`). A
-face drawn as sky (BSP-9.5) is drawn without a surface cache, and so is every face when the
-`r_drawflat` cvar (0 by default, `WinQuake/r_main.c`) is set; a liquid's extents are 16384.
+A negative `extents[0]` gives a negative width at every mip level. A negative `extents[1]` with
+`extents[0]` of 0 or more gives a size of 0 or less. So the first time WinQuake draws the face it
+stops with one of these errors, before `R_DrawSurface` and `R_BuildLightMap` run. `WINQUAKE.EXE`
+does the same: `D_CacheSurface` shifts with `sarw %cl, %dx` and `movswl` from `0x4328a9` and calls
+`D_SCAlloc` at `0x4328dc`, which tests `testl %ebx, %ebx; jl` and `cmpl $0x100, %ebx; jle` for the
+width and `testl %ebp, %ebp; jle` and `cmpl $0x10000, %ebp; jle` for the size before calling
+`Sys_Error` (from `0x43258b`). A face drawn as sky (BSP-9.5) is drawn without a surface cache, and
+so is every face when the `r_drawflat` cvar (0 by default, `WinQuake/r_main.c`) is set; a liquid's
+extents are 16384.
 
 **GLQuake.** When a map starts, `GL_BuildLightmaps` calls `GL_CreateSurfaceLightmap` for every
 face of the world and the other models it has loaded, which skips sky and liquids
@@ -721,34 +714,35 @@ face of the world and the other models it has loaded, which skips sky and liquid
 			continue;
 ```
 
-With `w` below 0 the inner loop never runs and `j == w` never holds, so `best` stays
-`BLOCK_HEIGHT` (128): when `h` is above 0 every texture is skipped and it ends in
-`Sys_Error ("AllocBlock: full")`; when `h` is 0 or less it returns texture 0 without setting
-the position. With `w` of 0 every column is a valid spot and it returns the last, column 127.
-With `w` above 0 and `h` below 0 it finds a place and sets the columns' height to `best + h`,
-lower than before. `R_BuildLightMap` then stores the lightmap row by row,
-`for (i=0 ; i<tmax ; i++, dest += stride)` and `for (j=0 ; j<smax ; j++)`, so with either
-count 0 or less it stores nothing. When both are below 0 it first adds `size = smax*tmax`
-samples into `unsigned blocklights[18*18];`, a positive count that passes the array's 324
+With `w` below 0 the inner loop never runs and `j == w` never holds, so `best` stays `BLOCK_HEIGHT`
+(128). When `h` is above 0 every texture is skipped and it ends in `Sys_Error ("AllocBlock: full")`.
+When `h` is 0 or less it returns texture 0 without setting the position. With `w` of 0 every column
+is a valid spot and it returns the last, column 127. With `w` above 0 and `h` below 0 it finds a
+place and sets the columns' height to `best + h`, lower than before. `R_BuildLightMap` then stores
+the lightmap row by row, `for (i=0 ; i<tmax ; i++, dest += stride)` and `for (j=0 ; j<smax ; j++)`,
+so with either count 0 or less it stores nothing. When both are below 0 it first adds `size =
+smax*tmax` samples into `unsigned blocklights[18*18];`, a positive count that passes the array's 324
 entries for a product over 324, but stores none of them.
 
-**Lighting a model.** `RecursiveLightPoint` (`WinQuake/r_light.c` and `WinQuake/gl_rlight.c`)
-takes the light under a model from the first face below it whose texture position lies in
-the face: after `if (s < surf->texturemins[0] || t < surf->texturemins[1]) continue;` it
-computes `ds = s - surf->texturemins[0];` and `dt` alike, both 0 or more, and
-`if ( ds > surf->extents[0] || dt > surf->extents[1] ) continue;` skips a face with a
-negative extent.
+**Lighting a model.** `RecursiveLightPoint` (`WinQuake/r_light.c` and `WinQuake/gl_rlight.c`) takes
+the light under a model from the first face below it whose texture position lies in the face. After
+`if (s < surf->texturemins[0] || t < surf->texturemins[1]) continue;` it computes `ds = s -
+surf->texturemins[0];` and `dt` alike, both 0 or more. Then `if ( ds > surf->extents[0] || dt >
+surf->extents[1] ) continue;` skips a face with a negative extent.
 
-**Checked:** on 2026-10-16 id's `D_CacheSurface` with `D_SCAlloc` (`WinQuake/d_surf.c`) and
-`R_DrawSurface` (`WinQuake/r_surf.c`), and id's `GL_BuildLightmaps` with `AllocBlock`,
-`GL_CreateSurfaceLightmap` and `R_BuildLightMap` (`WinQuake/gl_rsurf.c`), were built
-unchanged from the pinned commit with id's own headers, each with its loader
-(`WinQuake/model.c` or `WinQuake/gl_model.c`) and stubs for the engine around them, for arm64
-with Apple clang and for x86-64 with gcc 14.4 in an emulated `linux/amd64` container. The
-WinQuake harness caches the face at mip levels 0 to 3; the GLQuake harness builds the
-lightmaps and prints each face's block and texels. Both builds of both gave the results the
-vectors' README records for `base`, `extents-32784`, `extents-65520`, `extents-32784-t` and
-`extents-65504-st`. `extents-32784-st` was run through WinQuake's harness only: GLQuake would
+**Checked:** on 2026-10-16 these were built unchanged from the pinned commit with id's own headers:
+
+- id's `D_CacheSurface` with `D_SCAlloc` (`WinQuake/d_surf.c`) and `R_DrawSurface`
+  (`WinQuake/r_surf.c`);
+- id's `GL_BuildLightmaps` with `AllocBlock`, `GL_CreateSurfaceLightmap` and `R_BuildLightMap`
+  (`WinQuake/gl_rsurf.c`).
+
+Each had its loader (`WinQuake/model.c` or `WinQuake/gl_model.c`) and stubs for the engine around
+them. They were built for arm64 with Apple clang and for x86-64 with gcc 14.4 in an emulated
+`linux/amd64` container. The WinQuake harness caches the face at mip levels 0 to 3; the GLQuake
+harness builds the lightmaps and prints each face's block and texels. Both builds of both gave the
+results the vectors' README records for `base`, `extents-32784`, `extents-65520`, `extents-32784-t`
+and `extents-65504-st`. `extents-32784-st` was run through WinQuake's harness only: GLQuake would
 add 4,186,116 samples into `blocklights`, which C leaves undefined.
 
 ### Constants
@@ -763,13 +757,19 @@ add 4,186,116 samples into `blocklights`, which C leaves undefined.
 
 ### Test vectors
 
-See [`vectors/bsp/`](vectors/bsp/README.md): `base`, `texture-offset`, `extents-256`,
-`extents-272`, `extents-272-special` (BSP-9.4, BSP-9.10), `sky` and `turb` (BSP-9.5),
-`nolight-back` (BSP-9.1, BSP-9.6), `x87-order` and `x87-pc64` (BSP-9.11), `nan-vertex`
-(BSP-9.12), `extents-65552`, `extents-32784` and `texturemins-32768` (BSP-9.14),
-`extents-512`, `extents-528` and `extents-528-special` (BSP-9.17, with `extents-256`,
-`extents-272` and `extents-272-special` as GLQuake loads them), `extents-32784`,
-`extents-65520`, `extents-32784-t`, `extents-65504-st` and `extents-32784-st` (BSP-9.16).
+See [`vectors/bsp/`](vectors/bsp/README.md):
+
+- BSP-9.4 and BSP-9.10: `base`, `texture-offset`, `extents-256`, `extents-272`,
+  `extents-272-special`;
+- BSP-9.5: `sky` and `turb`;
+- BSP-9.1 and BSP-9.6: `nolight-back`;
+- BSP-9.11: `x87-order` and `x87-pc64`;
+- BSP-9.12: `nan-vertex`;
+- BSP-9.14: `extents-65552`, `extents-32784` and `texturemins-32768`;
+- BSP-9.17: `extents-512`, `extents-528` and `extents-528-special`, with `extents-256`,
+  `extents-272` and `extents-272-special` as GLQuake loads them;
+- BSP-9.16: `extents-32784`, `extents-65520`, `extents-32784-t`, `extents-65504-st` and
+  `extents-32784-st`.
 
 ## BSP-10 Lighting
 
@@ -836,10 +836,9 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `base`, `texture-offset`, `extents-
 
 ### Behaviour
 
-- **BSP-12.1** A leaf is the 28-byte `dleaf_t`: a convex region of space with one contents
-  value, its visibility offset (BSP-6.1), its bounding box in whole map units, the range of
-  marksurfaces (BSP-13) listing the faces that can be seen in it, and four ambient sound
-  levels.
+- **BSP-12.1** A leaf is the 28-byte `dleaf_t`, a convex region of space with one contents value. It
+  holds that value, its visibility offset (BSP-6.1), its bounding box in whole map units, the range
+  of marksurfaces (BSP-13) listing the faces that can be seen in it, and four ambient sound levels.
 - **BSP-12.2** `contents` is one of the `CONTENTS_` values: -1 empty, -2 solid, -3 water, -4
   slime, -5 lava, -6 sky. The loader copies it without checking.
 - **BSP-12.3** Leaf 0 is the shared solid leaf that every solid region points to; `qbsp`
@@ -851,7 +850,15 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `base`, `texture-offset`, `extents-
   id's loader reads them through `LittleShort`, which returns a signed `short`, so a value
   of 32768 or more indexes before the array, which is undefined; this spec reads them as the
   file declares them, as QS does.
-- **BSP-12.6** GLQuake's `Mod_LoadLeafs` (`WinQuake/gl_model.c`) sets `SURF_UNDERWATER` (0x80, `WinQuake/gl_model.h`) in the flags of every face that a leaf whose `contents` is not -1 (`CONTENTS_EMPTY`) lists among its marksurfaces (BSP-13.1), whatever the face's texture and other flags: a face listed by a water, slime, lava, sky or solid leaf, or by a leaf whose value is no `CONTENTS_` value, has it, and keeps it when an empty leaf lists it too. WinQuake's `Mod_LoadLeafs` (`WinQuake/model.c`) has no such code and `WinQuake/model.h` defines no such flag, so no face WinQuake loads has 0x80. `crates/qs-bsp` sets the flag when its caller names GLQuake's loader (BSP-9.17), over the marksurfaces BSP-12.5 reads and for BSP2 as for BSP29, and never when it names WinQuake's.
+- **BSP-12.6** GLQuake's `Mod_LoadLeafs` (`WinQuake/gl_model.c`) sets `SURF_UNDERWATER` (0x80,
+  `WinQuake/gl_model.h`) in the flags of every face that a leaf whose `contents` is not -1
+  (`CONTENTS_EMPTY`) lists among its marksurfaces (BSP-13.1). It does so whatever the face's texture
+  and other flags. So a face listed by a water, slime, lava, sky or solid leaf, or by a leaf whose
+  value is no `CONTENTS_` value, has it. It keeps it when an empty leaf lists it too. WinQuake's
+  `Mod_LoadLeafs` (`WinQuake/model.c`) has no such code and `WinQuake/model.h` defines no such flag,
+  so no face WinQuake loads has 0x80. `crates/qs-bsp` sets the flag when its caller names GLQuake's
+  loader (BSP-9.17), over the marksurfaces BSP-12.5 reads and for BSP2 as for BSP29, and never when
+  it names WinQuake's.
 - **BSP-12.7** id's loaders tell a leaf from a node by its `contents` alone: `Mod_SetParent`
   has `if (node->contents < 0)` `return;` and `Mod_MakeHull0` has
   `if (child->contents < 0)` `out->children[j] = child->contents;` `else`
@@ -870,12 +877,11 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `base`, `texture-offset`, `extents-
 ### Evidence for BSP-12.7
 
 The layouts of `mnode_t` and `mleaf_t` (`WinQuake/model.h` and `WinQuake/gl_model.h`) share
-`contents`, `visframe`, `minmaxs` and `parent`; after them `mnode_t` has
-`mplane_t	*plane;` and `struct mnode_s	*children[2];` where `mleaf_t` has
-`byte		*compressed_vis;`, `efrag_t		*efrags;` and `msurface_t	**firstmarksurface;`, so
-a leaf read as a node has `efrags` as its first child, and `Mod_LoadLeafs` sets
-`out->efrags = NULL;`. `Mod_SetParent`'s first statement, `node->parent = parent;`, then
-writes through the null pointer.
+`contents`, `visframe`, `minmaxs` and `parent`. After them `mnode_t` has `mplane_t  *plane;` and
+`struct mnode_s    *children[2];` where `mleaf_t` has `byte                *compressed_vis;`,
+`efrag_t             *efrags;` and `msurface_t       **firstmarksurface;`. So a leaf read as a node
+has `efrags` as its first child, and `Mod_LoadLeafs` sets `out->efrags = NULL;`. `Mod_SetParent`'s
+first statement, `node->parent = parent;`, then writes through the null pointer.
 
 **Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` in `WinQuake/model.c` and in
 `WinQuake/gl_model.c`, built unchanged from the pinned commit in the harness of the vectors'
@@ -909,21 +915,24 @@ flags `Mod_LoadFaces` gave (BSP-9.1, BSP-9.5) and nothing later clears it. WinQu
 `Mod_ProcessLeafs_` functions); GLQuake reads no BSP2, and `qs-bsp` applies GLQuake's rule to
 BSP2 as it applies GLQuake's extent limit.
 
-The flag changes only how GLQuake draws the face (`WinQuake/gl_rsurf.c`): `R_RenderBrushPoly`
-draws it with `DrawGLWaterPoly`, warped, instead of `DrawGLPoly`; `R_DrawSequentialPoly` does
-not draw it as a normal lightmapped polygon; `R_BlendLightmaps` blends its lightmap with
-`DrawGLWaterPolyLightmap`; `R_RecursiveWorldNode` does not cull it when it faces away
-("don't backface underwater surfaces, because they warp"); and `BuildSurfaceDisplayList` keeps
-its colinear vertices when `gl_keeptjunctions` is 0. WinQuake warps the whole view instead,
-from the viewer's leaf, not a face's flag: `R_SetupFrame` (`WinQuake/r_misc.c`) sets
-`r_dowarp = r_waterwarp.value && (r_viewleaf->contents <= CONTENTS_WATER);`. Neither changes
-what the server or the editor reads from the map.
+The flag changes only how GLQuake draws the face (`WinQuake/gl_rsurf.c`): The renderer treats it so:
+
+- `R_RenderBrushPoly` draws it with `DrawGLWaterPoly`, warped, instead of `DrawGLPoly`.
+- `R_DrawSequentialPoly` does not draw it as a normal lightmapped polygon.
+- `R_BlendLightmaps` blends its lightmap with `DrawGLWaterPolyLightmap`.
+- `R_RecursiveWorldNode` does not cull it when it faces away ("don't backface underwater surfaces,
+  because they warp").
+- `BuildSurfaceDisplayList` keeps its colinear vertices when `gl_keeptjunctions` is 0.
+
+WinQuake warps the whole view instead, from the viewer's leaf, not a face's flag: `R_SetupFrame`
+(`WinQuake/r_misc.c`) sets `r_dowarp = r_waterwarp.value && (r_viewleaf->contents <=
+CONTENTS_WATER);`. Neither changes what the server or the editor reads from the map.
 
 **Checked:** on 2026-10-16 id's `Mod_LoadBrushModel` in `WinQuake/model.c` and in
-`WinQuake/gl_model.c`, each built unchanged from the pinned commit in the harness of the
-vectors' README, for arm64 with Apple clang and for x86-64 with gcc 14.4, loaded `base`,
-`water-leaf`, `water-leaf-turb`, `solid-leaf-face` and `contents-unknown`; all four builds
-gave the face flags the README records.
+`WinQuake/gl_model.c` loaded `base`, `water-leaf`, `water-leaf-turb`, `solid-leaf-face` and
+`contents-unknown`. Each was built unchanged from the pinned commit in the harness of the vectors'
+README, for arm64 with Apple clang and for x86-64 with gcc 14.4. All four builds gave the face flags
+the README records.
 
 ### Constants
 
@@ -998,9 +1007,12 @@ leaf lists; `contents-0`, `contents-0-submodel` and `contents-0-unnamed` (BSP-12
 
 ### Behaviour
 
-- **BSP-15.1** A model is the 64-byte `dmodel_t`: its bounds, an origin, the first node of
-  hull 0 and first clipnode of hulls 1 to 3 in `headnode`, the number of leaves with
-  visibility (not counting leaf 0), and the range of faces drawn for it.
+- **BSP-15.1** A model is the 64-byte `dmodel_t`:
+  - its bounds;
+  - an origin;
+  - the first node of hull 0 and first clipnode of hulls 1 to 3 in `headnode`;
+  - the number of leaves with visibility (not counting leaf 0);
+  - the range of faces drawn for it.
 - **BSP-15.2** Model 0 is the world. Its `visleafs` sets the width of every visibility row
   (BSP-6.2).
 - **BSP-15.3** Model `n` above 0 is the brush model named `*<n>`, which a brush entity
@@ -1032,11 +1044,12 @@ See [`vectors/bsp/`](vectors/bsp/README.md): `base` has two models (BSP-15.1 to 
 
 - **BSP-16.1** The `MAX_MAP_` limits below are the sizes of `qbsp`'s and the other tools'
   arrays; id's engine checks none of them when it loads a BSP.
-- **BSP-16.2** A BSP29 file cannot refer past what its fields hold: a node child names node
-  0 to 32767 or leaf 0 to 32767 (BSP-7.2), a clipnode child names clipnode 0 to 32767
-  (BSP-11.1), an edge names vertex 0 to 65535 (BSP-14.1), a face names plane and texinfo 0
-  to 32767 (BSP-9.8), and a node's faces and a marksurface name face 0 to 65535 (BSP-7.4,
-  BSP-13.1).
+- **BSP-16.2** A BSP29 file cannot refer past what its fields hold:
+  - a node child names node 0 to 32767 or leaf 0 to 32767 (BSP-7.2);
+  - a clipnode child names clipnode 0 to 32767 (BSP-11.1);
+  - an edge names vertex 0 to 65535 (BSP-14.1);
+  - a face names plane and texinfo 0 to 32767 (BSP-9.8);
+  - a node's faces and a marksurface name face 0 to 65535 (BSP-7.4, BSP-13.1).
 
 ### Constants
 
@@ -1140,9 +1153,9 @@ byte of the lighting lump. The format comes from LordHavoc's engines (QS's comme
 
 ### Behaviour
 
-- **BSP-18.1** A `.lit` file is the 4 bytes `QLIT`, a signed 32-bit version 1, and then 3
-  bytes, red, green and blue, for each byte of the BSP's lighting lump, in the same order,
-  so `lightofs` (BSP-9.6) indexes it after multiplying by 3.
+- **BSP-18.1** A `.lit` file is the 4 bytes `QLIT`, a signed 32-bit version 1, and then 3 bytes,
+  red, green and blue, for each byte of the BSP's lighting lump. They are in the same order, so
+  `lightofs` (BSP-9.6) indexes it after multiplying by 3.
 - **BSP-18.2** QS uses a `.lit` only when its size is exactly `8 + 3 * filelen` of the
   BSP's lighting lump; otherwise it prints `Outdated .lit file (<name> should be <n> bytes,
   not <m>)` and uses the BSP's own light.
@@ -1161,15 +1174,14 @@ byte of the lighting lump. The format comes from LordHavoc's engines (QS's comme
   lighting lump alone, so a map loaded by their rules is lit grey. `crates/qs-bsp` reads a
   `.lit` with `Lit::read`, apart from `Bsp::read`, whichever loader read the BSP; the caller
   decides whether it applies, as it does for a map the default loader read.
-- **BSP-18.7** QS checks a `.lit` it finds in this order and stops at the first check that
-  fails: the game directory's priority (BSP-18.4), the magic, the version (BSP-18.3), then
-  the size (BSP-18.2). `Mod_LoadLighting` reads `if (path_id < loadmodel->path_id)` first,
-  then `else if (data[0] == 'Q' && data[1] == 'L' && data[2] == 'I' && data[3] == 'T')`,
-  `if (i == 1)` and `if (8+l->filelen*3 == com_filesize)`. So a `.lit` from a game directory
-  of lower priority is ignored whatever it holds, and its message is printed with
-  `Con_DPrintf`, which prints nothing unless the `developer` cvar is set (`if
-  (!developer.value) return;`); the messages of BSP-18.2 and BSP-18.3 are printed with
-  `Con_Printf`, always.
+- **BSP-18.7** QS checks a `.lit` it finds in this order and stops at the first check that fails:
+  the game directory's priority (BSP-18.4), the magic, the version (BSP-18.3), then the size
+  (BSP-18.2). `Mod_LoadLighting` reads `if (path_id < loadmodel->path_id)` first, then `else if
+  (data[0] == 'Q' && data[1] == 'L' && data[2] == 'I' && data[3] == 'T')`, `if (i == 1)` and `if
+  (8+l->filelen*3 == com_filesize)`. So a `.lit` from a game directory of lower priority is ignored
+  whatever it holds. Its message is printed with `Con_DPrintf`, which prints nothing unless the
+  `developer` cvar is set (`if (!developer.value) return;`). The messages of BSP-18.2 and BSP-18.3
+  are printed with `Con_Printf`, always.
 - **BSP-18.8** A `.lit` QS ignores never stops the map loading. Each branch of BSP-18.7 that
   ignores the file frees it (`Hunk_FreeToLowMark(mark);`), prints its message and falls
   through to `// LordHavoc: no .lit found, expand the white lighting data to color`, the
@@ -1199,14 +1211,14 @@ bytes. "Priority" is the `.lit`'s game directory against the map's, as QS's `pat
 compares them.
 
 **Checked:** on 2026-10-16 QS's `Mod_LoadLighting`, copied unchanged from
-sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball of BSP-20's
-evidence, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`), was
-built with the system C compiler (Apple clang, arm64) with stubs for the engine around it:
-`COM_LoadHunkFile` returning the vector's `.lit` and its path id, the hunk as `malloc`,
-`Con_Printf` printing, `Con_DPrintf` printing with `developer` set, and `loadmodel` a
-`qmodel_t` of BSP29 named `maps/a.bsp`; `Con_DPrintf2` was not stubbed, so the line BSP-18.9
-adds for a used `.lit` is not in the table. It printed each message and the light it kept;
-`mod_load_lighting` with `BspLoader::FitzQuake` gave the same for every vector.
+sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` (the tarball of BSP-20's evidence,
+SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`), was built with the
+system C compiler (Apple clang, arm64) with stubs for the engine around it: `COM_LoadHunkFile`
+returning the vector's `.lit` and its path id, the hunk as `malloc`, `Con_Printf` printing,
+`Con_DPrintf` printing with `developer` set, and `loadmodel` a `qmodel_t` of BSP29 named
+`maps/a.bsp`. `Con_DPrintf2` was not stubbed, so the line BSP-18.9 adds for a used `.lit` is not in
+the table. It printed each message and the light it kept; `mod_load_lighting` with
+`BspLoader::FitzQuake` gave the same for every vector.
 
 | Name | `.lit` | Priority | QS prints | Light |
 | --- | --- | --- | --- | --- |
@@ -1229,13 +1241,12 @@ engine reads only the lump.
 
 ### Behaviour
 
-- **BSP-19.1** When its `external_ents` cvar is set (its default is `"1"`), QS looks for the
-  entity text in `<map>@<crc>.ent` and then in `<map>.ent`, where `<map>` is the BSP's name
-  with its extension removed by `COM_StripExtension` (the last `.` after the last `/` or `\`,
-  and not the name's first byte), and uses the first it finds instead of the entity lump.
-  `<crc>` is `CRC_Block` (the CRC of PROGS-4) of the lump's first `filelen - 1` bytes, which
-  leaves out the NUL `qbsp` writes (BSP-2.2), formatted with `%04x`; it is 0 for an empty
-  lump.
+- **BSP-19.1** When its `external_ents` cvar is set (its default is `"1"`), QS looks for the entity
+  text in `<map>@<crc>.ent` and then in `<map>.ent`. It uses the first it finds instead of the
+  entity lump. `<map>` is the BSP's name with its extension removed by `COM_StripExtension` (the
+  last `.` after the last `/` or `\`, and not the name's first byte). `<crc>` is `CRC_Block` (the
+  CRC of PROGS-4) of the lump's first `filelen - 1` bytes, which leaves out the NUL `qbsp` writes
+  (BSP-2.2), formatted with `%04x`; it is 0 for an empty lump.
 - **BSP-19.2** QS ignores a `.ent` file found in a game directory of lower priority than the
   BSP's (`ignored <name> from a gamedir with lower priority`), as it does a `.lit`
   (BSP-18.4).
@@ -1245,10 +1256,10 @@ engine reads only the lump.
   `Con_DPrintf("Loaded external entity file %s\n", entfilename);`. The game prints them on its
   console as BSP-18.9 does, after the startup configuration's output, and none while
   `external_ents` is 0.
-- **BSP-19.3** This project writes edited entities in either place. A BSP is rewritten with
-  the new text and a NUL as its entity lump and every other lump's bytes unchanged, the
-  lumps in the order of their offsets in the original file, each at an offset that is a
-  multiple of 4; a `.ent` file is the text alone.
+- **BSP-19.3** This project writes edited entities in either place. A BSP is rewritten with the new
+  text and a NUL as its entity lump and every other lump's bytes unchanged. The lumps are in the
+  order of their offsets in the original file, each at an offset that is a multiple of 4. A `.ent`
+  file is the text alone.
 
 ### Constants
 
@@ -1290,19 +1301,18 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
 - **BSP-20.4** A texture whose width or height is not a multiple of 16 loads:
   `Con_Warning ("Texture %s (%d x %d) is not 16 aligned\n", mt->name, mt->width, mt->height);`
   where GLQuake has `Sys_Error ("Texture %s is not 16 aligned", mt->name);` (BSP-4.4).
-- **BSP-20.5** QS copies only mip level 0,
-  `pixels = mt->width*mt->height; // only copy the first mip, the rest are auto-generated`,
-  from right after the 40-byte header, and never reads `offsets` except to see whether
-  `offsets[0]` is 0 (`// an offset of zero indicates an external texture`, which QS looks up
-  in the WADs the world's `wad` key names when its `external_textures` cvar is set, and reads
-  from the BSP when none has it). Bytes past the end of the lump are not copied
+- **BSP-20.5** QS copies only mip level 0, `pixels = mt->width*mt->height; // only copy the first
+  mip, the rest are auto-generated`, from right after the 40-byte header. It never reads `offsets`
+  except to see whether `offsets[0]` is 0 (`// an offset of zero indicates an external texture`). QS
+  looks such a texture up in the WADs the world's `wad` key names when its `external_textures` cvar
+  is set, and reads it from the BSP when none has it. Bytes past the end of the lump are not copied
   (`if (((byte*)(mt+1) + lump_bytes) > (mod_base + l->fileofs + l->filelen))`, then
-  `Con_DPrintf("Texture %s extends past end of lump\n", mt->name);` and the count cut to what
-  is left), so level 0 may be short or empty. GLQuake copies `mt->width*mt->height/64*85`
-  bytes unchecked (BSP-4.5). `qs-bsp` keeps level 0's `width * height` bytes, cut at the end
-  of the lump, as `Texture::pixels`, and reads only the BSP. `width * height` is a C
-  `unsigned` product stored in an `int`; one over 2^31 - 1 would make QS copy a negative
-  count, and this spec fixes the answer as an error.
+  `Con_DPrintf("Texture %s extends past end of lump\n", mt->name);` and the count cut to what is
+  left), so level 0 may be short or empty. GLQuake copies `mt->width*mt->height/64*85` bytes
+  unchecked (BSP-4.5). `qs-bsp` keeps level 0's `width * height` bytes, cut at the end of the lump,
+  as `Texture::pixels`, and reads only the BSP. `width * height` is a C `unsigned` product stored in
+  an `int`; one over 2^31 - 1 would make QS copy a negative count, and this spec fixes the answer as
+  an error.
 - **BSP-20.6** A texture is a sky when its name starts with `sky` in any case:
   `if (!q_strncasecmp(tx->name,"sky",3)) //sky texture //also note -- was Q_strncmp, changed to match qbsp`
   in `Mod_LoadTextures` and the same test in `Mod_LoadFaces`, where GLQuake has
@@ -1321,15 +1331,14 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   (BSP-8.3) and zeroes the flags of a missing texture (BSP-8.4). A negative `miptex` indexes
   before the array, which is undefined; this spec fixes the answer as BSP-8.3's error. QS's
   `mtexinfo_t` has no mip bias; `qs-bsp` still gives BSP-8.6's.
-- **BSP-20.8** `CalcSurfaceExtents` starts the bounds at `mins[0] = mins[1] = FLT_MAX;` and
-  `maxs[0] = maxs[1] = -FLT_MAX;` where GLQuake starts them at 999999 and -99999 (BSP-9.10),
-  and compares in C, `if (val < mins[j])` and `if (val > maxs[j])`, so a NaN coordinate
-  replaces neither (against BSP-9.12). A bound no coordinate replaced, as in a face with no
-  edges, stays `FLT_MAX` or `-FLT_MAX`, and `floor` or `ceil` of it divided by 16 is out of
-  the `int` range; this spec takes the answer of the x86-64 build, whose conversion gives
-  0x80000000 as in BSP-9.13 (an arm64 build saturates instead and gives another answer).
-  BSP-9.14 holds: QS's `msurface_t` has `short		texturemins[2];` and
-  `short		extents[2];`.
+- **BSP-20.8** `CalcSurfaceExtents` starts the bounds at `mins[0] = mins[1] = FLT_MAX;` and `maxs[0]
+  = maxs[1] = -FLT_MAX;` where GLQuake starts them at 999999 and -99999 (BSP-9.10), and compares in
+  C, `if (val < mins[j])` and `if (val > maxs[j])`, so a NaN coordinate replaces neither (against
+  BSP-9.12). A bound no coordinate replaced, as in a face with no edges, stays `FLT_MAX` or
+  `-FLT_MAX`. `floor` or `ceil` of it divided by 16 is out of the `int` range. This spec takes the
+  answer of the x86-64 build, whose conversion gives 0x80000000 as in BSP-9.13 (an arm64 build
+  saturates instead and gives another answer). BSP-9.14 holds: QS's `msurface_t` has `short
+  texturemins[2];` and `short             extents[2];`.
 - **BSP-20.9** Each texture coordinate is computed in double precision in C's order,
   `val = ((double)v->position[0] * (double)tex->vecs[j][0]) + ((double)v->position[1] * (double)tex->vecs[j][1]) + ((double)v->position[2] * (double)tex->vecs[j][2]) + (double)tex->vecs[j][3];`,
   and rounded once to single precision when stored in `float val`; QS's comment above it says
@@ -1341,21 +1350,23 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   `if ( !(tex->flags & TEX_SPECIAL) && s->extents[i] > 2000) //johnfitz -- was 512 in glquake, 256 in winquake`,
   where GLQuake has `s->extents[i] > 512 /* 256 */` (BSP-9.17). Extents are multiples of 16,
   so 1984 is the largest that loads without `TEX_SPECIAL` and 2016 the smallest that fails.
-- **BSP-20.11** `Mod_LoadFaces` sets these flags by the texture's name, the first that
-  applies, where GLQuake sets only the sky and liquid flags of BSP-9.5: a name starting with
-  `sky` in any case (BSP-20.6) gets `SURF_DRAWSKY | SURF_DRAWTILED`; one starting with `*` or
-  `!` (`else if (out->texinfo->texture->name[0] == '*' || out->texinfo->texture->name[0] == '!') // warp surface`)
-  gets `SURF_DRAWTURB`, `SURF_DRAWTILED` only when the texinfo has `TEX_SPECIAL`
-  (`if (out->texinfo->flags & TEX_SPECIAL)`), and `SURF_DRAWLAVA`, `SURF_DRAWSLIME` or
-  `SURF_DRAWTELE` when the name starts, case included (`strncmp`), with `*lava` or `!lava`,
-  `*slime` or `!slime`, `*tele` or `!tele`, otherwise `SURF_DRAWWATER`; its extents and
-  `texturemins` stay as BSP-20.8 computes them, where GLQuake sets 16384 and -8192, so a
-  liquid without `TEX_SPECIAL` keeps its lightmap (`Con_DPrintf ("Map has lit water\n")`) and
-  BSP-10.2 applies to it; a name starting with `{` (`// ericw -- fence textures`) gets
-  `SURF_DRAWFENCE`; otherwise a face whose texinfo's flags have `TEX_MISSING` (set by
-  BSP-20.7 or stored in the file) gets `SURF_NOTEXTURE`, and `SURF_DRAWTILED` too when its
-  `lightofs` is -1. The values are QS's `Quake/gl_model.h`: `SURF_NOTEXTURE` 0x100,
-  `SURF_DRAWFENCE` 0x200, `SURF_DRAWLAVA` 0x400, `SURF_DRAWSLIME` 0x800, `SURF_DRAWTELE`
+- **BSP-20.11** `Mod_LoadFaces` sets these flags by the texture's name, the first that applies,
+  where GLQuake sets only the sky and liquid flags of BSP-9.5:
+  - A name starting with `sky` in any case (BSP-20.6) gets `SURF_DRAWSKY | SURF_DRAWTILED`.
+  - One starting with `*` or `!` (`else if (out->texinfo->texture->name[0] == '*' ||
+    out->texinfo->texture->name[0] == '!') // warp surface`) gets `SURF_DRAWTURB`. It gets
+    `SURF_DRAWTILED` only when the texinfo has `TEX_SPECIAL` (`if (out->texinfo->flags &
+    TEX_SPECIAL)`). It gets `SURF_DRAWLAVA`, `SURF_DRAWSLIME` or `SURF_DRAWTELE` when the name
+    starts, case included (`strncmp`), with `*lava` or `!lava`, `*slime` or `!slime`, `*tele` or
+    `!tele`, otherwise `SURF_DRAWWATER`.
+  - A name starting with `{` (`// ericw -- fence textures`) gets `SURF_DRAWFENCE`.
+  - Otherwise a face whose texinfo's flags have `TEX_MISSING` (set by BSP-20.7 or stored in the
+    file) gets `SURF_NOTEXTURE`, and `SURF_DRAWTILED` too when its `lightofs` is -1.
+
+  A liquid's extents and `texturemins` stay as BSP-20.8 computes them, where GLQuake sets 16384 and
+  -8192. So a liquid without `TEX_SPECIAL` keeps its lightmap (`Con_DPrintf ("Map has lit
+  water\n")`) and BSP-10.2 applies to it. The values are QS's `Quake/gl_model.h`: `SURF_NOTEXTURE`
+  0x100, `SURF_DRAWFENCE` 0x200, `SURF_DRAWLAVA` 0x400, `SURF_DRAWSLIME` 0x800, `SURF_DRAWTELE`
   0x1000, `SURF_DRAWWATER` 0x2000; `SURF_PLANEBACK` (BSP-9.1) is set as before.
 - **BSP-20.12** No face gets `SURF_UNDERWATER`: each of QS's `Mod_ProcessLeafs_S`, `_L1` and
   `_L2` ends with `//johnfitz -- removed code to mark surfaces as SURF_UNDERWATER`, where
@@ -1381,11 +1392,11 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   BSP-16.2). GLQuake uses a leaf that does not exist unchecked, and this spec fails it
   (BSP-1.8). `qs-bsp` writes the child it reads as BSP-7.2 does, node `n` as `n` and leaf `l`
   as `-1 - l`, so `Bsp::hull0` follows it.
-- **BSP-20.16** A BSP2 node child is a node when it is below the node count and at least 0
-  (`2PSB`, `if (p >= 0 && p < count)`) or at least 1 (`BSP2`, `if (p > 0 && p < count)`),
-  otherwise leaf `-1 - child`, computed as `p = 0xffffffff - p;`, and leaf 0 when that leaf
-  does not exist, with the message of BSP-20.15. So a `BSP2` child of 0 is leaf 0, where
-  BSP-17.3 reads node 0. `qs-bsp` writes the result as BSP-20.15 does.
+- **BSP-20.16** A BSP2 node child is a node when it is below the node count and at least 0 (`2PSB`,
+  `if (p >= 0 && p < count)`) or at least 1 (`BSP2`, `if (p > 0 && p < count)`). Otherwise it is
+  leaf `-1 - child`, computed as `p = 0xffffffff - p;`. It is leaf 0 when that leaf does not exist,
+  with the message of BSP-20.15. So a `BSP2` child of 0 is leaf 0, where BSP-17.3 reads node 0.
+  `qs-bsp` writes the result as BSP-20.15 does.
 - **BSP-20.17** A BSP29 clipnode child is read unsigned and is a clipnode when it is below the
   clipnode count, otherwise it less 65536, a negative contents value:
   `out->children[0] = (unsigned short)LittleShort(ins->children[0]);` then
@@ -1394,39 +1405,38 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   32768 clipnodes can name those above 32767. GLQuake reads the child signed and uses one past
   the clipnodes unchecked, which this spec fails (BSP-1.8). BSP2 clipnode children are read as
   BSP-17.3 says (QS: `//Spike: FIXME: bounds check`).
-- **BSP-20.18** These differences change no result `qs-bsp` gives: QS loads the entities
-  before the textures, and no entity text fails to load; it appends a NUL to the entity text,
-  which BSP-2.2 already ends at the lump; `Mod_DecompressVis` stops a run at the end of the row
-  (`Mod_DecompressVis: output overrun on model`) and grows its row buffer, where id's writes
-  past the row into a buffer of `MAX_MAP_LEAFS/8` bytes, and BSP-6.3 keeps the row's bytes
-  only, for every loader; it warns about more than 32767 faces, nodes, clipnodes or
-  marksurfaces, more than 8192 `visleafs`, and a face of fewer than 3 edges; its messages for
-  some lumps of the wrong size, and for a bad marksurface, name other functions
-  (`Mod_ProcessLeafs: funny lump size in %s`, `Mod_LoadClipnodes: funny lump size in %s`,
-  `Mod_LoadMarksurfaces: bad surface number`), where `qs-bsp` gives id's message for every
-  loader; and it reads the files beside the map that BSP-18 (`.lit`) and BSP-19 (`.ent`)
-  describe, and a `.vis` file when its `external_vis` cvar is set, which `Bsp::read` does not
-  open.
-- **BSP-20.19** QS tells a leaf from a node as id does (BSP-12.7): its `Mod_SetParent` has
-  `if (node->contents < 0)` `return;`, its `Mod_MakeHull0` `if (child->contents < 0)`, and
-  its `mnode_t` and `mleaf_t` (`Quake/gl_model.h`) share the layout BSP-12.7 describes, with
-  `out->efrags = NULL;` in each `Mod_ProcessLeafs_` function. So a leaf whose `contents` is 0
-  or more crashes QS when node 0's tree reaches it, and gives an undefined hull 0 child when
-  only another model's nodes name it; that includes leaf 0 when BSP-20.15 or BSP-20.16 puts it
-  in place of a leaf that does not exist. `qs-bsp` fails such a BSP with the default loader as
-  with id's, after reading the children by BSP-20.15 and BSP-20.16.
-- **BSP-20.20** **Withdrawn** 2026-12-04: it said every loader fails Quake 64's version; the
-  default loader reads it as QS does; replaced by BSP-20.22. It read: QS's
-  `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`, Half-Life's format)
-  and `Q64 ` (`case BSPVERSION_QUAKE64:`, Quake 64's), and fails any other;
-  `BspLoader::FitzQuake` reads version 30 as QS does (BSP-22), `BspLoader::WinQuake` and
-  `BspLoader::GlQuake` fail it with BSP-1.2's error, and every loader fails `Q64 ` with
-  BSP-1.2's error.
-- **BSP-20.21** **Withdrawn** 2026-12-04: it listed the default loader's differences as
-  BSP-20.3 to BSP-20.20 and BSP-22, before Quake 64's (BSP-25); replaced by BSP-20.23. It
-  read: `BspLoader::FitzQuake` is the default loader; it loads a BSP by BSP-1 to BSP-17 except
-  where BSP-20.3 to BSP-20.20 and BSP-22 say otherwise, and where QS, like id, uses an index or
-  offset from the file without checking it, the answer this spec fixes for id's loaders holds.
+- **BSP-20.18** These differences change no result `qs-bsp` gives: QS also differs in these ways:
+  - It loads the entities before the textures, and no entity text fails to load. It appends a NUL to
+    the entity text, which BSP-2.2 already ends at the lump.
+  - `Mod_DecompressVis` stops a run at the end of the row (`Mod_DecompressVis: output overrun on
+    model`) and grows its row buffer, where id's writes past the row into a buffer of
+    `MAX_MAP_LEAFS/8` bytes. BSP-6.3 keeps the row's bytes only, for every loader.
+  - It warns about more than 32767 faces, nodes, clipnodes or marksurfaces, more than 8192
+    `visleafs`, and a face of fewer than 3 edges.
+  - Its messages for some lumps of the wrong size, and for a bad marksurface, name other functions
+    (`Mod_ProcessLeafs: funny lump size in %s`, `Mod_LoadClipnodes: funny lump size in %s`,
+    `Mod_LoadMarksurfaces: bad surface number`). `qs-bsp` gives id's message for every loader.
+  - It reads the files beside the map that BSP-18 (`.lit`) and BSP-19 (`.ent`) describe, and a
+    `.vis` file when its `external_vis` cvar is set. `Bsp::read` does not open these.
+- **BSP-20.19** QS tells a leaf from a node as id does (BSP-12.7): its `Mod_SetParent` has `if
+  (node->contents < 0)` `return;`, its `Mod_MakeHull0` `if (child->contents < 0)`, and its `mnode_t`
+  and `mleaf_t` (`Quake/gl_model.h`) share the layout BSP-12.7 describes, with `out->efrags = NULL;`
+  in each `Mod_ProcessLeafs_` function. So a leaf whose `contents` is 0 or more crashes QS when node
+  0's tree reaches it. It gives an undefined hull 0 child when only another model's nodes name it.
+  That includes leaf 0 when BSP-20.15 or BSP-20.16 puts it in place of a leaf that does not exist.
+  `qs-bsp` fails such a BSP with the default loader as with id's, after reading the children by
+  BSP-20.15 and BSP-20.16.
+- **BSP-20.20** **Withdrawn** 2026-12-04: it said every loader fails Quake 64's version; the default
+  loader reads it as QS does; replaced by BSP-20.22. It read: QS's `Mod_LoadBrushModel` also accepts
+  version 30 (`case BSPVERSION_VALVE:`, Half-Life's format) and `Q64 ` (`case BSPVERSION_QUAKE64:`,
+  Quake 64's), and fails any other. `BspLoader::FitzQuake` reads version 30 as QS does (BSP-22).
+  `BspLoader::WinQuake` and `BspLoader::GlQuake` fail it with BSP-1.2's error. Every loader fails
+  `Q64 ` with BSP-1.2's error.
+- **BSP-20.21** **Withdrawn** 2026-12-04: it listed the default loader's differences as BSP-20.3 to
+  BSP-20.20 and BSP-22, before Quake 64's (BSP-25); replaced by BSP-20.23. It read:
+  `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to BSP-17 except where
+  BSP-20.3 to BSP-20.20 and BSP-22 say otherwise. Where QS, like id, uses an index or offset from
+  the file without checking it, the answer this spec fixes for id's loaders holds.
 - **BSP-20.22** QS's `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`,
   Half-Life's format, compiled in because `Quake/quakedef.h` has
   `#define BSP29_VALVE			// enable Half-Life map support`) and `Q64 `
@@ -1434,12 +1444,12 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   `Mod_LoadBrushModel: %s has unsupported version number (%i)`. `BspLoader::FitzQuake`
   reads version 30 as QS does (BSP-22), and Quake 64's (BSP-25); `BspLoader::WinQuake` and
   `BspLoader::GlQuake` fail both with BSP-1.2's error, as id's loaders do.
-- **BSP-20.23** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to
-  BSP-17 except where BSP-20.3 to BSP-20.19, BSP-20.22, BSP-22 and BSP-25 say otherwise. Where
-  QS, like id, uses an index or offset from the file without checking it (a plane, texinfo,
-  edge, vertex, face or marksurface range, a visibility or lighting offset, a texture's
-  header), the answer this spec fixes for id's loaders holds (BSP-1.6, BSP-1.8, BSP-4.6,
-  BSP-6.5, BSP-10.2, BSP-14.3). `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
+- **BSP-20.23** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to BSP-17
+  except where BSP-20.3 to BSP-20.19, BSP-20.22, BSP-22 and BSP-25 say otherwise. QS, like id, uses
+  some indexes and offsets from the file without checking them: a plane, texinfo, edge, vertex, face
+  or marksurface range, a visibility or lighting offset, a texture's header. The answer this spec
+  fixes for id's loaders then holds (BSP-1.6, BSP-1.8, BSP-4.6, BSP-6.5, BSP-10.2, BSP-14.3).
+  `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
 
 ### Constants
 
@@ -1452,28 +1462,37 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
 
 ### Test vectors
 
-See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column: `version-30` (BSP-20.22),
-`texture-zero` (BSP-20.3), `not-aligned` and `texture-8x8` (BSP-20.4), `sky-upper`
-(BSP-20.6), `bad-miptex`, `miptex-past`, `missing-texture` and `no-textures` (BSP-20.7),
-`far-offset`, `no-edges` and `nan-vertex` (BSP-20.8), `double-sum` and `x87-order`
-(BSP-20.9), `extents-1984` and `extents-2016` (BSP-20.10), `turb`, `turb-lit`, `turb-lava`,
-`turb-slime`, `turb-tele`, `fence`, `texinfo-flag-2` and `missing-unlit` (BSP-20.11),
-`water-leaf` and its neighbours (BSP-20.12), `leafs-32768` (BSP-20.13), `nodes-32769` and
-`node-bad-leaf` (BSP-20.15), `bsp2-child-0` and `bsp2-bad-leaf` (BSP-20.16), `clipnode-past`
-(BSP-20.17), `contents-0`, `contents-0-submodel` and `contents-0-unnamed` (BSP-20.19).
+See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column:
+
+- BSP-20.22: `version-30`;
+- BSP-20.3: `texture-zero`;
+- BSP-20.4: `not-aligned` and `texture-8x8`;
+- BSP-20.6: `sky-upper`;
+- BSP-20.7: `bad-miptex`, `miptex-past`, `missing-texture` and `no-textures`;
+- BSP-20.8: `far-offset`, `no-edges` and `nan-vertex`;
+- BSP-20.9: `double-sum` and `x87-order`;
+- BSP-20.10: `extents-1984` and `extents-2016`;
+- BSP-20.11: `turb`, `turb-lit`, `turb-lava`, `turb-slime`, `turb-tele`, `fence`, `texinfo-flag-2`
+  and `missing-unlit`;
+- BSP-20.12: `water-leaf` and its neighbours;
+- BSP-20.13: `leafs-32768`;
+- BSP-20.15: `nodes-32769` and `node-bad-leaf`;
+- BSP-20.16: `bsp2-child-0` and `bsp2-bad-leaf`;
+- BSP-20.17: `clipnode-past`;
+- BSP-20.19: `contents-0`, `contents-0-submodel` and `contents-0-unnamed`.
 
 ### Evidence for BSP-20
 
-**Checked:** on 2026-10-16 QS's `Quake/gl_model.c` and every header of its `Quake/`
-directory, copied unchanged from the pinned commit (the tarball
+**Checked:** on 2026-10-16 QS's `Quake/gl_model.c` and every header of its `Quake/` directory were
+built with stubs for the rest of the engine, for x86-64 and for arm64 with gcc 14.4. They were
+copied unchanged from the pinned commit (the tarball
 `https://codeload.github.com/sezero/quakespasm/tar.gz/c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
-SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`; not committed),
-were built with stubs for the rest of the engine, for x86-64 and for arm64 with gcc 14.4, and
-loaded every vector of the vectors' README and the 23 BSPs of LibreQuake's `lite` release; the
-README records the harness and the results. `qs-bsp` with `BspLoader::default()` printed the
-same as the x86-64 build for every input but `version-30` (then BSP-20.2; since P5-11 an
-agreement, BSP-22) and the message of `bad-marksurface` (BSP-20.18); the arm64 build differed from the x86-64 build only on
-`no-edges` (BSP-20.8).
+SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3deba`; not committed). They
+loaded every vector of the vectors' README and the 23 BSPs of LibreQuake's `lite` release. The
+README records the harness and the results. `qs-bsp` with `BspLoader::default()` printed the same as
+the x86-64 build for every input but `version-30` (then BSP-20.2; since P5-11 an agreement, BSP-22)
+and the message of `bad-marksurface` (BSP-20.18); the arm64 build differed from the x86-64 build
+only on `no-edges` (BSP-20.8).
 
 The same two builds loaded the vectors of BSP-12.7 (2026-10-16): both stopped on `contents-0`
 with a segmentation fault, loaded `contents-0-submodel` with node 1's front child in hull 0
@@ -1487,16 +1506,17 @@ with a segmentation fault, loaded `contents-0-submodel` with node 1's front chil
 
 ### Behaviour
 
-- **BSP-21.1** `Mod_PointInLeaf (p, model)` finds the leaf holding the point `p`: from the
-  model's first node, while the node is not a leaf (`node->contents < 0` names a leaf), `d =
-  DotProduct (p,plane->normal) - plane->dist` in `float`, and the walk goes to `children[0]`
-  when `d > 0`, else to `children[1]`; a point on a plane goes to the back. `crates/qs-bsp`'s
-  `Bsp::point_in_leaf` walks node 0's tree, the world's, with each child read as BSP-7.2 writes
-  it, and returns the leaf's index.
+- **BSP-21.1** `Mod_PointInLeaf (p, model)` finds the leaf holding the point `p`. It walks from the
+  model's first node, while the node is not a leaf (`node->contents < 0` names a leaf). With `d =
+  DotProduct (p,plane->normal) - plane->dist` in `float`, the walk goes to `children[0]` when `d >
+  0`, else to `children[1]`. A point on a plane goes to the back. `crates/qs-bsp`'s
+  `Bsp::point_in_leaf` walks node 0's tree, the world's, with each child read as BSP-7.2 writes it,
+  and returns the leaf's index.
 - **BSP-21.2** id's `Mod_PointInLeaf` stops the engine with `Sys_Error ("Mod_PointInLeaf: bad
-  model")` for a model with no nodes. `Bsp::point_in_leaf` returns no leaf for a BSP with no
-  nodes, and for a tree that does not reach a leaf within as many steps as it has nodes, a cycle
-  id's loader does not reject and its walk would never leave.
+  model")` for a model with no nodes. `Bsp::point_in_leaf` returns no leaf in two cases:
+  - a BSP with no nodes;
+  - a tree that does not reach a leaf within as many steps as it has nodes, a cycle id's loader does
+    not reject and its walk would never leave.
 
 ## BSP-22 Half-Life's version 30
 
@@ -1544,12 +1564,12 @@ Each statement quotes QS and says what `qs-bsp` does. Writing version 30 is not 
   for every version: `Mod_LoadFaces` tests `!q_strncasecmp(out->texinfo->texture->name,"sky",3)`
   with no version check, so a face whose texture starts with `sky` gets `SURF_DRAWSKY` and
   `SURF_DRAWTILED` (BSP-20.11).
-- **BSP-22.5** A texture whose first offset is 0 is external,
-  `// an offset of zero indicates an external texture`. QS looks for it in the WADs the
-  world's `wad` key names (`Mod_LoadWadTexture`) and, when none has it, reads it from the BSP
-  as any other: its pixels from right after the 40-byte header and its palette after them by
-  BSP-22.2, each cut at the end of the lump. `qs-bsp` reads only the BSP (BSP-20.5), so it
-  gives what QS gives when no WAD has the texture; reading WAD3 files is P5-12's.
+- **BSP-22.5** A texture whose first offset is 0 is external, `// an offset of zero indicates an
+  external texture`. QS looks for it in the WADs the world's `wad` key names (`Mod_LoadWadTexture`).
+  When none has it, QS reads it from the BSP as any other. Its pixels come from right after the
+  40-byte header and its palette after them by BSP-22.2, each cut at the end of the lump. `qs-bsp`
+  reads only the BSP (BSP-20.5), so it gives what QS gives when no WAD has the texture; reading WAD3
+  files is P5-12's.
 
 ### Constants
 
@@ -1585,23 +1605,23 @@ layouts are BSP-1 to BSP-15's.
   `dl2node_t`, `dlclipnode_t`, `dledge_t`, `dlface_t`, `dl2leaf_t` and `unsigned int` layouts;
   the lump order is BSP-23.1's. id wrote no BSP2, so the order is ours; BSP-1.1's directory
   makes it immaterial to a reader.
-- **BSP-23.5** In a written BSP29, a node or leaf bound is the float converted to a 16-bit
-  integer toward zero, as qbsp assigns a float to a `short` (QBSP-13.5); a bound whose truncated
-  value no 16-bit integer holds, NaN included, and a value a 16-bit field cannot hold (a signed
-  node or clipnode child, plane number, side, edge count or texinfo; an unsigned face range,
-  marksurface range, marksurface or edge vertex) refuses the file, naming its lump, where `BSP2`
-  holds it in 32 bits.
+- **BSP-23.5** In a written BSP29, a node or leaf bound is the float converted to a 16-bit integer
+  toward zero, as qbsp assigns a float to a `short` (QBSP-13.5). Two kinds of value refuse the file,
+  naming its lump, where `BSP2` holds them in 32 bits:
+  - a bound whose truncated value no 16-bit integer holds, NaN included;
+  - a value a 16-bit field cannot hold (a signed node or clipnode child, plane number, side, edge
+    count or texinfo; an unsigned face range, marksurface range, marksurface or edge vertex).
 
 ## BSP-24 BSPX lumps
 
 **Source:** ericwa/ericw-tools@`36eec1da2a194467e6baac2f444c2dd04b57d266`, `common/bspfile.cc`,
 `LoadBSPFile`, `write_bspx`; `include/common/bspxfile.hh`, `bspx_header_t`, `bspx_lump_t`. id's
-tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader reads as it is.
-Nor do the preview host's reference engines at their pinned commits (`docs/porting.md`):
-QuakeSpasm (`c9c8ee98`), Ironwail (`08d57813`) and vkQuake (`27789d73`) have no `BSPX` in their
-source, and read light only from the BSP's lighting lump and a `.lit` beside it (BSP-18.4), so
-the game reads no BSPX lighting lump (`LMSHIFT`, `DECOUPLED_LM`, `RGBLIGHTING`, `LIGHTINGDIR`,
-`LIGHTGRID_OCTREE`, `LIGHTGRIDS`) either; checked 2026-12-05.
+tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader reads as it is. Nor do
+the preview host's reference engines at their pinned commits (`docs/porting.md`): QuakeSpasm
+(`c9c8ee98`), Ironwail (`08d57813`) and vkQuake (`27789d73`) have no `BSPX` in their source. They
+read light only from the BSP's lighting lump and a `.lit` beside it (BSP-18.4). So the game reads no
+BSPX lighting lump (`LMSHIFT`, `DECOUPLED_LM`, `RGBLIGHTING`, `LIGHTINGDIR`, `LIGHTGRID_OCTREE`,
+`LIGHTGRIDS`) either. Checked 2026-12-05.
 
 ### Behaviour
 
@@ -1617,13 +1637,12 @@ the game reads no BSPX lighting lump (`LMSHIFT`, `DECOUPLED_LM`, `RGBLIGHTING`, 
   BSPX lumps (`WARNING: invalid BSPX header`). An entry past the end of the file, or whose
   offset or offset and length reach past it, ends the reading, the lumps before it kept
   (`WARNING: invalid BSPX lump at index N`).
-- **BSP-24.4** Written, the directory follows the BSP's lumps at a multiple of four: the
-  header, an entry for each lump, then each lump's bytes followed by NUL bytes to a multiple
-  of four (`if (x.second.size() % 4) stream <= padding_n(4 - (x.second.size() % 4))`), each
-  entry given its lump's offset and length. A name is cut to 23 bytes
-  (`std::min(x.first.size(), lump.lumpname.size() - 1)`). With no lump nothing is written.
-  ericw-tools writes the lumps in its map's order; here they are written in the order they
-  were read or set.
+- **BSP-24.4** Written, the directory follows the BSP's lumps at a multiple of four. It is the
+  header, an entry for each lump, then each lump's bytes followed by NUL bytes to a multiple of four
+  (`if (x.second.size() % 4) stream <= padding_n(4 - (x.second.size() % 4))`). Each entry is given
+  its lump's offset and length. A name is cut to 23 bytes (`std::min(x.first.size(),
+  lump.lumpname.size() - 1)`). With no lump nothing is written. ericw-tools writes the lumps in its
+  map's order; here they are written in the order they were read or set.
 
 ## BSP-25 Quake 64's version
 
@@ -1639,8 +1658,8 @@ with the FitzQuake lineage's loader; `qs-bsp` reads them with `BspLoader::FitzQu
 
 ### Behaviour
 
-- **BSP-25.1** The version is `#define BSPVERSION_QUAKE64 (('Q' << 24) | ('6' << 16) | ('4' <<
-  8) | ' ')`, read with `LittleLong`, so the file's first four bytes are ` 46Q`. It is read with
+- **BSP-25.1** The version is `#define BSPVERSION_QUAKE64 (('Q' << 24) | ('6' << 16) | ('4'
+  << 8) | ' ')`, read with `LittleLong`, so the file's first four bytes are ` 46Q`. It is read with
   BSP29's layout: `case BSPVERSION_QUAKE64:` sets `bsp2 = false;`. `Bsp::version` is
   `BspVersion::Quake64`.
 - **BSP-25.2** A texture's header is `miptex64_t`: `char name[16]; unsigned width, height;
@@ -1687,45 +1706,47 @@ format), so a map compiled without vis can be given it. id's engine has none of 
 
 ### Behaviour
 
-- **BSP-26.1** QS reads a `.vis` file only for a BSP29 map (`mod->bspversion == BSPVERSION`)
-  that is the running server's map (`sv.modelname[0] && !q_strcasecmp(loadname, sv.name)`),
-  while its `external_vis` cvar is set (`{"external_vis", "1", CVAR_ARCHIVE}`). It opens
-  `maps/<loadname>.vis`, `loadname` the map's `COM_FileBase` (the name between its last `/`
-  or `\` and its last `.`, cut to 31 bytes, and `?model?` when that is shorter than 2 bytes),
-  and when that is not on the search path `<gamedir>.vis`, the last component of
-  `com_gamedir` (`COM_SkipPath`) in a buffer of `MAX_QPATH` (64) bytes. The game reads it for
-  Quake's maps, not QuakeWorld's, whose server is qwsv's and reads none. A map put in place by
-  a swap (BRIDGE-4.17) is a new build with its own visibility, and is not given the `.vis`.
+- **BSP-26.1** QS reads a `.vis` file only for a BSP29 map (`mod->bspversion == BSPVERSION`) that is
+  the running server's map (`sv.modelname[0] && !q_strcasecmp(loadname, sv.name)`), while its
+  `external_vis` cvar is set (`{"external_vis", "1", CVAR_ARCHIVE}`). It opens
+  `maps/<loadname>.vis`, `loadname` the map's `COM_FileBase` (the name between its last `/` or `\`
+  and its last `.`, cut to 31 bytes, and `?model?` when that is shorter than 2 bytes). When that is
+  not on the search path it opens `<gamedir>.vis`, the last component of `com_gamedir`
+  (`COM_SkipPath`) in a buffer of `MAX_QPATH` (64) bytes. The game reads it for Quake's maps, not
+  QuakeWorld's, whose server is qwsv's and reads none. A map put in place by a swap (BRIDGE-4.17) is
+  a new build with its own visibility, and is not given the `.vis`.
 - **BSP-26.2** A `.vis` file is a run of entries. An entry is a 36-byte header (`vispatch_t`,
   `VISPATCH_HEADER_LEN`): the map's name in 32 bytes (`char mapname[32]`), then a signed
   32-bit little-endian length of the data that follows. The name is a C string; one with no
   NUL in its 32 bytes runs on into the length's bytes, and this project ends it at the header's
   end.
-- **BSP-26.3** `Mod_FindVisibilityExternal` prints `trying to open external vis file`, and
-  `<maps file> not found, trying <gamedir file>` before the second name, then
-  `external vis not found` when neither is found. A file from a game directory of lower
-  priority than the map's is ignored (`ignored <name> from a gamedir with lower priority`), as
-  a `.lit` is (BSP-18.4); otherwise it prints `Found external VIS <name>`. It reads headers from
-  the file's start: a length of 0 or less ends the search with nothing more printed
-  (`/* bad entry -- don't trust the rest. */`); a name equal to `COM_SkipPath` of the map's
-  name, ASCII case aside (`q_strcasecmp`), is the entry; otherwise the next header is the
-  length past this one's end. A header that cannot be read whole ends it with
-  `<map>.bsp not found in <name>`. A found entry prints `found valid external .vis file for
-  map`. Every line goes through `Con_DPrintf`, and the game prints them on its console as
-  BSP-18.9 says, after the `.lit`'s line.
+- **BSP-26.3** `Mod_FindVisibilityExternal` prints `trying to open external vis file`, and `<maps
+  file> not found, trying <gamedir file>` before the second name, then `external vis not found` when
+  neither is found. A file from a game directory of lower priority than the map's is ignored
+  (`ignored <name> from a gamedir with lower priority`), as a `.lit` is (BSP-18.4); otherwise it
+  prints `Found external VIS <name>`. It reads headers from the file's start:
+  - A length of 0 or less ends the search with nothing more printed (`/* bad entry -- don't trust
+    the rest. */`).
+  - A name equal to `COM_SkipPath` of the map's name, ASCII case aside (`q_strcasecmp`), is the
+    entry.
+  - Otherwise the next header is the length past this one's end.
+
+  A header that cannot be read whole ends it with `<map>.bsp not found in <name>`. A found entry
+  prints `found valid external .vis file for map`. Every line goes through `Con_DPrintf`, and the
+  game prints them on its console as BSP-18.9 says, after the `.lit`'s line.
 - **BSP-26.4** An entry's data is the visibility, then the leaves, each a signed 32-bit length
   and that many bytes. `Mod_LoadVisibilityExternal` returns none for a length it cannot read,
   a length of 0 or less, or a short read; it prints `...<n> bytes visibility data` before
   reading the bytes. Only after visibility does `Mod_LoadLeafsExternal` read the leaves the
   same way, printing `...<n> bytes leaf data`.
-- **BSP-26.5** With both read, the entry's visibility and leaves take the place of the map's
-  lumps: the leaves are read by `Mod_ProcessLeafs_S`, BSP29's 28-byte leaves, whose
-  `Sys_Error` for a size not a multiple of 28 and `Host_Error` for more than 32767 leaves stop
-  the load, then the nodes are read against them (BSP-20.15), as `goto visdone;` goes on to
-  `Mod_LoadNodes`. `Mod_ProcessLeafs_S` checks no visibility offset or marksurface range; this
-  project checks them as it does the map's own (BSP-6.5), and fails the load on one out of
-  range where QS reads out of bounds. `Bsp::with_external_vis` does this, and the game's
-  server collision, PVS and leaf contents use the result before the map's entities spawn.
+- **BSP-26.5** With both read, the entry's visibility and leaves take the place of the map's lumps.
+  The leaves are read by `Mod_ProcessLeafs_S`, BSP29's 28-byte leaves. Its `Sys_Error` for a size
+  not a multiple of 28 and `Host_Error` for more than 32767 leaves stop the load. Then the nodes are
+  read against them (BSP-20.15), as `goto visdone;` goes on to `Mod_LoadNodes`. `Mod_ProcessLeafs_S`
+  checks no visibility offset or marksurface range; this project checks them as it does the map's
+  own (BSP-6.5), and fails the load on one out of range where QS reads out of bounds.
+  `Bsp::with_external_vis` does this, and the game's server collision, PVS and leaf contents use the
+  result before the map's entities spawn.
 - **BSP-26.6** When either is not read, QS prints `External VIS data failed, using standard
   vis.` and loads the map's own visibility and leaves.
 

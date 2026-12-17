@@ -354,9 +354,10 @@ impl<C: HasMap + 'static> Command<C> for BrushShape {
         ("texture", ValueSource::Textures),
     ];
     const SUMMARY: &'static str = "Adds a shape of brushes filling a box, its corners snapped to \
-        the grid: a cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, \
-        scalable curve of 12, 24, 48 or 96 sides, or straight or spiral stairs whose default \
-        step a player climbs; to the world or an entity of the open map, with a texture.";
+        the grid, to the world or an entity of the open map, with a texture. The shape is a \
+        cylinder (solid or hollow), cone, arch, UV or icosahedron spheroid, rock, scalable curve \
+        of 12, 24, 48 or 96 sides, or straight or spiral stairs. The stairs' default step is one a \
+        player climbs.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = BrushShapeParams;
     type Output = BrushesEdited;

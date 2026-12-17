@@ -53,7 +53,7 @@ branches in `compile.rs`.
 | Option | Consequences |
 | --- | --- |
 | A. Port FTEQCC's temporary allocator into qc-codegen | Exact matches on generated programs, 555 included. More than a week of work in the 4,200 lines of `compile.rs`, each construct freeing where FTEQCC frees. It ties the code generator to FTEQCC's internals, ships FTEQCC's miscompiles, and every new seed can find another internal to copy. |
-| B. Compatibility tiers, and code generation through an intermediate layer | Defined behaviour and the quirks real mods rely on match the oracles; an oracle's miscompile is recorded only with a mechanical proof. A new intermediate layer gives the back end explicit values and lifetimes, and its passes allocate temporaries and lay out memory per dialect. #649 records 555 as an FTEQCC defect once the harness proves it; a new issue builds the layer. |
+| B. Compatibility tiers, and code generation through an intermediate layer | Defined behaviour and the quirks real mods rely on match the oracles. An oracle's miscompile is recorded only with a mechanical proof. A new intermediate layer gives the back end explicit values and lifetimes. Its passes allocate temporaries and lay out memory per dialect. #649 records 555 as an FTEQCC defect once the harness proves it; a new issue builds the layer. |
 | C. Compatibility tiers only, keeping direct emission | The cheapest now: #649 changes as in B and nothing else does. The optimization, incremental-recompile and GMQCC work later meets the same direct-emission design. |
 
 Option A is not chosen because it ports structure and copies defects. Option C is not chosen

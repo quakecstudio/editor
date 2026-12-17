@@ -73,30 +73,38 @@ and a `trivertx_t` is four unsigned bytes.
   poses in fixed arrays of 2048 and 256 without checking either count. A model is loadable by
   GLQuake-derived engines only within those four limits; a reader reports a model that
   exceeds one.
-- **MDL-1.9** `flags` holds the `EF_` bits that make the client draw an effect behind the
-  entity or spin it: 1 rocket trail, 2 grenade trail, 4 gib trail, 8 rotate, 16 green split
-  trail, 32 small blood trail, 64 orange split trail and rotate, 128 purple trail.
+- **MDL-1.9** `flags` holds the `EF_` bits that make the client draw an effect behind the entity or
+  spin it:
+  - 1 rocket trail;
+  - 2 grenade trail;
+  - 4 gib trail;
+  - 8 rotate;
+  - 16 green split trail;
+  - 32 small blood trail;
+  - 64 orange split trail and rotate;
+  - 128 purple trail.
 - **MDL-1.10** **Withdrawn** 2026-12-02: a reader past id's limits also leaves out the group
   interval checks, which the FitzQuake lineage does not make; replaced by MDL-1.11.
-- **MDL-1.11** A reader that measures a model against engines' limits (BUDGET-4) may leave out
-  the checks only WinQuake makes: the two of MDL-1.4 that are id's limits rather than the
-  file's shape, `skinheight` over 480 and `numverts` over 2000, and the interval checks of
-  MDL-2.3 and MDL-5.5, keeping each interval as stored. The FitzQuake lineage makes none of the
-  interval checks. QuakeSpasm's `Mod_LoadAllSkins`
-  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Quake/gl_model.c`) and
-  Ironwail's (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, the same
-  file) step over a skin group's intervals unread:
-  `pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);` then
-  `pskintype = (daliasskintype_t *)(pinskinintervals + groupskins);`. Their
-  `Mod_LoadAliasGroup` keeps a frame group's first interval,
-  `frame->interval = LittleFloat (pin_intervals->interval);`, and tests none. Every other check
-  of MDL-1 to MDL-5 stays, so a model so read is whole, and another engine's bounds
-  (ENGT-5.13) decide whether it loads there. A count so let past id's is never allocated before
-  the file holds it: a `numverts` the file has no texture coordinates for fails on the bytes it
-  lacks. The same skin loop takes any skin type but 0 as a group and reads its count unbounded,
-  `groupskins = LittleLong (pinskingroup->numskins);`, so a model whose skins end before
-  `numskins` has its later fields read from wherever that walk stops, past the file when the
-  count is skin pixels: such a model is refused as MDL-2.4 and MDL-2.5 say, by every reader.
+- **MDL-1.11** A reader that measures a model against engines' limits (BUDGET-4) may leave out the
+  checks only WinQuake makes:
+  - the two of MDL-1.4 that are id's limits rather than the file's shape, `skinheight` over 480 and
+    `numverts` over 2000;
+  - the interval checks of MDL-2.3 and MDL-5.5, keeping each interval as stored.
+
+  The FitzQuake lineage makes none of the interval checks. QuakeSpasm's `Mod_LoadAllSkins`
+  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Quake/gl_model.c`) and Ironwail's
+  (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, the same file) step over a
+  skin group's intervals unread: `pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);`
+  then `pskintype = (daliasskintype_t *)(pinskinintervals + groupskins);`. Their
+  `Mod_LoadAliasGroup` keeps a frame group's first interval, `frame->interval = LittleFloat
+  (pin_intervals->interval);`, and tests none. Every other check of MDL-1 to MDL-5 stays, so a model
+  so read is whole, and another engine's bounds (ENGT-5.13) decide whether it loads there. A count
+  so let past id's is never allocated before the file holds it: a `numverts` the file has no texture
+  coordinates for fails on the bytes it lacks. The same skin loop takes any skin type but 0 as a
+  group and reads its count unbounded, `groupskins = LittleLong (pinskingroup->numskins);`. So a
+  model whose skins end before `numskins` has its later fields read from wherever that walk stops,
+  past the file when the count is skin pixels. Such a model is refused as MDL-2.4 and MDL-2.5 say,
+  by every reader.
 
 ### Constants
 
@@ -302,12 +310,17 @@ were written by. Implemented by `crates/qs-mdl`'s `mdl::write`
 
 ### Behaviour
 
-- **MDL-6.1** `WriteModelFile` writes the header, then each skin entry (its type, then its
-  pixels), then the texture coordinates, then the triangles, then each frame entry (its type,
-  then a frame, or a group's `daliasgroup_t`, its intervals and its frames): the order and the
-  layout the loader reads (MDL-1 to MDL-5). So a model read whole and written with nothing
-  changed is the file it was read from, byte for byte, the bytes after its last frame entry
-  (MDL-5.7) with it.
+- **MDL-6.1** `WriteModelFile` writes, in the order and the layout the loader reads (MDL-1 to
+  MDL-5):
+  - the header;
+  - each skin entry (its type, then its pixels);
+  - the texture coordinates;
+  - the triangles;
+  - each frame entry (its type, then a frame, or a group's `daliasgroup_t`, its intervals and its
+    frames).
+
+  So a model read whole and written with nothing changed is the file it was read from, byte for
+  byte, the bytes after its last frame entry (MDL-5.7) with it.
 - **MDL-6.2** The header's `numskins`, `numverts`, `numtris` and `numframes` are the counts of
   what is written (`modeltemp.numskins = LittleLong (model.numskins)` and the like), so they
   follow the parts held when one is added or taken away; `numverts` is the count of texture
@@ -319,20 +332,22 @@ were written by. Implemented by `crates/qs-mdl`'s `mdl::write`
   not NUL after their name's. The engine reads the name as a C string (MDL-5.2). A frame
   keeps its 16 bytes as read; a name that is set is at most 15 bytes with no NUL among them,
   and the rest of the 16 are NUL.
-- **MDL-6.4** Not from modelgen, which writes whatever its script built: a model the loader
-  would refuse is not written. A skin that is not `skinwidth * skinheight` bytes, a frame
-  without one vertex for each texture coordinate, a group without one interval for each of
-  its skins or frames, and a count past a 32-bit field are refused; so is whatever
-  `Mod_LoadAliasModel` would fail on (MDL-1.4, MDL-1.5, MDL-2.3, MDL-2.4, MDL-4.3, MDL-5.5,
-  MDL-5.6), with the loader's own error.
+- **MDL-6.4** Not from modelgen, which writes whatever its script built: a model the loader would
+  refuse is not written. These are refused:
+  - a skin that is not `skinwidth * skinheight` bytes;
+  - a frame without one vertex for each texture coordinate;
+  - a group without one interval for each of its skins or frames;
+  - a count past a 32-bit field;
+  - whatever `Mod_LoadAliasModel` would fail on (MDL-1.4, MDL-1.5, MDL-2.3, MDL-2.4, MDL-4.3,
+    MDL-5.5, MDL-5.6), with the loader's own error.
 
 ### Test vectors
 
-The `base` vector of [`vectors/mdl/`](vectors/mdl/README.md), read and written, is itself
-(MDL-6.1). **Checked:** on 2026-11-21 every `.mdl` of LibreQuake's `pak0.pak` and `pak1.pak`
-(the test game) and of the original game's `id1/pak0.pak`, 160 models, was read and written
-back byte for byte by `QS_MDL_PAKS=<paks> cargo nextest run -p qs-mdl a_games_models`; 9 of
-LibreQuake's hold bytes after their last frame entry.
+The `base` vector of [`vectors/mdl/`](vectors/mdl/README.md), read and written, is itself (MDL-6.1).
+**Checked:** on 2026-11-21 every `.mdl` of LibreQuake's `pak0.pak` and `pak1.pak` (the test game)
+and of the original game's `id1/pak0.pak` was read and written back byte for byte, 160 models. The
+command was `QS_MDL_PAKS=<paks> cargo nextest run -p qs-mdl a_games_models`. 9 of LibreQuake's hold
+bytes after their last frame entry.
 
 ## MDL-7 Making a model from positions
 
@@ -357,22 +372,22 @@ from a mesh with texture coordinates of its own has those.
   square root of the sum of the squares of, on each axis, `framesmins[i]` when `fabs
   (framesmins[i]) > fabs (framesmaxs[i])` and `framesmaxs[i]` otherwise. `eyeposition`,
   `flags` and `synctype` are as given; the skins' size is the header's.
-- **MDL-7.3** `WriteFrame` packs a vertex with "`v = (pframe[j].v[k] - model.scale_origin[k])
-  / model.scale[k]; tarray[j].v[k] = v;`": a float stored in a byte, its whole part. A
-  frame's `bboxmin` and `bboxmax` are the least and the greatest packed byte on each axis,
-  started from 255 and 0. Ours, where C's are undefined or unset: on an axis the box has no
-  extent on, the scale is 0 and the division is not a number, and the byte is 0; a value
-  outside 0 to 255 is the nearer end; and the `lightnormalindex` byte of the two bounds,
-  which modelgen leaves as its stack had it, is 0.
-- **MDL-7.4** `GrabFrame` takes a triangle's normal as `CrossProduct (v0 - v1, v2 - v1)` of
-  its three corners, made a unit vector by `VectorNormalize`, which sums the squares and
-  takes the root in a `double` and divides each part by it; a vector of no length is left.
-  A vertex's normal is the sum of its triangles' normals divided by how many there are, made
-  a unit vector, and its `lightnormalindex` is the entry of the normal table (MDL-5.3) with
-  the greatest dot product, the first of equals ("`if (dot > maxdot)`"). A vertex that is a
-  corner of no triangle stops modelgen ("`Vertex with no non-degenerate triangles
-  attached`") and is refused. So a triangle's corners go around it clockwise as seen from
-  outside the model.
+- **MDL-7.3** `WriteFrame` packs a vertex with "`v = (pframe[j].v[k] - model.scale_origin[k]) /
+  model.scale[k]; tarray[j].v[k] = v;`": a float stored in a byte, its whole part. A frame's
+  `bboxmin` and `bboxmax` are the least and the greatest packed byte on each axis, started from 255
+  and 0. Ours, where C's are undefined or unset:
+  - On an axis the box has no extent on, the scale is 0 and the division is not a number, and the
+    byte is 0.
+  - A value outside 0 to 255 is the nearer end.
+  - The `lightnormalindex` byte of the two bounds, which modelgen leaves as its stack had it, is 0.
+- **MDL-7.4** `GrabFrame` takes a triangle's normal as `CrossProduct (v0 - v1, v2 - v1)` of its
+  three corners, made a unit vector by `VectorNormalize`. That sums the squares, takes the root in a
+  `double` and divides each part by it. A vector of no length is left. A vertex's normal is the sum
+  of its triangles' normals divided by how many there are, made a unit vector. Its
+  `lightnormalindex` is the entry of the normal table (MDL-5.3) with the greatest dot product, the
+  first of equals ("`if (dot > maxdot)`"). A vertex that is a corner of no triangle stops modelgen
+  ("`Vertex with no non-degenerate triangles attached`") and is refused. So a triangle's corners go
+  around it clockwise as seen from outside the model.
 - **MDL-7.5** `size` is `totsize / model.numtris`: `GrabFrame` adds to `totsize`, for each
   triangle of the first frame, half the length of that cross product before it is made a
   unit vector, the triangle's area.
@@ -392,10 +407,10 @@ from a mesh with texture coordinates of its own has those.
 ### Test vectors
 
 **Checked:** on 2026-11-21, for the first frame of every model of the original game's
-`id1/pak0.pak`, each vertex's normal was computed as MDL-7.4 says from the positions the
-file stores and compared with the entry the file stores: of 5824 vertices, 5819 are within
-45 degrees of it and none is opposite. The positions are those the file packed, so the
-match is not exact; it settles which way a triangle's corners go.
+`id1/pak0.pak`. Each vertex's normal was computed as MDL-7.4 says from the positions the file
+stores, and compared with the entry the file stores. Of 5824 vertices, 5819 are within 45 degrees of
+it and none is opposite. The positions are those the file packed, so the match is not exact; it
+settles which way a triangle's corners go.
 
 ## MDL-8 Making a model from triangles
 
@@ -423,14 +438,14 @@ grabbed become a file.
   order, each with its three vertices and `facesfront` as `SetSkinValues` left it, 1 or 0,
   and the header's `numtris` is their count ("`model.numtris - degeneratetris`").
 - **MDL-8.3** `SetSkinValues` takes the box of the base's vertices, its low side `floor`ed
-  and its high side `ceil`ed, and from it `width = maxs[0] - mins[0]` and `height = maxs[2]
-  - mins[2]` as `int`s. "`scale = 8; if (width*scale >= 150) scale = 150.0 / width; if
+  and its high side `ceil`ed, and from it `width = maxs[0] - mins[0]` and `height =
+  maxs[2] - mins[2]` as `int`s. "`scale = 8; if (width*scale >= 150) scale = 150.0 / width; if
   (height*scale >= 190) scale = 190.0 / height;`", then "`iwidth = ceil(width*scale) + 4;
   iheight = ceil(height*scale) + 4;`". The skin is `(iwidth*2 + 3) & ~3` wide, "a multiple
   of 4", and `iheight` high.
 - **MDL-8.4** A triangle whose normal, `CrossProduct (v0 - v1, v2 - v1)` of its vertices in
-  the base, has "`normal[1] > 0`" is on the back, `facesfront` 0, laid from `basex = iwidth
-  + 2`; any other is on the front, `facesfront` 1, laid from `basex = 2`; `basey` is 2.
+  the base, has "`normal[1] > 0`" is on the back, `facesfront` 0, laid from `basex =
+  iwidth + 2`; any other is on the front, `facesfront` 1, laid from `basex = 2`; `basey` is 2.
   Each of its vertices gains a seam bit, 1 for a front triangle and 2 for a back one, and
   takes "`s = Q_rint((pbasevert[0] - mins[0]) * scale + basex); t = Q_rint((maxs[2] -
   pbasevert[2]) * scale + basey);`" when the triangle is on the front or the vertex has no
@@ -452,24 +467,25 @@ grabbed become a file.
   (token);`", and `Cmd_Eyeposition` reads `$eyeposition a b c` as `eyeposition[1] = a`,
   `eyeposition[0] = -b`, `eyeposition[2] = c`; the header's is `model.eyeposition[i] +
   adjust[i]`.
-- **MDL-8.7** A vertex's normals are those of the frame's triangles it is a corner of, each
-  the triangle's own corners' `CrossProduct (v0 - v1, v2 - v1)` as the file has them, not
-  scaled, made a unit vector and then turned as the vertices are ("`normal[0] = -normal[1];
-  normal[1] = ftemp;`"), averaged and matched as MDL-7.4 says. modelgen keeps 20 for a
-  vertex (`float normals[20][3]`) and writes past them for more: ours, a vertex that is a
-  corner of more than 20 triangles is refused, as is one all of whose triangles are
-  degenerate, which modelgen stops at (MDL-7.4).
+- **MDL-8.7** A vertex's normals are those of the frame's triangles it is a corner of. Each is the
+  triangle's own corners' `CrossProduct (v0 - v1, v2 - v1)` as the file has them, not scaled, made a
+  unit vector and then turned as the vertices are ("`normal[0] = -normal[1]; normal[1] = ftemp;`").
+  They are averaged and matched as MDL-7.4 says. modelgen keeps 20 for a vertex (`float
+  normals[20][3]`) and writes past them for more. In ours, a vertex that is a corner of more than 20
+  triangles is refused. So is one all of whose triangles are degenerate, which modelgen stops at
+  (MDL-7.4).
 - **MDL-8.8** The header's `size` is `totsize / model.numtris`, where `numtris` counts the
-  degenerate triangles: for the first frame the script grabs, each triangle that is not
-  degenerate adds half the length of the cross product of its two edges each multiplied by
-  `scale_up`. `totsize` is a `float` ("`float totsize, averagesize;`"): the square root is
-  taken and added in double, and each sum is stored back in single. A frame of a group is
-  shown for the interval the script gives after its name, else "`frames[framecount].interval
-  = 0.1;`"; an interval that is not above 0 stops modelgen ("`if
-  (frames[framecount].interval <= 0.0) Error ("Non-positive interval %s %f", ...`"), as does
-  a group with no frame ("`Error ("Empty group\n");`") and a frame whose file has another
-  number of triangles than the base's ("number of triangles doesn't match"), and each is
-  refused.
+  degenerate triangles: for the first frame the script grabs, each triangle that is not degenerate
+  adds half the length of the cross product of its two edges each multiplied by `scale_up`.
+  `totsize` is a `float` ("`float totsize, averagesize;`"): the square root is taken and added in
+  double, and each sum is stored back in single. A frame of a group is shown for the interval the
+  script gives after its name, else "`frames[framecount].interval = 0.1;`". These stop modelgen, and
+  each is refused:
+  - an interval that is not above 0 ("`if (frames[framecount].interval <= 0.0) Error ("Non-positive
+    interval %s %f", ...`");
+  - a group with no frame ("`Error ("Empty group\n");`");
+  - a frame whose file has another number of triangles than the base's ("number of triangles doesn't
+    match").
 - **MDL-8.9** Ours: a base with no triangle, whose box modelgen leaves at `9999999`, is
   refused, and so is a base of more vertices than a model has (MDL-1.4), where modelgen
   writes past its `MAXVERTS`, as soon as it has that many.
@@ -488,45 +504,54 @@ grabbed become a file.
 
 ### Test vectors
 
-A pyramid: a foot with corners `a (-8, -8, 0)`, `b (8, -8, 0)`, `c (8, 8, 0)`, `e (-8, 8,
-0)` and a tip `t (0, 0, 16)`, as the triangles `abt`, `bct`, `cet`, `eat`, `acb`, `aec`,
-with a second frame whose tip is `(2, 1, 20.5)`. id's modelgen, built from the pinned commit
-and run on it on 2026-11-21, wrote a skin of 264 by 132; vertices `a, b, t, c, e` at `(s,
-t)` (2, 130), (130, 130), (66, 2), (130, 130), (2, 130), all but the tip on the seam; the
-triangles `abt` on the back and the other five on the front; the first frame's vertices
-packed as (255, 0, 0), (255, 255, 0), (127, 127, 199), (0, 255, 0), (0, 0, 0) with normals
-17, 118, 84, 139, 42, and the second frame's tip as (111, 159, 255); and a `size` of
-138.07224.
+A pyramid: a foot with corners `a (-8, -8, 0)`, `b (8, -8, 0)`, `c (8, 8, 0)`, `e (-8, 8, 0)` and a
+tip `t (0, 0, 16)`, as the triangles `abt`, `bct`, `cet`, `eat`, `acb`, `aec`, with a second frame
+whose tip is `(2, 1, 20.5)`. id's modelgen, built from the pinned commit and run on it on
+2026-11-21, wrote:
 
-**Checked:** `cargo xtask oracles models` builds id's modelgen unchanged from the pinned
-commit and gives it and `Grab::build` the same scripts, each made from its number (2 to 19
-triangles over a pool of 4 to 15 points, one to three frame entries of which some are groups,
-with and without `$origin`, `$scale`, `$eyeposition`, `$flags` and `$sync`, and now and then
-a triangle of no area). On 2026-11-21, of 1000 scripts modelgen wrote a model for 769 and
-ours was the same file for each, but for the bytes modelgen leaves as its stack had them (a
-frame's name after its NUL, and the `lightnormalindex` of a frame's and a group's bounds);
-the other 231 both refused. With `Q_rint`'s half made a quarter in ours, every script
-modelgen took differed. The scripts have since gained groups with no frame and frames shown
-for no time or less, which both refuse.
+- a skin of 264 by 132;
+- vertices `a, b, t, c, e` at `(s, t)` (2, 130), (130, 130), (66, 2), (130, 130), (2, 130), all but
+  the tip on the seam;
+- the triangles `abt` on the back and the other five on the front;
+- the first frame's vertices packed as (255, 0, 0), (255, 255, 0), (127, 127, 199), (0, 255, 0), (0,
+  0, 0) with normals 17, 118, 84, 139, 42;
+- the second frame's tip as (111, 159, 255);
+- a `size` of 138.07224.
+
+**Checked:** `cargo xtask oracles models` builds id's modelgen unchanged from the pinned commit and
+gives it and `Grab::build` the same scripts. Each is made from its number:
+
+- 2 to 19 triangles over a pool of 4 to 15 points;
+- one to three frame entries of which some are groups;
+- with and without `$origin`, `$scale`, `$eyeposition`, `$flags` and `$sync`;
+- now and then a triangle of no area.
+
+On 2026-11-21, of 1000 scripts modelgen wrote a model for 769, and ours was the same file for each.
+The exception is the bytes modelgen leaves as its stack had them (a frame's name after its NUL, and
+the `lightnormalindex` of a frame's and a group's bounds). The other 231 both refused. With
+`Q_rint`'s half made a quarter in ours, every script modelgen took differed. The scripts have since
+gained groups with no frame and frames shown for no time or less, which both refuse.
 
 ## MDL-9 Reading a mesh
 
-**Sources:** the `.obj` format's description, "Object Files (.obj)", appendix B1 of
-Wavefront's Advanced Visualizer manual, as transcribed at
-<http://www.martinreddy.net/gfx/3d/OBJ.spec> (fetched 2026-11-21, SHA-256
-`60e398c4ce8fa91dcba2cf414914da03a030e1379a82620e9d3a7b0ea813263f`); the `.iqe` format's
-description, [`specs/iqe/iqe.txt`](../../specs/iqe/iqe.txt), and the exporter the format's
-own kit ships, `blender-5.0/iqm_export.py` of
-lsalzman/iqm@`1077b9c195a7f76f9b26266562f6e36bb4d5dac9` (fetched 2026-11-21), for what the
-description leaves unsaid. Nothing here is ported: the readers are written from the
-descriptions. Implemented by `crates/qs-mdl`'s `mesh`, `mesh::obj` and `mesh::iqe`
+**Sources:**
+
+- the `.obj` format's description, "Object Files (.obj)", appendix B1 of Wavefront's Advanced
+  Visualizer manual, as transcribed at <http://www.martinreddy.net/gfx/3d/OBJ.spec> (fetched
+  2026-11-21, SHA-256 `60e398c4ce8fa91dcba2cf414914da03a030e1379a82620e9d3a7b0ea813263f`);
+- the `.iqe` format's description, [`specs/iqe/iqe.txt`](../../specs/iqe/iqe.txt);
+- for what the description leaves unsaid, the exporter the format's own kit ships,
+  `blender-5.0/iqm_export.py` of lsalzman/iqm@`1077b9c195a7f76f9b26266562f6e36bb4d5dac9` (fetched
+  2026-11-21).
+
+Nothing here is ported: the readers are written from the descriptions. Implemented by
+`crates/qs-mdl`'s `mesh`, `mesh::obj` and `mesh::iqe`
 ([#1081](https://github.com/quakecstudio/editor/issues/1081), L-47).
 
-A reader gives a mesh: triangles whose corners each name a position and, where the file has
-one, a texture coordinate; and one or more poses, each a place for every position. In a
-mesh a triangle's corners go clockwise as seen from outside (MDL-7.4), a texture coordinate
-is `u` across the skin from its left and `v` down it from its top, and the axes are Quake's:
-x forward, y left, z up.
+A reader gives a mesh: triangles whose corners each name a position and, where the file has one, a
+texture coordinate; and one or more poses, each a place for every position. In a mesh a triangle's
+corners go clockwise as seen from outside (MDL-7.4). A texture coordinate is `u` across the skin
+from its left and `v` down it from its top. The axes are Quake's: x forward, y left, z up.
 
 ### Behaviour
 
@@ -545,64 +570,65 @@ x forward, y left, z up.
   comment; every other statement is passed over. A vertex without three numbers, a face of
   fewer than three corners and a reference to a vertex the file does not have above the face
   are refused, with the line. The mesh has one pose, `base`.
-- **MDL-9.2** An `.iqe` file "must" start with "`# Inter-Quake Export`", and "Any line
-  beginning with # is a comment". `vp X Y Z W` is a vertex's position, `vt U V` its texture
-  coordinate ("If U or V are unspecified, they default to 0") and `vb Ai Aw Bi Bw ...` the
-  joints it is blended to and their weights. "All vertex attributes are read into separate
-  vertex arrays", which "may be interleaved in any order, or not interleaved at all", so the
-  Nth of each is the Nth vertex's; and "Each vertex array must either be absent, or the same
-  length as all other vertex arrays", so the mesh has texture coordinates, and its vertices
-  their blends, when the file has one for every vertex. `fa A B C...` names vertices "starting from the first vertex in the
-  file at index 0", `fm` "from the first vertex defined after the last "mesh" command", and
-  for both "Negative indexes are relative to the last defined vertex which is at -1" and
-  more than three are "a convex, planar polygon", read as a fan. A face may come before the
-  vertices it names: its indexes are looked up once the file is read, one below 0 counting
-  back from the vertices above the face. "If there is no triangle
-  data, then all vertex data between the preceding "mesh" command and the next is
-  interpreted as mesh local triangle data, where each group of 3 vertexes defines a
-  triangle." `joint NAME PARENT` adds a joint, with no parent "If PARENT is less than 0 or
-  unspecified"; poses before any `animation` are the base poses, "the Nth pose in the list
-  corresponds to the Nth specified joint", and after one they are its current frame's, a
-  `frame` starting the next. A pose is applied as "output = (input*scale)*rotation +
-  translation": `pq Tx Ty Tz Qx Qy Qz Qw Sx Sy Sz`, where "If Qw is unspecified, it is
-  generated such that it is a negative value", and `pm`, a translation, the three rows of a
-  rotation matrix and a scale. Everything after a `comment` line is left. The description
-  does not say which way a triangle's corners go or which end `v` is measured from; the
-  kit's exporter writes "`# flip V axis of texture space`" as `1.0 - uv[1]` and "`# Quake
-  winding is reversed`", so ours: corners are clockwise and `v` is down from the top, as a
-  mesh's are, and z is up unless the caller says y is. Ours as well: a name in double quotes
-  is one word, as the exporter writes one; a quaternion is made a unit one; a `pa` pose,
-  whose three rotations the description gives no order for, is refused, as are an argument
-  that is no number, a face that is not three vertices of the file, a joint whose parent is
-  not above it and a base pose that has no size on an axis. An alias model has no skeleton,
-  so each frame of each animation is a pose of the mesh: a joint's place is its pose in its
-  parent's, a joint without a pose in a frame keeps its base pose, and a vertex is the sum,
-  by its weights over their total, of where each joint it is blended to takes it from where
-  the base poses had it; a vertex with no blend stays. A frame is named by its animation's
-  letters, digits and underscores and its number from 1 (`run1`, `run2`), the name cut so
-  that both fit a frame's 15 bytes, `anim` for one with no name. An animation with no name
-  has "an unused dummy name": one whose frames would be named as an earlier animation's
-  are has a letter after its name, `b` to `h`, and a file with more such than the letters
-  tell apart is refused. A file with no animation has one pose, `base`.
-- **MDL-9.3** Ours: a mesh every corner of which has a texture coordinate is a model whose
-  vertices are the pairs of a position and a texture coordinate its corners have, in the
-  order they come. A vertex is at the skin's pixel `floor(u * skinwidth)`, `floor(v *
-  skinheight)`, kept on the skin; no vertex is on the seam and every triangle has
-  `facesfront` `DT_FACES_FRONT`. The skin's width is a multiple of 4 from 4 to 1024 and its
-  height from 1 to 480 (MDL-1.4, which does not bound the width: 1024 is ours), checked
-  before a skin of that size is made; a mesh of more vertices than a model has (MDL-1.4)
-  is refused as soon as it has that many. The skin is the caller's picture, or one colour of the size
-  the caller gives, its first pixel colour 0: GLQuake fills what is joined to a skin's first
-  pixel and of its colour with its `filledcolor`, 0 (REND-4.1), which is all of a skin of one
-  colour, and fills nothing when the first pixel is that colour already. A triangle two of whose corners are one position is left out; a mesh
-  with no triangle left or no pose, and a corner past the mesh's positions or texture
-  coordinates, named by its triangle's place in the mesh, are refused. Each pose is a frame made as MDL-7 says.
-- **MDL-9.4** Ours: a mesh without a texture coordinate for every corner is laid out as
-  modelgen lays a base (MDL-8.1, MDL-8.3, MDL-8.4) from its first pose, turned so that the
-  layout is of the mesh as it stands: what faces -x is on the back, the skin's right half,
-  and the rest on the front, seen from +x with +y to the right. Its skin is one colour, its
-  first pixel colour 0 as MDL-9.3 says, of the size the layout gives; a picture is refused, since where the layout puts a triangle
-  is not known before it is made.
+- **MDL-9.2** An `.iqe` file "must" start with "`# Inter-Quake Export`", and "Any line beginning
+  with # is a comment". `vp X Y Z W` is a vertex's position, `vt U V` its texture coordinate ("If U
+  or V are unspecified, they default to 0") and `vb Ai Aw Bi Bw ...` the joints it is blended to and
+  their weights. "All vertex attributes are read into separate vertex arrays", which "may be
+  interleaved in any order, or not interleaved at all", so the Nth of each is the Nth vertex's; and
+  "Each vertex array must either be absent, or the same length as all other vertex arrays", so the
+  mesh has texture coordinates, and its vertices their blends, when the file has one for every
+  vertex. `fa A B C...` names vertices "starting from the first vertex in the file at index 0", `fm`
+  "from the first vertex defined after the last "mesh" command", and for both "Negative indexes are
+  relative to the last defined vertex which is at -1" and more than three are "a convex, planar
+  polygon", read as a fan. A face may come before the vertices it names: its indexes are looked up
+  once the file is read, one below 0 counting back from the vertices above the face. "If there is no
+  triangle data, then all vertex data between the preceding "mesh" command and the next is
+  interpreted as mesh local triangle data, where each group of 3 vertexes defines a triangle."
+  `joint NAME PARENT` adds a joint, with no parent "If PARENT is less than 0 or unspecified"; poses
+  before any `animation` are the base poses, "the Nth pose in the list corresponds to the Nth
+  specified joint", and after one they are its current frame's, a `frame` starting the next. A pose
+  is applied as "output = (input*scale)*rotation + translation": `pq Tx Ty Tz Qx Qy Qz Qw Sx Sy Sz`,
+  where "If Qw is unspecified, it is generated such that it is a negative value", and `pm`, a
+  translation, the three rows of a rotation matrix and a scale. Everything after a `comment` line is
+  left. The description does not say which way a triangle's corners go or which end `v` is measured
+  from. The kit's exporter writes "`# flip V axis of texture space`" as `1.0 - uv[1]` and "`# Quake
+  winding is reversed`". So in ours corners are clockwise and `v` is down from the top, as a mesh's
+  are, and z is up unless the caller says y is. Ours as well: a name in double quotes is one word,
+  as the exporter writes one, and a quaternion is made a unit one. These are refused:
+  - a `pa` pose, whose three rotations the description gives no order for;
+  - an argument that is no number;
+  - a face that is not three vertices of the file;
+  - a joint whose parent is not above it;
+  - a base pose that has no size on an axis.
+
+  An alias model has no skeleton, so each frame of each animation is a pose of the mesh. A joint's
+  place is its pose in its parent's. A joint without a pose in a frame keeps its base pose. Each
+  joint a vertex is blended to takes it from where the base poses had it. The vertex is the sum of
+  those places, by its weights over their total. A vertex with no blend stays. A frame is named by
+  its animation's letters, digits and underscores and its number from 1 (`run1`, `run2`), the name
+  cut so that both fit a frame's 15 bytes, `anim` for one with no name. An animation with no name
+  has "an unused dummy name": one whose frames would be named as an earlier animation's are has a
+  letter after its name, `b` to `h`, and a file with more such than the letters tell apart is
+  refused. A file with no animation has one pose, `base`.
+- **MDL-9.3** Ours: a mesh every corner of which has a texture coordinate is a model whose vertices
+  are the pairs of a position and a texture coordinate its corners have, in the order they come. A
+  vertex is at the skin's pixel `floor(u * skinwidth)`, `floor(v * skinheight)`, kept on the skin;
+  no vertex is on the seam and every triangle has `facesfront` `DT_FACES_FRONT`. The skin's width is
+  a multiple of 4 from 4 to 1024 and its height from 1 to 480 (MDL-1.4, which does not bound the
+  width: 1024 is ours). The size is checked before a skin of that size is made. A mesh of more
+  vertices than a model has (MDL-1.4) is refused as soon as it has that many. The skin is the
+  caller's picture, or one colour of the size the caller gives, its first pixel colour 0: GLQuake
+  fills what is joined to a skin's first pixel and of its colour with its `filledcolor`, 0
+  (REND-4.1), which is all of a skin of one colour, and fills nothing when the first pixel is that
+  colour already. A triangle two of whose corners are one position is left out. A mesh with no
+  triangle left or no pose is refused. So is a corner past the mesh's positions or texture
+  coordinates, named by its triangle's place in the mesh. Each pose is a frame made as MDL-7 says.
+- **MDL-9.4** Ours: a mesh without a texture coordinate for every corner is laid out as modelgen
+  lays a base (MDL-8.1, MDL-8.3, MDL-8.4) from its first pose. It is turned so that the layout is of
+  the mesh as it stands. What faces -x is on the back, the skin's right half. The rest is on the
+  front, seen from +x with +y to the right. Its skin is one colour, its first pixel colour 0 as
+  MDL-9.3 says, of the size the layout gives; a picture is refused, since where the layout puts a
+  triangle is not known before it is made.
 
 ### Test vectors
 
@@ -630,40 +656,37 @@ and frames, which become a mesh of poses as MDL-9.2 says an `.iqe`'s do.
 
 - **MDL-10.1** **Withdrawn** 2026-11-21: a vertex keeps every weight, not the four heaviest
   (L-51); replaced by MDL-10.8.
-- **MDL-10.2** An `.md5mesh` and its `.md5anim` files, read as MD5-1 to MD5-3 say, are a
-  mesh as `buildmd5verts` and `loadmd5anim` make one. A vertex is "`pos +=
-  (j.orient.transform(w.pos) + j.pos)*w.bias;`" over its weights, by the mesh's joints,
-  which the file gives in the model's space; its texture coordinate is the file's; it is
-  blended to its weights' joints by their biases (MDL-10.8). A triangle's corners are kept
-  in the file's order. `makerelativebasepose` makes each joint's pose its parent's:
-  "`child.pos = (-parent.orient).transform(child.pos - parent.pos); child.orient =
-  (-parent.orient)*child.orient;`". A frame's pose of a joint is the animation's base frame
-  with the components the joint's flags name put in from the frame, in turn from the
-  joint's first ("`if(h.flags&1) j.pos.x = *jdata++;`" and so on, then
-  "`j.orient.restorew();`"), in its parent's space. Ours: an animation of another number
-  of joints than the mesh, which the converter reads past, is refused, and so is a file
-  that says it has more than 65536 vertices, triangles, weights or frames, before anything
-  is made of that many.
-- **MDL-10.3** An `.smd` file is read line by line; a line that is empty or starts with
-  `#`, `;` or `//` is passed over, and a file whose `version` is not 1 is refused. `nodes`
-  has a line for each joint, its number, its name and its parent's number, to `end`: a
-  number over 255, a line with no name and a second line for one number are left out.
-  `skeleton` has `time N` lines, each starting frame `N`, and lines of a joint's number, a
-  position and three angles, the joint's pose in its parent's space, turned about x, then
-  y, then z (`Quat::fromangles`, in radians); a frame the file skips, and a joint a frame
-  gives no pose, have the first frame's. `triangles` has, for each triangle, a line naming
-  its material and a line for each of three vertices: its joint, its position, its normal,
-  its texture coordinate and, after a count, the joints it is linked to each with a
-  weight; the section ends at a vertex's line of fewer than nine numbers. "`tc->y = 1 -
-  tc->y;`": `v` is measured up the picture. A vertex's links to its own joint are summed,
-  with what the links' weights lack of 1 ("`if(tweight < 1) pweight += 1 - tweight;`"), and
-  it is blended to its own joint by that and to the others by theirs (MDL-10.8). The three
-  vertices are kept last first, which turns the triangle around. `vertexanimation` is
-  passed over. A file with triangles is the model, its base pose the first frame of its
-  own skeleton and its other frames no poses of the mesh ("`eframes.setsize(firstframe);`");
-  a file without is an animation of the same joints. Ours: a joint with no pose in a
-  file's first frame, which the converter leaves unset, keeps the model's base pose; a
-  `time` past 65535 starts no frame; a file with no triangles is no model.
+- **MDL-10.2** An `.md5mesh` and its `.md5anim` files, read as MD5-1 to MD5-3 say, are a mesh as
+  `buildmd5verts` and `loadmd5anim` make one. A vertex is "`pos += (j.orient.transform(w.pos) +
+  j.pos)*w.bias;`" over its weights, by the mesh's joints, which the file gives in the model's
+  space; its texture coordinate is the file's; it is blended to its weights' joints by their biases
+  (MDL-10.8). A triangle's corners are kept in the file's order. `makerelativebasepose` makes each
+  joint's pose its parent's: "`child.pos = (-parent.orient).transform(child.pos - parent.pos);
+  child.orient = (-parent.orient)*child.orient;`". A frame's pose of a joint is the animation's base
+  frame with the components the joint's flags name put in from the frame, in turn from the joint's
+  first ("`if(h.flags&1) j.pos.x = *jdata++;`" and so on, then "`j.orient.restorew();`"), in its
+  parent's space. Ours refuses an animation of another number of joints than the mesh, which the
+  converter reads past. It also refuses a file that says it has more than 65536 vertices, triangles,
+  weights or frames, before anything is made of that many.
+- **MDL-10.3** An `.smd` file is read line by line; a line that is empty or starts with `#`, `;` or
+  `//` is passed over, and a file whose `version` is not 1 is refused. `nodes` has a line for each
+  joint, its number, its name and its parent's number, to `end`: a number over 255, a line with no
+  name and a second line for one number are left out. `skeleton` has `time N` lines, each starting
+  frame `N`, and lines of a joint's number, a position and three angles. Those are the joint's pose
+  in its parent's space, turned about x, then y, then z (`Quat::fromangles`, in radians). A frame
+  the file skips has the first frame's poses, and so has a joint a frame gives no pose. `triangles`
+  has, for each triangle, a line naming its material and a line for each of three vertices. A
+  vertex's line has its joint, its position, its normal, its texture coordinate and, after a count,
+  the joints it is linked to each with a weight. The section ends at a vertex's line of fewer than
+  nine numbers. "`tc->y = 1 - tc->y;`": `v` is measured up the picture. A vertex's links to its own
+  joint are summed, with what the links' weights lack of 1 ("`if(tweight < 1) pweight += 1 -
+  tweight;`"), and it is blended to its own joint by that and to the others by theirs (MDL-10.8).
+  The three vertices are kept last first, which turns the triangle around. `vertexanimation` is
+  passed over. A file with triangles is the model, its base pose the first frame of its own skeleton
+  and its other frames no poses of the mesh ("`eframes.setsize(firstframe);`"); a file without is an
+  animation of the same joints. Ours: a joint with no pose in a file's first frame, which the
+  converter leaves unset, keeps the model's base pose; a `time` past 65535 starts no frame; a file
+  with no triangles is no model.
 - **MDL-10.4** **Withdrawn** 2026-11-21: a y-up file is turned as an `.obj` is, not the
   converter's quarter, an object's number is kept whole, and only a `Mesh` geometry is a
   mesh (L-50); replaced by MDL-10.6.
@@ -673,111 +696,127 @@ and frames, which become a mesh of poses as MDL-9.2 says an `.iqe`'s do.
   geometry is bound by its clusters' matrices (L-51); replaced by MDL-10.9.
 - **MDL-10.7** **Withdrawn** 2026-11-21: models of every kind, the clusters' matrices and the
   geometric turn and scale are read (L-51); replaced by MDL-10.10.
-- **MDL-10.8** A vertex's blends are every weight that is a number above 0, in the order
-  the file gives them, each divided by their sum. Ours, by Justin's word of 2026-11-21: the
-  converter's `blendcombo` leaves out a weight of a thousandth or less ("`if(weight <= 1e-3)
-  return;`") and keeps the four heaviest, as its `.iqm` holds four to a vertex; a `.mdl`
-  holds a pose's vertices, and a pose of every weight is the one the program that wrote
-  the file shows. A pose is its scale, then its rotation, then its move, in its joint's parent's
-  space, and a mesh of poses is made of the joints, the blends and the frames as MDL-9.2
-  says. Ours: a joint may come before its parent in a file and follows it all the same,
-  and one whose parents come round to itself, or whose parent is no joint, stands as a root.
-  A file may say where a joint stood in the model's space when the mesh was bound to it: a
-  vertex is then taken by that joint from there, and by a joint with no such place from
-  its base pose.
+- **MDL-10.8** A vertex's blends are every weight that is a number above 0, in the order the file
+  gives them, each divided by their sum. Ours, by Justin's word of 2026-11-21, keeps every weight.
+  The converter's `blendcombo` leaves out a weight of a thousandth or less ("`if(weight <= 1e-3)
+  return;`") and keeps the four heaviest, as its `.iqm` holds four to a vertex. A `.mdl` holds a
+  pose's vertices, and a pose of every weight is the one the program that wrote the file shows. A
+  pose is its scale, then its rotation, then its move, in its joint's parent's space, and a mesh of
+  poses is made of the joints, the blends and the frames as MDL-9.2 says. Ours: a joint may come
+  before its parent in a file and follows it all the same, and one whose parents come round to
+  itself, or whose parent is no joint, stands as a root. A file may say where a joint stood in the
+  model's space when the mesh was bound to it: a
+  vertex is then taken by that joint from there. A joint with no such place takes it from its base
+  pose.
 - **MDL-10.9** A text `.fbx` file is read when its first line holds "`FBX 7`". Its tokens:
-  spaces and commas are passed over, a `;` starts a comment to the end of its line, `{`
-  and `}` open and close a block, text in double quotes is one token, a number is one,
-  `*` and a count come before an array, any other word is a property's name, with the
-  colon after it, and the end of a line is a token. A number is read as `strtod` reads one, and 0 with
-  one byte taken where there is none. Of the file's top properties `Objects`
-  and `Connections` are read. An object's number is
-  kept as it is written, whole, so that two objects whose numbers differ are two. A block
-  that is not read is passed over to the brace that closes it, however deep it nests. An
-  object is `Geometry` of the kind `Mesh` (its `Vertices`, its
-  `PolygonVertexIndex`, whose last corner of a polygon is written `-(vertex + 1)`, and of
-  `LayerElementUV` its `UV` and `UVIndex`); `Model` of any kind, with, from the `P`
-  lines of its `Properties70`, `Lcl Translation`, `Lcl Rotation`, `Lcl Scaling`,
-  `PreRotation`, `GeometricTranslation`, `GeometricRotation` and `GeometricScaling`; `Deformer` of the kind
-  `Skin` or `Cluster`, a cluster with its `Indexes`, its `Weights`, its `Transform` and
-  its `TransformLink`; `AnimationCurve` with
-  its `KeyValueFloat` and its `KeyTime`; `AnimationCurveNode` with `d|X`, `d|Y` and `d|Z`;
-  `AnimationLayer`; and `AnimationStack`, named after `AnimStack::`. A `C` line joins two
-  objects (`"OO"`): a geometry to its model, a model to the model above it, a skin to its
-  geometry, a cluster to its skin, a model to its cluster, a curve node to its layer and a
-  layer to its stack; or an object to a property (`"OP"`): a curve to `d|X`, `d|Y` or
-  `d|Z` of a curve node, and a curve node to `Lcl Translation`, `Lcl Rotation` or `Lcl
-  Scaling` of a model. The models are one tree, each posed in the space of the model above
-  it by its scaling, its rotation after its pre-rotation ("`eposes[i].orient = prequat *
-  eposes[i].orient;`"), and its translation; angles are degrees, about x, then y, then z
-  (`Quat::fromdegrees`). A geometry stands in its model's space scaled, turned and
-  moved by the geometric three. The mesh has a vertex for each corner of each polygon, at
-  its geometry's vertex where the geometry stands; with a texture
-  coordinate, `v` measured up the picture ("`1-uvs[idx+1]`"), by the corner's `UVIndex`,
-  else by its vertex when the file has a coordinate for each vertex, else by its place. A
-  cluster blends the vertices its `Indexes` name to its model by its `Weights` (MDL-10.8).
-  Its `TransformLink` is where its model stood in the file's space when the mesh was bound,
-  and its `Transform` the mesh in that model's space, each a matrix of four columns of
-  four: Blender's exporter writes `Transform` as "`mat_world_bones[bo_obj].inverted_safe() @
-  mat_world_obj`", noting "`Even though official FBX API presents Transform in global
-  space,`" "`**it is stored in bone space in FBX data!**`", and `TransformLink` as
-  "`matrix4_to_array(mat_world_bones[bo_obj])`" (`export_fbx_bin.py` of
-  blender/blender@`6a155ceab55287238f3d2532965d47a4c4591cca`). A skinned geometry stands where
-  the first of its clusters with a `Transform` says: that matrix after where the cluster's
-  model stood, its `TransformLink` or, without one, its place with nothing animated. A
-  cluster's model takes a vertex from where its `TransformLink` had it, or without one from
-  its place with nothing animated (MDL-10.8). A model two geometries were bound to in two places
-  takes each from where its own cluster had it. A vertex of a skinned geometry that no
-  cluster names follows the skeleton's armature, the first model above the first cluster's
-  model that is no `LimbNode`, as Blender moves it, or with none its geometry's model. A
-  geometry with no skin stands where its model does with nothing animated and follows it.
-  The mesh's joints are the models a vertex follows and the models above them, and only
-  their curves are an animation's: a camera's keys neither add frames to it nor lengthen
-  it. Two models written with one number are one, the later. A triangle of corners `a b c` is kept as `b a c`
-  ("`etriangle(i+1, i, i+2)`"). An animation stack is an animation of the frames of its
-  first layer's curves, which are of one length, else it is none: a frame's pose of a model
-  is the model's own with, for each curve node joined to it, the property the node is joined
-  to given the node's three values, each a curve's value at the frame where the curve
-  changes and the curve's one value or the node's own where it does not ("`if(c->varies())
-  curves[i] = c; else if(c->vals.length()) val[i] = c->vals[0];`"). The converter then
-  turns what it read a quarter about x, "`erotate *= Quat(M_PI/2, Vec3(1, 0, 0));`": a
-  position `(x, y, z)` is `(x, -z, y)`.
-- **MDL-10.10** Where ours differs from the converter, each by Justin's word of 2026-11-21
-  that a model's import be what a modder expects. A polygon of more than three corners is
-  a fan from its first corner, each triangle kept as MDL-10.9 says, where the converter
-  takes each three corners in turn for a triangle whatever the polygons are: programs write
-  quads unless told not to. A file whose y is up is turned as an `.obj` is (MDL-9.1), a
-  position `(x, y, z)` being `(-z, -x, y)`, so that a model facing -z faces Quake's +x
-  whichever of the two it came from, where the converter's quarter turn leaves it facing
-  left; a caller that says the file's z is up has it left unturned. The corners that are
-  one vertex of a geometry with one texture coordinate are one vertex of the mesh, where
-  the converter makes a vertex of each corner and joins them later. A geometry of
-  another kind than `Mesh` is not a mesh: Blender writes a shape key as a `Geometry` of the
-  kind `Shape` ("`geom.add_string(b"Shape")`", `export_fbx_bin.py` of
-  blender/blender@`6a155ceab55287238f3d2532965d47a4c4591cca`), whose `Vertices` are
-  differences. An animation's curves are a frame for each key, as the converter has them,
-  only when they are of one length and their keys are at the same times (`KeyTime`, in
-  ticks of which a second has 46186158000, "`#define FBX_SEC 46186158000.0`"), or have no
-  times. Any other, which the converter makes no animation of when the lengths differ and
-  pairs key with key when they do not, is sampled by its keys' times: a pose ten times a
-  second from its first key while that is before its last, and a pose at its last key, at
-  most 4096, each curve read in a straight line between the keys around the time; a curve
-  without a time for each of its values makes it no animation, and so does a first or a
-  last key at a time that is no finite number. The binary form is read (MDL-11),
-  where the converter reads none, and a file of another version is refused, where the
-  converter reads nothing and says nothing. Every `Model` is a node of the tree and may be a
-  joint, where the converter reads those of the kinds `Mesh` and `LimbNode` and makes joints
-  of the limbs alone: limbs under an armature, a `Null` that Blender scales by 100, turns
-  and animates, stand and move as Blender shows them. A cluster's `Transform` and
-  `TransformLink` place the mesh as it was bound, where the converter takes the limbs' own
-  poses for the bind pose. A mesh model's `GeometricRotation` and `GeometricScaling` are
-  read with its `GeometricTranslation`, a model above a mesh model moves it, a cluster of
-  any model is read, where the converter leaves out one whose limb's number is past 255, and
-  a geometry with no skin follows its model. A geometry's normals and colours and materials
-  are not read: a model has none of them. A model's `PostRotation`, its pivots and offsets
-  and its `RotationOrder` are not read, as the converter reads none: a model turns about x,
-  then y, then z, after its pre-rotation. A file whose mesh model is turned
-  and whose geometry has no normals, at which the converter fails, is read. A name is kept
+  - Spaces and commas are passed over.
+  - A `;` starts a comment to the end of its line.
+  - `{` and `}` open and close a block.
+  - Text in double quotes is one token, and a number is one.
+  - `*` and a count come before an array.
+  - Any other word is a property's name, with the colon after it.
+  - The end of a line is a token.
+
+  A number is read as `strtod` reads one, and 0 with one byte taken where there is none. Of the
+  file's top properties `Objects` and `Connections` are read. An object's number is kept as it is
+  written, whole, so that two objects whose numbers differ are two. A block that is not read is
+  passed over to the brace that closes it, however deep it nests. An object is one of:
+  - `Geometry` of the kind `Mesh`: its `Vertices`, its `PolygonVertexIndex`, whose last corner of a
+    polygon is written `-(vertex + 1)`, and of `LayerElementUV` its `UV` and `UVIndex`;
+  - `Model` of any kind, with, from the `P` lines of its `Properties70`, `Lcl Translation`, `Lcl
+    Rotation`, `Lcl Scaling`, `PreRotation`, `GeometricTranslation`, `GeometricRotation` and
+    `GeometricScaling`;
+  - `Deformer` of the kind `Skin` or `Cluster`, a cluster with its `Indexes`, its `Weights`, its
+    `Transform` and its `TransformLink`;
+  - `AnimationCurve` with its `KeyValueFloat` and its `KeyTime`;
+  - `AnimationCurveNode` with `d|X`, `d|Y` and `d|Z`;
+  - `AnimationLayer`;
+  - `AnimationStack`, named after `AnimStack::`.
+
+  A `C` line joins two objects (`"OO"`):
+  - a geometry to its model;
+  - a model to the model above it;
+  - a skin to its geometry;
+  - a cluster to its skin;
+  - a model to its cluster;
+  - a curve node to its layer and a layer to its stack.
+
+  Or it joins an object to a property (`"OP"`):
+  - a curve to `d|X`, `d|Y` or `d|Z` of a curve node;
+  - a curve node to `Lcl Translation`, `Lcl Rotation` or `Lcl Scaling` of a model.
+
+  The models are one tree, each posed in the space of the model above it by its scaling, its
+  rotation after its pre-rotation ("`eposes[i].orient = prequat * eposes[i].orient;`"), and its
+  translation; angles are degrees, about x, then y, then z (`Quat::fromdegrees`). A geometry stands
+  in its model's space scaled, turned and moved by the geometric three. The mesh has a vertex for
+  each corner of each polygon, at its geometry's vertex where the geometry stands. Its texture
+  coordinate has `v` measured up the picture ("`1-uvs[idx+1]`"). It is found by the corner's
+  `UVIndex`, else by its vertex when the file has a coordinate for each vertex, else by its place. A
+  cluster blends the vertices its `Indexes` name to its model by its `Weights` (MDL-10.8). Its
+  `TransformLink` is where its model stood in the file's space when the mesh was bound, and its
+  `Transform` the mesh in that model's space, each a matrix of four columns of four: Blender's
+  exporter writes `Transform` as "`mat_world_bones[bo_obj].inverted_safe() @ mat_world_obj`", noting
+  "`Even though official FBX API presents Transform in global space,`" "`**it is stored in bone
+  space in FBX data!**`", and `TransformLink` as "`matrix4_to_array(mat_world_bones[bo_obj])`"
+  (`export_fbx_bin.py` of blender/blender@`6a155ceab55287238f3d2532965d47a4c4591cca`). A skinned
+  geometry stands where the first of its clusters with a `Transform` says: that matrix after where
+  the cluster's model stood, its `TransformLink` or, without one, its place with nothing animated. A
+  cluster's model takes a vertex from where its `TransformLink` had it, or without one from its
+  place with nothing animated (MDL-10.8). A model two geometries were bound to in two places takes
+  each from where its own cluster had it. A vertex of a skinned geometry that no cluster names
+  follows the skeleton's armature, the first model above the first cluster's model that is no
+  `LimbNode`, as Blender moves it, or with none its geometry's model. A geometry with no skin stands
+  where its model does with nothing animated and follows it. The mesh's joints are the models a
+  vertex follows and the models above them, and only their curves are an animation's: a camera's
+  keys neither add frames to it nor lengthen it. Two models written with one number are one, the
+  later. A triangle of corners `a b c` is kept as `b a c` ("`etriangle(i+1, i, i+2)`"). An animation
+  stack is an animation of the frames of its first layer's curves, which are of one length, else it
+  is none. A frame's pose of a model is the model's own, changed by each curve node joined to it.
+  The property the node is joined to is given the node's three values. Each is a curve's value at
+  the frame where the curve changes, and the curve's one value or the node's own where it does not
+  ("`if(c->varies()) curves[i] = c; else if(c->vals.length()) val[i] = c->vals[0];`"). The converter
+  then turns what it read a quarter about x, "`erotate *= Quat(M_PI/2, Vec3(1, 0, 0));`": a position
+  `(x, y, z)` is `(x, -z, y)`.
+- **MDL-10.10** Where ours differs from the converter, each by Justin's word of 2026-11-21 that a
+  model's import be what a modder expects. A polygon of more than three corners is a fan from its
+  first corner, each triangle kept as MDL-10.9 says. The converter takes each three corners in turn
+  for a triangle, whatever the polygons are. Programs write quads unless told not to. A file whose y
+  is up is turned as an `.obj` is (MDL-9.1), a position `(x, y, z)` being `(-z, -x, y)`. So a model
+  facing -z faces Quake's +x whichever of the two it came from, where the converter's quarter turn
+  leaves it facing left. A caller that says the file's z is up has it left unturned. The corners
+  that are one vertex of a geometry with one texture coordinate are one vertex of the mesh, where
+  the converter makes a vertex of each corner and joins them later. A geometry of another kind than
+  `Mesh` is not a mesh: Blender writes a shape key as a `Geometry` of the kind `Shape`
+  ("`geom.add_string(b"Shape")`", `export_fbx_bin.py` of
+  blender/blender@`6a155ceab55287238f3d2532965d47a4c4591cca`), whose `Vertices` are differences. An
+  animation's curves are a frame for each key, as the converter has them, only in these cases:
+  - They are of one length and their keys are at the same times (`KeyTime`, in ticks of which a
+    second has 46186158000, "`#define FBX_SEC 46186158000.0`").
+  - They have no times.
+
+  Any other is sampled by its keys' times. The converter makes no animation of it when the lengths
+  differ, and pairs key with key when they do not. The samples are a pose ten times a second from
+  its first key while that is before its last, and a pose at its last key, at most 4096. Each curve
+  is read in a straight line between the keys around the time. A curve without a time for each of
+  its values makes it no animation. So does a first or a last key at a time that is no finite
+  number. The binary form is read (MDL-11), where the converter reads none, and a file of another
+  version is refused, where the converter reads nothing and says nothing. Every `Model` is a node of
+  the tree and may be a joint. The converter reads those of the kinds `Mesh` and `LimbNode` and
+  makes joints of the limbs alone. So limbs under an armature, a `Null` that Blender scales by 100,
+  turns and animates, stand and move as Blender shows them. A cluster's `Transform` and
+  `TransformLink` place the mesh as it was bound, where the converter takes the limbs' own poses for
+  the bind pose. These differ from the converter:
+  - A mesh model's `GeometricRotation` and `GeometricScaling` are read with its
+    `GeometricTranslation`.
+  - A model above a mesh model moves it.
+  - A cluster of any model is read, where the converter leaves out one whose limb's number is past
+    255.
+  - A geometry with no skin follows its model.
+
+  A geometry's normals and colours and materials are not read: a model has none of them. A model's
+  `PostRotation`, its pivots and offsets and its `RotationOrder` are not read, as the converter
+  reads none: a model turns about x, then y, then z, after its pre-rotation. A file whose mesh model
+  is turned and whose geometry has no normals, at which the converter fails, is read. A name is kept
   whole, where the converter keeps 63 bytes of it.
 
 ### Constants
@@ -794,46 +833,57 @@ and frames, which become a mesh of poses as MDL-9.2 says an `.iqe`'s do.
 
 ### Test vectors
 
-`crates/qs-mdl/src/mesh/fixtures/` holds one model in each format, each file named with
-`.txt` after its own ending, written by `scripts/model-formats/samples.py`: two joints, a root at the origin and an arm 8 along x
-under it; five vertices, three of the root's, one of the arm's at `(16, 0, 0)` and one of
-both in halves at `(8, 2, 0)`; five triangles; and an animation of three frames in which
-the arm turns 0, 45 and 90 degrees about z and the root rises 0, 1 and 2. The `hard-` files
-are the same model with, in md5, the arm's joint turned a quarter in the base pose; in smd,
-the base pose turned, the animation's second time left out and the arm given no pose in its
-last frame; and in fbx, a pre-rotation of the arm and a mesh model moved, turned and scaled.
+`crates/qs-mdl/src/mesh/fixtures/` holds one model in each format, each file named with `.txt` after
+its own ending, written by `scripts/model-formats/samples.py`. The model has:
 
-**Checked:** on 2026-11-21 the converter was built from `iqm/iqm.cpp` at the pinned commit
-on its own (`c++ -O1 -std=gnu++11 iqm.cpp`) and run on each of the six
-(`iqmtool out.iqm arm.md5mesh wave.md5anim`, and so for smd and fbx).
-`scripts/model-formats/iqm.py` posed each `.iqm` it wrote, frame by frame, into the
-`*.fteqw.txt` files beside the fixtures: each triangle's three corners, each a position and
-a texture coordinate. The readers' tests hold each mesh to its file, an fbx's turned as the converter turns it: as many frames, each
-of as many triangles, each triangle one of the converter's with its corners in the same
-order, within 0.05, the converter's weights being bytes. The greatest difference was 0.004
-for five of the six and 0.041 for the scaled fbx. In the last frame the arm's vertex is at
-`(8, 8, 2)` and the vertex of both at `(7, 1, 2)`.
+- two joints, a root at the origin and an arm 8 along x under it;
+- five vertices, three of the root's, one of the arm's at `(16, 0, 0)` and one of both in halves at
+  `(8, 2, 0)`;
+- five triangles;
+- an animation of three frames in which the arm turns 0, 45 and 90 degrees about z and the root
+  rises 0, 1 and 2.
 
-`rig.fbx.txt` and `rig-7400.fbx.hex`, written by `scripts/model-formats/rig.py`, are one
-model as Blender writes one (MDL-10.9, MDL-10.10): five limbs under an armature, a `Null`
-that is moved, turned a quarter, scaled by 2 and rises over the animation; a mesh model
-with a geometric turn and scale; a bind pose in which three limbs are turned otherwise than
-they stand; a quad; a vertex of five weights; and an animation of five keys a tenth of a
-second apart for the limbs and two for the armature, so that it is sampled.
+The `hard-` files are the same model with these changes:
 
-**Checked:** on 2026-11-21 Blender 5.2.4, run with `-b`, read `rig-7400.fbx.hex`'s bytes
-with its importer built on ufbx (`wm.fbx_import`), and `scripts/model-formats/blender.py`
-wrote each pose's triangles, in the file's own space, into `rig.blender.txt`. The fbx
-reader's tests hold the text and the binary file to it as they hold the others to the
-converter's. Two rigged files of assimp's test models that Blender wrote
-(`test/models/FBX/huesitos.fbx` and `animation_with_skeleton.fbx`) were posed the same way
-with that importer and with Blender's older one (`import_scene.fbx`), which agree with each
-other, and every vertex of every pose compared with the reader's: `animation_with_skeleton`
-is the same in all ten poses, and `huesitos` in the nine of its seventeen that are at its
-keys; in the eight between keys it is at most 0.154% of the model's size away, Blender
-turning a limb between two keys by its own rotation and the reader by the file's three
-angles. The six other files of that directory read for MDL-11 are the same at rest. None
-of the eight is in the repository: their licences are their authors'.
+- In md5, the arm's joint is turned a quarter in the base pose.
+- In smd, the base pose is turned, the animation's second time is left out and the arm is given no
+  pose in its last frame.
+- In fbx, the arm has a pre-rotation and a mesh model is moved, turned and scaled.
+
+**Checked:** on 2026-11-21 the converter was built from `iqm/iqm.cpp` at the pinned commit on its
+own (`c++ -O1 -std=gnu++11 iqm.cpp`) and run on each of the six (`iqmtool out.iqm arm.md5mesh
+wave.md5anim`, and so for smd and fbx). `scripts/model-formats/iqm.py` posed each `.iqm` it wrote,
+frame by frame, into the `*.fteqw.txt` files beside the fixtures: each triangle's three corners,
+each a position and a texture coordinate. The readers' tests hold each mesh to its file, an fbx's
+turned as the converter turns it. It has as many frames, each of as many triangles. Each triangle is
+one of the converter's with its corners in the same order, within 0.05, the converter's weights
+being bytes. The greatest difference was 0.004 for five of the six and 0.041 for the scaled fbx. In
+the last frame the arm's vertex is at `(8, 8, 2)` and the vertex of both at `(7, 1, 2)`.
+
+`rig.fbx.txt` and `rig-7400.fbx.hex`, written by `scripts/model-formats/rig.py`, are one model as
+Blender writes one (MDL-10.9, MDL-10.10):
+
+- five limbs under an armature, a `Null` that is moved, turned a quarter, scaled by 2 and rises over
+  the animation;
+- a mesh model with a geometric turn and scale;
+- a bind pose in which three limbs are turned otherwise than they stand;
+- a quad;
+- a vertex of five weights;
+- an animation of five keys a tenth of a second apart for the limbs and two for the armature, so
+  that it is sampled.
+
+**Checked:** on 2026-11-21 Blender 5.2.4, run with `-b`, read `rig-7400.fbx.hex`'s bytes with its
+importer built on ufbx (`wm.fbx_import`), and `scripts/model-formats/blender.py` wrote each pose's
+triangles, in the file's own space, into `rig.blender.txt`. The fbx reader's tests hold the text and
+the binary file to it as they hold the others to the converter's. Two rigged files of assimp's test
+models that Blender wrote (`test/models/FBX/huesitos.fbx` and `animation_with_skeleton.fbx`) were
+posed the same way. They were posed with that importer and with Blender's older one
+(`import_scene.fbx`), which agree with each other. Every vertex of every pose was compared with the
+reader's: `animation_with_skeleton` is the same in all ten poses, and `huesitos` in the nine of its
+seventeen that are at its keys. In the eight between keys it is at most 0.154% of the model's size
+away. Blender turns a limb between two keys by its own rotation, and the reader by the file's three
+angles. The six other files of that directory read for MDL-11 are the same at rest. None of the
+eight is in the repository: their licences are their authors'.
 
 ## MDL-11 The binary form of fbx
 
@@ -881,16 +931,20 @@ read as MDL-10.9 and MDL-10.10 say a text file is.
   deflate/zip-compressed buffer of length CompressedLength bytes." It is written as the text
   form's `*N { a: ... }`. `S`, a string, and `R`, raw bytes, are a length of 4 bytes and
   that many bytes; raw bytes are written as an empty string.
-- **MDL-11.4** Ours, where the two forms write one thing two ways. A binary file writes an
-  object's name and its class as the name, a NUL, a byte of 1 and the class, which is the
-  text form's `Class::Name`; a quote or a control character in a string is written as a
-  space. An integer is written as it is, whole: the text form's reader keeps an object's
-  number exactly (MDL-10.9). A float or a double is written with an exponent, so that none
-  is longer than its digits; one that is not finite is 0.
-- **MDL-11.5** Ours: a file cut short, a record that ends before it starts or past the list
-  it is in, a record whose properties run past its own end, records nested more than 64
-  deep, a property of no kind, an array that does not inflate to its length, and arrays of
-  more than 64 MiB in all are refused as damaged.
+- **MDL-11.4** Ours, where the two forms write one thing two ways. A binary file writes an object's
+  name and its class as the name, a NUL, a byte of 1 and the class, which is the text form's
+  `Class::Name`. A quote or a control character in a string is written as a space. An integer is
+  written as it is, whole: the text form's reader keeps an object's number exactly (MDL-10.9). A
+  float or a double is written with an exponent, so that none is longer than its digits; one that is
+  not finite is 0.
+- **MDL-11.5** Ours refuses these as damaged:
+  - a file cut short;
+  - a record that ends before it starts or past the list it is in;
+  - a record whose properties run past its own end;
+  - records nested more than 64 deep;
+  - a property of no kind;
+  - an array that does not inflate to its length;
+  - arrays of more than 64 MiB in all.
 
 ### Constants
 
@@ -909,9 +963,9 @@ its text file is.
 
 **Checked:** on 2026-11-21 eight files of assimp's test models (assimp/assimp, `test/models/FBX/`:
 `box.fbx`, `phong_cube.fbx`, `huesitos.fbx`, `spider.fbx`, `animation_with_skeleton.fbx`,
-`global_settings.fbx`, all binary of version 7400; `boxWithCompressedCTypeArray.FBX`, binary
-of version 7500; `cubes_with_names.fbx`, text of version 7.5), written by other programs,
-were each read and made a model of. `huesitos.fbx`, a chain of bones with an animation
-whose curves are of several lengths, was imported with `model.import` over the MCP server
-as 17 frames and stood in a played room at its first, ninth and last: each a whole chain of
-bones, bent differently. None of the eight is a fixture: their licences are their authors'.
+`global_settings.fbx`, all binary of version 7400; `boxWithCompressedCTypeArray.FBX`, binary of
+version 7500; `cubes_with_names.fbx`, text of version 7.5), written by other programs, were each
+read and made a model of. `huesitos.fbx` is a chain of bones with an animation whose curves are of
+several lengths. It was imported with `model.import` over the MCP server as 17 frames and stood in a
+played room at its first, ninth and last. Each was a whole chain of bones, bent differently. None of
+the eight is a fixture: their licences are their authors'.

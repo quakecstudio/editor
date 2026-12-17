@@ -3,21 +3,26 @@
 Prefix: `SND` (registered in [`../README.md`](../README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes the sound engine the preview host plays through (P3-27, #241): the channels a sound
-plays on, how one is started, stopped and placed in stereo, the ambient and static sounds, and
-the mixer that writes the output samples, as implemented by `WinQuake/snd_dma.c`,
-`snd_mix.c` and `snd_mem.c` in [id-Software/Quake](https://github.com/id-Software/Quake) at
-commit `bf4ac424ce754894ac8f1dae6a3981954bc9852d`. The WAV file a sound comes from is
-[`../wav.md`](../wav.md). To be implemented by `qs-sound`.
+Describes the sound engine the preview host plays through (P3-27, #241), as implemented by
+`WinQuake/snd_dma.c`, `snd_mix.c` and `snd_mem.c` in
+[id-Software/Quake](https://github.com/id-Software/Quake) at commit
+`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
 
-Time in this spec is counted in output sample frames (one `left`, `right` pair): `paintedtime`
-is the frame the mixer has written up to and `soundtime` the frame the output device has played
-up to. `shm->speed` is the output rate and `shm->channels` 1 or 2. A volume is an `int` from 0
-to 255 unless a statement says otherwise, and a float assigned to an `int` truncates toward
-zero. The listener is `cl.viewentity`, the player's own entity. The platform's output device,
-its DMA buffer and the `-nosound`, `-simsound` and `loadas8bit` switches are not described: the
-preview host mixes 16-bit stereo at one rate it chooses (SND-5.4) and the headless mode keeps
-`soundtime` in step with the server clock (SND-5.5).
+- the channels a sound plays on;
+- how one is started, stopped and placed in stereo;
+- the ambient and static sounds;
+- the mixer that writes the output samples.
+
+The WAV file a sound comes from is [`../wav.md`](../wav.md). To be implemented by `qs-sound`.
+
+Time in this spec is counted in output sample frames (one `left`, `right` pair): `paintedtime` is
+the frame the mixer has written up to and `soundtime` the frame the output device has played up to.
+`shm->speed` is the output rate and `shm->channels` 1 or 2. A volume is an `int` from 0 to 255
+unless a statement says otherwise, and a float assigned to an `int` truncates toward zero. The
+listener is `cl.viewentity`, the player's own entity. The platform's output device, its DMA buffer
+and the `-nosound`, `-simsound` and `loadas8bit` switches are not described. The preview host mixes
+16-bit stereo at one rate it chooses (SND-5.4) and the headless mode keeps `soundtime` in step with
+the server clock (SND-5.5).
 
 ## SND-1 Channels and loaded sounds
 
@@ -33,15 +38,18 @@ preview host mixes 16-bit stereo at one rate it chooses (SND-5.4) and the headle
   up to `total_channels`. `S_StopAllSounds` sets `total_channels` to that first static index,
   so no static sound is left, and clears every channel to zeros (no sound, volumes 0, `end`
   0).
-- **SND-1.2** A channel holds the sound it plays (`sfx`, none when cleared), `leftvol` and
-  `rightvol`, `end` (the `paintedtime` at which it ends), `pos` (the next sample of the sound
-  to mix), `entnum` and `entchannel` (the entity and the entity channel it was started on),
-  `origin`, `dist_mult` and `master_vol`.
-- **SND-1.3** A sound is known by its name, at most `MAX_QPATH - 1` bytes (a longer one is the
-  fatal error `Sound name too long: <name>`), in a table of at most `SND_MAX_SFX` names (a
-  new name past that is the fatal error `S_FindName: out of sfx_t`); `S_PrecacheSound`
-  returns the entry for a name, adding it when it is new, and loads its data when `precache`
-  is not 0 (it is 1 by default).
+- **SND-1.2** A channel holds:
+  - the sound it plays (`sfx`, none when cleared);
+  - `leftvol` and `rightvol`;
+  - `end` (the `paintedtime` at which it ends);
+  - `pos` (the next sample of the sound to mix);
+  - `entnum` and `entchannel` (the entity and the entity channel it was started on);
+  - `origin`, `dist_mult` and `master_vol`.
+- **SND-1.3** A sound is known by its name, at most `MAX_QPATH - 1` bytes (a longer one is the fatal
+  error `Sound name too long: <name>`). The names are in a table of at most `SND_MAX_SFX` (a new
+  name past that is the fatal error `S_FindName: out of sfx_t`). `S_PrecacheSound` returns the entry
+  for a name, adding it when it is new. It loads the sound's data when `precache` is not 0 (it is 1
+  by default).
 - **SND-1.4** `S_LoadSound` reads the file `sound/<name>` through the game filesystem and
   `GetWavinfo` (WAV-1 to WAV-3). A missing file prints `Couldn't load sound/<name>` and the
   sound has no data; one with other than one channel prints `<name> is a stereo sample` and
@@ -90,31 +98,31 @@ are silent whatever a leaf's level for them (SND-4.3).
 
 - **SND-2.1** Nothing is started for a null `sfx` or while `nosound` is not 0. The master
   volume is `vol = (int) (fvol * 255)`.
-- **SND-2.2** `SND_PickChannel (entnum, entchannel)` scans the dynamic channels in index order
-  and takes the first whose `entnum` is the entity's and whose `entchannel` is the requested
-  one, or any channel of that entity when the requested `entchannel` is -1; an `entchannel` of
-  0 never takes over this way ("channel 0 never overrides"). Failing that it takes the channel
-  with the least life left, `end - paintedtime`, the first on a tie, skipping a channel that
-  plays a sound of the view entity when `entnum` is not the view entity ("don't let monster
-  sounds override player sounds"). When every dynamic channel is skipped that way there is no
-  channel and nothing is started. The channel taken loses its sound.
+- **SND-2.2** `SND_PickChannel (entnum, entchannel)` scans the dynamic channels in index order and
+  takes the first whose `entnum` is the entity's and whose `entchannel` is the requested one, or any
+  channel of that entity when the requested `entchannel` is -1. An `entchannel` of 0 never takes
+  over this way ("channel 0 never overrides"). Failing that it takes the channel with the least life
+  left, `end - paintedtime`, the first on a tie, skipping a channel that plays a sound of the view
+  entity when `entnum` is not the view entity ("don't let monster sounds override player sounds").
+  When every dynamic channel is skipped that way there is no channel and nothing is started. The
+  channel taken loses its sound.
 - **SND-2.3** The channel is cleared, then set: `origin`, `dist_mult = attenuation /
   SND_NOMINAL_CLIP_DIST`, `master_vol = vol`, `entnum` and `entchannel`; it is spatialized
   (SND-3). When both `leftvol` and `rightvol` come out 0 nothing more happens: the channel
   stays taken, with no sound.
 - **SND-2.4** The sound's data is loaded (SND-1.4); when it has none the channel has no
   sound. Otherwise the channel plays it: `pos = 0` and `end = paintedtime + length`.
-- **SND-2.5** Then the other dynamic channels are scanned in index order for one playing the
-  same sound at `pos` 0 (an identical sound started this frame); for the first found,
-  `skip = rand () % (int) (0.1 * speed)`, lowered to `end - 1` when it is not below `end`, is
-  added to the new channel's `pos` and taken from its `end`, "to keep it from just making the
-  first one louder". `rand ()` is the C library's; the preview host draws `skip` from its own
-  seeded source (DIFF-1.4) so a run is deterministic, and the engine differential compares
-  this case with `skip` reported, not matched.
-- **SND-2.6** `S_StopSound (entnum, entchannel)` scans channels 0 to
-  `SND_MAX_DYNAMIC_CHANNELS - 1` (the four ambient channels and the first four dynamic ones:
-  the loop bound is the dynamic count, not the dynamic range) and the first whose `entnum`
-  and `entchannel` match gets `end = 0` and no sound; nothing else is stopped.
+- **SND-2.5** Then the other dynamic channels are scanned in index order for one playing the same
+  sound at `pos` 0 (an identical sound started this frame). For the first found, a skip is added to
+  the new channel's `pos` and taken from its `end`, "to keep it from just making the first one
+  louder". The skip is `skip = rand () % (int) (0.1 * speed)`, lowered to `end - 1` when it is not
+  below `end`. `rand ()` is the C library's; the preview host draws `skip` from its own seeded
+  source (DIFF-1.4) so a run is deterministic, and the engine differential compares this case with
+  `skip` reported, not matched.
+- **SND-2.6** `S_StopSound (entnum, entchannel)` scans channels 0 to `SND_MAX_DYNAMIC_CHANNELS - 1`.
+  Those are the four ambient channels and the first four dynamic ones, because the loop bound is the
+  dynamic count, not the dynamic range. The first whose `entnum` and `entchannel` match gets `end =
+  0` and no sound. Nothing else is stopped.
 - **SND-2.7** `S_LocalSound (name)` precaches `name` and starts it on the view entity, channel
   -1, at the origin, volume 1 and attenuation 1; a sound that cannot be cached prints
   `S_LocalSound: can't cache <name>`.
@@ -158,23 +166,22 @@ are silent whatever a leaf's level for them (SND-4.3).
 - **SND-4.2** A looped static sound sets the channel's `sfx`, `origin`, `master_vol = (int)
   vol`, `dist_mult = (attenuation / 64) / SND_NOMINAL_CLIP_DIST` and `end = paintedtime +
   length`, and spatializes it (SND-3).
-- **SND-4.3** Each update, the ambient channels follow the leaf the listener is in (BSP-6):
-  with no world model nothing changes; with no leaf (the listener outside the world) or
-  `ambient_level` 0, every ambient channel loses its sound. Otherwise ambient channel `i`
-  plays the ambient sound of that index (SND-1), at the target `vol = ambient_level *
-  leaf.ambient_level[i]` (a float, 0 when below 8), and its `master_vol` moves toward `vol`
-  by `frametime * ambient_fade` per update, as an int, never past `vol`; `leftvol` and
-  `rightvol` are `master_vol`. The step truncates to an int, so an update shorter than
-  `1 / ambient_fade` seconds (10 ms by default) moves the volume by 0: the preview host runs
-  this update once per server tick (P3-02), never per drawn frame.
+- **SND-4.3** Each update, the ambient channels follow the leaf the listener is in (BSP-6): with no
+  world model nothing changes; with no leaf (the listener outside the world) or `ambient_level` 0,
+  every ambient channel loses its sound. Otherwise ambient channel `i` plays the ambient sound of
+  that index (SND-1), at the target `vol = ambient_level * leaf.ambient_level[i]` (a float, 0 when
+  below 8). Its `master_vol` moves toward `vol` by `frametime * ambient_fade` per update, as an int,
+  never past `vol`. `leftvol` and `rightvol` are `master_vol`. The step truncates to an int, so an
+  update shorter than `1 / ambient_fade` seconds (10 ms by default) moves the volume by 0: the
+  preview host runs this update once per server tick (P3-02), never per drawn frame.
 - **SND-4.4** `S_Update (origin, forward, right, up)` stores the listener, updates the ambient
-  channels (SND-4.3), then spatializes every channel from the first dynamic one to
-  `total_channels - 1` that has a sound. A static channel (index at or past the first static
-  one) that is audible after that is combined with an earlier static channel playing the same
-  sound ("so we don't mix five torches every frame"): its volumes are added to that channel's
-  and its own become 0. The earlier channel is the one found last for this sound when it plays
-  the same sound, else the first static channel before this one with the same sound; when
-  none is found the channel keeps its volumes and becomes the one found last.
+  channels (SND-4.3), then spatializes every channel from the first dynamic one to `total_channels -
+  1` that has a sound. A static channel (index at or past the first static one) that is audible
+  after that is combined with an earlier static channel playing the same sound ("so we don't mix
+  five torches every frame"): its volumes are added to that channel's and its own become 0. The
+  earlier channel is the one found last for this sound when it plays the same sound, else the first
+  static channel before this one with the same sound. When none is found the channel keeps its
+  volumes and becomes the one found last.
 
 ### Constants
 
@@ -205,25 +212,25 @@ are silent whatever a leaf's level for them (SND-4.3).
 - **SND-5.3** An 8-bit sound adds `scaletable[vol >> 3][sample]` on each side, where
   `vol` is that side's volume capped at 255 and `scaletable[i][j] = (signed char) j * i * 8`;
   a 16-bit sound adds `(sample * vol) >> 8`, with `vol` not capped. The sums are 32-bit ints.
-- **SND-5.4** A painted frame goes to the output as `(sum * (int) (volume * 256)) >> 8`,
-  clamped to the 16-bit range, with `volume` the master volume setting (0.7 by default); an
-  8-bit output takes the high byte plus 128. The preview host writes 16-bit stereo at its own
-  rate; the engine differential compares the paint buffers of the two engines at the oracle's
-  rate, 11025 Hz, sample for sample, since every step above is integer arithmetic on the same
-  loaded data, except where SND-2.5 drew a skip.
+- **SND-5.4** A painted frame goes to the output as `(sum * (int) (volume * 256)) >> 8`, clamped to
+  the 16-bit range, with `volume` the master volume setting (0.7 by default); an 8-bit output takes
+  the high byte plus 128. The preview host writes 16-bit stereo at its own rate. The engine
+  differential compares the paint buffers of the two engines at the oracle's rate, 11025 Hz, sample
+  for sample. It can, since every step above is integer arithmetic on the same loaded data. The
+  exception is where SND-2.5 drew a skip.
 - **SND-5.5** **Withdrawn** 2026-11-03: it advanced the headless clock by a truncated step per
   frame, which drifts behind the run's time by up to a frame per step. Replaced by SND-5.9.
-- **SND-5.6** `S_Update_` mixes from `paintedtime`, first raised to `soundtime` when it fell
-  behind ("overshot"), up to `endtime = soundtime + _snd_mixahead * speed`, a single-precision
-  sum (`soundtime` and `speed` converted to float) stored in an unsigned int, lowered so that
+- **SND-5.6** `S_Update_` mixes from `paintedtime`, first raised to `soundtime` when it fell behind
+  ("overshot"), up to `endtime = soundtime + _snd_mixahead * speed`. That is a single-precision sum
+  (`soundtime` and `speed` converted to float) stored in an unsigned int. It is lowered so that
   `endtime - soundtime` is at most the output buffer's frames.
-- **SND-5.7** `SND_PaintChannelFrom8` and `SND_PaintChannelFrom16` write `paintbuffer[0]`
-  onward whatever `ltime` is, so when a looped sound restarts inside a block (`ltime` past
-  `paintedtime`) the frames after the restart are added over the block's first frames rather
-  than at `ltime - paintedtime`, and the channel is silent for the rest of the block.
-  QuakeSpasm (`snd_mix.c`, `paintbufferstart`) adds them at `ltime - paintedtime`. The preview
-  host does so by default (`LoopPaint::Fixed`) and reproduces id's placement under
-  `LoopPaint::Id`, which the engine differential selects.
+- **SND-5.7** `SND_PaintChannelFrom8` and `SND_PaintChannelFrom16` write `paintbuffer[0]` onward
+  whatever `ltime` is. So when a looped sound restarts inside a block (`ltime` past `paintedtime`),
+  the frames after the restart are added over the block's first frames rather than at `ltime -
+  paintedtime`. The channel is silent for the rest of the block. QuakeSpasm (`snd_mix.c`,
+  `paintbufferstart`) adds them at `ltime - paintedtime`. The preview host does so by default
+  (`LoopPaint::Fixed`) and reproduces id's placement under `LoopPaint::Id`, which the engine
+  differential selects.
 - **SND-5.8** A looped sound whose `loopstart` is at or past its `length` (a loop point in
   the last input samples, truncated by the resampling of SND-1.5 to the length) never ends in
   id's engine: `ch.end = ltime + length - loopstart` does not pass `ltime`, so
@@ -279,15 +286,17 @@ QuakeSpasm does.
   host keeps id's paint and transfer (SND-5.4) and keeps QuakeSpasm's balance: each frame's
   music, `s_rawsamples[s] >> 8`, is added to the transferred `(sum * snd_vol) >> 8` before the
   clamp to 16 bits, our choice.
-- **SND-6.4** QuakeSpasm's `CDAudio_Play` plays a disc in a CD drive; the preview host plays a
-  CD image instead, our choice: a cue sheet naming one `BINARY` file, whose `AUDIO` tracks
-  each run from their `INDEX 01` to the next track's `INDEX 00`, else its `INDEX 01`, the last
-  to the file's end, an index `mm:ss:ff` being `(mm * 60 + ss) * 75 + ff` sectors of 2352
-  bytes, `PREGAP` adding nothing to the file. Its audio is 16-bit little-endian stereo at
-  44100 Hz. A sheet with no binary file, more than one file, or a time it cannot read is not
-  used. The cue sheet is `--cd-image`, else `game.cue` in the game root, as GOG's release of
-  Quake keeps its CD; `--nocdaudio` plays none. A capture for the view differential plays no
-  music, since id's engine there has no CD.
+- **SND-6.4** QuakeSpasm's `CDAudio_Play` plays a disc in a CD drive. The preview host plays a CD
+  image instead, our choice. The image is a cue sheet naming one `BINARY` file:
+  - Each of its `AUDIO` tracks runs from its `INDEX 01` to the next track's `INDEX 00`, else the
+    next track's `INDEX 01`. The last runs to the file's end.
+  - An index `mm:ss:ff` is `(mm * 60 + ss) * 75 + ff` sectors of 2352 bytes.
+  - `PREGAP` adds nothing to the file.
+
+  Its audio is 16-bit little-endian stereo at 44100 Hz. A sheet with no binary file, more than one
+  file, or a time it cannot read is not used. The cue sheet is `--cd-image`, else `game.cue` in the
+  game root, as GOG's release of Quake keeps its CD; `--nocdaudio` plays none. A capture for the
+  view differential plays no music, since id's engine there has no CD.
 - **SND-6.5** A mission pack plays its own CD from GOG's release, in place of `game.cue`:
   `gamea.cue` for Scourge of Armagon, with `-hipnotic` or `-game hipnotic`, and `gamed.cue`
   for Dissolution of Eternity, with `-rogue` or `-game rogue`, the directory's name matched

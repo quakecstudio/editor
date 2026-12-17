@@ -296,9 +296,9 @@ impl<C: HasWorkbench + 'static> Command<C> for ModelBudgetCommand {
     const ID: &'static str = MODEL_BUDGET;
     const ACCESS: Access = Access::Read;
     const SUMMARY: &'static str = "How much of the target engine's model limits an alias model \
-        uses, and of id's: its vertices, triangles, frames, skins and skin height, each with the \
-        engine's bound, what the engine does past it, the release the bound was read at, the \
-        share and the standing; and an issue for each limit past or near its bound.";
+        uses, and of id's. It covers its vertices, triangles, frames, skins and skin height. Each \
+        has the engine's bound, what the engine does past it, the release the bound was read at, \
+        the share and the standing. It gives an issue for each limit past or near its bound.";
     type Params = ModelBudgetParams;
     type Output = ModelBudget;
     type Error = ModelError;

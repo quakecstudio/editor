@@ -1,10 +1,14 @@
 # L2 upstream inventory: from `progs.src` to tokens
 
-Every function id's `qcc` and FTEQCC run from opening `progs.src`, or the file a module
-compiles, to handing a token to the parser, with the C library calls whose behaviour matters,
-and for each the Rust that models it, the spec statements that say what it does and the
-differential cases that prove the two agree (P2-116). It is the checklist the L2 readiness
-review (P2-R2) works from: no row may be unported or unproven.
+This lists every function id's `qcc` and FTEQCC run from opening `progs.src`, or the file a module
+compiles, to handing a token to the parser. It includes the C library calls whose behaviour matters
+(P2-116). For each it gives:
+
+- the Rust that models it;
+- the spec statements that say what it does;
+- the differential cases that prove the two agree.
+
+It is the checklist the L2 readiness review (P2-R2) works from: no row may be unported or unproven.
 
 The upstreams, at the commits [`../porting.md`](../porting.md#upstreams) pins:
 
@@ -98,14 +102,14 @@ FTEF-14.49). Each is given the module's `options` after, from `quakec.toml` and 
 
 | id | FTEQCC | What FTEQCC adds | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `main` | `QCC_main`, `QCC_ContinueCompile` | `progs.src` loaded with `QCC_LoadFile`; a `#!` first line passed over; source form when the first `QCC_COM_Parse` word starts with `#`; in list form the output read with `QCC_PR_LexWhitespace` and `QCC_PR_SimpleGetToken`, each entry with `QCC_PR_LexWhitespace` (which runs directives) and `QCC_COM_Parse`, found with `QCC_FindBestInclude`; a list with no word no error | `qc_project::build_graph`, `qc_preproc::FteFileReader::progs`, `skip_script_line` | PRJ-4.6, PRJ-4.9, PRJ-4.10, PRJ-5.13, FTEF-12.18 | `LOADED_PROGS`, `WIDE_PROGS`, `SCRIPT_PROGS`, `FTE_LIST_PROGS`, `progs_cases` | ported |
+| `main` | `QCC_main`, `QCC_ContinueCompile` | `progs.src` loaded with `QCC_LoadFile`. A `#!` first line passed over. Source form when the first `QCC_COM_Parse` word starts with `#`. In list form, the output read with `QCC_PR_LexWhitespace` and `QCC_PR_SimpleGetToken`, each entry with `QCC_PR_LexWhitespace` (which runs directives) and `QCC_COM_Parse`, found with `QCC_FindBestInclude`. A list with no word is no error | `qc_project::build_graph`, `qc_preproc::FteFileReader::progs`, `skip_script_line` | PRJ-4.6, PRJ-4.9, PRJ-4.10, PRJ-5.13, FTEF-12.18 | `LOADED_PROGS`, `WIDE_PROGS`, `SCRIPT_PROGS`, `FTE_LIST_PROGS`, `progs_cases` | ported |
 | `LoadFile` | `QCC_LoadFile`, `QCC_LoadFileHunk` | Decodes a UTF-16 or UTF-32 file after its mark, skips a UTF-8 mark, makes each NUL a space ("file contains null bytes"), writes a line feed after the text | `qc_preproc` `qcc_load_file`, `qcc_load_in_place` | FTEF-14.64, FTEF-14.56, PRJ-4.6 | `LOADED`, `wide_cases`, `LOADED_PROGS`, `WIDE_PROGS` | ported |
 | `SafeOpenRead`, `filelength`, `SafeRead` | `QCC_ReadFile`, `QCC_FileSize` (`qcctui.c`) | A file that cannot be read is fatal "Couldn't open file %s" | `qc_preproc::Loader`, `qc_project::build_graph` | QCD-5.2, PRJ-4.5, PRJ-6.6 | `include_cases`, `FTE_LIST_PROGS` | ported |
-| `COM_Parse` | `QCC_COM_Parse` | White space is `qcc_iswhite` (space, CR, LF, tab, VT); `/* */` comments; `,` a word of its own and the end of a word, as is `"`; a quoted word takes `\"`, `\\`, `\n`, `\r` and `\t`, ends at a NUL and at a line break after an escaped quote; a word keeps 1023 bytes | `qc_preproc::com_parse` | PRJ-4.9, FTEF-14.66, FTEF-14.70 | `FTE_LIST_PROGS`, `PRAGMAS` | ported |
+| `COM_Parse` | `QCC_COM_Parse` | White space is `qcc_iswhite` (space, CR, LF, tab, VT). `/* */` comments are read. `,` is a word of its own and the end of a word, as is `"`. A quoted word takes `\"`, `\\`, `\n`, `\r` and `\t`, and ends at a NUL and at a line break after an escaped quote. A word keeps 1023 bytes | `qc_preproc::com_parse` | PRJ-4.9, FTEF-14.66, FTEF-14.70 | `FTE_LIST_PROGS`, `PRAGMAS` | ported |
 | `PR_CompileFile` | `QCC_PR_CompileFile`, `QCC_Include` | `compilingfile` and `s_filen` set; frame macros kept across files and only renumbered; an `#include`d file read as a chunk of the including file, an `#includelist` entry compiled as a unit of its own | `qc_preproc::Preprocessor`, `qc_project::build_graph` | FTEF-14.74, FTEF-14.40, FTEF-14.52, FTEF-18.17, FTEF-18.29, PRJ-5.11 | `include_cases`, `INCLUDE_LISTS` | ported |
 | `PR_ClearGrabMacros` | `QCC_PR_ClearGrabMacros` | `newfile` keeps the frame names and resets only the numbering | `qc_preproc` frame list | FTEF-18.16, FTEF-18.17 | `frame_cases` | ported |
 | `PR_NewLine` | `QCC_PR_NewLine` | Skips spaces and tabs and runs `QCC_PR_Precompiler` at a `#`, unless in a comment | `qc_preproc` `FteReader` | FTEF-14.52, FTEF-14.45 | `place_cases`, `snippet_cases` | ported |
-| `PR_LexString` | `QCC_PR_LexString`, `QCC_PR_LexEscapedCodepoint` | Joins adjacent strings; `R"`, `Q"`, `u"`, `U"`, `L"`, `u8"` prefixes; every escape; `\s` and `\b` bronze; UTF-8 checking; "Hanging \\" before a lone CR; the `qcfuncs`, `qccx`, `utf8` and `macroinstrings` flags, the `acc` flag only from the command line; 8191 bytes at most | `qc_lexer` `fteqcc_string_bytes`, `Lexer::fte_string`, `Lexer::string_macro` | FTEF-13.7, FTEF-13.8, FTEF-13.9, FTEF-13.10, FTEF-13.11, FTEF-13.20, FTEF-13.21, FTEF-13.22, FTEF-13.25, FTEF-12.12, FTEF-12.24, FTEF-35.2, FTE-20.4, FTE-23.5 | `VALUES`, `LINES`, `BYTE_LINES`, `LENGTHS`, `FLAG_LINES`, `FLAG_BYTE_LINES` | ported |
+| `PR_LexString` | `QCC_PR_LexString`, `QCC_PR_LexEscapedCodepoint` | Joins adjacent strings. `R"`, `Q"`, `u"`, `U"`, `L"`, `u8"` prefixes. Every escape. `\s` and `\b` bronze. UTF-8 checking. "Hanging \\" before a lone CR. The `qcfuncs`, `qccx`, `utf8` and `macroinstrings` flags, the `acc` flag only from the command line. 8191 bytes at most | `qc_lexer` `fteqcc_string_bytes`, `Lexer::fte_string`, `Lexer::string_macro` | FTEF-13.7, FTEF-13.8, FTEF-13.9, FTEF-13.10, FTEF-13.11, FTEF-13.20, FTEF-13.21, FTEF-13.22, FTEF-13.25, FTEF-12.12, FTEF-12.24, FTEF-35.2, FTE-20.4, FTE-23.5 | `VALUES`, `LINES`, `BYTE_LINES`, `LENGTHS`, `FLAG_LINES`, `FLAG_BYTE_LINES` | ported |
 | `PR_LexNumber` | `QCC_PR_LexNumber`, `QCC_PR_LexInteger`, `QCC_PR_LexFloat` | `0x` and octal bases, `.` fractions, type suffixes, a leading `.`; "A leading 0 is interpreted as base-8.", "numerical overflow", "bad suffix on number"; the `assumeint`, `ILP32` and `qccx` flags; `assumedouble`'s type, the compiler's | `qc_lexer` `Lexer::fteqcc_number`, `integer_suffix` | FTEF-3.1, FTEF-3.2, FTEF-3.3, FTEF-13.5, FTEF-13.6, FTEF-13.17, FTEF-13.19, FTEF-12.12, FTEF-12.24, FTE-20.1, FTE-20.2, FTE-23.2 | `VALUES`, `LINES`, `NUMBERS`, `FLAG_LINES` | ported |
 | `PR_LexVector` | `QCC_PR_LexVector` | Character constants, two-component vectors, `QCC_PR_LexFloat` components, the `qccx` character constants | `qc_lexer` `Lexer::vector`, `Lexer::character` | FTEF-13.3, FTEF-13.6, FTEF-13.27, FTEF-13.14, FTEF-13.23, FTEF-12.12 | `VALUES`, `CHARACTER_ESCAPES`, `FLAG_LINES` | ported |
 | `PR_LexName` | `QCC_PR_LexName` | A byte of 0x80 or more starts and continues a name, read as UTF-8 by `utf8_check`; an invalid sequence is "Invalid UTF-8 code sequence" | `qc_lexer` `Lexer::fte_name` | FTEF-13.16, QCD-2.9 | `LINES`, `BYTE_LINES` | ported |
@@ -144,7 +148,7 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 | `StartNewStyleCompile`, `new_QCC_ContinueCompile` | `qccmain.c` | The source form: `progs.src` read as QuakeC from its first line | `qc_preproc::Preprocessor`, `qc_project`, `qc_syntax::parse_module_source` | PRJ-4.4, PRJ-4.10, PRJ-5.13 | `progs_cases` | ported |
 | `QCC_GenerateRelativePath` | `qccmain.c` | A list's output name joined to `progs.src`'s directory | `qc_project` `declared_output` | PRJ-4.12, PRJ-3.7 | none: the declared output changes nothing the graph reads (PRJ-3.7) | ported |
 | `QCC_FindQCFiles` | `qccmain.c` | `-Facc` with no `progs.src`: every `.qc` in the directory | `qc_project` `MissingSource::QcFiles` | PRJ-4.16 | none: the pinned FTEQCC lists the files only on Windows, and the oracles run on Linux, where it prints "-Facc is not supported on this platform"; `qc_project` `tests::manifest` pins the Windows order | ported |
-| `QCC_ImportProgs`, `QCC_AddFile` | `qccmain.c`, `qcc_cmdlib.c` | `#merge` and `#datafile` read a file into the build: the merged progs's tables and definitions, a data file's bytes, and the zip `WriteSourceFiles` writes after the progs | `qc_preproc` `BuildFile::merged_progs`, `FileRules::open_whole`; `qc_project` `FileGraph::build_files`; `qc_sema` `MergedProgs::of`, `Resolver::run_merge`, `Resolver::claim_merged`; `qc_codegen` `Program::merge`, `Program::claim`, `Embedded::append_to` | FTEF-14.39, FTEF-14.93 to FTEF-14.95 | `SNIPPETS`, `word_bound_cases`: a missing file, refused by both; a progs merged and a data file embedded have no family, as the builtin differential's cases hold no other file, and the compiler's merge tests hold the pinned FTEQCC's message for each case | ported |
+| `QCC_ImportProgs`, `QCC_AddFile` | `qccmain.c`, `qcc_cmdlib.c` | `#merge` and `#datafile` read a file into the build: the merged progs's tables and definitions, a data file's bytes, and the zip `WriteSourceFiles` writes after the progs | `qc_preproc` `BuildFile::merged_progs`, `FileRules::open_whole`; `qc_project` `FileGraph::build_files`; `qc_sema` `MergedProgs::of`, `Resolver::run_merge`, `Resolver::claim_merged`; `qc_codegen` `Program::merge`, `Program::claim`, `Embedded::append_to` | FTEF-14.39, FTEF-14.93 to FTEF-14.95 | `SNIPPETS`, `word_bound_cases`: a missing file. Refused by both. A progs merged and a data file embedded have no family, as the builtin differential's cases hold no other file, and the compiler's merge tests hold the pinned FTEQCC's message for each case | ported |
 | `QCC_WarningForName`, `QCC_NameForWarning` | `qccmain.c` | Warning names (`F303`, `Q120`, `octal`) for `#pragma warning` | `qc_preproc::FteWarning` | FTEF-14.63, FTEF-14.46 | `EVIL_SETTINGS` | ported |
 | `QCC_PR_CheckCompConst`, `QCC_PR_DefineName`, `QCC_PR_UndefineName`, `Hash_GetInsensitive` (`pHash_Get`), `Hash_Remove` | `qcc_pr_lex.c`, `hash.c`, `qccmain.c` | The macro table searched in any case under `-Fcaseinsens`; `#undef` removing only the spelling it names | `qc_preproc` `MacroTable` | FTEF-14.73 | `macro_table_programs` | ported |
 | `QC_strcasecmp`, `QC_strlcpy`, `QC_strlcat`, `QC_strnlcpy`, `Q_strlcpy` | `qcc_cmdlib.c`, `qcc_pr_lex.c` | ASCII case-insensitive pragma names; truncation of copies | `qc_preproc` pragma matching | FTEF-14.43 | `PRAGMAS` | ported |
@@ -153,7 +157,7 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 
 | id | Replaced by | Status |
 | --- | --- | --- |
-| `PR_PrintNextLine` | Nothing: id calls it only from a commented-out `pr_dumpasm` line in `PR_NewLine` (`// if (pr_dumpasm) PR_PrintNextLine ();`), and the pinned FTEQCC has dropped `QCC_PR_PrintNextLine`, its first commit's copy, and keeps the call commented out in `QCC_PR_NewLine` (`qcc_pr_lex.c`); neither prints a source line as it reads, and the lexer prints none | ported |
+| `PR_PrintNextLine` | Nothing: id calls it only from a commented-out `pr_dumpasm` line in `PR_NewLine` (`// if (pr_dumpasm) PR_PrintNextLine ();`). The pinned FTEQCC has dropped `QCC_PR_PrintNextLine`, its first commit's copy, and keeps the call commented out in `QCC_PR_NewLine` (`qcc_pr_lex.c`). Neither prints a source line as it reads. The lexer prints none | ported |
 | `PR_LexWhitespace` before each token | `QCC_PR_LexComment`, which reads comments for documentation and then calls `QCC_PR_LexWhitespace` | ported |
 | `CheckParm` | `QCC_CheckParm` and `QCC_ReadParm` (PRJ-2.18, FTEF-14.89) | ported |
 
@@ -161,10 +165,10 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 
 FTEQCC's keyword flags (FTEF-20): every `keyword_*` row of `compiler_flag[]`, its default, the
 functions that read it, and the places that set the flags. The keyword family of the builtin
-differential (`xtask/src/oracles/builtins/keywords.rs`) turns each one on and off, so a word is
-read as a keyword in one program and as a name in another; the unit tests in
-`crates/qc-syntax/src/tests/keywords.rs`, `crates/qc-preproc/src/fte_keywords/tests.rs` and
-the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
+differential (`xtask/src/oracles/builtins/keywords.rs`) turns each one on and off. So a word is read
+as a keyword in one program and as a name in another. The unit tests in
+`crates/qc-syntax/src/tests/keywords.rs`, `crates/qc-preproc/src/fte_keywords/tests.rs` and the
+tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
 
 | Flag or word | Default | Where FTEQCC reads it | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -243,14 +247,14 @@ the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each s
 
 ## Where the flags change
 
-Every place the pinned FTEQCC changes, between two tokens of a file, a flag or a default the
-lexer, the parser or the definitions read (FTEF-21), and then each flag a pragma may set
-mid-compile with the functions on the path that read it. The keyword flags, which the same
-pragmas set, are the table above. The flag family of the builtin differential
-(`xtask/src/oracles/builtins/flags.rs`) changes each flag the path reads and compares the
-outcome with the pinned FTEQCC's; the unit tests in `crates/qc-preproc/src/compiler_flags/tests.rs`,
-`crates/qc-syntax/src/flags/tests.rs`, `crates/qc-syntax/src/tests/flags.rs` and
-the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
+These are every place the pinned FTEQCC changes, between two tokens of a file, a flag or a default
+that the lexer, the parser or the definitions read (FTEF-21). Then comes each flag a pragma may set
+mid-compile, with the functions on the path that read it. The keyword flags, which the same pragmas
+set, are the table above. The flag family of the builtin differential
+(`xtask/src/oracles/builtins/flags.rs`) changes each flag the path reads and compares the outcome
+with the pinned FTEQCC's. The unit tests in `crates/qc-preproc/src/compiler_flags/tests.rs`,
+`crates/qc-syntax/src/flags/tests.rs`, `crates/qc-syntax/src/tests/flags.rs` and the tests in
+`crates/qc-sema/src/tests/`, a module per spec section, cite each statement.
 
 | Where FTEQCC changes them | File | What changes | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -261,7 +265,7 @@ the tests in `crates/qc-sema/src/tests/`, a module per spec section, cite each s
 | `QCC_OPCodeSetTarget` (`flag_undefwordsize`), from `#pragma TARGET` and `-T` | `qcc_pr_comp.c`, `qcc_pr_lex.c`, `qccmain.c` | `flag_undefwordsize`, on for the DarkPlaces target only, which the casts read | `qc_preproc` `TargetFormat::undefined_word_size`, the `TARGET` pragma's `FlagEdit`, `CommandLine::flags` | FTEF-22.4 | the cast family (`CAST_PROGRAMS`, `CAST_OPTIONS`) | ported |
 | `QCC_OPCodeSetTarget` (`flag_pointerrelocs`) | `qcc_pr_comp.c` | A flag only an initialiser that takes an address reads | `qc_sema` `check::pointer`; `qc_codegen` the address relocations | FTEF-21.36 | none: the builtin differential compares definitions and problems, not code; pinned against the pinned FTEQCC's output in `qc_codegen` `tests::flags` and `qc_sema` `tests::flags` | ported |
 | `QCC_PR_Precompiler` (`optimise`, `opcode`) | `qcc_pr_lex.c` | The optimisations and the opcodes, which only the output reads; their warnings | `qc_preproc` `optimise_warnings`, `opcode_warnings` | FTEF-12.11, FTEF-21.42 | `PRAGMAS` | ported |
-| `QCC_PR_ParseDefs` (the `extern` string branch) | `qcc_pr_comp.c` | `qcfuncs`, `cpriority`, `assumeint`, `assumedouble`, `assumevar` and `subscope` saved, set for `"C"` or `"QC"`, and restored after the token that follows the block; the string `strcasecmp` compares, up to its first NUL and as the lexer joined it; the `;`s and the definition each call reads; the call's recursion | `qc_syntax` `Parser::extern_block`, `Parser::defs_start`, `flags::Linkage`, `flags::marks`, `Parser::relexed`; `qc_sema` the `Rendered` marks and `seams`, `Db::analyze_module` | FTEF-21.1, FTEF-21.17, FTEF-21.3, FTEF-18.32 | `FLAG_PROGRAMS`, `FLAG_WARNINGS`, `extern_programs`, `macro_programs`, `qccx_programs` | ported |
+| `QCC_PR_ParseDefs` (the `extern` string branch) | `qcc_pr_comp.c` | `qcfuncs`, `cpriority`, `assumeint`, `assumedouble`, `assumevar` and `subscope` are saved, set for `"C"` or `"QC"`, and restored after the token that follows the block. Also: the string `strcasecmp` compares, up to its first NUL and as the lexer joined it; the `;`s and the definition each call reads; the call's recursion | `qc_syntax` `Parser::extern_block`, `Parser::defs_start`, `flags::Linkage`, `flags::marks`, `Parser::relexed`; `qc_sema` the `Rendered` marks and `seams`, `Db::analyze_module` | FTEF-21.1, FTEF-21.17, FTEF-21.3, FTEF-18.32 | `FLAG_PROGRAMS`, `FLAG_WARNINGS`, `extern_programs`, `macro_programs`, `qccx_programs` | ported |
 | `QCC_PR_BeginCompilation` (`QCC_PrioritiseOpcodes`) | `qccmain.c` | The priorities, once the command line is read | `qc_preproc` `FlagSettings::prioritise` (`Preprocessor::with_command_line`) | FTEF-21.4 | `FLAG_OPTIONS` | ported |
 | `QCC_SetDefaultProperties` | `qccmain.c` | Before the second autoprototyping pass, `defaultstatic` off; the flags and the priorities kept | `qc_preproc` `Preprocessor::fte_default_properties` | FTEF-21.14, FTEF-21.4, FTEF-12.11 | none: the second pass is the unit tests', as no case asks for autoprototyping and sets these | ported |
 | `QCC_PR_DummyDef` (`KEYWORD`) | `qcc_pr_comp.c` | A keyword a definition is named as, with `kce` off | the keyword table above | FTEF-20.4 | `KEYWORD_PROGRAMS` | ported |
@@ -372,16 +376,16 @@ reach from `progs.src` to a token. **Default** is what `fteqcc -Tid` does with i
 
 ## The type declaration grammar (P2-133)
 
-The functions of fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e` that read a type and
-the definitions that follow it, which the first inventory stopped short of (it ended at the
-token, and the L3 inventory began at a definition): `QCC_PR_ParseType`, `QCC_PR_ParseStruct`,
+The functions of fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e` that read a type and the
+definitions that follow it, which the first inventory stopped short of (it ended at the token, and
+the L3 inventory began at a definition): `QCC_PR_ParseType`, `QCC_PR_ParseStruct`,
 `QCC_PR_ParseEntClass`, `QCC_PR_ParseEnum`, `QCC_PR_ParseDefs` and the declaration branches of
-`QCC_PR_ParseStatement`, a row for each behaviour, with the source's own words where they decide
-it. The programs are the `types` family of the builtin differential
-(`xtask/src/oracles/builtins/types.rs`): every position a type stands (file level, a body, a
-member list, a `for` initialiser, a parameter list, a cast, `sizeof`), with no option, with
-`-Fcaseinsens` and with `qcfuncs` off. The rows that are about a name, a type or a statement the
-semantic model checks are in [`inventory-l3.md`](inventory-l3.md), section 4.
+`QCC_PR_ParseStatement`, a row for each behaviour, with the source's own words where they decide it.
+The programs are the `types` family of the builtin differential
+(`xtask/src/oracles/builtins/types.rs`). They cover every position a type stands: file level, a
+body, a member list, a `for` initialiser, a parameter list, a cast, `sizeof`. Each is compiled with
+no option, with `-Fcaseinsens` and with `qcfuncs` off. The rows that are about a name, a type or a
+statement the semantic model checks are in [`inventory-l3.md`](inventory-l3.md), section 4.
 
 | FTEQCC function | Behaviour | Rust | Statements | Differential | Status |
 | --- | --- | --- | --- | --- | --- |

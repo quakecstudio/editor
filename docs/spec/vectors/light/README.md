@@ -10,7 +10,7 @@ wrote.
 | Map | What it holds |
 | --- | --- |
 | `room` | A room with a pillar and a wedge with a slanted, turned and scaled face; a plain light, one of style 5, a named (switchable) light and a spotlight with a cone (LIGHT-2, LIGHT-4.4) |
-| `hall` | A hall under a sky with a pool of water and a door model; five lights of five styles on one wall (LIGHT-4.5), a light too dim to start a lightmap before them (LIGHT-4.7), lights set by `_light` and `lightning`, and a target that names nothing (LIGHT-2.5) |
+| `hall` | A hall under a sky with a pool of water and a door model. Five lights of five styles on one wall (LIGHT-4.5), and a light too dim to start a lightmap before them (LIGHT-4.7). Lights set by `_light` and `lightning`, and a target that names nothing (LIGHT-2.5) |
 | `scatter3`, `scatter7` | A room 1024 by 1024 by 256 with 24 boxes turned at random, each face with a random texture shift, rotation and scale, and 16 lights of four styles at random |
 
 **Checked:** on 2026-11-13 every map was run through id's light: `qutils/LIGHT/LIGHT.C`,

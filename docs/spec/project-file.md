@@ -3,9 +3,13 @@
 Prefix: `PRJ` (registered in [`README.md`](README.md)). IDs follow the rules there: never
 renumbered, never reused, withdrawn rather than deleted.
 
-Describes what a QuakeC Studio project is: the `quakec.toml` file that declares its modules
-(server QuakeC, client QuakeC and menu QuakeC, LANG-3 and LANG-10), what is opened when there
-is no `quakec.toml`, and how each module's ordered file graph is built from its `progs.src`.
+Describes what a QuakeC Studio project is:
+
+- the `quakec.toml` file that declares its modules (server QuakeC, client QuakeC and menu QuakeC,
+  LANG-3 and LANG-10);
+- what is opened when there is no `quakec.toml`;
+- how each module's ordered file graph is built from its `progs.src`.
+
 Implemented by `qc-project`.
 
 The project file is this project's own definition; no compiler or engine reads it. The
@@ -44,15 +48,19 @@ compiles `progs.src` in its source directory when given no file (`QCC_main`).
   directory with neither `quakec.toml` nor `progs.src` is an error and opens nothing.
 - **PRJ-1.3** Opening any other file opens a bare project of that file and the source files
   it registers, with the file's directory as the project directory.
-- **PRJ-1.4** A bare project's name is the project directory's name (`project` when it has
-  none), its mod name (PRJ-2.3) is that name when it is a valid mod name and `mod`
-  otherwise, its dialect is `vanilla` and its target is `quake`. Each module's name is its
-  source's path relative to the project directory, with `/` between components and without
-  the extension when that is `.src`; its kind comes from its declared output (PRJ-3.3), and
-  it has no defines and no include directories.
-- **PRJ-1.5** In a bare project, a file in source form (PRJ-4.1) that compiles no file but
-  itself, declares no output and registers at least one source file is a list of programs,
-  as FreeCS's top-level `progs.src` is: it is not a module, and the files it registers are.
+- **PRJ-1.4** A bare project's name is the project directory's name (`project` when it has none),
+  its mod name (PRJ-2.3) is that name when it is a valid mod name and `mod` otherwise, its dialect
+  is `vanilla` and its target is `quake`. Each module's name is its source's path relative to the
+  project directory, with `/` between components and without the extension when that is `.src`. Its
+  kind comes from its declared output (PRJ-3.3). It has no defines and no include directories.
+- **PRJ-1.5** In a bare project, a file in source form (PRJ-4.1) is a list of programs when all of
+  these hold:
+  - It compiles no file but itself.
+  - It declares no output.
+  - It registers at least one source file.
+
+  FreeCS's top-level `progs.src` is one. Such a file is not a module, and the files it registers
+  are.
 - **PRJ-1.6** A file's project directory is the nearest directory, from the file's own up to
   the root, that holds `quakec.toml` or `progs.src`; a file with no such directory above it
   has none. Opening a file from outside the app (Finder) opens that project, as Cargo finds
@@ -63,17 +71,20 @@ compiles `progs.src` in its source directory when given no file (`QCC_main`).
   The project's reading itself never consults the working directory: a path with no name it is
   given is PRJ-1.4's `project` and `mod`.
 - **PRJ-1.8** The app, the command line and the MCP server read a bare project in the dialect they
-  are given (`--dialect`), and with none in the dialect its sources are guessed to be written in,
-  in place of PRJ-1.4's `vanilla`: `fteqcc` when a module of the project read in the vanilla
-  dialect has an error that is a sign of FTEQCC's QuakeC, an unknown escape (`E0103`), punctuation
-  (`E0105`) or directive (`E0108`) or an FTEQCC construct (`E0510`), or the FTEQCC dialect reports
-  fewer errors and warnings than the vanilla dialect's errors, and has fewer errors read in the
-  FTEQCC dialect, counting the errors of its file graph (PRJ-6) and the syntax errors of each of
-  its files in each dialect; `vanilla` otherwise, so a vanilla mod with an ordinary mistake that
-  FTEQCC forgives, such as a missing last `;`, stays vanilla. The guess is made once when the
-  project opens and kept as its files change. When the app asks for the games of a bare project
-  (PRJ-2.23) it asks its dialect with them, the guess chosen, and Save writes the answer into the
-  new `quakec.toml` as the project's `dialect` (PRJ-2.25).
+  are given (`--dialect`), and with none in the dialect its sources are guessed to be written in, in
+  place of PRJ-1.4's `vanilla`. That guess is `fteqcc` when either of these holds:
+  - A module of the project read in the vanilla dialect has an error that is a sign of FTEQCC's
+    QuakeC: an unknown escape (`E0103`), punctuation (`E0105`) or directive (`E0108`), or an FTEQCC
+    construct (`E0510`).
+  - The FTEQCC dialect reports fewer errors and warnings than the vanilla dialect's errors, and has
+    fewer errors read in the FTEQCC dialect. This counts the errors of its file graph (PRJ-6) and
+    the syntax errors of each of its files in each dialect.
+
+  It is `vanilla` otherwise. So a vanilla mod with an ordinary mistake that FTEQCC forgives, such as
+  a missing last `;`, stays vanilla. The guess is made once when the project opens and kept as its
+  files change. When the app asks for the games of a bare project (PRJ-2.23) it asks its dialect
+  with them, the guess chosen, and Save writes the answer into the new `quakec.toml` as the
+  project's `dialect` (PRJ-2.25).
 - **PRJ-1.9** A module read in the vanilla dialect that does not build, and that PRJ-1.8 would
   guess is FTEQCC's, reports after its errors a warning with the code `dialect` that the project
   may need `dialect = "fteqcc"` in its `quakec.toml`.
@@ -118,10 +129,14 @@ command = "+hook"
 
 ### Behaviour
 
-- **PRJ-2.1** `quakec.toml` holds an optional `[project]` table and one or more
-  `[[module]]` tables with the keys above and no others. A key that is not listed, a value of
-  the wrong type, a value outside its list, a file that is not valid TOML or a file with no
-  `[[module]]` is an error that names the file, and the project does not open.
+- **PRJ-2.1** `quakec.toml` holds an optional `[project]` table and one or more `[[module]]` tables
+  with the keys above and no others. Each of these is an error that names the file, and the project
+  does not open:
+  - a key that is not listed;
+  - a value of the wrong type;
+  - a value outside its list;
+  - a file that is not valid TOML;
+  - a file with no `[[module]]`.
 - **PRJ-2.2** **Withdrawn** (P2-29, #407): it allowed only four targets. Replaced by PRJ-2.8
   for `dialect` and PRJ-2.9 for `target`.
 - **PRJ-2.3** The mod name is the single directory name ADR-0008 puts the build output in.
@@ -152,81 +167,100 @@ command = "+hook"
 - **PRJ-2.12** A module whose `src` cannot be read is error `E0402` on line 0 of
   `quakec.toml`, its message naming the module and the file. The project still opens, with
   the module's other problems and the other modules, and the module builds nothing (PRJ-6.6).
-- **PRJ-2.13** `base` names the add-on of the game the mod is built on: one directory of the
-  game's install beside `id1`, such as a mission pack's `hipnotic` or `rogue` or the
-  rerelease's `mg1` or `mg3`, whose maps, models and sounds the mod is played over. It is a
-  single directory name as PRJ-2.3 says, and it is not `id1`, which every game is played
-  over, nor the mod's own name, whether `mod` gives it or the default does, each compared
-  ASCII case-insensitively as game directories are matched (FS-3.7); any other value is an
-  error. A project without `base`, and a bare project, has none and is played over `id1`
-  alone. One base is all a project has: an add-on built on another is not expressed.
+- **PRJ-2.13** `base` names the add-on of the game the mod is built on. It is one directory of the
+  game's install beside `id1`, such as a mission pack's `hipnotic` or `rogue` or the rerelease's
+  `mg1` or `mg3`. The mod is played over its maps, models and sounds. It is a single directory name
+  as PRJ-2.3 says. It is neither of these, each compared ASCII case-insensitively as game
+  directories are matched (FS-3.7):
+  - `id1`, which every game is played over;
+  - the mod's own name, whether `mod` gives it or the default does.
+
+  Any other value is an error. A project without `base`, and a bare project, has none and is played
+  over `id1` alone. One base is all a project has: an add-on built on another is not expressed.
 - **PRJ-2.14** A project with a `base` is played, by Play and by a scenario, in a run root
-  (ADR-0008) that also links the install's directory of that name, found whatever its case
-  (FS-3.7) among the install's game directories (FS-6.1, FS-6.8, H2-9.1) and linked under the name it
-  has on disk, and the host is given a `-game` for it before the mod's, so the mod's files
-  are searched first, then the add-on's, then `id1`'s (FS-1.11; QuakeWorld's, QW-15.13). Where several installs are
-  found, the first that has the add-on is the one played over. With none that has it the
-  error names the add-on and the first install, and nothing is played; a scenario test is
-  then skipped with that reason (QCT-3.3). A mod whose folder has the add-on's own name is
-  an error too, since one link cannot be both. Nothing is written inside the install.
-  The model, one key naming one add-on with the engine given each `-game` in turn as Ironwail
-  reads them, was chosen by Justin on 2026-11-30.
+  (ADR-0008) that also links the install's directory of that name. The directory is found whatever
+  its case (FS-3.7) among the install's game directories (FS-6.1, FS-6.8, H2-9.1) and linked under
+  the name it has on disk. The host is given a `-game` for it before the mod's. So the mod's files
+  are searched first, then the add-on's, then `id1`'s (FS-1.11; QuakeWorld's, QW-15.13). Where
+  several installs are found, the first that has the add-on is the one played over. With none that
+  has it the error names the add-on and the first install, and nothing is played; a scenario test is
+  then skipped with that reason (QCT-3.3). A mod whose folder has the add-on's own name is an error
+  too, since one link cannot be both. Nothing is written inside the install. The model, one key
+  naming one add-on with the engine given each `-game` in turn as Ironwail reads them, was chosen by
+  Justin on 2026-11-30.
 - **PRJ-2.15** `title` is the mod's name as the engines' Mods menu shows it, written to
   `descript.ion` (MODF-1). It is a string that is not blank (not only white space) and holds no
-  control character, since an engine reads the file's first line as a C string, so a line break
-  or a NUL would end it; any other value is an error. A
-  project without `title`, and a bare project, has none.
+  control character. An engine reads the file's first line as a C string, so a line break or a NUL
+  would end it. Any other value is an error. A project without `title`, and a bare project, has
+  none.
 - **PRJ-2.16** Zero or more `[[action]]` tables each declare one of the mod's actions for the
   engines' key setup menu, written to `bindlist.lst` (MODF-2) in the order declared: `label`, a
-  required string, names it; exactly one of `impulse`, a whole number from 1 to 255 (the client
-  sends `in_impulse` as one byte, and 0 is none), and `command`, a string, says what the key
-  does, `impulse N` being the command `impulse N`. The label and the command are not empty and
-  hold no `"` and no control character, a line break or a NUL among them, since each is written
-  as one quoted token on one line of a C string; the command is not `-`,
-  which marks a separator; and the line `"command" "label"` with its newline is shorter than the
-  1024 bytes QSS reads a line into (`char line[1024]`, `fgets(line, sizeof(line), file)` in
-  `M_Keys_Populate`). An error names the table's line. A bare project has no actions.
-- **PRJ-2.17** `dialect` is one of `vanilla`, `fteqcc`, `gmqcc` and `preqcc`. A module without
-  its own `dialect` takes the project's. `preqcc` is PreQCC, the preprocessor Team Fortress 2.5
-  ships as `PREQCC.EXE` and 2.82 builds from its `PREPROGS.SRC` with, writing a `.pqc` per file: its files are lexed, parsed and checked as the
-  FTEQCC dialect's, with the command line `-std=preqcc` that FTEQCC reads PreQCC's source with
-  (FTEF-14.72: `preqcc` turns `hashonly` and `macroinstrings` on), and everything this
-  specification says of the FTEQCC dialect holds for it; its files are opened as PRJ-7.4 says.
+  required string, names it. Exactly one of these says what the key does:
+  - `impulse`, a whole number from 1 to 255 (the client sends `in_impulse` as one byte, and 0 is
+    none). `impulse N` is the command `impulse N`.
+  - `command`, a string.
+
+  The label and the command are held to these rules, since each is written as one quoted token on
+  one line of a C string:
+  - They are not empty and hold no `"` and no control character, a line break or a NUL among them.
+  - The command is not `-`, which marks a separator.
+  - The line `"command" "label"` with its newline is shorter than the 1024 bytes QSS reads a line
+    into (`char line[1024]`, `fgets(line, sizeof(line), file)` in `M_Keys_Populate`).
+
+  An error names the table's line. A bare project has no actions.
+- **PRJ-2.17** `dialect` is one of `vanilla`, `fteqcc`, `gmqcc` and `preqcc`. A module without its
+  own `dialect` takes the project's. `preqcc` is PreQCC, the preprocessor Team Fortress 2.5 ships as
+  `PREQCC.EXE` and 2.82 builds from its `PREPROGS.SRC` with. It writes a `.pqc` per file. Its files
+  are lexed, parsed and checked as the FTEQCC dialect's, with the command line `-std=preqcc` that
+  FTEQCC reads PreQCC's source with (FTEF-14.72: `preqcc` turns `hashonly` and `macroinstrings` on),
+  and everything this specification says of the FTEQCC dialect holds for it; its files are opened as
+  PRJ-7.4 says.
 - **PRJ-2.18** A module's `options` is a list of strings, its compiler's command line, empty by
-  default; `quakec-ide build`, `check` and `test` add the words after `--` to every module's, and
-  give them to a project with no `quakec.toml`, read in the dialect `--dialect` names (PRJ-2.17).
-  Under the vanilla dialect they are id's `qcc`'s (`CheckParm`, the first word that is the option
-  in any case, `strcasecmp`): `-src DIR` reads `DIR/progs.src` beside the module's source in
-  place of it (`sprintf (filename, "%sprogs.src", sourcedir)`), and `-asm`, `-bspmodels`,
-  `-copy`, `-pak` and `-pak2` act after compiling (QC-25.8, QC-26.6, QC-26.7), while `-help` and
-  `-?` print id's usage ("qcc looks for progs.src in the current directory." and its four other
-  lines) instead of compiling; id's `qcc` reads no other word. Under the other dialects they
-  follow the dialect's own (`-std=gmqcc`, `-std=preqcc`) on FTEQCC's command line, whose `-W`,
-  `-F`, `-K`, `-O`, `-T` and `-std=` options set the module's warnings, flags and target
-  (FTEF-14.72, FTEF-14.88), whose `-D` options are defines after the module's `defines` and whose
-  `-I` options include directories after its `include_dirs`, each under the source's directory,
-  where FTEQCC runs (FTEF-14.90, FTEF-14.91); FTEQCC's help options print its help instead of
-  compiling (FTEF-14.92), and what its command line says against "cmdline" is the module's
-  problems, at no place in a file (FTEF-14.89). There, a word that is no option (a file FTEQCC
-  would compile), `-srcfile`, `-src`, `-o` and every option starting `-o`, `--version`, `-E`
-  (preprocess only), `-qc` (an object file) and the archive options of FTEQCC's front end (`-d`,
-  `-l`, `-x`, `-p`, `-z`, `-0`, `-9`) are the manifest's error, "module NAME: option "OPTION"
-  chooses the files or the output, which src and output give" (`ManifestError::BadOption`), or,
-  given to a project with no `quakec.toml`, "option "OPTION" chooses the files or the output, which
-  progs.src and the build directory give": the module's `src` and `output` say those. The value of
-  `-I` and of each `-max_` option is no file, and `?` and `/?` ask for the help. A build that
-  prints the help writes nothing and succeeds (FTEQCC's `main` returns `EXIT_SUCCESS` after
-  `CompileParams`'s help; id's `void main` returns no status), and a module whose program is
-  written is built though `-copy`, `-pak` or `-bspmodels` then stops, its error among its problems, the build
-  failing with it. Source: id-Software/
+  default. `quakec-ide build`, `check` and `test` add the words after `--` to every module's. They
+  give them to a project with no `quakec.toml` too, read in the dialect `--dialect` names
+  (PRJ-2.17). Under the vanilla dialect they are id's `qcc`'s (`CheckParm`, the first word that is
+  the option in any case, `strcasecmp`): id's `qcc` reads these words and no other:
+  - `-src DIR` reads `DIR/progs.src` beside the module's source in place of it (`sprintf (filename,
+    "%sprogs.src", sourcedir)`).
+  - `-asm`, `-bspmodels`, `-copy`, `-pak` and `-pak2` act after compiling (QC-25.8, QC-26.6,
+    QC-26.7).
+  - `-help` and `-?` print id's usage ("qcc looks for progs.src in the current directory." and its
+    four other lines) instead of compiling.
+
+  Under the other dialects they follow the dialect's own (`-std=gmqcc`, `-std=preqcc`) on FTEQCC's
+  command line:
+  - Its `-W`, `-F`, `-K`, `-O`, `-T` and `-std=` options set the module's warnings, flags and target
+    (FTEF-14.72, FTEF-14.88).
+  - Its `-D` options are defines after the module's `defines`.
+  - Its `-I` options are include directories after its `include_dirs`, each under the source's
+    directory, where FTEQCC runs (FTEF-14.90, FTEF-14.91).
+  - FTEQCC's help options print its help instead of compiling (FTEF-14.92).
+  - What its command line says against "cmdline" is the module's problems, at no place in a file
+    (FTEF-14.89).
+
+  There, these are the manifest's error, "module NAME: option "OPTION" chooses the files or the
+  output, which src and output give" (`ManifestError::BadOption`):
+  - a word that is no option (a file FTEQCC would compile);
+  - `-srcfile`, `-src`, `-o` and every option starting `-o`;
+  - `--version`;
+  - `-E` (preprocess only) and `-qc` (an object file);
+  - the archive options of FTEQCC's front end (`-d`, `-l`, `-x`, `-p`, `-z`, `-0`, `-9`).
+
+  The module's `src` and `output` say those. Given to a project with no `quakec.toml`, the error is
+  "option "OPTION" chooses the files or the output, which progs.src and the build directory give".
+  The value of `-I` and of each `-max_` option is no file, and `?` and `/?` ask for the help. A
+  build that prints the help writes nothing and succeeds (FTEQCC's `main` returns `EXIT_SUCCESS`
+  after `CompileParams`'s help; id's `void main` returns no status). A module whose program is
+  written is built even when `-copy`, `-pak` or `-bspmodels` then stops. The error is among its
+  problems, and the build fails with it. Source: id-Software/
   Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/qcc.c`, `main`; `qcc/cmdlib.c`,
   `CheckParm`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qccmain.c`,
   `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`; `engine/qclib/qcctui.c`, `main`.
 - **PRJ-2.19** A GMQCC module reads GMQCC's settings file in its source's directory, where GMQCC
   runs: the file the last `-config=FILE` of its options names, or `gmqcc.ini`, else `gmqcc.cfg`
-  (GMQ-35.1). Each setting is the option that makes it, after the module's options, and GMQCC's
-  message of the file is the warning `W0403` at the line it names, in the file it names
-  (`QCD-7.122`); a module with no such file reads nothing more.
+  (GMQ-35.1). Each setting is the option that makes it, after the module's options. GMQCC's message
+  of the file is the warning `W0403` at the line it names, in the file it names (`QCD-7.122`). A
+  module with no such file reads nothing more.
 - **PRJ-2.20** **Withdrawn** (L-182): it made the project's `game` the game of all its
   programs, which a module now states for itself (PRJ-2.21). Replaced by PRJ-2.24.
 - **PRJ-2.21** A `[[module]]` table's `game` is one of `quake`, `quakeworld` and `hexen2`: that
@@ -236,28 +270,33 @@ command = "+hook"
   none is chosen (PRJ-3.13), as Cargo's `default-run` names the binary `cargo run` runs. Any
   other name is an error that names the project's modules.
 - **PRJ-2.23** `project.state_games` writes the `game` of each module it is given into
-  `quakec.toml`: into that module's `[[module]]` table of the editor's text of the file, every
-  other line kept as written; for a bare project, into a new `quakec.toml` that declares each of
-  its modules by its name, kind and source, with the bare project's dialect when it is not
-  `vanilla`, so the project opens again as the same modules; a module whose PRJ-1.4 name
-  another module took is named by its source's path within the project, then `-2`, `-3` and
-  on while that is taken. It then reads the project again. It
-  refuses a module the project does not have, naming its modules; a text that does not parse or
-  does not declare one `[[module]]` table for each of the project's modules; and a
-  `quakec.toml` with unsaved changes, which writing would save unasked. When the user opens a
-  project in the app (Open Folder, a recent project, the Finder or the command line) and a module's
-  game is a guess (PRJ-3.15), the app asks the game of each such module, its guess chosen; Save
-  writes the answers with `project.state_games`, and Not Now writes nothing, so the project
-  asks again the next time it opens. A project the agent or a client over MCP opens is not
-  asked about.
+  `quakec.toml`:
+  - With a `quakec.toml`, it writes into that module's `[[module]]` table of the editor's text of
+    the file. Every other line is kept as written.
+  - For a bare project, it writes a new `quakec.toml` that declares each of its modules by its name,
+    kind and source, with the bare project's dialect when it is not `vanilla`. So the project opens
+    again as the same modules.
+
+  A module whose PRJ-1.4 name another module took is named by its source's path within the project,
+  then `-2`, `-3` and on while that is taken. It then reads the project again. It refuses:
+  - a module the project does not have, naming its modules;
+  - a text that does not parse or does not declare one `[[module]]` table for each of the project's
+    modules;
+  - a `quakec.toml` with unsaved changes, which writing would save unasked.
+
+  A user may open a project in the app (Open Folder, a recent project, the Finder or the command
+  line) with a module whose game is a guess (PRJ-3.15). The app then asks the game of each such
+  module, its guess chosen. Save writes the answers with `project.state_games`. Not Now writes
+  nothing, so the project asks again the next time it opens. A project the agent or a client over
+  MCP opens is not asked about.
 - **PRJ-2.24** `[project] game` is one of `quake`, `quakeworld` and `hexen2`: the game of each
   module that does not state its own (PRJ-2.21, PRJ-3.15). Any other value is an error that
   names the three. Replaces PRJ-2.20.
 - **PRJ-2.25** `project.state_games` given a dialect also writes it as the project's `dialect`
-  (PRJ-2.17): into the `[project]` table of the editor's text of `quakec.toml`, made when there
-  is none, or into a bare project's new `quakec.toml`, where it is written even when it is
-  `vanilla`. It removes each `[[module]]` table's own `dialect`, which would otherwise override
-  the answer (PRJ-2.17). Without one, the file's dialect is as PRJ-2.23 says.
+  (PRJ-2.17). It goes into the `[project]` table of the editor's text of `quakec.toml`, made when
+  there is none. For a bare project it goes into the new `quakec.toml`, where it is written even
+  when it is `vanilla`. It removes each `[[module]]` table's own `dialect`, which would otherwise
+  override the answer (PRJ-2.17). Without one, the file's dialect is as PRJ-2.23 says.
 
 ## PRJ-3 Modules and output paths
 
@@ -281,25 +320,30 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.4** **Withdrawn** (L-107, #1217): it said `quakec.toml` gives no option but the
   defines and include directories, so the rest of each compiler's command line was not modelled;
   a module's `options` give it (PRJ-2.18). Replaced by PRJ-3.5.
-- **PRJ-3.5** A module is compiled as id's `qcc` is run in the directory of its source
-  (`qcc/qcc.c`, `main`), and as `fteqcc -Tid` there with a `-I` for each of its include
-  directories and a `-D` for each of its defines (FTEF-14.48, FTEF-14.49), each with its `options`
-  after (PRJ-2.18); `-srcfile`, which names the source as the module's `src` does, changes nothing
-  else. A `[[module]]` table has no other key for a command line: `flags`, `warnings` and `args`
-  are unknown keys. What each compiler sets up for code generation before its first file, id's
+- **PRJ-3.5** A module is compiled as one of these is run in the directory of its source, with its
+  `options` after (PRJ-2.18):
+  - id's `qcc` (`qcc/qcc.c`, `main`);
+  - `fteqcc -Tid` with a `-I` for each of its include directories and a `-D` for each of its defines
+    (FTEF-14.48, FTEF-14.49).
+
+  `-srcfile`, which names the source as the module's `src` does, changes nothing else. A
+  `[[module]]` table has no other key for a command line: `flags`, `warnings` and `args` are unknown
+  keys. What each compiler sets up for code generation before its first file, id's
   `PR_BeginCompilation` among it, has no part in reading the files and is the compiler's
   (`crates/qc-codegen/src/program.rs`, L-01).
-- **PRJ-3.6** **Withdrawn** (L-172, #1357; L-176, #1361): it gave one game to a whole project,
-  from its first built server program, so Team Fortress's Quake and QuakeWorld modules were all
-  played as one game, and a HexenC project was Quake's until it was first built. Replaced by
-  PRJ-3.9.
-- **PRJ-3.7** A module's output path is its `output` when `quakec.toml` gives one, and otherwise
-  `build/<mod>/<file>` with the file name of its kind: for `ssqc` the first file the server of
-  the module's game loads (PRJ-3.15), as the project's `game` or the module's own files state it,
-  `qwprogs.dat` for QuakeWorld (QW-1.1) and `PRJ_SSQC_OUTPUT` for Quake and Hexen II; `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT` for the
-  others. The output the `progs.src` itself declares (PRJ-4.12, PRJ-5.6) is kept as the module's
-  declared output and does not change where the IDE writes (ADR-0008: nothing is written outside
-  the project). Replaces PRJ-3.2.
+- **PRJ-3.6** **Withdrawn** (L-172, #1357; L-176, #1361): it gave one game to a whole project, from
+  its first built server program. So Team Fortress's Quake and QuakeWorld modules were all played as
+  one game, and a HexenC project was Quake's until it was first built. Replaced by PRJ-3.9.
+- **PRJ-3.7** A module's output path is its `output` when `quakec.toml` gives one. Otherwise it is
+  `build/<mod>/<file>` with the file name of its kind:
+  - For `ssqc` it is the first file the server of the module's game loads (PRJ-3.15), as the
+    project's `game` or the module's own files state it. That is `qwprogs.dat` for QuakeWorld
+    (QW-1.1) and `PRJ_SSQC_OUTPUT` for Quake and Hexen II.
+  - For the others it is `PRJ_CSQC_OUTPUT` or `PRJ_MENUQC_OUTPUT`.
+
+  The output the `progs.src` itself declares (PRJ-4.12, PRJ-5.6) is kept as the module's declared
+  output and does not change where the IDE writes (ADR-0008: nothing is written outside the
+  project). Replaces PRJ-3.2.
 - **PRJ-3.8** **Withdrawn** (L-172, #1357): it refused a program for another game than the
   project's, which a module with a game of its own is not. Replaced by PRJ-3.10.
 - **PRJ-3.9** **Withdrawn** (L-182): it took a module's game from the project's `game` before
@@ -308,53 +352,63 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.10** **Withdrawn** (L-186): it left a program whose header CRC no game's definitions
   have to the engine, whose refusal speaks of `progdefs.h` to a modder who wrote no code yet.
   Replaced by PRJ-3.19.
-- **PRJ-3.11** Play and `project.test`'s scenarios play the program from the folder the
-  project's `mod` names (PRJ-2.3), `build/<mod>/`, which the run root links as the game's folder
-  (ADR-0008): a module's program built elsewhere, as its own `output` puts it, is copied there
-  with its line map (LNO-1) under the file name its game's server loads first (QW-1.1), and a
-  line map left there by another program is removed. A `mod` that is the game's own folder,
-  `id1` or `data1` in any letter case, is refused with a message saying to give the mod a
-  folder of its own with `[project] mod`.
+- **PRJ-3.11** Play and `project.test`'s scenarios play the program from the folder the project's
+  `mod` names (PRJ-2.3), `build/<mod>/`, which the run root links as the game's folder (ADR-0008). A
+  module's program may be built elsewhere, as its own `output` puts it. It is then copied there with
+  its line map (LNO-1) under the file name its game's server loads first (QW-1.1). A line map left
+  there by another program is removed. A `mod` that is the game's own folder, `id1` or `data1` in
+  any letter case, is refused with a message saying to give the mod a folder of its own with
+  `[project] mod`.
 - **PRJ-3.12** **Withdrawn** (L-182): it took the module chosen for Play, else the first
   declared, without the project's `default_module` (PRJ-2.22). Replaced by PRJ-3.16.
-- **PRJ-3.13** The module played is the one the command names, else the module chosen
-  (`project.choose_module`) while the project still has it, else the project's `default_module`
-  (PRJ-2.22); with none of them, every module is built and the first server module that builds
-  is played. Play, `project.test`, `scenario.run`, `vm.run` and `project.export` (PRJ-3.16) take
-  it the same way in the app, `quakec-ide` and over MCP, and build only the module played when
-  there is one. The module chosen is kept in the project's settings as `game.module` and chosen
-  again when the project opens, by whichever of them opens it; one the project no longer has is
-  not chosen. `quakec-ide test` names a module with `--module`, and `project.test` with
-  `module`.
+- **PRJ-3.13** The module played is the first of these there is:
+  - the one the command names;
+  - the module chosen (`project.choose_module`) while the project still has it;
+  - the project's `default_module` (PRJ-2.22).
+
+  With none of them, every module is built and the first server module that builds is played. Play,
+  `project.test`, `scenario.run`, `vm.run` and `project.export` (PRJ-3.16) take it the same way in
+  the app, `quakec-ide` and over MCP, and build only the module played when there is one. The module
+  chosen is kept in the project's settings as `game.module` and chosen again when the project opens,
+  by whichever of them opens it; one the project no longer has is not chosen. `quakec-ide test`
+  names a module with `--module`, and `project.test` with `module`.
 - **PRJ-3.14** Each title has its own install folder: Quake's, `game.folder`, which the original
   game, the rerelease and QuakeWorld play over, and Hexen II's, `game.hexen2_folder`.
-  `preview.choose_game` keeps a folder as the install of the title it is chosen for, else of
-  the title it holds (FS-6), Hexen II's when it holds both. A module is played, tested, run and
-  exported over its title's folder, the module tested or exported being the one built; for
-  Hexen II with none chosen, over Quake's folder when it holds Hexen II; else over the first
-  install of its title found (FS-6). Before a game runs, the map editor and the game checks read
-  the install of the game the project plays (PRJ-3.13): the played module's, else the first
-  module's. `quakec-ide` takes `--game` (or its environment variable) as the folder of both
-  titles, and otherwise the two saved settings, `doctor` included.
-- **PRJ-3.15** Each module has a game: its own `game` (PRJ-2.21); else the project's `game`
-  (PRJ-2.24); else, guessed from its files, QuakeWorld when the file name of its output
-  (PRJ-3.7) or of the output its `progs.src` declares is `qwprogs.dat`, compared without regard
-  to ASCII case, the file QuakeWorld's server loads (QW-1.1), and Hexen II when it compiles a
-  file named `.hc`, HexenC (H2-1); else, for a server module, guessed from its built program,
-  the game whose system definitions the header CRC of the program names (PROGS-3.2, QW-1.2,
-  H2-1.1), read when the project opens and after each build, and Quake before it is built; else,
-  for a client or menu module, the first server module's game; else Quake. A game written in
-  `quakec.toml` is never changed by a build. The project's game is its first server module's.
-  Each module is checked against its game's engine (ENGT-3.15). `project.info` names each
-  module's game, `quake`, `quake_rerelease` (a Quake module whose target is the rerelease's
-  engine, ENGT-3.5), `quakeworld` or `hexen2`, and where it comes from, `written`, `files`,
-  `built` or `server`; the toolbar's module picker names each module with its game, and says
-  "(guessed)" when it is not written. Play, `project.test`, `scenario.run` and `vm.run` read
-  the program of the module they play as a program of its game, and start the preview host
-  with `--definition` and the game's name; the game is played over an install of its title
-  (PRJ-3.14), Quake's `id1` for Quake and QuakeWorld and Hexen II's `data1` for Hexen II (H2-9),
-  which the game-folder check, `preview.game_files`, `project.export` and `quakec-ide doctor`
-  look for. Replaces PRJ-3.9.
+  `preview.choose_game` keeps a folder as the install of the title it is chosen for, else of the
+  title it holds (FS-6), Hexen II's when it holds both. A module is played, tested, run and exported
+  over its title's folder. The module tested or exported is the one built. For Hexen II with none
+  chosen, that is Quake's folder when it holds Hexen II. Else it is the first install of its title
+  found (FS-6). Before a game runs, the map editor and the game checks read the install of the game
+  the project plays (PRJ-3.13): the played module's, else the first module's. `quakec-ide` takes
+  `--game` (or its environment variable) as the folder of both titles, and otherwise the two saved
+  settings, `doctor` included.
+- **PRJ-3.15** Each module has a game, the first of these that gives one:
+  - Its own `game` (PRJ-2.21).
+  - The project's `game` (PRJ-2.24).
+  - A guess from its files. It is QuakeWorld when the file name of its output (PRJ-3.7) or of the
+    output its `progs.src` declares is `qwprogs.dat`, the file QuakeWorld's server loads (QW-1.1),
+    compared without regard to ASCII case. It is Hexen II when it compiles a file named `.hc`,
+    HexenC (H2-1).
+  - For a server module, a guess from its built program, the game whose system definitions the
+    header CRC of the program names (PROGS-3.2, QW-1.2, H2-1.1). It is read when the project opens
+    and after each build, and is Quake before it is built.
+  - For a client or menu module, the first server module's game.
+  - Quake.
+
+  A game written in `quakec.toml` is never changed by a build. The project's game is its first
+  server module's. Each module is checked against its game's engine (ENGT-3.15). `project.info`
+  names each module's game and where it comes from:
+  - The game is `quake`, `quake_rerelease` (a Quake module whose target is the rerelease's engine,
+    ENGT-3.5), `quakeworld` or `hexen2`.
+  - It comes from `written`, `files`, `built` or `server`.
+
+  The toolbar's module picker names each module with its game, and says "(guessed)" when it is not
+  written. Play, `project.test`, `scenario.run` and `vm.run` read the program of the module they
+  play as a program of its game. They start the preview host with `--definition` and the game's
+  name. The game is played over an install of its title (PRJ-3.14): Quake's `id1` for Quake and
+  QuakeWorld and Hexen II's `data1` for Hexen II (H2-9). The game-folder check,
+  `preview.game_files`, `project.export` and `quakec-ide doctor` look for that folder. Replaces
+  PRJ-3.9.
 - **PRJ-3.16** `project.export` puts one program under each file name: where several modules
   build a file of the same name, as alternative builds of one source do, it takes the module
   played (PRJ-3.13), else the first of them declared. It builds only the modules it takes, so
@@ -364,26 +418,30 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
   for the rerelease's engine, else QuakeWorld when one is QuakeWorld's, else Quake. It answers
   the modules in the order declared. A `module` the project does not have is refused before
   anything builds, naming its modules. Replaces PRJ-3.12.
-- **PRJ-3.17** A `mod` named like another folder of the install played over, in any letter case
-  (a mission pack, `qw`, an add-on), is refused as the game's own folder is (PRJ-3.11), since the
-  mod's folder would take that folder's place on the search path; the message names the
-  install's folder and, when it is a game directory the project can be built on, says to write
-  `base` with its name (PRJ-2.14). A folder of the install that is the project's own folder, or
-  holds it, is not refused: the mod kept in the install is the mod played.
-- **PRJ-3.18** `project.export` takes the program of the module Play plays (the one exported
-  by name, else the one chosen, else the first) as Play plays it (PRJ-3.11): built in the mod's
-  folder, under its own name; built anywhere else, under the file name its game's server loads
-  first (QW-1.1), so whatever Play plays exports. Every other module's program keeps its own
+- **PRJ-3.17** A `mod` named like another folder of the install played over, in any letter case (a
+  mission pack, `qw`, an add-on), is refused as the game's own folder is (PRJ-3.11). The mod's
+  folder would take that folder's place on the search path. The message names the install's folder.
+  When that is a game directory the project can be built on, it says to write `base` with its name
+  (PRJ-2.14). A folder of the install that is the project's own folder, or holds it, is not refused:
+  the mod kept in the install is the mod played.
+- **PRJ-3.18** `project.export` takes the program of the module Play plays (the one exported by
+  name, else the one chosen, else the first) as Play plays it (PRJ-3.11). Built in the mod's folder,
+  it goes under its own name. Built anywhere else, it goes under the file name its game's server
+  loads first (QW-1.1). So whatever Play plays exports. Every other module's program keeps its own
   file name, so a client program stays `csprogs.dat` and never takes the server's name.
 - **PRJ-3.19** A built program whose header CRC names another game's system definitions than its
-  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run`
-  refuse it with a message naming the program, both games and the two ways to agree them (build
-  with the game's system definitions, or name the program's game in `quakec.toml`), never
-  playing the base game's own program in its place. A program whose CRC no game's definitions
-  have, as the empty QuakeWorld and Hexen II projects build (PRJ-2.24), is refused by the four
-  before the host starts, naming the game and its definitions file to put first in `progs.src`:
-  `defs.qc` for Quake and QuakeWorld, `global.hc` and `entity.hc` for Hexen II. A file that does
-  not read as a program is the engine's to refuse (PROGS-15). Replaces PRJ-3.10.
+  module's game (PRJ-3.15) is not played: Play, `project.test`, `scenario.run` and `vm.run` refuse
+  it with a message, and never play the base game's own program in its place. The message names:
+  - the program;
+  - both games;
+  - the two ways to agree them (build with the game's system definitions, or name the program's game
+    in `quakec.toml`).
+
+  A program whose CRC no game's definitions have, as the empty QuakeWorld and Hexen II projects
+  build (PRJ-2.24), is refused by the four before the host starts, naming the game and its
+  definitions file to put first in `progs.src`: `defs.qc` for Quake and QuakeWorld, `global.hc` and
+  `entity.hc` for Hexen II. A file that does not read as a program is the engine's to refuse
+  (PROGS-15). Replaces PRJ-3.10.
 
 ### Constants
 
@@ -419,74 +477,78 @@ FTEQCC `QCC_main` (the `#!` and `*qcc_token == '#'` tests, after `QCC_LoadFile`)
 - **PRJ-4.5** A module's source that cannot be read is error `E0402` (QCD-5.2) and the
   module has no files.
 - **PRJ-4.6** Under the FTEQCC and GMQCC dialects a module's source is read as the text FTEQCC's
-  `QCC_LoadFile` gives it (`dialect-fteqcc.md` FTEF-14.64): FTEQCC's `QCC_main` loads it with
-  `if (QCC_LoadFile (qccmprogsdat, (void *)&qccmsrc) == -1)` before `pr_file_p =
-  QCC_COM_Parse(qccmsrc);` reads its first word and `if (*qcc_token == '#')` picks the source
-  form (`qccmain.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`). So a source
-  that starts with a UTF-16 or UTF-32 byte order mark is decoded before PRJ-4.1 tells its form
-  and before a list's words are read, a UTF-8 mark is skipped once, and each NUL byte is a space
-  that splits two words; the source form is then read as PRJ-5.13 says. The graph cases of the
-  directive family of `cargo xtask oracles builtins` with a `progs.src` of their own (`progs_cases`
-  in `xtask/src/oracles/builtins/directives.rs`) hold each form in each wide encoding and with
-  NULs and marks, and the graph lists the file that binds `f` exactly when the pinned FTEQCC binds
-  it. The GMQCC dialect reads its source so too, as it reads every file with FTEQCC's reader
-  (PRJ-5.15): GMQCC's own reading is not quoted here and waits for its dialect profile, as
-  PRJ-5.15 says. Under the vanilla dialect the source is read as PRJ-4.11 says.
+  `QCC_LoadFile` gives it (`dialect-fteqcc.md` FTEF-14.64): FTEQCC's `QCC_main` loads it with `if
+  (QCC_LoadFile (qccmprogsdat, (void *)&qccmsrc) == -1)` before `pr_file_p =
+  QCC_COM_Parse(qccmsrc);` reads its first word and `if (*qcc_token == '#')` picks the source form
+  (`qccmain.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`). So a source that starts
+  with a UTF-16 or UTF-32 byte order mark is decoded before PRJ-4.1 tells its form and before a
+  list's words are read. A UTF-8 mark is skipped once. Each NUL byte is a space that splits two
+  words. The source form is then read as PRJ-5.13 says. The graph cases of the directive family of
+  `cargo xtask oracles builtins` with a `progs.src` of their own are `progs_cases` in
+  `xtask/src/oracles/builtins/directives.rs`. They hold each form in each wide encoding and with
+  NULs and marks. The graph lists the file that binds `f` exactly when the pinned FTEQCC binds it.
+  The GMQCC dialect reads its source so too, as it reads every file with FTEQCC's reader (PRJ-5.15):
+  GMQCC's own reading is not quoted here and waits for its dialect profile, as PRJ-5.15 says. Under
+  the vanilla dialect the source is read as PRJ-4.11 says.
 - **PRJ-4.7** **Withdrawn** (P2-116, #544): it ended a quoted word at its line's end, but id's
   `COM_Parse` reads it on to its closing quote across lines (QC-23.9). Replaced by PRJ-4.11.
 - **PRJ-4.8** **Withdrawn** (P2-116, #544): it made a source of only a `#!` line error `E0401`,
   but FTEQCC reads it as a list with no word, which is no error (PRJ-4.9). Replaced by PRJ-4.10.
-- **PRJ-4.9** Under the FTEQCC and GMQCC dialects a list-form source is read as FTEQCC's
-  `QCC_main` and `QCC_ContinueCompile` read it (`qccmain.c`,
+- **PRJ-4.9** Under the FTEQCC and GMQCC dialects a list-form source is read as FTEQCC's `QCC_main`
+  and `QCC_ContinueCompile` read it (`qccmain.c`,
   fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`), by the graph's reader of PRJ-5.13
-  (`qc_preproc::FteFileReader::progs`). Its form is that of the first word
-  `QCC_COM_Parse` reads (`if (*qcc_token == '#')`). Then `QCC_PR_LexWhitespace(false)` reads the
-  white space and comments, and runs each directive at a line's start (FTEF-14.45, FTEF-14.52),
-  before the output and before each later word. The output is the word `QCC_PR_SimpleGetToken`
-  reads, which ends at white space, `,`, `;`, `(`, `)`, `]` or `//` and may be empty, naming no
-  output. Each later word is `QCC_COM_Parse`'s (`qc_preproc::com_parse`): `,`, `{`, `}`, `(`,
-  `)`, `'` and `:` are each a word of their own and `"` ends a word; a quoted word takes `\"`,
-  `\\`, `\n`, `\r` and `\t` and ends at its closing quote, at a line break after an escaped quote
-  and at the end of the text; a word keeps at most 1023 bytes (FTEF-14.66). Each names a file
-  found as `QCC_FindBestInclude(qcc_token, compilingrootfile, 2)` finds it, joined to the
-  source's directory and then to each include directory. So `progs.dat,a.qc` names the file `,`,
-  which the pinned FTEQCC fails at ("Couldn't open file ,"), `progs.dat;x` names `;x` and
-  `a.qc(b.qc)` names `(`. A list with no word, an empty source or one of only white space,
-  comments or a `#!` line (PRJ-4.10), has no output and no file and is no error:
-  `if (!qccmsrc) QCC_Error (ERR_NOOUTPUT, ...)` follows `qccmsrc = pr_file_p;`, which is never
-  null, and the pinned FTEQCC writes nothing ("nothing to write") and exits 0. An output past
-  1023 bytes is "token exceeds 1023 chars" (`E0121`, FTEF-14.66) and a comment the text ends in
-  "EOF inside comment" (`E0501`, FTEF-14.67), after which the graph reads no more of the list.
-- **PRJ-4.10** Under the FTEQCC and GMQCC dialects a module's source whose text, as PRJ-4.6 gives
-  it, starts with the two bytes `#!` has its first line passed over before PRJ-4.1 tells its form,
-  before a list's words are read and before the source form is read as PRJ-5.13 says and as the
-  preprocessor reads it: FTEQCC's `QCC_main` (`qccmain.c`,
+  (`qc_preproc::FteFileReader::progs`). Its form is that of the first word `QCC_COM_Parse` reads
+  (`if (*qcc_token == '#')`). Then `QCC_PR_LexWhitespace(false)` reads the white space and comments,
+  and runs each directive at a line's start (FTEF-14.45, FTEF-14.52), before the output and before
+  each later word. The output is the word `QCC_PR_SimpleGetToken` reads, which ends at white space,
+  `,`, `;`, `(`, `)`, `]` or `//` and may be empty, naming no output. Each later word is
+  `QCC_COM_Parse`'s (`qc_preproc::com_parse`), read so:
+  - `,`, `{`, `}`, `(`, `)`, `'` and `:` are each a word of their own.
+  - `"` ends a word.
+  - A quoted word takes `\"`, `\\`, `\n`, `\r` and `\t`. It ends at its closing quote, at a line
+    break after an escaped quote and at the end of the text.
+  - A word keeps at most 1023 bytes (FTEF-14.66).
+
+  Each names a file found as `QCC_FindBestInclude(qcc_token, compilingrootfile, 2)` finds it, joined
+  to the source's directory and then to each include directory. So `progs.dat,a.qc` names the file
+  `,`, which the pinned FTEQCC fails at ("Couldn't open file ,"), `progs.dat;x` names `;x` and
+  `a.qc(b.qc)` names `(`. A list with no word, an empty source or one of only white space, comments
+  or a `#!` line (PRJ-4.10), has no output and no file and is no error: `if (!qccmsrc) QCC_Error
+  (ERR_NOOUTPUT, ...)` follows `qccmsrc = pr_file_p;`, which is never null, and the pinned FTEQCC
+  writes nothing ("nothing to write") and exits 0. An output past 1023 bytes is "token exceeds 1023
+  chars" (`E0121`, FTEF-14.66) and a comment the text ends in "EOF inside comment" (`E0501`,
+  FTEF-14.67), after which the graph reads no more of the list.
+- **PRJ-4.10** Under the FTEQCC and GMQCC dialects a module's source may have a text, as PRJ-4.6
+  gives it, that starts with the two bytes `#!`. Its first line is then passed over before PRJ-4.1
+  tells its form, before a list's words are read, and before the source form is read as PRJ-5.13
+  says and as the preprocessor reads it: FTEQCC's `QCC_main` (`qccmain.c`,
   fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`) runs `if (qccmsrc[0] == '#' &&
-  qccmsrc[1] == '!') qccmsrc = strchr(qccmsrc, '\n');` ("ignore the first line if it starts with
-  a #! for unix scripts") after `QCC_LoadFile` and before `pr_file_p = QCC_COM_Parse(qccmsrc);`.
-  The line is passed over whatever it holds: a `\` at its end joins nothing to the next line,
-  and a `/*` or `"` in it opens nothing. The test is of the first two bytes of that text, so it
-  holds after a UTF-8 mark that is skipped and in a decoded UTF-16 or UTF-32 source, and not
-  after a blank or a NUL. A source of one such line with no line feed is all passed over, since
-  `QCC_LoadFile` writes a line feed after the text, and is a list with no word, which is no error
-  (PRJ-4.9), as an empty source is. The line keeps
-  its place, so the lines after it keep their numbers. The vanilla dialect reads a `#!` line as
-  PRJ-4.1 and PRJ-4.11 say. The graph cases of the directive family of
-  `cargo xtask oracles builtins` with a `progs.src` of their own hold a `#!` first line before a
-  list and before a source form, after a UTF-8 mark and in each wide encoding, and with a `\`,
-  a `/*` and a `"` in it, and the graph lists the file that binds `f` exactly when the pinned
-  FTEQCC binds it. The GMQCC dialect reads its source so too, as PRJ-4.6 says.
+  qccmsrc[1] == '!') qccmsrc = strchr(qccmsrc, '\n');` ("ignore the first line if it starts with a
+  #! for unix scripts") after `QCC_LoadFile` and before `pr_file_p = QCC_COM_Parse(qccmsrc);`. The
+  line is passed over whatever it holds: a `\` at its end joins nothing to the next line, and a `/*`
+  or `"` in it opens nothing. The test is of the first two bytes of that text, so it holds after a
+  UTF-8 mark that is skipped and in a decoded UTF-16 or UTF-32 source, and not after a blank or a
+  NUL. A source of one such line with no line feed is all passed over, since `QCC_LoadFile` writes a
+  line feed after the text, and is a list with no word, which is no error (PRJ-4.9), as an empty
+  source is. The line keeps its place, so the lines after it keep their numbers. The vanilla dialect
+  reads a `#!` line as PRJ-4.1 and PRJ-4.11 say. The graph cases of the directive family of `cargo
+  xtask oracles builtins` with a `progs.src` of their own hold a `#!` first line:
+  - before a list and before a source form;
+  - after a UTF-8 mark and in each wide encoding;
+  - with a `\`, a `/*` and a `"` in it.
+
+  The graph lists the file that binds `f` exactly when the pinned FTEQCC binds it. The GMQCC dialect
+  reads its source so too, as PRJ-4.6 says.
 - **PRJ-4.11** Under the vanilla dialect a module's form is told from, and a list's words are read
   from, its bytes past a UTF-8 byte order mark (PRJ-5.1) up to the NUL byte where id's `qcc` ends
-  its list (QC-23.7): the first NUL between words, or that ends a word or a `//` comment. A quoted
-  word runs on past a NUL in it, to its closing quote, across lines
-  (QC-23.9), and names the file
-  of its text up to that NUL. So `progs.dat`, a NUL and `a.qc` list no file, and a source that
-  starts with a NUL is a list with no token, error `E0401`. A source in source form is then read
-  as its bytes (PRJ-5.1), as before. The vanilla graph cases of the directive family of
-  `cargo xtask oracles builtins` with a `progs.src` of their own (`VANILLA_PROGS` in
-  `xtask/src/oracles/builtins/directives.rs`) hold a NUL between words, in and after a word, in a
-  `//` comment and in a quoted word, and the graph lists the file that binds `f` exactly when the
+  its list (QC-23.7). That is the first NUL between words, or that ends a word or a `//` comment. A
+  quoted word runs on past a NUL in it, to its closing quote, across lines (QC-23.9), and names the
+  file of its text up to that NUL. So `progs.dat`, a NUL and `a.qc` list no file, and a source that
+  starts with a NUL is a list with no token, error `E0401`. A source in source form is then read as
+  its bytes (PRJ-5.1), as before. The vanilla graph cases of the directive family of `cargo xtask
+  oracles builtins` with a `progs.src` of their own are `VANILLA_PROGS` in
+  `xtask/src/oracles/builtins/directives.rs`. They hold a NUL between words, in and after a word, in
+  a `//` comment and in a quoted word. The graph lists the file that binds `f` exactly when the
   pinned id `qcc` binds it.
 - **PRJ-4.12** In list form the first token is the declared output, resolved against the
   directory of the `progs.src`, and every later token is a source file, resolved against the
@@ -505,26 +567,25 @@ FTEQCC `QCC_main` (the `#!` and `*qcc_token == '#'` tests, after `QCC_LoadFile`)
   FTEQCC's `attributes` (GMQ-16), `dblstarexp` (GMQ-18), `assumevar` (GMQ-5.1), `cpriority`
   (GMQ-7.1), `ifvector` and `vectorlogic` (GMQ-3.1) among its flags, and its warnings, with no
   `-std=` option in the project file.
-- **PRJ-4.15** A file the project, a source's `#include` or a command names is read only when it
-  is a regular file, links followed to what they name: a directory is refused as one, and a
-  device, a FIFO or anything else as not a regular file, with error E0402 or E0111 where a
-  source names it. A device such as `/dev/zero` never ends and a FIFO nothing writes to never
-  answers, so reading either would hang the compiler, the language server or the app; id's `qcc`
-  and FTEQCC open whatever the name gives (`SafeOpenRead`, `QCC_LoadFile`), and this project
-  refuses it instead.
-- **PRJ-4.16** Under FTEQCC's dialects, with the flag `acc` on (`-Facc`, or `-std=reacc`, which
-  turns it on; FTEF-14.72), a module whose source cannot be opened reads in its place what
+- **PRJ-4.15** A file the project, a source's `#include` or a command names is read only when it is
+  a regular file, links followed to what they name. A directory is refused as one, and a device, a
+  FIFO or anything else as not a regular file. The error is E0402 or E0111 where a source names it.
+  A device such as `/dev/zero` never ends and a FIFO nothing writes to never answers. So reading
+  either would hang the compiler, the language server or the app. id's `qcc` and FTEQCC open
+  whatever the name gives (`SafeOpenRead`, `QCC_LoadFile`). This project refuses it instead.
+- **PRJ-4.16** This is under FTEQCC's dialects with the flag `acc` on (`-Facc`, or `-std=reacc`,
+  which turns it on; FTEF-14.72). A module whose source cannot be opened reads in its place what
   FTEQCC's `QCC_FindQCFiles` makes when it is given no source (`else if (flag_acc &&
-  !numsourcefiles)`): a list whose output is `progs.dat` and whose files are those of the
-  source's directory, where FTEQCC runs, whose names end `.qc` in any case, in the order
+  !numsourcefiles)`). That is a list whose output is `progs.dat`. Its files are those of the
+  source's directory, where FTEQCC runs, whose names end `.qc` in any case. They are in the order
   `stricmp` puts their names, each on a line of its own. FTEQCC lists them only on Windows
-  (`FindFirstFile("*.qc", &fd)`, which matches ignoring case) and elsewhere prints "-Facc is not
-  supported on this platform. Please make a progs.src file instead" and lists none; this project
-  lists them on every host, as on Windows, and two names that differ only in case, which a
-  Windows directory cannot hold, keep the order of their bytes. A directory with no such file is
-  FTEQCC's error "Couldn't find any qc files." (`ERR_COULDNTOPENFILE`), `E0402` against the
-  module. Source: fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`,
-  `engine/qclib/qccmain.c`, `QCC_FindQCFiles`, `QCC_main`.
+  (`FindFirstFile("*.qc", &fd)`, which matches ignoring case). Elsewhere it prints "-Facc is not
+  supported on this platform. Please make a progs.src file instead" and lists none. This project
+  lists them on every host, as on Windows. Two names that differ only in case, which a Windows
+  directory cannot hold, keep the order of their bytes. A directory with no such file is FTEQCC's
+  error "Couldn't find any qc files." (`ERR_COULDNTOPENFILE`), `E0402` against the module. Source:
+  fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qccmain.c`,
+  `QCC_FindQCFiles`, `QCC_main`.
 
 ## PRJ-5 Directives the graph follows
 
@@ -581,108 +642,127 @@ malformed directive without a diagnostic.
   module.
 - **PRJ-5.9** `#pragma once` marks the file holding it: a later `#include`, `#includelist`
   entry or list entry naming it again compiles nothing.
-- **PRJ-5.10** An `#if` or `#elif` expression whose value stands inside more than 63
-  parentheses and `!`s together is false, as one that does not parse is: the reader nests at
-  most `MAX_DEPTH` = 64 levels (`qc-preproc`'s `cond.rs`), the value itself one, so no input
-  can exhaust its stack. `&&`, `||` and the comparisons chain without nesting. Under an
-  FTEQCC profile the limit is FTEF-14.12's.
+- **PRJ-5.10** An `#if` or `#elif` expression whose value stands inside more than 63 parentheses and
+  `!`s together is false, as one that does not parse is. The reader nests at most `MAX_DEPTH` = 64
+  levels (`qc-preproc`'s `cond.rs`), the value itself one. So no input can exhaust its stack. `&&`,
+  `||` and the comparisons chain without nesting. Under an FTEQCC profile the limit is FTEF-14.12's.
 - **PRJ-5.11** Under the FTEQCC dialect (GMQCC's is PRJ-5.12) the file being compiled, FTEQCC's
   `compilingfile`, stands where PRJ-5.2, PRJ-5.3, PRJ-5.8 and PRJ-5.9 say the file holding the
-  directive: an `#include` and an `#includelist` entry are resolved against its directory
-  (`QCC_FindBestInclude(msg, compilingfile, ...)`, `dialect-fteqcc.md` FTEF-14.40), a `#pragma
-  includedir` path is joined to it, and `#pragma once` marks it. The file being compiled is the
-  source of the source form, an entry of a list-form `progs.src` or of an `#includelist`, never an
-  `#include`d file, which is read for the file that includes it. So with `progs.src` listing
-  `src/a.qc`, which includes `x/b.qh`, which includes `c.qh`, the graph reads `src/c.qh`, as the
-  pinned FTEQCC does.
-- **PRJ-5.12** Under the GMQCC dialect an `#include` is found beside the file holding it, then
-  beside the file being compiled, then in the module's include directories (PRJ-5.2), which GMQCC
-  itself has none of: its `ftepp_include_find` tries `ftepp_include_find_path(file,
-  ftepp->includename)` and then `ftepp_include_find_path(file, ftepp->itemname)`, and
-  `ftepp_directive_include` sets `ftepp->includename = filename;` to the included file while it
-  reads it (graphitemaster/gmqcc@b2a319efb41069b9a250e76991dbe505ff8d030d, `ftepp.cpp`). GMQCC's
-  preprocessor has no `#includelist` and passes `#pragma` lines to its compiler (`ftepp_out(ftepp,
-  "#", false);`), so it is silent on them; this dialect keeps PRJ-5.3, PRJ-5.8 and PRJ-5.9 for an
-  `#includelist` entry, `#pragma includedir` and `#pragma once`, the file holding the directive, as
-  the C preprocessor Xonotic is read with marks the header that holds `#pragma once`, and the
+  directive:
+  - An `#include` and an `#includelist` entry are resolved against its directory
+    (`QCC_FindBestInclude(msg, compilingfile, ...)`, `dialect-fteqcc.md` FTEF-14.40).
+  - A `#pragma includedir` path is joined to it.
+  - `#pragma once` marks it.
+
+  The file being compiled is the source of the source form, an entry of a list-form `progs.src` or
+  of an `#includelist`, never an `#include`d file, which is read for the file that includes it. So
+  with `progs.src` listing `src/a.qc`, which includes `x/b.qh`, which includes `c.qh`, the graph
+  reads `src/c.qh`, as the pinned FTEQCC does.
+- **PRJ-5.12** Under the GMQCC dialect an `#include` is found in the first of these that has it:
+  - beside the file holding it;
+  - beside the file being compiled;
+  - in the module's include directories (PRJ-5.2), which GMQCC itself has none of.
+
+  GMQCC's `ftepp_include_find` tries `ftepp_include_find_path(file, ftepp->includename)` and then
+  `ftepp_include_find_path(file, ftepp->itemname)`. `ftepp_directive_include` sets
+  `ftepp->includename = filename;` to the included file while it reads it
+  (graphitemaster/gmqcc@b2a319efb41069b9a250e76991dbe505ff8d030d, `ftepp.cpp`). GMQCC's preprocessor
+  has no `#includelist` and passes `#pragma` lines to its compiler (`ftepp_out(ftepp, "#",
+  false);`), so it is silent on them. This dialect keeps PRJ-5.3, PRJ-5.8 and PRJ-5.9 for an
+  `#includelist` entry, `#pragma includedir` and `#pragma once`, by the file holding the directive.
+  The C preprocessor Xonotic is read with likewise marks the header that holds `#pragma once`. The
   preprocessor does the same. So with `progs.src` listing `src/a.qc`, which includes `x/b.qh`, which
   includes `c.qh`, the graph reads `src/x/c.qh`, and `src/c.qh` when that is missing. Xonotic, which
   the C preprocessor reads before GMQCC compiles it, relies on the first of these.
-- **PRJ-5.13** Under the FTEQCC dialect the graph reads each QuakeC file, the source of the source
-  form, each list entry, each `#includelist` entry and each `#include`d file, with the
-  preprocessor's directive reader (`qc_preproc::FteFileReader`) in place of the lines of PRJ-5.1
-  and the reading of PRJ-5.3 to PRJ-5.5, as FTEQCC's `QCC_PR_Precompiler` reads it
-  (`engine/qclib/qcc_pr_lex.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`;
-  `dialect-fteqcc.md` FTEF-14.33 to FTEF-14.48, FTEF-14.52). A directive is at a `#` that
-  `QCC_PR_NewLine` reaches, at a compiled file's start after spaces and tabs and at an included file's first byte
-  (FTEF-14.52), its name matched by its first bytes, so `#defined N 1` defines `N` and `#iffy`
-  opens no block; its line ends where `QCC_PR_SkipToEndOfLine` ends it (FTEF-14.35), so after
-  `#undef N // c \` the next line, an `#include` too, is the directive's; `#if` and `#elif` read
-  as FTEF-14.33 says; a side that is not taken is skipped by `QCC_PR_FalsePreProcessorIf`
-  (FTEF-14.37), whose one count of open sides runs from file to file, so a side an included file
-  leaves open is closed, or ended by an `#else`, in the file that included it, and QC-9.12 does
-  not hold; `#eof` and `#package` end the file, and `#pragma DONT_COMPILE_THIS_FILE` passes over
-  the rest of it with the directives at its lines' starts still run (FTEF-14.39, FTEF-14.70); an
-  `#includelist`'s words, and the directives on its lines, are read as FTEF-14.41 says, so a
-  word in quotes names a file with the quotes in its name; and `FTEQCC` and `__FTEQCC__` are
-  defined before the module's `defines` (FTEF-14.48). Between directives the code is read as the
-  preprocessor reads it, a token of its lexer at a time, a `#` token that starts a line as
-  FTEF-14.52 says being a directive's, so no string, raw string `R"d(...)d"`, character constant
-  or comment starts one, and the graph meets a directive where the preprocessor does. A list-form
-  `progs.src` is still read as PRJ-5.1 and QC-23 say, in the text PRJ-4.6 gives.
-  So the graph lists the files the pinned FTEQCC compiles for a program that brings a file in, by
-  an `#include` or an `#includelist`, after or around each directive form of FTEF-14.35 to
-  FTEF-14.70 and FTEF-14.52: the graph cases of the directive family of `cargo xtask oracles builtins`, whose
-  one file that binds `f` FTEQCC binds it from exactly when the graph lists it.
-- **PRJ-5.14** Deliberate divergences of PRJ-5.13, as the graph expands no macro: a directive a
-  macro's body or arguments hold is run where it stands in the file's text, not where the
-  expansion is read (FTEF-14.45, FTEF-14.46); an `#include` in the text `#pragma
-  DONT_COMPILE_THIS_FILE` passes over, in an `#includelist` there too, brings in no file and runs
-  none of its directives, where FTEQCC passes over that file's text too, running its directives,
-  so a macro it defines or a list it holds is FTEQCC's and not the graph's; the conditionals of a
-  list-form `progs.src` are its own, as PRJ-5.5 and QC-9.12 say, where FTEQCC's one count of open
-  sides runs through it too; an `#include` among an `#includelist`'s lines brings its file in
-  as an `#include`, where FTEQCC reads that file's words as the list's (FTEF-14.96); a program
-  FTEQCC stops at an error, such as an `#error` or "unexpected tokens at end of line", is read on
-  to its end; and an `#includelist` or `DONT_COMPILE_THIS_FILE` met while 64 others are open in
-  one file ends that file, as the preprocessor's bound on nested directives does (FTEF-14.96), so
-  that no file exhausts the graph's memory.
+- **PRJ-5.13** Under the FTEQCC dialect the graph reads each QuakeC file with the preprocessor's
+  directive reader (`qc_preproc::FteFileReader`). The files are the source of the source form, each
+  list entry, each `#includelist` entry and each `#include`d file. The reader takes the place of the
+  lines of PRJ-5.1 and the reading of PRJ-5.3 to PRJ-5.5. It reads as FTEQCC's `QCC_PR_Precompiler`
+  does (`engine/qclib/qcc_pr_lex.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`;
+  `dialect-fteqcc.md` FTEF-14.33 to FTEF-14.48, FTEF-14.52). Its rules are:
+  - A directive is at a `#` that `QCC_PR_NewLine` reaches, at a compiled file's start after spaces
+    and tabs and at an included file's first byte (FTEF-14.52).
+  - Its name is matched by its first bytes. So `#defined N 1` defines `N` and `#iffy` opens no
+    block.
+  - Its line ends where `QCC_PR_SkipToEndOfLine` ends it (FTEF-14.35). So after `#undef N // c \`
+    the next line, an `#include` too, is the directive's.
+  - `#if` and `#elif` read as FTEF-14.33 says.
+  - A side that is not taken is skipped by `QCC_PR_FalsePreProcessorIf` (FTEF-14.37), whose one
+    count of open sides runs from file to file. So a side an included file leaves open is closed, or
+    ended by an `#else`, in the file that included it, and QC-9.12 does not hold.
+  - `#eof` and `#package` end the file.
+  - `#pragma DONT_COMPILE_THIS_FILE` passes over the rest of it with the directives at its lines'
+    starts still run (FTEF-14.39, FTEF-14.70).
+  - An `#includelist`'s words, and the directives on its lines, are read as FTEF-14.41 says. So a
+    word in quotes names a file with the quotes in its name.
+  - `FTEQCC` and `__FTEQCC__` are defined before the module's `defines` (FTEF-14.48).
+
+  Between directives the code is read as the preprocessor reads it, a token of its lexer at a time.
+  A `#` token that starts a line as FTEF-14.52 says is a directive's. So no string, raw string
+  `R"d(...)d"`, character constant or comment starts one, and the graph meets a directive where the
+  preprocessor does. A list-form `progs.src` is still read as PRJ-5.1 and QC-23 say, in the text
+  PRJ-4.6 gives. So the graph lists the files the pinned FTEQCC compiles for a program that brings a
+  file in, by an `#include` or an `#includelist`, after or around each directive form of FTEF-14.35
+  to FTEF-14.70 and FTEF-14.52. The graph cases of the directive family of `cargo xtask oracles
+  builtins` show it. FTEQCC binds `f` from the one file that binds it exactly when the graph lists
+  that file.
+- **PRJ-5.14** These are deliberate divergences of PRJ-5.13, as the graph expands no macro:
+  - A directive a macro's body or arguments hold is run where it stands in the file's text, not
+    where the expansion is read (FTEF-14.45, FTEF-14.46).
+  - An `#include` in the text `#pragma DONT_COMPILE_THIS_FILE` passes over, in an `#includelist`
+    there too, brings in no file and runs none of its directives. FTEQCC passes over that file's
+    text too, running its directives. So a macro it defines or a list it holds is FTEQCC's and not
+    the graph's.
+  - The conditionals of a list-form `progs.src` are its own, as PRJ-5.5 and QC-9.12 say. FTEQCC's
+    one count of open sides runs through it too.
+  - An `#include` among an `#includelist`'s lines brings its file in as an `#include`. FTEQCC reads
+    that file's words as the list's (FTEF-14.96).
+  - A program FTEQCC stops at an error, such as an `#error` or "unexpected tokens at end of line",
+    is read on to its end.
+  - An `#includelist` or `DONT_COMPILE_THIS_FILE` met while 64 others are open in one file ends that
+    file, as the preprocessor's bound on nested directives does (FTEF-14.96). So no file exhausts
+    the graph's memory.
 - **PRJ-5.15** Under the GMQCC dialect the graph reads each QuakeC file as PRJ-5.13 and PRJ-5.14
-  say, with the preprocessor's directive reader, which the preprocessor reads a GMQCC file with too,
-  so the two meet the same directives and list the same files; PRJ-5.12 still says where an
-  `#include`, an `#includelist` entry, `#pragma includedir` and `#pragma once` are resolved. Neither
-  defines `FTEQCC` or `__FTEQCC__`: GMQCC's `ftepp_create` defines `GMQCC` and, by the standard
-  chosen, `__STD_FTEQCC__`, `__STD_GMQCC__`, `__STD_QCCX__` or `__STD_QCC__`, never `FTEQCC`
+  say, with the preprocessor's directive reader. The preprocessor reads a GMQCC file with it too, so
+  the two meet the same directives and list the same files. PRJ-5.12 still says where an `#include`,
+  an `#includelist` entry, `#pragma includedir` and `#pragma once` are resolved. Neither defines
+  `FTEQCC` or `__FTEQCC__`: GMQCC's `ftepp_create` defines `GMQCC` and, by the standard chosen,
+  `__STD_FTEQCC__`, `__STD_GMQCC__`, `__STD_QCCX__` or `__STD_QCC__`. It never defines `FTEQCC`
   (`ftepp_add_define(ftepp, nullptr, "GMQCC");`,
-  graphitemaster/gmqcc@b2a319efb41069b9a250e76991dbe505ff8d030d, `ftepp.cpp`), and the C
-  preprocessor Xonotic is read with (`CPP := cc -xc -E`, Xonotic's `qcsrc/Makefile`) defines
-  neither, so `#ifdef FTEQCC` is false and Xonotic's `server/progs.inc` skips its `#pragma target`.
-  A `\` that ends a directive's `//` comment carries the next line, an `#include` too, into the
-  directive (FTEF-14.35), as the C preprocessor does, whose line splicing comes before comments are
+  graphitemaster/gmqcc@b2a319efb41069b9a250e76991dbe505ff8d030d, `ftepp.cpp`). The C preprocessor
+  Xonotic is read with (`CPP := cc -xc -E`, Xonotic's `qcsrc/Makefile`) defines neither. So `#ifdef
+  FTEQCC` is false and Xonotic's `server/progs.inc` skips its `#pragma target`. A `\` that ends a
+  directive's `//` comment carries the next line, an `#include` too, into the directive
+  (FTEF-14.35). The C preprocessor does the same, since its line splicing comes before comments are
   replaced ("Whenever backslash appears at the end of a line (immediately followed by the newline
   character), both backslash and newline are deleted", phase 2, before phase 3's "Each comment is
   replaced by one space character", https://en.cppreference.com/w/c/language/translation_phases,
   read 2026-10-21). GMQCC's own lexer ends a `//` comment at its line break (`while (ch != EOF && ch
   != '\n')`, `lex_skipwhite`, `lexer.cpp` at the same commit), so the comment does not carry the
-  next line: a deliberate divergence from `ftepp`, since Xonotic, the GMQCC corpus, is built with
-  the C preprocessor. The rest of the reading is FTEQCC's too, where `ftepp` and the C
-  preprocessor read otherwise: a `//` comment of code that ends in a `\` carries nothing, so an
-  `#include` on the next line is read (FTEF-14.52), where the C preprocessor's splicing hides it;
-  directive names match by their first bytes (`#defined Q 1` defines `Q`); and an `#include`d
-  file's first line is a directive's only at its first byte. The GMQCC dialect's own reading
-  waits for its dialect profile. GMQCC's own macros are a module's `defines` (PRJ-5.4), as
-  Xonotic's `quakec.toml` gives `GMQCC`.
+  next line. This is a deliberate divergence from `ftepp`, since Xonotic, the GMQCC corpus, is built
+  with the C preprocessor. The rest of the reading is FTEQCC's too, where `ftepp` and the C
+  preprocessor read otherwise:
+  - A `//` comment of code that ends in a `\` carries nothing. So an `#include` on the next line is
+    read (FTEF-14.52), where the C preprocessor's splicing hides it.
+  - Directive names match by their first bytes (`#defined Q 1` defines `Q`).
+  - An `#include`d file's first line is a directive's only at its first byte.
+
+  The GMQCC dialect's own reading waits for its dialect profile. GMQCC's own macros are a module's
+  `defines` (PRJ-5.4), as Xonotic's `quakec.toml` gives `GMQCC`.
 - **PRJ-5.16** Under the vanilla dialect the graph reads each QuakeC file, a source-form source
   among them, only to its first NUL byte, as id's `LoadFile` and the lexer end its text (QC-1.1),
   so a directive after the NUL is not followed. Under the FTEQCC and GMQCC dialects a NUL is a
   space (FTEF-14.64).
 - **PRJ-5.17** Under the GMQCC dialect a `#pragma once` mark (PRJ-5.9) names the file its name
-  reaches: the name is kept and compared with each `.`, each empty part after the first and each
-  `..` after a directory taken out, so `x/y/../b.qh` and `x//b.qh` are `x/b.qh`. Xonotic's
-  `common/` headers include `"../teams.qh"` from below a directory that included it as
-  `"teams.qh"`. The C preprocessor Xonotic runs first marks the file itself, which these names
-  reach. Under FTEQCC the name is compared as written, `QCC_FindBestInclude`'s
-  `if (!strcmp(onced->name, fullname))` (FTEF-14.40).
+  reaches. The name is kept and compared with these taken out:
+  - each `.`;
+  - each empty part after the first;
+  - each `..` after a directory, with that directory.
+
+  So `x/y/../b.qh` and `x//b.qh` are `x/b.qh`. Xonotic's `common/` headers include `"../teams.qh"`
+  from below a directory that included it as `"teams.qh"`. The C preprocessor Xonotic runs first
+  marks the file itself, which these names reach. Under FTEQCC the name is compared as written,
+  `QCC_FindBestInclude`'s `if (!strcmp(onced->name, fullname))` (FTEF-14.40).
 
 - **PRJ-5.18** Under the GMQCC dialect an `#include` of a file that is open, being read, reads it
   again inside itself, as the C preprocessor Xonotic runs first does, until 200 files are open:
@@ -691,16 +771,16 @@ malformed directive without a diagnostic.
   `E0112`. Xonotic's generated `menu/xonotic/guide/_mod.qh` includes `guide.qh`, which includes
   `_mod.qh` again; the files it includes carry `#pragma once`, so the second reading ends. Under
   the FTEQCC dialect an `#include` of an open file is `E0112` "recursive #include of PATH".
-- **PRJ-5.19** Each `fixed` entry of a module is a QuakeC name (QC-3.1), with no `=VALUE`; any
-  other entry is an error. A fixed name keeps, through every file of the module, the value the
-  module's `defines` give it, or stays undefined when they give it none: a `#define`, `#append`
-  or `#undef` of it in a file changes nothing and is no redefinition, with no diagnostic, in
-  the graph (so `#ifdef` and `#if` choose files by it) as in the preprocessor. This is our own
-  rule, for a codebase whose builds are chosen by editing a file: Team Fortress 2.82's README.TXT
-  says of its four builds "Before compiling, comment out the appropriate lines in the options.qc
-  file to select the version you want to compile to", and a module that fixes the names those
-  lines define is that build of the files as shipped. FTEQCC and the C preprocessor have no such
-  option: a `-D` name is redefined by the first `#define` of it.
+- **PRJ-5.19** Each `fixed` entry of a module is a QuakeC name (QC-3.1), with no `=VALUE`; any other
+  entry is an error. A fixed name keeps, through every file of the module, the value the module's
+  `defines` give it, or stays undefined when they give it none. A `#define`, `#append` or `#undef`
+  of it in a file changes nothing and is no redefinition, with no diagnostic. This holds in the
+  graph (so `#ifdef` and `#if` choose files by it) as in the preprocessor. This is our own rule, for
+  a codebase whose builds are chosen by editing a file: Team Fortress 2.82's README.TXT says of its
+  four builds "Before compiling, comment out the appropriate lines in the options.qc file to select
+  the version you want to compile to", and a module that fixes the names those lines define is that
+  build of the files as shipped. FTEQCC and the C preprocessor have no such option: a `-D` name is
+  redefined by the first `#define` of it.
 
 ## PRJ-6 The file graph
 
@@ -715,12 +795,12 @@ malformed directive without a diagnostic.
 - **PRJ-6.2** A file brought in more than once is compiled, and appears, each time, except
   as PRJ-5.9 says. Files in the source directory that nothing brings in are not part of the
   module (QC-23.6).
-- **PRJ-6.3** A file that brings in a file already being read, directly or through others,
-  reads it again from the start, as FTEQCC (`QCC_Include` has no guard) and the C
-  preprocessor Xonotic builds with do; `#pragma once` is how such a file stops it. Bringing
-  in a file while `PRJ_MAX_DEPTH` files are being read is error `E0408` (QCD-5.8), and that
-  file is skipped. The vanilla preprocessor is stricter (QC-9.11); that is a dialect
-  difference, and the graph follows the compilers that accept such projects.
+- **PRJ-6.3** A file that brings in a file already being read, directly or through others, reads it
+  again from the start. FTEQCC (`QCC_Include` has no guard) and the C preprocessor Xonotic builds
+  with do the same. `#pragma once` is how such a file stops it. Bringing in a file while
+  `PRJ_MAX_DEPTH` files are being read is error `E0408` (QCD-5.8), and that file is skipped. The
+  vanilla preprocessor is stricter (QC-9.11); that is a dialect difference, and the graph follows
+  the compilers that accept such projects.
 - **PRJ-6.4** A graph holds at most `PRJ_MAX_FILES` entries. Bringing in one more is error
   `E0407` (QCD-5.7), and the graph stops there.
 - **PRJ-6.5** Every diagnostic names the file and the 1-based line of the directive or list
@@ -733,27 +813,30 @@ malformed directive without a diagnostic.
   listed. This is a deliberate divergence: the compile's outcome, an error, is the same, and
   the IDE shows every missing file at once rather than one a build.
 - **PRJ-6.7** Under the FTEQCC dialect each entry also records the file's name, relative to the
-  graph's directory, the source's own (FTEQCC run there, as `cargo xtask oracles builtins` runs
-  it): the source is named by its file name, `compilingrootfile` (`QC_strlcpy(compilingrootfile,
-  qccmprogsdat, sizeof(compilingrootfile));` after `QC_snprintfz (qccmprogsdat,
-  sizeof(qccmprogsdat), "%s%s", qccmsourcedir, sourcefileslist[currentsourcefile++]);`,
-  `qccmain.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`); a list entry is
-  `QCC_FindBestInclude(qcc_token, compilingrootfile, 2);`, an `#includelist` entry
-  `QCC_FindBestInclude(pr_token, compilingfile, true);` and an `#include`
-  `QCC_FindBestInclude(msg, compilingfile, false);` (`qcc_pr_lex.c`), each the word joined by
-  `QCC_JoinPaths(fullname, sizeof(fullname), newfile, currentfile);` after the last `/` or `\`
-  of the name of the file it is found beside, or alone when it starts with one (`if (*newfile ==
-  '/' || *newfile == '\\')`), or joined so to the name of the include directory it is found in.
-  An include directory is named as `QCC_PR_AddIncludePath` keeps it: as given, `.` when empty,
-  with a `/` after it unless it ends in `/` or `\` (`if (*e != '/' && *e != '\\')`); a `#pragma
+  graph's directory, the source's own (FTEQCC run there, as `cargo xtask oracles builtins` runs it):
+  - The source is named by its file name, `compilingrootfile` (`QC_strlcpy(compilingrootfile,
+    qccmprogsdat, sizeof(compilingrootfile));` after `QC_snprintfz (qccmprogsdat,
+    sizeof(qccmprogsdat), "%s%s", qccmsourcedir, sourcefileslist[currentsourcefile++]);`,
+    `qccmain.c`, fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`).
+  - A list entry is `QCC_FindBestInclude(qcc_token, compilingrootfile, 2);`.
+  - An `#includelist` entry is `QCC_FindBestInclude(pr_token, compilingfile, true);`.
+  - An `#include` is `QCC_FindBestInclude(msg, compilingfile, false);` (`qcc_pr_lex.c`).
+
+  Each of the last three is one of:
+  - the word joined by `QCC_JoinPaths(fullname, sizeof(fullname), newfile, currentfile);` after the
+    last `/` or `\` of the name of the file it is found beside;
+  - the word alone when it starts with one (`if (*newfile == '/' || *newfile == '\\')`);
+  - the word joined so to the name of the include directory it is found in.
+
+  An include directory is named as `QCC_PR_AddIncludePath` keeps it. It is as given, `.` when empty,
+  with a `/` after it unless it ends in `/` or `\` (`if (*e != '/' && *e != '\\')`). A `#pragma
   includedir` one is its token with that `/`, joined to the name of the file being compiled
-  (`QCC_JoinPaths(newinc, sizeof(newinc), qcc_token, compilingfile);`). The beside file is the
-  one PRJ-5.2 and PRJ-5.11 say. A name is not normalized: `src/./a.qc` stays so. Under the
-  vanilla and GMQCC dialects an entry has no name, as how their compilers name a file is not
-  quoted here. So with `progs.src` listing
-  `src/a.qc`, which includes `x/b.qh`, which includes `c.qh`, the names are `src/a.qc`,
-  `src/x/b.qh` and `src/c.qh`, and with it listing `sub\top.qc`, which includes `tab.qh`,
-  `sub\top.qc` and `sub\tab.qh`.
+  (`QCC_JoinPaths(newinc, sizeof(newinc), qcc_token, compilingfile);`). The beside file is the one
+  PRJ-5.2 and PRJ-5.11 say. A name is not normalized: `src/./a.qc` stays so. Under the vanilla and
+  GMQCC dialects an entry has no name, as how their compilers name a file is not quoted here. So
+  with `progs.src` listing `src/a.qc`, which includes `x/b.qh`, which includes `c.qh`, the names are
+  `src/a.qc`, `src/x/b.qh` and `src/c.qh`, and with it listing `sub\top.qc`, which includes
+  `tab.qh`, `sub\top.qc` and `sub\tab.qh`.
 - **PRJ-6.8** Under the FTEQCC dialect the file a name brings in is the file of that name in the
   graph's directory, as FTEQCC opens it there: `QCC_FileSize` and `QCC_ReadFile` (`qcctui.c`)
   open the name with `f = fopen(fname, "rb");`, and `QCC_FindBestInclude` takes the first name
@@ -782,14 +865,14 @@ The unit tests in `crates/qc-project` hold the small cases. The corpus was check
   2091 functions in the `progs.dat` it compiles from id 1.01 appear in the graph's order
   (`cargo xtask project-corpus --progs`, which CI runs). Swapping two lines of the
   `progs.src` makes the check fail.
-- **FTEQCC**, the pinned build `cargo xtask oracles build` makes (P1-26), run with `-srcfile`
-  in a copy of each module's directory by `cargo xtask project-corpus --fteqcc`, which CI
-  runs on the codebases FTEQCC compiles (P1-33). With default verbosity (`verbose ==
-  VERBOSE_PROGRESS`, 0) it prints `compiling %s` for each list entry and `including %s` for
-  each `#includelist` entry, and nothing for an `#include`, from `QCC_FindBestInclude`
-  (`engine/qclib/qcc_pr_lex.c`), which `QCC_ContinueCompile` (`engine/qclib/qccmain.c`) calls
-  with `includetype == 2` for a list entry, `QCC_PR_Precompiler` with `true` for an
-  `#includelist` entry and `false` for an `#include`; the guard is `if (includetype && verbose
+- **FTEQCC**, the pinned build `cargo xtask oracles build` makes (P1-26), run with `-srcfile` in a
+  copy of each module's directory by `cargo xtask project-corpus --fteqcc`, which CI runs on the
+  codebases FTEQCC compiles (P1-33). With default verbosity (`verbose == VERBOSE_PROGRESS`, 0) it
+  prints `compiling %s` for each list entry and `including %s` for each `#includelist` entry, and
+  nothing for an `#include`. It prints them from `QCC_FindBestInclude`
+  (`engine/qclib/qcc_pr_lex.c`). `QCC_ContinueCompile` (`engine/qclib/qccmain.c`) calls that with
+  `includetype == 2` for a list entry. `QCC_PR_Precompiler` calls it with `true` for an
+  `#includelist` entry and `false` for an `#include`. The guard is `if (includetype && verbose
   >= VERBOSE_PROGRESS)`. So the files it reports are the graph's `Via::Listed` and
   `Via::IncludeList` entries, compared in order. "Prefix" means FTEQCC stopped early, on a
   compile error or a crash (signal 11, cause not investigated), and every entry it printed was
@@ -815,7 +898,7 @@ The unit tests in `crates/qc-project` hold the small cases. The corpus was check
 | LibreQuake | `progs.src`, `__QW__` undefined | 35 | FTEQCC: 34 same |
 | Conduit, Quake Reignited | `progs.src` (list) | 44, 31 | FTEQCC: all same |
 | Nuclide | 11 root `.src` files, menu modules from `menu.dat` | 604 | FTEQCC: `hud.src` 13 and `menu-fn` 95 same, `menu-vgui` prefix of 53 (crash) |
-| FreeCS, in a Nuclide tree at `cstrike/src` | top-level `progs.src` lists 3 programs; 8 modules in all | 843 without FreeHL; 855, with no error, in the `freecs-tree` tree that adds it at `valve/src`; 850 in the 7 modules of its Makefiles, opened there through `corpus/projects/freecs/quakec.toml` (in CI, on macOS) | FTEQCC, without FreeHL: `hud` and the 4 rules same; `client` and `server` prefixes of 14 and 211; the 20 files of FreeHL were E0402. `shared/defs.h` includes `"animations.h"` and the file is `Animations.h`: on macOS client and server each have warning W0402 there (PRJ-7.2, checked in CI). On a case-sensitive file system (Linux) the name does not open beside `defs.h` (PRJ-7.1) and, with the include directory `valve/src/shared` that FreeCS's `client/Makefile` and `server/Makefile` give FTEQCC, opens Rad-Therapy's `animations.h` there (FTEF-14.40): 850 entries, no error and no warning, each module compiling to the statements it has on macOS. Opened with no include directory, both have E0111 there and 853 entries |
+| FreeCS, in a Nuclide tree at `cstrike/src` | top-level `progs.src` lists 3 programs; 8 modules in all | 843 without FreeHL; 855, with no error, in the `freecs-tree` tree that adds it at `valve/src`; 850 in the 7 modules of its Makefiles, opened there through `corpus/projects/freecs/quakec.toml` (in CI, on macOS) | FTEQCC, without FreeHL: `hud` and the 4 rules same; `client` and `server` prefixes of 14 and 211; the 20 files of FreeHL were E0402. `shared/defs.h` includes `"animations.h"` and the file is `Animations.h`: on macOS client and server each have warning W0402 there (PRJ-7.2, checked in CI). On a case-sensitive file system (Linux) the name does not open beside `defs.h` (PRJ-7.1). With the include directory `valve/src/shared` that FreeCS's `client/Makefile` and `server/Makefile` give FTEQCC, it opens Rad-Therapy's `animations.h` there (FTEF-14.40). There are 850 entries, no error and no warning, and each module compiles to the statements it has on macOS. Opened with no include directory, both have E0111 there and 853 entries |
 | Nazi Zombies: Portable | `progs/ssqc.src`, `csqc.src`, `menu.src` with `#pragma includedir` | 113 | FTEQCC: `menu` 21 same, `csqc` and `ssqc` prefixes of 19 and 4 (crash); `hash_table.qc`, which `tools/qc-compiler-gnu.sh` generates before compiling, is E0402 |
 | Xonotic | `quakec.toml` (`corpus/projects/xonotic/`): server, client, menu `progs.inc` | 1764, 1195, 1006 | C preprocessor: all three the same order (in CI: no error) |
 
@@ -862,44 +945,45 @@ that ignores case (macOS and Windows by default) and fails on one that does not 
 
 ### Behaviour
 
-- **PRJ-7.1** A name that brings a file into the graph (a list entry, PRJ-4.12; an
-  `#include`, PRJ-5.2; an `#includelist` entry, PRJ-5.3), once resolved, is opened as the
-  host file system opens that path, as both compilers do: exactly where the file system
-  matches case, and ignoring case where it does not. The entry's path is the resolved name
-  in the name's own case. So a name that differs in case from its file opens on macOS and
-  Windows and is `E0402` or `E0111` on Linux, where FTEQCC and id's `qcc` fail too.
-- **PRJ-7.2** When a name opens a file, each path component the name spells (the components
-  it adds to the directory it was resolved against, once `.` and `..` are folded away) is
-  compared with the entry the directory holding it stores. When an entry with exactly that
-  name exists it matches; otherwise the entry whose name differs only in case is the stored
-  one. If any component differs, the graph reports warning `W0402` (QCD-7.16) at the line of
-  the entry or directive, naming the name and the stored spelling of the components it
-  spells, once per entry brought in. The stored names are read from the directory, not
-  inferred from whether the file opened, so the warning is the same on every OS where the
-  file opens: a project that would fail on a case-sensitive file system says so on macOS and
-  Windows too. The directory the name was resolved against is not compared.
+- **PRJ-7.1** A name that brings a file into the graph (a list entry, PRJ-4.12; an `#include`,
+  PRJ-5.2; an `#includelist` entry, PRJ-5.3), once resolved, is opened as the host file system opens
+  that path. Both compilers do the same. The name matches exactly where the file system matches
+  case, and ignoring case where it does not. The entry's path is the resolved name in the name's own
+  case. So a name that differs in case from its file opens on macOS and Windows and is `E0402` or
+  `E0111` on Linux, where FTEQCC and id's `qcc` fail too.
+- **PRJ-7.2** When a name opens a file, each path component the name spells (the components it adds
+  to the directory it was resolved against, once `.` and `..` are folded away) is compared with the
+  entry the directory holding it stores. When an entry with exactly that name exists it matches;
+  otherwise the entry whose name differs only in case is the stored one. If any component differs,
+  the graph reports warning `W0402` (QCD-7.16) at the line of the entry or directive, naming the
+  name and the stored spelling of the components it spells, once per entry brought in. The stored
+  names are read from the directory, not inferred from whether the file opened. So the warning is
+  the same on every OS where the file opens. A project that would fail on a case-sensitive file
+  system says so on macOS and Windows too. The directory the name was resolved against is not
+  compared.
 - **PRJ-7.3** Names that bring no file into the graph are opened as PRJ-7.1 says and not
   compared: a module's `src`, the `progs.src` and `csprogs.src` of PRJ-1.2, `#pragma
   sourcefile` entries, include directories and declared outputs.
-- **PRJ-7.4** Under the PreQCC dialect (PRJ-2.17) every file the module reads, its `src`
-  included, is opened as DOS, where PreQCC ran, opened it, on every host: each component of the
-  resolved path is replaced by the entry the directory holding it stores whose name differs at
-  most in case (PRJ-7.2's comparison), a component with no such entry kept as written, and the
-  file's text ends before its first Ctrl-Z byte (0x1a), the end of a DOS text file. No `W0402`
-  is reported, a mismatch in case being no fault on DOS. Team Fortress 2.82's `PREPROGS.SRC`
-  lists `defs.qc` and `combat.qc` for the stored `Defs.qc` and `COMBAT.QC`, and `COMBAT.QC`
-  ends with a 0x1a byte after its last `};`, which the `combat.pqc` PreQCC wrote beside it
-  stops before.
+- **PRJ-7.4** Under the PreQCC dialect (PRJ-2.17) every file the module reads, its `src` included,
+  is opened on every host as DOS, where PreQCC ran, opened it:
+  - Each component of the resolved path is replaced by the entry the directory holding it stores
+    whose name differs at most in case (PRJ-7.2's comparison). A component with no such entry is
+    kept as written.
+  - The file's text ends before its first Ctrl-Z byte (0x1a), the end of a DOS text file.
+
+  No `W0402` is reported, a mismatch in case being no fault on DOS. Team Fortress 2.82's
+  `PREPROGS.SRC` lists `defs.qc` and `combat.qc` for the stored `Defs.qc` and `COMBAT.QC`, and
+  `COMBAT.QC` ends with a 0x1a byte after its last `};`, which the `combat.pqc` PreQCC wrote beside
+  it stops before.
 
 ### Why not FS-3.7
 
 The game's file system matches loose files ignoring case on every OS (FS-3.7, a deliberate
-divergence): it fixes the answer of id's DOS and Windows engine builds, so that an install
-copied from a CD in upper case or a mod made on Windows runs the same everywhere, and nothing
-else reads those files. A project's source names are different: they are read by a compiler
-on the modder's own machine or a build machine, and both compilers above take that host's
-answer. Matching them ignoring case would open, with no
-error, a project that FTEQCC cannot build on Linux, and would have to pick one of two files
-whose names differ only in case, which a case-sensitive file system allows. So the graph
-agrees with the compilers on the host it runs on (PRJ-7.1) and warns where the answer would
+divergence). It fixes the answer of id's DOS and Windows engine builds, so that an install copied
+from a CD in upper case or a mod made on Windows runs the same everywhere. Nothing else reads those
+files. A project's source names are different: they are read by a compiler on the modder's own
+machine or a build machine, and both compilers above take that host's answer. Matching them ignoring
+case would open, with no error, a project that FTEQCC cannot build on Linux, and would have to pick
+one of two files whose names differ only in case, which a case-sensitive file system allows. So the
+graph agrees with the compilers on the host it runs on (PRJ-7.1) and warns where the answer would
 change on another host (PRJ-7.2).

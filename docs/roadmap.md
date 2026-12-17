@@ -4,7 +4,11 @@ How QuakeC Studio gets built, from an empty repo to the MVP and then the map edi
 
 ## What we are building
 
-A native Rust IDE for QuakeC on macOS, Windows and Linux. A modder edits code, presses Play and sees the change in the running game in about a second; pauses the game, clicks an entity and inspects or edits its fields; asks the built-in agent for a change and reviews it as a diff before anything touches disk. The IDE compiles QuakeC itself, with no outside toolchain, and later edits and compiles maps too.
+A native Rust IDE for QuakeC on macOS, Windows and Linux. A modder edits code, presses Play and sees
+the change in the running game in about a second. They pause the game, click an entity and inspect
+or edit its fields. They ask the built-in agent for a change and review it as a diff before anything
+touches disk. The IDE compiles QuakeC itself, with no outside toolchain, and later edits and
+compiles maps too.
 
 **The MVP** is done when a modder can open id's 2021 rerelease QuakeC, ask the agent for a new weapon, review the diff, and see it fire in a live game on all three operating systems, from signed builds.
 
@@ -17,14 +21,21 @@ A native Rust IDE for QuakeC on macOS, Windows and Linux. A modder edits code, p
 | Our own QuakeC compiler, no outside toolchain at runtime | Design doc: Compiler; GOAL-2 |
 | The whole project is GPL-3.0-or-later | [ADR-0002](adr/0002-license-model.md); LIC-1 |
 | Foundations ported from id's GPL Quake source, which is also the spec; ports keep id's notice and are documented in `docs/spec/`; id's original VM and qcc run as test oracles to prove the ports match | Design doc: Source and licensing; LIC-2, LIC-3; [#9](https://github.com/quakecstudio/editor/issues/9) |
-| Live preview through our own preview host, a Rust engine ported from id's source on wgpu and our VM crates, proved against id's engine as an oracle, and the only engine the IDE runs; v1 docks the engine window beside the IDE, embedding comes later | [ADR-0004](adr/0004-preview-host-base.md), [ADR-0005](adr/0005-default-preview-target.md); Design doc: Engine bridge; ENG-1 to ENG-16 |
+| Live preview runs through our own preview host, the only engine the IDE runs. It is a Rust engine ported from id's source on wgpu and our VM crates, and proved against id's engine as an oracle. v1 docks the engine window beside the IDE; embedding comes later | [ADR-0004](adr/0004-preview-host-base.md), [ADR-0005](adr/0005-default-preview-target.md); Design doc: Engine bridge; ENG-1 to ENG-16 |
 | The agent is a client of the same command registry as the UI and the CLI; exposed over MCP; external agents run in the panel over ACP | Design doc: Agent harness; PRIN-3, PRIN-6 |
 | A map editor and our own map compiler, after the MVP (Phases 5 to 7) | Design doc: Map editor; MAP-18 |
 | Rust conventions follow vouch | [`conventions.md`](conventions.md) |
 | A layer's dependants wait until its test suite passes the readiness bar | [`testing.md`](testing.md) |
 | The visual design and mockups | [`design/`](design/README.md); approved on [#199](https://github.com/quakecstudio/editor/issues/199) |
 
-Phase 0's decisions are made: the UI framework is egui ([ADR-0003](adr/0003-ui-framework.md)), the preview host is our own Rust engine and the only one the IDE runs ([ADR-0004](adr/0004-preview-host-base.md), [ADR-0005](adr/0005-default-preview-target.md)), the name stays QuakeC Studio ([ADR-0006](adr/0006-product-name.md)), and the MVP scope and game directories are set ([ADR-0007](adr/0007-mvp-scope.md), [ADR-0008](adr/0008-game-directories.md)).
+Phase 0's decisions are made:
+
+- The UI framework is egui ([ADR-0003](adr/0003-ui-framework.md)).
+- The preview host is our own Rust engine and the only one the IDE runs
+  ([ADR-0004](adr/0004-preview-host-base.md), [ADR-0005](adr/0005-default-preview-target.md)).
+- The name stays QuakeC Studio ([ADR-0006](adr/0006-product-name.md)).
+- The MVP scope and game directories are set ([ADR-0007](adr/0007-mvp-scope.md),
+  [ADR-0008](adr/0008-game-directories.md)).
 
 ## How the code is layered
 
@@ -58,9 +69,9 @@ flowchart LR
 | Phase | What gets built | Gate |
 | --- | --- | --- |
 | **0. Decisions and spikes** | The repo, `cargo xtask ci`, CI on three OSes, the ADR and porting processes, the readiness tooling, the UI framework decision, the visual design (the license is decided) | UI framework, license model and visual design chosen; repo, CI and planning in place |
-| **1. Foundations** | Specs and Rust ports of id's formats and VM: qc-types, qc-progs, qc-edict, qc-vm and qc-builtins; the oracles and a differential runner that compares our VM to id's statement by statement; PAK/WAD2, BSP, MDL, SPR, WAV and MD5 readers, and finding the player's game files (including on a Mac); the lexer, preprocessor and lossless parser, fuzzed | qc-vm matches id's VM on the id 1.01 and rerelease corpus; the parser round-trips it losslessly |
-| **2. Language core and editor** | The incremental semantic model, dialects and engine-target database; our compiler (vanilla, then the rerelease's FTEQCC features) with differential and conformance suites; the command engine; CLI, LSP and tree-sitter grammar; the app shell, code editor, panels and command palette to the approved mockups | The rerelease compiles with our compiler and behaves identically in qc-vm; full navigation and clean diagnostics in the editor |
-| **3. Live preview** | The bridge protocol; the Rust preview host (engine spec, server simulation, the wgpu renderer moved up from Phase 5, sound) proved against id's engine as an oracle, with hot reload, debugging and headless mode; the play toolbar, Entities, Properties, Debugger and Console; docking the engine window; deterministic scenarios | Save reloads the running game in place, with breakpoints and entity inspection on all three OSes; save-to-game in about a second on each is proven at the MVP demo (P4-24) |
+| **1. Foundations** | Specs and Rust ports of id's formats and VM: qc-types, qc-progs, qc-edict, qc-vm and qc-builtins. The oracles and a differential runner that compares our VM to id's statement by statement. PAK/WAD2, BSP, MDL, SPR, WAV and MD5 readers, and finding the player's game files (including on a Mac). The lexer, preprocessor and lossless parser, fuzzed | qc-vm matches id's VM on the id 1.01 and rerelease corpus; the parser round-trips it losslessly |
+| **2. Language core and editor** | The incremental semantic model, dialects and engine-target database. Our compiler (vanilla, then the rerelease's FTEQCC features) with differential and conformance suites. The command engine. CLI, LSP and tree-sitter grammar. The app shell, code editor, panels and command palette to the approved mockups | The rerelease compiles with our compiler and behaves identically in qc-vm; full navigation and clean diagnostics in the editor |
+| **3. Live preview** | The bridge protocol. The Rust preview host (engine spec, server simulation, the wgpu renderer moved up from Phase 5, sound) proved against id's engine as an oracle, with hot reload, debugging and headless mode. The play toolbar, Entities, Properties, Debugger and Console. Docking the engine window. Deterministic scenarios | Save reloads the running game in place, with breakpoints and entity inspection on all three OSes; save-to-game in about a second on each is proven at the MVP demo (P4-24) |
 | **4. Agent and MVP** | Agent tools as commands, staged edits and hunk review, checkpoints, the agent loop and providers, the agent panel, inline edit, MCP, evals; privacy audit, signing and packaging, mod export, docs, license compliance review | The MVP demo on macOS (Windows and Linux are L-16); signed builds published |
 | **5. Map entity editing** | Entity definitions derived from QuakeC, the map view with entity editing, live entity updates, agent map tools, reading Half-Life's BSP version 30 and WAD3 | Entities in existing maps are edited with QuakeC-derived definitions and appear live in the game |
 | **6. Brushes and map compiler** | Specs and ports of id's tools as our qs-map-bsp, qs-map-vis and fast qs-map-light, checked against id's tools and ericw-tools; brush tools, 2D views, texture browser and PNG texture import, leak diagnostics, play from here | A new map built from brushes compiles with our tools and plays, matching id's tools on the map corpus |

@@ -104,14 +104,14 @@ feature without changing what is extracted.
 
 Justin Plock decided Path A on 2026-10-19 (#60): FTEQW's `fteextensions.qc` and DarkPlaces'
 `dpextensions.qc` are **fact-only sources**. From them, and from the rerelease `defs.qc`, the
-engine-target database takes only facts: builtin numbers and engine names, QuakeC names,
-signatures and extension names. No comment text and no code of either file is copied into the
-repository, and neither file nor its repository is a porting upstream: neither is added to the
-upstream table of `docs/porting.md`, and nothing in this repository is ported from them. Each
-file is pinned by commit and SHA-256, with its repository's license file, in
-`crates/qc-engines/sources.toml`; `cargo xtask engines` fetches the pinned files, checks the
-checksums and generates `crates/qc-engines/src/tables.rs`, and the extraction rules are
-ENGT-2 in `docs/spec/engine-targets.md`.
+engine-target database takes only facts: builtin numbers and engine names, QuakeC names, signatures
+and extension names. No comment text and no code of either file is copied into the repository.
+Neither file nor its repository is a porting upstream: neither is added to the upstream table of
+`docs/porting.md`, and nothing in this repository is ported from them. Each file is pinned by commit
+and SHA-256, with its repository's license file, in `crates/qc-engines/sources.toml`; `cargo xtask
+engines` fetches the pinned files, checks the checksums and generates
+`crates/qc-engines/src/tables.rs`, and the extraction rules are ENGT-2 in
+`docs/spec/engine-targets.md`.
 
 This is not legal advice; the license compliance review before the first public release
 (P4-22, #133) confirms the details.

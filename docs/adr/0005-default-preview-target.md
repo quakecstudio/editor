@@ -12,14 +12,18 @@ Which engine does Play run, and does the IDE launch or depend on any engine othe
 
 ## Context
 
-OPEN-2 asked whether the default preview target is our preview host or FTEQW where it is
-available. [ADR-0004](0004-preview-host-base.md) then made the preview host our own engine, a
-Rust port of id's GPL source on wgpu running our VM crates. With that, the outside engines the
-plan still carried were optional: an FTEQW adapter (P3-07) and its Apple silicon spike (P0-13,
-[#13](https://github.com/quakecstudio/editor/issues/13)), restart-loop adapters for QuakeSpasm,
-Ironwail and vkQuake (P3-08), discovery of installed engines (P3-20), an engine picker in the
-toolbar (UI-2, P3-12), a post-MVP DarkPlaces adapter (L-05), and a pinned QuakeSpasm built in CI
-as the engine oracle that the host is compared against (P3-23).
+OPEN-2 asked whether the default preview target is our preview host or FTEQW where it is available.
+[ADR-0004](0004-preview-host-base.md) then made the preview host our own engine, a Rust port of id's
+GPL source on wgpu running our VM crates. With that, the outside engines the plan still carried were
+optional:
+
+- an FTEQW adapter (P3-07) and its Apple silicon spike (P0-13,
+  [#13](https://github.com/quakecstudio/editor/issues/13));
+- restart-loop adapters for QuakeSpasm, Ironwail and vkQuake (P3-08);
+- discovery of installed engines (P3-20);
+- an engine picker in the toolbar (UI-2, P3-12);
+- a post-MVP DarkPlaces adapter (L-05);
+- a pinned QuakeSpasm built in CI as the engine oracle that the host is compared against (P3-23).
 
 ## Options
 
@@ -31,12 +35,12 @@ as the engine oracle that the host is compared against (P3-23).
 
 ## Decision
 
-**Option A. Play always runs our own preview host, on every OS, and the IDE never launches,
-discovers or depends on an outside engine.** QuakeC Studio carries its own Rust port of the Quake
-engine (ADR-0004), so adapters for other engines are not needed. The host's fidelity is proved
-against id's engine, built from the pinned id-Software/Quake source as an oracle in CI only, the
-same way the VM and compiler are proved against id's code. Engines such as QuakeSpasm, Ironwail,
-vkQuake and FTEQW remain what players use to play exported mods; they are not part of the IDE.
+**Option A. Play always runs our own preview host, on every OS. The IDE never launches, discovers or
+depends on an outside engine.** QuakeC Studio carries its own Rust port of the Quake engine
+(ADR-0004), so adapters for other engines are not needed. The host's fidelity is proved against id's
+engine, built from the pinned id-Software/Quake source as an oracle in CI only, the same way the VM
+and compiler are proved against id's code. Engines such as QuakeSpasm, Ironwail, vkQuake and FTEQW
+remain what players use to play exported mods; they are not part of the IDE.
 
 ## Consequences
 

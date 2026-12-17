@@ -1,9 +1,9 @@
 # Layers
 
-QuakeC Studio's crates sit in layers L0 to L7 plus `apps`, from id's file formats at the bottom
-to the UI and the binaries at the top (ARCH-1, [design doc](design/design-doc.md#architecture)).
-A crate may depend only on crates in its own layer or a lower one, so the foundations never
-learn about the editor above them and each layer can be tested, and pass its readiness review
+QuakeC Studio's crates sit in layers L0 to L7 plus `apps`, from id's file formats at the bottom to
+the UI and the binaries at the top (ARCH-1, [design doc](design/design-doc.md#architecture)). A
+crate may depend only on crates in its own layer or a lower one. So the foundations never learn
+about the editor above them. Each layer can also be tested, and pass its readiness review
 ([`testing.md`](testing.md)), before anything builds on it.
 
 ```mermaid

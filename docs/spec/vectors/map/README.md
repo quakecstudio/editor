@@ -5,16 +5,16 @@ with a `.txt` name so the repository's license check classifies it as text. One 
 `crlf-highbyte`, needs bytes that the repository's line-ending rules would change, so it is
 given as hex below.
 
-**Checked:** on 2026-10-16 every vector was read by id's qbsp parser: `qutils/QBSP/MAP.C`
-and `qutils/COMMON/MATHLIB.C` copied unchanged from
-id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73` (CR bytes removed, as
-the files use CRLF line endings), built with the system C compiler (Apple clang, arm64) and
-`qutils/COMMON/BSPFILE.H` and `MATHLIB.H` from the same commit, with stubs for `Error`
-(prints its message and stops), `LoadFile`, `copystring`, `qprintf` and `Q_strncasecmp`. The
-harness ran `LoadMapFile`, printed every entity's pairs and every face's plane and texinfo,
-then ran `WriteEntitiesToString` and printed the entity lump. qbsp is used here as an oracle
-only ([`../../../porting.md`](../../../porting.md#upstreams)). ericw-tools was read, not
-run: the `valve220` results come from its code.
+**Checked:** on 2026-10-16 every vector was read by id's qbsp parser: `qutils/QBSP/MAP.C` and
+`qutils/COMMON/MATHLIB.C` were copied unchanged from
+id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73` (CR bytes removed, as the files
+use CRLF line endings). They were built with the system C compiler (Apple clang, arm64) and
+`qutils/COMMON/BSPFILE.H` and `MATHLIB.H` from the same commit. `Error` (prints its message and
+stops), `LoadFile`, `copystring`, `qprintf` and `Q_strncasecmp` are stubs. The harness ran
+`LoadMapFile`, printed every entity's pairs and every face's plane and texinfo, then ran
+`WriteEntitiesToString` and printed the entity lump. qbsp is used here as an oracle only
+([`../../../porting.md`](../../../porting.md#upstreams)). ericw-tools was read, not run: the
+`valve220` results come from its code.
 
 | File | qbsp's result | Statements |
 | --- | --- | --- |
@@ -56,9 +56,9 @@ World brush faces, in file order:
 | `sky1 0 0 0 0 0` | (1, 0, 0), 64 | `sky1` | 1 | (0, 1, 0), 0 | (0, 0, -1), 0 |
 
 The door's six faces use texinfo 0 and 1 (the same as the world's two `wall` walls) and a new
-texinfo 6 for its top and bottom, s axis (1, 0, 0) and t axis (0, -1, 0); its planes are
-(-1, 0, 0) 0, (0, -1, 0) 0, (0, 0, -1) 0, (1, 0, 0) 8, (0, 1, 0) 8 and (0, 0, 1) 8. The light's
-origin is (0, 0, 8).
+texinfo 6 for its top and bottom, s axis (1, 0, 0) and t axis (0, -1, 0). Its planes are (-1, 0, 0)
+0, (0, -1, 0) 0, (0, 0, -1) 0, (1, 0, 0) 8, (0, 1, 0) 8 and (0, 0, 1) 8. The light's origin is (0,
+0, 8).
 
 The entity lump qbsp writes, 199 bytes with its NUL (the door has no `model` key because the
 harness does not run `ProcessEntity`):
@@ -84,8 +84,7 @@ harness does not run `ProcessEntity`):
 
 ## valve220
 
-The world's brush of `standard` in the Valve 220 form, with `"mapversion" "220"`. By
-ericw-tools' `parse_valve_220` and `set_texinfo`, each face's texinfo axes are the bracketed
-axes divided by the scale and its offsets the bracketed shifts; the third face,
-`wall [ 1 0 0 16 ] [ 0 -1 0 -8 ] 0 0.5 2`, gives s axis (2, 0, 0) offset 16 and t axis
-(0, -0.5, 0) offset -8.
+The world's brush of `standard` in the Valve 220 form, with `"mapversion" "220"`. By ericw-tools'
+`parse_valve_220` and `set_texinfo`, each face's texinfo axes are the bracketed axes divided by the
+scale, and its offsets are the bracketed shifts. The third face, `wall [ 1 0 0 16 ] [ 0 -1 0 -8 ] 0
+0.5 2`, gives s axis (2, 0, 0) offset 16 and t axis (0, -0.5, 0) offset -8.

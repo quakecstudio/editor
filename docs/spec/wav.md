@@ -72,10 +72,13 @@ rejects it as WAV-3.1 says.
 - **WAV-2.3** A `fmt ` chunk must be found, or reading fails with the error
   `Missing fmt chunk`. Its format tag must be 1, or reading fails with the error
   `Microsoft PCM format only`.
-- **WAV-2.4** `channels` is the signed 16-bit value at offset 10 of the `fmt ` chunk, `rate`
-  the signed 32-bit value at 12 and `width` the signed 16-bit value at 22 divided by 8, with
-  C integer division truncating toward zero (16 bits give 2, 12 give 1, 7 give 0). The `fmt `
-  chunk's own length is not checked: a short chunk's fields come from the bytes after it.
+- **WAV-2.4** Three values come from the `fmt ` chunk:
+  - `channels` is the signed 16-bit value at offset 10.
+  - `rate` is the signed 32-bit value at 12.
+  - `width` is the signed 16-bit value at 22 divided by 8, with C integer division truncating toward
+    zero (16 bits give 2, 12 give 1, 7 give 0).
+
+  The `fmt ` chunk's own length is not checked: a short chunk's fields come from the bytes after it.
 - **WAV-2.5** A `fmt ` field that lies past the end of the file fails reading with the error
   `Missing fmt chunk`. id's code reads past the buffer, which is undefined; this spec fixes
   the answer as an error.
@@ -181,7 +184,7 @@ Each vector is a file built by a script; the result is the `wavinfo_t` as `rate`
 | A `data` length of 1000 in a 50-byte file | 11025, 1, 1, -1, 1000, 44 | WAV-2.12 |
 
 `qs-wav` gives the same values for every row, and the errors of WAV-2.1, WAV-2.3, WAV-2.8 and
-WAV-2.10 where id's code prints or stops; its unit tests check each row. The same build and
-`qs-wav` read all 226 sounds in LibreQuake's `lite` `id1` (the `librequake-lite` test
-asset, extracted with `qs-vfs`) with identical `wavinfo_t` values and sample bytes: rates
-from 11025 to 64000, widths 1 and 2, one channel, and 18 with a cue loop point.
+WAV-2.10 where id's code prints or stops; its unit tests check each row. The same build and `qs-wav`
+read all 226 sounds in LibreQuake's `lite` `id1` (the `librequake-lite` test asset, extracted with
+`qs-vfs`) with identical `wavinfo_t` values and sample bytes. The sounds have rates from 11025 to
+64000, widths 1 and 2, one channel, and 18 with a cue loop point.

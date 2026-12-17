@@ -233,10 +233,9 @@ struct RestoreCheckpoint;
 
 impl<C: HasWorkbench + 'static> Command<C> for RestoreCheckpoint {
     const ID: &'static str = RESTORE_CHECKPOINT;
-    const SUMMARY: &'static str = "Puts every file of the open project back as a checkpoint \
-        holds it, removing the files made since and dropping unsaved edits, the open map's \
-        among them: the map is read again from its file, or closed when the file was made \
-        since.";
+    const SUMMARY: &'static str = "Puts every file of the open project back as a checkpoint holds \
+        it. Files made since are removed and unsaved edits dropped, the open map's among them. The \
+        map is read again from its file, or closed when the file was made since.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = RestoreCheckpointParams;
     type Output = CheckpointRestored;

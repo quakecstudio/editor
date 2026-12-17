@@ -8,16 +8,22 @@ the BSP writer's lumps.
 
 ## Why a second pipeline
 
-ericw-tools does not run id's qbsp in double precision. For each entity and hull it loads the
-brushes with their contents (`Brush_LoadEntity`), sorts and chops them (`ChopBrushes`), builds a
-tree from the brushes themselves (`BrushBSP`, Quake II's way), portals the tree
-(`MakeTreePortals`), fills the outside from the void (`FillOutside`), builds a second, precise
-tree with the sides only the void touches left out of the splits, portals and fills it again,
-then makes faces from the visible brush sides (`MarkVisibleSides`, `MakeFaces`), prunes
-(`PruneNodes`), fixes T-junctions (`TJunc`) and exports nodes, clip nodes, leaves and faces.
+ericw-tools does not run id's qbsp in double precision. For each entity and hull it takes these
+steps:
+
+- It loads the brushes with their contents (`Brush_LoadEntity`), then sorts and chops them
+  (`ChopBrushes`).
+- It builds a tree from the brushes themselves (`BrushBSP`, Quake II's way), portals the tree
+  (`MakeTreePortals`) and fills the outside from the void (`FillOutside`).
+- It builds a second, precise tree, with the sides only the void touches left out of the splits, and
+  portals and fills that tree again.
+- It makes faces from the visible brush sides (`MarkVisibleSides`, `MakeFaces`), prunes
+  (`PruneNodes`) and fixes T-junctions (`TJunc`).
+- It exports nodes, clip nodes, leaves and faces.
+
 Every vector is `qvec3d`, `qvec<double, 3>`. id's qbsp instead builds faces by CSG and splits on
-them, in `float`. The two give the same solid space in principle and different trees and
-precision in practice, which the map compiler differential (P6-07) measures.
+them, in `float`. The two give the same solid space in principle and different trees and precision
+in practice, which the map compiler differential (P6-07) measures.
 
 ## Modules
 

@@ -3,19 +3,24 @@
 Prefix: `HUD` (registered in [`../README.md`](../README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes the status bar, the inventory bar above it, the frag list, the scoreboards and the
-intermission and finale overlays, and the text printed in the centre of the screen, as
-implemented by `WinQuake/sbar.c` and `screen.c` in
+Describes these, as implemented by `WinQuake/sbar.c` and `screen.c` in
 [id-Software/Quake](https://github.com/id-Software/Quake) at commit
-`bf4ac424ce754894ac8f1dae6a3981954bc9852d`. To be implemented by the preview host's client
-(P3-26, #240). The rerelease draws its text through the localization of RRE-1.
+`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
 
-Positions are in the 320 by 200 coordinates of the pictures in `gfx.wad` (WAD-3): the bar
-is drawn `HUD_SBAR_HEIGHT` pixels above the bottom of the screen, and on a screen wider than
-320 pixels it is centred, `(width - 320) / 2` from the left, except in deathmatch, where
-it stays at the left. Numbers are the `num_0` to `num_9` and `num_minus` pictures (24 pixels
-wide), or the red `anum_` set when `color` is 1. `sb_lines` is how many rows of the bar the
-view size leaves: 24 shows the bar alone and more shows the inventory too.
+- the status bar and the inventory bar above it;
+- the frag list and the scoreboards;
+- the intermission and finale overlays;
+- the text printed in the centre of the screen.
+
+To be implemented by the preview host's client (P3-26, #240). The rerelease draws its text through
+the localization of RRE-1.
+
+Positions are in the 320 by 200 coordinates of the pictures in `gfx.wad` (WAD-3). The bar is drawn
+`HUD_SBAR_HEIGHT` pixels above the bottom of the screen. On a screen wider than 320 pixels it is
+centred, `(width - 320) / 2` from the left. In deathmatch it stays at the left instead. Numbers are
+the `num_0` to `num_9` and `num_minus` pictures (24 pixels wide), or the red `anum_` set when
+`color` is 1. `sb_lines` is how many rows of the bar the view size leaves: 24 shows the bar alone
+and more shows the inventory too.
 
 ## HUD-1 The status bar
 
@@ -25,39 +30,48 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 
 ### Behaviour
 
-- **HUD-1.1** Nothing is drawn while the console fills the screen. With more than 24 lines
-  the inventory (HUD-1.4) is drawn, and the frag list (HUD-1.5) when `maxclients` is not 1.
-  With the scores shown (`+showscores`) or `STAT_HEALTH` at or below 0 the `scorebar` picture
-  and the scoreboard (HUD-2) replace the bar; otherwise, with any lines, the `sbar` picture
-  is drawn and over it: the armour, the face, the health, the ammo icon and the ammo count.
-- **HUD-1.2** Armour: with `IT_INVULNERABILITY` the number 666 at (24, 0) in red and the
-  `disc` picture at (0, 0); else `STAT_ARMOR` at (24, 0), red when 25 or less, and the
-  `sb_armor3`, `sb_armor2` or `sb_armor1` picture at (0, 0) by the first of `IT_ARMOR3`,
-  `IT_ARMOR2`, `IT_ARMOR1` set. Health: `STAT_HEALTH` at (136, 0), red when 25 or less. The
-  ammo icon at (224, 0) is `sb_shells`, `sb_nails`, `sb_rocket` or `sb_cells` by the first of
-  `IT_SHELLS`, `IT_NAILS`, `IT_ROCKETS`, `IT_CELLS` set; `STAT_AMMO` at (248, 0), red when 10
-  or less. Rogue's items read its `RIT_` bits and its own pictures instead (HUD-5.3), and
-  Hipnotic draws its two keys at (209, 3) and (209, 12) (HUD-4.1).
+- **HUD-1.1** Nothing is drawn while the console fills the screen. With more than 24 lines the
+  inventory (HUD-1.4) is drawn, and the frag list (HUD-1.5) when `maxclients` is not 1. What is
+  drawn depends on the state:
+  - With the scores shown (`+showscores`) or `STAT_HEALTH` at or below 0, the `scorebar` picture and
+    the scoreboard (HUD-2) replace the bar.
+  - Otherwise, with any lines, the `sbar` picture is drawn. Over it go the armour, the face, the
+    health, the ammo icon and the ammo count.
+- **HUD-1.2** Armour:
+  - With `IT_INVULNERABILITY`: the number 666 at (24, 0) in red and the `disc` picture at (0, 0).
+  - Else: `STAT_ARMOR` at (24, 0), red when 25 or less. The `sb_armor3`, `sb_armor2` or `sb_armor1`
+    picture is at (0, 0), by the first of `IT_ARMOR3`, `IT_ARMOR2`, `IT_ARMOR1` set.
+
+  Health: `STAT_HEALTH` at (136, 0), red when 25 or less. The ammo icon at (224, 0) is `sb_shells`,
+  `sb_nails`, `sb_rocket` or `sb_cells` by the first of `IT_SHELLS`, `IT_NAILS`, `IT_ROCKETS`,
+  `IT_CELLS` set; `STAT_AMMO` at (248, 0), red when 10 or less. Rogue's items read its `RIT_` bits
+  and its own pictures instead (HUD-5.3), and Hipnotic draws its two keys at (209, 3) and (209, 12)
+  (HUD-4.1).
 - **HUD-1.3** The face at (112, 0): `face_inv2` with both `IT_INVISIBILITY` and
   `IT_INVULNERABILITY`, else `face_quad` with `IT_QUAD`, `face_invis` with
   `IT_INVISIBILITY`, `face_invul2` with `IT_INVULNERABILITY`; otherwise `face<n>` with
   `n = 5 - f` for `f = 4` at health 100 or more and `health / 20` below, and the pain face
   `face_p<n>` while `cl.time <= faceanimtime` (VIEW-4.1). Rogue's team modes (teamplay 4 to
   6) draw a team border and the frags there instead (HUD-5.4).
-- **HUD-1.4** The inventory at 24 pixels above the bar: the `ibar` picture; for each weapon
-  bit `IT_SHOTGUN << i` (`i` 0 to 6) that is set, the picture `inv_<weapon>`, `inv2_<weapon>`
-  when it is the active weapon, or `inva<k>_<weapon>` with `k = flashon - 1` while
-  `flashon = (int) ((cl.time - item_gettime[i]) * 10)` is below 10, where the drawn frame is
-  `(flashon % 5) + 2`, at (`i * 24`, -16); the four ammo counts `STAT_SHELLS` to
-  `STAT_CELLS` as three right-aligned digits of the small yellow font (character `18 +
-  digit`) at `((6 * i + d + 1) * 8 - 2, -24)`, spaces not drawn; the items `sb_key1`,
-  `sb_key2`, `sb_invis`, `sb_invuln`, `sb_suit`, `sb_quad` for the bits 17 to 22 at
-  (`192 + i * 16`, -16); and the sigils for bits 28 to 31 at (`288 + i * 8`, -16).
-- **HUD-1.5** The frag list draws up to four clients sorted by frags, descending (a stable
-  bubble sort, ties in slot order), each a top and bottom colour block (CLIENT-1.6's rows,
-  `Sbar_ColorForMap` adding 8) 28 by 4 and 28 by 3 pixels at `(x * 8 + 10, height -
-  HUD_SBAR_HEIGHT - 23)` and the frags as three characters at `((x + 1) * 8, -24)`, the local
-  client bracketed by characters 16 and 17; `x` starts at 23 and grows by 4 per client.
+- **HUD-1.4** The inventory at 24 pixels above the bar:
+  - The `ibar` picture.
+  - For each weapon bit `IT_SHOTGUN << i` (`i` 0 to 6) that is set, a picture at (`i * 24`, -16). It
+    is `inva<k>_<weapon>` with `k = flashon - 1` while `flashon = (int) ((cl.time -
+    item_gettime[i]) * 10)` is below 10, where the drawn frame is `(flashon % 5) + 2`. Otherwise it
+    is `inv2_<weapon>` when it is the active weapon, else `inv_<weapon>`.
+  - The four ammo counts `STAT_SHELLS` to `STAT_CELLS`, as three right-aligned digits of the small
+    yellow font (character `18 + digit`) at `((6 * i + d + 1) * 8 - 2, -24)`, spaces not drawn.
+  - The items `sb_key1`, `sb_key2`, `sb_invis`, `sb_invuln`, `sb_suit`, `sb_quad` for the bits 17 to
+    22 at (`192 + i * 16`, -16).
+  - The sigils for bits 28 to 31 at (`288 + i * 8`, -16).
+- **HUD-1.5** The frag list draws up to four clients sorted by frags, descending (a stable bubble
+  sort, ties in slot order). For each it draws:
+  - a top and bottom colour block (CLIENT-1.6's rows, `Sbar_ColorForMap` adding 8), 28 by 4 and 28
+    by 3 pixels, at `(x * 8 + 10, height - HUD_SBAR_HEIGHT - 23)`;
+  - the frags as three characters at `((x + 1) * 8, -24)`, the local client's bracketed by
+    characters 16 and 17.
+
+  `x` starts at 23 and grows by 4 per client.
 - **HUD-1.6** `Sbar_DrawNum (x, y, num, digits, color)` draws `num` as decimal digits, a
   `-` as the minus picture, keeping the last `digits` digits of a longer number and
   right-aligning a shorter one by 24 pixels per missing digit.
@@ -65,8 +79,8 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
   text, the bar's included: it skips "`if (y <= -8) return; // totally off screen`" and a
   space (`if (num == 32) return;`), the y in the coordinates of the layer it draws on. The
   bar's characters reach it through `Sbar_DrawCharacter`, which moves them onto that layer
-  first. id's draws on its one 2D layer, `Draw_Character ( x + ((vid.width - 320)>>1) + 4 , y
-  + vid.height-SBAR_HEIGHT, num)` (without the centring in deathmatch), so the test is the
+  first. id's draws on its one 2D layer, `Draw_Character ( x + ((vid.width - 320)>>1) + 4 ,
+  y + vid.height-SBAR_HEIGHT, num)` (without the centring in deathmatch), so the test is the
   screen's y. QuakeSpasm (`Quake/sbar.c` and `Quake/gl_draw.c` at
   `sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`) tests the y of the canvas
   `GL_SetCanvas` set (REND-13.7), and its `Sbar_DrawCharacter` draws at `y + 24` on the bar's
@@ -95,15 +109,20 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
   `STAT_TOTALMONSTERS`) at (8, 4), `Secrets :%3i /%3i` at (8, 12), `Time :%3i:%i%i` of
   `cl.time` as minutes, tens and units at (184, 4), and the level name centred on 232 at
   (232 - 4 * length, 12). In deathmatch the deathmatch overlay follows.
-- **HUD-2.2** The deathmatch overlay draws `gfx/ranking.lmp` centred at y 8 and every client
-  with a name, sorted by frags: colour blocks 40 by 4 at `(80, 40 + 10 * i)` (plus the
-  centring offset), the frags as three characters from x 88, character 12 before the local
-  client, and the name from x 144.
-- **HUD-2.3** The intermission overlay (not deathmatch) draws `gfx/complete.lmp` at (64, 24),
-  `gfx/inter.lmp` at (0, 56), `completed_time` as minutes at (160, 64) with the colon and
-  two second digits at 234, 246 and 266, the secrets found and total at (160, 104) and
-  (240, 104) with the slash at 232, and the monsters at y 144 the same way; in deathmatch
-  HUD-2.2 instead. The finale draws `gfx/finale.lmp` centred at y 16.
+- **HUD-2.2** The deathmatch overlay draws `gfx/ranking.lmp` centred at y 8 and every client with a
+  name, sorted by frags:
+  - colour blocks 40 by 4 at `(80, 40 + 10 * i)` (plus the centring offset);
+  - the frags as three characters from x 88;
+  - character 12 before the local client;
+  - the name from x 144.
+- **HUD-2.3** The intermission overlay (not deathmatch) draws:
+  - `gfx/complete.lmp` at (64, 24) and `gfx/inter.lmp` at (0, 56);
+  - `completed_time` as minutes at (160, 64), with the colon and two second digits at 234, 246 and
+    266;
+  - the secrets found and total at (160, 104) and (240, 104), with the slash at 232;
+  - the monsters at y 144 the same way.
+
+  In deathmatch HUD-2.2 is drawn instead. The finale draws `gfx/finale.lmp` centred at y 16.
 
 ## HUD-3 Centre print
 
@@ -181,12 +200,12 @@ is Rogue's as CLIENT-3.4 chooses it.
 
 ### Behaviour
 
-- **HUD-5.1** The inventory bar is `r_invbar1` when `STAT_ACTIVEWEAPON >= RIT_LAVA_NAILGUN`
-  (4096), a signed comparison, and `r_invbar2` otherwise, in place of `ibar`. After the
-  weapons of HUD-1.4, while the active weapon is at least `RIT_LAVA_NAILGUN`, the one of
-  `RIT_LAVA_NAILGUN << i` (`i` 0 to 4) that equals it is drawn at (`(i + 2) * 24`, -16) as
-  `r_lava`, `r_superlava`, `r_gren`, `r_multirock` or `r_plasma`, over the plain weapon
-  there; an active weapon equal to none of them draws none.
+- **HUD-5.1** The inventory bar is `r_invbar1` when `STAT_ACTIVEWEAPON >= RIT_LAVA_NAILGUN` (4096),
+  a signed comparison, and `r_invbar2` otherwise, in place of `ibar`. A Rogue weapon is drawn after
+  the weapons of HUD-1.4, over the plain weapon there, while the active weapon is at least
+  `RIT_LAVA_NAILGUN`. It is the one of `RIT_LAVA_NAILGUN << i` (`i` 0 to 4) that equals the active
+  weapon. It is drawn at (`(i + 2) * 24`, -16) as `r_lava`, `r_superlava`, `r_gren`, `r_multirock`
+  or `r_plasma`. An active weapon equal to none of them draws none.
 - **HUD-5.2** In place of the sigils, bits 29 and 30 (`RIT_SHIELD` and `RIT_ANTIGRAV`) draw
   `r_shield1` and `r_agrav1` at (`288 + i * 16`, -16), each while it is held.
 - **HUD-5.3** The armour picture is `sb_armor3`, `sb_armor2` or `sb_armor1` by the first of
@@ -196,14 +215,16 @@ is Rogue's as CLIENT-3.4 chooses it.
   (`r_ammomulti`) and `RIT_MULTI_ROCKETS` (`r_ammoplasma`): `Sbar_Init` loads `rsb_ammo` as
   lava, multi, plasma and `Sbar_Draw` indexes it as lava, plasma, multi, so the plasma's and
   the multi-rockets' pictures are swapped, as Ironwail's `sbar.c` still draws them.
-- **HUD-5.4** With more than one client and `teamplay` above 3 and below 7, the face is
-  replaced: `r_teambord` at (112, 0), then the viewer's (`cl.viewentity - 1`) shirt and
-  trousers rows (`Sbar_ColorForMap` of HUD-1.5) as fills 22 by 9 at (113, 3) and (113, 12)
-  on the bar, then the viewer's frags as `%3i` at x 109, 116 and 123, y 3, through
-  `Sbar_DrawCharacter`. When the shirt's colour is 8 (row 0) each character but a space is
-  drawn as `18 + c - '0'` in the small yellow digits, so a `-` is character 15; otherwise
-  all three are drawn as they are, spaces too. `teamplay` is the server's variable, which
-  the client reads as id's single process does.
+- **HUD-5.4** With more than one client and `teamplay` above 3 and below 7, the face is replaced:
+  These are drawn in order:
+  - `r_teambord` at (112, 0);
+  - the viewer's (`cl.viewentity - 1`) shirt and trousers rows (`Sbar_ColorForMap` of HUD-1.5), as
+    fills 22 by 9 at (113, 3) and (113, 12) on the bar;
+  - the viewer's frags as `%3i` at x 109, 116 and 123, y 3, through `Sbar_DrawCharacter`.
+
+  When the shirt's colour is 8 (row 0) each character but a space is drawn as `18 + c - '0'` in the
+  small yellow digits, so a `-` is character 15; otherwise all three are drawn as they are, spaces
+  too. `teamplay` is the server's variable, which the client reads as id's single process does.
 
 ### Constants
 
@@ -222,21 +243,23 @@ is Rogue's as CLIENT-3.4 chooses it.
 
 ### Behaviour
 
-- **HUD-6.1** After the view, `SCR_UpdateScreen` draws the 2D layer by one branch of
-  "`else if (cl.intermission == 1 && key_dest == key_game) { Sbar_IntermissionOverlay (); }
-  else if (cl.intermission == 2 && key_dest == key_game) { Sbar_FinaleOverlay ();
-  SCR_CheckDrawCenterString (); } else if (cl.intermission == 3 && key_dest == key_game) {
-  SCR_CheckDrawCenterString (); } else { ... SCR_CheckDrawCenterString (); Sbar_Draw (); ...
-  }`", after the modal dialog's (MENU-3.2) and the loading plaque's branches. So with the
-  game's keys the level's end draws its overlay (HUD-2.3) and no centre print, the finale
-  its picture and the centre print, a cutscene the centre print alone, and any other frame
-  the centre print and the bar; with the keys the console's or the menu's, the last branch
-  is taken whatever the intermission, and `SCR_CheckDrawCenterString` returns before
-  drawing ("`if (key_dest != key_game) return;`"), so the bar is drawn and no centre print.
-  The level's end does not take `frametime` off the centre print's time (HUD-3.2), which
-  no frame can see: the typed-out print of an intermission does not read that time, and the
-  level's end lasts until the next level loads, when `SCR_BeginLoadingPlaque` sets
-  "`scr_centertime_off = 0;`". So the time is taken off every frame here.
+- **HUD-6.1** After the view, `SCR_UpdateScreen` draws the 2D layer by one branch of "`else if
+  (cl.intermission == 1 && key_dest == key_game) { Sbar_IntermissionOverlay (); } else if
+  (cl.intermission == 2 && key_dest == key_game) { Sbar_FinaleOverlay (); SCR_CheckDrawCenterString
+  (); } else if (cl.intermission == 3 && key_dest == key_game) { SCR_CheckDrawCenterString (); }
+  else { ... SCR_CheckDrawCenterString (); Sbar_Draw (); ... }`", after the modal dialog's
+  (MENU-3.2) and the loading plaque's branches. So with the keys the game's:
+  - The level's end draws its overlay (HUD-2.3) and no centre print.
+  - The finale draws its picture and the centre print.
+  - A cutscene draws the centre print alone.
+  - Any other frame draws the centre print and the bar.
+
+  With the keys the console's or the menu's, the last branch is taken whatever the intermission.
+  `SCR_CheckDrawCenterString` then returns before drawing ("`if (key_dest != key_game) return;`").
+  So the bar is drawn and no centre print. The level's end does not take `frametime` off the centre
+  print's time (HUD-3.2). No frame can see this. The typed-out print of an intermission does not
+  read that time. The level's end lasts until the next level loads, when `SCR_BeginLoadingPlaque`
+  sets "`scr_centertime_off = 0;`". So the time is taken off every frame here.
 - **HUD-6.2** The centre print is laid out on the screen it is drawn on, as
   `SCR_DrawCenterString` reads it as it draws: "`y = vid.height*0.35;`" and
   "`x = (vid.width - l*8)/2;`". A centre print read while the screen had another size is

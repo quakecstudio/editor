@@ -112,10 +112,13 @@ is greater.
 - **SPR-2.3** A frame's extents are `up = origin[1]`, `down = origin[1] - height`,
   `left = origin[0]` and `right = width + origin[0]`, computed in 32-bit integers that wrap
   as on x86.
-- **SPR-2.4** A frame with a negative `width` or `height`, whose `width * height` does not
-  fit in a 32-bit signed integer, or whose header or pixels run past the end of the file,
-  fails to load. id's code copies `width * height` bytes without checking them, which is
-  undefined; this spec fixes the answer as an error.
+- **SPR-2.4** A frame fails to load when any of these holds:
+  - its `width` or `height` is negative;
+  - its `width * height` does not fit in a 32-bit signed integer;
+  - its header or pixels run past the end of the file.
+
+  id's code copies `width * height` bytes without checking them, which is undefined. This spec fixes
+  the answer as an error.
 - **SPR-2.5** A frame group is a 32-bit `numframes`, then `numframes` float intervals, then
   `numframes` frames as in SPR-2.2, with no frame type before each.
 - **SPR-2.6** Every interval must be greater than 0; one that is 0 or less fails with the

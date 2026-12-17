@@ -72,10 +72,10 @@ Run on main at `d881c3ba`.
 
 | Option | Consequences |
 | --- | --- |
-| A. Derive each crate's types from one `Game` | `GameDefinition` goes and `--definition` reads a `qc_progs::Game` (24 sites, qs-game). Each crate's own game type (`BspFormat`, `MdlRules`, `GlowingColours`, `Liquids`, `ModelGame` and the client's) gets `From<Game>` beside it, so each crate says what a new game means for it; qs-bsp, qs-mdl, qs-client and qs-render gain a direct dependency on qc-progs, all L0 or lower, no new layer edge. `Look` keeps `--look`: a game gives its default look (`Look::default_for(Game)`), since `QuakeSpasm` and `GlQuake` are both Quake. The client's two `Option`s become one enum (`Quake`, `QuakeWorld(Box<QuakeWorld>)`, `Hexen2(Box<Hexen2>)`), 134 sites. The other branches stay as they are. Size: one S issue for qs-game and the `From`s, one M for the client. |
+| A. Derive each crate's types from one `Game` | `GameDefinition` goes and `--definition` reads a `qc_progs::Game` (24 sites, qs-game). Each crate's own game type (`BspFormat`, `MdlRules`, `GlowingColours`, `Liquids`, `ModelGame` and the client's) gets `From<Game>` beside it, so each crate says what a new game means for it. qs-bsp, qs-mdl, qs-client and qs-render gain a direct dependency on qc-progs, all L0 or lower, no new layer edge. `Look` keeps `--look`: a game gives its default look (`Look::default_for(Game)`), since `QuakeSpasm` and `GlQuake` are both Quake. The client's two `Option`s become one enum (`Quake`, `QuakeWorld(Box<QuakeWorld>)`, `Hexen2(Box<Hexen2>)`), 134 sites. The other branches stay as they are. Size: one S issue for qs-game and the `From`s, one M for the client. |
 | B. Keep the branches | Nothing changes. A new game adds a variant to each of 41 types and answers each `match` the compiler lists, then is found by hand at the up to 343 silent branches. `GameDefinition` and `Game` stay two lists. Not recommended: the two copies have no check that they agree. |
 | C. One game type through every layer | The 40 per-crate types are deleted and every branch reads `Game` (414 sites in 16 crates). QuakeSpasm's model. `Look` still has to stay (it is not a function of the game), and the behaviour now on the types moves back into branches, against CONV-17 ("behaviour that reads one type is a method on it"). Not recommended. |
-| D. A trait per layer, one struct per game | All 551 sites change. No engine of the four does it, and it pulls each difference out of the ported function it sits in (158 of qs-sim's 165 sites are in files whose header names the id or uHexen2 function they port), which `docs/porting.md` depends on to compare the port with its source. Not recommended. |
+| D. A trait per layer, one struct per game | All 551 sites change. No engine of the four does it. It also pulls each difference out of the ported function it sits in, and `docs/porting.md` depends on that function to compare the port with its source. 158 of qs-sim's 165 sites are in files whose header names the id or uHexen2 function they port. Not recommended. |
 
 The second question, for options A and B: what to do with the silent branches A leaves (153
 comparisons, 45 per-game reads in qs-sim, qs-bots and the menu, and the 11 `match`es with a `_`
@@ -84,25 +84,25 @@ arm).
 | Option | Consequences |
 | --- | --- |
 | 1. Leave them | FTEQW's behaviour: an unknown game takes Quake's path. No work now; a fourth game is audited by hand with `scripts/game-seam.py`. |
-| 2. Make them exhaustive, and keep them so | Each repeated question becomes a method on its type with an exhaustive `match` inside (`Game::has_eight_hulls`, say), so a new game answers it once, there; one-off branches become `match`es. qs-sim's `Lifecycle` accessors and qs-bots' `Body.hexen2` become enums as the client's state does. `cargo xtask conventions` gains a check, from `scripts/game-seam.py`, that fails on a new comparison, `matches!`, `if let` or `_` arm against a game type outside that type's own `impl`. Up to 209 sites, mostly in qs-sim (86 comparisons), one M issue per crate group. |
+| 2. Make them exhaustive, and keep them so | Each repeated question becomes a method on its type with an exhaustive `match` inside (`Game::has_eight_hulls`, say), so a new game answers it once, there. One-off branches become `match`es. qs-sim's `Lifecycle` accessors and qs-bots' `Body.hexen2` become enums as the client's state does. `cargo xtask conventions` gains a check, from `scripts/game-seam.py`, that fails on a new comparison, `matches!`, `if let` or `_` arm against a game type outside that type's own `impl`. Up to 209 sites, mostly in qs-sim (86 comparisons), one M issue per crate group. |
 
 ## Decision
 
 Option A with 2. `qc_progs::Game` is the one list of games: `--definition` reads it and qs-game's
 `GameDefinition` goes. Each crate keeps its own game types, with their behaviour as methods, and
-turns `Game` into them itself with `From<Game>` beside each type; `Look` takes its default from
-the game and `--look` still overrides it. The client holds one game's state, as one enum, not an
-`Option` per game. Every branch on a game outside that type's own `impl` is a `match` naming
-every game or a method whose `match` does, so adding a game is a list of compile errors, and
-`cargo xtask conventions` fails on a new comparison, `matches!`, `if let` or `_` arm over a game.
+turns `Game` into them itself with `From<Game>` beside each type; `Look` takes its default from the
+game and `--look` still overrides it. The client holds one game's state, as one enum, not an
+`Option` per game. Every branch on a game outside that type's own `impl` is a `match` naming every
+game, or a method whose `match` does. So adding a game is a list of compile errors. `cargo xtask
+conventions` fails on a new comparison, `matches!`, `if let` or `_` arm over a game.
 
-Why: A removes the one duplicated list and the one state two games could hold at once, and
-keeps the per-crate types CONV-17 asks for. It is FTEQW's model, one answer to "which game" read
-where the games differ, which the server already follows. 2 is what turns the next game from an
-audit of up to 209 silent branches, most of them in qs-sim where a wrong rule is a wrong game,
-into a list the compiler gives; the check keeps it so. B, C and D were not chosen for the
-reasons in Options: B keeps two lists with no check that they agree, C undoes the behaviour on
-the per-crate types, and D pulls each difference out of the function it ports.
+Why: A removes the one duplicated list and the one state two games could hold at once, and keeps the
+per-crate types CONV-17 asks for. It is FTEQW's model, which the server already follows: one answer
+to "which game", read where the games differ. Without 2, the next game is an audit of up to 209
+silent branches, most of them in qs-sim, where a wrong rule is a wrong game. With 2, it is a list
+the compiler gives, and the check keeps it so. B, C and D were not chosen for the reasons in
+Options: B keeps two lists with no check that they agree, C undoes the behaviour on the per-crate
+types, and D pulls each difference out of the function it ports.
 
 ## Consequences
 

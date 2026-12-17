@@ -12,13 +12,17 @@ stores put it on each operating system, and how to get it onto a Mac.
 | The shareware episode | `id1/pak0.pak` only | Episode 1 only; QuakeC Studio reports `id1/pak1.pak` as missing |
 | The 2021 rerelease (Quake Enhanced) | `rerelease/id1/pak0.pak`, `QuakeEX.kpf`, and `hipnotic`, `rogue`, `dopa`, `mg1` | Mods for the rerelease; its `id1` has only its own `pak0.pak` |
 
-Steam and GOG sell both the original game and the rerelease. Steam's install has the rerelease
-in its `rerelease` folder; GOG's Quake Enhanced has the rerelease at the top (`QuakeEX.kpf`,
-`id1`, `hipnotic`, `rogue`, `dopa`, `mg1`, `mg3`, `ctf`) and the original DOS game in its `dos`
-folder (`dos/id1/PAK0.PAK`, `dos/id1/PAK1.PAK`, `dos/hipnotic`, `dos/rogue`), and QuakeC Studio
-reports both. The Epic Games Store and Xbox Game Pass sell only the rerelease, so QuakeC Studio reports the original `id1/pak0.pak` and
-`id1/pak1.pak` as missing for those installs. Names are matched in any case: Steam's original
-install uses `Id1/PAK0.PAK`.
+Steam and GOG sell both the original game and the rerelease. Two stores lay their folders out
+differently, and QuakeC Studio reports both games in each:
+
+- Steam's install has the rerelease in its `rerelease` folder.
+- GOG's Quake Enhanced has the rerelease at the top (`QuakeEX.kpf`, `id1`, `hipnotic`, `rogue`,
+  `dopa`, `mg1`, `mg3`, `ctf`). The original DOS game is in its `dos` folder (`dos/id1/PAK0.PAK`,
+  `dos/id1/PAK1.PAK`, `dos/hipnotic`, `dos/rogue`).
+
+The Epic Games Store and Xbox Game Pass sell only the rerelease, so QuakeC Studio reports the
+original `id1/pak0.pak` and `id1/pak1.pak` as missing for those installs. Names are matched in any
+case: Steam's original install uses `Id1/PAK0.PAK`.
 
 QuakeC Studio checks each file against its published size and MD5 checksum (the table is
 `FS_KNOWN_FILES` in [`spec/filesystem.md`](spec/filesystem.md#fs-6-recognising-an-install)).
@@ -80,7 +84,7 @@ steamcmd download by its `steamapps/appmanifest_2310.acf`.
 ## What QuakeC Studio does with it
 
 Nothing is written into your install, and nothing is copied out of it. To run your mod, the IDE
-makes a run folder inside your project with a link to the install's `id1` (a symbolic link on
-macOS and Linux, a junction on Windows, neither of which needs administrator rights) and a link
-to your mod's build output, and starts the game there
-([ADR-0008](adr/0008-game-directories.md)).
+makes a run folder inside your project and starts the game there
+([ADR-0008](adr/0008-game-directories.md)). The folder holds a link to the install's `id1` and a
+link to your mod's build output. The links are symbolic links on macOS and Linux and junctions on
+Windows. Neither kind needs administrator rights.

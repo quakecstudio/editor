@@ -35,29 +35,31 @@ The features, as ericw-tools' `docs/light.rst` at that commit describes them:
 - **Bounce**, `_bounce`: "Non-zero enables bounce lighting ... The value is the maximum number
   of bounces to perform".
 
-How LibreQuake, the corpus's largest map set, uses them: of its 91 `.map` files at
-`LibreQuake@681890f`, counted on 2026-11-15 by the files whose text holds the key, `_sunlight2`
-47, `_phong` 44, `_minlight` 43, `_surface` 42, `_sunlight` 41, `_sunlight_penumbra` 28,
-`_dirt` 21, `_bounce` 19, `_anglescale` 1, `_sun2` and `_deviance` none.
+LibreQuake is the corpus's largest map set. Of its 91 `.map` files at `LibreQuake@681890f`, counted
+on 2026-11-15, this many hold each key in their text:
+
+- `_sunlight2` 47, `_phong` 44, `_minlight` 43, `_surface` 42 and `_sunlight` 41;
+- `_sunlight_penumbra` 28, `_dirt` 21 and `_bounce` 19;
+- `_anglescale` 1, and `_sun2` and `_deviance` none.
 
 ## Options
 
 | Option | Consequences |
 | --- | --- |
-| A. All of them, in two tranches by use (recommended) | First tranche: sunlight with its penumbra and second sun, the sky dome, surface lights, minimum light and phong, each a port from ericw-tools' `light/` with a spec section in `docs/spec/light.md` and a differential against ericw-tools' `light` (the `light-diff` of P7-01, ericw mode). Second tranche: dirt and bounce, the costliest to compute, each with a `qs-bench` budget so the background full compile (P7-02) keeps its time. One post-MVP issue per tranche, each feature's spec section and port together. |
+| A. All of them, in two tranches by use (recommended) | First tranche: sunlight with its penumbra and second sun, the sky dome, surface lights, minimum light and phong. Each is a port from ericw-tools' `light/` with a spec section in `docs/spec/light.md` and a differential against ericw-tools' `light` (the `light-diff` of P7-01, ericw mode). Second tranche: dirt and bounce, the costliest to compute, each with a `qs-bench` budget so the background full compile (P7-02) keeps its time. One post-MVP issue per tranche, each feature's spec section and port together. |
 | B. The first tranche only | As A without dirt and bounce: maps that use them (21 and 19 of LibreQuake's) keep compiling flatter than ericw-tools makes them. |
 | C. None: a profile runs ericw-tools' own `light` | No port. A modder who needs these features adds ericw-tools' `light` as an external task in a compile profile (P7-08's profile tasks). The Lit view, the background compile and region compile do not have them, and the external tool is a separate install. |
 | D. Reject all | MAP-21 is closed unmet; half of LibreQuake's maps light differently with our tools than with the tools they were built for. |
 
 ## Decision
 
-A, as Justin chose on 2026-11-15. The corpus answers the question: about half of LibreQuake's maps rely on the sky
-dome, phong, minimum light, surface lights or sunlight, so a modder opening them sees darker,
-flatter lighting in our Lit view and our compile than the map's author saw. Porting them from
-ericw-tools, which ADR-0025 already allows, with the same differential P7-01 used for coloured
+A, as Justin chose on 2026-11-15. The corpus answers the question. About half of LibreQuake's maps
+rely on the sky dome, phong, minimum light, surface lights or sunlight. A modder opening them sees
+darker, flatter lighting in our Lit view and our compile than the map's author saw. Porting them
+from ericw-tools, which ADR-0025 already allows, with the same differential P7-01 used for coloured
 light, makes our compile match the tool those maps were made for. Dirt and bounce come second
-because fewer maps use them and they cost the most time, which the background compile has to
-keep within its budget.
+because fewer maps use them and they cost the most time, which the background compile has to keep
+within its budget.
 
 ## Consequences
 

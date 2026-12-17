@@ -26,10 +26,13 @@ part of the behaviour. Values are C `float`s unless a statement says otherwise.
   `ent`) from the bottom's centre, `(mins + maxs)*0.5` on x and y at `mins[2]`, down
   `2*STEPSIZE` (36). When it hits nothing the ground is not there. Else `mid` is the end's
   height.
-- **MOVE-1.3** Then from each corner in turn, (mins, mins), (mins, maxs), (maxs, mins),
-  (maxs, maxs) on x and y, the same trace down to the same height: when it hits nothing, or
-  `mid` less its end's height is more than `STEPSIZE` (18), the ground is not there. When all
-  four pass, it is.
+- **MOVE-1.3** Then the same trace down to the same height is made from each corner in turn: (mins,
+  mins), (mins, maxs), (maxs, mins), (maxs, maxs) on x and y. The ground is not there when, for any
+  corner, either holds:
+  - the trace hits nothing;
+  - `mid` less the height of the trace's end is more than `STEPSIZE` (18).
+
+  When all four pass, it is.
 
 ## MOVE-2 One step
 
@@ -44,11 +47,14 @@ part of the behaviour. Values are C `float`s unless a statement says otherwise.
   tries. Each moves its box from `origin` to `origin + move` (`SV_Move`, `MOVE_NORMAL`,
   ignoring `ent`). On the first, when its `enemy` is not the world, the end's height is lowered
   by 8 when `dz = origin[2] - enemy.origin[2]` is above 40 and raised by 8 when it is below
-  30. A try that hits nothing ends the step: it fails when the entity swims and the contents
-  at the trace's end are `CONTENTS_EMPTY` ("swim monster left water"); else `origin` becomes
-  the end, the entity is linked when `relink` is set, and the step succeeds. After a first try
-  that hit something, a second is made only when the `enemy` is not the world. When no try
-  succeeds the step fails, changing nothing.
+  30. A try that hits nothing ends the step:
+      - When the entity swims and the contents at the trace's end are `CONTENTS_EMPTY`, the step
+        fails ("swim monster left water").
+      - Otherwise `origin` becomes the end, the entity is linked when `relink` is set, and the step
+        succeeds.
+
+      After a first try that hit something, a second is made only when the `enemy` is not the world.
+      When no try succeeds the step fails, changing nothing.
 - **MOVE-2.2** Any other entity's box is moved down from `STEPSIZE` above `origin + move` to
   `STEPSIZE` below it. When that is all in solid the step fails. When it starts in solid it is
   tried again from `origin + move` itself to the same end, and fails when that is all in solid

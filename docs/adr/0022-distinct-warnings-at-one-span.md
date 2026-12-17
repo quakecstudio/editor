@@ -29,7 +29,12 @@ The fuzz target had not found either pair; nothing stopped it.
 
 ## Decision
 
-Option A, decided by Justin Plock on 2026-11-09 in the P3 session. When a directive gives a further warning of the same code at a span it has already warned at in the same run, with a different text, both are given: the second `W0115` of an `#append` that defines the macro anew (FTEF-14.58) and a pragma's `W0113` for each further NAME (FTEF-12.11). A repeat with the same text is still one report. Options B and C were not chosen: B costs the pragma offsets for no gain in what a modder sees, and C drops a warning FTEQCC gives.
+Option A, decided by Justin Plock on 2026-11-09 in the P3 session. A directive may give a further
+warning of the same code at a span it has already warned at in the same run. When the two texts
+differ, both warnings are given. Examples are the second `W0115` of an `#append` that defines the
+macro anew (FTEF-14.58), and a pragma's `W0113` for each further NAME (FTEF-12.11). A repeat with
+the same text is still one report. Options B and C were not chosen: B costs the pragma offsets for
+no gain in what a modder sees, and C drops a warning FTEQCC gives.
 
 ## Consequences
 

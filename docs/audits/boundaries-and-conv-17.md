@@ -30,9 +30,10 @@ lines of shipped Rust were added, and 23 crates.
   whose name is a common word is counted as used. Fields, variants and trait implementations
   are not read. `cargo xtask api` was not recovered; the name search is what P2-154 did with
   its lists.
-- **Duplicated types and code.** Struct and enum names defined in more than one shipped crate,
-  the definitions of the likely ones read; function bodies of six or more lines compared after
-  stripping comments and indentation; private one-line functions named twice in their crate.
+- **Duplicated types and code.** Struct and enum names defined in more than one shipped crate were
+  listed, and the definitions of the likely ones read. Function bodies of six or more lines were
+  compared after stripping comments and indentation. Private one-line functions named twice in their
+  crate were listed.
 - **Design decisions.** `docs/layers.md`, `docs/adr/` and the crate READMEs were read before any
   line below that concerns where code lives.
 
@@ -113,11 +114,15 @@ no entries, so the check has held for new code.
 
 ## Part B: the crate boundaries
 
-A crate passes when six things hold: its README states its purpose, layer and spec sections
-and agrees with the code; every dependency is used, points down, and suits the crate's purpose;
-every public item has a dependent in another crate, or a public signature or the crate's policy
-keeps it; no third-party type leaks through a public signature of an L0 to L6 crate; logic sits
-at the right height and no type is defined twice; and the crate is one thing.
+A crate passes when six things hold:
+
+- Its README states its purpose, layer and spec sections, and agrees with the code.
+- Every dependency is used, points down, and suits the crate's purpose.
+- Every public item has a dependent in another crate, or a public signature or the crate's policy
+  keeps it.
+- No third-party type leaks through a public signature of an L0 to L6 crate.
+- Logic sits at the right height, and no type is defined twice.
+- The crate is one thing.
 
 Every crate not named in B1 to B6 passes criteria 1, 2, 4 and 5 as far as this audit read.
 
@@ -265,9 +270,11 @@ Severity is the cost of leaving it; confidence is how sure the finding is.
 | F14 | The "keep the model" policy's stated reason has passed for `qs-bsp`, `qs-mdl`, `qs-wad`, `qs-map`, `qs-sim` | B3 | low | medium |
 | F15 | The baseline's 1,009 entries | A1 | known debt | high |
 
-What the audit did not do: it did not read each of the 167 error variants that hold a `String`,
-each of the 200 `bool` fields, or each of the 736 internally used public items one by one; it
-did not compare near-duplicate code that differs in more than whitespace and comments.
+What the audit did not do:
+
+- It did not read one by one each of the 167 error variants that hold a `String`, each of the 200
+  `bool` fields or each of the 736 internally used public items.
+- It did not compare near-duplicate code that differs in more than whitespace and comments.
 
 ## What was done (L-89, #1166)
 
@@ -277,9 +284,9 @@ The findings above are as the audit found them on `3e9274d9`. What the fix did w
 | --- | --- |
 | F1 | Fixed. `ed_new_string` is `qc_edict::ed_new_string` (`crates/qc-edict/src/new_string.rs`), which `docs/porting.md` now walks through; `qs-porting-example` is removed. The EXAMPLE-1 statements keep their IDs: their meaning did not change |
 | F2 | Fixed. `qs-bytes`, a new L0 crate, holds `read_array` and id's CRC. The six format crates depend on it and no longer on `qc-progs` |
-| F3, F4 | Fixed for the crates whose policy is to narrow and the crates added since P2-154. Of their 293 candidates, 255 are `pub(crate)`, 12 of them under `#[cfg(test)]` because only tests read them (accessors such as `EditorView::vim_mode` and `Server::tool_names`); 6 were deleted (F12). Of the 32 left, 26 are the parameter, result and error types of commands, which a public signature names, and 6 are entry points a spec statement or an upstream option gives, which stay public though only tests call them yet: `Bots::with_weapons` (BOT-6.1) and `with_seed` (BOT-8.1), `Light::with_scale`, `MapMesh::relight` (REND-5.5), `Md5Model::frame_count` (REND-12.2) and `Compiler::with_subdivide` (QBSP-1.1). The policy for the new crates is the default one: a public item has a dependent in another crate. `qs-client` and `qs-sound` are the exception: they keep their whole model public, as `qs-sim` does, because narrowing them put 27 ported engine functions under `#[cfg(test)]` |
-| F5 | Fixed: one `BreakpointId` (`qs-bridge`), one `KeyMode` (`qs-settings`), one BSP `Plane` (`qs-bsp`, with `distance` as its method), one `Degrees` and `Seconds` (`qs-units`, a new L0 crate), one C `isspace` (`qs_bytes::is_c_space`, which replaced seven copies, not four), one `tidied` in `qs-map`. Accepted: `FaceId` and `ClipNode` name different index spaces and records; `Skill` and `BotSkill` are two settings the app shows separately; `BspLump` mirrors `qs_bsp::LumpId` so a command result can be JSON without `qs-bsp` taking serde; the search options repeat because serde cannot flatten into a `deny_unknown_fields` struct; `set` in `qc-preproc` is a `const fn` on two widths, which a generic cannot be. The map compilers' `Plane`, `Winding`, `Vec3` and `Bounds` stay separate: three upstream programs, and `f64` where id's has `f32` |
-| F6 | One fixed: `Vim`'s `awaiting_register` and `awaiting_g`, which could not both hold, are one `Pending` enum. The rest are accepted: each field is a fact that holds or not on its own (id's `trace_t` and `client_t`, ericw-tools' `surfflags_t` and `triinfo`, FTEQCC's parser and definition flags, `printf` flags, command-line flags and command parameters), not one choice among several |
+| F3, F4 | Fixed for the crates whose policy is to narrow and the crates added since P2-154. Of their 293 candidates, 255 are `pub(crate)`, 12 of them under `#[cfg(test)]` because only tests read them (accessors such as `EditorView::vim_mode` and `Server::tool_names`); 6 were deleted (F12). 32 are left. Of these, 26 are the parameter, result and error types of commands, which a public signature names. The other 6 are entry points a spec statement or an upstream option gives. They stay public though only tests call them yet: `Bots::with_weapons` (BOT-6.1) and `with_seed` (BOT-8.1), `Light::with_scale`, `MapMesh::relight` (REND-5.5), `Md5Model::frame_count` (REND-12.2) and `Compiler::with_subdivide` (QBSP-1.1). The policy for the new crates is the default one: a public item has a dependent in another crate. `qs-client` and `qs-sound` are the exception: they keep their whole model public, as `qs-sim` does, because narrowing them put 27 ported engine functions under `#[cfg(test)]` |
+| F5 | Fixed: one `BreakpointId` (`qs-bridge`), one `KeyMode` (`qs-settings`), one BSP `Plane` (`qs-bsp`, with `distance` as its method), one `Degrees` and `Seconds` (`qs-units`, a new L0 crate), one C `isspace` (`qs_bytes::is_c_space`, which replaced seven copies, not four), one `tidied` in `qs-map`. Accepted: `FaceId` and `ClipNode` name different index spaces and records. `Skill` and `BotSkill` are two settings the app shows separately. `BspLump` mirrors `qs_bsp::LumpId` so a command result can be JSON without `qs-bsp` taking serde. The search options repeat because serde cannot flatten into a `deny_unknown_fields` struct. `set` in `qc-preproc` is a `const fn` on two widths, which a generic cannot be. The map compilers' `Plane`, `Winding`, `Vec3` and `Bounds` stay separate: three upstream programs, and `f64` where id's has `f32` |
+| F6 | One fixed: `Vim`'s `awaiting_register` and `awaiting_g`, which could not both hold, are one `Pending` enum. The rest are accepted, because each field is a fact that holds or not on its own, not one choice among several. They are id's `trace_t` and `client_t`, ericw-tools' `surfflags_t` and `triinfo`, FTEQCC's parser and definition flags, `printf` flags, command-line flags and command parameters |
 | F7 | Accepted. `BoxError` erases the typed error of each undo step (`SettingsError`, `io::Error`, `MapEditError`); no site makes one from text, which is what the rule forbids |
 | F8 | Fixed. `qc_preproc::fte_directive::Fault` names each of FTEQCC's eight directive errors and gives its text |
 | F9 | Fixed for the renderer: `qs_render::ModelIndex` and `TextureIndex` are the places in `MapMesh::models` and `MapMesh::textures`, in `Batch`, `Hit`, `FlatFace`, `Animation::next` and `frame`. The other 26 are fields of ported records (`frame: i32` in `qs-client`, ericw-tools' `triinfo`) or numbers of another space (`Placement::model` is the model's number in its BSP, `SkinKey::model` a precache index), accepted as P5-19 accepted id's `float` fields |

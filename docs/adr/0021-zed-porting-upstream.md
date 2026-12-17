@@ -75,11 +75,14 @@ So:
   third-party code vendored in the repository may not.
 - A file ported from it keeps the line `Copyright 2022 - 2025 Zed Industries, Inc.` above ours,
   since Zed's source files carry no header of their own.
-- The port follows ADR-0017's clean-port policy: port the behaviour, not the structure; the
-  upstream's source is the authority, read and cited function by function; the Rust is written
-  fresh inside our own design (egui, the L5 command registry, CONV-17), with no globals and no
-  transliterated control flow. Zed's `gpui` entities, actions and settings do not come across;
-  what a Zed setting does becomes our command or default, with the setting named in a comment.
+- The port follows ADR-0017's clean-port policy:
+  - Port the behaviour, not the structure.
+  - The upstream's source is the authority, read and cited function by function.
+  - The Rust is written fresh inside our own design (egui, the L5 command registry, CONV-17), with
+    no globals and no transliterated control flow.
+
+  Zed's `gpui` entities, actions and settings do not come across; what a Zed setting does becomes
+  our command or default, with the setting named in a comment.
 - There is no oracle to differ against: a port from Zed is proved by its tests, which cite the
   Zed behaviour they pin (the setting, the function or Zed's own test).
 - Zed is a source for the IDE layers only (L5 to L7 and `apps/`). Engine and format behaviour

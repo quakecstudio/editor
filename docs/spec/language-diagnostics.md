@@ -40,15 +40,18 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   and one span only for FTEF-21.6's warning, but FTEQCC gives a directive's two different
   warnings at one place (ADR-0022). Replaced by QCD-1.6.
 - **QCD-1.6** The lexer, the preprocessor and the parser report a diagnostic once: no two of the
-  diagnostics they give for one input have the same code and the same span, under any profile.
-  A rule broken at one place is one report there, as id's `qcc` and FTEQCC, which stop at their
-  first error, report it once (P2-144's double E0101 was a breach). The exceptions are FTEQCC's
-  own, decided in ADR-0022: `W0227` (FTEF-21.6), a warning for each binary operator in the
-  operand of a `!` or `~`, given at the token after the operator's right operand (in `x = ~a -
-  ~b - c;` both `-` end at the `;`, and FTEQCC prints the warning twice); and a directive's
-  further warning of one code at a span it has warned at in the same run, with another text:
-  the second `W0115` of an `#append` that defines the macro anew (FTEF-14.58) and a pragma's
-  `W0113` for each further NAME (FTEF-12.11). A repeat with the same text is still one report.
+  diagnostics they give for one input have the same code and the same span, under any profile. A
+  rule broken at one place is one report there, as id's `qcc` and FTEQCC, which stop at their first
+  error, report it once (P2-144's double E0101 was a breach). The exceptions are FTEQCC's own,
+  decided in ADR-0022: There are two kinds:
+  - `W0227` (FTEF-21.6): a warning for each binary operator in the operand of a `!` or `~`, given at
+    the token after the operator's right operand. In `x = ~a - ~b - c;` both `-` end at the `;`, and
+    FTEQCC prints the warning twice.
+  - A directive's further warning of one code at a span it has warned at in the same run, with
+    another text. Examples are the second `W0115` of an `#append` that defines the macro anew
+    (FTEF-14.58) and a pragma's `W0113` for each further NAME (FTEF-12.11).
+
+  A repeat with the same text is still one report.
 
 ## QCD-2 Lexical errors
 
@@ -299,12 +302,17 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   lacks and FTEQCC cannot emulate (FTEF-27.5), at the operator; not a fatal error.
 - **QCD-4.27** `E0321` "strcmp function not defined: cannot emulate string<=>string": `<=>` of
   strings when the target lacks it and no `strcmp` is defined (FTEF-27.3); a fatal error.
-- **QCD-4.28** `E0322` "Assignment to post-inc result", "postincrement: lhs is readonly",
-  "postdecrement: lhs is readonly", "post increment operator not supported with this type", "post
-  increment operator on bitfield" and "not allowed to make assumptions about pointer sizes.
-  sorry.": under an FTEQCC profile, an assignment to a postfix `++` or `--`, or one of those of a
-  read-only value, a value of a type it does not step or a bitfield, or a narrow pointer's under
-  `undefwordsize` (FTEF-29.1, FTEF-29.5); a fatal error.
+- **QCD-4.28** `E0322`, with one of these texts:
+  - "Assignment to post-inc result";
+  - "postincrement: lhs is readonly";
+  - "postdecrement: lhs is readonly";
+  - "post increment operator not supported with this type";
+  - "post increment operator on bitfield";
+  - "not allowed to make assumptions about pointer sizes. sorry.".
+
+  It is given under an FTEQCC profile for an assignment to a postfix `++` or `--`. It is also given
+  for a postfix one of a read-only value, of a value of a type it does not step or a bitfield, or of
+  a narrow pointer under `undefwordsize` (FTEF-29.1, FTEF-29.5). It is a fatal error.
 - **QCD-4.29** `E0323` "Type mismatch on assignment. A OP B is not supported": a compound
   assignment with no opcode for its types (FTEF-29.2); a fatal error.
 - **QCD-4.30** `E0324` "Implicit type mismatch on assignment to NAME. Needed A, got B.": a
@@ -426,20 +434,21 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   `QCC_Eval_Int` cannot read, read as an index (FTEF-31.8) or as any dimension of a definition's
   array size (FTEF-19.87); not a fatal error.
 - **QCD-4.83** `E0309` "Type mismatch: TYPE, should be void()": under an FTEQCC profile, a state
-  header's next function that is no `void()` and no constant 0: a literal (FTEF-19.14), a
+  header's next function that is no `void()` and no constant 0. It may be a literal (FTEF-19.14), a
   global of another type, a field's or a variable's, or a function of another type (FTEF-19.42,
-  FTEF-19.90), at the next function; a fatal error.
-- **QCD-4.84** `E0380` "QCC_StoreToPointer doesn't know how to store to that type": under an
-  FTEQCC profile on a target whose element stores go through `OP_GSTOREP_*`, a store at an index
-  that is no constant of a value no `OP_GSTOREP_*` stores: an enum, a boolean, a narrow integer or
-  a bitfield (FTEF-31.45); a fatal error.
-- **QCD-4.85** `E0381` "Unable to load type TYPE with GLOAD... oops.": under an FTEQCC profile on
-  a target whose element reads are `OP_GLOAD_*`, a read at an index that is no constant of a
-  value no `OP_GLOAD_*` loads, TYPE its basic type's name (`basictypenames`): an enum, a boolean,
-  a `uint` or a bitfield (FTEF-31.46); a fatal error.
-- **QCD-4.86** `E0382` "Underwrote": under an FTEQCC profile on a target whose stores through a
-  pointer take an offset, a store through a pointer of a struct or union whose bits left after its
-  whole words are not 16 or 8, as a struct of three 8-bit members is (FTEF-6.55); a fatal error.
+  FTEF-19.90). It is given at the next function, and is a fatal error.
+- **QCD-4.84** `E0380` "QCC_StoreToPointer doesn't know how to store to that type": under an FTEQCC
+  profile, on a target whose element stores go through `OP_GSTOREP_*`. It is given for a store at an
+  index that is no constant, of a value no `OP_GSTOREP_*` stores: an enum, a boolean, a narrow
+  integer or a bitfield (FTEF-31.45). It is a fatal error.
+- **QCD-4.85** `E0381` "Unable to load type TYPE with GLOAD... oops.": under an FTEQCC profile, on a
+  target whose element reads are `OP_GLOAD_*`. It is given for a read at an index that is no
+  constant, of a value no `OP_GLOAD_*` loads: an enum, a boolean, a `uint` or a bitfield
+  (FTEF-31.46). TYPE is its basic type's name (`basictypenames`). It is a fatal error.
+- **QCD-4.86** `E0382` "Underwrote": under an FTEQCC profile, on a target whose stores through a
+  pointer take an offset. It is given for a store through a pointer of a struct or union whose bits
+  left after its whole words are not 16 or 8, as a struct of three 8-bit members is (FTEF-6.55). It
+  is a fatal error.
 - **QCD-4.87** `E0383` "need function `NAME', compiler depends on it for `__builtin_FROM'": under
   GMQCC, an intrinsic the program names whose code calls a function the program has no builtin
   of and no intrinsic is (GMQ-33.4).
@@ -501,24 +510,27 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   literal, a call, or an operator's result (QC-27.10).
 - **QCD-6.9** `E0509` "nesting too deep": statements, types or expressions nested more than
   `QC_MAX_NESTING` levels (QC-27.15).
-- **QCD-6.10** `E0510` "NAME is an FTEQCC extension, not in vanilla QuakeC": a construct the
-  FTEQCC dialect adds (`dialect-fteqcc-rerelease.md`, FTE-2 to FTE-16) used under the vanilla
-  profile, at the construct's keyword. The FTEQCC dialect accepts it; the vanilla dialect
-  reports this error in its place for the keyword constructs (`for`, `switch`, `break`,
-  `continue`), so the profile that rejects each extension is observable (P2-03). The operator
-  and declaration extensions keep their vanilla diagnostic (QCD-2.5 "Unknown punctuation" for
-  `%`, `?` and `:`; QCD-3.1 "not a name" for a stray `+`/`*` of `++`/`+=`; QCD-3.3 "NAME is
-  not a type" for `const`, `var`, `nosave`, `typedef`, `enum` and a user type), which is also
-  a diagnostic under the vanilla profile.
+- **QCD-6.10** `E0510` "NAME is an FTEQCC extension, not in vanilla QuakeC": a construct the FTEQCC
+  dialect adds (`dialect-fteqcc-rerelease.md`, FTE-2 to FTE-16) used under the vanilla profile, at
+  the construct's keyword. The FTEQCC dialect accepts it; the vanilla dialect reports this error in
+  its place for the keyword constructs (`for`, `switch`, `break`, `continue`), so the profile that
+  rejects each extension is observable (P2-03). The operator and declaration extensions keep their
+  vanilla diagnostic, which is also a diagnostic under the vanilla profile:
+  - QCD-2.5 "Unknown punctuation" for `%`, `?` and `:`;
+  - QCD-3.1 "not a name" for a stray `+`/`*` of `++`/`+=`;
+  - QCD-3.3 "NAME is not a type" for `const`, `var`, `nosave`, `typedef`, `enum` and a user type.
 - **QCD-6.11** `E0511` "Bad op code name NAME": under an FTEQCC profile, an instruction of an
   `asm` statement whose first token is no opcode's name, at the token (FTEF-20.5).
-- **QCD-6.12** `E0512` "too many globals for progs.dat: ...", "too many fields for progs.dat:
-  ..." or "the TABLE table is too large for progs.dat": a program that does not fit the format
-  it is written in (PROGS-22.4), whose writer would refuse it. A global or field definition
-  whose slot its 16-bit offset cannot hold is reported at the declaration of that name, the
-  message naming it and the slot; a statement whose operand its 16-bit operands cannot hold, at
-  the source statement it was compiled from, the message naming the operand; a table whose count
-  or offset its header cannot hold, with no place. Nothing is written.
+- **QCD-6.12** `E0512` "too many globals for progs.dat: ...", "too many fields for progs.dat: ..."
+  or "the TABLE table is too large for progs.dat": a program that does not fit the format it is
+  written in (PROGS-22.4), whose writer would refuse it. The place depends on what does not fit:
+  - A global or field definition whose slot its 16-bit offset cannot hold is reported at the
+    declaration of that name. The message names it and the slot.
+  - A statement whose operand its 16-bit operands cannot hold is reported at the source statement it
+    was compiled from. The message names the operand.
+  - A table whose count or offset its header cannot hold is reported with no place.
+
+  Nothing is written.
 - **QCD-6.13** `E0513`: under an FTEQCC profile with `acc` on, an error of reacc's syntax with
   FTEQCC's text ("Bad type", "progs crc was already specified - only one is allowed"), or a
   reacc construct this profile refuses where the pinned FTEQCC misreads it (FTEF-35), at the
@@ -733,10 +745,10 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.73** `W0231` "type mismatch for OP (A and B)": under an FTEQCC profile with `lax` on,
   an operator no opcode of whose spelling takes its operands, at the operator (FTEF-23.4).
   `WARN_LAXCAST`, so F314 names it and `-Fqccx` ignores it (FTEF-22.2).
-- **QCD-7.74** `W0232` "Implicit conversion from A to B": under an FTEQCC profile, an operand of
-  an operator converted to the opcode's type at a cost of 100 or more, a vector to a float or a
-  number down the ranking, at the operator, first the left operand's then the right's
-  (FTEF-23.5). `WARN_IMPLICITCONVERSION`, which `warningnames[]` does not name, so no
+- **QCD-7.74** `W0232` "Implicit conversion from A to B": under an FTEQCC profile, an operand of an
+  operator converted to the opcode's type at a cost of 100 or more. Examples are a vector to a
+  float, or a number down the ranking. It is given at the operator, first for the left operand, then
+  for the right (FTEF-23.5). `WARN_IMPLICITCONVERSION`, which `warningnames[]` does not name, so no
   `#pragma warning` sets it.
 - **QCD-7.75** `W0233` "Division of N by 0", "Division by constant 0", "Signed overflow on division
   by -1" and "Division by 0": under an FTEQCC profile, a constant division folding meets
@@ -847,12 +859,16 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   call, so a model precached through a constant string global, as QCD-7.124 reads it, was
   reported as never precached. Replaced by QCD-7.125.
 - **QCD-7.117** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
-  `#pragma warning` sets, with FTEQCC's text: at the construct "Include path too long." and "Too
-  many include dirs. Ignoring and hoping the stars align." for a `#pragma includedir` (FTEF-14.91),
-  "file contains null bytes N/LEN" (FTEF-14.64), "Unknown target 'NAME'. Ignored." with its list
-  and "target revision N is unknown, assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro
-  parameter in MACRO" (FTEF-14.78); and at no construct, the module's, "cmdline: " and the text
-  its command line gives (FTEF-14.89, FTEF-14.91) (`dialect-fteqcc.md`).
+  `#pragma warning` sets. It has FTEQCC's text. At the construct it is one of:
+  - "Include path too long." and "Too many include dirs. Ignoring and hoping the stars align." for a
+    `#pragma includedir` (FTEF-14.91);
+  - "file contains null bytes N/LEN" (FTEF-14.64);
+  - "Unknown target 'NAME'. Ignored." with its list, and "target revision N is unknown, assuming
+    revision M" (FTEF-12.11);
+  - "'#NAME' is not a macro parameter in MACRO" (FTEF-14.78).
+
+  At no construct, the module's, it is "cmdline: " and the text its command line gives (FTEF-14.89,
+  FTEF-14.91) (`dialect-fteqcc.md`).
 - **QCD-7.118** `W0323` "using implicitly defined builtin `__builtin_NAME' for `NAME'": under
   GMQCC, a name no definition has that is an intrinsic's alias (GMQ-33.2).
 - **QCD-7.119** `W0324` "control reaches end of non-void function (`NAME`) via LABEL": under
@@ -864,35 +880,38 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   warning `unreachable-code` no error (GMQ-34.7).
 - **QCD-7.123** **Withdrawn** (L-192): it checked only a string literal argument, so a precache of
   a constant string global, whose value is as fixed, was not. Replaced by QCD-7.124.
-- **QCD-7.124** `W0327` "FILE is in neither the project nor the game": the string literal, or the
-  value of a constant string global the index holds constant (`string SEXP_SMALL =
-  "progs/s_exp_small.spr";`, as Arcane Dimensions names its models), that a call of
-  `precache_model` or `precache_model2` passes, or of `precache_sound` or `precache_sound2` under
-  `sound/`, as `S_LoadSound` in `WinQuake/snd_mem.c` reads it, in a server module, when neither the
-  project's folder nor the search path of the game Play plays has the file; the editor's diagnostic
-  (`qs-workbench`, L-151), which the compiler does not report, and none until a game is found. The
-  empty name and a brush model's `*N` are not checked, nor is a name built at run time. id's engine
-  (id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d) stops at a missing model:
-  `PF_precache_model` in `WinQuake/pr_cmds.c` loads it with `sv.models[i] = Mod_ForName (s, true);`,
-  and `Mod_LoadModel` in `WinQuake/model.c` then gives `Sys_Error ("Mod_NumForName: %s not found",
-  mod->name)`; a missing sound only prints `Con_Printf ("Couldn't load %s\n", namebuffer)` in
-  `S_LoadSound`. That stop comes only when the call runs, as when a map spawns the entity whose
-  spawn function precaches the model, so Play still starts; a Play that fails naming a missing file
-  says the precache call that asks for it, and each missing sound is said in the console once the
-  game starts.
+- **QCD-7.124** `W0327` "FILE is in neither the project nor the game". It is given in a server
+  module for a file that a call of one of these passes:
+  - `precache_model` or `precache_model2`;
+  - `precache_sound` or `precache_sound2`, under `sound/`, as `S_LoadSound` in `WinQuake/snd_mem.c`
+    reads it.
 
-- **QCD-7.125** `W0322` "NAME is never precached": the string literal a call of `setmodel`
-  (its second argument), `sound` (its third) or `ambientsound` (its second) passes, when no call
-  of `precache_model`, `precache_model2`, `precache_sound` or `precache_sound2` in the module
-  passes the same name, as a string literal or as a constant string global holding it
-  (QCD-7.124); the editor's diagnostic (`qc-ide`, P4-34), which the compiler does
-  not report. id's engine refuses such a name at run time
+  The file is the string literal, or the value of a constant string global the index holds constant
+  (`string SEXP_SMALL = "progs/s_exp_small.spr";`, as Arcane Dimensions names its models). It is
+  given when neither the project's folder nor the search path of the game Play plays has the file.
+  It is the editor's diagnostic (`qs-workbench`, L-151), which the compiler does not report. None is
+  given until a game is found. The empty name and a brush model's `*N` are not checked, nor is a
+  name built at run time. id's engine (id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d)
+  stops at a missing model: `PF_precache_model` in `WinQuake/pr_cmds.c` loads it with `sv.models[i]
+  = Mod_ForName (s, true);`, and `Mod_LoadModel` in `WinQuake/model.c` then gives `Sys_Error
+  ("Mod_NumForName: %s not found", mod->name)`; a missing sound only prints `Con_Printf ("Couldn't
+  load %s\n", namebuffer)` in `S_LoadSound`. That stop comes only when the call runs, as when a map
+  spawns the entity whose spawn function precaches the model. So Play still starts. A Play that
+  fails naming a missing file says the precache call that asks for it. Each missing sound is said in
+  the console once the game starts.
+
+- **QCD-7.125** `W0322` "NAME is never precached". It is given for the string literal that a call of
+  `setmodel` (its second argument), `sound` (its third) or `ambientsound` (its second) passes. It is
+  given when no call of `precache_model`, `precache_model2`, `precache_sound` or `precache_sound2`
+  in the module passes the same name, as a string literal or as a constant string global holding it
+  (QCD-7.124). It is the editor's diagnostic (`qc-ide`, P4-34), which the compiler does not report.
+  id's engine refuses such a name at run time
   (id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d): `PF_setmodel` in
   `WinQuake/pr_cmds.c` stops the program with `PR_RunError ("no precache: %s\n", m)`;
   `PF_ambientsound` prints `Con_Printf ("no precache: %s\n", samp)` and plays nothing;
-  `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not
-  precacheed\n", sample)` and plays nothing. A name built at run time is not checked. Its quick
-  fix adds the precache call at the start of `worldspawn`'s body.
+  `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not precacheed\n",
+  sample)` and plays nothing. A name built at run time is not checked. Its quick fix adds the
+  precache call at the start of `worldspawn`'s body.
 ## QCD-8 Preprocessor errors
 
 **Source:** this project, for the rules in QC-9, which has no id source.

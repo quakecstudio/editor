@@ -6,11 +6,11 @@
 - **Date:** 2026-11-04
 - **Commit measured:** `4144a658599d8298355998123ca722c1063bacb1` (`test/88-apps-readiness`:
   `main` at `cf169599` with this review's property and CLI tests)
-- **Verdict:** Not ready. The Readiness workflow cannot measure `quakec-studio` (P2-167), so
-  no crate of the layer has a coverage number and the desktop app has no mutation score and
-  fails 20 of 20 Linux flake runs for want of a GPU adapter; and the review found five
-  defects in the code (P2-161 to P2-164) and two gaps against the bar (P2-165, TEST-5;
-  P2-166, TEST-8). Each blocks readiness until it is fixed and re-reviewed (TEST-9).
+- **Verdict:** Not ready. The Readiness workflow cannot measure `quakec-studio` (P2-167). So no
+  crate of the layer has a coverage number. The desktop app has no mutation score, and fails 20 of
+  20 Linux flake runs for want of a GPU adapter. The review also found five defects in the code
+  (P2-161 to P2-164) and two gaps against the bar (P2-165, TEST-5; P2-166, TEST-8). Each blocks
+  readiness until it is fixed and re-reviewed (TEST-9).
 
 ## 1. Crates and spec sections
 
@@ -38,12 +38,12 @@ step did not run.
 | `quakec-lsp` | not measured (P2-167) | not measured (P2-167) | 93.4% (155 of 166) | 100.0% (0 of 0) |
 | `quakec-studio` | not measured (P2-167) | not measured (P2-167) | not measured: the unmutated baseline fails (P2-167) | not measured: the check stops on "section UI-2 has no active statements" (P2-167) |
 
-The `Readiness coverage` job measures every crate in one `cargo llvm-cov` step, and
-`quakec-studio`'s wgpu tests fail on the Linux runner with
-`Failed to create render state: CustomNativeAdapterSelectionError("No adapter found")`,
-because the Readiness workflow installs no Vulkan driver (pull-request CI installs
-`mesa-vulkan-drivers`); that fails the step, so the two other crates have no coverage number
-either. A number that was not measured is a failure (the skill and ADR-0009).
+The `Readiness coverage` job measures every crate in one `cargo llvm-cov` step. `quakec-studio`'s
+wgpu tests fail on the Linux runner with `Failed to create render state:
+CustomNativeAdapterSelectionError("No adapter found")`, because the Readiness workflow installs no
+Vulkan driver (pull-request CI installs `mesa-vulkan-drivers`). That fails the step, so the two
+other crates have no coverage number either. A number that was not measured is a failure (the skill
+and ADR-0009).
 
 `cargo mutants` builds only 11 of `quakec-ide`'s 19 mutants; the other 8 do not build and do
 not count (docs/testing.md, "Measuring a layer").
@@ -88,18 +88,18 @@ No test waits on the wall clock: `rg 'sleep|Instant::now|SystemTime::now' apps` 
 pause before `file.update` is driven by the harness's stepped time in the tests.
 
 Performance (TEST-8): the desktop app's budgets, `open_project_and_type` and `keystroke` in
-`docs/perf-budgets.md`, are still `pending` placeholders, so no Bench run checks them; the one
-measurement, `docs/spikes/data/ref-mac/ref-mac-editor.md`, meets open (223 ms of 1000 ms) and
-typing (p99 1.61 ms of 8.33 ms) on ref-mac only, and records one frame of 85.63 ms when the
-project is checked after typing stops (P2-166). The CLI and the server have no budget of their
-own; `id1_recompile` (active) covers the compiler they call.
+`docs/perf-budgets.md`, are still `pending` placeholders. So no Bench run checks them. The one
+measurement, `docs/spikes/data/ref-mac/ref-mac-editor.md`, meets open (223 ms of 1000 ms) and typing
+(p99 1.61 ms of 8.33 ms) on ref-mac only. Records one frame of 85.63 ms when the project is checked
+after typing stops (P2-166). The CLI and the server have no budget of their own; `id1_recompile`
+(active) covers the compiler they call.
 
 ## 5. Independent review (TEST-9)
 
-- **Reviewer and time spent:** an independent agent session, about four hours: the three
+- **Reviewer and time spent:** an independent agent session, about four hours. It read the three
   crates' sources and READMEs against LSP 3.18 (`specs/lsp/3.18/`), egui 0.36.2's
-  `consume_shortcut`, the CLI's documented contract and PRJ-2.8; a probe of each suspicion
-  with a test or the built binary.
+  `consume_shortcut`, the CLI's documented contract and PRJ-2.8. It probed each suspicion with a
+  test or the built binary.
 - **Tests added** (all pass at the commit above, or on this branch after it):
   - `apps/lsp/src/tests/properties.rs` (new, proptest added as a dev-dependency):
     `written_messages_read_back`, `arbitrary_input_never_panics_the_reader`,
@@ -116,12 +116,11 @@ own; `id1_recompile` (active) covers the compiler they call.
     `a_project_that_does_not_open_is_a_failure`,
     `run_refuses_parameters_that_are_not_an_object`.
 - **Defects found**, each an issue this review now depends on:
-  - P2-161 `quakec-lsp`: `uri::to_path` reads `/c:/x.qc` as the Windows path `c:/x.qc`
-    and `uri::from_path` turns `\` into `/` on every host, so on Linux and macOS
-    `/c:/x.qc` reads back as a relative path and `/p/a\b.qc` names another file; and
-    `LineIndex::position` of an offset inside a multi-byte character is past the character
-    (in UTF-8 positions, `é` at offset 1 is character 3, at offset 2 character 2). Found by
-    the property tests, which leave both out until the fix.
+  - P2-161 `quakec-lsp`: `uri::to_path` reads `/c:/x.qc` as the Windows path `c:/x.qc`, and
+    `uri::from_path` turns `\` into `/` on every host. So on Linux and macOS `/c:/x.qc` reads back
+    as a relative path and `/p/a\b.qc` names another file. `LineIndex::position` of an offset inside
+    a multi-byte character is past the character: in UTF-8 positions, `é` at offset 1 is character
+    3, at offset 2 character 2. Found by the property tests, which leave both out until the fix.
   - P2-162 `quakec-ide`: `std::env::args()` panics on an argument that is not UTF-8;
     `quakec-ide check "$(printf 'a\377')"` exits 101 with
     "called `Result::unwrap()` on an `Err` value: \"a\\xFF\"" (the built binary, macOS).
@@ -216,10 +215,15 @@ fn the_project_file_dialect_wins_over_the_option() {
 
 On `main` at `cf169599` its first assertion fails with left `Success`, right `Problems`.
 
-Looked at and found sound: the lifecycle (`initialize` once, `-32002` before it,
-`InvalidRequest` after `shutdown`, `exit` codes), the framing's errors, the incremental
-`didChange` order, the rename's change annotations (ADR-0019), the CLI's exit statuses and
-its refusals of a wrong command line, the editor's own F12 and Shift+F12 order.
+Looked at and found sound:
+
+- the lifecycle (`initialize` once, `-32002` before it, `InvalidRequest` after `shutdown`, `exit`
+  codes);
+- the framing's errors;
+- the incremental `didChange` order;
+- the rename's change annotations (ADR-0019);
+- the CLI's exit statuses and its refusals of a wrong command line;
+- the editor's own F12 and Shift+F12 order.
 
 ## 6. Ratchets
 

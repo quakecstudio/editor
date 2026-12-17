@@ -218,6 +218,8 @@ checklist.
   argument, library `String` error, free function on a crate type, type split over several
   `impl` blocks in one module, raw-integer ID or magic number; the rest is the pre-land code review's, which `land.sh` requires in the PR body.
 - **Diagnostics:** `tracing`, never `println!`. Paths come only from `qs-paths`.
+- **Writing:** one idea to a sentence, conditions as a list, every "it" with one meaning:
+  [`.claude/rules/plain-writing.md`](.claude/rules/plain-writing.md).
 - **Docs:** public items have rustdoc; every crate README states its purpose, layer and the
   spec sections it implements.
 - **UI:** match the approved mockups in [`docs/design/`](docs/design/README.md).

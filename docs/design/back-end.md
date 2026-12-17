@@ -30,45 +30,66 @@ lowered from it, and passes over that layer before the progs is written.
 
 ## Where it stands
 
-`qc-sema`'s checker (`check/`) gives each function body a `TypedBody`: the typed tree of the
-body (`tree()`), every expression with its type, the definition a name resolves to, the
-conversion applied and the opcode `QCC_PR_ChooseOpcode` picks, and `omitted()`, the construct
-the checker does not follow if the body has one (`Omission`: braces with designated and
-positional parts both, a member array's element that starts at no word of its field, a field
-picked from an array of fields by a parenthesised index, a frame cycle). The checker generates
-no code. It keeps the small model of FTEQCC's temporaries and last statement that decides which
-emission diagnostics appear (E0320, E0321, E0345, W0235 to W0238) and the `temp_N` names they
-print (FTEF-27.16), because those diagnostics are the semantic model's and the language server
-reports them without compiling (ADR-0032, "Amendment").
+`qc-sema`'s checker (`check/`) gives each function body a `TypedBody`, which holds:
 
-The intermediate layer is `qc_codegen::ir`, and the code generator's lowering (`lower/`) makes
-it from the tree: `lower/vanilla.rs` as id's `qcc` emits each body, `lower/fteqcc.rs` as FTEQCC
-does, and `lower/zeroes.rs` the stores FTEQCC makes to clear a local. A lowered `Body` holds the
-statements in emission order, each an `ir::BodyStatement` whose operands are `ir::Name`s, values
-rather than offsets: a definition's word, an immediate or a word of one, a string literal, the
-value a statement made (`Made`) or a word of it (`MadeWord`), the return global or a word of it,
-a parameter slot or its default, a jump's target statement, the `__va_list`, the `ret*` local,
-`prior`, an array's getter or setter, a nested function's number. An opcode the target lacks is
-emulated there, once. Beside the statements:
+- the typed tree of the body (`tree()`). Every expression has its type, the definition a name
+  resolves to, the conversion applied and the opcode `QCC_PR_ChooseOpcode` picks;
+- `omitted()`, the construct the checker does not follow, if the body has one (`Omission`).
+
+An `Omission` is one of:
+
+- braces with designated and positional parts both;
+- a member array's element that starts at no word of its field;
+- a field picked from an array of fields by a parenthesised index;
+- a frame cycle.
+
+The checker generates no code. It keeps the small model of FTEQCC's temporaries and last statement.
+That model decides which emission diagnostics appear (E0320, E0321, E0345, W0235 to W0238) and the
+`temp_N` names they print (FTEF-27.16). It is here because those diagnostics are the semantic
+model's, and the language server reports them without compiling (ADR-0032, "Amendment").
+
+The intermediate layer is `qc_codegen::ir`, and the code generator's lowering (`lower/`) makes it
+from the tree: `lower/vanilla.rs` as id's `qcc` emits each body, `lower/fteqcc.rs` as FTEQCC does,
+and `lower/zeroes.rs` the stores FTEQCC makes to clear a local. A lowered `Body` holds the
+statements in emission order. Each is an `ir::BodyStatement` whose operands are `ir::Name`s, values
+rather than offsets. A name is one of:
+
+- a definition's word;
+- an immediate or a word of one;
+- a string literal;
+- the value a statement made (`Made`) or a word of it (`MadeWord`);
+- the return global or a word of it;
+- a parameter slot or its default;
+- a jump's target statement;
+- the `__va_list`, the `ret*` local or `prior`;
+- an array's getter or setter;
+- a nested function's number.
+
+An opcode the target lacks is emulated there, once. Beside the statements:
 
 | A lowered `Body` holds | What it is for |
 | --- | --- |
-| `effects()` | what the body makes without a statement reading it, in order: each local it declares, a fold's immediate, a block of words taken before the statements that write it (a vector or a struct), what a dropped branch or `NOT` named (FTE-3.6, FTEF-34.16), a constant local's or an `autocvar`'s initial value, a nested function, and where each `for` loop begins and ends (FTEF-19.78) |
+| `effects()` | what the body makes without a statement reading it. In order:<br>- each local it declares;<br>- a fold's immediate;<br>- a block of words taken before the statements that write it (a vector or a struct);<br>- what a dropped branch or `NOT` named (FTE-3.6, FTEF-34.16);<br>- a constant local's or an `autocvar`'s initial value;<br>- a nested function;<br>- where each `for` loop begins and ends (FTEF-19.78) |
 | `origin(i)` | the source statement each statement was generated in, for the `.lno` (QC-27.19) |
 | `BodyStatement::uses`, `temp_words` | which operands an opcode reads or writes, and the temporary each statement takes as it is generated (QC-21.5) |
 
 A body the checker left incomplete, or one with a construct the FTEQCC lowering does not cover
-(`lower::Gap`), is an internal error; `cargo xtask codegen-corpus --lowering` counts both
-(L-109). `qc-codegen` writes every body from the layer (`compile/body.rs`): each effect made
-where the body makes it, each value given its slot by the allocation pass, each name resolved to
-its global. The code generator's own work beside the bodies is declarations and global
-initialisers (their values from `ModuleIndex::initial_value`), the array functions FTEQCC
-synthesises, precaches, and writing the progs and its `.lno`. It reads the declarations from the
-semantic model, each file's in the order it writes them (`qc_sema::order::FileOrder`,
-`Db::declarations`): each declarator's name at the span the model resolved, its initialiser's
-literal as the lexer read it with the flags in force there, a body's locals and `autocvar`
-defaults, an aggregate's elements, a builtin's number and engine name, an `enum`'s items and
-reacc's definitions. It depends on neither `qc-syntax` nor `qc-lexer` (L-111).
+(`lower::Gap`), is an internal error; `cargo xtask codegen-corpus --lowering` counts both (L-109).
+`qc-codegen` writes every body from the layer (`compile/body.rs`): each effect made where the body
+makes it, each value given its slot by the allocation pass, each name resolved to its global. The
+code generator's own work beside the bodies is declarations and global initialisers (their values
+from `ModuleIndex::initial_value`), the array functions FTEQCC synthesises, precaches, and writing
+the progs and its `.lno`. It reads the declarations from the semantic model, each file's in the
+order it writes them (`qc_sema::order::FileOrder`, `Db::declarations`):
+
+- each declarator's name at the span the model resolved;
+- its initialiser's literal as the lexer read it with the flags in force there;
+- a body's locals and `autocvar` defaults;
+- an aggregate's elements;
+- a builtin's number and engine name;
+- an `enum`'s items and reacc's definitions.
+
+It depends on neither `qc-syntax` nor `qc-lexer` (L-111).
 
 What FTEQCC makes of a class is the model's too. A virtual member's body defines the function
 `CLASS::NAME`, a definition the resolver declares (`ModuleIndex::virtual_function`), which the
@@ -121,15 +142,18 @@ flowchart LR
    FTEQCC behaviours now inline in `compile.rs` (`opt_assignments`, FTE-18.12; the return
    global's copies, FTE-18.13; the `?:` result as a local). No pass optimises beyond what the dialect's own compiler does
    (Justin, 2026-11-28).
-4. **Allocation**: each temporary gets a slot. Vanilla `qcc` takes a new slot for every
-   temporary (QC-21.5). The FTEQCC profile reuses them as `QCC_GetTemp` does under
-   `opt_overlaptemps` (FTE-21.8): each value's range runs from the statement that makes it to
-   the last that names it, extended to a loop's back jump while it is live at the loop's start;
-   a value whose range holds a call takes a slot of the function's block, as
-   `QCC_RemapLockedTemps` moves it, and any other the first of the module's shared temporaries
-   of its size that is free, laid out after every block. A big mod needs it: Arcane Dimensions
-   had 94,535 globals with a new slot per temporary, where FTEQCC's progs has 22,799 and fits
-   version 6.
+4. **Allocation**: each temporary gets a slot. Vanilla `qcc` takes a new slot for every temporary
+   (QC-21.5). The FTEQCC profile reuses them as `QCC_GetTemp` does under `opt_overlaptemps`
+   (FTE-21.8):
+   - Each value's range runs from the statement that makes it to the last that names it. It is
+     extended to a loop's back jump while the value is live at the loop's start.
+   - A value whose range holds a call takes a slot of the function's block, as
+     `QCC_RemapLockedTemps` moves it.
+   - Any other value takes the first free one of the module's shared temporaries of its size, laid
+     out after every block.
+
+   A big mod needs it: Arcane Dimensions had 94,535 globals with a new slot per temporary, where
+   FTEQCC's progs has 22,799 and fits version 6.
 5. **Layout and writing**: definitions, blocks (FTE-21.9), immediates and temporaries get
    their global offsets, then the progs and its `.lno` are written, as `write.rs` does today.
 
@@ -174,14 +198,13 @@ generated programs of seed 1 before and after each one.
    syntax walk, its operand types and conversions, its inline emulations and the per-operator
    fragments it read are removed; allocation and layout are passes the profile chooses. Done
    (#685).
-3. **The boundary of ADR-0032.** The checker records a typed tree of each body (L-108),
-   `qc-codegen` lowers the tree (L-109) and owns `ir`, the checker's emission is deleted
-   (L-110), and `qc-codegen` reads each file's declarations from the model instead of the
-   syntax (L-111). Done.
-4. **Profile passes.** The FTEQCC behaviours the lowering still makes as it generates, the
-   folding of a store into the statement that made its value (`opt_assignments`, FTE-18.12) and
-   the return global's copies (FTE-18.13), move into passes over the layer, one behaviour per
-   change, each with its spec statements and a test of its own.
+3. **The boundary of ADR-0032.** The checker records a typed tree of each body (L-108). `qc-codegen`
+   lowers the tree (L-109) and owns `ir`. The checker's emission is deleted (L-110). `qc-codegen`
+   reads each file's declarations from the model instead of the syntax (L-111). Done.
+4. **Profile passes.** The lowering still makes some FTEQCC behaviours as it generates: the folding
+   of a store into the statement that made its value (`opt_assignments`, FTE-18.12), and the return
+   global's copies (FTE-18.13). These move into passes over the layer, one behaviour per change,
+   each with its spec statements and a test of its own.
 5. **What the passes make possible**: the oracle-defect proof of #649 can read the layer; a GMQCC
    profile (L-02) and the FTE extended format become passes and writers.
 

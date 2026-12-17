@@ -443,8 +443,8 @@ pub(crate) struct MapBuildRoom;
 impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
     const ID: &'static str = MAP_BUILD_ROOM;
     const SUMMARY: &'static str = "Builds one room of a shape of id's levels into the open map, \
-        sealed but for the doorways asked for, with its lights: a pillared hall, an eight-sided \
-        domed chamber, a hall around a pit crossed by bridges, a room on two levels, a \
+        sealed but for the doorways asked for, with its lights. The shape is a pillared hall, an \
+        eight-sided domed chamber, a hall around a pit crossed by bridges, a room on two levels, a \
         courtyard, a cross of two aisles, a vaulted room, or an atrium with a balcony. Answers its \
         doorways, for map.build_passage, and where things may stand.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];

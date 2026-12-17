@@ -13,13 +13,12 @@ asks it to open from Finder, the Dock or Open With?
 
 ## Context
 
-macOS does not put a file opened with an app on its command line. It sends the request to the
-app delegate's `application:openURLs:`, and an app whose delegate lacks that method opens with
-nothing and Finder says it cannot open the file. The app's delegate is winit's: eframe 0.36.2,
-the UI framework (ADR-0003), runs on winit 0.30.13, whose `WinitApplicationDelegate` has no
-such method and offers no other way to receive the files. winit 0.31 lets an app set its own
-delegate, but eframe does not use it yet, and that delegate would still be written with
-`unsafe` objc2 code.
+macOS does not put a file opened with an app on its command line. It sends the request to the app
+delegate's `application:openURLs:`, and an app whose delegate lacks that method opens with nothing
+and Finder says it cannot open the file. The app's delegate is winit's: eframe 0.36.2, the UI
+framework (ADR-0003), runs on winit 0.30.13. Its `WinitApplicationDelegate` has no such method and
+offers no other way to receive the files. winit 0.31 lets an app set its own delegate. But eframe
+does not use it yet, and that delegate would still be written with `unsafe` objc2 code.
 
 `docs/conventions.md` (Lints) settled in P0-01 that no crate needs `unsafe` and keeps
 `unsafe_code = "deny"` everywhere, saying a proven need goes in one platform crate with a

@@ -1,11 +1,11 @@
 # id1 maps in the renderer on the reference Mac (P2-152)
 
-Measured on 2026-11-02 with this change's viewer on the reference Mac (Apple M5, built-in
-Liquid Retina XDR display, 120 Hz), in the viewer's benchmark mode: each map opened from
-Justin's GOG copy of Quake, presented without vsync, the camera at the player's start turning
-slowly for six seconds from the first frame, then the average frame rate, the slowest frame
-and the CPU time each frame's work took (the simulation step, the relighting and the paint
-callback's recording, without the wait for the display) printed.
+Measured on 2026-11-02 with this change's viewer, in its benchmark mode, on the reference Mac (Apple
+M5, built-in Liquid Retina XDR display, 120 Hz). Each map was opened from Justin's GOG copy of Quake
+and presented without vsync. The camera stood at the player's start and turned slowly for six
+seconds from the first frame. The viewer then printed the average frame rate, the slowest frame and
+the CPU time each frame's work took. That work is the simulation step, the relighting and the paint
+callback's recording, without the wait for the display.
 
 ```
 for m in start e1m1 ... dm6; do
@@ -14,16 +14,15 @@ for m in start e1m1 ... dm6; do
 done
 ```
 
-`-position 2700 200` opens the window on the built-in display. macOS paces a window's
-redraws at its display's refresh rate whatever the present mode, so the frame rate shows the
-renderer keeping up with 120 Hz and the work time its headroom: the external 5K panel runs at
-60 Hz and pins any window on it at 60. The slowest frame of each run is near its start, when
-the map's textures go to the GPU.
+`-position 2700 200` opens the window on the built-in display. macOS paces a window's redraws at its
+display's refresh rate whatever the present mode. So the frame rate shows the renderer keeping up
+with 120 Hz, and the work time shows its headroom. The external 5K panel runs at 60 Hz and pins any
+window on it at 60. The slowest frame of each run is near its start, when the map's textures go to
+the GPU.
 
-Every map averages 119 fps or more, the display's refresh rate within the measurement's
-rounding, with the frames' CPU work under 1 ms on average and under 8.33 ms at its longest,
-so the criterion "every id1 map renders at 120 Hz or more on the reference Mac" holds with
-room to spare.
+Every map averages 119 fps or more, which is the display's refresh rate within the measurement's
+rounding. The frames' CPU work is under 1 ms on average and under 8.33 ms at its longest. So the
+criterion "every id1 map renders at 120 Hz or more on the reference Mac" holds with room to spare.
 
 | Map | Average fps | Frames in 6 s | Slowest frame (ms) | Work per frame (ms), average | Work per frame (ms), longest |
 | --- | --- | --- | --- | --- | --- |

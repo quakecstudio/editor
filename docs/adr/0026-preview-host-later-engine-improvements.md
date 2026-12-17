@@ -39,11 +39,15 @@ host has since taken later-engine behaviour one change at a time, each with a sp
 
 What the three engines change, from their own notes at the pinned commits:
 
-- **QuakeSpasm** (`Quakespasm.txt`): FitzQuake's protocol 666 by default and RMQ's 999, with
-  15 kept ("Accepted values for 'x' are 15 (NetQuake), 666 (FitzQuake, default), and 999
-  (RMQ)"); BSP2 and 2PSB maps; raised limits (MAX_EFRAGS and MAX_MAP_LEAFS removed,
-  MAXALIASFRAMES 1024, a runaway limit of 16M); many fixes of crashes and overflows in id's C;
-  lit water; viewmodel interpolation fixed "with >10Hz animations".
+- **QuakeSpasm** (`Quakespasm.txt`): The notes name:
+  - FitzQuake's protocol 666 by default and RMQ's 999, with 15 kept ("Accepted values for 'x' are 15
+    (NetQuake), 666 (FitzQuake, default), and 999 (RMQ)");
+  - BSP2 and 2PSB maps;
+  - raised limits (MAX_EFRAGS and MAX_MAP_LEAFS removed, MAXALIASFRAMES 1024, a runaway limit of
+    16M);
+  - many fixes of crashes and overflows in id's C;
+  - lit water;
+  - viewmodel interpolation fixed "with >10Hz animations".
 - **Ironwail** (`README.md`): performance by moving culling and lightmap updates to the GPU;
   lightstyle interpolation; lightmapped liquids; "a more precise ... work-around for the
   z-fighting issues present in the original levels"; Q64 HUD styles; real-time palettization.
@@ -59,32 +63,35 @@ question the issue asks: whether any id behaviour in the simulation gives way.
 | Option | Consequences |
 | --- | --- |
 | A. id everywhere else: keep what was adopted, adopt nothing more | No plan change. The host falls behind what modders play in (QuakeSpasm and its forks), and each later fix asked for becomes its own decision, against Justin's direction of 2026-10-29. |
-| B. By category, the simulation id's (recommended) | Bug fixes: the server simulation (`qs-sim`) keeps id's behaviour, so ENG-15's frame-by-frame differential holds; a client-side defect id has (drawing, sound, input, the 2D layer) is fixed as the later engine fixes it, by default, with id's behaviour behind an option and a spec statement for each. Limits and formats: the later engines' by default, id's behind an option (as CLIENT-8.1 does). Frame rate: decoupled, as now. Rendering: the later engines' look by default, GLQuake's as the other look. Performance: adopted wherever the output is the same, with a measurement. Each adopted change is a port filed in `plan/` with its statement and its expected differential difference. |
+| B. By category, the simulation id's (recommended) | Bug fixes: the server simulation (`qs-sim`) keeps id's behaviour, so ENG-15's frame-by-frame differential holds. A client-side defect id has (drawing, sound, input, the 2D layer) is fixed by default as the later engine fixes it. id's behaviour stays behind an option, with a spec statement for each. Limits and formats: the later engines' by default, id's behind an option (as CLIENT-8.1 does). Frame rate: decoupled, as now. Rendering: the later engines' look by default, GLQuake's as the other look. Performance: adopted wherever the output is the same, with a measurement. Each adopted change is a port filed in `plan/` with its statement and its expected differential difference. |
 | C. Later engines everywhere, the simulation too | As B, and the server simulation takes the later engines' fixes by default (vkQuake's movement protocol among them), id's behind a mode the differential runs in. Two simulation paths to keep and test; ENG-15's differential proves only the id mode; a mod's behaviour in the host can differ from id's in ways the oracle cannot check. |
 | D. Each change its own decision | No category rules; every adoption a decision issue. The slowest path, and the one Justin's direction asked to leave. |
 
 ## Decision
 
-B, as Justin chose on 2026-11-15. It writes down the rule the host already follows and Justin set on 2026-10-29,
-"the best of all of the reference engines", while keeping the one thing the project's fidelity
-rests on: the server simulation matches id's engine frame by frame (ENG-15, P3-25), so the
-differential suite keeps proving the game logic modders write against. Everything a player sees
-or hears, and every limit a modern map needs, follows the later engine by default, as QuakeSpasm
-and its forks are what modders test in; id's behaviour stays one option away, so a modder can
-still check a mod against the original. C buys movement fixes at the cost of two simulations and
-a differential that no longer covers the default; A and D leave the host behind or slow every
-change down.
+B, as Justin chose on 2026-11-15. It writes down the rule the host already follows and Justin set on
+2026-10-29, "the best of all of the reference engines". It also keeps the one thing the project's
+fidelity rests on: the server simulation matches id's engine frame by frame (ENG-15, P3-25). So the
+differential suite keeps proving the game logic modders write against. Everything a player sees or
+hears, and every limit a modern map needs, follows the later engine by default, because QuakeSpasm
+and its forks are what modders test in. id's behaviour stays one option away, so a modder can still
+check a mod against the original. C buys movement fixes at the cost of two simulations and a
+differential that no longer covers the default; A and D leave the host behind or slow every change
+down.
 
 ## Consequences
 
 
-- `plan/`: the changes adopted under B that are not yet in the host are one post-MVP issue
-  (L-21), each port in it naming the engine, file and function, its spec statement and its
-  expected differential difference. From the notes above: lightstyle interpolation and
-  lightmapped liquids (Ironwail), the viewmodel interpolation fix for animations above 10 Hz and
-  lit water (QuakeSpasm), Ironwail's z-fighting work-around in place of `gl_zfix`, and protocols
-  666 and 999 for demos and the bridge's messages where the host writes them. Performance ports
-  (Ironwail's GPU culling and lightmap updates, vkQuake's multithreaded loading) are filed under
+- `plan/`: the changes adopted under B that are not yet in the host are one post-MVP issue (L-21),
+  each port in it naming the engine, file and function, its spec statement and its expected
+  differential difference. From the notes above:
+  - lightstyle interpolation and lightmapped liquids (Ironwail);
+  - the viewmodel interpolation fix for animations above 10 Hz, and lit water (QuakeSpasm);
+  - Ironwail's z-fighting work-around in place of `gl_zfix`;
+  - protocols 666 and 999 for demos and the bridge's messages where the host writes them.
+
+  Performance ports (Ironwail's GPU culling and lightmap updates, vkQuake's multithreaded loading)
+  are filed under
   #966's audit, each with a measurement.
 - `docs/porting.md`, "Which source is authoritative": the rule per category is stated once there,
   and each spec statement of an adoption cites this ADR.

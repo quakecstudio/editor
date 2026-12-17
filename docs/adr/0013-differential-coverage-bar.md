@@ -73,13 +73,13 @@ world the mock is specified not to provide.
 
 ## Decision
 
-Decided: **option C.** The differential VM suite's hard bar is **zero divergences on every
-corpus codebase**, enforced in CI (QA-1): the fast subset on id 1.01 on every change, the full
-corpus nightly. The suite continues to **measure and report** statement coverage by DIFF-11.1
-to DIFF-11.3, but does not gate on a flat 90% figure, because the mock engine is specified
-(DIFF-5.8, DIFF-1.5) not to drive the running world, so most of a Quake progs is unreachable
-under it and 90% presumes a running world the mock does not provide. Running-world statement
-coverage is `qs-sim`'s, measured by its own differential suite against id's engine
+Decided: **option C.** The differential VM suite's hard bar is **zero divergences on every corpus
+codebase**, enforced in CI (QA-1): the fast subset on id 1.01 on every change, the full corpus
+nightly. The suite continues to **measure and report** statement coverage by DIFF-11.1 to DIFF-11.3,
+but does not gate on a flat 90% figure. The mock engine is specified (DIFF-5.8, DIFF-1.5) not to
+drive the running world, so most of a Quake progs is unreachable under it. A 90% bar presumes a
+running world the mock does not provide. Running-world statement coverage is `qs-sim`'s, measured by
+its own differential suite against id's engine
 ([#239](https://github.com/quakecstudio/editor/issues/239)).
 
 This changes only the differential VM oracle's bar. The flat 90% of TEST-6 still applies to the
@@ -109,9 +109,9 @@ Carried by this ADR's pull request (`Closes #37`):
 - `docs/adr/README.md`: this ADR is indexed.
 
 What becomes impossible or harder: the differential VM suite no longer fails on low statement
-coverage, so a drop in how many statements the scenarios exercise is not caught by this suite;
-it is caught by `qc-vm`'s own coverage at readiness (TEST-1) and by `qs-sim`'s suite (#239) for
-the running world.
+coverage. So this suite does not catch a drop in how many statements the scenarios exercise.
+`qc-vm`'s own coverage at readiness (TEST-1) catches it, and for the running world `qs-sim`'s suite
+(#239) does.
 
 ## Links
 

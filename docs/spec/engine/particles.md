@@ -71,25 +71,30 @@ In each statement `r` is a fresh `rand ()` and `t` is `cl.time`.
   to 28 by 4, one particle with `die = t + 0.2 + (r & 7) * 0.02`, colour `7 + (r & 7)`, type
   `pt_slowgrav`, `dir = (j * 8, i * 8, k * 8)`, origin `org + (i + (r & 3), j + (r & 3), k +
   (r & 3))`, and velocity `dir` normalised times `50 + (r & 63)`.
-- **PART-2.7** `R_RocketTrail (start, end, type)`: `vec` is `end - start` normalised and `len`
-  its length; a `type` of 128 or more is `type - 128` with a step `dec` of 1, else the step
-  is 3. While `len > 0`: `len -= dec`, one particle with zero velocity and `die = t + 2`, set
-  by `type`, then `start += vec`. The types: 0 (rocket) `ramp = r & 3`, colour
-  `PART_RAMP3[ramp]`, `pt_fire`, origin `start + (r % 6) - 3` per component; 1 (smoke) the
-  same with `ramp = (r & 3) + 2`; 2 (blood) `pt_grav`, colour `67 + (r & 3)`, the same
-  origin; 3 and 5 (tracers) `die = t + 0.5`, `pt_static`, colour `52 + ((tracercount & 4)
-  << 1)` for 3 and `230 + ((tracercount & 4) << 1)` for 5, origin `start`, and velocity
-  `(30 * vec.y, -30 * vec.x)` when `tracercount` is odd after it is incremented, else
-  `(-30 * vec.y, 30 * vec.x)`, with `tracercount` a counter kept across calls; 4 (slight
-  blood) as 2 and `len -= 3` more; 6 (voor trail) colour `152 + (r & 3)`, `pt_static`,
-  `die = t + 0.3`, origin `start + (r & 15) - 8` per component.
-- **PART-2.8** `R_EntityParticles (ent)` (`EF_BRIGHTFIELD`): 162 particles, one per vertex
-  normal of the MDL table (MDL-5), `die = t + 0.01`, colour 0x6f, `pt_explode`, at `origin +
-  normal * 64 + forward * 16` where `forward` is the direction of the angles `t *
-  avelocities[i]`, and `avelocities` are 162 triples drawn once as `(r & 255) * 0.01`. id
-  sets no velocity, so each particle keeps whatever its pool slot last held and PART-3.1
-  moves it by that for its one frame of life; the preview host gives it velocity zero, a
-  deliberate divergence from reading a dead particle's state.
+- **PART-2.7** `R_RocketTrail (start, end, type)`: `vec` is `end - start` normalised and `len` its
+  length; a `type` of 128 or more is `type - 128` with a step `dec` of 1, else the step is 3. While
+  `len > 0`: `len -= dec`, one particle with zero velocity and `die = t + 2`, set by `type`, then
+  `start += vec`. The types:
+  - 0 (rocket): `ramp = r & 3`, colour `PART_RAMP3[ramp]`, `pt_fire`, origin `start + (r % 6) - 3`
+    per component.
+  - 1 (smoke): the same with `ramp = (r & 3) + 2`.
+  - 2 (blood): `pt_grav`, colour `67 + (r & 3)`, the same origin.
+  - 3 and 5 (tracers): `die = t + 0.5`, `pt_static`, origin `start`. The colour is `52 +
+    ((tracercount & 4) << 1)` for 3 and `230 + ((tracercount & 4) << 1)` for 5. `tracercount` is a
+    counter kept across calls. The velocity is `(30 * vec.y, -30 * vec.x)` when `tracercount` is odd
+    after it is incremented, else `(-30 * vec.y, 30 * vec.x)`.
+  - 4 (slight blood): as 2, and `len -= 3` more.
+  - 6 (voor trail): colour `152 + (r & 3)`, `pt_static`, `die = t + 0.3`, origin `start + (r & 15) -
+    8` per component.
+- **PART-2.8** `R_EntityParticles (ent)` (`EF_BRIGHTFIELD`) makes 162 particles, one per vertex
+  normal of the MDL table (MDL-5). Each has:
+  - `die = t + 0.01`, colour 0x6f and `pt_explode`;
+  - the place `origin + normal * 64 + forward * 16`, where `forward` is the direction of the angles
+    `t * avelocities[i]`. `avelocities` are 162 triples drawn once as `(r & 255) * 0.01`.
+
+  id sets no velocity. So each particle keeps whatever its pool slot last held, and PART-3.1 moves
+  it by that for its one frame of life. The preview host gives it velocity zero, a deliberate
+  divergence from reading a dead particle's state.
 
 ## PART-3 Movement and drawing
 
@@ -99,8 +104,8 @@ In each statement `r` is a fresh `rand ()` and `t` is `cl.time`.
 
 - **PART-3.1** Each frame, with `frametime = cl.time - cl.oldtime`: particles whose `die` is
   before `cl.time` are freed, then every active one is drawn and then moved: `origin +=
-  velocity * frametime`, then by type with `grav = frametime * sv_gravity * 0.05`, `dvel = 4
-  * frametime`, `time1 = frametime * 5`, `time2 = frametime * 10` and `time3 = frametime * 15`:
+  velocity * frametime`, then by type with `grav = frametime * sv_gravity * 0.05`, `dvel =
+  4 * frametime`, `time1 = frametime * 5`, `time2 = frametime * 10` and `time3 = frametime * 15`:
   - `pt_static`: nothing;
   - `pt_fire`: `ramp += time1`; at 6 or more the particle dies next frame (`die = -1`), else
     its colour is `PART_RAMP3[(int) ramp]`; `velocity.z += grav`;
@@ -111,12 +116,11 @@ In each statement `r` is a fresh `rand ()` and `t` is `cl.time`.
   - `pt_blob`: `velocity += velocity * dvel`; `velocity.z -= grav`;
   - `pt_blob2`: `velocity.x` and `.y` lose `velocity * dvel`; `velocity.z -= grav`;
   - `pt_grav` and `pt_slowgrav`: `velocity.z -= grav`.
-- **PART-3.2** GLQuake draws a particle as one triangle with the particle texture: the
-  corners `origin`, `origin + up * 1.5 * scale` and `origin + right * 1.5 * scale`, in the
-  particle's palette colour, where `scale` is 1 when the particle is less than 20 units in
-  front of the eye (`(origin - eye) . forward`) and `1 + 0.004 * that distance` otherwise,
-  blended over the scene. The preview host draws the same triangle; the fidelity check
-  (P3-28) compares the frame as an image.
+- **PART-3.2** GLQuake draws a particle as one triangle with the particle texture, in the particle's
+  palette colour, blended over the scene. The corners are `origin`, `origin + up * 1.5 * scale` and
+  `origin + right * 1.5 * scale`. `scale` is 1 when the particle is less than 20 units in front of
+  the eye (`(origin - eye) . forward`), and `1 + 0.004 * that distance` otherwise. The preview host
+  draws the same triangle; the fidelity check (P3-28) compares the frame as an image.
 
 ### Constants
 

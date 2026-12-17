@@ -8,9 +8,11 @@
 
 ## Question
 
-May the readers of the formats a model is made in (iqe, md5mesh and md5anim, smd, fbx) and the
-conversion of a boned, animated mesh to a Quake `.mdl` be ported from the `iqm/` directory of
-FTEQW, so that it gets a row in the upstream table of `docs/porting.md`?
+May these parts of FTEQW's `iqm/` directory be ported, so that it gets a row in the upstream table
+of `docs/porting.md`?
+
+- the readers of the formats a model is made in: iqe, md5mesh and md5anim, smd, fbx;
+- the conversion of a boned, animated mesh to a Quake `.mdl`.
 
 ## Context
 
@@ -52,16 +54,16 @@ palette matching (`qs-wad`), so none of that is needed.
 
 | Option | Consequences |
 | --- | --- |
-| A. `iqm/` as a porting upstream for model import, under ADR-0017's clean-port policy (recommended) | A row in `docs/porting.md`; the iqe, md5, smd and fbx readers and the boned-mesh posing are ported into `qs-mdl` and feed MDL-7's maker; a ported file keeps Lee Salzman's line and FTE's above ours and the MIT notice is added to the third-party notices; `model.import` takes what modellers export |
-| B. Write the readers from the formats' own descriptions, porting nothing | No licence question; obj and iqe are simple text formats and md5 is already read by `qs-mdl`, but smd's and fbx's rules would be ours to work out from whatever descriptions of them can be found, which this session did not look for; more work and more defects |
+| A. `iqm/` as a porting upstream for model import, under ADR-0017's clean-port policy (recommended) | A row in `docs/porting.md`. The iqe, md5, smd and fbx readers and the boned-mesh posing are ported into `qs-mdl` and feed MDL-7's maker. A ported file keeps Lee Salzman's line and FTE's above ours, and the MIT notice is added to the third-party notices. `model.import` takes what modellers export |
+| B. Write the readers from the formats' own descriptions, porting nothing | No licence question. obj and iqe are simple text formats, and md5 is already read by `qs-mdl`. But smd's and fbx's rules would be ours to work out from whatever descriptions of them can be found, which this session did not look for. More work and more defects |
 | C. Import obj only | Least work: a static mesh with one pose, so a new item or weapon shape but no animated monster; L-47's acceptance (md5, smd, fbx "as the ADR allows") is met by saying the ADR allows none |
 
 ## Decision
 
-Option A, chosen by Justin on 2026-11-21, as recommended. The licence allows it, on the same reading ADR-0029 made of the rest of
-FTEQW plus an MIT notice kept; it is what Justin asked for by name; and fbx in particular is
-a format better ported from a reader that works than worked out again. Before this was
-accepted nothing of `iqm/` was ported: `model.import` read obj and iqe with readers written
+Option A, chosen by Justin on 2026-11-21, as recommended. The licence allows it, on the same reading
+ADR-0029 made of the rest of FTEQW plus an MIT notice kept. It is what Justin asked for by name. And
+fbx in particular is a format better ported from a reader that works than worked out again. Before
+this was accepted nothing of `iqm/` was ported: `model.import` read obj and iqe with readers written
 from the formats' own descriptions (MDL-9), which stay as they are.
 
 ## Consequences

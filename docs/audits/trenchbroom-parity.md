@@ -204,6 +204,6 @@ QuakeC Studio is ahead on every measure:
   external 5K panel at 60 Hz (`system_profiler SPDisplaysDataType`: "2560 x 1440 @ 60.00Hz",
   "Main Display: Yes").
 
-The run also found the 3D view jumping from side to side as the pointer moved: the Map outline's
-long names were wider than the left panel, which grew to them on one frame and was set back on the
-next. Each panel now keeps its contents to its own room.
+The run also found the 3D view jumping from side to side as the pointer moved. The Map outline's
+long names were wider than the left panel. The panel grew to them on one frame and was set back on
+the next. Each panel now keeps its contents to its own room.

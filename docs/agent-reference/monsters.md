@@ -93,9 +93,9 @@ void() army_run1 =[ $run1, army_run2 ] {ai_run(11);};
 of a second later, and runs `code` (`monsters.qc`'s opening comment). A chain that loops ends
 by naming its first function; a death chain ends by naming itself.
 
-- `$frame` names are numbered from 0 in the order written, and they are the file's own: a
-  new file that uses a model must list that model's frames again, all of them, in the same
-  order as the file it copies them from. A name left out shifts every frame after it.
+- `$frame` names are numbered from 0 in the order written, and they are the file's own. A new file
+  that uses a model must list all of that model's frames again, in the same order as the file it
+  copies them from. A name left out shifts every frame after it.
 - A function named as a `next` before it is defined needs no declaration (the header
   declares it); a function called in a body before its definition does, as
   `void() army_fire;` is.

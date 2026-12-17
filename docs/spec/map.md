@@ -54,12 +54,14 @@ ends first.
   large on line <n>`.
 - **MAP-1.7** Where a token must be on the current line (MAP-2.3, MAP-3.2, MAP-4.1), a LF, a
   comment or the end of the file before it fails with the error `Line <n> is incomplete`.
-- **MAP-1.8** ericw-tools tokenises the same way except that it also takes `;` as the start
-  of a comment, and inside a quoted token keeps a backslash and the byte after it as they
-  are, so `\"` does not end the token unless a CR or LF follows it; it warns about escapes
-  other than `\n`, `\'`, `\r`, `\t`, `\\`, `\b`, `\x` and `\0` to `\9`. A file that qbsp
-  reads gives the same tokens in ericw-tools unless it holds `;` outside quotes or `\"`
-  inside them.
+- **MAP-1.8** ericw-tools tokenises the same way with two exceptions:
+  - It also takes `;` as the start of a comment.
+  - Inside a quoted token it keeps a backslash and the byte after it as they are. So `\"` does not
+    end the token unless a CR or LF follows it.
+
+  It warns about escapes other than `\n`, `\'`, `\r`, `\t`, `\\`, `\b`, `\x` and `\0` to `\9`. A
+  file that qbsp reads gives the same tokens in ericw-tools unless it holds `;` outside quotes or
+  `\"` inside them.
 - **MAP-1.9** The line number in qbsp's errors (`Line <n> is incomplete`, `Token too large
   on line <n>`) counts only the LFs `GetToken` skips between tokens (`if (*script_p++ ==
   '\n') ... scriptline++;`). The LF that ends a `//` comment is consumed with the comment
@@ -119,11 +121,11 @@ and a `}`:
 - **MAP-2.8** A map holds at most 1024 entities; the 1025th fails with the error
   `num_entities == MAX_MAP_ENTITIES`.
 - **MAP-2.9** ericw-tools also removes whitespace from both ends of each key.
-- **MAP-2.10** qbsp formats each pair as `"key" "value"` and a LF into a 128-byte buffer when
-  it writes the entity lump (`WriteEntitiesToString`, `char line[128]`), so a pair whose key
-  and value together exceed 121 bytes overflows it, which is undefined (a build with stack
-  checks stops there). This spec fixes the answer: such a pair is reported as one id's qbsp
-  cannot compile. ericw-tools has no such limit.
+- **MAP-2.10** qbsp formats each pair as `"key" "value"` and a LF into a 128-byte buffer when it
+  writes the entity lump (`WriteEntitiesToString`, `char line[128]`). So a pair whose key and value
+  together exceed 121 bytes overflows it, which is undefined (a build with stack checks stops
+  there). This spec fixes the answer: such a pair is reported as one id's qbsp cannot compile.
+  ericw-tools has no such limit.
 
 ### Constants
 
@@ -209,9 +211,9 @@ the compiler derives the texture axes from the plane.
 - **MAP-4.1** After the points come six tokens on the same line: the texture name, the s and
   t shift, the rotation and the s and t scale. qbsp reads the shifts and rotation as integers
   (`atoi`) and the scales as floats; ericw-tools reads all five as doubles.
-- **MAP-4.2** The base axes come from the plane's normal: the first of the six rows below
-  whose axis has the largest dot product with the normal, compared with `>` so the earliest
-  wins a tie (a normal with no positive dot product takes the floor row):
+- **MAP-4.2** The base axes come from the plane's normal. They are the first of the six rows below
+  whose axis has the largest dot product with the normal, compared with `>` so the earliest wins a
+  tie. A normal with no positive dot product takes the floor row:
 
   | Row | Axis | s axis | t axis |
   | --- | --- | --- | --- |
@@ -223,11 +225,10 @@ the compiler derives the texture axes from the plane.
   | north wall | (0, -1, 0) | (1, 0, 0) | (0, 0, -1) |
 
 - **MAP-4.3** The axes are rotated by `rotate` degrees in the plane of the two non-zero axis
-  components: with `sv` the index of the s axis's non-zero component and `tv` that of the t
-  axis's, each axis `a` becomes `a[sv] = cos * a[sv] - sin * a[tv]` and
-  `a[tv] = sin * a[sv] + cos * a[tv]` (using the old values). For 0, 90, 180 and 270 the sine
-  and cosine are exactly 0 or 1 or -1; otherwise they are `sin` and `cos` of
-  `rotate / 180 * pi`.
+  components. Let `sv` be the index of the s axis's non-zero component and `tv` that of the t
+  axis's. Each axis `a` then becomes `a[sv] = cos * a[sv] - sin * a[tv]` and `a[tv] = sin * a[sv] +
+  cos * a[tv]` (using the old values). For 0, 90, 180 and 270 the sine and cosine are exactly 0 or 1
+  or -1; otherwise they are `sin` and `cos` of `rotate / 180 * pi`.
 - **MAP-4.4** A scale of 0 is taken as 1. The texinfo's axes (BSP-8.1) are the rotated axes
   divided by their scale, and its offsets are the two shifts, unscaled.
 - **MAP-4.5** qbsp sets `TEX_SPECIAL` (BSP-8.5) on the texinfo when the texture name starts
@@ -267,10 +268,13 @@ texture keeps its alignment when the face is moved or rotated.
 
 ### Behaviour
 
-- **MAP-5.1** A Valve 220 face has, after the texture name, `[`, the s axis's x, y and z,
-  the s shift, `]`, then `[`, the t axis and t shift, `]`, then the rotation and the s and t
-  scale, all on the line of the third point; numbers are read as doubles. Any other token
-  where a bracket belongs fails (`couldn't parse Valve220 texture info`).
+- **MAP-5.1** A Valve 220 face has, after the texture name, all on the line of the third point:
+  - `[`, the s axis's x, y and z, the s shift, `]`;
+  - `[`, the t axis and t shift, `]`;
+  - the rotation and the s and t scale.
+
+  Numbers are read as doubles. Any other token where a bracket belongs fails (`couldn't parse
+  Valve220 texture info`).
 - **MAP-5.2** ericw-tools decides the form face by face: a face whose token after the
   texture name is `[` is Valve 220, any other is standard. The worldspawn key `mapversion`
   with the value `220`, which editors write for this form, is not read.
@@ -316,17 +320,17 @@ See [`vectors/map/`](vectors/map/README.md): `valve220` (MAP-5.1 to MAP-5.3, MAP
 - **MAP-6.6** The world's `sounds` is the CD track the client plays, sent as one byte for both
   the track and the loop track (`MSG_WriteByte` takes the float converted to an `int` and
   stores its low byte). A value outside 0 to 255 is not portable; a map check reports it.
-- **MAP-6.7** Every other key of the world, and every key of other entities, is the game's:
-  the engine applies it to a field of the QuakeC entity by name (EDICT-8.2), and a key that
-  starts with `_` is ignored by the engine and left for the tools.
-- **MAP-6.8** qbsp's textures lump has a slot for each texture name the map uses (MAP-4.7)
-  and then, from `AddAnimatingTextures`, for each name that starts with `+`, each frame `+0`
-  to `+9` and `+A` to `+J` of its animation (the name with its second byte replaced) that
-  equals a lump name of the WAD byte for byte. `TEX_InitFromWad` upper-cases the WAD's lump
-  names (`CleanupName`), so a frame is added only when the rest of the map's name is upper
-  case: `+0LAVA` finds a lump `+1lava`, `+0lava` finds none. `LoadLump` upper-cases the name
-  it looks for, so each slot's lookup ignores case; a texture the WAD lacks gets the slot
-  offset -1 (BSP-4.2) and `WARNING: texture <name> not found`.
+- **MAP-6.7** Every other key of the world, and every key of other entities, is the game's. The
+  engine applies it to a field of the QuakeC entity by name (EDICT-8.2). A key that starts with `_`
+  is ignored by the engine and left for the tools.
+- **MAP-6.8** qbsp's textures lump has a slot for each texture name the map uses (MAP-4.7). Then,
+  from `AddAnimatingTextures`, it has slots for each name that starts with `+`. They are each frame
+  `+0` to `+9` and `+A` to `+J` of its animation (the name with its second byte replaced) that
+  equals a lump name of the WAD byte for byte. `TEX_InitFromWad` upper-cases the WAD's lump names
+  (`CleanupName`), so a frame is added only when the rest of the map's name is upper case: `+0LAVA`
+  finds a lump `+1lava`, `+0lava` finds none. `LoadLump` upper-cases the name it looks for, so each
+  slot's lookup ignores case; a texture the WAD lacks gets the slot offset -1 (BSP-4.2) and
+  `WARNING: texture <name> not found`.
 
 ### Test vectors
 
@@ -349,9 +353,9 @@ describe the text that both read the same way, which is what a writer emits by d
   separated by single spaces, and lines end in LF.
 - **MAP-7.3** Brushes use the standard form with integer point coordinates, integer shifts
   and an integer rotation; a texture name holds at most 15 bytes and no whitespace.
-- **MAP-7.4** A file with a Valve 220 face, a fractional coordinate, shift or rotation, a `;`
-  outside quotes or a `\"` inside them is read by ericw-tools but not as intended by id's
-  qbsp, and is written only when the map already uses that feature.
+- **MAP-7.4** ericw-tools reads some files that id's qbsp does not read as intended. They are those
+  with a Valve 220 face, a fractional coordinate, shift or rotation, a `;` outside quotes or a `\"`
+  inside them. Such a feature is written only when the map already uses it.
 
 ## MAP-8 Entities against the progs
 
@@ -391,30 +395,45 @@ and MAP-8.10's empty classname.
   named; replaced by MAP-8.9.
 - **MAP-8.7** Renaming a field in the code offers to rename the key in the open maps; once
   confirmed, every pair with the old key takes the new one, its value and formatting kept.
-- **MAP-8.8** A key names entities to fire when the code compares its field with `targetname`:
-  passes it to `find` as the value to match, with `targetname` the field to match it against,
-  as id's `SUB_UseTargets` does (`t = find (t, targetname, self.target);`), whatever entity it
-  is loaded from; or compares it with a `targetname` by `==` or `!=`. In id 1.01's and the
-  rerelease's code these keys are `target` and `killtarget`; a mod's own keys count once its
-  code compares them. A comparison of `targetname` with anything but a field names no key.
+- **MAP-8.8** A key names entities to fire when the code compares its field with `targetname`,
+  whatever entity it is loaded from. It does so in one of two ways:
+  - It passes the field to `find` as the value to match, with `targetname` the field to match it
+    against, as id's `SUB_UseTargets` does (`t = find (t, targetname, self.target);`).
+  - It compares the field with a `targetname` by `==` or `!=`.
+
+  In id 1.01's and the rerelease's code these keys are `target` and `killtarget`; a mod's own keys
+  count once its code compares them. A comparison of `targetname` with anything but a field names no
+  key.
 - **MAP-8.9** A key of MAP-8.8 whose value no entity's `targetname` holds is reported: what it
   fires does not exist. A `targetname` that no such key names is reported: nothing in the map
-  fires it.
+  fires it. The value of a key of MAP-8.8 is not reported when all of these hold:
+  - the key is neither `target` nor `killtarget`;
+  - the code of the entity's class reads the key;
+  - that code never compares the key with a `targetname`.
+
+  The code of a class is its spawn function, every function that one names, and so on. A function
+  is named when it is called, stored, or passed to another function to run later, as `SUB_CalcMove`
+  is passed what to run at the end of a move.
+
+  In Hexen II, for example, `netname` names a `func_train`'s last stop, but on a `puzzle_piece`
+  it is the name the player is shown.
 - **MAP-8.10** An entity whose `classname` is empty is reported: the engine stops loading the
   map with `PR_ExecuteProgram: NULL function` (EDICT-8.10). The editor refuses to write an empty
   `classname`, whatever command would write it.
-- **MAP-8.11** A key names a file when the code passes its field to `changelevel`,
-  `precache_model` or `precache_sound`, or their `2` forms (BUILTIN-10.6), as `precache_sound
-  (self.noise1)` does, whatever entity it is loaded from; or stores its field in a global that
-  is passed to one, as id's `changelevel_touch` stores `nextmap = self.map` for `changelevel
-  (nextmap)`. The file is a level for `changelevel`, by the name `map` takes
-  (`maps/<map>.bsp`, BUILTIN-10.3); a model for `precache_model`, by its path; a sound for
-  `precache_sound`, by its path under `sound/` (SND-1.4). A key passed to more than one is
-  taken for the first in that order. A `maps/b_*.bsp` is an item's box model, as id's
-  `items.qc` names `maps/b_bh10.bsp`, and no level. A name keeps the case its file has; its
-  folder and ending are matched in any case. The key editor offers the project's and the
-  game's files of that kind and, once the game's search path was read too, marks a name no
-  file has; a name starting with `*` is a brush model the compiler writes and is not marked.
+- **MAP-8.11** A key names a file when the code does one of these with its field, whatever entity it
+  is loaded from:
+  - It passes the field to `changelevel`, `precache_model` or `precache_sound`, or their `2` forms
+    (BUILTIN-10.6), as `precache_sound (self.noise1)` does.
+  - It stores the field in a global that is passed to one, as id's `changelevel_touch` stores
+    `nextmap = self.map` for `changelevel (nextmap)`.
+
+  The file is a level for `changelevel`, by the name `map` takes (`maps/<map>.bsp`, BUILTIN-10.3); a
+  model for `precache_model`, by its path; a sound for `precache_sound`, by its path under `sound/`
+  (SND-1.4). A key passed to more than one is taken for the first in that order. A `maps/b_*.bsp` is
+  an item's box model, as id's `items.qc` names `maps/b_bh10.bsp`, and no level. A name keeps the
+  case its file has; its folder and ending are matched in any case. The key editor offers the
+  project's and the game's files of that kind. Once the game's search path was read too, it marks a
+  name no file has. A name starting with `*` is a brush model the compiler writes and is not marked.
 
 ## MAP-9 Rooms: TrenchBroom's layers and groups
 
@@ -442,38 +461,35 @@ one ("the armory") and the map tools can find it (MAP-16).
   entity, of the brush entities in it and of the rooms in it, however deep; a room with no
   brush has none. A container with no name passes its members and brushes to the nearest named
   room around it. Not TrenchBroom's: it keeps no bounds.
-- **MAP-9.4** A room's own entity is in the room; another entity is in the nearest named room
-  at or around the container it names (MAP-9.2). An entity that names none, or one that leads
-  to no room, is in the smallest room whose bounds hold its `origin` (MAP-2.7), edges included,
-  the one inside the other of two with the same box: an entity placed where a room is, with no
-  TrenchBroom key, is in it. An entity in a room is
-  in every room around that one too, so a filter or a count by a room's name takes the rooms
-  inside it.
-- **MAP-9.5** A group whose `_tb_linked_group_id` is not blank is linked to every other group
-  with the same value (manual, Linked Groups: "All groups with this linked group ID will be
-  mutually linked"). Its `_tb_transformation` is sixteen numbers, the matrix row by row
+- **MAP-9.4** A room's own entity is in the room; another entity is in the nearest named room at or
+  around the container it names (MAP-9.2). An entity that names none, or one that leads to no room,
+  is in the smallest room whose bounds hold its `origin` (MAP-2.7), edges included. Of two rooms
+  with the same box it is in the one inside the other. So an entity placed where a room is, with no
+  TrenchBroom key, is in it. An entity in a room is in every room around that one too, so a filter
+  or a count by a room's name takes the rooms inside it.
+- **MAP-9.5** A group whose `_tb_linked_group_id` is not blank is linked to every other group with
+  the same value (manual, Linked Groups: "All groups with this linked group ID will be mutually
+  linked"). Its `_tb_transformation` is sixteen numbers, the matrix row by row
   (`NodeSerializer::groupProperties` writes `transformation[0][0], transformation[1][0],
-  transformation[2][0], transformation[3][0], // row 0` and so on), so a translation is the
-  fourth, eighth and twelfth numbers; it is written only when it is not the identity, and a
-  group without it has the identity. TrenchBroom reads it only for a linked group
-  (`if (!linkId.empty())` in `MapReader`), and one that is not sixteen numbers is a
-  `MalformedTransformationIssue`; here such a group is read as the identity and is never
-  updated (MAP-9.7).
+  transformation[2][0], transformation[3][0], // row 0` and so on). So a translation is the fourth,
+  eighth and twelfth numbers. It is written only when it is not the identity, and a group without it
+  has the identity. TrenchBroom reads it only for a linked group (`if (!linkId.empty())` in
+  `MapReader`), and one that is not sixteen numbers is a `MalformedTransformationIssue`; here such a
+  group is read as the identity and is never updated (MAP-9.7).
 - **MAP-9.6** A group's contents are its own entity's brushes, in file order, then the entities
   that name it in `_tb_group`, in file order (MAP-9.2). The contents of two linked groups
   correspond by position: TrenchBroom saves link ids only on groups and pairs the other objects
   of linked groups by their place among the group's children (`visitNodesPerPosition`).
-- **MAP-9.7** When the contents of a linked group change, every other group linked to it gets a
-  copy of its contents transformed by that group's transformation times the inverse of the
-  changed group's (`updateLinkedGroups`: `targetGroupNode->group().transformation() *
-  *invertedSourceTransformation`); a changed group whose transformation has no inverse updates
-  none ("Group transformation is not invertible"). Copying moves an entity's `origin` and each
-  brush's points, and points its `angle`, or the yaw of its `angles`, the way the
-  transformation turns or mirrors that direction; a mirror also swaps the order of two of each
-  face's points, so the plane keeps facing out. Each linked set an edit changed is copied from
-  its changed group; an edit that changed two groups of one set differently is not copied, as
-  copying either would undo the other. Here a linked group with a group inside it is not
-  updated.
+- **MAP-9.7** When the contents of a linked group change, every other group linked to it gets a copy
+  of its contents transformed by that group's transformation times the inverse of the changed
+  group's (`updateLinkedGroups`: `targetGroupNode->group().transformation() *
+  *invertedSourceTransformation`); a changed group whose transformation has no inverse updates none
+  ("Group transformation is not invertible"). Copying moves an entity's `origin` and each brush's
+  points. It points the entity's `angle`, or the yaw of its `angles`, the way the transformation
+  turns or mirrors that direction. A mirror also swaps the order of two of each face's points, so
+  the plane keeps facing out. Each linked set an edit changed is copied from its changed group; an
+  edit that changed two groups of one set differently is not copied, as copying either would undo
+  the other. Here a linked group with a group inside it is not updated.
 - **MAP-9.8** `_tb_protected_properties` lists keys separated by `;` (`kdl::str_split(...,
   ";")`). A copied entity keeps, for every key protected in it or in the entity it replaces,
   the value the replaced entity had, and none when it had none, and takes the replaced
@@ -498,25 +514,25 @@ sides, a wall width, an arc and a start angle; the step a player climbs is `SV_W
   a corner that is not a number, is refused. Every brush of a shape is made from its faces'
   planes and is valid (MAP-3.4); a shape whose brush would not be is refused, never written.
 - **MAP-10.2** A round shape of `n` sides lies around the ellipse the box's footprint holds. With
-  corners on the ellipse, corner `i` is at angle `2πi/n` from +x; with edges on it, the radii are
-  divided by `cos(π/n)` and corner `i` is at `π/n + 2πi/n`, so each edge touches the ellipse at
-  its middle and a 4-sided shape is the box's footprint. Cylinders and cones take either; an
-  arch's corners are always on its ellipse.
+  corners on the ellipse, corner `i` is at angle `2πi/n` from +x. With edges on it, the radii are
+  divided by `cos(π/n)` and corner `i` is at `π/n + 2πi/n`. So each edge touches the ellipse at its
+  middle, and a 4-sided shape is the box's footprint. Cylinders and cones take either; an arch's
+  corners are always on its ellipse.
 - **MAP-10.3** A round shape has 3 to 128 sides; others are refused.
 - **MAP-10.4** A cylinder is one upright prism from the box's bottom to its top. A hollow one of
-  wall `t` is one prism per side, each from the outer polygon's edge to the edge of the polygon
-  of the same sides and mode on the ellipse whose radii are `t` less; neighbours share their
-  sides, and a solid cylinder on the box shrunk by `t` on each side fits its hole exactly. A wall
-  is above 0 and thinner than the smaller radius; others are refused.
+  wall `t` is one prism per side. Each goes from the outer polygon's edge to the edge of the polygon
+  of the same sides and mode on the ellipse whose radii are `t` less. Neighbours share their sides.
+  A solid cylinder on the box shrunk by `t` on each side fits its hole exactly. A wall is above 0
+  and thinner than the smaller radius; others are refused.
 - **MAP-10.5** A cone is the cylinder's base and a point at the middle of the box's top.
-- **MAP-10.6** An arch lies in the box's x-z face and runs through it along y: its curve is the
-  half ellipse of radii half the box's width and its height, centred at the middle of its bottom,
-  from the start angle over the arc, cut in `n` segments, each a prism of wall `t`. The arc is
-  above 0 and the start at least 0, and the arch ends by 180 degrees, so it stays in the box;
+- **MAP-10.6** An arch lies in the box's x-z face and runs through it along y. Its curve is the half
+  ellipse of radii half the box's width and its height, centred at the middle of its bottom. The
+  curve goes from the start angle over the arc, cut in `n` segments, each a prism of wall `t`. The
+  arc is above 0 and the start at least 0, and the arch ends by 180 degrees, so it stays in the box;
   others are refused. With spandrels filled, each segment below the box's top also has the prism
   between its outer edge and the top.
 - **MAP-10.7** A UV spheroid is one brush whose faces are its bands of latitude, 2 to 64 of them,
-  cut in `n` slices, with at most 1280 faces, slices times bands; an icospheroid is one brush of
+  cut in `n` slices. It has at most 1280 faces, slices times bands. An icospheroid is one brush of
   an icosahedron's twenty triangles, each cut in four up to 3 times (1280 faces), pushed out onto
   the box's ellipsoid.
 - **MAP-10.8** A rock is the convex hull of 4 to 64 points spread over the box's ellipsoid by a
@@ -526,10 +542,11 @@ sides, a wall width, an arc and a start angle; the step a player climbs is `SV_W
   holds, each rounded to the grid, so every corner lies on the grid at every size. A solid curve
   is one prism, the convex hull of its corners; a hollow one of wall `t` is one prism per side,
   the hull of that side's outer and inner corners, the inner ellipse's radii `t` less.
-- **MAP-10.10** Stairs climb the box one way, each step a box from the floor to its top: as many
-  steps as fit both the box's length at the step's depth and its height at the step's height,
-  at least one and at most 256, the same for spiral stairs; others are refused. The default step is 16 high, under `STEPSIZE` (18), and 32 deep, the player box's
-  width, so a player walks up them.
+- **MAP-10.10** Stairs climb the box one way, each step a box from the floor to its top. There are
+  as many steps as fit both the box's length at the step's depth and its height at the step's
+  height. There are at least one and at most 256, the same for spiral stairs. Others are refused.
+  The default step is 16 high, under `STEPSIZE` (18), and 32 deep, the player box's width, so a
+  player walks up them.
 - **MAP-10.11** Spiral stairs are steps of the step's height, `n` to a turn around the box's
   middle, each the slice between the core's circle and the ellipse; with no core each slice
   reaches the middle.
@@ -544,14 +561,14 @@ Implemented by `qs_map::Brush::translated`.
 
 - **MAP-11.1** A brush moved by `d` has each face's three points moved by `d`; its texture and
   texture definition are kept but for MAP-11.2.
-- **MAP-11.2** With texture lock on, each face's s and t shifts are each less the dot product of
-  `d` with that face's texture axis as MAP-4.2 to MAP-4.4 and MAP-5.3 scale it, so every point of
-  the moved face has the texture coordinate its point had before the move: the texture stays
-  fixed in the world. With texture lock off the texture definitions are unchanged and the texture
-  moves with the brush. Each face is rewritten in place, keeping the text before it. A brush
-  with a Valve 220 face of scale 0, an error (MAP-5.4), cannot be written and is refused. id's
-  qbsp reads a standard face's shifts as whole numbers (MAP-4.1), so there a locked shift that
-  is not whole is cut to one; ericw-tools, which reads them as doubles, keeps it.
+- **MAP-11.2** With texture lock on, each face's s and t shifts change when it moves. Each is less
+  the dot product of `d` with that face's texture axis as MAP-4.2 to MAP-4.4 and MAP-5.3 scale it.
+  So every point of the moved face has the texture coordinate its point had before the move: the
+  texture stays fixed in the world. With texture lock off the texture definitions are unchanged and
+  the texture moves with the brush. Each face is rewritten in place, keeping the text before it. A
+  brush with a Valve 220 face of scale 0, an error (MAP-5.4), cannot be written and is refused. id's
+  qbsp reads a standard face's shifts as whole numbers (MAP-4.1), so there a locked shift that is
+  not whole is cut to one; ericw-tools, which reads them as doubles, keeps it.
 
 ## MAP-12 Texture alignment
 
@@ -564,9 +581,9 @@ faces. Implemented by `qs_map::TexDef::aligned`.
 - **MAP-12.1** Aligning a face sets the parts of its texture definition given, of shift, rotation
   and scale, and keeps the others. In the standard form (MAP-4.1) each part replaces its field.
 - **MAP-12.2** In the Valve 220 form (MAP-5.1) the shift is each axis's fourth value and the scale
-  replaces the scale. A new rotation `r`, the kept rotation being `r0`, turns both axes by
-  `r - r0` degrees about their normal, the unit `s x t`, from `s` toward `t`, keeping their
-  lengths and the angle between them; axes with no normal, parallel or zero, are kept.
+  replaces the scale. A new rotation `r`, the kept rotation being `r0`, turns both axes by `r - r0`
+  degrees about their normal, the unit `s x t`, from `s` toward `t`. It keeps their lengths and the
+  angle between them. Axes with no normal, parallel or zero, are kept.
 
 ## MAP-13 UV editing
 
@@ -575,11 +592,10 @@ fitted, justified, flipped and reset, and "alignment transfer" copies one face's
 another so it wraps around the corner between them) and Hammer's justify buttons. Implemented
 by `qs_map::Face::uv_edited`, `qs_map::Face::aligned_from` and `qs_map::Brush::face_polygons`.
 
-A face's texel along axis `i` at a point `p` is `dot(p, axis_i) / scale_i + shift_i`, where
-`axis_i` is the rotated base axis of MAP-4.2 and MAP-4.3 in the standard form and the given
-axis in the Valve 220 form, and a standard scale of 0 is 1 (MAP-4.4, MAP-5.3). The face's
-extent along an axis is the least and greatest texel of its polygon's corners before the
-shift.
+A face's texel along axis `i` at a point `p` is `dot(p, axis_i) / scale_i + shift_i`. In the
+standard form `axis_i` is the rotated base axis of MAP-4.2 and MAP-4.3, and in the Valve 220 form
+the given axis. A standard scale of 0 is 1 (MAP-4.4, MAP-5.3). The face's extent along an axis is
+the least and greatest texel of its polygon's corners before the shift.
 
 ### Behaviour
 
@@ -587,13 +603,14 @@ shift.
   the order of the faces; a face with no plane (MAP-3.6), or nothing on the solid, has none. A
   face with no plane takes no edit and no transfer; a face with no polygon has no extent, so
   fitting, justifying and snapping leave it as it is.
-- **MAP-13.2** Fitting a texture of width `w` and height `h` sets each axis's scale so that the
-  face's extent is `w` along s and `h` along t, keeping the scale's sign, and its shift so that
-  the extent starts on a texture edge. An axis along which the face has no extent, or for a
-  texture of no size, is kept.
-- **MAP-13.3** Justifying changes only the shift: left puts the least s on a texture edge,
-  right the greatest s, top the least t and bottom the greatest t; centre puts the centre of
-  the extent on the texture's centre along both axes.
+- **MAP-13.2** Fitting takes a texture of width `w` and height `h`. It sets each axis's scale so
+  that the face's extent is `w` along s and `h` along t, keeping the scale's sign. It sets each
+  axis's shift so that the extent starts on a texture edge. An axis along which the face has no
+  extent, or for a texture of no size, is kept.
+- **MAP-13.3** Justifying changes only the shift:
+  - Left puts the least s on a texture edge, and right the greatest s.
+  - Top puts the least t on a texture edge, and bottom the greatest t.
+  - Centre puts the centre of the extent on the texture's centre along both axes.
 - **MAP-13.4** Flipping an axis negates its scale and changes its shift so that the centre of
   the face's extent keeps its texel: the texture is mirrored about it.
 - **MAP-13.5** Resetting gives a standard face no shift, no rotation and a scale of 1, and a
@@ -602,27 +619,27 @@ shift.
   corners on a texture edge; of two corners as near, the first in the polygon's order.
 - **MAP-13.7** Fitting, justifying and snapping leave each shift they set in `[0, size)` for
   the texture's size along that axis, as whole copies of the texture are the same alignment.
-- **MAP-13.8** Carrying a source face's alignment onto a target face keeps the target's form
-  and gives every point of the line the two planes share the texel it has on the source. A
-  Valve 220 target takes the source's axes turned about that line by the angle between the
-  normals, with the source's rotation and scale. A standard target keeps the axes of its own
-  plane (MAP-4.2) and takes the rotation and the scales, in the source's proportion, that
-  make the texels change along the line as the source's do; a rotation within 0.000001 of a
-  whole number of degrees is that number, so the exact sines of MAP-4.3 apply. A source whose
-  axes both lie across the line, as a Valve 220 source's may, gives no rotation and its own
-  scales.
-- **MAP-13.9** Between parallel planes there is no shared line: a standard source's definition
-  is copied onto a standard target, which projects it the same way (MAP-4.2 gives a plane and
-  its opposite the same axes); a Valve 220 target takes the source's axes, shifts, rotation
-  and scale; and a standard target of a Valve 220 source agrees with it along the line through
-  the target plane's point nearest the origin along its paraxial s axis.
+- **MAP-13.8** Carrying a source face's alignment onto a target face keeps the target's form and
+  gives every point of the line the two planes share the texel it has on the source. A Valve 220
+  target takes the source's axes turned about that line by the angle between the normals, with the
+  source's rotation and scale. A standard target keeps the axes of its own plane (MAP-4.2). It takes
+  the rotation and the scales, in the source's proportion, that make the texels change along the
+  line as the source's do. A rotation within 0.000001 of a whole number of degrees is that number,
+  so the exact sines of MAP-4.3 apply. A source whose axes both lie across the line, as a Valve 220
+  source's may, gives no rotation and its own scales.
+- **MAP-13.9** Between parallel planes there is no shared line:
+  - A standard source's definition is copied onto a standard target, which projects it the same way
+    (MAP-4.2 gives a plane and its opposite the same axes).
+  - A Valve 220 target takes the source's axes, shifts, rotation and scale.
+  - A standard target of a Valve 220 source agrees with it along one line. The line goes through the
+    target plane's point nearest the origin along its paraxial s axis.
 - **MAP-13.10** Every edit is written as MAP-7.3 writes numbers, so it is read back unchanged
   in either form. id's qbsp reads a standard face's shifts and rotation as whole numbers
   (MAP-4.1), so there a fraction is cut off; ericw-tools keeps it.
-- **MAP-13.11** Adjusting adds a given amount to each shift and to the rotation and multiplies
-  each scale by a given factor, as a drag in the UV view does; a standard scale of 0 counts as
-  1 (MAP-4.4), and a Valve 220 face's new rotation turns its axes (MAP-12.2). A factor of 0,
-  or one that is not finite, would leave no texture and is refused.
+- **MAP-13.11** Adjusting adds a given amount to each shift and to the rotation, and multiplies each
+  scale by a given factor, as a drag in the UV view does. A standard scale of 0 counts as 1
+  (MAP-4.4). A Valve 220 face's new rotation turns its axes (MAP-12.2). A factor of 0, or one that
+  is not finite, would leave no texture and is refused.
 
 ## MAP-14 External map instances
 
@@ -654,12 +671,12 @@ entity.
   scale for all: 1 when the first is 0 or missing, else the first. A scale of 0 along an axis
   leaves no brush, an inverse of infinity in ericw-tools; this spec fixes the answer: it is an
   error.
-- **MAP-14.6** Each point of each face is scaled, then turned by `Rz(yaw) Ry(pitch) Rx(roll)`,
-  each a right-handed rotation about its axis, then moved by the origin. Each texture axis
-  (MAP-4.4, MAP-5.3) is divided by the scale along each component, then turned the same way,
-  and its offset is less the dot product of the turned axis with the origin, so every point of
-  a face keeps its texel. ericw-tools keeps texture axes in single precision; this spec keeps
-  them in double, so the two can differ in the last bits.
+- **MAP-14.6** Each point of each face is scaled, then turned by `Rz(yaw) Ry(pitch) Rx(roll)`, each
+  a right-handed rotation about its axis, then moved by the origin. Each texture axis (MAP-4.4,
+  MAP-5.3) is divided by the scale along each component, then turned the same way. Its offset is
+  less the dot product of the turned axis with the origin. So every point of a face keeps its texel.
+  ericw-tools keeps texture axes in single precision; this spec keeps them in double, so the two can
+  differ in the last bits.
 - **MAP-14.7** The instance's classname becomes `_external_map_classname` and its origin
   `0 0 0`; its other keys are kept, and the placed brushes are added after its pairs. Each
   placed face is written in the Valve 220 form (MAP-5.1) with the placed axes, no rotation and a
@@ -676,29 +693,37 @@ refuses and changes nothing.
 
 ### Behaviour
 
-- **MAP-15.1** Under texture lock a tool that moves a face's points by an affine map `p' = A p +
-  b` keeps every point's texel: each of the face's texture axes as MAP-4.2 to MAP-4.4 and
-  MAP-5.3 scale it, `v`, becomes `A^-T v`, and each offset is less the dot product of the new
-  axis with `b`. A Valve 220 face holds that exactly: each axis is the new one made unit, its
-  scale the inverse of the new one's length, its rotation kept. A standard face can only hold
-  a rotation and two scales of its base axes (MAP-4.2), so it takes the rotation that turns its
-  base s axis onto the new s axis as projected onto the base axes' plane, the scales that give
-  the new axes' lengths along the turned base axes, and the offsets that put the texel of the
-  plane's point nearest the origin where the new axes put it; that is exact unless the map
-  shears the texture on the face. A rotation within 2^-20 degrees of a whole one is written
-  whole, and taken from 0 to 360. Without texture lock every face keeps its definition.
-- **MAP-15.2** A scale by factors along x, y and z about a point, and a shear that moves points
-  along one axis by a factor times their distance from a point along another, move every face's
-  points; a map that mirrors writes each face's points in the other order, so the face still
-  faces out, and one whose determinant is within 10^-12 of 0 is refused. A shear along an axis
-  by the same axis is not one.
+- **MAP-15.1** Under texture lock a tool that moves a face's points by an affine map `p' = A p + b`
+  keeps every point's texel. Let `v` be each of the face's texture axes as MAP-4.2 to MAP-4.4 and
+  MAP-5.3 scale it. It becomes `A^-T v`, and each offset is less the dot product of the new axis
+  with
+  `b`. A Valve 220 face holds that exactly: each axis is the new one made unit, its scale the
+  inverse of the new one's length, its rotation kept. A standard face can only hold a rotation and
+  two scales of its base axes (MAP-4.2). So it takes:
+  - the rotation that turns its base s axis onto the new s axis as projected onto the base axes'
+    plane;
+  - the scales that give the new axes' lengths along the turned base axes;
+  - the offsets that put the texel of the plane's point nearest the origin where the new axes put
+    it.
+
+  That is exact unless the map shears the texture on the face. A rotation within 2^-20 degrees of a
+  whole one is written whole, and taken from 0 to 360. Without texture lock every face keeps its
+  definition.
+- **MAP-15.2** Two tools move every face's points:
+  - a scale by factors along x, y and z about a point;
+  - a shear that moves points along one axis by a factor times their distance from a point along
+    another.
+
+  A map that mirrors writes each face's points in the other order, so the face still faces out. A
+  map whose determinant is within 10^-12 of 0 is refused. A shear along an axis by the same axis is
+  not one.
 - **MAP-15.3** An extruded face moves along its outward normal, out for a positive distance and
   in for a negative one, its texture moved with it under texture lock. Every other face keeps its
   plane and its text; a face the move leaves with no polygon goes. A move of less than 0.01
   (`ON_PLANE`), which changes nothing, and a move that leaves no volume are refused.
-- **MAP-15.4** A brush swept along a path of two or more points gives one brush for each step:
+- **MAP-15.4** A brush swept along a path of two or more points gives one brush for each step. It is
   the convex hull of the brush moved to the step's two ends, each relative to the path's first
-  point, each face painted as the moved brush's nearest face under texture lock. A step of no
+  point. Each face is painted as the moved brush's nearest face under texture lock. A step of no
   length is refused.
 - **MAP-15.5** A brush hollowed by a wall of positive thickness is itself with the brush whose
   every face is moved in by the wall taken out (the subtraction of P6-08), each inner face
@@ -710,20 +735,20 @@ refuses and changes nothing.
 - **MAP-15.7** Several vertices move at once: the brush becomes the convex hull of its vertices
   so moved. A point that is no vertex is refused, as is a move after which a moved vertex, or
   another, is no vertex of the hull.
-- **MAP-15.8** An edge, two vertices that two faces' polygons both hold, splits by a new vertex:
-  the hull of the brush's vertices and the new one, refused when the pair is no edge or the
-  hull loses the new vertex or another. A face splits the same way by a new vertex in front of
-  it.
+- **MAP-15.8** An edge, two vertices that two faces' polygons both hold, splits by a new vertex. The
+  result is the hull of the brush's vertices and the new one. It is refused when the pair is no edge
+  or the hull loses the new vertex or another. A face splits the same way by a new vertex in front
+  of it.
 - **MAP-15.9** An edge chamfers into 1 to 16 bevel faces from a distance along each of its two
-  faces, short of each face's far side: one face is the plane through the two points at that
-  distance, along the edge; more lie on the arc tangent to both faces at those points, each
-  through consecutive points of the arc divided evenly. Each cuts the brush, painted as the
-  first of the two faces. A distance that is not positive, or reaches a face's far side, a
-  count out of range, or a result that keeps either end of the edge, is refused.
-- **MAP-15.10** A tool whose result must lie within its brushes (an intersection, a hollow's
-  walls, a chamfer) refuses one with a vertex in front of one of their faces by qbsp's
-  `ON_EPSILON` (0.05, MAP-3) or more: a sliver the clips' 0.01 tolerance cannot place reaches
-  out that far along a shallow face.
+  faces, short of each face's far side. One face is the plane through the two points at that
+  distance, along the edge. More lie on the arc tangent to both faces at those points, each through
+  consecutive points of the arc divided evenly. Each cuts the brush, painted as the first of the two
+  faces. A distance that is not positive, or reaches a face's far side, a count out of range, or a
+  result that keeps either end of the edge, is refused.
+- **MAP-15.10** Some tools give a result that must lie within their brushes (an intersection, a
+  hollow's walls, a chamfer). Such a tool refuses a result with a vertex in front of one of their
+  faces by qbsp's `ON_EPSILON` (0.05, MAP-3) or more. A sliver the clips' 0.01 tolerance cannot
+  place reaches out that far along a shallow face.
 
 ### Constants
 
@@ -743,24 +768,26 @@ part of the map being worked on, sealed. Implemented by `qs_map::Region`.
   region of some rooms (MAP-9) is the box around their bounds; a room with no bounds adds
   nothing, and rooms with none have no region.
 - **MAP-16.2** A brush is in a region when the box around its corners (MAP-15) overlaps the
-  region's, a brush that only touches its faces included. The map cut to a region keeps the
-  world's key-values and its brushes in the region, and every other entity that has a brush in
-  the region, or that has no brush and whose origin (MAP-2.7) lies in the region, edges
-  included. It also keeps each player start, an entity whose classname starts with
-  `info_player`, since the progs let the player in only at one; one outside the region, which
-  would be in the void past the seal, is moved to the region's middle. Nothing else outside is
-  kept, a target of a kept entity included; in id 1.01 a missing target does not stop the
-  map from spawning: `func_train_find` (`plats.qc`) finds the world for a missing path, and
-  `teleport_touch` (`triggers.qc`) stops with `couldn't find target` only when touched. Each
-  entity is kept whole, with
-  its key-values and brushes, and in its order, so the world stays the first.
-- **MAP-16.3** The cut map is sealed by six world brushes, each 16 units thick, against the
-  region's six faces from outside, each reaching 16 units past the region on the other two axes
-  so the corners close, painted with the surface given. Nothing inside the region reaches the
-  void, so a region compile cannot leak through the cut.
-- **MAP-16.4** The workbench seals a region with `skip`, which the extended dialect never draws
-  but keeps solid (QBSP-15.23): the cut adds no face and no lightmap, and the player sees the
-  void where the region ends, as a region's nodraw brushes show in GtkRadiant.
+  region's, a brush that only touches its faces included. The map cut to a region keeps these, edges
+  included:
+  - the world's key-values and its brushes in the region;
+  - every other entity that has a brush in the region;
+  - every other entity that has no brush and whose origin (MAP-2.7) lies in the region.
+
+  It also keeps each player start, an entity whose classname starts with `info_player`, since the
+  progs let the player in only at one. One outside the region would be in the void past the seal, so
+  it is moved to the region's middle. Nothing else outside is kept, a target of a kept entity
+  included; in id 1.01 a missing target does not stop the map from spawning: `func_train_find`
+  (`plats.qc`) finds the world for a missing path, and `teleport_touch` (`triggers.qc`) stops with
+  `couldn't find target` only when touched. Each entity is kept whole, with its key-values and
+  brushes, and in its order, so the world stays the first.
+- **MAP-16.3** The cut map is sealed by six world brushes, each 16 units thick, against the region's
+  six faces from outside. Each reaches 16 units past the region on the other two axes so the corners
+  close. They are painted with the surface given. Nothing inside the region reaches the void, so a
+  region compile cannot leak through the cut.
+- **MAP-16.4** The workbench seals a region with `skip`, which the extended dialect never draws but
+  keeps solid (QBSP-15.23). So the cut adds no face and no lightmap. The player sees the void where
+  the region ends, as a region's nodraw brushes show in GtkRadiant.
 - **MAP-16.5** `map.compile` and `map.play_from_here` take an optional `region`: `rooms`, a list of
   entities by their places in the map as the editor holds it, whose region is the box around
   the innermost room each is or is in (MAP-9.4), or `box`, a least and a greatest corner. With

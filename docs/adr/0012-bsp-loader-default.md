@@ -35,13 +35,16 @@ commit given, read for this decision:
   `out->firstmarksurface[j]->flags |= SURF_UNDERWATER;`.
 - QuakeSpasm `Quake/gl_model.h`, lines 155 and 156: `short		texturemins[2];` and
   `short		extents[2];`, so the 16-bit storage of BSP-9.14 still holds.
-- QuakeSpasm's `CalcSurfaceExtents` also differs in ways the spec does not yet cover: it
-  starts the bounds at `FLT_MAX` and `-FLT_MAX` (lines 1403 and 1404) and computes each
-  texture coordinate in double precision (lines 1433 to 1436; the comment above says it
-  "needs to produce the same result that the light compiler does"); it warns rather than fails on a texture whose size is not a
-  multiple of 16 (`Con_Warning ("Texture %s (%d x %d) is not 16 aligned\n", ...)`, line 704);
-  and it limits a BSP29 map to 32767 leaves
-  (`Host_Error ("Mod_LoadLeafs: %i leafs exceeds limit of 32767.", count);`, line 1884).
+- QuakeSpasm's `CalcSurfaceExtents` and its leaf loading also differ in ways the spec does not yet
+  cover:
+  - It starts the bounds at `FLT_MAX` and `-FLT_MAX` (lines 1403 and 1404).
+  - It computes each texture coordinate in double precision (lines 1433 to 1436). The comment above
+    says the result "needs to produce the same result that the light compiler does".
+  - It warns rather than fails on a texture whose size is not a multiple of 16 (`Con_Warning
+    ("Texture %s (%d x %d) is not 16 aligned\n", ...)`, line 704).
+  - It limits a BSP29 map to 32767 leaves (`Host_Error ("Mod_LoadLeafs: %i leafs exceeds limit of
+    32767.", count);`, line 1884).
+
   P1-45 lists every such difference.
 - DarkPlaces `model_brush.c`, lines 2739 and 2740, fails on lightmap size rather than extent:
   `if (ssize > 256 || tsize > 256)` then `Host_Error("Bad surface extents");`, where

@@ -5,10 +5,10 @@ How the foundations run a second QuakeC game, QuakeWorld first (L-93) and Hexen 
 
 ## Prior art
 
-id's own code keeps the games apart by copying: `QW/server/` is WinQuake's server forked, with
-its own `progdefs.h`, `pr_cmds.c` and `sv_phys.c`. ericw-tools' qbsp
-does the opposite for maps: one pipeline over a game definition (`gamedef_t`), which
-`docs/design/extended-qbsp.md` follows with a `Game` that has Quake as its only value so far.
+id's own code keeps the games apart by copying: `QW/server/` is WinQuake's server forked, with its
+own `progdefs.h`, `pr_cmds.c` and `sv_phys.c`. ericw-tools' qbsp does the opposite for maps: one
+pipeline over a game definition (`gamedef_t`). `docs/design/extended-qbsp.md` follows that pipeline,
+with a `Game` that has Quake as its only value so far.
 
 The model here is ericw-tools': one implementation per layer, and a game definition that says
 what each game does differently. Copying id's fork would duplicate the VM, the edicts and the

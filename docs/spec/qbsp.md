@@ -4,12 +4,20 @@ Prefix: `QBSP` (registered in [`README.md`](README.md)). IDs follow the rules th
 never renumbered, never reused, withdrawn rather than deleted.
 
 Describes what id's map compiler does between reading a `.map` and writing a BSP29 file:
-loading brushes and their contents, expanding them for the clipping hulls, CSG, building the
-BSP tree, portals, filling the outside and finding leaks, merging faces, fixing T-junctions,
-and writing the BSP, the clipping hulls, the portal file and the leak file. Reading the `.map`
-itself, the texture axes and the textures lump are [MAP-1 to MAP-7](map.md); the BSP file's
-layout is [BSP-1 to BSP-17](bsp.md). This spec is the contract for our map compiler (P6-02,
-P6-03), whose tests will cite it, and for the qbsp differential (P6-07).
+
+- loading brushes and their contents;
+- expanding them for the clipping hulls;
+- CSG;
+- building the BSP tree;
+- portals;
+- filling the outside and finding leaks;
+- merging faces;
+- fixing T-junctions;
+- writing the BSP, the clipping hulls, the portal file and the leak file.
+
+Reading the `.map` itself, the texture axes and the textures lump are [MAP-1 to MAP-7](map.md); the
+BSP file's layout is [BSP-1 to BSP-17](bsp.md). This spec is the contract for our map compiler
+(P6-02, P6-03), whose tests will cite it, and for the qbsp differential (P6-07).
 
 `qbsp` is in `qutils/` of id-Software/Quake-Tools, which is not a portable upstream until the
 license review rules on it ([`../porting.md`](../porting.md#upstreams), P4-22). It may be read
@@ -41,27 +49,29 @@ precision unless a statement says otherwise.
   file first, and the two hull files unless `-usehulls` is given too.
 - **QBSP-1.3** `-onlyents` reads the map and replaces only the entity lump of the existing
   BSP (`UpdateEntLump`, MAP-6); nothing else is compiled.
-- **QBSP-1.4** Without `-hullnum`, `-usehulls` or `-noclip`, the hulls are built one after
-  the other: hull 1, then hull 2, then hull 0, the drawing hull. Before hull 2 and before hull 0
-  the counts of models, planes and clip nodes written so far are reset to 0, so each hull
-  numbers its models and its output planes from 0; the brush plane table (QBSP-2) is not
-  reset. `-hullnum <n>` builds only hull `n` and exits. `-usehulls` and `-noclip` build only
-  hull 0.
+- **QBSP-1.4** Without `-hullnum`, `-usehulls` or `-noclip`, the hulls are built one after the
+  other: hull 1, then hull 2, then hull 0, the drawing hull. Before hull 2 and before hull 0 the
+  counts of models, planes and clip nodes written so far are reset to 0. So each hull numbers its
+  models and its output planes from 0. The brush plane table (QBSP-2) is not reset. `-hullnum <n>`
+  builds only hull `n` and exits. `-usehulls` and `-noclip` build only hull 0.
 - **QBSP-1.5** Each hull processes the entities in file order. An entity with no brushes is
   skipped. Every other entity but the world gets the key `model` set to `*<n>`, `n` the number
   of models written so far in this hull (MAP-6.2).
-- **QBSP-1.6** An entity with brushes none of which is loaded in a hull, because each is left
-  out (QBSP-4.1, QBSP-4.2) or has no face (QBSP-4.3), stops the run with
-  `Entity with no valid brushes`: a brush entity made only of `clip` brushes fails in hull 0,
-  and a world made only of water in hull 1.
+- **QBSP-1.6** An entity with brushes may have none of them loaded in a hull, because each is left
+  out (QBSP-4.1, QBSP-4.2) or has no face (QBSP-4.3). It stops the run with `Entity with no valid
+  brushes`. So a brush entity made only of `clip` brushes fails in hull 0, and a world made only of
+  water in hull 1.
 - **QBSP-1.7** For each entity a hull runs, in order: load its brushes (QBSP-4, with QBSP-5 for
   hulls 1 and 2), CSG (QBSP-6), and a BSP tree (QBSP-7).
-  - **Hull 0:** the world's tree is built with the mid-split choice and every other entity's
-    with the full heuristic (QBSP-7.3). For the world, unless `-nofill`, it is portalized
-    (QBSP-8) and filled (QBSP-9); when the fill succeeds the remaining faces are gathered again
-    (QBSP-9.6), merged (QBSP-10), built into a new tree with the full heuristic, portalized
-    again, the portal file written (QBSP-12), and T-junctions fixed (QBSP-11). The tree's planes,
-    edges and faces, then nodes and leaves are written (QBSP-13).
+  - **Hull 0:** the world's tree is built with the mid-split choice and every other entity's with
+    the full heuristic (QBSP-7.3). For the world, unless `-nofill`, it is portalized (QBSP-8) and
+    filled (QBSP-9). When the fill succeeds:
+    - The remaining faces are gathered again (QBSP-9.6) and merged (QBSP-10).
+    - They are built into a new tree with the full heuristic, which is portalized again.
+    - The portal file is written (QBSP-12).
+    - T-junctions are fixed (QBSP-11).
+
+    The tree's planes, edges and faces, then nodes and leaves are written (QBSP-13).
   - **Hulls 1 and 2:** the tree is built with the mid-split choice. For the world, unless
     `-nofill`, it is portalized and filled; when the fill succeeds the faces are gathered again
     and built into a new tree with the full heuristic, with no merging. The tree's planes and
@@ -127,22 +137,22 @@ and is cut by other planes.
 
 ### Behaviour
 
-- **QBSP-3.1** A plane's base winding is a square of side 16384 centred on the point
-  `normal * dist`: its up vector is +z for a plane whose normal's largest absolute component is
-  x or y, else +x, made perpendicular to the normal; the corners are
-  `org - right + up`, `org + right + up`, `org + right - up`, `org - right - up`, with
-  `right = up x normal` and both scaled to 8192.
+- **QBSP-3.1** A plane's base winding is a square of side 16384 centred on the point `normal *
+  dist`. Its up vector is +z for a plane whose normal's largest absolute component is x or y, else
+  +x, made perpendicular to the normal. The corners are `org - right + up`, `org + right + up`,
+  `org + right - up`, `org - right - up`, with `right = up x normal` and both scaled to 8192.
 - **QBSP-3.2** Each point is classed against a cutting plane by `d = dot(p, normal) - dist`:
   in front when `d > ON_EPSILON`, behind when `d < -ON_EPSILON`, else on the plane.
-- **QBSP-3.3** Clipping keeps the front: a winding with no point in front is removed; one with
-  no point behind is kept unchanged; a winding with every point on the plane is kept only when
-  the clip keeps on-plane windings. Otherwise the points on the plane are kept, the points in
-  front are kept, and where an edge crosses from front to back or back to front a point is
-  added at `p1 + (d1 / (d1 - d2)) * (p2 - p1)`, except that a coordinate whose plane normal
-  component is exactly 1 or -1 is set to `dist` or `-dist`.
-- **QBSP-3.4** Dividing gives both sides: a winding with no point in front is all back, an
-  all-on-plane winding included; one with no point behind is all front; otherwise each side
-  gets its points, the on-plane points and the crossing points of QBSP-3.3.
+- **QBSP-3.3** Clipping keeps the front: a winding with no point in front is removed; one with no
+  point behind is kept unchanged; a winding with every point on the plane is kept only when the clip
+  keeps on-plane windings. Otherwise the points on the plane are kept and the points in front are
+  kept. Where an edge crosses from front to back or back to front, a point is added at `p1 + (d1 /
+  (d1 - d2)) * (p2 - p1)`. The exception is a coordinate whose plane normal component is exactly 1
+  or -1, which is set to `dist` or `-dist`.
+- **QBSP-3.4** Dividing gives both sides:
+  - A winding with no point in front is all back, an all-on-plane winding included.
+  - One with no point behind is all front.
+  - Otherwise each side gets its points, the on-plane points and the crossing points of QBSP-3.3.
 - **QBSP-3.5** A face split this way with more than `MAXEDGES` points on a side stops the run
   with `SplitFace: numpoints > MAXEDGES`; a winding needing more than `MAX_POINTS_ON_WINDING`
   points stops it with `NewWinding: <n> points`.
@@ -182,25 +192,28 @@ and is cut by other planes.
 - **QBSP-4.4** Each coordinate of a polygon's points within `ZERO_EPSILON` of a whole number
   is set to that whole number. The brush's bounds are the smallest and largest coordinates of
   its points.
-- **QBSP-4.5** Each face is checked, and the run stops with the first fault: fewer than 3
-  points (`CheckFace: <n> points`); a coordinate beyond `BOGUS_RANGE`
-  (`CheckFace: BUGUS_RANGE: <value>`, misspelt as in the source); a point more than
-  `ON_EPSILON` off the plane (`CheckFace: point off plane`); an edge shorter than `ON_EPSILON`
-  (`CheckFace: degenerate edge`); another point more than `ON_EPSILON` beyond the line of
-  an edge, on the side `cross(facenormal, edge)` points to (`CheckFace: non-convex`). The checks
-  run point by point in that order. A polygon of zero area with no such fault passes.
+- **QBSP-4.5** Each face is checked, and the run stops with the first fault:
+  - fewer than 3 points (`CheckFace: <n> points`);
+  - a coordinate beyond `BOGUS_RANGE` (`CheckFace: BUGUS_RANGE: <value>`, misspelt as in the
+    source);
+  - a point more than `ON_EPSILON` off the plane (`CheckFace: point off plane`);
+  - an edge shorter than `ON_EPSILON` (`CheckFace: degenerate edge`);
+  - another point more than `ON_EPSILON` beyond the line of an edge, on the side `cross(facenormal,
+    edge)` points to (`CheckFace: non-convex`).
+
+  The checks run point by point in that order. A polygon of zero area with no such fault passes.
 - **QBSP-4.6** **Withdrawn** 2026-11-12: it gave the liquids in file order and the solids in
   reverse file order, which is backwards; replaced by QBSP-4.9.
 - **QBSP-4.7** In hulls 1 and 2 every face takes texinfo 0.
 - **QBSP-4.8** Two faces of a brush on the same plane facing the same way clip each other away
   (QBSP-4.3), so neither is kept.
-- **QBSP-4.9** An entity's brushes are ordered for CSG with the water, slime, lava and sky
-  brushes first, in reverse file order, then the solid brushes in file order. `ParseBrush`
-  puts each brush at the head of the entity's list (`MAP.C`, `b->next = mapent->brushes;`), so
-  `Brush_LoadEntity` reads them last first and, putting each at the head of `water` or
-  `other`, leaves both lists in file order; it then moves the water list onto the head of
-  `other` one brush at a time (`// add all of the water textures at the start`), which reverses
-  it. The entity's bounds are the union of its brushes' bounds.
+- **QBSP-4.9** An entity's brushes are ordered for CSG with the water, slime, lava and sky brushes
+  first, in reverse file order, then the solid brushes in file order. `ParseBrush` puts each brush
+  at the head of the entity's list (`MAP.C`, `b->next = mapent->brushes;`), so `Brush_LoadEntity`
+  reads them last first. It puts each at the head of `water` or `other`, which leaves both lists in
+  file order. It then moves the water list onto the head of `other` one brush at a time (`// add all
+  of the water textures at the start`), which reverses it. The entity's bounds are the union of its
+  brushes' bounds.
 
 ### Constants
 
@@ -244,29 +257,35 @@ point moving through the hull stops where the box would.
 - **QBSP-5.3** The six axial planes of the brush's bounds grown by the box are added, each only
   when no face already has the same normal (compared with `EQUAL_EPSILON` per component) and a
   distance within `ON_EPSILON`.
-- **QBSP-5.4** For each edge of each face polygon, with direction `e`, for each axis `a` and each
-  of the four corners of the box's cross-section in the other two axes, the plane with normal
-  `unit(a) x e` through the edge's first point moved to that corner is a bevel candidate, when
-  that normal's length is within `ANGLEEPSILON` of 1. A candidate is added, flipped if needed
-  so every corner of the box placed at every vertex of the brush is behind it or on it, only when
-  all those corners are on one side of it (within `ON_EPSILON`) and no face has the same plane
-  facing either way. An edge is considered once.
+- **QBSP-5.4** Bevel candidates come from each edge of each face polygon, with direction `e`. For
+  each axis `a`, and each of the four corners of the box's cross-section in the other two axes, the
+  candidate is the plane with normal `unit(a) x e` through the edge's first point moved to that
+  corner. It is one only when that normal's length is within `ANGLEEPSILON` of 1. A candidate is
+  added only when both of these hold:
+  - All the corners of the box placed at every vertex of the brush are on one side of it (within
+    `ON_EPSILON`).
+  - No face has the same plane facing either way.
+
+  It is flipped if needed so every one of those corners is behind it or on it. An edge is considered
+  once.
 - **QBSP-5.5** The grown brush's faces are then built again as in QBSP-4.3 to QBSP-4.5.
 - **QBSP-5.6** More than `MAX_HULL_POINTS` distinct vertices, `MAX_HULL_EDGES` distinct
   edges or `MAX_FACES` planes in one brush stops the run (`MAX_HULL_POINTS`, `MAX_HULL_EDGES`,
   `AddBrushPlane: numbrushfaces == MAX_FACES`).
-- **QBSP-5.7** qbsp's `AddHullPoint` (`BRUSH.C`) stores a new point and its eight corners
-  before it tests the limit: `VectorCopy (p, hull_points[num_hull_points]);`, then
-  `c = hull_corners[i*8];` and the eight corners, and only then
-  `if (num_hull_points == MAX_HULL_POINTS) Error ("MAX_HULL_POINTS");`. The 33rd distinct point
-  of a brush is written past `hull_points[MAX_HULL_POINTS]` and its corners past
-  `hull_corners[MAX_HULL_POINTS*8]`, into whatever the compiler placed after them, which is
-  undefined: on LibreQuake's `end.map` the oracle's build stops on Linux with
-  `numtexinfo == MAX_MAP_TEXINFO` (Differential run 43597129460) though the map has 1024
-  texinfos, which qbsp itself prints, and faults on macOS, where AddressSanitizer reports the
-  fault in `AddHullPoint` called from `ExpandBrush`, `LoadBrush` and `Brush_LoadEntity`. This spec
-  fixes the answer as QBSP-5.6's: the run stops with `MAX_HULL_POINTS`. The map differential
-  takes any stop of id's qbsp as alike when ours is this one.
+- **QBSP-5.7** qbsp's `AddHullPoint` (`BRUSH.C`) stores a new point and its eight corners before it
+  tests the limit: `VectorCopy (p, hull_points[num_hull_points]);`, then `c = hull_corners[i*8];`
+  and the eight corners, and only then `if (num_hull_points == MAX_HULL_POINTS) Error
+  ("MAX_HULL_POINTS");`. The 33rd distinct point of a brush is written past
+  `hull_points[MAX_HULL_POINTS]` and its corners past `hull_corners[MAX_HULL_POINTS*8]`, into
+  whatever the compiler placed after them, which is undefined. On LibreQuake's `end.map` the
+  oracle's build does this:
+  - On Linux it stops with `numtexinfo == MAX_MAP_TEXINFO` (Differential run 43597129460) though the
+    map has 1024 texinfos, which qbsp itself prints.
+  - On macOS it faults. AddressSanitizer reports the fault in `AddHullPoint` called from
+    `ExpandBrush`, `LoadBrush` and `Brush_LoadEntity`.
+
+  This spec fixes the answer as QBSP-5.6's: the run stops with `MAX_HULL_POINTS`. The map
+  differential takes any stop of id's qbsp as alike when ours is this one.
 
 ### Constants
 
@@ -295,11 +314,11 @@ another brush.
 
 ### Behaviour
 
-- **QBSP-6.1** Each brush `b1`, in the order of QBSP-4.9, starts with copies of its faces, each
-  with contents `CONTENTS_EMPTY` on its front and the brush's contents behind. Each other brush
-  `b2` whose bounds overlap `b1`'s (a gap on an axis, `b1.mins > b2.maxs` or
-  `b1.maxs < b2.mins`, means no overlap; touching bounds overlap) cuts them by each of its
-  faces' planes in turn: the parts behind all of `b2`'s planes are inside `b2`, the rest outside.
+- **QBSP-6.1** Each brush `b1`, in the order of QBSP-4.9, starts with copies of its faces, each with
+  contents `CONTENTS_EMPTY` on its front and the brush's contents behind. Each other brush `b2`
+  whose bounds overlap `b1`'s cuts them by each of its faces' planes in turn. A gap on an axis,
+  `b1.mins > b2.maxs` or `b1.maxs < b2.mins`, means no overlap, and touching bounds overlap. The
+  parts behind all of `b2`'s planes are inside `b2`, the rest outside.
 - **QBSP-6.2** **Withdrawn** 2026-11-12: its rule is right, but it concluded that among solid
   brushes the one earlier in the file keeps a shared face, from QBSP-4.6's wrong order;
   replaced by QBSP-6.7.
@@ -337,10 +356,13 @@ another brush.
   axial surfaces, the one with the least `value`, ties going to the later in the list; with no
   axial surface it takes the first surface.
 - **QBSP-7.4** The splitting surface's faces become the node's faces, each first subdivided
-  (QBSP-7.8). Each surface of the node is divided by the splitter's plane: a surface on the same
-  plane goes to the front with its faces of side 0 and to the back with its faces of side 1,
-  both marked as having split; a surface on a parallel plane with the same normal goes wholly
-  front when its distance is greater, else back; any other is split face by face (QBSP-3.4).
+  (QBSP-7.8). Each surface of the node is divided by the splitter's plane:
+  - A surface on the same plane goes to the front with its faces of side 0 and to the back with its
+    faces of side 1, both marked as having split.
+  - A surface on a parallel plane with the same normal goes wholly front when its distance is
+    greater, else back.
+  - Any other is split face by face (QBSP-3.4).
+
   Normals are compared with `EQUAL_EPSILON` per component, distances exactly.
 - **QBSP-7.5** A non-axial splitter leaves both children with the parent's bounds; an axial one
   sets the front child's minimum and the back child's maximum on its axis to the plane's
@@ -351,11 +373,11 @@ another brush.
   `LinkConvexFaces: bad contents number`.
 - **QBSP-7.7** A leaf's marked faces are the node faces (QBSP-7.4) from which the fragments in
   it came.
-- **QBSP-7.8** A face whose texinfo does not have `TEX_SPECIAL` is cut while its extent along
-  either texture axis, `max - min` of `dot(point, vecs[axis])` over its points, is greater than
-  `subdivide_size`: it is split by the plane with that axis's normal at
-  `(min + subdivide_size - 16) / length(vecs[axis])`, s before t. A split leaving one side empty
-  stops the run with `SubdivideFace: didn't split the polygon`.
+- **QBSP-7.8** A face whose texinfo does not have `TEX_SPECIAL` is cut while its extent along either
+  texture axis is greater than `subdivide_size`. The extent is `max - min` of `dot(point,
+  vecs[axis])` over its points. The face is split by the plane with that axis's normal at `(min +
+  subdivide_size - 16) / length(vecs[axis])`, s before t. A split leaving one side empty stops the
+  run with `SubdivideFace: didn't split the polygon`.
 - **QBSP-7.9** The full heuristic walks the surfaces in list order, keeping a best split count
   `k` (from 99999) and a best `value` (from 9e30). For each it counts `k'`, the faces of the
   other surfaces its plane splits (a face with points more than `ON_EPSILON` on both sides).
@@ -382,10 +404,10 @@ another brush.
 - **QBSP-8.1** Six portals bound the head node, on the axial planes of the entity's bounds grown
   by `SIDESPACE`, each clipped by the other five, joining the head node to the outside node,
   whose contents are solid.
-- **QBSP-8.2** At each node a new portal on the node's plane is its base winding clipped by the
-  plane of every portal of the node, each facing into the node (keeping on-plane windings,
-  QBSP-3.3); it joins the front child to the back child. When it is clipped away the run prints
-  `WARNING: CutNodePortals_r:new portal was clipped away` and makes no portal.
+- **QBSP-8.2** At each node a new portal is made on the node's plane. It is the plane's base winding
+  clipped by the plane of every portal of the node, each facing into the node (keeping on-plane
+  windings, QBSP-3.3). It joins the front child to the back child. When it is clipped away the run
+  prints `WARNING: CutNodePortals_r:new portal was clipped away` and makes no portal.
 - **QBSP-8.3** Each portal of the node is divided by the node's plane (QBSP-3.4), and each part
   joins the child on its side to the node at the portal's other end.
 - **QBSP-8.4** When the recursion ends every leaf holds the portals to the leaves it touches, and
@@ -411,23 +433,26 @@ another brush.
   outside faces included.
 - **QBSP-9.4** Without a leak every leaf visited is made solid, and every face a solid leaf
   marks (QBSP-7.7) is emptied, so faces seen only from outside are removed.
-- **QBSP-9.5** In hull 0, once there is an occupant, the leak file `<base>.pts` is opened
-  before the search and closed after it, and nothing is written to it: the trail would be
-  written by `MarkLeakTrail`, which runs only while `backdraw` is greater than 0, and
-  `backdraw` is a zeroed global that nothing sets. So a leak leaves an empty `.pts` file, and a
-  sealed map one too; a map with no occupant (QBSP-9.2) leaves none.
+- **QBSP-9.5** In hull 0, once there is an occupant, the leak file `<base>.pts` is opened before the
+  search and closed after it, and nothing is written to it. The trail would be written by
+  `MarkLeakTrail`, which runs only while `backdraw` is greater than 0. `backdraw` is a zeroed global
+  that nothing sets. So a leak leaves an empty `.pts` file, and a sealed map one too; a map with no
+  occupant (QBSP-9.2) leaves none.
 - **QBSP-9.6** After a fill the remaining faces of every node are gathered by plane into
   surfaces again (QBSP-6.6), dropping the emptied ones.
 - **QBSP-9.7** With `-verbose`, a leak prints `reached occupant at: (x, y, z)` with the origin of
   entity 0, the world, not of the occupant reached: `hit_occupied` is a zeroed global that
   nothing sets.
-- **QBSP-9.8** QuakeC Studio's compiler also gives a leak's trail, which id's does not
-  (QBSP-9.5 leaves its leak file empty, and that file stays as id writes it): the origin of the
-  entity the search reached, then the middle of each portal on the way from its leaf to the
-  outside node that crosses the fewest portals, not passing solid or sky leaves, the last the
-  portal onto the outside node; of ways equally short, the one whose portals come first in each
-  leaf's list. A map that does not leak has none. Its points are the mean of each portal winding's
-  points, so the line through them crosses each portal.
+- **QBSP-9.8** QuakeC Studio's compiler also gives a leak's trail, which id's does not (QBSP-9.5
+  leaves its leak file empty, and that file stays as id writes it). The trail is:
+  - the origin of the entity the search reached;
+  - then the middle of each portal on the way from its leaf to the outside node, the last the portal
+    onto the outside node.
+
+  The way is the one that crosses the fewest portals, not passing solid or sky leaves. Of ways
+  equally short, it is the one whose portals come first in each leaf's list. A map that does not
+  leak has none. Its points are the mean of each portal winding's points, so the line through them
+  crosses each portal.
 
 ## QBSP-10 Merging faces
 
@@ -435,11 +460,15 @@ another brush.
 
 ### Behaviour
 
-- **QBSP-10.1** Two faces merge when they have the same side, texinfo and both contents, share
-  an edge with its ends equal within `EQUAL_EPSILON` per coordinate and running the other way,
-  and the polygon of both is convex at the two ends of that edge, each end's turn within
-  `CONTINUOUS_EPSILON`; an end where the edges meet in a straight line is dropped. The merge
-  needs at most `MAXEDGES` points in total.
+- **QBSP-10.1** Two faces merge when all of these hold:
+  - They have the same side, texinfo and both contents.
+  - They share an edge with its ends equal within `EQUAL_EPSILON` per coordinate and running the
+    other way.
+  - The polygon of both is convex at the two ends of that edge, each end's turn within
+    `CONTINUOUS_EPSILON`.
+
+  An end where the edges meet in a straight line is dropped. The merge needs at most `MAXEDGES`
+  points in total.
 - **QBSP-10.2** A face added to a plane's list is tried against each face in it in turn; on the
   first merge the merged face is added again in its place, so merging repeats until nothing more
   merges.
@@ -462,15 +491,15 @@ to the neighbour's edge.
 
 ### Behaviour
 
-- **QBSP-11.1** Unless `-notjunc`, every edge of every node face of the world's final tree is
-  put on its line, the lines found by direction (made canonical: the first non-zero component,
-  beyond `EQUAL_EPSILON`, positive) and by the point of the line nearest the origin, both within
-  `EQUAL_EPSILON`; each line keeps the distances along it of its edges' ends, ends within
+- **QBSP-11.1** Unless `-notjunc`, every edge of every node face of the world's final tree is put on
+  its line. The lines are found by direction (made canonical: the first non-zero component, beyond
+  `EQUAL_EPSILON`, positive) and by the point of the line nearest the origin, both within
+  `EQUAL_EPSILON`. Each line keeps the distances along it of its edges' ends, ends within
   `T_EPSILON` of each other being one.
 - **QBSP-11.2** Each face edge gets every point of its line strictly between its ends, more than
   `T_EPSILON` from both, inserted in order.
 - **QBSP-11.3** A face left with more than `MAXPOINTS` points is cut into faces of at most
-  `MAXPOINTS` points along runs of collinear points; the pieces stay linked to the face they came
+  `MAXPOINTS` points along runs of collinear points. The pieces stay linked to the face they came
   from, so a leaf marking it marks them all (QBSP-13.4).
 - **QBSP-11.4** More than `MAXWEDGES` lines or `MAXWVERTS` points stops the run
   (`FindEdge: numwedges == MAXWEDGES`, `AddVert: numwverts == MAXWVERTS`).
@@ -493,10 +522,11 @@ to the neighbour's edge.
 
 - **QBSP-12.1** Leaves are numbered in tree order, front child first, skipping solid leaves,
   which get -1: these are the vis leaves.
-- **QBSP-12.2** The file is the text `PRT1`, the number of vis leaves and the number of portals,
-  each on its own line, then one line per portal between two leaves of the same contents,
-  written once from its front leaf: the point count, the two leaf numbers, and each point as
-  `(x y z )`.
+- **QBSP-12.2** The file is text:
+  - the line `PRT1`;
+  - the number of vis leaves and the number of portals, each on its own line;
+  - one line per portal between two leaves of the same contents, written once from its front leaf:
+    the point count, the two leaf numbers, and each point as `(x y z )`.
 - **QBSP-12.3** The leaf numbers are front then back, unless the portal's winding faces away from
   its plane (the dot product of its plane's normal and the winding's own is less than 0.99), when
   they are back then front.
@@ -518,38 +548,43 @@ to the neighbour's edge.
   the first edge written are number 1.
 - **QBSP-13.2** Each model's planes are written in tree order, front first, each stored plane
   (QBSP-2) once per model, as BSP-3 describes.
-- **QBSP-13.3** A point's coordinates within 0.001 of a whole number are set to it. The point
-  is then the vertex already written in the same model within `POINT_EPSILON` per coordinate,
-  among those in its hash bucket, or a new vertex. The bucket is
-  `0.004 * (x + 8000) * 64 + 0.004 * (y + 8000)` converted to an unsigned integer, at most 4095;
-  two points within `POINT_EPSILON` in different buckets are two vertices. An edge from `v1` to
-  `v2` is the reverse of an edge already written from `v2` to `v1` in the same model, used by one
-  face only so far, whose face has the same front contents, and is written as `-n`; otherwise it
-  is a new edge.
-- **QBSP-13.4** Faces are written node by node in tree order, each node's own faces first; each
-  face is one BSP face with its node's plane, its side, its texinfo, its edges as surfedges in
-  order, no light styles (all 255) and light offset -1. Faces are not grown into larger regions
-  (that code is compiled out).
-- **QBSP-13.5** Nodes are written in tree order, front child first. A child that is a solid leaf
-  is written as -1, leaf 0; any other leaf is written as a leaf, its contents, bounds,
-  visibility offset -1 and marksurfaces (each marked face and the faces T-junction fixing cut from
-  it), and named as `-(n + 1)`. Node and leaf bounds are the tree's float bounds converted to the
-  file's 16-bit integers by C's conversion, toward zero. Each model's `visleafs` is the number of
-  leaves it wrote, and its bounds, floats, are its head node's bounds shrunk by `SIDESPACE + 1`,
-  that is the entity's bounds shrunk by 1 on every side. A model whose head node is a leaf
-  writes that leaf and no node.
+- **QBSP-13.3** A point's coordinates within 0.001 of a whole number are set to it. The point is
+  then the vertex already written in the same model within `POINT_EPSILON` per coordinate, among
+  those in its hash bucket, or a new vertex. The bucket is `0.004 * (x + 8000) * 64 + 0.004 * (y +
+  8000)` converted to an unsigned integer, at most 4095; two points within `POINT_EPSILON` in
+  different buckets are two vertices. An edge from `v1` to `v2` is written as `-n` when it is the
+  reverse of an edge already written from `v2` to `v1` in the same model. That edge must be used by
+  one face only so far, whose face has the same front contents. Otherwise it is a new edge.
+- **QBSP-13.4** Faces are written node by node in tree order, each node's own faces first. Each face
+  is one BSP face with these:
+  - its node's plane, its side and its texinfo;
+  - its edges as surfedges in order;
+  - no light styles (all 255) and light offset -1.
+
+  Faces are not grown into larger regions (that code is compiled out).
+- **QBSP-13.5** Nodes are written in tree order, front child first. A child that is a solid leaf is
+  written as -1, leaf 0. Any other leaf is written as a leaf and named as `-(n + 1)`. It has its
+  contents, bounds, visibility offset -1 and marksurfaces (each marked face and the faces T-junction
+  fixing cut from it). Node and leaf bounds are the tree's float bounds converted to the file's
+  16-bit integers by C's conversion, toward zero. Each model's `visleafs` is the number of leaves it
+  wrote, and its bounds, floats, are its head node's bounds shrunk by `SIDESPACE + 1`, that is the
+  entity's bounds shrunk by 1 on every side. A model whose head node is a leaf writes that leaf and
+  no node.
 - **QBSP-13.6** A clipping hull's nodes are written in tree order, front first; a leaf child is
   written as its contents. The model's head clip node for that hull is set.
-- **QBSP-13.7** Hulls 1 and 2 are passed to the hull 0 pass as text files: the number of models,
-  each model's head clip node, a blank line, the number of clip nodes, then one line per clip
-  node, `<n> : <nx> <ny> <nz> <dist> : <child0> <child1>`, the numbers with `%f`.
-- **QBSP-13.8** Reading a hull file back, its clip nodes are appended after those already
-  written, their node children and each model's head clip node offset by the number before
-  them, and each plane is the first
-  output plane exactly equal in type, distance and normal, or a new one; its type is found from
-  the normal read back. So each clip node's plane has passed through `%f`, rounded to six
-  decimal places. A hull file whose model count differs from hull 0's stops the run with
-  `ReadClipHull: hull had <n> models, base had <m>`.
+- **QBSP-13.7** Hulls 1 and 2 are passed to the hull 0 pass as text files, the numbers with `%f`.
+  Each holds in order:
+  - the number of models;
+  - each model's head clip node;
+  - a blank line;
+  - the number of clip nodes;
+  - one line per clip node, `<n> : <nx> <ny> <nz> <dist> : <child0> <child1>`.
+- **QBSP-13.8** When a hull file is read back, its clip nodes are appended after those already
+  written. Their node children and each model's head clip node are offset by the number before them.
+  Each plane is the first output plane exactly equal in type, distance and normal, or a new one. Its
+  type is found from the normal read back. So each clip node's plane has passed through `%f`,
+  rounded to six decimal places. A hull file whose model count differs from hull 0's stops the run
+  with `ReadClipHull: hull had <n> models, base had <m>`.
 - **QBSP-13.9** id's qbsp writes only BSP29 (`BSPVERSION` 29, BSP-1.2). It has no BSP2 output;
   when a map needs more than BSP29's fields hold (BSP-16.2), a BSP2 file (BSP-17) is the
   choice of a later compiler, and ours (P6-02) decides it.
@@ -599,10 +634,10 @@ ericw-tools only where a map made in TrenchBroom relies on it (Justin, 2026-11-1
   solid. Replaced by QBSP-15.24.
 - **QBSP-14.9** **Withdrawn** 2026-11-13: it promised id's output for a map both dialects compile;
   the extended dialect now builds ericw-tools' tree. Replaced by QBSP-14.10.
-- **QBSP-14.10** The extended dialect compiles a map as ericw-tools' qbsp compiles it for
-  Quake (QBSP-15), from `qs-map`'s `MapFile` (MAP-1 to MAP-7, the Valve 220 form included) with
-  its external map instances expanded (QBSP-14.7), sharing none of the id dialect's pipeline;
-  its WAD path is the world's `_wad`, or `wad` when that is missing or empty (MAP-6.3).
+- **QBSP-14.10** The extended dialect compiles a map as ericw-tools' qbsp compiles it for Quake
+  (QBSP-15), sharing none of the id dialect's pipeline. It starts from `qs-map`'s `MapFile` (MAP-1
+  to MAP-7, the Valve 220 form included) with its external map instances expanded (QBSP-14.7). Its
+  WAD path is the world's `_wad`, or `wad` when that is missing or empty (MAP-6.3).
 
 ## QBSP-15 The extended dialect from ericw-tools
 
@@ -618,17 +653,18 @@ point on a plane (`mathlib.hh`).
 
 ### Behaviour
 
-- **QBSP-15.1** A plane is normalized as `qbsp_plane_t::normalize` does: a normal with a
-  component exactly 1.0 or -1.0 is that axis alone, "`plane.normal[(i + 1) % 3] = 0;
-  plane.normal[(i + 2) % 3] = 0;`", its type `PLANE_X`, `PLANE_Y` or `PLANE_Z`; any other
-  normal's type is `PLANE_ANYX` when "`ax >= ay && ax >= az`", else `PLANE_ANYY` when "`ay >= ax
-  && ay >= az`", else `PLANE_ANYZ`. Asked to flip, a plane is turned to face its axis's positive
-  side and says it was.
+- **QBSP-15.1** A plane is normalized as `qbsp_plane_t::normalize` does:
+  - A normal with a component exactly 1.0 or -1.0 is that axis alone, "`plane.normal[(i + 1) % 3] =
+    0; plane.normal[(i + 2) % 3] = 0;`", its type `PLANE_X`, `PLANE_Y` or `PLANE_Z`.
+  - Any other normal's type is `PLANE_ANYX` when "`ax >= ay && ax >= az`", else `PLANE_ANYY` when
+    "`ay >= ax && ay >= az`", else `PLANE_ANYZ`.
+
+  Asked to flip, a plane is turned to face its axis's positive side and says it was.
 - **QBSP-15.2** The plane table (`mapdata_t::add_plane`) adds each new plane with its opposite
-  ("`planes.emplace_back(plane); planes.emplace_back(-plane);`"), the one whose normal is not
-  negative along its type's axis first ("`if (positive.get_normal()[static_cast<int32_t>
-  (positive.get_type()) % 3] < 0.0) { std::swap(positive, negative);`"), so plane `n ^ 1` is
-  plane `n`'s opposite, and gives the number of the plane it was asked for.
+  ("`planes.emplace_back(plane); planes.emplace_back(-plane);`"). The one whose normal is not
+  negative along its type's axis is first ("`if (positive.get_normal()[static_cast<int32_t>
+  (positive.get_type()) % 3] < 0.0) { std::swap(positive, negative);`"). So plane `n ^ 1` is plane
+  `n`'s opposite. The table gives the number of the plane it was asked for.
 - **QBSP-15.3** A plane is found in the table (`find_plane_nonfatal`) when a plane of it lies
   within half `NORMAL_EPSILON` of it in each normal component and half `DIST_EPSILON` in
   distance ("`HALF_NORMAL_EPSILON = NORMAL_EPSILON * 0.5`", "`HALF_DIST_EPSILON = DIST_EPSILON *
@@ -639,26 +675,31 @@ point on a plane (`mathlib.hh`).
   fan of triangles from its first point (`area`); its centre is the mean of its points.
 - **QBSP-15.6** **Withdrawn** 2026-11-13: it described `remove_colinear`, which no part of
   the ported pipeline calls.
-- **QBSP-15.7** The winding of a plane (`from_plane`) is a square reaching the world's extent
-  each way from the plane's point nearest the origin: its up vector the z axis, or the x axis
-  when the normal's largest component is z, with the normal's part taken out and normalized;
-  its right vector "`qv::cross(vup, plane.normal)`"; its corners "`org - vright + vup`", "`org +
-  vright + vup`", "`org + vright - vup`", "`org - vright - vup`".
-- **QBSP-15.8** A winding is clipped by a plane (`calc_sides`, `clip`) by each point's side
-  within the epsilon given: with none in front all of it is behind, with none behind all of it in
-  front, and, kept on, one wholly on the plane is in front. A point on the plane goes to both
+- **QBSP-15.7** The winding of a plane (`from_plane`) is a square reaching the world's extent each
+  way from the plane's point nearest the origin:
+  - Its up vector is the z axis, or the x axis when the normal's largest component is z, with the
+    normal's part taken out and normalized.
+  - Its right vector is "`qv::cross(vup, plane.normal)`".
+  - Its corners are "`org - vright + vup`", "`org + vright + vup`", "`org + vright - vup`", "`org -
+    vright - vup`".
+- **QBSP-15.8** A winding is clipped by a plane (`calc_sides`, `clip`) by each point's side within
+  the epsilon given. With none in front all of it is behind. With none behind all of it is in front.
+  One wholly on the plane is in front when such windings are kept. A point on the plane goes to both
   parts; an edge crossing gives both the point where it crosses, "`avoid round off error when
   possible`": a component of an axial normal is the plane's distance, 1 giving `dist` and -1
   `-dist`.
-- **QBSP-15.9** Contents are ericw-tools' `contentflags_t`, a superset for every game: the
-  visible contents solid, sky, detail wall, window, visblocker, aux, lava, slime, water and mist
-  (bits 0 to 9, strongest first), the invisible contents origin, player clip, monster clip, area
-  portal and projectile clip, and flags among them mirror inside, translucent and detail
-  (`bspfile_common.hh`). Detail contents are made as `create_detail_*_contents` makes them: solid
-  "`flags |= (EWT_VISCONTENTS_SOLID | EWT_CFLAG_DETAIL)`"; a wall not solid, a detail wall,
-  detail; a fence not solid, a window, translucent, detail; illusionary not solid, mist,
-  translucent, detail. "Solid" is structural solid: "`(flags & EWT_VISCONTENTS_SOLID) && !(flags
-  & EWT_CFLAG_DETAIL)`"; a leaf "`seals_map`" when solid or sky.
+- **QBSP-15.9** Contents are ericw-tools' `contentflags_t`, a superset for every game
+  (`bspfile_common.hh`):
+  - the visible contents solid, sky, detail wall, window, visblocker, aux, lava, slime, water and
+    mist (bits 0 to 9, strongest first);
+  - the invisible contents origin, player clip, monster clip, area portal and projectile clip;
+  - flags, among them mirror inside, translucent and detail.
+
+  Detail contents are made as `create_detail_*_contents` makes them: solid "`flags |=
+  (EWT_VISCONTENTS_SOLID | EWT_CFLAG_DETAIL)`"; a wall not solid, a detail wall, detail; a fence not
+  solid, a window, translucent, detail; illusionary not solid, mist, translucent, detail. "Solid" is
+  structural solid: "`(flags & EWT_VISCONTENTS_SOLID) && !(flags & EWT_CFLAG_DETAIL)`"; a leaf
+  "`seals_map`" when solid or sky.
 - **QBSP-15.10** Two contents in one place combine (`combine_contents`) as both, but structural
   solid, sky or a visblocker on either takes away both's detail and translucency; a cluster
   (`cluster_contents`) is both, solid only when both are.
@@ -679,16 +720,17 @@ point on a plane (`mathlib.hh`).
   case: `origin` origin; `hint` or `hintskip` empty; `clip` player clip; a name starting `*` lava
   ("`*lava`"), slime ("`*slime`") or else water, detail and translucent while `-transwater`, its
   default, is on; a name starting `sky` sky; anything else solid.
-- **QBSP-15.14** A face's plane is its three points' (`mapface_t::set_planepts`): the normal of
-  "`qv::cross(ab, cb)`" with `ab = p0 - p1` and `cb = p2 - p1`, normalized, a zero vector left
-  as it is (`qv::normalize`), and "`double dist = qv::dot(planepts[1], normal)`"; the plane is
-  added to the table even when "`length >= NORMAL_EPSILON`" fails, and the face is then dropped
-  ("Brush plane with no normal"). A face whose plane is `qv::epsilonEqual` to an earlier face's
-  in the brush is dropped (`ParseBrush`, "Brush with duplicate plane"); one on the opposite
-  plane is kept. Two planes are `epsilonEqual` when both are axial, of one type and with the
-  same normal component on it, and their distances within `DIST_EPSILON`; otherwise when their
-  distances are within `DIST_EPSILON` and each normal component within `NORMAL_EPSILON`
-  (`qbsp.cc`).
+- **QBSP-15.14** A face's plane is its three points' (`mapface_t::set_planepts`):
+  - Its normal is "`qv::cross(ab, cb)`" with `ab = p0 - p1` and `cb = p2 - p1`, normalized, a zero
+    vector left as it is (`qv::normalize`).
+  - Its distance is "`double dist = qv::dot(planepts[1], normal)`".
+
+  The plane is added to the table even when "`length >= NORMAL_EPSILON`" fails, and the face is then
+  dropped ("Brush plane with no normal"). A face whose plane is `qv::epsilonEqual` to an earlier
+  face's in the brush is dropped (`ParseBrush`, "Brush with duplicate plane"); one on the opposite
+  plane is kept. Two planes are `epsilonEqual` when both are axial, of one type and with the same
+  normal component on it, and their distances within `DIST_EPSILON`; otherwise when their distances
+  are within `DIST_EPSILON` and each normal component within `NORMAL_EPSILON` (`qbsp.cc`).
 - **QBSP-15.15** A brush's contents (`Brush_GetContents`) are those of its first face whose
   texture's contents (QBSP-15.13) are not empty, "`contentflags_t::make(EWT_VISCONTENTS_EMPTY)`"
   when none is; a later face of another type ends the search ("the former will be used"). The
@@ -697,40 +739,48 @@ point on a plane (`mathlib.hh`).
   "`EWT_CFLAG_SUPPRESS_CLIPPING_SAME_TYPE`" (`set_clips_same_type(false)`). A
   `func_illusionary_visblocker`'s contents lose every visible contents, detail and translucency
   and become "`EWT_VISCONTENTS_ILLUSIONARY_VISBLOCKER`".
-- **QBSP-15.16** A face's texture (`FindMiptex`, Quake) is the name after its last `/`, found
-  among the map's textures in any case (`Q_strcasecmp`) or added; it is found while the texture
-  definition is read, before the face can be dropped (QBSP-15.14). Its surface flags
-  (`SurfFlagsForEntity`): nodraw for `skip`, `*waterskip`, `*slimeskip`, `*lavaskip`, `bevel` or
-  `null` (`IsSkipName`); hint for `hint` or `hintskip` (`IsHintName`); `TEX_SPECIAL` for a name
-  starting `*` unless the entity's `_litwater`, or else `_splitturb`, is above 0, or one starting
-  `sky` (`IsSpecialName`), each in any case. A face nodraw, hint or hintskip gets the standard
-  axes of its plane with no shift, rotation or scale, "to save on texinfo". The texinfo is found
-  (`FindTexinfo`) by exact comparison or added; its axes are `float`.
+- **QBSP-15.16** A face's texture (`FindMiptex`, Quake) is the name after its last `/`, found among
+  the map's textures in any case (`Q_strcasecmp`) or added; it is found while the texture definition
+  is read, before the face can be dropped (QBSP-15.14). Its surface flags (`SurfFlagsForEntity`) are
+  by its texture's name, in any case:
+  - nodraw for `skip`, `*waterskip`, `*slimeskip`, `*lavaskip`, `bevel` or `null` (`IsSkipName`);
+  - hint for `hint` or `hintskip` (`IsHintName`);
+  - `TEX_SPECIAL` (`IsSpecialName`) for a name starting `sky`, and for one starting `*` unless the
+    entity's `_litwater`, or else `_splitturb`, is above 0.
+
+  A face nodraw, hint or hintskip gets the standard axes of its plane with no shift, rotation or
+  scale, "to save on texinfo". The texinfo is found (`FindTexinfo`) by exact comparison or added;
+  its axes are `float`.
 - **QBSP-15.17** In a brush with a hint face, every face that is not hint is marked hintskip
   (`ParseBrush`: "any face in a hint brush that isn't HINT are treated as \"hintskip\""); when
   every face is hintskip, none is ("which is invalid; ignoring this"). A brush with no face left
   is not kept (`ParseEntity`), nor any brush of an entity whose `_omitbrushes` is nonzero.
-- **QBSP-15.18** A brush's bounds (`CalculateBrushBounds`) are around its sides' polygons: each
-  side's plane's square of the world's extent (QBSP-15.7) clipped to the front of the opposite
-  of each other side's plane but the bevels' with no epsilon (`clip_front(..., 0)`), until
-  nothing is left; a side clipped away keeps the polygon it had.
+- **QBSP-15.18** A brush's bounds (`CalculateBrushBounds`) are around its sides' polygons. Each is
+  its side's plane's square of the world's extent (QBSP-15.7). It is clipped to the front of the
+  opposite of each other side's plane but the bevels' with no epsilon (`clip_front(..., 0)`), until
+  nothing is left. A side clipped away keeps the polygon it had.
 - **QBSP-15.19** The world's extent (`CalculateWorldExtent`) is "`ceil((extents +
-  hull_extents) * 2) + SIDESPACE`", `SIDESPACE` 24: `extents` the largest absolute coordinate of
-  any brush corner, each point where three of a brush's planes meet (`GetIntersection`, none
-  when "`denom == 0.f`") that no plane has more than `NORMAL_EPSILON` in front
-  (`GetBrushExtents`); `hull_extents` the largest absolute coordinate of the hull sizes
-  (QBSP-15.12). It is measured after every map is read and before any brush's bounds.
-- **QBSP-15.20** Each brush gets bevels (`AddBrushBevels`, `QBSP3`): for each axis and each
-  direction, -1 then 1, a side whose normal on the axis "`== dir`" exactly, or a new one at the
-  bounds' maximum or minus minimum with the first side's texture; the side found is swapped into
-  place so the six come first in the order -x, +x, -y, +y, -z, +z. A brush of six sides is done.
-  Otherwise each edge of each side from the seventh on that is at least 0.5 long and, its
-  direction snapped (`qv::Snap`, a component within `NORMAL_EPSILON` of 1 or -1 making it that
-  axis alone), not along an axis, gives for each axis and direction the plane of "`qv::cross(vec,
-  plane.normal)`" through the edge's first point, when that cross product's length is at least
-  `ANGLEEPSILON` (`NORMAL_EPSILON`), no side's plane is `epsilonEqual` to it and every side's
-  polygon has no point more than `-epsilon` (0.0001) in front of it. Bevels are never drawn and
-  never clip the bounds.
+  hull_extents) * 2) + SIDESPACE`", `SIDESPACE` 24: `extents` is the largest absolute coordinate of
+  any brush corner (`GetBrushExtents`). A corner is each point where three of a brush's planes meet
+  (`GetIntersection`, none when "`denom == 0.f`") that no plane has more than `NORMAL_EPSILON` in
+  front. `hull_extents` is the largest absolute coordinate of the hull sizes (QBSP-15.12). It is
+  measured after every map is read and before any brush's bounds.
+- **QBSP-15.20** Each brush gets bevels (`AddBrushBevels`, `QBSP3`). For each axis and each
+  direction, -1 then 1, one is found or made:
+  - a side whose normal on the axis "`== dir`" exactly;
+  - else a new one at the bounds' maximum or minus minimum with the first side's texture.
+
+  The side found is swapped into place so the six come first in the order -x, +x, -y, +y, -z, +z. A
+  brush of six sides is done. Otherwise bevels come from each edge of each side from the seventh on.
+  The edge is at least 0.5 long and, its direction snapped (`qv::Snap`, a component within
+  `NORMAL_EPSILON` of 1 or -1 making it that axis alone), not along an axis. For each axis and
+  direction it gives the plane of "`qv::cross(vec, plane.normal)`" through the edge's first point,
+  when all of these hold:
+  - That cross product's length is at least `ANGLEEPSILON` (`NORMAL_EPSILON`).
+  - No side's plane is `epsilonEqual` to it.
+  - Every side's polygon has no point more than `-epsilon` (0.0001) in front of it.
+
+  Bevels are never drawn and never clip the bounds.
 - **QBSP-15.21** An origin brush (contents origin, QBSP-15.13) is removed from its entity
   (`ProcessMapBrushes`); in an entity that is not the world and has no `origin` yet, its bounds'
   centre becomes the origin and the `origin` key. An entity whose classname starts `rotate_`, in
@@ -741,112 +791,137 @@ point on a plane (`mathlib.hh`).
   again. A brush's chop order is the entity's `_chop_order`, else 1 when `_chop` is 0, else 0;
   the brushes are chopped in the order of chop order then line (`sort_key`).
 - **QBSP-15.22** A map brush becomes a brush for a hull (`LoadBrush`, `QBSP3`) with each of its
-  sides but, in the drawing hull, the bevels ("don't add bevels for the point hull"). For a
-  clipping hull each side not of a `bevel` texture (`no_expand`) has its plane's distance
-  increased by "`qv::dot(corner, plane.normal)`", the corner taking on each axis the hull box's
-  maximum where the normal is positive, its minimum where negative and 0 where 0, and is no
-  longer a bevel. Its polygons (`CreateBrushWindings`) are each side's plane's square clipped to
-  the front of the opposite of each other side's plane but the bevels' within `-epsilon`; a side
-  with a polygon left marks its map face visible, one without unmarks it, and a polygon with a
-  coordinate beyond the world's extent is none. The brush is dropped when its bounds
-  (`update_bounds`, around the sides' polygons) reach the extent on an axis, "brush bounds out
-  of range", or lie wholly beyond it, "no visible sides on brush". A brush of a Hipnotic
-  rotating entity with an origin not 0 0 0 gets the bounds `-delta` to `delta` on every axis,
-  `delta` the largest absolute coordinate of its bounds.
-- **QBSP-15.23** Each side's polygon is then checked (`CheckFace`): fewer than three points is
-  none ("completely clipped away"); a point closer than `-epsilon` to the next is removed
-  ("Healing degenerate edge") and the check begins again; a point more than `-epsilon` outside
-  the plane through an edge along the side's normal makes the polygon none ("Found a non-convex
-  face"). A side can be seen (`side_t::is_visible`) when its map face is visible, and a nodraw
-  side only when it is also a hint.
-- **QBSP-15.24** An entity's brushes for a hull (`Brush_LoadEntity`) are its own and, for the
-  world, those of every later entity whose classname is `func_detail`, `func_group`,
-  `func_detail_illusionary`, `func_detail_wall`, `func_detail_fence`,
-  `func_illusionary_visblocker` (`IsWorldBrushEntity`) or `func_areaportal`
-  (`IsNonRemoveWorldBrushEntity`), in any case, in entity order. For each map brush: in the
-  drawing hull an entity with `_super_detail` nonzero gives none, and solid contents are made
-  detail illusionary, fence, wall or solid by a `func_detail_illusionary`, `func_detail_fence`,
-  `func_detail_wall` or `func_detail` classname; a `func_detail_illusionary` brush is in no
-  clipping hull; a clip brush only widens the drawing hull's bounds and is solid in the others;
-  a hint brush is empty in the drawing hull and in no other; a brush of an entity other than the
-  world is "`create_detail_fence_contents(contentflags_t::make(EWT_VISCONTENTS_SOLID))`", Quake
-  not allowing contents in brush models; in a clipping hull a brush neither solid, sky nor a
-  fence is left out and every other is solid; the map brush's mirror-inside flags, when set,
-  and its suppressed clipping of its own type are put back. The hull's bounds are around every
-  brush it loads.
+  sides but, in the drawing hull, the bevels ("don't add bevels for the point hull"). For a clipping
+  hull each side not of a `bevel` texture (`no_expand`) has its plane's distance increased by
+  "`qv::dot(corner, plane.normal)`". The corner takes on each axis the hull box's maximum where the
+  normal is positive, its minimum where negative and 0 where 0. The side is no longer a bevel. Its
+  polygons (`CreateBrushWindings`) are each side's plane's square clipped to the front of the
+  opposite of each other side's plane but the bevels' within `-epsilon`. A side with a polygon left
+  marks its map face visible, and one without unmarks it. A polygon with a coordinate beyond the
+  world's extent is none. The brush is dropped when its bounds (`update_bounds`, around the sides'
+  polygons) reach the extent on an axis, "brush bounds out of range", or lie wholly beyond it, "no
+  visible sides on brush". A brush of a Hipnotic rotating entity with an origin not 0 0 0 gets the
+  bounds `-delta` to `delta` on every axis, `delta` the largest absolute coordinate of its bounds.
+- **QBSP-15.23** Each side's polygon is then checked (`CheckFace`):
+  - Fewer than three points is none ("completely clipped away").
+  - A point closer than `-epsilon` to the next is removed ("Healing degenerate edge") and the check
+    begins again.
+  - A point more than `-epsilon` outside the plane through an edge along the side's normal makes the
+    polygon none ("Found a non-convex face").
+
+  A side can be seen (`side_t::is_visible`) when its map face is visible, and a nodraw side only
+  when it is also a hint.
+- **QBSP-15.24** An entity's brushes for a hull (`Brush_LoadEntity`) are its own and, for the world,
+  those of every later entity whose classname is `func_detail`, `func_group`,
+  `func_detail_illusionary`, `func_detail_wall`, `func_detail_fence`, `func_illusionary_visblocker`
+  (`IsWorldBrushEntity`) or `func_areaportal` (`IsNonRemoveWorldBrushEntity`), in any case, in
+  entity order. These are the rules for each map brush:
+  - In the drawing hull an entity with `_super_detail` nonzero gives none.
+  - Solid contents are made detail illusionary, fence, wall or solid by a `func_detail_illusionary`,
+    `func_detail_fence`, `func_detail_wall` or `func_detail` classname.
+  - A `func_detail_illusionary` brush is in no clipping hull.
+  - A clip brush only widens the drawing hull's bounds and is solid in the others.
+  - A hint brush is empty in the drawing hull and in no other.
+  - A brush of an entity other than the world is
+    "`create_detail_fence_contents(contentflags_t::make(EWT_VISCONTENTS_SOLID))`", Quake not
+    allowing contents in brush models.
+  - In a clipping hull a brush neither solid, sky nor a fence is left out and every other is solid.
+  - The map brush's mirror-inside flags, when set, and its suppressed clipping of its own type are
+    put back.
+
+  The hull's bounds are around every brush it loads.
 - **QBSP-15.25** A brush's volume (`BrushVolume`) is a third of the sum, over its sides with a
-  polygon, of the polygon's area times the distance behind the side's plane of the first point
-  of the last side with a polygon. A brush is cut by a plane (`SplitBrush`, after Quake II's
-  `qbsp3`): whole behind it when no point of it is 0.1 in front, whole in front when none is 0.1
-  behind; whole on the side its point farthest from the plane is on, the front on a tie
-  (`BrushMostlyOnSide`), when the plane's square clipped behind each side's plane
-  (`clip_back`, `DEFAULT_ON_EPSILON` 0.1) is none or has fewer than three edges longer than 0.02
-  (`WindingIsTiny`). Otherwise each side's polygon is cut with no epsilon into the two parts,
-  each piece keeping the side's plane, texinfo and marks but `tested`; a part with fewer than
-  three sides, or bounds (`update_bounds`) failing or beyond the world's extent, is unsound;
-  both unsound drop the brush, one leaves the brush whole on the other side. Each part then gets
-  the plane's polygon as a side marked on a node with the skip texinfo, the front part on the
-  plane's opposite with the polygon reversed ("`cs.planenum = planenum ^ i ^ 1`"), and a part
-  of volume below `-microvolume`, default 0, is dropped. The skip texinfo is the table's first,
-  made before the map is read (`MakeSkipTexinfo`: texture `skip`, nodraw, no axes).
-- **QBSP-15.26** A box lies against a plane (`BoxOnPlaneSide`): for an axial plane in front
-  when its maximum on the axis is more than `PLANESIDE_EPSILON` (0.001) past the distance and
-  behind when its minimum is more than that below; for another plane in front when the corner
-  leading along the normal is at least 0.001 in front and behind when the trailing corner is less
-  than 0.001 in front. A brush lies against a plane (`TestBrushToPlanenum`) behind and facing it
-  when a side is on the plane, in front and facing when a side is on its opposite, else as its
-  bounds do; across it, each side not on a node, visible and with a polygon that has points more
-  than 0.1 on each side is a split unless hintskip, a hint split when hint, and the brush is an
-  epsilon brush when its farthest point in front is less than 1 in front or its farthest behind
-  less than 1 behind.
-- **QBSP-15.27** A box is divided by a plane (`DivideBounds`): at its distance for an axial
-  plane; for another, on each axis the normal is not within `NORMAL_EPSILON` of parallel to,
-  narrowed to where the box's four edges along that axis cross the plane, the front part's
-  minimum and the back part's maximum where the normal is positive and the reverse where
-  negative. A plane's metric for a node (`SplitPlaneMetric`) is the difference of the two parts'
-  volumes. A plane can split a node (`CheckPlaneAgainstVolume`) only when the node has a volume
-  and the plane cuts it into two sound parts (`CheckSplitBrush`), whose bounds check tests the
-  first axis three times. The fast choice (`ChooseMidPlaneFromList`) takes, in the first of
-  four passes with any candidate (visible structural, invisible structural, visible detail,
-  invisible detail), the side whose positive plane has the least metric, axial planes before
-  any other.
+  polygon, of the polygon's area times the distance behind the side's plane of the first point of
+  the last side with a polygon. A brush may be wholly on one side of a plane that would cut it
+  (`SplitBrush`, after Quake II's `qbsp3`):
+  - It is whole behind it when no point of it is 0.1 in front, and whole in front when none is 0.1
+    behind.
+  - It is whole on the side its point farthest from the plane is on, the front on a tie
+    (`BrushMostlyOnSide`), when the cut is too small. That is when the plane's square clipped behind
+    each side's plane (`clip_back`, `DEFAULT_ON_EPSILON` 0.1) is none or has fewer than three edges
+    longer than 0.02 (`WindingIsTiny`).
+
+  Otherwise each side's polygon is cut with no epsilon into the two parts. Each piece keeps the
+  side's plane, texinfo and marks but `tested`. A part with fewer than three sides, or bounds
+  (`update_bounds`) failing or beyond the world's extent, is unsound. Both unsound drop the brush,
+  and one leaves the brush whole on the other side. Each part then gets the plane's polygon as a
+  side marked on a node with the skip texinfo. The front part's is on the plane's opposite with the
+  polygon reversed ("`cs.planenum = planenum ^ i ^ 1`"). A part of volume below `-microvolume`,
+  default 0, is dropped. The skip texinfo is the table's first, made before the map is read
+  (`MakeSkipTexinfo`: texture `skip`, nodraw, no axes).
+- **QBSP-15.26** A box lies against a plane (`BoxOnPlaneSide`) so:
+  - For an axial plane it is in front when its maximum on the axis is more than `PLANESIDE_EPSILON`
+    (0.001) past the distance. It is behind when its minimum is more than that below.
+  - For another plane it is in front when the corner leading along the normal is at least 0.001 in
+    front. It is behind when the trailing corner is less than 0.001 in front.
+
+  A brush lies against a plane (`TestBrushToPlanenum`) so:
+  - It is behind and facing it when a side is on the plane.
+  - It is in front and facing when a side is on its opposite.
+  - Else it lies as its bounds do.
+
+  When the brush is across the plane:
+  - Each side not on a node, visible and with a polygon that has points more than 0.1 on each side
+    is a split unless hintskip, and a hint split when hint.
+  - The brush is an epsilon brush when its farthest point in front is less than 1 in front or its
+    farthest behind less than 1 behind.
+- **QBSP-15.27** A box is divided by a plane (`DivideBounds`). An axial plane divides it at its
+  distance. Another narrows it on each axis the normal is not within `NORMAL_EPSILON` of parallel
+  to, to where the box's four edges along that axis cross the plane. That moves the front part's
+  minimum and the back part's maximum where the normal is positive, and the reverse where negative.
+  A plane's metric for a node (`SplitPlaneMetric`) is the difference of the two parts' volumes. A
+  plane can split a node (`CheckPlaneAgainstVolume`) only when the node has a volume and the plane
+  cuts it into two sound parts (`CheckSplitBrush`), whose bounds check tests the first axis three
+  times. The fast choice (`ChooseMidPlaneFromList`) takes, in the first of four passes with any
+  candidate (visible structural, invisible structural, visible detail, invisible detail), the side
+  whose positive plane has the least metric, axial planes before any other.
 - **QBSP-15.28** A plane is chosen for a node (`SelectSplitPlane`): none with no brush. The
-  automatic choice is the fast one for a node larger than `-maxnodesize` (1024) less
-  `-epsilon` on an axis, and the precise one otherwise and when the fast finds none. A side is a
-  candidate when it is not a bevel, has a polygon, is not on a node, not tested, not hintskip,
-  visible in passes 0 and 2 and not in 1 and 3, of a detail brush in passes 2 and 3 only, and
-  its positive plane can split the node. Its value is "`5 * facing - 5 * splits - std::abs(front
-  - back)`", 5 more when axial, 1000 less for each epsilon brush, and "`-9999999`" when the last
-  brush tested had a hint split and the side is not a hint; testing marks each brush on the plane
-  tested on its sides on it. The first side of the highest value above -99999 is chosen, and
-  passing to detail marks the node a detail separator. Every tested mark is cleared after.
-- **QBSP-15.29** The tree is built (`BuildTree_r`) from the head (`BrushBSP`), whose bounds are
-  the entity's and every brush's grown by `SIDESPACE` and whose volume is their box's brush
-  (`BrushFromBounds`: +x, +y, +z at the maximum, then -x, -y, -z at the minimum, skip texinfo),
-  each brush's on-node marks cleared first; with no brush the head is a node on plane 0 with two
-  empty leaves. A node with no plane chosen is a leaf of the brushes' contents combined from
-  empty (`LeafNode`) and their originals. Otherwise the node takes the positive plane, its
-  brushes go to the front or back by their side of it (`SplitBrushList`), those across it cut,
-  those facing it with their sides on it marked on a node, and those on neither side dropped; the
-  children's bounds are the node's, cut at the plane on the axis where its normal is exactly 1;
-  its volume is cut between them; the front child is built, then the back.
-- **QBSP-15.30** Brushes are chopped (`ChopBrushes`) in their sorted order, for the clipping
-  hulls always and for the drawing hull with `-chop`, by default off. Each brush is tested
-  against each after it; a pair is left when their boxes at most touch or a side of one is on the
-  opposite of a side of the other (`BrushesDisjoint`). A brush may bite another (`BrushGE`) when
-  not before it in chop order, not detail biting structure, and both solid. Subtracting `b` from
-  `a` (`SubtractBrush`) cuts `a` by each of `b`'s planes, keeping each front part, the last cut
-  first, and leaves `a` untouched when a cut leaves nothing behind. When the second may bite the
-  first: untouched leaves the pair, nothing left removes the first. Then when the first may bite
-  the second likewise. With neither bite, or both leaving more than one piece without
-  `-chopfragment`, the pair is left; otherwise the bite leaving fewer pieces replaces its brush
-  with its pieces, the second's on a tie, and the test goes on from the brush after those pieces
-  or from the first.
+  automatic choice is the fast one for a node larger than `-maxnodesize` (1024) less `-epsilon` on
+  an axis, and the precise one otherwise and when the fast finds none. A side is a candidate when
+  all of these hold:
+  - It is not a bevel, and has a polygon.
+  - It is not on a node, not tested and not hintskip.
+  - It is visible in passes 0 and 2 and not in 1 and 3.
+  - It is of a detail brush in passes 2 and 3 only.
+  - Its positive plane can split the node.
+
+  Its value is "`5 * facing - 5 * splits -
+  std::abs(front - back)`", 5 more when axial, 1000 less for each epsilon brush, and "`-9999999`"
+  when the last brush tested had a hint split and the side is not a hint; testing marks each brush
+  on the plane tested on its sides on it. The first side of the highest value above -99999 is
+  chosen, and passing to detail marks the node a detail separator. Every tested mark is cleared
+  after.
+- **QBSP-15.29** The tree is built (`BuildTree_r`) from the head (`BrushBSP`), each brush's on-node
+  marks cleared first. The head's bounds are the entity's and every brush's grown by `SIDESPACE`.
+  Its volume is their box's brush (`BrushFromBounds`: +x, +y, +z at the maximum, then -x, -y, -z at
+  the minimum, skip texinfo). With no brush the head is a node on plane 0 with two empty leaves. A
+  node with no plane chosen is a leaf of the brushes' contents combined from empty (`LeafNode`) and
+  their originals. Otherwise the node takes the positive plane, and these follow:
+  - Its brushes go to the front or back by their side of it (`SplitBrushList`). Those across it are
+    cut, those facing it have their sides on it marked on a node, and those on neither side are
+    dropped.
+  - The children's bounds are the node's, cut at the plane on the axis where its normal is exactly
+    1.
+  - Its volume is cut between them.
+  - The front child is built, then the back.
+- **QBSP-15.30** Brushes are chopped (`ChopBrushes`) in their sorted order, for the clipping hulls
+  always and for the drawing hull with `-chop`, by default off. Each brush is tested against each
+  after it; a pair is left when their boxes at most touch or a side of one is on the opposite of a
+  side of the other (`BrushesDisjoint`). A brush may bite another (`BrushGE`) when not before it in
+  chop order, not detail biting structure, and both solid. Subtracting `b` from `a`
+  (`SubtractBrush`) cuts `a` by each of `b`'s planes, keeping each front part, the last cut first,
+  and leaves `a` untouched when a cut leaves nothing behind. When the second may bite the first:
+  untouched leaves the pair, nothing left removes the first. Then when the first may bite the second
+  likewise. The pair is left with neither bite, or with both leaving more than one piece without
+  `-chopfragment`. Otherwise the bite leaving fewer pieces replaces its brush with its pieces, the
+  second's on a tie. The test goes on from the brush after those pieces or from the first.
 - **QBSP-15.31** A tree's portals (`MakeTreePortals`) start from six around the head
-  (`MakeHeadnodePortals`): on the planes of the tree's bounds grown by `SIDESPACE`, `+axis` at the
-  minimum and `-axis` at the maximum, each stored turned to face its axis's positive side, with
-  the head in front unless turned, and a solid outside leaf on the other side; each one's square
-  is clipped to the front of the other five within `-epsilon`, kept when on them.
+  (`MakeHeadnodePortals`):
+  - They are on the planes of the tree's bounds grown by `SIDESPACE`, `+axis` at the minimum and
+    `-axis` at the maximum. Each is stored turned to face its axis's positive side.
+  - The head is in front unless the plane was turned, and a solid outside leaf is on the other side.
+  - Each one's square is clipped to the front of the other five within `-epsilon`, kept when on
+    them.
 - **QBSP-15.32** Each node's portal (`MakeNodePortal`) is its plane's square clipped to its side
   of each parent's plane within 0.001 (`BaseWindingForNode`), then to the inside of each portal
   around the node within 0.1, none when tiny (`WindingIsTiny`, edges longer than 0.2). The
@@ -861,95 +936,113 @@ point on a plane (`mathlib.hh`).
   (`CalcTreeBounds_r`); one with no extent on the first axis takes its parent's minimum as both
   corners. A cluster's contents (`ClusterContents`) are its leaves' clustered; vis sees through a
   portal (`Portal_VisFlood`) that is not the head's when `portal_can_see_through` its sides.
-- **QBSP-15.34** The sides a portal shows (`FindPortalSide`) are found when the contents of its
-  two leaves make `portal_visible_contents` not empty: for each of its nodes, the leaf's
-  original brushes from the last, each for which `portal_generates_face` holds outside (its front)
-  or inside (its back), each side not a bevel whose plane is within 0.1 of every point of the
-  portal; a side on the portal's node plane, either way, is taken for the far side when outside
-  and the near side when inside, the first found kept, and ends that brush; otherwise the side
-  whose positive plane's normal has the largest absolute dot product with the node plane's, kept
-  in a `float`, is taken likewise; exact sides win. `MarkVisibleSides` first marks every map face
-  of the hull's brushes unseen, a hint seen (`MarkBrushSidesInvisible`), then for each leaf not
-  empty and each of its portals but the head's, finds the portal's sides once and marks each one's
-  map face seen.
-- **QBSP-15.35** The fill (`FillOutside`) clears each leaf's fill state, then puts each entity
-  after the world whose origin is not within `QBSP_EQUAL_EPSILON` of 0 0 0 and whose `_nofill` and
-  `_lightgrid_hint` are 0 (`IsNofillEntity`) in the leaf of its origin, unless the leaf seals the
-  map, the first one in a leaf kept (`MarkOccupiedLeafs`). The leaf of a point (`PointInLeaf`) goes
-  front when it is in front of a node's plane, back when behind, and when exactly on it to the
-  front leaf if that seals the map as preferred, sealing in the drawing hull and not in the
-  clipping hulls, else the back. With no occupied leaf nothing is filled ("No entities in empty
-  space").
-- **QBSP-15.36** The drawing hull fills from the inside (`-filltype auto`): breadth first from
-  the occupied leaves, each 1 step, through portals not of the head and between leaves neither of
-  which seals the map (`BFSFloodFillFromOccupiedLeafs`, `OutsideFill_Passable`); it leaks when the
-  leaf across the outside leaf's first portal is reached, the line from there down the steps to an
-  occupied leaf, reversed (`MakeLeakLine`). The clipping hulls fill from the void: breadth first
-  from that leaf, 0 steps (`FloodFillLeafsFromVoid`), leaking at the occupied leaf reached with the
-  fewest steps, the first on a tie, the line from it down to the void (`FindPortalsToVoid`). On a
-  leak nothing is filled; the leak file has, from the occupant's origin to each line portal's
-  centre in turn, each segment's two ends (`WriteLeakLine`, `-leakdist 0`).
+- **QBSP-15.34** The sides a portal shows (`FindPortalSide`) are found when the contents of its two
+  leaves make `portal_visible_contents` not empty. The search is, for each of its nodes, through the
+  leaf's original brushes from the last. It takes each for which `portal_generates_face` holds
+  outside (its front) or inside (its back), and each side of it that is not a bevel and whose plane
+  is within 0.1 of every point of the portal:
+  - A side on the portal's node plane, either way, is taken for the far side when outside and the
+    near side when inside. The first found is kept, and it ends that brush.
+  - Otherwise the side whose positive plane's normal has the largest absolute dot product with the
+    node plane's, kept in a `float`, is taken likewise.
+
+  Exact sides win. `MarkVisibleSides` first marks every map face of the hull's brushes unseen, a
+  hint seen (`MarkBrushSidesInvisible`). Then, for each leaf not empty and each of its portals but
+  the head's, it finds the portal's sides once and marks each one's map face seen.
+- **QBSP-15.35** The fill (`FillOutside`) clears each leaf's fill state, then puts entities in the
+  leaves of their origins (`MarkOccupiedLeafs`). Each is an entity after the world whose origin is
+  not within `QBSP_EQUAL_EPSILON` of 0 0 0 and whose `_nofill` and `_lightgrid_hint` are 0
+  (`IsNofillEntity`). None is put in a leaf that seals the map, and the first one in a leaf is kept.
+  The leaf of a point (`PointInLeaf`) goes front when it is in front of a node's plane and back when
+  behind. When exactly on it, it goes to the front leaf if that seals the map as preferred, else the
+  back. Sealing is preferred in the drawing hull and not in the clipping hulls. With no occupied
+  leaf nothing is filled ("No entities in empty space").
+- **QBSP-15.36** The drawing hull fills from the inside (`-filltype auto`). It goes breadth first
+  from the occupied leaves, each 1 step, through portals not of the head and between leaves neither
+  of which seals the map (`BFSFloodFillFromOccupiedLeafs`, `OutsideFill_Passable`). It leaks when
+  the leaf across the outside leaf's first portal is reached. The leak's line goes from there down
+  the steps to an occupied leaf, reversed (`MakeLeakLine`). The clipping hulls fill from the void:
+  breadth first from that leaf, 0 steps (`FloodFillLeafsFromVoid`), leaking at the occupied leaf
+  reached with the fewest steps, the first on a tie, the line from it down to the void
+  (`FindPortalsToVoid`). On a leak nothing is filled; the leak file has, from the occupant's origin
+  to each line portal's centre in turn, each segment's two ends (`WriteLeakLine`, `-leakdist 0`).
 - **QBSP-15.37** Without a leak each leaf the fill leaves out, no step from an occupant inside or
-  any step from the void outside, is made solid unless it seals the map (`OutLeafsToSolid_R`); the
-  map faces of the hull's brushes are marked unseen but hints, and for each leaf neither any solid
-  nor sky, each side with a map face of an original brush in a leaf across one of its portals,
-  whose positive plane is `epsilonEqual` to the portal's, is marked seen
-  (`MarkVisibleBrushSides_R`). A brush model is not filled; its fill state is cleared and its sides
-  marked likewise (`FillBrushEntity`).
-- **QBSP-15.38** The detail fill (`FillDetail`, `-filldetail` on by default, the drawing hull
-  only) finds the occupants again, floods from them through portals between leaves neither any
-  solid nor sky (`DetailFill_Passable`), makes each leaf no step reaches and neither any solid nor
-  sky detail solid (`FillDetailEnclosedLeafsToDetailSolid_R`), and marks the sides again; nothing
-  without an occupant.
-- **QBSP-15.39** The drawing hull's faces (`MakeFaces`) are made by each leaf that is not any
-  solid for its side of each of its portals that has a side found there (`FaceFromPortal`): of
-  that side's texinfo and map face, on its positive plane turned to the leaf's side
-  ("`(side->planenum & ~1) | (pside ? 1 : 0)`"), the portal's polygon reversed on the back, the
-  leaf's contents in front and the other's behind; each is put on the portal's node.
+  any step from the void outside, is made solid unless it seals the map (`OutLeafsToSolid_R`). The
+  map faces of the hull's brushes are marked unseen but hints. Then sides are marked seen for each
+  leaf neither any solid nor sky (`MarkVisibleBrushSides_R`). Each is a side with a map face, of an
+  original brush in a leaf across one of its portals, whose positive plane is `epsilonEqual` to the
+  portal's. A brush model is not filled; its fill state is cleared and its sides marked likewise
+  (`FillBrushEntity`).
+- **QBSP-15.38** The detail fill (`FillDetail`, `-filldetail` on by default, the drawing hull only)
+  does nothing without an occupant. With one:
+  - It finds the occupants again.
+  - It floods from them through portals between leaves neither any solid nor sky
+    (`DetailFill_Passable`).
+  - It makes each leaf no step reaches and neither any solid nor sky detail solid
+    (`FillDetailEnclosedLeafsToDetailSolid_R`).
+  - It marks the sides again.
+- **QBSP-15.39** The drawing hull's faces (`MakeFaces`) are made by each leaf that is not any solid
+  for its side of each of its portals that has a side found there (`FaceFromPortal`). Each is put on
+  the portal's node. It has:
+  - that side's texinfo and map face;
+  - its positive plane turned to the leaf's side ("`(side->planenum & ~1) | (pside ? 1 : 0)`");
+  - the portal's polygon, reversed on the back;
+  - the leaf's contents in front and the other's behind.
 - **QBSP-15.40** Once a node's children have made their faces, its faces are merged
-  (`MergeFaceList`): each tried in turn against those kept, a merge replacing the one it merged
-  with and being tried again from the first. Two faces merge (`TryMerge`) when both have points,
-  the same plane, texinfo and lightmap shift, both or neither front liquid and both or neither
-  front sky, an edge of one is the reverse of an edge of the other within `QBSP_EQUAL_EPSILON`,
-  and at both ends of that edge the polygon stays convex within `CONTINUOUS_EPSILON` (0.0005), a
-  point where the edges continue in a line dropped.
-- **QBSP-15.41** Then each node face is subdivided (`SubdivideFace`, `-subdivide` 240): a face
-  not drawn, a hint or `TEX_SPECIAL` is left whole; otherwise along the texture's s axis and then
-  its t axis, a piece whose texture extent "`ceil(maxs) - floor(mins)`" exceeds the smaller of 240
-  and `255 << lmshift`, the shift from `_lmscale` (`16 * _lmscale`, 16 when 0, halved to 1) and at
-  most 4, is cut at "`(mins + subdiv - 16) / v`" along the axis's direction (`SplitFace`: whole on
-  a side its bounding sphere is wholly on, else clipped within `-epsilon`, kept in front when on
-  the plane), the low piece kept and the rest cut again.
-- **QBSP-15.42** After pruning, each node face is listed in the leaves it touches
-  (`MakeMarkFaces`): a copy cut down the child its plane faces into, each piece listing the face
-  in the leaf it reaches. A face is left out of the BSP (`ShouldOmitFace`) when nodraw, a hint,
-  in front of sky ("don't output the interior faces of sky brushes") or listed only in detail
-  wall leaves. A detail wall leaf is made solid when pruning (`PruneNodes`), which makes each node
-  whose two children are any solid leaves one leaf of their combined contents, its faces dropped.
-  Once the portal file's vis portals are made, each cluster (a detail separator, or a leaf under
-  none) with a leaf whose strongest visible contents include a detail fence's window has the
-  faces listed by its leaves whose strongest visible contents are exactly that listed too in the
-  first usable leaf (empty, lava, slime or water) of each cluster reached breadth first through
-  the portals vis sees through, stopping at a cluster with one, whose bounds and its parents' are
-  widened to hold them (`FixupDetailFence`): Quake draws no face listed only by a solid leaf.
+  (`MergeFaceList`): each tried in turn against those kept, a merge replacing the one it merged with
+  and being tried again from the first. Two faces merge (`TryMerge`) when all of these hold:
+  - Both have points.
+  - They have the same plane, texinfo and lightmap shift.
+  - Both or neither are front liquid, and both or neither front sky.
+  - An edge of one is the reverse of an edge of the other within `QBSP_EQUAL_EPSILON`.
+  - At both ends of that edge the polygon stays convex within `CONTINUOUS_EPSILON` (0.0005). A point
+    where the edges continue in a line is dropped.
+- **QBSP-15.41** Then each node face is subdivided (`SubdivideFace`, `-subdivide` 240). A face not
+  drawn, a hint or `TEX_SPECIAL` is left whole. Any other is cut along the texture's s axis and then
+  its t axis:
+  - A piece is cut when its texture extent "`ceil(maxs) - floor(mins)`" exceeds the smaller of 240
+    and `255 << lmshift`. The shift is from `_lmscale` (`16 * _lmscale`, 16 when 0, halved to 1) and
+    at most 4.
+  - It is cut at "`(mins + subdiv - 16) / v`" along the axis's direction (`SplitFace`: whole on a
+    side its bounding sphere is wholly on, else clipped within `-epsilon`, kept in front when on the
+    plane).
+  - The low piece is kept and the rest cut again.
+- **QBSP-15.42** After pruning, each node face is listed in the leaves it touches (`MakeMarkFaces`):
+  a copy cut down the child its plane faces into, each piece listing the face in the leaf it
+  reaches. A face is left out of the BSP (`ShouldOmitFace`) when nodraw, a hint, in front of sky
+  ("don't output the interior faces of sky brushes") or listed only in detail wall leaves. A detail
+  wall leaf is made solid when pruning (`PruneNodes`), which makes each node whose two children are
+  any solid leaves one leaf of their combined contents, its faces dropped. Once the portal file's
+  vis portals are made, faces are added to what some leaves list (`FixupDetailFence`). A cluster is
+  a detail separator, or a leaf under none. It applies to each cluster with a leaf whose strongest
+  visible contents include a detail fence's window:
+  - The faces are those listed by its leaves whose strongest visible contents are exactly that.
+  - They are listed too in the first usable leaf (empty, lava, slime or water) of each cluster
+    reached breadth first through the portals vis sees through, stopping at a cluster with one.
+  - That leaf's bounds and its parents' are widened to hold them.
+
+  The reason is this: Quake draws no face listed only by a solid leaf.
 - **QBSP-15.43** The BSP starts (`BeginBSPFile`) with edge 0 unused and leaf 0 the shared solid
   leaf. A plane is written the first time a node, clip node or face uses it (`ExportMapPlane`)
   with its type; a texinfo the first time a face uses it (`ExportMapTexinfo`), -1 for one not
   drawn, with `TEX_SPECIAL` its only flag.
-- **QBSP-15.44** Each face not left out has its vertices written (`EmitVertices`), the faces of
-  each node before its children's, the front first: a vertex within half of
-  `POINT_EQUAL_EPSILON` (0.05) of one written on every axis is that one, else it is written as a
-  `float`. With no vertex written, vertex 0 is (`FinishBSPFile`).
+- **QBSP-15.44** Each face not left out has its vertices written (`EmitVertices`), the faces of each
+  node before its children's, the front first. A vertex within half of `POINT_EQUAL_EPSILON` (0.05)
+  of one written on every axis is that one. Else it is written as a `float`. With no vertex written,
+  vertex 0 is (`FinishBSPFile`).
 - **QBSP-15.45** The faces are written (`EmitFaces`) in the same order, each node's first face and
-  count kept: each edge of a face is the reverse of an edge already written for a face of exactly
-  the same front contents, used so once ("only reusing an edge once"), or else written; a face of
+  count kept. Each edge of a face is the reverse of an edge already written for a face of exactly
+  the same front contents, used so once ("only reusing an edge once"), or else written. A face of
   fewer than three points has its edges written but is not itself.
 - **QBSP-15.46** A clipping hull's tree is written (`ExportClipNodes`) each node before its
   children, a leaf as its native contents. The drawing hull's (`ExportDrawNodes`) is written each
-  node before its children, its bounds rounded out, a child leaf that is any solid the shared leaf
-  0, any other written when reached (`ExportLeaf`): its contents remapped for export and made
-  native, its bounds rounded out, and when not solid each drawn face it lists. The model's bounds
-  are the head's without `SIDESPACE`, shrunk by 1 for Quake.
+  node before its children, its bounds rounded out. A child leaf that is any solid is the shared
+  leaf 0. Any other is written when reached (`ExportLeaf`) with these:
+  - its contents remapped for export and made native;
+  - its bounds rounded out;
+  - when not solid, each drawn face it lists.
+
+  The model's bounds are the head's without `SIDESPACE`, shrunk by 1 for Quake.
 - **QBSP-15.48** The compile (`ProcessFile`, `CreateHulls`) loads the map once; the world and each
   later entity with brushes but a world brush entity is a model, in order; each hull, the drawing
   hull first, is made for each model in turn (`ProcessEntity`). Its brushes are loaded and sorted;
@@ -964,72 +1057,89 @@ point on a plane (`mathlib.hh`).
   sides marked and is built again precisely. The tree is then portalized, its visible sides
   marked, its faces made, and pruned; the world's portal file written when nothing leaked; the
   mark faces made, the vertices, faces and nodes written. The first leak's line is the leak file.
-- **QBSP-15.50** The entity lump (`WriteEntitiesToString`) has each entity with pairs but the
-  world brush entities, its pairs in order but those starting `_tb_`, each brush model after the
-  world given `model` `*N` and each origin the compile set given `origin`, as `{fmt}` writes the
-  numbers; no line is too long. The textures lump (`LoadTextureData`) has each of the map's
-  textures in order, its WAD lump when the WAD has it, else -1 and a warning ("unable to find
-  texture"), but for the skip texture the compile makes itself when no face of the map names it:
-  ericw-tools warns for that one too, though it is no texture of the map's (a deliberate
+- **QBSP-15.50** The entity lump (`WriteEntitiesToString`) has each entity with pairs but the world
+  brush entities, its pairs in order but those starting `_tb_`. Each brush model after the world is
+  given `model` `*N` and each origin the compile set is given `origin`, as `{fmt}` writes the
+  numbers. No line is too long. The textures lump (`LoadTextureData`) has each of the map's textures
+  in order. Each is its WAD lump when the WAD has it, else -1 and a warning ("unable to find
+  texture"). The exception is the skip texture the compile makes itself when no face of the map
+  names it: ericw-tools warns for that one too, though it is no texture of the map's (a deliberate
   divergence in what is reported, not in what is written).
 - **QBSP-15.51** **Withdrawn** 2026-11-14: it numbered a map with detail by leaf in `PRT1`, a
   divergence from ericw-tools made because `qs-map-vis` read `PRT1` only; it reads `PRT2` now
   (VIS-7, ADR-0025); replaced by QBSP-15.52.
 - **QBSP-15.52** The portal file (`WritePortalFile`) is made from the vis portals of the pruned
-  tree, which stop at detail separators, begun from no portal around the head. Front first,
-  each leaf that is not any solid is numbered in order, and each cluster in order
-  (`NumberLeafs_r`): a detail separator not under another starts a cluster that every leaf below
-  it is in, and a leaf under none is a cluster of its own. With no detail separator the file is
-  `PRT1`, the leaf count and the portal count, and each leaf writes each portal it is in front of
-  that vis sees through (`WritePortals_r`); with one it is `PRT2`, the leaf count, the cluster
-  count and the portal count, and each cluster writes them, by cluster numbers, followed by each
-  cluster's leaves in leaf order, each line ended by `-1` (`WritePTR2ClusterMapping`). A portal
-  is written with its two numbers, swapped when the polygon's own plane faces away from the
-  portal's by more than `ANGLEEPSILON`, and its points as `{fmt}` writes them.
+  tree, which stop at detail separators, begun from no portal around the head. Front first, each
+  leaf that is not any solid is numbered in order, and each cluster in order (`NumberLeafs_r`). A
+  detail separator not under another starts a cluster that every leaf below it is in. A leaf under
+  none is a cluster of its own. With no detail separator the file is `PRT1`, the leaf count and the
+  portal count. Each leaf then writes each portal it is in front of that vis sees through
+  (`WritePortals_r`). With one it is `PRT2`, the leaf count, the cluster count and the portal count.
+  Each cluster then writes them, by cluster numbers. Each cluster's leaves follow in leaf order,
+  each line ended by `-1` (`WritePTR2ClusterMapping`). A portal is written with its two numbers,
+  swapped when the polygon's own plane faces away from the portal's by more than `ANGLEEPSILON`, and
+  its points as `{fmt}` writes them.
 - **QBSP-15.54** Each texinfo carries lighting flags besides its surface flags
-  (`SurfFlagsForEntity`), from the keys of the entity its face's brush is in, and two faces
-  alike but for them have texinfos of their own (`FindTexinfo`). `no_dirt`, `no_bounce` and
-  `no_minlight` are set by -1 for `_dirt`, `_bounce` and `_minlight`, `light_ignore` by 1 for
-  `_lightignore`; `no_minlight` also when the texture's name is, in any case, the value of
-  `_minlight_exclude` or of that key with a digit from 1 to 9 after it. `no_shadow` is set by
-  -1 for `_shadow`, and, unless `_shadow` is 1, for a face of a `func_detail_illusionary` or
-  one whose contents are a liquid. `phong_angle` is `_phong_angle`, or 89 when that is 0 and
-  `_phong` is not, each key the worldspawn's when the entity has none, held to 0 to 360 and
-  left 0 when it is 0; `phong_angle_concave` is `_phong_angle_concave` held to 0 to 360 and
-  `phong_group` is `_phong_group`. `minlight` is `_minlight`, at least 0, when the key is
-  there; `maxlight` is `_maxlight` when above 0, held to 510; `lightcolorscale` is
-  `_lightcolorscale` held to 0 to 1 when the key is there and not 1; `light_alpha` is
-  `_light_alpha` held to 0 to 1 and `light_twosided` whether `_light_twosided` is not 0, each
-  when the key is there; `surflight_group` is `_surflight_group` and `object_channel_mask`
-  is `_object_channel_mask` when the key is there. `minlight_color` is `_mincolor`, or
-  `_minlight_color` when that is within 0.0001 of nothing, scaled by 255 when every channel
-  is from 0 to 1 (`normalize_color_format`), each channel held to 0 to 255 and cut to a byte,
-  and left black when the colour is nothing. The compile gives the flags of each texinfo
-  written, in the file's order, as ericw-tools' qbsp writes them to `<map>.texinfo.json`
-  (`WriteExtendedTexinfoFlags`), for light (LIGHT-9.8). A surface light on the face has
-  `surflight_rescale` whether `_surflight_rescale` is 1, when the key is there;
-  `surflight_color` from `_surflight_color` when it has three numbers, each times 255 when
-  all three are at most 1, cut to a byte; `surflight_style` from `_surflight_style` when it
-  is not 0; `surflight_targetname` from `_surflight_targetname`; and `surflight_minlight_scale`
-  and `surflight_atten` from `_surflight_minlight_scale` and `_surflight_atten`, each the
-  worldspawn's when the entity has none. `world_units_per_luxel` is `_world_units_per_luxel`
-  when the key is there. `_noambient` is not carried: it is for the BSP compiler's own
-  ambient sounds, and light does not read it.
-- **QBSP-15.55** The compile gives, for each leaf written and in the file's order, what the
-  leaf is to a light sample, from the leaf's contents before they are made the nearest the
-  format has (`ExportLeaf`, `map.exported_extended_contentflags`, which ericw-tools' qbsp
-  writes to `<map>.content.json`, `WriteExtendedContentFlags`): closed when they are solid, a
-  detail wall or sky, as is the shared solid leaf; open otherwise, so the inside of a fence
-  or a window, which the file calls solid, is open (LIGHT-9.9).
-- **QBSP-15.53** A `+` texture adds, after it, each lower frame of its sequence the map does not already have in any case (`AddAnimTex`, called from `FindMiptex`): its second character, a letter upper-cased, is the frame; for a digit, frames `0` up to it, and for a letter `A` to `J`, frames `A` up to it, each the name with that character replaced. ericw-tools' reason: "Always add the lower numbered animation frames first, otherwise many Quake engines will exit with an error loading the bsp." Any other second character stops the compile with `Bad animating texture <name>`; a `+` alone is frame 0 and adds nothing.
-- **QBSP-15.47** T-junctions are fixed (`TJunc`, `-tjunc mwt` by default) for each face written:
-  each edge is broken at each vertex, as the file stores it, of a face that welds with this one
-  (`Welds` on the back contents: the same type; never a detail wall with another, see-through
-  with opaque, or anything with empty) within the edge's box grown by 1, that lies strictly
-  between its ends, taken as `float`s, within `DEFAULT_ON_EPSILON` of the line (`PointOnEdge`,
-  `TestEdge`). A face of fewer than three points left is not written, one of three is written as
-  it was; any other is cut by its minimum-weight triangulation in the plane of its tangents
-  (`minimum_weight_triangulation`, a triangle with a corner under 0.01 degrees, as a `float`,
-  weighing just under `DBL_MAX`), the triangles gathered into the longest fans
-  (`compress_triangles_into_fans`), each fragment of more than `-maxedges` (64) vertices split
-  (`SplitFaceIntoFragments`), the list's first fragment moved to its end.
+  (`SurfFlagsForEntity`), from the keys of the entity its face's brush is in, and two faces alike
+  but for them have texinfos of their own (`FindTexinfo`). `no_dirt`, `no_bounce` and `no_minlight`
+  are set by -1 for `_dirt`, `_bounce` and `_minlight`, and `light_ignore` by 1 for `_lightignore`.
+  `no_minlight` is also set when the texture's name is, in any case, the value of
+  `_minlight_exclude` or of that key with a digit from 1 to 9 after it. `no_shadow` is set by -1 for
+  `_shadow`, and, unless `_shadow` is 1, for a face of a `func_detail_illusionary` or one whose
+  contents are a liquid. `phong_angle` is `_phong_angle`, or 89 when that is 0 and `_phong` is not.
+  Each key is the worldspawn's when the entity has none. The angle is held to 0 to 360 and left 0
+  when it is 0. `phong_angle_concave` is `_phong_angle_concave` held to 0 to 360 and `phong_group`
+  is `_phong_group`. Each of these is set when its key is there:
+  - `minlight` is `_minlight`, at least 0.
+  - `maxlight` is `_maxlight` when above 0, held to 510.
+  - `lightcolorscale` is `_lightcolorscale` held to 0 to 1, when it is not 1.
+  - `light_alpha` is `_light_alpha` held to 0 to 1.
+  - `light_twosided` is whether `_light_twosided` is not 0.
+  - `surflight_group` is `_surflight_group`.
+  - `object_channel_mask` is `_object_channel_mask`.
+
+  `minlight_color` is `_mincolor`, or `_minlight_color` when that is within 0.0001 of nothing. It is
+  scaled by 255 when every channel is from 0 to 1 (`normalize_color_format`), and each channel is
+  held to 0 to 255 and cut to a byte. It is left black when the colour is nothing. The compile gives
+  the flags of each texinfo written, in the file's order, as ericw-tools' qbsp writes them to
+  `<map>.texinfo.json` (`WriteExtendedTexinfoFlags`), for light (LIGHT-9.8). A surface light on the
+  face has these:
+  - `surflight_rescale` is whether `_surflight_rescale` is 1, when the key is there.
+  - `surflight_color` is from `_surflight_color` when it has three numbers, each times 255 when all
+    three are at most 1, cut to a byte.
+  - `surflight_style` is from `_surflight_style` when it is not 0.
+  - `surflight_targetname` is from `_surflight_targetname`.
+  - `surflight_minlight_scale` and `surflight_atten` are from `_surflight_minlight_scale` and
+    `_surflight_atten`, each the worldspawn's when the entity has none.
+
+  `world_units_per_luxel` is `_world_units_per_luxel` when the key is there. `_noambient` is not
+  carried: it is for the BSP compiler's own ambient sounds, and light does not read it.
+- **QBSP-15.55** The compile gives, for each leaf written and in the file's order, what the leaf is
+  to a light sample. It takes it from the leaf's contents before they are made the nearest the
+  format has (`ExportLeaf`, `map.exported_extended_contentflags`, which ericw-tools' qbsp writes to
+  `<map>.content.json`, `WriteExtendedContentFlags`). A leaf is closed when they are solid, a detail
+  wall or sky, as is the shared solid leaf. It is open otherwise. So the inside of a fence or a
+  window, which the file calls solid, is open (LIGHT-9.9).
+- **QBSP-15.53** A `+` texture adds, after it, each lower frame of its sequence the map does not
+  already have in any case (`AddAnimTex`, called from `FindMiptex`). Its second character, a letter
+  upper-cased, is the frame. For a digit it adds frames `0` up to it, and for a letter `A` to `J`,
+  frames `A` up to it. Each is the name with that character replaced. ericw-tools' reason: "Always
+  add the lower numbered animation frames first, otherwise many Quake engines will exit with an
+  error loading the bsp." Any other second character stops the compile with `Bad animating texture
+  <name>`; a `+` alone is frame 0 and adds nothing.
+- **QBSP-15.47** T-junctions are fixed (`TJunc`, `-tjunc mwt` by default) for each face written.
+  Each of its edges is broken at each vertex, as the file stores it, that meets all of these:
+  - It is of a face that welds with this one (`Welds` on the back contents: the same type; never a
+    detail wall with another, see-through with opaque, or anything with empty).
+  - It is within the edge's box grown by 1.
+  - It lies strictly between the edge's ends, taken as `float`s, within `DEFAULT_ON_EPSILON` of the
+    line (`PointOnEdge`, `TestEdge`).
+
+  A face of fewer than three points left is not written, and one of three is written as it was. Any
+  other goes through these steps:
+  - It is cut by its minimum-weight triangulation in the plane of its tangents
+    (`minimum_weight_triangulation`, a triangle with a corner under 0.01 degrees, as a `float`,
+    weighing just under `DBL_MAX`).
+  - The triangles are gathered into the longest fans (`compress_triangles_into_fans`).
+  - Each fragment of more than `-maxedges` (64) vertices is split (`SplitFaceIntoFragments`).
+  - The list's first fragment is moved to its end.

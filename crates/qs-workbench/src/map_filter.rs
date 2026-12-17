@@ -315,9 +315,9 @@ pub(crate) struct MapFilter;
 
 impl<C: HasWorkbench + 'static> Command<C> for MapFilter {
     const ID: &'static str = MAP_FILTER;
-    const SUMMARY: &'static str = "The entities of the open map the game removes at a skill and \
-        in a kind of game (single, coop or deathmatch), found by spawning the map with the \
-        project's program: those the spawnflags rule out and those the QuakeC removes.";
+    const SUMMARY: &'static str = "The entities of the open map the game removes at a skill and in \
+        a kind of game (single, coop or deathmatch). They are found by spawning the map with the \
+        project's program. They are those the spawnflags rule out and those the QuakeC removes.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project, Precondition::Map];
     type Params = FilterParams;
     type Output = MapFiltered;

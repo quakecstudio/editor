@@ -96,12 +96,16 @@ void() Barrel::Barrel =
 
 ## The preprocessor
 
-`#include`, `#define`, `#undef`, `#ifdef`, `#ifndef`, `#else` and `#endif`, as in every
-dialect, and here also `#if expr`, `#elif`, `#elifdef` and `#elifndef` (FTEF-14.1), a macro
-with `...` for the rest of its arguments (FTEF-14.5), and `a ## b` to join two tokens in a
-macro's body (FTEF-14.14). A module's `defines` in `quakec.toml` are set before its first
-file. Headers are usually `.qh` or `.h` files that the `.qc` files include; put a declaration
-other files need in the header the project already has for it.
+`#include`, `#define`, `#undef`, `#ifdef`, `#ifndef`, `#else` and `#endif`, as in every dialect.
+Here there are also:
+
+- `#if expr`, `#elif`, `#elifdef` and `#elifndef` (FTEF-14.1);
+- a macro with `...` for the rest of its arguments (FTEF-14.5);
+- `a ## b` to join two tokens in a macro's body (FTEF-14.14).
+
+A module's `defines` in `quakec.toml` are set before its first file. Headers are usually `.qh` or
+`.h` files that the `.qc` files include; put a declaration other files need in the header the
+project already has for it.
 
 ## What a model gets wrong
 

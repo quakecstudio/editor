@@ -164,10 +164,10 @@ pub(super) struct MapLink;
 impl<C: HasMap + 'static> Command<C> for MapLink {
     const ID: &'static str = MAP_LINK;
     const SOURCES: &'static [(&'static str, ValueSource)] = &[("entity", ValueSource::Entities)];
-    const SUMMARY: &'static str = "Points a key of an entity of the open map, one the code \
-        fires entities by such as target or killtarget, at another entity: the key takes the \
-        other's targetname, and the other its classname and the next free number as one when \
-        it has none.";
+    const SUMMARY: &'static str = "Points a key of an entity of the open map at another entity. \
+        The key is one the code fires entities by, such as target or killtarget. The key takes the \
+        other's targetname. When the other has none it is given one, its classname and the next \
+        free number.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = LinkParams;
     type Output = MapEdited;

@@ -76,15 +76,20 @@ functions".
 ### Behaviour
 
 - **CSM-3.1** FTE calls these functions of a CSQC module, declared so in `fteextensions.qc`:
-  `CSQC_Init`, `CSQC_WorldLoaded`, `CSQC_Shutdown`, `CSQC_UpdateView`, `CSQC_UpdateViewLoading`,
-  `CSQC_DrawHud`, `CSQC_DrawScores`, `CSQC_Parse_StuffCmd`, `CSQC_Parse_CenterPrint`,
-  `CSQC_Parse_Damage`, `CSQC_Parse_Print`, `CSQC_Parse_Event`, `CSQC_InputEvent`,
-  `CSQC_Input_Frame`, `CSQC_ReloadVideoResources`, `CSQC_GenerateMaterial`,
-  `CSQC_ConsoleCommand`, `CSQC_ConsoleLink`, `CSQC_Ent_Spawn`, `CSQC_Ent_Update`,
-  `CSQC_Ent_Remove`, `CSQC_Event_Sound`, `CSQC_Parse_TempEntity`, `CSQC_Parse_SetAngles`,
-  `CSQC_PlayerInfoChanged`, `CSQC_ServerInfoChanged`, `CSQC_ServerSound` (marked `DEP("use
-  CSQC_Event_Sound")`) and `CSQC_MapEntityEdited`; with the menu, `GameCommand`; and with the
-  server, `init` and `initents` ("Part of FTE_MULTIPROGS").
+  - `CSQC_Init`, `CSQC_WorldLoaded`, `CSQC_Shutdown`;
+  - `CSQC_UpdateView`, `CSQC_UpdateViewLoading`, `CSQC_DrawHud`, `CSQC_DrawScores`;
+  - `CSQC_Parse_StuffCmd`, `CSQC_Parse_CenterPrint`, `CSQC_Parse_Damage`, `CSQC_Parse_Print`,
+    `CSQC_Parse_Event`;
+  - `CSQC_InputEvent`, `CSQC_Input_Frame`;
+  - `CSQC_ReloadVideoResources`, `CSQC_GenerateMaterial`;
+  - `CSQC_ConsoleCommand`, `CSQC_ConsoleLink`;
+  - `CSQC_Ent_Spawn`, `CSQC_Ent_Update`, `CSQC_Ent_Remove`, `CSQC_Event_Sound`;
+  - `CSQC_Parse_TempEntity`, `CSQC_Parse_SetAngles`;
+  - `CSQC_PlayerInfoChanged`, `CSQC_ServerInfoChanged`;
+  - `CSQC_ServerSound` (marked `DEP("use CSQC_Event_Sound")`) and `CSQC_MapEntityEdited`.
+
+  With the menu, there is also `GameCommand`. With the server, there are also `init` and `initents`
+  ("Part of FTE_MULTIPROGS").
 - **CSM-3.2** Each takes the signature `fteextensions.qc` gives it, among them
   `void(float apilevel, string enginename, float engineversion) CSQC_Init`, `void(float vwidth,
   float vheight, float notmenu) CSQC_UpdateView`, `float(float evtype, float scanx, float

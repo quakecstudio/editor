@@ -1,11 +1,17 @@
 # The L4 path: from a definition to the progs
 
-The functions id's `qcc` runs from a parsed declaration to the bytes of `progs.dat`, as far as
-the vanilla compiler (`crates/qc-codegen`, P2-06) models them: the statements each construct
-emits, the place of each definition in the global area, literals, function records,
-`progdefs.h` and its CRC, and the tables `WriteData` writes. The path before it, from a token to
-a definition, is [`inventory-l3.md`](inventory-l3.md), whose rows the compiler builds on: it
-takes the definition every name is from the semantic model and does not resolve names again.
+This lists the functions id's `qcc` runs from a parsed declaration to the bytes of `progs.dat`, as
+far as the vanilla compiler (`crates/qc-codegen`, P2-06) models them:
+
+- the statements each construct emits;
+- the place of each definition in the global area;
+- literals and function records;
+- `progdefs.h` and its CRC;
+- the tables `WriteData` writes.
+
+The path before it, from a token to a definition, is [`inventory-l3.md`](inventory-l3.md), whose
+rows the compiler builds on: it takes the definition every name is from the semantic model and does
+not resolve names again.
 
 The source is id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/pr_comp.c`
 and `qcc/qcc.c`, the upstream of [`../porting.md`](../porting.md). The statements cited are in
@@ -16,17 +22,17 @@ P2-08's.
 
 ## How each row is proven
 
-**Differential** names the programs of `cargo xtask oracles codegen`
-(`xtask/src/oracles/codegen/cases.rs`, by name, and the 300 programs `program` generates in
-`codegen/generate.rs`), each compiled by id's `qcc` and by `qc-codegen`: the two progs.dat must
-be the same bytes, or both refused with `qcc`'s message among ours, but for the cases a QC-27
-statement names. The outcomes are recorded in `xtask/fixtures/oracles/codegen-outcomes.json`,
-so `cargo test -p xtask` checks the compiler against them without the oracles. `check_ours` is
-`cargo xtask oracles id101`: id's QuakeC 1.01, 410,616 bytes, the same bytes from both, and the
-same trace records from the VM oracle on each. The unit tests citing each statement are in
-`crates/qc-codegen/src/tests/`. **Status** is `ported` (modelled and proven) or `not modelled`
-(a deliberate divergence, whose statement gives the reason). The run of 2026-10-21 agrees with
-`qcc` on every program but the five QC-27.10 to QC-27.13 name.
+**Differential** names the programs of `cargo xtask oracles codegen`: those of
+`xtask/src/oracles/codegen/cases.rs`, by name, and the 300 programs `program` generates in
+`codegen/generate.rs`. Each is compiled by id's `qcc` and by `qc-codegen`. Either the two progs.dat
+are the same bytes, or both compilers refuse the program with `qcc`'s message among ours. The
+exceptions are the cases a QC-27 statement names. The outcomes are recorded in
+`xtask/fixtures/oracles/codegen-outcomes.json`, so `cargo test -p xtask` checks the compiler against
+them without the oracles. `check_ours` is `cargo xtask oracles id101`: id's QuakeC 1.01, 410,616
+bytes, the same bytes from both, and the same trace records from the VM oracle on each. The unit
+tests citing each statement are in `crates/qc-codegen/src/tests/`. **Status** is `ported` (modelled
+and proven) or `not modelled` (a deliberate divergence, whose statement gives the reason). The run
+of 2026-10-21 agrees with `qcc` on every program but the five QC-27.10 to QC-27.13 name.
 
 ## 1. `qcc/pr_comp.c`
 

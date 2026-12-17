@@ -749,11 +749,11 @@ struct NewProject {
 
 impl<C: 'static> Command<C> for NewProject {
     const ID: &'static str = NEW_PROJECT;
-    const SUMMARY: &'static str = "Makes a new project from a starter template, id's QuakeC \
-        1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a \
-        sample test and the GPLv2 notices, which builds and plays at once; or an empty \
-        QuakeWorld or Hexen II project, which plays once its progs.src lists the game's system \
-        definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc.";
+    const SUMMARY: &'static str = "Makes a new project from a starter template, or an empty \
+        QuakeWorld or Hexen II project. The templates are id's QuakeC 1.01, the rerelease's and \
+        those of the rerelease's add-ons. One has quakec.toml, a sample test and the GPLv2 \
+        notices, and builds and plays at once. An empty project plays once its progs.src lists the \
+        game's system definitions first: QuakeWorld's defs.qc, Hexen II's global.hc and entity.hc.";
     type Params = NewProjectParams;
     type Output = Created;
     type Error = TemplateError;

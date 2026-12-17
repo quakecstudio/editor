@@ -686,11 +686,11 @@ pub(crate) struct MapPlayFromHere;
 impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
     const ID: &'static str = MAP_PLAY_FROM_HERE;
     const SUMMARY: &'static str = "Compiles the open map fast, with no vis and fast light, into \
-        the project's build, starts the game on it and puts the player's eye at a point, facing \
-        a way: the map view's camera (MAP-13), or with no eye the map's own player start. It \
-        answers where the player was put, the light \
-        there and the entities that stand in the dark; with start paused the game waits there \
-        with its monsters not yet awake, for a screenshot of the map as it was built.";
+        the project's build, and starts the game on it. It puts the player's eye at a point, \
+        facing a way, as the map view's camera does (MAP-13). With no eye given the player starts \
+        at the map's own player start. It answers where the player was put, the light there and \
+        the entities that stand in the dark. With start paused the game waits there with its \
+        monsters not yet awake, for a screenshot of the map as it was built.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlayFromHereParams;
     type Output = PlayedHere;

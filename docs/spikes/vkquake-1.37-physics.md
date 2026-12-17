@@ -1,12 +1,12 @@
 # The physics vkQuake 1.37.0 and QuakeSpasm 0.97.0 fixed for mods
 
-Spike for L-100 (#1184, ENG-15). vkQuake 1.37.0's release notes say it "Fixed additional
+Spike for L-100 (#1184, ENG-15). vkQuake 1.37.0's release notes name two fixes: "Fixed additional
 moving-platform and collision compatibility issues, including mod-defined ground state, disabled
-platforms retaining riders and incorrect downward velocity after landing" and "Fixed give all to
-use the active mod's weapon and item rules"; QuakeSpasm 0.97.0 has "SV_PushMove: preserve pusher
-solid field instead of overwriting with SOLID_BSP." qs-sim is proved against id's server
-(DIFF-16) and the preview host follows id (ADR-0005), so the question for each fix is which side
-of id's code it is on.
+platforms retaining riders and incorrect downward velocity after landing" and "Fixed give all to use
+the active mod's weapon and item rules". QuakeSpasm 0.97.0 has "SV_PushMove: preserve pusher solid
+field instead of overwriting with SOLID_BSP." qs-sim is proved against id's server (DIFF-16) and the
+preview host follows id (ADR-0005). So the question for each fix is which side of id's code it is
+on.
 
 Sources: Novum/vkQuake, every commit between the tags `1.36.0` and `1.37.0` that touches the
 server's physics, read from its patch; sezero/quakespasm@6a8b72e061cb; vkQuake's `Quake/sv_phys.c`

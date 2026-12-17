@@ -8,9 +8,12 @@ benchmark that measures each one, and lists the machines the numbers hold on. TE
 ## The budgets
 
 `cargo xtask bench` reads the table between the `perf-budgets` markers, so keep its shape:
-one row per budget, the benchmark name in backticks, the budget as a number and a unit (`ns`,
-`us`, `ms` or `s`), the statistic as `median`, `p95` or `p99`, and the status as `pending` or
-`active`.
+
+- one row per budget;
+- the benchmark name in backticks;
+- the budget as a number and a unit (`ns`, `us`, `ms` or `s`);
+- the statistic as `median`, `p95` or `p99`;
+- the status as `pending` or `active`.
 
 <!-- perf-budgets -->
 | Benchmark | Requirement | Budget | Statistic | Filled in by | Status |
@@ -48,66 +51,74 @@ one row per budget, the benchmark name in backticks, the budget as a number and 
 - **`keystroke_split_fold_wrap`:** `keystroke` with the editor split right, every block of the
   file folded and soft wrap on (UI-16): the same budget, so folding, splitting and wrapping
   cost the editor no frame.
-- **`check_after_typing`:** the one frame that sends the editor's text to the project once
-  typing has paused for the editor's settle time (0.3 s), on the same 50,000-line project. The
-  check itself runs on a thread of its own, and the frame takes its problems, symbols and
-  highlighting when they arrive (P3-35, decided by Justin on 2026-11-09 after the check held
-  100 ms on the frame on no runner), so the frame's budget is one frame's: at most 8.33 ms at
-  the 99th percentile, each sample one frame, as `keystroke`'s are. It was 100 ms at the 95th
-  percentile while the check ran on the frame (P2-166, decided by Justin on 2026-11-04).
+- **`check_after_typing`:** the one frame that sends the editor's text to the project once typing
+  has paused for the editor's settle time (0.3 s), on the same 50,000-line project. The check itself
+  runs on a thread of its own. The frame takes its problems, symbols and highlighting when they
+  arrive. P3-35 (decided by Justin on 2026-11-09) did this after the check held 100 ms on the frame
+  on no runner. So the frame's budget is one frame's: at most 8.33 ms at the 99th percentile, each
+  sample one frame, as `keystroke`'s are. It was 100 ms at the 95th percentile while the check ran
+  on the frame (P2-166, decided by Justin on 2026-11-04).
 - **`entities_outliner`:** one frame of the Entities outliner over 2,000 live edicts (P3-13,
   "Stays responsive with 2,000 live edicts"), grouped by classname and filtered, a different
   filter each frame, laid out and painted headless. At most one frame at 120 Hz, 8.33 ms, at
   the 99th percentile, as `keystroke`: the outliner is drawn every frame while the game runs.
 - **`id1_recompile`:** edit one function in id1-sized QuakeC and rebuild `progs.dat`
   incrementally. Median under 200 ms.
-- **`save_to_game`:** save a QuakeC file in the editor until the change is visible in a
-  **windowed** engine: compile, reload and the next rendered frame. p95 at most 1.0 s **on each of
-  macOS, Windows and Linux**, measured with real windowed engines, not only the headless preview
-  host ([#93](https://github.com/quakecstudio/editor/issues/93)). The benchmark needs a display
-  and an engine, so it is measured on the reference machines below; the CI runners have neither.
-  With `QS_BENCH_GAME` naming a game root holding `id1`, `cargo xtask bench` builds the release
-  preview host and the benchmark plays a copy of id 1.01's QuakeC on e1m1 in its window. Each
-  iteration makes `id1_recompile`'s edit to `W_FireAxe`, or takes it back, saves, and times
-  `preview.reload` (the build and the reload, BRIDGE-4.8) and a `screenshot`, which the host
-  answers once it has drawn the next frame. Without `QS_BENCH_GAME` the benchmark is a
-  placeholder and the row is judged as pending; on a reference machine it refuses to run
-  without one. ref-mac, GOG install, 2026-11-06: p95 77.04 ms.
+- **`save_to_game`:** save a QuakeC file in the editor until the change is visible in a **windowed**
+  engine: compile, reload and the next rendered frame. p95 is at most 1.0 s **on each of macOS,
+  Windows and Linux**. It is measured with real windowed engines, not only the headless preview host
+  ([#93](https://github.com/quakecstudio/editor/issues/93)). The benchmark needs a display and an
+  engine, so it is measured on the reference machines below; the CI runners have neither. With
+  `QS_BENCH_GAME` naming a game root holding `id1`, `cargo xtask bench` builds the release preview
+  host and the benchmark plays a copy of id 1.01's QuakeC on e1m1 in its window. Each iteration
+  makes `id1_recompile`'s edit to `W_FireAxe`, or takes it back, saves, and times `preview.reload`
+  (the build and the reload, BRIDGE-4.8) and a `screenshot`, which the host answers once it has
+  drawn the next frame. Without `QS_BENCH_GAME` the benchmark is a placeholder and the row is judged
+  as pending; on a reference machine it refuses to run without one. ref-mac, GOG install,
+  2026-11-06: p95 77.04 ms.
 
-- **The routes (`frame_*`, `server_frame_*`, `quakec_*`, `map_load_*`):** the preview host
-  runs as players' engines do (ENG-17), on two routes: id1's e1m1 from `QS_BENCH_GAME`, and the
-  rerelease's mg1 hub from `QS_BENCH_RERELEASE`, a game root holding `id1` and `mg1`. Each route
-  stands at its start, so the server frames are the map's own with the player idle. The
-  release host runs once per route with `--timerefresh <eye>`: it loads the map (`map_load_*`),
-  runs a second of server frames, each timed (`server_frame_*`) with the wall time inside QuakeC
-  in it (`quakec_*`), then draws id's `timerefresh` (`R_TimeRefresh_f`: 128 frames turning
-  through a circle, no server frame between them) 16 times offscreen at 1280 by 800, each
-  pass finished on the GPU and timed whole, its mean frame one sample (`frame_*`), as
-  QuakeSpasm's `timerefresh` reports it: offscreen nothing holds the CPU back to the GPU, so
-  a frame's own submit time would leave the GPU's work out. Each measurement is one criterion sample, so the percentiles are the
-  measurements' own, not averages. With a route's variable unset its benchmarks are
-  placeholders and the rows are judged as pending; on a reference machine they refuse to run.
-  The eyes: e1m1 `480 -352 110`, the hub `0 -1920 46`.
+- **The routes (`frame_*`, `server_frame_*`, `quakec_*`, `map_load_*`):** the preview host runs as
+  players' engines do (ENG-17), on two routes: id1's e1m1 from `QS_BENCH_GAME`, and the rerelease's
+  mg1 hub from `QS_BENCH_RERELEASE`, a game root holding `id1` and `mg1`. Each route stands at its
+  start, so the server frames are the map's own with the player idle. The release host runs once per
+  route with `--timerefresh <eye>`:
+  - It loads the map (`map_load_*`).
+  - It runs a second of server frames. Each is timed (`server_frame_*`), with the wall time inside
+    QuakeC in it (`quakec_*`).
+  - It draws id's `timerefresh` 16 times offscreen at 1280 by 800. That is `R_TimeRefresh_f`: 128
+    frames turning through a circle, no server frame between them. Each pass is finished on the GPU
+    and timed whole. Its mean frame is one sample (`frame_*`), as QuakeSpasm's `timerefresh` reports
+    it.
+
+  Offscreen nothing holds the CPU back to the GPU. So a frame's own submit time would leave the
+  GPU's work out. Each measurement is one criterion sample, so the percentiles are the measurements'
+  own, not averages. With a route's variable unset its benchmarks are placeholders and the rows are
+  judged as pending; on a reference machine they refuse to run. The eyes: e1m1 `480 -352 110`, the
+  hub `0 -1920 46`.
 - **`play_from_here_e1m1`:** Play from here's compile of an id1-sized map (MAP-13, P6-12):
   LibreQuake's `lq-e1m1.map`, which `cargo xtask bench` fetches from the corpus and names in
-  `QS_BENCH_MAP`, through the extended qbsp with a WAD of blank textures of the map's names,
-  which `cargo xtask bench` writes and names in `QS_BENCH_WAD`, as the workbench compiles a map
-  with its WADs (with none the BSP has no sky and no surface lights to light), then the
-  quick light, which leaves out dirt and bounce (LIGHT-8.8). Median within 6 s, which leaves 4 s
-  of P6-12's 10 s from click to playing for the preview host to start and load it.
-- **`region_compile_e1m1`:** a region compile of one room of the same map (MAP-15, P7-03): the
-  map cut to the box 320 units across each way, 128 down and 256 up from its player start, and
-  sealed with `skip` (MAP-16), then compiled and lit as `play_from_here_e1m1`. Median within
-  1.2 s, a fifth of `play_from_here_e1m1`'s budget: P7-03 asks a region compile of one room to be
-  at least five times faster than the whole map's.
-- **`full_compile_e1m1`:** a full compile of the same map (MAP-18, P7-04), as the background
-  full compile runs it after Play from here (P7-02): the extended qbsp, full vis at level 2 from
-  its `PRT2` portal file (VIS-7), and full light with extra sampling. Median within 8 s;
-  9.03 s on the reference Mac (Apple M5, 10 cores) on 2026-11-17, over the budget: the BSP
-  takes 2.08 s, vis 1.03 s and light 5.5 s (LIGHT-14.9, LIGHT-20.7). ericw-tools' qbsp, vis and light with `-extra` take
-  2.25 s, 1.18 s and 10.3 s on the same machine and map, 13.7 s in all. The budget was set
-  while the extended dialect's light was id's and the benchmark compiled the map with no WAD;
-  it is not raised: a port is to be at least as fast as what it ports (#979, #980).
+  `QS_BENCH_MAP`. It goes through the extended qbsp and then the quick light, which leaves out dirt
+  and bounce (LIGHT-8.8). The qbsp gets a WAD of blank textures of the map's names, which `cargo
+  xtask bench` writes and names in `QS_BENCH_WAD`. The workbench compiles a map with its WADs in the
+  same way. With none, the BSP has no sky and no surface lights to light. Median within 6 s, which
+  leaves 4 s of P6-12's 10 s from click to playing for the preview host to start and load it.
+- **`region_compile_e1m1`:** a region compile of one room of the same map (MAP-15, P7-03). The map
+  is cut to the box 320 units across each way, 128 down and 256 up from its player start, and sealed
+  with `skip` (MAP-16). It is then compiled and lit as `play_from_here_e1m1`. Median within 1.2 s, a
+  fifth of `play_from_here_e1m1`'s budget: P7-03 asks a region compile of one room to be at least
+  five times faster than the whole map's.
+- **`full_compile_e1m1`:** a full compile of the same map (MAP-18, P7-04), as the background full
+  compile runs it after Play from here (P7-02):
+  - the extended qbsp;
+  - full vis at level 2 from its `PRT2` portal file (VIS-7);
+  - full light with extra sampling.
+
+  Median within 8 s; 9.03 s on the reference Mac (Apple M5, 10 cores) on 2026-11-17, over the
+  budget: the BSP takes 2.08 s, vis 1.03 s and light 5.5 s (LIGHT-14.9, LIGHT-20.7). ericw-tools'
+  qbsp, vis and light with `-extra` take 2.25 s, 1.18 s and 10.3 s on the same machine and map, 13.7
+  s in all. The budget was set while the extended dialect's light was id's and the benchmark
+  compiled the map with no WAD; it is not raised: a port is to be at least as fast as what it ports
+  (#979, #980).
 - **`light_dirt_e1m1`:** the fast light of the same map with dirt and no bounce (LIGHT-19,
   L-23), on the BSP the extended qbsp gives. Median within 2 s; 1.14 s on ref-mac on
   2026-11-17.
@@ -121,10 +132,10 @@ one row per budget, the benchmark name in backticks, the budget as a number and 
 
 ### QuakeSpasm's numbers
 
-ENG-17 holds the frame time to QuakeSpasm's on the same route and machine. QuakeSpasm is built
-by hand at `sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` and run only on the
-reference machines, never in CI (ADR-0005): windowed at 1280 by 800, `-nosound`, `vid_vsync
-0`, the map loaded, `setpos` to the route's start, then `timerefresh` five times
+ENG-17 holds the frame time to QuakeSpasm's on the same route and machine. QuakeSpasm is built by
+hand at `sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5` and run only on the reference
+machines, never in CI (ADR-0005). It runs windowed at 1280 by 800 with `-nosound` and `vid_vsync 0`.
+With the map loaded, `setpos` goes to the route's start, then `timerefresh` runs five times
 (Quake/gl_rmisc.c: the 128 frames drawn, then `glFinish`, timed together). Three runs each, on
 ref-mac (Apple M5, 24 GB, macOS 27.2), 2026-11-06, seconds per 128 frames:
 
@@ -133,19 +144,22 @@ ref-mac (Apple M5, 24 GB, macOS 27.2), 2026-11-06, seconds per 128 frames:
 | e1m1 | 0.047 0.025 0.024 0.020 0.018, 0.049 0.020 0.025 0.020 0.019, 0.041 0.024 0.019 0.018 0.024 | 0.024 | 0.049 |
 | mg1 hub (protocol 666) | 0.344 0.436 0.429 0.410 0.433, 0.300 0.383 0.372 0.375 0.419, 0.311 0.463 0.445 0.448 0.445 | 0.419 | 0.463 |
 
-The first pass of each run is the slowest; QuakeSpasm reports no per-frame times. Each
-`frame_*` budget is QuakeSpasm's slowest pass as a mean frame, 0.049 s / 128 = 383 us and
-0.463 s / 128 = 3.62 ms, and the margin our engine is allowed is none: the 99th percentile of
-our 16 passes' mean frames, which is the slowest pass and so the first, cold one, must be
-within QuakeSpasm's slowest pass, which is its first too. Our run
-on the same day: e1m1 p99 0.172 ms a frame, the hub p99 2.43 ms.
+The first pass of each run is the slowest; QuakeSpasm reports no per-frame times. Each `frame_*`
+budget is QuakeSpasm's slowest pass as a mean frame: 0.049 s / 128 = 383 us and 0.463 s / 128 = 3.62
+ms. The margin our engine is allowed is none. The 99th percentile of our 16 passes' mean frames is
+the slowest pass, and so the first, cold one. It must be within QuakeSpasm's slowest pass, which is
+its first too. Our run on the same day: e1m1 p99 0.172 ms a frame, the hub p99 2.43 ms.
 
-QuakeSpasm has no finer clock for a server frame, its QuakeC or a map load than `host_speeds`,
-which prints whole milliseconds, so those budgets are ours: a server frame within 1 ms and its
-QuakeC within 0.5 ms at the 99th percentile, a fourteenth of the 72 Hz tick, and a map loaded
-within ENG-13's second. Measured the same day: server frames p99 0.54 ms (e1m1) and 0.49 ms
-(hub), QuakeC p99 0.10 ms and 0.04 ms, loads 0.02 s and 0.69 s. The mg3 and Arcane Dimensions
-routes, and the Windows and Linux reference machines, are measured in P4-24.
+For a server frame, its QuakeC or a map load, QuakeSpasm has no finer clock than `host_speeds`,
+which prints whole milliseconds. So those budgets are ours:
+
+- a server frame within 1 ms and its QuakeC within 0.5 ms at the 99th percentile, a fourteenth of
+  the 72 Hz tick;
+- a map loaded within ENG-13's second.
+
+Measured the same day: server frames p99 0.54 ms (e1m1) and 0.49 ms (hub), QuakeC p99 0.10 ms and
+0.04 ms, loads 0.02 s and 0.69 s. The mg3 and Arcane Dimensions routes, and the Windows and Linux
+reference machines, are measured in P4-24.
 
 ## How the harness works
 
@@ -168,9 +182,9 @@ name.
    reference machines (decided by Justin on 2026-11-04 for P2-166);
 4. appends the run to the JSON history, passed or not, and prints the results.
 
-`pending` rows still run, so every budget's benchmark exists and is exercised, but they are
-neither checked nor compared: their body is a placeholder until the issue in "Filled in by"
-measures the real operation and changes the row to `active` in the same PR.
+`pending` rows still run, so every budget's benchmark exists and is exercised. But they are neither
+checked nor compared. Their body is a placeholder until the issue in "Filled in by" measures the
+real operation and changes the row to `active` in the same PR.
 
 Options:
 

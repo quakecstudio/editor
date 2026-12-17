@@ -98,7 +98,7 @@ what its targets do". The welcome page numbers the three steps to a running mod.
 
 ### 7. Nothing only the manual explains
 
-Every panel, tab row and window has a help button (P7-11) that explains it in place and links to
-the guide, but no control depends on it: a control whose meaning needs the guide is relabelled
-or redrawn until it does not. A button looks like a button (framed, or an icon with a hover
-name); text that can be clicked is never drawn as a plain label.
+Every panel, tab row and window has a help button (P7-11) that explains it in place and links to the
+guide. No control depends on that help: a control whose meaning needs the guide is relabelled or
+redrawn until it does not. A button looks like a button (framed, or an icon with a hover name); text
+that can be clicked is never drawn as a plain label.

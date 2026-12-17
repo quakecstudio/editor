@@ -668,10 +668,10 @@ pub(super) struct MapTexturesCommand;
 impl<C: HasMap + 'static> Command<C> for MapTexturesCommand {
     const ID: &'static str = MAP_TEXTURES;
     const ACCESS: qs_commands::Access = qs_commands::Access::Read;
-    const SUMMARY: &'static str = "Lists the open map's textures: those of the WADs its world \
-        names, found in the project, beside the map or in the game, of the BSP it was opened \
-        from, and of the game's own levels, each once with where it comes from, its size and \
-        how many faces use it, and the names its faces use that nothing holds.";
+    const SUMMARY: &'static str = "Lists the open map's textures, and the names its faces use that \
+        nothing holds. The textures are those of the WADs its world names, found in the project, \
+        beside the map or in the game, of the BSP it was opened from, and of the game's own \
+        levels. Each is listed once with where it comes from, its size and how many faces use it.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = NoParams;
     type Output = MapTextures;
