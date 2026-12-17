@@ -134,6 +134,13 @@
               "additionalProperties": {
                 "type": "integer"
               }
+            },
+            "pieces": {
+              "description": "The puzzle pieces the player holds, by name",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -144,7 +151,8 @@
             "blue_mana",
             "green_mana",
             "level",
-            "inventory"
+            "inventory",
+            "pieces"
           ]
         }
       ]

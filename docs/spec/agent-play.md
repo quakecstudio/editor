@@ -152,10 +152,13 @@ from the server what the client does not hold, so an agent's reading agrees with
   Rogue `RIT_AXE`, 2048, since Rogue's lava nailgun, `RIT_LAVA_NAILGUN`, has `IT_AXE`'s bit,
   4096, in WinQuake/quakedef.h; Hipnotic's and Rogue's own weapons by theirs), `weapons`, the
   player's own weapons its inventory row draws (HUD-1.4, HUD-4.2) by the same names, the axe not
-  among them as it has no picture, the shells, nails, rockets and cells, and the items it draws by their
+  among them as it has no picture, and under Rogue the powered-up weapon only while it is the active
+  one (HUD-5.1), the shells, nails, rockets and cells, and the items it draws by their
   pictures' names; in Hexen II the class, the health (-99 at the least, as it draws), the armour
   class `CalcAC` reckons for the class, the blue and green mana (at most the maximum, as it
-  draws), the level and each artifact carried with its count.
+  draws), the level, each artifact carried with its count, and `pieces`, the puzzle pieces held. A
+  piece has its full name in `puzzles.txt` (H2-23.7). One that file does not list has its short
+  name.
 - **AGPLAY-2.5** The digest's `origin`, `velocity` and `water_level` are the player's edict's
   on the server (edict 1, the first client's), `on_ground` whether its `flags` hold
   `FL_ONGROUND`, and `angles` the client's view angles.

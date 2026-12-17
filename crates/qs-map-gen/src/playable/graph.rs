@@ -20,6 +20,9 @@ const HURT_WEIGHT: f32 = 64.0;
 /// of a pool of slime or lava, or of a ledge, where it can, as a walker off its line by a little,
 /// or carried on by its speed at a turn, falls in or off from the brink itself.
 const BRINK_WEIGHT: f32 = 4.0;
+/// How many times a leap counts against its length (BOT-2.4): it can miss, so a route walks where
+/// the way on foot is less than that many times as long, as round the corner of a ledge.
+const LEAP_WEIGHT: f32 = 2.0;
 /// How many times a leap that scrapes by a corner counts against its length (BOT-2.4): one flown a
 /// little off its line meets it and falls short, so a route leaps clear of it where it can.
 const SCRAPE_WEIGHT: f32 = 4.0;
@@ -593,8 +596,12 @@ impl Ground<'_> {
                 if graph.hurting.contains(&to) {
                     length *= HURT_WEIGHT;
                 }
-                if leapt && self.scrapes(held, *a, *b) {
-                    length *= SCRAPE_WEIGHT;
+                if leapt {
+                    length *= if self.scrapes(held, *a, *b) {
+                        SCRAPE_WEIGHT
+                    } else {
+                        LEAP_WEIGHT
+                    };
                 }
                 out.push((to, length));
             }

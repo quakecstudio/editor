@@ -120,6 +120,13 @@ impl DrawingSettings {
 }
 
 impl HostSettings {
+    /// `play` drawing the next frame as the settings say: its gamma, contrast and drawing.
+    pub(crate) const fn apply(self, play: &mut Play) {
+        play.gamma = self.frame_gamma;
+        play.contrast = self.contrast;
+        self.drawing.apply(play);
+    }
+
     /// How a centre print the client is about to read is kept: the rerelease's
     /// `scr_usekfont` as `setting` gives it now, one it lacks 0 (RRE-5.2). `SCR_CenterPrint`
     /// reads the setting when the text is printed, so the host gives this to a client before

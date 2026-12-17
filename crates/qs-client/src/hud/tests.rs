@@ -604,7 +604,8 @@ fn the_reading_names_each_games_axe() {
 }
 
 // spec AGPLAY-2.4: the weapons held are those the inventory row draws, and the axe, which it
-// does not, is left out; Hipnotic's own follow, its grenade launcher named once
+// does not, is left out; Hipnotic's own follow, its grenade launcher named once, and Rogue's
+// powered-up one while it is active
 #[test]
 fn the_reading_names_the_weapons_held() {
     let weapons = |game: MissionPacks, items: i32| {
@@ -631,4 +632,12 @@ fn the_reading_names_the_weapons_held() {
         weapons(MissionPacks::Hipnotic, hipnotic),
         ["shotgun", "rlaunch", "laser", "mjolnir", "prox"]
     );
+    let mut rogue = Bar {
+        game: MissionPacks::Rogue,
+        items: 4,
+        ..Bar::default()
+    };
+    assert_eq!(rogue.reading().weapons, ["nailgun"]);
+    rogue.stats[stat::ACTIVEWEAPON] = 4096;
+    assert_eq!(rogue.reading().weapons, ["nailgun", "r_lava"]);
 }

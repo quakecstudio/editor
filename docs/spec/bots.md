@@ -116,8 +116,9 @@ opens them.
   onto the edge of a drop, a place out of a liquid where the box moved a pace (16) across one
   way along an axis has nothing under it within a step down and meets no wall, counts 4 times
   its distance, so a route keeps back from the edge where it can, as a walker carried on by its
-  speed at a turn would go over it. A leap more than 40 across that
-  scrapes by something counts 4 times its distance too: one on which the player's box, flown 8 to
+  speed at a turn would go over it. A leap counts twice its
+  distance, because it can miss. A leap more than 40 across that
+  scrapes by something counts 4 times its distance: one on which the player's box, flown 8 to
   one side of the line where it fits at the start, meets something that it passes on the line, as a
   player that takes off a little off the line is stopped by it and falls. A leap onto higher ground clears less than `LEAP`, 240 edge to
   edge, as the jump is over its landing for a shorter time: the player's box, 32 wide, flies
@@ -218,6 +219,9 @@ opens them.
   with `solid` 1 whose `enemy` is the plat ("`trigger.enemy = self;`"), where there is one: Copper's plat
   with a `target` takes the trigger of that name in place of its own (`plat_try_find_trigger`). The
   `mins`, `maxs` and `size` are the engine's, which spreads the file's a unit a side (BSP-15.4).
+- **BOT-2.14** A swimmer climbs out of the water only from a place where it can come up to the
+  surface. A player jumps out with the middle of its box at the surface (PHYS-8.4, QW-10.11). Under
+  a bridge its head meets the bridge first, so the graph has no move out of the water there.
 
 ## BOT-3 What a bot sees
 
@@ -367,7 +371,10 @@ opens them.
   - While the plat is at its top, or goes up, the walker waits. It stands at the last place of its
     route that is clear of the plat's trigger. A player who touches the trigger holds the plat at
     its top ("`self.nextthink = self.ltime + 1;	// delay going down`", `plats.qc`,
-    `plat_center_touch`). The walker is not stuck while it waits.
+    `plat_center_touch`).
+  - The walker is not stuck while it waits there. A plat rests at its top for 3 seconds
+    ("`self.nextthink = self.ltime + 3;`", `plats.qc`, `plat_hit_top`). When the plat has stayed at
+    its top for 4 seconds, something else holds it, and the stuck check of BOT-4.1 applies again.
   - Once the plat goes down, the walker follows its route onto the plat.
   - When it stands on the plat, within 4 across of its next place, it turns to the place after that.
     It then leaves the plat as soon as it can. If it stayed, it would touch the trigger at the

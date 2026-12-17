@@ -114,8 +114,14 @@ impl Hexen2 {
     /// What the top bar shows of the player (AGPLAY-2.4), for the class the settings name.
     #[must_use]
     pub fn bar_reading(&self) -> Hexen2Reading {
+        let pieces = self
+            .puzzle_pieces
+            .iter()
+            .filter(|name| !name.is_empty())
+            .map(|name| self.texts.puzzles.find(name).unwrap_or(name).to_vec())
+            .collect();
         self.bar_values()
-            .reading(self.bar_settings.class, self.mission_pack)
+            .reading(self.bar_settings.class, self.mission_pack, pieces)
     }
 
     /// `cl.v`'s fields the bar reads.

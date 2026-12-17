@@ -756,6 +756,10 @@ impl HudInput<'_> {
                 }
             }
         }
+        if rogue {
+            // HUD-5.1: the row draws a powered-up weapon only while it is the active one.
+            weapons.extend(pack);
+        }
         let mut items = Vec::new();
         for (bit, name) in (ITEM_FIRST_BIT..).zip(HUD_ITEMS) {
             if self.items & bit_of(bit) != 0 {

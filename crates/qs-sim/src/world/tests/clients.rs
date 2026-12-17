@@ -1064,6 +1064,11 @@ fn a_local_players_settings_are_its_own() {
     );
     assert_eq!(run.world.setting_of(id(1), "cl_forwardspeed"), Some(0.0));
     assert_eq!(run.world.setting_of(id(1), "fov"), Some(30.0));
+    assert_eq!(run.world.setting_text_of(id(1), "fov"), Some("30"));
+    assert_eq!(
+        run.world.setting_text_of(id(1), "hostname"),
+        run.world.setting_text("hostname")
+    );
     assert_eq!(run.world.setting("cl_forwardspeed"), host);
     run.world.console("zoom\n");
     run.world.execute_console(&progs);

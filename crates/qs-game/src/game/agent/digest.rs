@@ -117,6 +117,7 @@ impl BarJson for Hexen2Reading {
             "green_mana": green_mana,
             "level": self.level,
             "inventory": inventory,
+            "pieces": self.pieces.iter().map(|name| plain_text(name)).collect::<Vec<_>>(),
         })
     }
 }

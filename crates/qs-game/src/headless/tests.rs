@@ -861,6 +861,7 @@ void() monster_thing = {
     self.health = 80;
     self.max_mana = 100;
     self.bluemana = 30;
+    self.puzzle_inv1 = \"keep1\";
     self.greenmana = 40;
     self.level = 3;
     self.armor_amulet = 10;
@@ -1008,6 +1009,7 @@ void() monster_thing = {
                     assert_eq!(bar["blue_mana"], 30, "{name}");
                     assert_eq!(bar["green_mana"], 40, "{name}");
                     assert_eq!(bar["level"], 3, "{name}");
+                    assert_eq!(bar["pieces"], json!(["keep1"]), "{name}");
                 }
                 GameKind::Quake | GameKind::QuakeWorld => {
                     let number = |key: &str| bar[key].as_i64().unwrap() as i32;

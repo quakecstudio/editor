@@ -1782,10 +1782,22 @@ impl World {
     /// host's (NET-7.12).
     #[must_use]
     pub fn setting_of(&self, id: ClientId, name: &str) -> Option<f32> {
-        self.local_consoles
-            .get(&id)
-            .and_then(|console| console.settings.get(name))
+        self.own_setting(id, name)
             .map_or_else(|| self.setting(name), |text| Some(q_atof(text)))
+    }
+
+    /// A setting's text as local client `id` has it: what its own console set, else the host's
+    /// (NET-7.12).
+    #[must_use]
+    pub fn setting_text_of(&self, id: ClientId, name: &str) -> Option<&str> {
+        self.own_setting(id, name)
+            .or_else(|| self.setting_text(name))
+    }
+
+    /// The text local client `id`'s own console set a setting to, `None` where it set none.
+    fn own_setting(&self, id: ClientId, name: &str) -> Option<&str> {
+        let console = self.local_consoles.get(&id)?;
+        console.settings.get(name).map(String::as_str)
     }
 
     /// `Cvar_SetValue` as local client `id`'s own view of a setting writes it back: to its own

@@ -210,10 +210,11 @@ impl World {
     /// space, each word after the first and a space, and its 0, to the server while the
     /// client is connected, else to `rcon_address`, refused when that is empty.
     pub(crate) fn rcon_quakeworld(&mut self, words: &Words) {
+        let id = self.console_client;
         let mut message = OUT_OF_BAND.to_vec();
         message.extend_from_slice(b"rcon ");
         message.extend_from_slice(
-            self.setting_text("rcon_password")
+            self.setting_text_of(id, "rcon_password")
                 .unwrap_or_default()
                 .as_bytes(),
         );
@@ -224,7 +225,6 @@ impl World {
         }
         // `NET_SendPacket (strlen(message)+1, ...)`.
         message.push(0);
-        let id = self.console_client;
         let connected = self
             .builtins
             .messages
@@ -234,7 +234,7 @@ impl World {
         let to = if connected {
             Some(NetAdr::SERVER)
         } else {
-            let address = self.setting_text("rcon_address").unwrap_or_default();
+            let address = self.setting_text_of(id, "rcon_address").unwrap_or_default();
             if address.is_empty() {
                 self.print(
                     "You must either be connected,\nor set the 'rcon_address' cvar\nto issue \

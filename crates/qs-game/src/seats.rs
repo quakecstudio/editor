@@ -111,11 +111,14 @@ impl Loopback {
         for text in world.take_client_text(self.0) {
             client.forward_to_server(&text);
         }
-        let localid = world.setting_text("localid").unwrap_or_default().to_owned();
+        let localid = world
+            .setting_text_of(self.0, "localid")
+            .unwrap_or_default()
+            .to_owned();
         client.set_local_id(localid.as_bytes());
         // QW-25.2: `baseskin`, which the client reads as text.
         let baseskin = world
-            .setting_text("baseskin")
+            .setting_text_of(self.0, "baseskin")
             .unwrap_or_default()
             .to_owned();
         client.set_base_skin(baseskin.as_bytes());

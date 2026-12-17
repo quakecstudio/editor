@@ -1049,9 +1049,7 @@ impl Headless {
         self.client.set_screen_settings(read.screen);
         self.client.set_bar_settings(read.bar);
         self.client.set_layout(self.mesh.look.layout());
-        self.play.gamma = read.frame_gamma;
-        self.play.contrast = read.contrast;
-        read.drawing.apply(&mut self.play);
+        read.apply(&mut self.play);
         self.audio.follow_settings(self.game.world());
     }
 

@@ -422,8 +422,10 @@ impl SeatView {
         let contents = contents_at(shared.bsp.bsp(), scene.view.origin);
         client.tint(&mut scene, contents);
         let screen = layer_size(shared.mesh.look, rect);
-        // The 2D layer is this window's while it draws, and the first player's again after.
+        // The 2D layer and the drawing settings are this window's while it draws, and the first
+        // player's again after (NET-7.12).
         let first_screen = core::mem::replace(&mut shared.play.screen, screen);
+        read.apply(shared.play);
         // A seat's window has no console or menu: its keys are always its game's.
         let mut hud = client.hud(screen, KeyDest::Game);
         self.console.resize(screen[0]);
@@ -455,6 +457,8 @@ impl SeatView {
             self.print(&events, realtime);
         }
         shared.play.screen = first_screen;
+        let world = shared.game.world();
+        HostSettings::read(|name| world.setting(name), shared.mesh.look).apply(shared.play);
         ui.painter().add(shared.shell.paint(rect, callback));
     }
 }
