@@ -170,7 +170,7 @@ pub struct ServerSettings {
     pub version: String,
 }
 
-/// Why the server did not start.
+/// Why the server did not start, or stopped badly.
 #[derive(Debug)]
 pub enum McpError {
     /// The session could not be made: the project did not open, or the commands did not
@@ -178,8 +178,15 @@ pub enum McpError {
     Session(String),
     /// The session's thread ended before answering.
     Stopped,
-    /// The transport failed.
+    /// The runtime could not be made, or the transport failed before serving.
     Io(std::io::Error),
+    /// The transport failed while serving, as when the client went with an answer owed.
+    Transport {
+        /// How it failed.
+        error: std::io::Error,
+        /// The backup of the map's unsaved edits written on stopping, if any (L-238).
+        kept: Option<PathBuf>,
+    },
 }
 
 impl std::fmt::Display for McpError {
@@ -188,6 +195,16 @@ impl std::fmt::Display for McpError {
             Self::Session(why) => f.write_str(why),
             Self::Stopped => f.write_str("the command session stopped"),
             Self::Io(error) => write!(f, "{error}"),
+            Self::Transport { error, kept: None } => write!(f, "{error}"),
+            Self::Transport {
+                error,
+                kept: Some(backup),
+            } => write!(
+                f,
+                "{error}; the map's unsaved edits are kept in {}; map.restore_backup puts them \
+                 back",
+                backup.display()
+            ),
         }
     }
 }
@@ -513,7 +530,7 @@ impl Server {
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        let failed = |error: String| McpError::Io(std::io::Error::other(error));
+        let failed = |error: String| std::io::Error::other(error);
         let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
         let (from_server, to_server) = tokio::io::split(ours);
         let (lines, outgoing) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -521,19 +538,28 @@ impl Server {
         let answers = tokio::spawn(pass_answers(from_server, lines));
         let writing = tokio::spawn(write_lines(outgoing, write));
         let stopping = self.clone();
-        let running = self
-            .serve(tokio::io::split(theirs))
-            .await
-            .map_err(|error| failed(error.to_string()))?;
-        running
-            .waiting()
-            .await
-            .map_err(|error| failed(error.to_string()))?;
-        let joined = |error: tokio::task::JoinError| failed(error.to_string());
-        requests.await.map_err(joined)?.map_err(McpError::Io)?;
-        answers.await.map_err(joined)?.map_err(McpError::Io)?;
-        writing.await.map_err(joined)?.map_err(McpError::Io)?;
-        Ok(stopping.stop().await)
+        let served = async move {
+            let running = self
+                .serve(tokio::io::split(theirs))
+                .await
+                .map_err(|error| failed(error.to_string()))?;
+            running
+                .waiting()
+                .await
+                .map_err(|error| failed(error.to_string()))?;
+            let joined = |error: tokio::task::JoinError| failed(error.to_string());
+            requests.await.map_err(joined)??;
+            answers.await.map_err(joined)??;
+            writing.await.map_err(joined)?
+        }
+        .await;
+        // The map's unsaved edits are kept however the client went, a broken pipe included
+        // (L-238).
+        let kept = stopping.stop().await;
+        match served {
+            Ok(()) => Ok(kept),
+            Err(error) => Err(McpError::Transport { error, kept }),
+        }
     }
 
     /// Tells the session the client has gone: it keeps the map's unsaved edits and stops. The
@@ -589,8 +615,68 @@ const PARSE_ERROR_LINE: &[u8] =
 /// The byte order mark rmcp's transport takes off a line before it reads it.
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
-/// Passes each line of `read` to rmcp on `to_server`, but answers one that is not JSON with
-/// [`PARSE_ERROR_LINE`] on `lines`; closes `to_server` when `read` ends.
+/// The longest line read, its newline included: rmcp's own cap on a message over stdio, past
+/// which its transport drops the line.
+const MAX_LINE: usize = rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH;
+
+/// How reading a line of the client's ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineRead {
+    /// A line was read, with its newline unless the input ended first.
+    Line,
+    /// The line was longer than [`MAX_LINE`]: it was read past and dropped.
+    TooLong,
+    /// The input has ended.
+    End,
+}
+
+/// The client's input, read a line at a time, none held past [`MAX_LINE`].
+struct Lines<R> {
+    read: BufReader<R>,
+}
+
+impl<R: AsyncRead + Unpin> Lines<R> {
+    /// Reads the next line into `line`, in place of what it held. A line over [`MAX_LINE`] is
+    /// read to its end but not kept, so that one with no newline cannot fill the memory.
+    async fn next(&mut self, line: &mut Vec<u8>) -> std::io::Result<LineRead> {
+        line.clear();
+        let mut over = false;
+        loop {
+            let buffered = self.read.fill_buf().await?;
+            if buffered.is_empty() {
+                return Ok(match (over, line.is_empty()) {
+                    (true, _) => LineRead::TooLong,
+                    (false, true) => LineRead::End,
+                    (false, false) => LineRead::Line,
+                });
+            }
+            let newline = buffered.iter().position(|byte| *byte == b'\n');
+            let part = match newline {
+                Some(at) => buffered.get(..=at).unwrap_or(buffered),
+                None => buffered,
+            };
+            let taken = part.len();
+            if over || line.len().saturating_add(taken) > MAX_LINE {
+                over = true;
+                line.clear();
+            } else {
+                line.extend_from_slice(part);
+            }
+            self.read.consume(taken);
+            if newline.is_some() {
+                return Ok(if over {
+                    LineRead::TooLong
+                } else {
+                    LineRead::Line
+                });
+            }
+        }
+    }
+}
+
+/// Passes each line of `read` to rmcp on `to_server`, but answers one that is not JSON, or is
+/// longer than [`MAX_LINE`], with [`PARSE_ERROR_LINE`] on `lines`; closes `to_server` when
+/// `read` ends.
 async fn pass_requests<R, W>(
     read: R,
     mut to_server: W,
@@ -600,16 +686,21 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut read = BufReader::new(read);
+    let mut read = Lines {
+        read: BufReader::new(read),
+    };
     let mut line = Vec::new();
     loop {
-        line.clear();
-        if read.read_until(b'\n', &mut line).await? == 0 {
-            break;
-        }
-        let text = line.strip_prefix(UTF8_BOM).unwrap_or(&line);
-        let blank = text.iter().all(u8::is_ascii_whitespace);
-        if blank || serde_json::from_slice::<Value>(text).is_ok() {
+        let passed = match read.next(&mut line).await? {
+            LineRead::End => break,
+            LineRead::TooLong => false,
+            LineRead::Line => {
+                let text = line.strip_prefix(UTF8_BOM).unwrap_or(&line);
+                text.iter().all(u8::is_ascii_whitespace)
+                    || serde_json::from_slice::<Value>(text).is_ok()
+            }
+        };
+        if passed {
             to_server.write_all(&line).await?;
         } else {
             // The writer is gone only once the server has stopped, when nothing is owed.

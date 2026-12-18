@@ -1347,6 +1347,109 @@ fn a_relative_path_is_the_apps_open_project() {
     );
 }
 
+// No spec statement: L-235: a line longer than rmcp's cap is dropped as rmcp drops it, though
+// it is JSON, and answered as a parse error; the next request is still answered
+#[test]
+fn a_line_too_long_is_a_parse_error() {
+    let root = project("too-long", WORLD);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = Vec::new();
+    for message in [init, initialized] {
+        input.extend_from_slice(message.to_string().as_bytes());
+        input.push(b'\n');
+    }
+    // A JSON string one byte past the cap with its quotes and newline.
+    input.push(b'"');
+    input.resize(input.len() + super::MAX_LINE - 2, b'x');
+    input.extend_from_slice(b"\"\n");
+    input.extend_from_slice(call(1, "project.info", &json!({})).to_string().as_bytes());
+    input.push(b'\n');
+    let served = server(&root, false).serve_bytes(input).unwrap();
+    let answers: Vec<Value> = String::from_utf8(served.output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let parse_error = answers
+        .iter()
+        .find(|answer| answer["id"].is_null())
+        .unwrap();
+    assert_eq!(parse_error["error"]["code"], -32700);
+    let next = answers.iter().find(|answer| answer["id"] == 1).unwrap();
+    assert_eq!(next["result"]["isError"], false, "{next}");
+}
+
+/// A writer that fails as a pipe whose reader has gone does.
+struct BrokenPipe;
+
+impl tokio::io::AsyncWrite for BrokenPipe {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+}
+
+// No spec statement: L-238: the map's unsaved edits are kept when the client goes with an
+// answer owed, its pipe broken, and the error says where they are
+#[test]
+fn unsaved_map_edits_are_kept_when_the_pipe_breaks() {
+    let (server, map) = map_server("keep-broken", false);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = String::new();
+    for message in [
+        init,
+        initialized,
+        call(1, "map.open", &json!({ "path": map })),
+        call(
+            2,
+            "map.set_key",
+            &json!({ "entity": 0, "key": "message", "value": "left unsaved" }),
+        ),
+    ] {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    let ended = super::runtime()
+        .unwrap()
+        .block_on(server.run(std::io::Cursor::new(input.into_bytes()), BrokenPipe));
+    let Err(error) = ended else {
+        panic!("{ended:?}");
+    };
+    let super::McpError::Transport {
+        kept: Some(kept), ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        kept.parent().unwrap(),
+        map.parent().unwrap().join("autosave")
+    );
+    assert!(
+        std::fs::read_to_string(kept)
+            .unwrap()
+            .contains("left unsaved")
+    );
+    assert!(error.to_string().contains("map.restore_backup"), "{error}");
+}
+
 // No spec statement: L-236: the app window's own commands change no file, so they run with no
 // write root; a tool that writes files is still refused on a read-only server
 #[test]
