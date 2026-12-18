@@ -363,7 +363,10 @@ const STRIP: f64 = 16.0;
 /// to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest tenth of
 /// the faces", "light of the darkest tenth of the faces").
 const MOODS: &[f64] = &[0.7, 0.8, 0.9];
-/// The most lights a room has before each is dimmed by the square root of how many more it has.
+/// The most lights a room has before each is dimmed by the square root of how many more it has,
+/// so a gallery of lamps is no brighter than a room of a few and a level's brightest tenth of
+/// faces is lit 140, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
+/// brightest tenth of the faces").
 const FEW_LIGHTS: f64 = 6.0;
 /// A small light inside each doorway of a room, so the walls between its pools of light are not
 /// black: id1's levels use more lights, and weaker, than the rooms' own (`docs/level-study.md`,

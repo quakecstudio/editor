@@ -361,7 +361,9 @@ pub(crate) fn surface(name: &str) -> Surface {
 }
 
 /// One room in this many has a floor, a ceiling, a trim and a support each of its own, not the
-/// level's, and a wall of its own.
+/// level's, and a wall of its own: a level is then painted with 19 textures and 36% of its walls
+/// with the most used, against id1's 30 (20 to 51) and 54% (27% to 76%) (`docs/level-study.md`,
+/// "textures", "walls in the most used texture").
 const OWN_CHANCES: usize = 2;
 
 /// The surfaces a part of a room may be painted with, the level's own first.
