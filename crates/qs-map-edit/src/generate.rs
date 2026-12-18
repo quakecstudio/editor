@@ -225,14 +225,17 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
             .level_names(&base, folders.maps)
             .to_vec();
         let roster = folders.roster;
-        let project = context.map_project();
+        // The project's classes, read once.
+        let defined: BTreeSet<String> = (context.map_project().entity_classes().into_iter())
+            .map(|class| class.name)
+            .collect();
         // Every game's code defines the world: a project that does not is one whose classes
         // cannot be read, such as the command line's, and the played game's own are taken to
         // be there. One that does gets only what it defines, which may be none of them.
-        let defines_world = project.entity_class(WORLD_CLASSNAME).is_some();
+        let defines_world = defined.contains(WORLD_CLASSNAME);
         let classes = Classes::Named(
             Classes::wanted(roster)
-                .filter(|classname| !defines_world || project.entity_class(classname).is_some())
+                .filter(|classname| !defines_world || defined.contains(*classname))
                 .map(str::to_owned)
                 .collect::<BTreeSet<String>>(),
         );
@@ -256,11 +259,10 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
             .filter_map(|entity| entity.classname())
             .map(|classname| String::from_utf8_lossy(classname).into_owned())
             .collect();
-        let project = context.map_project();
-        let undefined = if project.project_root().is_some() {
+        let undefined = if context.map_project().project_root().is_some() {
             placed
                 .into_iter()
-                .filter(|classname| project.entity_class(classname).is_none())
+                .filter(|classname| !defined.contains(classname))
                 .collect()
         } else {
             Vec::new()

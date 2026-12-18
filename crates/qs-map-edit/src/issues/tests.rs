@@ -695,5 +695,8 @@ fn a_brush_class_with_no_brush_is_reported() {
     )
     .unwrap();
     assert_eq!(ogre.no_brush, None);
+    // The project's classes are read once for every entity of the map, not once for each.
+    let before = session.context().project.class_reads;
     assert_eq!(brush_class(&issues(&mut session)).len(), 1);
+    assert_eq!(session.context().project.class_reads - before, 1);
 }

@@ -568,11 +568,13 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
                 Some((e, entity.line(), classname))
             })
             .collect();
+        // The project's classes, read once for every entity (L-226).
+        let classes = context.map_project().entity_classes();
         for (e, line, classname) in pointed {
-            if let Some(message) = context
-                .map_project()
-                .entity_class(&classname)
-                .and_then(|class| class.no_brush())
+            if let Some(message) = classes
+                .iter()
+                .find(|class| class.name == classname)
+                .and_then(crate::ClassInfo::no_brush)
             {
                 issues.push(MapIssue {
                     line,
@@ -643,11 +645,12 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
             .filter_map(|entity| entity.classname())
             .map(|name| String::from_utf8_lossy(name).into_owned())
             .collect();
-        let project = context.map_project();
+        let classes = context.map_project().entity_classes();
         let sizes = classnames
             .into_iter()
             .filter_map(|name| {
-                let [min, max] = project.entity_class(&name)?.size?;
+                let class = classes.iter().find(|class| class.name == name)?;
+                let [min, max] = class.size?;
                 Some((name, [min.map(f64::from), max.map(f64::from)]))
             })
             .collect();

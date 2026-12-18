@@ -120,7 +120,8 @@ impl MapGame for TestPlayed {
 }
 
 /// A project that is what a test says: the game it plays, its folder, its classes, the keys
-/// its code fires entities by and its check of a map's entities.
+/// its code fires entities by and its check of a map's entities. It counts how often its
+/// classes are read, as a real project reads them from its code each time.
 #[derive(Default)]
 pub struct TestProject {
     pub game: TestPlayed,
@@ -128,6 +129,8 @@ pub struct TestProject {
     pub classes: Vec<ClassInfo>,
     pub targeting: Vec<String>,
     pub check: Option<fn(&MapFile) -> Vec<EntityProblem>>,
+    /// How many times its classes have been read.
+    pub class_reads: usize,
 }
 
 impl MapProject for TestProject {
@@ -141,11 +144,9 @@ impl MapProject for TestProject {
         self.root.clone()
     }
 
-    fn entity_class(&mut self, classname: &str) -> Option<ClassInfo> {
-        self.classes
-            .iter()
-            .find(|class| class.name == classname)
-            .cloned()
+    fn entity_classes(&mut self) -> Vec<ClassInfo> {
+        self.class_reads = self.class_reads.saturating_add(1);
+        self.classes.clone()
     }
 
     fn targeting_keys(&mut self) -> Vec<String> {

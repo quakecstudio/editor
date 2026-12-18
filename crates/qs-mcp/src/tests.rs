@@ -3,7 +3,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::panic,
+    reason = "test code: a failed unwrap, index or match is a failed test"
 )]
 
 use std::collections::BTreeMap;
