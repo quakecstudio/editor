@@ -173,6 +173,12 @@ pub struct MapGenerated {
     pub brushes: usize,
     /// Its entities.
     pub entities: usize,
+    /// The classnames it holds that the open project's code does not define, each once and
+    /// sorted: the game frees each such entity. A project whose code defines no world, such
+    /// as a new empty one, has the game's own classes placed, and they are listed here
+    /// (L-240).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undefined: Vec<String>,
 }
 
 /// `map.generate`.
@@ -243,6 +249,22 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
             .map_err(|error| MapEditError::Generate { error })
         })?;
         let opened = write_new_map(context, path, &level.map)?;
+        let placed: BTreeSet<String> = level
+            .map
+            .entities
+            .iter()
+            .filter_map(|entity| entity.classname())
+            .map(|classname| String::from_utf8_lossy(classname).into_owned())
+            .collect();
+        let project = context.map_project();
+        let undefined = if project.project_root().is_some() {
+            placed
+                .into_iter()
+                .filter(|classname| project.entity_class(classname).is_none())
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Outcome::outside_history(MapGenerated {
             path: opened.path,
             seed,
@@ -273,6 +295,7 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
             items: level.items,
             brushes: level.brushes,
             entities: opened.entities,
+            undefined,
         }))
     }
 }

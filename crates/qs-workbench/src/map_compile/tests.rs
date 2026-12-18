@@ -953,3 +953,67 @@ fn a_world_with_no_brushes_is_refused_as_such() {
     }
     assert!(!path.with_extension("bsp").exists(), "nothing was compiled");
 }
+
+// spec MAP-6.9: map.add_wad of the project's WAD, for a map in maps/, names it by its path from
+// the project, never an absolute path, and the map compiles with every texture found
+#[test]
+fn a_wad_added_from_the_project_compiles() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/fixtures/keep");
+    let dir = std::env::temp_dir().join(format!("qs-wb-compile-add-wad-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    for file in ["progs.src", "defs.qc", "world.qc", "maps/keep.map", "gfx/keep.wad"] {
+        let to = dir.join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(fixture.join(file), to).unwrap();
+    }
+    let map = dir.join("maps/keep.map");
+    let text = std::fs::read_to_string(&map).unwrap();
+    std::fs::write(&map, text.replace("\"wad\" \"gfx/keep.wad\"\n", "")).unwrap();
+    let mut session = open(&map);
+    session
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    session
+        .execute("map.add_wad", json!({ "path": dir.join("gfx/keep.wad") }))
+        .unwrap();
+    let world = session.context().workbench.map().unwrap().file().entities[0].clone();
+    assert_eq!(world.value(b"wad"), Some(&b"gfx/keep.wad"[..]));
+    let report: MapReport =
+        serde_json::from_value(session.execute("map.compile", json!({})).unwrap()).unwrap();
+    assert!(report.missing_textures.is_empty(), "{report:?}");
+}
+
+// No spec statement: L-240: map.issues on a map of an empty Hexen II project, whose code
+// defines no class, reports each classname as defined by nothing
+#[test]
+fn an_empty_project_defines_no_class_of_its_map() {
+    let dir = std::env::temp_dir().join(format!("qs-wb-empty-classes-{}", std::process::id()));
+    let _gone = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("maps")).unwrap();
+    std::fs::write(
+        dir.join("quakec.toml"),
+        "[project]\nname = \"empty\"\ndialect = \"fteqcc\"\ngame = \"hexen2\"\n\n\
+         [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\noptions = [\"-Thexen2\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("progs.src"), "progs.dat\n").unwrap();
+    let map = dir.join("maps/level.map");
+    let text = MapFile::parse(
+        b"{\n\"classname\" \"worldspawn\"\n}\n\
+          {\n\"classname\" \"monster_archer\"\n\"origin\" \"0 0 24\"\n}\n\
+          {\n\"classname\" \"info_player_start\"\n\"origin\" \"64 0 24\"\n}\n",
+    )
+    .unwrap();
+    std::fs::write(&map, text.to_bytes()).unwrap();
+    let mut session = open(&map);
+    session
+        .execute("project.open", json!({ "path": dir }))
+        .unwrap();
+    let found = session.execute("map.issues", json!({})).unwrap().to_string();
+    for classname in ["worldspawn", "monster_archer", "info_player_start"] {
+        assert!(
+            found.contains(&format!("no spawn function {classname}")),
+            "{classname}: {found}"
+        );
+    }
+}

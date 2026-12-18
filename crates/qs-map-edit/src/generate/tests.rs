@@ -190,7 +190,8 @@ fn a_seed_is_drawn_when_none_is_given() {
 }
 
 // No spec statement: L-48, a project whose code defines the world gets only the classes it
-// defines, which may be none of a level's; one whose classes cannot be read gets id's
+// defines, which may be none of a level's; one whose classes cannot be read gets id's; L-240,
+// the answer lists each class placed that the code does not define
 #[test]
 fn only_the_projects_classes_are_placed() {
     let always = [
@@ -204,11 +205,16 @@ fn only_the_projects_classes_are_placed() {
         &["worldspawn", "monster_dog", "item_shells"],
         &["brick", "stone"],
     );
-    session
+    let made = session
         .execute(MAP_GENERATE, json!({ "seed": 2, "size": "large" }))
         .unwrap();
     let names = classnames(&session);
     assert!(names.iter().any(|name| name == "monster_dog"));
+    // L-240: what the level holds and the code does not define is listed.
+    assert_eq!(
+        made["undefined"],
+        json!(["info_player_start", "light", "trigger_changelevel"])
+    );
     for name in names {
         let named = ["monster_dog", "item_shells"];
         assert!(
@@ -230,14 +236,24 @@ fn only_the_projects_classes_are_placed() {
         assert!(always.contains(&name.as_str()), "{name}");
     }
 
-    // No world defined: the classes cannot be read, and id's are placed.
+    // No world defined: the classes cannot be read, and id's are placed, each listed as
+    // undefined (L-240).
     let (_, mut session) = project("unread", &["monster_mine"], &["brick"]);
-    session
+    let made = session
         .execute(MAP_GENERATE, json!({ "seed": 2, "size": "large" }))
         .unwrap();
     let names = classnames(&session);
     assert!(names.iter().any(|name| name.starts_with("monster_")));
     assert!(names.iter().all(|name| name != "monster_mine"));
+    let undefined: Vec<&str> = made["undefined"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    for name in &names {
+        assert!(undefined.contains(&name.as_str()), "{name}");
+    }
 }
 
 // spec H2-30.1: a Hexen II game's levels are read on its own search path, `data1`, and in its
@@ -251,6 +267,14 @@ fn a_hexen2_level_is_made_of_hexen2_textures_and_classes() {
         .execute(MAP_GENERATE, json!({ "seed": 3, "size": "large" }))
         .unwrap();
     assert!(made["monsters"].as_u64().unwrap() > 0);
+    // L-240: a project with no code, as a new empty one, defines none of them: each is listed.
+    let undefined = made["undefined"].as_array().unwrap();
+    assert!(
+        undefined
+            .iter()
+            .any(|name| name.as_str().unwrap().starts_with("monster_")),
+        "{undefined:?}"
+    );
     let wanted: Vec<&str> = Classes::wanted(Roster::Hexen2).collect();
     let always = [
         "worldspawn",
