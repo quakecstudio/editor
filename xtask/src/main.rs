@@ -107,6 +107,7 @@ mod hexen2_play;
 mod host;
 mod keymap;
 mod layers;
+mod level_study;
 mod lex_corpus;
 mod licenses;
 mod light_diff;
@@ -217,6 +218,8 @@ enum Task {
     MapCorpus(map_corpus::Args),
     /// Every map, model and picture of the map packs reads, and what stops each engine.
     PackCorpus(pack_corpus::Args),
+    /// Measures the levels of games, map packs and the level generator for the generator.
+    LevelStudy(level_study::Args),
     /// The map compiler differential: qs-map-bsp against id's and ericw-tools' qbsp.
     MapDiff(map_diff::Args),
     /// The light compiler differential: qs-map-light's lightmaps against id's light, and its
@@ -278,6 +281,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::NextEditCorpus(args) => ("next-edit-corpus", next_edit_corpus::main(root, args)),
         Task::MapCorpus(args) => ("map-corpus", map_corpus::main(root, args)),
         Task::PackCorpus(args) => ("pack-corpus", pack_corpus::main(root, args)),
+        Task::LevelStudy(args) => ("level-study", level_study::main(root, args)),
         Task::MapDiff(args) => (
             "map-diff",
             map_diff::main(root, &exec::System, &download::CURL, args),

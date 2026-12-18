@@ -220,6 +220,16 @@ impl Graph {
         self.places.get(place.index()).copied()
     }
 
+    /// The places a player moves to from `place` in one move, in the order the search found
+    /// them; none for a place past the last.
+    pub fn moves_from(&self, place: Place) -> impl Iterator<Item = Place> + '_ {
+        self.moves
+            .get(place.index())
+            .into_iter()
+            .flatten()
+            .map(|&(to, _)| Place(to))
+    }
+
     /// Where a player that goes from the place at `from` to the one at `to` comes to the
     /// teleporter that sends it there; `None` when it goes there itself (BOT-4.12).
     #[must_use]
@@ -747,6 +757,21 @@ mod tests {
             .route_avoiding(Place(0), Place(2), &avoid, Wading::Through)
             .unwrap();
         assert_eq!(route.length(), 32.0);
+    }
+
+    // spec BOT-2.4: the moves from a place are the places a player goes to from it in one move,
+    // one way only
+    #[test]
+    fn the_moves_from_a_place_are_its_one_way_moves() {
+        let points = [[0.0; 3], [16.0, 0.0, 0.0], [32.0, 0.0, 0.0]];
+        let graph = graph(&points, &[(0, 1), (0, 2), (1, 2)]);
+        assert_eq!(
+            graph.moves_from(Place(0)).collect::<Vec<_>>(),
+            [Place(1), Place(2)]
+        );
+        assert_eq!(graph.moves_from(Place(1)).collect::<Vec<_>>(), [Place(2)]);
+        assert_eq!(graph.moves_from(Place(2)).count(), 0);
+        assert_eq!(graph.moves_from(Place(9)).count(), 0);
     }
 
     // spec BOT-2.4: a move's length is the straight distance; a point's square is 64 across

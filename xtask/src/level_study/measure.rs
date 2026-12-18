@@ -1,0 +1,1239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the level study measures of one level (L-241): its walls by direction, the faces each
+//! place a player reaches may see, its rooms and passages as the player's graph finds them, and
+//! its entities on each skill. Each measure is a number for the level, which the study reduces
+//! over a pack's levels; nothing of the level itself is kept.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
+
+use qs_bsp::{BSP_CONTENTS_SKY, BSP_CONTENTS_SOLID, Bsp};
+use qs_map::MapFile;
+use qs_map_gen::playable::{Graph, Ground, Moves, Place};
+use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
+
+/// How far up or down a face's normal points before it is a floor or a ceiling and no wall:
+/// within about 45 degrees of upright, as `scripts/measure-textures.py` counts.
+const LEVEL: f64 = 0.7;
+/// How near upright a floor's normal is before it counts as flat, not sloped.
+const FLAT: f64 = 0.999;
+/// How many degrees from a heading a wall may be and still face it.
+const HEADING_SLACK: f64 = 1.0;
+/// The heading of a diagonal wall, in degrees from the axes.
+const DIAGONAL: f64 = 45.0;
+/// A right angle, in degrees.
+const RIGHT_ANGLE: f64 = 90.0;
+
+/// The spacing of the graph's places, `PACE` in qs-map-gen's playable check.
+const PACE: f64 = 16.0;
+/// How far the player's origin is above its feet, `PLAYER_FEET` negated (`-24` in client.qc's
+/// `setsize`).
+const ORIGIN_HEIGHT: f64 = 24.0;
+/// How far a place's neighbour on the lattice may stand above or below it and still be the
+/// same floor: a step, `STEPSIZE` 18.
+const SAME_FLOOR: f64 = 18.0;
+/// A place whose space is narrower than this is in a passage; wider, in a room. The
+/// generator's passages are 112 wide and its rooms at least 384.
+const NARROW: f64 = 192.0;
+/// The fewest places a room has: 32 places of 16 by 16 units, about 90 units square.
+const ROOM_PLACES: usize = 32;
+/// The fewest places a passage has.
+const RUN_PLACES: usize = 8;
+/// How far along a passage's clearances its middle stands: near the most, past the places by
+/// its walls.
+const MIDDLE: f64 = 0.9;
+/// How many times longer than wide a narrow space is before it is a passage and not a doorway
+/// or a ledge's end.
+const PASSAGE_LENGTHS: f64 = 2.0;
+/// The most leaves of a room tried for what it sees and is seen from.
+const ROOM_LEAVES: usize = 16;
+/// A passage bends when its places stray across its line by more than this many widths.
+const BEND_WIDTHS: f64 = 1.5;
+/// The fewest room steps before a room that one seeing it ahead of time must stand.
+const SEEN_AHEAD: usize = 2;
+
+/// How far up a ceiling is looked for, and the step it is looked for in.
+const CEILING_REACH: f64 = 1024.0;
+const CEILING_STEP: f64 = 8.0;
+/// Every how many places a ceiling is measured.
+const CEILING_EVERY: usize = 16;
+/// The height of a storey of the level's floors, and the share of its places a band of that
+/// height needs to count as a storey.
+const STOREY: f64 = 128.0;
+const STOREY_SHARE: f64 = 0.03;
+
+/// The most leaves whose view is counted in one level, spread evenly over those reached.
+const SIGHT_LEAVES: usize = 400;
+/// The leaves one byte of a PVS row holds (BSP-6).
+const BYTE_BITS: usize = 8;
+
+/// The `spawnflags` bit of a monster that waits until it sees the player (`SPAWNFLAG_AMBUSH`,
+/// ai.qc and Hexen II's).
+const AMBUSH: i64 = 1;
+/// A light's brightness when its `light` key is missing (light's `DEFAULTLIGHTLEVEL`).
+const DEFAULT_LIGHT: f64 = 300.0;
+/// The `light` brightness below which a light is dim.
+const DIM_LIGHT: f64 = 200.0;
+
+/// The game a level is played in, which reads its BSP and its skill flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Game {
+    /// Quake: `NOT_IN_EASY`, `NOT_IN_NORMAL` and `NOT_IN_HARD` (EDICT-8.4).
+    Quake,
+    /// Hexen II: its own flags, played as the Paladin (H2-13.8).
+    Hexen2,
+}
+
+impl Game {
+    /// What its server frees before spawning, on `skill`, in a single player game.
+    const fn inhibit(self, skill: i32) -> Inhibit {
+        match self {
+            Self::Quake => Inhibit::Quake {
+                deathmatch: Deathmatch::Off,
+                skill,
+            },
+            Self::Hexen2 => Inhibit::Hexen2 {
+                play: Hexen2Play::Single(PlayerClass::PALADIN),
+                skill,
+            },
+        }
+    }
+
+    /// The format its maps are read as.
+    pub(crate) const fn format(self) -> qs_bsp::BspFormat {
+        match self {
+            Self::Quake => qs_bsp::BspFormat::Quake,
+            Self::Hexen2 => qs_bsp::BspFormat::Hexen2,
+        }
+    }
+}
+
+/// The area of a level's walls by the way they face, in map units squared.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Walls {
+    /// Walls along the axes.
+    pub(crate) axis: f64,
+    /// Walls at 45 degrees to them.
+    pub(crate) diagonal: f64,
+    /// Walls at any other heading, curves among them.
+    pub(crate) other: f64,
+    /// Floors and ceilings that are flat.
+    pub(crate) flat: f64,
+    /// Floors and ceilings that slope.
+    pub(crate) sloped: f64,
+}
+
+impl Walls {
+    /// Adds a face whose normal is `normal` and whose area is `area`.
+    fn add(&mut self, normal: [f64; 3], area: f64) {
+        let [x, y, z] = normal;
+        if z.abs() >= LEVEL {
+            if z.abs() >= FLAT {
+                self.flat += area;
+            } else {
+                self.sloped += area;
+            }
+            return;
+        }
+        let heading = y.atan2(x).to_degrees().rem_euclid(RIGHT_ANGLE);
+        let off_axis = heading.min(RIGHT_ANGLE - heading);
+        if off_axis <= HEADING_SLACK {
+            self.axis += area;
+        } else if (heading - DIAGONAL).abs() <= HEADING_SLACK {
+            self.diagonal += area;
+        } else {
+            self.other += area;
+        }
+    }
+
+    /// Adds the polygon `points`, by its normal and area.
+    fn add_polygon(&mut self, points: &[[f64; 3]]) {
+        let normal = polygon_normal(points);
+        let length = normal.iter().map(|c| c * c).sum::<f64>().sqrt();
+        if length > 0.0 {
+            self.add(normal.map(|c| c / length), length / 2.0);
+        }
+    }
+
+    /// The walls of the world model of `bsp`.
+    pub(crate) fn of_bsp(bsp: &Bsp<'_>) -> Self {
+        let mut walls = Self::default();
+        let Some(world) = bsp.models.first() else {
+            return walls;
+        };
+        let faces = bsp.faces.iter().skip(world.firstface).take(world.numfaces);
+        for face in faces {
+            let points: Vec<[f64; 3]> = bsp
+                .face_vertices(face)
+                .iter()
+                .map(|p| p.map(f64::from))
+                .collect();
+            walls.add_polygon(&points);
+        }
+        walls
+    }
+
+    /// The faces of the brushes of `map`, but those of tool textures no face is drawn with.
+    pub(crate) fn of_map(map: &MapFile) -> Self {
+        const TOOLS: &[&[u8]] = &[
+            b"trigger",
+            b"clip",
+            b"skip",
+            b"hint",
+            b"hintskip",
+            b"origin",
+        ];
+        let mut walls = Self::default();
+        for brush in map.entities.iter().flat_map(|entity| entity.brushes()) {
+            let polygons = brush.polygons();
+            let tools: Vec<bool> = brush
+                .faces
+                .iter()
+                .map(|face| {
+                    TOOLS
+                        .iter()
+                        .any(|tool| face.texture().eq_ignore_ascii_case(tool))
+                })
+                .collect();
+            let drawn =
+                |n: usize| polygons.len() != tools.len() || !tools.get(n).copied().unwrap_or(false);
+            for (n, polygon) in polygons.iter().enumerate() {
+                if drawn(n) {
+                    walls.add_polygon(polygon);
+                }
+            }
+        }
+        walls
+    }
+
+    /// The walls' area in all.
+    fn of_walls(&self) -> f64 {
+        self.axis + self.diagonal + self.other
+    }
+
+    /// The share of the walls' area along the axes, at 45 degrees and at other headings, and
+    /// the share of floors and ceilings that slope; `None` with no walls.
+    pub(crate) fn shares(&self) -> Option<[f64; 4]> {
+        let walls = self.of_walls();
+        let level = self.flat + self.sloped;
+        (walls > 0.0 && level > 0.0).then(|| {
+            [
+                self.axis / walls,
+                self.diagonal / walls,
+                self.other / walls,
+                self.sloped / level,
+            ]
+        })
+    }
+}
+
+/// Twice the area of `points` along its normal: Newell's method.
+fn polygon_normal(points: &[[f64; 3]]) -> [f64; 3] {
+    let mut normal = [0.0; 3];
+    for (n, a) in points.iter().enumerate() {
+        let Some(b) = points.get(n.saturating_add(1)).or_else(|| points.first()) else {
+            continue;
+        };
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    normal
+}
+
+/// How many faces a player may see from the leaves the player reaches: each leaf's own faces
+/// and those of every leaf its PVS holds, an upper bound on what `r_speeds` counts there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Sight {
+    /// The count of each leaf measured.
+    pub(crate) faces: Vec<f64>,
+}
+
+impl Sight {
+    /// The faces seen from each of `leaves` of `bsp`, at most [`SIGHT_LEAVES`] of them spread
+    /// evenly; `None` for a map with no visibility.
+    pub(crate) fn of(bsp: &Bsp<'_>, leaves: &[usize]) -> Option<Self> {
+        if bsp.visibility.is_empty() || leaves.is_empty() {
+            return None;
+        }
+        let every = leaves.len().div_ceil(SIGHT_LEAVES).max(1);
+        let mut stamp = vec![usize::MAX; bsp.faces.len()];
+        let mut faces = Vec::new();
+        for (n, &leaf) in leaves.iter().enumerate().step_by(every) {
+            let Ok(pvs) = bsp.leaf_pvs(leaf) else {
+                continue;
+            };
+            let mut seen = 0_u32;
+            let mut mark = |leaf: usize| {
+                let Some(found) = bsp.leafs.get(leaf) else {
+                    return;
+                };
+                let marks = bsp
+                    .marksurfaces
+                    .iter()
+                    .skip(found.firstmarksurface)
+                    .take(found.nummarksurfaces);
+                for &face in marks {
+                    if let Some(at) = stamp.get_mut(face)
+                        && *at != n
+                    {
+                        *at = n;
+                        seen = seen.saturating_add(1);
+                    }
+                }
+            };
+            mark(leaf);
+            for (byte_at, byte) in pvs.iter().enumerate() {
+                for bit in 0..u8::BITS {
+                    if byte & (1 << bit) != 0 {
+                        let index = byte_at
+                            .saturating_mul(8)
+                            .saturating_add(usize::try_from(bit).unwrap_or(0));
+                        // Bit `index` of a row is leaf `index + 1`: leaf 0 is the outside.
+                        mark(index.saturating_add(1));
+                    }
+                }
+            }
+            faces.push(f64::from(seen));
+        }
+        Some(Self { faces })
+    }
+}
+
+/// A room or a passage: places of the graph of one kind that touch.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Part {
+    /// Its places, by index.
+    places: Vec<usize>,
+    /// Whether it is narrow: a passage.
+    kind: Span,
+}
+
+/// Whether a place is in a passage or a room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum Span {
+    /// Narrower than [`NARROW`].
+    Narrow,
+    /// As wide or wider.
+    #[default]
+    Wide,
+}
+
+/// The rooms and passages of a level, as its player graph finds them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Layout {
+    /// How many rooms.
+    pub(crate) rooms: f64,
+    /// The rooms' median floor area, in map units squared.
+    pub(crate) room_area: f64,
+    /// How many passages.
+    pub(crate) passages: f64,
+    /// The passages' median width and length.
+    pub(crate) passage_width: f64,
+    pub(crate) passage_length: f64,
+    /// The share of passages that bend.
+    pub(crate) bends: f64,
+    /// The cycle rank of the graph of rooms: how many loops it has.
+    pub(crate) loops: f64,
+    /// The share of rooms with one way in.
+    pub(crate) dead_ends: f64,
+    /// The share of rooms on the shortest way from the start to the exit; `None` with no exit.
+    pub(crate) main_route: Option<f64>,
+    /// The share of rooms seen from a room at least two room steps before them.
+    pub(crate) seen_ahead: f64,
+    /// The median height from floor to ceiling.
+    pub(crate) ceiling: f64,
+    /// How many storeys its floors fill.
+    pub(crate) storeys: f64,
+    /// The height from the lowest floor to the highest, from the 5th to the 95th centile.
+    pub(crate) rise: f64,
+}
+
+/// The places of a graph by where they stand on the lattice.
+struct Lattice {
+    /// Each place's point.
+    points: Vec<[f64; 3]>,
+    /// The places over each square of the lattice.
+    squares: HashMap<[i64; 2], Vec<usize>>,
+    /// Where the lattice starts.
+    origin: [f64; 2],
+}
+
+impl Lattice {
+    /// The lattice of `graph`'s places.
+    fn of(graph: &Graph) -> Self {
+        let points: Vec<[f64; 3]> = (0..graph.len())
+            .filter_map(|n| graph.place(n).and_then(|place| graph.point(place)))
+            .map(|p| p.map(f64::from))
+            .collect();
+        let origin = points.first().map_or([0.0; 2], |p| [p[0], p[1]]);
+        let mut lattice = Self {
+            points,
+            squares: HashMap::new(),
+            origin,
+        };
+        for n in 0..lattice.points.len() {
+            if let Some(&point) = lattice.points.get(n) {
+                let square = lattice.square(point);
+                lattice.squares.entry(square).or_default().push(n);
+            }
+        }
+        lattice
+    }
+
+    /// The square `point` stands over.
+    fn square(&self, point: [f64; 3]) -> [i64; 2] {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a map's coordinates over the pace are far inside i64's range"
+        )]
+        let at = |c: f64, o: f64| ((c - o) / PACE).round() as i64;
+        [at(point[0], self.origin[0]), at(point[1], self.origin[1])]
+    }
+
+    /// The place on the square `steps` from `place` on the same floor, if one is there.
+    fn beside(&self, place: usize, [dx, dy]: [i64; 2]) -> Option<usize> {
+        let point = *self.points.get(place)?;
+        let [x, y] = self.square(point);
+        let found = self
+            .squares
+            .get(&[x.saturating_add(dx), y.saturating_add(dy)])?;
+        found.iter().copied().find(|&other| {
+            self.points
+                .get(other)
+                .is_some_and(|p| (p[2] - point[2]).abs() <= SAME_FLOOR)
+        })
+    }
+
+    /// The places on the eight squares around `place` on its floor, each with its step.
+    fn around(&self, place: usize) -> impl Iterator<Item = ([i64; 2], Option<usize>)> + '_ {
+        const STEPS: [[i64; 2]; 8] = [
+            [1, 0],
+            [1, 1],
+            [0, 1],
+            [-1, 1],
+            [-1, 0],
+            [-1, -1],
+            [0, -1],
+            [1, -1],
+        ];
+        STEPS
+            .into_iter()
+            .map(move |step| (step, self.beside(place, step)))
+    }
+
+    /// Each place's distance to the nearest of `sources`, a place and a point on the floor's
+    /// plane each, spread over the floor from place to place; infinite for a place none
+    /// reaches. Each place keeps the point it is nearest, so the distance is a straight line.
+    fn spread(&self, sources: Vec<(usize, [f64; 2])>) -> Vec<f64> {
+        /// A place to visit: its distance's bits, which order as the distance does since no
+        /// distance is negative; the place; and the point it is nearest, as bits.
+        type Visit = Reverse<(u64, usize, [u64; 2])>;
+        let mut distance = vec![f64::INFINITY; self.points.len()];
+        let mut queue: BinaryHeap<Visit> = BinaryHeap::new();
+        let offer =
+            |place: usize, from: [f64; 2], distance: &mut [f64], queue: &mut BinaryHeap<Visit>| {
+                let Some(&point) = self.points.get(place) else {
+                    return;
+                };
+                let d = (point[0] - from[0]).hypot(point[1] - from[1]);
+                if let Some(best) = distance.get_mut(place)
+                    && d < *best
+                {
+                    *best = d;
+                    queue.push(Reverse((d.to_bits(), place, from.map(f64::to_bits))));
+                }
+            };
+        for (place, from) in sources {
+            offer(place, from, &mut distance, &mut queue);
+        }
+        while let Some(Reverse((bits, place, from))) = queue.pop() {
+            if distance
+                .get(place)
+                .is_none_or(|&best| f64::from_bits(bits) > best)
+            {
+                continue;
+            }
+            for (_, next) in self.around(place) {
+                if let Some(next) = next {
+                    offer(next, from.map(f64::from_bits), &mut distance, &mut queue);
+                }
+            }
+        }
+        distance
+    }
+
+    /// Each place's clearance: its distance to the nearest wall, a square with no floor beside
+    /// it. The squares with no floor that touch make one shape; a shape under [`NARROW`] across
+    /// both ways, a pillar or a crate standing on the floor, is no wall, so a pillared room is
+    /// still a room.
+    fn clearances(&self) -> Vec<f64> {
+        let mut edges: Vec<(usize, [f64; 2], [i64; 2], f64)> = Vec::new();
+        for (place, point) in self.points.iter().enumerate() {
+            let [x, y] = self.square(*point);
+            for (step, beside) in self.around(place) {
+                if beside.is_none() {
+                    let [sx, sy] = step.map(|s| f64::from(i32::try_from(s).unwrap_or(0)));
+                    let square = [x.saturating_add(step[0]), y.saturating_add(step[1])];
+                    let at = [point[0] + sx * PACE, point[1] + sy * PACE];
+                    edges.push((place, at, square, point[2]));
+                }
+            }
+        }
+        let mut by_square: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+        for (n, &(_, _, square, _)) in edges.iter().enumerate() {
+            by_square.entry(square).or_default().push(n);
+        }
+        let mut shapes = Joined::new(edges.len());
+        for (n, &(_, _, [x, y], z)) in edges.iter().enumerate() {
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let near = [x.saturating_add(dx), y.saturating_add(dy)];
+                    for &other in by_square.get(&near).into_iter().flatten() {
+                        if edges
+                            .get(other)
+                            .is_some_and(|e| (e.3 - z).abs() <= SAME_FLOOR)
+                        {
+                            shapes.join(n, other);
+                        }
+                    }
+                }
+            }
+        }
+        let mut extents: HashMap<usize, [i64; 4]> = HashMap::new();
+        for (n, &(_, _, [x, y], _)) in edges.iter().enumerate() {
+            let extent = extents.entry(shapes.root(n)).or_insert([x, x, y, y]);
+            *extent = [
+                extent[0].min(x),
+                extent[1].max(x),
+                extent[2].min(y),
+                extent[3].max(y),
+            ];
+        }
+        let across = |low: i64, high: i64| {
+            f64::from(i32::try_from(high.saturating_sub(low)).unwrap_or(i32::MAX)) * PACE
+        };
+        let walls = edges
+            .iter()
+            .enumerate()
+            .filter(|&(n, _)| {
+                extents
+                    .get(&shapes.root(n))
+                    .is_some_and(|&[lx, hx, ly, hy]| {
+                        across(lx, hx) >= NARROW || across(ly, hy) >= NARROW
+                    })
+            })
+            .map(|(_, &(place, at, _, _))| (place, at))
+            .collect();
+        self.spread(walls)
+    }
+
+    /// Whether each place is in a room or a passage: in a room when a disc [`NARROW`] across,
+    /// standing wholly on the floor, covers it. The discs are centred on the places with that
+    /// much clearance.
+    fn spans(&self, clearance: &[f64]) -> Vec<Span> {
+        let reach = NARROW / 2.0;
+        let centres = clearance
+            .iter()
+            .enumerate()
+            .filter(|&(_, &c)| c >= reach)
+            .filter_map(|(place, _)| self.points.get(place).map(|p| (place, [p[0], p[1]])))
+            .collect();
+        self.spread(centres)
+            .into_iter()
+            .map(|d| if d <= reach { Span::Wide } else { Span::Narrow })
+            .collect()
+    }
+}
+
+/// The width of a passage whose places have the clearances `clearance`: twice the clearance
+/// along its middle. The outer places stand a player's half width in from each wall and a
+/// clearance counts to the square past them, so twice the middle's clearance is the width with
+/// an odd count of places across and a pace short of it with an even one; half a pace splits
+/// the difference.
+fn passage_width(clearance: &mut [f64]) -> f64 {
+    centile(clearance, MIDDLE).map_or(0.0, |c| 2.0 * c + PACE / 2.0)
+}
+
+/// A set of places joined, by the smallest of each set.
+struct Joined(Vec<usize>);
+
+impl Joined {
+    /// `n` places, each alone.
+    fn new(n: usize) -> Self {
+        Self((0..n).collect())
+    }
+
+    /// The smallest place of the set `n` is in.
+    fn root(&mut self, n: usize) -> usize {
+        let mut at = n;
+        while let Some(&up) = self.0.get(at) {
+            if up == at {
+                break;
+            }
+            at = up;
+        }
+        let mut walk = n;
+        while let Some(up) = self.0.get_mut(walk) {
+            let next = *up;
+            *up = at;
+            if next == walk {
+                break;
+            }
+            walk = next;
+        }
+        at
+    }
+
+    /// Joins the sets of `a` and `b`.
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.root(a), self.root(b));
+        let (low, high) = (a.min(b), a.max(b));
+        if let Some(up) = self.0.get_mut(high) {
+            *up = low;
+        }
+    }
+}
+
+/// The middle value of `values`, which it sorts; `None` with none.
+pub(crate) fn median(values: &mut [f64]) -> Option<f64> {
+    centile(values, 0.5)
+}
+
+/// The value `share` of the way through `values`, which it sorts; `None` with none.
+pub(crate) fn centile(values: &mut [f64], share: f64) -> Option<f64> {
+    values.sort_by(f64::total_cmp);
+    let last = values.len().checked_sub(1)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "a share of a count of levels, rounded to a whole index within it"
+    )]
+    let at = ((last as f64) * share).round() as usize;
+    values.get(at.min(last)).copied()
+}
+
+impl Layout {
+    /// The layout of `bsp` from its graph; with it, each leaf a place of the graph stands in.
+    pub(crate) fn of(bsp: &Bsp<'_>, ground: &Ground<'_>, graph: &Graph) -> (Self, Vec<usize>) {
+        let lattice = Lattice::of(graph);
+        let count = lattice.points.len();
+        let clearance = lattice.clearances();
+        let spans = lattice.spans(&clearance);
+        let index: HashMap<Place, usize> = (0..count)
+            .filter_map(|n| graph.place(n).map(|place| (place, n)))
+            .collect();
+        let mut joined = Joined::new(count);
+        let mut moves: Vec<(usize, usize)> = Vec::new();
+        for from in 0..count {
+            let Some(place) = graph.place(from) else {
+                continue;
+            };
+            for to in graph.moves_from(place) {
+                let Some(&to) = index.get(&to) else {
+                    continue;
+                };
+                moves.push((from, to));
+                if spans.get(from) == spans.get(to) {
+                    joined.join(from, to);
+                }
+            }
+        }
+        let mut parts: HashMap<usize, Part> = HashMap::new();
+        for n in 0..count {
+            let root = joined.root(n);
+            let part = parts.entry(root).or_default();
+            part.places.push(n);
+            part.kind = spans.get(n).copied().unwrap_or_default();
+        }
+        let layout = Self::of_parts(
+            bsp,
+            ground,
+            (&lattice, &clearance),
+            &parts,
+            &mut joined,
+            &moves,
+        );
+        let mut leaves: Vec<usize> = lattice
+            .points
+            .iter()
+            .filter_map(|p| bsp.point_in_leaf(p.map(single)))
+            .collect::<HashSet<usize>>()
+            .into_iter()
+            .collect();
+        leaves.sort_unstable();
+        (layout, leaves)
+    }
+
+    /// The layout of the rooms and passages `parts` of the places of `lattice`, with their
+    /// `clearance`, joined by `moves`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass from the parts to every measure of the rooms, which reads as one"
+    )]
+    fn of_parts(
+        bsp: &Bsp<'_>,
+        ground: &Ground<'_>,
+        (lattice, clearance): (&Lattice, &[f64]),
+        parts: &HashMap<usize, Part>,
+        joined: &mut Joined,
+        moves: &[(usize, usize)],
+    ) -> Self {
+        let room_of: HashMap<usize, usize> = parts
+            .iter()
+            .filter(|(_, part)| part.kind == Span::Wide && part.places.len() >= ROOM_PLACES)
+            .map(|(&root, _)| root)
+            .enumerate()
+            .map(|(room, root)| (root, room))
+            .collect();
+        let rooms = room_of.len();
+        // The parts that are not rooms join the rooms they touch: a room reaches another
+        // through passages and small spaces between.
+        let mut touching: HashMap<usize, HashSet<usize>> = HashMap::new();
+        for &(from, to) in moves {
+            let (a, b) = (joined.root(from), joined.root(to));
+            if a != b {
+                touching.entry(a).or_default().insert(b);
+                touching.entry(b).or_default().insert(a);
+            }
+        }
+        let mut edges: HashSet<(usize, usize)> = HashSet::new();
+        for (&root, &room) in &room_of {
+            let mut seen: HashSet<usize> = HashSet::from([root]);
+            let mut queue: VecDeque<usize> =
+                touching.get(&root).into_iter().flatten().copied().collect();
+            while let Some(part) = queue.pop_front() {
+                if !seen.insert(part) {
+                    continue;
+                }
+                if let Some(&other) = room_of.get(&part) {
+                    if other != room {
+                        edges.insert((room.min(other), room.max(other)));
+                    }
+                    continue;
+                }
+                queue.extend(touching.get(&part).into_iter().flatten().copied());
+            }
+        }
+        let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); rooms];
+        for &(a, b) in &edges {
+            if let Some(list) = neighbours.get_mut(a) {
+                list.push(b);
+            }
+            if let Some(list) = neighbours.get_mut(b) {
+                list.push(a);
+            }
+        }
+        let components = Self::components(&neighbours);
+        let as_f64 = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+        let loops = as_f64(edges.len().saturating_add(components).saturating_sub(rooms));
+        let dead = neighbours.iter().filter(|list| list.len() == 1).count();
+        let share = |n: usize| {
+            if rooms == 0 {
+                0.0
+            } else {
+                as_f64(n) / as_f64(rooms)
+            }
+        };
+
+        let room_at = |point: [f32; 3], joined: &mut Joined| -> Option<usize> {
+            let nearest = lattice
+                .points
+                .iter()
+                .enumerate()
+                .min_by(|a, b| {
+                    let d = |p: &[f64; 3]| {
+                        p.iter()
+                            .zip(point)
+                            .map(|(&a, b)| (a - f64::from(b)).powi(2))
+                            .sum::<f64>()
+                    };
+                    d(a.1).total_cmp(&d(b.1))
+                })
+                .map(|(n, _)| n)?;
+            room_of.get(&joined.root(nearest)).copied()
+        };
+        let start = ground.spawns().first().and_then(|&at| room_at(at, joined));
+        let distances = start.map(|start| Self::distances(&neighbours, start));
+        let main_route = match (exit_point(bsp), &distances) {
+            (Some(exit), Some(distances)) => room_at(exit, joined)
+                .and_then(|exit| distances.get(exit).copied().flatten())
+                .map(|steps| share(steps.saturating_add(1))),
+            _ => None,
+        };
+
+        let room_leaves: HashMap<usize, Vec<usize>> = room_of
+            .iter()
+            .filter_map(|(&root, &room)| {
+                let places = &parts.get(&root)?.places;
+                let every = places.len().div_ceil(ROOM_LEAVES).max(1);
+                let mut leaves: Vec<usize> = places
+                    .iter()
+                    .step_by(every)
+                    .filter_map(|&n| lattice.points.get(n))
+                    .filter_map(|p| bsp.point_in_leaf(p.map(single)))
+                    .collect();
+                leaves.sort_unstable();
+                leaves.dedup();
+                Some((room, leaves))
+            })
+            .collect();
+        let mut rows: HashMap<usize, Vec<u8>> = HashMap::new();
+        let mut sees = |from: usize, to: usize| -> bool {
+            let Some(bit) = to.checked_sub(1) else {
+                return false;
+            };
+            let row = rows
+                .entry(from)
+                .or_insert_with(|| bsp.leaf_pvs(from).unwrap_or_default());
+            let (Some(byte), Some(shift)) =
+                (bit.checked_div(BYTE_BITS), bit.checked_rem(BYTE_BITS))
+            else {
+                return false;
+            };
+            row.get(byte).is_some_and(|b| b & (1 << shift) != 0)
+        };
+        let seen_ahead = distances.as_ref().map_or(0, |distances| {
+            (0..rooms)
+                .filter(|&room| {
+                    let (Some(Some(far)), Some(seen)) =
+                        (distances.get(room), room_leaves.get(&room))
+                    else {
+                        return false;
+                    };
+                    (0..rooms).any(|other| {
+                        let before = distances
+                            .get(other)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|near| near.saturating_add(SEEN_AHEAD) <= *far);
+                        before
+                            && room_leaves.get(&other).is_some_and(|from| {
+                                from.iter().any(|&f| seen.iter().any(|&t| sees(f, t)))
+                            })
+                    })
+                })
+                .count()
+        });
+
+        let mut areas: Vec<f64> = room_of
+            .keys()
+            .filter_map(|root| parts.get(root))
+            .map(|part| as_f64(part.places.len()) * PACE * PACE)
+            .collect();
+        let runs: Vec<&Part> = parts
+            .values()
+            .filter(|part| part.kind == Span::Narrow && part.places.len() >= RUN_PLACES)
+            .collect();
+        let mut widths = Vec::new();
+        let mut lengths = Vec::new();
+        let mut bent = 0_usize;
+        let mut passages = 0_usize;
+        for run in &runs {
+            let mut across: Vec<f64> = run
+                .places
+                .iter()
+                .filter_map(|&n| clearance.get(n).copied())
+                .collect();
+            let width = passage_width(&mut across);
+            let points: Vec<[f64; 2]> = run
+                .places
+                .iter()
+                .filter_map(|&n| lattice.points.get(n).map(|p| [p[0], p[1]]))
+                .collect();
+            let (length, stray) = line_spread(&points);
+            if length < width * PASSAGE_LENGTHS {
+                continue;
+            }
+            passages = passages.saturating_add(1);
+            widths.push(width);
+            lengths.push(length);
+            if stray > width * BEND_WIDTHS {
+                bent = bent.saturating_add(1);
+            }
+        }
+        let (ceiling, storeys, rise) = Self::heights(bsp, lattice);
+        Self {
+            rooms: as_f64(rooms),
+            room_area: median(&mut areas).unwrap_or(0.0),
+            passages: as_f64(passages),
+            passage_width: median(&mut widths).unwrap_or(0.0),
+            passage_length: median(&mut lengths).unwrap_or(0.0),
+            bends: if passages == 0 {
+                0.0
+            } else {
+                as_f64(bent) / as_f64(passages)
+            },
+            loops,
+            dead_ends: share(dead),
+            main_route,
+            seen_ahead: share(seen_ahead),
+            ceiling,
+            storeys,
+            rise,
+        }
+    }
+
+    /// How many separate groups the rooms of `neighbours` make.
+    fn components(neighbours: &[Vec<usize>]) -> usize {
+        let mut joined = Joined::new(neighbours.len());
+        for (a, list) in neighbours.iter().enumerate() {
+            for &b in list {
+                joined.join(a, b);
+            }
+        }
+        (0..neighbours.len())
+            .filter(|&n| joined.root(n) == n)
+            .count()
+    }
+
+    /// The room steps from `start` to each room of `neighbours`, `None` for one not reached.
+    fn distances(neighbours: &[Vec<usize>], start: usize) -> Vec<Option<usize>> {
+        let mut distances = vec![None; neighbours.len()];
+        let mut queue = VecDeque::from([(start, 0_usize)]);
+        while let Some((room, steps)) = queue.pop_front() {
+            let Some(slot) = distances.get_mut(room) else {
+                continue;
+            };
+            if slot.is_some() {
+                continue;
+            }
+            *slot = Some(steps);
+            for &next in neighbours.get(room).into_iter().flatten() {
+                queue.push_back((next, steps.saturating_add(1)));
+            }
+        }
+        distances
+    }
+
+    /// The median height from floor to ceiling over every [`CEILING_EVERY`]th place, how many
+    /// storeys of [`STOREY`] the floors fill, and the rise from the lowest floors to the
+    /// highest.
+    fn heights(bsp: &Bsp<'_>, lattice: &Lattice) -> (f64, f64, f64) {
+        let mut ceilings: Vec<f64> = lattice
+            .points
+            .iter()
+            .step_by(CEILING_EVERY)
+            .filter_map(|&point| ceiling_above(bsp, point))
+            .collect();
+        let mut floors: Vec<f64> = lattice
+            .points
+            .iter()
+            .map(|p| p[2] - ORIGIN_HEIGHT)
+            .collect();
+        let low = centile(&mut floors, 0.05).unwrap_or(0.0);
+        let high = centile(&mut floors, 0.95).unwrap_or(0.0);
+        let mut bands: HashMap<i64, usize> = HashMap::new();
+        for floor in &floors {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a height over a storey is far inside i64's range"
+            )]
+            let band = (floor / STOREY).floor() as i64;
+            let count = bands.entry(band).or_default();
+            *count = count.saturating_add(1);
+        }
+        let total = floors.len();
+        let storeys = bands
+            .values()
+            .filter(|&&n| {
+                let share = f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+                    / f64::from(u32::try_from(total).unwrap_or(u32::MAX)).max(1.0);
+                share >= STOREY_SHARE
+            })
+            .count();
+        (
+            median(&mut ceilings).unwrap_or(0.0),
+            f64::from(u32::try_from(storeys).unwrap_or(u32::MAX)),
+            high - low,
+        )
+    }
+}
+
+/// A position in the game's single precision.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the game holds positions in single precision"
+)]
+const fn single(value: f64) -> f32 {
+    value as f32
+}
+
+/// How far above the floor under `origin` the ceiling over it is: the first solid or sky
+/// straight up, `None` past [`CEILING_REACH`].
+fn ceiling_above(bsp: &Bsp<'_>, origin: [f64; 3]) -> Option<f64> {
+    let mut up = 0.0;
+    while up <= CEILING_REACH {
+        let at = [origin[0], origin[1], origin[2] + up].map(single);
+        let contents = bsp.leafs.get(bsp.point_in_leaf(at)?)?.contents;
+        if contents == BSP_CONTENTS_SOLID || contents == BSP_CONTENTS_SKY {
+            return Some(up + ORIGIN_HEIGHT);
+        }
+        up += CEILING_STEP;
+    }
+    None
+}
+
+/// The length of `points` along their main line, and how far they spread across it.
+fn line_spread(points: &[[f64; 2]]) -> (f64, f64) {
+    let n = f64::from(u32::try_from(points.len()).unwrap_or(u32::MAX));
+    if n < 2.0 {
+        return (0.0, 0.0);
+    }
+    let [mx, my] = points
+        .iter()
+        .fold([0.0, 0.0], |[x, y], p| [x + p[0] / n, y + p[1] / n]);
+    let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
+    for p in points {
+        let (dx, dy) = (p[0] - mx, p[1] - my);
+        xx += dx * dx;
+        yy += dy * dy;
+        xy += dx * dy;
+    }
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let (along, across) = ([angle.cos(), angle.sin()], [-angle.sin(), angle.cos()]);
+    let spread = |axis: [f64; 2]| {
+        let values = points
+            .iter()
+            .map(|p| (p[0] - mx) * axis[0] + (p[1] - my) * axis[1]);
+        let (low, high) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
+            (l.min(v), h.max(v))
+        });
+        high - low
+    };
+    (spread(along) + PACE, spread(across))
+}
+
+/// The middle of the first `trigger_changelevel`'s model in `bsp`.
+fn exit_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
+    let map = MapFile::parse(bsp.entities()).ok()?;
+    let exit = map
+        .entities
+        .iter()
+        .find(|entity| entity.classname() == Some(b"trigger_changelevel"))?;
+    let model = exit.value(b"model")?.strip_prefix(b"*")?;
+    let index: usize = std::str::from_utf8(model).ok()?.parse().ok()?;
+    let found = bsp.models.get(index)?;
+    let [x, y, z] = found.mins;
+    let [mx, my, mz] = found.maxs;
+    Some([(x + mx) / 2.0, (y + my) / 2.0, (z + mz) / 2.0])
+}
+
+/// A count on easy, normal and hard.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct BySkill {
+    /// On easy, skill 0.
+    pub(crate) easy: f64,
+    /// On normal, skill 1.
+    pub(crate) normal: f64,
+    /// On hard, skill 2.
+    pub(crate) hard: f64,
+}
+
+impl BySkill {
+    /// The count on `skill`.
+    const fn on(&mut self, skill: Skill) -> &mut f64 {
+        match skill {
+            Skill::Easy => &mut self.easy,
+            Skill::Normal => &mut self.normal,
+            Skill::Hard => &mut self.hard,
+        }
+    }
+}
+
+/// A skill a level is counted on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Skill {
+    /// 0.
+    Easy,
+    /// 1.
+    Normal,
+    /// 2.
+    Hard,
+}
+
+impl Skill {
+    /// The three.
+    const ALL: [Self; 3] = [Self::Easy, Self::Normal, Self::Hard];
+
+    /// The `skill` setting.
+    const fn level(self) -> i32 {
+        match self {
+            Self::Easy => 0,
+            Self::Normal => 1,
+            Self::Hard => 2,
+        }
+    }
+}
+
+/// What a level holds on each skill.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Entities {
+    /// The monsters on each skill.
+    pub(crate) monsters: BySkill,
+    /// The share of normal's monsters that wait in ambush.
+    pub(crate) ambush: f64,
+    /// Items and weapons on normal, for each monster.
+    pub(crate) items_per_monster: f64,
+    /// Secrets, keys, doors, plats and buttons on normal.
+    pub(crate) secrets: f64,
+    pub(crate) keys: f64,
+    pub(crate) doors: f64,
+    pub(crate) plats: f64,
+    pub(crate) buttons: f64,
+    /// Lights, the share that are dim, and the share with a style (flicker, pulse and the
+    /// like).
+    pub(crate) lights: f64,
+    pub(crate) dim: f64,
+    pub(crate) styled: f64,
+    /// How many monsters of each class on normal.
+    pub(crate) kinds: BTreeMap<String, f64>,
+}
+
+impl Entities {
+    /// The entities of the lump `lump` in `game`; `None` for a lump that does not parse.
+    pub(crate) fn of(lump: &[u8], game: Game) -> Option<Self> {
+        let map = MapFile::parse(lump).ok()?;
+        let read = |entity: &qs_map::Entity, key: &[u8]| -> Option<f64> {
+            std::str::from_utf8(entity.value(key)?)
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        let mut found = Self::default();
+        let mut normal_monsters = 0.0;
+        let mut ambushed = 0.0;
+        let mut items = 0.0;
+        let mut light_count = 0.0;
+        let mut dim = 0.0;
+        let mut styled = 0.0;
+        for entity in &map.entities {
+            let Some(class) = entity.classname() else {
+                continue;
+            };
+            let class = String::from_utf8_lossy(class).to_lowercase();
+            let flags = read(entity, b"spawnflags").unwrap_or(0.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "spawnflags are read as the engine truncates them"
+            )]
+            let bits = flags as i64;
+            if class.starts_with("light") {
+                light_count += 1.0;
+                if read(entity, b"light").unwrap_or(DEFAULT_LIGHT) < DIM_LIGHT {
+                    dim += 1.0;
+                }
+                if read(entity, b"style").is_some_and(|style| style > 0.0) {
+                    styled += 1.0;
+                }
+            }
+            for skill in Skill::ALL {
+                if game.inhibit(skill.level()).inhibits(single(flags)) {
+                    continue;
+                }
+                let normal = skill == Skill::Normal;
+                if class.starts_with("monster_") {
+                    *found.monsters.on(skill) += 1.0;
+                    if normal {
+                        normal_monsters += 1.0;
+                        *found.kinds.entry(class.clone()).or_default() += 1.0;
+                        if bits & AMBUSH != 0 {
+                            ambushed += 1.0;
+                        }
+                    }
+                }
+                if !normal {
+                    continue;
+                }
+                let is = |prefixes: &[&str]| prefixes.iter().any(|p| class.starts_with(p));
+                if is(&["item_", "weapon_", "art_", "wp_"]) && !class.contains("key") {
+                    items += 1.0;
+                }
+                if class.contains("key") && is(&["item_"]) {
+                    found.keys += 1.0;
+                }
+                if class == "trigger_secret" {
+                    found.secrets += 1.0;
+                }
+                if class.starts_with("func_door") {
+                    found.doors += 1.0;
+                }
+                if class == "func_plat" {
+                    found.plats += 1.0;
+                }
+                if class == "func_button" {
+                    found.buttons += 1.0;
+                }
+            }
+        }
+        let per = |a: f64, b: f64| if b > 0.0 { a / b } else { 0.0 };
+        found.ambush = per(ambushed, normal_monsters);
+        found.items_per_monster = per(items, normal_monsters);
+        found.lights = light_count;
+        found.dim = per(dim, light_count);
+        found.styled = per(styled, light_count);
+        Some(found)
+    }
+}
+
+/// Everything measured of one level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Level {
+    /// Its walls.
+    pub(crate) walls: Walls,
+    /// What may be seen from where a player goes; `None` with no visibility.
+    pub(crate) sight: Option<Sight>,
+    /// Its rooms and passages; `None` when its graph could not be made.
+    pub(crate) layout: Option<Layout>,
+    /// Its entities; `None` when its lump does not parse.
+    pub(crate) entities: Option<Entities>,
+}
+
+impl Level {
+    /// Whether it is a single player level: one with a monster on hard.
+    pub(crate) fn single_player(&self) -> bool {
+        self.entities
+            .as_ref()
+            .is_some_and(|e| e.monsters.hard > 0.0)
+    }
+
+    /// Measures `bsp`, a level of `game`.
+    pub(crate) fn of(bsp: &Bsp<'_>, game: Game) -> Self {
+        let walls = Walls::of_bsp(bsp);
+        let entities = Entities::of(bsp.entities(), game);
+        let ground = Ground::in_game(bsp, Moves::Player, game.inhibit(Skill::Normal.level())).ok();
+        let graph = ground
+            .as_ref()
+            .and_then(|ground| ground.graph(ground.spawns()));
+        let (layout, leaves) = match (&ground, &graph) {
+            (Some(ground), Some(graph)) if !graph.is_empty() => {
+                let (layout, leaves) = Layout::of(bsp, ground, graph);
+                (Some(layout), leaves)
+            }
+            _ => (None, empty_leaves(bsp)),
+        };
+        Self {
+            walls,
+            sight: Sight::of(bsp, &leaves),
+            layout,
+            entities,
+        }
+    }
+}
+
+/// Every leaf of `bsp` that is not solid, the PVS's leaves, for a level with no graph.
+fn empty_leaves(bsp: &Bsp<'_>) -> Vec<usize> {
+    bsp.leafs
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, leaf)| leaf.contents != BSP_CONTENTS_SOLID)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
