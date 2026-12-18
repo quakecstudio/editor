@@ -721,7 +721,7 @@ impl Classes<'_> {
             size: if brush { None } else { size },
             model,
             shift: self.shift(body),
-            placement: if calls.iter().any(|(callee, _)| callee == MAKESTATIC) {
+            placement: if self.always_calls(body, MAKESTATIC) {
                 Placement::Static
             } else {
                 Placement::Live
@@ -949,6 +949,27 @@ impl Classes<'_> {
             Name::Def(id, 0) => self.constants.get(&self.index.def(id)?.name).cloned(),
             _ => None,
         }
+    }
+
+    /// Whether a body calls the function `name` before any jump or return: on every run, so
+    /// that a call a condition guards, as `if (self.spawnflags & 1) makestatic (self);`, is
+    /// not one. A loop or a branch before the call leaves it uncertain, so it is not one either.
+    fn always_calls(&self, body: &Body, name: &str) -> bool {
+        for statement in body.statements() {
+            let jumps = [statement.a, statement.b, statement.c]
+                .iter()
+                .any(|operand| matches!(operand, Some(Name::Jump(_))));
+            if jumps || matches!(statement.op, Op::Return | Op::Done) {
+                return false;
+            }
+            if is_call(statement.op)
+                && let Some(Name::Def(id, 0)) = statement.a
+                && self.index.def(id).is_some_and(|def| def.name == name)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Each call a body makes to a function by name, with the constants it passes.

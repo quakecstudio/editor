@@ -188,7 +188,10 @@ fn a_profile_compiles_vis_and_lights_the_map() {
     let bsp = Bsp::read(&bytes, BspLoader::default()).unwrap();
     assert!(!bsp.visibility.is_empty(), "vis ran");
     assert!(!bsp.lighting.is_empty(), "light ran");
-    assert!(!map.with_extension("prt").exists(), "the portal file was deleted");
+    assert!(
+        !map.with_extension("prt").exists(),
+        "the portal file was deleted"
+    );
     let copied = map.parent().unwrap().join("out").join("profile-run.bsp");
     // The report counts the BSP the profile left, not the one the compile wrote (L-234).
     let report = done.report.as_ref().unwrap();
