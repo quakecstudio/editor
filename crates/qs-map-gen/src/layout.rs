@@ -11,7 +11,7 @@
 use crate::kit::JUNCTION_HALF;
 use crate::mass::Bounds;
 use crate::mission::{KeyColour, Role, Signal};
-use crate::passage::Passage;
+use crate::passage::{CORNER_HALF_WIDTH, Passage};
 use crate::rng::Rng;
 use crate::rooms::CHAMBER_CUT;
 use crate::theme::{Hazard, Paints};
@@ -43,6 +43,11 @@ const JUNCTION_CHANCE: usize = 2;
 /// What a room gives way by when a passage is too short for its stairs, and the most times.
 const FIT_STEP: f64 = 32.0;
 const FIT_TRIES: usize = 16;
+/// The rock a bend keeps from the end of the wall it runs in front of.
+const BEND_ROCK: f64 = 16.0;
+/// How far along a wall from its end a passage on the diagonal out of the cut corner there
+/// reaches, outside the room: twice its half width, as it leaves at half a right angle.
+const CORNER_CLEAR: f64 = CORNER_HALF_WIDTH + CORNER_HALF_WIDTH;
 /// The latest place on the path a hub may be, and how many courtyards a canyon runs through.
 const HUB_LATEST: usize = 3;
 const CANYON_RUN: usize = 3;
@@ -1244,7 +1249,14 @@ impl Plan {
             };
             let climb =
                 (from.door_floor(link.heading) - to.door_floor(link.heading.opposite())).abs();
-            if link.form == Form::Straight && climb >= STOREY && rng.chance(LIFT_CHANCE, CHANCES) {
+            // A lift is a box on the axes, as the playability check and the bots take it, so
+            // none goes on the diagonal.
+            let square = matches!(link.heading, Heading::Wall(_));
+            if square
+                && link.form == Form::Straight
+                && climb >= STOREY
+                && rng.chance(LIFT_CHANCE, CHANCES)
+            {
                 link.climb = Climb::Lift;
             }
         }
@@ -1254,15 +1266,19 @@ impl Plan {
     /// landings (`Form::least_length`): two great rooms side by side are close, which a
     /// passage on one floor takes as an arch in a thick wall and one between floors cannot.
     /// The larger of the two rooms gives way, a step of [`FIT_STEP`] at a time, down to its
-    /// shape's least, and then the other. A bent passage that still does not fit is made
-    /// straight, and fitted again.
+    /// shape's least, and then the other. A bent passage whose bends do not keep in front of
+    /// its rooms' walls ([`Plan::bends_in_front`]), or that still does not fit, is made
+    /// straight, its rooms given back the size they had before it, and fitted again. A bent
+    /// passage a later fit shrank a room under is made straight at the end.
     pub(crate) fn fit_passages(&mut self) {
         for index in 0..self.links.len() {
+            let sizes: Vec<[f64; 2]> = self.rooms.iter().map(|room| room.half).collect();
             for _ in 0..FIT_TRIES {
                 let Some(&link) = self.links.get(index) else {
                     break;
                 };
-                if self.shortfall(&link).is_none_or(|short| short <= 0.0) {
+                let in_front = self.bends_in_front(&link);
+                if in_front && self.shortfall(&link).is_none_or(|short| short <= 0.0) {
                     break;
                 }
                 let (Some(from), Some(to)) =
@@ -1279,15 +1295,57 @@ impl Plan {
                 } else {
                     (link.to, link.from)
                 };
-                if self.shrink(larger, link.heading) || self.shrink(smaller, link.heading) {
+                if in_front
+                    && (self.shrink(larger, link.heading) || self.shrink(smaller, link.heading))
+                {
                     continue;
                 }
                 match (link.form, self.links.get_mut(index)) {
                     (Form::Jog(_) | Form::Elbow(_), Some(bent)) => bent.form = Form::Straight,
                     (Form::Straight, _) | (_, None) => break,
                 }
+                for id in [link.from, link.to] {
+                    if let (Some(room), Some(&half)) = (self.rooms.get_mut(id.0), sizes.get(id.0)) {
+                        room.half = half;
+                    }
+                }
             }
         }
+        for index in 0..self.links.len() {
+            let Some(&link) = self.links.get(index) else {
+                break;
+            };
+            if !self.bends_in_front(&link)
+                && let Some(bent) = self.links.get_mut(index)
+            {
+                bent.form = Form::Straight;
+            }
+        }
+    }
+
+    /// Whether `link`'s bends keep in front of the walls of both its rooms, [`BEND_ROCK`] from
+    /// their ends, and clear of a passage on the diagonal out of a cut corner of either. A
+    /// passage on another wall of the room keeps in front of that wall, so no two passages
+    /// meet outside a room.
+    fn bends_in_front(&self, link: &Link) -> bool {
+        let Heading::Wall(side) = link.heading else {
+            return true;
+        };
+        let reach = link.form.reach_aside() + BEND_ROCK;
+        [(link.from, side), (link.to, side.opposite())]
+            .into_iter()
+            .all(|(id, wall)| {
+                let Some(room) = self.rooms.get(id.0) else {
+                    return false;
+                };
+                let [across, _] = wall.across();
+                let corners = if self.corners_of(id.0).is_empty() {
+                    0.0
+                } else {
+                    CORNER_CLEAR
+                };
+                reach + corners <= room.reach(across)
+            })
     }
 
     /// How long `link`'s passage is, doorway to doorway, in steps of its heading's

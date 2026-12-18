@@ -8,6 +8,8 @@
 )]
 
 use super::*;
+use crate::mass::Bounds;
+use crate::passage::Passage;
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
@@ -750,6 +752,24 @@ fn passages_take_every_form() {
                     forms.push(form);
                 }
             }
+            // No two passages meet outside a room, and none on the diagonal has a lift.
+            let mut boxes: Vec<(layout::Link, Bounds)> = Vec::new();
+            for link in &plan.links {
+                let layout::Heading::Wall(_) = link.heading else {
+                    assert_ne!(link.climb, layout::Climb::Lift, "seed {seed}");
+                    continue;
+                };
+                let shell = Passage::of(&plan, link)
+                    .and_then(|passage| passage.shell(0.0))
+                    .unwrap();
+                for (other, before) in &boxes {
+                    let apart = (0..3).any(|axis| {
+                        shell.max[axis] <= before.min[axis] || before.max[axis] <= shell.min[axis]
+                    });
+                    assert!(apart, "seed {seed} {size:?}: {link:?} meets {other:?}");
+                }
+                boxes.push((*link, shell));
+            }
         }
     }
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
@@ -923,6 +943,79 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
         plan.rooms[1].half
     );
     assert_eq!(plan.rooms[0].half, [lake_half, lake_half]);
+}
+
+/// Two halls side by side on one floor, `gap` apart, joined east by a passage of `form`; the
+/// second hall `across` half wide along the wall the passage leaves.
+fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
+    let half = RoomShape::Hall.least_half() + 64.0;
+    let room = |middle, half| layout::RoomPlan {
+        middle,
+        shape: RoomShape::Hall,
+        floor: 0.0,
+        half,
+        height: RoomShape::Hall.least_height(),
+        turned: layout::Side::East,
+        depth: 0,
+        role: mission::Role::Way,
+    };
+    layout::Plan {
+        rooms: vec![
+            room([0.0, 0.0], [half, 256.0]),
+            room([half + gap + half, 0.0], [half, across]),
+        ],
+        cells: Vec::new(),
+        kept: Vec::new(),
+        links: vec![layout::Link {
+            from: layout::RoomId(0),
+            to: layout::RoomId(1),
+            heading: layout::Heading::Wall(layout::Side::East),
+            doorway: layout::Doorway::Open,
+            climb: layout::Climb::Stairs,
+            span: layout::Span::Corridor,
+            form,
+        }],
+        path: 2,
+        hooks: Vec::new(),
+        form: LevelForm::Hook,
+        hub: None,
+        canyon: Vec::new(),
+    }
+}
+
+// No spec statement: L-242, a bent passage that does not fit even when its rooms are down to
+// their least is made straight, and its rooms keep the size they had, which a straight passage
+// fits
+#[test]
+fn a_bend_that_cannot_fit_leaves_its_rooms_their_size() {
+    let mut plan = two_halls(64.0, 256.0, layout::Form::Elbow(layout::Lean::Left));
+    let before: Vec<[f64; 2]> = plan.rooms.iter().map(|room| room.half).collect();
+    plan.fit_passages();
+    assert_eq!(plan.links[0].form, layout::Form::Straight);
+    let after: Vec<[f64; 2]> = plan.rooms.iter().map(|room| room.half).collect();
+    assert_eq!(after, before);
+    // One that fits once its rooms give way keeps its bend.
+    let mut plan = two_halls(256.0, 256.0, layout::Form::Elbow(layout::Lean::Left));
+    plan.fit_passages();
+    assert_eq!(plan.links[0].form, layout::Form::Elbow(layout::Lean::Left));
+    assert!(plan.shortfall(&plan.links[0]).unwrap() <= 0.0);
+}
+
+// No spec statement: L-242, a bend keeps in front of the walls of both its rooms, so it meets
+// no passage out of another wall: beside a room too narrow for it, the passage is straight
+#[test]
+fn a_bend_keeps_in_front_of_its_rooms_walls() {
+    for (form, fits) in [
+        (layout::Form::Jog(layout::Lean::Right), 168.0),
+        (layout::Form::Elbow(layout::Lean::Left), 200.0),
+    ] {
+        let mut plan = two_halls(512.0, fits - 8.0, form);
+        plan.fit_passages();
+        assert_eq!(plan.links[0].form, layout::Form::Straight, "{form:?}");
+        let mut plan = two_halls(512.0, fits, form);
+        plan.fit_passages();
+        assert_eq!(plan.links[0].form, form);
+    }
 }
 
 // No spec statement: L-74, once fitted every passage holds the stairs and landings of its

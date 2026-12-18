@@ -23,7 +23,7 @@ mod tests;
 pub(crate) const HALF_WIDTH: f64 = 56.0;
 /// Half a passage's width on the diagonal, in steps of its heading (`Heading::facing`), one
 /// unit in x and one in y: 40 of them are 56.6 square to it, about [`HALF_WIDTH`].
-const CORNER_HALF_WIDTH: f64 = 40.0;
+pub(crate) const CORNER_HALF_WIDTH: f64 = 40.0;
 /// A passage's height above its higher floor.
 pub(crate) const HEIGHT: f64 = 128.0;
 /// How much of an arch's upper corners is cut.
@@ -63,6 +63,16 @@ const ELBOW_STEP: f64 = 128.0;
 const ELBOW_RUN: f64 = 32.0;
 
 impl Form {
+    /// How far across from the middle of its doorways a passage of this form reaches: to the
+    /// far side of its bend, or its half width when it is straight.
+    pub(crate) const fn reach_aside(self) -> f64 {
+        match self {
+            Self::Straight => HALF_WIDTH,
+            Self::Jog(_) => JOG_STEP + HALF_WIDTH,
+            Self::Elbow(_) => ELBOW_STEP + HALF_WIDTH,
+        }
+    }
+
     /// The least length of a passage of this form that climbs `climb`: its stairs, a
     /// landing at each end of them, and the runs and bends of its form. A bent passage's
     /// stairs are on the run between its bends.
