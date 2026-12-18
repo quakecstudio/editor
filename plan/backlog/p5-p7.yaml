@@ -6929,3 +6929,378 @@ groups:
     verify:
     - 'cargo nextest run -p qs-sim -p qs-bots -p qs-map-gen -p qs-game'
     - 'The regression tests run in cargo xtask ci'
+  - key: L-224
+    title: MCP holds the files an import only reads to the roots it may write under
+    labels:
+    - L6-agent
+    - area:agent
+    - type:bug
+    size: M
+    reqs:
+    - AGT-7
+    - GOAL-4
+    summary: |
+      Found in the stress test of 2026-12-17, finding 1 of docs/play-tests/2026-12-17.md. `texture.import` with a PNG under a `--read` root is refused: "…/cs_brick1.png is outside the roots texture.import may write under". The command reads that PNG and writes the project's WAD. The same holds for `model.import` (`source_path`, `png_path`, `animation_paths`), `model.set_skin` (`png_path`) and `map.add_wad` (`path`).
+
+      The cause: what a command does with its paths is one `PathUse` for the whole command. The default is `PathUse::Written` (`Command::PATHS`, crates/qs-commands/src/command.rs:157), and only `preview.choose_game` sets `PathUse::Read` (crates/qs-workbench/src/preview.rs:3239; `rg "PathUse::Read"`). `check_roots` in crates/qs-mcp/src/lib.rs then checks every path parameter of a command that writes against the write roots. L-196 (#1386) fixed the refusal's wording, not this.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp <project> --read <assets> --game <install>`
+    deliverable:
+    - 'each path parameter says whether the command reads or writes it, in the parameters'' schema of `crates/qs-commands`, and `check_roots` in `crates/qs-mcp/src/lib.rs` checks each against the roots of that use'
+    - '`texture.import`, `model.import`, `model.set_skin`, `map.add_wad` and every other command that reads a file it is given mark that parameter as read'
+    acceptance:
+    - 'A test: `texture.import` and `model.import` of a file under a `--read` root are run, and their output still lies under a write root'
+    - 'A test: a command whose written path lies outside the write roots is still refused'
+    verify:
+    - 'cargo nextest run -p qs-commands -p qs-mcp -p qs-workbench'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-225
+    title: The project's WAD is named in a map by an absolute path or a path from the project
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-23
+    - MAP-5
+    summary: |
+      Found in the stress test of 2026-12-17, finding 2 of docs/play-tests/2026-12-17.md. The project's WAD is `textures/<project>.wad`, beside `maps/`. `map.add_wad` with it wrote `"wad" "/private/tmp/…/proj1/textures/proj1.wad"`: it takes the path from the map's folder only when the WAD is under that folder (`strip_prefix` in crates/qs-map-edit/src/texture_import.rs, `map.add_wad`). The map then holds a path of the modder's machine. On a long path `map.check` says "a token longer than 127 bytes, which id's qbsp cannot read".
+
+      `texture.import` names the same WAD as `textures/<project>.wad`, a path from the project and not from the map's folder (crates/qs-map-edit/src/texture_import.rs, `named`; the test in texture_import/tests.rs expects it). `"wad" "../textures/proj1.wad"` was set by hand, and the map compiled and played.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp` on a project made with `quakec-ide new id1`
+    deliverable:
+    - '`map.add_wad` and `texture.import` name a WAD in the project by one rule, a path the compilers find from the map, in `crates/qs-map-edit/src/texture_import.rs`; a statement in docs/spec/ says which'
+    acceptance:
+    - 'A test: `map.add_wad` of the project''s WAD for a map in `maps/` writes no absolute path, and the map compiles with no missing texture'
+    - 'A test: `texture.import` and `map.add_wad` write the same value for the same WAD and map'
+    verify:
+    - 'cargo nextest run -p qs-map-edit'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-226
+    title: A brush class placed as a point entity is not reported
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-7
+    - MAP-1
+    summary: |
+      Found in the stress test of 2026-12-17, finding 3 of docs/play-tests/2026-12-17.md. `map.place_entity` of a `trigger_changelevel` makes an entity with no brush. `map.place_entity`, `map.issues` and `map.check` all say nothing of it, and the trigger can never be touched. The entity definitions already know which classes are brush classes.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp` on a project made with `quakec-ide new id1`
+    deliverable:
+    - '`map.issues` reports an entity of a brush class that has no brush, and `map.place_entity` says so when it places one, in `crates/qs-map-edit/src/issues.rs`'
+    acceptance:
+    - 'A test: a `trigger_changelevel` with no brush is reported, and one with a brush is not'
+    - 'A test: a point class with no brush is not reported'
+    verify:
+    - 'cargo nextest run -p qs-map-edit'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-227
+    title: map.make_brush_entity with no brushes speaks of a prefab
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-28
+    summary: |
+      Found in the stress test of 2026-12-17, finding 4 of docs/play-tests/2026-12-17.md. `map.make_brush_entity` with `brushes: []` fails "nothing is selected to make a prefab of". The message is `MapEditError::NoSelection` (crates/qs-map-edit/src/error.rs:293), which the prefab command shares.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'the error names what each command needs: no brush to make an entity of for `map.make_brush_entity`, in `crates/qs-map-edit/src/error.rs`'
+    acceptance:
+    - 'A test: `map.make_brush_entity` with no brushes fails with a message that names brushes and not a prefab'
+    verify:
+    - 'cargo nextest run -p qs-map-edit'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-228
+    title: preview.play given a map's path looks for maps/maps/<path>.bsp
+    labels:
+    - L5-commands
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - UI-3
+    - AGT-7
+    summary: |
+      Found in the stress test of 2026-12-17, finding 5 of docs/play-tests/2026-12-17.md. `preview.play` with `map: "maps/mylevel.map"` fails "maps/maps/mylevel.map.bsp is in none of the folders and paks the game searches". The parameter takes a map's name, but its schema says only "The map to start on". `map.open` and `map.generate` take paths, so an agent passes one.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - '`preview.play` takes a map''s name, or the path of a `.map` or `.bsp` in the project, which it plays by its name; its schema says so'
+    acceptance:
+    - 'A test: `map` given as `mylevel`, `maps/mylevel.map` and `maps/mylevel.bsp` starts the same level'
+    verify:
+    - 'cargo nextest run -p qs-workbench'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-229
+    title: model.import writes a skin whose width id's engine refuses
+    labels:
+    - L5-commands
+    - area:editor
+    - type:bug
+    size: S
+    reqs:
+    - MAP-4
+    - ENG-16
+    summary: |
+      Found in the stress test of 2026-12-17, finding 6 of docs/play-tests/2026-12-17.md. `model.import` of a mesh with texture coordinates, no PNG and `skin_size: [60, 60]` writes a model with a skin 60 wide. MDL-1.4 in docs/spec/mdl.md: "`skinwidth` not a multiple of 4, tested as `skinwidth & 3` (`Mod_LoadAliasModel: skinwidth not multiple of 4`)", fatal in id's engine. `model.import`, `model.inspect` and `model.budget` all answer with no error or warning. The schema says a PNG's width must be a multiple of 4, but `skin_size` is not checked.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - '`model.import` refuses a `skin_size` whose width is not a multiple of 4, in `crates/qs-workbench/src/models.rs`'
+    - '`model.budget` reports a skin width that is not a multiple of 4 as refused by each engine that refuses it'
+    acceptance:
+    - 'A test: `model.import` with `skin_size` 60 by 60 is refused, and 64 by 60 is made'
+    - 'A test: `model.budget` of a model with a skin 60 wide reports it'
+    verify:
+    - 'cargo nextest run -p qs-workbench -p qs-mdl'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-230
+    title: quakec-ide run reads a relative path from the shell's folder, not the project's
+    labels:
+    - apps
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    summary: |
+      Found in the stress test of 2026-12-17, finding 7 of docs/play-tests/2026-12-17.md. From outside the project, `quakec-ide run model.inspect '{"path":"progs/crystal.mdl"}' --project proj1` fails "progs/crystal.mdl: cannot be read". Run from inside the project, the same command works. `quakec-ide mcp` takes a relative path from the project.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e
+    deliverable:
+    - '`quakec-ide run` with `--project` takes a relative path in the parameters from the project, as `mcp` does, in `apps/cli/src/lib.rs`'
+    acceptance:
+    - 'A test: `run` with `--project` and a relative path reads the project''s file from another working folder'
+    verify:
+    - 'cargo nextest run -p quakec-ide'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-231
+    title: A level generated for Hexen II has no title
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-29
+    summary: |
+      Found in the stress test of 2026-12-17, finding 8 of docs/play-tests/2026-12-17.md. `map.generate` writes the title as the world's `message`, `"Random level <seed>"` (crates/qs-map-gen/src/lib.rs:848). Quake reads that as the title. Hexen II does not: H2-6.2 in docs/spec/hexen2.md says `SV_GetLevelname` takes "`(int)` of the world's float field `message`, when it is above 0 and at most `host_string_count`", a line of `strings.txt`, and "otherwise the world's `netname`". `game.state` on a generated Hexen II level answers `"title": ""`.
+
+      `map.issues`' rule "the world has no title: set its `message`" is Quake's too, and is to be checked for Hexen II in the same change.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp` on uHexen2's QuakeC from the corpus, GOG's Hexen II
+    deliverable:
+    - 'a level generated for Hexen II names its title as Hexen II reads it, in `crates/qs-map-gen/src/lib.rs`'
+    - '`map.issues`'' rule for a missing title reads the key each game reads'
+    acceptance:
+    - 'A test: a generated Hexen II level''s title is shown by the game, and a Quake level''s is as before'
+    - 'A test: `map.issues` on a Hexen II map with a `netname` reports no missing title'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-map-edit -p qs-game'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-232
+    title: map.issues says the wall torches under a generated balcony are stuck in a solid brush
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-7
+    - MAP-36
+    summary: |
+      Found in the stress test of 2026-12-17, finding 9 of docs/play-tests/2026-12-17.md. Over 100 medium and large levels from `map.generate`, `map.issues` gave 252 reports of "this light_torch_small_walltorch's box is in a solid brush … stuck there, and drawn dark", and none on a small level. An example: `maps/large1000.map`, entity 21 at -128 -572 96, under balcony brush 316, z 112 to 128.
+
+      The torch's origin is in no brush: `map.brushes` with `within` its point finds none. Only the model's box crosses the slab above it. id's `light_torch_small_walltorch` ends with `makestatic (self);` (misc.qc of id's QuakeC 1.01), so nothing in the game is stuck. A screenshot shows the torch lit. A generated level is never free of issues, so the real ones are hard to see. The check is in `crates/qs-map-edit/src/solid.rs`.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp` on a project made with `quakec-ide new id1`, seeds 1000 to 1049
+    deliverable:
+    - 'one rule for an entity whose box crosses a brush, in `crates/qs-map-edit/src/solid.rs`, written in docs/spec/: a static entity is reported only when its origin is in solid; or the generator keeps the torch''s box clear, in `crates/qs-map-gen`'
+    acceptance:
+    - 'A test: `map.issues` on a generated level of each size, seeds 1000 to 1049, reports no wall torch in solid'
+    - 'A test: an entity whose origin is in a brush is still reported'
+    verify:
+    - 'cargo nextest run -p qs-map-edit -p qs-map-gen'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-233
+    title: map.generate's default file name leaves out the size
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-29
+    summary: |
+      Found in the stress test of 2026-12-17, finding 10 of docs/play-tests/2026-12-17.md. With no `path`, `map.generate` writes `maps/random<seed>.map` (`NAME_START` in crates/qs-map-edit/src/generate.rs:28). One seed and size give one level, but the name has only the seed. So after a small level of seed 1000, a medium one of seed 1000 is refused "…/random1000.map: is there already".
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'the default name holds the size and the seed, in `crates/qs-map-edit/src/generate.rs`'
+    acceptance:
+    - 'A test: seed 1000 small, then seed 1000 medium, each with no path, both make a level'
+    verify:
+    - 'cargo nextest run -p qs-map-edit'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-234
+    title: map.run_profile answers the brush compile's counts after vis and light have run
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-28
+    summary: |
+      Found in the stress test of 2026-12-17, finding 11 of docs/play-tests/2026-12-17.md. After the Fast profile on a large generated map, each task (bsp, vis, light, launch) answers `"result": "done"`. But the answer's `report.lumps` gives `lighting: 0` and `visibility: 0`, and `written` is empty. The BSP on disk has 40141 bytes of visibility and 135976 of lighting. The report is the brush compile's (crates/qs-workbench/src/map_profile.rs, `report`), so it reads as if vis and light did nothing.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - '`map.run_profile`''s report gives the lumps of the BSP the profile left and the files it wrote, in `crates/qs-workbench/src/map_profile.rs`'
+    acceptance:
+    - 'A test: after a profile with vis and light, the report''s `lighting` and `visibility` are those of the written BSP, and `written` names it'
+    verify:
+    - 'cargo nextest run -p qs-workbench -p qs-tests'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-235
+    title: The MCP server does not answer a line that is not JSON
+    labels:
+    - L6-agent
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    summary: |
+      Found in the stress test of 2026-12-17, finding 12 of docs/play-tests/2026-12-17.md. The line `this is not json` sent to `quakec-ide mcp` gets no answer, and the next request is answered as usual. JSON-RPC 2.0 (specs/jsonrpc/2.0/specification.html, section 5.1) lists "-32700 Parse error Invalid JSON was received by the server", and its example answers invalid JSON with `{"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}, "id": null}`. The stdio transport is rmcp's (`transport-io`, crates/qs-mcp/Cargo.toml).
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'a line that is not JSON is answered with a parse error whose `id` is null, in `crates/qs-mcp`, or rmcp is updated to a release that does it'
+    acceptance:
+    - 'A test: a line that is not JSON is answered with code -32700, and the next request is answered'
+    verify:
+    - 'cargo nextest run -p qs-mcp'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-236
+    title: quakec-ide mcp --connect refuses every command when started outside the app's project
+    labels:
+    - apps
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - GOAL-4
+    summary: |
+      Found in the stress test of 2026-12-17, finding 13 of docs/play-tests/2026-12-17.md. `quakec-ide mcp --connect` started from another folder takes that folder, `.` by default, as its project, and makes it the only root (apps/cli/src/lib.rs, `McpRequest::serve`). `check_roots` in crates/qs-mcp/src/lib.rs requires the session's project to lie under a write root. So every command that changes something is refused on the app's project: `map.open`, `file.open`, `view.map_top` and `help.about` among them. Even `symbol.hover` is refused on the app's files. Given the app's project path, every command works. L-169 (#1354) made relative paths follow the app's project, but not the roots.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-studio <project>` and `quakec-ide mcp --connect --write <assets>`
+    deliverable:
+    - 'under `--connect`, the app''s open project is a root, as the server''s own project is without it, in `apps/cli/src/lib.rs` and `crates/qs-mcp/src/lib.rs`'
+    - 'the window''s own commands, such as `view.map_top` and `help.about`, run under `--connect` with no write root'
+    acceptance:
+    - 'A test: a server connected from another folder opens, edits and saves a file of the app''s project'
+    - 'A test: a path outside the app''s project and the roots is still refused'
+    verify:
+    - 'cargo nextest run -p quakec-ide -p qs-mcp'
+    - 'The regression tests run in cargo xtask ci'
+  - key: L-237
+    title: Make and read sprites as models are made and read
+    labels:
+    - L5-commands
+    - area:editor
+    - type:feature
+    size: M
+    reqs:
+    - ENG-16
+    - MAP-4
+    summary: |
+      Found in the stress test of 2026-12-17, finding 14 of docs/play-tests/2026-12-17.md. Justin asked for sprites made for the test and used in a level. `qs-mdl` reads id's `.spr` files (crates/qs-mdl/src/spr.rs, SPR-1 and SPR-2 in docs/spec/spr.md), and the preview host draws them. But no command makes, imports or reads one: `model.inspect` of a `.spr` says "not an alias model (no IDPO id)". For the test, a script wrote a flame and a group of four frames in id's format, and both showed in the game.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'a writer of id''s `.spr` format in `crates/qs-mdl/src/spr.rs`, single frames and groups with their intervals, and statements in docs/spec/spr.md'
+    - '`sprite.import`: PNG images, one to a frame, or a group of them, matched to the game''s palette with colour 255 for transparent pixels, the sprite''s type and its sync; `sprite.inspect`: a sprite''s header, frames and groups; in `crates/qs-workbench`'
+    acceptance:
+    - 'A property test: a sprite written and read again is the same, frames, groups and intervals'
+    - 'A test: a sprite written from PNGs loads in the preview host and is drawn with its transparent pixels left out'
+    - '`docs/commands.md` lists the new commands (`cargo xtask commands --check`)'
+    verify:
+    - 'cargo nextest run -p qs-mdl -p qs-workbench -p qs-game'
+    - 'cargo xtask commands --check'
+  - key: L-238
+    title: Map edits made over MCP are lost without a word when the server stops
+    labels:
+    - L6-agent
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-7
+    - MAP-32
+    summary: |
+      Found in the stress test of 2026-12-17, finding 15 of docs/play-tests/2026-12-17.md. A level built over MCP with `map.add_wad`, three `map.build_room` calls and the rest lives only in the server's session until `map.save`. When the client closed stdin, the server stopped and the edits were gone: the file still held only the world. The server's instructions do say that `map.save` writes the file. But nothing in the answers or at the stop says that unsaved edits are left. The app keeps unsaved edits in `maps/autosave/` backups (`map.backup`).
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'a server that stops with unsaved map edits writes them to a backup in `maps/autosave/`, as `map.backup` does, and logs where; in `crates/qs-mcp`'
+    acceptance:
+    - 'A test: edits left unsaved when stdin closes are in a backup that `map.restore_backup` reads'
+    verify:
+    - 'cargo nextest run -p qs-mcp -p qs-map-edit'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-239
+    title: map.build_room and map.build_passage use a texture no WAD holds and do not say so
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-29
+    - MAP-7
+    summary: |
+      Found in the stress test of 2026-12-17, finding 16 of docs/play-tests/2026-12-17.md. `map.build_room` with `textures: {"wall": "no_such_tex"}` builds the room, and its answer says nothing. Only a later `map.issues` reports "no WAD of the map holds the texture no_such_tex". An agent that builds a level learns of the mistake only after many more edits.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp`
+    deliverable:
+    - 'the answers of `map.build_room` and `map.build_passage` list each texture they were given that nothing holds, in `crates/qs-map-edit/src/build.rs`'
+    acceptance:
+    - 'A test: a room built with a missing texture answers its name, and one built with textures that exist answers none'
+    verify:
+    - 'cargo nextest run -p qs-map-edit'
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-240
+    title: map.generate fills a level of an empty project with monsters nothing defines
+    labels:
+    - L5-commands
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-29
+    - MAP-7
+    summary: |
+      Found in the stress test of 2026-12-17, finding 17 of docs/play-tests/2026-12-17.md. `quakec-ide new hexen2` and `new quakeworld` make empty projects (PRJ-2.24), and L-186 (#1376) made Play on them say what they lack. `map.generate` in the empty Hexen II project still placed 21 monsters, and in the empty QuakeWorld project 19, though no QuakeC there defines them. `map.issues` then says nothing of the classnames. In the corpus QuakeWorld project, whose QuakeC defines each monster as a function that removes it (`void() monster_ogre = {remove(self);};` in server.qc), the same seed gets 0 monsters. So the generator reads a project's QuakeC when it has some, and falls back to monsters when it has none.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; release build of main at e788d599e, `quakec-ide mcp` on projects made with `quakec-ide new hexen2` and `new quakeworld`
+    deliverable:
+    - '`map.generate` in a project whose QuakeC defines no classes places only what the project defines, or says in its answer that the level''s classes are not defined, in `crates/qs-map-edit/src/generate.rs`'
+    - '`map.issues` reports a classname the project''s QuakeC does not define, also when it defines none'
+    acceptance:
+    - 'A test: a level generated in an empty Hexen II project has no undefined class, or its answer lists them'
+    - 'A test: `map.issues` on such a map reports each undefined classname'
+    verify:
+    - 'cargo nextest run -p qs-map-edit -p qs-map-gen'
+    - 'The regression tests run in cargo xtask ci'
