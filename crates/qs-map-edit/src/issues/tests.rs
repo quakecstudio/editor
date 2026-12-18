@@ -677,7 +677,10 @@ fn a_brush_class_with_no_brush_is_reported() {
     )
     .unwrap();
     let said = placed.no_brush.unwrap();
-    assert!(said.starts_with("trigger_changelevel is a brush class"), "{said}");
+    assert!(
+        said.starts_with("trigger_changelevel is a brush class"),
+        "{said}"
+    );
     assert_eq!(
         brush_class(&issues(&mut session)),
         vec![Some(EntityIndex::new(4))]

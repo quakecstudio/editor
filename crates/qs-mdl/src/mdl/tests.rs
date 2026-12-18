@@ -166,8 +166,8 @@ fn each_scale_is_its_own() {
     assert_eq!(header.eye_position, [0.0, 0.0, 22.0]);
 }
 
-// spec MDL-1.11: read without id's limits, a skin taller than 480 and more than 2000 vertices
-// are read, and every check but those and the intervals stays
+// spec MDL-1.12: read without id's limits, a skin taller than 480, more than 2000 vertices and
+// a skin width no multiple of 4 are read, and every check but those and the intervals stays
 #[test]
 fn a_read_without_ids_limits_keeps_the_others() {
     let unchecked = |spec: &MdlSpec| {
@@ -189,12 +189,18 @@ fn a_read_without_ids_limits_keeps_the_others() {
         ..MdlSpec::default()
     };
     assert_eq!(unchecked(&none), Err(MdlError::NoVertices));
+    // A skin width no multiple of 4 is left out too, as GLQuake's lineage reads it; the skin
+    // count after it is still checked.
     let narrow = MdlSpec {
         skinwidth: 6,
         numskins: Some(0),
         ..MdlSpec::default()
     };
-    assert_eq!(unchecked(&narrow), Err(MdlError::SkinWidth));
+    assert_eq!(read(&narrow), Err(MdlError::SkinWidth));
+    assert_eq!(
+        unchecked(&narrow),
+        Err(MdlError::InvalidSkinCount { numskins: 0 })
+    );
     assert_eq!(IdLimits::default(), IdLimits::Checked);
     // A count with no file behind it fails on the bytes it lacks, never allocated first.
     let huge = MdlSpec {
@@ -711,7 +717,7 @@ proptest! {
     }
 }
 
-// spec MDL-1.11: read without id's limits, skin and frame group intervals of 0 or less are kept
+// spec MDL-1.12: read without id's limits, skin and frame group intervals of 0 or less are kept
 // as stored, as the FitzQuake lineage reads them; read with them, refused as before
 #[test]
 fn a_read_without_ids_limits_keeps_intervals_as_stored() {
@@ -749,7 +755,7 @@ fn a_read_without_ids_limits_keeps_intervals_as_stored() {
     );
 }
 
-// spec MDL-1.11: a model whose skins end before its header's count, the next word skin pixels,
+// spec MDL-1.12: a model whose skins end before its header's count, the next word skin pixels,
 // is refused read either way: the lineage walks off the file on it
 #[test]
 fn skins_short_of_the_header_are_refused_either_way() {

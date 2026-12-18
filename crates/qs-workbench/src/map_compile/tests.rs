@@ -961,7 +961,13 @@ fn a_wad_added_from_the_project_compiles() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/fixtures/keep");
     let dir = std::env::temp_dir().join(format!("qs-wb-compile-add-wad-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
-    for file in ["progs.src", "defs.qc", "world.qc", "maps/keep.map", "gfx/keep.wad"] {
+    for file in [
+        "progs.src",
+        "defs.qc",
+        "world.qc",
+        "maps/keep.map",
+        "gfx/keep.wad",
+    ] {
         let to = dir.join(file);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::copy(fixture.join(file), to).unwrap();
@@ -1009,7 +1015,10 @@ fn an_empty_project_defines_no_class_of_its_map() {
     session
         .execute("project.open", json!({ "path": dir }))
         .unwrap();
-    let found = session.execute("map.issues", json!({})).unwrap().to_string();
+    let found = session
+        .execute("map.issues", json!({}))
+        .unwrap()
+        .to_string();
     for classname in ["worldspawn", "monster_archer", "info_player_start"] {
         assert!(
             found.contains(&format!("no spawn function {classname}")),

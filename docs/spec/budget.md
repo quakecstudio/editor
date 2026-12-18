@@ -147,3 +147,7 @@ compile.
   target engine's issues come before id's.
 - **BUDGET-4.4** `model.import` answers the budget of the model it wrote, as `model.budget`
   answers it for the model's path.
+- **BUDGET-4.5** A model whose `skinwidth` is no multiple of 4 is read whole (MDL-1.12). It is an
+  issue for each engine of the budget whose loader refuses it, which is id's alone: `a skin <width>
+  wide is no multiple of 4: <Engine> refuses the model`, with id's error. An engine that loads it,
+  or whose source is not known (KEX), gives no such issue.

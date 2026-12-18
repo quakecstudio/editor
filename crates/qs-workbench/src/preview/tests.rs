@@ -15,7 +15,7 @@ use qs_engine::Flavour;
 
 use super::debug::StopReason;
 use super::{
-    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity,
+    PlayState, Preview, PreviewConfig, PreviewError, PreviewStatus, SelectedEntity, level_name,
     place_project_assets, place_project_map,
 };
 use crate::games::GameName;
@@ -1157,4 +1157,34 @@ fn each_title_keeps_its_own_install() {
 /// be played (PRJ-3.19).
 fn world() -> String {
     format!("{}void() worldspawn = {{}};\n", system_defs())
+}
+
+// No spec statement: L-228: preview.play's map is a name, or the path of a .map or .bsp in the
+// project's maps folder, which is played by its name: all start the same level, which is put
+// where the game reads maps
+#[test]
+fn a_map_given_by_its_path_is_played_by_its_name() {
+    let project = root("level-name");
+    let maps = project.join("maps");
+    std::fs::create_dir_all(&maps).unwrap();
+    std::fs::write(maps.join("mylevel.bsp"), b"bsp").unwrap();
+    let absolute = maps.join("mylevel.map").to_string_lossy().into_owned();
+    for given in [
+        "mylevel",
+        "maps/mylevel.map",
+        "maps/mylevel.bsp",
+        "maps/mylevel.BSP",
+        absolute.as_str(),
+    ] {
+        let name = level_name(given, Some(&project));
+        assert_eq!(name, "mylevel", "{given}");
+        place_project_map(&project, "mod", &name, None).unwrap();
+        assert!(
+            project.join("build/mod/maps/mylevel.bsp").is_file(),
+            "{given}"
+        );
+    }
+    // A level in a folder of maps keeps its folder, as the game's map command takes it.
+    assert_eq!(level_name("maps/sub/e1m1.bsp", None), "sub/e1m1");
+    assert_eq!(level_name("e1m1", None), "e1m1");
 }

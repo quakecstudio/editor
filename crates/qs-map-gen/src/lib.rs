@@ -845,7 +845,10 @@ impl Request<'_> {
         let mut world = entity(
             WORLDSPAWN,
             &[
-                (self.roster.title_key(), &format!("Random level {}", self.seed)),
+                (
+                    self.roster.title_key(),
+                    &format!("Random level {}", self.seed),
+                ),
                 ("worldtype", assembly.paints.world.value()),
                 ("sounds", &track.to_string()),
             ],

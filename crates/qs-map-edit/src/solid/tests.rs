@@ -161,10 +161,19 @@ const TORCH_BOX: [[f32; 3]; 2] = [[-10.0, -10.0, -20.0], [10.0, 10.0, 20.0]];
 fn a_static_entity_is_in_solid_by_its_origin() {
     let slab = solids(&cuboid([-128, -128, 112], [128, 128, 128], "wall"), "");
     let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
-    assert!(slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 96.0]).is_none());
-    assert!(slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 120.0]).is_some());
+    assert!(
+        slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 96.0])
+            .is_none()
+    );
+    assert!(
+        slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 120.0])
+            .is_some()
+    );
     let live = BoxSize::of_class(TORCH_BOX, None, Placement::Live);
-    assert!(slab.in_solid("light_torch_small_walltorch", live, [0.0, 0.0, 96.0]).is_some());
+    assert!(
+        slab.in_solid("light_torch_small_walltorch", live, [0.0, 0.0, 96.0])
+            .is_some()
+    );
 }
 
 // spec START-4.4: no wall torch of a generated level of any size, seeds 1000 to 1049, is in
@@ -173,8 +182,20 @@ fn a_static_entity_is_in_solid_by_its_origin() {
 fn no_generated_wall_torch_is_in_solid() {
     use qs_map_gen::{Classes, Request, Roster, Size, TORCH};
 
-    let textures: Vec<String> = ["tech04_1", "tech01_1", "sfloor4_1", "ceiling4", "wbrick1_5",
-        "city4_7", "wizwood1_8", "door02_2", "*lava1", "*water1", "sky1", "trigger"]
+    let textures: Vec<String> = [
+        "tech04_1",
+        "tech01_1",
+        "sfloor4_1",
+        "ceiling4",
+        "wbrick1_5",
+        "city4_7",
+        "wizwood1_8",
+        "door02_2",
+        "*lava1",
+        "*water1",
+        "sky1",
+        "trigger",
+    ]
     .iter()
     .map(|name| (*name).to_owned())
     .collect();

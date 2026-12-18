@@ -510,7 +510,11 @@ fn a_hexen2_title_is_its_netname_or_a_line_of_strings() {
             "{world:?}: {found:?}"
         );
     }
-    for world in [&[][..], &[("message", "The Keep")][..], &[("netname", " ")][..]] {
+    for world in [
+        &[][..],
+        &[("message", "The Keep")][..],
+        &[("netname", " ")][..],
+    ] {
         let found: Vec<_> = problems(world)
             .into_iter()
             .filter(|problem| problem.message.contains(TITLE))

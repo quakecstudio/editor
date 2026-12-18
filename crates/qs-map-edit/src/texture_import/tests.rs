@@ -13,9 +13,7 @@ use qs_wad::Wad;
 use qs_wad::texture::Palette;
 use serde_json::json;
 
-use super::{
-    DitherChoice, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImported, project_wad, quantized,
-};
+use super::{DitherChoice, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImported, project_wad, quantized};
 use crate::MAP_OPEN;
 use crate::testing::MapContext;
 
