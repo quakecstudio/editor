@@ -351,7 +351,7 @@ const TRACKS: usize = 10;
 /// How bright a room is lit, as a share of its lights' brightness: rooms differ. The two
 /// dimmest take a lesser light under 200, so about 29% of lights are under 200, as id1's are
 /// (`docs/level-study.md`, "lights below 200").
-const MOODS: &[f64] = &[0.6, 0.7, 0.8, 0.9, 1.0];
+const MOODS: &[f64] = &[0.45, 0.55, 0.65, 0.75, 0.85];
 /// The chances in [`STYLE_CHANCES`] that one of a room's lights flickers: about 2% of the
 /// lights, as id1's with a style (`docs/level-study.md`, "lights with a style").
 const STYLE_CHANCE: usize = 1;

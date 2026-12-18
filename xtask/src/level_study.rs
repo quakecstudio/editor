@@ -30,9 +30,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::MapFile;
+use qs_map_edit::textures::GameTextures;
 use qs_map_gen::{Classes, Request, Roster, Size};
+use qs_map_light::Light;
 use qs_map_vis::{Mode, Vis};
 use qs_pak::Pak;
 use qs_vfs::zip::{Zip, ZipError};
@@ -245,9 +247,11 @@ impl Source {
         Ok(source)
     }
 
-    /// The generator's levels of seeds `0..seeds`, painted from the textures `textures`, made
-    /// in parallel.
-    fn of_generator(seeds: u64, textures: &[String]) -> Self {
+    /// The generator's levels of seeds `0..seeds`, painted from the textures of the levels of
+    /// `quake`, made in parallel.
+    fn of_generator(seeds: u64, quake: &Self) -> Self {
+        let textures = &quake.textures();
+        let library = &GameTextures::of_levels(&quake.levels, BspFormat::Quake);
         const SIZES: [Size; 3] = [Size::Small, Size::Medium, Size::Large];
         let all: Vec<(u64, Size)> = (0..seeds).zip(SIZES.into_iter().cycle()).collect();
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
@@ -264,7 +268,7 @@ impl Source {
                     scope.spawn(move || {
                         chunk
                             .iter()
-                            .filter_map(|&(seed, size)| Self::generated(seed, size, textures))
+                            .filter_map(|&(seed, size)| Self::generated(seed, size, (textures, library)))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -277,9 +281,14 @@ impl Source {
         source
     }
 
-    /// The generator's level of `seed` and `size`, compiled with its visibility; `None`, said
+    /// The generator's level of `seed` and `size`, compiled with the textures of `library`, its
+    /// visibility and its light, as `map.generate`'s level is by the Full profile; `None`, said
     /// so, when it does not compile.
-    fn generated(seed: u64, size: Size, textures: &[String]) -> Option<(String, Vec<u8>)> {
+    fn generated(
+        seed: u64,
+        size: Size,
+        (textures, library): (&[String], &GameTextures),
+    ) -> Option<(String, Vec<u8>)> {
         let made = Request {
             seed,
             size,
@@ -290,18 +299,27 @@ impl Source {
         }
         .generate();
         let compiled = made.ok().and_then(|level| {
+            let names: Vec<&[u8]> = level
+                .map
+                .entities
+                .iter()
+                .flat_map(|entity| entity.brushes())
+                .flat_map(|brush| brush.faces.iter().map(|face| face.texture()))
+                .collect();
+            let wad = library.wad_of(names);
             qs_map_bsp::Compiler::default()
-                .compile(&level.map.to_bytes(), None)
+                .compile(&level.map.to_bytes(), wad.as_deref())
                 .ok()
         });
-        let visible = compiled.and_then(|compiled| {
+        let lit = compiled.and_then(|compiled| {
             let prt = String::from_utf8(compiled.portal_file?).ok()?;
-            Vis::new(Mode::default()).run(&compiled.bsp, &prt).ok()
+            let visible = Vis::new(Mode::default()).run(&compiled.bsp, &prt).ok()?;
+            Light::default().run(&visible).ok().map(|lit| lit.bsp)
         });
-        if visible.is_none() {
-            println!("skip  generator: seed {seed} did not compile with vis");
+        if lit.is_none() {
+            println!("skip  generator: seed {seed} did not compile with vis and light");
         }
-        visible.map(|bsp| (format!("seed {seed}"), bsp))
+        lit.map(|bsp| (format!("seed {seed}"), bsp))
     }
 
     /// The names of the textures its levels use, for the generator to paint from.
@@ -401,13 +419,21 @@ enum Metric {
     DimLights,
     /// The share of lights with a style.
     StyledLights,
+    /// The textures a level's faces are drawn with.
+    Textures,
+    /// The share of the walls painted with the texture most are.
+    TopWallTexture,
+    /// The mean light of the faces.
+    MeanLight,
+    /// The light of the brightest tenth of the faces.
+    BrightLight,
 }
 
 /// Tenths, for a ratio shown whole.
 const TENTHS: f64 = 10.0;
 
 /// The tables of the report, each with its title and rows.
-const TABLES: [(&str, &[Metric]); 4] = [
+const TABLES: [(&str, &[Metric]); 5] = [
     (
         "Walls and floors, by area",
         &[
@@ -458,6 +484,15 @@ const TABLES: [(&str, &[Metric]); 4] = [
             Metric::StyledLights,
         ],
     ),
+    (
+        "Textures and light",
+        &[
+            Metric::Textures,
+            Metric::TopWallTexture,
+            Metric::MeanLight,
+            Metric::BrightLight,
+        ],
+    ),
 ];
 
 impl Metric {
@@ -497,6 +532,10 @@ impl Metric {
             Self::Lights => "lights",
             Self::DimLights => "lights below 200",
             Self::StyledLights => "lights with a style",
+            Self::Textures => "textures",
+            Self::TopWallTexture => "walls in the most used texture",
+            Self::MeanLight => "mean light of the faces, 0 to 255",
+            Self::BrightLight => "light of the brightest tenth of the faces",
         }
     }
 
@@ -514,7 +553,8 @@ impl Metric {
             | Self::EasyAgainstHard
             | Self::Ambush
             | Self::DimLights
-            | Self::StyledLights => Shown::Share,
+            | Self::StyledLights
+            | Self::TopWallTexture => Shown::Share,
             _ => Shown::Whole,
         }
     }
@@ -530,6 +570,7 @@ impl Metric {
         };
         let layout = level.layout.as_ref();
         let entities = level.entities.as_ref();
+        let surfaces = level.surfaces.as_ref();
         match self {
             Self::AxisWalls => wall(0),
             Self::DiagonalWalls => wall(1),
@@ -565,6 +606,10 @@ impl Metric {
             Self::Lights => entities.map(|e| e.lights),
             Self::DimLights => entities.map(|e| e.dim),
             Self::StyledLights => entities.map(|e| e.styled),
+            Self::Textures => surfaces.map(|x| x.textures),
+            Self::TopWallTexture => surfaces.map(|x| x.top_wall),
+            Self::MeanLight => surfaces.map(|x| x.light),
+            Self::BrightLight => surfaces.map(|x| x.bright),
         }
     }
 }
@@ -815,16 +860,16 @@ fn run(root: &Path, args: &Args, net: &dyn Net) -> Result<bool, String> {
         }
     }
     if args.seeds > 0 {
-        let textures = sources
+        let Some(quake) = sources
             .iter()
-            .find(|s| s.game == Some(Game::Quake))
-            .map_or_else(Vec::new, Source::textures);
-        if textures.is_empty() {
+            .find(|s| s.game == Some(Game::Quake) && !s.textures().is_empty())
+        else {
             return Err(
                 "--seeds needs a Quake source to take the generator's textures from".into(),
             );
-        }
-        sources.push(Source::of_generator(args.seeds, &textures));
+        };
+        let generator = Source::of_generator(args.seeds, quake);
+        sources.push(generator);
     }
     if sources.is_empty() {
         return Err("no source: name a game directory, a pack or --seeds".into());
