@@ -54,7 +54,7 @@ Reads Quake's models other than brush models, and writes and makes alias models.
 
 - **Layer:** L0 formats. It depends on `qs-bytes` and on `qc-progs` for the game a model is read for: it reads `qc_progs::Game` and turns it into its `MdlRules` (ADR-0033). The `qs-vfs` example `walk` decodes every
   `.mdl`, `.spr`, `.md5mesh` and `.md5anim` of an install with it.
-- **Spec sections:** MDL-1 to MDL-5 in [`mdl.md`](../../docs/spec/mdl.md); SPR-1 and SPR-2
+- **Spec sections:** MDL-1 to MDL-5 in [`mdl.md`](../../docs/spec/mdl.md); SPR-1 to SPR-3
   in [`spr.md`](../../docs/spec/spr.md); MD5-1 to MD5-3 in
   [`md5.md`](../../docs/spec/md5.md); H2-10.5, Hexen II's alias model bounds, and H2-10.6 to
   H2-10.9, Raven's `RAPO` models and Hexen II's checks of both formats, in

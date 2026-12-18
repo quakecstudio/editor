@@ -673,6 +673,39 @@ fn an_obj_is_imported_with_its_own_skin() {
     assert!(error.contains("is there already"), "{error}");
 }
 
+// spec MDL-9.3: a skin size given for a mesh with texture coordinates is refused when its
+// width is no multiple of 4 (62), and made when it is one (60 and 64)
+#[test]
+fn an_import_refuses_a_skin_width_no_multiple_of_4() {
+    let (root, mut session) = project("import-skin-width", &[]);
+    let source = root.join("crate.obj");
+    std::fs::write(&source, crate_obj(true)).unwrap();
+    let path = root.join("progs/crate.mdl");
+    let error = session
+        .execute(
+            MODEL_IMPORT,
+            json!({ "source_path": source, "path": path, "skin_size": [62, 60] }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("a skin of 62 by 60 is none a model has"),
+        "{error}"
+    );
+    assert!(!path.exists());
+    for (name, width) in [("sixty.mdl", 60), ("sixty-four.mdl", 64)] {
+        let path = root.join("progs").join(name);
+        let made = session
+            .execute(
+                MODEL_IMPORT,
+                json!({ "source_path": source, "path": path, "skin_size": [width, 60] }),
+            )
+            .unwrap();
+        assert_eq!(made["skin_size"], json!([width, 60]));
+        assert_eq!(read(&path).header.skinwidth, width);
+    }
+}
+
 // spec MDL-9.4: an .obj without texture vertices is imported laid out front and back, its
 // skin one colour of the size the layout needs; a PNG is refused for it; its skin can then
 // go out, be painted and come back

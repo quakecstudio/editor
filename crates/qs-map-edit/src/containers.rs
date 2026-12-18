@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::brushes::BrushIndex;
 use super::{EntityIndex, MapDocument, MapEdited, edit_map};
-use crate::{HasMap, MapEditError};
+use crate::{HasMap, MapEditError, Needed};
 
 /// The id of the command that puts a selection in a new group.
 pub const MAP_GROUP: &str = "map.group";
@@ -163,7 +163,9 @@ impl<C: HasMap + 'static> Command<C> for Group {
     ) -> Result<Outcome<MapEdited, C>, MapEditError> {
         let (entity, step) = edit_map(context, |document| {
             if params.entities.is_empty() && params.brushes.is_empty() {
-                return Err(MapEditError::NoSelection);
+                return Err(MapEditError::NoSelection {
+                    needed: Needed::Grouped,
+                });
             }
             let id = document.file.free_container_id();
             let parent = match params.entities.first() {
@@ -402,7 +404,9 @@ impl<C: HasMap + 'static> Command<C> for MakeBrushEntity {
     ) -> Result<Outcome<MapEdited, C>, MapEditError> {
         let (entity, step) = edit_map(context, |document| {
             if params.brushes.is_empty() {
-                return Err(MapEditError::NoSelection);
+                return Err(MapEditError::NoSelection {
+                    needed: Needed::BrushEntity,
+                });
             }
             let mut made = Entity::new();
             made.set(b"classname", params.classname.as_bytes())
@@ -505,7 +509,9 @@ impl<C: HasMap + 'static> Command<C> for ExtractLinked {
                 .filter_map(|entity| members.iter().position(|m| m == entity))
                 .collect();
             if places.is_empty() || places.len() == members.len() {
-                return Err(MapEditError::NoSelection);
+                return Err(MapEditError::NoSelection {
+                    needed: Needed::Extracted,
+                });
             }
             let linked: Vec<EntityIndex> = document
                 .file
@@ -549,7 +555,9 @@ impl<C: HasMap + 'static> Command<C> for ExtractLinked {
                     EntityIndex::new(document.file.entities.len().saturating_sub(1))
                 });
             }
-            first.ok_or(MapEditError::NoSelection)
+            first.ok_or(MapEditError::NoSelection {
+                needed: Needed::Extracted,
+            })
         })?;
         Ok(MapEdited::undoable(entity, step))
     }

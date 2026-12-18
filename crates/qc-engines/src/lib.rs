@@ -34,7 +34,7 @@ mod tables;
 
 pub use check::{BuiltinRef, declared_builtins};
 pub use limits::{Applies, Bound, Bsp2, LimitFact, MapFormat, MapLimit, Measure, Past};
-pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact};
+pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact, SkinWidthCheck};
 pub use tables::{LIMIT_SOURCES, SOURCES};
 
 use qc_builtins::table::BUILTINS;

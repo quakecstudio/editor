@@ -11,6 +11,18 @@ quakec-ide mcp [<project>] [--dialect <vanilla|fteqcc>] [--read <dir>]... [--wri
 
 The server opens the project, which is the current directory when none is named. It then reads one
 JSON-RPC message per line from stdin and answers each on stdout. It writes nothing else to stdout.
+The server answers two kinds of line with JSON-RPC's parse error, code -32700 and `id` null:
+
+- a line that is not JSON;
+- a line longer than 16 MiB, the most rmcp's transport reads. The server reads past the line
+  without keeping it.
+
+After either, the next line is read as usual.
+
+When stdin ends, or stdout fails because the client has gone, the server stops. Before it stops,
+it keeps the open map's unsaved edits, if it has any. It writes them to a backup in `autosave/`
+beside the map, as `map.backup` does, and says where on stderr. `map.restore_backup` puts them
+back.
 
 The server runs headless, so an agent that plays a map to look at it opens nothing on the person's
 screen:
@@ -39,7 +51,11 @@ The app answers on a local socket of the user's own, `app.sock` in its cache dir
 this is a named pipe named after that directory. `--connect <socket>` names another socket.
 
 - The app must be open first, or the server stops with `no QuakeC Studio answers on <socket>`.
-- Name the project the window has open, since the roots are still the server's.
+- The project the window has open is a root, as the server's own project is: it is read, and
+  written unless `--read-only`. So the server may start in any folder.
+- The window's own commands (`view.*`, `editor.*` and `help.*`) change only the window and its
+  layout, so they run with no write root. `settings.set` and `settings.reset` write the user's
+  settings file, so they need a write root, as any tool that writes does.
 - `--connect` and `--game` do not go together, since the app plays its own game.
 
 ```bash
@@ -270,14 +286,18 @@ A tool may only touch files under the roots the server was started with:
 - **Reading:** the project, and each `--read` directory.
 - **Writing:** the project, unless `--read-only`, and each `--write` directory.
 
+The project is the one the session has open. Over `--connect` it is the app's.
+
 Every path a tool's arguments name must lie under a root the tool may use, after `.` and `..` are
 worked out. A path is a `path` field, or one ending in `_path`. The root it needs is:
 
 - a read root, for a tool that only reads;
 - a write root, for a tool that writes;
-- a read root, for a tool that writes but whose command declares that it only reads the paths it
-  names (`Command::PATHS`). `preview.choose_game` is one. It reads the game in place and keeps the
-  choice in the user's own settings, so `--read ~/Games` is enough for it.
+- a read root, for a parameter that the command declares it only reads (`Command::READS`), though
+  the tool writes elsewhere. The schema marks each such parameter with `"x-path-use": "read"`.
+  `texture.import` reads its PNG where it is and writes the project's WAD, so `--read ~/assets`
+  is enough for the PNG. `preview.choose_game` reads the game in place and keeps the choice in
+  the user's own settings, so `--read ~/Games` is enough for it.
 
 A tool that writes (a build, an edit, a checkpoint, the game) also needs the project under a write
 root. A call outside the roots is refused as a tool error before the command runs.

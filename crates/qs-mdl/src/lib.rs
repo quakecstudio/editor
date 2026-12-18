@@ -17,4 +17,4 @@ pub mod spr;
 
 pub use md5::{Md5Anim, Md5Error, Md5Mesh};
 pub use mdl::{Mdl, MdlError};
-pub use spr::{SprError, Sprite};
+pub use spr::{SprError, SprWriteError, Sprite};

@@ -9,10 +9,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::builtin::Builtin;
-use crate::command::{Access, Command, Effect, PathUse, Precondition};
+use crate::command::{Access, Command, Effect, Precondition};
 use crate::error::{CommandError, RegisterError};
 use crate::id::CommandId;
-use crate::params::SOURCE_KEY;
+use crate::params::{PATH_USE_KEY, READ_PATH, SOURCE_KEY};
 
 /// What the registry tells callers about one command: the `commands.list` entry, the palette
 /// row and the MCP tool definition.
@@ -22,7 +22,6 @@ pub struct CommandInfo {
     summary: &'static str,
     params: Value,
     access: Access,
-    paths: PathUse,
     /// The states it can run only in (UI-25).
     preconditions: &'static [Precondition],
 }
@@ -33,7 +32,6 @@ impl CommandInfo {
         summary: &'static str,
         params: Value,
         access: Access,
-        paths: PathUse,
         preconditions: &'static [Precondition],
     ) -> Self {
         Self {
@@ -41,15 +39,8 @@ impl CommandInfo {
             summary,
             params,
             access,
-            paths,
             preconditions,
         }
-    }
-
-    /// What it does with the paths its parameters name.
-    #[must_use]
-    pub const fn paths(&self) -> PathUse {
-        self.paths
     }
 
     /// The states it can run only in (UI-25); none when it runs anywhere.
@@ -200,14 +191,12 @@ impl<C: 'static> Registry<C> {
                 Value::String(source.keyword().to_owned()),
             );
         }
-        let info = CommandInfo::new(
-            id.clone(),
-            T::SUMMARY,
-            params,
-            T::ACCESS,
-            T::PATHS,
-            T::PRECONDITIONS,
-        );
+        for &param in T::READS {
+            if !mark_read(&mut params, param) {
+                return Err(RegisterError::UnknownReadParam { id, param });
+            }
+        }
+        let info = CommandInfo::new(id.clone(), T::SUMMARY, params, T::ACCESS, T::PRECONDITIONS);
         self.entries.insert(
             id,
             Entry {
@@ -316,4 +305,30 @@ impl Anchors {
         *count = count.saturating_add(1);
         anchor
     }
+}
+
+/// Marks every property named `param` in `schema`, at any depth, as a path the command only
+/// reads; whether there was one.
+fn mark_read(schema: &mut Value, param: &str) -> bool {
+    let mut marked = false;
+    match schema {
+        Value::Object(object) => {
+            if let Some(Value::Object(properties)) = object.get_mut("properties")
+                && let Some(Value::Object(property)) = properties.get_mut(param)
+            {
+                property.insert(PATH_USE_KEY.to_owned(), Value::String(READ_PATH.to_owned()));
+                marked = true;
+            }
+            for inner in object.values_mut() {
+                marked |= mark_read(inner, param);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                marked |= mark_read(item, param);
+            }
+        }
+        _ => {}
+    }
+    marked
 }

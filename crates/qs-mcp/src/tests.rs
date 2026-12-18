@@ -3,7 +3,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::panic,
+    reason = "test code: a failed unwrap, index or match is a failed test"
 )]
 
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use qs_workbench::{
 };
 use serde_json::{Value, json};
 
-use super::{Access, Connected, Server, ServerSettings};
+use super::{Access, Connected, ProjectUse, Server, ServerSettings};
 
 /// A fresh project on disk for test `name`: a `progs.src` and a `world.qc` of `world`.
 fn project(name: &str, world: &str) -> PathBuf {
@@ -43,6 +44,11 @@ fn server(root: &Path, read_only: bool) -> Server {
             Vec::new()
         } else {
             vec![root.to_path_buf()]
+        },
+        project_use: if read_only {
+            ProjectUse::Read
+        } else {
+            ProjectUse::Written
         },
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
@@ -69,7 +75,7 @@ fn exchange(server: Server, messages: &[Value]) -> BTreeMap<String, Value> {
         input.push_str(&message.to_string());
         input.push('\n');
     }
-    let output = server.serve_bytes(input.into_bytes()).unwrap();
+    let output = server.serve_bytes(input.into_bytes()).unwrap().output;
     String::from_utf8(output)
         .unwrap()
         .lines()
@@ -171,6 +177,7 @@ fn a_relative_path_follows_the_project_the_session_opens() {
         project: root.clone(),
         read: vec![root.clone(), other.clone()],
         write: vec![root, other.clone()],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -285,28 +292,19 @@ fn errors_are_reported_as_mcp_says() {
     assert_eq!(answers["4"]["result"]["structuredContent"]["clean"], false);
 }
 
-// No spec statement: L-156, PLAT-6: preview.choose_game reads the game where it is, so a folder
-// under a read root is enough; a folder under no root is still refused, and a tool that writes
-// what it names is still held to the write roots
-#[test]
-fn choosing_a_game_needs_only_a_read_root() {
-    let (_, map) = map_server("choose-game", false);
-    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
-    let games = root
-        .parent()
-        .unwrap()
-        .join(format!("qs-mcp-games-{}", std::process::id()));
-    std::fs::create_dir_all(games.join("quake")).unwrap();
-    let elsewhere = games.parent().unwrap().join("qs-mcp-no-root");
+/// A server of the workbench's and the preview's commands over the project at `root`, reading
+/// under `read` and writing under `write`.
+fn rooted_server(root: &Path, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Server {
     let settings = ServerSettings {
-        project: root.clone(),
-        read: vec![root.clone(), games.clone()],
-        write: vec![root.clone()],
+        project: root.to_path_buf(),
+        read,
+        write,
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
-    let project = root;
-    let server = Server::start(
+    let project = root.to_path_buf();
+    Server::start(
         move || {
             let mut registry = Registry::new();
             register(&mut registry).map_err(|e| e.to_string())?;
@@ -331,7 +329,88 @@ fn choosing_a_game_needs_only_a_read_root() {
         },
         settings,
     )
+    .unwrap()
+}
+
+// No spec statement: L-224: texture.import and model.import read their sources where they
+// are, so a file under a read root is enough, and what they write still lies under a write
+// root; a tool's written path outside the write roots is still refused
+#[test]
+fn a_tool_reads_its_sources_under_a_read_root() {
+    let (_, map) = map_server("read-sources", false);
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    let palette: Vec<u8> = (0..=u8::MAX).flat_map(|n| [n, !n, n >> 1]).collect();
+    std::fs::create_dir_all(root.join("gfx")).unwrap();
+    std::fs::write(root.join("gfx/palette.lmp"), palette).unwrap();
+    let assets = root
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-assets-{}", std::process::id()));
+    std::fs::create_dir_all(&assets).unwrap();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([9, 246, 4, 255]))
+        .save(assets.join("brick.png"))
+        .unwrap();
+    std::fs::write(
+        assets.join("wedge.obj"),
+        "v 0 0 0\nv 16 0 0\nv 0 16 0\nv 0 0 16\nf 1 2 3\nf 1 2 4\nf 1 3 4\nf 2 3 4\n",
+    )
     .unwrap();
+    let server = rooted_server(
+        &root,
+        vec![root.clone(), assets.clone()],
+        vec![root.clone()],
+    );
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[
+            init,
+            initialized,
+            call(
+                1,
+                "texture.import",
+                &json!({ "path": assets.join("brick.png") }),
+            ),
+            call(
+                2,
+                "model.import",
+                &json!({ "source_path": assets.join("wedge.obj"), "path": root.join("progs/wedge.mdl") }),
+            ),
+            call(
+                3,
+                "model.import",
+                &json!({ "source_path": assets.join("wedge.obj"), "path": assets.join("wedge.mdl") }),
+            ),
+        ],
+    );
+    for id in ["1", "2"] {
+        let answer = answers[id]["result"].to_string();
+        assert_eq!(answers[id]["result"]["isError"], false, "{answer}");
+    }
+    assert!(root.join("progs/wedge.mdl").exists());
+    let written = answers["3"]["result"].to_string();
+    assert!(written.contains("outside the roots"), "{written}");
+    assert!(
+        written.contains("may write under: start the server with --write <folder>"),
+        "{written}"
+    );
+    assert!(!assets.join("wedge.mdl").exists());
+}
+
+// No spec statement: L-156, PLAT-6: preview.choose_game reads the game where it is, so a folder
+// under a read root is enough; a folder under no root is still refused, and a tool that writes
+// what it names is still held to the write roots
+#[test]
+fn choosing_a_game_needs_only_a_read_root() {
+    let (_, map) = map_server("choose-game", false);
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    let games = root
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-games-{}", std::process::id()));
+    std::fs::create_dir_all(games.join("quake")).unwrap();
+    let elsewhere = games.parent().unwrap().join("qs-mcp-no-root");
+    let server = rooted_server(&root, vec![root.clone(), games.clone()], vec![root.clone()]);
     let [init, initialized] = opening("2025-11-25");
     let answers = exchange(
         server,
@@ -425,6 +504,7 @@ fn a_session_that_fails_is_reported() {
         project: PathBuf::from("/nowhere"),
         read: Vec::new(),
         write: Vec::new(),
+        project_use: ProjectUse::Read,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -476,6 +556,7 @@ fn a_connected_server_runs_in_the_apps_session() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -561,6 +642,17 @@ fn map_server(name: &str, read_only: bool) -> (Server, PathBuf) {
     std::fs::create_dir_all(root.join("maps")).unwrap();
     let map = root.join("maps/room.map");
     std::fs::write(&map, "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
+    map_server_on(root, map, read_only)
+}
+
+/// A server over the project that holds the map at `map`, in `maps/`, as it is on disk.
+fn map_server_over(map: &Path) -> (Server, PathBuf) {
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    map_server_on(root, map.to_path_buf(), false)
+}
+
+/// A server over the project at `root`, with the map at `map`.
+fn map_server_on(root: PathBuf, map: PathBuf, read_only: bool) -> (Server, PathBuf) {
     let settings = ServerSettings {
         project: root.clone(),
         read: vec![root.clone()],
@@ -568,6 +660,11 @@ fn map_server(name: &str, read_only: bool) -> (Server, PathBuf) {
             Vec::new()
         } else {
             vec![root.clone()]
+        },
+        project_use: if read_only {
+            ProjectUse::Read
+        } else {
+            ProjectUse::Written
         },
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
@@ -882,7 +979,7 @@ fn a_level_is_generated_with_no_map_open() {
     let answer = &answers["1"]["result"];
     let said = answer["content"][0]["text"].as_str().unwrap();
     assert!(!said.contains("no map is open"), "{said}");
-    let made = map.with_file_name("random3.map");
+    let made = map.with_file_name("random_medium_3.map");
     // A machine with the game installed where the server looks makes the level; one
     // without says why it made none.
     if answer["isError"] == true {
@@ -1010,6 +1107,7 @@ fn a_map_outside_the_write_roots_is_not_written() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1074,6 +1172,7 @@ fn a_connected_refusal_names_the_tool_called() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1164,9 +1263,10 @@ fn the_instructions_name_every_kind_of_tool() {
     }
 }
 
-// No spec statement: L-169: connected to an app that has another project open than the one the
-// server started on, a relative path is the app's project's; a change outside the roots, there
-// the started project's alone, is refused
+// No spec statement: L-169, L-236: connected to an app that has another project open than the
+// one the server started on, a relative path is the app's project's, and that project is a root
+// as the started one is: a file of it is opened, changed and saved; a change outside both and
+// the roots is refused
 #[test]
 fn a_relative_path_is_the_apps_open_project() {
     let started = project("connected-started", "void() started = {};\n");
@@ -1181,7 +1281,8 @@ fn a_relative_path_is_the_apps_open_project() {
     };
     let host = Host::listen(&socket, || {}).unwrap();
     let open = theirs.clone();
-    // The list, then for each of the two calls the project it has open, and the read.
+    // The list, then for each of the four calls the project it has open, and for the three
+    // that run, the call itself.
     let app = std::thread::spawn(move || {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
@@ -1189,15 +1290,19 @@ fn a_relative_path_is_the_apps_open_project() {
         session
             .execute("project.open", json!({ "path": open }))
             .unwrap();
-        for _ in 0..4 {
+        for _ in 0..8 {
             assert!(host.answer_next(&mut session));
         }
-        session.execute("edit.staged", json!({})).unwrap()
     });
+    let elsewhere = started
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-no-root-{}", std::process::id()));
     let settings = ServerSettings {
         project: started.clone(),
-        read: vec![started.clone(), theirs],
+        read: vec![started.clone()],
         write: vec![started],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1207,26 +1312,284 @@ fn a_relative_path_is_the_apps_open_project() {
     )
     .unwrap();
     let [init, initialized] = opening("2025-11-25");
+    let changed = "void() changed = {};\n";
     let answers = exchange(
         connected,
         &[
             init,
             initialized,
-            call(1, "file.read", &json!({ "path": "world.qc" })),
+            call(1, "file.open", &json!({ "path": "world.qc" })),
             call(
                 2,
+                "file.update",
+                &json!({ "path": "world.qc", "text": changed }),
+            ),
+            call(3, "file.save", &json!({ "path": "world.qc" })),
+            call(
+                4,
                 "edit.stage_change",
-                &json!({ "files": [{ "path": "world.qc", "text": "void() x = {};\n" }] }),
+                &json!({ "files": [{ "path": elsewhere.join("x.qc"), "text": changed }] }),
             ),
         ],
     );
-    let read = answers["1"]["result"].to_string();
-    assert!(read.contains("theirs"), "{read}");
-    let refused = &answers["2"]["result"];
+    for id in ["1", "2", "3"] {
+        assert_eq!(answers[id]["result"]["isError"], false, "{}", answers[id]);
+    }
+    app.join().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(theirs.join("world.qc")).unwrap(),
+        changed
+    );
+    let refused = &answers["4"]["result"];
     assert_eq!(refused["isError"], true, "{refused}");
     assert!(
         refused.to_string().contains("outside the roots"),
         "{refused}"
     );
-    assert_eq!(app.join().unwrap(), json!([]));
+}
+
+// No spec statement: L-235: a line longer than rmcp's cap is dropped as rmcp drops it, though
+// it is JSON, and answered as a parse error; the next request is still answered
+#[test]
+fn a_line_too_long_is_a_parse_error() {
+    let root = project("too-long", WORLD);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = Vec::new();
+    for message in [init, initialized] {
+        input.extend_from_slice(message.to_string().as_bytes());
+        input.push(b'\n');
+    }
+    // A JSON string one byte past the cap with its quotes and newline.
+    input.push(b'"');
+    input.resize(input.len() + super::MAX_LINE - 2, b'x');
+    input.extend_from_slice(b"\"\n");
+    input.extend_from_slice(call(1, "project.info", &json!({})).to_string().as_bytes());
+    input.push(b'\n');
+    let served = server(&root, false).serve_bytes(input).unwrap();
+    let answers: Vec<Value> = String::from_utf8(served.output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let parse_error = answers
+        .iter()
+        .find(|answer| answer["id"].is_null())
+        .unwrap();
+    assert_eq!(parse_error["error"]["code"], -32700);
+    let next = answers.iter().find(|answer| answer["id"] == 1).unwrap();
+    assert_eq!(next["result"]["isError"], false, "{next}");
+}
+
+/// A writer that fails as a pipe whose reader has gone does.
+struct BrokenPipe;
+
+impl tokio::io::AsyncWrite for BrokenPipe {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+}
+
+// No spec statement: L-238: the map's unsaved edits are kept when the client goes with an
+// answer owed, its pipe broken, and the error says where they are
+#[test]
+fn unsaved_map_edits_are_kept_when_the_pipe_breaks() {
+    let (server, map) = map_server("keep-broken", false);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = String::new();
+    for message in [
+        init,
+        initialized,
+        call(1, "map.open", &json!({ "path": map })),
+        call(
+            2,
+            "map.set_key",
+            &json!({ "entity": 0, "key": "message", "value": "left unsaved" }),
+        ),
+    ] {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    let ended = super::runtime()
+        .unwrap()
+        .block_on(server.run(std::io::Cursor::new(input.into_bytes()), BrokenPipe));
+    let Err(error) = ended else {
+        panic!("{ended:?}");
+    };
+    let super::McpError::Transport {
+        kept: Some(kept), ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        kept.parent().unwrap(),
+        map.parent().unwrap().join("autosave")
+    );
+    assert!(
+        std::fs::read_to_string(kept)
+            .unwrap()
+            .contains("left unsaved")
+    );
+    assert!(error.to_string().contains("map.restore_backup"), "{error}");
+}
+
+// No spec statement: L-236: the app window's own commands change no file, so they run with no
+// write root; a tool that writes files is still refused on a read-only server
+#[test]
+fn the_windows_commands_need_no_write_root() {
+    let project = PathBuf::from("/projects/theirs");
+    let settings = ServerSettings {
+        project: PathBuf::from("/projects/started"),
+        read: vec![PathBuf::from("/projects/started")],
+        write: Vec::new(),
+        project_use: ProjectUse::Read,
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let tool = |id: &str| super::Tool {
+        id: id.into(),
+        access: Access::Write,
+        reads: Vec::new(),
+    };
+    for id in ["view.map_top", "help.about", "editor.goto"] {
+        assert!(
+            settings
+                .check_roots(&project, &tool(id), &json!({}))
+                .is_ok(),
+            "{id}"
+        );
+    }
+    // The settings commands write the user's settings file, so they are not the window's.
+    for id in ["settings.set", "settings.reset", "file.save"] {
+        let refused = settings.check_roots(
+            &project,
+            &tool(id),
+            &json!({ "path": "/projects/theirs/a.qc" }),
+        );
+        assert!(
+            matches!(refused, Err(super::ToolError::ReadOnly { .. })),
+            "{id}: {refused:?}"
+        );
+    }
+    // With `--read-only`, the app's project is only read, though a `--write` root holds the
+    // folder the server started in.
+    let read_only = ServerSettings {
+        write: vec![PathBuf::from("/projects/started")],
+        ..settings
+    };
+    let saved = read_only.check_roots(
+        &PathBuf::from("/elsewhere/theirs"),
+        &tool("file.save"),
+        &json!({ "path": "/elsewhere/theirs/a.qc" }),
+    );
+    assert!(
+        matches!(saved, Err(super::ToolError::OutsideRoots { .. })),
+        "{saved:?}"
+    );
+}
+
+// No spec statement: L-235, JSON-RPC 2.0 section 5.1: a line that is not JSON is answered with
+// the parse error, -32700, its id null, and the next request is answered as usual
+#[test]
+fn a_line_that_is_not_json_is_a_parse_error() {
+    let root = project("parse-error", WORLD);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = String::new();
+    for message in [init, initialized] {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    input.push_str("this is not json\n");
+    input.push_str(&call(1, "project.info", &json!({})).to_string());
+    input.push('\n');
+    let served = server(&root, false)
+        .serve_bytes(input.into_bytes())
+        .unwrap();
+    let answers: Vec<Value> = String::from_utf8(served.output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let parse_error = answers
+        .iter()
+        .find(|answer| answer["id"].is_null())
+        .unwrap();
+    assert_eq!(parse_error["error"]["code"], -32700);
+    assert_eq!(parse_error["error"]["message"], "Parse error");
+    assert_eq!(parse_error["jsonrpc"], "2.0");
+    let next = answers.iter().find(|answer| answer["id"] == 1).unwrap();
+    assert_eq!(next["result"]["isError"], false, "{next}");
+    assert_eq!(served.kept, None);
+}
+
+// No spec statement: L-238: map edits left unsaved when the client closes stdin are kept in a
+// backup beside the map, which map.restore_backup reads back; a map with none unsaved gets none
+#[test]
+fn unsaved_map_edits_are_kept_when_the_client_goes() {
+    let (server, map) = map_server("keep-unsaved", false);
+    let [init, initialized] = opening("2025-11-25");
+    let messages = [
+        init,
+        initialized,
+        call(1, "map.open", &json!({ "path": map })),
+        call(
+            2,
+            "map.set_key",
+            &json!({ "entity": 0, "key": "message", "value": "left unsaved" }),
+        ),
+    ];
+    let mut input = String::new();
+    for message in &messages {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    let served = server.serve_bytes(input.into_bytes()).unwrap();
+    let kept = served.kept.unwrap();
+    assert_eq!(
+        kept.parent().unwrap(),
+        map.parent().unwrap().join("autosave")
+    );
+    assert!(
+        !std::fs::read_to_string(&map)
+            .unwrap()
+            .contains("left unsaved")
+    );
+    let (again, _) = map_server_over(&map);
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        again,
+        &[
+            init,
+            initialized,
+            call(1, "map.open", &json!({ "path": map })),
+            call(2, "map.restore_backup", &json!({ "path": kept })),
+            call(3, "map.save", &json!({})),
+        ],
+    );
+    for id in ["1", "2", "3"] {
+        assert_eq!(answers[id]["result"]["isError"], false, "{}", answers[id]);
+    }
+    assert!(
+        std::fs::read_to_string(&map)
+            .unwrap()
+            .contains("left unsaved")
+    );
 }

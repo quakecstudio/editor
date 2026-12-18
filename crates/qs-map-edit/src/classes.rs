@@ -27,12 +27,50 @@ pub struct ClassInfo {
     /// How far its spawn function moves its origin from the map's, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shift: Option<[f32; 3]>,
+    /// Whether its entity stays in the world or its spawn function makes it static (START-4.4).
+    #[serde(default)]
+    pub placement: Placement,
     /// Its comment's text, by line.
     pub doc: Vec<String>,
     /// The keys it reads.
     pub keys: Vec<KeyInfo>,
     /// Its spawnflags, by value.
     pub spawnflags: Vec<FlagInfo>,
+}
+
+/// Whether a class's entity stays in the world once spawned (START-4.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    /// It stays, and is moved, touched and collided with.
+    #[default]
+    Live,
+    /// Its spawn function makes it static, which frees it from the world (BUILTIN-12.8).
+    Static,
+}
+
+/// What [`ClassInfo::shape`] says of a brush class.
+const BRUSH_SHAPE: &str = "brush";
+
+impl ClassInfo {
+    /// Whether the class is a brush class, made of the brushes of its entity (L-226).
+    #[must_use]
+    pub fn is_brush(&self) -> bool {
+        self.shape == BRUSH_SHAPE
+    }
+
+    /// What is wrong with an entity of this class that has no brush, when it is a brush class:
+    /// nothing can touch it and it is not drawn (L-226).
+    #[must_use]
+    pub fn no_brush(&self) -> Option<String> {
+        self.is_brush().then(|| {
+            format!(
+                "{} is a brush class, and this entity has no brush: nothing touches or sees it; \
+                 make it of brushes with map.make_brush_entity",
+                self.name
+            )
+        })
+    }
 }
 
 /// A key a class reads.

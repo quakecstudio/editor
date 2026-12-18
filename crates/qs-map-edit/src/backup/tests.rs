@@ -133,3 +133,25 @@ fn a_save_whose_backup_fails_still_saves() {
     assert_eq!(saved.backup, None);
     assert!(has_message(&map, "kept"));
 }
+
+// No spec statement: L-238: map.backup with when unsaved writes a backup only while the map
+// has edits not yet saved, and answers null otherwise
+#[test]
+fn a_backup_of_unsaved_edits_is_written_only_while_there_are_some() {
+    let map = room("backup-unsaved", "wall", Opening::Sealed);
+    let mut session = MapContext::opened(&map);
+    let unsaved = json!({ "when": "unsaved" });
+    assert_eq!(
+        session.execute(MAP_BACKUP, unsaved.clone()).unwrap(),
+        Value::Null
+    );
+    assert!(backups(&mut session).is_empty());
+    set_message(&mut session, "kept");
+    let kept: Backup =
+        serde_json::from_value(session.execute(MAP_BACKUP, unsaved.clone()).unwrap()).unwrap();
+    assert!(has_message(&kept.path, "kept"));
+    // map.save takes a backup of its own of what it saved.
+    session.execute(MAP_SAVE, json!({})).unwrap();
+    assert_eq!(session.execute(MAP_BACKUP, unsaved).unwrap(), Value::Null);
+    assert_eq!(backups(&mut session).len(), 2);
+}

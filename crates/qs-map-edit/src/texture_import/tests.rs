@@ -13,7 +13,7 @@ use qs_wad::Wad;
 use qs_wad::texture::Palette;
 use serde_json::json;
 
-use super::{DitherChoice, TEXTURE_IMPORT, TextureImported, project_wad, quantized};
+use super::{DitherChoice, MAP_ADD_WAD, TEXTURE_IMPORT, TextureImported, project_wad, quantized};
 use crate::MAP_OPEN;
 use crate::testing::MapContext;
 
@@ -229,5 +229,62 @@ fn the_project_wad_has_a_name_the_key_can_list() {
     assert_eq!(
         project_wad(Path::new("/")),
         Path::new("/textures/project.wad")
+    );
+}
+
+// spec MAP-6.9: map.add_wad names a WAD in the project by its path from the project's folder,
+// the game directory the compilers read the key from, as texture.import names the project's
+// own WAD; never by an absolute path, and its textures are then found
+#[test]
+fn a_project_wad_is_named_from_the_project() {
+    use crate::textures::{MAP_TEXTURES, MapTextures, TextureOrigin};
+
+    let dir = keep("add-wad");
+    let image = dir.join("brick16.png");
+    png(&image, 16, 16, [200, 40, 30, 255]);
+    let map = dir.join("maps/keep.map");
+    let mut imported = session(Some(&dir));
+    imported.execute(MAP_OPEN, json!({ "path": map })).unwrap();
+    let done = import(&mut imported, json!({ "path": image }));
+    let by_import = wad_key(&imported);
+
+    let text = std::fs::read_to_string(&map).unwrap();
+    std::fs::write(
+        &map,
+        text.replace("\"wad\" \"gfx/keep.wad\"", "\"wad\" \"\""),
+    )
+    .unwrap();
+    let mut added = session(Some(&dir));
+    added.execute(MAP_OPEN, json!({ "path": map })).unwrap();
+    added
+        .execute(MAP_ADD_WAD, json!({ "path": dir.join("gfx/keep.wad") }))
+        .unwrap();
+    added
+        .execute(MAP_ADD_WAD, json!({ "path": done.wad }))
+        .unwrap();
+    let by_add = wad_key(&added);
+    assert_eq!(by_add, "gfx/keep.wad;textures/add-wad.wad");
+    assert_eq!(by_add, by_import);
+    assert!(!by_add.contains(&*dir.to_string_lossy()), "{by_add}");
+    let listed: MapTextures =
+        serde_json::from_value(added.execute(MAP_TEXTURES, json!({})).unwrap()).unwrap();
+    assert!(
+        listed
+            .textures
+            .iter()
+            .all(|texture| texture.origin != TextureOrigin::Missing),
+        "{listed:?}"
+    );
+    // A WAD outside the project is named as it was given, its separators forward slashes on
+    // every system.
+    let outside = std::env::temp_dir().join("qs-elsewhere.wad");
+    added
+        .execute(MAP_ADD_WAD, json!({ "path": outside }))
+        .unwrap();
+    let given = outside.to_string_lossy().replace('\\', "/");
+    assert!(
+        wad_key(&added).ends_with(&format!(";{given}")),
+        "{}",
+        wad_key(&added)
     );
 }

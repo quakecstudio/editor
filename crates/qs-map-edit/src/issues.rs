@@ -556,6 +556,37 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
             Textures::SomeMissing
         };
         let mut issues = document.own_issues(&places, textures);
+        let pointed: Vec<(usize, u32, String)> = document
+            .file()
+            .entities
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, entity)| !entity.has_brushes())
+            .filter_map(|(e, entity)| {
+                let classname = String::from_utf8_lossy(entity.classname()?).into_owned();
+                Some((e, entity.line(), classname))
+            })
+            .collect();
+        // The project's classes, read once for every entity (L-226).
+        let classes = context.map_project().entity_classes();
+        for (e, line, classname) in pointed {
+            if let Some(message) = classes
+                .iter()
+                .find(|class| class.name == classname)
+                .and_then(crate::ClassInfo::no_brush)
+            {
+                issues.push(MapIssue {
+                    line,
+                    message,
+                    entity: Some(EntityIndex::new(e)),
+                    brush: None,
+                    fix: None,
+                    point: None,
+                });
+            }
+        }
+        let document = context.map_store().map().ok_or(MapEditError::NoMap)?;
         if let Some(check) = &check {
             issues.extend(entity_issues(&places, check(document.file())));
         }
@@ -614,11 +645,12 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
             .filter_map(|entity| entity.classname())
             .map(|name| String::from_utf8_lossy(name).into_owned())
             .collect();
-        let project = context.map_project();
+        let classes = context.map_project().entity_classes();
         let sizes = classnames
             .into_iter()
             .filter_map(|name| {
-                let [min, max] = project.entity_class(&name)?.size?;
+                let class = classes.iter().find(|class| class.name == name)?;
+                let [min, max] = class.size?;
                 Some((name, [min.map(f64::from), max.map(f64::from)]))
             })
             .collect();

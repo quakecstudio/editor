@@ -21,7 +21,7 @@ use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsN
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Access, CommandInfo, PathUse, Precondition, Preconditions, Session};
+use crate::{Access, CommandInfo, Precondition, Preconditions, Session};
 
 /// A command as another process sees it: its id, its summary, its parameters' schema and what
 /// it needs to run.
@@ -33,9 +33,6 @@ pub struct Described {
     /// Whether it only reads; an app that does not say is taken to mean it may write.
     #[serde(default)]
     access: Access,
-    /// What it does with the paths it names; an app that does not say may write there.
-    #[serde(default)]
-    paths: PathUse,
     /// The states it runs only in; an app that does not say is taken to need none.
     #[serde(default)]
     preconditions: Vec<Precondition>,
@@ -50,7 +47,6 @@ impl Described {
             summary: info.summary().to_owned(),
             params: info.params().clone(),
             access: info.access(),
-            paths: info.paths(),
             preconditions: info.preconditions().to_vec(),
         }
     }
@@ -71,12 +67,6 @@ impl Described {
     #[must_use]
     pub const fn access(&self) -> Access {
         self.access
-    }
-
-    /// What it does with the paths it names.
-    #[must_use]
-    pub const fn paths(&self) -> PathUse {
-        self.paths
     }
 
     /// The states it runs only in.

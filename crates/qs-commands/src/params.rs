@@ -15,6 +15,38 @@ use serde_json::{Map, Value};
 /// from [`crate::Command::SOURCES`].
 pub const SOURCE_KEY: &str = "x-source";
 
+/// The schema keyword the registry writes on a path parameter the command only reads, from
+/// [`crate::Command::READS`]; its value is [`READ_PATH`].
+pub const PATH_USE_KEY: &str = "x-path-use";
+
+/// The value of [`PATH_USE_KEY`]: the command only reads the path.
+pub const READ_PATH: &str = "read";
+
+/// The names of the parameters `schema` marks as paths the command only reads, at any depth.
+#[must_use]
+pub fn read_parameters(schema: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack = vec![schema];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(object) => {
+                if let Some(Value::Object(properties)) = object.get("properties") {
+                    for (name, property) in properties {
+                        let read = property.get(PATH_USE_KEY).and_then(Value::as_str);
+                        if read == Some(READ_PATH) && !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+                stack.extend(object.values());
+            }
+            Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    names
+}
+
 /// The words in a parameter's description that say what leaving it empty does, when its schema
 /// gives no default value: "the start of the file when absent", "16 when not given", "100
 /// without it", "every entity with none". They are found in any case, across a line break,

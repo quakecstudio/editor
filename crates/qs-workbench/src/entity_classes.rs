@@ -43,6 +43,14 @@ pub struct EntitiesFound {
     pub targeting: Vec<String>,
 }
 
+/// Whether `class` stays in the world or is static, as the map editor reads it (START-4.4).
+pub(crate) const fn placement_of(class: &EntityClass) -> qs_map_edit::Placement {
+    match class.placement {
+        qc_entities::Placement::Live => qs_map_edit::Placement::Live,
+        qc_entities::Placement::Static => qs_map_edit::Placement::Static,
+    }
+}
+
 /// `class` as the map editor and `project.entities` give it, `files` the kind of file each key
 /// that names one names (MAP-8.11).
 pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileKind>) -> ClassInfo {
@@ -62,6 +70,7 @@ pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileK
         size: class.size,
         model: class.model.clone(),
         shift: class.shift,
+        placement: placement_of(class),
         doc: class.doc.clone(),
         keys: class
             .keys

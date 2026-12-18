@@ -29,19 +29,6 @@ pub enum Access {
     Write,
 }
 
-/// What a command does with the paths its parameters name: an MCP server holds a path the
-/// command writes to its write roots, and one it only reads to its read roots.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PathUse {
-    /// It may write there. What a command is taken to do when it does not say.
-    #[default]
-    Written,
-    /// It only reads there, though the command writes elsewhere: `preview.choose_game` reads
-    /// the game in place and keeps the choice in the user's own settings.
-    Read,
-}
-
 /// A state a command can run only in (UI-25), as the IntelliJ Platform's `AnAction.update()`
 /// disables an action while no project is open: the context says whether it is met now
 /// ([`Preconditions`]), and a command with an unmet precondition is shown disabled with the
@@ -152,9 +139,12 @@ pub trait Command<C>: Send + Sync + 'static {
     /// its parameters. A command that runs anywhere has none.
     const PRECONDITIONS: &'static [Precondition] = &[];
 
-    /// What it does with the paths its parameters name. A command that does not say may write
-    /// there, as [`Command::ACCESS`] does.
-    const PATHS: PathUse = PathUse::Written;
+    /// The parameters, by name, whose paths the command only reads, though it writes
+    /// elsewhere: `texture.import` reads its `png_path` and writes the project's WAD. A name
+    /// is matched at any depth of the parameters. The registry marks each in the schema under
+    /// [`crate::params::PATH_USE_KEY`], and an MCP server holds such a path to its read roots.
+    /// A path parameter not named may be written, as [`Command::ACCESS`] says.
+    const READS: &'static [&'static str] = &[];
 
     /// Where the values of each parameter that takes a name of something in the workspace
     /// come from (L-119), by the parameter's name: the line and the palette offer them, and

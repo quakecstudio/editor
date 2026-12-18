@@ -39,6 +39,7 @@ project.search
 project.state_games
 project.symbols
 project.test
+sprite.import
 task.list
 task.run
 terminal.new

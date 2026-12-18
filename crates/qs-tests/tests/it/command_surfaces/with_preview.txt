@@ -203,6 +203,8 @@ project.symbols
 project.take_checked
 project.test
 scenario.run
+sprite.import
+sprite.inspect
 symbol.complete
 symbol.definition
 symbol.hover

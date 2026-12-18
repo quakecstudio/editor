@@ -70,9 +70,9 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`help.user_guide`](#helpuser_guide) | Opens the user guide on the website, in the browser. |
 | [`map.accept_hunks`](#mapaccept_hunks) | Accepts hunks of the open map's review, every one when none are named: their change is kept and no longer waits. |
 | [`map.add_layer`](#mapadd_layer) | Adds an empty layer to the open map, as TrenchBroom writes one. |
-| [`map.add_wad`](#mapadd_wad) | Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the map's folder when it is under it. One listed already is not listed again. |
+| [`map.add_wad`](#mapadd_wad) | Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. A WAD in the project is written by its path from the project's folder, the game directory the compilers read it from, as texture.import writes the project's own; one outside it by its path from the map's folder when it is under it. One listed already is not listed again. |
 | [`map.apply_fix`](#mapapply_fix) | Applies a quick fix `map.issues` gave, as one step with undo. |
-| [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. |
+| [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. With when unsaved, it writes one only when the map has edits not yet saved, and answers null otherwise. |
 | [`map.backups`](#mapbackups) | Lists the open map's backups in the autosave folder beside it, the newest first. |
 | [`map.balance`](#mapbalance) | A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch. It is read by spawning the map with the project's program. The monsters are counted by class, as the program counts total_monsters, with the health their spawn functions give them. The ammunition is counted by kind with the damage id's weapons do with it (none for a mod's own). The health and armour given are each what touching the pickup gives a player. It also lists the pickups that give weapons, the secrets, and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities. |
 | [`map.brush_chamfer`](#mapbrush_chamfer) | Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9). |
@@ -136,7 +136,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.open`](#mapopen) | Opens a .map in the map view, or a shipped .bsp's entities when the map has no .map source; nothing is selected. |
 | [`map.outline`](#mapoutline) | The open map's outline: the default layer and each layer, their groups and linked groups, then their entities by classname and targetname, with brush counts; with filter, only what holds the text and what is around it. |
 | [`map.paste`](#mappaste) | Adds a .map's text to the open map, its world's brushes to the world and its other entities after the map's: where the text has them, or with the middle of their floor at a point on the grid. |
-| [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it. |
+| [`map.place_entity`](#mapplace_entity) | Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it, and when the class is a brush class, which needs brushes (map.make_brush_entity). |
 | [`map.place_prefab`](#mapplace_prefab) | Copies a prefab into the open map with its origin at a point on the grid: its world's brushes into the world, its other entities after the map's. |
 | [`map.play_from_here`](#mapplay_from_here) | Compiles the open map fast, with no vis and fast light, into the project's build, and starts the game on it. It puts the player's eye at a point, facing a way, as the map view's camera does (MAP-13). With no eye given the player starts at the map's own player start. It answers where the player was put, the light there and the entities that stand in the dark. With start paused the game waits there with its monsters not yet awake, for a screenshot of the map as it was built. |
 | [`map.playability`](#mapplayability) | Checks that the open map can be finished, as a player moves through it compiled: walking, falling, swimming, riding lifts and teleporters, opening doors with keys, buttons and triggers, and jumping (or with moves "generator", no jump). Answers whether an exit is reached from the player start. It also answers each key, weapon, item and secret never reached. It answers each place from which the exit can no longer be reached, with a point inside it. It answers each entity whose class the check does not follow. Its findings join map.issues until the map changes. With answer "later" it answers null at once and searches on its own thread; map.playability_found gives the answer. |
@@ -228,6 +228,8 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`settings.open`](#settingsopen) | Opens the user's settings file in the editor, made with nothing set when there is none. |
 | [`settings.reset`](#settingsreset) | Removes a setting from the user's or the project's settings file and writes the file. |
 | [`settings.set`](#settingsset) | Sets a setting in the user's or the project's settings file and writes the file. |
+| [`sprite.import`](#spriteimport) | Makes a .spr sprite from PNG pictures, one to a frame, or groups of them the engine shows in turn. Each pixel is matched to the game's palette, and a pixel whose alpha is below 128 is left out. |
+| [`sprite.inspect`](#spriteinspect) | Reads a .spr sprite as the engine loads it. It answers its type and sync, its size, and each frame entry: its frames' sizes and centres and, for a group, the time each frame ends. |
 | [`symbol.complete`](#symbolcomplete) | Lists the names that may be written at a place. |
 | [`symbol.definition`](#symboldefinition) | Finds where the name at a place is defined. |
 | [`symbol.hover`](#symbolhover) | Says what the name at a place is: its declaration and its comment. |
@@ -2745,7 +2747,7 @@ Parameters:
 
 ## `map.add_wad`
 
-Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the map's folder when it is under it. One listed already is not listed again.
+Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. A WAD in the project is written by its path from the project's folder, the game directory the compilers read it from, as texture.import writes the project's own; one outside it by its path from the map's folder when it is under it. One listed already is not listed again.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -2759,7 +2761,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The WAD file.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -3010,7 +3013,7 @@ Parameters:
 
 ## `map.backup`
 
-Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20.
+Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. With when unsaved, it writes one only when the map has edits not yet saved, and answers null otherwise.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3018,10 +3021,34 @@ Parameters:
 
 ```json
 {
+  "$defs": {
+    "BackupWhen": {
+      "description": "When `map.backup` writes a backup.",
+      "oneOf": [
+        {
+          "const": "always",
+          "description": "Whatever the map's state.",
+          "type": "string"
+        },
+        {
+          "const": "unsaved",
+          "description": "Only when the map has edits not yet saved, as a server that stops keeps them (L-238).",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The command takes no parameters: pass the empty object {}.",
-  "title": "No parameters",
+  "description": "The parameters of `map.backup`.",
+  "properties": {
+    "when": {
+      "$ref": "#/$defs/BackupWhen",
+      "default": "always",
+      "description": "When to write it: `always` when not given, or `unsaved`, only when the map has edits\nnot yet saved."
+    }
+  },
+  "title": "BackupParams",
   "type": "object"
 }
 ```
@@ -6933,7 +6960,7 @@ Parameters:
   "properties": {
     "path": {
       "default": null,
-      "description": "The `.map` file to make, in the open project; `maps/random<seed>.map` when not given.\nOne that is there already is refused.",
+      "description": "The `.map` file to make, in the open project; `maps/random_<size>_<seed>.map` when not\ngiven.\nOne that is there already is refused.",
       "type": [
         "string",
         "null"
@@ -7695,7 +7722,7 @@ Parameters:
 
 ## `map.place_entity`
 
-Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it.
+Places a point entity of a classname at an origin in the open map, with the keys given, and selects it; it says when the class's box is in a solid brush there, with the nearest place out of it, and when the class is a brush class, which needs brushes (map.make_brush_entity).
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -7785,7 +7812,8 @@ Parameters:
     },
     "path": {
       "description": "The prefab's file, or its path in the project.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -8467,7 +8495,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The backup's file, as `map.backups` lists it.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -9246,7 +9275,8 @@ Parameters:
     },
     "from_path": {
       "description": "The `.mdl` file the frames come from, a model of the same vertices: another copy of\nthe model with other poses.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "path": {
       "description": "The `.mdl` file to add frames to.",
@@ -9394,7 +9424,8 @@ Parameters:
       "items": {
         "type": "string"
       },
-      "type": "array"
+      "type": "array",
+      "x-path-use": "read"
     },
     "colour": {
       "default": null,
@@ -9417,7 +9448,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-path-use": "read"
     },
     "scale": {
       "default": null,
@@ -9430,7 +9462,7 @@ Parameters:
     },
     "skin_size": {
       "default": null,
-      "description": "The skin's width and height for a mesh with texture coordinates and no PNG; 128 by\n128 when not given. A mesh without them has a skin of the size its layout needs.",
+      "description": "The skin's width and height for a mesh with texture coordinates and no PNG; 128 by\n128 when not given. The width is a multiple of 4 from 4 to 1024 and the height from 1\nto 480 (MDL-9.3). A mesh without texture coordinates has a skin of the size its layout\nneeds.",
       "items": {
         "format": "int32",
         "type": "integer"
@@ -9444,7 +9476,8 @@ Parameters:
     },
     "source_path": {
       "description": "The mesh to read: an `.obj` file, one pose; an `.iqe` or an `.fbx` file, a pose\nfor each frame of each of its animations; or an `.md5mesh` or an `.smd` model, posed\nby the files of `animation_paths`.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "up": {
       "anyOf": [
@@ -9702,7 +9735,8 @@ Parameters:
     },
     "png_path": {
       "description": "The PNG to take it from, of the skin's own width and height: each pixel that changed\nbecomes the nearest of the palette's colours 0 to 223, or a fullbright colour (224 to\n255, which glow in the dark) when it is exactly that colour.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "skin": {
       "default": 0,
@@ -9829,7 +9863,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The folder: a store's install, a steamcmd download, an innoextract output, one\nholding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "title": {
       "anyOf": [
@@ -10120,7 +10155,7 @@ Parameters:
     },
     "map": {
       "default": null,
-      "description": "The map to start on; the host's own first map when absent.",
+      "description": "The map to start on, by its name as the game's `map` command takes it (`e1m1`, or\n`sub/e1m1` for `maps/sub/e1m1.bsp`); or the path of a `.map` or `.bsp` under the project's\n`maps` folder, which is played by its name. The host's own first map when absent.",
       "type": [
         "string",
         "null"
@@ -11611,6 +11646,207 @@ Parameters:
 }
 ```
 
+## `sprite.import`
+
+Makes a .spr sprite from PNG pictures, one to a frame, or groups of them the engine shows in turn. Each pixel is matched to the game's palette, and a pixel whose alpha is below 128 is left out.
+
+Needs an open project: open a folder or create a new project (project.open, project.new).
+
+Parameters:
+
+```json
+{
+  "$defs": {
+    "EntryParams": {
+      "description": "One frame entry of `sprite.import`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One frame, which QuakeC chooses with `self.frame`.",
+          "properties": {
+            "entry": {
+              "const": "single",
+              "type": "string"
+            },
+            "picture": {
+              "$ref": "#/$defs/PictureParams",
+              "description": "Its picture."
+            }
+          },
+          "required": [
+            "entry",
+            "picture"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A group of frames the engine shows in turn, each for its seconds.",
+          "properties": {
+            "entry": {
+              "const": "group",
+              "type": "string"
+            },
+            "pictures": {
+              "description": "Its pictures, in order.",
+              "items": {
+                "$ref": "#/$defs/PictureParams"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "entry",
+            "pictures"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PictureParams": {
+      "additionalProperties": false,
+      "description": "One picture of `sprite.import`.",
+      "properties": {
+        "centre": {
+          "default": null,
+          "description": "The pixel, from the picture's top left, that sits at the entity's origin; the middle\nwhen not given, as sprgen places a frame.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "png_path": {
+          "description": "The PNG: each pixel whose alpha is below 128 is left out (colour 255), and each other\npixel becomes the nearest of the palette's colours 0 to 254.",
+          "type": "string",
+          "x-path-use": "read"
+        },
+        "seconds": {
+          "default": null,
+          "description": "For a frame of a group, how many seconds it shows; 0.1 when not given.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "png_path"
+      ],
+      "type": "object"
+    },
+    "SpriteOrientation": {
+      "description": "How a sprite faces the eye: id's sprite types (SPR-1.5).",
+      "oneOf": [
+        {
+          "const": "parallel_upright",
+          "description": "`SPR_VP_PARALLEL_UPRIGHT`: faces the eye, upright, turning only about the vertical.",
+          "type": "string"
+        },
+        {
+          "const": "facing_upright",
+          "description": "`SPR_FACING_UPRIGHT`: faces the eye's position, upright.",
+          "type": "string"
+        },
+        {
+          "const": "parallel",
+          "description": "`SPR_VP_PARALLEL`: faces the eye whatever its angle, as id's flames and explosions do.",
+          "type": "string"
+        },
+        {
+          "const": "oriented",
+          "description": "`SPR_ORIENTED`: lies at the entity's own angles, as a decal.",
+          "type": "string"
+        },
+        {
+          "const": "parallel_oriented",
+          "description": "`SPR_VP_PARALLEL_ORIENTED`: faces the eye, turned by the entity's roll.",
+          "type": "string"
+        }
+      ]
+    },
+    "SpriteSync": {
+      "description": "When a sprite's groups start their animations: id's sync types.",
+      "oneOf": [
+        {
+          "const": "together",
+          "description": "`ST_SYNC`: every entity of the sprite shows the same frame at once.",
+          "type": "string"
+        },
+        {
+          "const": "random",
+          "description": "`ST_RAND`: each entity starts at a time of its own, sprgen's default.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `sprite.import`.",
+  "properties": {
+    "frames": {
+      "description": "The frame entries, in the order QuakeC numbers them.",
+      "items": {
+        "$ref": "#/$defs/EntryParams"
+      },
+      "type": "array"
+    },
+    "orientation": {
+      "$ref": "#/$defs/SpriteOrientation",
+      "default": "parallel",
+      "description": "How it faces the eye; `parallel` when not given."
+    },
+    "path": {
+      "description": "The `.spr` file to make, in the project; one that is there already is refused.",
+      "type": "string"
+    },
+    "sync": {
+      "$ref": "#/$defs/SpriteSync",
+      "default": "random",
+      "description": "When its groups start; `random` when not given."
+    }
+  },
+  "required": [
+    "path",
+    "frames"
+  ],
+  "title": "ImportParams",
+  "type": "object"
+}
+```
+
+## `sprite.inspect`
+
+Reads a .spr sprite as the engine loads it. It answers its type and sync, its size, and each frame entry: its frames' sizes and centres and, for a group, the time each frame ends.
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `sprite.inspect`.",
+  "properties": {
+    "path": {
+      "description": "The `.spr` file.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "InspectParams",
+  "type": "object"
+}
+```
+
 ## `symbol.complete`
 
 Lists the names that may be written at a place.
@@ -12125,7 +12361,8 @@ Parameters:
     },
     "path": {
       "description": "The PNG image.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [

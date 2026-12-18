@@ -930,6 +930,7 @@ impl Preview {
         map: Option<String>,
         game: GameOptions,
     ) -> Result<(), PreviewError> {
+        let map = map.map(|given| level_name(&given, workbench.root()));
         let built = self.checked_build(workbench)?;
         // P6-44: a map the project compiled is read from where the game reads maps.
         if let Some(name) = &map {
@@ -1931,6 +1932,26 @@ impl<L: Loader> Workbench<L> {
     }
 }
 
+/// The name the game's `map` command takes for `given` (L-228): a name as it is; the path of a
+/// `.map` or `.bsp` under the `maps` folder of the project at `project`, or from it, without
+/// the folder and the extension.
+fn level_name(given: &str, project: Option<&Path>) -> String {
+    let path = Path::new(given);
+    let path = project
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path);
+    let path = path.strip_prefix(MAPS_DIR).unwrap_or(path);
+    let is_level = path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("map") || extension.eq_ignore_ascii_case("bsp")
+    });
+    let path = if is_level {
+        path.with_extension("")
+    } else {
+        path.to_path_buf()
+    };
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// A project built to play: its root, its first program, the mod folder the program is in,
 /// the add-on of the game it is built on (PRJ-2.13) and the game it is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2568,7 +2589,9 @@ impl PreviewStatus {
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlayParams {
-    /// The map to start on; the host's own first map when absent.
+    /// The map to start on, by its name as the game's `map` command takes it (`e1m1`, or
+    /// `sub/e1m1` for `maps/sub/e1m1.bsp`); or the path of a `.map` or `.bsp` under the project's
+    /// `maps` folder, which is played by its name. The host's own first map when absent.
     #[serde(default)]
     pub map: Option<String>,
     /// The game: single player, coop or deathmatch, the players on this machine and the bots;
@@ -3236,7 +3259,7 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
         place, and says what it holds; a folder that cannot be played is not kept.";
     // The game is read where it is, never written (PLAT-6): the choice is kept in the user's
     // own settings.
-    const PATHS: qs_commands::PathUse = qs_commands::PathUse::Read;
+    const READS: &'static [&'static str] = &["path"];
     type Params = ChooseGameParams;
     type Output = game_files::GameFiles;
     type Error = PreviewError;

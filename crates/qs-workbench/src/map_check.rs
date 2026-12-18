@@ -94,6 +94,15 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
         self.root().map(Path::to_path_buf)
     }
 
+    fn entity_classes(&mut self) -> Vec<ClassInfo> {
+        let Ok(entities) = self.server_entities() else {
+            return Vec::new();
+        };
+        (entities.classes.iter())
+            .map(|class| class_info(class, &entities.files))
+            .collect()
+    }
+
     fn entity_class(&mut self, classname: &str) -> Option<ClassInfo> {
         let entities = self.server_entities().ok()?;
         let class = (entities.classes.iter()).find(|class| class.name == classname)?;

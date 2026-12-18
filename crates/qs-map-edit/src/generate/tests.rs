@@ -71,6 +71,7 @@ fn project_of(
         size: None,
         model: None,
         shift: None,
+        placement: crate::Placement::Live,
         doc: Vec::new(),
         keys: Vec::new(),
         spawnflags: Vec::new(),
@@ -113,7 +114,7 @@ fn a_level_is_made_in_the_project_and_opened() {
         .execute(MAP_GENERATE, json!({ "seed": 5, "size": "small" }))
         .unwrap();
     // Joined part by part, as the command joins it: a path is compared as it is written.
-    let path = root.join("maps").join("random5.map");
+    let path = root.join("maps").join("random_small_5.map");
     assert_eq!(made["path"], json!(path));
     assert_eq!(made["seed"], 5);
     assert_eq!(made["theme"], "plain");
@@ -139,7 +140,10 @@ fn a_level_is_made_in_the_project_and_opened() {
     let read = session
         .execute(MAP_ENTITY, json!({ "entity": exit }))
         .unwrap();
-    assert!(read.to_string().contains("random5"), "{read}");
+    assert!(read.to_string().contains("random_small_5"), "{read}");
+    // Quake's title is the world's `message` (MAP-6.5).
+    let world = &session.context().map().unwrap().file().entities[0];
+    assert_eq!(world.value(b"message"), Some(&b"Random level 5"[..]));
 
     // The same seed again is the same file, which is there already.
     let again = session.execute(MAP_GENERATE, json!({ "seed": 5, "size": "small" }));
@@ -153,7 +157,22 @@ fn a_level_is_made_in_the_project_and_opened() {
         .unwrap();
     let first = std::fs::read_to_string(&path).unwrap();
     let second = std::fs::read_to_string(root.join("maps/again.map")).unwrap();
-    assert_eq!(first.replace("random5", "again"), second);
+    assert_eq!(first.replace("random_small_5", "again"), second);
+}
+
+// No spec statement: L-233, the default name holds the size and the seed, so one seed of two
+// sizes makes two levels
+#[test]
+fn one_seed_of_two_sizes_makes_two_levels() {
+    let (root, mut session) = project("sizes", &[], &["brick"]);
+    for size in ["small", "medium"] {
+        let made = session
+            .execute(MAP_GENERATE, json!({ "seed": 1000, "size": size }))
+            .unwrap();
+        let path = root.join("maps").join(format!("random_{size}_1000.map"));
+        assert_eq!(made["path"], json!(path));
+        assert!(path.exists(), "{size}");
+    }
 }
 
 // No spec statement: L-48, with no seed one is drawn, and the level is named for it and of medium size
@@ -164,14 +183,15 @@ fn a_seed_is_drawn_when_none_is_given() {
     let seed = made["seed"].as_u64().unwrap();
     assert_eq!(
         made["path"],
-        json!(root.join("maps").join(format!("random{seed}.map")))
+        json!(root.join("maps").join(format!("random_medium_{seed}.map")))
     );
     assert!(made["rooms"].as_array().unwrap().len() > 8);
     assert!(made["floors"].as_u64().unwrap() >= 2);
 }
 
 // No spec statement: L-48, a project whose code defines the world gets only the classes it
-// defines, which may be none of a level's; one whose classes cannot be read gets id's
+// defines, which may be none of a level's; one whose classes cannot be read gets id's; L-240,
+// the answer lists each class placed that the code does not define
 #[test]
 fn only_the_projects_classes_are_placed() {
     let always = [
@@ -185,11 +205,16 @@ fn only_the_projects_classes_are_placed() {
         &["worldspawn", "monster_dog", "item_shells"],
         &["brick", "stone"],
     );
-    session
+    let made = session
         .execute(MAP_GENERATE, json!({ "seed": 2, "size": "large" }))
         .unwrap();
     let names = classnames(&session);
     assert!(names.iter().any(|name| name == "monster_dog"));
+    // L-240: what the level holds and the code does not define is listed.
+    assert_eq!(
+        made["undefined"],
+        json!(["info_player_start", "light", "trigger_changelevel"])
+    );
     for name in names {
         let named = ["monster_dog", "item_shells"];
         assert!(
@@ -211,14 +236,24 @@ fn only_the_projects_classes_are_placed() {
         assert!(always.contains(&name.as_str()), "{name}");
     }
 
-    // No world defined: the classes cannot be read, and id's are placed.
+    // No world defined: the classes cannot be read, and id's are placed, each listed as
+    // undefined (L-240).
     let (_, mut session) = project("unread", &["monster_mine"], &["brick"]);
-    session
+    let made = session
         .execute(MAP_GENERATE, json!({ "seed": 2, "size": "large" }))
         .unwrap();
     let names = classnames(&session);
     assert!(names.iter().any(|name| name.starts_with("monster_")));
     assert!(names.iter().all(|name| name != "monster_mine"));
+    let undefined: Vec<&str> = made["undefined"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    for name in &names {
+        assert!(undefined.contains(&name.as_str()), "{name}");
+    }
 }
 
 // spec H2-30.1: a Hexen II game's levels are read on its own search path, `data1`, and in its
@@ -232,6 +267,14 @@ fn a_hexen2_level_is_made_of_hexen2_textures_and_classes() {
         .execute(MAP_GENERATE, json!({ "seed": 3, "size": "large" }))
         .unwrap();
     assert!(made["monsters"].as_u64().unwrap() > 0);
+    // L-240: a project with no code, as a new empty one, defines none of them: each is listed.
+    let undefined = made["undefined"].as_array().unwrap();
+    assert!(
+        undefined
+            .iter()
+            .any(|name| name.as_str().unwrap().starts_with("monster_")),
+        "{undefined:?}"
+    );
     let wanted: Vec<&str> = Classes::wanted(Roster::Hexen2).collect();
     let always = [
         "worldspawn",
@@ -248,6 +291,11 @@ fn a_hexen2_level_is_made_of_hexen2_textures_and_classes() {
     let map = session.context().map().unwrap();
     let text = String::from_utf8(map.file().to_bytes()).unwrap();
     assert!(text.contains("rtex001"), "the level's textures");
+    // spec H2-13.5: Hexen II shows the world's `netname` as the title, its `message` being a
+    // line of strings.txt by number
+    let world = &map.file().entities[0];
+    assert_eq!(world.value(b"netname"), Some(&b"Random level 3"[..]));
+    assert_eq!(world.value(b"message"), None);
 
     // The same folder read as Quake's has no `id1` and finds no texture.
     let as_quake = (Roster::Hexen2, BspFormat::Quake);

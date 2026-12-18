@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_engines::{Engine, ModelBound, ModelLimit, ModelLimitFact, Past};
+use qc_engines::{Engine, ModelBound, ModelLimit, ModelLimitFact, Past, SkinWidthCheck};
 use qs_commands::{Access, Command, Outcome};
 use qs_mdl::mdl::{IdLimits, Mdl, MdlFrameEntry};
 use schemars::JsonSchema;
@@ -22,6 +22,8 @@ use crate::{HasWorkbench, Loader, Workbench};
 pub(crate) const MODEL_BUDGET: &str = "model.budget";
 /// A share as a percentage.
 const PERCENT: f64 = 100.0;
+/// The bits of a skin width that make it no multiple of 4 (MDL-1.4).
+const SKIN_WIDTH_UNALIGNED: i32 = 3;
 
 /// The parameters of `model.budget`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -238,10 +240,26 @@ impl ModelBudget {
                 }
             })
             .collect();
-        let issues = engines
+        let mut issues: Vec<String> = engines
             .iter()
             .flat_map(|engine| engine.lines.iter().filter_map(|line| line.issue(engine)))
             .collect();
+        // BUDGET-4.5: a width no multiple of 4, for each engine that refuses it.
+        let width = mdl.header.skinwidth;
+        if width & SKIN_WIDTH_UNALIGNED != 0 {
+            issues.extend(
+                engines
+                    .iter()
+                    .filter(|engine| engine.engine.skin_width_check() == SkinWidthCheck::Refused)
+                    .map(|engine| {
+                        format!(
+                            "a skin {width} wide is no multiple of 4: {} refuses the model \
+                             (`Mod_LoadAliasModel: skinwidth not multiple of 4`)",
+                            engine.name
+                        )
+                    }),
+            );
+        }
         Self { engines, issues }
     }
 }
@@ -273,7 +291,7 @@ impl<L: Loader> Workbench<L> {
         bytes: &[u8],
         path: &Path,
     ) -> Result<ModelBudget, ModelError> {
-        // MDL-1.11: measured whatever id's own limits, which a line of its own judges.
+        // MDL-1.12: measured whatever id's own limits, which a line of its own judges.
         let mdl =
             Mdl::read_with(bytes, IdLimits::Unchecked).map_err(|error| ModelError::Model {
                 path: path.to_path_buf(),

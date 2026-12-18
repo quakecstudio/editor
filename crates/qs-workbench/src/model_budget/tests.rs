@@ -26,6 +26,7 @@ struct ModelSpec {
     /// The frames of one frame group after the single frames, none when 0.
     group: usize,
     skins: usize,
+    skin_width: usize,
     skin_height: usize,
 }
 
@@ -37,6 +38,7 @@ impl Default for ModelSpec {
             frames: 1,
             group: 0,
             skins: 1,
+            skin_width: 4,
             skin_height: 2,
         }
     }
@@ -55,7 +57,7 @@ fn float(out: &mut Vec<u8>, value: f32) {
 impl ModelSpec {
     /// The `.mdl` file's bytes (MDL-1 to MDL-5).
     fn bytes(&self) -> Vec<u8> {
-        const WIDTH: usize = 4;
+        let width = self.skin_width;
         let mut out = b"IDPO".to_vec();
         int(&mut out, 6);
         for value in [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 22.0] {
@@ -64,7 +66,7 @@ impl ModelSpec {
         let numframes = self.frames + usize::from(self.group > 0);
         for value in [
             self.skins,
-            WIDTH,
+            width,
             self.skin_height,
             self.vertices,
             self.triangles,
@@ -77,7 +79,7 @@ impl ModelSpec {
         float(&mut out, 1.0);
         for _ in 0..self.skins {
             int(&mut out, 0);
-            out.resize(out.len() + WIDTH * self.skin_height, 1);
+            out.resize(out.len() + width * self.skin_height, 1);
         }
         for _ in 0..self.vertices {
             for value in [0, 0, 0] {
@@ -167,6 +169,7 @@ fn a_model_uses_its_counts_and_its_poses() {
         group: 3,
         skins: 2,
         skin_height: 6,
+        ..ModelSpec::default()
     };
     let used: Vec<(ModelLimit, usize)> = ModelLimit::ALL
         .iter()
@@ -389,4 +392,52 @@ fn the_workbench_reads_the_model_or_says_why_not() {
     let budget = workbench.model_budget(&dir.join("ok.mdl")).unwrap();
     assert_eq!(budget.engines.len(), 1);
     assert_eq!(budget.engines[0].engine, Engine::Vanilla);
+}
+
+// spec BUDGET-4.5, MDL-1.12: a skin width no multiple of 4 is measured, and is an issue for
+// each engine that refuses it, id's and QuakeWorld's, and for no other; a width that is one is
+// no issue
+#[test]
+fn a_skin_width_no_multiple_of_4_is_refused_by_ids_clients() {
+    let unaligned = |width: usize| -> Vec<String> {
+        let spec = ModelSpec {
+            skin_width: width,
+            ..ModelSpec::default()
+        };
+        spec.budget(&[Engine::QuakeSpasm, Engine::Vanilla])
+            .issues
+            .into_iter()
+            .filter(|issue| issue.contains("no multiple of 4"))
+            .collect()
+    };
+    let found = unaligned(6);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains(Engine::Vanilla.name()), "{found:?}");
+    assert!(found[0].starts_with("a skin 6 wide"), "{found:?}");
+    for width in [4, 8, 60] {
+        assert_eq!(unaligned(width), Vec::<String>::new(), "{width}");
+    }
+    let quakespasm = ModelSpec {
+        skin_width: 6,
+        ..ModelSpec::default()
+    }
+    .budget(&[Engine::QuakeSpasm]);
+    assert!(
+        !quakespasm
+            .issues
+            .iter()
+            .any(|issue| issue.contains("no multiple of 4")),
+        "{quakespasm:?}"
+    );
+    let quakeworld = ModelSpec {
+        skin_width: 6,
+        ..ModelSpec::default()
+    }
+    .budget(&[Engine::QuakeWorld]);
+    assert!(
+        quakeworld.issues.iter().any(
+            |issue| issue.contains(&format!("{} refuses the model", Engine::QuakeWorld.name()))
+        ),
+        "{quakeworld:?}"
+    );
 }

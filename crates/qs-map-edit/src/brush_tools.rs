@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::brushes::{BrushIndex, BrushesEdited, Lock, edit_brushes, snap};
 use super::{EntityIndex, MapDocument, MapEdited, MapStep, edit_map};
 use crate::uv::FaceRef;
-use crate::{HasMap, MapEditError};
+use crate::{HasMap, MapEditError, Needed};
 
 /// The id of `map.brush_scale`.
 pub const MAP_BRUSH_SCALE: &str = "map.brush_scale";
@@ -429,7 +429,9 @@ impl MapDocument {
             }
         }
         if low.iter().any(|c| !c.is_finite()) {
-            return Err(MapEditError::NoSelection);
+            return Err(MapEditError::NoSelection {
+                needed: Needed::Turned,
+            });
         }
         let [lx, ly, lz] = low;
         let [hx, hy, hz] = high;

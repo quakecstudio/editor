@@ -207,6 +207,7 @@ fn the_project_answers_the_map_editor_from_its_quakec() {
             "color": [0.5, 0.25, 0.0],
             "size": [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]],
             "model": null,
+            "placement": "live",
             "doc": [],
             "keys": [
                 { "name": "killtarget", "ty": "string", "default": null, "comment": null,

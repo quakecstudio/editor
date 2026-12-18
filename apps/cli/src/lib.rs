@@ -47,7 +47,8 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use qs_commands::{CommandError, Registry, Session};
-use qs_mcp::{Connected, Server, ServerSettings};
+use qs_mcp::{Connected, ProjectUse, Server, ServerSettings};
+use qs_paths::arguments::absolute_paths;
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
     BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Installs,
@@ -277,7 +278,7 @@ struct McpRequest {
     project: Open,
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
-    read_only: bool,
+    project_use: ProjectUse,
     session: McpSession,
 }
 
@@ -441,7 +442,7 @@ impl Launch {
             };
         }
         if let Request::Mcp(mcp) = &request {
-            return match mcp.serve(self, loader, config, input, out) {
+            return match mcp.serve(self, loader, config, input, out, err) {
                 Ok(()) => Exit::Success,
                 Err(error) => {
                     writeln!(err, "quakec-ide: {error}").unwrap_or(());
@@ -667,18 +668,22 @@ impl Request {
                 project,
                 ..
             } => {
+                let mut params = params.clone();
                 if let Some(project) = project {
                     open(project)?;
+                    // A relative path is the project's, as `mcp` takes one, wherever the
+                    // command is run from.
+                    let root = project_dir(&project.path).map_err(Stopped::Write)?;
+                    absolute_paths(&mut params, &root);
                 }
-                let output =
-                    session
-                        .execute(command, params.clone())
-                        .map_err(|error| match error {
-                            CommandError::Unknown { id } if is_window_command(id.as_str()) => {
-                                Stopped::WindowCommand(id.as_str().to_owned())
-                            }
-                            other => Stopped::Command(other),
-                        })?;
+                let output = session
+                    .execute(command, params)
+                    .map_err(|error| match error {
+                        CommandError::Unknown { id } if is_window_command(id.as_str()) => {
+                            Stopped::WindowCommand(id.as_str().to_owned())
+                        }
+                        other => Stopped::Command(other),
+                    })?;
                 print_json(out, &output)?;
                 Ok(Exit::Success)
             }
@@ -797,6 +802,7 @@ impl McpRequest {
         config: Config,
         input: McpInput,
         out: &mut impl Write,
+        err: &mut impl Write,
     ) -> Result<(), Stopped> {
         let mcp = self;
         let project = std::path::absolute(&mcp.project.path)
@@ -808,13 +814,14 @@ impl McpRequest {
         let mut read = vec![project.clone()];
         read.extend(mcp.read.iter().cloned());
         let mut write = mcp.write.clone();
-        if !mcp.read_only {
+        if mcp.project_use == ProjectUse::Written {
             write.push(project.clone());
         }
         let settings = ServerSettings {
             project: project.clone(),
             read,
             write,
+            project_use: mcp.project_use,
             name: "quakec-ide".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         };
@@ -843,13 +850,25 @@ impl McpRequest {
             }
         }
         .map_err(Stopped::Mcp)?;
-        match input {
-            McpInput::Stdio => server.serve_stdio().map_err(Stopped::Mcp),
+        let kept = match input {
+            McpInput::Stdio => server.serve_stdio().map_err(Stopped::Mcp)?,
             McpInput::Bytes(bytes) => {
-                let answers = server.serve_bytes(bytes).map_err(Stopped::Mcp)?;
-                out.write_all(&answers).map_err(Stopped::Write)
+                let served = server.serve_bytes(bytes).map_err(Stopped::Mcp)?;
+                out.write_all(&served.output).map_err(Stopped::Write)?;
+                served.kept
             }
+        };
+        // L-238: the map's edits the client left unsaved are kept, and the modder told where.
+        if let Some(backup) = kept {
+            writeln!(
+                err,
+                "quakec-ide: the map's unsaved edits are kept in {}; map.restore_backup puts \
+                 them back",
+                backup.display()
+            )
+            .map_err(Stopped::Write)?;
         }
+        Ok(())
     }
 }
 
@@ -1052,7 +1071,11 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             project: open(project),
             read,
             write,
-            read_only,
+            project_use: if read_only {
+                ProjectUse::Read
+            } else {
+                ProjectUse::Written
+            },
             session: match connect {
                 Some(socket) => McpSession::App { socket },
                 None => McpSession::Own { game },

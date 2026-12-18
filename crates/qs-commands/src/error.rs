@@ -30,6 +30,13 @@ pub enum RegisterError {
         /// The name given.
         param: &'static str,
     },
+    /// [`crate::Command::READS`] names a parameter the command does not have.
+    UnknownReadParam {
+        /// The command.
+        id: CommandId,
+        /// The name given.
+        param: &'static str,
+    },
 }
 
 impl fmt::Display for RegisterError {
@@ -46,6 +53,12 @@ impl fmt::Display for RegisterError {
                     "command {id} names a source for {param:?}, which it does not take"
                 )
             }
+            Self::UnknownReadParam { id, param } => {
+                write!(
+                    f,
+                    "command {id} says it reads the path {param:?}, which it does not take"
+                )
+            }
         }
     }
 }
@@ -54,7 +67,10 @@ impl Error for RegisterError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::InvalidId { error, .. } => Some(error),
-            Self::Duplicate(_) | Self::ParamsNotObject(_) | Self::UnknownSourceParam { .. } => None,
+            Self::Duplicate(_)
+            | Self::ParamsNotObject(_)
+            | Self::UnknownSourceParam { .. }
+            | Self::UnknownReadParam { .. } => None,
         }
     }
 }

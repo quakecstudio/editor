@@ -22,7 +22,8 @@
 //!   definition or else by the comment's flag at that bit;
 //! - the model is the string the class passes to `setmodel`, and the size the vectors it passes
 //!   to `setsize`; a class that passes `self.model` to `setmodel` is a brush entity;
-//! - the shift is the constant vector the class's own body adds to `self.origin`.
+//! - the shift is the constant vector the class's own body adds to `self.origin`;
+//! - a class is static when its own body calls `makestatic`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -62,6 +63,8 @@ const SETMODEL: &str = "setmodel";
 const ORIGIN: &str = "origin";
 /// The builtin that sets a size.
 const SETSIZE: &str = "setsize";
+/// The builtin that sends an entity to the clients once and frees it (BUILTIN-12.8).
+const MAKESTATIC: &str = "makestatic";
 
 /// One entity class: a spawn function and what it reads.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +87,8 @@ pub struct EntityClass {
     /// constant vector to `self.origin`, as id's `info_teleport_destination` raises itself
     /// with `self.origin = self.origin + '0 0 27'`.
     pub shift: Option<[f32; 3]>,
+    /// Whether its entity stays in the world or its spawn function makes it static.
+    pub placement: Placement,
     /// Its comment's text after the first line, each line trimmed.
     pub doc: Vec<String>,
     /// The keys it reads, by name; `spawnflags` is [`Self::spawnflags`].
@@ -111,6 +116,17 @@ pub enum Shape {
     Point,
     /// A brush entity: its comment has `?` for a size, or it sets its model from `self.model`.
     Brush,
+}
+
+/// Whether a class's entity stays in the world once spawned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// It stays, and is moved, touched and collided with.
+    #[default]
+    Live,
+    /// Its own spawn function passes it to `makestatic`, which sends it to the clients and frees
+    /// it (BUILTIN-12.8), as id's torches are: nothing in the world is left to be stuck.
+    Static,
 }
 
 /// A key a class reads: a field of `self`.
@@ -705,6 +721,11 @@ impl Classes<'_> {
             size: if brush { None } else { size },
             model,
             shift: self.shift(body),
+            placement: if self.always_calls(body, MAKESTATIC) {
+                Placement::Static
+            } else {
+                Placement::Live
+            },
             doc: comment.doc,
             keys,
             fires: fires.into_iter().map(str::to_owned).collect(),
@@ -928,6 +949,27 @@ impl Classes<'_> {
             Name::Def(id, 0) => self.constants.get(&self.index.def(id)?.name).cloned(),
             _ => None,
         }
+    }
+
+    /// Whether a body calls the function `name` before any jump or return: on every run, so
+    /// that a call a condition guards, as `if (self.spawnflags & 1) makestatic (self);`, is
+    /// not one. A loop or a branch before the call leaves it uncertain, so it is not one either.
+    fn always_calls(&self, body: &Body, name: &str) -> bool {
+        for statement in body.statements() {
+            let jumps = [statement.a, statement.b, statement.c]
+                .iter()
+                .any(|operand| matches!(operand, Some(Name::Jump(_))));
+            if jumps || matches!(statement.op, Op::Return | Op::Done) {
+                return false;
+            }
+            if is_call(statement.op)
+                && let Some(Name::Def(id, 0)) = statement.a
+                && self.index.def(id).is_some_and(|def| def.name == name)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Each call a body makes to a function by name, with the constants it passes.

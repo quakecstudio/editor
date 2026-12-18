@@ -70,6 +70,7 @@ impl Level {
             shipped,
             pointfile,
             name: "test".to_owned(),
+            played: BspFormat::Quake,
         };
         release.problems(&MapFile::parse(self.text().as_bytes()).unwrap())
     }
@@ -327,6 +328,7 @@ fn a_map_with_no_title_is_an_issue() {
         shipped: None,
         pointfile: Pointfile::Absent,
         name: "e9m9".to_owned(),
+        played: BspFormat::Quake,
     };
     let mut level = Level::default();
     level.world.retain(|(key, _)| *key != "message");
@@ -483,4 +485,48 @@ fn map_issues_fixes_the_track_and_the_title() {
     let world = &session.context().workbench.map().unwrap().file().entities[0];
     assert_eq!(world.value(b"message"), Some(&b"level"[..]));
     assert_eq!(world.value(b"sounds"), Some(&b"2"[..]));
+}
+
+// spec RELEASE-2.5: under Hexen II a world with a `netname`, or a `message` that is a line of
+// strings.txt by number, has a title; one with neither is an issue whose fix sets `netname`
+#[test]
+fn a_hexen2_title_is_its_netname_or_a_line_of_strings() {
+    let problems = |world: &[(&'static str, &'static str)]| {
+        let release = Release {
+            shipped: None,
+            pointfile: Pointfile::Absent,
+            name: "h2test".to_owned(),
+            played: BspFormat::Hexen2,
+        };
+        let mut level = Level::default();
+        level.world.retain(|(key, _)| *key != "message");
+        level.world.extend_from_slice(world);
+        release.problems(&MapFile::parse(level.text().as_bytes()).unwrap())
+    };
+    for world in [&[("netname", "The Keep")][..], &[("message", "12")][..]] {
+        let found = problems(world);
+        assert!(
+            !found.iter().any(|problem| problem.message.contains(TITLE)),
+            "{world:?}: {found:?}"
+        );
+    }
+    for world in [
+        &[][..],
+        &[("message", "The Keep")][..],
+        &[("netname", " ")][..],
+    ] {
+        let found: Vec<_> = problems(world)
+            .into_iter()
+            .filter(|problem| problem.message.contains(TITLE))
+            .collect();
+        assert_eq!(found.len(), 1, "{world:?}");
+        assert_eq!(
+            found[0].fix,
+            Some(QuickFix::SetKey {
+                entity: EntityIndex::new(0),
+                key: "netname".to_owned(),
+                value: "h2test".to_owned(),
+            })
+        );
+    }
 }

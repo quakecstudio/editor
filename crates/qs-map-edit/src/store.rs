@@ -100,9 +100,17 @@ pub trait MapProject {
     /// The project's folder; `None` with no project open.
     fn project_root(&self) -> Option<PathBuf>;
 
+    /// Every entity class the project's code defines, read from the code once; none with no
+    /// project open. A command that asks of many classes reads them here, not one at a time.
+    fn entity_classes(&mut self) -> Vec<ClassInfo>;
+
     /// The entity class of the name `classname` that the project's code defines; `None` when
     /// it defines none, or with no project open.
-    fn entity_class(&mut self, classname: &str) -> Option<ClassInfo>;
+    fn entity_class(&mut self, classname: &str) -> Option<ClassInfo> {
+        self.entity_classes()
+            .into_iter()
+            .find(|class| class.name == classname)
+    }
 
     /// The keys by which the project's code fires other entities, beside `target` and
     /// `killtarget`.

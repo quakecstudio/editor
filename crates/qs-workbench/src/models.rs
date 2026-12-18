@@ -390,7 +390,7 @@ fn name_of(frame: &ModelFrame) -> String {
 }
 
 /// The game's palette for the project of `context`: the project's own, else the game's.
-fn palette<C: HasWorkbench + HasMap>(context: &mut C) -> Result<Palette, ModelError> {
+pub(crate) fn palette<C: HasWorkbench + HasMap>(context: &mut C) -> Result<Palette, ModelError> {
     let root = context.workbench().root().map(Path::to_path_buf);
     let folders = context.game_folders();
     let bytes = light_palette(root.as_deref(), (folders.base.as_deref(), folders.maps))
@@ -722,6 +722,8 @@ struct ModelSetSkin;
 
 impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelSetSkin {
     const ID: &'static str = MODEL_SET_SKIN;
+    // The picture is read where it is; the model is written.
+    const READS: &'static [&'static str] = &["png_path"];
     const SUMMARY: &'static str = "Replaces a skin of a model with a PNG of the skin's size. Each \
         changed pixel is matched to the nearest of the palette's colours that do not glow in the \
         dark, or to a fullbright colour when it is exactly that colour.";
@@ -1063,6 +1065,8 @@ struct ModelAddFrames;
 
 impl<C: 'static> Command<C> for ModelAddFrames {
     const ID: &'static str = MODEL_ADD_FRAMES;
+    // The other model is read where it is; the model is written.
+    const READS: &'static [&'static str] = &["from_path"];
     const SUMMARY: &'static str = "Adds frames of another model of the same vertices to the \
         end of a model's own, each by its name: QuakeC's $frame list gains the same names at \
         its end.";
@@ -1211,7 +1215,9 @@ pub(crate) struct ImportParams {
     #[serde(default)]
     pub png_path: Option<PathBuf>,
     /// The skin's width and height for a mesh with texture coordinates and no PNG; 128 by
-    /// 128 when not given. A mesh without them has a skin of the size its layout needs.
+    /// 128 when not given. The width is a multiple of 4 from 4 to 1024 and the height from 1
+    /// to 480 (MDL-9.3). A mesh without texture coordinates has a skin of the size its layout
+    /// needs.
     #[serde(default)]
     pub skin_size: Option<[i32; 2]>,
     /// The colour of the palette the skin is filled with when no PNG is given; 8 when not
@@ -1365,6 +1371,8 @@ struct ModelImport;
 
 impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
     const ID: &'static str = MODEL_IMPORT;
+    // The mesh, its picture and its animations are read where they are; the model is written in the project.
+    const READS: &'static [&'static str] = &["source_path", "png_path", "animation_paths"];
     const SUMMARY: &'static str = "Makes a .mdl model in the project of a mesh in an .obj \
         file (one pose), or an .iqe, .fbx, .md5mesh or .smd file (a frame for each frame \
         of each animation, posed by its skeleton). A mesh with texture coordinates keeps them, on a PNG given as its skin \

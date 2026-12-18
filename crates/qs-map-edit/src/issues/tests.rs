@@ -332,6 +332,7 @@ fn search_session(text: &str) -> Session<MapContext> {
                 size: Some([[-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]]),
                 model: None,
                 shift: None,
+                placement: crate::Placement::Live,
                 doc: Vec::new(),
                 keys: Vec::new(),
                 spawnflags: Vec::new(),
@@ -614,4 +615,88 @@ fn a_world_with_no_brushes_is_an_issue() {
             .iter()
             .any(|issue| issue.message == NO_WORLD_BRUSHES)
     );
+}
+
+// No spec statement: L-226: an entity of a brush class with no brush is reported, by
+// map.issues and when map.place_entity places it; one with a brush, and a point class with no
+// brush, are not
+#[test]
+fn a_brush_class_with_no_brush_is_reported() {
+    let class = |name: &str, shape: &str| ClassInfo {
+        name: name.to_owned(),
+        found: "documented".to_owned(),
+        shape: shape.to_owned(),
+        color: None,
+        size: None,
+        model: None,
+        shift: None,
+        placement: crate::Placement::Live,
+        doc: Vec::new(),
+        keys: Vec::new(),
+        spawnflags: Vec::new(),
+    };
+    let mut session = MapContext {
+        project: TestProject {
+            root: Some(keep()),
+            classes: vec![
+                class("trigger_changelevel", "brush"),
+                class("monster_ogre", "point"),
+            ],
+            ..TestProject::default()
+        },
+        ..MapContext::default()
+    }
+    .into_session();
+    let dir = std::env::temp_dir()
+        .join(format!("qs-wb-issues-{}", std::process::id()))
+        .join("brush-class");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("fixture.map");
+    let exit = format!(
+        "{{\n\"classname\" \"trigger_changelevel\"\n{}}}\n",
+        cuboid([96, -16, 0], [112, 16, 96])
+    );
+    let ogre = "{\n\"classname\" \"monster_ogre\"\n\"origin\" \"0 64 24\"\n}\n";
+    std::fs::write(&path, map(&room(), &format!("{START}{exit}{ogre}"))).unwrap();
+    session.execute(MAP_OPEN, json!({ "path": path })).unwrap();
+    let brush_class = |found: &[MapIssue]| -> Vec<Option<EntityIndex>> {
+        found
+            .iter()
+            .filter(|issue| issue.message.contains("is a brush class"))
+            .map(|issue| issue.entity)
+            .collect()
+    };
+    assert_eq!(brush_class(&issues(&mut session)), vec![]);
+    let placed: crate::Placed = serde_json::from_value(
+        session
+            .execute(
+                crate::MAP_PLACE,
+                json!({ "classname": "trigger_changelevel", "origin": [0, 0, 24] }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let said = placed.no_brush.unwrap();
+    assert!(
+        said.starts_with("trigger_changelevel is a brush class"),
+        "{said}"
+    );
+    assert_eq!(
+        brush_class(&issues(&mut session)),
+        vec![Some(EntityIndex::new(4))]
+    );
+    let ogre: crate::Placed = serde_json::from_value(
+        session
+            .execute(
+                crate::MAP_PLACE,
+                json!({ "classname": "monster_ogre", "origin": [0, -64, 24] }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ogre.no_brush, None);
+    // The project's classes are read once for every entity of the map, not once for each.
+    let before = session.context().project.class_reads;
+    assert_eq!(brush_class(&issues(&mut session)).len(), 1);
+    assert_eq!(session.context().project.class_reads - before, 1);
 }

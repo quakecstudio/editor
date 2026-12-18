@@ -7,8 +7,8 @@
 )]
 
 use super::{
-    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Shape, parse_quaked,
-    quaked_comments,
+    Choice, EntityClass, Fgd, FileUse, Found, Key, KeyType, ModuleCode, Placement, Shape,
+    parse_quaked, quaked_comments,
 };
 use qc_sema::{Db, FileId, ModuleInput};
 
@@ -580,4 +580,33 @@ fn a_class_with_an_error_keeps_the_keys_it_reads() {
     );
     let typo = class(&found, "func_typo");
     assert_eq!(keys(typo), ["lip", "wait"], "{typo:?}");
+}
+
+// spec START-4.4: a class whose own spawn function calls makestatic before any jump is static,
+// as id's wall torch is; one that does not, makes static only in a function it calls later, or
+// calls it behind an if or after a loop, is live
+#[test]
+fn a_class_that_makes_itself_static_is_static() {
+    let found = classes_of(
+        "void(entity e) makestatic = #69;\n\
+         /*QUAKED light_torch_small_walltorch (0 .5 0) (-10 -10 -20) (10 10 20)\n*/\n\
+         void() light_torch_small_walltorch = { setmodel (self, \"progs/flame.mdl\"); \
+         makestatic (self); };\n\
+         void() later = { makestatic (self); };\n\
+         void() info_later = { self.think = later; };\n\
+         void() info_live = { self.wait = 1; };\n\
+         void() misc_maybe = { if (self.spawnflags & 1) makestatic (self); \
+         setmodel (self, \"progs/flame.mdl\"); };\n\
+         void() misc_loop = { while (self.wait) self.wait = self.wait - 1; \
+         makestatic (self); };\n",
+    );
+    assert_eq!(
+        class(&found, "light_torch_small_walltorch").placement,
+        Placement::Static
+    );
+    assert_eq!(class(&found, "info_later").placement, Placement::Live);
+    assert_eq!(class(&found, "info_live").placement, Placement::Live);
+    // A call a condition guards, or one after a loop, may not run.
+    assert_eq!(class(&found, "misc_maybe").placement, Placement::Live);
+    assert_eq!(class(&found, "misc_loop").placement, Placement::Live);
 }

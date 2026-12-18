@@ -33,6 +33,7 @@ use crate::next_edit::register_next_edit;
 use crate::open_paths::register_open_paths;
 use crate::reference::register_reference;
 use crate::search::register_search;
+use crate::sprites::register_sprites;
 use crate::staged::register_staged;
 use crate::tools::register_tools;
 use crate::vm_run::register_vm;
@@ -181,6 +182,7 @@ pub fn register<C: HasWorkbench + 'static>(
     register_entities(registry)?;
     register_reference(registry)?;
     register_models(registry)?;
+    register_sprites(registry)?;
     register_map(registry)?;
     register_map_edit(registry)?;
     registry.register(FilesChangedCommand)?;

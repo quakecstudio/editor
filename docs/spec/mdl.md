@@ -85,11 +85,17 @@ and a `trivertx_t` is four unsigned bytes.
   - 128 purple trail.
 - **MDL-1.10** **Withdrawn** 2026-12-02: a reader past id's limits also leaves out the group
   interval checks, which the FitzQuake lineage does not make; replaced by MDL-1.11.
-- **MDL-1.11** A reader that measures a model against engines' limits (BUDGET-4) may leave out the
-  checks only WinQuake makes:
+- **MDL-1.11** **Withdrawn** 2026-12-17: it kept MDL-1.4's `skinwidth` check in a reader past id's
+  limits, which GLQuake's lineage does not make; replaced by MDL-1.12.
+- **MDL-1.12** A reader that measures a model against engines' limits (BUDGET-4) may leave out the
+  checks only id's software loaders make:
   - the two of MDL-1.4 that are id's limits rather than the file's shape, `skinheight` over 480 and
     `numverts` over 2000;
-  - the interval checks of MDL-2.3 and MDL-5.5, keeping each interval as stored.
+  - the interval checks of MDL-2.3 and MDL-5.5, keeping each interval as stored;
+  - MDL-1.4's `skinwidth` not a multiple of 4. GLQuake's loader does not make it (MDL-1.8), nor do
+    QuakeSpasm's, Ironwail's, vkQuake's, DarkPlaces' or FTEQW's at their pinned commits. id's
+    `WinQuake/model.c` and `QW/client/model.c` make it, `if (pmodel->skinwidth & 0x03)`, and the
+    budget reports it for the engines that refuse it (BUDGET-4.5).
 
   The FitzQuake lineage makes none of the interval checks. QuakeSpasm's `Mod_LoadAllSkins`
   (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Quake/gl_model.c`) and Ironwail's

@@ -48,6 +48,7 @@ mod recent;
 pub mod reference;
 pub mod search;
 pub mod sources;
+pub mod sprites;
 pub mod staged;
 pub mod terminal;
 pub mod testing;

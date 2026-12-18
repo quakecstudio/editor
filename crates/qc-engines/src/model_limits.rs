@@ -89,6 +89,18 @@ pub enum ModelBound {
     Unknown,
 }
 
+/// What an engine's alias model loader does with a `skinwidth` that is not a multiple of 4
+/// (MDL-1.12, BUDGET-4.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinWidthCheck {
+    /// It refuses the model, as id's software loader does: `if (pmodel->skinwidth & 0x03)`.
+    Refused,
+    /// It loads the model: its loader does not check the width.
+    Loaded,
+    /// The engine has no source, so what it does is not known.
+    Unknown,
+}
+
 /// `WinQuake/gl_model.h`, where GLQuake's alias model limits are.
 const GL_MODEL_H: &str = "WinQuake/gl_model.h";
 /// `WinQuake/d_iface.h`, where the tallest skin both programs take is.
@@ -149,6 +161,26 @@ static VANILLA_MODEL_LIMITS: LazyLock<[ModelLimitFact; 5]> = LazyLock::new(|| {
 });
 
 impl Engine {
+    /// What its loader does with a skin width that is not a multiple of 4 (MDL-1.12). id's
+    /// software clients refuse it: Quake's in `WinQuake/model.c` and QuakeWorld's in
+    /// `QW/client/model.c`, the client a QuakeWorld mod's models are loaded by, as `qwsv` reads
+    /// no skin. GLQuake's lineage, QuakeSpasm, Ironwail and vkQuake, and DarkPlaces and FTEQW
+    /// do not check it at their pinned commits; nor do uHexen2's loaders (H2-10.9). KEX has no
+    /// source.
+    #[must_use]
+    pub const fn skin_width_check(self) -> SkinWidthCheck {
+        match self {
+            Self::Vanilla | Self::QuakeWorld => SkinWidthCheck::Refused,
+            Self::Kex => SkinWidthCheck::Unknown,
+            Self::QuakeSpasm
+            | Self::Ironwail
+            | Self::VkQuake
+            | Self::Fteqw
+            | Self::DarkPlaces
+            | Self::Hexen2 => SkinWidthCheck::Loaded,
+        }
+    }
+
     /// The model limits its source states (ENGT-5.11): id's for Vanilla, the generated tables
     /// for the five engines with sources, none for KEX.
     #[must_use]

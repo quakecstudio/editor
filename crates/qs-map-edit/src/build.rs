@@ -15,6 +15,7 @@ use qs_map_gen::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::uv::texture_sources;
 use crate::{
     EntityIndex, HasMap, MapDocument, MapEditError, MapGame, MapProject, WORLD_CLASSNAME, edit_map,
     origin_text,
@@ -263,6 +264,43 @@ pub struct BuildTextures {
 }
 
 impl BuildTextures {
+    /// The textures named, each once, in the order of the fields.
+    fn named(&self) -> Vec<String> {
+        let mut named: Vec<String> = Vec::new();
+        for name in [
+            &self.wall,
+            &self.floor,
+            &self.ceiling,
+            &self.trim,
+            &self.door,
+            &self.liquid,
+            &self.sky,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !named.iter().any(|held| held.eq_ignore_ascii_case(name)) {
+                named.push(name.clone());
+            }
+        }
+        named
+    }
+
+    /// Those of `named` that no WAD of the open map, its BSP or the game's levels hold, found
+    /// as `map.issues` finds them (L-239).
+    fn missing<C: HasMap>(named: Vec<String>, context: &mut C) -> Vec<String> {
+        if named.is_empty() {
+            return named;
+        }
+        let Ok(sources) = texture_sources(context) else {
+            return Vec::new();
+        };
+        named
+            .into_iter()
+            .filter(|name| sources.size(name).is_none())
+            .collect()
+    }
+
     /// The textures to build with: those named, and for the rest a theme's from the game's
     /// levels. A game is looked for only when a wall, a floor, a ceiling or a trim is not
     /// named.
@@ -375,6 +413,9 @@ pub struct RoomBuilt {
     pub spots: Vec<[f64; 3]>,
     /// How many lights and torches it placed.
     pub lights: usize,
+    /// The textures it was given that no WAD of the map, its BSP or the game's levels hold,
+    /// which `map.issues` reports and the compilers cannot find (L-239).
+    pub missing_textures: Vec<String>,
 }
 
 /// The parameters of `map.build_passage`.
@@ -415,6 +456,9 @@ pub struct PassageBuilt {
     pub steps: usize,
     /// Its door's entity, when it has one.
     pub door: Option<EntityIndex>,
+    /// The textures it was given that no WAD of the map, its BSP or the game's levels hold,
+    /// which `map.issues` reports and the compilers cannot find (L-239).
+    pub missing_textures: Vec<String>,
 }
 
 impl MapDocument {
@@ -467,6 +511,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
     ) -> Result<Outcome<RoomBuilt, C>, MapEditError> {
         // Before a game's levels are read for textures: there must be a map to build in.
         context.map_store().map().ok_or(MapEditError::NoMap)?;
+        let named = params.textures.named();
         let textures = params.textures.resolve(context)?;
         let room = RoomKit {
             shape: params.shape.into(),
@@ -526,8 +571,13 @@ impl<C: HasMap + 'static> Command<C> for MapBuildRoom {
                 stand: room.stand,
                 spots: room.spots,
                 lights,
+                missing_textures: Vec::new(),
             })
         })?;
+        let built = RoomBuilt {
+            missing_textures: BuildTextures::missing(named, context),
+            ..built
+        };
         Ok(Outcome::undoable(built, step))
     }
 }
@@ -573,6 +623,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
             (PassageDoor::Locked, BspFormat::Quake, None) => Some(("spawnflags", DOOR_SILVER_KEY)),
             (PassageDoor::Door | PassageDoor::None, _, None) => None,
         };
+        let named = params.textures.named();
         let textures = params.textures.resolve(context)?;
         let passage = PassageKit {
             from: params.from,
@@ -604,8 +655,13 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
                 total,
                 steps: passage.steps,
                 door,
+                missing_textures: Vec::new(),
             })
         })?;
+        let built = PassageBuilt {
+            missing_textures: BuildTextures::missing(named, context),
+            ..built
+        };
         Ok(Outcome::undoable(built, step))
     }
 }

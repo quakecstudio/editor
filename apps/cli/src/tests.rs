@@ -165,7 +165,7 @@ fn each_command_line_is_read() {
             project: open("p", None),
             read: vec![PathBuf::from("/r")],
             write: vec![PathBuf::from("/w")],
-            read_only: true,
+            project_use: qs_mcp::ProjectUse::Read,
             session: super::McpSession::Own { game: None },
         })
     );
@@ -355,6 +355,27 @@ fn a_bare_project_is_read_in_the_dialect_its_sources_use() {
     );
     let (exit, out, err) = cli(&["build", text(&dir)]);
     assert_eq!(exit, Exit::Success, "{out}{err}");
+}
+
+// No spec statement: L-230: with --project, run takes a relative path in the parameters from
+// the project, as mcp does, though the tests run in another folder
+#[test]
+fn run_reads_a_relative_path_from_the_project() {
+    let dir = project("run-relative", &ProjectSpec::default());
+    let (exit, _, err) = cli(&[
+        "run",
+        "sprite.inspect",
+        r#"{"path":"defs.qc"}"#,
+        "--project",
+        text(&dir),
+    ]);
+    assert_eq!(exit, Exit::Failure);
+    // The project's own defs.qc was read, and is no sprite.
+    assert!(
+        err.contains("defs.qc is not a sprite (no IDSP id)"),
+        "{err}"
+    );
+    assert!(err.contains(text(&dir)), "{err}");
 }
 
 #[test]
