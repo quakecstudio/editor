@@ -42,7 +42,7 @@ pub use build::{
     BuildPassageParams, BuildRoomParams, BuildTextures, DoorwayBuilt, Lighting, PassageBuilt,
     PassageDoor, RoomBuilt, RoomKind, RoomSide, TopShape,
 };
-pub use classes::{ClassInfo, FlagInfo, KeyChoice, KeyInfo};
+pub use classes::{ClassInfo, FlagInfo, KeyChoice, KeyInfo, Placement};
 pub use containers::{
     AddLayerParams, ContainerParams, ExtractLinkedParams, GroupParams, MAP_ADD_LAYER,
     MAP_EXTRACT_LINKED, MAP_GROUP, MAP_LINK_DUPLICATE, MAP_MAKE_BRUSH_ENTITY, MAP_MAKE_STRUCTURAL,
@@ -1266,7 +1266,13 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
     ) -> Result<Outcome<Placed, C>, MapEditError> {
         let class = context.map_project().entity_class(&params.classname);
         let no_brush = class.as_ref().and_then(ClassInfo::no_brush);
-        let size = class.and_then(|class| Some(solid::BoxSize::of_class(class.size?, class.shift)));
+        let size = class.and_then(|class| {
+            Some(solid::BoxSize::of_class(
+                class.size?,
+                class.shift,
+                class.placement,
+            ))
+        });
         let mut in_solid = None;
         let (entity, step) = edit_map(context, |document| {
             if let Some(size) = size {

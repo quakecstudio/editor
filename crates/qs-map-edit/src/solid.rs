@@ -4,6 +4,8 @@
 //! player's or an entity's box is in solid, and the nearest place out of it.
 
 use qs_map::{Brush, Entity, MapFile};
+
+use crate::Placement;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -146,9 +148,18 @@ impl BoxSize {
 
     /// The box of a class, `size` as its `/*QUAKED*/` comment gives it, around the origin a
     /// map gives the entity: moved by `shift`, how far the class's spawn function moves its
-    /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units.
+    /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units. A static
+    /// class's is its origin alone, as nothing of it stays in the world to be stuck (START-4.4).
     #[must_use]
-    pub fn of_class([min, max]: [[f32; 3]; 2], shift: Option<[f32; 3]>) -> Self {
+    pub fn of_class(
+        [min, max]: [[f32; 3]; 2],
+        shift: Option<[f32; 3]>,
+        placement: Placement,
+    ) -> Self {
+        let [min, max] = match placement {
+            Placement::Live => [min, max],
+            Placement::Static => [[0.0; 3]; 2],
+        };
         let [dx, dy, dz] = shift.unwrap_or_default().map(f64::from);
         let moved = |corner: [f32; 3]| {
             let [x, y, z] = corner.map(f64::from);

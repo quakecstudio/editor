@@ -115,3 +115,8 @@ is the one its spawn function sets.
   vector. id's `info_teleport_destination` (`Quake-Tools@c0d1b91c`, `qcc/v101qc/triggers.qc`)
   raises itself so, with `self.origin = self.origin + '0 0 27';`, so one placed on the floor is
   clear. The way out of START-4.2 is given as the origin the map writes.
+- **START-4.4** A class whose own spawn function calls `makestatic` is static, as id's
+  `light_torch_small_walltorch` is (`Quake-Tools@c0d1b91c`, `qcc/v101qc/misc.qc`: `makestatic (self);`). `makestatic`
+  sends the entity to the clients and then frees it (BUILTIN-12.8). So nothing of it stays in the
+  world to be stuck. A static class's entity is tested at its origin alone, in place of START-4.1's
+  box: it is in solid only when its origin is inside a solid brush.

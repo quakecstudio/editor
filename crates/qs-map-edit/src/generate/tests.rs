@@ -71,6 +71,7 @@ fn project_of(
         size: None,
         model: None,
         shift: None,
+        placement: crate::Placement::Live,
         doc: Vec::new(),
         keys: Vec::new(),
         spawnflags: Vec::new(),

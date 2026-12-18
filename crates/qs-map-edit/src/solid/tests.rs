@@ -8,6 +8,7 @@
 use qs_map::MapFile;
 
 use super::{BoxSize, Solids};
+use crate::Placement;
 
 /// A box brush from `min` to `max`, faced with `texture`.
 fn cuboid(min: [i32; 3], max: [i32; 3], texture: &str) -> String {
@@ -39,7 +40,7 @@ const OGRE: BoxSize = BoxSize::new([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
 fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
     let box_of = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
-    let raised = BoxSize::of_class(box_of, Some([0.0, 0.0, 27.0]));
+    let raised = BoxSize::of_class(box_of, Some([0.0, 0.0, 27.0]), Placement::Live);
     assert_eq!(
         raised.at([0.0, 0.0, 0.0]),
         [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]
@@ -51,15 +52,15 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
     );
     // A move along every axis moves both corners by it.
     assert_eq!(
-        BoxSize::of_class(box_of, Some([2.0, -3.0, 0.0])).at([0.0, 0.0, 0.0]),
+        BoxSize::of_class(box_of, Some([2.0, -3.0, 0.0]), Placement::Live).at([0.0, 0.0, 0.0]),
         [[-6.0, -11.0, -8.0], [10.0, 5.0, 8.0]]
     );
-    let unmoved = BoxSize::of_class(box_of, None);
+    let unmoved = BoxSize::of_class(box_of, None, Placement::Live);
     let found = floor
         .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])
         .unwrap();
     assert_eq!(found.free, Some([0.0, 0.0, 8.0]));
-    let lowered = BoxSize::of_class(box_of, Some([0.0, 0.0, -27.0]));
+    let lowered = BoxSize::of_class(box_of, Some([0.0, 0.0, -27.0]), Placement::Live);
     assert_eq!(
         floor.in_solid("x", lowered, [0.0, 0.0, 30.0]).unwrap().free,
         Some([0.0, 0.0, 35.0])
@@ -149,4 +150,57 @@ fn the_way_out_is_up_then_down_then_aside() {
             .message
             .ends_with("no place within 64 units of it is out of solid")
     );
+}
+
+/// The wall torch's box in id1's `/*QUAKED*/` comment.
+const TORCH_BOX: [[f32; 3]; 2] = [[-10.0, -10.0, -20.0], [10.0, 10.0, 20.0]];
+
+// spec START-4.4: a static class, as id's wall torch is, is in solid only when its origin is:
+// its box crossing a brush above it is not, its origin inside one is
+#[test]
+fn a_static_entity_is_in_solid_by_its_origin() {
+    let slab = solids(&cuboid([-128, -128, 112], [128, 128, 128], "wall"), "");
+    let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
+    assert!(slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 96.0]).is_none());
+    assert!(slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 120.0]).is_some());
+    let live = BoxSize::of_class(TORCH_BOX, None, Placement::Live);
+    assert!(slab.in_solid("light_torch_small_walltorch", live, [0.0, 0.0, 96.0]).is_some());
+}
+
+// spec START-4.4: no wall torch of a generated level of any size, seeds 1000 to 1049, is in
+// solid, read as a static class is
+#[test]
+fn no_generated_wall_torch_is_in_solid() {
+    use qs_map_gen::{Classes, Request, Roster, Size, TORCH};
+
+    let textures: Vec<String> = ["tech04_1", "tech01_1", "sfloor4_1", "ceiling4", "wbrick1_5",
+        "city4_7", "wizwood1_8", "door02_2", "*lava1", "*water1", "sky1", "trigger"]
+    .iter()
+    .map(|name| (*name).to_owned())
+    .collect();
+    let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
+    for size in [Size::Small, Size::Medium, Size::Large] {
+        for seed in 1000..1050 {
+            let level = Request {
+                seed,
+                size,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Quake,
+            }
+            .generate()
+            .unwrap();
+            let solids = Solids::of(&level.map);
+            for entity in &level.map.entities {
+                if entity.classname() == Some(TORCH.as_bytes()) {
+                    assert!(
+                        solids.in_solid(TORCH, torch, entity.origin()).is_none(),
+                        "seed {seed} {size:?} at {:?}",
+                        entity.origin()
+                    );
+                }
+            }
+        }
+    }
 }

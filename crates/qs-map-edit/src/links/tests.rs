@@ -40,6 +40,7 @@ fn corner_project() -> TestProject {
             size: Some([[-8.0; 3], [8.0; 3]]),
             model: None,
             shift: None,
+            placement: crate::Placement::Live,
             doc: Vec::new(),
             keys: vec![key("killtarget"), key("target")],
             spawnflags: vec![flag(1, "START_ON"), flag(2, "SILENT")],

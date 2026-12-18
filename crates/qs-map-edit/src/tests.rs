@@ -38,6 +38,7 @@ fn thing_project() -> TestProject {
             size: Some([[-16.0, -16.0, -24.0], [16.0, 16.0, 40.0]]),
             model: None,
             shift: None,
+            placement: crate::Placement::Live,
             doc: Vec::new(),
             keys: vec![
                 key("speed", "float", Some("100")),

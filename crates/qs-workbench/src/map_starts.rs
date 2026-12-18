@@ -325,7 +325,8 @@ impl ClassBoxes {
             classes
                 .into_iter()
                 .filter_map(|class| {
-                    let size = BoxSize::of_class(class.size?, class.shift);
+                    let placement = crate::entity_classes::placement_of(class);
+                    let size = BoxSize::of_class(class.size?, class.shift, placement);
                     Some((class.name.clone(), size))
                 })
                 .collect(),
