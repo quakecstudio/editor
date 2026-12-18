@@ -17,6 +17,8 @@ qs-map = { workspace = true }
 qs-map-gen = { workspace = true }
 # The report a compile gives the map view (MapReport::of).
 qs-map-bsp = { workspace = true }
+# map.generate: a level's visibility, for the faces it shows.
+qs-map-vis = { workspace = true }
 # A BSP's entities, which map.open edits when the map has no source.
 qs-bsp = { workspace = true }
 # The game's files, where textures and the palette are found.

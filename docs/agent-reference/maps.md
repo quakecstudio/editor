@@ -167,7 +167,9 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 
 - `map.generate` makes a random playable level in the project and opens it. One `seed` and
   `size` (`small`, `medium`, `large`) give one level, the best of eight plans drawn from the
-  seed by a score of its loops, floors, teasers, secret, kinds of lock and shapes of room.
+  seed by a score of its loops, floors, teasers, secret, kinds of lock and shapes of room. A
+  level that shows more faces from a room or a passage than the game's own levels do (1228 in
+  Quake, 827 in Hexen II) gives way to the next seed's.
 - Its rooms are on storeys 128 apart. The path hooks back on itself. It leaves an `atrium` on its
   floor, climbs a storey through two rooms and comes onto the atrium's balcony. The player has seen
   the balcony from below, and drops from it, one way, back to its floor.
@@ -175,7 +177,9 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
   the gold key, a button that opens a door elsewhere, and an arena whose door opens when its
   monsters are dead. A secret room behind a wall that opens when shot holds a megahealth; a
   teleporter in the room before the exit takes the player back to the start; monsters just
-  past a lock lie in ambush. Rooms the same locks have opened are joined into loops, and a
+  past a lock lie in ambush. Each room's monsters are split by skill as id1's levels are: about
+  half on every skill, a quarter more on Normal and Hard (`spawnflags` 256), and the rest on
+  Hard alone (256 and 512). An arena's monsters are on every skill, so its door opens on each. Rooms the same locks have opened are joined into loops, and a
   passage that climbs a storey may have a lift.
 - Rooms differ in scale: great rooms as wide as their cell (up to 704 across), often courtyards,
   beside ordinary rooms and `junction`s where a corridor turns; two great rooms side by side open

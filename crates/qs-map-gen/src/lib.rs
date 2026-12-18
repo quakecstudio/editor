@@ -41,7 +41,7 @@ pub use mission::{LockKind, Report};
 use mission::{Mission, Role, Signal};
 use passage::Passage;
 pub use populate::Roster;
-use populate::{Armoury, Depth, Placed};
+use populate::{Armoury, Depth, Muster, Placed, Skills};
 use rng::Rng;
 pub use rooms::RoomPart;
 use rooms::{Part, Room};
@@ -344,12 +344,23 @@ enum Wake {
     OnSight,
 }
 /// The `spawnflags` of a monster in ambush.
-const AMBUSH: &str = "1";
+const AMBUSH: u32 = 1;
 /// The first of id's music tracks on its CD, and how many there are.
 const FIRST_TRACK: usize = 2;
 const TRACKS: usize = 10;
-/// How bright a room is lit, as a share of its lights' brightness: rooms differ.
-const MOODS: &[f64] = &[0.8, 0.9, 1.0];
+/// How bright a room is lit, as a share of its lights' brightness: rooms differ. The two
+/// dimmest take a lesser light under 200, so about 29% of lights are under 200, as id1's are
+/// (`docs/level-study.md`, "lights below 200").
+const MOODS: &[f64] = &[0.6, 0.7, 0.8, 0.9, 1.0];
+/// The chances in [`STYLE_CHANCES`] that one of a room's lights flickers: about 2% of the
+/// lights, as id1's with a style (`docs/level-study.md`, "lights with a style").
+const STYLE_CHANCE: usize = 1;
+const STYLE_CHANCES: usize = 6;
+/// The `style` of a flickering light: `lightstyle(1, "mmnmmommommnonmmonqnmmo")`, "FLICKER
+/// (first variety)", and of a lamp's, `lightstyle(10, "mmamammmmammamamaaamammma")`,
+/// "FLUORESCENT FLICKER" (id's `world.qc`, `qcc/v101qc`; the same in Hexen II's `world.hc`).
+const FLICKER: &str = "1";
+const FLUORESCENT_FLICKER: &str = "10";
 /// Half the width of a teleporter's pad, and its height.
 const PAD_HALF: f64 = 32.0;
 /// How far a pad's middle keeps from the room's standing place, in x or in y: the pad's half and
@@ -416,6 +427,21 @@ impl Assembly<'_> {
     /// Adds a light of `brightness` at `origin`.
     fn light(&mut self, (origin, brightness): (Point, f64)) -> Result<(), MapError> {
         self.place(LIGHT, origin, &[("light", &format!("{brightness}"))])
+    }
+
+    /// Adds a light of `brightness` at `origin` that flickers: a lamp's light as a fluorescent
+    /// tube does, any other as a flame.
+    fn flickering(&mut self, (origin, brightness): (Point, f64)) -> Result<(), MapError> {
+        let style = if self.paints.world.lit_by_lamps() {
+            FLUORESCENT_FLICKER
+        } else {
+            FLICKER
+        };
+        self.place(
+            LIGHT,
+            origin,
+            &[("light", &format!("{brightness}")), ("style", style)],
+        )
     }
 
     /// Adds a torch at `origin` where the game has one and the level is no base, whose light
@@ -516,10 +542,15 @@ impl Assembly<'_> {
     ) -> Result<(), MapError> {
         for monster in monsters {
             let yaw = Self::yaw(monster.origin, toward);
+            let woken = match wake {
+                Wake::OnAlarm => 0,
+                Wake::OnSight => AMBUSH,
+            };
+            let flags = woken | monster.skills.flags(self.request.roster);
+            let written = flags.to_string();
             let mut pairs = vec![("angle", yaw.as_str())];
-            match wake {
-                Wake::OnAlarm => {}
-                Wake::OnSight => pairs.push(("spawnflags", AMBUSH)),
+            if flags != 0 {
+                pairs.push(("spawnflags", &written));
             }
             self.place(monster.classname, monster.origin, &pairs)?;
         }
@@ -600,6 +631,7 @@ impl Assembly<'_> {
             .collect();
         let mut start = None;
         let mut armoury = Armoury::default();
+        let mut muster = Muster::default();
         for (place, room_plan) in plan.rooms.iter().enumerate() {
             let part = if place == exit { Part::Exit } else { Part::Way };
             let doors = plan.doors_of(place);
@@ -628,8 +660,14 @@ impl Assembly<'_> {
             self.solids.extend(built.solids);
             // Rooms are lit unevenly, dim beside bright, as Romero's contrast has it.
             let mood = rng.pick(MOODS).copied().unwrap_or(1.0);
-            for (at, brightness) in built.lights {
-                self.light((at, (brightness * mood).round()))?;
+            let flickers = rng.chance(STYLE_CHANCE, STYLE_CHANCES);
+            for (index, (at, brightness)) in built.lights.into_iter().enumerate() {
+                let light = (at, (brightness * mood).round());
+                if flickers && index == 0 {
+                    self.flickering(light)?;
+                } else {
+                    self.light(light)?;
+                }
             }
             let entry = plan.entry(place);
             for torch in built.torches {
@@ -696,6 +734,7 @@ impl Assembly<'_> {
                 depth,
                 &built.spots,
                 hands_out.then_some(&mut armoury),
+                &mut muster,
                 rng,
             );
             self.place_all(&filled.items)?;
@@ -727,6 +766,7 @@ impl Assembly<'_> {
                         monsters.push(Placed {
                             classname,
                             origin: stand,
+                            skills: Skills::Every,
                         });
                         level.monsters = level.monsters.saturating_add(1);
                     }
@@ -765,7 +805,13 @@ impl Assembly<'_> {
 
     /// Builds `plan`'s passages and their doors: a remote door whose signal is in
     /// `unopened` opens by touch. Each passage as made, in the plan's order.
-    fn passages(&mut self, plan: &Plan, unopened: &[Signal]) -> Result<Vec<PassageMade>, GenError> {
+    fn passages(
+        &mut self,
+        plan: &Plan,
+        unopened: &[Signal],
+        level: &mut Level,
+        rng: &mut Rng,
+    ) -> Result<Vec<PassageMade>, GenError> {
         let mut made = Vec::new();
         for link in &plan.links {
             let Some(passage) = Passage::of(plan, link) else {
@@ -782,6 +828,14 @@ impl Assembly<'_> {
                 bend: passed.bend,
             });
             self.solids.extend(passed.solids);
+            // Supplies lie in passages too, as id's do between their rooms: id1 has 1.3 items
+            // for each monster (`docs/level-study.md`, "items for each monster").
+            if let Some(spot) = passed.spot
+                && let Some(item) = (self.request.classes).supply(self.request.roster, spot, rng)
+            {
+                self.place_all(&[item])?;
+                level.items = level.items.saturating_add(1);
+            }
             if let Some(light) = passed.light {
                 self.light(light)?;
             }
@@ -917,7 +971,8 @@ impl Request<'_> {
             report,
         };
         let unopened = assembly.rooms(&plan, &mut level, &mut rng)?;
-        level.passages = assembly.passages(&plan, &unopened)?;
+        let passages = assembly.passages(&plan, &unopened, &mut level, &mut rng)?;
+        level.passages = passages;
         // The music: the server sends the world's `sounds` as the CD track (`svc_cdtrack`,
         // NET spec); id's music is tracks 2 to 11, track 1 being the data.
         let track = FIRST_TRACK.saturating_add(rng.below(TRACKS));

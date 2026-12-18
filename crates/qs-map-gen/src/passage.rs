@@ -202,6 +202,9 @@ pub(crate) struct Passed {
     pub(crate) lift: Option<(Brush, f64)>,
     /// Where a player stands at its bend, or a straight passage's middle, on its middle line.
     pub(crate) bend: Point,
+    /// Where something may lie on its floor, under [`Passed::bend`]: `None` for a passage that
+    /// climbs, whose middle may be a step or a lift.
+    pub(crate) spot: Option<Point>,
 }
 
 impl Passage {
@@ -413,6 +416,12 @@ impl Passage {
         [a.min(b), a.max(b)]
     }
 
+    /// Whether it neither climbs nor falls.
+    fn level(&self) -> bool {
+        let [low, high] = self.low_high();
+        high <= low
+    }
+
     /// Whether its floor rises from its first end to its second.
     fn rises_along(&self) -> bool {
         let [first, second] = self.floors;
@@ -571,6 +580,7 @@ impl Passage {
                 Span::Open => None,
             },
             bend: self.point(along, over, floor + STAND),
+            spot: self.level().then(|| self.point(along, over, floor)),
             ..Passed::default()
         };
         if self.lifted() {

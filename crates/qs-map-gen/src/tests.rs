@@ -177,8 +177,11 @@ fn only_the_classes_there_are_placed() {
         let classname = entity.classname().unwrap();
         let named: &[&[u8]] = &[b"monster_dog", b"item_health", b"func_door"];
         assert!(always.contains(&classname) || named.contains(&classname));
-        // No lock is left on a door, and no door waits for a button or an arena.
-        assert_eq!(entity.value(b"spawnflags"), None);
+        // No lock is left on a door, and no door waits for a button or an arena; a monster's
+        // flags are the skills it is on.
+        if classname != b"monster_dog" {
+            assert_eq!(entity.value(b"spawnflags"), None);
+        }
         assert_eq!(entity.value(b"targetname"), None);
     }
     let doorless = level(&named(&["monster_dog", "item_key1"]));
@@ -1053,21 +1056,50 @@ fn a_weapon_due_in_a_full_room_waits_for_the_next() {
             .collect()
     };
     let spots = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]];
-    let junction = Classes::Any.fill(Roster::Quake, at(1), &[], Some(&mut armoury), &mut rng);
+    let mut muster = populate::Muster::default();
+    let junction = Classes::Any.fill(
+        Roster::Quake,
+        at(1),
+        &[],
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert!(weapons(&junction).is_empty());
-    let next = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
+    let next = Classes::Any.fill(
+        Roster::Quake,
+        at(2),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert_eq!(weapons(&next), ["weapon_supershotgun"]);
-    let again = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
+    let again = Classes::Any.fill(
+        Roster::Quake,
+        at(2),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert!(
         weapons(&again).is_empty(),
         "the nailgun is not due until 3 rooms in"
     );
-    let secret = Classes::Any.fill(Roster::Quake, at(3), &spots, None, &mut rng);
+    let secret = Classes::Any.fill(Roster::Quake, at(3), &spots, None, &mut muster, &mut rng);
     assert!(
         weapons(&secret).is_empty(),
         "a secret room or the exit hands out none"
     );
-    let third = Classes::Any.fill(Roster::Quake, at(3), &spots, Some(&mut armoury), &mut rng);
+    let third = Classes::Any.fill(
+        Roster::Quake,
+        at(3),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert_eq!(weapons(&third), ["weapon_nailgun"]);
 }
 
@@ -1464,4 +1496,77 @@ fn the_exit_stands_on_a_slipgate_when_the_game_has_one() {
     assert_eq!(min[2], exit.0[2], "on the exit's floor");
     assert_eq!(plain.map.entities.len(), gated.map.entities.len());
     assert_eq!(plain.brushes + 1, gated.brushes);
+}
+
+// spec EDICT-8.4: a level's monsters are 46% on every skill, 29% on Normal and Hard
+// (SPAWNFLAG_NOT_EASY 256) and 25% on Hard alone (with SPAWNFLAG_NOT_MEDIUM 512), evenly spread
+#[test]
+fn a_rooms_monsters_thin_out_by_skill() {
+    use crate::populate::Skills;
+    // Monster i steps 46 hundredths round: 0, 46, 92, 38, 84, 30, 76, 22.
+    let first: Vec<Skills> = (0..8).map(Skills::of).collect();
+    assert_eq!(
+        first,
+        [
+            Skills::Every,
+            Skills::NotEasy,
+            Skills::HardOnly,
+            Skills::Every,
+            Skills::HardOnly,
+            Skills::Every,
+            Skills::HardOnly,
+            Skills::Every,
+        ]
+    );
+    let hundred: Vec<Skills> = (0..100).map(Skills::of).collect();
+    let count = |skills| hundred.iter().filter(|&&each| each == skills).count();
+    assert_eq!(
+        [
+            count(Skills::Every),
+            count(Skills::NotEasy),
+            count(Skills::HardOnly)
+        ],
+        [46, 30, 24]
+    );
+    let flags = |roster| {
+        [Skills::Every, Skills::NotEasy, Skills::HardOnly].map(|skills| skills.flags(roster))
+    };
+    assert_eq!(flags(Roster::Quake), [0, 256, 768]);
+    // spec H2-13.8: Hexen II's SPAWNFLAG_NOT_EASY 0x1000 and SPAWNFLAG_NOT_MEDIUM 0x2000
+    assert_eq!(flags(Roster::Hexen2), [0, 0x1000, 0x3000]);
+}
+
+// spec EDICT-8.4: a level's monsters on Easy and on Normal are about id1's shares of those on
+// Hard, 46% and 75% (docs/level-study.md); one in ambush keeps its flag 1 beside them
+#[test]
+fn a_levels_monsters_are_split_by_skill() {
+    let [mut easy, mut normal, mut hard] = [0_u32; 3];
+    for seed in 0..8 {
+        let level = level(seed, Size::Large);
+        for entity in &level.map.entities {
+            let Some(classname) = entity.classname() else {
+                continue;
+            };
+            if !classname.starts_with(b"monster_") {
+                continue;
+            }
+            let flags: u32 = entity.value(b"spawnflags").map_or(0, |value| {
+                std::str::from_utf8(value).unwrap().parse().unwrap()
+            });
+            assert_eq!(flags & !(1 | 256 | 512), 0, "seed {seed}: {flags}");
+            hard += 1;
+            normal += u32::from(flags & 512 == 0);
+            easy += u32::from(flags & 256 == 0);
+        }
+    }
+    assert!(hard > 0);
+    let share = |count: u32| f64::from(count) / f64::from(hard);
+    assert!(
+        (0.40..=0.60).contains(&share(easy)),
+        "easy {easy} of {hard}"
+    );
+    assert!(
+        (0.65..=0.85).contains(&share(normal)),
+        "normal {normal} of {hard}"
+    );
 }

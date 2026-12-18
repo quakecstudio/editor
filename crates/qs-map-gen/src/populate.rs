@@ -11,10 +11,41 @@ use crate::rng::Rng;
 use crate::rooms::STAND;
 use crate::{Classes, DOOR, KEY, TORCH, mission};
 
-/// The monsters of the first third of a level, of its middle, and of its end.
-const EASY: &[&str] = &["monster_army", "monster_dog", "monster_knight"];
-const MIDDLE: &[&str] = &["monster_enforcer", "monster_ogre", "monster_wizard"];
-const HARD: &[&str] = &["monster_hell_knight", "monster_demon1", "monster_shambler"];
+/// The monsters of the first third of a level, of its middle, and of its end, each as often
+/// as its share of id1's monsters has it (`docs/level-study.md`, "Monsters on normal, by
+/// class"): grunts and knights 7% each, dogs 2%; ogres 20%, scrags 10%, spawn 4%, enforcers
+/// 3%; fiends 10%, death knights 9%, shamblers and vores 3% each. Zombies, 19% of id1's, are
+/// left out: only a grenade or a rocket keeps one down, and an arena's door waits for its
+/// monsters to die.
+const EASY: &[&str] = &[
+    "monster_army",
+    "monster_army",
+    "monster_army",
+    "monster_knight",
+    "monster_knight",
+    "monster_knight",
+    "monster_dog",
+];
+const MIDDLE: &[&str] = &[
+    "monster_ogre",
+    "monster_ogre",
+    "monster_ogre",
+    "monster_ogre",
+    "monster_wizard",
+    "monster_wizard",
+    "monster_tarbaby",
+    "monster_enforcer",
+];
+const HARD: &[&str] = &[
+    "monster_demon1",
+    "monster_demon1",
+    "monster_demon1",
+    "monster_hell_knight",
+    "monster_hell_knight",
+    "monster_hell_knight",
+    "monster_shambler",
+    "monster_shalrath",
+];
 /// Hexen II's, by the health each spawn function gives (H2-30.2): the small yellow spider (30),
 /// the fire imp (75) and the archer (80); the ice imp (100), the skull wizard (150) and the
 /// mummy (200); the black scorpion (200), the medusa (250) and the werepanther (400).
@@ -84,9 +115,72 @@ const H2_SUPPLIES: &[Supply] = &[
 /// Half the width of an item whose origin is its corner.
 pub(crate) const CORNERED_HALF: f64 = 16.0;
 
-/// The most monsters a room holds, and how many more rooms from the start add one.
-const MOST_MONSTERS: usize = 5;
-const ROOMS_A_MONSTER: usize = 2;
+/// The most monsters a room holds on Hard, the least one past the start holds, and how many
+/// more rooms from the start add one. id1's levels have 56 monsters on Hard over 10 rooms
+/// (`docs/level-study.md`, "monsters on hard" and "rooms"), so a room deep in a level holds
+/// as many as its places to stand allow.
+const MOST_MONSTERS: usize = 8;
+const LEAST_MONSTERS: usize = 3;
+const ROOMS_A_MONSTER: usize = 1;
+
+/// The skills a monster is spawned on (EDICT-8.4, H2-13.8): the game frees one whose
+/// `spawnflags` has the flag of the skill played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Skills {
+    /// Easy, Normal and Hard.
+    Every,
+    /// Normal and Hard: not Easy.
+    NotEasy,
+    /// Hard alone: neither Easy nor Normal.
+    HardOnly,
+}
+
+/// The share of a room's monsters, in hundredths, spawned on every skill, and the share spawned
+/// on Normal and on Hard. id1's Easy has 46% of its Hard's monsters, and its Normal 42 of 56,
+/// 75% (`docs/level-study.md`, "easy's monsters against hard's", "monsters on normal" and
+/// "monsters on hard").
+const ON_EASY: usize = 46;
+const ON_NORMAL: usize = 75;
+/// What a share is out of.
+const HUNDREDTHS: usize = 100;
+
+impl Skills {
+    /// The skills of a level's monster `index`, counted from the start, in the shares
+    /// [`ON_EASY`] and [`ON_NORMAL`] give: each monster steps [`ON_EASY`] hundredths round a
+    /// circle of a hundred, so every run of monsters is spread over the three as evenly as the
+    /// level as a whole.
+    pub(crate) fn of(index: usize) -> Self {
+        let at = index
+            .wrapping_mul(ON_EASY)
+            .checked_rem(HUNDREDTHS)
+            .unwrap_or(0);
+        if at < ON_EASY {
+            Self::Every
+        } else if at < ON_NORMAL {
+            Self::NotEasy
+        } else {
+            Self::HardOnly
+        }
+    }
+
+    /// Whether it is on Normal.
+    pub(crate) const fn on_normal(self) -> bool {
+        match self {
+            Self::Every | Self::NotEasy => true,
+            Self::HardOnly => false,
+        }
+    }
+
+    /// Its `spawnflags` in `roster`'s game.
+    pub(crate) const fn flags(self, roster: Roster) -> u32 {
+        let [not_easy, not_normal] = roster.skill_flags();
+        match self {
+            Self::Every => 0,
+            Self::NotEasy => not_easy,
+            Self::HardOnly => not_easy | not_normal,
+        }
+    }
+}
 
 /// Where an item's origin is on its box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +231,31 @@ pub(crate) struct Placed {
     pub(crate) classname: &'static str,
     /// Its origin.
     pub(crate) origin: Point,
+    /// The skills it is on.
+    pub(crate) skills: Skills,
 }
+
+/// The monsters a level has placed so far, for the skills of the next (`Skills::of`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Muster {
+    placed: usize,
+}
+
+impl Muster {
+    /// The skills of the next monster placed.
+    fn next(&mut self) -> Skills {
+        let skills = Skills::of(self.placed);
+        self.placed = self.placed.saturating_add(1);
+        skills
+    }
+}
+
+/// The items a room is given for each of its monsters on Normal, in tenths. With a supply in
+/// each level passage, a level comes to about id1's 13 (`docs/level-study.md`, "items for each
+/// monster, in tenths"). Those a room has no free place for lie under its monsters, before
+/// them in the entity list, so each drops to the floor before its monster stands on it.
+const ITEMS_A_MONSTER: usize = 9;
+const TENTHS: usize = 10;
 
 /// What a room is given.
 #[derive(Clone, Debug, Default)]
@@ -187,6 +305,16 @@ impl Roster {
         match self {
             Self::Quake => "message",
             Self::Hexen2 => "netname",
+        }
+    }
+
+    /// The `spawnflags` that keep an entity off Easy and off Normal: Quake's
+    /// `SPAWNFLAG_NOT_EASY` 256 and `SPAWNFLAG_NOT_MEDIUM` 512 (EDICT-8.4), Hexen II's 0x1000
+    /// and 0x2000 (H2-13.8).
+    const fn skill_flags(self) -> [u32; 2] {
+        match self {
+            Self::Quake => [256, 512],
+            Self::Hexen2 => [0x1000, 0x2000],
         }
     }
 
@@ -295,7 +423,7 @@ impl Classes {
             .unwrap_or(0);
         let mut wanted = match part {
             0 => easy.to_vec(),
-            1 => [easy, middle].concat(),
+            1 => middle.to_vec(),
             _ => [middle, hard].concat(),
         };
         if self.of(&wanted).is_empty() {
@@ -315,6 +443,21 @@ impl Classes {
         rng.pick(&self.monsters(roster, depth)).copied()
     }
 
+    /// One of `roster`'s supplies the game defines, lying over `spot`; `None` when it has none.
+    pub(crate) fn supply(&self, roster: Roster, spot: Point, rng: &mut Rng) -> Option<Placed> {
+        let supplies: Vec<Supply> = roster
+            .supplies()
+            .iter()
+            .copied()
+            .filter(|supply| self.has(supply.classname))
+            .collect();
+        rng.pick(&supplies).map(|supply| Placed {
+            classname: supply.classname,
+            origin: supply.origin_over(spot),
+            skills: Skills::Every,
+        })
+    }
+
     /// Fills a room at `depth` whose free places are `spots` with `roster`'s classes: an item in
     /// each room, the next weapon of `armoury` when it is due and the room hands out weapons, and
     /// monsters in every room but the first.
@@ -324,22 +467,16 @@ impl Classes {
         depth: Depth,
         spots: &[Point],
         armoury: Option<&mut Armoury>,
+        muster: &mut Muster,
         rng: &mut Rng,
     ) -> Filled {
         let mut spots = spots.to_vec();
         rng.shuffle(&mut spots);
         let mut filled = Filled::default();
-        let supplies: Vec<Supply> = roster
-            .supplies()
-            .iter()
-            .copied()
-            .filter(|supply| self.has(supply.classname))
-            .collect();
-        if let (Some(supply), Some(spot)) = (rng.pick(&supplies), spots.pop()) {
-            filled.items.push(Placed {
-                classname: supply.classname,
-                origin: supply.origin_over(spot),
-            });
+        if let Some(spot) = spots.pop()
+            && let Some(item) = self.supply(roster, spot, rng)
+        {
+            filled.items.push(item);
         }
         let weapons = self.of(roster.weapons());
         if let Some(armoury) = armoury
@@ -347,7 +484,11 @@ impl Classes {
             && let Some(&classname) = weapons.get(armoury.given)
             && let Some(origin) = spots.pop()
         {
-            filled.items.push(Placed { classname, origin });
+            filled.items.push(Placed {
+                classname,
+                origin,
+                skills: Skills::Every,
+            });
             armoury.given = armoury.given.saturating_add(1);
         }
         if depth.rooms == 0 {
@@ -358,14 +499,31 @@ impl Classes {
             .rooms
             .checked_div(ROOMS_A_MONSTER)
             .unwrap_or(0)
-            .saturating_add(1)
+            .saturating_add(LEAST_MONSTERS)
             .saturating_add(rng.below(2))
             .min(MOST_MONSTERS);
         for _ in 0..wanted {
             let (Some(&classname), Some(origin)) = (rng.pick(&monsters), spots.pop()) else {
                 break;
             };
-            filled.monsters.push(Placed { classname, origin });
+            filled.monsters.push(Placed {
+                classname,
+                origin,
+                skills: muster.next(),
+            });
+        }
+        let on_normal = (filled.monsters.iter())
+            .filter(|monster| monster.skills.on_normal())
+            .count();
+        let items = on_normal.saturating_mul(ITEMS_A_MONSTER).div_ceil(TENTHS);
+        let under: Vec<Point> = (filled.monsters.iter())
+            .map(|monster| monster.origin)
+            .take(items.saturating_sub(filled.items.len()))
+            .collect();
+        for spot in under {
+            if let Some(item) = self.supply(roster, spot, rng) {
+                filled.items.push(item);
+            }
         }
         filled
     }

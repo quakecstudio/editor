@@ -96,6 +96,8 @@ pub const BSP_HEADER_SIZE: usize = 124;
 const LUMP_DIRECTORY: usize = 4;
 /// Bytes in a directory entry, id's `sizeof(lump_t)`: `fileofs` then `filelen` (BSP-1.1).
 const LUMP_ENTRY: usize = 8;
+/// The leaves one byte of a PVS row holds, a bit each (BSP-6.2).
+const LEAVES_A_BYTE: usize = 8;
 /// Where an entry's `filelen` lies, after its 32-bit `fileofs` (BSP-1.1).
 const LUMP_FILELEN: usize = 4;
 
@@ -2195,6 +2197,48 @@ impl<'a> Bsp<'a> {
         }
         out.truncate(row);
         Ok(out)
+    }
+
+    /// How many faces a player in `leaf` may see: those of the leaf and of every leaf its PVS
+    /// holds (BSP-6.2), each once. It is an upper bound on what `r_speeds` counts there, as the
+    /// renderer also culls by the view.
+    ///
+    /// # Errors
+    ///
+    /// As [`Bsp::leaf_pvs`].
+    pub fn faces_seen(&self, leaf: usize) -> Result<usize, BspError> {
+        let pvs = self.leaf_pvs(leaf)?;
+        let mut seen = vec![false; self.faces.len()];
+        let mut count = 0_usize;
+        let leaves = (pvs.iter().enumerate())
+            .flat_map(|(at, &byte)| {
+                (0..u8::BITS)
+                    .filter(move |&bit| byte.checked_shr(bit).is_some_and(|rest| rest & 1 == 1))
+                    .map(move |bit| {
+                        // Bit `k` of a row is leaf `k + 1`: leaf 0 is the outside.
+                        at.saturating_mul(LEAVES_A_BYTE)
+                            .saturating_add(usize::try_from(bit).unwrap_or(0))
+                            .saturating_add(1)
+                    })
+            })
+            .chain([leaf]);
+        for index in leaves {
+            let Some(found) = self.leafs.get(index) else {
+                continue;
+            };
+            let marks = (self.marksurfaces.iter())
+                .skip(found.firstmarksurface)
+                .take(found.nummarksurfaces);
+            for &face in marks {
+                if let Some(mark) = seen.get_mut(face)
+                    && !*mark
+                {
+                    *mark = true;
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        Ok(count)
     }
 
     /// Hull 0 as clipnodes, id's `Mod_MakeHull0`: each node with its plane, a child node

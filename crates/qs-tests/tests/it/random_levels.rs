@@ -204,6 +204,15 @@ fn check(level: &Level, what: &str) {
         );
     }
     let exit = stand(level.exit);
+    // Its monsters differ by skill (EDICT-8.4): none of the three leaves a trap.
+    for skill in [Skill::Easy, Skill::Hard] {
+        let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
+        assert_eq!(
+            ground.check(stand(0), exit),
+            Ok(()),
+            "{what}: a trap on {skill:?}"
+        );
+    }
     let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
     assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
     // A player who walks, swims, rides lifts, picks up keys and presses buttons.

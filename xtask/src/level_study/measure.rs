@@ -276,45 +276,10 @@ impl Sight {
             return None;
         }
         let every = leaves.len().div_ceil(SIGHT_LEAVES).max(1);
-        let mut stamp = vec![usize::MAX; bsp.faces.len()];
-        let mut faces = Vec::new();
-        for (n, &leaf) in leaves.iter().enumerate().step_by(every) {
-            let Ok(pvs) = bsp.leaf_pvs(leaf) else {
-                continue;
-            };
-            let mut seen = 0_u32;
-            let mut mark = |leaf: usize| {
-                let Some(found) = bsp.leafs.get(leaf) else {
-                    return;
-                };
-                let marks = bsp
-                    .marksurfaces
-                    .iter()
-                    .skip(found.firstmarksurface)
-                    .take(found.nummarksurfaces);
-                for &face in marks {
-                    if let Some(at) = stamp.get_mut(face)
-                        && *at != n
-                    {
-                        *at = n;
-                        seen = seen.saturating_add(1);
-                    }
-                }
-            };
-            mark(leaf);
-            for (byte_at, byte) in pvs.iter().enumerate() {
-                for bit in 0..u8::BITS {
-                    if byte & (1 << bit) != 0 {
-                        let index = byte_at
-                            .saturating_mul(8)
-                            .saturating_add(usize::try_from(bit).unwrap_or(0));
-                        // Bit `index` of a row is leaf `index + 1`: leaf 0 is the outside.
-                        mark(index.saturating_add(1));
-                    }
-                }
-            }
-            faces.push(f64::from(seen));
-        }
+        let faces = (leaves.iter().step_by(every))
+            .filter_map(|&leaf| bsp.faces_seen(leaf).ok())
+            .map(|seen| u32::try_from(seen).map_or(f64::MAX, f64::from))
+            .collect();
         Some(Self { faces })
     }
 }

@@ -4,7 +4,8 @@
 //! search-based level makers keep the fittest of what they draw. It counts what Romero's
 //! rules and the analyses of id's levels look for: loops back to where the player has been,
 //! more than one floor, places seen before they are reached, a secret, locks of more than
-//! one kind, and rooms that differ.
+//! one kind, rooms that differ, and few dead ends; loops and dead ends toward id1's
+//! (`docs/level-study.md`).
 
 use crate::RoomShape;
 use crate::layout::Plan;
@@ -17,6 +18,14 @@ const TEASER: usize = 3;
 const SECRET: usize = 2;
 const LOCK_KIND: usize = 4;
 const SHAPE: usize = 2;
+
+/// The loops of id1's median level: more are worth no more (`docs/level-study.md`, "loops").
+const LOOPS_MEDIAN: usize = 6;
+/// The share of id1's rooms, in hundredths, with one way in (`docs/level-study.md`, "rooms with
+/// one way in"): each room with two ways in or more is worth [`THROUGH`], up to the rest.
+const ONE_WAY_IN: usize = 11;
+const HUNDREDTHS: usize = 100;
+const THROUGH: usize = 1;
 
 /// What a designed level has: two floors, a loop, two kinds of lock, a place seen before it is
 /// reached, and a secret.
@@ -48,8 +57,24 @@ impl Score {
                 shapes.push(room.shape);
             }
         }
+        let mut ways_in = vec![0_usize; plan.rooms.len()];
+        for link in &plan.links {
+            for room in [link.from, link.to] {
+                if let Some(ways) = ways_in.get_mut(room.place()) {
+                    *ways = ways.saturating_add(1);
+                }
+            }
+        }
+        let through = ways_in.iter().filter(|&&ways| ways >= 2).count().min(
+            plan.rooms
+                .len()
+                .saturating_mul(HUNDREDTHS.saturating_sub(ONE_WAY_IN))
+                .checked_div(HUNDREDTHS)
+                .unwrap_or(0),
+        );
         let parts = [
-            (report.loops, LOOP),
+            (report.loops.min(LOOPS_MEDIAN), LOOP),
+            (through, THROUGH),
             (report.floors, FLOOR),
             (report.teasers, TEASER),
             (report.secrets, SECRET),

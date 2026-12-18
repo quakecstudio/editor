@@ -78,7 +78,12 @@ check does not follow to fire its target once seen.
   wall only with a texture the game's own levels mostly put on such faces, and a ceiling with
   one they put on ceilings a third of the time or more, by area measured from their BSPs
   (`scripts/measure-textures.py`, `theme/tests.rs`). **The entities** (`populate`) are
-  id's classnames (`qcc/v101qc`), and only those the game defines are placed.
+  id's classnames (`qcc/v101qc`), and only those the game defines are placed. Their numbers
+  come from the level study (`docs/level-study.md`, `cargo xtask level-study`): each room's
+  monsters are split by skill, about half on every skill, a quarter more on Normal and Hard,
+  and the last on Hard alone (`spawnflags` 256 and 512, EDICT-8.4); id1's mix of monsters;
+  supplies in level passages as well as rooms; a room in four lit dim; and a light in about
+  one room in six that flickers (`style` 1, or 10 in a base).
 
 - **The kit** (`kit`, L-49) builds one room or one passage on its own, for a map built by
   hand or by an agent: `RoomKit::build` gives a room in a block of rock of its own, sealed but
