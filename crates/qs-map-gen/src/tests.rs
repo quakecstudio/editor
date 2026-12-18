@@ -709,6 +709,7 @@ fn levels_take_every_form() {
 fn passages_take_every_form() {
     let textures = id_names();
     let mut forms = Vec::new();
+    let mut off_middle = 0;
     for seed in 0..24 {
         for size in [Size::Small, Size::Medium, Size::Large] {
             let request = Request {
@@ -723,7 +724,13 @@ fn passages_take_every_form() {
             let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
             let has = layout::Has::of(&paints);
             let (mut plan, _) = request.best(has, &mut rng).unwrap();
+            plan.place_doorways(&mut rng);
             plan.fit_passages();
+            off_middle += plan
+                .links
+                .iter()
+                .filter(|link| link.over.iter().any(|over| over.abs() > 0.0))
+                .count();
             for link in &plan.links {
                 assert!(
                     plan.shortfall(link).unwrap() <= 0.0,
@@ -773,6 +780,7 @@ fn passages_take_every_form() {
         }
     }
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
+    assert!(off_middle > 0, "no doorway off the middle of its wall");
 }
 
 // No spec statement: L-74, a teleporter's pad keeps clear of the place the player, the key or
@@ -975,6 +983,7 @@ fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
             form,
+            over: [0.0, 0.0],
         }],
         path: 2,
         hooks: Vec::new(),
