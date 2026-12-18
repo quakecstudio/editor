@@ -205,7 +205,8 @@ pub struct MapReport {
     pub missing_wads: Vec<String>,
     /// What qbsp would print and go on after, one line each.
     pub warnings: Vec<String>,
-    /// The files written, for `map.compile` and `map.run_profile`.
+    /// The files written, for `map.compile` and `map.run_profile`: for a profile, each file
+    /// once, and only those still there when it ends.
     pub written: Vec<PathBuf>,
     /// The format the BSP was written in.
     pub format: Written,

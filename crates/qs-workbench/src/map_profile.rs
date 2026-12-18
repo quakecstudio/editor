@@ -986,11 +986,13 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             {
                 report.lumps = bsp.counts().into();
             }
+            // Each file once, and only those still there: a later task, or a tool the profile
+            // runs, may have deleted one.
             let mut seen = Vec::new();
             written.retain(|file| {
                 let first = !seen.contains(file);
                 seen.push(file.clone());
-                first
+                first && file.is_file()
             });
             report.written = written;
         }
