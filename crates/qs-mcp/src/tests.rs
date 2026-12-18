@@ -882,7 +882,7 @@ fn a_level_is_generated_with_no_map_open() {
     let answer = &answers["1"]["result"];
     let said = answer["content"][0]["text"].as_str().unwrap();
     assert!(!said.contains("no map is open"), "{said}");
-    let made = map.with_file_name("random3.map");
+    let made = map.with_file_name("random_medium_3.map");
     // A machine with the game installed where the server looks makes the level; one
     // without says why it made none.
     if answer["isError"] == true {

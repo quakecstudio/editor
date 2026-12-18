@@ -446,3 +446,43 @@ fn a_map_is_open_before_a_game_is_read() {
     next["middle"] = json!([1024, 0]);
     session.execute(MAP_BUILD_ROOM, next).unwrap();
 }
+
+// No spec statement: L-239, `map.build_room` and `map.build_passage` answer each texture they
+// were given that no WAD of the map, its BSP or the game's levels hold, and none when all are
+// held
+#[test]
+fn textures_nothing_holds_are_answered() {
+    let (_, mut session) = opened("missing-textures", &[], true);
+    let held = json!({ "wall": "brick", "floor": "stone", "ceiling": "wood", "trim": "BRICK" });
+    let built = session
+        .execute(
+            MAP_BUILD_ROOM,
+            json!({
+                "shape": "hall", "middle": [0, 0], "floor": 0, "half": [192, 192],
+                "height": 192, "doors": ["east"], "textures": held,
+            }),
+        )
+        .unwrap();
+    assert_eq!(built["missing_textures"], json!([]));
+    let room = session
+        .execute(
+            MAP_BUILD_ROOM,
+            json!({
+                "shape": "hall", "middle": [1024, 0], "floor": 0, "half": [192, 192],
+                "height": 192, "doors": ["west"],
+                "textures": { "wall": "no_such_tex", "floor": "stone", "door": "No_Such_Tex" },
+            }),
+        )
+        .unwrap();
+    assert_eq!(room["missing_textures"], json!(["no_such_tex"]));
+    let passage = session
+        .execute(
+            MAP_BUILD_PASSAGE,
+            json!({
+                "from": built["doorways"][0]["at"], "to": room["doorways"][0]["at"],
+                "textures": { "wall": "brick", "trim": "gone" },
+            }),
+        )
+        .unwrap();
+    assert_eq!(passage["missing_textures"], json!(["gone"]));
+}

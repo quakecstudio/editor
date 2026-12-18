@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::brushes::snap;
 use super::{BrushIndex, EntityIndex, MapDocument, MapEdited, edit_map, origin_text};
-use crate::{HasMap, MapEditError, MapProject};
+use crate::{HasMap, MapEditError, MapProject, Needed};
 
 /// The id of `map.prefabs`.
 pub const MAP_PREFABS: &str = "map.prefabs";
@@ -250,7 +250,9 @@ impl MapDocument {
             kept_entities.push(kept);
         }
         let all: Vec<&Entity> = kept_entities.iter().collect();
-        let floor = bounds(world_brushes.iter(), &all).ok_or(MapEditError::NoSelection)?;
+        let floor = bounds(world_brushes.iter(), &all).ok_or(MapEditError::NoSelection {
+            needed: Needed::Prefab,
+        })?;
         let by = match anchor {
             Anchor::FloorMiddle(grid) => floor_middle(floor, grid).map(|c| -c),
             Anchor::InPlace => UNMOVED,
@@ -501,7 +503,9 @@ impl<C: HasMap + 'static> Command<C> for Paste {
             .first()
             .into_iter()
             .flat_map(Entity::brushes);
-        let found = bounds(world, &all).ok_or(MapEditError::NoSelection)?;
+        let found = bounds(world, &all).ok_or(MapEditError::NoSelection {
+            needed: Needed::Pasted,
+        })?;
         let by = match params.at {
             Some(at) => {
                 let from = floor_middle(found, Some(0.0));

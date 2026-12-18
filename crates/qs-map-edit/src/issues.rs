@@ -556,6 +556,35 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
             Textures::SomeMissing
         };
         let mut issues = document.own_issues(&places, textures);
+        let pointed: Vec<(usize, u32, String)> = document
+            .file()
+            .entities
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, entity)| !entity.has_brushes())
+            .filter_map(|(e, entity)| {
+                let classname = String::from_utf8_lossy(entity.classname()?).into_owned();
+                Some((e, entity.line(), classname))
+            })
+            .collect();
+        for (e, line, classname) in pointed {
+            if let Some(message) = context
+                .map_project()
+                .entity_class(&classname)
+                .and_then(|class| class.no_brush())
+            {
+                issues.push(MapIssue {
+                    line,
+                    message,
+                    entity: Some(EntityIndex::new(e)),
+                    brush: None,
+                    fix: None,
+                    point: None,
+                });
+            }
+        }
+        let document = context.map_store().map().ok_or(MapEditError::NoMap)?;
         if let Some(check) = &check {
             issues.extend(entity_issues(&places, check(document.file())));
         }

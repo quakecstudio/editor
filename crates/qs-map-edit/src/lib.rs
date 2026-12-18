@@ -52,7 +52,7 @@ pub use disk::{
     Keep, MAP_COMPARE, MAP_RESOLVE, MapDifference, MapOnDisk, ResolveParams, map_files_changed,
     map_put_back,
 };
-pub use error::MapEditError;
+pub use error::{MapEditError, Needed};
 pub use flags::{FlagChange, MAP_SET_FLAG, SetFlagParams};
 pub use game_files::{FileOrigin, GameFile, GameFileKind, GameFilesParams, MAP_GAME_FILES};
 pub use generate::{
@@ -1240,6 +1240,10 @@ pub struct Placed {
     /// of it (START-4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_solid: Option<solid::InSolid>,
+    /// When its class is a brush class, which a point entity of cannot work, what is wrong
+    /// (L-226).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_brush: Option<String>,
 }
 
 impl<C: HasMap + 'static> Command<C> for MapPlace {
@@ -1248,7 +1252,8 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
         &[("classname", ValueSource::Classnames)];
     const SUMMARY: &'static str = "Places a point entity of a classname at an origin in the \
         open map, with the keys given, and selects it; it says when the class's box is in a \
-        solid brush there, with the nearest place out of it.";
+        solid brush there, with the nearest place out of it, and when the class is a brush class, \
+        which needs brushes (map.make_brush_entity).";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = PlaceParams;
     type Output = Placed;
@@ -1259,10 +1264,9 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
         context: &mut C,
         params: PlaceParams,
     ) -> Result<Outcome<Placed, C>, MapEditError> {
-        let size = context
-            .map_project()
-            .entity_class(&params.classname)
-            .and_then(|class| Some(solid::BoxSize::of_class(class.size?, class.shift)));
+        let class = context.map_project().entity_class(&params.classname);
+        let no_brush = class.as_ref().and_then(ClassInfo::no_brush);
+        let size = class.and_then(|class| Some(solid::BoxSize::of_class(class.size?, class.shift)));
         let mut in_solid = None;
         let (entity, step) = edit_map(context, |document| {
             if let Some(size) = size {
@@ -1293,6 +1297,7 @@ impl<C: HasMap + 'static> Command<C> for MapPlace {
             Placed {
                 entity: Some(entity),
                 in_solid,
+                no_brush,
             },
             step,
         ))

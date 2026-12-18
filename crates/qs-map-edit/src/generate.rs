@@ -23,7 +23,7 @@ use crate::{
 pub const MAP_GENERATE: &str = "map.generate";
 
 /// The folder a level is made in when no path is given, and what its file's name starts
-/// with, before its seed.
+/// with, before its size and seed (L-233).
 const MAPS_FOLDER: &str = "maps";
 const NAME_START: &str = "random";
 
@@ -38,6 +38,17 @@ pub enum LevelSize {
     Medium,
     /// Twelve rooms.
     Large,
+}
+
+impl LevelSize {
+    /// The size's name, as a level's default file name holds it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
 }
 
 impl From<LevelSize> for Size {
@@ -60,7 +71,8 @@ pub struct GenerateParams {
     /// How large the level is; medium when not given.
     #[serde(default)]
     pub size: LevelSize,
-    /// The `.map` file to make, in the open project; `maps/random<seed>.map` when not given.
+    /// The `.map` file to make, in the open project; `maps/random_<size>_<seed>.map` when not
+    /// given.
     /// One that is there already is refused.
     #[serde(default)]
     pub path: Option<PathBuf>,
@@ -193,8 +205,9 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
                     .unwrap_or_default(),
             )
         });
-        let path = path
-            .unwrap_or_else(|| PathBuf::from(MAPS_FOLDER).join(format!("{NAME_START}{seed}.map")));
+        let path = path.unwrap_or_else(|| {
+            PathBuf::from(MAPS_FOLDER).join(format!("{NAME_START}_{}_{seed}.map", size.name()))
+        });
         let path = new_map_path(context, &path)?;
         let name = path
             .file_stem()

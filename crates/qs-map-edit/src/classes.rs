@@ -35,6 +35,30 @@ pub struct ClassInfo {
     pub spawnflags: Vec<FlagInfo>,
 }
 
+/// What [`ClassInfo::shape`] says of a brush class.
+const BRUSH_SHAPE: &str = "brush";
+
+impl ClassInfo {
+    /// Whether the class is a brush class, made of the brushes of its entity (L-226).
+    #[must_use]
+    pub fn is_brush(&self) -> bool {
+        self.shape == BRUSH_SHAPE
+    }
+
+    /// What is wrong with an entity of this class that has no brush, when it is a brush class:
+    /// nothing can touch it and it is not drawn (L-226).
+    #[must_use]
+    pub fn no_brush(&self) -> Option<String> {
+        self.is_brush().then(|| {
+            format!(
+                "{} is a brush class, and this entity has no brush: nothing touches or sees it; \
+                 make it of brushes with map.make_brush_entity",
+                self.name
+            )
+        })
+    }
+}
+
 /// A key a class reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyInfo {

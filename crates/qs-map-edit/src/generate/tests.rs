@@ -113,7 +113,7 @@ fn a_level_is_made_in_the_project_and_opened() {
         .execute(MAP_GENERATE, json!({ "seed": 5, "size": "small" }))
         .unwrap();
     // Joined part by part, as the command joins it: a path is compared as it is written.
-    let path = root.join("maps").join("random5.map");
+    let path = root.join("maps").join("random_small_5.map");
     assert_eq!(made["path"], json!(path));
     assert_eq!(made["seed"], 5);
     assert_eq!(made["theme"], "plain");
@@ -139,7 +139,7 @@ fn a_level_is_made_in_the_project_and_opened() {
     let read = session
         .execute(MAP_ENTITY, json!({ "entity": exit }))
         .unwrap();
-    assert!(read.to_string().contains("random5"), "{read}");
+    assert!(read.to_string().contains("random_small_5"), "{read}");
 
     // The same seed again is the same file, which is there already.
     let again = session.execute(MAP_GENERATE, json!({ "seed": 5, "size": "small" }));
@@ -153,7 +153,22 @@ fn a_level_is_made_in_the_project_and_opened() {
         .unwrap();
     let first = std::fs::read_to_string(&path).unwrap();
     let second = std::fs::read_to_string(root.join("maps/again.map")).unwrap();
-    assert_eq!(first.replace("random5", "again"), second);
+    assert_eq!(first.replace("random_small_5", "again"), second);
+}
+
+// No spec statement: L-233, the default name holds the size and the seed, so one seed of two
+// sizes makes two levels
+#[test]
+fn one_seed_of_two_sizes_makes_two_levels() {
+    let (root, mut session) = project("sizes", &[], &["brick"]);
+    for size in ["small", "medium"] {
+        let made = session
+            .execute(MAP_GENERATE, json!({ "seed": 1000, "size": size }))
+            .unwrap();
+        let path = root.join("maps").join(format!("random_{size}_1000.map"));
+        assert_eq!(made["path"], json!(path));
+        assert!(path.exists(), "{size}");
+    }
 }
 
 // No spec statement: L-48, with no seed one is drawn, and the level is named for it and of medium size
@@ -164,7 +179,7 @@ fn a_seed_is_drawn_when_none_is_given() {
     let seed = made["seed"].as_u64().unwrap();
     assert_eq!(
         made["path"],
-        json!(root.join("maps").join(format!("random{seed}.map")))
+        json!(root.join("maps").join(format!("random_medium_{seed}.map")))
     );
     assert!(made["rooms"].as_array().unwrap().len() > 8);
     assert!(made["floors"].as_u64().unwrap() >= 2);

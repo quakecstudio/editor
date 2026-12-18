@@ -160,7 +160,8 @@ fn layers_are_added_and_groups_linked_and_separated() {
 
 // No spec statement: P7-08: map.make_brush_entity makes world brushes a brush entity of a class,
 // as TrenchBroom's Create Brush Entity, and map.make_structural gives its brushes back to the
-// world and removes it, as its Make Structural; a point entity, a group or the world is refused
+// world and removes it, as its Make Structural; a point entity, a group or the world is refused,
+// and no brushes is refused with a message that names brushes, not a prefab (L-227)
 #[test]
 fn brushes_become_a_brush_entity_and_structural_again() {
     use super::{MAP_MAKE_BRUSH_ENTITY, MAP_MAKE_STRUCTURAL};
@@ -196,14 +197,15 @@ fn brushes_become_a_brush_entity_and_structural_again() {
             "{entity}"
         );
     }
-    assert!(
-        session
-            .execute(
-                MAP_MAKE_BRUSH_ENTITY,
-                json!({ "classname": "func_wall", "brushes": [] })
-            )
-            .is_err()
-    );
+    let error = session
+        .execute(
+            MAP_MAKE_BRUSH_ENTITY,
+            json!({ "classname": "func_wall", "brushes": [] }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no brush"), "{error}");
+    assert!(!error.contains("prefab"), "{error}");
 }
 
 // No spec statement: P7-08: map.extract_linked moves entities of a linked group, and the same

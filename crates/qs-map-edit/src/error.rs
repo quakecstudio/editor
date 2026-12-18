@@ -15,6 +15,37 @@ use crate::uv::FaceIndex;
 use crate::{BrushIndex, EntityIndex, MapHunkNumber};
 
 /// Why a map command could not open, change or save the open map.
+/// What a command needed and was not given (L-227).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Needed {
+    /// `map.save_prefab` and `map.copy`: brushes or entities to make a prefab of.
+    Prefab,
+    /// `map.paste`: text that holds a brush or an entity.
+    Pasted,
+    /// `map.make_brush_entity`: brushes to make the entity of.
+    BrushEntity,
+    /// `map.group`: brushes or entities to group.
+    Grouped,
+    /// `map.extract_linked`: some members of the group, not all of them.
+    Extracted,
+    /// `map.flip` and `map.turn`: something to flip or turn.
+    Turned,
+}
+
+impl fmt::Display for Needed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Prefab => "nothing is selected to make a prefab of",
+            Self::Pasted => "the pasted text holds no brush or entity",
+            Self::BrushEntity => "no brush is given to make the brush entity of",
+            Self::Grouped => "no brush or entity is given to group",
+            Self::Extracted => "give some of the group's members to extract, not none or all",
+            Self::Turned => "nothing is selected to flip or turn",
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum MapEditError {
     /// The file could not be written.
@@ -46,8 +77,11 @@ pub enum MapEditError {
         /// The name.
         name: String,
     },
-    /// Nothing is selected to make a prefab of (P6-23).
-    NoSelection,
+    /// A command was given nothing to work on (P6-23, L-227).
+    NoSelection {
+        /// What the command needed.
+        needed: Needed,
+    },
     /// No map is open in the map view.
     NoMap,
     /// The open map has no entity at that place.
@@ -290,7 +324,7 @@ impl fmt::Display for MapEditError {
                 f,
                 "{name:?} is no prefab name: use letters, digits, - and _"
             ),
-            Self::NoSelection => f.write_str("nothing is selected to make a prefab of"),
+            Self::NoSelection { needed } => needed.fmt(f),
             Self::NoMap => f.write_str("no map is open"),
             Self::NoEntity { entity } => write!(f, "the map has no entity {entity}"),
             Self::NotPointEntity { entity } => {
@@ -439,7 +473,7 @@ impl Error for MapEditError {
             | Self::NoPiece
             | Self::PieceOpensNothing
             | Self::PrefabName { .. }
-            | Self::NoSelection
+            | Self::NoSelection { .. }
             | Self::NotGroup { .. }
             | Self::NoTexture { .. }
             | Self::NotBrushEntity { .. }
