@@ -964,6 +964,42 @@ notes = "QrustyQuake names its prison map as one that crashed or drew wrongly. P
 "peril3.0/Peril_README.txt" = "9a6f8342d2ab949f883b943f6a4c250f4974b031a7c3c53e75cbf1fbf721550e"
 
 [[pack]]
+id = "ritual-0.96"
+name = "Ritual 0.96"
+url = "https://www.quaddicted.com/files/by-sha256/ad/ad4ca40bf42aab0fc69226ca4d8fad0cc84ba5f8b0372717346300dd1be89b94/ritual_v0_96.zip"
+sha256 = "ad4ca40bf42aab0fc69226ca4d8fad0cc84ba5f8b0372717346300dd1be89b94"
+license = "LicenseRef-Ritual-readme"
+use = "fetch-at-test"
+evidence = ["ritual_096_readme.txt"]
+notes = "Zothique and Sock's episode for quake.exe's limits, measured by the level study (L-241). The readme: \"All maps are designed for <900 wpolys and the original entity limits\"; \"All map source files have been added to the PAK file so that anyone can view and see how things have been setup. These map files are NOT to be modified or release separately from this Episode.\"; \"Please do not use any of these assets in ANY COMMERCIAL PROJECT.\"; \"All of these resources may be electronically distributed only at NO CHARGE to the recipient in its current state and MUST include this readme.txt file.\" Not GPL compatible, so never committed."
+[pack.members]
+"ritual_096_readme.txt" = "693084d62e27c7d9b6f4c2afc40f1f81f50d2965005d277fa5fed98fc1362185"
+
+[[pack]]
+id = "tremor-1.04"
+name = "Tremor 1.04"
+url = "https://www.quaddicted.com/files/by-sha256/22/222f416c9be651a7c944356270f62ddf269cc66c2d06e978b603fea1557cc4a3/tremor.zip"
+sha256 = "222f416c9be651a7c944356270f62ddf269cc66c2d06e978b603fea1557cc4a3"
+license = "LicenseRef-Tremor-readme"
+use = "fetch-at-test"
+evidence = ["tremor/tremor.txt"]
+notes = "A 32-level episode to WinQuake's limits raised by about 50%, measured by the level study (L-241). tremor.txt: \"You may distribute the level in any electronic format as long as you include this file unaltered in the original archive and keep it free of charge.\" Not GPL compatible, so never committed."
+[pack.members]
+"tremor/tremor.txt" = "73d5ea4fafb84a618d546076eec640c7843cda4569f62a36e700d85fbcc8cb6d"
+
+[[pack]]
+id = "mc-q30th-jam"
+name = "Map-Center's Quake 30th Anniversary Jam"
+url = "https://www.quaddicted.com/files/by-sha256/19/195a2fe426b99d6642866d4e6fbca06c0e0ad9175e9d7eb936eff2a62bc4e5b6/mc_q30th_jam.zip"
+sha256 = "195a2fe426b99d6642866d4e6fbca06c0e0ad9175e9d7eb936eff2a62bc4e5b6"
+license = "LicenseRef-mc-q30th-jam-readme"
+use = "fetch-at-test"
+evidence = ["mc_q30th_jam/mc_q30th_jam.txt"]
+notes = "30 levels in id's and the classic add-ons' themes, built without quake.exe's limits, with most of their .map sources under source/, measured by the level study (L-241) beside Ritual and Tremor. The readme: \"The source map files are in the zip file for viewing pleasure. Please do not use any of these assets in ANY COMMERCIAL PROJECT.\"; \"These MAPS may be distributed only at NO CHARGE to the recipient in its currentstate, MUST include this .txt file, and may NOT be modified.\" Not GPL compatible, so never committed."
+[pack.members]
+"mc_q30th_jam/mc_q30th_jam.txt" = "26eca4afce42597fe1498618910e642d31a9f4800c3a0403ecf4ffddc9727032"
+
+[[pack]]
 id = "qbj3"
 name = "Quake Brutalist Jam III 1.3"
 license = "LicenseRef-QBJ3-readme"

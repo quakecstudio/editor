@@ -6524,6 +6524,7 @@ dependencies = [
  "qs-map-edit",
  "qs-map-gen",
  "qs-map-light",
+ "qs-map-vis",
  "qs-mdl",
  "qs-models",
  "qs-pak",

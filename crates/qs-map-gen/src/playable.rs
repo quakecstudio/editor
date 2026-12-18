@@ -1264,9 +1264,20 @@ pub struct Ground<'a> {
     unjudged_firings: Vec<Firing>,
     /// What opens to a player that holds all it needs (BOT-2.17).
     locks: Vec<Lock>,
+    /// The most places and states a search takes before it gives up: [`MOST_PLACES`] unless
+    /// [`Ground::with_most_places`] lowers it.
+    most_places: usize,
 }
 
 impl<'a> Ground<'a> {
+    /// The ground with its searches giving up past `most` places and states, or past
+    /// [`MOST_PLACES`] when that is fewer. A study of many large levels bounds its time so.
+    #[must_use]
+    pub fn with_most_places(mut self, most: usize) -> Self {
+        self.most_places = most.min(MOST_PLACES);
+        self
+    }
+
     /// Takes each entity not judged that names a `target` or a `killtarget` to fire it, or remove
     /// what it names, once a player sees it, as a
     /// monster with a `target` is (BOT-2.4): a door only it opens, through any relays, opens
@@ -1393,6 +1404,7 @@ impl<'a> Ground<'a> {
             unjudged: Vec::new(),
             unjudged_firings: Vec::new(),
             locks: Vec::new(),
+            most_places: MOST_PLACES,
         };
         let rules = Rules::of(inhibit);
         // The doors, linked, each group a bit, and the names that fire them.
@@ -2975,7 +2987,7 @@ impl<'a> Ground<'a> {
                 let next_id = match ids.entry(next) {
                     std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
                     std::collections::hash_map::Entry::Vacant(slot) => {
-                        if explored.nodes.len() >= MOST_PLACES {
+                        if explored.nodes.len() >= self.most_places {
                             return None;
                         }
                         let new = u32::try_from(explored.nodes.len()).ok()?;
