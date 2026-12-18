@@ -254,6 +254,12 @@ impl Muster {
 /// each level passage, a level comes to about id1's 13 (`docs/level-study.md`, "items for each
 /// monster, in tenths"). A room gives only as many as it has free places for.
 const ITEMS_A_MONSTER: usize = 9;
+/// How far from a monster, toward the middle of its room, an item stands when its room has no
+/// free place left: clear of a box as large as the largest hull's, 32 from its middle (WORLD-1.2),
+/// and of the item's own, 32 across.
+const BESIDE: f64 = 64.0;
+/// How much nearer than [`BESIDE`] another monster may be, for rounding.
+const CLEARANCE: f64 = 0.5;
 const TENTHS: usize = 10;
 
 /// What a room is given.
@@ -457,6 +463,15 @@ impl Classes {
         })
     }
 
+    /// The middle of `spots` across the floor, or the origin with none.
+    fn middle(spots: &[Point]) -> [f64; 2] {
+        let count = f64::from(u32::try_from(spots.len()).unwrap_or(u32::MAX));
+        if count < 1.0 {
+            return [0.0, 0.0];
+        }
+        [0, 1].map(|axis| spots.iter().filter_map(|spot| spot.get(axis)).sum::<f64>() / count)
+    }
+
     /// Fills a room at `depth` whose free places are `spots` with `roster`'s classes: an item in
     /// each room, the next weapon of `armoury` when it is due and the room hands out weapons, and
     /// monsters in every room but the first.
@@ -469,6 +484,7 @@ impl Classes {
         muster: &mut Muster,
         rng: &mut Rng,
     ) -> Filled {
+        let all = spots;
         let mut spots = spots.to_vec();
         rng.shuffle(&mut spots);
         let mut filled = Filled::default();
@@ -515,11 +531,33 @@ impl Classes {
             .filter(|monster| monster.skills.on_normal())
             .count();
         let items = on_normal.saturating_mul(ITEMS_A_MONSTER).div_ceil(TENTHS);
-        // On free spots, never where a monster stands: an item whose drop to the floor starts
-        // inside a monster's box is removed (`PlaceItem`, `droptofloor`; WORLD-7.4, WORLD-8.5).
-        let free = items.saturating_sub(filled.items.len());
-        let at = spots.len().saturating_sub(free);
-        for spot in spots.split_off(at) {
+        // Never where a monster stands: an item whose drop to the floor starts inside a
+        // monster's box is removed (`PlaceItem`, `droptofloor`; WORLD-7.4, WORLD-8.5). So on
+        // free spots, then beside monsters, [`BESIDE`] toward the middle of the room's spots.
+        let wanted = items.saturating_sub(filled.items.len());
+        let at = spots.len().saturating_sub(wanted);
+        let middle = Self::middle(all);
+        let beside = (filled.monsters.iter()).filter_map(|monster| {
+            let [x, y, z] = monster.origin;
+            let [dx, dy] = [middle[0] - x, middle[1] - y];
+            let far = dx.hypot(dy);
+            (far > BESIDE + BESIDE).then(|| [x + dx / far * BESIDE, y + dy / far * BESIDE, z])
+        });
+        // Clear of every monster, not only the one it stands beside.
+        let clear = |spot: &Point| {
+            (filled.monsters.iter()).all(|monster| {
+                let [x, y, _] = monster.origin;
+                (spot[0] - x).hypot(spot[1] - y) >= BESIDE - CLEARANCE
+            })
+        };
+        let beside: Vec<Point> = beside.filter(clear).collect();
+        let places: Vec<Point> = spots
+            .split_off(at)
+            .into_iter()
+            .chain(beside)
+            .take(wanted)
+            .collect();
+        for spot in places {
             if let Some(item) = self.supply(roster, spot, rng) {
                 filled.items.push(item);
             }

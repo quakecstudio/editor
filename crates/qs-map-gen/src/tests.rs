@@ -724,6 +724,7 @@ fn a_rooms_walls_are_banded() {
 #[test]
 fn no_item_stands_where_a_monster_stands() {
     const APART: f64 = 32.0;
+    const TALL: f64 = 96.0;
     let textures = id_names();
     let mut items = 0_u32;
     for seed in 0..16 {
@@ -754,6 +755,10 @@ fn no_item_stands_where_a_monster_stands() {
         for item in origins(b"item_") {
             items += 1;
             for monster in &monsters {
+                // A monster on another floor, its box well above or below the item's.
+                if (item[2] - monster[2]).abs() >= TALL {
+                    continue;
+                }
                 let apart = (item[0] - monster[0]).hypot(item[1] - monster[1]);
                 assert!(apart >= APART, "seed {seed}: {item:?} by {monster:?}");
             }
