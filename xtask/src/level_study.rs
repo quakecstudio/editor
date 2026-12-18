@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::MapFile;
@@ -53,6 +54,8 @@ const HIGH: f64 = 0.9;
 const MID: f64 = 0.5;
 /// A share is reported in percent.
 const PERCENT: f64 = 100.0;
+/// How many seconds measuring a level takes before the run names it.
+const SLOW: f64 = 30.0;
 /// The least share of a column's monsters a class has to be reported.
 const LEAST_KIND: f64 = 0.02;
 
@@ -588,29 +591,31 @@ impl Column {
     fn of(source: &Source) -> Self {
         let game = source.game.unwrap_or(Game::Quake);
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let chunk = source.levels.len().div_ceil(threads).max(1);
+        // Each worker takes the next level left, so one large level holds up only its own.
+        let next = AtomicUsize::new(0);
+        let measure = || {
+            let mut done = Vec::new();
+            while let Some((name, bytes)) = source.levels.get(next.fetch_add(1, Ordering::Relaxed))
+            {
+                let began = std::time::Instant::now();
+                let level = Bsp::read_format(bytes, BspLoader::default(), game.format(), &[])
+                    .map_err(|e| println!("skip  {name}: {e}"))
+                    .ok()
+                    .map(|bsp| Level::of(&bsp, game));
+                let took = began.elapsed().as_secs_f64();
+                if took >= SLOW {
+                    println!("slow  {name}: {took:.0} s");
+                }
+                done.extend(level);
+            }
+            done
+        };
         let measured: Vec<Level> = std::thread::scope(|scope| {
             #[expect(
                 clippy::needless_collect,
                 reason = "every worker starts before the first is joined"
             )]
-            let workers: Vec<_> = source
-                .levels
-                .chunks(chunk)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        chunk
-                            .iter()
-                            .filter_map(|(name, bytes)| {
-                                Bsp::read_format(bytes, BspLoader::default(), game.format(), &[])
-                                    .map_err(|e| println!("skip  {name}: {e}"))
-                                    .ok()
-                                    .map(|bsp| Level::of(&bsp, game))
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(measure)).collect();
             workers
                 .into_iter()
                 .flat_map(|worker| worker.join().unwrap_or_default())
@@ -681,12 +686,22 @@ fn report(columns: &[Column]) -> String {
     let mut out = String::new();
     let heading: Vec<String> = columns
         .iter()
-        .map(|c| format!("{} ({}, {})", c.label, c.levels.len(), c.left_out))
+        .map(|c| {
+            let unmapped = c.levels.iter().filter(|l| l.layout.is_none()).count();
+            format!(
+                "{} ({}, {}, {unmapped})",
+                c.label,
+                c.levels.len(),
+                c.left_out
+            )
+        })
         .collect();
     out.push_str(
         "Each cell is the median over the column's single player levels, then the 10th to the \
          90th centile. A level with no monster on hard is left out: deathmatch levels, start \
-         maps and end maps. The column's name gives the levels measured, then those left out.\n",
+         maps and end maps. The column's name gives the levels measured, then those left out, then \
+         those measured whose search passed a million places and states, which have no rooms \
+         and passages.\n",
     );
     for (title, rows) in TABLES {
         _ = write!(

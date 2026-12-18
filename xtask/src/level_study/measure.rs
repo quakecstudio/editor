@@ -65,6 +65,10 @@ const STOREY_SHARE: f64 = 0.03;
 
 /// The most leaves whose view is counted in one level, spread evenly over those reached.
 const SIGHT_LEAVES: usize = 400;
+/// The most places and states the study's search of a level takes. The largest levels of the
+/// expansions pass the playability check's own bound only after hours; past this one a level
+/// has no rooms and passages measured, and the report counts it.
+const MOST_PLACES: usize = 1_000_000;
 /// The leaves one byte of a PVS row holds (BSP-6).
 const BYTE_BITS: usize = 8;
 
@@ -1204,7 +1208,9 @@ impl Level {
     pub(crate) fn of(bsp: &Bsp<'_>, game: Game) -> Self {
         let walls = Walls::of_bsp(bsp);
         let entities = Entities::of(bsp.entities(), game);
-        let ground = Ground::in_game(bsp, Moves::Player, game.inhibit(Skill::Normal.level())).ok();
+        let ground = Ground::in_game(bsp, Moves::Player, game.inhibit(Skill::Normal.level()))
+            .ok()
+            .map(|ground| ground.with_most_places(MOST_PLACES));
         let graph = ground
             .as_ref()
             .and_then(|ground| ground.graph(ground.spawns()));

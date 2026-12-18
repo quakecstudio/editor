@@ -2237,3 +2237,21 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
     }
     assert_eq!(on([180.0, 300.0, top + 270.0], fired), vec![2]);
 }
+
+// No spec statement: L-241, a search past the places it may take gives up, with no graph, and
+// a cap lower than MOST_PLACES holds
+#[test]
+fn a_search_past_its_cap_gives_up() {
+    let map = Room::default().map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let places = ground.reached(start).unwrap().len();
+    assert!(ground.graph(&[start]).is_some());
+    let ground = ground.with_most_places(places);
+    assert!(ground.reached(start).is_some());
+    let ground = ground.with_most_places(places - 1);
+    assert!(ground.reached(start).is_none());
+    assert!(ground.graph(&[start]).is_none());
+}
