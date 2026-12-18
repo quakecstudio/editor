@@ -21,8 +21,9 @@ use qs_map_gen::{Classes, Level, LockKind, Request, Roster, Size};
 
 use super::{FaceBudget, MAP_GENERATE, SEEDS_TRIED, checked_level, seed_at};
 
-/// Quake's budget of faces seen.
+/// Quake's budget of faces seen, and one no level is over, for the tests of traps alone.
 const QUAKE: FaceBudget = FaceBudget::of(BspFormat::Quake);
+const UNBOUNDED: FaceBudget = FaceBudget(usize::MAX);
 use crate::MapEditError;
 use crate::testing::{MapContext, TestGame, TestPlayed, TestProject, hexen2_level_bsp, level_bsp};
 use crate::{ClassInfo, GameFolders, MAP_ENTITY, MAP_ISSUES};
@@ -183,11 +184,17 @@ fn one_seed_of_two_sizes_makes_two_levels() {
 fn a_seed_is_drawn_when_none_is_given() {
     let (root, mut session) = project("drawn", &[], &["brick"]);
     let made = session.execute(MAP_GENERATE, json!({})).unwrap();
+    // The map is named for the seed drawn; its level may be a later seed's, when the drawn
+    // seed's level gives way (L-77, L-244).
     let seed = made["seed"].as_u64().unwrap();
-    assert_eq!(
-        made["path"],
-        json!(root.join("maps").join(format!("random_medium_{seed}.map")))
-    );
+    let path = made["path"].as_str().unwrap();
+    let named: u64 = path
+        .strip_prefix(root.join("maps").join("random_medium_").to_str().unwrap())
+        .and_then(|rest| rest.strip_suffix(".map"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((named..named + SEEDS_TRIED).contains(&seed), "{path}: {seed}");
     assert!(made["rooms"].as_array().unwrap().len() > 8);
     assert!(made["floors"].as_u64().unwrap() >= 2);
 }
@@ -415,7 +422,7 @@ fn without_key(mut level: Level) -> Level {
 #[test]
 fn a_level_with_no_trap_keeps_its_seed() {
     let seed = seed_with(LockKind::SilverKey);
-    let (made, _) = checked_level((seed, BspFormat::Quake, QUAKE), |at| Ok(level_of(at))).unwrap();
+    let (made, _) = checked_level((seed, BspFormat::Quake, UNBOUNDED), |at| Ok(level_of(at))).unwrap();
     assert_eq!(made, seed);
 }
 
@@ -424,7 +431,7 @@ fn a_level_with_no_trap_keeps_its_seed() {
 #[test]
 fn a_level_with_a_trap_gives_way_to_the_next_seed() {
     let seed = seed_with(LockKind::SilverKey);
-    let (made, _) = checked_level((seed, BspFormat::Quake, QUAKE), |at| {
+    let (made, _) = checked_level((seed, BspFormat::Quake, UNBOUNDED), |at| {
         Ok(if at == seed {
             without_key(level_of(at))
         } else {
@@ -441,7 +448,7 @@ fn a_level_with_a_trap_gives_way_to_the_next_seed() {
 fn no_level_is_made_when_every_seed_holds_a_trap() {
     let seed = seed_with(LockKind::SilverKey);
     let mut tried = 0;
-    let made = checked_level((seed, BspFormat::Quake, QUAKE), |_| {
+    let made = checked_level((seed, BspFormat::Quake, UNBOUNDED), |_| {
         tried += 1;
         Ok(without_key(level_of(seed)))
     });

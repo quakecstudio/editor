@@ -308,12 +308,18 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
 /// How many seeds, from the one asked for, are tried for a level the check finds no trap in.
 const SEEDS_TRIED: u64 = 8;
 
-/// The most faces a player of a generated level may see from a room's standing place or a
-/// passage's middle (`Bsp::faces_seen`), by the game whose maps are of a format: the 90th
+/// The most faces a player of a generated level may see from the 90th centile of its rooms'
+/// standing places and its passages' middles (`Bsp::faces_seen`), by the game whose maps are
+/// of a format: the 90th
 /// centile over each game's levels of the faces seen from their 90th centile leaf, id1's 1228
 /// and Hexen II's data1's 827 (`docs/level-study.md`, "90th centile leaf").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FaceBudget(usize);
+
+/// The centile of the faces seen from a level's places that its [`FaceBudget`] holds, and what
+/// a centile is out of.
+const CENTILE: usize = 90;
+const HUNDREDTHS: usize = 100;
 
 impl FaceBudget {
     /// The budget of the game whose maps are of the format `maps`.
@@ -343,12 +349,18 @@ impl FaceBudget {
         };
         let places = (level.rooms.iter().map(|room| room.stand))
             .chain(level.passages.iter().map(|passage| passage.bend));
-        let most = places
+        let mut seen: Vec<usize> = places
             .filter_map(|place| bsp.point_in_leaf(place.map(single)))
             .filter_map(|leaf| bsp.faces_seen(leaf).ok())
-            .max()
+            .collect();
+        seen.sort_unstable();
+        // The 90th centile, as the study measures it.
+        let at = seen
+            .len()
+            .saturating_mul(CENTILE)
+            .checked_div(HUNDREDTHS)
             .unwrap_or(0);
-        most <= self.0
+        seen.get(at).is_none_or(|&faces| faces <= self.0)
     }
 }
 
