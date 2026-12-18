@@ -311,7 +311,7 @@ struct MoreParams {
     png_path: String,
 }
 
-// No spec statement: L-235: each parameter a command only reads is marked in its schema at
+// No spec statement: L-224: each parameter a command only reads is marked in its schema at
 // every depth, and read back from the schema; a parameter not named is not; a name the
 // command does not take is a registration error
 #[test]

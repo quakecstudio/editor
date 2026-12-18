@@ -357,6 +357,27 @@ fn a_bare_project_is_read_in_the_dialect_its_sources_use() {
     assert_eq!(exit, Exit::Success, "{out}{err}");
 }
 
+// No spec statement: L-230: with --project, run takes a relative path in the parameters from
+// the project, as mcp does, though the tests run in another folder
+#[test]
+fn run_reads_a_relative_path_from_the_project() {
+    let dir = project("run-relative", &ProjectSpec::default());
+    let (exit, _, err) = cli(&[
+        "run",
+        "sprite.inspect",
+        r#"{"path":"defs.qc"}"#,
+        "--project",
+        text(&dir),
+    ]);
+    assert_eq!(exit, Exit::Failure);
+    // The project's own defs.qc was read, and is no sprite.
+    assert!(
+        err.contains("defs.qc is not a sprite (no IDSP id)"),
+        "{err}"
+    );
+    assert!(err.contains(text(&dir)), "{err}");
+}
+
 #[test]
 fn run_runs_any_command_and_prints_its_json() {
     let dir = project("run", &ProjectSpec::default());

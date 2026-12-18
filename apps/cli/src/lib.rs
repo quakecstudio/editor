@@ -48,6 +48,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use qs_commands::{CommandError, Registry, Session};
 use qs_mcp::{Connected, Server, ServerSettings};
+use qs_paths::arguments::absolute_paths;
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
     BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Installs,
@@ -667,18 +668,22 @@ impl Request {
                 project,
                 ..
             } => {
+                let mut params = params.clone();
                 if let Some(project) = project {
                     open(project)?;
+                    // A relative path is the project's, as `mcp` takes one, wherever the
+                    // command is run from.
+                    let root = project_dir(&project.path).map_err(Stopped::Write)?;
+                    absolute_paths(&mut params, &root);
                 }
-                let output =
-                    session
-                        .execute(command, params.clone())
-                        .map_err(|error| match error {
-                            CommandError::Unknown { id } if is_window_command(id.as_str()) => {
-                                Stopped::WindowCommand(id.as_str().to_owned())
-                            }
-                            other => Stopped::Command(other),
-                        })?;
+                let output = session
+                    .execute(command, params)
+                    .map_err(|error| match error {
+                        CommandError::Unknown { id } if is_window_command(id.as_str()) => {
+                            Stopped::WindowCommand(id.as_str().to_owned())
+                        }
+                        other => Stopped::Command(other),
+                    })?;
                 print_json(out, &output)?;
                 Ok(Exit::Success)
             }

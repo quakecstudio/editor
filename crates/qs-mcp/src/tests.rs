@@ -324,7 +324,7 @@ fn rooted_server(root: &Path, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Server
     .unwrap()
 }
 
-// No spec statement: L-235: texture.import and model.import read their sources where they
+// No spec statement: L-224: texture.import and model.import read their sources where they
 // are, so a file under a read root is enough, and what they write still lies under a write
 // root; a tool's written path outside the write roots is still refused
 #[test]
