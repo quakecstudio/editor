@@ -275,13 +275,15 @@ fn a_project_wad_is_named_from_the_project() {
             .all(|texture| texture.origin != TextureOrigin::Missing),
         "{listed:?}"
     );
-    // A WAD outside the project is named as it was given.
+    // A WAD outside the project is named as it was given, its separators forward slashes on
+    // every system.
     let outside = std::env::temp_dir().join("qs-elsewhere.wad");
     added
         .execute(MAP_ADD_WAD, json!({ "path": outside }))
         .unwrap();
+    let given = outside.to_string_lossy().replace('\\', "/");
     assert!(
-        wad_key(&added).ends_with(&format!(";{}", outside.to_string_lossy())),
+        wad_key(&added).ends_with(&format!(";{given}")),
         "{}",
         wad_key(&added)
     );
