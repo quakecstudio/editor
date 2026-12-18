@@ -4155,6 +4155,7 @@ dependencies = [
 name = "qs-tests"
 version = "2026.12.1"
 dependencies = [
+ "image",
  "jsonschema",
  "qc-builtins",
  "qc-codegen",
@@ -4178,6 +4179,7 @@ dependencies = [
  "qs-map-gen",
  "qs-map-light",
  "qs-map-vis",
+ "qs-mdl",
  "qs-pak",
  "qs-paths",
  "qs-render",

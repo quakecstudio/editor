@@ -158,7 +158,7 @@ impl BoxSize {
     ) -> Self {
         let [min, max] = match placement {
             Placement::Live => [min, max],
-            Placement::Static => [[0.0; 3]; 2],
+            Placement::Static => [[0.0; _]; _],
         };
         let [dx, dy, dz] = shift.unwrap_or_default().map(f64::from);
         let moved = |corner: [f32; 3]| {

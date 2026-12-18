@@ -27,4 +27,5 @@ mod scenario_numbers;
 mod shape_stairs;
 mod spec_coverage;
 mod spec_vectors;
+mod sprites;
 mod water_escape;

@@ -19,6 +19,7 @@ use qs_map::{Entity, MapFile};
 use qs_map_edit::solid::{ASIDE, BoxSize, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
 
+use crate::entity_classes::placement_of;
 use crate::{GameMode, GameOptions};
 
 /// The players a deathmatch map is checked for when deathmatch is not the game chosen: four
@@ -325,7 +326,7 @@ impl ClassBoxes {
             classes
                 .into_iter()
                 .filter_map(|class| {
-                    let placement = crate::entity_classes::placement_of(class);
+                    let placement = placement_of(class);
                     let size = BoxSize::of_class(class.size?, class.shift, placement);
                     Some((class.name.clone(), size))
                 })

@@ -29,9 +29,9 @@ use crate::play_from_here::map;
 use crate::shape_stairs::{FRAME, progs};
 
 /// A workbench and a preview whose game folder is not there, so no game starts.
-struct Context {
-    workbench: Workbench<FsLoader>,
-    preview: Preview,
+pub(crate) struct Context {
+    pub(crate) workbench: Workbench<FsLoader>,
+    pub(crate) preview: Preview,
 }
 
 impl qs_commands::Preconditions for Context {
