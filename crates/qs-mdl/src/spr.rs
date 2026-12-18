@@ -4,12 +4,16 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadSpriteModel, Mod_LoadSpriteFrame, Mod_LoadSpriteGroup
 
-//! Sprites: id's `.spr` files, read as `Mod_LoadSpriteModel` reads them (SPR-1, SPR-2).
+//! Sprites: id's `.spr` files, read as `Mod_LoadSpriteModel` reads them (SPR-1, SPR-2), and
+//! written as id's sprgen writes them (SPR-3).
 
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod tests;
+mod write;
+
+pub use write::SprWriteError;
 
 use core::fmt;
 

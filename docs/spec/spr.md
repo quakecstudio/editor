@@ -162,3 +162,42 @@ the result lists each frame entry as its extents and a group as its intervals.
 build and `qs-mdl` loaded the three sprites in LibreQuake's `lite` `id1` (the
 `librequake-lite` test asset, extracted with `qs-vfs`: `progs/s_bubble.spr`,
 `s_explod.spr` and `s_light.spr`) with identical headers, bounds, extents and pixels.
+
+## SPR-3 Writing a sprite
+
+**Source:** id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73,
+`qutils/SPRGEN/SPRGEN.C`, `WriteSprite` and `WriteFrame`. `crates/qs-mdl/src/spr/write.rs` writes sprites for `sprite.import`.
+
+### Behaviour
+
+- **SPR-3.1** A sprite made from its frames has the header id's sprgen `WriteSprite` gives it:
+  `width` and `height` are the largest of every frame's, the frames of groups among them, and the
+  bounding radius is `sqrt((width >> 1)^2 + (height >> 1)^2)`, a double stored in a float. The
+  beam length is 0. The sync type is written as a 32-bit integer.
+
+  sprgen at the pinned commit writes the sync with `LittleFloat (sprite.synctype)`, which stores
+  `ST_RAND` as the bits of 1.0. `Mod_LoadSpriteModel` reads it with `LittleLong`, and id's
+  shipped `s_bubble.spr`, `s_explod.spr` and `s_light.spr` in the same directory hold the integer
+  1. So the writer follows the loader and the shipped files.
+- **SPR-3.2** The header is followed by each frame entry in order: its 32-bit frame type, then
+  one frame as in SPR-2.2, or for a group its 32-bit frame count, one float interval per frame
+  and the frames as in SPR-2.5. `numframes` is the count of entries.
+- **SPR-3.3** A group made from frames and the time each one shows has type `SPR_GROUP`. Each
+  interval is the time its frame ends: the running sum of the times, added in a float as
+  sprgen's `totinterval` adds them.
+- **SPR-3.4** The writer refuses a sprite that id's loader would refuse or read otherwise, when
+  any one of these holds:
+  - a frame's pixels are not its width times its height, or its size is negative (SPR-2.4);
+  - a group has no frame (SPR-2.7), or not one interval to a frame;
+  - an interval, or a frame's time, is not greater than 0, NaN included (SPR-2.6);
+  - a group's frame type is `SPR_SINGLE`, which reads as one frame (SPR-2.1);
+  - there are more entries than a 32-bit count holds.
+- **SPR-3.5** A sprite written and read again is the same sprite: its header, its frames, its
+  groups and their intervals.
+
+### Test vectors
+
+| Input | Result | Statements |
+| --- | --- | --- |
+| Frames of 2 by 2 and 16 by 2, and a group of one 2 by 16 frame | Header 16 by 16, radius 11.313708, as id's `s_bubble.spr` holds for 16 by 16 | SPR-3.1 |
+| A group of frames shown 0.1, 0.2 and 0.1 seconds | Intervals 0.1, 0.3 and 0.4, each a float sum | SPR-3.3 |
