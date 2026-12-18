@@ -64,8 +64,10 @@ pub(crate) struct Coat<'a> {
     pub(crate) bottom: &'a Surface,
     /// The upright faces.
     pub(crate) sides: &'a Surface,
-    /// The faces that slope.
-    pub(crate) slopes: &'a Surface,
+    /// The faces that slope and look up.
+    pub(crate) rising: &'a Surface,
+    /// The faces that slope and look down.
+    pub(crate) falling: &'a Surface,
 }
 
 impl<'a> Coat<'a> {
@@ -75,18 +77,21 @@ impl<'a> Coat<'a> {
             top: surface,
             bottom: surface,
             sides: surface,
-            slopes: surface,
+            rising: surface,
+            falling: surface,
         }
     }
 
     /// The coat of a space in the rock, whose faces paint what is left around it: its bottom
-    /// is the floor, its top the ceiling.
+    /// is the floor, its top the ceiling. A face that slopes up, over a stair or under a vault,
+    /// is ceiling too, and one that slopes down, a ramp, is floor.
     pub(crate) const fn space(floor: &'a Surface, ceiling: &'a Surface, wall: &'a Surface) -> Self {
         Self {
             top: ceiling,
             bottom: floor,
             sides: wall,
-            slopes: wall,
+            rising: ceiling,
+            falling: floor,
         }
     }
 
@@ -97,6 +102,16 @@ impl<'a> Coat<'a> {
     /// The [`BrushError`] of corners that span no volume.
     pub(crate) fn hull(&self, corners: &[Point]) -> Result<Brush, BrushError> {
         let mut brush = Brush::convex_hull(corners, self.sides)?;
+        self.paint(&mut brush)?;
+        Ok(brush)
+    }
+
+    /// Paints each face of `brush` with the coat, by the way the face looks.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be set again.
+    pub(crate) fn paint(&self, brush: &mut Brush) -> Result<(), BrushError> {
         for face in &mut brush.faces {
             let Some(plane) = face.plane() else { continue };
             let [_, _, up] = plane.normal;
@@ -104,15 +119,17 @@ impl<'a> Coat<'a> {
                 self.top
             } else if up < -LEVEL {
                 self.bottom
-            } else if up.abs() > SLOPING {
-                self.slopes
+            } else if up > SLOPING {
+                self.rising
+            } else if up < -SLOPING {
+                self.falling
             } else {
                 self.sides
             };
             let points = *face.points();
             face.set(points, &surface.texture, surface.texdef)?;
         }
-        Ok(brush)
+        Ok(())
     }
 
     /// The box from `min` to `max`, painted with the coat.

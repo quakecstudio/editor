@@ -147,9 +147,15 @@ impl Room<'_> {
                 built.solids.push(brush);
             }
         }
+        // The wall under the upper doorway is its sill, walked over into the tower: floor on top.
+        let sill = Coat {
+            top: &paints.floor,
+            ..Coat::all(&paints.wall)
+        };
         for z in [[floor, high], [high + DOOR_OPEN, top]] {
-            for (segment, brush) in ring.ring(RING_THICK, z, &paints.wall)? {
+            for (segment, mut brush) in ring.ring(RING_THICK, z, &paints.wall)? {
                 if opening(segment, upper) {
+                    sill.paint(&mut brush)?;
                     built.solids.push(brush);
                 }
             }

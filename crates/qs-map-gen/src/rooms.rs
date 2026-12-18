@@ -1021,10 +1021,7 @@ impl<'a> Room<'a> {
                 corners.push(self.at(self.turned_offset(along, over), z));
             }
         }
-        let space = Coat {
-            slopes: &paints.ceiling,
-            ..Coat::space(&paints.floor, &paints.ceiling, &paints.wall)
-        };
+        let space = Coat::space(&paints.floor, &paints.ceiling, &paints.wall);
         mass.carve(&space.hull(&corners)?)?;
         let mut built = Built::default();
         self.pilasters(paints, [floor, top - VAULT_CUT], &mut built)?;

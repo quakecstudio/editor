@@ -605,6 +605,94 @@ fn a_towers_head_is_over_its_upper_doorway() {
     assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
 }
 
+// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
+// every face of the tower that looks up below its top is floor, none of it wall
+#[test]
+fn a_towers_sill_is_floor_on_top() {
+    let plan = layout::RoomPlan {
+        middle: [0.0, 0.0],
+        shape: RoomShape::Tower,
+        floor: 0.0,
+        half: [192.0, 192.0],
+        height: layout::STOREY + 192.0,
+        turned: Side::North,
+        depth: 0,
+        role: mission::Role::Way,
+        tower: Some(layout::Tower {
+            foot: Side::South,
+            rise: layout::STOREY,
+        }),
+    };
+    let wall = theme::surface("wall");
+    let floor = theme::surface("floor");
+    let paints = theme::Paints::named(
+        wall.clone(),
+        floor.clone(),
+        theme::surface("ceiling"),
+        theme::surface("trim"),
+        wall.clone(),
+        None,
+        None,
+    );
+    let mut mass = mass::Mass::of_blocks(
+        &[mass::Bounds {
+            min: [-384.0, -384.0, -64.0],
+            max: [384.0, 384.0, 640.0],
+        }],
+        &wall,
+    )
+    .unwrap();
+    let built = rooms::Room::new(&plan, rooms::Part::Way)
+        .build(&mut mass, &paints)
+        .unwrap();
+    let mut tops = 0;
+    for brush in &built.solids {
+        for face in &brush.faces {
+            let up = face.plane().unwrap().normal[2];
+            let height = face.points()[0][2];
+            if up > 0.8 && height < plan.height {
+                tops += 1;
+                assert_ne!(face.texture(), wall.texture.as_slice(), "a top at {height}");
+            }
+        }
+    }
+    assert!(tops > 0);
+}
+
+// No spec statement: L-244, a space's faces that slope up, the ceiling over a stair, paint the
+// rock with its ceiling, and those that slope down, a ramp, with its floor
+#[test]
+fn a_sloping_ceiling_is_ceiling_and_a_ramp_floor() {
+    let wall = theme::surface("wall");
+    let floor = theme::surface("floor");
+    let ceiling = theme::surface("ceiling");
+    let space = mass::Coat::space(&floor, &ceiling, &wall)
+        .hull(&[
+            [0.0, 0.0, -64.0],
+            [0.0, 64.0, -64.0],
+            [0.0, 0.0, 64.0],
+            [0.0, 64.0, 64.0],
+            [64.0, 0.0, 0.0],
+            [64.0, 64.0, 0.0],
+            [64.0, 0.0, 128.0],
+            [64.0, 64.0, 128.0],
+        ])
+        .unwrap();
+    let mut seen = [0, 0];
+    for face in &space.faces {
+        let up = face.plane().unwrap().normal[2];
+        if up > 0.3 && up < 0.8 {
+            assert_eq!(face.texture(), ceiling.texture.as_slice());
+            seen[0] += 1;
+        }
+        if up < -0.3 && up > -0.8 {
+            assert_eq!(face.texture(), floor.texture.as_slice());
+            seen[1] += 1;
+        }
+    }
+    assert_eq!(seen, [1, 1]);
+}
+
 // No spec statement: L-74, every monster faces a way set by the level, not the default east;
 // the world names a music track of id's, 2 to 11, which the server sends as the CD track; and
 // no light is brighter than a room's main light
