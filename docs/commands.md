@@ -9462,7 +9462,7 @@ Parameters:
     },
     "skin_size": {
       "default": null,
-      "description": "The skin's width and height for a mesh with texture coordinates and no PNG; 128 by\n128 when not given. A mesh without them has a skin of the size its layout needs.",
+      "description": "The skin's width and height for a mesh with texture coordinates and no PNG; 128 by\n128 when not given. The width is a multiple of 4 from 4 to 1024 and the height from 1\nto 480 (MDL-9.3). A mesh without texture coordinates has a skin of the size its layout\nneeds.",
       "items": {
         "format": "int32",
         "type": "integer"

@@ -1215,7 +1215,9 @@ pub(crate) struct ImportParams {
     #[serde(default)]
     pub png_path: Option<PathBuf>,
     /// The skin's width and height for a mesh with texture coordinates and no PNG; 128 by
-    /// 128 when not given. A mesh without them has a skin of the size its layout needs.
+    /// 128 when not given. The width is a multiple of 4 from 4 to 1024 and the height from 1
+    /// to 480 (MDL-9.3). A mesh without texture coordinates has a skin of the size its layout
+    /// needs.
     #[serde(default)]
     pub skin_size: Option<[i32; 2]>,
     /// The colour of the palette the skin is filled with when no PNG is given; 8 when not
