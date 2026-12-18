@@ -7304,3 +7304,123 @@ groups:
     verify:
     - 'cargo nextest run -p qs-map-edit -p qs-map-gen'
     - 'The regression tests run in cargo xtask ci'
+  - key: L-241
+    title: Measure the levels of id's games, the expansions, Ritual and Tremor for the level generator
+    labels:
+    - repo
+    - area:map
+    - type:feature
+    size: M
+    reqs:
+    - MAP-19
+    - MAP-37
+    - GOAL-5
+    depends: []
+    summary: |
+      Justin, 2026-12-17, asked what Zothique's article on making Ritual (Slipseer thread 615) and Tremor teach the level generator, then to "analyze all of the existing maps we have access from the paid game experiences and take inspiration from those too", and to "add ritual and tremor as well". The generator's numbers are guesses today: `MOST_MONSTERS` 5 in crates/qs-map-gen/src/populate.rs, room halves of 192 to 256 (`HALVES`, layout.rs), light moods of 0.8 to 1.0 (`MOODS`, lib.rs), no skill flags on any monster, and every passage straight. Ritual's article gives design rules: about 900 world polygons as the most quake.exe draws before "greyflash", sightlines broken by walls and S-shaped corridors, small spaces, fewer monsters of more strength, fewer monsters on Easy and Normal with the same items, and "Communicate instead of decorate!". Tremor's notes (ModDB, 2026-08-02) set WinQuake's limits raised by about 50%, opaque water, and polygon counts kept low against greyflash. A study replaces each guess with a measure and checks the rules against the levels themselves.
+
+      Premises, each checked on 2026-12-17:
+      - The installs in ~/Games hold these levels, counted from the pak directories with a script: quake-enhanced-gog id1 68, hipnotic 18, rogue 17, dopa 13, mg1 25, mg3 22, ctf 10; hexen2-gog data1 42, portals 17. The id1 pak of the rerelease holds 23 `.map` files under `maps/vault/` (`jrbase5`, `jre1m5`, `tim14`, `ammech2`, and others), each with an `orig/` version.
+      - Ritual 0.96 is `ritual_v0_96.zip` on Quaddicted, sha256 ad4ca40bf42aab0fc69226ca4d8fad0cc84ba5f8b0372717346300dd1be89b94. Sock wrote on Doomworld (2025-01-21): "The map source files and all the wad files are included in the pak as well."
+      - Tremor's main file is `tremor.zip` on Quaddicted, sha256 222f416c9be651a7c944356270f62ddf269cc66c2d06e978b603fea1557cc4a3, with 34 BSPs under `tremor/maps/` and no sources.
+      - The readmes of Ritual and Tremor have not been read yet. Their terms decide each entry's `use`.
+      - qs-bsp reads the entity lump (`Bsp::entities`) and each leaf's PVS (`Bsp::leaf_pvs`). The playability check builds the graph of places a player reaches on any compiled map (`Ground::graph`) and finds routes (`Ground::path`).
+      - scripts/measure-textures.py already measures every BSP in a pak and keeps only aggregates, which crates/qs-map-gen/src/theme/tests.rs holds as `MEASURED`. The study keeps to that rule: no game data is committed.
+    deliverable:
+    - 'corpus/manifest.toml: packs `ritual-0.96` and `tremor-1.04`, each fetched by URL and sha256, its readme as evidence with its own sha256, and its `license`, `use` and `notes` quoting the readme''s terms, as the other packs are'
+    - 'xtask/src/level_study.rs: `cargo xtask level-study <pak or game dir>... [--packs <id>,...] [--write]` reads every level (box models `maps/b_*` left out) with qs-bsp and the playability graph, and prints per pack the median and the 10th and 90th centiles of each measure: wall area by direction (axis-aligned, at 45 degrees, at other angles); the narrow runs of the player graph, with their widths, lengths and turns of 30 degrees or more; floor heights and floor to ceiling heights; the faces in the PVS of each leaf a player reaches; loops, dead ends, the route from start to exit against all places reached, and places seen before they are reached; monsters per level and per skill (`spawnflags` 256, 512, 1024), their mix and the share in ambush, items and health per monster, secrets, keys, doors, plats and buttons; lights by brightness and the share with a `style`. For `.map` sources it also prints brush face angles and corridor widths'
+    - 'docs/level-study.md: the report for every pack in ~/Games and the corpus packs above, beside 200 seeds of the generator; which of Ritual''s and Tremor''s rules the numbers bear out; and a list of the architecture that recurs, each with the packs it comes from and its numbers. Aggregates only: no coordinate, entity or name from a level'
+    acceptance:
+    - '`cargo xtask corpus verify` passes and `cargo xtask pack-corpus ritual-0.96 tremor-1.04` reads every map of both'
+    - 'A test for each measure on a small map built by qs-map-gen''s kit, with its answer known'
+    - 'docs/level-study.md has a column for each of id1, hipnotic, rogue, dopa, mg1, mg3, Hexen II, Portal of Praevus, Ritual, Tremor and the generator, and its motif list'
+    - 'No file the PR adds holds a level''s geometry or entities, checked by reading the diff'
+    verify:
+    - 'cargo nextest run -p xtask -E ''test(level_study)'''
+    - 'cargo xtask level-study ~/Games/quake-enhanced-gog ~/Games/hexen2-gog --packs ritual-0.96,tremor-1.04 --write, its run recorded in the PR'
+  - key: L-242
+    title: Generate passages that bend and run on the diagonal
+    labels:
+    - L4-bridges
+    - area:map
+    - type:feature
+    size: M
+    reqs:
+    - PRIN-6
+    - MAP-3
+    - MAP-16
+    depends:
+    - L-74
+    summary: |
+      Justin, 2026-12-17: "how do we incorporate more unique architectures and not straight passageways? can we do diagonals and more interesting things too?". Every passage the generator makes is one straight box from the middle of one room's wall to the middle of the wall across from it (`Passage::of`, crates/qs-map-gen/src/passage.rs). So doorways line up into long sightlines, which Ritual's article breaks with walls and S-shaped corridors so that quake.exe draws fewer polygons.
+
+      Premises, each checked on 2026-12-17 by reading the code:
+      - The rock (mass.rs) takes out any convex brush (`Mass::carve`), and `Coat::hull` and `Coat::prism` build one from any corners. A face at 45 degrees with whole corners meets the grid's planes at whole points, so the rule of mass.rs ("faces level, upright or at half a right angle") keeps every corner on the grid, as MAP-3.3 needs (qbsp reads points with `atoi`). The eight-sided chamber already has such walls.
+      - Rooms are in cells 768 wide. Ordinary rooms have halves of 192 to 256 (`HALVES`, `WIDE_HALVES`), so a passage between two is 256 to 384 long; between great rooms it is 64.
+      - A diagonal sidestep `d` across gives a corridor `d / sqrt 2` wide: 160 gives 113, about today's 112 (`HALF_WIDTH` 56).
+      - `Side` has the four sides only, and a link joins cells side by side (`Cell::beside`).
+      Not yet checked: whether the subtraction of a 45-degree segment and the prism that fills its joint leave a piece too thin to be a brush. The first step is a spike of that.
+    deliverable:
+    - 'crates/qs-map-gen/src/passage.rs: a passage as a run of convex segments, each taken out of the rock in turn, in one of the forms `Straight`, `Jog` (out at 45 degrees to one side and back to the centre line) and `Elbow`; stairs on a straight segment; the passage''s light at its bend'
+    - 'crates/qs-map-gen/src/layout.rs: the form of each link drawn from the seed, with the least length of each form in `fit_passages`; `Side` with the four diagonals, a diagonal link between cells that touch at a corner, and the rock around it from `Passage::shell`'
+    - 'crates/qs-map-gen/src/rooms.rs: a doorway in a cut corner of the rooms that have one'
+    - 'crates/qs-map-gen/README.md and docs/agent-reference/maps.md: the passage forms and diagonal links'
+    acceptance:
+    - 'A test for each form and for a diagonal link: every corner on whole units, every face level, upright or at 45 degrees, every brush valid'
+    - 'random_levels and no_trap pass for every seed they run, with each form and a diagonal link among the levels, and the bots'' graph routes through a jog, an elbow and a diagonal, checked by tests'
+    - 'docs/level-study.md (L-241, once landed) gives the generator''s share of passages that turn and of 45-degree walls, before and after'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-tests'
+  - key: L-243
+    title: Generate doorways off the middle of a wall, corridor cells, stair towers and new room shapes
+    labels:
+    - L4-bridges
+    - area:map
+    - type:feature
+    size: L
+    reqs:
+    - PRIN-6
+    - MAP-3
+    - MAP-16
+    depends:
+    - L-242
+    summary: |
+      Justin, 2026-12-17, the second part of "more unique architectures". After L-242 the passages bend, but each doorway still stands at the middle of its wall, and each cell holds a room. Rooms know a doorway only by its `Side` (`Plan::doors_of`, `Plan::unframed`, `Plan::open_sides` and the room parts in crates/qs-map-gen/src/rooms/parts.rs). qs-map's shapes (crates/qs-map/src/shapes.rs: cylinders, arches, curves whose corners stay on the grid at every size, MAP-10.9, and spiral stairs, MAP-10.11) are used by the editor and not by the generator: `rg 'shapes::' crates/qs-map-gen` finds nothing. Placed as solid brushes inside a space already taken out of the rock, and never used to carve, they keep every corner on the grid. Each use of `doors_of`, `unframed` and `open_sides` is listed with `rg` in the PR before the change.
+    deliverable:
+    - 'crates/qs-map-gen/src/layout.rs and rooms.rs: a doorway as a side and an offset along that wall, with frames, bays and braziers placed around each offset; `Elbow` passages between doorways that are not opposite'
+    - 'crates/qs-map-gen/src/rooms.rs: new room shapes for cells that hold architecture instead of a room: a corridor turning a corner with a cut corner, a round stair tower (`Shape::SpiralStairs` in a `Shape::Cylinder`) for a climb of one or two storeys, and a low run of arches; and a hall turned 45 degrees and a long hall with cut corners, chosen from the list in docs/level-study.md'
+    - 'crates/qs-map-gen/src/rooms/parts.rs: round columns and arches among the parts, within `ROOM_BUDGET`'
+    - 'crates/qs-map-gen/README.md and docs/agent-reference/maps.md: the new shapes'
+    acceptance:
+    - 'A test for each new shape and for a doorway off the middle: every corner on whole units and every brush valid'
+    - 'random_levels and no_trap pass for every seed they run, with each new shape among the levels, and the bots climb a stair tower, checked by tests'
+    - 'The editor''s 2D view of three seeds before and after, in the PR'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-tests'
+  - key: L-244
+    title: Set the level generator's sizes, monsters, skills and lights from the level study
+    labels:
+    - L4-bridges
+    - area:map
+    - type:feature
+    size: M
+    reqs:
+    - MAP-37
+    - MAP-16
+    depends:
+    - L-241
+    - L-240
+    summary: |
+      Justin, 2026-12-17: take inspiration from the levels of the games we own, Ritual and Tremor. L-241 measures them. This issue sets the generator's constants from those measures, each constant citing the measure it came from, as `MEASURED` does for textures. Today, checked on 2026-12-17: no monster the generator places has `spawnflags` 256, 512 or 1024 (`rg` in lib.rs and populate.rs); a room holds up to `MOST_MONSTERS` 5, one more every two rooms; lights are scaled by `MOODS` 0.8 to 1.0 and none has a `style`; and nothing counts the polygons a player sees. Ritual's article keeps items the same on every skill and removes or weakens monsters on Easy and Normal; the study says whether id's levels do the same. L-240 changes what `map.generate` places in a project that defines no monsters, so this issue follows it.
+    deliverable:
+    - 'crates/qs-map-gen/src/layout.rs: room sizes, heights and storeys from the study'
+    - 'crates/qs-map-gen/src/populate.rs and lib.rs: monsters per room and per level, their mix by depth, the share in ambush, items per monster, and each monster''s skill flags, from the study'
+    - 'crates/qs-map-gen/src/lib.rs and rooms.rs: light brightness, dark rooms and lights with a `style` from id''s `lightstyle` table in world.qc, quoted at qcc/v101qc, in the shares the study found'
+    - 'crates/qs-map-gen/src/score.rs: loops, teasers and dead ends scored toward id''s medians, and a face budget for each game from the study, a seed over it giving way to the next'
+    acceptance:
+    - 'Each changed constant cites its measure in docs/level-study.md'
+    - 'The generator''s column in docs/level-study.md lies within id1''s 10th to 90th centiles for monsters per level, the skill split, turns, loops and faces seen, or the PR says which do not and why'
+    - 'random_levels and no_trap pass at Easy, Normal and Hard for every seed they run, checked by tests'
+    verify:
+    - 'cargo nextest run -p qs-map-gen -p qs-tests'
+    - 'cargo xtask level-study run on the generator''s seeds, recorded in the PR'
