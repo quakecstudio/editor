@@ -150,7 +150,21 @@ impl Source {
     /// Takes the file `name` of `bytes`: a level or a map source, kept by its name so a later
     /// one replaces it, or a pak read in turn.
     fn take(&mut self, name: &str, bytes: Vec<u8>) {
-        let key = name.rsplit(':').next().unwrap_or(name).to_lowercase();
+        // A level's key is its path from `maps/` on, the same for a pak's entry, a loose file
+        // and an archive's member, so a later copy of a level replaces an earlier one.
+        let inner = name
+            .rsplit(':')
+            .next()
+            .unwrap_or(name)
+            .replace('\\', "/")
+            .to_lowercase();
+        let key = match inner.rfind("/maps/") {
+            Some(at) => inner
+                .get(at.saturating_add(1)..)
+                .unwrap_or(&inner)
+                .to_owned(),
+            None => inner,
+        };
         match Found::of(&key) {
             Found::Level => put(&mut self.levels, key, bytes),
             Found::Map => put(&mut self.maps, key, bytes),

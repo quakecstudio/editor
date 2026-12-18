@@ -43,6 +43,18 @@ fn a_level_in_a_pak_is_taken_by_its_own_name() {
     );
 }
 
+// No spec statement: L-241, a level is keyed from its maps folder on, so a loose copy or an
+// archive member replaces a pak's level of the same name
+#[test]
+fn a_loose_level_replaces_the_paks() {
+    let mut source = Source::new("id1", Game::Quake);
+    source.take("/games/id1/pak0.pak:maps/e1m1.bsp", vec![1]);
+    source.take("/games/id1/maps/e1m1.bsp", vec![2]);
+    source.take("tremor/maps/e1m1.bsp", vec![3]);
+    source.take("/games/somemaps/e1m2.bsp", vec![4]);
+    assert_eq!(source.levels, vec![("maps/e1m1.bsp".to_owned(), vec![3])]);
+}
+
 // No spec statement: L-241, a file that is not a pak is passed over
 #[test]
 fn a_file_that_is_not_a_pak_is_skipped() {

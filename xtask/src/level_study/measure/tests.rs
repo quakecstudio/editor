@@ -99,24 +99,45 @@ fn passage(from: [f64; 2], to: [f64; 2]) -> Air {
     ([x[0], y[0], 0.0], [x[1], y[1], PASSAGE_HIGH])
 }
 
-/// The level of `air`, with a player start at `start` and a light in each room's middle,
-/// compiled with its visibility.
-fn level(air: &[Air], start: [f64; 2]) -> Vec<u8> {
+/// A test level: its air, its start and the entities listed before the start.
+struct Plan {
+    /// The boxes of air, hollowed from the rock.
+    air: Vec<Air>,
+    /// Where the `info_player_start` stands on the floor's plane, if the level has one.
+    start: Option<[f64; 2]>,
+    /// Entities listed in the lump before the start.
+    first: Vec<Entity>,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self {
+            air: Vec::new(),
+            start: Some([-512.0, 0.0]),
+            first: Vec::new(),
+        }
+    }
+}
+
+/// The level of `plan`, with a light in each room's middle, compiled with its visibility.
+fn built(plan: Plan) -> Vec<u8> {
     let mut world = Entity::new();
     world.set(b"classname", b"worldspawn").unwrap();
-    world.items.extend(hollow(air).into_iter().map(Item::Brush));
+    world
+        .items
+        .extend(hollow(&plan.air).into_iter().map(Item::Brush));
     let mut file = MapFile::new();
     file.push_entity(world);
-    let mut point = |class: &[u8], [x, y]: [f64; 2], z: f64| {
-        let mut entity = Entity::new();
-        entity.set(b"classname", class).unwrap();
-        entity
-            .set(b"origin", format!("{x} {y} {z}").as_bytes())
-            .unwrap();
+    for entity in plan.first {
         file.push_entity(entity);
+    }
+    let mut point = |class: &[u8], [x, y]: [f64; 2], z: f64| {
+        file.push_entity(point_entity(class, [x, y, z]));
     };
-    point(b"info_player_start", start, 24.0);
-    for (lo, hi) in air {
+    if let Some(start) = plan.start {
+        point(b"info_player_start", start, 24.0);
+    }
+    for (lo, hi) in &plan.air {
         if hi[2] >= ROOM_HIGH {
             point(
                 b"light",
@@ -135,6 +156,34 @@ fn level(air: &[Air], start: [f64; 2]) -> Vec<u8> {
         .unwrap()
 }
 
+/// An entity of `class` at `origin`.
+fn point_entity(class: &[u8], [x, y, z]: [f64; 3]) -> Entity {
+    let mut entity = Entity::new();
+    entity.set(b"classname", class).unwrap();
+    entity
+        .set(b"origin", format!("{x} {y} {z}").as_bytes())
+        .unwrap();
+    entity
+}
+
+/// The level of `air` with its start at `start`.
+fn level(air: &[Air], start: [f64; 2]) -> Vec<u8> {
+    built(Plan {
+        air: air.to_vec(),
+        start: Some(start),
+        ..Plan::default()
+    })
+}
+
+/// The air of [`two_rooms`].
+fn two_rooms_air() -> Vec<Air> {
+    vec![
+        room([-768.0, -256.0], [-256.0, 256.0]),
+        passage([-256.0, 0.0], [256.0, 0.0]),
+        room([256.0, -256.0], [768.0, 256.0]),
+    ]
+}
+
 /// What the study measures of `bsp`.
 fn measured(bsp: &[u8]) -> Level {
     Level::of(&Bsp::read(bsp, BspLoader::default()).unwrap(), Game::Quake)
@@ -142,14 +191,7 @@ fn measured(bsp: &[u8]) -> Level {
 
 /// Two rooms 512 square, 512 apart, joined by a straight passage 112 wide.
 fn two_rooms() -> Vec<u8> {
-    level(
-        &[
-            room([-768.0, -256.0], [-256.0, 256.0]),
-            passage([-256.0, 0.0], [256.0, 0.0]),
-            room([256.0, -256.0], [768.0, 256.0]),
-        ],
-        [-512.0, 0.0],
-    )
+    level(&two_rooms_air(), [-512.0, 0.0])
 }
 
 // No spec statement: L-241, a face is a wall along the axes, at 45 degrees or at another
@@ -276,6 +318,7 @@ fn entities_count_on_each_skill() {
 { "classname" "monster_shambler" "spawnflags" "1024" }
 { "classname" "monster_knight" "spawnflags" "1" }
 { "classname" "monster_zombie" "spawnflags" "2048" }
+{ "classname" "monster_zombie" "spawnflags" "1" }
 { "classname" "item_health" }
 { "classname" "weapon_nailgun" }
 { "classname" "item_shells" "spawnflags" "512" }
@@ -292,7 +335,8 @@ fn entities_count_on_each_skill() {
 "#;
     let found = Entities::of(lump, Game::Quake).unwrap();
     // 256 is not on easy, 512 not on normal and 1024 not on hard; 2048 inhibits only in
-    // deathmatch, so the zombie counts on every skill.
+    // deathmatch, so the zombie counts on every skill. The crucified zombie (spawnflags 1)
+    // hangs on a wall and counts nowhere, not even as an ambusher.
     assert_eq!(found.monsters.easy, 5.0);
     assert_eq!(found.monsters.normal, 5.0);
     assert_eq!(found.monsters.hard, 5.0);
@@ -499,4 +543,59 @@ fn a_level_with_no_visibility_has_no_sight() {
     let level = measured(&compiled.bsp);
     assert!(level.sight.is_none());
     assert!(!level.single_player());
+}
+
+// No spec statement: L-241, the rooms are those the single player start reaches: an arena only
+// a deathmatch spawn listed before it stands in is left out, and the route starts from it
+#[test]
+fn the_layout_is_measured_from_the_single_player_start() {
+    let mut air = two_rooms_air();
+    air.push(room([-256.0, 1024.0], [256.0, 1536.0]));
+    let arena = built(Plan {
+        air,
+        first: vec![point_entity(b"info_player_deathmatch", [0.0, 1280.0, 24.0])],
+        ..Plan::default()
+    });
+    let layout = measured(&arena).layout.unwrap();
+    assert_eq!(layout.rooms, 2.0);
+    assert_eq!(layout.passages, 1.0);
+}
+
+// No spec statement: L-241, an exit in a passage is in the first room a player walking out of
+// it comes to, so the route to it is measured
+#[test]
+fn an_exit_in_a_passage_is_in_the_room_beyond() {
+    let mut exit = Entity::new();
+    exit.set(b"classname", b"trigger_changelevel").unwrap();
+    exit.set(b"map", b"e1m2").unwrap();
+    let trigger = Surface {
+        texture: b"trigger".to_vec(),
+        ..rock()
+    };
+    exit.items.push(Item::Brush(
+        Brush::cuboid([200.0, -48.0, 0.0], [248.0, 48.0, 96.0], &trigger).unwrap(),
+    ));
+    let level = built(Plan {
+        air: two_rooms_air(),
+        first: vec![exit],
+        ..Plan::default()
+    });
+    let layout = measured(&level).layout.unwrap();
+    // Both rooms are on the way: the start's and the exit's.
+    assert_eq!(layout.main_route, Some(1.0));
+    let without = measured(&two_rooms()).layout.unwrap();
+    assert_eq!(without.main_route, None);
+}
+
+// No spec statement: L-241, a level with no start has no graph, and so neither rooms nor faces
+// in view
+#[test]
+fn a_level_with_no_start_has_no_layout_or_sight() {
+    let level = measured(&built(Plan {
+        air: two_rooms_air(),
+        start: None,
+        ..Plan::default()
+    }));
+    assert!(level.layout.is_none());
+    assert!(level.sight.is_none());
 }

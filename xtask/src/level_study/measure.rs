@@ -75,6 +75,8 @@ const BYTE_BITS: usize = 8;
 /// The `spawnflags` bit of a monster that waits until it sees the player (`SPAWNFLAG_AMBUSH`,
 /// ai.qc and Hexen II's).
 const AMBUSH: i64 = 1;
+/// `SPAWN_CRUCIFIED`, the zombie's flag for one that hangs on a wall (zombie.qc).
+const CRUCIFIED: i64 = 1;
 /// A light's brightness when its `light` key is missing (light's `DEFAULTLIGHTLEVEL`).
 const DEFAULT_LIGHT: f64 = 300.0;
 /// The `light` brightness below which a light is dim.
@@ -101,6 +103,18 @@ impl Game {
                 play: Hexen2Play::Single(PlayerClass::PALADIN),
                 skill,
             },
+        }
+    }
+
+    /// Whether an entity of `class` with spawnflags `bits` is a crucified zombie: Quake's
+    /// `monster_zombie` with `SPAWN_CRUCIFIED`, which calls `zombie_cruc1` and never
+    /// `walkmonster_start`, so `total_monsters` never counts it (id-Software/quake-rerelease-qc
+    /// at 634eefab09a77eb7b5f5ca7078ba3d8784a91142, `quakec/monsters/zombie.qc` and
+    /// `quakec/monsters.qc`). Hexen II has no such entity.
+    fn crucified(self, class: &str, bits: i64) -> bool {
+        match self {
+            Self::Quake => class == "monster_zombie" && bits & CRUCIFIED != 0,
+            Self::Hexen2 => false,
         }
     }
 
@@ -621,7 +635,7 @@ pub(crate) fn centile(values: &mut [f64], share: f64) -> Option<f64> {
 
 impl Layout {
     /// The layout of `bsp` from its graph; with it, each leaf a place of the graph stands in.
-    pub(crate) fn of(bsp: &Bsp<'_>, ground: &Ground<'_>, graph: &Graph) -> (Self, Vec<usize>) {
+    pub(crate) fn of(bsp: &Bsp<'_>, start: [f32; 3], graph: &Graph) -> (Self, Vec<usize>) {
         let lattice = Lattice::of(graph);
         let count = lattice.points.len();
         let clearance = lattice.clearances();
@@ -654,7 +668,7 @@ impl Layout {
         }
         let layout = Self::of_parts(
             bsp,
-            ground,
+            start,
             (&lattice, &clearance),
             &parts,
             &mut joined,
@@ -679,7 +693,7 @@ impl Layout {
     )]
     fn of_parts(
         bsp: &Bsp<'_>,
-        ground: &Ground<'_>,
+        start: [f32; 3],
         (lattice, clearance): (&Lattice, &[f64]),
         parts: &HashMap<usize, Part>,
         joined: &mut Joined,
@@ -742,6 +756,14 @@ impl Layout {
             }
         };
 
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); lattice.points.len()];
+        for &(from, to) in moves {
+            if let Some(list) = next.get_mut(from) {
+                list.push(to);
+            }
+        }
+        // The room of the place nearest `point`; from a passage or a small space, the first
+        // room a player walking out of it comes to.
         let room_at = |point: [f32; 3], joined: &mut Joined| -> Option<usize> {
             let nearest = lattice
                 .points
@@ -757,9 +779,21 @@ impl Layout {
                     d(a.1).total_cmp(&d(b.1))
                 })
                 .map(|(n, _)| n)?;
-            room_of.get(&joined.root(nearest)).copied()
+            let mut seen: HashSet<usize> = HashSet::from([nearest]);
+            let mut queue = VecDeque::from([nearest]);
+            while let Some(place) = queue.pop_front() {
+                if let Some(&room) = room_of.get(&joined.root(place)) {
+                    return Some(room);
+                }
+                for &to in next.get(place).into_iter().flatten() {
+                    if seen.insert(to) {
+                        queue.push_back(to);
+                    }
+                }
+            }
+            None
         };
-        let start = ground.spawns().first().and_then(|&at| room_at(at, joined));
+        let start = room_at(start, joined);
         let distances = start.map(|start| Self::distances(&neighbours, start));
         let main_route = match (exit_point(bsp), &distances) {
             (Some(exit), Some(distances)) => room_at(exit, joined)
@@ -1010,6 +1044,18 @@ fn line_spread(points: &[[f64; 2]]) -> (f64, f64) {
     (spread(along) + PACE, spread(across))
 }
 
+/// Where the first `info_player_start` of `bsp` stands: the single player start.
+fn start_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
+    let map = MapFile::parse(bsp.entities()).ok()?;
+    let start = map
+        .entities
+        .iter()
+        .find(|entity| entity.classname() == Some(b"info_player_start"))?;
+    let text = std::str::from_utf8(start.value(b"origin")?).ok()?;
+    let mut parts = text.split_whitespace().map(|part| part.parse::<f32>().ok());
+    Some([parts.next()??, parts.next()??, parts.next()??])
+}
+
 /// The middle of the first `trigger_changelevel`'s model in `bsp`.
 fn exit_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
     let map = MapFile::parse(bsp.entities()).ok()?;
@@ -1134,6 +1180,10 @@ impl Entities {
                     styled += 1.0;
                 }
             }
+            // The engine spawns a crucified zombie, but it hangs on a wall and is no monster.
+            if game.crucified(&class, bits) {
+                continue;
+            }
             for skill in Skill::ALL {
                 if game.inhibit(skill.level()).inhibits(single(flags)) {
                     continue;
@@ -1211,34 +1261,29 @@ impl Level {
         let ground = Ground::in_game(bsp, Moves::Player, game.inhibit(Skill::Normal.level()))
             .ok()
             .map(|ground| ground.with_most_places(MOST_PLACES));
+        let start = ground
+            .as_ref()
+            .and_then(|ground| start_point(bsp).or_else(|| ground.spawns().first().copied()));
         let graph = ground
             .as_ref()
-            .and_then(|ground| ground.graph(ground.spawns()));
-        let (layout, leaves) = match (&ground, &graph) {
-            (Some(ground), Some(graph)) if !graph.is_empty() => {
-                let (layout, leaves) = Layout::of(bsp, ground, graph);
-                (Some(layout), leaves)
+            .zip(start)
+            .and_then(|(ground, start)| ground.graph(&[start]));
+        // A level whose graph was not made has neither: what a player sees is measured only
+        // from where a player goes.
+        let (layout, sight) = match (start, &graph) {
+            (Some(start), Some(graph)) if !graph.is_empty() => {
+                let (layout, leaves) = Layout::of(bsp, start, graph);
+                (Some(layout), Sight::of(bsp, &leaves))
             }
-            _ => (None, empty_leaves(bsp)),
+            _ => (None, None),
         };
         Self {
             walls,
-            sight: Sight::of(bsp, &leaves),
+            sight,
             layout,
             entities,
         }
     }
-}
-
-/// Every leaf of `bsp` that is not solid, the PVS's leaves, for a level with no graph.
-fn empty_leaves(bsp: &Bsp<'_>) -> Vec<usize> {
-    bsp.leafs
-        .iter()
-        .enumerate()
-        .skip(1)
-        .filter(|(_, leaf)| leaf.contents != BSP_CONTENTS_SOLID)
-        .map(|(n, _)| n)
-        .collect()
 }
 
 #[cfg(test)]
