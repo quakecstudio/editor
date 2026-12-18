@@ -47,8 +47,9 @@ this is a named pipe named after that directory. `--connect <socket>` names anot
 - The app must be open first, or the server stops with `no QuakeC Studio answers on <socket>`.
 - The project the window has open is a root, as the server's own project is: it is read, and
   written unless `--read-only`. So the server may start in any folder.
-- The window's own commands (`view.*`, `editor.*`, `settings.*` and `help.*`) change no file,
-  so they run with no write root.
+- The window's own commands (`view.*`, `editor.*` and `help.*`) change only the window and its
+  layout, so they run with no write root. `settings.set` and `settings.reset` write the user's
+  settings file, so they need a write root, as any tool that writes does.
 - `--connect` and `--game` do not go together, since the app plays its own game.
 
 ```bash

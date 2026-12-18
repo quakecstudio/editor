@@ -68,9 +68,11 @@ const MAP_COMMANDS: &str = "map.";
 const PROJECT_INFO: &str = "project.info";
 /// The workbench's command that names the open map's file.
 const INSPECT_MAP: &str = "map.list_entities";
-/// The kinds of the app window's own commands, which change the window and no file: they run
-/// over `--connect` with no write root (L-236).
-const WINDOW_KINDS: [&str; 4] = ["view.", "editor.", "settings.", "help."];
+/// The kinds of the app window's own commands, which change the window and its layout and no
+/// file of the project or the user's: they run over `--connect` with no write root (L-236).
+/// `settings.` is not among them, as `settings.set` and `settings.reset` write the user's
+/// settings file.
+const WINDOW_KINDS: [&str; 3] = ["view.", "editor.", "help."];
 /// The map editor's command that writes a backup of the open map.
 const MAP_BACKUP: &str = "map.backup";
 /// The workbench's command that opens a map in place of the open one.
@@ -159,6 +161,9 @@ pub struct ServerSettings {
     pub read: Vec<PathBuf>,
     /// The directories a tool may write under; each may be read too.
     pub write: Vec<PathBuf>,
+    /// Whether the session's open project may be written as well as read: over `--connect`,
+    /// the project the app has open (L-236).
+    pub project_use: ProjectUse,
     /// The server's name, for `serverInfo`.
     pub name: String,
     /// The server's version.
@@ -188,6 +193,16 @@ impl std::fmt::Display for McpError {
 }
 
 impl std::error::Error for McpError {}
+
+/// What a tool may do in the session's open project, which is a root as `--read` and
+/// `--write` directories are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectUse {
+    /// Read and written: the server was started without `--read-only`.
+    Written,
+    /// Only read: `--read-only`.
+    Read,
+}
 
 /// What a path a tool names is checked for: the roots it must lie under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -662,14 +677,10 @@ impl ServerSettings {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
         // The session's open project is a root as the started one is (L-236): read, and
-        // written unless the server is read only. Over `--connect` it is the app's.
+        // written unless `--read-only`. Over `--connect` it is the app's.
         let project = lexical(project);
-        let started_writable = settings
-            .write
-            .iter()
-            .any(|root| lies_under(&settings.project, root));
         let mut write_roots: Vec<&Path> = settings.write.iter().map(PathBuf::as_path).collect();
-        if started_writable {
+        if settings.project_use == ProjectUse::Written {
             write_roots.push(&project);
         }
         if writes && !write_roots.iter().any(|root| lies_under(&project, root)) {

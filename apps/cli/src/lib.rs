@@ -47,7 +47,7 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use qs_commands::{CommandError, Registry, Session};
-use qs_mcp::{Connected, Server, ServerSettings};
+use qs_mcp::{Connected, ProjectUse, Server, ServerSettings};
 use qs_paths::arguments::absolute_paths;
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
@@ -278,7 +278,7 @@ struct McpRequest {
     project: Open,
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
-    read_only: bool,
+    project_use: ProjectUse,
     session: McpSession,
 }
 
@@ -814,13 +814,14 @@ impl McpRequest {
         let mut read = vec![project.clone()];
         read.extend(mcp.read.iter().cloned());
         let mut write = mcp.write.clone();
-        if !mcp.read_only {
+        if mcp.project_use == ProjectUse::Written {
             write.push(project.clone());
         }
         let settings = ServerSettings {
             project: project.clone(),
             read,
             write,
+            project_use: mcp.project_use,
             name: "quakec-ide".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         };
@@ -1070,7 +1071,11 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             project: open(project),
             read,
             write,
-            read_only,
+            project_use: if read_only {
+                ProjectUse::Read
+            } else {
+                ProjectUse::Written
+            },
             session: match connect {
                 Some(socket) => McpSession::App { socket },
                 None => McpSession::Own { game },

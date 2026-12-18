@@ -165,7 +165,7 @@ fn each_command_line_is_read() {
             project: open("p", None),
             read: vec![PathBuf::from("/r")],
             write: vec![PathBuf::from("/w")],
-            read_only: true,
+            project_use: qs_mcp::ProjectUse::Read,
             session: super::McpSession::Own { game: None },
         })
     );

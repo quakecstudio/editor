@@ -18,7 +18,7 @@ use qs_workbench::{
 };
 use serde_json::{Value, json};
 
-use super::{Access, Connected, Server, ServerSettings};
+use super::{Access, Connected, ProjectUse, Server, ServerSettings};
 
 /// A fresh project on disk for test `name`: a `progs.src` and a `world.qc` of `world`.
 fn project(name: &str, world: &str) -> PathBuf {
@@ -43,6 +43,11 @@ fn server(root: &Path, read_only: bool) -> Server {
             Vec::new()
         } else {
             vec![root.to_path_buf()]
+        },
+        project_use: if read_only {
+            ProjectUse::Read
+        } else {
+            ProjectUse::Written
         },
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
@@ -171,6 +176,7 @@ fn a_relative_path_follows_the_project_the_session_opens() {
         project: root.clone(),
         read: vec![root.clone(), other.clone()],
         write: vec![root, other.clone()],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -292,6 +298,7 @@ fn rooted_server(root: &Path, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Server
         project: root.to_path_buf(),
         read,
         write,
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -496,6 +503,7 @@ fn a_session_that_fails_is_reported() {
         project: PathBuf::from("/nowhere"),
         read: Vec::new(),
         write: Vec::new(),
+        project_use: ProjectUse::Read,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -547,6 +555,7 @@ fn a_connected_server_runs_in_the_apps_session() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -650,6 +659,11 @@ fn map_server_on(root: PathBuf, map: PathBuf, read_only: bool) -> (Server, PathB
             Vec::new()
         } else {
             vec![root.clone()]
+        },
+        project_use: if read_only {
+            ProjectUse::Read
+        } else {
+            ProjectUse::Written
         },
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
@@ -1092,6 +1106,7 @@ fn a_map_outside_the_write_roots_is_not_written() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1156,6 +1171,7 @@ fn a_connected_refusal_names_the_tool_called() {
         project: root.clone(),
         read: vec![root.clone()],
         write: vec![root],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1285,6 +1301,7 @@ fn a_relative_path_is_the_apps_open_project() {
         project: started.clone(),
         read: vec![started.clone()],
         write: vec![started],
+        project_use: ProjectUse::Written,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1339,6 +1356,7 @@ fn the_windows_commands_need_no_write_root() {
         project: PathBuf::from("/projects/started"),
         read: vec![PathBuf::from("/projects/started")],
         write: Vec::new(),
+        project_use: ProjectUse::Read,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
@@ -1347,7 +1365,7 @@ fn the_windows_commands_need_no_write_root() {
         access: Access::Write,
         reads: Vec::new(),
     };
-    for id in ["view.map_top", "help.about", "editor.goto", "settings.set"] {
+    for id in ["view.map_top", "help.about", "editor.goto"] {
         assert!(
             settings
                 .check_roots(&project, &tool(id), &json!({}))
@@ -1355,13 +1373,31 @@ fn the_windows_commands_need_no_write_root() {
             "{id}"
         );
     }
-    let saved = settings.check_roots(
-        &project,
+    // The settings commands write the user's settings file, so they are not the window's.
+    for id in ["settings.set", "settings.reset", "file.save"] {
+        let refused = settings.check_roots(
+            &project,
+            &tool(id),
+            &json!({ "path": "/projects/theirs/a.qc" }),
+        );
+        assert!(
+            matches!(refused, Err(super::ToolError::ReadOnly { .. })),
+            "{id}: {refused:?}"
+        );
+    }
+    // With `--read-only`, the app's project is only read, though a `--write` root holds the
+    // folder the server started in.
+    let read_only = ServerSettings {
+        write: vec![PathBuf::from("/projects/started")],
+        ..settings
+    };
+    let saved = read_only.check_roots(
+        &PathBuf::from("/elsewhere/theirs"),
         &tool("file.save"),
-        &json!({ "path": "/projects/theirs/a.qc" }),
+        &json!({ "path": "/elsewhere/theirs/a.qc" }),
     );
     assert!(
-        matches!(saved, Err(super::ToolError::ReadOnly { .. })),
+        matches!(saved, Err(super::ToolError::OutsideRoots { .. })),
         "{saved:?}"
     );
 }
