@@ -11,6 +11,12 @@ quakec-ide mcp [<project>] [--dialect <vanilla|fteqcc>] [--read <dir>]... [--wri
 
 The server opens the project, which is the current directory when none is named. It then reads one
 JSON-RPC message per line from stdin and answers each on stdout. It writes nothing else to stdout.
+A line that is not JSON is answered with JSON-RPC's parse error, code -32700 and `id` null, and
+the next line is read as usual.
+
+When stdin ends, the server stops. Before it stops, it keeps the open map's unsaved edits, if it
+has any. It writes them to a backup in `autosave/` beside the map, as `map.backup` does, and says
+where on stderr. `map.restore_backup` puts them back.
 
 The server runs headless, so an agent that plays a map to look at it opens nothing on the person's
 screen:

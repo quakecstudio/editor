@@ -69,7 +69,7 @@ fn exchange(server: Server, messages: &[Value]) -> BTreeMap<String, Value> {
         input.push_str(&message.to_string());
         input.push('\n');
     }
-    let output = server.serve_bytes(input.into_bytes()).unwrap();
+    let output = server.serve_bytes(input.into_bytes()).unwrap().output;
     String::from_utf8(output)
         .unwrap()
         .lines()
@@ -632,6 +632,17 @@ fn map_server(name: &str, read_only: bool) -> (Server, PathBuf) {
     std::fs::create_dir_all(root.join("maps")).unwrap();
     let map = root.join("maps/room.map");
     std::fs::write(&map, "{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
+    map_server_on(root, map, read_only)
+}
+
+/// A server over the project that holds the map at `map`, in `maps/`, as it is on disk.
+fn map_server_over(map: &Path) -> (Server, PathBuf) {
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    map_server_on(root, map.to_path_buf(), false)
+}
+
+/// A server over the project at `root`, with the map at `map`.
+fn map_server_on(root: PathBuf, map: PathBuf, read_only: bool) -> (Server, PathBuf) {
     let settings = ServerSettings {
         project: root.clone(),
         read: vec![root.clone()],
@@ -1300,4 +1311,92 @@ fn a_relative_path_is_the_apps_open_project() {
         "{refused}"
     );
     assert_eq!(app.join().unwrap(), json!([]));
+}
+
+// No spec statement: L-235, JSON-RPC 2.0 section 5.1: a line that is not JSON is answered with
+// the parse error, -32700, its id null, and the next request is answered as usual
+#[test]
+fn a_line_that_is_not_json_is_a_parse_error() {
+    let root = project("parse-error", WORLD);
+    let [init, initialized] = opening("2025-11-25");
+    let mut input = String::new();
+    for message in [init, initialized] {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    input.push_str("this is not json\n");
+    input.push_str(&call(1, "project.info", &json!({})).to_string());
+    input.push('\n');
+    let served = server(&root, false)
+        .serve_bytes(input.into_bytes())
+        .unwrap();
+    let answers: Vec<Value> = String::from_utf8(served.output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let parse_error = answers
+        .iter()
+        .find(|answer| answer["id"].is_null())
+        .unwrap();
+    assert_eq!(parse_error["error"]["code"], -32700);
+    assert_eq!(parse_error["error"]["message"], "Parse error");
+    assert_eq!(parse_error["jsonrpc"], "2.0");
+    let next = answers.iter().find(|answer| answer["id"] == 1).unwrap();
+    assert_eq!(next["result"]["isError"], false, "{next}");
+    assert_eq!(served.kept, None);
+}
+
+// No spec statement: L-238: map edits left unsaved when the client closes stdin are kept in a
+// backup beside the map, which map.restore_backup reads back; a map with none unsaved gets none
+#[test]
+fn unsaved_map_edits_are_kept_when_the_client_goes() {
+    let (server, map) = map_server("keep-unsaved", false);
+    let [init, initialized] = opening("2025-11-25");
+    let messages = [
+        init,
+        initialized,
+        call(1, "map.open", &json!({ "path": map })),
+        call(
+            2,
+            "map.set_key",
+            &json!({ "entity": 0, "key": "message", "value": "left unsaved" }),
+        ),
+    ];
+    let mut input = String::new();
+    for message in &messages {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    let served = server.serve_bytes(input.into_bytes()).unwrap();
+    let kept = served.kept.unwrap();
+    assert_eq!(
+        kept.parent().unwrap(),
+        map.parent().unwrap().join("autosave")
+    );
+    assert!(
+        !std::fs::read_to_string(&map)
+            .unwrap()
+            .contains("left unsaved")
+    );
+    let (again, _) = map_server_over(&map);
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        again,
+        &[
+            init,
+            initialized,
+            call(1, "map.open", &json!({ "path": map })),
+            call(2, "map.restore_backup", &json!({ "path": kept })),
+            call(3, "map.save", &json!({})),
+        ],
+    );
+    for id in ["1", "2", "3"] {
+        assert_eq!(answers[id]["result"]["isError"], false, "{}", answers[id]);
+    }
+    assert!(
+        std::fs::read_to_string(&map)
+            .unwrap()
+            .contains("left unsaved")
+    );
 }

@@ -442,7 +442,7 @@ impl Launch {
             };
         }
         if let Request::Mcp(mcp) = &request {
-            return match mcp.serve(self, loader, config, input, out) {
+            return match mcp.serve(self, loader, config, input, out, err) {
                 Ok(()) => Exit::Success,
                 Err(error) => {
                     writeln!(err, "quakec-ide: {error}").unwrap_or(());
@@ -802,6 +802,7 @@ impl McpRequest {
         config: Config,
         input: McpInput,
         out: &mut impl Write,
+        err: &mut impl Write,
     ) -> Result<(), Stopped> {
         let mcp = self;
         let project = std::path::absolute(&mcp.project.path)
@@ -848,13 +849,25 @@ impl McpRequest {
             }
         }
         .map_err(Stopped::Mcp)?;
-        match input {
-            McpInput::Stdio => server.serve_stdio().map_err(Stopped::Mcp),
+        let kept = match input {
+            McpInput::Stdio => server.serve_stdio().map_err(Stopped::Mcp)?,
             McpInput::Bytes(bytes) => {
-                let answers = server.serve_bytes(bytes).map_err(Stopped::Mcp)?;
-                out.write_all(&answers).map_err(Stopped::Write)
+                let served = server.serve_bytes(bytes).map_err(Stopped::Mcp)?;
+                out.write_all(&served.output).map_err(Stopped::Write)?;
+                served.kept
             }
+        };
+        // L-238: the map's edits the client left unsaved are kept, and the modder told where.
+        if let Some(backup) = kept {
+            writeln!(
+                err,
+                "quakec-ide: the map's unsaved edits are kept in {}; map.restore_backup puts \
+                 them back",
+                backup.display()
+            )
+            .map_err(Stopped::Write)?;
         }
+        Ok(())
     }
 }
 

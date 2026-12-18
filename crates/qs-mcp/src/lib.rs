@@ -43,7 +43,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::runtime::{self, Runtime};
 use tokio::sync::oneshot;
 
@@ -68,6 +68,8 @@ const MAP_COMMANDS: &str = "map.";
 const PROJECT_INFO: &str = "project.info";
 /// The workbench's command that names the open map's file.
 const INSPECT_MAP: &str = "map.list_entities";
+/// The map editor's command that writes a backup of the open map.
+const MAP_BACKUP: &str = "map.backup";
 /// The workbench's command that opens a map in place of the open one.
 const OPEN_MAP: &str = "map.open";
 /// The workbench's command that makes a map and opens it in place of the open one.
@@ -293,6 +295,16 @@ pub trait Commands {
             .ok()?;
         info.get("root").and_then(Value::as_str).map(PathBuf::from)
     }
+
+    /// Writes the open map's unsaved edits, if it has any, to a backup beside it, as
+    /// `map.backup` does (L-238): the backup's file. `None` with no map open, no edit unsaved,
+    /// or a backup that could not be written.
+    fn keep_unsaved(&mut self) -> Option<PathBuf> {
+        let kept = self
+            .run(MAP_BACKUP, serde_json::json!({ "when": "unsaved" }))
+            .ok()?;
+        kept.get("path").and_then(Value::as_str).map(PathBuf::from)
+    }
 }
 
 impl<C: Preconditions + 'static> Commands for Session<C> {
@@ -335,13 +347,26 @@ impl Commands for Connected {
             .map_err(ToolError::Connection)?
             .map_err(ToolError::Remote)
     }
+
+    /// Nothing: the app keeps its open map, and its own backups of it.
+    fn keep_unsaved(&mut self) -> Option<PathBuf> {
+        None
+    }
 }
 
-/// One call for the session's thread: a command, its arguments, and where to send the result.
-struct Job {
-    tool: Tool,
-    arguments: Value,
-    reply: oneshot::Sender<CallToolResult>,
+/// One job for the session's thread.
+enum Job {
+    /// A tool's call: its command, its arguments, and where to send the result.
+    Call {
+        tool: Tool,
+        arguments: Value,
+        reply: oneshot::Sender<CallToolResult>,
+    },
+    /// The client has gone: keep the map's unsaved edits, then stop. The reply is the backup
+    /// written, if any.
+    Stop {
+        reply: oneshot::Sender<Option<PathBuf>>,
+    },
 }
 
 /// The MCP server: rmcp's handler over a command session on a thread of its own.
@@ -403,12 +428,24 @@ impl Server {
                 return;
             }
             while let Ok(job) = inbox.recv() {
-                let result = match shared.call(&mut session, &job.tool, job.arguments) {
-                    Ok(output) => tool_result(output),
-                    Err(why) => tool_error(&why.to_string()),
-                };
-                // A client that went away no longer waits for the result.
-                let _sent = job.reply.send(result);
+                match job {
+                    Job::Call {
+                        tool,
+                        arguments,
+                        reply,
+                    } => {
+                        let result = match shared.call(&mut session, &tool, arguments) {
+                            Ok(output) => tool_result(output),
+                            Err(why) => tool_error(&why.to_string()),
+                        };
+                        // A client that went away no longer waits for the result.
+                        let _sent = reply.send(result);
+                    }
+                    Job::Stop { reply } => {
+                        let _sent = reply.send(session.keep_unsaved());
+                        return;
+                    }
+                }
             }
         });
         let offered: Vec<(Tool, McpTool)> = listed
@@ -434,54 +471,74 @@ impl Server {
         self.tools.iter().map(|(tool, _)| &*tool.id).collect()
     }
 
-    /// Serves on stdin and stdout until stdin ends, on a runtime of its own.
+    /// Serves on stdin and stdout until stdin ends, on a runtime of its own: the backup of
+    /// the map's unsaved edits it wrote on stopping, if any (L-238).
     ///
     /// # Errors
     ///
     /// [`McpError::Io`] when the runtime or the transport fails.
-    pub fn serve_stdio(self) -> Result<(), McpError> {
+    pub fn serve_stdio(self) -> Result<Option<PathBuf>, McpError> {
         runtime()?.block_on(async move {
             let (read, write) = rmcp::transport::stdio();
             self.run(read, write).await
         })
     }
 
-    /// The service on `read` and `write`, until the client closes `read`.
-    async fn run<R, W>(self, read: R, write: W) -> Result<(), McpError>
+    /// The service on `read` and `write`, until the client closes `read`; then the map's
+    /// unsaved edits are kept in a backup, whose file it answers.
+    ///
+    /// Each line of `read` that is not JSON is answered on `write` with JSON-RPC's parse
+    /// error, its `id` null, and goes no further; rmcp's transport would pass over it with
+    /// no answer (L-235).
+    async fn run<R, W>(self, read: R, write: W) -> Result<Option<PathBuf>, McpError>
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
         let failed = |error: String| McpError::Io(std::io::Error::other(error));
+        let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
+        let (from_server, to_server) = tokio::io::split(ours);
+        let (lines, outgoing) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let requests = tokio::spawn(pass_requests(read, to_server, lines.clone()));
+        let answers = tokio::spawn(pass_answers(from_server, lines));
+        let writing = tokio::spawn(write_lines(outgoing, write));
+        let stopping = self.clone();
         let running = self
-            .serve((read, write))
+            .serve(tokio::io::split(theirs))
             .await
             .map_err(|error| failed(error.to_string()))?;
         running
             .waiting()
             .await
             .map_err(|error| failed(error.to_string()))?;
-        Ok(())
+        let joined = |error: tokio::task::JoinError| failed(error.to_string());
+        requests.await.map_err(joined)?.map_err(McpError::Io)?;
+        answers.await.map_err(joined)?.map_err(McpError::Io)?;
+        writing.await.map_err(joined)?.map_err(McpError::Io)?;
+        Ok(stopping.stop().await)
+    }
+
+    /// Tells the session the client has gone: it keeps the map's unsaved edits and stops. The
+    /// backup written, if any.
+    async fn stop(&self) -> Option<PathBuf> {
+        let (reply, answer) = oneshot::channel();
+        self.jobs.send(Job::Stop { reply }).ok()?;
+        answer.await.ok().flatten()
     }
 
     /// Serves the messages of `input`, one per line, and answers what the server wrote back,
-    /// once `input` has ended and every call has been answered: for tests and scripts.
+    /// once `input` has ended and every call has been answered, with the backup it wrote on
+    /// stopping: for tests and scripts.
     ///
     /// # Errors
     ///
     /// As [`Server::serve_stdio`].
-    pub fn serve_bytes(self, input: Vec<u8>) -> Result<Vec<u8>, McpError> {
+    pub fn serve_bytes(self, input: Vec<u8>) -> Result<Served, McpError> {
         runtime()?.block_on(async move {
             let (client, server) = tokio::io::duplex(DUPLEX_BUFFER);
             let (server_read, server_write) = tokio::io::split(server);
             let (mut client_read, mut client_write) = tokio::io::split(client);
-            let serving = tokio::spawn(async move {
-                let running = self.serve((server_read, server_write)).await;
-                if let Ok(running) = running {
-                    // The service ends when the client's side closes.
-                    let _ended = running.waiting().await;
-                }
-            });
+            let serving = tokio::spawn(self.run(server_read, server_write));
             client_write.write_all(&input).await.map_err(McpError::Io)?;
             client_write.shutdown().await.map_err(McpError::Io)?;
             let mut output = Vec::new();
@@ -489,12 +546,90 @@ impl Server {
                 .read_to_end(&mut output)
                 .await
                 .map_err(McpError::Io)?;
-            serving
+            let kept = serving
                 .await
-                .map_err(|error| McpError::Io(std::io::Error::other(error.to_string())))?;
-            Ok(output)
+                .map_err(|error| McpError::Io(std::io::Error::other(error.to_string())))??;
+            Ok(Served { output, kept })
         })
     }
+}
+
+/// What [`Server::serve_bytes`] answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Served {
+    /// What the server wrote, one message to a line.
+    pub output: Vec<u8>,
+    /// The backup of the map's unsaved edits written on stopping, if any.
+    pub kept: Option<PathBuf>,
+}
+
+/// JSON-RPC 2.0's answer to a message that is not JSON (section 5.1, "-32700 Parse error
+/// Invalid JSON was received by the server"), as its example writes it, `id` null.
+const PARSE_ERROR_LINE: &[u8] =
+    br#"{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"},"id":null}"#;
+
+/// The byte order mark rmcp's transport takes off a line before it reads it.
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// Passes each line of `read` to rmcp on `to_server`, but answers one that is not JSON with
+/// [`PARSE_ERROR_LINE`] on `lines`; closes `to_server` when `read` ends.
+async fn pass_requests<R, W>(
+    read: R,
+    mut to_server: W,
+    lines: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) -> std::io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut read = BufReader::new(read);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if read.read_until(b'\n', &mut line).await? == 0 {
+            break;
+        }
+        let text = line.strip_prefix(UTF8_BOM).unwrap_or(&line);
+        let blank = text.iter().all(u8::is_ascii_whitespace);
+        if blank || serde_json::from_slice::<Value>(text).is_ok() {
+            to_server.write_all(&line).await?;
+        } else {
+            // The writer is gone only once the server has stopped, when nothing is owed.
+            let _sent = lines.send(PARSE_ERROR_LINE.to_vec());
+        }
+    }
+    to_server.shutdown().await
+}
+
+/// Passes each line rmcp writes on `from_server` to `lines`, until rmcp stops.
+async fn pass_answers<R: AsyncRead + Unpin>(
+    from_server: R,
+    lines: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+) -> std::io::Result<()> {
+    let mut read = BufReader::new(from_server);
+    loop {
+        let mut line = Vec::new();
+        if read.read_until(b'\n', &mut line).await? == 0 {
+            return Ok(());
+        }
+        let _sent = lines.send(line);
+    }
+}
+
+/// Writes each of `lines` to `write`, a parse error with a newline after it, until every
+/// sender has gone.
+async fn write_lines<W: AsyncWrite + Unpin>(
+    mut lines: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    mut write: W,
+) -> std::io::Result<()> {
+    while let Some(mut line) = lines.recv().await {
+        if !line.ends_with(b"\n") {
+            line.push(b'\n');
+        }
+        write.write_all(&line).await?;
+        write.flush().await?;
+    }
+    write.shutdown().await
 }
 
 impl ServerSettings {
@@ -588,7 +723,7 @@ impl ServerHandler for Server {
             .ok_or_else(|| ErrorData::invalid_params(format!("Unknown tool: {name}"), None))?;
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         let (reply, answer) = oneshot::channel();
-        let job = Job {
+        let job = Job::Call {
             tool,
             arguments,
             reply,

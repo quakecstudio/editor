@@ -121,20 +121,53 @@ impl MapStore {
     }
 }
 
+/// When `map.backup` writes a backup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupWhen {
+    /// Whatever the map's state.
+    #[default]
+    Always,
+    /// Only when the map has edits not yet saved, as a server that stops keeps them (L-238).
+    Unsaved,
+}
+
+/// The parameters of `map.backup`.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupParams {
+    /// When to write it: `always` when not given, or `unsaved`, only when the map has edits
+    /// not yet saved.
+    #[serde(default)]
+    pub when: BackupWhen,
+}
+
 /// `map.backup`.
 pub(crate) struct MapBackup;
 
 impl<C: HasMap + 'static> Command<C> for MapBackup {
     const ID: &'static str = MAP_BACKUP;
     const SUMMARY: &'static str = "Writes the open map, as it is in the editor, saved or not, as \
-        its next backup in the autosave folder beside it, keeping the last 20.";
+        its next backup in the autosave folder beside it, keeping the last 20. With when \
+        unsaved, it writes one only when the map has edits not yet saved, and answers null \
+        otherwise.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
-    type Params = NoParams;
-    type Output = Backup;
+    type Params = BackupParams;
+    type Output = Option<Backup>;
     type Error = MapEditError;
 
-    fn run(&self, context: &mut C, _: NoParams) -> Result<Outcome<Backup, C>, MapEditError> {
-        Ok(Outcome::outside_history(context.map_store().backup_map()?))
+    fn run(
+        &self,
+        context: &mut C,
+        params: BackupParams,
+    ) -> Result<Outcome<Option<Backup>, C>, MapEditError> {
+        let store = context.map_store();
+        let saved = store.map().is_some_and(|map| !map.is_unsaved());
+        let backup = match params.when {
+            BackupWhen::Unsaved if saved => None,
+            BackupWhen::Always | BackupWhen::Unsaved => Some(store.backup_map()?),
+        };
+        Ok(Outcome::outside_history(backup))
     }
 }
 
