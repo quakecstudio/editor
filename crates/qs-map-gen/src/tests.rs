@@ -927,6 +927,7 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
             form: layout::Form::Straight,
+            over: [0.0, 0.0],
         }],
         path: 2,
         hooks: Vec::new(),

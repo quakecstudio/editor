@@ -12,7 +12,7 @@ use qs_map::BrushError;
 
 use super::{Block, Built, Room, SPOT_INSET};
 use crate::RoomShape;
-use crate::layout::{HALF_CELL, Heading, Side};
+use crate::layout::{HALF_CELL, Heading, Side, WallDoor};
 use crate::mass::{Bounds, Coat, Mass};
 use crate::passage::{HALF_WIDTH as PASSAGE_HALF_WIDTH, HEIGHT as PASSAGE_HEIGHT};
 use crate::theme::{LAMP_SIZE, Paints};
@@ -150,7 +150,7 @@ impl Room<'_> {
     fn bare_walls(&self) -> Vec<Side> {
         Side::ALL
             .into_iter()
-            .filter(|side| !self.doors.contains(side))
+            .filter(|&side| self.doors.iter().all(|door| door.side != side))
             .filter(|&side| !(self.plan.shape == RoomShape::Atrium && side == self.plan.turned))
             .collect()
     }
@@ -162,6 +162,16 @@ impl Room<'_> {
             .into_iter()
             .filter(|&side| BAY_DEPTH + BAY_ROCK <= self.rock_behind(side))
             .collect()
+    }
+
+    /// Whether `across`, along the wall on `side` from its middle, is clear of the doorways
+    /// on that wall and their frames.
+    pub(super) fn clear_of_doors(&self, side: Side, [low, high]: [f64; 2]) -> bool {
+        let reach = PASSAGE_HALF_WIDTH + FRAME_WIDTH;
+        self.doors
+            .iter()
+            .filter(|door| door.side == side)
+            .all(|door| high <= door.offset - reach || low >= door.offset + reach)
     }
 
     /// How thick the rock is behind the wall on `side`, to the edge of the room's block.
@@ -343,7 +353,7 @@ impl Room<'_> {
     ///
     /// The [`BrushError`] of a brush that could not be made.
     fn frames(&self, trim: &Coat<'_>, built: &mut Built, start: usize) -> Result<(), BrushError> {
-        for &side in self.doors {
+        for &WallDoor { side, offset } in self.doors {
             if built.solids.len().saturating_sub(start) >= ROOM_BUDGET {
                 break;
             }
@@ -356,7 +366,8 @@ impl Room<'_> {
             let inner = PASSAGE_HALF_WIDTH;
             let outer = PASSAGE_HALF_WIDTH + FRAME_WIDTH;
             let lintel = door + PASSAGE_HEIGHT;
-            for across in [[-outer, -inner], [inner, outer]] {
+            for [a0, a1] in [[-outer, -inner], [inner, outer]] {
+                let across = [offset + a0, offset + a1];
                 built
                     .solids
                     .push(trim.boxed(self.wall_box(side, out, across, [door, lintel]))?);
@@ -364,7 +375,7 @@ impl Room<'_> {
             built.solids.push(trim.boxed(self.wall_box(
                 side,
                 out,
-                [-outer, outer],
+                [offset - outer, offset + outer],
                 [lintel, lintel + FRAME_WIDTH],
             ))?);
         }

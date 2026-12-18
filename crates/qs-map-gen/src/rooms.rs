@@ -14,7 +14,7 @@ mod parts;
 pub use parts::RoomPart;
 
 use crate::RoomShape;
-use crate::layout::{Corner, RAISE, RoomPlan, STOREY, Side};
+use crate::layout::{Corner, RAISE, RoomPlan, STOREY, Side, WallDoor};
 use crate::mass::{Bounds, Coat, Mass, Point};
 use crate::theme::{Hazard, LAMP_SIZE, Paints};
 
@@ -153,8 +153,8 @@ pub(crate) struct Room<'a> {
     block: Block,
     /// The parts it is dressed with on top of its shape.
     dress: &'a [RoomPart],
-    /// The sides its doorways are on, which no part blocks.
-    doors: &'a [Side],
+    /// Its doorways, which no part blocks.
+    doors: &'a [WallDoor],
     /// The sides of those no frame goes around: a secret door's, which a frame would show,
     /// and a lift passage's, open to the passage's full height, whose way down a frame's
     /// lintel at a doorway's height would close.
@@ -237,8 +237,8 @@ impl<'a> Room<'a> {
         Self { block, ..self }
     }
 
-    /// The room dressed with `dress`, its doorways on `doors`.
-    pub(crate) const fn dressed(self, dress: &'a [RoomPart], doors: &'a [Side]) -> Self {
+    /// The room dressed with `dress`, its doorways at `doors`.
+    pub(crate) const fn dressed(self, dress: &'a [RoomPart], doors: &'a [WallDoor]) -> Self {
         Self {
             dress,
             doors,
@@ -464,7 +464,9 @@ impl<'a> Room<'a> {
             } else {
                 (hy, hx)
             };
-            for over in [-width / 2.0, width / 2.0] {
+            for over in [-width / 2.0, width / 2.0].into_iter().filter(|&over| {
+                self.clear_of_doors(side, [over - PILASTER_HALF, over + PILASTER_HALF])
+            }) {
                 let place =
                     |out: f64, across: f64| [fx * out - fy * across, fy * out + fx * across];
                 let [ax, ay] = place(reach - PILASTER_DEPTH, over - PILASTER_HALF);

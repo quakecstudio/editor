@@ -7,7 +7,7 @@
 
 use qs_map::{Brush, Surface, TexDef};
 
-use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side};
+use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side, WallDoor};
 use crate::mass::{Bounds, Mass};
 use crate::mission::{KeyColour, Role};
 use crate::passage::Passage;
@@ -429,9 +429,14 @@ impl RoomKit {
             depth: 0,
             role: Role::Way,
         };
+        let doors: Vec<WallDoor> = self
+            .doors
+            .iter()
+            .map(|&side| WallDoor { side, offset: 0.0 })
+            .collect();
         let room = Room::new(&plan, Part::Way)
             .in_block(Block::Walls(self.wall))
-            .dressed(&self.parts, &self.doors);
+            .dressed(&self.parts, &doors);
         let [mx, my] = self.middle;
         let [hx, hy] = self.half;
         let [below, above] = room.beyond();
@@ -546,7 +551,7 @@ impl PassageKit {
         if length > KIT_MAX_LENGTH || climb > KIT_MAX_CLIMB {
             return Err(GenError::Kit(KitError::TooFar));
         }
-        let least_length = Form::Straight.least_length(climb);
+        let least_length = Form::Straight.least_length(climb, [0.0, 0.0]);
         if length < least_length {
             return Err(GenError::Kit(KitError::TooSteep { least_length }));
         }

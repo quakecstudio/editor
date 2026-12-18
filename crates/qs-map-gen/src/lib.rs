@@ -633,11 +633,7 @@ impl Assembly<'_> {
             // of where the player, the key or the exit stands.
             let pad = match room_plan.role {
                 Role::Shortcut => {
-                    let doors: Vec<[f64; 2]> = plan
-                        .headings_of(place)
-                        .into_iter()
-                        .map(|heading| room_plan.door_at(heading))
-                        .collect();
+                    let doors = plan.door_points(place);
                     let clear = |[x, y, _]: Point| {
                         doors
                             .iter()
@@ -696,7 +692,7 @@ impl Assembly<'_> {
                     // whole. Its one doorway is its parent's; a loop may have added another.
                     let wall = Side::ALL
                         .into_iter()
-                        .find(|side| !doors.contains(side))
+                        .find(|&side| doors.iter().all(|door| door.side != side))
                         .unwrap_or(Side::East);
                     self.button(room_plan, wall, signal)?;
                 }
@@ -863,6 +859,7 @@ impl Request<'_> {
         let paints = Paints::choose(self.textures, &mut rng)?;
         let has = Has::of(&paints);
         let (mut plan, report) = self.best(has, &mut rng)?;
+        plan.place_doorways(&mut rng);
         plan.fit_passages();
         if self.classes.has(PLAT) {
             plan.lifts(&mut rng);
