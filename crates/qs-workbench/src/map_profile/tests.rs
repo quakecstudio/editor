@@ -189,6 +189,22 @@ fn a_profile_compiles_vis_and_lights_the_map() {
     assert!(!bsp.lighting.is_empty(), "light ran");
     assert!(map.with_extension("prt").exists());
     let copied = map.parent().unwrap().join("out").join("profile-run.bsp");
+    // The report counts the BSP the profile left, not the one the compile wrote (L-234).
+    let report = done.report.as_ref().unwrap();
+    assert_eq!(report.lumps.lighting, bsp.lighting.len());
+    assert_eq!(report.lumps.visibility, bsp.visibility.len());
+    // Each file written is named once, the BSP among them though three tasks wrote it.
+    let written = &report.written;
+    assert_eq!(
+        written
+            .iter()
+            .filter(|file| **file == map.with_extension("bsp"))
+            .count(),
+        1,
+        "{written:?}"
+    );
+    assert!(written.contains(&map.with_extension("prt")), "{written:?}");
+    assert!(written.contains(&copied), "{written:?}");
     assert_eq!(std::fs::read(copied).unwrap(), bytes);
 }
 

@@ -13,6 +13,7 @@ use qs_units::Seconds;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use qs_bsp::{Bsp, BspLoader};
 use qs_commands::{Command, NoParams, Outcome, Precondition};
 use qs_map_edit::textures::light_palette;
 use qs_map_light::{
@@ -135,15 +136,21 @@ impl Task {
         }
     }
 
-    /// Runs this task for the map `expansions` describes; what compiling found, for a `bsp` task.
+    /// Runs this task for the map `expansions` describes, each file it writes added to
+    /// `written`; what compiling found, for a `bsp` task.
     fn run_task<C: HasPreview>(
         &self,
         context: &mut C,
         expansions: &Expansions,
+        written: &mut Vec<PathBuf>,
     ) -> Result<Option<MapReport>, TaskError> {
         let bsp = expansions.bsp();
         let read = |path: &Path| qs_paths::read_regular_file(path).map_err(io(path));
-        let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(io(path));
+        let mut write = |path: &Path, bytes: &[u8]| {
+            std::fs::write(path, bytes).map_err(io(path))?;
+            written.push(path.to_path_buf());
+            Ok::<(), TaskError>(())
+        };
         let expand = |text: &str| expansions.expand(text).map_err(TaskError::Expand);
         match self {
             Task::Bsp => {
@@ -193,7 +200,7 @@ impl Task {
                 write(&bsp, &seen)?;
                 Ok(None)
             }
-            Task::Light { speed } => light(context, &bsp, *speed).map(|()| None),
+            Task::Light { speed } => light(context, &bsp, *speed, written).map(|()| None),
             Task::Tool { program, args } => {
                 let program = expand(program)?;
                 let args = args
@@ -225,6 +232,7 @@ impl Task {
                     to: to.clone(),
                     error,
                 })?;
+                written.push(to);
                 Ok(None)
             }
             Task::Rename { from, to } => {
@@ -238,6 +246,8 @@ impl Task {
                     to: to.clone(),
                     error,
                 })?;
+                written.retain(|file| *file != from);
+                written.push(to);
                 Ok(None)
             }
             Task::Delete { target } => {
@@ -749,10 +759,20 @@ impl<L: crate::Loader> Workbench<L> {
 }
 
 /// The light task of the map whose BSP is at `bsp`, at `speed`: the BSP lit in place and its
-/// `.lit` written beside it, or taken away when the light has no colour.
-fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Result<(), TaskError> {
+/// `.lit` written beside it, or taken away when the light has no colour; each file written
+/// added to `written`.
+fn light<C: HasPreview>(
+    context: &mut C,
+    bsp: &Path,
+    speed: LightSpeed,
+    written: &mut Vec<PathBuf>,
+) -> Result<(), TaskError> {
     let read = |path: &Path| qs_paths::read_regular_file(path).map_err(io(path));
-    let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(io(path));
+    let mut write = |path: &Path, bytes: &[u8]| {
+        std::fs::write(path, bytes).map_err(io(path))?;
+        written.push(path.to_path_buf());
+        Ok::<(), TaskError>(())
+    };
     // The fast light is the quick one, without dirt and bounce (MAP-13, LIGHT-8.8); the full
     // light is the final one (MAP-14).
     let (sampling, finish) = match speed {
@@ -927,6 +947,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             preview.game_base_path(workbench.played_game()),
         );
         let started = Instant::now();
+        let mut written = Vec::new();
         let mut run = ProfileRun {
             profile: profile.name,
             tasks: Vec::new(),
@@ -935,7 +956,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
         };
         for task in profile.tasks {
             let began = Instant::now();
-            let result = match task.run_task(context, &expansions) {
+            let result = match task.run_task(context, &expansions, &mut written) {
                 Ok(report) => {
                     if report.is_some() {
                         run.report = report;
@@ -957,6 +978,22 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             }
         }
         run.seconds = Seconds::new(started.elapsed().as_secs_f64());
+        if let Some(report) = &mut run.report {
+            // The BSP the profile left, which vis and light changed after the compile counted it.
+            let maps = context.workbench_and_preview().0.played_game().maps();
+            if let Ok(bytes) = std::fs::read(expansions.bsp())
+                && let Ok(bsp) = Bsp::read_format(&bytes, BspLoader::default(), maps, &[])
+            {
+                report.lumps = bsp.counts().into();
+            }
+            let mut seen = Vec::new();
+            written.retain(|file| {
+                let first = !seen.contains(file);
+                seen.push(file.clone());
+                first
+            });
+            report.written = written;
+        }
         Ok(Outcome::outside_history(run))
     }
 }
