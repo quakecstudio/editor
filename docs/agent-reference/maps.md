@@ -179,7 +179,13 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
   passage that climbs a storey may have a lift.
 - Rooms differ in scale: great rooms as wide as their cell (up to 704 across), often courtyards,
   beside ordinary rooms and `junction`s where a corridor turns; two great rooms side by side open
-  into each other through an arch. Each level takes a `form` besides its hook:
+  into each other through an arch.
+- Passages bend, so a doorway does not look down a straight line into the next room and beyond.
+  A passage is straight, a `jog` (out at 45 degrees to one side, on, and back to the middle line)
+  or an `elbow` (an S of square bends that steps 128 aside). A bent passage climbs on the run
+  between its bends and is lit at its first bend. Two chambers in cells that touch at a corner
+  may be joined on the diagonal, from cut corner to cut corner, by a passage 113 wide.
+- Each level takes a `form` besides its hook:
   - a `hub`, a great room early on with its keys' and buttons' rooms off it;
   - a `lake`, a courtyard with a lake of water and a walk around it;
   - a `canyon`, three courtyards open into each other under the sky.

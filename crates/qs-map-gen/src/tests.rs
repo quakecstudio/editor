@@ -700,6 +700,61 @@ fn levels_take_every_form() {
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
 }
 
+// No spec statement: L-242, passages take every form: straight, a jog, an elbow and on the
+// diagonal. A diagonal one joins two chambers at their cut corners, across the two cells that
+// touch both, which hold no room; and every passage holds its form once fitted
+#[test]
+fn passages_take_every_form() {
+    let textures = id_names();
+    let mut forms = Vec::new();
+    for seed in 0..24 {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let request = Request {
+                seed,
+                size,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Quake,
+            };
+            let mut rng = Rng::new(seed);
+            let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
+            let has = layout::Has::of(&paints);
+            let (mut plan, _) = request.best(has, &mut rng).unwrap();
+            plan.fit_passages();
+            for link in &plan.links {
+                assert!(
+                    plan.shortfall(link).unwrap() <= 0.0,
+                    "seed {seed}: {link:?}"
+                );
+                let form = match (link.heading, link.form) {
+                    (layout::Heading::Corner(corner), form) => {
+                        assert_eq!(form, layout::Form::Straight, "seed {seed}");
+                        for end in [link.from, link.to] {
+                            let room = plan.room_of(end).unwrap();
+                            assert_eq!(room.shape, RoomShape::Chamber, "seed {seed}");
+                        }
+                        let from = plan.cells[link.from.place()];
+                        for side in corner.sides() {
+                            let beside = from.beside(side);
+                            assert!(plan.kept.contains(&beside), "seed {seed}");
+                            assert!(!plan.cells.contains(&beside), "seed {seed}: a room");
+                        }
+                        PassageForm::Diagonal
+                    }
+                    (layout::Heading::Wall(_), layout::Form::Straight) => PassageForm::Straight,
+                    (layout::Heading::Wall(_), layout::Form::Jog(_)) => PassageForm::Jog,
+                    (layout::Heading::Wall(_), layout::Form::Elbow(_)) => PassageForm::Elbow,
+                };
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+        }
+    }
+    assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
+}
+
 // No spec statement: L-74, a weapon due in a room with no free place, as a junction has none,
 // is placed in the next room that has one, so a level still hands out every weapon in order
 #[test]
@@ -768,13 +823,15 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
             ),
         ],
         cells: Vec::new(),
+        kept: Vec::new(),
         links: vec![layout::Link {
             from: layout::RoomId(0),
             to: layout::RoomId(1),
-            side: layout::Side::East,
+            heading: layout::Heading::Wall(layout::Side::East),
             doorway: layout::Doorway::Open,
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
+            form: layout::Form::Straight,
         }],
         path: 2,
         hooks: Vec::new(),
