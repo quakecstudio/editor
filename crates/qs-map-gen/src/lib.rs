@@ -351,21 +351,21 @@ const TRACKS: usize = 10;
 /// The fewest units a room is high before its walls are banded: a lower band of another wall
 /// [`LOWER_BAND`] high, a strip of trim [`STRIP`] high, and its own wall above, as the rooms of
 /// id's levels are. With the rooms' own paints (`theme::Paints::for_room`), a level is painted
-/// with 19 textures and 36% of its walls with the most used, against id1's 30 (20 to 51) and
+/// with 18 textures and 40% of its walls with the most used, against id1's 30 (20 to 51) and
 /// 54% (27% to 76%) (`docs/level-study.md`, "textures", "walls in the most used texture").
 const BANDED_HEIGHT: f64 = 192.0;
 const LOWER_BAND: f64 = 64.0;
 const STRIP: f64 = 16.0;
 /// How bright a room is lit, as a share of its lights' brightness: rooms differ, but none is
 /// dimmed so far that its lights no longer reach its walls (LIGHT-4.3). With these,
-/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 74 on the mean, 140 at the
-/// brightest tenth and 15 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179) and 14 (5
+/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 74 on the mean, 141 at the
+/// brightest tenth and 16 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179) and 14 (5
 /// to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest tenth of
 /// the faces", "light of the darkest tenth of the faces").
 const MOODS: &[f64] = &[0.7, 0.8, 0.9];
 /// The most lights a room has before each is dimmed by the square root of how many more it has,
 /// so a gallery of lamps is no brighter than a room of a few and a level's brightest tenth of
-/// faces is lit 140, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
+/// faces is lit 141, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
 /// brightest tenth of the faces").
 const FEW_LIGHTS: f64 = 6.0;
 /// A small light inside each doorway of a room, so the walls between its pools of light are not
