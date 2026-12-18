@@ -266,6 +266,7 @@ fn pit_solids(liquid: &str) -> usize {
         turned: Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let wall = theme::surface("wall");
     let paints = theme::Paints::named(
@@ -290,6 +291,62 @@ fn pit_solids(liquid: &str) -> usize {
         .unwrap()
         .solids
         .len()
+}
+
+/// The solids a hall turned east, dressed with `dress`, builds with a doorway on its north wall
+/// at `offset`.
+fn hall_solids(offset: f64, dress: &[RoomPart]) -> usize {
+    let plan = layout::RoomPlan {
+        middle: [0.0, 0.0],
+        shape: RoomShape::Hall,
+        floor: 0.0,
+        half: [256.0, 192.0],
+        height: 192.0,
+        turned: Side::East,
+        depth: 0,
+        role: mission::Role::Way,
+        tower: None,
+    };
+    let wall = theme::surface("wall");
+    let paints = theme::Paints::named(
+        wall.clone(),
+        wall.clone(),
+        wall.clone(),
+        wall.clone(),
+        wall.clone(),
+        None,
+        None,
+    );
+    let mut mass = mass::Mass::of_blocks(
+        &[mass::Bounds {
+            min: [-384.0, -384.0, -64.0],
+            max: [384.0, 384.0, 320.0],
+        }],
+        &wall,
+    )
+    .unwrap();
+    let doors = [layout::WallDoor {
+        side: Side::North,
+        offset,
+    }];
+    rooms::Room::new(&plan, rooms::Part::Way)
+        .dressed(dress, &doors)
+        .build(&mut mass, &paints)
+        .unwrap()
+        .solids
+        .len()
+}
+
+// No spec statement: L-243, a hall's arches spring from its side walls at 96 from its middle:
+// an arch is left out where a doorway off the middle of a side wall would be under it
+#[test]
+fn an_arch_keeps_clear_of_a_side_doorway() {
+    let arches = |offset| hall_solids(offset, &[RoomPart::Arches]) - hall_solids(offset, &[]);
+    // One arch is left out, the other kept.
+    let both = arches(0.0);
+    assert!(both > 0);
+    assert_eq!(arches(128.0) * 2, both);
+    assert_eq!(arches(-128.0) * 2, both);
 }
 
 // No spec statement: L-74, a pit of lava has a rail along its edge and its bridges, which a pit
@@ -436,6 +493,113 @@ fn bays_need_a_wall_only_where_they_fit() {
         kit(RoomShape::Hall).build(&textures),
         Err(GenError::Kit(KitError::BayWall { .. }))
     ));
+}
+
+// No spec statement: L-243, each shape built alone with a doorway on every wall it takes one
+// on and dressed with every part is valid brushes whose faces' points are whole (MAP-3.3): the
+// corridor's turn, the stair tower, the arcade, the diamond and the gallery among them
+#[test]
+fn each_shape_alone_is_on_the_grid() {
+    let textures = Textures {
+        wall: "wall".to_owned(),
+        floor: "floor".to_owned(),
+        ceiling: "ceiling".to_owned(),
+        trim: "trim".to_owned(),
+        door: "door".to_owned(),
+        liquid: Some("*water1".to_owned()),
+        sky: Some("sky1".to_owned()),
+        wall_lights: WallLights::Lamps,
+    };
+    for shape in RoomShape::ALL {
+        let least = shape.least_half();
+        let doors = match shape.door_walls(Side::North) {
+            Some(walls) => walls.to_vec(),
+            None => Side::ALL.to_vec(),
+        };
+        let room = RoomKit {
+            shape,
+            middle: [0.0, 0.0],
+            floor: 0.0,
+            half: [least, least],
+            height: shape.least_height(),
+            turned: Side::North,
+            doors,
+            arch: Arch::Cut,
+            wall: RoomPart::BAY_DEPTH + KIT_MIN_WALL,
+            parts: RoomPart::ALL.to_vec(),
+        }
+        .build(&textures)
+        .unwrap();
+        assert!(!room.brushes.is_empty());
+        for brush in &room.brushes {
+            assert!(brush.is_valid(), "{}", shape.name());
+            for face in &brush.faces {
+                for point in face.points() {
+                    for at in point {
+                        assert!((at - at.round()).abs() < 1e-6, "{}: {at}", shape.name());
+                    }
+                }
+            }
+        }
+    }
+}
+
+// No spec statement: L-243, the layout draws each new shape: a corridor's turn, a stair tower,
+// an arcade, a diamond and a gallery; and a stair tower climbs a storey or two
+#[test]
+fn every_new_shape_is_drawn() {
+    let mut shapes = Vec::new();
+    let mut rises = Vec::new();
+    for seed in 0..64 {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let level = level(seed, size);
+            for room in &level.rooms {
+                if !shapes.contains(&room.shape) {
+                    shapes.push(room.shape);
+                }
+                if let Some([_, _, top]) = room.landing {
+                    let rise = top - room.stand[2];
+                    if !rises.contains(&rise) {
+                        rises.push(rise);
+                    }
+                }
+            }
+        }
+    }
+    for shape in [
+        RoomShape::Turn,
+        RoomShape::Tower,
+        RoomShape::Arcade,
+        RoomShape::Diamond,
+        RoomShape::Gallery,
+    ] {
+        assert!(shapes.contains(&shape), "no {}", shape.name());
+    }
+    rises.sort_by(f64::total_cmp);
+    assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
+}
+
+// No spec statement: L-243, a stair tower's head is as high over its upper doorway as over a
+// one-storey tower's, whether it climbs one storey or two
+#[test]
+fn a_towers_head_is_over_its_upper_doorway() {
+    let has = layout::Has {
+        liquid: layout::Liquid::Water,
+        sky: layout::Sky::There,
+    };
+    let mut rises = Vec::new();
+    for seed in 0..64 {
+        let plan = Plan::draw(Size::Large, has, &mut Rng::new(seed)).unwrap();
+        for room in plan.rooms.iter().filter(|room| room.tower.is_some()) {
+            let rise = room.tower().rise;
+            assert_eq!(room.height - rise, 192.0, "seed {seed}");
+            if !rises.contains(&rise) {
+                rises.push(rise);
+            }
+        }
+    }
+    rises.sort_by(f64::total_cmp);
+    assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
 }
 
 // No spec statement: L-74, every monster faces a way set by the level, not the default east;
@@ -709,7 +873,8 @@ fn levels_take_every_form() {
 fn passages_take_every_form() {
     let textures = id_names();
     let mut forms = Vec::new();
-    for seed in 0..24 {
+    let mut off_middle = 0;
+    for seed in 0..32 {
         for size in [Size::Small, Size::Medium, Size::Large] {
             let request = Request {
                 seed,
@@ -723,12 +888,33 @@ fn passages_take_every_form() {
             let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
             let has = layout::Has::of(&paints);
             let (mut plan, _) = request.best(has, &mut rng).unwrap();
+            plan.place_doorways(&mut rng);
             plan.fit_passages();
+            off_middle += plan
+                .links
+                .iter()
+                .filter(|link| link.over.iter().any(|over| over.abs() > 0.0))
+                .count();
             for link in &plan.links {
                 assert!(
                     plan.shortfall(link).unwrap() <= 0.0,
                     "seed {seed}: {link:?}"
                 );
+                // A doorway off the middle is where its wall is whole, in the room as fitted:
+                // never in a gallery's cut corner or by a wall's end.
+                if let layout::Heading::Wall(side) = link.heading {
+                    for (end, wall, over) in [
+                        (link.from, side, link.over[0]),
+                        (link.to, side.opposite(), link.over[1]),
+                    ] {
+                        let room = plan.room_of(end).unwrap();
+                        assert!(
+                            over.abs() <= room.door_reach(wall),
+                            "seed {seed}: {over} on a {}",
+                            room.shape.name()
+                        );
+                    }
+                }
                 let form = match (link.heading, link.form) {
                     (layout::Heading::Corner(corner), form) => {
                         assert_eq!(form, layout::Form::Straight, "seed {seed}");
@@ -773,6 +959,7 @@ fn passages_take_every_form() {
         }
     }
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
+    assert!(off_middle > 0, "no doorway off the middle of its wall");
 }
 
 // No spec statement: L-74, a teleporter's pad keeps clear of the place the player, the key or
@@ -898,6 +1085,7 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
         turned,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let lake_half = RoomShape::Lake.least_half();
     let mut plan = layout::Plan {
@@ -927,6 +1115,7 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
             form: layout::Form::Straight,
+            over: [0.0, 0.0],
         }],
         path: 2,
         hooks: Vec::new(),
@@ -958,6 +1147,7 @@ fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
         turned: layout::Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     layout::Plan {
         rooms: vec![
@@ -974,6 +1164,7 @@ fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
             form,
+            over: [0.0, 0.0],
         }],
         path: 2,
         hooks: Vec::new(),
@@ -1062,6 +1253,7 @@ fn a_canyon_opening_has_no_pilasters() {
         turned: Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let wall = theme::surface("wall");
     let paints = theme::Paints::named(

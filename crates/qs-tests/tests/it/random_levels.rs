@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use qs_bots::Bots;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
-use qs_map_gen::{Classes, Level, PassageForm, Request, Roster, Size};
+use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
 use qs_sim::collision::{Hull, HullSet};
 use qs_sim::spawn::{Deathmatch, Inhibit};
 
@@ -233,15 +233,18 @@ fn check(level: &Level, what: &str) {
     }
 }
 
-/// Checks the levels of `seeds` in each size, painted from `textures`, and that their
-/// passages take every form.
+/// Checks the levels of `seeds` in each size, painted from `textures`, that their passages
+/// take every form, and that the rooms a way runs through and the halls at half a right angle
+/// are among them.
 fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
     let mut forms = BTreeSet::new();
+    let mut shapes = BTreeSet::new();
     for seed in seeds {
         for size in [Size::Small, Size::Medium, Size::Large] {
             let level = level(seed, size, textures);
             check(&level, &format!("seed {seed} {size:?}"));
             forms.extend(level.passages.iter().map(|passage| passage.form.name()));
+            shapes.extend(level.rooms.iter().map(|room| room.shape.name()));
         }
     }
     assert_eq!(
@@ -249,6 +252,71 @@ fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
         BTreeSet::from(["diagonal", "elbow", "jog", "straight"]),
         "the forms the levels' passages take"
     );
+    for shape in ["turn", "tower", "arcade", "diamond", "gallery"] {
+        assert!(shapes.contains(shape), "no {shape} among {shapes:?}");
+    }
+}
+
+/// The bots' graph of `level`.
+fn graph(level: &Level) -> qs_bots::Graph {
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&level.map.to_bytes(), None)
+        .unwrap();
+    Bots::graph_of(
+        &compiled.bsp,
+        BspFormat::Quake,
+        Inhibit::Quake {
+            deathmatch: Deathmatch::Off,
+            skill: 1,
+        },
+    )
+    .unwrap()
+}
+
+// No spec statement: L-243, the bots' graph of a level (BOT-2) routes up a stair tower of one
+// storey and one of two, from inside its lower doorway to its landing inside its upper one
+#[test]
+fn the_bots_climb_a_stair_tower() {
+    let mut climbed = BTreeSet::new();
+    for seed in 0..32 {
+        let level = level(seed, Size::Large, ID_TEXTURES);
+        let towers: Vec<&RoomMade> = level
+            .rooms
+            .iter()
+            .filter(|room| {
+                room.landing.is_some_and(|[_, _, z]| {
+                    let rise = (z - room.stand[2]).round() as i64;
+                    !climbed.contains(&rise)
+                })
+            })
+            .collect();
+        if towers.is_empty() {
+            continue;
+        }
+        let graph = graph(&level);
+        for tower in towers {
+            let foot = tower.stand.map(|at| at as f32);
+            let landing = tower.landing.unwrap().map(|at| at as f32);
+            let from = graph.nearest(foot).unwrap();
+            let to = graph.nearest(landing).unwrap();
+            let route = graph
+                .route(from, to)
+                .unwrap_or_else(|| panic!("seed {seed}: no route up the tower"));
+            let [x, y, z] = *route.points().last().unwrap();
+            assert!(
+                (x - landing[0]).abs() <= NEAR
+                    && (y - landing[1]).abs() <= NEAR
+                    && (z - landing[2]).abs() <= NEAR,
+                "seed {seed}: the route up the tower ends at {:?}, not {landing:?}",
+                [x, y, z]
+            );
+            climbed.insert((landing[2] - foot[2]).round() as i64);
+        }
+        if climbed.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(climbed, BTreeSet::from([128, 256]));
 }
 
 /// The first seed from 0 whose level of `size` has a passage of each form but straight.
@@ -268,18 +336,7 @@ fn bent_level(size: Size) -> (u64, Level) {
 #[test]
 fn the_bots_route_through_every_bend() {
     let (seed, level) = bent_level(Size::Large);
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&level.map.to_bytes(), None)
-        .unwrap();
-    let graph = Bots::graph_of(
-        &compiled.bsp,
-        BspFormat::Quake,
-        Inhibit::Quake {
-            deathmatch: Deathmatch::Off,
-            skill: 1,
-        },
-    )
-    .unwrap();
+    let graph = graph(&level);
     let start = graph
         .nearest(level.rooms[0].stand.map(|at| at as f32))
         .unwrap();

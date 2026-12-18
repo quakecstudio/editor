@@ -45,7 +45,9 @@ fn textures() -> Textures {
 fn kit(shape: RoomShape, middle: [f64; 2], floor: f64, turned: Side, doors: &[Side]) -> RoomKit {
     let least = shape.least_half();
     let half = match shape {
-        RoomShape::Chamber => [least, least],
+        RoomShape::Chamber | RoomShape::Turn | RoomShape::Tower | RoomShape::Diamond => {
+            [least, least]
+        }
         RoomShape::Hall
         | RoomShape::Pit
         | RoomShape::Split
@@ -54,7 +56,9 @@ fn kit(shape: RoomShape, middle: [f64; 2], floor: f64, turned: Side, doors: &[Si
         | RoomShape::Vault
         | RoomShape::Atrium
         | RoomShape::Junction
-        | RoomShape::Lake => [least + 32.0, least],
+        | RoomShape::Lake
+        | RoomShape::Arcade
+        | RoomShape::Gallery => [least + 32.0, least],
     };
     RoomKit {
         shape,
@@ -189,25 +193,37 @@ fn a_room_dressed_with_every_part_is_sealed_and_walked() {
     }
 }
 
-// No spec statement: L-49, each shape with a doorway on each side, joined by passages to four
+// No spec statement: L-49 and L-243, each shape with a doorway on each side it takes one on,
+// every side but for a corridor's turn, an arcade and a stair tower, joined by passages to
 // rooms of the other shapes on floors up to 64 above and below, is sealed with them, and a
-// player walks from its middle to each of them, but for an atrium's balcony, which is one way
+// player walks from its middle to each of them, but for an atrium's balcony, which is one way;
+// a stair tower is climbed to its upper doorway
 #[test]
 fn a_room_joined_on_each_side_is_sealed_and_walked() {
-    let sides = [Side::East, Side::North, Side::West, Side::South];
+    let all = [Side::East, Side::North, Side::West, Side::South];
     let offsets = [[APART, 0.0], [0.0, APART], [-APART, 0.0], [0.0, -APART]];
     let opposite = [Side::West, Side::South, Side::East, Side::North];
     let floors = [64.0, -64.0, 32.0, 0.0];
     for (place, shape) in RoomShape::ALL.into_iter().enumerate() {
         let what = shape.name();
         let paints = textures();
+        let sides: Vec<Side> = match shape.door_walls(Side::East) {
+            Some(walls) => all
+                .into_iter()
+                .filter(|side| walls.contains(side))
+                .collect(),
+            None => all.to_vec(),
+        };
         let centre: RoomParts = kit(shape, [0.0, 0.0], 0.0, Side::East, &sides)
             .build(&paints)
             .unwrap();
-        assert_eq!(centre.openings.len(), 4);
+        assert_eq!(centre.openings.len(), sides.len());
         let mut brushes = centre.brushes.clone();
         let mut stands = vec![centre.stand];
-        for (n, side) in sides.into_iter().enumerate() {
+        for (n, side) in all.into_iter().enumerate() {
+            if !sides.contains(&side) {
+                continue;
+            }
             let other = RoomShape::ALL[(place + n + 1) % RoomShape::ALL.len()];
             // Turned toward the centre, so a room on two levels is entered on its raised part.
             let room = kit(other, offsets[n], floors[n], opposite[n], &[opposite[n]])
@@ -258,6 +274,28 @@ fn a_room_joined_on_each_side_is_sealed_and_walked() {
                 continue;
             }
             assert!(near(&reached, stand), "{what}: {stand:?} is not reached");
+        }
+    }
+}
+
+// No spec statement: L-243, a corridor's turn, an arcade and a stair tower refuse a doorway on a
+// wall they have none on, and every other shape takes one on any wall
+#[test]
+fn a_room_a_way_runs_through_refuses_other_doorways() {
+    for shape in RoomShape::ALL {
+        for side in [Side::East, Side::North, Side::West, Side::South] {
+            let built = kit(shape, [0.0, 0.0], 0.0, Side::East, &[side]).build(&textures());
+            match shape.door_walls(Side::East) {
+                Some(walls) if !walls.contains(&side) => assert!(
+                    matches!(
+                        built,
+                        Err(qs_map_gen::GenError::Kit(KitError::Closed(refused))) if refused == side
+                    ),
+                    "{}: a doorway on {side:?}",
+                    shape.name()
+                ),
+                Some(_) | None => assert!(built.is_ok(), "{}: {side:?}", shape.name()),
+            }
         }
     }
 }

@@ -53,6 +53,7 @@ fn passage(
         height: HEIGHT,
         span: Span::Corridor,
         form,
+        over: [0.0, 0.0],
     }
 }
 
@@ -148,12 +149,40 @@ fn every_form_is_on_the_grid() {
     for side in Side::ALL {
         for (form, floors, doorway) in wall_cases() {
             let climb = (floors[1] - floors[0]).abs();
-            let length = form.least_length(climb) + 32.0;
+            let length = form.least_length(climb, [0.0, 0.0]) + 32.0;
             let what = format!("{side:?} {form:?} {floors:?} {doorway:?}");
             check(
                 &passage(Heading::Wall(side), form, length, floors, doorway),
                 &what,
             );
+        }
+    }
+}
+
+// No spec statement: L-243, a passage between doorways off the middles of their walls, the
+// same way off or not, is on the grid with whole corners and valid brushes, as one between the
+// middles is
+#[test]
+fn an_off_middle_doorway_is_on_the_grid() {
+    for side in Side::ALL {
+        for (form, floors, doorway) in wall_cases() {
+            for over in [
+                [64.0_f64, 64.0],
+                [-128.0, -128.0],
+                [128.0, -64.0],
+                [0.0, 128.0],
+            ] {
+                let [first, second] = over;
+                if form == Form::Straight && (first - second).abs() > 0.0 {
+                    continue;
+                }
+                let climb = (floors[1] - floors[0]).abs();
+                let length = form.least_length(climb, over) + 32.0;
+                let what = format!("{side:?} {form:?} {floors:?} {doorway:?} {over:?}");
+                let mut off = passage(Heading::Wall(side), form, length, floors, doorway);
+                off.over = over;
+                check(&off, &what);
+            }
         }
     }
 }
@@ -210,7 +239,7 @@ fn a_bent_passage_bends_to_its_side() {
         let east = passage(
             Heading::Wall(Side::East),
             form,
-            form.least_length(0.0),
+            form.least_length(0.0, [0.0, 0.0]),
             [0.0, 0.0],
             Doorway::Open,
         );
@@ -228,7 +257,7 @@ fn a_bent_passage_bends_to_its_side() {
 fn a_bent_passage_climbs_between_its_bends() {
     for form in [Form::Jog(Lean::Left), Form::Elbow(Lean::Right)] {
         let floors = [0.0, 96.0];
-        let length = form.least_length(96.0);
+        let length = form.least_length(96.0, [0.0, 0.0]);
         let east = passage(
             Heading::Wall(Side::East),
             form,
@@ -260,9 +289,9 @@ fn a_bent_passage_climbs_between_its_bends() {
 // run, and either the stairs of its climb besides
 #[test]
 fn each_form_has_its_least_length() {
-    assert!((Form::Straight.least_length(0.0) - 64.0).abs() < 1e-9);
-    assert!((Form::Jog(Lean::Left).least_length(0.0) - 256.0).abs() < 1e-9);
-    assert!((Form::Elbow(Lean::Left).least_length(0.0) - 320.0).abs() < 1e-9);
-    assert!((Form::Jog(Lean::Right).least_length(64.0) - 384.0).abs() < 1e-9);
-    assert!((Form::Elbow(Lean::Right).least_length(-64.0) - 416.0).abs() < 1e-9);
+    assert!((Form::Straight.least_length(0.0, [0.0, 0.0]) - 64.0).abs() < 1e-9);
+    assert!((Form::Jog(Lean::Left).least_length(0.0, [0.0, 0.0]) - 256.0).abs() < 1e-9);
+    assert!((Form::Elbow(Lean::Left).least_length(0.0, [0.0, 0.0]) - 320.0).abs() < 1e-9);
+    assert!((Form::Jog(Lean::Right).least_length(64.0, [0.0, 0.0]) - 384.0).abs() < 1e-9);
+    assert!((Form::Elbow(Lean::Right).least_length(-64.0, [0.0, 0.0]) - 416.0).abs() < 1e-9);
 }

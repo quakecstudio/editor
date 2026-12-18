@@ -45,7 +45,7 @@ impl WorldType {
 
     /// The parts its rooms may be dressed with besides those every room takes
     /// ([`RoomPart::EVERY_ROOM`]): a base's walls are trimmed and its halls columned; a
-    /// castle's and a runic temple's rooms grow bays with braziers in them.
+    /// castle's and a runic temple's rooms grow bays with braziers in them, and arches.
     pub(crate) const fn parts(self) -> &'static [RoomPart] {
         match self {
             Self::Base => &[
@@ -59,6 +59,7 @@ impl WorldType {
                 RoomPart::Braziers,
                 RoomPart::Skirting,
                 RoomPart::Columns,
+                RoomPart::Arches,
                 RoomPart::Beams,
             ],
             Self::Metal => &[
@@ -66,6 +67,7 @@ impl WorldType {
                 RoomPart::Braziers,
                 RoomPart::Cornice,
                 RoomPart::Columns,
+                RoomPart::Arches,
                 RoomPart::Beams,
             ],
         }

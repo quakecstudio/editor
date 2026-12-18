@@ -40,6 +40,27 @@ const JUNCTION_HEIGHT: f64 = 192.0;
 /// The chances in [`CHANCES`] that a room of the path, not the start's nor the exit's, is a
 /// junction where the corridor turns.
 const JUNCTION_CHANCE: usize = 2;
+/// The chances in [`CHANCES`] that a room of the path the way through turns in is a corridor
+/// turning the corner, that one it runs straight through is an arcade, and that one between a
+/// lower room and a higher is a stair tower.
+const TURN_CHANCE: usize = 2;
+const ARCADE_CHANCE: usize = 4;
+const TOWER_CHANCE: usize = 3;
+/// A corridor turning a corner and an arcade: their half-widths and their heights. An
+/// arcade is long toward the side it is turned to and narrow across, a passage's width and a
+/// frame's.
+const TURN_HALF: f64 = 160.0;
+const TURN_HEIGHT: f64 = 160.0;
+const ARCADE_LONG: f64 = 192.0;
+const ARCADE_ACROSS: f64 = 80.0;
+const ARCADE_HEIGHT: f64 = 176.0;
+/// A stair tower's half-width, and its height over its upper doorway's floor.
+const TOWER_HALF: f64 = 192.0;
+const TOWER_HEAD: f64 = 192.0;
+/// The halves of a gallery's length.
+const GALLERY_LONG: &[f64] = &[320.0, 352.0];
+/// How far a gallery's corners are cut, which a doorway off the middle keeps from too.
+pub(crate) const GALLERY_CUT: f64 = 64.0;
 /// What a room gives way by when a passage is too short for its stairs, and the most times.
 const FIT_STEP: f64 = 32.0;
 const FIT_TRIES: usize = 16;
@@ -95,6 +116,13 @@ const ARCH_CHANCE: usize = 4;
 const DOOR_CHANCE: usize = 3;
 /// What a chance is out of.
 const CHANCES: usize = 10;
+/// How far off the middle of its wall a doorway may be, and the chances in [`CHANCES`] that
+/// it is off it. A doorway off the middle breaks the line of sight from one room through the
+/// next, as id's levels' doorways seldom line up.
+const DOOR_OFFSETS: &[f64] = &[-128.0, -64.0, 64.0, 128.0];
+const OFFSET_CHANCE: usize = 4;
+/// What a doorway off the middle keeps from its wall's corner: its half width and a frame's.
+const DOOR_KEEP: f64 = 72.0;
 /// The chances in [`CHANCES`] that a passage bends: about the share of id1's passages that do,
 /// 62% (`docs/level-study.md`, "passages that bend").
 const BENT_CHANCE: usize = 6;
@@ -153,6 +181,37 @@ impl Side {
             Self::North => "90",
             Self::West => "180",
             Self::South => "270",
+        }
+    }
+
+    /// Its name, as a message gives it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::East => "east",
+            Self::North => "north",
+            Self::West => "west",
+            Self::South => "south",
+        }
+    }
+
+    /// The segment of a stair tower's ring a doorway on this side starts: its middle is at
+    /// the start of that segment.
+    pub(crate) const fn segment(self) -> usize {
+        match self {
+            Self::East => 0,
+            Self::North => QUARTER_SEGMENTS,
+            Self::West => QUARTER_SEGMENTS + QUARTER_SEGMENTS,
+            Self::South => QUARTER_SEGMENTS + QUARTER_SEGMENTS + QUARTER_SEGMENTS,
+        }
+    }
+
+    /// The side a quarter turn anticlockwise from it.
+    pub(crate) const fn left(self) -> Self {
+        match self {
+            Self::East => Self::North,
+            Self::North => Self::West,
+            Self::West => Self::South,
+            Self::South => Self::East,
         }
     }
 
@@ -257,6 +316,16 @@ impl Heading {
             Self::Corner(Corner::SouthEast) => "315",
         }
     }
+}
+
+/// A doorway through a wall: its side, and how far along the wall its middle is from the
+/// wall's middle, a quarter turn anticlockwise from the way the wall faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WallDoor {
+    /// The side of the wall.
+    pub(crate) side: Side,
+    /// How far along the wall from its middle.
+    pub(crate) offset: f64,
 }
 
 /// Which way a bent passage first turns, seen from its first room.
@@ -429,9 +498,150 @@ pub(crate) struct RoomPlan {
     pub(crate) depth: usize,
     /// What it is to the level's mission.
     pub(crate) role: Role,
+    /// How a stair tower climbs; `None` for any other room, and for a tower that climbs a
+    /// storey from the side across from the one it is turned to.
+    pub(crate) tower: Option<Tower>,
+}
+
+/// How a stair tower climbs: from its doorway on `foot`, at its floor, `rise` up to its
+/// doorway on the side it is turned to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tower {
+    /// The side of its lower doorway.
+    pub(crate) foot: Side,
+    /// How far it climbs, a storey or two.
+    pub(crate) rise: f64,
+}
+
+/// The segments of a stair tower's ring, each [`SEGMENT_DEGREES`] round; a doorway's middle is
+/// between two segments, and its opening takes [`DOOR_SEGMENTS`] each side.
+pub(crate) const TOWER_SEGMENTS: usize = 24;
+pub(crate) const SEGMENT_DEGREES: f64 = 15.0;
+pub(crate) const DOOR_SEGMENTS: usize = 2;
+/// The segments in a quarter turn.
+const QUARTER_SEGMENTS: usize = 6;
+/// How high a step of a stair tower is: below the 18 a player steps up (PHYS-8.3).
+pub(crate) const TOWER_STEP: f64 = 16.0;
+/// What a player needs over a step to walk under a landing above it: their height, 56, and a
+/// step's.
+const HEADROOM: f64 = 72.0;
+/// How high a doorway's opening is in a stair tower's ring: a passage's height.
+pub(crate) const DOOR_OPEN: f64 = 128.0;
+
+/// The way a stair tower's stairs turn as they climb.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turning {
+    /// Anticlockwise, seen from above.
+    Anticlockwise,
+    /// Clockwise.
+    Clockwise,
+}
+
+impl Turning {
+    /// The side a quarter turn this way from `side`.
+    const fn turn(self, side: Side) -> Side {
+        match self {
+            Self::Anticlockwise => side.left(),
+            Self::Clockwise => side.left().opposite(),
+        }
+    }
+}
+
+/// A stair tower's stairs: they turn `way` from its lower doorway, one step to a segment from
+/// the [`DOOR_SEGMENTS`]th segment past that doorway, `steps` of them, then a landing at the
+/// top to the segment `landing_end` from the doorway, past the upper doorway's opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Spiral {
+    /// The way they turn.
+    pub(crate) way: Turning,
+    /// How many steps.
+    pub(crate) steps: usize,
+    /// The last segment of the landing, counted from the lower doorway.
+    pub(crate) landing_end: usize,
+}
+
+impl Tower {
+    /// The stairs from its foot up to its doorway on `top`, `None` when none fit: a step to a
+    /// segment, and a landing at the top, with headroom under the landing wherever it passes
+    /// over the stairs or the lower doorway. One storey climbs to a doorway a half turn or
+    /// three quarters round; two storeys to one a quarter round, the landing passing over the
+    /// first steps, or three quarters round.
+    pub(crate) fn spiral(self, top: Side) -> Option<Spiral> {
+        let mut steps = 0_usize;
+        let mut climbed = 0.0;
+        while climbed < self.rise {
+            climbed += TOWER_STEP;
+            steps = steps.saturating_add(1);
+        }
+        let mut wrapped = None;
+        for way in [Turning::Anticlockwise, Turning::Clockwise] {
+            let mut side = self.foot;
+            let mut quarters = 0_usize;
+            while side != top && quarters < Side::ALL.len() {
+                side = way.turn(side);
+                quarters = quarters.saturating_add(1);
+            }
+            let round = quarters.saturating_mul(QUARTER_SEGMENTS);
+            let gap = DOOR_SEGMENTS.saturating_add(DOOR_SEGMENTS);
+            let landing_end = round.saturating_add(1);
+            // The stairs end before the upper doorway's opening.
+            if steps.saturating_add(gap) <= round {
+                return Some(Spiral {
+                    way,
+                    steps,
+                    landing_end,
+                });
+            }
+            // Or the landing goes on past the lower doorway, over the first steps.
+            let over = f64::from(u32::try_from(round).ok()?) * TOWER_STEP;
+            let last = TOWER_SEGMENTS.saturating_sub(gap).saturating_add(1);
+            let fits = self.rise - TOWER_STEP - over >= HEADROOM
+                && self.rise - TOWER_STEP >= DOOR_OPEN
+                && steps.saturating_add(DOOR_SEGMENTS) < last;
+            if fits && wrapped.is_none() {
+                wrapped = Some(Spiral {
+                    way,
+                    steps,
+                    landing_end: landing_end.saturating_add(TOWER_SEGMENTS),
+                });
+            }
+        }
+        wrapped
+    }
 }
 
 impl RoomPlan {
+    /// How the room climbs, when it is a stair tower.
+    pub(crate) fn tower(&self) -> Tower {
+        self.tower.unwrap_or_else(|| Tower {
+            foot: self.turned.opposite(),
+            rise: STOREY,
+        })
+    }
+
+    /// The walls a room that leads one way through has its only doorways on: a corridor
+    /// turning a corner's, an arcade's and a stair tower's; `None` for a room that takes a
+    /// doorway on any wall.
+    pub(crate) fn door_walls(&self) -> Option<[Side; 2]> {
+        match self.shape {
+            RoomShape::Tower => Some([self.turned, self.tower().foot]),
+            RoomShape::Hall
+            | RoomShape::Chamber
+            | RoomShape::Pit
+            | RoomShape::Split
+            | RoomShape::Court
+            | RoomShape::Cross
+            | RoomShape::Vault
+            | RoomShape::Atrium
+            | RoomShape::Junction
+            | RoomShape::Lake
+            | RoomShape::Turn
+            | RoomShape::Arcade
+            | RoomShape::Diamond
+            | RoomShape::Gallery => self.shape.door_walls(self.turned),
+        }
+    }
+
     /// How far its wall on `side` is from its middle.
     pub(crate) fn reach(&self, side: Side) -> f64 {
         let [x, y] = self.half;
@@ -456,12 +666,49 @@ impl RoomPlan {
         }
     }
 
+    /// The middle of its doorway `door`, on its floor.
+    pub(crate) fn wall_door_at(&self, door: WallDoor) -> [f64; 2] {
+        let [x, y] = self.door_at(Heading::Wall(door.side));
+        let [fx, fy] = door.side.facing();
+        // Along the wall is a quarter turn anticlockwise from the way it faces.
+        [x - fy * door.offset, y + fx * door.offset]
+    }
+
+    /// How far off the middle of its wall on `side` a doorway may be: none where the room is
+    /// narrow there, a chamber's straight walls, a cross's aisles and a junction; none on a
+    /// room on two levels' or an atrium's walls that run beside its raised part or balcony,
+    /// which a doorway off the middle would open under or into.
+    pub(crate) fn door_reach(&self, side: Side) -> f64 {
+        let [hx, hy] = self.half;
+        let along = if side.along_x() { hy } else { hx };
+        let beside_raised = side != self.turned && side != self.turned.opposite();
+        match self.shape {
+            RoomShape::Hall
+            | RoomShape::Pit
+            | RoomShape::Court
+            | RoomShape::Vault
+            | RoomShape::Lake => along - DOOR_KEEP,
+            RoomShape::Gallery => along - DOOR_KEEP - GALLERY_CUT,
+            RoomShape::Split | RoomShape::Atrium if !beside_raised => along - DOOR_KEEP,
+            RoomShape::Split
+            | RoomShape::Atrium
+            | RoomShape::Chamber
+            | RoomShape::Cross
+            | RoomShape::Junction
+            | RoomShape::Turn
+            | RoomShape::Tower
+            | RoomShape::Arcade
+            | RoomShape::Diamond => 0.0,
+        }
+    }
+
     /// The floor at its doorway by `heading`.
     pub(crate) fn door_floor(&self, heading: Heading) -> f64 {
         let wall = |side: Side| heading == Heading::Wall(side);
         match self.shape {
             RoomShape::Split if wall(self.turned) => self.floor + RAISE,
             RoomShape::Atrium if wall(self.turned) => self.floor + STOREY,
+            RoomShape::Tower if wall(self.turned) => self.floor + self.tower().rise,
             RoomShape::Split
             | RoomShape::Atrium
             | RoomShape::Hall
@@ -471,7 +718,12 @@ impl RoomPlan {
             | RoomShape::Cross
             | RoomShape::Vault
             | RoomShape::Junction
-            | RoomShape::Lake => self.floor,
+            | RoomShape::Lake
+            | RoomShape::Turn
+            | RoomShape::Tower
+            | RoomShape::Arcade
+            | RoomShape::Diamond
+            | RoomShape::Gallery => self.floor,
         }
     }
 }
@@ -510,6 +762,10 @@ pub(crate) struct Link {
     pub(crate) span: Span,
     /// The form it takes.
     pub(crate) form: Form,
+    /// Where it meets `from` and `to`, across it from the middles of their doorway walls, a
+    /// quarter turn anticlockwise from `heading`: both 0 for doorways opposite each other in
+    /// the middles of their walls.
+    pub(crate) over: [f64; 2],
 }
 
 impl Link {
@@ -526,9 +782,28 @@ impl Link {
 
     /// The side of the room `place` it leaves by when that is a wall.
     fn wall_at(&self, place: usize) -> Option<Side> {
-        match self.heading_at(place)? {
-            Heading::Wall(side) => Some(side),
-            Heading::Corner(_) => None,
+        self.door_at(place).map(|door| door.side)
+    }
+
+    /// Its doorway in the wall of the room `place`, when it leaves that room by a wall.
+    fn door_at(&self, place: usize) -> Option<WallDoor> {
+        let Heading::Wall(side) = self.heading else {
+            return None;
+        };
+        let [first, second] = self.over;
+        // The second room's wall faces the other way, so along it is the other way too.
+        if self.from.0 == place {
+            Some(WallDoor {
+                side,
+                offset: first,
+            })
+        } else if self.to.0 == place {
+            Some(WallDoor {
+                side: side.opposite(),
+                offset: -second,
+            })
+        } else {
+            None
         }
     }
 }
@@ -691,7 +966,82 @@ struct Walk {
     kept: Vec<Cell>,
 }
 
+/// How the path runs through a place: the sides toward the place before it and the place
+/// after it, and those places' storeys.
+#[derive(Clone, Copy, Debug)]
+struct Through {
+    /// The side toward the place before.
+    back: Side,
+    /// The side toward the place after.
+    on: Side,
+    /// The storeys of the place before and the place after.
+    storeys: [i32; 2],
+    /// The place's own storey.
+    here: i32,
+}
+
+impl Through {
+    /// A room the way runs through from one doorway to the other and nowhere else, drawn by
+    /// `rng`, with the side it is turned to, how it climbs if it is a stair tower, and its
+    /// storey: a stair tower between a lower place and a higher one, a storey or two apart,
+    /// where its stairs fit, always for two; an arcade where the way runs straight on; a corridor turning the
+    /// corner where it turns. `None` for a room of any shape.
+    fn room(self, rng: &mut Rng) -> Option<(RoomShape, Side, Option<Tower>, i32)> {
+        let [before, after] = self.storeys;
+        let (foot, top) = if after > before {
+            (self.back, self.on)
+        } else {
+            (self.on, self.back)
+        };
+        let storeys = after.abs_diff(before);
+        if (1..=2).contains(&storeys) {
+            let tower = Tower {
+                foot,
+                rise: f64::from(storeys) * STOREY,
+            };
+            // A climb of two storeys through one place is a tower's wherever its stairs fit.
+            let chance = if storeys == 2 { CHANCES } else { TOWER_CHANCE };
+            if tower.spiral(top).is_some() && rng.chance(chance, CHANCES) {
+                return Some((RoomShape::Tower, top, Some(tower), before.min(after)));
+            }
+        }
+        if self.on == self.back.opposite() {
+            return rng.chance(ARCADE_CHANCE, CHANCES).then_some((
+                RoomShape::Arcade,
+                self.on,
+                None,
+                self.here,
+            ));
+        }
+        let turned = if self.back.left() == self.on {
+            self.back
+        } else {
+            self.on
+        };
+        rng.chance(TURN_CHANCE, CHANCES)
+            .then_some((RoomShape::Turn, turned, None, self.here))
+    }
+}
+
 impl Walk {
+    /// How the path runs through `place`; `None` at either end of it, or where a step into
+    /// or out of it is on the diagonal.
+    fn through(&self, place: usize) -> Option<Through> {
+        let here = self.steps.get(place)?;
+        let before = self.steps.get(place.checked_sub(1)?)?;
+        let after = self.steps.get(place.saturating_add(1))?;
+        let side = |to: &Step| match here.cell.heading_to(to.cell)? {
+            Heading::Wall(side) => Some(side),
+            Heading::Corner(_) => None,
+        };
+        Some(Through {
+            back: side(before)?,
+            on: side(after)?,
+            storeys: [before.storey, after.storey],
+            here: here.storey,
+        })
+    }
+
     /// Whether `cell` is free: no place of the path is in its column, and no passage on the
     /// diagonal crosses it.
     fn free(&self, cell: Cell) -> bool {
@@ -939,6 +1289,8 @@ impl Plan {
         let cornered = walk.cornered();
         for (place, step) in walk.steps.iter().enumerate() {
             let atrium = walk.hooks.iter().find(|(at, _)| *at == place);
+            let mut tower = None;
+            let mut floor = f64::from(step.storey) * STOREY;
             let (shape, turned, scale) = if cornered.contains(&place) {
                 (RoomShape::Chamber, None, Scale::Drawn)
             } else if place.saturating_add(1) == path {
@@ -965,22 +1317,25 @@ impl Plan {
                     RoomShape::Hall
                 };
                 (shape, None, Scale::Great)
+            } else if let Some((shape, side, climbs, storey)) = walk
+                .through(place)
+                .filter(|_| walk.hooks.iter().all(|&(_, upper)| upper != place))
+                .and_then(|way| way.room(rng))
+            {
+                tower = climbs;
+                floor = f64::from(storey) * STOREY;
+                (shape, Some(side), Scale::Drawn)
             } else if place > 0 && rng.chance(JUNCTION_CHANCE, CHANCES) {
                 (RoomShape::Junction, None, Scale::Drawn)
             } else {
                 (Self::shape(has, rng), None, Scale::Drawn)
             };
-            let mut room = Self::room(
-                step.cell,
-                shape,
-                f64::from(step.storey) * STOREY,
-                place,
-                scale,
-                rng,
-            );
-            if let Some(side) = turned {
-                room.turned = side;
+            let mut room = Self::room(step.cell, shape, floor, place, scale, turned, rng);
+            // A tower's head is over its upper doorway, a storey or two above its floor.
+            if let Some(climbs) = tower {
+                room.height = climbs.rise + TOWER_HEAD;
             }
+            room.tower = tower;
             plan.rooms.push(room);
         }
         for (place, pair) in walk.steps.windows(2).enumerate() {
@@ -996,6 +1351,7 @@ impl Plan {
                 climb: Climb::Stairs,
                 span: Span::Corridor,
                 form: Form::of(heading, rng),
+                over: [0.0, 0.0],
             });
         }
         for &(atrium, upper) in &walk.hooks {
@@ -1010,6 +1366,7 @@ impl Plan {
                 climb: Climb::Stairs,
                 span: Span::Corridor,
                 form: Form::draw(rng),
+                over: [0.0, 0.0],
             });
             plan.hooks.push((RoomId(atrium), RoomId(upper)));
         }
@@ -1024,6 +1381,8 @@ impl Plan {
             RoomShape::Split,
             RoomShape::Cross,
             RoomShape::Vault,
+            RoomShape::Diamond,
+            RoomShape::Gallery,
         ];
         match has.liquid {
             Liquid::Water | Liquid::Harmful => shapes.push(RoomShape::Pit),
@@ -1039,13 +1398,15 @@ impl Plan {
     /// A room of `shape` at `cell`, its size drawn by `rng`: now and then a great room, as
     /// wide as its cell holds, more often for a courtyard, which is then an open place, so
     /// that great rooms stand beside ordinary ones, open beside cramped (Romero's contrast);
-    /// a junction is small.
+    /// a junction, a corridor's turn, an arcade and a tower are their own size. It is turned
+    /// to `turned`, or to a side drawn by `rng`.
     fn room(
         cell: Cell,
         shape: RoomShape,
         floor: f64,
         depth: usize,
         scale: Scale,
+        turned: Option<Side>,
         rng: &mut Rng,
     ) -> RoomPlan {
         let great_chance = match shape {
@@ -1056,28 +1417,58 @@ impl Plan {
             | RoomShape::Split
             | RoomShape::Cross
             | RoomShape::Vault
-            | RoomShape::Atrium => GREAT_CHANCE,
-            RoomShape::Junction => 0,
+            | RoomShape::Atrium
+            | RoomShape::Diamond
+            | RoomShape::Gallery => GREAT_CHANCE,
+            RoomShape::Junction | RoomShape::Turn | RoomShape::Tower | RoomShape::Arcade => 0,
             RoomShape::Lake => CHANCES,
         };
         let great = scale == Scale::Great || rng.chance(great_chance, CHANCES);
         let halves = match shape {
             RoomShape::Junction => JUNCTION_HALVES,
+            RoomShape::Turn => &[TURN_HALF],
+            RoomShape::Tower => &[TOWER_HALF],
+            RoomShape::Arcade => &[ARCADE_ACROSS],
             _ if great => GREAT_HALVES,
-            RoomShape::Hall | RoomShape::Court | RoomShape::Vault => HALVES,
+            RoomShape::Hall | RoomShape::Court | RoomShape::Vault | RoomShape::Gallery => HALVES,
             RoomShape::Chamber
             | RoomShape::Pit
             | RoomShape::Split
             | RoomShape::Cross
             | RoomShape::Atrium
-            | RoomShape::Lake => WIDE_HALVES,
+            | RoomShape::Lake
+            | RoomShape::Diamond => WIDE_HALVES,
+        };
+        let turned = match turned {
+            Some(side) => side,
+            None => rng.pick(&Side::ALL).copied().unwrap_or(Side::East),
         };
         let mut half = || rng.pick(halves).copied().unwrap_or(SPARE_HALF);
+        // Long toward the side it is turned to.
+        let long = |across: f64, along: f64| {
+            if turned.along_x() {
+                [along, across]
+            } else {
+                [across, along]
+            }
+        };
         let half = match shape {
             // A chamber is as wide as it is long, so its eight sides are even.
-            RoomShape::Chamber | RoomShape::Junction => {
+            RoomShape::Chamber
+            | RoomShape::Junction
+            | RoomShape::Turn
+            | RoomShape::Tower
+            | RoomShape::Diamond => {
                 let both = half();
                 [both, both]
+            }
+            RoomShape::Arcade => long(half(), ARCADE_LONG),
+            RoomShape::Gallery => {
+                let across = half();
+                long(
+                    across,
+                    rng.pick(GALLERY_LONG).copied().unwrap_or(SPARE_HALF),
+                )
             }
             RoomShape::Hall
             | RoomShape::Pit
@@ -1096,11 +1487,16 @@ impl Plan {
                 RoomShape::Vault => VAULT_HEIGHT,
                 RoomShape::Atrium => STOREY + ATRIUM_UPPER,
                 RoomShape::Junction => JUNCTION_HEIGHT,
-                RoomShape::Hall | RoomShape::Chamber | RoomShape::Pit | RoomShape::Cross => {
-                    rng.pick(HEIGHTS).copied().unwrap_or(SPLIT_HEIGHT)
-                }
+                RoomShape::Turn => TURN_HEIGHT,
+                RoomShape::Arcade => ARCADE_HEIGHT,
+                RoomShape::Tower => STOREY + TOWER_HEAD,
+                RoomShape::Hall
+                | RoomShape::Chamber
+                | RoomShape::Pit
+                | RoomShape::Cross
+                | RoomShape::Diamond
+                | RoomShape::Gallery => rng.pick(HEIGHTS).copied().unwrap_or(SPLIT_HEIGHT),
             };
-        let turned = rng.pick(&Side::ALL).copied().unwrap_or(Side::East);
         RoomPlan {
             middle: cell.middle(),
             shape,
@@ -1110,6 +1506,7 @@ impl Plan {
             turned,
             depth,
             role: Role::Way,
+            tower: None,
         }
     }
 
@@ -1157,7 +1554,7 @@ impl Plan {
         let depth = from.depth.saturating_add(1);
         let shape = rng.pick(shapes).copied().unwrap_or(RoomShape::Hall);
         let id = RoomId(self.rooms.len());
-        let mut room = Self::room(cell, shape, floor, depth, Scale::Drawn, rng);
+        let mut room = Self::room(cell, shape, floor, depth, Scale::Drawn, None, rng);
         room.role = role;
         self.cells.push(cell);
         self.rooms.push(room);
@@ -1169,6 +1566,7 @@ impl Plan {
             climb: Climb::Stairs,
             span: Span::Corridor,
             form: Form::draw(rng),
+            over: [0.0, 0.0],
         });
         Some(id)
     }
@@ -1176,11 +1574,13 @@ impl Plan {
     /// Whether no passage leaves `room` by `side`, and it is no atrium's balcony, whose
     /// passage is the hook's alone.
     fn side_free(&self, room: RoomId, side: Side) -> bool {
-        let balcony = self
-            .rooms
-            .get(room.0)
-            .is_some_and(|plan| plan.shape == RoomShape::Atrium && plan.turned == side);
-        !balcony && !self.doors_of(room.0).contains(&side)
+        let Some(plan) = self.rooms.get(room.0) else {
+            return false;
+        };
+        let balcony = plan.shape == RoomShape::Atrium && plan.turned == side;
+        // A room that leads one way through has no wall to spare.
+        let through = plan.door_walls().is_some();
+        !balcony && !through && self.doors_of(room.0).iter().all(|door| door.side != side)
     }
 
     /// Joins up to [`MOST_LOOPS`] pairs of rooms in columns side by side that no passage
@@ -1232,6 +1632,7 @@ impl Plan {
                     climb: Climb::Stairs,
                     span: Span::Corridor,
                     form: Form::draw(rng),
+                    over: [0.0, 0.0],
                 });
                 added = added.saturating_add(1);
             }
@@ -1300,9 +1701,15 @@ impl Plan {
                 {
                     continue;
                 }
-                match (link.form, self.links.get_mut(index)) {
-                    (Form::Jog(_) | Form::Elbow(_), Some(bent)) => bent.form = Form::Straight,
-                    (Form::Straight, _) | (_, None) => break,
+                // A passage that does not fit runs straight, between doorways in the middles of
+                // their walls, which always keeps in front of them.
+                let plain = link.form == Form::Straight && link.over == [0.0, 0.0];
+                match self.links.get_mut(index) {
+                    Some(bent) if !plain => {
+                        bent.form = Form::Straight;
+                        bent.over = [0.0, 0.0];
+                    }
+                    Some(_) | None => break,
                 }
                 for id in [link.from, link.to] {
                     if let (Some(room), Some(&half)) = (self.rooms.get_mut(id.0), sizes.get(id.0)) {
@@ -1319,22 +1726,25 @@ impl Plan {
                 && let Some(bent) = self.links.get_mut(index)
             {
                 bent.form = Form::Straight;
+                bent.over = [0.0, 0.0];
             }
         }
     }
 
     /// Whether `link`'s bends keep in front of the walls of both its rooms, [`BEND_ROCK`] from
-    /// their ends, and clear of a passage on the diagonal out of a cut corner of either. A
-    /// passage on another wall of the room keeps in front of that wall, so no two passages
-    /// meet outside a room.
+    /// their ends, and clear of a passage on the diagonal out of a cut corner of either; and
+    /// whether each doorway off the middle is still where its wall is whole
+    /// ([`RoomPlan::door_reach`]). A passage on another wall of the room keeps in front of that
+    /// wall, so no two passages meet outside a room.
     fn bends_in_front(&self, link: &Link) -> bool {
         let Heading::Wall(side) = link.heading else {
             return true;
         };
-        let reach = link.form.reach_aside() + BEND_ROCK;
-        [(link.from, side), (link.to, side.opposite())]
+        let reach = link.form.reach_aside(link.over) + BEND_ROCK;
+        let [first, second] = link.over;
+        [(link.from, side, first), (link.to, side.opposite(), second)]
             .into_iter()
-            .all(|(id, wall)| {
+            .all(|(id, wall, over)| {
                 let Some(room) = self.rooms.get(id.0) else {
                     return false;
                 };
@@ -1344,7 +1754,10 @@ impl Plan {
                 } else {
                     CORNER_CLEAR
                 };
-                reach + corners <= room.reach(across)
+                // A doorway off the middle stays where its wall is whole, as the room is now:
+                // a room shrunk since its doorways were placed may have brought a cut corner
+                // or a wall's end closer.
+                reach + corners <= room.reach(across) && over.abs() <= room.door_reach(wall)
             })
     }
 
@@ -1364,7 +1777,7 @@ impl Plan {
     pub(crate) fn shortfall(&self, link: &Link) -> Option<f64> {
         let (from, to) = (self.rooms.get(link.from.0)?, self.rooms.get(link.to.0)?);
         let climb = (from.door_floor(link.heading) - to.door_floor(link.heading.opposite())).abs();
-        Some(link.form.least_length(climb) - self.length_of(link)?)
+        Some(link.form.least_length(climb, link.over) - self.length_of(link)?)
     }
 
     /// Shrinks the room `id` by [`FIT_STEP`] along `heading`'s axis, and across it too for a
@@ -1386,7 +1799,10 @@ impl Plan {
             return false;
         }
         match room.shape {
-            RoomShape::Chamber | RoomShape::Junction => {
+            // Built to their size: a corridor's turn, an arcade's run of arches, a tower's
+            // stairs.
+            RoomShape::Turn | RoomShape::Tower | RoomShape::Arcade => return false,
+            RoomShape::Chamber | RoomShape::Junction | RoomShape::Diamond => {
                 room.half = room.half.map(|h| (h - FIT_STEP).max(least));
             }
             RoomShape::Hall
@@ -1396,7 +1812,8 @@ impl Plan {
             | RoomShape::Cross
             | RoomShape::Vault
             | RoomShape::Atrium
-            | RoomShape::Lake => {
+            | RoomShape::Lake
+            | RoomShape::Gallery => {
                 if let Some(h) = room.half.get_mut(axis) {
                     *h -= FIT_STEP;
                 }
@@ -1448,9 +1865,15 @@ impl Plan {
             .map(|link| link.heading.opposite())
             .or_else(|| self.headings_of(place).first().copied())
             .unwrap_or(Heading::Wall(Side::East));
-        self.rooms
-            .get(place)
-            .map_or([0.0, 0.0], |room| room.door_at(heading))
+        let Some(room) = self.rooms.get(place) else {
+            return [0.0, 0.0];
+        };
+        let door = self
+            .links
+            .iter()
+            .find(|link| link.to.place() == place)
+            .and_then(|link| link.door_at(place));
+        door.map_or_else(|| room.door_at(heading), |door| room.wall_door_at(door))
     }
 
     /// The ways out of the room at `place`: every passage it has, by wall or by cut corner.
@@ -1513,12 +1936,68 @@ impl Plan {
             .collect()
     }
 
-    /// The sides of the room at `place` that a passage leaves by through the middle of a wall.
-    pub(crate) fn doors_of(&self, place: usize) -> Vec<Side> {
+    /// The doorways in the walls of the room at `place`.
+    pub(crate) fn doors_of(&self, place: usize) -> Vec<WallDoor> {
         self.links
             .iter()
-            .filter_map(|link| link.wall_at(place))
+            .filter_map(|link| link.door_at(place))
             .collect()
+    }
+
+    /// The middle of each doorway of the room at `place`, by wall or by cut corner.
+    pub(crate) fn door_points(&self, place: usize) -> Vec<[f64; 2]> {
+        let Some(room) = self.rooms.get(place) else {
+            return Vec::new();
+        };
+        self.links
+            .iter()
+            .filter_map(|link| match link.door_at(place) {
+                Some(door) => Some(room.wall_door_at(door)),
+                None => link.heading_at(place).map(|heading| room.door_at(heading)),
+            })
+            .collect()
+    }
+
+    /// Moves the doorways of passages through walls off the middles of their walls, each with
+    /// the chance [`OFFSET_CHANCE`] in [`CHANCES`], as far as each room's [`RoomPlan::door_reach`]
+    /// lets it. A passage whose doorways are no longer opposite each other bends: a straight
+    /// one becomes an elbow toward the second doorway. A canyon's opening, as wide as its
+    /// courtyards, stays where it is.
+    pub(crate) fn place_doorways(&mut self, rng: &mut Rng) {
+        let rooms = &self.rooms;
+        for link in &mut self.links {
+            let Heading::Wall(side) = link.heading else {
+                continue;
+            };
+            if link.span == Span::Open {
+                continue;
+            }
+            let ends = [(link.from, side), (link.to, side.opposite())];
+            let mut offsets = [0.0; 2];
+            for ((id, wall), offset) in ends.into_iter().zip(&mut offsets) {
+                let Some(room) = rooms.get(id.0) else {
+                    continue;
+                };
+                let reach = room.door_reach(wall);
+                let fits: Vec<f64> = DOOR_OFFSETS
+                    .iter()
+                    .copied()
+                    .filter(|at| at.abs() <= reach)
+                    .collect();
+                if rng.chance(OFFSET_CHANCE, CHANCES)
+                    && let Some(&at) = rng.pick(&fits)
+                {
+                    *offset = at;
+                }
+            }
+            let [first, second] = offsets;
+            // The second room's wall faces back along the passage.
+            link.over = [first, -second];
+            let [a, b] = link.over;
+            if link.form == Form::Straight && (a - b).abs() > 0.0 {
+                link.form = Form::Elbow(if b > a { Lean::Left } else { Lean::Right });
+            }
+        }
     }
 
     /// How many loops the passages make: one for each passage more than a tree of the rooms

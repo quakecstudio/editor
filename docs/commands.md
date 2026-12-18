@@ -5638,6 +5638,31 @@ Parameters:
           "const": "lake",
           "description": "A courtyard under the sky with a lake of water in its middle and a walk around it; needs\na sky and a water texture. At least 288 in each half-width and 256 high.",
           "type": "string"
+        },
+        {
+          "const": "turn",
+          "description": "A corridor turning a corner, the corner cut at 45 degrees: doorways only on the side it\nis turned to and a quarter turn anticlockwise from it; as wide as long. At least 160 in\neach half-width and 160 high.",
+          "type": "string"
+        },
+        {
+          "const": "tower",
+          "description": "A round stair tower: a ring wall, a pillar in the middle and spiral stairs round it,\nclimbing 128 from a doorway on the side across from the one it is turned to up to a\ndoorway on that side; doorways only there; as wide as long. At least 192 in each\nhalf-width and 320 high.",
+          "type": "string"
+        },
+        {
+          "const": "arcade",
+          "description": "A low corridor under a run of round arches, doorways only on the side it is turned to\nand across from it. At least 80 in each half-width and 176 high.",
+          "type": "string"
+        },
+        {
+          "const": "diamond",
+          "description": "A hall turned 45 degrees: eight walls, four long ones at 45 degrees and four short ones\n192 long where doorways go; as wide as long. At least 224 in each half-width and 192\nhigh.",
+          "type": "string"
+        },
+        {
+          "const": "gallery",
+          "description": "A long hall with its corners cut at 45 degrees, pilasters with torches. At least 192 in\neach half-width and 192 high.",
+          "type": "string"
         }
       ]
     },
@@ -5646,7 +5671,7 @@ Parameters:
       "oneOf": [
         {
           "const": "bays",
-          "description": "A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least\n112. A hall, pit, court, vault or atrium.",
+          "description": "A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least\n112. A hall, pit, court, vault, atrium or gallery.",
           "type": "string"
         },
         {
@@ -5661,12 +5686,17 @@ Parameters:
         },
         {
           "const": "skirting",
-          "description": "A skirting along the floor of every wall with no doorway. Any shape but a chamber or a\ncross.",
+          "description": "A skirting along the floor of every wall with no doorway. A hall, pit, split, court,\nvault, atrium or lake.",
           "type": "string"
         },
         {
           "const": "columns",
-          "description": "A column out from each corner. A court, vault or split.",
+          "description": "A round column out from each corner. A court, vault, split or gallery.",
+          "type": "string"
+        },
+        {
+          "const": "arches",
+          "description": "Two round arches across the room, toward each end of the side it is turned to. A hall\nor gallery.",
           "type": "string"
         },
         {

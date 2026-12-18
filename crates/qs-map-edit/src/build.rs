@@ -64,6 +64,25 @@ pub enum RoomKind {
     /// A courtyard under the sky with a lake of water in its middle and a walk around it; needs
     /// a sky and a water texture. At least 288 in each half-width and 256 high.
     Lake,
+    /// A corridor turning a corner, the corner cut at 45 degrees: doorways only on the side it
+    /// is turned to and a quarter turn anticlockwise from it; as wide as long. At least 160 in
+    /// each half-width and 160 high.
+    Turn,
+    /// A round stair tower: a ring wall, a pillar in the middle and spiral stairs round it,
+    /// climbing 128 from a doorway on the side across from the one it is turned to up to a
+    /// doorway on that side; doorways only there; as wide as long. At least 192 in each
+    /// half-width and 320 high.
+    Tower,
+    /// A low corridor under a run of round arches, doorways only on the side it is turned to
+    /// and across from it. At least 80 in each half-width and 176 high.
+    Arcade,
+    /// A hall turned 45 degrees: eight walls, four long ones at 45 degrees and four short ones
+    /// 192 long where doorways go; as wide as long. At least 224 in each half-width and 192
+    /// high.
+    Diamond,
+    /// A long hall with its corners cut at 45 degrees, pilasters with torches. At least 192 in
+    /// each half-width and 192 high.
+    Gallery,
 }
 
 /// A part to dress a room with on top of its shape.
@@ -71,17 +90,20 @@ pub enum RoomKind {
 #[serde(rename_all = "snake_case")]
 pub enum RoomPartKind {
     /// A bay 80 deep out of each of up to two walls with no doorway; needs a wall of at least
-    /// 112. A hall, pit, court, vault or atrium.
+    /// 112. A hall, pit, court, vault, atrium or gallery.
     Bays,
     /// A brazier with its flame in each bay. Where bays are.
     Braziers,
     /// A cornice under the ceiling along every wall. A hall, pit, split or atrium.
     Cornice,
-    /// A skirting along the floor of every wall with no doorway. Any shape but a chamber or a
-    /// cross.
+    /// A skirting along the floor of every wall with no doorway. A hall, pit, split, court,
+    /// vault, atrium or lake.
     Skirting,
-    /// A column out from each corner. A court, vault or split.
+    /// A round column out from each corner. A court, vault, split or gallery.
     Columns,
+    /// Two round arches across the room, toward each end of the side it is turned to. A hall
+    /// or gallery.
+    Arches,
     /// Lamps: a panel of the light texture, the trim when not given, on the ceiling over each
     /// main light and on each pilaster where its light is. Any shape.
     Fixtures,
@@ -99,6 +121,7 @@ impl From<RoomPartKind> for RoomPart {
             RoomPartKind::Cornice => Self::Cornice,
             RoomPartKind::Skirting => Self::Skirting,
             RoomPartKind::Columns => Self::Columns,
+            RoomPartKind::Arches => Self::Arches,
             RoomPartKind::Fixtures => Self::Fixtures,
             RoomPartKind::Beams => Self::Beams,
             RoomPartKind::Frames => Self::Frames,
@@ -119,6 +142,11 @@ impl From<RoomShape> for RoomKind {
             RoomShape::Atrium => Self::Atrium,
             RoomShape::Junction => Self::Junction,
             RoomShape::Lake => Self::Lake,
+            RoomShape::Turn => Self::Turn,
+            RoomShape::Tower => Self::Tower,
+            RoomShape::Arcade => Self::Arcade,
+            RoomShape::Diamond => Self::Diamond,
+            RoomShape::Gallery => Self::Gallery,
         }
     }
 }
@@ -136,6 +164,11 @@ impl From<RoomKind> for RoomShape {
             RoomKind::Atrium => Self::Atrium,
             RoomKind::Junction => Self::Junction,
             RoomKind::Lake => Self::Lake,
+            RoomKind::Turn => Self::Turn,
+            RoomKind::Tower => Self::Tower,
+            RoomKind::Arcade => Self::Arcade,
+            RoomKind::Diamond => Self::Diamond,
+            RoomKind::Gallery => Self::Gallery,
         }
     }
 }

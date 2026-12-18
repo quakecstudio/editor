@@ -63,28 +63,41 @@ const ELBOW_STEP: f64 = 128.0;
 const ELBOW_RUN: f64 = 32.0;
 
 impl Form {
-    /// How far across from the middle of its doorways a passage of this form reaches: to the
-    /// far side of its bend, or its half width when it is straight.
-    pub(crate) const fn reach_aside(self) -> f64 {
+    /// Where across the passage its middle run is, between ends at `over`: a straight
+    /// passage's at its first end's; a jog's a step aside from there, toward its lean; an
+    /// elbow's a step aside the same way and back, or at its second end's when the ends are
+    /// not opposite, so it steps aside once.
+    pub(crate) fn aside(self, over: [f64; 2]) -> f64 {
+        let [first, second] = over;
         match self {
-            Self::Straight => HALF_WIDTH,
-            Self::Jog(_) => JOG_STEP + HALF_WIDTH,
-            Self::Elbow(_) => ELBOW_STEP + HALF_WIDTH,
+            Self::Straight => first,
+            Self::Jog(lean) => first + JOG_STEP * lean.sign(),
+            Self::Elbow(_) if (second - first).abs() > 0.0 => second,
+            Self::Elbow(lean) => first + ELBOW_STEP * lean.sign(),
         }
+    }
+
+    /// How far across from the middle of its rooms' walls a passage of this form between
+    /// doorways at `over` reaches: to the far side of the farthest of its runs.
+    pub(crate) fn reach_aside(self, over: [f64; 2]) -> f64 {
+        let [first, second] = over;
+        first.abs().max(second.abs()).max(self.aside(over).abs()) + HALF_WIDTH
     }
 
     /// The least length of a passage of this form that climbs `climb`: its stairs, a
     /// landing at each end of them, and the runs and bends of its form. A bent passage's
     /// stairs are on the run between its bends.
-    pub(crate) fn least_length(self, climb: f64) -> f64 {
+    pub(crate) fn least_length(self, climb: f64, over: [f64; 2]) -> f64 {
         let climb = climb.abs();
         let flight = (climb / STEP_RISE) * STEP_RISE + LANDING + LANDING;
         let climbs = climb > 0.0;
+        let [first, second] = over;
+        let aside = self.aside(over);
         match self {
             Self::Straight => flight,
             Self::Jog(_) => {
                 let run = if climbs { flight } else { 0.0 };
-                BENT_END + JOG_STEP + run + JOG_STEP + BENT_END
+                BENT_END + (aside - first).abs() + run + (aside - second).abs() + BENT_END
             }
             Self::Elbow(_) => {
                 let run = if climbs { flight } else { ELBOW_RUN };
@@ -171,6 +184,9 @@ pub(crate) struct Passage {
     span: Span,
     /// The form it takes.
     form: Form,
+    /// How far across from the middle of its line its doorway is, at its first end and at its
+    /// second, measured to the left of its heading.
+    over: [f64; 2],
 }
 
 /// What a passage adds to the level besides its space.
@@ -220,6 +236,7 @@ impl Passage {
             height,
             span: link.span,
             form: link.form,
+            over: link.over,
         })
     }
 
@@ -243,6 +260,7 @@ impl Passage {
             height: HEIGHT,
             span: Span::Corridor,
             form: Form::Straight,
+            over: [0.0, 0.0],
         }
     }
 
@@ -270,58 +288,69 @@ impl Passage {
         Bounds::around(&corners)
     }
 
-    /// Its pieces, first end to second: one run when it is straight; a jog's runs and the two
-    /// pieces at half a right angle between them; an elbow's runs and the two square across.
+    /// Its pieces, first end to second: one run when it is straight; a jog's runs and the
+    /// pieces at half a right angle between them; an elbow's runs and the pieces square across
+    /// between them. Each end's run is across from the middle line by that end's
+    /// [`Passage::over`].
     fn pieces(&self) -> Vec<Piece> {
         let (w, length) = (self.half_width, self.length);
+        let [first, second] = self.over;
+        let aside = self.form.aside(self.over);
+        let run = |along: [f64; 2], at: f64| Piece::run(along, [at - w, at + w]);
         let ends = |middle: Piece, bends: [Piece; 2]| {
-            let [first, second] = bends;
+            let [out, back] = bends;
             [
-                Piece::run([0.0, BENT_END], [-w, w]),
-                first,
+                run([0.0, BENT_END], first),
+                out,
                 middle,
-                second,
-                Piece::run([length - BENT_END, length], [-w, w]),
+                back,
+                run([length - BENT_END, length], second),
             ]
             .into_iter()
             .filter(|piece| piece.along[1] > piece.along[0])
             .collect()
         };
+        let middle = self.stair_run();
+        let [out, back] = middle.along;
         match self.form {
-            Form::Straight => vec![Piece::run([0.0, length], [-w, w])],
-            Form::Jog(lean) => {
-                let aside = JOG_STEP * lean.sign();
-                let (out, back) = (BENT_END + JOG_STEP, length - BENT_END - JOG_STEP);
-                let [centred, stepped] =
-                    [[-JOG_HALF, JOG_HALF], [aside - JOG_HALF, aside + JOG_HALF]];
+            Form::Straight => vec![middle],
+            Form::Jog(_) => {
+                let leaning = |at: f64| [at - JOG_HALF, at + JOG_HALF];
                 ends(
-                    Piece::run([out, back], [aside - w, aside + w]),
+                    middle,
                     [
                         Piece {
                             along: [BENT_END, out],
-                            over: [centred, stepped],
+                            over: [leaning(first), leaning(aside)],
                             way: Way::Aside,
                         },
                         Piece {
                             along: [back, length - BENT_END],
-                            over: [stepped, centred],
+                            over: [leaning(aside), leaning(second)],
                             way: Way::Aside,
                         },
                     ],
                 )
             }
-            Form::Elbow(lean) => {
-                let aside = ELBOW_STEP * lean.sign();
-                let (out, back) = (BENT_END + w + w, length - BENT_END - w - w);
-                let across = [(-w).min(aside - w), w.max(aside + w)];
-                let bend = |along: [f64; 2]| Piece {
-                    along,
-                    over: [across, across],
-                    way: Way::Aside,
+            Form::Elbow(_) => {
+                let across = |from: f64| {
+                    let across = [from.min(aside) - w, from.max(aside) + w];
+                    [across, across]
                 };
                 ends(
-                    Piece::run([out, back], [aside - w, aside + w]),
-                    [bend([BENT_END, out]), bend([back, length - BENT_END])],
+                    middle,
+                    [
+                        Piece {
+                            along: [BENT_END, out],
+                            over: across(first),
+                            way: Way::Aside,
+                        },
+                        Piece {
+                            along: [back, length - BENT_END],
+                            over: across(second),
+                            way: Way::Aside,
+                        },
+                    ],
                 )
             }
         }
@@ -331,32 +360,28 @@ impl Passage {
     /// bent one's bends.
     fn stair_run(&self) -> Piece {
         let w = self.half_width;
-        match self.form {
-            Form::Straight => Piece::run([0.0, self.length], [-w, w]),
-            Form::Jog(lean) => {
-                let aside = JOG_STEP * lean.sign();
-                Piece::run(
-                    [BENT_END + JOG_STEP, self.length - BENT_END - JOG_STEP],
-                    [aside - w, aside + w],
-                )
-            }
-            Form::Elbow(lean) => {
-                let aside = ELBOW_STEP * lean.sign();
-                Piece::run(
-                    [BENT_END + w + w, self.length - BENT_END - w - w],
-                    [aside - w, aside + w],
-                )
-            }
-        }
+        let [first, second] = self.over;
+        let aside = self.form.aside(self.over);
+        let along = match self.form {
+            Form::Straight => [0.0, self.length],
+            Form::Jog(_) => [
+                BENT_END + (aside - first).abs(),
+                self.length - BENT_END - (aside - second).abs(),
+            ],
+            Form::Elbow(_) => [BENT_END + w + w, self.length - BENT_END - w - w],
+        };
+        Piece::run(along, [aside - w, aside + w])
     }
 
     /// How far down the passage, and across it, its bend is: a straight passage's middle,
     /// the end of a jog's first step aside, the middle of an elbow's first bend.
     fn bend(&self) -> [f64; 2] {
+        let [first, _] = self.over;
+        let aside = self.form.aside(self.over);
         match self.form {
-            Form::Straight => [self.length / 2.0, 0.0],
-            Form::Jog(lean) => [BENT_END + JOG_STEP, JOG_STEP * lean.sign()],
-            Form::Elbow(lean) => [BENT_END + self.half_width, ELBOW_STEP * lean.sign() / 2.0],
+            Form::Straight => [self.length / 2.0, first],
+            Form::Jog(_) => [BENT_END + (aside - first).abs(), aside],
+            Form::Elbow(_) => [BENT_END + self.half_width, (first + aside) / 2.0],
         }
     }
 
@@ -555,17 +580,21 @@ impl Passage {
         }
         // The door stands at the higher end, where the passage is no taller than it; a secret
         // door at the first end, flush with the wall of the room it is hidden in.
-        let door_at = if self.doorway == Doorway::Secret {
-            [0.0, DOOR_THICK]
+        let [first, second] = self.over;
+        let (door_at, middle) = if self.doorway == Doorway::Secret {
+            ([0.0, DOOR_THICK], first)
         } else if self.rises_along() {
-            [
-                self.length - DOOR_FROM_END - DOOR_THICK,
-                self.length - DOOR_FROM_END,
-            ]
+            (
+                [
+                    self.length - DOOR_FROM_END - DOOR_THICK,
+                    self.length - DOOR_FROM_END,
+                ],
+                second,
+            )
         } else {
-            [DOOR_FROM_END, DOOR_FROM_END + DOOR_THICK]
+            ([DOOR_FROM_END, DOOR_FROM_END + DOOR_THICK], first)
         };
-        let across = [[-self.half_width, self.half_width]; 2];
+        let across = [[middle - self.half_width, middle + self.half_width]; 2];
         match self.doorway {
             Doorway::Open | Doorway::Arch => {}
             Doorway::Door | Doorway::Locked(_) | Doorway::Remote(_) => {
@@ -592,7 +621,8 @@ impl Passage {
     /// position", `plats.qc`) and moving down by the climb, and a solid upper landing.
     fn lift(&self, paints: &Paints, passed: &mut Passed) -> Result<(), BrushError> {
         let [low, high] = self.low_high();
-        let across = [[-self.half_width, self.half_width]; 2];
+        let [first, _] = self.over;
+        let across = [[first - self.half_width, first + self.half_width]; 2];
         // Landings a player and more long: off the lift's lower end a player clears it before
         // their box meets the rock over the doorway beyond, which a landing as long as the box
         // is wide would not let them.

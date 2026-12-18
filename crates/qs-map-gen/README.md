@@ -19,8 +19,10 @@ check does not follow to fire its target once seen.
   elsewhere, an arena whose monsters' deaths fire a `trigger_counter`), what opens each off a
   room before it, a secret room behind a `func_door_secret`, a teleporter back to the start,
   monsters in ambush past a lock, and loops between rooms the same locks have opened.
-- **The score** (`score`): the best of eight plans drawn from the seed is kept, by its loops,
-  floors, teasers, secret, kinds of lock and shapes of room.
+- **The score** (`score`): the best of eight plans drawn from the seed is kept. Plans rank
+  first by how many of a designed level's things they have: two floors, a loop, two kinds of
+  lock, a teaser and a secret. Then they rank by their loops, floors, teasers, secret, kinds of
+  lock and shapes of room, the corridors a way runs through not counted as shapes.
 - **The rock** (`mass`): each room's cell starts as a solid block, and every room and passage
   is subtracted from the blocks it reaches (`qs_map::Brush::subtract`), so a level is sealed by
   what was never removed. Spaces have their corners on whole units and faces that are level,
@@ -29,17 +31,25 @@ check does not follow to fire its target once seen.
 - **The rooms** (`rooms`) are the stock shapes of id's levels as presets: a pillared hall, an
   eight-sided chamber under a stepped dome, a hall around a pit of liquid crossed by bridges,
   a room on two levels joined by stairs, a courtyard under the sky, two aisles crossing under
-  a lantern, a long room under a pitched vault, and an atrium with a balcony. **Their parts**
+  a lantern, a long room under a pitched vault, an atrium with a balcony, a hall turned half a
+  right angle (`rooms/halls`, a diamond) and a long gallery with its corners cut. Some cells
+  of the path are corridors a way runs through and nowhere else (`rooms/ways`): a corridor
+  turning a corner with its corner cut, a low arcade under a run of round arches, and a round
+  stair tower climbing one or two storeys around a pillar where the path climbs. A tower's
+  ring wall, steps and pillar, and round columns, are `qs-map`'s grid curves (MAP-10.9),
+  standing as solids in a space already taken out (`rooms/round`). **Their parts**
   (`rooms/parts`) build on a preset by a grammar: bays grow its footprint, braziers sprout in
-  them, cornices, skirtings, columns and beams decorate it, chosen by the theme within a brush
-  budget, and every room has lamps of the theme's light texture where its lights are and
+  them, cornices, skirtings, round columns, arches and beams decorate it, chosen by the theme
+  within a brush budget, and every room has lamps of the theme's light texture where its lights are and
   frames around its doorways, as id's rooms do. **Passages** (`passage`) are square or arched,
   with stairs or a lift where the floors differ and a door at the higher end. Each is a run of
   convex pieces taken out of the rock in turn, in one of three forms drawn from the seed:
   straight; a jog, out at half a right angle to one side and back to the middle line; or an
   elbow, an S of square bends. A bent passage keeps its stairs on the run between its bends
   and its light at its first bend, and it gives way to a straight one where the rooms leave
-  too little room for it. A step of the path may also go to the cell that touches its own at a
+  too little room for it. A doorway may stand off the middle of its wall (`WallDoor`), as far
+  as its room's walls allow; a straight passage between doorways that are not opposite is an
+  elbow, and every bend keeps in front of the walls of both its rooms. A step of the path may also go to the cell that touches its own at a
   corner: the rooms at both ends are then chambers, and a straight passage on the diagonal
   joins their cut corners. It crosses the two cells beside both, which hold no room, and its
   rock comes from its own shell (`Passage::shell`).

@@ -10,9 +10,13 @@
 
 use qs_map::BrushError;
 
+use qs_map::shapes::CurveSides;
+
+use super::round::Round;
+use super::ways::ARCH_THICK;
 use super::{Block, Built, Room, SPOT_INSET};
 use crate::RoomShape;
-use crate::layout::{HALF_CELL, Heading, Side};
+use crate::layout::{HALF_CELL, Heading, Side, WallDoor};
 use crate::mass::{Bounds, Coat, Mass};
 use crate::passage::{HALF_WIDTH as PASSAGE_HALF_WIDTH, HEIGHT as PASSAGE_HEIGHT};
 use crate::theme::{LAMP_SIZE, Paints};
@@ -49,6 +53,11 @@ const FRAME_DEPTH: f64 = 8.0;
 const FRAME_WIDTH: f64 = 16.0;
 /// How near to a column a place to stand is given up.
 const COLUMN_CLEAR: f64 = 64.0;
+/// The grid a round column's corners are on: whole units (MAP-3.3).
+const COLUMN_GRID: f64 = 1.0;
+/// How far toward the room's middle from halfway to each end its arches stand, clear of the
+/// beams there.
+const ARCH_IN: f64 = 32.0;
 
 /// A part a room is dressed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +70,11 @@ pub enum RoomPart {
     Cornice,
     /// Decorate: a skirting along the floor of every wall with no doorway.
     Skirting,
-    /// Decorate: a column out from each corner.
+    /// Decorate: a round column out from each corner.
     Columns,
+    /// Decorate: two round arches across the room, toward each end of the side it is turned
+    /// to.
+    Arches,
     /// Decorate: lamps, a panel of the theme's light texture on the ceiling over each main
     /// light, and on each pilaster where its light is, as id's bases mount their lights.
     Fixtures,
@@ -84,12 +96,13 @@ impl RoomPart {
     pub(crate) const EVERY_ROOM: [Self; 2] = [Self::Fixtures, Self::Frames];
 
     /// Every part.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Bays,
         Self::Braziers,
         Self::Cornice,
         Self::Skirting,
         Self::Columns,
+        Self::Arches,
         Self::Fixtures,
         Self::Beams,
         Self::Frames,
@@ -104,6 +117,7 @@ impl RoomPart {
             Self::Cornice => "cornice",
             Self::Skirting => "skirting",
             Self::Columns => "columns",
+            Self::Arches => "arches",
             Self::Fixtures => "fixtures",
             Self::Beams => "beams",
             Self::Frames => "frames",
@@ -122,6 +136,7 @@ impl RoomPart {
                     | RoomShape::Court
                     | RoomShape::Vault
                     | RoomShape::Atrium
+                    | RoomShape::Gallery
             ),
             Self::Cornice => matches!(
                 shape,
@@ -129,12 +144,20 @@ impl RoomPart {
             ),
             Self::Skirting => !matches!(
                 shape,
-                RoomShape::Chamber | RoomShape::Cross | RoomShape::Junction
+                RoomShape::Chamber
+                    | RoomShape::Cross
+                    | RoomShape::Junction
+                    | RoomShape::Turn
+                    | RoomShape::Tower
+                    | RoomShape::Arcade
+                    | RoomShape::Diamond
+                    | RoomShape::Gallery
             ),
             Self::Columns => matches!(
                 shape,
-                RoomShape::Court | RoomShape::Vault | RoomShape::Split
+                RoomShape::Court | RoomShape::Vault | RoomShape::Split | RoomShape::Gallery
             ),
+            Self::Arches => matches!(shape, RoomShape::Hall | RoomShape::Gallery),
             Self::Fixtures | Self::Frames => true,
             // Pits and rooms on two levels have beams of their own.
             Self::Beams => matches!(
@@ -150,7 +173,7 @@ impl Room<'_> {
     fn bare_walls(&self) -> Vec<Side> {
         Side::ALL
             .into_iter()
-            .filter(|side| !self.doors.contains(side))
+            .filter(|&side| self.doors.iter().all(|door| door.side != side))
             .filter(|&side| !(self.plan.shape == RoomShape::Atrium && side == self.plan.turned))
             .collect()
     }
@@ -162,6 +185,31 @@ impl Room<'_> {
             .into_iter()
             .filter(|&side| BAY_DEPTH + BAY_ROCK <= self.rock_behind(side))
             .collect()
+    }
+
+    /// Whether `across`, along the wall on `side` from its middle, is clear of the doorways
+    /// on that wall and their frames.
+    pub(super) fn clear_of_doors(&self, side: Side, [low, high]: [f64; 2]) -> bool {
+        let reach = PASSAGE_HALF_WIDTH + FRAME_WIDTH;
+        self.doors
+            .iter()
+            .filter(|door| door.side == side)
+            .all(|door| high <= door.offset - reach || low >= door.offset + reach)
+    }
+
+    /// Whether an arch across the room `along` toward the side it is turned to keeps clear of
+    /// the doorways on the side walls it springs from. Along a wall is a quarter turn
+    /// anticlockwise from the way it faces (`RoomPlan::wall_door_at`), so `along` is `along`
+    /// or `-along` along a side wall.
+    fn arch_clear(&self, along: f64) -> bool {
+        let half = ARCH_THICK / 2.0;
+        let [tx, ty] = self.plan.turned.facing();
+        let left = self.plan.turned.left();
+        [left, left.opposite()].into_iter().all(|side| {
+            let [fx, fy] = side.facing();
+            let at = along * (fx * ty - fy * tx);
+            self.clear_of_doors(side, [at - half, at + half])
+        })
     }
 
     /// How thick the rock is behind the wall on `side`, to the edge of the room's block.
@@ -289,14 +337,31 @@ impl Room<'_> {
                 if (px - cx).abs() <= COLUMN_CLEAR && (py - cy).abs() <= COLUMN_CLEAR {
                     continue;
                 }
-                built.solids.push(support.boxed(self.bounds(
-                    [x - COLUMN_HALF, x + COLUMN_HALF],
-                    [y - COLUMN_HALF, y + COLUMN_HALF],
+                let column = Round {
+                    middle: [cx, cy],
+                    radius: COLUMN_HALF,
+                    grid: COLUMN_GRID,
+                };
+                built.solids.push(column.solid(
+                    CurveSides::Twelve,
                     [floor, top],
-                ))?);
+                    &paints.support,
+                )?);
                 built.spots.retain(|&[sx, sy, _]| {
                     (sx - cx).abs() > COLUMN_CLEAR || (sy - cy).abs() > COLUMN_CLEAR
                 });
+            }
+        }
+        if self.takes(RoomPart::Arches) {
+            let (reach, across) = self.turned();
+            let rise = across.min(self.plan.height / 2.0);
+            for along in [-reach / 2.0 + ARCH_IN, reach / 2.0 - ARCH_IN] {
+                if !room_left(built) {
+                    break;
+                }
+                if self.arch_clear(along) {
+                    self.arch(along, [across, rise], top, paints, built)?;
+                }
             }
         }
         if self.takes(RoomPart::Fixtures) {
@@ -343,7 +408,7 @@ impl Room<'_> {
     ///
     /// The [`BrushError`] of a brush that could not be made.
     fn frames(&self, trim: &Coat<'_>, built: &mut Built, start: usize) -> Result<(), BrushError> {
-        for &side in self.doors {
+        for &WallDoor { side, offset } in self.doors {
             if built.solids.len().saturating_sub(start) >= ROOM_BUDGET {
                 break;
             }
@@ -356,7 +421,8 @@ impl Room<'_> {
             let inner = PASSAGE_HALF_WIDTH;
             let outer = PASSAGE_HALF_WIDTH + FRAME_WIDTH;
             let lintel = door + PASSAGE_HEIGHT;
-            for across in [[-outer, -inner], [inner, outer]] {
+            for [a0, a1] in [[-outer, -inner], [inner, outer]] {
+                let across = [offset + a0, offset + a1];
                 built
                     .solids
                     .push(trim.boxed(self.wall_box(side, out, across, [door, lintel]))?);
@@ -364,7 +430,7 @@ impl Room<'_> {
             built.solids.push(trim.boxed(self.wall_box(
                 side,
                 out,
-                [-outer, outer],
+                [offset - outer, offset + outer],
                 [lintel, lintel + FRAME_WIDTH],
             ))?);
         }
