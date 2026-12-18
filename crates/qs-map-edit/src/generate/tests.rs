@@ -483,3 +483,23 @@ fn a_level_over_its_face_budget_gives_way() {
     assert!(QUAKE.kept(&level, &compiled, BspFormat::Quake));
     assert!(!FaceBudget(0).kept(&level, &compiled, BspFormat::Quake));
 }
+
+// No spec statement: L-244, a level with no trap found over the face budget is still made when
+// a later seed's level cannot be made, and with none found the error is returned
+#[test]
+fn a_later_seeds_error_keeps_a_level_over_its_budget() {
+    let seed = seed_with(LockKind::SilverKey);
+    let (made, _) = checked_level((seed, BspFormat::Quake, FaceBudget(0)), |at| {
+        if at == seed {
+            Ok(level_of(at))
+        } else {
+            Err(MapEditError::NoMap)
+        }
+    })
+    .unwrap();
+    assert_eq!(made, seed);
+    let failed = checked_level((seed, BspFormat::Quake, FaceBudget(0)), |_| {
+        Err(MapEditError::NoMap)
+    });
+    assert!(matches!(failed, Err(MapEditError::NoMap)));
+}

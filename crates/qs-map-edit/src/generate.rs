@@ -372,7 +372,8 @@ impl FaceBudget {
 /// the playability check (L-77) with the generator's moves finds no trap between its first room
 /// and its exit, compiled as `qs-map-bsp` compiles it for the game whose maps are of the format
 /// `maps` (H2-31.4); and its seed. A level that shows more faces than `budget` gives way to the
-/// next seed's, unless no seed tried keeps to it: then the first with no trap is taken.
+/// next seed's, unless no seed tried keeps to it: then the first with no trap is taken, also
+/// when a later seed's level cannot be made or checked.
 fn checked_level(
     (seed, maps, budget): (u64, BspFormat, FaceBudget),
     mut make: impl FnMut(u64) -> Result<Level, MapEditError>,
@@ -381,27 +382,36 @@ fn checked_level(
     let mut over_budget = None;
     for tried in 0..SEEDS_TRIED {
         let at = seed.wrapping_add(tried);
-        let level = make(at)?;
-        let compiled = qs_map_bsp::Compiler::default()
-            .for_game(maps)
-            .compile(&level.map.to_bytes(), None)
-            .map_err(|error| MapEditError::LevelCompile { error })?;
-        let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), maps, &[])
-            .map_err(|error| MapEditError::LevelBsp { error })?;
-        let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal)
-            .map_err(|error| MapEditError::LevelUnchecked { error })?;
-        let stand = |room: usize| {
-            level
-                .rooms
-                .get(room)
-                .map_or_default(|room| room.stand.map(single))
+        let mut check = || -> Result<(Level, Result<bool, Trap>), MapEditError> {
+            let level = make(at)?;
+            let compiled = qs_map_bsp::Compiler::default()
+                .for_game(maps)
+                .compile(&level.map.to_bytes(), None)
+                .map_err(|error| MapEditError::LevelCompile { error })?;
+            let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), maps, &[])
+                .map_err(|error| MapEditError::LevelBsp { error })?;
+            let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal)
+                .map_err(|error| MapEditError::LevelUnchecked { error })?;
+            let stand = |room: usize| {
+                level
+                    .rooms
+                    .get(room)
+                    .map_or_default(|room| room.stand.map(single))
+            };
+            let checked = ground
+                .check(stand(0), stand(level.exit))
+                .map(|()| budget.kept(&level, &compiled, maps));
+            Ok((level, checked))
         };
-        match ground.check(stand(0), stand(level.exit)) {
-            Ok(()) if budget.kept(&level, &compiled, maps) => return Ok((at, level)),
-            Ok(()) => {
+        match check() {
+            Ok((level, Ok(true))) => return Ok((at, level)),
+            Ok((level, Ok(false))) => {
                 over_budget.get_or_insert((at, level));
             }
-            Err(trap) => last = trap,
+            Ok((_, Err(trap))) => last = trap,
+            // A later seed that cannot be made or checked does not lose a level already found
+            // with no trap.
+            Err(error) => return over_budget.ok_or(error),
         }
     }
     over_budget.ok_or(MapEditError::Trapped { seed, trap: last })

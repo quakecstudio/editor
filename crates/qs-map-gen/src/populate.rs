@@ -252,8 +252,7 @@ impl Muster {
 
 /// The items a room is given for each of its monsters on Normal, in tenths. With a supply in
 /// each level passage, a level comes to about id1's 13 (`docs/level-study.md`, "items for each
-/// monster, in tenths"). Those a room has no free place for lie under its monsters, before
-/// them in the entity list, so each drops to the floor before its monster stands on it.
+/// monster, in tenths"). A room gives only as many as it has free places for.
 const ITEMS_A_MONSTER: usize = 9;
 const TENTHS: usize = 10;
 
@@ -516,11 +515,11 @@ impl Classes {
             .filter(|monster| monster.skills.on_normal())
             .count();
         let items = on_normal.saturating_mul(ITEMS_A_MONSTER).div_ceil(TENTHS);
-        let under: Vec<Point> = (filled.monsters.iter())
-            .map(|monster| monster.origin)
-            .take(items.saturating_sub(filled.items.len()))
-            .collect();
-        for spot in under {
+        // On free spots, never where a monster stands: an item whose drop to the floor starts
+        // inside a monster's box is removed (`PlaceItem`, `droptofloor`; WORLD-7.4, WORLD-8.5).
+        let free = items.saturating_sub(filled.items.len());
+        let at = spots.len().saturating_sub(free);
+        for spot in spots.split_off(at) {
             if let Some(item) = self.supply(roster, spot, rng) {
                 filled.items.push(item);
             }

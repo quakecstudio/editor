@@ -719,6 +719,128 @@ fn a_rooms_walls_are_banded() {
     assert_eq!(seen.len(), 3);
 }
 
+// spec WORLD-8.5: an item's drop to the floor that starts inside a monster's box hits nothing
+// and the item is removed, so no generated item stands where a monster stands
+#[test]
+fn no_item_stands_where_a_monster_stands() {
+    const APART: f64 = 32.0;
+    let textures = id_names();
+    let mut items = 0_u32;
+    for seed in 0..16 {
+        let level = Request {
+            seed,
+            size: Size::Medium,
+            textures: &textures,
+            classes: &Classes::Any,
+            name: "random",
+            roster: Roster::Quake,
+        }
+        .generate()
+        .unwrap();
+        let origins = |prefix: &[u8]| -> Vec<Point> {
+            level
+                .map
+                .entities
+                .iter()
+                .filter(|entity| {
+                    entity
+                        .classname()
+                        .is_some_and(|name| name.starts_with(prefix))
+                })
+                .map(qs_map::Entity::origin)
+                .collect()
+        };
+        let monsters = origins(b"monster_");
+        for item in origins(b"item_") {
+            items += 1;
+            for monster in &monsters {
+                let apart = (item[0] - monster[0]).hypot(item[1] - monster[1]);
+                assert!(apart >= APART, "seed {seed}: {item:?} by {monster:?}");
+            }
+        }
+    }
+    assert!(items > 0);
+}
+
+// No spec statement: L-244, a secret door is flush with walls of its own texture: the room it is
+// hidden in keeps the level's paints and no band, so every upright face beside the door is
+// painted as the door is
+#[test]
+fn a_secret_door_is_painted_as_the_walls_beside_it() {
+    let textures = id_names();
+    let mut checked = 0_u32;
+    for seed in 0..8 {
+        let level = Request {
+            seed,
+            size: Size::Large,
+            textures: &textures,
+            classes: &Classes::Any,
+            name: "random",
+            roster: Roster::Quake,
+        }
+        .generate()
+        .unwrap();
+        let Some(door) = level
+            .map
+            .entities
+            .iter()
+            .find(|entity| entity.classname() == Some(b"func_door_secret".as_slice()))
+            .and_then(|entity| entity.brushes().next())
+        else {
+            continue;
+        };
+        let texture = door.faces.first().unwrap().texture().to_vec();
+        let corners = door.vertices();
+        let [min, max] = [f64::INFINITY, f64::NEG_INFINITY].map(|start| {
+            [0, 1, 2].map(|axis| {
+                corners
+                    .iter()
+                    .map(|c| c[axis])
+                    .fold(start, |a, b| if start < 0.0 { a.max(b) } else { a.min(b) })
+            })
+        });
+        let sides: Vec<_> = door
+            .faces
+            .iter()
+            .filter_map(|face| face.plane())
+            .filter(|plane| plane.normal[2].abs() < 0.1)
+            .collect();
+        let world = level.map.world().unwrap();
+        for brush in world.brushes() {
+            for (face, points) in brush.faces.iter().zip(&brush.polygons()) {
+                let Some(plane) = face.plane() else {
+                    continue;
+                };
+                // A face in the plane of one of the door's upright faces, touching the door.
+                let flush = sides.iter().any(|side| {
+                    let along: f64 = (0..3)
+                        .map(|axis| side.normal[axis] * plane.normal[axis])
+                        .sum();
+                    along.abs() > 0.999 && (plane.dist - along * side.dist).abs() < 0.5
+                });
+                let touches = (0..3).all(|axis| {
+                    let lo = points.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+                    let hi = points
+                        .iter()
+                        .map(|p| p[axis])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    lo <= max[axis] + 0.5 && hi >= min[axis] - 0.5
+                });
+                if !flush || !touches {
+                    continue;
+                }
+                assert_eq!(
+                    face.texture(),
+                    texture.as_slice(),
+                    "seed {seed} at {points:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+}
+
 // No spec statement: L-244, a level's rooms differ in their walls, floors and ceilings, drawn
 // from its theme, its own wall still painting about half of them, and a room's lower band is
 // never its own wall

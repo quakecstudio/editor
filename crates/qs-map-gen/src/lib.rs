@@ -684,10 +684,24 @@ impl Assembly<'_> {
                 .unframed(&unframed)
                 .opened(&open)
                 .cornered(&corners);
-            let paints = self.paints.for_room(rng);
+            // A secret door is painted as the level's wall (`Passage::build`), so the room it is
+            // hidden in keeps the level's paints and no band, and the door is flush with a wall
+            // like it.
+            let hides_secret = plan
+                .links
+                .iter()
+                .any(|link| link.doorway == Doorway::Secret && link.from.place() == place);
+            let paints = if hides_secret {
+                self.paints.clone()
+            } else {
+                self.paints.for_room(rng)
+            };
             let mut built = room.build(&mut self.mass, &paints)?;
             // A round tower's wall is no rock to band; a low room has no height for one.
-            if room_plan.shape != RoomShape::Tower && room_plan.height >= BANDED_HEIGHT {
+            if !hides_secret
+                && room_plan.shape != RoomShape::Tower
+                && room_plan.height >= BANDED_HEIGHT
+            {
                 let floor = room_plan.floor;
                 self.mass.band(
                     room_plan.middle,
