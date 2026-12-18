@@ -72,7 +72,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.add_layer`](#mapadd_layer) | Adds an empty layer to the open map, as TrenchBroom writes one. |
 | [`map.add_wad`](#mapadd_wad) | Adds a WAD file to the open map's list in its world's `wad` or `_wad` key, as TrenchBroom adds a WAD dropped on its window. A WAD in the project is written by its path from the project's folder, the game directory the compilers read it from, as texture.import writes the project's own; one outside it by its path from the map's folder when it is under it. One listed already is not listed again. |
 | [`map.apply_fix`](#mapapply_fix) | Applies a quick fix `map.issues` gave, as one step with undo. |
-| [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. |
+| [`map.backup`](#mapbackup) | Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. With when unsaved, it writes one only when the map has edits not yet saved, and answers null otherwise. |
 | [`map.backups`](#mapbackups) | Lists the open map's backups in the autosave folder beside it, the newest first. |
 | [`map.balance`](#mapbalance) | A balance sheet of the open map for each skill, 0 to 3, in single player, coop and deathmatch. It is read by spawning the map with the project's program. The monsters are counted by class, as the program counts total_monsters, with the health their spawn functions give them. The ammunition is counted by kind with the damage id's weapons do with it (none for a mod's own). The health and armour given are each what touching the pickup gives a player. It also lists the pickups that give weapons, the secrets, and the damage over the monsters' health. Each for the whole map, each layer and group, and the entities in selection when given, each line with its entities. |
 | [`map.brush_chamfer`](#mapbrush_chamfer) | Chamfers an edge of a brush into one or more bevel faces, from a distance along each of its two faces (MAP-15.9). |
@@ -2761,7 +2761,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The WAD file.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -3012,7 +3013,7 @@ Parameters:
 
 ## `map.backup`
 
-Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20.
+Writes the open map, as it is in the editor, saved or not, as its next backup in the autosave folder beside it, keeping the last 20. With when unsaved, it writes one only when the map has edits not yet saved, and answers null otherwise.
 
 Needs an open map: open or create a map (map.open, map.new).
 
@@ -3020,10 +3021,34 @@ Parameters:
 
 ```json
 {
+  "$defs": {
+    "BackupWhen": {
+      "description": "When `map.backup` writes a backup.",
+      "oneOf": [
+        {
+          "const": "always",
+          "description": "Whatever the map's state.",
+          "type": "string"
+        },
+        {
+          "const": "unsaved",
+          "description": "Only when the map has edits not yet saved, as a server that stops keeps them (L-238).",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The command takes no parameters: pass the empty object {}.",
-  "title": "No parameters",
+  "description": "The parameters of `map.backup`.",
+  "properties": {
+    "when": {
+      "$ref": "#/$defs/BackupWhen",
+      "default": "always",
+      "description": "When to write it: `always` when not given, or `unsaved`, only when the map has edits\nnot yet saved."
+    }
+  },
+  "title": "BackupParams",
   "type": "object"
 }
 ```
@@ -7787,7 +7812,8 @@ Parameters:
     },
     "path": {
       "description": "The prefab's file, or its path in the project.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -8469,7 +8495,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The backup's file, as `map.backups` lists it.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
@@ -9248,7 +9275,8 @@ Parameters:
     },
     "from_path": {
       "description": "The `.mdl` file the frames come from, a model of the same vertices: another copy of\nthe model with other poses.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "path": {
       "description": "The `.mdl` file to add frames to.",
@@ -9396,7 +9424,8 @@ Parameters:
       "items": {
         "type": "string"
       },
-      "type": "array"
+      "type": "array",
+      "x-path-use": "read"
     },
     "colour": {
       "default": null,
@@ -9419,7 +9448,8 @@ Parameters:
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-path-use": "read"
     },
     "scale": {
       "default": null,
@@ -9446,7 +9476,8 @@ Parameters:
     },
     "source_path": {
       "description": "The mesh to read: an `.obj` file, one pose; an `.iqe` or an `.fbx` file, a pose\nfor each frame of each of its animations; or an `.md5mesh` or an `.smd` model, posed\nby the files of `animation_paths`.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "up": {
       "anyOf": [
@@ -9704,7 +9735,8 @@ Parameters:
     },
     "png_path": {
       "description": "The PNG to take it from, of the skin's own width and height: each pixel that changed\nbecomes the nearest of the palette's colours 0 to 223, or a fullbright colour (224 to\n255, which glow in the dark) when it is exactly that colour.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "skin": {
       "default": 0,
@@ -9831,7 +9863,8 @@ Parameters:
   "properties": {
     "path": {
       "description": "The folder: a store's install, a steamcmd download, an innoextract output, one\nholding `id1`, or a game directory of one of those, `id1` itself for one (FS-6.7).",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     },
     "title": {
       "anyOf": [
@@ -11690,7 +11723,8 @@ Parameters:
         },
         "png_path": {
           "description": "The PNG: each pixel whose alpha is below 128 is left out (colour 255), and each other\npixel becomes the nearest of the palette's colours 0 to 254.",
-          "type": "string"
+          "type": "string",
+          "x-path-use": "read"
         },
         "seconds": {
           "default": null,
@@ -12327,7 +12361,8 @@ Parameters:
     },
     "path": {
       "description": "The PNG image.",
-      "type": "string"
+      "type": "string",
+      "x-path-use": "read"
     }
   },
   "required": [
