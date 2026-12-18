@@ -68,6 +68,9 @@ const MAP_COMMANDS: &str = "map.";
 const PROJECT_INFO: &str = "project.info";
 /// The workbench's command that names the open map's file.
 const INSPECT_MAP: &str = "map.list_entities";
+/// The kinds of the app window's own commands, which change the window and no file: they run
+/// over `--connect` with no write root (L-236).
+const WINDOW_KINDS: [&str; 4] = ["view.", "editor.", "settings.", "help."];
 /// The map editor's command that writes a backup of the open map.
 const MAP_BACKUP: &str = "map.backup";
 /// The workbench's command that opens a map in place of the open one.
@@ -652,35 +655,52 @@ impl ServerSettings {
     /// tool that writes, `project`, the session's, too.
     fn check_roots(&self, project: &Path, tool: &Tool, arguments: &Value) -> Result<(), ToolError> {
         let settings = self;
-        if tool.access == Access::Write && settings.write.is_empty() {
+        // The window's own commands change the window, not files (L-236).
+        let window = WINDOW_KINDS.iter().any(|kind| tool.id.starts_with(kind));
+        let writes = tool.access == Access::Write && !window;
+        if writes && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
-        let mut paths = Vec::new();
-        collect_paths(arguments, &mut paths);
+        // The session's open project is a root as the started one is (L-236): read, and
+        // written unless the server is read only. Over `--connect` it is the app's.
         let project = lexical(project);
-        if tool.access == Access::Write
-            && !settings.write.iter().any(|root| lies_under(&project, root))
-        {
+        let started_writable = settings
+            .write
+            .iter()
+            .any(|root| lies_under(&settings.project, root));
+        let mut write_roots: Vec<&Path> = settings.write.iter().map(PathBuf::as_path).collect();
+        if started_writable {
+            write_roots.push(&project);
+        }
+        if writes && !write_roots.iter().any(|root| lies_under(&project, root)) {
             return Err(ToolError::OutsideRoots {
                 path: project,
                 tool: tool.clone(),
                 checked: RootUse::Write,
             });
         }
+        let mut paths = Vec::new();
+        collect_paths(arguments, &mut paths);
         for (key, path) in paths {
             // A path the tool only reads may lie under any root; one it may write, only under
             // a write root.
-            let checked = if tool.access == Access::Read || tool.reads.contains(&key) {
+            let checked = if !writes || tool.reads.contains(&key) {
                 RootUse::Read
             } else {
                 RootUse::Write
             };
-            let mut roots = settings.write.iter().chain(match checked {
+            let read_roots = match checked {
                 RootUse::Read => settings.read.as_slice(),
                 RootUse::Write => &[],
-            });
+            };
             let full = lexical(Path::new(&path));
-            if !roots.any(|root| lies_under(&full, root)) {
+            let under = write_roots
+                .iter()
+                .copied()
+                .chain(read_roots.iter().map(PathBuf::as_path))
+                .chain((checked == RootUse::Read).then_some(project.as_path()))
+                .any(|root| lies_under(&full, root));
+            if !under {
                 return Err(ToolError::OutsideRoots {
                     path: full,
                     tool: tool.clone(),

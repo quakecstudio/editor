@@ -45,7 +45,10 @@ The app answers on a local socket of the user's own, `app.sock` in its cache dir
 this is a named pipe named after that directory. `--connect <socket>` names another socket.
 
 - The app must be open first, or the server stops with `no QuakeC Studio answers on <socket>`.
-- Name the project the window has open, since the roots are still the server's.
+- The project the window has open is a root, as the server's own project is: it is read, and
+  written unless `--read-only`. So the server may start in any folder.
+- The window's own commands (`view.*`, `editor.*`, `settings.*` and `help.*`) change no file,
+  so they run with no write root.
 - `--connect` and `--game` do not go together, since the app plays its own game.
 
 ```bash
@@ -275,6 +278,8 @@ A tool may only touch files under the roots the server was started with:
 
 - **Reading:** the project, and each `--read` directory.
 - **Writing:** the project, unless `--read-only`, and each `--write` directory.
+
+The project is the one the session has open. Over `--connect` it is the app's.
 
 Every path a tool's arguments name must lie under a root the tool may use, after `.` and `..` are
 worked out. A path is a `path` field, or one ending in `_path`. The root it needs is:

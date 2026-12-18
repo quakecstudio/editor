@@ -1246,9 +1246,10 @@ fn the_instructions_name_every_kind_of_tool() {
     }
 }
 
-// No spec statement: L-169: connected to an app that has another project open than the one the
-// server started on, a relative path is the app's project's; a change outside the roots, there
-// the started project's alone, is refused
+// No spec statement: L-169, L-236: connected to an app that has another project open than the
+// one the server started on, a relative path is the app's project's, and that project is a root
+// as the started one is: a file of it is opened, changed and saved; a change outside both and
+// the roots is refused
 #[test]
 fn a_relative_path_is_the_apps_open_project() {
     let started = project("connected-started", "void() started = {};\n");
@@ -1263,7 +1264,8 @@ fn a_relative_path_is_the_apps_open_project() {
     };
     let host = Host::listen(&socket, || {}).unwrap();
     let open = theirs.clone();
-    // The list, then for each of the two calls the project it has open, and the read.
+    // The list, then for each of the four calls the project it has open, and for the three
+    // that run, the call itself.
     let app = std::thread::spawn(move || {
         let mut registry = Registry::new();
         register(&mut registry).unwrap();
@@ -1271,14 +1273,17 @@ fn a_relative_path_is_the_apps_open_project() {
         session
             .execute("project.open", json!({ "path": open }))
             .unwrap();
-        for _ in 0..4 {
+        for _ in 0..8 {
             assert!(host.answer_next(&mut session));
         }
-        session.execute("edit.staged", json!({})).unwrap()
     });
+    let elsewhere = started
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-no-root-{}", std::process::id()));
     let settings = ServerSettings {
         project: started.clone(),
-        read: vec![started.clone(), theirs],
+        read: vec![started.clone()],
         write: vec![started],
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
@@ -1289,28 +1294,76 @@ fn a_relative_path_is_the_apps_open_project() {
     )
     .unwrap();
     let [init, initialized] = opening("2025-11-25");
+    let changed = "void() changed = {};\n";
     let answers = exchange(
         connected,
         &[
             init,
             initialized,
-            call(1, "file.read", &json!({ "path": "world.qc" })),
+            call(1, "file.open", &json!({ "path": "world.qc" })),
             call(
                 2,
+                "file.update",
+                &json!({ "path": "world.qc", "text": changed }),
+            ),
+            call(3, "file.save", &json!({ "path": "world.qc" })),
+            call(
+                4,
                 "edit.stage_change",
-                &json!({ "files": [{ "path": "world.qc", "text": "void() x = {};\n" }] }),
+                &json!({ "files": [{ "path": elsewhere.join("x.qc"), "text": changed }] }),
             ),
         ],
     );
-    let read = answers["1"]["result"].to_string();
-    assert!(read.contains("theirs"), "{read}");
-    let refused = &answers["2"]["result"];
+    for id in ["1", "2", "3"] {
+        assert_eq!(answers[id]["result"]["isError"], false, "{}", answers[id]);
+    }
+    app.join().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(theirs.join("world.qc")).unwrap(),
+        changed
+    );
+    let refused = &answers["4"]["result"];
     assert_eq!(refused["isError"], true, "{refused}");
     assert!(
         refused.to_string().contains("outside the roots"),
         "{refused}"
     );
-    assert_eq!(app.join().unwrap(), json!([]));
+}
+
+// No spec statement: L-236: the app window's own commands change no file, so they run with no
+// write root; a tool that writes files is still refused on a read-only server
+#[test]
+fn the_windows_commands_need_no_write_root() {
+    let project = PathBuf::from("/projects/theirs");
+    let settings = ServerSettings {
+        project: PathBuf::from("/projects/started"),
+        read: vec![PathBuf::from("/projects/started")],
+        write: Vec::new(),
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    let tool = |id: &str| super::Tool {
+        id: id.into(),
+        access: Access::Write,
+        reads: Vec::new(),
+    };
+    for id in ["view.map_top", "help.about", "editor.goto", "settings.set"] {
+        assert!(
+            settings
+                .check_roots(&project, &tool(id), &json!({}))
+                .is_ok(),
+            "{id}"
+        );
+    }
+    let saved = settings.check_roots(
+        &project,
+        &tool("file.save"),
+        &json!({ "path": "/projects/theirs/a.qc" }),
+    );
+    assert!(
+        matches!(saved, Err(super::ToolError::ReadOnly { .. })),
+        "{saved:?}"
+    );
 }
 
 // No spec statement: L-235, JSON-RPC 2.0 section 5.1: a line that is not JSON is answered with
