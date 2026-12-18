@@ -105,6 +105,15 @@ id `pr_edict.c`, `ED_NewString`; id `client.qc`, `FindIntermission`; id `world.q
   A byte of 128 is 0 once its colour bit is cleared, and ends the title it writes. A title that is
   then empty is an issue ("`map title (worldspawn "message" field)`"). Its quick fix sets `message`
   to the map's file name without its extension, a title to write over.
+- **RELEASE-2.5** Under Hexen II, RELEASE-2.4 reads the title as `SV_GetLevelname` does
+  (H2-13.5). A world has a title when either of these holds:
+  - its `message`, read as a number and made an integer, is above 0, which names a line of
+    `strings.txt`;
+  - its `netname` is not blank, as RELEASE-2.4 reads a blank title.
+
+  A world with neither is an issue. Its quick fix sets `netname` to the map's file name without its
+  extension. The line count of `strings.txt` is not checked: the checklist does not read the game's
+  files.
 
 ### Constants
 

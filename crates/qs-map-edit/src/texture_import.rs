@@ -210,6 +210,18 @@ fn with_texture(
     Ok((bytes, replaced))
 }
 
+/// How the world's `wad` key names the WAD at `wad` (MAP-6.9): by its path from the project's
+/// folder, the game directory the compilers read the key from (MAP-6.3), when the WAD is in the
+/// project; else from the map's folder `map_dir`, when it is under it; else as given. The
+/// path's separators are `/`.
+fn wad_name(wad: &Path, project: Option<&Path>, map_dir: Option<&Path>) -> String {
+    let named = project
+        .and_then(|root| wad.strip_prefix(root).ok())
+        .or_else(|| map_dir.and_then(|dir| wad.strip_prefix(dir).ok()))
+        .unwrap_or(wad);
+    named.to_string_lossy().replace('\\', "/")
+}
+
 /// `texture.import`.
 pub(crate) struct TextureImport;
 
@@ -259,8 +271,7 @@ impl<C: HasMap + 'static> Command<C> for TextureImport {
                 path: wad.clone(),
                 error,
             })?;
-        let file = wad.file_name().map(|n| n.to_string_lossy().into_owned());
-        let named = format!("{TEXTURE_FOLDER}/{}", file.unwrap_or_default());
+        let named = wad_name(&wad, Some(&root), None);
         let mut imported = TextureImported {
             name: String::from_utf8_lossy(name.as_bytes()).into_owned(),
             wad,
@@ -330,7 +341,9 @@ pub(super) struct AddWad;
 impl<C: HasMap + 'static> Command<C> for AddWad {
     const ID: &'static str = MAP_ADD_WAD;
     const SUMMARY: &'static str = "Adds a WAD file to the open map's list in its world's `wad` or \
-        `_wad` key, as TrenchBroom adds a WAD dropped on its window. Its path is written from the \
+        `_wad` key, as TrenchBroom adds a WAD dropped on its window. A WAD in the project is \
+        written by its path from the project's folder, the game directory the compilers read it \
+        from, as texture.import writes the project's own; one outside it by its path from the \
         map's folder when it is under it. One listed already is not listed again.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];
     type Params = AddWadParams;
@@ -342,11 +355,10 @@ impl<C: HasMap + 'static> Command<C> for AddWad {
         context: &mut C,
         params: AddWadParams,
     ) -> Result<Outcome<MapEdited, C>, MapEditError> {
+        let root = context.map_project().project_root();
         let document = context.map_store().map().ok_or(MapEditError::NoMap)?;
         let map = document.path().to_path_buf();
-        let folder = map.parent().map_or_default(Path::to_path_buf);
-        let named = params.path.strip_prefix(&folder).unwrap_or(&params.path);
-        let named = named.to_string_lossy().replace('\\', "/");
+        let named = wad_name(&params.path, root.as_deref(), map.parent());
         let world = document
             .file()
             .entities

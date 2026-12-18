@@ -329,6 +329,8 @@ pub(crate) struct Release {
     pointfile: Pointfile,
     /// The map's file name without its extension, the title the quick fix writes.
     name: String,
+    /// The format of the played game's maps, which says the key its title is read from.
+    played: BspFormat,
 }
 
 impl Release {
@@ -358,7 +360,54 @@ impl Release {
             name: path
                 .file_stem()
                 .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
+            played,
         }
+    }
+
+    /// The problem of `world`, at `line`, when the game finds no title in it: Quake's
+    /// `message` once sanitized (RELEASE-2.4); Hexen II's `message` as a line of
+    /// `strings.txt`, else its `netname` (RELEASE-2.5). The quick fix sets the key the game
+    /// reads a written title from.
+    fn title_problem(&self, world: Option<&Entity>, line: u32) -> Option<EntityProblem> {
+        let value = |key: &[u8]| world.and_then(|world| world.value(key)).unwrap_or_default();
+        let (key, message) = match self.played {
+            BspFormat::Quake => {
+                if !Title(value(b"message")).is_blank() {
+                    return None;
+                }
+                (
+                    "message",
+                    format!(
+                        "the world has no title: set its `message`, which the game shows as \
+                         the level's name. {CHECKLIST} marks it (`map title (worldspawn \
+                         \"message\" field)`)"
+                    ),
+                )
+            }
+            BspFormat::Hexen2 => {
+                let line_of_strings = float_to_int(c_atof(value(b"message"))) > 0;
+                if line_of_strings || !Title(value(b"netname")).is_blank() {
+                    return None;
+                }
+                (
+                    "netname",
+                    "the world has no title: set its `netname`, which Hexen II shows as the \
+                     level's name, or its `message` to a line of strings.txt by number"
+                        .to_owned(),
+                )
+            }
+        };
+        Some(EntityProblem {
+            entity: Some(WORLD),
+            line,
+            message,
+            fix: Some(QuickFix::SetKey {
+                entity: WORLD,
+                key: key.to_owned(),
+                value: self.name.clone(),
+            }),
+            point: None,
+        })
     }
 
     /// The release checklist's issues of `map` (RELEASE-1, RELEASE-2), each with a quick fix
@@ -389,29 +438,7 @@ impl Release {
             )));
         }
         out.extend(Track::of(world).problem(world_line));
-        if Title(
-            world
-                .and_then(|world| world.value(b"message"))
-                .unwrap_or_default(),
-        )
-        .is_blank()
-        {
-            out.push(EntityProblem {
-                entity: Some(WORLD),
-                line: world_line,
-                message: format!(
-                    "the world has no title: set its `message`, which the game shows as the \
-                     level's name. {CHECKLIST} marks it (`map title (worldspawn \"message\" \
-                     field)`)"
-                ),
-                fix: Some(QuickFix::SetKey {
-                    entity: WORLD,
-                    key: "message".to_owned(),
-                    value: self.name.clone(),
-                }),
-                point: None,
-            });
-        }
+        out.extend(self.title_problem(world, world_line));
         out
     }
 

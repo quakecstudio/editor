@@ -331,6 +331,17 @@ See [`vectors/map/`](vectors/map/README.md): `valve220` (MAP-5.1 to MAP-5.3, MAP
   finds a lump `+1lava`, `+0lava` finds none. `LoadLump` upper-cases the name it looks for, so each
   slot's lookup ignores case; a texture the WAD lacks gets the slot offset -1 (BSP-4.2) and
   `WARNING: texture <name> not found`.
+- **MAP-6.9** The map editor names a WAD in the world's `wad` or `_wad` key by one rule, which
+  `texture.import` and `map.add_wad` share. id's qbsp is silent on how a WAD should be named. The
+  rule is ours, from MAP-6.3: qbsp reads the key relative to the game directory, which a
+  project's folder is. The name is the first of these that applies:
+
+  - the WAD's path from the project's folder, when the WAD is in the project;
+  - its path from the map's folder, when it is under that folder;
+  - its path as given.
+
+  Separators are written `/`. So a WAD of the project is never named by a path of the modder's
+  machine.
 
 ### Test vectors
 

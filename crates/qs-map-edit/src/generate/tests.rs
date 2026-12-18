@@ -140,6 +140,9 @@ fn a_level_is_made_in_the_project_and_opened() {
         .execute(MAP_ENTITY, json!({ "entity": exit }))
         .unwrap();
     assert!(read.to_string().contains("random_small_5"), "{read}");
+    // Quake's title is the world's `message` (MAP-6.5).
+    let world = &session.context().map().unwrap().file().entities[0];
+    assert_eq!(world.value(b"message"), Some(&b"Random level 5"[..]));
 
     // The same seed again is the same file, which is there already.
     let again = session.execute(MAP_GENERATE, json!({ "seed": 5, "size": "small" }));
@@ -263,6 +266,11 @@ fn a_hexen2_level_is_made_of_hexen2_textures_and_classes() {
     let map = session.context().map().unwrap();
     let text = String::from_utf8(map.file().to_bytes()).unwrap();
     assert!(text.contains("rtex001"), "the level's textures");
+    // spec H2-13.5: Hexen II shows the world's `netname` as the title, its `message` being a
+    // line of strings.txt by number
+    let world = &map.file().entities[0];
+    assert_eq!(world.value(b"netname"), Some(&b"Random level 3"[..]));
+    assert_eq!(world.value(b"message"), None);
 
     // The same folder read as Quake's has no `id1` and finds no texture.
     let as_quake = (Roster::Hexen2, BspFormat::Quake);

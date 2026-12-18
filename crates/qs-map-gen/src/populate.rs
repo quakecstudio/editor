@@ -181,6 +181,15 @@ impl Reward {
 }
 
 impl Roster {
+    /// The world's key the game reads a level's title from: Quake's `message` (MAP-6.5);
+    /// Hexen II's `netname`, as its `message` is a line of `strings.txt` by number (H2-13.5).
+    pub const fn title_key(self) -> &'static str {
+        match self {
+            Self::Quake => "message",
+            Self::Hexen2 => "netname",
+        }
+    }
+
     /// The monsters of the first third of a level, of its middle and of its end.
     pub(crate) const fn tiers(self) -> [&'static [&'static str]; TIERS] {
         match self {
