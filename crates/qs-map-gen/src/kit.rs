@@ -314,9 +314,9 @@ pub enum KitError {
         /// The least height it needs.
         least_height: f64,
     },
-    /// A chamber, a diamond, a corridor's turn or a stair tower that is not as wide as it is
-    /// long.
-    NotSquare,
+    /// A chamber, a diamond, a corridor's turn or a stair tower, the shape named, that is not
+    /// as wide as it is long.
+    NotSquare(RoomShape),
     /// A doorway on a wall a corridor's turn, an arcade or a stair tower has none on.
     Closed(Side),
     /// The wall is thinner than [`KIT_MIN_WALL`] or thicker than `KIT_MAX_WALL`.
@@ -355,9 +355,7 @@ impl core::fmt::Display for KitError {
                  and at most {KIT_MAX_HALF} and {KIT_MAX_HEIGHT}",
                 shape.name()
             ),
-            Self::NotSquare => {
-                f.write_str("a chamber, a diamond, a turn and a tower are as wide as they are long")
-            }
+            Self::NotSquare(shape) => write!(f, "a {} is as wide as it is long", shape.name()),
             Self::Closed(side) => write!(
                 f,
                 "a turn, an arcade or a tower has no doorway on its {} wall: a turn's are on the \
@@ -459,7 +457,7 @@ impl RoomKit {
             RoomShape::Chamber | RoomShape::Diamond | RoomShape::Turn | RoomShape::Tower
                 if (hx - hy).abs() > f64::EPSILON =>
             {
-                Err(KitError::NotSquare)
+                Err(KitError::NotSquare(self.shape))
             }
             RoomShape::Pit if textures.liquid.is_none() => {
                 Err(KitError::NeedsTexture(RoomShape::Pit))
