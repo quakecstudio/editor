@@ -15,10 +15,12 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use qs_bsp::{Bsp, BspLoader};
+use qs_bots::Bots;
+use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
-use qs_map_gen::{Classes, Level, Request, Roster, Size};
+use qs_map_gen::{Classes, Level, PassageForm, Request, Roster, Size};
 use qs_sim::collision::{Hull, HullSet};
+use qs_sim::spawn::{Deathmatch, Inhibit};
 
 use qs_map_gen::playable::{Ground, Moves, Skill};
 
@@ -206,28 +208,99 @@ fn check(level: &Level, what: &str) {
     assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
     // A player who walks, swims, rides lifts, picks up keys and presses buttons.
     let reached = ground.reached(stand(0)).unwrap();
-    for (place, room) in level.rooms.iter().enumerate() {
-        let [x, y, z] = stand(place);
-        let near = reached.iter().any(|at| {
+    let near = |[x, y, z]: [f32; 3]| {
+        reached.iter().any(|at| {
             (at[0] - x).abs() <= NEAR && (at[1] - y).abs() <= NEAR && (at[2] - z).abs() <= NEAR
-        });
+        })
+    };
+    for (place, room) in level.rooms.iter().enumerate() {
         assert!(
-            near,
+            near(stand(place)),
             "{what}: room {place}, a {}, is not reached",
             room.shape.name()
         );
     }
-}
-
-/// Checks the levels of `seeds` in each size, painted from `textures`.
-fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
-    for seed in seeds {
-        for size in [Size::Small, Size::Medium, Size::Large] {
-            check(
-                &level(seed, size, textures),
-                &format!("seed {seed} {size:?}"),
+    // Every bend of a passage that bends or runs on the diagonal.
+    for passage in &level.passages {
+        if passage.form != PassageForm::Straight {
+            assert!(
+                near(passage.bend.map(|at| at as f32)),
+                "{what}: the bend of a {} at {:?} is not reached",
+                passage.form.name(),
+                passage.bend
             );
         }
+    }
+}
+
+/// Checks the levels of `seeds` in each size, painted from `textures`, and that their
+/// passages take every form.
+fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
+    let mut forms = BTreeSet::new();
+    for seed in seeds {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let level = level(seed, size, textures);
+            check(&level, &format!("seed {seed} {size:?}"));
+            forms.extend(level.passages.iter().map(|passage| passage.form.name()));
+        }
+    }
+    assert_eq!(
+        forms,
+        BTreeSet::from(["diagonal", "elbow", "jog", "straight"]),
+        "the forms the levels' passages take"
+    );
+}
+
+/// The first seed from 0 whose level of `size` has a passage of each form but straight.
+fn bent_level(size: Size) -> (u64, Level) {
+    (0..64)
+        .map(|seed| (seed, level(seed, size, ID_TEXTURES)))
+        .find(|(_, level)| {
+            [PassageForm::Jog, PassageForm::Elbow, PassageForm::Diagonal]
+                .iter()
+                .all(|form| level.passages.iter().any(|passage| passage.form == *form))
+        })
+        .unwrap()
+}
+
+// No spec statement: L-242, the bots' graph of a level (BOT-2) routes from the start through a
+// jog's bend, an elbow's and the middle of a passage on the diagonal
+#[test]
+fn the_bots_route_through_every_bend() {
+    let (seed, level) = bent_level(Size::Large);
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&level.map.to_bytes(), None)
+        .unwrap();
+    let graph = Bots::graph_of(
+        &compiled.bsp,
+        BspFormat::Quake,
+        Inhibit::Quake {
+            deathmatch: Deathmatch::Off,
+            skill: 1,
+        },
+    )
+    .unwrap();
+    let start = graph
+        .nearest(level.rooms[0].stand.map(|at| at as f32))
+        .unwrap();
+    for passage in &level.passages {
+        if passage.form == PassageForm::Straight {
+            continue;
+        }
+        let bend = passage.bend.map(|at| at as f32);
+        let end = graph.nearest(bend).unwrap();
+        let route = graph
+            .route(start, end)
+            .unwrap_or_else(|| panic!("seed {seed}: no route to a {}", passage.form.name()));
+        let [x, y, z] = *route.points().last().unwrap();
+        assert!(
+            (x - bend[0]).abs() <= NEAR
+                && (y - bend[1]).abs() <= NEAR
+                && (z - bend[2]).abs() <= NEAR,
+            "seed {seed}: the route to a {} ends at {:?}, not its bend {bend:?}",
+            passage.form.name(),
+            [x, y, z]
+        );
     }
 }
 

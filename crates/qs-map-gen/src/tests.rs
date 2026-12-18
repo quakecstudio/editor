@@ -8,6 +8,8 @@
 )]
 
 use super::*;
+use crate::mass::Bounds;
+use crate::passage::Passage;
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
@@ -700,6 +702,154 @@ fn levels_take_every_form() {
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
 }
 
+// No spec statement: L-242, passages take every form: straight, a jog, an elbow and on the
+// diagonal. A diagonal one joins two chambers at their cut corners, across the two cells that
+// touch both, which hold no room; and every passage holds its form once fitted
+#[test]
+fn passages_take_every_form() {
+    let textures = id_names();
+    let mut forms = Vec::new();
+    for seed in 0..24 {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let request = Request {
+                seed,
+                size,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Quake,
+            };
+            let mut rng = Rng::new(seed);
+            let paints = theme::Paints::choose(&textures, &mut rng).unwrap();
+            let has = layout::Has::of(&paints);
+            let (mut plan, _) = request.best(has, &mut rng).unwrap();
+            plan.fit_passages();
+            for link in &plan.links {
+                assert!(
+                    plan.shortfall(link).unwrap() <= 0.0,
+                    "seed {seed}: {link:?}"
+                );
+                let form = match (link.heading, link.form) {
+                    (layout::Heading::Corner(corner), form) => {
+                        assert_eq!(form, layout::Form::Straight, "seed {seed}");
+                        for end in [link.from, link.to] {
+                            let room = plan.room_of(end).unwrap();
+                            assert_eq!(room.shape, RoomShape::Chamber, "seed {seed}");
+                        }
+                        let from = plan.cells[link.from.place()];
+                        for side in corner.sides() {
+                            let beside = from.beside(side);
+                            assert!(plan.kept.contains(&beside), "seed {seed}");
+                            assert!(!plan.cells.contains(&beside), "seed {seed}: a room");
+                        }
+                        PassageForm::Diagonal
+                    }
+                    (layout::Heading::Wall(_), layout::Form::Straight) => PassageForm::Straight,
+                    (layout::Heading::Wall(_), layout::Form::Jog(_)) => PassageForm::Jog,
+                    (layout::Heading::Wall(_), layout::Form::Elbow(_)) => PassageForm::Elbow,
+                };
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+            // No two passages meet outside a room, and none on the diagonal has a lift.
+            let mut boxes: Vec<(layout::Link, Bounds)> = Vec::new();
+            for link in &plan.links {
+                let layout::Heading::Wall(_) = link.heading else {
+                    assert_ne!(link.climb, layout::Climb::Lift, "seed {seed}");
+                    continue;
+                };
+                let shell = Passage::of(&plan, link)
+                    .and_then(|passage| passage.shell(0.0))
+                    .unwrap();
+                for (other, before) in &boxes {
+                    let apart = (0..3).any(|axis| {
+                        shell.max[axis] <= before.min[axis] || before.max[axis] <= shell.min[axis]
+                    });
+                    assert!(apart, "seed {seed} {size:?}: {link:?} meets {other:?}");
+                }
+                boxes.push((*link, shell));
+            }
+        }
+    }
+    assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
+}
+
+// No spec statement: L-74, a teleporter's pad keeps clear of the place the player, the key or
+// the exit stands in its room, so the box standing there is not in the pad
+#[test]
+fn a_pad_keeps_clear_of_its_rooms_stand() {
+    let librequake = names(&[
+        "med_csl_brk10b",
+        "med_csl_flr4_1",
+        "med_csl_flr1_1",
+        "med_csl_trm1",
+        "med_door3b",
+        "grk_wall1",
+        "grk_flr4_2",
+        "grk_brk15_f",
+        "grk_trim1",
+        "grk_door3",
+        "may_blok1_1",
+        "may_flr1_1",
+        "may_blok2_1",
+        "may_trm1_1",
+        "may_door2_1",
+        "t_wall1ba",
+        "t_flor1a",
+        "t_indent01",
+        "t_metalsheeta",
+        "t_trim1aa",
+        "edoor01_1",
+        "*lava1",
+        "*slime1",
+        "*water1",
+        "sky5_blu",
+        "trigger",
+    ]);
+    let mut pads = 0;
+    for textures in [id_names(), librequake] {
+        for seed in 0..40 {
+            let level = Request {
+                seed,
+                size: Size::Medium,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Quake,
+            }
+            .generate()
+            .unwrap();
+            for entity in &level.map.entities {
+                if entity.classname() != Some(mission::TELEPORT.as_bytes()) {
+                    continue;
+                }
+                pads += 1;
+                let corners: Vec<Point> = entity.brushes().flat_map(Brush::vertices).collect();
+                let [x, y] = [0, 1].map(|axis| {
+                    let low = corners
+                        .iter()
+                        .map(|c| c[axis])
+                        .fold(f64::INFINITY, f64::min);
+                    let high = corners
+                        .iter()
+                        .map(|c| c[axis])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    (low + high) / 2.0
+                });
+                for room in &level.rooms {
+                    let [sx, sy, _] = room.stand;
+                    assert!(
+                        (x - sx).abs() > PAD_CLEAR || (y - sy).abs() > PAD_CLEAR,
+                        "seed {seed}: a pad at {x}, {y} by a stand at {sx}, {sy}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(pads > 0);
+}
+
 // No spec statement: L-74, a weapon due in a room with no free place, as a junction has none,
 // is placed in the next room that has one, so a level still hands out every weapon in order
 #[test]
@@ -768,13 +918,15 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
             ),
         ],
         cells: Vec::new(),
+        kept: Vec::new(),
         links: vec![layout::Link {
             from: layout::RoomId(0),
             to: layout::RoomId(1),
-            side: layout::Side::East,
+            heading: layout::Heading::Wall(layout::Side::East),
             doorway: layout::Doorway::Open,
             climb: layout::Climb::Stairs,
             span: layout::Span::Corridor,
+            form: layout::Form::Straight,
         }],
         path: 2,
         hooks: Vec::new(),
@@ -791,6 +943,79 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
         plan.rooms[1].half
     );
     assert_eq!(plan.rooms[0].half, [lake_half, lake_half]);
+}
+
+/// Two halls side by side on one floor, `gap` apart, joined east by a passage of `form`; the
+/// second hall `across` half wide along the wall the passage leaves.
+fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
+    let half = RoomShape::Hall.least_half() + 64.0;
+    let room = |middle, half| layout::RoomPlan {
+        middle,
+        shape: RoomShape::Hall,
+        floor: 0.0,
+        half,
+        height: RoomShape::Hall.least_height(),
+        turned: layout::Side::East,
+        depth: 0,
+        role: mission::Role::Way,
+    };
+    layout::Plan {
+        rooms: vec![
+            room([0.0, 0.0], [half, 256.0]),
+            room([half + gap + half, 0.0], [half, across]),
+        ],
+        cells: Vec::new(),
+        kept: Vec::new(),
+        links: vec![layout::Link {
+            from: layout::RoomId(0),
+            to: layout::RoomId(1),
+            heading: layout::Heading::Wall(layout::Side::East),
+            doorway: layout::Doorway::Open,
+            climb: layout::Climb::Stairs,
+            span: layout::Span::Corridor,
+            form,
+        }],
+        path: 2,
+        hooks: Vec::new(),
+        form: LevelForm::Hook,
+        hub: None,
+        canyon: Vec::new(),
+    }
+}
+
+// No spec statement: L-242, a bent passage that does not fit even when its rooms are down to
+// their least is made straight, and its rooms keep the size they had, which a straight passage
+// fits
+#[test]
+fn a_bend_that_cannot_fit_leaves_its_rooms_their_size() {
+    let mut plan = two_halls(64.0, 256.0, layout::Form::Elbow(layout::Lean::Left));
+    let before: Vec<[f64; 2]> = plan.rooms.iter().map(|room| room.half).collect();
+    plan.fit_passages();
+    assert_eq!(plan.links[0].form, layout::Form::Straight);
+    let after: Vec<[f64; 2]> = plan.rooms.iter().map(|room| room.half).collect();
+    assert_eq!(after, before);
+    // One that fits once its rooms give way keeps its bend.
+    let mut plan = two_halls(256.0, 256.0, layout::Form::Elbow(layout::Lean::Left));
+    plan.fit_passages();
+    assert_eq!(plan.links[0].form, layout::Form::Elbow(layout::Lean::Left));
+    assert!(plan.shortfall(&plan.links[0]).unwrap() <= 0.0);
+}
+
+// No spec statement: L-242, a bend keeps in front of the walls of both its rooms, so it meets
+// no passage out of another wall: beside a room too narrow for it, the passage is straight
+#[test]
+fn a_bend_keeps_in_front_of_its_rooms_walls() {
+    for (form, fits) in [
+        (layout::Form::Jog(layout::Lean::Right), 168.0),
+        (layout::Form::Elbow(layout::Lean::Left), 200.0),
+    ] {
+        let mut plan = two_halls(512.0, fits - 8.0, form);
+        plan.fit_passages();
+        assert_eq!(plan.links[0].form, layout::Form::Straight, "{form:?}");
+        let mut plan = two_halls(512.0, fits, form);
+        plan.fit_passages();
+        assert_eq!(plan.links[0].form, form);
+    }
 }
 
 // No spec statement: L-74, once fitted every passage holds the stairs and landings of its

@@ -258,3 +258,27 @@ unless the line says otherwise.
 
 L-244 sets the generator's numbers from these. The architecture above has not yet been looked
 at in the editor's 2D view; L-242 and L-243 do that as they build each shape.
+
+## The generator after L-242
+
+L-242 bends passages and runs some on the diagonal. The run below measured the generator's 200
+levels again beside id1, with the same measures:
+
+```bash
+cargo run --release -p xtask -- level-study --quake ~/Games/quake-enhanced-gog/id1 --seeds 200
+```
+
+| Measure | id1 | Generator before | Generator after |
+| --- | --- | --- | --- |
+| passages that bend | 62% (36% to 80%) | 23% (10% to 44%) | 38% (20% to 60%) |
+| walls at 45 degrees | 4% (1% to 8%) | 3% (1% to 6%) | 9% (4% to 15%) |
+| passages | 14 (5 to 23) | 11 (5 to 20) | 12 (5 to 19) |
+| passage length | 395 (240 to 596) | 289 (224 to 368) | 320 (272 to 385) |
+
+The share of passages that bend stays under id1's median for two reasons:
+
+- A passage bends only where its bend keeps in front of the walls of both its rooms. A
+  junction or a narrow chamber keeps its passages straight.
+- A bend that does not fit between two rooms even at their least size is made straight.
+
+The generator's walls at 45 degrees are now above id1's and within Ritual's 5% to 23%.

@@ -12,7 +12,7 @@ use qs_map::BrushError;
 
 use super::{Block, Built, Room, SPOT_INSET};
 use crate::RoomShape;
-use crate::layout::{HALF_CELL, Side};
+use crate::layout::{HALF_CELL, Heading, Side};
 use crate::mass::{Bounds, Coat, Mass};
 use crate::passage::{HALF_WIDTH as PASSAGE_HALF_WIDTH, HEIGHT as PASSAGE_HEIGHT};
 use crate::theme::{LAMP_SIZE, Paints};
@@ -351,7 +351,7 @@ impl Room<'_> {
                 continue;
             }
             let reach = self.plan.reach(side);
-            let door = self.plan.door_floor(side);
+            let door = self.plan.door_floor(Heading::Wall(side));
             let out = [reach - FRAME_DEPTH, reach];
             let inner = PASSAGE_HALF_WIDTH;
             let outer = PASSAGE_HALF_WIDTH + FRAME_WIDTH;

@@ -7,7 +7,7 @@
 
 use qs_map::{Brush, Surface, TexDef};
 
-use crate::layout::{Doorway, RoomPlan, STOREY, Side};
+use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side};
 use crate::mass::{Bounds, Mass};
 use crate::mission::{KeyColour, Role};
 use crate::passage::Passage;
@@ -459,7 +459,7 @@ impl RoomKit {
         for &side in &self.doors {
             let [fx, fy] = side.facing();
             let reach = plan.reach(side);
-            let floor = plan.door_floor(side);
+            let floor = plan.door_floor(Heading::Wall(side));
             let start = [mx + fx * reach, my + fy * reach];
             Passage::new(start, side, self.wall, [floor, floor], doorway)
                 .build(&mut mass, &paints)?;
@@ -546,7 +546,7 @@ impl PassageKit {
         if length > KIT_MAX_LENGTH || climb > KIT_MAX_CLIMB {
             return Err(GenError::Kit(KitError::TooFar));
         }
-        let least_length = Passage::least_length(climb);
+        let least_length = Form::Straight.least_length(climb);
         if length < least_length {
             return Err(GenError::Kit(KitError::TooSteep { least_length }));
         }
@@ -558,7 +558,10 @@ impl PassageKit {
         };
         let paints = Paints::from(textures);
         let passage = Passage::new([ax, ay], side, length, [az, bz], doorway);
-        let mut mass = Mass::of_blocks(&[passage.shell(self.wall)], &paints.wall)?;
+        let shell = passage
+            .shell(self.wall)
+            .ok_or(GenError::Kit(KitError::Askew))?;
+        let mut mass = Mass::of_blocks(&[shell], &paints.wall)?;
         let passed = passage.build(&mut mass, &paints)?;
         let mut brushes = mass.into_brushes();
         // Each solid of a passage is a step.

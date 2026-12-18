@@ -33,8 +33,16 @@ check does not follow to fire its target once seen.
   (`rooms/parts`) build on a preset by a grammar: bays grow its footprint, braziers sprout in
   them, cornices, skirtings, columns and beams decorate it, chosen by the theme within a brush
   budget, and every room has lamps of the theme's light texture where its lights are and
-  frames around its doorways, as id's rooms do. **Passages** (`passage`) are square or arched, with stairs or a lift where the
-  floors differ and a door at the higher end.
+  frames around its doorways, as id's rooms do. **Passages** (`passage`) are square or arched,
+  with stairs or a lift where the floors differ and a door at the higher end. Each is a run of
+  convex pieces taken out of the rock in turn, in one of three forms drawn from the seed:
+  straight; a jog, out at half a right angle to one side and back to the middle line; or an
+  elbow, an S of square bends. A bent passage keeps its stairs on the run between its bends
+  and its light at its first bend, and it gives way to a straight one where the rooms leave
+  too little room for it. A step of the path may also go to the cell that touches its own at a
+  corner: the rooms at both ends are then chambers, and a straight passage on the diagonal
+  joins their cut corners. It crosses the two cells beside both, which hold no room, and its
+  rock comes from its own shell (`Passage::shell`).
 - **No traps.** A pit's liquid is within `CLIMB_OUT` (28) of its rim, the most a swimmer
   climbs out over (`client.qc`, `CheckWaterJump`), and a pit of lava, which kills before a
   player climbs out, has rails along its edge and its bridges. `map.generate` (in

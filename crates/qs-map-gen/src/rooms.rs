@@ -14,7 +14,7 @@ mod parts;
 pub use parts::RoomPart;
 
 use crate::RoomShape;
-use crate::layout::{RAISE, RoomPlan, STOREY, Side};
+use crate::layout::{Corner, RAISE, RoomPlan, STOREY, Side};
 use crate::mass::{Bounds, Coat, Mass, Point};
 use crate::theme::{Hazard, LAMP_SIZE, Paints};
 
@@ -37,8 +37,8 @@ const PLINTH_HEIGHT: f64 = 8.0;
 const COFFER_INSET: f64 = 64.0;
 const COFFER_RISE: f64 = 48.0;
 
-/// How much of a chamber's corner is cut.
-const CHAMBER_CUT: f64 = 96.0;
+/// How much of a chamber's corner is cut: a passage on the diagonal leaves by the cut.
+pub(crate) const CHAMBER_CUT: f64 = 96.0;
 /// A dome's steps: how far in each is from the one below, how much less its corner is cut,
 /// how high it is, and how many there are.
 const DOME_INSET: f64 = 48.0;
@@ -162,6 +162,8 @@ pub(crate) struct Room<'a> {
     /// The sides open to the room beside as wide as the wall, a canyon's, where no pilaster
     /// stands.
     open: &'a [Side],
+    /// The cut corners a passage on the diagonal leaves by, which nothing stands in front of.
+    corners: &'a [Corner],
 }
 
 /// What a room adds to the level besides the space it takes out.
@@ -226,6 +228,7 @@ impl<'a> Room<'a> {
             doors: &[],
             unframed: &[],
             open: &[],
+            corners: &[],
         }
     }
 
@@ -251,6 +254,11 @@ impl<'a> Room<'a> {
     /// The room open as wide as its wall on `open`.
     pub(crate) const fn opened(self, open: &'a [Side]) -> Self {
         Self { open, ..self }
+    }
+
+    /// The room with a doorway in each of its cut corners `corners`.
+    pub(crate) const fn cornered(self, corners: &'a [Corner]) -> Self {
+        Self { corners, ..self }
     }
 
     /// How far below its floor and above its ceiling the room's space reaches: a pit, a
@@ -596,11 +604,17 @@ impl<'a> Room<'a> {
             }
         }
         let (_, sides) = self.around(SPOT_INSET);
-        let d = CHAMBER_DIAGONAL;
-        for offset in sides
+        // Between the dais and each cut corner but one a passage leaves by, where a box would
+        // stand in the doorway's way.
+        let diagonals = Corner::ALL
             .into_iter()
-            .chain([[d, d], [-d, d], [-d, -d], [d, -d]])
-        {
+            .filter(|corner| !self.corners.contains(corner))
+            .map(|corner| {
+                let [a, b] = corner.sides();
+                let ([ax, ay], [bx, by]) = (a.facing(), b.facing());
+                [(ax + bx) * CHAMBER_DIAGONAL, (ay + by) * CHAMBER_DIAGONAL]
+            });
+        for offset in sides.into_iter().chain(diagonals) {
             built.spots.push(self.standing(offset, floor));
         }
         built

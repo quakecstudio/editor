@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The solid a level is taken out of. Each room's cell starts as one block of rock; a room or
+//! The solid a level is taken out of. Each room's cell starts as one block of rock, and so
+//! does the box around a passage on the diagonal (`layout::Plan::rock`); a room or
 //! a passage is a convex space subtracted from the blocks it reaches
 //! ([`qs_map::Brush::subtract`]), which paints what is left with the space's own faces. So a
 //! level leaks nowhere: whatever was not taken out is still rock.
@@ -9,13 +10,6 @@
 //! right angle, so no corner the subtraction makes is off the grid (MAP-3.3).
 
 use qs_map::{Brush, BrushError, Surface};
-
-use crate::layout::{Cell, HALF_CELL};
-
-/// The lowest and the highest a block reaches: below the deepest pit and above the highest
-/// dome, with rock to spare.
-const BLOCK_BOTTOM: f64 = -384.0;
-const BLOCK_TOP: f64 = 704.0;
 
 /// How far up or down a face's normal points before the face is a top or a bottom, which a
 /// face at half a right angle is not, and before it is a slope and no wall.
@@ -36,7 +30,7 @@ pub(crate) struct Bounds {
 
 impl Bounds {
     /// The box around `points`; `None` with none.
-    fn around(points: &[Point]) -> Option<Self> {
+    pub(crate) fn around(points: &[Point]) -> Option<Self> {
         let (&first, rest) = points.split_first()?;
         let mut bounds = Self {
             min: first,
@@ -175,25 +169,6 @@ pub(crate) struct Mass {
 }
 
 impl Mass {
-    /// A block of rock for each of `cells`, painted with `rock`.
-    ///
-    /// # Errors
-    ///
-    /// The [`BrushError`] of a block that could not be made.
-    pub(crate) fn of(cells: &[Cell], rock: &Surface) -> Result<Self, BrushError> {
-        let blocks: Vec<Bounds> = cells
-            .iter()
-            .map(|cell| {
-                let [x, y] = cell.middle();
-                Bounds {
-                    min: [x - HALF_CELL, y - HALF_CELL, BLOCK_BOTTOM],
-                    max: [x + HALF_CELL, y + HALF_CELL, BLOCK_TOP],
-                }
-            })
-            .collect();
-        Self::of_blocks(&blocks, rock)
-    }
-
     /// Rock filling each of `bounds`, painted with `rock`.
     ///
     /// # Errors

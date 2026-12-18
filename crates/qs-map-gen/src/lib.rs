@@ -34,7 +34,7 @@ pub use kit::{
     Arch, Door, KIT_MIN_WALL, KIT_WALL, KitError, Opening, PassageKit, PassageParts, RoomKit,
     RoomParts, Textures, WallLights,
 };
-use layout::{Doorway, Has, Plan, RoomPlan};
+use layout::{Doorway, Form, Has, Heading, Plan, RoomPlan};
 pub use layout::{LevelForm, Side};
 use mass::{Coat, Mass, Point};
 pub use mission::{LockKind, Report};
@@ -201,6 +201,42 @@ pub struct RoomMade {
     pub stand: [f64; 3],
 }
 
+/// The form a passage of a level made takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassageForm {
+    /// Straight, through the middle of a wall.
+    Straight,
+    /// Out at half a right angle to one side, on, and back.
+    Jog,
+    /// Out at a right angle to one side, on, and back: an S of square bends.
+    Elbow,
+    /// Straight on the diagonal, from a chamber's cut corner to another's.
+    Diagonal,
+}
+
+impl PassageForm {
+    /// Its name, as a summary gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Straight => "straight",
+            Self::Jog => "jog",
+            Self::Elbow => "elbow",
+            Self::Diagonal => "diagonal",
+        }
+    }
+}
+
+/// One passage of a level made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PassageMade {
+    /// Its form.
+    pub form: PassageForm,
+    /// Where the player's box stands at its bend, or in the middle of a straight one, on its
+    /// floor and its middle line.
+    pub bend: [f64; 3],
+}
+
 /// A level made.
 #[derive(Clone, Debug)]
 pub struct Level {
@@ -212,6 +248,8 @@ pub struct Level {
     pub rooms: Vec<RoomMade>,
     /// The place in [`Level::rooms`] of the room the exit is in.
     pub exit: usize,
+    /// Its passages, the path's first.
+    pub passages: Vec<PassageMade>,
     /// Whether a door on the way needs a key.
     pub locked: bool,
     /// How many monsters it holds.
@@ -293,6 +331,9 @@ const TRACKS: usize = 10;
 const MOODS: &[f64] = &[0.8, 0.9, 1.0];
 /// Half the width of a teleporter's pad, and its height.
 const PAD_HALF: f64 = 32.0;
+/// How far a pad's middle keeps from the room's standing place, in x or in y: the pad's half and
+/// a player's, so the box standing there clears the pad.
+const PAD_CLEAR: f64 = PAD_HALF + qs_sim::PLAYER_HALF_WIDTH as f64;
 const PAD_HEIGHT: f64 = 8.0;
 /// Half the width of a secret room's trigger.
 const SECRET_HALF: f64 = 64.0;
@@ -383,7 +424,7 @@ impl Assembly<'_> {
         let wall = [mx + fx * out, my + fy * out];
         let deep = [mx + fx * back, my + fy * back];
         let across = [-fy * BUTTON_HALF, fx * BUTTON_HALF];
-        let floor = room.door_floor(side);
+        let floor = room.door_floor(Heading::Wall(side));
         let min = [
             wall[0].min(deep[0]) - across[0].abs(),
             wall[1].min(deep[1]) - across[1].abs(),
@@ -471,7 +512,7 @@ impl Assembly<'_> {
     fn teleporter(
         &mut self,
         [x, y, z]: Point,
-        (start, facing): (Point, Side),
+        (start, facing): (Point, Heading),
     ) -> Result<(), GenError> {
         let floor = z - rooms::STAND;
         let name = "shortcut";
@@ -556,10 +597,12 @@ impl Assembly<'_> {
             }
             let unframed = plan.unframed(place);
             let open = plan.open_sides(place);
+            let corners = plan.corners_of(place);
             let room = Room::new(room_plan, part)
                 .dressed(&dress, &doors)
                 .unframed(&unframed)
-                .opened(&open);
+                .opened(&open)
+                .cornered(&corners);
             let mut built = room.build(&mut self.mass, &self.paints)?;
             self.solids.extend(built.solids);
             // Rooms are lit unevenly, dim beside bright, as Romero's contrast has it.
@@ -577,23 +620,23 @@ impl Assembly<'_> {
                 stand,
             });
             if place == 0 {
-                let facing = plan.doors_of(place).first().copied().unwrap_or(Side::East);
+                let facing = plan
+                    .headings_of(place)
+                    .first()
+                    .copied()
+                    .unwrap_or(Heading::Wall(Side::East));
                 self.place(PLAYER_START, stand, &[("angle", facing.yaw())])?;
                 start = Some((stand, facing));
             }
             // A teleporter's pad takes the place things would stand in that is farthest from
-            // the room's doorways, so no one is sent back who only passes through.
+            // the room's doorways, so no one is sent back who only passes through, and clear
+            // of where the player, the key or the exit stands.
             let pad = match room_plan.role {
                 Role::Shortcut => {
                     let doors: Vec<[f64; 2]> = plan
-                        .doors_of(place)
+                        .headings_of(place)
                         .into_iter()
-                        .map(|side| {
-                            let [fx, fy] = side.facing();
-                            let [mx, my] = room_plan.middle;
-                            let reach = room_plan.reach(side);
-                            [mx + fx * reach, my + fy * reach]
-                        })
+                        .map(|heading| room_plan.door_at(heading))
                         .collect();
                     let clear = |[x, y, _]: Point| {
                         doors
@@ -601,7 +644,13 @@ impl Assembly<'_> {
                             .map(|[dx, dy]| (x - dx).hypot(y - dy))
                             .fold(f64::INFINITY, f64::min)
                     };
-                    let far = (0..built.spots.len()).max_by(|&a, &b| {
+                    let [sx, sy, _] = stand;
+                    let off_stand = |&i: &usize| {
+                        built.spots.get(i).is_some_and(|&[x, y, _]| {
+                            (x - sx).abs() > PAD_CLEAR || (y - sy).abs() > PAD_CLEAR
+                        })
+                    };
+                    let far = (0..built.spots.len()).filter(off_stand).max_by(|&a, &b| {
                         let at = |i: usize| built.spots.get(i).copied().map_or(0.0, clear);
                         at(a).total_cmp(&at(b))
                     });
@@ -697,13 +746,23 @@ impl Assembly<'_> {
     }
 
     /// Builds `plan`'s passages and their doors: a remote door whose signal is in
-    /// `unopened` opens by touch.
-    fn passages(&mut self, plan: &Plan, unopened: &[Signal]) -> Result<(), GenError> {
+    /// `unopened` opens by touch. Each passage as made, in the plan's order.
+    fn passages(&mut self, plan: &Plan, unopened: &[Signal]) -> Result<Vec<PassageMade>, GenError> {
+        let mut made = Vec::new();
         for link in &plan.links {
             let Some(passage) = Passage::of(plan, link) else {
                 continue;
             };
             let passed = passage.build(&mut self.mass, &self.paints)?;
+            made.push(PassageMade {
+                form: match (link.heading, link.form) {
+                    (Heading::Corner(_), _) => PassageForm::Diagonal,
+                    (Heading::Wall(_), Form::Straight) => PassageForm::Straight,
+                    (Heading::Wall(_), Form::Jog(_)) => PassageForm::Jog,
+                    (Heading::Wall(_), Form::Elbow(_)) => PassageForm::Elbow,
+                },
+                bend: passed.bend,
+            });
             self.solids.extend(passed.solids);
             if let Some(light) = passed.light {
                 self.light(light)?;
@@ -734,14 +793,14 @@ impl Assembly<'_> {
                 Doorway::Secret => self.place_brush(
                     mission::SECRET_DOOR,
                     door,
-                    &[("angle", link.side.yaw()), ("spawnflags", SECRET_FLAGS)],
+                    &[("angle", link.heading.yaw()), ("spawnflags", SECRET_FLAGS)],
                 )?,
                 Doorway::Door | Doorway::Remote(_) | Doorway::Open | Doorway::Arch => {
                     self.place_brush(DOOR, door, &[("angle", UP)])?;
                 }
             }
         }
-        Ok(())
+        Ok(made)
     }
 
     /// The exit at `stand`: a trigger back to the level's own start, between four posts
@@ -817,7 +876,7 @@ impl Request<'_> {
         }
         let mut assembly = Assembly {
             request: self,
-            mass: Mass::of(&plan.cells, &paints.wall)?,
+            mass: Mass::of_blocks(&plan.rock(), &paints.wall)?,
             paints,
             solids: Vec::new(),
             entities: Vec::new(),
@@ -828,6 +887,7 @@ impl Request<'_> {
             theme: assembly.paints.name,
             rooms: Vec::new(),
             exit,
+            passages: Vec::new(),
             locked: report
                 .locks
                 .iter()
@@ -838,7 +898,7 @@ impl Request<'_> {
             report,
         };
         let unopened = assembly.rooms(&plan, &mut level, &mut rng)?;
-        assembly.passages(&plan, &unopened)?;
+        level.passages = assembly.passages(&plan, &unopened)?;
         // The music: the server sends the world's `sounds` as the CD track (`svc_cdtrack`,
         // NET spec); id's music is tracks 2 to 11, track 1 being the data.
         let track = FIRST_TRACK.saturating_add(rng.below(TRACKS));
