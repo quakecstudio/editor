@@ -18,6 +18,7 @@ fn names(list: &[&str]) -> Vec<String> {
 fn id_names() -> Vec<String> {
     names(&[
         "tech04_1",
+        "tech06_1",
         "tech01_1",
         "sfloor4_1",
         "ceiling4",

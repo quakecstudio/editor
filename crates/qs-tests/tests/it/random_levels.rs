@@ -41,6 +41,7 @@ const BOTTOM: f32 = -1024.0;
 /// The textures of id's levels a theme may name, and a liquid and a sky.
 const ID_TEXTURES: &[&str] = &[
     "tech04_1",
+    "tech06_1",
     "sfloor4_1",
     "tech01_1",
     "tech03_1",
