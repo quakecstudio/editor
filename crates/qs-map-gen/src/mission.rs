@@ -306,11 +306,18 @@ impl<'a> Mission<'a> {
             LockKind::Arena => {
                 let room = self.plan.rooms.get(at)?;
                 // Not a pit nor a lake, whose monsters fall in, an atrium, whose door is its
-                // balcony's, nor a junction, a corridor's turn with no room for monsters.
+                // balcony's, nor a junction or a room a corridor runs through, with no room
+                // for monsters.
                 let fit = room.role == Role::Way
                     && !matches!(
                         room.shape,
-                        RoomShape::Pit | RoomShape::Atrium | RoomShape::Junction | RoomShape::Lake
+                        RoomShape::Pit
+                            | RoomShape::Atrium
+                            | RoomShape::Junction
+                            | RoomShape::Lake
+                            | RoomShape::Turn
+                            | RoomShape::Tower
+                            | RoomShape::Arcade
                     );
                 if !fit {
                     return None;
@@ -345,7 +352,14 @@ impl<'a> Mission<'a> {
         let Some(room) = self.plan.rooms.get_mut(before_exit) else {
             return false;
         };
-        let fit = !matches!(room.shape, RoomShape::Atrium | RoomShape::Junction);
+        let fit = !matches!(
+            room.shape,
+            RoomShape::Atrium
+                | RoomShape::Junction
+                | RoomShape::Turn
+                | RoomShape::Tower
+                | RoomShape::Arcade
+        );
         if !behind_a_lock || room.role != Role::Way || !fit {
             return false;
         }

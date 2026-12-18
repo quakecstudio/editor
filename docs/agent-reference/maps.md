@@ -180,11 +180,20 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
 - Rooms differ in scale: great rooms as wide as their cell (up to 704 across), often courtyards,
   beside ordinary rooms and `junction`s where a corridor turns; two great rooms side by side open
   into each other through an arch.
+- Some rooms of the path are corridors with doorways on two walls only: a `turn`, a corridor
+  turning a corner with its corner cut at 45 degrees; an `arcade`, a low corridor under a run of
+  round arches; and a `tower`, round spiral stairs around a pillar where the path climbs one or
+  two storeys. Other new shapes are the `diamond`, a hall turned 45 degrees, and the `gallery`,
+  a long hall with its corners cut. `map.build_room` refuses a doorway on a wall a turn, an
+  arcade or a tower has none on; its tower climbs 128 from the wall across from the side it is
+  turned to.
 - Passages bend, so a doorway does not look down a straight line into the next room and beyond.
   A passage is straight, a `jog` (out at 45 degrees to one side, on, and back to the middle line)
   or an `elbow` (an S of square bends that steps 128 aside). A bent passage climbs on the run
   between its bends and is lit at its first bend. Two chambers in cells that touch at a corner
-  may be joined on the diagonal, from cut corner to cut corner, by a passage 113 wide.
+  may be joined on the diagonal, from cut corner to cut corner, by a passage 113 wide. A
+  doorway may stand 64 or 128 off the middle of its wall; a passage between two doorways that
+  are not opposite bends once, as an elbow.
 - Each level takes a `form` besides its hook:
   - a `hub`, a great room early on with its keys' and buttons' rooms off it;
   - a `lake`, a courtyard with a lake of water and a walk around it;
@@ -194,7 +203,8 @@ Source: [`crates/qs-map-gen`](../../crates/qs-map-gen/README.md) (L-48, L-74).
   the eye 22 units above that place, and `engine.screenshot`.
 - Rooms are dressed with parts on top of their shapes (`map.build_room` takes them as
   `parts`): `bays` out of walls with no doorway, needing a wall of 112, `braziers` in them,
-  a `cornice`, a `skirting`, `columns`, `beams` across a ceiling or a court's sky, `fixtures`
+  a `cornice`, a `skirting`, round `columns`, two round `arches` across a hall or a gallery,
+  `beams` across a ceiling or a court's sky, `fixtures`
   (a lamp panel of the theme's light texture over each main light and on each pilaster where
   its light is: id's `tlight` in a base, `light1` in a city, `light3` in a runic level) and
   `frames` of trim around the doorways. Every room has fixtures and frames; the rest are

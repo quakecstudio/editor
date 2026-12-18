@@ -83,6 +83,19 @@ pub enum RoomShape {
     Junction,
     /// A great courtyard with a lake of water in its middle and a walk around it.
     Lake,
+    /// A corridor that turns a corner, the corner cut at half a right angle: doorways on the
+    /// side it is turned to and the side a quarter turn anticlockwise from it.
+    Turn,
+    /// A round tower of spiral stairs around a pillar, climbing from a doorway on one side up
+    /// to one on the side it is turned to.
+    Tower,
+    /// A low corridor under a run of round arches, through from the side it is turned to the
+    /// side across from it.
+    Arcade,
+    /// A hall turned half a right angle: eight sides, its corners cut back to short walls.
+    Diamond,
+    /// A long hall with its corners cut, its length toward the side it is turned to.
+    Gallery,
 }
 
 impl RoomShape {
@@ -100,6 +113,11 @@ impl RoomShape {
             Self::Atrium => "atrium",
             Self::Junction => "junction",
             Self::Lake => "lake",
+            Self::Turn => "turn",
+            Self::Tower => "tower",
+            Self::Arcade => "arcade",
+            Self::Diamond => "diamond",
+            Self::Gallery => "gallery",
         }
     }
 }
@@ -199,6 +217,9 @@ pub struct RoomMade {
     pub shape: RoomShape,
     /// Where the player's box stands in it, on its floor and clear of what is built there.
     pub stand: [f64; 3],
+    /// Where the player's box stands at the top of a stair tower's stairs, inside its upper
+    /// doorway; `None` for any other room.
+    pub landing: Option<[f64; 3]>,
 }
 
 /// The form a passage of a level made takes.
@@ -618,6 +639,7 @@ impl Assembly<'_> {
             level.rooms.push(RoomMade {
                 shape: room_plan.shape,
                 stand,
+                landing: room.landing(),
             });
             if place == 0 {
                 let facing = plan

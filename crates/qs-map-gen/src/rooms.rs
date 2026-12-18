@@ -10,7 +10,10 @@
 use qs_map::{Brush, BrushError};
 use qs_sim::PLAYER_FEET;
 
+mod halls;
 mod parts;
+mod round;
+mod ways;
 pub use parts::RoomPart;
 
 use crate::RoomShape;
@@ -21,6 +24,9 @@ use crate::theme::{Hazard, LAMP_SIZE, Paints};
 /// How far from a wall something stands: room for a large monster's box, 64 wide, and to
 /// spare (`docs/agent-reference/maps.md`, Units and the player).
 const SPOT_INSET: f64 = 48.0;
+/// How far from a stair tower's middle its standing place is, toward its lower doorway:
+/// between its pillar and its ring wall.
+const TOWER_STAND: f64 = 120.0;
 /// How far an entity's origin is above the floor it stands on: the player's and a monster's
 /// box reach 24 below their origin.
 pub(crate) const STAND: f64 = PLAYER_FEET as f64;
@@ -274,7 +280,12 @@ impl<'a> Room<'a> {
             | RoomShape::Court
             | RoomShape::Vault
             | RoomShape::Atrium
-            | RoomShape::Junction => [0.0, 0.0],
+            | RoomShape::Junction
+            | RoomShape::Turn
+            | RoomShape::Tower
+            | RoomShape::Arcade
+            | RoomShape::Diamond
+            | RoomShape::Gallery => [0.0, 0.0],
         }
     }
 
@@ -363,7 +374,11 @@ impl<'a> Room<'a> {
                 | RoomShape::Cross
                 | RoomShape::Vault
                 | RoomShape::Atrium
-                | RoomShape::Junction,
+                | RoomShape::Junction
+                | RoomShape::Turn
+                | RoomShape::Arcade
+                | RoomShape::Diamond
+                | RoomShape::Gallery,
                 _,
             )
             | (RoomShape::Chamber, Part::Exit) => self.standing([0.0, 0.0], floor),
@@ -374,6 +389,11 @@ impl<'a> Room<'a> {
             (RoomShape::Court, _) => self.standing([hx / 2.0, hy / 2.0], floor),
             // On the walk around the water.
             (RoomShape::Lake, _) => self.standing([0.0, hy - LAKE_RIM / 2.0], floor),
+            // Inside the lower doorway, clear of the pillar and the stairs.
+            (RoomShape::Tower, _) => {
+                let [fx, fy] = self.plan.tower().foot.facing();
+                self.standing([fx * TOWER_STAND, fy * TOWER_STAND], floor)
+            }
         }
     }
 
@@ -402,7 +422,14 @@ impl<'a> Room<'a> {
         let floor = self.plan.floor;
         let lit = matches!(
             self.plan.shape,
-            RoomShape::Cross | RoomShape::Court | RoomShape::Junction | RoomShape::Lake
+            RoomShape::Cross
+                | RoomShape::Court
+                | RoomShape::Junction
+                | RoomShape::Lake
+                | RoomShape::Turn
+                | RoomShape::Tower
+                | RoomShape::Arcade
+                | RoomShape::Diamond
         );
         if !lit {
             let (corners, _) = self.around(CORNER_LIGHT_INSET);
@@ -432,6 +459,11 @@ impl<'a> Room<'a> {
             RoomShape::Atrium => self.atrium(mass, paints),
             RoomShape::Junction => self.junction(mass, paints),
             RoomShape::Lake => self.lake(mass, paints),
+            RoomShape::Turn => self.turn(mass, paints),
+            RoomShape::Tower => self.tower(mass, paints),
+            RoomShape::Arcade => self.arcade(mass, paints),
+            RoomShape::Diamond => self.diamond(mass, paints),
+            RoomShape::Gallery => self.gallery(mass, paints),
         }
     }
 

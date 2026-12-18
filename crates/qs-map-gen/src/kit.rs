@@ -49,10 +49,22 @@ pub(crate) const JUNCTION_HALF: f64 = 96.0;
 const LAKE_HALF: f64 = 288.0;
 /// An atrium's balcony is a storey up, and a doorway's height above it.
 const ATRIUM_HEIGHT: f64 = STOREY + LOW_HEIGHT;
+/// A corridor turning a corner: its arms reach out from the turn to its doorways. And its
+/// height: a doorway's and its frame's, with room to spare.
+const TURN_HALF: f64 = 160.0;
+const TURN_HEIGHT: f64 = 160.0;
+/// An arcade is as narrow as a doorway and its frame, and high enough for its arches over a
+/// doorway's height.
+const ARCADE_HALF: f64 = 80.0;
+const ARCADE_HEIGHT: f64 = 176.0;
+/// A stair tower holds its ring of stairs round its pillar, and climbs a storey with a
+/// doorway's height and more over its landing.
+const TOWER_HALF: f64 = 192.0;
+const TOWER_HEIGHT: f64 = STOREY + LOW_HEIGHT;
 
 impl RoomShape {
     /// Every shape.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::Hall,
         Self::Chamber,
         Self::Pit,
@@ -63,16 +75,53 @@ impl RoomShape {
         Self::Atrium,
         Self::Junction,
         Self::Lake,
+        Self::Turn,
+        Self::Tower,
+        Self::Arcade,
+        Self::Diamond,
+        Self::Gallery,
     ];
+
+    /// The walls a room of the shape turned to `turned` has its only doorways on: a
+    /// corridor's turn's on that side and a quarter turn anticlockwise, an arcade's and a stair
+    /// tower's on that side and across from it; `None` for a shape that takes a doorway on any
+    /// wall. The kit's stair tower climbs a storey to its doorway on `turned`.
+    #[must_use]
+    pub const fn door_walls(self, turned: Side) -> Option<[Side; 2]> {
+        match self {
+            Self::Turn => Some([turned, turned.left()]),
+            Self::Arcade | Self::Tower => Some([turned, turned.opposite()]),
+            Self::Hall
+            | Self::Chamber
+            | Self::Pit
+            | Self::Split
+            | Self::Court
+            | Self::Cross
+            | Self::Vault
+            | Self::Atrium
+            | Self::Junction
+            | Self::Lake
+            | Self::Diamond
+            | Self::Gallery => None,
+        }
+    }
 
     /// The least half-width a room of the shape has, in x and in y.
     #[must_use]
     pub const fn least_half(self) -> f64 {
         match self {
-            Self::Hall | Self::Court | Self::Vault => SMALL_HALF,
-            Self::Chamber | Self::Pit | Self::Split | Self::Cross | Self::Atrium => WIDE_HALF,
+            Self::Hall | Self::Court | Self::Vault | Self::Gallery => SMALL_HALF,
+            Self::Chamber
+            | Self::Pit
+            | Self::Split
+            | Self::Cross
+            | Self::Atrium
+            | Self::Diamond => WIDE_HALF,
             Self::Junction => JUNCTION_HALF,
             Self::Lake => LAKE_HALF,
+            Self::Turn => TURN_HALF,
+            Self::Tower => TOWER_HALF,
+            Self::Arcade => ARCADE_HALF,
         }
     }
 
@@ -80,8 +129,17 @@ impl RoomShape {
     #[must_use]
     pub const fn least_height(self) -> f64 {
         match self {
-            Self::Hall | Self::Chamber | Self::Pit | Self::Cross | Self::Junction => LOW_HEIGHT,
+            Self::Hall
+            | Self::Chamber
+            | Self::Pit
+            | Self::Cross
+            | Self::Junction
+            | Self::Diamond
+            | Self::Gallery => LOW_HEIGHT,
             Self::Vault => VAULT_HEIGHT,
+            Self::Turn => TURN_HEIGHT,
+            Self::Tower => TOWER_HEIGHT,
+            Self::Arcade => ARCADE_HEIGHT,
             Self::Split | Self::Court | Self::Lake => HIGH_HEIGHT,
             Self::Atrium => ATRIUM_HEIGHT,
         }
@@ -256,8 +314,11 @@ pub enum KitError {
         /// The least height it needs.
         least_height: f64,
     },
-    /// A chamber that is not as wide as it is long.
+    /// A chamber, a diamond, a corridor's turn or a stair tower that is not as wide as it is
+    /// long.
     NotSquare,
+    /// A doorway on a wall a corridor's turn, an arcade or a stair tower has none on.
+    Closed(Side),
     /// The wall is thinner than [`KIT_MIN_WALL`] or thicker than `KIT_MAX_WALL`.
     Wall,
     /// A side is given a doorway twice.
@@ -294,7 +355,16 @@ impl core::fmt::Display for KitError {
                  and at most {KIT_MAX_HALF} and {KIT_MAX_HEIGHT}",
                 shape.name()
             ),
-            Self::NotSquare => f.write_str("a chamber is as wide as it is long"),
+            Self::NotSquare => {
+                f.write_str("a chamber, a diamond, a turn and a tower are as wide as they are long")
+            }
+            Self::Closed(side) => write!(
+                f,
+                "a turn, an arcade or a tower has no doorway on its {} wall: a turn's are on the \
+                 side it is turned to and a quarter turn anticlockwise, an arcade's on that side \
+                 and across, and a tower's on that side and across",
+                side.name()
+            ),
             Self::Wall => write!(f, "a wall is from {KIT_MIN_WALL} to {KIT_MAX_WALL} thick"),
             Self::DoorTwice => f.write_str("a side has one doorway"),
             Self::NeedsTexture(shape) => write!(
@@ -311,7 +381,12 @@ impl core::fmt::Display for KitError {
                     | RoomShape::Cross
                     | RoomShape::Vault
                     | RoomShape::Atrium
-                    | RoomShape::Junction => "liquid",
+                    | RoomShape::Junction
+                    | RoomShape::Turn
+                    | RoomShape::Tower
+                    | RoomShape::Arcade
+                    | RoomShape::Diamond
+                    | RoomShape::Gallery => "liquid",
                 }
             ),
             Self::Askew => {
@@ -381,7 +456,11 @@ impl RoomKit {
             return Err(KitError::DoorTwice);
         }
         match self.shape {
-            RoomShape::Chamber if (hx - hy).abs() > f64::EPSILON => Err(KitError::NotSquare),
+            RoomShape::Chamber | RoomShape::Diamond | RoomShape::Turn | RoomShape::Tower
+                if (hx - hy).abs() > f64::EPSILON =>
+            {
+                Err(KitError::NotSquare)
+            }
             RoomShape::Pit if textures.liquid.is_none() => {
                 Err(KitError::NeedsTexture(RoomShape::Pit))
             }
@@ -406,7 +485,12 @@ impl RoomKit {
             | RoomShape::Vault
             | RoomShape::Atrium
             | RoomShape::Junction
-            | RoomShape::Lake => Ok(()),
+            | RoomShape::Lake
+            | RoomShape::Turn
+            | RoomShape::Tower
+            | RoomShape::Arcade
+            | RoomShape::Diamond
+            | RoomShape::Gallery => Ok(()),
         }
     }
 
@@ -428,7 +512,13 @@ impl RoomKit {
             turned: self.turned,
             depth: 0,
             role: Role::Way,
+            tower: None,
         };
+        if let Some(walls) = plan.door_walls()
+            && let Some(&side) = self.doors.iter().find(|side| !walls.contains(side))
+        {
+            return Err(GenError::Kit(KitError::Closed(side)));
+        }
         let doors: Vec<WallDoor> = self
             .doors
             .iter()

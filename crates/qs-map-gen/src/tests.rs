@@ -266,6 +266,7 @@ fn pit_solids(liquid: &str) -> usize {
         turned: Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let wall = theme::surface("wall");
     let paints = theme::Paints::named(
@@ -436,6 +437,90 @@ fn bays_need_a_wall_only_where_they_fit() {
         kit(RoomShape::Hall).build(&textures),
         Err(GenError::Kit(KitError::BayWall { .. }))
     ));
+}
+
+// No spec statement: L-243, each shape built alone with a doorway on every wall it takes one
+// on and dressed with every part is valid brushes whose faces' points are whole (MAP-3.3): the
+// corridor's turn, the stair tower, the arcade, the diamond and the gallery among them
+#[test]
+fn each_shape_alone_is_on_the_grid() {
+    let textures = Textures {
+        wall: "wall".to_owned(),
+        floor: "floor".to_owned(),
+        ceiling: "ceiling".to_owned(),
+        trim: "trim".to_owned(),
+        door: "door".to_owned(),
+        liquid: Some("*water1".to_owned()),
+        sky: Some("sky1".to_owned()),
+        wall_lights: WallLights::Lamps,
+    };
+    for shape in RoomShape::ALL {
+        let least = shape.least_half();
+        let doors = match shape.door_walls(Side::North) {
+            Some(walls) => walls.to_vec(),
+            None => Side::ALL.to_vec(),
+        };
+        let room = RoomKit {
+            shape,
+            middle: [0.0, 0.0],
+            floor: 0.0,
+            half: [least, least],
+            height: shape.least_height(),
+            turned: Side::North,
+            doors,
+            arch: Arch::Cut,
+            wall: RoomPart::BAY_DEPTH + KIT_MIN_WALL,
+            parts: RoomPart::ALL.to_vec(),
+        }
+        .build(&textures)
+        .unwrap();
+        assert!(!room.brushes.is_empty());
+        for brush in &room.brushes {
+            assert!(brush.is_valid(), "{}", shape.name());
+            for face in &brush.faces {
+                for point in face.points() {
+                    for at in point {
+                        assert!((at - at.round()).abs() < 1e-6, "{}: {at}", shape.name());
+                    }
+                }
+            }
+        }
+    }
+}
+
+// No spec statement: L-243, the layout draws each new shape: a corridor's turn, a stair tower,
+// an arcade, a diamond and a gallery; and a stair tower climbs a storey or two
+#[test]
+fn every_new_shape_is_drawn() {
+    let mut shapes = Vec::new();
+    let mut rises = Vec::new();
+    for seed in 0..64 {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let level = level(seed, size);
+            for room in &level.rooms {
+                if !shapes.contains(&room.shape) {
+                    shapes.push(room.shape);
+                }
+                if let Some([_, _, top]) = room.landing {
+                    let rise = top - room.stand[2];
+                    if !rises.contains(&rise) {
+                        rises.push(rise);
+                    }
+                }
+            }
+        }
+    }
+    for shape in [
+        RoomShape::Turn,
+        RoomShape::Tower,
+        RoomShape::Arcade,
+        RoomShape::Diamond,
+        RoomShape::Gallery,
+    ] {
+        assert!(shapes.contains(&shape), "no {}", shape.name());
+    }
+    rises.sort_by(f64::total_cmp);
+    assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
 }
 
 // No spec statement: L-74, every monster faces a way set by the level, not the default east;
@@ -906,6 +991,7 @@ fn the_smaller_room_gives_way_when_the_larger_cannot() {
         turned,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let lake_half = RoomShape::Lake.least_half();
     let mut plan = layout::Plan {
@@ -967,6 +1053,7 @@ fn two_halls(gap: f64, across: f64, form: layout::Form) -> layout::Plan {
         turned: layout::Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     layout::Plan {
         rooms: vec![
@@ -1072,6 +1159,7 @@ fn a_canyon_opening_has_no_pilasters() {
         turned: Side::East,
         depth: 0,
         role: mission::Role::Way,
+        tower: None,
     };
     let wall = theme::surface("wall");
     let paints = theme::Paints::named(
