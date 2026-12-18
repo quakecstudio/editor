@@ -395,9 +395,10 @@ fn the_workbench_reads_the_model_or_says_why_not() {
 }
 
 // spec BUDGET-4.5, MDL-1.12: a skin width no multiple of 4 is measured, and is an issue for
-// each engine that refuses it, id's, and for no other; a width that is one is no issue
+// each engine that refuses it, id's and QuakeWorld's, and for no other; a width that is one is
+// no issue
 #[test]
-fn a_skin_width_no_multiple_of_4_is_refused_by_id_alone() {
+fn a_skin_width_no_multiple_of_4_is_refused_by_ids_clients() {
     let unaligned = |width: usize| -> Vec<String> {
         let spec = ModelSpec {
             skin_width: width,
@@ -427,5 +428,16 @@ fn a_skin_width_no_multiple_of_4_is_refused_by_id_alone() {
             .iter()
             .any(|issue| issue.contains("no multiple of 4")),
         "{quakespasm:?}"
+    );
+    let quakeworld = ModelSpec {
+        skin_width: 6,
+        ..ModelSpec::default()
+    }
+    .budget(&[Engine::QuakeWorld]);
+    assert!(
+        quakeworld.issues.iter().any(
+            |issue| issue.contains(&format!("{} refuses the model", Engine::QuakeWorld.name()))
+        ),
+        "{quakeworld:?}"
     );
 }

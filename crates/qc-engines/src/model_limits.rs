@@ -161,21 +161,22 @@ static VANILLA_MODEL_LIMITS: LazyLock<[ModelLimitFact; 5]> = LazyLock::new(|| {
 });
 
 impl Engine {
-    /// What its loader does with a skin width that is not a multiple of 4 (MDL-1.12): id's
-    /// refuses it in `WinQuake/model.c`; GLQuake's lineage, QuakeSpasm, Ironwail and vkQuake,
-    /// and DarkPlaces and FTEQW do not check it at their pinned commits; nor do uHexen2's
-    /// loaders (H2-10.9) or `qwsv`, which reads no skin; KEX has no source.
+    /// What its loader does with a skin width that is not a multiple of 4 (MDL-1.12). id's
+    /// software clients refuse it: Quake's in `WinQuake/model.c` and QuakeWorld's in
+    /// `QW/client/model.c`, the client a QuakeWorld mod's models are loaded by, as `qwsv` reads
+    /// no skin. GLQuake's lineage, QuakeSpasm, Ironwail and vkQuake, and DarkPlaces and FTEQW
+    /// do not check it at their pinned commits; nor do uHexen2's loaders (H2-10.9). KEX has no
+    /// source.
     #[must_use]
     pub const fn skin_width_check(self) -> SkinWidthCheck {
         match self {
-            Self::Vanilla => SkinWidthCheck::Refused,
+            Self::Vanilla | Self::QuakeWorld => SkinWidthCheck::Refused,
             Self::Kex => SkinWidthCheck::Unknown,
             Self::QuakeSpasm
             | Self::Ironwail
             | Self::VkQuake
             | Self::Fteqw
             | Self::DarkPlaces
-            | Self::QuakeWorld
             | Self::Hexen2 => SkinWidthCheck::Loaded,
         }
     }
