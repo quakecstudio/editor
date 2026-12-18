@@ -1331,6 +1331,10 @@ impl Plan {
                 (Self::shape(has, rng), None, Scale::Drawn)
             };
             let mut room = Self::room(step.cell, shape, floor, place, scale, turned, rng);
+            // A tower's head is over its upper doorway, a storey or two above its floor.
+            if let Some(climbs) = tower {
+                room.height = climbs.rise + TOWER_HEAD;
+            }
             room.tower = tower;
             plan.rooms.push(room);
         }
@@ -1728,17 +1732,19 @@ impl Plan {
     }
 
     /// Whether `link`'s bends keep in front of the walls of both its rooms, [`BEND_ROCK`] from
-    /// their ends, and clear of a passage on the diagonal out of a cut corner of either. A
-    /// passage on another wall of the room keeps in front of that wall, so no two passages
-    /// meet outside a room.
+    /// their ends, and clear of a passage on the diagonal out of a cut corner of either; and
+    /// whether each doorway off the middle is still where its wall is whole
+    /// ([`RoomPlan::door_reach`]). A passage on another wall of the room keeps in front of that
+    /// wall, so no two passages meet outside a room.
     fn bends_in_front(&self, link: &Link) -> bool {
         let Heading::Wall(side) = link.heading else {
             return true;
         };
         let reach = link.form.reach_aside(link.over) + BEND_ROCK;
-        [(link.from, side), (link.to, side.opposite())]
+        let [first, second] = link.over;
+        [(link.from, side, first), (link.to, side.opposite(), second)]
             .into_iter()
-            .all(|(id, wall)| {
+            .all(|(id, wall, over)| {
                 let Some(room) = self.rooms.get(id.0) else {
                     return false;
                 };
@@ -1748,7 +1754,10 @@ impl Plan {
                 } else {
                     CORNER_CLEAR
                 };
-                reach + corners <= room.reach(across)
+                // A doorway off the middle stays where its wall is whole, as the room is now:
+                // a room shrunk since its doorways were placed may have brought a cut corner
+                // or a wall's end closer.
+                reach + corners <= room.reach(across) && over.abs() <= room.door_reach(wall)
             })
     }
 

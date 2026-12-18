@@ -30,7 +30,7 @@ const TOWER_LIGHT_OUT: f64 = 104.0;
 /// An arcade's arches: how far apart, how thick, how far the last is from each end, and the
 /// segments of each half circle.
 const ARCH_SPACING: f64 = 64.0;
-const ARCH_THICK: f64 = 16.0;
+pub(super) const ARCH_THICK: f64 = 16.0;
 const ARCH_END: f64 = 64.0;
 const ARCH_SEGMENTS: u32 = 6;
 /// The degrees in half a turn, which an arch spans.

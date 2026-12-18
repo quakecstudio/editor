@@ -13,6 +13,7 @@ use qs_map::BrushError;
 use qs_map::shapes::CurveSides;
 
 use super::round::Round;
+use super::ways::ARCH_THICK;
 use super::{Block, Built, Room, SPOT_INSET};
 use crate::RoomShape;
 use crate::layout::{HALF_CELL, Heading, Side, WallDoor};
@@ -196,6 +197,21 @@ impl Room<'_> {
             .all(|door| high <= door.offset - reach || low >= door.offset + reach)
     }
 
+    /// Whether an arch across the room `along` toward the side it is turned to keeps clear of
+    /// the doorways on the side walls it springs from. Along a wall is a quarter turn
+    /// anticlockwise from the way it faces (`RoomPlan::wall_door_at`), so `along` is `along`
+    /// or `-along` along a side wall.
+    fn arch_clear(&self, along: f64) -> bool {
+        let half = ARCH_THICK / 2.0;
+        let [tx, ty] = self.plan.turned.facing();
+        let left = self.plan.turned.left();
+        [left, left.opposite()].into_iter().all(|side| {
+            let [fx, fy] = side.facing();
+            let at = along * (fx * ty - fy * tx);
+            self.clear_of_doors(side, [at - half, at + half])
+        })
+    }
+
     /// How thick the rock is behind the wall on `side`, to the edge of the room's block.
     fn rock_behind(&self, side: Side) -> f64 {
         match self.block {
@@ -343,7 +359,9 @@ impl Room<'_> {
                 if !room_left(built) {
                     break;
                 }
-                self.arch(along, [across, rise], top, paints, built)?;
+                if self.arch_clear(along) {
+                    self.arch(along, [across, rise], top, paints, built)?;
+                }
             }
         }
         if self.takes(RoomPart::Fixtures) {
