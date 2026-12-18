@@ -1202,7 +1202,9 @@ impl Entities {
 /// a room's walls and take no light (`SURF_DRAWSKY`, `SURF_DRAWTURB`).
 const UNLIT_TEXTURES: &[&[u8]] = &[b"trigger", b"clip", b"skip", b"hint", b"sky"];
 const LIQUID_MARK: u8 = b'*';
-/// Where among a level's lit faces, by their samples, its bright faces start.
+/// Where among a level's lit faces, by their samples, its dark faces end and its bright faces
+/// start.
+const DARK_SHARE: f64 = 0.1;
 const BRIGHT_SHARE: f64 = 0.9;
 
 /// What a level's surfaces are painted with and how brightly they are lit.
@@ -1214,6 +1216,9 @@ pub(crate) struct Surfaces {
     pub(crate) top_wall: f64,
     /// The mean of its world's light samples of the first style, 0 to 255.
     pub(crate) light: f64,
+    /// The light of its faces at the 10th centile of their samples: how dark its darkest tenth
+    /// is.
+    pub(crate) dark: f64,
     /// The light of its faces at the 90th centile of their samples: how bright its brightest
     /// tenth is.
     pub(crate) bright: f64,
@@ -1272,19 +1277,24 @@ impl Surfaces {
         }
         let light = lit.iter().map(|&(mean, n)| mean * n).sum::<f64>() / samples;
         lit.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut seen = 0.0;
-        let mut bright = 0.0;
-        for &(mean, n) in &lit {
-            seen += n;
-            bright = mean;
-            if seen >= samples * BRIGHT_SHARE {
-                break;
+        let at = |share: f64| {
+            let mut seen = 0.0;
+            let mut light = 0.0;
+            for &(mean, n) in &lit {
+                seen += n;
+                light = mean;
+                if seen >= samples * share {
+                    break;
+                }
             }
-        }
+            light
+        };
+        let (dark, bright) = (at(DARK_SHARE), at(BRIGHT_SHARE));
         Some(Self {
             textures: f64::from(u32::try_from(names.len()).ok()?),
             top_wall: top_wall / all_walls,
             light,
+            dark,
             bright,
         })
     }

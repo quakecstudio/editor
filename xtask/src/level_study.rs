@@ -427,6 +427,8 @@ enum Metric {
     TopWallTexture,
     /// The mean light of the faces.
     MeanLight,
+    /// The light of the darkest tenth of the faces.
+    DarkLight,
     /// The light of the brightest tenth of the faces.
     BrightLight,
 }
@@ -492,6 +494,7 @@ const TABLES: [(&str, &[Metric]); 5] = [
             Metric::Textures,
             Metric::TopWallTexture,
             Metric::MeanLight,
+            Metric::DarkLight,
             Metric::BrightLight,
         ],
     ),
@@ -537,6 +540,7 @@ impl Metric {
             Self::Textures => "textures",
             Self::TopWallTexture => "walls in the most used texture",
             Self::MeanLight => "mean light of the faces, 0 to 255",
+            Self::DarkLight => "light of the darkest tenth of the faces",
             Self::BrightLight => "light of the brightest tenth of the faces",
         }
     }
@@ -611,6 +615,7 @@ impl Metric {
             Self::Textures => surfaces.map(|x| x.textures),
             Self::TopWallTexture => surfaces.map(|x| x.top_wall),
             Self::MeanLight => surfaces.map(|x| x.light),
+            Self::DarkLight => surfaces.map(|x| x.dark),
             Self::BrightLight => surfaces.map(|x| x.bright),
         }
     }

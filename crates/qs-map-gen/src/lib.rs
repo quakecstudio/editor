@@ -351,16 +351,32 @@ const TRACKS: usize = 10;
 /// The fewest units a room is high before its walls are banded: a lower band of another wall
 /// [`LOWER_BAND`] high, a strip of trim [`STRIP`] high, and its own wall above, as the rooms of
 /// id's levels are. With the rooms' own paints (`theme::Paints::for_room`), a level is painted
-/// with 20 textures and 37% of its walls with the most used, against id1's 30 (20 to 51) and
+/// with 21 textures and 36% of its walls with the most used, against id1's 30 (20 to 51) and
 /// 54% (27% to 76%) (`docs/level-study.md`, "textures", "walls in the most used texture").
 const BANDED_HEIGHT: f64 = 192.0;
 const LOWER_BAND: f64 = 64.0;
 const STRIP: f64 = 16.0;
-/// How bright a room is lit, as a share of its lights' brightness: rooms differ. With these, a
-/// level's faces are lit 60 on the mean and 123 at the brightest tenth, against id1's 58 and
-/// 117, and 33% of its lights are under 200, against id1's 29% (`docs/level-study.md`, "mean
-/// light of the faces", "light of the brightest tenth of the faces", "lights below 200").
+/// How bright a room is lit, as a share of its lights' brightness: rooms differ. With these,
+/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 58 on the mean, 116 at the
+/// brightest tenth and 7 at the darkest, against id1's 58, 117 and 14 (5 to 20), and 46% of its
+/// lights are under 200, against id1's 29% (20% to 45%) (`docs/level-study.md`, "mean light of
+/// the faces", "light of the brightest tenth of the faces", "light of the darkest tenth of the
+/// faces", "lights below 200").
 const MOODS: &[f64] = &[0.45, 0.55, 0.65, 0.75, 0.85];
+/// The most lights a room has before each is dimmed by the square root of how many more it has.
+const FEW_LIGHTS: f64 = 6.0;
+/// A small light inside each doorway of a room, so the walls between its pools of light are not
+/// black: id1's levels use more lights, and weaker, than the rooms' own (`docs/level-study.md`,
+/// "lights", "light of the darkest tenth of the faces"). It stands [`FILL_INSET`] into the room
+/// from the doorway's middle and [`FILL_LIFT`] above the floor.
+const FILL_LIGHT: f64 = 150.0;
+const FILL_INSET: f64 = 64.0;
+const FILL_LIFT: f64 = 96.0;
+/// How bright a room's light still is when its light reaches the floor under it. A light's
+/// brightness falls by one for each unit it goes (LIGHT-4.3), so a light dimmed by its mood
+/// under a high ceiling would leave the floor black: each light is at least as bright as its
+/// height over the floor and this.
+const FLOOR_GLOW: f64 = 48.0;
 /// The chances in [`STYLE_CHANCES`] that one of a room's lights flickers: about 2% of the
 /// lights, as id1's with a style (`docs/level-study.md`, "lights with a style").
 const STYLE_CHANCE: usize = 1;
@@ -680,13 +696,32 @@ impl Assembly<'_> {
             // Rooms are lit unevenly, dim beside bright, as Romero's contrast has it.
             let mood = rng.pick(MOODS).copied().unwrap_or(1.0);
             let flickers = rng.chance(STYLE_CHANCE, STYLE_CHANCES);
+            // A room of many lights, a gallery's lamps, lights each less, so it is no brighter
+            // for its lamps than a room of a few.
+            let count = f64::from(u32::try_from(built.lights.len()).unwrap_or(u32::MAX));
+            let crowd = (FEW_LIGHTS / count).sqrt().min(1.0);
             for (index, (at, brightness)) in built.lights.into_iter().enumerate() {
-                let light = (at, (brightness * mood).round());
+                let reach = at[2] - room_plan.floor + FLOOR_GLOW;
+                let light = (at, (brightness * mood * crowd).max(reach).round());
                 if flickers && index == 0 {
                     self.flickering(light)?;
                 } else {
                     self.light(light)?;
                 }
+            }
+            for [x, y] in plan.door_points(place) {
+                let [mx, my] = room_plan.middle;
+                let reach = (mx - x).hypot(my - y);
+                if reach <= FILL_INSET {
+                    continue;
+                }
+                let along = FILL_INSET / reach;
+                let at = [
+                    x + (mx - x) * along,
+                    y + (my - y) * along,
+                    room_plan.floor + FILL_LIFT,
+                ];
+                self.light((at, (FILL_LIGHT * mood).round()))?;
             }
             let entry = plan.entry(place);
             for torch in built.torches {
@@ -855,7 +890,7 @@ impl Assembly<'_> {
                 self.place_all(&[item])?;
                 level.items = level.items.saturating_add(1);
             }
-            if let Some(light) = passed.light {
+            for light in passed.lights {
                 self.light(light)?;
             }
             if let Some((plat, height)) = passed.lift {

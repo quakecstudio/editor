@@ -191,8 +191,8 @@ pub(crate) struct Built {
 /// `DEFAULTLIGHTLEVEL`). A light reaches about as far as it is bright (LIGHT-4.3's falloff),
 /// so the main light, under a ceiling up to 300 above the floor, is the one that lights the
 /// floor; the lesser are kept low, pools of light and not floods.
-const MAIN_LIGHT: f64 = 450.0;
-const LESSER_LIGHT: f64 = 250.0;
+const MAIN_LIGHT: f64 = 360.0;
+const LESSER_LIGHT: f64 = 220.0;
 const GLOW_LIGHT: f64 = 150.0;
 /// How far under the ceiling the main light hangs, how far above the floor the lesser ones,
 /// and how far from the walls those are.

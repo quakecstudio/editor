@@ -360,10 +360,9 @@ pub(crate) fn surface(name: &str) -> Surface {
     }
 }
 
-/// One room in this many has a floor, a ceiling, a trim and a support of its own, not the
-/// level's; one in two a wall of its own.
-const OWN_CHANCES: usize = 3;
-const HALF: usize = 2;
+/// One room in this many has a floor, a ceiling, a trim and a support each of its own, not the
+/// level's, and a wall of its own.
+const OWN_CHANCES: usize = 2;
 
 /// The surfaces a part of a room may be painted with, the level's own first.
 #[derive(Clone, Debug)]
@@ -459,7 +458,7 @@ impl Paints {
     /// "walls in the most used texture").
     pub(crate) fn for_room(&self, rng: &mut Rng) -> Self {
         let mut room = self.clone();
-        if let Some(wall) = self.walls.draw(rng, HALF) {
+        if let Some(wall) = self.walls.draw(rng, OWN_CHANCES) {
             room.wall = wall;
         }
         for (own, choice) in [

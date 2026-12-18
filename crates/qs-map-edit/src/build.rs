@@ -670,7 +670,7 @@ impl<C: HasMap + 'static> Command<C> for MapBuildPassage {
         let (built, step) = edit_map(context, |document| {
             let added = passage.brushes.len();
             let total = document.add_to_world(passage.brushes)?;
-            if let Some((at, brightness)) = passage.light {
+            for &(at, brightness) in &passage.lights {
                 let pairs = [
                     ("origin", origin_text(at)),
                     ("light", format!("{brightness}")),
