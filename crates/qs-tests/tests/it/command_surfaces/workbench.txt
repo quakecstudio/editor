@@ -155,6 +155,8 @@ project.search
 project.state_games
 project.symbols
 project.take_checked
+sprite.import
+sprite.inspect
 symbol.complete
 symbol.definition
 symbol.hover

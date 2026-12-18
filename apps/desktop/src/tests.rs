@@ -3779,9 +3779,9 @@ fn the_view_s_context_menu_places_and_selects() {
     );
 }
 
-// No spec statement: P7-08: a WAD file dropped on the window joins the map's `wad` key, by its
-// path from the map's folder when under it, as TrenchBroom appends a dropped WAD; one it names
-// already is not named twice; one undo takes it back
+// spec MAP-6.9: a WAD file dropped on the window joins the map's `wad` key, by its path from
+// the project's folder when in the project, as TrenchBroom appends a dropped WAD (P7-08); one it
+// names already is not named twice; one undo takes it back
 #[test]
 fn a_dropped_wad_joins_the_maps() {
     let dir = keep_copy("drop-wad");
@@ -3806,7 +3806,7 @@ fn a_dropped_wad_joins_the_maps() {
     };
     drop(&mut harness);
     let after = map_text(&harness);
-    assert!(after.contains(";extra.wad\""), "{after}");
+    assert!(after.contains(";maps/extra.wad\""), "{after}");
     drop(&mut harness);
     assert_eq!(map_text(&harness), after, "named once");
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
