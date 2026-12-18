@@ -282,3 +282,47 @@ The share of passages that bend stays under id1's median for two reasons:
 - A bend that does not fit between two rooms even at their least size is made straight.
 
 The generator's walls at 45 degrees are now above id1's and within Ritual's 5% to 23%.
+
+## The generator after L-244
+
+L-244 sets the generator's monsters, skills, items, lights and paints from these measures, and
+gives each game a budget of faces seen. The runs below measured the generator's 200 levels
+before and after, beside id1. Main's study has no table of textures and light, so its column
+is empty there:
+
+```bash
+cargo run --release -p xtask -- level-study --quake ~/Games/quake-enhanced-gog/id1 --seeds 200
+```
+
+| Measure | id1 | Generator before | Generator after |
+| --- | --- | --- | --- |
+| monsters on easy | 25 (16 to 43) | 22 (12 to 40) | 18 (11 to 30) |
+| monsters on normal | 42 (24 to 67) | 22 (12 to 40) | 30 (17 to 48) |
+| monsters on hard | 56 (34 to 88) | 22 (12 to 40) | 38 (23 to 62) |
+| easy's monsters against hard's | 46% (35% to 60%) | 100% (100% to 100%) | 47% (45% to 53%) |
+| monsters in ambush | 13% (0% to 46%) | 17% (0% to 25%) | 15% (0% to 24%) |
+| items for each monster, in tenths | 13 (9 to 18) | 6 (5 to 8) | 14 (12 to 15) |
+| passages that bend | 62% (36% to 80%) | 38% (17% to 62%) | 38% (17% to 62%) |
+| loops | 6 (0 to 16) | 2 (0 to 4) | 2 (0 to 5) |
+| rooms with one way in | 11% (0% to 40%) | 33% (17% to 57%) | 33% (17% to 57%) |
+| median leaf | 577 (389 to 840) | 544 (464 to 644) | 605 (521 to 708) |
+| 90th centile leaf | 854 (709 to 1228) | 793 (670 to 966) | 890 (740 to 1089) |
+| lights | 258 (149 to 400) | 106 (60 to 148) | 131 (72 to 180) |
+| lights below 200 | 29% (20% to 45%) | 13% (10% to 16%) | 19% (13% to 26%) |
+| lights with a style | 2% (0% to 6%) | 0% (0% to 0%) | 2% (0% to 3%) |
+| textures | 30 (20 to 51) | | 19 (15 to 25) |
+| walls in the most used texture | 54% (27% to 76%) | | 36% (27% to 47%) |
+| mean light of the faces, 0 to 255 | 58 (47 to 76) | | 74 (66 to 85) |
+| light of the darkest tenth of the faces | 14 (5 to 20) | | 15 (11 to 20) |
+| light of the brightest tenth of the faces | 117 (90 to 179) | | 140 (123 to 164) |
+
+The monsters on each skill, the skill split, the passages that bend, the loops, the faces seen
+and the light of the faces now lie within id1's 10th to 90th centiles. Three measures do not:
+
+- **Lights**: 131 against id1's 149 at the 10th centile. Each room has its own lights and a
+  light inside each doorway, and long corridors one every 192 units. id1 hangs many more small
+  lights, often one for each lamp texture.
+- **Lights below 200**: 19% against id1's 20%. Rooms dimmed further than 70% left their walls
+  black in the preview host, as a light reaches only as far as it is bright (LIGHT-4.3).
+- **Textures**: 19 against id1's 20. A theme paints only with textures id's levels put on
+  such faces (`theme/tests.rs`), and a level of few rooms draws few of them.
