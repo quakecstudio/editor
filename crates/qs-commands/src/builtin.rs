@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::command::{Access, NoParams, PathUse};
+use crate::command::{Access, NoParams};
 use crate::id::CommandId;
 use crate::registry::{CommandInfo, schema_of};
 
@@ -77,7 +77,6 @@ impl Builtin {
             self.summary(),
             schema_of::<NoParams>(),
             self.access(),
-            PathUse::Written,
             &[],
         )
     }

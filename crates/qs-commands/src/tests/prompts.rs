@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 
 use super::{Doc, TestError};
 use crate::line::{CommandLine, Entered};
-use crate::params::{FieldKind, Offer, Offers, ParamError, SourceValues, ValueSource, fields};
+use crate::params::{
+    FieldKind, Offer, Offers, PATH_USE_KEY, ParamError, SourceValues, ValueSource, fields,
+    read_parameters,
+};
 use crate::{Command, Outcome, RegisterError, Registry};
 
 /// Which end of the text.
@@ -282,6 +285,73 @@ fn a_source_for_no_parameter_cannot_be_registered() {
     assert_eq!(
         error.to_string(),
         "command doc.stray names a source for \"nothing\", which it does not take"
+    );
+    assert!(registry.get("doc.stray").is_none());
+}
+
+/// The parameters of a command that reads files at two depths.
+#[derive(Deserialize, JsonSchema)]
+struct CopyParams {
+    /// The file to read.
+    #[expect(dead_code, reason = "test code: only the schema is read")]
+    png_path: String,
+    /// The file to write.
+    #[expect(dead_code, reason = "test code: only the schema is read")]
+    path: String,
+    /// More files to read, each in an object of its own.
+    #[expect(dead_code, reason = "test code: only the schema is read")]
+    more: Vec<MoreParams>,
+}
+
+/// One more file of [`CopyParams`].
+#[derive(Deserialize, JsonSchema)]
+struct MoreParams {
+    /// The file to read.
+    #[expect(dead_code, reason = "test code: only the schema is read")]
+    png_path: String,
+}
+
+// No spec statement: L-235: each parameter a command only reads is marked in its schema at
+// every depth, and read back from the schema; a parameter not named is not; a name the
+// command does not take is a registration error
+#[test]
+fn a_read_parameter_is_marked_in_the_schema() {
+    struct Copy;
+    impl Command<Doc> for Copy {
+        const ID: &'static str = "doc.copy";
+        const SUMMARY: &'static str = "Reads pictures and writes one.";
+        const READS: &'static [&'static str] = &["png_path"];
+        type Params = CopyParams;
+        type Output = Value;
+        type Error = TestError;
+
+        fn run(&self, _: &mut Doc, _: CopyParams) -> Result<Outcome<Value, Doc>, TestError> {
+            Ok(Outcome::unchanged(Value::Null))
+        }
+    }
+    struct Stray;
+    impl Command<Doc> for Stray {
+        const ID: &'static str = "doc.stray";
+        const SUMMARY: &'static str = "Reads nothing it takes.";
+        const READS: &'static [&'static str] = &["nothing"];
+        type Params = CopyParams;
+        type Output = Value;
+        type Error = TestError;
+
+        fn run(&self, _: &mut Doc, _: CopyParams) -> Result<Outcome<Value, Doc>, TestError> {
+            Ok(Outcome::unchanged(Value::Null))
+        }
+    }
+    let mut registry = Registry::<Doc>::new();
+    registry.register(Copy).unwrap();
+    let params = registry.get("doc.copy").unwrap().params();
+    assert_eq!(read_parameters(params), ["png_path"]);
+    let marked = params.to_string().matches(PATH_USE_KEY).count();
+    assert_eq!(marked, 2, "both png_path properties: {params}");
+    let error = registry.register(Stray).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "command doc.stray says it reads the path \"nothing\", which it does not take"
     );
     assert!(registry.get("doc.stray").is_none());
 }

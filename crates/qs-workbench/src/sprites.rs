@@ -325,6 +325,8 @@ struct SpriteImport;
 
 impl<C: HasWorkbench + HasMap + 'static> Command<C> for SpriteImport {
     const ID: &'static str = SPRITE_IMPORT;
+    // The pictures are read where they are; the sprite is written in the project.
+    const READS: &'static [&'static str] = &["png_path"];
     const SUMMARY: &'static str = "Makes a .spr sprite from PNG pictures, one to a frame, or \
         groups of them the engine shows in turn. Each pixel is matched to the game's palette, \
         and a pixel whose alpha is below 128 is left out.";

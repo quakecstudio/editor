@@ -13,8 +13,9 @@ use serde_json::Value;
 
 use crate::lexical;
 
-/// Every string under a key that names a path, alone or in an array, anywhere in `value`.
-pub fn collect_paths(value: &Value, out: &mut Vec<String>) {
+/// Every string under a key that names a path, alone or in an array, anywhere in `value`,
+/// each with the key it is under.
+pub fn collect_paths(value: &Value, out: &mut Vec<(String, String)>) {
     match value {
         Value::Object(object) => {
             for (key, inner) in object {
@@ -24,7 +25,7 @@ pub fn collect_paths(value: &Value, out: &mut Vec<String>) {
                         std::iter::once(inner)
                             .chain(listed)
                             .filter_map(Value::as_str)
-                            .map(str::to_owned),
+                            .map(|path| (key.clone(), path.to_owned())),
                     );
                 }
                 collect_paths(inner, out);
@@ -129,9 +130,18 @@ mod tests {
         let mut found = Vec::new();
         collect_paths(&arguments, &mut found);
         found.sort();
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(k, p)| (k.as_str(), p.as_str()))
+            .collect();
         assert_eq!(
             found,
-            ["/abs/b.qc", "a.qc", "c.qc", "maps/../maps/e1m1.map"]
+            [
+                ("map_path", "maps/../maps/e1m1.map"),
+                ("path", "/abs/b.qc"),
+                ("path", "a.qc"),
+                ("path", "c.qc"),
+            ]
         );
         absolute_paths(&mut arguments, Path::new("/p"));
         // The path as this OS writes it, `\` between its parts on Windows.
@@ -160,14 +170,18 @@ mod tests {
         let mut found = Vec::new();
         collect_paths(&arguments, &mut found);
         found.sort();
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(k, p)| (k.as_str(), p.as_str()))
+            .collect();
         assert_eq!(
             found,
             [
-                "../c.qc",
-                "/abs/b.qc",
-                "/tmp/mod.zip",
-                "a.qc",
-                "defs/mod.fgd"
+                ("fgd", "defs/mod.fgd"),
+                ("open_paths", "../c.qc"),
+                ("out", "/tmp/mod.zip"),
+                ("paths", "/abs/b.qc"),
+                ("paths", "a.qc"),
             ]
         );
         absolute_paths(&mut arguments, Path::new("/p/q"));

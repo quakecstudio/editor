@@ -3259,7 +3259,7 @@ impl<C: HasPreview + 'static> Command<C> for ChooseGameCommand {
         place, and says what it holds; a folder that cannot be played is not kept.";
     // The game is read where it is, never written (PLAT-6): the choice is kept in the user's
     // own settings.
-    const PATHS: qs_commands::PathUse = qs_commands::PathUse::Read;
+    const READS: &'static [&'static str] = &["path"];
     type Params = ChooseGameParams;
     type Output = game_files::GameFiles;
     type Error = PreviewError;

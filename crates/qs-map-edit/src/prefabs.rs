@@ -336,6 +336,8 @@ pub(super) struct PlacePrefab;
 
 impl<C: HasMap + 'static> Command<C> for PlacePrefab {
     const ID: &'static str = MAP_PLACE_PREFAB;
+    // The prefab is read where it is; the open map is changed.
+    const READS: &'static [&'static str] = &["path"];
     const SUMMARY: &'static str = "Copies a prefab into the open map with its origin at a point \
         on the grid: its world's brushes into the world, its other entities after the map's.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Map];

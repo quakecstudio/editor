@@ -275,9 +275,11 @@ worked out. A path is a `path` field, or one ending in `_path`. The root it need
 
 - a read root, for a tool that only reads;
 - a write root, for a tool that writes;
-- a read root, for a tool that writes but whose command declares that it only reads the paths it
-  names (`Command::PATHS`). `preview.choose_game` is one. It reads the game in place and keeps the
-  choice in the user's own settings, so `--read ~/Games` is enough for it.
+- a read root, for a parameter that the command declares it only reads (`Command::READS`), though
+  the tool writes elsewhere. The schema marks each such parameter with `"x-path-use": "read"`.
+  `texture.import` reads its PNG where it is and writes the project's WAD, so `--read ~/assets`
+  is enough for the PNG. `preview.choose_game` reads the game in place and keeps the choice in
+  the user's own settings, so `--read ~/Games` is enough for it.
 
 A tool that writes (a build, an edit, a checkpoint, the game) also needs the project under a write
 root. A call outside the roots is refused as a tool error before the command runs.

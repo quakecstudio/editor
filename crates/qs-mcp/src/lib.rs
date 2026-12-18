@@ -32,8 +32,9 @@ use qs_paths::{lexical, lies_under};
 use std::sync::Arc;
 use std::sync::mpsc;
 
+use qs_commands::params::read_parameters;
 use qs_commands::remote::{Client, Described, RemoteError};
-use qs_commands::{CommandError, PathUse, Precondition, Preconditions, Session};
+use qs_commands::{CommandError, Precondition, Preconditions, Session};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
@@ -56,8 +57,9 @@ pub struct Tool {
     pub id: Arc<str>,
     /// Whether it only reads.
     pub access: Access,
-    /// What it does with the paths it names: a tool that writes may still only read there.
-    pub paths: PathUse,
+    /// The parameters whose paths it only reads, by name at any depth: a tool that writes may
+    /// still only read there (`qs_commands::Command::READS`).
+    pub reads: Vec<String>,
 }
 
 /// The prefix of the map's commands.
@@ -383,7 +385,7 @@ impl Server {
                     let tool = Tool {
                         id: command.id().into(),
                         access: command.access(),
-                        paths: command.paths(),
+                        reads: read_parameters(command.params()),
                     };
                     // Nothing is said of the open world: the terminal and tasks run whatever
                     // they are given, which no command declares.
@@ -518,13 +520,6 @@ impl ServerSettings {
         if tool.access == Access::Write && settings.write.is_empty() {
             return Err(ToolError::ReadOnly { tool: tool.clone() });
         }
-        let (roots, checked): (Vec<&PathBuf>, RootUse) = match (tool.access, tool.paths) {
-            (Access::Read, _) | (Access::Write, PathUse::Read) => (
-                settings.read.iter().chain(&settings.write).collect(),
-                RootUse::Read,
-            ),
-            (Access::Write, PathUse::Written) => (settings.write.iter().collect(), RootUse::Write),
-        };
         let mut paths = Vec::new();
         collect_paths(arguments, &mut paths);
         let project = lexical(project);
@@ -537,9 +532,20 @@ impl ServerSettings {
                 checked: RootUse::Write,
             });
         }
-        for path in paths {
+        for (key, path) in paths {
+            // A path the tool only reads may lie under any root; one it may write, only under
+            // a write root.
+            let checked = if tool.access == Access::Read || tool.reads.contains(&key) {
+                RootUse::Read
+            } else {
+                RootUse::Write
+            };
+            let mut roots = settings.write.iter().chain(match checked {
+                RootUse::Read => settings.read.as_slice(),
+                RootUse::Write => &[],
+            });
             let full = lexical(Path::new(&path));
-            if !roots.iter().any(|root| lies_under(&full, root)) {
+            if !roots.any(|root| lies_under(&full, root)) {
                 return Err(ToolError::OutsideRoots {
                     path: full,
                     tool: tool.clone(),
@@ -638,6 +644,8 @@ const INSTRUCTIONS: &str = "Every command of QuakeC Studio over the project this
     the project's own of a model of the game, model.inspect reads it, model.recolor, \
     model.scale and model.move change it, and the QuakeC names the new file; model.import \
     makes a model of a mesh in an .obj, .iqe, .fbx, .md5mesh or .smd file. \
+    For a flame, an explosion or another flat model: sprite.import makes a .spr of PNG \
+    pictures and sprite.inspect reads one. \
     map.generate makes a whole random level to play or to start from. \
     map.build_room builds a room of a shape of id's levels (hall, chamber, pit, split, court, \
     cross, vault) with its lights and answers its doorways; map.build_passage joins two \

@@ -285,28 +285,18 @@ fn errors_are_reported_as_mcp_says() {
     assert_eq!(answers["4"]["result"]["structuredContent"]["clean"], false);
 }
 
-// No spec statement: L-156, PLAT-6: preview.choose_game reads the game where it is, so a folder
-// under a read root is enough; a folder under no root is still refused, and a tool that writes
-// what it names is still held to the write roots
-#[test]
-fn choosing_a_game_needs_only_a_read_root() {
-    let (_, map) = map_server("choose-game", false);
-    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
-    let games = root
-        .parent()
-        .unwrap()
-        .join(format!("qs-mcp-games-{}", std::process::id()));
-    std::fs::create_dir_all(games.join("quake")).unwrap();
-    let elsewhere = games.parent().unwrap().join("qs-mcp-no-root");
+/// A server of the workbench's and the preview's commands over the project at `root`, reading
+/// under `read` and writing under `write`.
+fn rooted_server(root: &Path, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Server {
     let settings = ServerSettings {
-        project: root.clone(),
-        read: vec![root.clone(), games.clone()],
-        write: vec![root.clone()],
+        project: root.to_path_buf(),
+        read,
+        write,
         name: "quakec-ide".to_owned(),
         version: "0".to_owned(),
     };
-    let project = root;
-    let server = Server::start(
+    let project = root.to_path_buf();
+    Server::start(
         move || {
             let mut registry = Registry::new();
             register(&mut registry).map_err(|e| e.to_string())?;
@@ -331,7 +321,88 @@ fn choosing_a_game_needs_only_a_read_root() {
         },
         settings,
     )
+    .unwrap()
+}
+
+// No spec statement: L-235: texture.import and model.import read their sources where they
+// are, so a file under a read root is enough, and what they write still lies under a write
+// root; a tool's written path outside the write roots is still refused
+#[test]
+fn a_tool_reads_its_sources_under_a_read_root() {
+    let (_, map) = map_server("read-sources", false);
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    let palette: Vec<u8> = (0..=u8::MAX).flat_map(|n| [n, !n, n >> 1]).collect();
+    std::fs::create_dir_all(root.join("gfx")).unwrap();
+    std::fs::write(root.join("gfx/palette.lmp"), palette).unwrap();
+    let assets = root
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-assets-{}", std::process::id()));
+    std::fs::create_dir_all(&assets).unwrap();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([9, 246, 4, 255]))
+        .save(assets.join("brick.png"))
+        .unwrap();
+    std::fs::write(
+        assets.join("wedge.obj"),
+        "v 0 0 0\nv 16 0 0\nv 0 16 0\nv 0 0 16\nf 1 2 3\nf 1 2 4\nf 1 3 4\nf 2 3 4\n",
+    )
     .unwrap();
+    let server = rooted_server(
+        &root,
+        vec![root.clone(), assets.clone()],
+        vec![root.clone()],
+    );
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[
+            init,
+            initialized,
+            call(
+                1,
+                "texture.import",
+                &json!({ "path": assets.join("brick.png") }),
+            ),
+            call(
+                2,
+                "model.import",
+                &json!({ "source_path": assets.join("wedge.obj"), "path": root.join("progs/wedge.mdl") }),
+            ),
+            call(
+                3,
+                "model.import",
+                &json!({ "source_path": assets.join("wedge.obj"), "path": assets.join("wedge.mdl") }),
+            ),
+        ],
+    );
+    for id in ["1", "2"] {
+        let answer = answers[id]["result"].to_string();
+        assert_eq!(answers[id]["result"]["isError"], false, "{answer}");
+    }
+    assert!(root.join("progs/wedge.mdl").exists());
+    let written = answers["3"]["result"].to_string();
+    assert!(written.contains("outside the roots"), "{written}");
+    assert!(
+        written.contains("may write under: start the server with --write <folder>"),
+        "{written}"
+    );
+    assert!(!assets.join("wedge.mdl").exists());
+}
+
+// No spec statement: L-156, PLAT-6: preview.choose_game reads the game where it is, so a folder
+// under a read root is enough; a folder under no root is still refused, and a tool that writes
+// what it names is still held to the write roots
+#[test]
+fn choosing_a_game_needs_only_a_read_root() {
+    let (_, map) = map_server("choose-game", false);
+    let root = map.parent().unwrap().parent().unwrap().to_path_buf();
+    let games = root
+        .parent()
+        .unwrap()
+        .join(format!("qs-mcp-games-{}", std::process::id()));
+    std::fs::create_dir_all(games.join("quake")).unwrap();
+    let elsewhere = games.parent().unwrap().join("qs-mcp-no-root");
+    let server = rooted_server(&root, vec![root.clone(), games.clone()], vec![root.clone()]);
     let [init, initialized] = opening("2025-11-25");
     let answers = exchange(
         server,

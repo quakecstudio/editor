@@ -211,7 +211,7 @@ impl ToolCall {
         let project = lexical(project);
         paths
             .iter()
-            .map(|path| {
+            .map(|(_, path)| {
                 let full = lexical(&project.join(path));
                 full.strip_prefix(&project).map_or_else(
                     |_| full.to_string_lossy().replace('\\', "/"),

@@ -169,6 +169,8 @@ pub(crate) struct MapRestoreBackup;
 
 impl<C: HasMap + 'static> Command<C> for MapRestoreBackup {
     const ID: &'static str = MAP_RESTORE_BACKUP;
+    // The backup is read; the open map is changed.
+    const READS: &'static [&'static str] = &["path"];
     const SUMMARY: &'static str = "Puts a backup of the open map in the editor in place of the \
         map, unsaved, as an edit that undo takes back.";
     type Params = RestoreParams;

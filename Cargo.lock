@@ -4025,6 +4025,7 @@ dependencies = [
 name = "qs-mcp"
 version = "2026.12.1"
 dependencies = [
+ "image",
  "qc-project",
  "qs-commands",
  "qs-map-edit",

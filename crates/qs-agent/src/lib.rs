@@ -1250,9 +1250,9 @@ impl ToolCall {
             let mut paths = Vec::new();
             collect_paths(&arguments, &mut paths);
             let project = lexical(&config.project);
-            if let Some(outside) = paths
+            if let Some((_, outside)) = paths
                 .iter()
-                .find(|p| !lies_under(Path::new(p), &config.project))
+                .find(|(_, p)| !lies_under(Path::new(p), &config.project))
             {
                 return refused(format!(
                     "{outside} is outside the project at {}; edits stay in the project",

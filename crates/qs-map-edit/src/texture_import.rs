@@ -227,6 +227,8 @@ pub(crate) struct TextureImport;
 
 impl<C: HasMap + 'static> Command<C> for TextureImport {
     const ID: &'static str = TEXTURE_IMPORT;
+    // The PNG is read where it is; the project's WAD is written.
+    const READS: &'static [&'static str] = &["path"];
     const SUMMARY: &'static str = "Imports a PNG image as a texture, quantized to the game's \
         palette with its mip levels. It is written into the project's own WAD in textures/, in \
         place of a texture of the same name. That WAD is named in the open map's world.";
@@ -340,6 +342,8 @@ pub(super) struct AddWad;
 
 impl<C: HasMap + 'static> Command<C> for AddWad {
     const ID: &'static str = MAP_ADD_WAD;
+    // The WAD is read where it is; the map is changed.
+    const READS: &'static [&'static str] = &["path"];
     const SUMMARY: &'static str = "Adds a WAD file to the open map's list in its world's `wad` or \
         `_wad` key, as TrenchBroom adds a WAD dropped on its window. A WAD in the project is \
         written by its path from the project's folder, the game directory the compilers read it \
