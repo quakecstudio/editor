@@ -9,6 +9,7 @@
 //! Every space has its corners on whole units and its faces level, upright or at half a
 //! right angle, so no corner the subtraction makes is off the grid (MAP-3.3).
 
+use qs_map::geometry::Plane;
 use qs_map::{Brush, BrushError, Surface};
 
 /// How far up or down a face's normal points before the face is a top or a bottom, which a
@@ -104,6 +105,23 @@ impl<'a> Coat<'a> {
         let mut brush = Brush::convex_hull(corners, self.sides)?;
         self.paint(&mut brush)?;
         Ok(brush)
+    }
+
+    /// Paints the upright faces of `brush` with the coat's sides, the rest as they are.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be set again.
+    pub(crate) fn paint_sides(&self, brush: &mut Brush) -> Result<(), BrushError> {
+        for face in &mut brush.faces {
+            let Some(plane) = face.plane() else { continue };
+            let [_, _, up] = plane.normal;
+            if up.abs() <= SLOPING {
+                let points = *face.points();
+                face.set(points, &self.sides.texture, self.sides.texdef)?;
+            }
+        }
+        Ok(())
     }
 
     /// Paints each face of `brush` with the coat, by the way the face looks.
@@ -220,6 +238,55 @@ impl Mass {
                 left.extend(piece.subtract(space)?);
             }
             block.pieces = left;
+        }
+        Ok(())
+    }
+
+    /// Paints the walls of the room standing in the block under `[x, y]` in bands, as id's
+    /// rooms are: from the heights `cuts[0]` to `cuts[1]` with `lower`, then to `cuts[2]` with
+    /// `strip`, the rest as they are. The rock is cut at each height; a piece too thin to cut
+    /// stays whole and unbanded.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be painted.
+    pub(crate) fn band(
+        &mut self,
+        [x, y]: [f64; 2],
+        cuts: [f64; 3],
+        [lower, strip]: [&Surface; 2],
+    ) -> Result<(), BrushError> {
+        let painted = [None, Some(lower), Some(strip)];
+        for block in &mut self.blocks {
+            let [x0, y0, _] = block.bounds.min;
+            let [x1, y1, _] = block.bounds.max;
+            if !(x0 < x && x < x1 && y0 < y && y < y1) {
+                continue;
+            }
+            let mut banded = Vec::new();
+            for piece in block.pieces.drain(..) {
+                let mut rest = Some(piece);
+                for (&cut, paint) in cuts.iter().zip(painted) {
+                    let Some(whole) = rest.take() else { break };
+                    let plane = Plane {
+                        normal: [0.0, 0.0, 1.0],
+                        dist: cut,
+                    };
+                    let Ok((below, above)) = whole.split(plane, lower) else {
+                        banded.push(whole);
+                        break;
+                    };
+                    if let Some(mut below) = below {
+                        if let Some(surface) = paint {
+                            Coat::all(surface).paint_sides(&mut below)?;
+                        }
+                        banded.push(below);
+                    }
+                    rest = above;
+                }
+                banded.extend(rest);
+            }
+            block.pieces = banded;
         }
         Ok(())
     }

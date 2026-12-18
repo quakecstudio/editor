@@ -268,7 +268,9 @@ impl Source {
                     scope.spawn(move || {
                         chunk
                             .iter()
-                            .filter_map(|&(seed, size)| Self::generated(seed, size, (textures, library)))
+                            .filter_map(|&(seed, size)| {
+                                Self::generated(seed, size, (textures, library))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })

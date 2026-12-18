@@ -624,10 +624,9 @@ fn a_towers_sill_is_floor_on_top() {
         }),
     };
     let wall = theme::surface("wall");
-    let floor = theme::surface("floor");
     let paints = theme::Paints::named(
         wall.clone(),
-        floor.clone(),
+        theme::surface("floor"),
         theme::surface("ceiling"),
         theme::surface("trim"),
         wall.clone(),
@@ -657,6 +656,118 @@ fn a_towers_sill_is_floor_on_top() {
         }
     }
     assert!(tops > 0);
+}
+
+// No spec statement: L-244, a tall room's walls are banded as id's rooms are: another wall up
+// to 64 over its floor, a strip of trim to 80, its own wall above; the rock under its floor
+// keeps its paint
+#[test]
+fn a_rooms_walls_are_banded() {
+    let rock = theme::surface("rock");
+    let wall = theme::surface("wall");
+    let lower = theme::surface("lower");
+    let strip = theme::surface("strip");
+    let floor = theme::surface("floor");
+    let mut mass = mass::Mass::of_blocks(
+        &[mass::Bounds {
+            min: [-384.0, -384.0, -128.0],
+            max: [384.0, 384.0, 384.0],
+        }],
+        &rock,
+    )
+    .unwrap();
+    let space = mass::Coat::space(&floor, &floor, &wall)
+        .boxed(mass::Bounds {
+            min: [-256.0, -256.0, 0.0],
+            max: [256.0, 256.0, 192.0],
+        })
+        .unwrap();
+    mass.carve(&space).unwrap();
+    mass.band([0.0, 0.0], [0.0, 64.0, 80.0], [&lower, &strip])
+        .unwrap();
+    let mut seen = Vec::new();
+    for brush in mass.into_brushes() {
+        let polygons = brush.polygons();
+        for (face, points) in brush.faces.iter().zip(&polygons) {
+            let normal = face.plane().unwrap().normal;
+            let corners = f64::from(u32::try_from(points.len()).unwrap());
+            let middle: Vec<f64> = (0..3)
+                .map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / corners)
+                .collect();
+            // Only the faces that look into the room, on its walls.
+            let into = normal[0] * middle[0] + normal[1] * middle[1] < 0.0;
+            if normal[2].abs() > 0.1 || !into || middle[0].abs() > 257.0 || middle[1].abs() > 257.0
+            {
+                continue;
+            }
+            let top = points.iter().map(|p| p[2]).fold(f64::MIN, f64::max);
+            let bottom = points.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+            let want = if top <= 64.0 {
+                &lower
+            } else if bottom >= 64.0 && top <= 80.0 {
+                &strip
+            } else {
+                &wall
+            };
+            assert_eq!(face.texture(), want.texture.as_slice(), "{bottom} to {top}");
+            seen.push(face.texture().to_vec());
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 3);
+}
+
+// No spec statement: L-244, a level's rooms differ in their walls, floors and ceilings, drawn
+// from its theme, its own wall still painting about half of them, and a room's lower band is
+// never its own wall
+#[test]
+fn rooms_are_painted_from_their_theme() {
+    let names: Vec<String> = [
+        "tech06_1",
+        "tech08_2",
+        "twall2_3",
+        "tech05_1",
+        "sfloor4_1",
+        "sfloor4_2",
+        "ceiling5",
+        "tech01_6",
+        "tech04_1",
+        "comp1_1",
+        "metal1_4",
+        "tech08_4",
+        "adoor01_2",
+        "tlight02",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let mut walls = 0_u32;
+    let mut own = 0_u32;
+    let mut textures = std::collections::BTreeSet::new();
+    for seed in 0..8 {
+        let mut rng = Rng::new(seed);
+        let paints = theme::Paints::choose(&names, &mut rng).unwrap();
+        for _ in 0..64 {
+            let room = paints.for_room(&mut rng);
+            walls += 1;
+            if room.wall.texture == paints.wall.texture {
+                own += 1;
+            }
+            assert_ne!(room.lower.texture, room.wall.texture);
+            for surface in [
+                &room.wall,
+                &room.floor,
+                &room.ceiling,
+                &room.trim,
+                &room.support,
+            ] {
+                textures.insert(surface.texture.clone());
+            }
+        }
+    }
+    let share = f64::from(own) / f64::from(walls);
+    assert!((0.4..0.7).contains(&share), "{share}");
+    assert_eq!(textures.len(), 12);
 }
 
 // No spec statement: L-244, a space's faces that slope up, the ceiling over a stair, paint the

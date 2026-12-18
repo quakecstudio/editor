@@ -95,20 +95,48 @@ const THEMES: &[Theme] = &[
     Theme {
         name: "base",
         world: WorldType::Base,
-        wall: &["tech04_1", "tech04_3", "tech06_1", "tech08_2", "twall2_3"],
-        floor: &["sfloor4_1", "sfloor4_6", "afloor1_4", "metflor2_1"],
+        // Not tech04_1 or tech04_3: 128 by 16 and 16 by 128, the strips id's bases band their
+        // walls with, a trim here.
+        wall: &[
+            "tech06_1", "tech08_2", "twall2_3", "tech05_1", "tech07_2", "tech08_3", "tech10_2",
+            "twall5_1", "tech06_2", "tech13_2",
+        ],
+        floor: &[
+            "sfloor4_1",
+            "sfloor4_6",
+            "afloor1_4",
+            "metflor2_1",
+            "sfloor4_2",
+            "sfloor4_5",
+        ],
         // Not ceiling4: 192 square, one tile is a whole circle, too busy over a room.
-        ceiling: &["ceiling5", "tech01_1"],
-        trim: &["tech03_1", "comp1_3"],
+        ceiling: &["ceiling5", "tech01_1", "tech01_6", "tech01_7"],
+        trim: &["tech04_1", "tech03_1", "comp1_3", "comp1_1"],
         door: &["adoor01_2", "adoor03_2", "edoor01_1"],
         fixture: &[("tlight01", 32.0), ("tlight02", 64.0)],
-        support: &["metal1_4", "tech08_1"],
+        support: &["metal1_4", "tech08_1", "tech08_4"],
     },
     Theme {
         name: "city",
         world: WorldType::Medieval,
-        wall: &["wbrick1_5", "city2_5", "bricka2_4", "city6_8", "wall14_5"],
-        floor: &["city4_7", "city4_5", "city4_2", "ground1_6", "woodflr1_5"],
+        wall: &[
+            "wbrick1_5",
+            "city2_5",
+            "bricka2_4",
+            "city6_8",
+            "wall14_5",
+            "wiz1_4",
+            "stone1_3",
+        ],
+        floor: &[
+            "city4_7",
+            "city4_5",
+            "city4_2",
+            "ground1_6",
+            "woodflr1_5",
+            "woodflr1_4",
+            "wgrnd1_6",
+        ],
         ceiling: &["wizwood1_8", "stone1_7", "citya1_1", "city6_3"],
         trim: &["wizmet1_2", "wizmet1_1"],
         door: &["door02_2", "door05_2", "dr05_2"],
@@ -288,6 +316,15 @@ pub(crate) struct Paints {
     pub(crate) wall: Surface,
     /// The floors.
     pub(crate) floor: Surface,
+    /// The lower band of a room's walls, under a strip of trim: another of the theme's walls.
+    pub(crate) lower: Surface,
+    /// Every wall of the theme the game has, the level's own first, for rooms to differ by.
+    walls: Choice,
+    /// The same of its floors, ceilings, trims and supports.
+    floors: Choice,
+    ceilings: Choice,
+    trims: Choice,
+    supports: Choice,
     /// The ceilings.
     pub(crate) ceiling: Surface,
     /// Bands and edges: cornices, skirtings, coffers, a dome's rings, plinths.
@@ -323,6 +360,37 @@ pub(crate) fn surface(name: &str) -> Surface {
     }
 }
 
+/// One room in this many has a floor, a ceiling, a trim and a support of its own, not the
+/// level's; one in two a wall of its own.
+const OWN_CHANCES: usize = 3;
+const HALF: usize = 2;
+
+/// The surfaces a part of a room may be painted with, the level's own first.
+#[derive(Clone, Debug)]
+struct Choice(Vec<Surface>);
+
+impl Choice {
+    /// The choice of `surface` alone.
+    fn only(surface: &Surface) -> Self {
+        Self(vec![surface.clone()])
+    }
+
+    /// The surfaces but the level's own.
+    fn others(&self) -> &[Surface] {
+        self.0.get(1..).unwrap_or_default()
+    }
+
+    /// One of the others, drawn by `rng`, in one draw of `out_of`; `None` otherwise, for the
+    /// level's own.
+    fn draw(&self, rng: &mut Rng, out_of: usize) -> Option<Surface> {
+        if rng.chance(1, out_of) {
+            rng.pick(self.others()).cloned()
+        } else {
+            None
+        }
+    }
+}
+
 /// The textures there are, each name in lower case.
 struct Names(BTreeSet<String>);
 
@@ -348,6 +416,21 @@ impl Names {
         })
     }
 
+    /// The choice of every name of `wanted` that is there, `first` first.
+    fn all_of(&self, wanted: &[&'static str], first: &str) -> Choice {
+        Choice(
+            std::iter::once(first)
+                .chain(
+                    wanted
+                        .iter()
+                        .copied()
+                        .filter(|name| *name != first && self.0.contains(*name)),
+                )
+                .map(surface)
+                .collect(),
+        )
+    }
+
     /// The names that paint a wall: no liquid, sky, animation, fence or tool's texture.
     fn plain(&self) -> Vec<&String> {
         self.0
@@ -368,6 +451,39 @@ impl Paints {
         self.trigger.as_ref().unwrap_or(&self.wall)
     }
 
+    /// The paints of one room: the level's, but for its wall, drawn by `rng` from the theme's
+    /// with the level's own as likely as all the others, and its floor, ceiling, trim and
+    /// support, each its own in one room of [`OWN_CHANCES`]; and the lower band of its walls,
+    /// another of the theme's walls. So a level is painted with as many textures, and its own
+    /// wall paints as much of its walls, as id1's are (`docs/level-study.md`, "textures",
+    /// "walls in the most used texture").
+    pub(crate) fn for_room(&self, rng: &mut Rng) -> Self {
+        let mut room = self.clone();
+        if let Some(wall) = self.walls.draw(rng, HALF) {
+            room.wall = wall;
+        }
+        for (own, choice) in [
+            (&mut room.floor, &self.floors),
+            (&mut room.ceiling, &self.ceilings),
+            (&mut room.trim, &self.trims),
+            (&mut room.support, &self.supports),
+        ] {
+            if let Some(surface) = choice.draw(rng, OWN_CHANCES) {
+                *own = surface;
+            }
+        }
+        let lowers: Vec<&Surface> = self
+            .walls
+            .0
+            .iter()
+            .filter(|wall| wall.texture != room.wall.texture)
+            .collect();
+        room.lower = rng
+            .pick(&lowers)
+            .map_or_else(|| self.support.clone(), |wall| (*wall).clone());
+        room
+    }
+
     /// Paints of these surfaces, for a room or a passage built on its own: no level, so no
     /// theme's name and no trigger.
     pub(crate) fn named(
@@ -383,6 +499,12 @@ impl Paints {
             name: PLAIN_THEME,
             world: WorldType::Medieval,
             support: wall.clone(),
+            lower: wall.clone(),
+            walls: Choice::only(&wall),
+            floors: Choice::only(&floor),
+            ceilings: Choice::only(&ceiling),
+            trims: Choice::only(&trim),
+            supports: Choice::only(&wall),
             fixture: Lamp::plain(trim.clone()),
             wall,
             floor,
@@ -426,6 +548,7 @@ impl Paints {
             let trim = names.one_of(theme.trim, rng).unwrap_or(wall);
             let door = names.one_of(theme.door, rng).unwrap_or(trim);
             let support = names.one_of(theme.support, rng).unwrap_or(trim);
+            let walls = names.all_of(theme.wall, wall);
             let lights: Vec<&'static str> = theme.fixture.iter().map(|(name, _)| *name).collect();
             let fixture = names.one_of(&lights, rng).map_or_else(
                 || Lamp::plain(surface(trim)),
@@ -443,8 +566,18 @@ impl Paints {
                 world: theme.world,
                 fixture,
                 support: surface(support),
+                lower: walls
+                    .others()
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| surface(support)),
                 wall: surface(wall),
                 floor: surface(floor),
+                walls,
+                floors: names.all_of(theme.floor, floor),
+                ceilings: names.all_of(theme.ceiling, ceiling),
+                trims: names.all_of(theme.trim, trim),
+                supports: names.all_of(theme.support, support),
                 ceiling: surface(ceiling),
                 trim: surface(trim),
                 door: surface(door),
@@ -465,6 +598,12 @@ impl Paints {
             world: WorldType::Medieval,
             door: trim.clone(),
             support: wall.clone(),
+            lower: wall.clone(),
+            walls: Choice::only(&wall),
+            floors: Choice::only(&floor),
+            ceilings: Choice::only(&ceiling),
+            trims: Choice::only(&trim),
+            supports: Choice::only(&wall),
             fixture: Lamp::plain(trim.clone()),
             wall,
             floor,

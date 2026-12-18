@@ -348,6 +348,14 @@ const AMBUSH: u32 = 1;
 /// The first of id's music tracks on its CD, and how many there are.
 const FIRST_TRACK: usize = 2;
 const TRACKS: usize = 10;
+/// The fewest units a room is high before its walls are banded: a lower band of another wall
+/// [`LOWER_BAND`] high, a strip of trim [`STRIP`] high, and its own wall above, as the rooms of
+/// id's levels are. With the rooms' own paints (`theme::Paints::for_room`), a level is painted
+/// with 20 textures and 37% of its walls with the most used, against id1's 30 (20 to 51) and
+/// 54% (27% to 76%) (`docs/level-study.md`, "textures", "walls in the most used texture").
+const BANDED_HEIGHT: f64 = 192.0;
+const LOWER_BAND: f64 = 64.0;
+const STRIP: f64 = 16.0;
 /// How bright a room is lit, as a share of its lights' brightness: rooms differ. With these, a
 /// level's faces are lit 60 on the mean and 123 at the brightest tenth, against id1's 58 and
 /// 117, and 33% of its lights are under 200, against id1's 29% (`docs/level-study.md`, "mean
@@ -657,7 +665,17 @@ impl Assembly<'_> {
                 .unframed(&unframed)
                 .opened(&open)
                 .cornered(&corners);
-            let mut built = room.build(&mut self.mass, &self.paints)?;
+            let paints = self.paints.for_room(rng);
+            let mut built = room.build(&mut self.mass, &paints)?;
+            // A round tower's wall is no rock to band; a low room has no height for one.
+            if room_plan.shape != RoomShape::Tower && room_plan.height >= BANDED_HEIGHT {
+                let floor = room_plan.floor;
+                self.mass.band(
+                    room_plan.middle,
+                    [floor, floor + LOWER_BAND, floor + LOWER_BAND + STRIP],
+                    [&paints.lower, &paints.trim],
+                )?;
+            }
             self.solids.extend(built.solids);
             // Rooms are lit unevenly, dim beside bright, as Romero's contrast has it.
             let mood = rng.pick(MOODS).copied().unwrap_or(1.0);
