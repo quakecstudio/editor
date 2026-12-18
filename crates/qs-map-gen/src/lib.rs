@@ -348,9 +348,10 @@ const AMBUSH: u32 = 1;
 /// The first of id's music tracks on its CD, and how many there are.
 const FIRST_TRACK: usize = 2;
 const TRACKS: usize = 10;
-/// How bright a room is lit, as a share of its lights' brightness: rooms differ. The two
-/// dimmest take a lesser light under 200, so about 29% of lights are under 200, as id1's are
-/// (`docs/level-study.md`, "lights below 200").
+/// How bright a room is lit, as a share of its lights' brightness: rooms differ. With these, a
+/// level's faces are lit 60 on the mean and 123 at the brightest tenth, against id1's 58 and
+/// 117, and 33% of its lights are under 200, against id1's 29% (`docs/level-study.md`, "mean
+/// light of the faces", "light of the brightest tenth of the faces", "lights below 200").
 const MOODS: &[f64] = &[0.45, 0.55, 0.65, 0.75, 0.85];
 /// The chances in [`STYLE_CHANCES`] that one of a room's lights flickers: about 2% of the
 /// lights, as id1's with a style (`docs/level-study.md`, "lights with a style").
