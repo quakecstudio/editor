@@ -143,26 +143,14 @@ const ON_EASY: usize = 46;
 const ON_NORMAL: usize = 75;
 /// What a share is out of.
 const HUNDREDTHS: usize = 100;
+/// Quake's `SPAWNFLAG_NOT_EASY` and `SPAWNFLAG_NOT_MEDIUM` (EDICT-8.4), and Hexen II's
+/// (H2-13.8).
+const NOT_EASY: u32 = 256;
+const NOT_MEDIUM: u32 = 512;
+const H2_NOT_EASY: u32 = 0x1000;
+const H2_NOT_MEDIUM: u32 = 0x2000;
 
 impl Skills {
-    /// The skills of a level's monster `index`, counted from the start, in the shares
-    /// [`ON_EASY`] and [`ON_NORMAL`] give: each monster steps [`ON_EASY`] hundredths round a
-    /// circle of a hundred, so every run of monsters is spread over the three as evenly as the
-    /// level as a whole.
-    pub(crate) fn of(index: usize) -> Self {
-        let at = index
-            .wrapping_mul(ON_EASY)
-            .checked_rem(HUNDREDTHS)
-            .unwrap_or(0);
-        if at < ON_EASY {
-            Self::Every
-        } else if at < ON_NORMAL {
-            Self::NotEasy
-        } else {
-            Self::HardOnly
-        }
-    }
-
     /// Whether it is on Normal.
     pub(crate) const fn on_normal(self) -> bool {
         match self {
@@ -235,18 +223,30 @@ pub(crate) struct Placed {
     pub(crate) skills: Skills,
 }
 
-/// The monsters a level has placed so far, for the skills of the next (`Skills::of`).
+/// The monsters a level has placed so far, for the skills of the next.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Muster {
     placed: usize,
 }
 
 impl Muster {
-    /// The skills of the next monster placed.
-    fn next(&mut self) -> Skills {
-        let skills = Skills::of(self.placed);
+    /// The skills of the next monster placed, in the shares [`ON_EASY`] and [`ON_NORMAL`]
+    /// give: each monster steps [`ON_EASY`] hundredths round a circle of a hundred, so every
+    /// run of monsters is spread over the three as evenly as the level as a whole.
+    pub(crate) fn next(&mut self) -> Skills {
+        let at = self
+            .placed
+            .wrapping_mul(ON_EASY)
+            .checked_rem(HUNDREDTHS)
+            .unwrap_or(0);
         self.placed = self.placed.saturating_add(1);
-        skills
+        if at < ON_EASY {
+            Skills::Every
+        } else if at < ON_NORMAL {
+            Skills::NotEasy
+        } else {
+            Skills::HardOnly
+        }
     }
 }
 
@@ -313,8 +313,8 @@ impl Roster {
     /// and 0x2000 (H2-13.8).
     const fn skill_flags(self) -> [u32; 2] {
         match self {
-            Self::Quake => [256, 512],
-            Self::Hexen2 => [0x1000, 0x2000],
+            Self::Quake => [NOT_EASY, NOT_MEDIUM],
+            Self::Hexen2 => [H2_NOT_EASY, H2_NOT_MEDIUM],
         }
     }
 

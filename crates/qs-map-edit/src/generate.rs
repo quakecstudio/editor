@@ -316,6 +316,10 @@ const SEEDS_TRIED: u64 = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FaceBudget(usize);
 
+/// id1's and Hexen II's data1's faces seen from the 90th centile leaf, at their 90th centile.
+const ID1_FACES: usize = 1228;
+const DATA1_FACES: usize = 827;
+
 /// The centile of the faces seen from a level's places that its [`FaceBudget`] holds, and what
 /// a centile is out of.
 const CENTILE: usize = 90;
@@ -325,8 +329,8 @@ impl FaceBudget {
     /// The budget of the game whose maps are of the format `maps`.
     const fn of(maps: BspFormat) -> Self {
         match maps {
-            BspFormat::Quake => Self(1228),
-            BspFormat::Hexen2 => Self(827),
+            BspFormat::Quake => Self(ID1_FACES),
+            BspFormat::Hexen2 => Self(DATA1_FACES),
         }
     }
 

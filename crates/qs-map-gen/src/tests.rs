@@ -1502,9 +1502,10 @@ fn the_exit_stands_on_a_slipgate_when_the_game_has_one() {
 // (SPAWNFLAG_NOT_EASY 256) and 25% on Hard alone (with SPAWNFLAG_NOT_MEDIUM 512), evenly spread
 #[test]
 fn a_rooms_monsters_thin_out_by_skill() {
-    use crate::populate::Skills;
+    use crate::populate::{Muster, Skills};
     // Monster i steps 46 hundredths round: 0, 46, 92, 38, 84, 30, 76, 22.
-    let first: Vec<Skills> = (0..8).map(Skills::of).collect();
+    let mut muster = Muster::default();
+    let first: Vec<Skills> = (0..8).map(|_| muster.next()).collect();
     assert_eq!(
         first,
         [
@@ -1518,7 +1519,8 @@ fn a_rooms_monsters_thin_out_by_skill() {
             Skills::Every,
         ]
     );
-    let hundred: Vec<Skills> = (0..100).map(Skills::of).collect();
+    let mut muster = Muster::default();
+    let hundred: Vec<Skills> = (0..100).map(|_| muster.next()).collect();
     let count = |skills| hundred.iter().filter(|&&each| each == skills).count();
     assert_eq!(
         [

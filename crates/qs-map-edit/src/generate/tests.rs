@@ -194,7 +194,10 @@ fn a_seed_is_drawn_when_none_is_given() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((named..named + SEEDS_TRIED).contains(&seed), "{path}: {seed}");
+    assert!(
+        (named..named + SEEDS_TRIED).contains(&seed),
+        "{path}: {seed}"
+    );
     assert!(made["rooms"].as_array().unwrap().len() > 8);
     assert!(made["floors"].as_u64().unwrap() >= 2);
 }
@@ -422,7 +425,8 @@ fn without_key(mut level: Level) -> Level {
 #[test]
 fn a_level_with_no_trap_keeps_its_seed() {
     let seed = seed_with(LockKind::SilverKey);
-    let (made, _) = checked_level((seed, BspFormat::Quake, UNBOUNDED), |at| Ok(level_of(at))).unwrap();
+    let (made, _) =
+        checked_level((seed, BspFormat::Quake, UNBOUNDED), |at| Ok(level_of(at))).unwrap();
     assert_eq!(made, seed);
 }
 
