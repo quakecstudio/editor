@@ -755,6 +755,81 @@ fn passages_take_every_form() {
     assert_eq!(forms.len(), 4, "forms seen: {forms:?}");
 }
 
+// No spec statement: L-74, a teleporter's pad keeps clear of the place the player, the key or
+// the exit stands in its room, so the box standing there is not in the pad
+#[test]
+fn a_pad_keeps_clear_of_its_rooms_stand() {
+    let librequake = names(&[
+        "med_csl_brk10b",
+        "med_csl_flr4_1",
+        "med_csl_flr1_1",
+        "med_csl_trm1",
+        "med_door3b",
+        "grk_wall1",
+        "grk_flr4_2",
+        "grk_brk15_f",
+        "grk_trim1",
+        "grk_door3",
+        "may_blok1_1",
+        "may_flr1_1",
+        "may_blok2_1",
+        "may_trm1_1",
+        "may_door2_1",
+        "t_wall1ba",
+        "t_flor1a",
+        "t_indent01",
+        "t_metalsheeta",
+        "t_trim1aa",
+        "edoor01_1",
+        "*lava1",
+        "*slime1",
+        "*water1",
+        "sky5_blu",
+        "trigger",
+    ]);
+    let mut pads = 0;
+    for textures in [id_names(), librequake] {
+        for seed in 0..40 {
+            let level = Request {
+                seed,
+                size: Size::Medium,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Quake,
+            }
+            .generate()
+            .unwrap();
+            for entity in &level.map.entities {
+                if entity.classname() != Some(mission::TELEPORT.as_bytes()) {
+                    continue;
+                }
+                pads += 1;
+                let corners: Vec<Point> = entity.brushes().flat_map(Brush::vertices).collect();
+                let [x, y] = [0, 1].map(|axis| {
+                    let low = corners
+                        .iter()
+                        .map(|c| c[axis])
+                        .fold(f64::INFINITY, f64::min);
+                    let high = corners
+                        .iter()
+                        .map(|c| c[axis])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    (low + high) / 2.0
+                });
+                for room in &level.rooms {
+                    let [sx, sy, _] = room.stand;
+                    assert!(
+                        (x - sx).abs() > PAD_CLEAR || (y - sy).abs() > PAD_CLEAR,
+                        "seed {seed}: a pad at {x}, {y} by a stand at {sx}, {sy}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(pads > 0);
+}
+
 // No spec statement: L-74, a weapon due in a room with no free place, as a junction has none,
 // is placed in the next room that has one, so a level still hands out every weapon in order
 #[test]

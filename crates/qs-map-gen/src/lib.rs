@@ -331,6 +331,9 @@ const TRACKS: usize = 10;
 const MOODS: &[f64] = &[0.8, 0.9, 1.0];
 /// Half the width of a teleporter's pad, and its height.
 const PAD_HALF: f64 = 32.0;
+/// How far a pad's middle keeps from the room's standing place, in x or in y: the pad's half and
+/// a player's, so the box standing there clears the pad.
+const PAD_CLEAR: f64 = PAD_HALF + qs_sim::PLAYER_HALF_WIDTH as f64;
 const PAD_HEIGHT: f64 = 8.0;
 /// Half the width of a secret room's trigger.
 const SECRET_HALF: f64 = 64.0;
@@ -626,7 +629,8 @@ impl Assembly<'_> {
                 start = Some((stand, facing));
             }
             // A teleporter's pad takes the place things would stand in that is farthest from
-            // the room's doorways, so no one is sent back who only passes through.
+            // the room's doorways, so no one is sent back who only passes through, and clear
+            // of where the player, the key or the exit stands.
             let pad = match room_plan.role {
                 Role::Shortcut => {
                     let doors: Vec<[f64; 2]> = plan
@@ -640,7 +644,13 @@ impl Assembly<'_> {
                             .map(|[dx, dy]| (x - dx).hypot(y - dy))
                             .fold(f64::INFINITY, f64::min)
                     };
-                    let far = (0..built.spots.len()).max_by(|&a, &b| {
+                    let [sx, sy, _] = stand;
+                    let off_stand = |&i: &usize| {
+                        built.spots.get(i).is_some_and(|&[x, y, _]| {
+                            (x - sx).abs() > PAD_CLEAR || (y - sy).abs() > PAD_CLEAR
+                        })
+                    };
+                    let far = (0..built.spots.len()).filter(off_stand).max_by(|&a, &b| {
                         let at = |i: usize| built.spots.get(i).copied().map_or(0.0, clear);
                         at(a).total_cmp(&at(b))
                     });
