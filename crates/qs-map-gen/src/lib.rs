@@ -351,25 +351,25 @@ const TRACKS: usize = 10;
 /// The fewest units a room is high before its walls are banded: a lower band of another wall
 /// [`LOWER_BAND`] high, a strip of trim [`STRIP`] high, and its own wall above, as the rooms of
 /// id's levels are. With the rooms' own paints (`theme::Paints::for_room`), a level is painted
-/// with 21 textures and 36% of its walls with the most used, against id1's 30 (20 to 51) and
+/// with 19 textures and 36% of its walls with the most used, against id1's 30 (20 to 51) and
 /// 54% (27% to 76%) (`docs/level-study.md`, "textures", "walls in the most used texture").
 const BANDED_HEIGHT: f64 = 192.0;
 const LOWER_BAND: f64 = 64.0;
 const STRIP: f64 = 16.0;
-/// How bright a room is lit, as a share of its lights' brightness: rooms differ. With these,
-/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 58 on the mean, 116 at the
-/// brightest tenth and 7 at the darkest, against id1's 58, 117 and 14 (5 to 20), and 46% of its
-/// lights are under 200, against id1's 29% (20% to 45%) (`docs/level-study.md`, "mean light of
-/// the faces", "light of the brightest tenth of the faces", "light of the darkest tenth of the
-/// faces", "lights below 200").
-const MOODS: &[f64] = &[0.45, 0.55, 0.65, 0.75, 0.85];
+/// How bright a room is lit, as a share of its lights' brightness: rooms differ, but none is
+/// dimmed so far that its lights no longer reach its walls (LIGHT-4.3). With these,
+/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 74 on the mean, 140 at the
+/// brightest tenth and 15 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179) and 14 (5
+/// to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest tenth of
+/// the faces", "light of the darkest tenth of the faces").
+const MOODS: &[f64] = &[0.7, 0.8, 0.9];
 /// The most lights a room has before each is dimmed by the square root of how many more it has.
 const FEW_LIGHTS: f64 = 6.0;
 /// A small light inside each doorway of a room, so the walls between its pools of light are not
 /// black: id1's levels use more lights, and weaker, than the rooms' own (`docs/level-study.md`,
 /// "lights", "light of the darkest tenth of the faces"). It stands [`FILL_INSET`] into the room
 /// from the doorway's middle and [`FILL_LIFT`] above the floor.
-const FILL_LIGHT: f64 = 150.0;
+const FILL_LIGHT: f64 = 200.0;
 const FILL_INSET: f64 = 64.0;
 const FILL_LIFT: f64 = 96.0;
 /// How bright a room's light still is when its light reaches the floor under it. A light's
@@ -721,7 +721,7 @@ impl Assembly<'_> {
                     y + (my - y) * along,
                     room_plan.floor + FILL_LIFT,
                 ];
-                self.light((at, (FILL_LIGHT * mood).round()))?;
+                self.light((at, FILL_LIGHT))?;
             }
             let entry = plan.entry(place);
             for torch in built.torches {
