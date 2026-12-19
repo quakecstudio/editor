@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2017 Eric Wasylishen
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/qvec.hh, normalizeInPlace
 
 //! [`DVec3`]: a vector of three `double`s, as ericw-tools' `qvec3d` and a `.map` file's
 //! coordinates are, and its maths from ericw-tools' `qvec.hh`.

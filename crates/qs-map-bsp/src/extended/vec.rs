@@ -5,10 +5,9 @@
 //
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/map.cc, add_plane, find_plane_nonfatal, add_or_find_plane, GetIntersection
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/qbsp.cc, normalize, epsilonEqual
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/qvec.hh, normalizeInPlace
 
-//! Double-precision vectors, planes, bounds and the plane table, as ericw-tools' qbsp keeps
-//! them in `qvec3d`, `qplane3d`, `aabb3d` and `mapdata_t::planes` (QBSP-15.1 to QBSP-15.4).
+//! Planes, the empty box and the plane table, as ericw-tools' qbsp keeps them in `qplane3d`,
+//! `aabb3d` and `mapdata_t::planes` (QBSP-15.1 to QBSP-15.4).
 
 use std::collections::HashMap;
 
