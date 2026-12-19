@@ -13,12 +13,18 @@ use std::rc::Rc;
 
 use qc_project::FsLoader;
 use qs_commands::{CommandError, Precondition, Registry, Session};
+use qs_engine::Flavour;
 use qs_install::{Release, Title};
 use serde_json::{Value, json};
 
-use super::{FolderKind, INSTALLED_GAMES, InstalledFolder, InstalledGame, PLAY_INSTALLED};
+use super::{
+    FolderKind, INSTALLED_GAMES, InstalledFolder, InstalledGame, InstalledPlay, PLAY_INSTALLED,
+};
+use crate::games::GameName;
 use crate::preview::live_tests::{Context, Seen, Window};
-use crate::preview::{BREAKPOINT, CONSOLE, PAUSE, PreviewConfig, RELOAD, STEP_BY, STOP};
+use crate::preview::{
+    BREAKPOINT, CONSOLE, PAUSE, PreviewConfig, PreviewError, RELOAD, STEP_BY, STOP,
+};
 use crate::{Config, PlayState, Preview, Workbench};
 
 /// The launches an embedded host was asked for, and how many times it stopped.
@@ -415,4 +421,126 @@ fn the_install_chosen_for_play_is_listed_once() {
         InstalledGame::listed([found, spelled]),
         InstalledGame::of(&Title::Quake.examine_folder(&install).unwrap())
     );
+}
+
+/// A preview that starts games in an embedded host, with no project, and the launches it asked
+/// for.
+fn preview() -> (Preview, Counts) {
+    let counts: Counts = Rc::default();
+    let window = Box::new(Window {
+        shows: true,
+        counts: Rc::clone(&counts),
+        seen: Rc::default(),
+    });
+    let config = PreviewConfig {
+        host: None,
+        app: PathBuf::from("/nowhere/app"),
+        game: None,
+        hexen2_game: None,
+        extra: Vec::new(),
+    };
+    (Preview::with_embedded(config, window), counts)
+}
+
+/// What to play from the install at `install`.
+fn installed(
+    install: &Path,
+    release: Release,
+    folder: Option<&str>,
+    map: Option<&str>,
+) -> InstalledPlay {
+    InstalledPlay {
+        install: install.to_path_buf(),
+        release,
+        folder: folder.map(str::to_owned),
+        map: map.map(str::to_owned),
+    }
+}
+
+// No spec statement: L-247, PRJ-3.14, P5-07: an installed game is not the project's: the
+// project still reads its own game's data, the map editor's edits are not sent to it, and a
+// reload held back for an earlier game is dropped
+#[test]
+fn an_installed_game_is_not_taken_for_the_projects() {
+    let dir = Scratch::new("not-project");
+    let install = dir.0.join("Hexen II");
+    write(&install, &[("data1/pak0.pak", b"PACK")]);
+    let (mut preview, _) = preview();
+    preview.would_reset = vec!["field health: reset".to_owned()];
+    preview.flavour = Flavour::Hexen2;
+    preview
+        .play_installed(
+            &installed(&install, Release::Hexen2, None, Some("demo1")),
+            crate::GameOptions::default(),
+        )
+        .unwrap();
+    assert!(preview.would_reset().is_empty());
+    assert_eq!(preview.title(GameName::Quake), Title::Quake);
+    preview.live.as_mut().unwrap().map = Some("demo1".to_owned());
+    assert!(!preview.plays_in_step(Path::new("maps/demo1.map")));
+    preview.live.as_mut().unwrap().played = super::Played::Project;
+    assert!(preview.plays_in_step(Path::new("maps/demo1.map")));
+}
+
+// No spec statement: L-247, L-228: the map is named as Play names it, a path under maps with its
+// extension taken as the name, and a blank one is none
+#[test]
+fn the_map_is_named_as_play_names_it() {
+    let dir = Scratch::new("map-name");
+    let install = dir.0.join("Quake");
+    quake_install(&install);
+    let (mut preview, counts) = preview();
+    for map in ["maps/e1m1.bsp", " e1m1 ", "   "] {
+        preview
+            .play_installed(
+                &installed(&install, Release::Original, None, Some(map)),
+                crate::GameOptions::default(),
+            )
+            .unwrap();
+    }
+    let maps: Vec<Option<String>> = counts
+        .borrow()
+        .0
+        .iter()
+        .map(|spec| spec.map.clone())
+        .collect();
+    assert_eq!(
+        maps,
+        [Some("e1m1".to_owned()), Some("e1m1".to_owned()), None]
+    );
+}
+
+// No spec statement: L-247, H2-8.9, H2-9.1: HexenWorld's hw, which Hexen II's -game adds nothing for, is
+// neither listed nor played
+#[test]
+fn hexenworlds_folder_is_not_offered() {
+    let dir = Scratch::new("hw");
+    let install = dir.0.join("Hexen II");
+    write(
+        &install,
+        &[
+            ("data1/pak0.pak", b"PACK"),
+            ("HW/pak4.pak", b"PACK"),
+            ("mymod/pak0.pak", b"PACK"),
+        ],
+    );
+    let found = Title::Hexen2.examine_folder(&install).unwrap();
+    let names: Vec<String> = InstalledGame::of(&found)[0]
+        .folders
+        .iter()
+        .map(|folder| folder.name.clone())
+        .collect();
+    assert_eq!(names, ["mymod"]);
+    let (mut preview, counts) = preview();
+    let error = preview
+        .play_installed(
+            &installed(&install, Release::Hexen2, Some("hw"), None),
+            crate::GameOptions::default(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, PreviewError::NoGameFolder { .. }),
+        "{error}"
+    );
+    assert!(counts.borrow().0.is_empty());
 }

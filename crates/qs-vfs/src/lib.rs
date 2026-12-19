@@ -43,7 +43,9 @@ use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
 use zip::Zip;
 
-pub use hexen2::{H2_GAMENAME, H2_MISSION_PACK, Hexen2Edition, Hexen2Error, MissionPack};
+pub use hexen2::{
+    H2_GAMENAME, H2_HEXENWORLD, H2_MISSION_PACK, Hexen2Edition, Hexen2Error, MissionPack,
+};
 pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
 pub use quakeworld::{QW_GAMENAME, is_single_filename};

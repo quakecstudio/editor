@@ -16,13 +16,15 @@ use std::path::PathBuf;
 
 use qc_progs::Game;
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
-use qs_engine::{Flavour, MISSION_PACK_OPTION, RunRoot};
+use qs_engine::{MISSION_PACK_OPTION, RunRoot};
 use qs_install::{GameBase, GameDir, Install, Release, Title, is_published};
-use qs_vfs::H2_MISSION_PACK;
+use qs_vfs::{H2_HEXENWORLD, H2_MISSION_PACK};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{GameStart, HasPreview, Installs, Played, Preview, PreviewError, PreviewStatus};
+use super::{
+    GameStart, HasPreview, Installs, Played, Preview, PreviewError, PreviewStatus, level_name,
+};
 use crate::GameOptions;
 
 #[cfg(doc)]
@@ -110,9 +112,11 @@ impl InstalledGame {
                 let mut folders: Vec<InstalledFolder> = base
                     .game_dirs
                     .iter()
-                    .map(|dir| InstalledFolder {
-                        name: dir.name.clone(),
-                        kind: FolderKind::of(install.title, dir),
+                    .filter_map(|dir| {
+                        FolderKind::of(install.title, dir).map(|kind| InstalledFolder {
+                            name: dir.name.clone(),
+                            kind,
+                        })
                     })
                     .collect();
                 folders.sort_by_key(|folder| folder.kind == FolderKind::Mod);
@@ -130,13 +134,15 @@ impl InstalledGame {
 
 impl FolderKind {
     /// What the game folder `dir` of an install of `title` is: an add-on when its name is
-    /// a published add-on's and it holds its pak, or Hexen II's mission pack, else a mod.
-    fn of(title: Title, dir: &GameDir) -> Self {
+    /// a published add-on's and it holds its pak, or Hexen II's mission pack, else a mod;
+    /// `None` for HexenWorld's `hw`, which Hexen II's `-game` adds nothing for (H2-8.9).
+    fn of(title: Title, dir: &GameDir) -> Option<Self> {
         let published = match title {
             Title::Quake => is_published(&dir.name) && dir.pak0.is_some(),
+            Title::Hexen2 if dir.name.eq_ignore_ascii_case(H2_HEXENWORLD) => return None,
             Title::Hexen2 => dir.name.eq_ignore_ascii_case(H2_MISSION_PACK),
         };
-        if published { Self::AddOn } else { Self::Mod }
+        Some(if published { Self::AddOn } else { Self::Mod })
     }
 }
 
@@ -170,6 +176,7 @@ impl InstalledPlay {
             Some(name) => Some(
                 base.game_dirs
                     .iter()
+                    .filter(|dir| FolderKind::of(title, dir).is_some())
                     .find(|dir| dir.name.eq_ignore_ascii_case(name))
                     .cloned()
                     .ok_or_else(|| PreviewError::NoGameFolder {
@@ -189,13 +196,22 @@ impl InstalledPlay {
         }
     }
 
-    /// The game the host plays and the game data it reads.
-    const fn game(&self) -> (Game, Flavour) {
+    /// The game the host plays.
+    const fn game(&self) -> Game {
         match self.release {
-            Release::Original => (Game::Quake, Flavour::Original),
-            Release::Rerelease => (Game::Quake, Flavour::Rerelease),
-            Release::Hexen2 => (Game::Hexen2, Flavour::Hexen2),
+            Release::Original | Release::Rerelease => Game::Quake,
+            Release::Hexen2 => Game::Hexen2,
         }
+    }
+
+    /// The map to start on as the game's `map` command takes it, as Play names it: a name, or
+    /// a path under `maps` with its extension, given as the name; `None` when blank.
+    fn map_name(&self) -> Option<String> {
+        self.map
+            .as_deref()
+            .map(str::trim)
+            .filter(|map| !map.is_empty())
+            .map(|map| level_name(map, None))
     }
 }
 
@@ -228,7 +244,7 @@ impl Preview {
     ) -> Result<(), PreviewError> {
         let mut words = game.host_words().map_err(PreviewError::GameOptions)?;
         let (base, folder) = play.resolve()?;
-        let (plays, flavour) = play.game();
+        let plays = play.game();
         let name = folder
             .as_ref()
             .map_or_else(|| play.title().name().to_owned(), |dir| dir.name.clone());
@@ -241,7 +257,6 @@ impl Preview {
             (_, dir) => dir.map(|dir| dir.name),
         };
         self.stop();
-        self.flavour = flavour;
         let run_root = RunRoot {
             path: base.path,
             game: game_dir,
@@ -250,7 +265,7 @@ impl Preview {
         };
         self.launch(
             run_root,
-            (play.map.clone(), GameStart::Running),
+            (play.map_name(), GameStart::Running),
             words,
             (plays, Played::Install),
             &name,

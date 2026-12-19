@@ -800,11 +800,12 @@ impl Preview {
     }
 
     /// The game data read for a project that plays `game` (PRJ-3.14): the running game's while
-    /// one runs, else `game`'s.
+    /// one runs on the project, else `game`'s; a game played from its install (L-247) is not the
+    /// project's.
     const fn flavour_for(&self, game: GameName) -> Flavour {
-        match self.live {
-            Some(_) => self.flavour,
-            None => game.flavour(),
+        match &self.live {
+            Some(live) if matches!(live.played, Played::Project) => self.flavour,
+            Some(_) | None => game.flavour(),
         }
     }
 
@@ -1366,6 +1367,8 @@ impl Preview {
     pub fn stop(&mut self) {
         self.full_build = None;
         self.queued = None;
+        // A reload held back was for the game that stops.
+        self.would_reset.clear();
         let Some(mut live) = self.live.take() else {
             return;
         };
@@ -1699,7 +1702,12 @@ impl Preview {
     /// with the editor since the map loaded (P5-07).
     #[must_use]
     pub fn plays_in_step(&self, path: &Path) -> bool {
-        let Some(live) = self.live.as_ref() else {
+        // L-247: a game played from its install is not on the project's map.
+        let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|live| live.played == Played::Project)
+        else {
             return false;
         };
         let stem = path.file_stem().and_then(|stem| stem.to_str());
