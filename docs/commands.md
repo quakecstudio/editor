@@ -2156,7 +2156,7 @@ Parameters:
     },
     "GameOptions": {
       "additionalProperties": false,
-      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play.\nThe default is single player with no bots.",
+      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play,\nand the skill. The default is single player with no bots at the game's own skill.",
       "properties": {
         "bot_skill": {
           "anyOf": [
@@ -2190,6 +2190,18 @@ Parameters:
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Skill"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
         }
       },
       "type": "object"
@@ -2210,6 +2222,31 @@ Parameters:
         {
           "const": "hexen2",
           "description": "Raven's Hexen II, its mission pack and HexenWorld (H2-9.3).",
+          "type": "string"
+        }
+      ]
+    },
+    "Skill": {
+      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "oneOf": [
+        {
+          "const": "easy",
+          "description": "0.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "1, the game's own default.",
+          "type": "string"
+        },
+        {
+          "const": "hard",
+          "description": "2.",
+          "type": "string"
+        },
+        {
+          "const": "nightmare",
+          "description": "3.",
           "type": "string"
         }
       ]
@@ -4571,21 +4608,21 @@ Parameters:
 {
   "$defs": {
     "Axis": {
-      "description": "An axis of the world.",
+      "description": "One axis of a [`Vec3`]: id's index 0, 1 or 2 into a `vec3_t`. It is `\"x\"`, `\"y\"` or `\"z\"` in\nJSON.",
       "oneOf": [
         {
           "const": "x",
-          "description": "x.",
+          "description": "Index 0.",
           "type": "string"
         },
         {
           "const": "y",
-          "description": "y.",
+          "description": "Index 1.",
           "type": "string"
         },
         {
           "const": "z",
-          "description": "z.",
+          "description": "Index 2: up in Quake's world.",
           "type": "string"
         }
       ]
@@ -6988,21 +7025,21 @@ Parameters:
 {
   "$defs": {
     "Axis": {
-      "description": "An axis of the world.",
+      "description": "One axis of a [`Vec3`]: id's index 0, 1 or 2 into a `vec3_t`. It is `\"x\"`, `\"y\"` or `\"z\"` in\nJSON.",
       "oneOf": [
         {
           "const": "x",
-          "description": "x.",
+          "description": "Index 0.",
           "type": "string"
         },
         {
           "const": "y",
-          "description": "y.",
+          "description": "Index 1.",
           "type": "string"
         },
         {
           "const": "z",
-          "description": "z.",
+          "description": "Index 2: up in Quake's world.",
           "type": "string"
         }
       ]
