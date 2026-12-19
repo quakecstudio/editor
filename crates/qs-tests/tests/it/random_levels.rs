@@ -407,30 +407,41 @@ fn seeds() -> u64 {
         .unwrap_or(SEEDS)
 }
 
-// No spec statement: L-244, no item, weapon or monster of a generated level stands in the dark,
-// under the 24 the player's weapon is raised to (REND-4.11): each light reaches the floor around
-// the point under it
+// No spec statement: L-244, no item, weapon, artifact or monster of a generated level of either
+// roster stands in the dark, under the 24 the player's weapon is raised to (REND-4.11)
 #[test]
 fn nothing_a_level_places_stands_in_the_dark() {
     use qs_map_light::{Light, Sampling};
     use qs_workbench::map_compile::PlaceLight;
 
     let placed = |name: &str| {
-        ["item_", "weapon_", "monster_"]
+        ["item_", "weapon_", "monster_", "wp_", "art_"]
             .iter()
             .any(|prefix| name.starts_with(prefix))
     };
-    for seed in 0..seeds() {
-        for size in [Size::Small, Size::Medium, Size::Large] {
-            let level = level(seed, size, ID_TEXTURES);
-            let compiled = qs_map_bsp::Compiler::default()
-                .compile(&level.map.to_bytes(), None)
+    let textures: Vec<String> = ID_TEXTURES.iter().map(|name| (*name).to_owned()).collect();
+    for roster in [Roster::Quake, Roster::Hexen2] {
+        for seed in 0..seeds() {
+            for size in [Size::Small, Size::Medium, Size::Large] {
+                let level = Request {
+                    seed,
+                    size,
+                    textures: &textures,
+                    classes: &Classes::Any,
+                    name: "random",
+                    roster,
+                }
+                .generate()
                 .unwrap();
-            let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
-            let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
-            let start = level.rooms[0].stand.map(|at| at as f32);
-            let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
-            assert!(dark.is_empty(), "seed {seed} {size:?}: {dark:?}");
+                let compiled = qs_map_bsp::Compiler::default()
+                    .compile(&level.map.to_bytes(), None)
+                    .unwrap();
+                let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
+                let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
+                let start = level.rooms[0].stand.map(|at| at as f32);
+                let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
+                assert!(dark.is_empty(), "{roster:?} seed {seed} {size:?}: {dark:?}");
+            }
         }
     }
 }

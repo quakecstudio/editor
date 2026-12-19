@@ -768,33 +768,40 @@ fn no_item_stands_where_a_monster_stands() {
 }
 
 // No spec statement: L-244, a room's spare item stands beside a monster only where its floor
-// says a box is clear: with none clear, a room holds only as many items as it has free places,
-// and the rock's own check finds a box in rock and one in the space carved out of it
+// says a box is clear and has floor under it: with no box clear, or no floor anywhere, a room
+// holds only as many items as it has free places,
+// and the rock's own checks find a box in rock and one in the space carved out of it, and a
+// line that passes through rock
 #[test]
 fn a_spare_item_stands_only_where_the_floor_is_clear() {
     let mut rng = rng::Rng::new(1);
     let spots: Vec<Point> = (0..6).map(|i| [f64::from(i) * 256.0, 0.0, 24.0]).collect();
-    let closed = |_: &Bounds| false;
-    let floor = populate::Floor {
-        spots: &spots,
-        clear: &closed,
-    };
+    // Nothing clear: every box is in rock. All clear: no floor under any box, as over a pit.
+    let closed: &dyn Fn(&Bounds) -> bool = &|_| false;
+    let open: &dyn Fn(&Bounds) -> bool = &|_| true;
     let depth = populate::Depth {
         rooms: 4,
         deepest: 4,
     };
-    for _ in 0..32 {
-        let mut muster = populate::Muster::default();
-        let filled = Classes::Any.fill(Roster::Quake, depth, &floor, None, &mut muster, &mut rng);
-        let taken = filled.items.len() + filled.monsters.len();
-        assert!(taken <= spots.len(), "{filled:?}");
+    for clear in [closed, open] {
+        let floor = populate::Floor {
+            spots: &spots,
+            clear,
+        };
+        for _ in 0..32 {
+            let mut muster = populate::Muster::default();
+            let filled =
+                Classes::Any.fill(Roster::Quake, depth, &floor, None, &mut muster, &mut rng);
+            let taken = filled.items.len() + filled.monsters.len();
+            assert!(taken <= spots.len(), "{filled:?}");
+        }
     }
-    let rock = Bounds {
+    let block = Bounds {
         min: [0.0, 0.0, 0.0],
         max: [512.0, 512.0, 256.0],
     };
     let wall = theme::surface("wall");
-    let mut mass = mass::Mass::of_blocks(&[rock], &wall).unwrap();
+    let mut mass = mass::Mass::of_blocks(&[block], &wall).unwrap();
     let space = Bounds {
         min: [64.0, 64.0, 64.0],
         max: [448.0, 448.0, 192.0],
@@ -811,6 +818,14 @@ fn a_spare_item_stands_only_where_the_floor_is_clear() {
     };
     assert!(mass.clear(&inside));
     assert!(!mass.clear(&in_rock));
+    // A line across the carved space sees; one into the rock, or through it into the space
+    // from outside, does not; one that ends on the space's face does.
+    let rock = mass.piece_bounds();
+    let sees = |from: Point, to: Point| rock.iter().all(|piece| !piece.crosses(from, to));
+    assert!(sees([100.0, 100.0, 100.0], [400.0, 400.0, 150.0]));
+    assert!(!sees([100.0, 100.0, 100.0], [32.0, 100.0, 100.0]));
+    assert!(!sees([-64.0, 100.0, 100.0], [100.0, 100.0, 100.0]));
+    assert!(sees([100.0, 100.0, 100.0], [100.0, 100.0, 64.0]));
 }
 
 // No spec statement: L-244, a secret door is flush with walls of its own texture: the room it is

@@ -17,6 +17,10 @@ use qs_map::{Brush, BrushError, Surface};
 const LEVEL: f64 = 0.8;
 const SLOPING: f64 = 0.3;
 
+/// How far inside a box's faces a line has to pass to pass through it, so a line along a face
+/// or ending on one does not.
+const SKIN: f64 = 1.0;
+
 /// A point in map units.
 pub(crate) type Point = [f64; 3];
 
@@ -44,6 +48,29 @@ impl Bounds {
             }
         }
         Some(bounds)
+    }
+
+    /// Whether the line from `from` to `to` passes through the box's inside, more than
+    /// [`SKIN`] in from each face: a line along a face, or to a point on one, does not.
+    pub(crate) fn crosses(&self, from: Point, to: Point) -> bool {
+        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+        for (((start, end), low), high) in from.into_iter().zip(to).zip(self.min).zip(self.max) {
+            let (low, high) = (low + SKIN, high - SKIN);
+            let step = end - start;
+            if step.abs() < f64::EPSILON {
+                if start <= low || start >= high {
+                    return false;
+                }
+                continue;
+            }
+            let [a, b] = [(low - start) / step, (high - start) / step];
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+            if enter >= leave {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether the two boxes share any volume.
@@ -298,6 +325,14 @@ impl Mass {
             .filter(|block| block.bounds.overlaps(space))
             .flat_map(|block| &block.pieces)
             .all(|piece| Bounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(space)))
+    }
+
+    /// The box around each piece of the rock.
+    pub(crate) fn piece_bounds(&self) -> Vec<Bounds> {
+        (self.blocks.iter())
+            .flat_map(|block| &block.pieces)
+            .filter_map(|piece| Bounds::around(&piece.vertices()))
+            .collect()
     }
 
     /// The rock's brushes.

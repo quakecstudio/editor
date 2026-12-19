@@ -263,6 +263,8 @@ const ITEMS_A_MONSTER: usize = 9;
 const BESIDE: f64 = 64.0;
 /// Half the width of an item's box, 32 across.
 const ITEM_HALF: f64 = 16.0;
+/// How far the box that looks for floor under an item reaches each way, and down.
+const UNDERFOOT: f64 = 4.0;
 /// How much nearer than [`BESIDE`] another monster may be, and how far apart two heights on one
 /// floor, for rounding.
 const CLEARANCE: f64 = 0.5;
@@ -293,6 +295,15 @@ impl Floor<'_> {
         Bounds {
             min: [x - ITEM_HALF, y - ITEM_HALF, z - STAND],
             max: [x + ITEM_HALF, y + ITEM_HALF, z + STAND],
+        }
+    }
+
+    /// A thin box just under the floor at the middle of the item over `spot`: in rock or a
+    /// solid where there is floor under it, empty over a pit.
+    fn underfoot([x, y, z]: Point) -> Bounds {
+        Bounds {
+            min: [x - UNDERFOOT, y - UNDERFOOT, z - STAND - UNDERFOOT],
+            max: [x + UNDERFOOT, y + UNDERFOOT, z - STAND - UNDERFOOT / 2.0],
         }
     }
 }
@@ -559,6 +570,7 @@ impl Classes {
                 let [x, y, _] = monster.origin;
                 (spot[0] - x).hypot(spot[1] - y) >= BESIDE - CLEARANCE
             }) && (floor.clear)(&Floor::item_space(*spot))
+                && !(floor.clear)(&Floor::underfoot(*spot))
         };
         let beside: Vec<Point> = (filled.monsters.iter())
             .filter_map(|monster| {

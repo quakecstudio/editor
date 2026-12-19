@@ -91,7 +91,7 @@ check does not follow to fire its target once seen.
   floor under it, with a small light inside each doorway; a light in about one room in six
   flickers (`style` 1, or 10 in a base); and each item, weapon and monster those lights leave
   in the dark gets a small light over it. A room's spare items stand beside its monsters, on
-  floor clear of its rock and solids.
+  floor clear of its rock, its solids and its triggers, with floor under them.
 
 - **The kit** (`kit`, L-49) builds one room or one passage on its own, for a map built by
   hand or by an agent: `RoomKit::build` gives a room in a block of rock of its own, sealed but

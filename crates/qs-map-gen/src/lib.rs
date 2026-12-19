@@ -358,14 +358,14 @@ const LOWER_BAND: f64 = 64.0;
 const STRIP: f64 = 16.0;
 /// How bright a room is lit, as a share of its lights' brightness: rooms differ, but none is
 /// dimmed so far that its lights no longer reach its walls (LIGHT-4.3). With these,
-/// [`FILL_LIGHT`], [`FLOOR_GLOW`] and [`SPOT_LIGHT`], a level's faces are lit 75 on the mean,
-/// 138 at the brightest tenth and 19 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179)
+/// [`FILL_LIGHT`], [`FLOOR_GLOW`] and [`SPOT_LIGHT`], a level's faces are lit 81 on the mean,
+/// 149 at the brightest tenth and 22 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179)
 /// and 14 (5 to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest
 /// tenth of the faces", "light of the darkest tenth of the faces").
-const MOODS: &[f64] = &[0.6, 0.7, 0.8];
+const MOODS: &[f64] = &[0.7, 0.8, 0.9];
 /// The most lights a room has before each is dimmed by the square root of how many more it has,
 /// so a gallery of lamps is no brighter than a room of a few and a level's brightest tenth of
-/// faces is lit 138, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
+/// faces is lit 149, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
 /// brightest tenth of the faces").
 const FEW_LIGHTS: f64 = 6.0;
 /// A small light inside each doorway of a room, so the walls between its pools of light are not
@@ -415,12 +415,10 @@ const SEEN_LIGHT: f64 = 40.0;
 const ORIGIN_OVER_FLOOR: f64 = rooms::STAND;
 /// A small light over each thing placed in the dark, this far over its origin and bright enough
 /// that the floor under it is lit [`SEEN_LIGHT`], as id's levels light their corners with small
-/// lights: a level then has 185 lights, 47% of them below 200, against id1's 258 (149 to 400) and
+/// lights: a level then has 181 lights, 43% of them below 200, against id1's 258 (149 to 400) and
 /// 29% (20% to 45%) (`docs/level-study.md`, "lights", "lights below 200").
 const SPOT_LIFT: f64 = 48.0;
 const SPOT_LIGHT: f64 = SPOT_LIFT + ORIGIN_OVER_FLOOR + SEEN_LIGHT / RANGESCALE;
-/// The classnames of what a player sees placed: items, weapons and monsters.
-const SEEN_CLASSES: [&[u8]; 3] = [b"item_", b"weapon_", b"monster_"];
 
 /// A level being put together.
 struct Assembly<'a> {
@@ -429,6 +427,9 @@ struct Assembly<'a> {
     mass: Mass,
     solids: Vec<Brush>,
     entities: Vec<Entity>,
+    /// The origins of what a player comes to see placed: items, weapons, artifacts, keys and
+    /// monsters, of either roster.
+    seen: Vec<Point>,
 }
 
 /// An entity of `classname` with `pairs`.
@@ -458,6 +459,29 @@ impl Assembly<'_> {
         made.set(b"origin", written(origin).as_bytes())?;
         self.entities.push(made);
         Ok(())
+    }
+
+    /// Adds a point entity a player comes to see, as [`Assembly::place`], and keeps its origin
+    /// for [`Assembly::light_the_dark`].
+    fn place_seen(
+        &mut self,
+        classname: &str,
+        origin: Point,
+        pairs: &[(&str, &str)],
+    ) -> Result<(), MapError> {
+        self.seen.push(origin);
+        self.place(classname, origin, pairs)
+    }
+
+    /// The boxes around what a thing placed must keep out of besides the rock: the world's
+    /// solids, such as the exit's posts and a teleporter's pad, and each brush entity's
+    /// brushes, such as the exit's trigger.
+    fn keep_out(&self) -> Vec<mass::Bounds> {
+        let entities = self.entities.iter().flat_map(Entity::brushes);
+        (self.solids.iter())
+            .chain(entities)
+            .filter_map(|brush| mass::Bounds::around(&brush.vertices()))
+            .collect()
     }
 
     /// Adds a brush entity of `classname` with `pairs`.
@@ -502,11 +526,12 @@ impl Assembly<'_> {
     }
 
     /// Lights each item, weapon and monster that the level's lights leave in the dark, with a
-    /// small light over it. A thing's light is what the brightest light on the floor under it adds
-    /// there, as `light` reckons it (LIGHT-4.3, LIGHT-5.2): a sum of the lights would count those a
-    /// column or a wall hides it from. A torch is not counted: it stands against a wall, which
-    /// hides it from all on the wall's other side. Each light added counts for the things after
-    /// it.
+    /// small light over it. A thing's light is what the brightest light it can be seen from adds
+    /// on the floor under it, as `light` reckons it (LIGHT-4.3, LIGHT-5.2), with what hides it
+    /// from a light found from the boxes around the rock and the solids, not their faces. The
+    /// brightest, not the sum, as a light may yet be hidden by a slant the box does not show. A
+    /// torch is not counted: it stands against a wall, which hides it from all on the wall's other
+    /// side. Each light added counts for the things after it.
     fn light_the_dark(&mut self) -> Result<(), MapError> {
         let brightness = |made: &Entity| {
             let value = made.value(b"light")?;
@@ -518,25 +543,34 @@ impl Assembly<'_> {
             .filter(|made| made.classname() == Some(LIGHT.as_bytes()))
             .filter_map(|made| Some((made.origin(), brightness(made)?)))
             .collect();
-        let seen: Vec<Point> = self
-            .entities
-            .iter()
-            .filter(|made| {
-                made.classname()
-                    .is_some_and(|name| SEEN_CLASSES.iter().any(|class| name.starts_with(class)))
-            })
-            .map(Entity::origin)
+        let seen = self.seen.clone();
+        // What hides a thing from a light: the world's brushes (LIGHT-4.1), not a door's.
+        let walls: Vec<mass::Bounds> = (self.mass.piece_bounds().into_iter())
+            .chain((self.solids.iter()).filter_map(|solid| mass::Bounds::around(&solid.vertices())))
             .collect();
         for [x, y, z] in seen {
             let floor = [x, y, z - ORIGIN_OVER_FLOOR];
+            let seen_from = |at: Point| walls.iter().all(|wall| !wall.crosses(at, [x, y, z]));
+            // The light each light adds there, found before whether a wall hides it, which costs
+            // more.
             let lit = lights
                 .iter()
                 .map(|&(at, light)| {
                     let [dx, dy, dz] = [at[0] - floor[0], at[1] - floor[1], at[2] - floor[2]];
-                    let distance = dx.hypot(dy).hypot(dz).max(1.0);
-                    let cos = (dz / distance).max(0.0);
-                    (light - distance).max(0.0) * ((1.0 - SCALECOS) + SCALECOS * cos) * RANGESCALE
+                    // A light not over the floor lights nothing on it (LIGHT-4.2).
+                    if dz <= 0.0 {
+                        return (0.0, at);
+                    }
+                    let distance = dx.hypot(dy).hypot(dz);
+                    let cos = dz / distance;
+                    let amount = (light - distance).max(0.0);
+                    (
+                        amount * ((1.0 - SCALECOS) + SCALECOS * cos) * RANGESCALE,
+                        at,
+                    )
                 })
+                .filter(|&(amount, at)| amount >= SEEN_LIGHT && seen_from(at))
+                .map(|(amount, _)| amount)
                 .fold(0.0, f64::max);
             if lit < SEEN_LIGHT {
                 let spot = ([x, y, z + SPOT_LIFT], SPOT_LIGHT);
@@ -550,7 +584,7 @@ impl Assembly<'_> {
     /// Adds each of `placed`.
     fn place_all(&mut self, placed: &[Placed]) -> Result<(), MapError> {
         for one in placed {
-            self.place(one.classname, one.origin, &[])?;
+            self.place_seen(one.classname, one.origin, &[])?;
         }
         Ok(())
     }
@@ -602,7 +636,7 @@ impl Assembly<'_> {
         let counter = format!("{}_count", signal.name());
         for monster in monsters {
             let yaw = Self::yaw(monster.origin, toward);
-            self.place(
+            self.place_seen(
                 monster.classname,
                 monster.origin,
                 &[("target", &counter), ("angle", &yaw)],
@@ -647,7 +681,7 @@ impl Assembly<'_> {
             if flags != 0 {
                 pairs.push(("spawnflags", &written));
             }
-            self.place(monster.classname, monster.origin, &pairs)?;
+            self.place_seen(monster.classname, monster.origin, &pairs)?;
         }
         Ok(())
     }
@@ -696,7 +730,7 @@ impl Assembly<'_> {
         if !self.request.classes.has(reward.classname) {
             return Ok(());
         }
-        self.place(reward.classname, reward.origin_at([x, y, z]), reward.pairs)?;
+        self.place_seen(reward.classname, reward.origin_at([x, y, z]), reward.pairs)?;
         Ok(())
     }
 
@@ -867,7 +901,12 @@ impl Assembly<'_> {
             // A weapon is handed out on the way: a secret room is missed and the exit ends the
             // level, so one that waits for a room with a free place never goes to either.
             let hands_out = place != exit && room_plan.role != Role::Secret;
-            let clear = |space: &mass::Bounds| self.mass.clear(space) && built.clear(space);
+            let keep_out = self.keep_out();
+            let clear = |space: &mass::Bounds| {
+                self.mass.clear(space)
+                    && built.clear(space)
+                    && keep_out.iter().all(|kept| !kept.overlaps(space))
+            };
             let floor = populate::Floor {
                 spots: &built.spots,
                 clear: &clear,
@@ -887,7 +926,7 @@ impl Assembly<'_> {
                 Role::Way => self.monsters(&filled.monsters, wake, entry)?,
                 Role::Key(colour) => {
                     self.monsters(&filled.monsters, wake, entry)?;
-                    self.place(colour.classname(), stand, &[])?;
+                    self.place_seen(colour.classname(), stand, &[])?;
                     level.items = level.items.saturating_add(1);
                 }
                 Role::Button(signal) => {
@@ -1096,6 +1135,7 @@ impl Request<'_> {
             paints,
             solids: Vec::new(),
             entities: Vec::new(),
+            seen: Vec::new(),
         };
         let exit = plan.path.saturating_sub(1);
         let mut level = Level {
