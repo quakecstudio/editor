@@ -7,6 +7,7 @@ the BSP.
 - **Layer:** L4 bridges (`layers.toml`). Points, directions and colours are `qs_units::Vec3`,
   as ericw-tools' `qvec3f` holds both. id's `light` `VectorNormalize`, which works in double
   precision, and ericw-tools' `qv::normalize`, which divides, stay as functions of their own.
+  A box is `qs_units::Bounds`, as ericw-tools' `aabb3f` is.
 - **Spec:** [`docs/spec/light.md`](../../docs/spec/light.md), LIGHT-1 to LIGHT-20, and
   [`docs/spec/bsp.md`](../../docs/spec/bsp.md), BSP-18 for the `.lit` file.
 - **Dialects** (LIGHT-1.11), `qs-map-bsp`'s two:

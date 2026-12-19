@@ -101,7 +101,8 @@ check does not follow to fire its target once seen.
   walked in `crates/qs-tests/tests/it/room_kit.rs`.
 
 - **Layer:** L4 bridges, on `qs-map`, `qs-bsp`, `qs-sim` (the engine's hulls and skill
-  inhibition) and `qs-units` (the `Vec3` of each place and move).
+  inhibition) and `qs-units` (the `Vec3` of each place and move, and the `DVec3` and
+  `DBounds` of the brushes it writes).
 - **Spec sections:** [BOT-2](../../docs/spec/bots.md) (the graph of places a player reaches).
   The generator itself implements no spec section: it is a design of this project.
 
