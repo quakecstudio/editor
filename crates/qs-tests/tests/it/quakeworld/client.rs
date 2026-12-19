@@ -9,7 +9,7 @@
     reason = "test code: a field of the wrong type is a failed test"
 )]
 
-use qs_units::Axis;
+use qs_units::{Axis, DBounds, DVec3};
 use std::rc::Rc;
 
 use qs_bsp::{Bsp, BspLoader};
@@ -386,7 +386,14 @@ fn walled() -> Vec<u8> {
         },
     };
     wall.entities[0].items.push(Item::Brush(
-        Brush::cuboid([-104.0, -128.0, 0.0], [-88.0, 128.0, 128.0], &surface).unwrap(),
+        Brush::cuboid(
+            DBounds::new(
+                DVec3::new(-104.0, -128.0, 0.0),
+                DVec3::new(-88.0, 128.0, 128.0),
+            ),
+            &surface,
+        )
+        .unwrap(),
     ));
     let mut text = map();
     text.push(b'\n');

@@ -14,6 +14,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
 use qc_progs::Progs;
@@ -44,7 +45,13 @@ fn ledge(height: f64) -> Vec<u8> {
     )
     .unwrap();
     let rock = surface("rock");
-    let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
+    let cuboid = |min: [f64; 3], max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock,
+        )
+        .unwrap()
+    };
     let brushes = [
         cuboid([-256.0, -128.0, -16.0], [256.0, 128.0, 0.0]),
         cuboid([FACE, -128.0, 0.0], [256.0, 128.0, height]),
@@ -136,7 +143,13 @@ fn gap(width: f64, rise: f64) -> Vec<u8> {
     )
     .unwrap();
     let rock = surface("rock");
-    let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
+    let cuboid = |min: [f64; 3], max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock,
+        )
+        .unwrap()
+    };
     let brushes = [
         cuboid([-512.0, -128.0, -528.0], [512.0 + width, 128.0, -512.0]),
         cuboid([-512.0, -128.0, -16.0], [0.0, 128.0, 0.0]),

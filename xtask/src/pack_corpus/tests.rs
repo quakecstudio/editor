@@ -9,6 +9,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the sizes are small"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::fs;
 
 use qs_bsp::{Bsp, BspLoader};
@@ -71,7 +72,13 @@ fn bsp() -> Vec<u8> {
             scale: [1.0; 2],
         },
     };
-    let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
+    let cuboid = |min: [f64; 3], max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock,
+        )
+        .unwrap()
+    };
     let brushes = [
         cuboid([-144.0, -144.0, -16.0], [144.0, 144.0, 0.0]),
         cuboid([-144.0, -144.0, 256.0], [144.0, 144.0, 272.0]),

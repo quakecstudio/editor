@@ -12,7 +12,7 @@
 use qs_map::geometry::plane;
 use qs_map::{Affine, Brush, BrushFace, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_map_bsp::{Compiler, Dialect, Warning};
-use qs_units::Axis;
+use qs_units::{Axis, DBounds, DVec3};
 
 fn standard() -> Surface {
     Surface {
@@ -59,7 +59,11 @@ fn compiles(brushes: &[Brush], what: &str) {
         ([lo, lo - 16.0, lo], [hi, lo, hi]),
         ([lo, hi, lo], [hi, hi + 16.0, hi]),
     ] {
-        let wall = Brush::cuboid(min, max, &standard()).unwrap();
+        let wall = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &standard(),
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(wall));
     }
     for brush in brushes {
@@ -101,15 +105,26 @@ fn compiles(brushes: &[Brush], what: &str) {
 // tool's brushes compile in both dialects with no fault
 #[test]
 fn every_tool_s_brushes_compile() {
-    let block = Brush::cuboid([0.0, 0.0, 0.0], [128.0, 96.0, 64.0], &standard()).unwrap();
-    let other = Brush::cuboid([64.0, 32.0, -32.0], [192.0, 128.0, 32.0], &valve()).unwrap();
+    let block = Brush::cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(128.0, 96.0, 64.0)),
+        &standard(),
+    )
+    .unwrap();
+    let other = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(64.0, 32.0, -32.0),
+            DVec3::new(192.0, 128.0, 32.0),
+        ),
+        &valve(),
+    )
+    .unwrap();
     let top = block
         .faces
         .iter()
-        .position(|f| f.plane().unwrap().normal[2] > 0.5)
+        .position(|f| f.plane().unwrap().normal.z() > 0.5)
         .unwrap();
-    let scale = Affine::scale([64.0, 48.0, 32.0], [1.5, -0.75, 2.0]);
-    let shear = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.5).unwrap();
+    let scale = Affine::scale(DVec3::new(64.0, 48.0, 32.0), DVec3::new(1.5, -0.75, 2.0));
+    let shear = Affine::shear(DVec3::splat(0.0), Axis::X, Axis::Z, 0.5).unwrap();
     let (a, b) = ([0.0, 0.0, 64.0], [128.0, 0.0, 64.0]);
     let made: Vec<(&str, Vec<Brush>)> = vec![
         (
@@ -132,7 +147,11 @@ fn every_tool_s_brushes_compile() {
             "sweep",
             block
                 .swept(
-                    &[[0.0; 3], [200.0, 0.0, 0.0], [200.0, 200.0, 100.0]],
+                    &[
+                        DVec3::splat(0.0),
+                        DVec3::new(200.0, 0.0, 0.0),
+                        DVec3::new(200.0, 200.0, 100.0),
+                    ],
                     TextureLock::Locked,
                 )
                 .unwrap(),
@@ -141,22 +160,48 @@ fn every_tool_s_brushes_compile() {
         ("intersect", vec![block.intersected(&[&other]).unwrap()]),
         (
             "vertices",
-            vec![block.moved_vertices(&[(a, [0.0, 0.0, 96.0])]).unwrap()],
+            vec![
+                block
+                    .moved_vertices(&[(DVec3::from_array(a), DVec3::new(0.0, 0.0, 96.0))])
+                    .unwrap(),
+            ],
         ),
         (
             "split edge",
-            vec![block.split_edge(a, b, [64.0, -32.0, 96.0]).unwrap()],
+            vec![
+                block
+                    .split_edge(
+                        DVec3::from_array(a),
+                        DVec3::from_array(b),
+                        DVec3::new(64.0, -32.0, 96.0),
+                    )
+                    .unwrap(),
+            ],
         ),
         (
             "split face",
             vec![
                 block
-                    .split_face(BrushFace::new(top), [64.0, 48.0, 128.0])
+                    .split_face(BrushFace::new(top), DVec3::new(64.0, 48.0, 128.0))
                     .unwrap(),
             ],
         ),
-        ("chamfer", vec![block.chamfered(a, b, 24.0, 1).unwrap()]),
-        ("round", vec![block.chamfered(a, b, 24.0, 6).unwrap()]),
+        (
+            "chamfer",
+            vec![
+                block
+                    .chamfered(DVec3::from_array(a), DVec3::from_array(b), 24.0, 1)
+                    .unwrap(),
+            ],
+        ),
+        (
+            "round",
+            vec![
+                block
+                    .chamfered(DVec3::from_array(a), DVec3::from_array(b), 24.0, 6)
+                    .unwrap(),
+            ],
+        ),
     ];
     for (what, brushes) in made {
         compiles(&brushes, what);
@@ -185,9 +230,13 @@ fn random_tool_results_compile() {
     for _ in 0..32 {
         let min = [0, 1, 2].map(|_| grid(&mut seed, 16.0));
         let max = [0, 1, 2].map(|i| min[i] + 32.0 + (unit(&mut seed) * 24.0).round() * 8.0);
-        let mut brush = Brush::cuboid(min, max, &valve()).unwrap();
+        let mut brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &valve(),
+        )
+        .unwrap();
         let points = [0, 1, 2].map(|_| [0, 1, 2].map(|_| grid(&mut seed, 32.0)));
-        if let Some(plane) = plane(points)
+        if let Some(plane) = plane(points.map(DVec3::from_array))
             && let Ok((Some(back), _)) = brush.split(plane, &valve())
         {
             brush = back;
@@ -196,7 +245,10 @@ fn random_tool_results_compile() {
         let factors = [0, 1, 2].map(|_| 0.5 + unit(&mut seed) * 1.5);
         results.extend(
             brush
-                .transformed(&Affine::scale(min, factors), TextureLock::Locked)
+                .transformed(
+                    &Affine::scale(DVec3::from_array(min), DVec3::from_array(factors)),
+                    TextureLock::Locked,
+                )
                 .ok(),
         );
         let face = BrushFace::new(usize::from(u8::try_from(seed >> 61).unwrap()));

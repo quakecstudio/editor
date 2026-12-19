@@ -22,6 +22,8 @@ qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }
 qs-map-light = { workspace = true }
 qs-map-vis = { workspace = true }
+# play_from_here_e1m1: the box of the region compiled.
+qs-units = { workspace = true }
 quakec-studio = { workspace = true }
 # save_to_game: the project built and reloaded in the windowed preview host (P3-12).
 qs-workbench = { workspace = true }

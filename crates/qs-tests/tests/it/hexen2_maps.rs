@@ -15,7 +15,7 @@ use qs_map_bsp::{Compiler, Dialect, Hexen2Hulls};
 use qs_map_light::{Light, Sampling};
 use qs_map_vis::{Mode, Vis};
 use qs_sim::collision::HullSet;
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 
 /// `CONTENTS_SOLID` (BSP-10.2).
 const SOLID: i32 = -2;
@@ -73,10 +73,21 @@ fn room() -> Vec<u8> {
         ([-pillar, -pillar, lo], [pillar, pillar, hi]),
     ];
     for (min, max) in walls {
-        let brush = Brush::cuboid(min, max, &rock()).unwrap();
+        let brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock(),
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(brush));
     }
-    let wall = Brush::cuboid([400.0, 400.0, lo], [448.0, 448.0, lo + 64.0], &rock()).unwrap();
+    let wall = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(400.0, 400.0, lo),
+            DVec3::new(448.0, 448.0, lo + 64.0),
+        ),
+        &rock(),
+    )
+    .unwrap();
     file.entities[2].items.push(Item::Brush(wall));
     file.to_bytes()
 }

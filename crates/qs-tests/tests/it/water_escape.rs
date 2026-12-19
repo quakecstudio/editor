@@ -16,6 +16,7 @@
     reason = "test code: a failed unwrap or index is a failed test, and the rims are whole"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -192,14 +193,24 @@ pub(crate) fn pool(liquid: &str, rim: f64) -> Vec<u8> {
     .unwrap();
     let rock = surface("rock");
     let reach = px + px;
-    let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
+    let cuboid = |min: [f64; 3], max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock,
+        )
+        .unwrap()
+    };
     let brushes = vec![
         cuboid([-reach, -reach, -DEPTH - 16.0], [reach, reach, -DEPTH]),
         cuboid([-reach, -reach, -DEPTH], [0.0, reach, 0.0]),
         cuboid([px, -reach, -DEPTH], [reach, reach, 0.0]),
         cuboid([0.0, py, -DEPTH], [px, reach, 0.0]),
         cuboid([0.0, -reach, -DEPTH], [px, -py, 0.0]),
-        Brush::cuboid([0.0, -py, -DEPTH], [px, py, -rim], &surface(liquid)).unwrap(),
+        Brush::cuboid(
+            DBounds::new(DVec3::new(0.0, -py, -DEPTH), DVec3::new(px, py, -rim)),
+            &surface(liquid),
+        )
+        .unwrap(),
     ];
     file.entities[0]
         .items

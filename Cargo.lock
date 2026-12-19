@@ -3724,6 +3724,7 @@ dependencies = [
  "qs-map-bsp",
  "qs-map-light",
  "qs-map-vis",
+ "qs-units",
  "qs-workbench",
  "quakec-studio",
  "serde",

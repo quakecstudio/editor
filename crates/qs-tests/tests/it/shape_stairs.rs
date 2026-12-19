@@ -10,6 +10,7 @@
     reason = "test code: a failed unwrap, panic or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -126,8 +127,19 @@ fn map() -> Vec<u8> {
         },
     };
     let mut brushes = vec![
-        Brush::cuboid([-256.0, -64.0, -16.0], [640.0, 128.0, 0.0], &surface).unwrap(),
-        Brush::cuboid([192.0, 0.0, 0.0], [640.0, 64.0, 96.0], &surface).unwrap(),
+        Brush::cuboid(
+            DBounds::new(
+                DVec3::new(-256.0, -64.0, -16.0),
+                DVec3::new(640.0, 128.0, 0.0),
+            ),
+            &surface,
+        )
+        .unwrap(),
+        Brush::cuboid(
+            DBounds::new(DVec3::new(192.0, 0.0, 0.0), DVec3::new(640.0, 64.0, 96.0)),
+            &surface,
+        )
+        .unwrap(),
     ];
     let [low, high] = STAIRS;
     brushes.extend(
@@ -136,7 +148,7 @@ fn map() -> Vec<u8> {
             depth: SHAPE_STEP_DEPTH,
             facing: Facing::East,
         }
-        .brushes(low, high, &surface)
+        .brushes(DVec3::from_array(low), DVec3::from_array(high), &surface)
         .unwrap(),
     );
     file.entities[0]

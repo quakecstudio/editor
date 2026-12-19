@@ -10,6 +10,7 @@
     reason = "test code: a failed unwrap, panic or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
 use qc_progs::Progs;
@@ -139,7 +140,13 @@ fn room_over(floors: &[[f64; 2]]) -> Vec<u8> {
     )
     .unwrap();
     let rock = rock();
-    let cuboid = |min: [f64; 3], max: [f64; 3]| Brush::cuboid(min, max, &rock).unwrap();
+    let cuboid = |min: [f64; 3], max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &rock,
+        )
+        .unwrap()
+    };
     let mut brushes = vec![
         cuboid([-528.0, -144.0, -272.0], [528.0, 144.0, -256.0]),
         cuboid([-528.0, -144.0, 256.0], [528.0, 144.0, 272.0]),
