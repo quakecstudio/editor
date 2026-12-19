@@ -7499,3 +7499,36 @@ groups:
     verify:
     - 'cargo nextest run -p qs-workbench -p qs-tests and the desktop app''s tests'
     - 'One recorded run each on the Quake and Hexen II installs under ~/Games, in the PR'
+  - key: L-248
+    title: Add a Vec3 type to qs-units and move qs-sim and qs-client to it
+    labels:
+    - L0-formats
+    - area:preview
+    - type:chore
+    size: M
+    reqs:
+    - CONV-17
+    summary: |
+      Justin, 2026-12-19: the workspace has no shared type for a 3D vector. Code passes a bare `[f32; 3]` about 1,300 times across 203 files, and each crate writes its own vector maths. Checked on main at 27e655a59:
+
+      - `rg -c '\[f32; 3\]' crates apps` counts 227 sites in qs-client, 225 in qs-sim, 146 in qs-map-gen, 113 in the desktop app and 96 in qs-render.
+      - Five crates give the array a private alias, visible only inside the crate: `type Vec3 = [f32; 3]` in qs-map-bsp (`math.rs`), qs-map-light (`lib.rs`) and qs-map-vis (`winding.rs`), and `type Vec3 = [f64; 3]` in qs-map-bsp (`extended/vec.rs`) and qs-mdl (`mesh/rig.rs`). An alias is the array under another name, so a position, a velocity and a set of angles all pass for each other.
+      - qs-sim and qs-client hold these private helpers on `[f32; 3]`: `dot` in `physics.rs`, `pmove.rs`, `client.rs` and qs-client `light.rs`; `cross` in `physics.rs` and `pmove.rs`; `add` in `physics.rs`, `pmove.rs`, `client.rs`, `movement.rs` and `collision/hull.rs`; `sub` or `subtract` in `physics.rs`, `pmove.rs` and `collision/hull.rs`; `scale` in `pmove.rs`; `ma` in `physics.rs`; `length` in `pmove.rs`, `client.rs`, `physics/quakeworld.rs` and `messages/quakeworld.rs`; and `dot_double` (QuakeSpasm's `DoublePrecisionDotProduct`) in qs-client `light.rs`.
+      - qs-units is in layer L0 (`layers.toml`) and holds `Degrees` and `Seconds`. qs-sim already depends on it.
+
+      The type holds `f32`. id's tools and engine store `vec_t` as `float`: docs/spec/qbsp.md says qbsp "is built without `DOUBLEVEC_T`", and light.md and vis.md say the same of light and vis. QuakeC vectors are three floats. Where an engine widens to double, it does so for one operation, which becomes a method such as `dot_f64`. The `f64` code (ericw-tools' qbsp in qs-map-bsp's extended dialect, `.map` geometry in qs-map, qs-map-gen's masses and qs-mdl's rig) is not part of this issue.
+
+      The simulation must match id's frame for frame, and float results depend on the order of operations. So each method computes as the C it stands for does, in the same order, for example `DotProduct` as `a[0]*b[0] + a[1]*b[1] + a[2]*b[2]`. A helper whose arithmetic differs from the shared method (a `length` that sums in another order or another precision) becomes its own named method, not a call to the shared one.
+
+      Angles (pitch, yaw, roll) are not vectors and do not get vector maths. They stay `[f32; 3]` here; an `Angles` type is a follow-up, as are the other crates.
+    deliverable:
+    - 'crates/qs-units: `Vec3`, a newtype over `[f32; 3]` with a private field, `new`, `get` and per-axis access, the operators `+`, `-`, unary `-` and `*` by a scalar, and the methods `dot`, `dot_f64`, `cross`, `length` and `scaled_add` (`VectorMA`). Each method''s rustdoc names the C macro or function it stands for. It is written to JSON as the bare array, as `Degrees` is'
+    - 'crates/qs-sim and crates/qs-client: every helper listed in the summary deleted, and the positions, velocities, normals and sizes those crates compute with held as `Vec3`. Arrays stay only where a format or a wire message, the VM''s globals and fields, or the GPU fixes them, converted at that edge'
+    - 'The crate READMEs of qs-units, qs-sim and qs-client say what they hold or use'
+    acceptance:
+    - 'Unit tests pin each `Vec3` method against the C expression it stands for, on values where the order of operations changes the `f32` result'
+    - '`rg -n "fn (dot|cross|add|sub|subtract|scale|ma|length|dot_double)\(" crates/qs-sim/src crates/qs-client/src` finds none on `[f32; 3]`'
+    - 'Every sim-diff and view-diff result for Quake, QuakeWorld and Hexen II, and every qs-sim, qs-client and qs-game test, is what it was before'
+    verify:
+    - cargo xtask ci
+    - cargo xtask sim-diff <route>, with --game quakeworld and --game hexen2, before and after, in the PR
