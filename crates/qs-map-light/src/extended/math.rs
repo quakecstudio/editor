@@ -9,7 +9,7 @@
 //! The vectors, planes and polygons the extended dialect's lighting works in: single precision
 //! throughout, as ericw-tools' `qvec3f` (LIGHT-12, LIGHT-13).
 
-use crate::{AXES, Axis, Vec3, to_f32};
+use crate::{AXES, Axis, Bounds, Vec3, to_f32};
 
 /// A plane as its normal and its distance from the origin along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,61 +77,14 @@ impl Plane {
     }
 }
 
-/// A box by its two corners (`aabb3f`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Aabb {
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
-}
-
-impl Aabb {
-    /// The box that holds only `point`.
-    pub(crate) const fn at(point: Vec3) -> Self {
-        Self {
-            mins: point,
-            maxs: point,
-        }
-    }
-
-    /// The box widened to hold `point`.
-    pub(crate) fn with(self, point: Vec3) -> Self {
-        Self {
-            mins: self.mins.min(point),
-            maxs: self.maxs.max(point),
-        }
-    }
-
-    /// `unionWith`: the box holding both.
-    pub(crate) fn joined(self, other: Self) -> Self {
-        self.with(other.mins).with(other.maxs)
-    }
-
-    /// The box moved by `offset`.
-    pub(crate) fn moved(self, offset: Vec3) -> Self {
-        Self {
-            mins: (self.mins + offset),
-            maxs: (self.maxs + offset),
-        }
-    }
-
-    /// The box grown on every side by `by` times its size.
-    pub(crate) fn grown(self, by: f32) -> Self {
-        let size = (self.maxs - self.mins) * by;
-        Self {
-            mins: (self.mins - size),
-            maxs: (self.maxs + size),
-        }
-    }
-
-    /// `disjoint`: whether the boxes are more than `epsilon` apart on some axis.
-    pub(crate) fn is_apart_from(self, other: Self, epsilon: f32) -> bool {
-        Axis::ALL
+/// `disjoint`: whether two boxes are more than `epsilon` apart on some axis.
+pub(crate) fn boxes_apart(a: Bounds, b: Bounds, epsilon: f32) -> bool {
+    Axis::ALL
+        .into_iter()
+        .any(|axis| a.maxs()[axis] < b.mins()[axis] - epsilon)
+        || Axis::ALL
             .into_iter()
-            .any(|axis| self.maxs[axis] < other.mins[axis] - epsilon)
-            || Axis::ALL
-                .into_iter()
-                .any(|axis| self.mins[axis] > other.maxs[axis] + epsilon)
-    }
+            .any(|axis| a.mins()[axis] > b.maxs()[axis] + epsilon)
 }
 
 /// `qv::TriangleArea`.
@@ -440,21 +393,17 @@ mod tests {
     }
 
     #[test]
-    fn boxes_widen_move_grow_and_are_apart() {
-        let unit = Aabb::at(Vec3::ZERO).with(Vec3::new(1.0, 2.0, 4.0));
-        assert_eq!(unit.maxs, Vec3::new(1.0, 2.0, 4.0));
-        assert_eq!(
-            unit.moved(Vec3::new(1.0, 0.0, 0.0)).mins,
-            Vec3::new(1.0, 0.0, 0.0)
-        );
-        let grown = unit.grown(0.25);
-        assert_eq!(grown.mins, Vec3::new(-0.25, -0.5, -1.0));
-        assert_eq!(grown.maxs, Vec3::new(1.25, 2.5, 5.0));
-        let far = Aabb::at(Vec3::new(3.0, 0.0, 0.0));
-        assert!(unit.is_apart_from(far, 0.0));
-        assert!(far.is_apart_from(unit, 0.0));
-        assert!(!unit.is_apart_from(far, 2.5), "within the epsilon");
-        assert!(!unit.is_apart_from(Aabb::at(Vec3::new(1.0, 1.0, 1.0)), 0.0));
+    fn boxes_are_apart_past_the_epsilon() {
+        let unit = Bounds::at(Vec3::ZERO).with(Vec3::new(1.0, 2.0, 4.0));
+        let far = Bounds::at(Vec3::new(3.0, 0.0, 0.0));
+        assert!(boxes_apart(unit, far, 0.0));
+        assert!(boxes_apart(far, unit, 0.0));
+        assert!(!boxes_apart(unit, far, 2.5), "within the epsilon");
+        assert!(!boxes_apart(
+            unit,
+            Bounds::at(Vec3::new(1.0, 1.0, 1.0)),
+            0.0
+        ));
     }
 
     #[test]

@@ -58,7 +58,7 @@ pub(crate) const NO_STYLE: u8 = 255;
 pub(crate) const AXES: usize = 3;
 /// A point or direction, or a colour's red, green and blue, as ericw-tools' `qvec3f` holds
 /// both.
-pub(crate) use qs_units::{Axis, Vec3};
+pub(crate) use qs_units::{Axis, Bounds, Vec3};
 /// A colour as bytes.
 pub(crate) type Rgb = [u8; AXES];
 

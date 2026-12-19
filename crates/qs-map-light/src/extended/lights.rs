@@ -13,7 +13,7 @@ use crate::extended::debug::Shortest;
 use crate::extended::keys::{
     CHANNEL_DEFAULT, DEFAULT_LIGHT, Dict, Dirt, Formula, LightKeys, Source, World,
 };
-use crate::extended::math::{Aabb, normalize_with_length, polygon_centroid, vec_from_mangle};
+use crate::extended::math::{normalize_with_length, polygon_centroid, vec_from_mangle};
 use crate::extended::options::{LightOptions, Switch, VisApprox};
 use crate::extended::parser::Parser;
 use crate::extended::project::Projection;
@@ -24,7 +24,7 @@ use crate::extended::sun::{Random, Sun, SunLight, Suns};
 use crate::extended::surflight::BY_LIGHTS;
 use crate::extended::vis::leaf_at;
 use crate::face::FaceId;
-use crate::{Axis, EntityText, Jitter, LightError, LightWarning, Vec3, to_f32};
+use crate::{Axis, Bounds, EntityText, Jitter, LightError, LightWarning, Vec3, to_f32};
 
 /// `light`: the start of a light entity's classname (LIGHT-10.1).
 const LIGHT_PREFIX: &[u8] = b"light";
@@ -73,7 +73,7 @@ pub(crate) struct Lamp {
     /// With `_project_texture`, its projector (LIGHT-10.11).
     pub(crate) projection: Option<Projection>,
     /// What it can see, when lights are culled by it (LIGHT-10.13).
-    pub(crate) bounds: Option<Aabb>,
+    pub(crate) bounds: Option<Bounds>,
     /// The leaf it is in, when lights are culled by the BSP's visibility (LIGHT-10.14).
     pub(crate) leaf: Option<usize>,
 }
@@ -816,9 +816,9 @@ impl Rays {
         texels: &dyn Texels,
         point: Vec3,
         stack: &mut Stack,
-    ) -> Aabb {
+    ) -> Bounds {
         let rays = self;
-        let mut bounds = Aabb::at(point);
+        let mut bounds = Bounds::at(point);
         let last = f32::from(SIGHT_RAYS.saturating_sub(1));
         for x in 0..SIGHT_RAYS {
             for y in 0..SIGHT_RAYS {
@@ -833,7 +833,7 @@ impl Rays {
                 bounds = bounds.with(point + (dir * reach));
             }
         }
-        bounds.grown(SIGHT_GROWTH)
+        bounds.grown(bounds.size() * SIGHT_GROWTH)
     }
 }
 
@@ -844,9 +844,9 @@ fn subdivide(points: Vec<Vec3>, out: &mut Vec<Vec<Vec3>>) {
     let Some(&first) = points.first() else {
         return;
     };
-    let bounds = points.iter().fold(Aabb::at(first), |b, &p| b.with(p));
+    let bounds = points.iter().fold(Bounds::at(first), |b, &p| b.with(p));
     for axis in Axis::ALL {
-        let (low, high) = (bounds.mins[axis], bounds.maxs[axis]);
+        let (low, high) = (bounds.mins()[axis], bounds.maxs()[axis]);
         let middle = to_f32((f64::from(low) + f64::from(high)) * HALF);
         let cut = SUBDIVIDE * to_f32((f64::from(middle / SUBDIVIDE) + HALF).floor());
         if high - cut < LEAST_CUT || cut - low < LEAST_CUT {

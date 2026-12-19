@@ -11,7 +11,8 @@ use core::fmt;
 
 use super::Mesh;
 use super::obj::Up;
-use super::rig::{Affine, Boned, RigError, Vec3, scaled, single, turn};
+use super::rig::{Affine, Boned, RigError, scaled, single, turn};
+use qs_units::DVec3;
 
 /// What a file's first line starts with: "The first line of an IQE file must be: # Inter-Quake
 /// Export".
@@ -81,7 +82,7 @@ const PM_ROWS: [usize; 3] = [3, 6, 9];
 const PM_SCALE: usize = 12;
 
 /// The three numbers of `values` from `from`, `or` for one not given.
-fn three(values: &[f64], from: usize, or: f64) -> Vec3 {
+fn three(values: &[f64], from: usize, or: f64) -> [f64; 3] {
     let at = |place: usize| values.get(place).copied().unwrap_or(or);
     [
         at(from),
@@ -101,17 +102,17 @@ fn pose_quaternion(values: &[f64]) -> Affine {
     let rotation = turn([x, y, z, w]);
     scaled(
         rotation,
-        three(values, PQ_SCALE, 1.0),
-        three(values, 0, 0.0),
+        DVec3::from_array(three(values, PQ_SCALE, 1.0)),
+        DVec3::from_array(three(values, 0, 0.0)),
     )
 }
 
 /// A `pm` pose: its translation, the rows of its rotation matrix and its scale.
 fn pose_matrix(values: &[f64]) -> Affine {
     scaled(
-        PM_ROWS.map(|row| three(values, row, 0.0)),
-        three(values, PM_SCALE, 1.0),
-        three(values, 0, 0.0),
+        PM_ROWS.map(|row| DVec3::from_array(three(values, row, 0.0))),
+        DVec3::from_array(three(values, PM_SCALE, 1.0)),
+        DVec3::from_array(three(values, 0, 0.0)),
     )
 }
 
@@ -157,7 +158,7 @@ fn words(line: &str) -> Vec<&str> {
 /// interleaved in any order, or not interleaved at all": the Nth of each is the Nth vertex's.
 #[derive(Default)]
 struct File {
-    positions: Vec<Vec3>,
+    positions: Vec<DVec3>,
     texcoords: Vec<[f32; 2]>,
     /// For each `vb` in turn, the joints a vertex is blended to, each with its weight.
     blends: Vec<Vec<(usize, f64)>>,
@@ -321,11 +322,11 @@ pub fn read(text: &str, up: Up) -> Result<Mesh, IqeError> {
             "vp" => {
                 let values = numbers()?;
                 file.positions
-                    .push([at(&values, 0), at(&values, 1), at(&values, 2)]);
+                    .push(DVec3::new(at(&values, 0), at(&values, 1), at(&values, 2)));
             }
             "vt" => {
                 let values = numbers()?;
-                let [u, v, _] = single([at(&values, 0), at(&values, 1), 0.0]);
+                let [u, v, _] = single(DVec3::new(at(&values, 0), at(&values, 1), 0.0));
                 file.texcoords.push([u, v]);
             }
             "vb" => {

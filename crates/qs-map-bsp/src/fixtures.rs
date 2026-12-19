@@ -10,6 +10,7 @@
     reason = "test code: writing to a String cannot fail and the fixtures' numbers are small"
 )]
 
+use qs_units::DVec3;
 use std::fmt::Write as _;
 
 /// How a face's texture axes are written (MAP-4, MAP-5).
@@ -129,35 +130,18 @@ pub(crate) fn room(mins: [i32; 3], maxs: [i32; 3], texture: &str) -> Vec<BrushSp
     .collect()
 }
 
-type Point = [f64; 3];
-
-fn sub(a: Point, b: Point) -> Point {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Point, b: Point) -> Point {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 /// Three points of a face, ordered so qbsp's normal, `(p0 - p1) x (p2 - p1)`, is `outward`.
-fn oriented(mut points: [Point; 3], outward: Point) -> [Point; 3] {
+fn oriented(points: [[f64; 3]; 3], outward: [f64; 3]) -> [DVec3; 3] {
+    let mut points = points.map(DVec3::from_array);
     let [p0, p1, p2] = points;
-    if dot(cross(sub(p0, p1), sub(p2, p1)), outward) < 0.0 {
+    if (p0 - p1).cross(p2 - p1).dot(DVec3::from_array(outward)) < 0.0 {
         points.swap(0, 2);
     }
     points
 }
 
 /// Each face's three points.
-fn faces(shape: &Shape) -> Vec<[Point; 3]> {
+fn faces(shape: &Shape) -> Vec<[DVec3; 3]> {
     match shape {
         Shape::Box { mins, maxs } => {
             let lo = mins.map(f64::from);
@@ -215,7 +199,7 @@ fn brush_text(out: &mut String, brush: &BrushSpec, form: Form) {
     out.push_str("{\n");
     for face in faces(&brush.shape) {
         for p in face {
-            write!(out, "( {} {} {} ) ", p[0], p[1], p[2]).unwrap();
+            write!(out, "( {} {} {} ) ", p.x(), p.y(), p.z()).unwrap();
         }
         match form {
             Form::Standard => writeln!(out, "{} 0 0 0 1 1", brush.texture).unwrap(),

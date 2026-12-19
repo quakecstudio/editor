@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Units as types: an angle in [`Degrees`], a length of time in [`Seconds`] and a vector of three
-//! floats, [`Vec3`]. Each is written to JSON as the bare number or array, so a command's
-//! parameters and results keep their shape.
+//! Units as types: an angle in [`Degrees`], a length of time in [`Seconds`], a vector of three
+//! floats, [`Vec3`], or of three doubles, [`DVec3`], and a box of two corners, [`Bounds`]. Each
+//! is written to JSON as the bare number or array, so a command's parameters and results keep
+//! their shape.
 
 mod bounds;
 mod dvec3;

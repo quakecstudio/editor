@@ -1,6 +1,6 @@
 [package]
 name = "qs-units"
-description = "Units as types: an angle in degrees, a length of time in seconds and a vector of three floats, each written to JSON as the bare number or array"
+description = "Units as types: an angle in degrees, a length of time in seconds, a vector of three floats or doubles and a box of two corners, each written to JSON as the bare number or array"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

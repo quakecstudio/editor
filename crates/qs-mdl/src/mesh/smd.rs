@@ -13,7 +13,8 @@ use core::fmt;
 
 use super::Mesh;
 use super::obj::Up;
-use super::rig::{Affine, Boned, RigError, Vec3, blend, from_angles, scaled, turn};
+use super::rig::{Affine, Boned, RigError, blend, from_angles, scaled, turn};
+use qs_units::DVec3;
 
 /// The name of the one pose of a model with no animation.
 pub const SMD_FRAME: &str = "base";
@@ -34,7 +35,7 @@ const POSE_NUMBERS: usize = 7;
 /// The corners of a triangle.
 const CORNERS: usize = 3;
 /// A scale of one on each axis: an SMD pose has none.
-const NO_SCALE: Vec3 = [1.0, 1.0, 1.0];
+const NO_SCALE: DVec3 = DVec3::splat(1.0);
 
 /// Why an `.smd` file was not read, or is no mesh of poses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +68,7 @@ impl core::error::Error for SmdError {}
 /// A vertex of a triangle.
 #[derive(Clone, Debug, PartialEq)]
 struct Vertex {
-    position: Vec3,
+    position: DVec3,
     texcoord: [f32; 2],
     blends: Vec<(usize, f64)>,
 }
@@ -243,7 +244,7 @@ impl Smd {
                 )]
                 let texcoord = [u as f32, (1.0 - v) as f32];
                 corners.push(Vertex {
-                    position: [x, y, z],
+                    position: DVec3::new(x, y, z),
                     texcoord,
                     blends: blend(&others),
                 });
@@ -291,7 +292,7 @@ impl Smd {
                 *slot = Some(scaled(
                     turn(from_angles([rx, ry, rz])),
                     NO_SCALE,
-                    [px, py, pz],
+                    DVec3::new(px, py, pz),
                 ));
             }
         }

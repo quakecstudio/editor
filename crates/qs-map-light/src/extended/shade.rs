@@ -14,7 +14,7 @@ use crate::extended::bounce::{Emitter, Reach, Stage};
 use crate::extended::dirt::Dirt;
 use crate::extended::keys::{CHANNEL_DEFAULT, Dirt as DirtKey, FULL, Formula, World};
 use crate::extended::lights::{Lamp, Lights, Spot};
-use crate::extended::math::{normalize, normalize_with_length};
+use crate::extended::math::{boxes_apart, normalize, normalize_with_length};
 use crate::extended::options::DebugMode;
 use crate::extended::points::{Patch, Sample};
 use crate::extended::rays::{Asker, LastBlocker, ModelId, Passed, Rays, Stack, Surface};
@@ -393,7 +393,7 @@ impl Shader<'_> {
     /// or it is too dim at the nearest point of the sphere around the face (LIGHT-10.13).
     fn culled(&self, lamp: &Lamp, patch: &Patch) -> bool {
         if let Some(bounds) = lamp.bounds
-            && bounds.is_apart_from(patch.extents.bounds, BOUNDS_EPSILON)
+            && boxes_apart(bounds, patch.extents.bounds, BOUNDS_EPSILON)
             && lamp.keys.light_channel_mask.get() == CHANNEL_DEFAULT
             && lamp.keys.shadow_channel_mask.get() == CHANNEL_DEFAULT
         {

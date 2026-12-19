@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 
 use super::Mesh;
 use super::obj::Up;
-use super::rig::{Affine, Boned, Mat3, RigError, Vec3, blend, from_angles, scaled, turn};
+use super::rig::{Affine, Boned, Mat3, RigError, blend, from_angles, scaled, turn};
+use qs_units::DVec3;
 
 /// The name of the one pose of a model with no animation.
 pub const FBX_FRAME: &str = "base";
@@ -44,8 +45,8 @@ pub const FBX_MAX_FRAMES: usize = 4096;
 /// Half a turn in degrees.
 const HALF_TURN: f64 = 180.0;
 /// No move, no turn, and a scale of one.
-const NONE: Vec3 = [0.0, 0.0, 0.0];
-const ONE: Vec3 = [1.0, 1.0, 1.0];
+const NONE: [f64; 3] = [0.0, 0.0, 0.0];
+const ONE: [f64; 3] = [1.0, 1.0, 1.0];
 
 /// Why an `.fbx` file was not read, or is no mesh of poses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,7 +273,7 @@ impl<'a> Tokens<'a> {
 
     /// The three numbers of a property of three, after its name: its two types and its flags
     /// are passed over, and what is no number ends them. `None` at the end of the file.
-    fn triple(&mut self, into: &mut Vec3) -> Option<()> {
+    fn triple(&mut self, into: &mut [f64; 3]) -> Option<()> {
         for _ in 0..P_BEFORE_VALUES {
             self.token()?;
         }
@@ -315,13 +316,13 @@ struct Model {
     joint: usize,
     kind: ModelKind,
     parent: Option<u64>,
-    geometric_translation: Vec3,
-    geometric_rotation: Vec3,
-    geometric_scaling: Vec3,
-    pre_rotation: Vec3,
-    translation: Vec3,
-    rotation: Vec3,
-    scaling: Vec3,
+    geometric_translation: [f64; 3],
+    geometric_rotation: [f64; 3],
+    geometric_scaling: [f64; 3],
+    pre_rotation: [f64; 3],
+    translation: [f64; 3],
+    rotation: [f64; 3],
+    scaling: [f64; 3],
 }
 
 /// A skin's cluster: the vertices of a geometry that follow one limb, each with a weight.
@@ -353,7 +354,7 @@ enum Channel {
 struct Xform {
     model: Option<u64>,
     channel: Option<Channel>,
-    value: Vec3,
+    value: [f64; 3],
     curves: [Option<u64>; 3],
 }
 
@@ -427,7 +428,7 @@ fn index(value: f64) -> Option<usize> {
 }
 
 /// The matrix of a turn by `degrees` about x, then y, then z: `Quat::fromdegrees`.
-fn turned(degrees: Vec3) -> Mat3 {
+fn turned(degrees: [f64; 3]) -> Mat3 {
     turn(from_angles(
         degrees.map(|angle| angle * core::f64::consts::PI / HALF_TURN),
     ))
@@ -437,7 +438,7 @@ fn turned(degrees: Vec3) -> Mat3 {
 fn turning(matrix: Mat3) -> Affine {
     Affine {
         matrix,
-        moved: NONE,
+        moved: DVec3::ZERO,
     }
 }
 
@@ -448,8 +449,12 @@ fn matrix(values: &[f64]) -> Option<Affine> {
         return None;
     };
     Some(Affine {
-        matrix: [[a, d, g], [b, e, h], [c, f, i]],
-        moved: [x, y, z],
+        matrix: [
+            DVec3::new(a, d, g),
+            DVec3::new(b, e, h),
+            DVec3::new(c, f, i),
+        ],
+        moved: DVec3::new(x, y, z),
     })
 }
 
@@ -1154,7 +1159,7 @@ impl Scene {
                 let place = *welded.entry(key).or_insert(next);
                 if place == next {
                     let at = verts.get(*vertex).copied().unwrap_or(NONE);
-                    positions.push(placed.apply(at));
+                    positions.push(placed.apply(DVec3::from_array(at)));
                     texcoords.extend(coordinate);
                     let mut own = blend(weights.get(*vertex).map_or(&[], Vec::as_slice));
                     if let (true, Some(joint)) = (own.is_empty(), follows) {
@@ -1202,11 +1207,15 @@ impl Scene {
 impl Model {
     /// The model's pose of a translation, a rotation and a scaling: its scale, its turn
     /// after its pre-rotation's, and its move.
-    fn pose(&self, translation: Vec3, rotation: Vec3, scaling: Vec3) -> Affine {
+    fn pose(&self, translation: [f64; 3], rotation: [f64; 3], scaling: [f64; 3]) -> Affine {
         let matrix = turning(turned(self.pre_rotation))
             .after(&turning(turned(rotation)))
             .matrix;
-        scaled(matrix, scaling, translation)
+        scaled(
+            matrix,
+            DVec3::from_array(scaling),
+            DVec3::from_array(translation),
+        )
     }
 
     /// Where a geometry that belongs to the model stands in the model's space: scaled,
@@ -1214,8 +1223,8 @@ impl Model {
     fn geometric(&self) -> Affine {
         scaled(
             turned(self.geometric_rotation),
-            self.geometric_scaling,
-            self.geometric_translation,
+            DVec3::from_array(self.geometric_scaling),
+            DVec3::from_array(self.geometric_translation),
         )
     }
 }

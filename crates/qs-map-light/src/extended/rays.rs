@@ -13,8 +13,7 @@
 //! grazes the edge of a triangle may be answered differently (LIGHT-11.9).
 
 use crate::extended::keys::CHANNEL_DEFAULT;
-use crate::extended::math::Aabb;
-use crate::{AXES, Axis, Vec3};
+use crate::{AXES, Axis, Bounds, Vec3};
 
 /// The most triangles a leaf of the tree holds.
 const LEAF_TRIANGLES: usize = 4;
@@ -143,6 +142,14 @@ struct Triangle {
 }
 
 impl Triangle {
+    /// `bounds` widened to hold the triangle.
+    fn widening(&self, bounds: Bounds) -> Bounds {
+        bounds
+            .with(self.v0)
+            .with(self.v0 - self.e1)
+            .with(self.v0 + self.e2)
+    }
+
     /// Where along the ray from `origin` along `dir` it is hit, past 0 and at most `far`: the
     /// Moller-Trumbore test, a hit on an edge counting (LIGHT-11.9).
     #[inline(always)]
@@ -247,101 +254,16 @@ const NEARLY_IN_PLANE: f32 = 1e-6;
 /// How near two hits are for them to be of one surface.
 const SAME_DISTANCE: f32 = 0.01;
 
-#[derive(Clone, Copy)]
-struct Bounds {
-    min: Vec3,
-    max: Vec3,
-}
+/// The box that holds nothing: where a box that is widened to each point starts.
+const EMPTY_BOX: Bounds = Bounds::new(Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
 
-impl Bounds {
-    const EMPTY: Self = Self {
-        min: Vec3::splat(f32::INFINITY),
-        max: Vec3::splat(f32::NEG_INFINITY),
-    };
-
-    fn with(self, point: Vec3) -> Self {
-        Self {
-            min: self.min.min(point),
-            max: self.max.max(point),
-        }
+/// A box's surface, halved; nothing for a box that holds nothing.
+fn half_surface(bounds: Bounds) -> f32 {
+    let size = bounds.size();
+    if size.get().iter().any(|c| *c < 0.0) {
+        return 0.0;
     }
-
-    /// The box widened to hold `triangle`.
-    fn with_triangle(self, triangle: &Triangle) -> Self {
-        self.with(triangle.v0)
-            .with(triangle.v0 - triangle.e1)
-            .with(triangle.v0 + triangle.e2)
-    }
-
-    /// The box's surface, halved; nothing for a box that holds nothing.
-    fn half_surface(self) -> f32 {
-        let size = self.max - self.min;
-        if size.get().iter().any(|c| *c < 0.0) {
-            return 0.0;
-        }
-        size.x() * size.y() + size.y() * size.z() + size.z() * size.x()
-    }
-
-    /// Where to part `pending`, whose middles this box holds: the axis and the coordinate
-    /// that leave the least surface, each side's box weighed by its triangles, of the
-    /// [`SPLIT_BINS`] even cuts of each axis; none when no cut parts them.
-    fn best_split(self, pending: &[(Vec3, Triangle)]) -> Option<(Axis, f32)> {
-        let mut best: Option<(f32, Axis, f32)> = None;
-        for axis in Axis::ALL {
-            let (low, high) = (self.min[axis], self.max[axis]);
-            let width = (high - low) / f32::from(SPLIT_BINS);
-            if width <= 0.0 {
-                continue;
-            }
-            let mut bins = [(Self::EMPTY, 0_u32); SPLIT_BINS as usize];
-            for (middle, triangle) in pending {
-                let along = middle[axis];
-                let bin = bin_of((along - low) / width);
-                if let Some((bounds, count)) = bins.get_mut(bin) {
-                    *bounds = bounds.with_triangle(triangle);
-                    *count = count.saturating_add(1);
-                }
-            }
-            // The boxes and counts of the bins after each cut, then those before it.
-            let mut after = [(Self::EMPTY, 0_u32); SPLIT_BINS as usize];
-            let mut running = (Self::EMPTY, 0_u32);
-            for (slot, (bounds, count)) in after.iter_mut().zip(&bins).rev() {
-                running = (running.0.union(*bounds), running.1.saturating_add(*count));
-                *slot = running;
-            }
-            let mut before = (Self::EMPTY, 0_u32);
-            for (cut, ((bounds, count), rest)) in bins.iter().zip(after.iter().skip(1)).enumerate()
-            {
-                before = (before.0.union(*bounds), before.1.saturating_add(*count));
-                if before.1 == 0 || rest.1 == 0 {
-                    continue;
-                }
-                let cost = before.0.half_surface() * count_of(before.1)
-                    + rest.0.half_surface() * count_of(rest.1);
-                if best.is_none_or(|(least, ..)| cost < least) {
-                    let cuts = u8::try_from(cut.saturating_add(1)).unwrap_or(SPLIT_BINS);
-                    best = Some((cost, axis, low + width * f32::from(cuts)));
-                }
-            }
-        }
-        best.map(|(_, axis, coordinate)| (axis, coordinate))
-    }
-
-    /// The box that holds both.
-    fn union(self, other: Self) -> Self {
-        Self {
-            min: Vec3::new(
-                self.min.x().min(other.min.x()),
-                self.min.y().min(other.min.y()),
-                self.min.z().min(other.min.z()),
-            ),
-            max: Vec3::new(
-                self.max.x().max(other.max.x()),
-                self.max.y().max(other.max.y()),
-                self.max.z().max(other.max.z()),
-            ),
-        }
-    }
+    size.x() * size.y() + size.y() * size.z() + size.z() * size.x()
 }
 
 /// The boxes a node of the tree holds.
@@ -380,7 +302,7 @@ impl Node {
     fn put(&mut self, slot: usize, bounds: Bounds, child: Child) {
         let sides = self.low.iter_mut().zip(&mut self.high);
         for ((low, high), (min, max)) in
-            sides.zip(bounds.min.get().into_iter().zip(bounds.max.get()))
+            sides.zip(bounds.mins().get().into_iter().zip(bounds.maxs().get()))
         {
             if let (Some(low), Some(high)) = (low.get_mut(slot), high.get_mut(slot)) {
                 *low = min;
@@ -453,10 +375,55 @@ struct Group {
 
 impl Group {
     fn of(pending: Vec<(Vec3, Triangle)>) -> Self {
-        let bounds = pending.iter().fold(Bounds::EMPTY, |bounds, (_, triangle)| {
-            bounds.with_triangle(triangle)
-        });
+        let bounds = pending
+            .iter()
+            .fold(EMPTY_BOX, |bounds, (_, triangle)| triangle.widening(bounds));
         Self { bounds, pending }
+    }
+
+    /// Where to part `pending`, whose middles the box `middles` holds: the axis and the coordinate
+    /// that leave the least surface, each side's box weighed by its triangles, of the
+    /// [`SPLIT_BINS`] even cuts of each axis; none when no cut parts them.
+    fn best_split(middles: Bounds, pending: &[(Vec3, Triangle)]) -> Option<(Axis, f32)> {
+        let mut best: Option<(f32, Axis, f32)> = None;
+        for axis in Axis::ALL {
+            let (low, high) = (middles.mins()[axis], middles.maxs()[axis]);
+            let width = (high - low) / f32::from(SPLIT_BINS);
+            if width <= 0.0 {
+                continue;
+            }
+            let mut bins = [(EMPTY_BOX, 0_u32); SPLIT_BINS as usize];
+            for (middle, triangle) in pending {
+                let along = middle[axis];
+                let bin = bin_of((along - low) / width);
+                if let Some((bounds, count)) = bins.get_mut(bin) {
+                    *bounds = triangle.widening(*bounds);
+                    *count = count.saturating_add(1);
+                }
+            }
+            // The boxes and counts of the bins after each cut, then those before it.
+            let mut after = [(EMPTY_BOX, 0_u32); SPLIT_BINS as usize];
+            let mut running = (EMPTY_BOX, 0_u32);
+            for (slot, (bounds, count)) in after.iter_mut().zip(&bins).rev() {
+                running = (running.0.joined(*bounds), running.1.saturating_add(*count));
+                *slot = running;
+            }
+            let mut before = (EMPTY_BOX, 0_u32);
+            for (cut, ((bounds, count), rest)) in bins.iter().zip(after.iter().skip(1)).enumerate()
+            {
+                before = (before.0.joined(*bounds), before.1.saturating_add(*count));
+                if before.1 == 0 || rest.1 == 0 {
+                    continue;
+                }
+                let cost = half_surface(before.0) * count_of(before.1)
+                    + half_surface(rest.0) * count_of(rest.1);
+                if best.is_none_or(|(least, ..)| cost < least) {
+                    let cuts = u8::try_from(cut.saturating_add(1)).unwrap_or(SPLIT_BINS);
+                    best = Some((cost, axis, low + width * f32::from(cuts)));
+                }
+            }
+        }
+        best.map(|(_, axis, coordinate)| (axis, coordinate))
     }
 
     /// The group in two, parted where the halves' boxes, each weighed by its triangles, have
@@ -469,8 +436,8 @@ impl Group {
         let middles = self
             .pending
             .iter()
-            .fold(Bounds::EMPTY, |bounds, (middle, _)| bounds.with(*middle));
-        let Some((axis, at_coordinate)) = middles.best_split(&self.pending) else {
+            .fold(EMPTY_BOX, |bounds, (middle, _)| bounds.with(*middle));
+        let Some((axis, at_coordinate)) = Self::best_split(middles, &self.pending) else {
             return Err(self);
         };
         let coordinate = |middle: &Vec3| middle[axis];
@@ -551,7 +518,13 @@ impl Rays {
 
     /// Whether a ray along the unit `dir` from some point of `bounds` may reach sky within
     /// `far`; when not, [`Rays::sees_sky`] finds none for any of them.
-    pub(crate) fn may_see_sky(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
+    pub(crate) fn may_see_sky(
+        &self,
+        bounds: Bounds,
+        dir: Vec3,
+        far: f32,
+        stack: &mut Stack,
+    ) -> bool {
         self.sky.is_swept_into(bounds, dir, far, stack)
     }
 
@@ -870,7 +843,7 @@ impl Tree {
                 .iter()
                 .enumerate()
                 .max_by(|a, b| {
-                    let (a, b) = (a.1.bounds.half_surface(), b.1.bounds.half_surface());
+                    let (a, b) = (half_surface(a.1.bounds), half_surface(b.1.bounds));
                     a.total_cmp(&b)
                 })
                 .map(|(index, _)| index);
@@ -977,9 +950,9 @@ impl Tree {
     /// when none is, no ray along `dir` from a point of `bounds` meets a triangle of the
     /// tree. The box of the samples is taken as a point at its middle, and each of the
     /// tree's boxes as wider by half of it.
-    fn is_swept_into(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
-        let middle = (bounds.mins + bounds.maxs) * HALF;
-        let half = (bounds.maxs - middle).map(|c| c + SWEPT_MARGIN);
+    fn is_swept_into(&self, bounds: Bounds, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
+        let middle = (bounds.mins() + bounds.maxs()) * HALF;
+        let half = (bounds.maxs() - middle).map(|c| c + SWEPT_MARGIN);
         let inverse = dir.map(|c| 1.0 / c);
         stack.clear();
         if !self.nodes.is_empty() {
@@ -1308,7 +1281,7 @@ mod tests {
         let rays = Rays::new(square(100.0, caster(Surface::Sky)));
         let mut stack = Vec::new();
         let mut may = |mins: Vec3, maxs: Vec3, dir: Vec3, far: f32| {
-            let bounds = Aabb::at(mins).with(maxs);
+            let bounds = Bounds::at(mins).with(maxs);
             rays.may_see_sky(bounds, normalize(dir), far, &mut stack)
         };
         assert!(may(
@@ -1375,7 +1348,7 @@ mod tests {
                     &mut stack,
                 )
                 .is_some();
-            let bounds = Aabb::at(Vec3::from(from));
+            let bounds = Bounds::at(Vec3::from(from));
             assert!(
                 !seen || rays.may_see_sky(bounds, slant, 200.0, &mut stack),
                 "{x}"
@@ -1383,7 +1356,7 @@ mod tests {
         }
         // With no sky at all there is none to reach.
         let none = Rays::new(square(100.0, caster(Surface::Solid)));
-        assert!(!none.may_see_sky(Aabb::at(Vec3::new(4.0, 4.0, 0.0)), UP, 200.0, &mut stack));
+        assert!(!none.may_see_sky(Bounds::at(Vec3::new(4.0, 4.0, 0.0)), UP, 200.0, &mut stack));
     }
 
     // spec LIGHT-11.3: the first thing a ray reaches is the nearest that stops it, sky or
