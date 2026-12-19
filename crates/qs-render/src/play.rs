@@ -29,6 +29,7 @@ use qs_client::{
     EntitySlot, Fade, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE,
     PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
+use qs_units::{Axis, Vec3};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
@@ -52,7 +53,6 @@ use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
 use crate::surfaces::Overbright;
-use crate::vector::{dot, sub};
 use crate::{AXES, CHANNEL_MAX};
 
 /// The bar's width, which the bar is centred by on a wider screen: `(vid.width - 320)>>1`
@@ -929,7 +929,7 @@ impl Play {
         // REND-4.11), QuakeSpasm's (REND-13.20, REND-13.21) or uHexen2's RGBA build's (H2-28.6),
         // found at the model's middle, "`adjust_origin[2] += (e->model->mins[2] +
         // e->model->maxs[2]) / 2;`", or at the view model's origin.
-        let light = |drawn: &Model, origin: [f32; 3], kind| match look {
+        let light = |drawn: &Model, origin: Vec3, kind| match look {
             Look::GlQuake => AliasLight::Ambient(entity_light(
                 qs_client::light_point(bsp, &scale, origin),
                 kind,
@@ -942,11 +942,10 @@ impl Play {
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
             Look::Hexen2 => {
-                let [x, y, z] = origin;
-                let point = match kind {
-                    AliasKind::ViewModel => origin,
-                    AliasKind::Player | AliasKind::Other => [x, y, z + drawn.middle()],
-                };
+                let mut point = origin;
+                if kind != AliasKind::ViewModel {
+                    point[Axis::Z] += drawn.middle();
+                }
                 let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, point);
                 AliasLight::uhexen2(color, kind, origin, &scene.lights)
             }
@@ -1128,8 +1127,8 @@ impl Play {
             let mut ordered: Vec<_> = sprite_list.iter().collect();
             // Quake's sprites first, in their order; then Hexen II's, the farthest first.
             let far = |(.., s, looks): &&(_, _, SpriteEntity, Option<Looks>)| {
-                let away = sub(s.origin, eye.origin);
-                looks.map(|_| -dot(away, away))
+                let away = s.origin - eye.origin;
+                looks.map(|_| -away.dot(away))
             };
             ordered.sort_by(|a, b| match (far(a), far(b)) {
                 (Some(a), Some(b)) => a.total_cmp(&b),
@@ -1174,7 +1173,7 @@ impl Play {
             // dynamic lights, uncapped, unless its draw flags give one.
             let found = || match look {
                 Look::GlQuake if looks.is_some() => AliasLight::Absolute(entity_light(
-                    qs_client::light_point(bsp, &scale, origin),
+                    qs_client::light_point(bsp, &scale, refdef.weapon.origin),
                     AliasKind::ViewModel,
                     origin,
                     &scene.lights,

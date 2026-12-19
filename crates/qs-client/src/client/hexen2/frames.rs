@@ -13,6 +13,7 @@ use qs_sim::protocol::THIRD_SHIFT;
 use qs_sim::protocol::hexen2::{
     MAX_CLIENT_STATES, MAX_FRAMES, U_CLEAR_ENT, U_COLORMAP, U_EFFECTS, U_MOREBITS2, U_SCALE, U_SKIN,
 };
+use qs_units::{Axis, Vec3};
 
 use super::super::{
     BYTE_BITS, CLIENT_SIGNONS, Client, ParseError, SYNC_RANGE, U_ANGLE1, U_ANGLE2, U_ANGLE3,
@@ -28,7 +29,7 @@ use crate::view::AXES;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct EntityState {
     index: i32,
-    origin: [f32; AXES],
+    origin: Vec3,
     angles: [f32; AXES],
     modelindex: i32,
     frame: i32,
@@ -198,11 +199,11 @@ impl Reader<'_> {
             abslight: r.byte_u8(),
             colorshade: 0,
         };
-        for i in 0..AXES {
+        for (i, axis) in Axis::ALL.into_iter().enumerate() {
             let origin = r.coord();
             let angle = r.angle();
-            if let (Some(o), Some(a)) = (baseline.origin.get_mut(i), baseline.angles.get_mut(i)) {
-                *o = origin;
+            baseline.origin[axis] = origin;
+            if let Some(a) = baseline.angles.get_mut(i) {
                 *a = angle;
             }
         }
@@ -357,27 +358,23 @@ impl Client {
         };
         ent.msg_origins[1] = ent.msg_origins[0];
         ent.msg_angles[1] = ent.msg_angles[0];
-        for (i, (origin_bit, angle_bit)) in [
-            (U_ORIGIN1, U_ANGLE1),
-            (U_ORIGIN2, U_ANGLE2),
-            (U_ORIGIN3, U_ANGLE3),
+        for (i, (axis, origin_bit, angle_bit)) in [
+            (Axis::X, U_ORIGIN1, U_ANGLE1),
+            (Axis::Y, U_ORIGIN2, U_ANGLE2),
+            (Axis::Z, U_ORIGIN3, U_ANGLE3),
         ]
         .into_iter()
         .enumerate()
         {
-            let (Some(origin), Some(angle)) =
-                (ent.msg_origins[0].get_mut(i), ent.msg_angles[0].get_mut(i))
-            else {
+            let Some(angle) = ent.msg_angles[0].get_mut(i) else {
                 continue;
             };
-            *origin = if bits & origin_bit != 0 {
+            ent.msg_origins[0][axis] = if bits & origin_bit != 0 {
                 let o = r.coord();
-                if let Some(k) = kept.origin.get_mut(i) {
-                    *k = o;
-                }
+                kept.origin[axis] = o;
                 o
             } else {
-                reference.origin.get(i).copied().unwrap_or_default()
+                reference.origin[axis]
             };
             *angle = if bits & angle_bit != 0 {
                 let a = r.angle();

@@ -100,8 +100,8 @@ check does not follow to fire its target once seen.
   are `map.build_room` and `map.build_passage`, in `qs-map-edit`; the shapes are compiled and
   walked in `crates/qs-tests/tests/it/room_kit.rs`.
 
-- **Layer:** L4 bridges, on `qs-map`, `qs-bsp` and `qs-sim` (the engine's hulls and skill
-  inhibition).
+- **Layer:** L4 bridges, on `qs-map`, `qs-bsp`, `qs-sim` (the engine's hulls and skill
+  inhibition) and `qs-units` (the `Vec3` of each place and move).
 - **Spec sections:** [BOT-2](../../docs/spec/bots.md) (the graph of places a player reaches).
   The generator itself implements no spec section: it is a design of this project.
 

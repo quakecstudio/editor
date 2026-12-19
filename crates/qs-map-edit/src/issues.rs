@@ -651,7 +651,7 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
             .filter_map(|name| {
                 let class = classes.iter().find(|class| class.name == name)?;
                 let [min, max] = class.size?;
-                Some((name, [min.map(f64::from), max.map(f64::from)]))
+                Some((name, [min.get().map(f64::from), max.get().map(f64::from)]))
             })
             .collect();
         let document = context.map_store().map_mut()?;

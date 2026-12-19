@@ -7,6 +7,7 @@ use qc_builtins::mock::EngineProfile;
 use qc_progs::Progs;
 use qc_types::Slot;
 use qc_vm::convert::float_to_int;
+use qs_units::Vec3;
 
 use super::{Running, ledge, player_progs, running_from};
 use crate::{ClientId, LoadOptions, MaxPlayers, QcValue, SaveError, SlotKind, UserCmd};
@@ -800,7 +801,7 @@ fn a_host_bot_moves_by_the_hosts_command() {
     assert!(after[0] > before[0] + 10.0, "{before:?} to {after:?}");
     let bodies = run.world.bodies(&progs);
     let body = bodies.iter().find(|b| b.number == bot.edict()).unwrap();
-    assert_eq!(body.origin, after);
+    assert_eq!(body.origin, Vec3::from(after));
     assert_eq!(body.health, 100.0);
     assert_eq!(body.motion, crate::Motion::DECLARED);
     assert_eq!(bodies.first().unwrap().number, 0, "the world first");

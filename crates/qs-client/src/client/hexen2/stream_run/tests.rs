@@ -10,6 +10,7 @@
 )]
 
 use qs_sim::{Message, Overflow};
+use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::MAX_STREAM_ENTITIES;
@@ -150,10 +151,10 @@ fn hexen2_stream_draws_its_beam() {
     );
     let chain = drawn(&c, "models/stchain.mdl");
     assert_eq!(chain.len(), 4);
-    let origins: Vec<f32> = chain.iter().map(|e| e.origin[0]).collect();
+    let origins: Vec<f32> = chain.iter().map(|e| e.origin.x()).collect();
     // VectorNormalizeFast's unit is a little short of 1.
-    let (unit, _) = normalize_fast([100.0, 0.0, 0.0]);
-    assert_eq!(origins[..2], [0.0, unit[0] * 30.0]);
+    let (unit, _) = normalize_fast(Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!(origins[..2], [0.0, unit.x() * 30.0]);
     assert!(
         chain
             .iter()
@@ -211,17 +212,17 @@ fn hexen2_lightning_fades_after_its_end() {
 fn hexen2_attached_stream_follows_its_entity() {
     let mut c = connected(&mut All);
     c.entities.resize_with(2, Entity::new);
-    c.entities[1].origin = [5.0, 0.0, 0.0];
+    c.entities[1].origin = Vec3::new(5.0, 0.0, 0.0);
     tick(
         &mut c,
         0.0,
         0.0,
         stream(CHAIN, (1, ATTACHED, 20), [6.0, 0.0, 0.0], [100.0, 0.0, 0.0]),
     );
-    c.entities[1].origin = [50.0, 0.0, 0.0];
+    c.entities[1].origin = Vec3::new(50.0, 0.0, 0.0);
     tick(&mut c, 0.0, 0.0, |_| {});
     let chain = drawn(&c, "models/stchain.mdl");
-    assert_eq!(chain[0].origin, [51.0, 0.0, 0.0]);
+    assert_eq!(chain[0].origin, Vec3::new(51.0, 0.0, 0.0));
 }
 
 // spec H2-21.7: the first sunstaff draws its second beam beside each entity, then its trail
@@ -245,7 +246,7 @@ fn hexen2_sunstaff_draws_beams_trail_and_ends() {
     let end = drawn(&c, "models/stsunsf3.mdl");
     assert_eq!(
         (end[0].origin, end[0].looks.unwrap().scale),
-        ([40.0, 0.0, 0.0], 80)
+        (Vec3::new(40.0, 0.0, 0.0), 80)
     );
     assert_eq!(
         drawn(&c, "models/stsunsf4.mdl")[0].looks.unwrap().scale,
@@ -272,8 +273,11 @@ fn hexen2_ice_chunks_start_along_the_beam() {
         stream(ICECHUNKS, (1, 0, 40), [0.0; 3], [100.0, 0.0, 0.0]),
     );
     tick(&mut c, 0.25, 0.25, |_| {});
-    let (unit, _) = normalize_fast([100.0, 0.0, 0.0]);
-    assert_eq!(drawn(&c, "models/stice.mdl")[0].origin[0], unit[0] * 10.0);
+    let (unit, _) = normalize_fast(Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!(
+        drawn(&c, "models/stice.mdl")[0].origin[Axis::X],
+        unit.x() * 10.0
+    );
 }
 
 // spec H2-21.7: the streams draw at most 128 entities a frame

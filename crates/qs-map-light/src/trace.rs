@@ -81,7 +81,7 @@ impl Tree {
                 };
                 Tnode {
                     axis,
-                    normal: plane.map_or([0.0; crate::AXES], |p| p.normal),
+                    normal: plane.map_or(Vec3::ZERO, |p| Vec3::from(p.normal)),
                     dist: plane.map_or(0.0, |p| p.dist),
                     children: node.children.map(child),
                 }
@@ -151,13 +151,7 @@ impl Tree {
                 node: index,
                 side,
             });
-            back = [0, 1, 2].map(|i| {
-                let (a, z) = (
-                    front.get(i).copied().unwrap_or_default(),
-                    back.get(i).copied().unwrap_or_default(),
-                );
-                a + t * (z - a)
-            });
+            back = front + (back - front) * t;
             child = node.children.get(side).copied().unwrap_or(behind);
         }
     }
@@ -168,11 +162,8 @@ impl Tree {
         if !self.test_line(from, to) {
             return None;
         }
-        let mut t = 0.0_f32;
-        for (a, b) in from.iter().zip(&to) {
-            let d = b - a;
-            t += d * d;
-        }
+        let d = to - from;
+        let mut t = d.dot(d);
         if t == 0.0 {
             t = 1.0;
         }
@@ -183,13 +174,13 @@ impl Tree {
 impl Tnode {
     /// How far `point` is in front of the node's plane, an axial plane by its axis alone.
     fn side(&self, point: Vec3) -> f32 {
-        let [x, y, z] = point;
+        let [x, y, z] = point.get();
         match self.axis {
             Axis::X => x - self.dist,
             Axis::Y => y - self.dist,
             Axis::Z => z - self.dist,
             Axis::Any => {
-                let [a, b, c] = self.normal;
+                let [a, b, c] = self.normal.get();
                 (x * a + y * b + z * c) - self.dist
             }
         }
@@ -206,7 +197,7 @@ impl Tree {
             .enumerate()
             .map(|(i, &dist)| Tnode {
                 axis: Axis::X,
-                normal: [1.0, 0.0, 0.0],
+                normal: Vec3::new(1.0, 0.0, 0.0),
                 dist,
                 children: [
                     if i.saturating_add(1) < dists.len() {

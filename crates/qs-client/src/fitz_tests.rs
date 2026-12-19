@@ -9,6 +9,7 @@
 
 use qs_sim::protocol::{EntAlpha, EntScale, Protocol, ProtocolFlags, ProtocolVersion};
 use qs_sim::{Message, Overflow};
+use qs_units::Vec3;
 
 use crate::client::finished_blend;
 use crate::{
@@ -44,7 +45,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
-                bounds: ([0.0; 3], [0.0; 3]),
+                bounds: (Vec3::ZERO, Vec3::ZERO),
             }),
             _ => None,
         }
@@ -198,7 +199,10 @@ fn the_serverinfo_sets_the_protocol() {
         client
             .frame(0.0, &[packet], &mut TestModels, &mut NoRandom)
             .unwrap();
-        assert_eq!(client.entities()[THING].baseline.origin, [8.0, 0.0, 0.0]);
+        assert_eq!(
+            client.entities()[THING].baseline.origin,
+            Vec3::new(8.0, 0.0, 0.0)
+        );
     }
     let mut m = msg(Protocol::NETQUAKE);
     m.write_byte(11);
@@ -300,7 +304,7 @@ fn second_baselines_and_statics() {
     assert_eq!((fixed.model, fixed.frame), (3, 1));
     assert_eq!(fixed.alpha, EntAlpha::from_byte(200));
     assert_eq!(fixed.scale, EntScale::DEFAULT);
-    assert_eq!(fixed.origin, [4.0; 3]);
+    assert_eq!(fixed.origin, Vec3::new(4.0, 4.0, 4.0));
     // A large model past the client's models is refused.
     let mut m = msg(p);
     m.write_byte(42);
@@ -487,5 +491,8 @@ fn svc_version_keeps_the_flags() {
     version.write_byte(4);
     version.write_long(666);
     let client = connected(p, &[version.take(), thing_baseline(p)]).unwrap();
-    assert_eq!(client.entities()[THING].baseline.origin, [8.0, 0.0, 0.0]);
+    assert_eq!(
+        client.entities()[THING].baseline.origin,
+        Vec3::new(8.0, 0.0, 0.0)
+    );
 }

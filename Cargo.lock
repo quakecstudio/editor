@@ -3496,6 +3496,7 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -3740,6 +3741,7 @@ dependencies = [
  "qs-map-bsp",
  "qs-map-gen",
  "qs-sim",
+ "qs-units",
 ]
 
 [[package]]
@@ -3795,6 +3797,7 @@ dependencies = [
  "qs-mdl",
  "qs-sim",
  "qs-sound",
+ "qs-units",
  "qs-vfs",
 ]
 
@@ -3893,6 +3896,7 @@ dependencies = [
  "qs-render",
  "qs-sim",
  "qs-sound",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "raw-window-handle",
@@ -3953,6 +3957,7 @@ version = "2026.12.1"
 dependencies = [
  "proptest",
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -3962,6 +3967,7 @@ dependencies = [
  "proptest",
  "qs-bsp",
  "qs-map",
+ "qs-units",
  "qs-wad",
  "rayon",
 ]
@@ -3978,6 +3984,7 @@ dependencies = [
  "qs-map-bsp",
  "qs-map-gen",
  "qs-map-vis",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "schemars",
@@ -3994,6 +4001,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-sim",
+ "qs-units",
  "schemars",
  "serde",
 ]
@@ -4005,6 +4013,7 @@ dependencies = [
  "qs-bsp",
  "qs-map",
  "qs-map-bsp",
+ "qs-units",
  "qs-wad",
  "serde_json",
  "sha2",
@@ -4017,7 +4026,10 @@ dependencies = [
  "proptest",
  "qs-bsp",
  "qs-map-bsp",
+ "qs-units",
  "qs-wad",
+ "schemars",
+ "serde",
  "sha2",
  "tracing",
 ]
@@ -4045,6 +4057,7 @@ dependencies = [
  "proptest",
  "qc-progs",
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -4137,6 +4150,7 @@ dependencies = [
  "qc-builtins",
  "qc-edict",
  "qc-vm",
+ "qs-units",
  "qs-wav",
  "rustysynth",
  "symphonia",
@@ -4188,6 +4202,7 @@ dependencies = [
  "qs-render",
  "qs-sim",
  "qs-templates",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "qs-workbench",
@@ -4384,6 +4399,7 @@ dependencies = [
  "qs-settings",
  "qs-sim",
  "qs-templates",
+ "qs-units",
  "qs-update",
  "qs-vfs",
  "qs-wad",
@@ -6534,6 +6550,7 @@ dependencies = [
  "qs-settings",
  "qs-sim",
  "qs-templates",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "qs-workbench",

@@ -6,6 +6,7 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::Vec3;
 
 use super::{BoxSize, Solids};
 use crate::Placement;
@@ -39,8 +40,8 @@ const OGRE: BoxSize = BoxSize::new([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
 #[test]
 fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
-    let box_of = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
-    let raised = BoxSize::of_class(box_of, Some([0.0, 0.0, 27.0]), Placement::Live);
+    let box_of = [Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)];
+    let raised = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, 27.0)), Placement::Live);
     assert_eq!(
         raised.at([0.0, 0.0, 0.0]),
         [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]
@@ -52,7 +53,8 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
     );
     // A move along every axis moves both corners by it.
     assert_eq!(
-        BoxSize::of_class(box_of, Some([2.0, -3.0, 0.0]), Placement::Live).at([0.0, 0.0, 0.0]),
+        BoxSize::of_class(box_of, Some(Vec3::new(2.0, -3.0, 0.0)), Placement::Live)
+            .at([0.0, 0.0, 0.0]),
         [[-6.0, -11.0, -8.0], [10.0, 5.0, 8.0]]
     );
     let unmoved = BoxSize::of_class(box_of, None, Placement::Live);
@@ -60,7 +62,7 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
         .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])
         .unwrap();
     assert_eq!(found.free, Some([0.0, 0.0, 8.0]));
-    let lowered = BoxSize::of_class(box_of, Some([0.0, 0.0, -27.0]), Placement::Live);
+    let lowered = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, -27.0)), Placement::Live);
     assert_eq!(
         floor.in_solid("x", lowered, [0.0, 0.0, 30.0]).unwrap().free,
         Some([0.0, 0.0, 35.0])
@@ -153,7 +155,7 @@ fn the_way_out_is_up_then_down_then_aside() {
 }
 
 /// The wall torch's box in id1's `/*QUAKED*/` comment.
-const TORCH_BOX: [[f32; 3]; 2] = [[-10.0, -10.0, -20.0], [10.0, 10.0, 20.0]];
+const TORCH_BOX: [Vec3; 2] = [Vec3::new(-10.0, -10.0, -20.0), Vec3::new(10.0, 10.0, 20.0)];
 
 // spec START-4.4: a static class, as id's wall torch is, is in solid only when its origin is:
 // its box crossing a brush above it is not, its origin inside one is

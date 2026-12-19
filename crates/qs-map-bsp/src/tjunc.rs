@@ -3,7 +3,7 @@
 //! T-junctions: every vertex of a face that lies on another face's edge is added to that edge,
 //! and a face left with too many points is cut (QBSP-11).
 
-use crate::math::{Axis, EQUAL_EPSILON, Vec3, cyclic, dot, ma, negate, normalize, same, sub};
+use crate::math::{Axis, EQUAL_EPSILON, Vec3, cyclic, ma, negate, normalize, same};
 use crate::tree::{NodeFace, NodeKind, Tree};
 use crate::{CompileError, Face};
 
@@ -44,14 +44,14 @@ struct Lines {
 fn canonical(v: Vec3) -> Vec3 {
     let mut v = normalize(v);
     for axis in Axis::ALL {
-        let c = f64::from(axis.of(v));
+        let c = f64::from(v[axis]);
         if c > EQUAL_EPSILON {
             return v;
         }
         if c < -EQUAL_EPSILON {
             return negate(v);
         }
-        *axis.of_mut(&mut v) = 0.0;
+        v[axis] = 0.0;
     }
     v
 }
@@ -65,17 +65,17 @@ impl Lines {
     )]
     fn new(maxs: Vec3) -> Self {
         let min = maxs.map(|c| -c);
-        let size = sub(maxs, min);
-        let volume = size[0] * size[1];
+        let size = maxs - min;
+        let volume = size.x() * size.y();
         let scale = f64::from(volume / NUM_HASH as f32).sqrt() as f32;
-        let newsize = [(size[0] / scale) as i32, (size[1] / scale) as i32];
+        let newsize = [(size.x() / scale) as i32, (size.y() / scale) as i32];
         Self {
             lines: Vec::new(),
             buckets: vec![Vec::new(); NUM_HASH],
             min,
             scales: [
-                newsize[0] as f32 / size[0],
-                newsize[1] as f32 / size[1],
+                newsize[0] as f32 / size.x(),
+                newsize[1] as f32 / size.y(),
                 newsize[1] as f32,
             ],
             verts: 0,
@@ -89,8 +89,8 @@ impl Lines {
         reason = "spec QBSP-11.1: qbsp converts the float to an unsigned bucket"
     )]
     fn bucket(&self, v: Vec3) -> usize {
-        let h = self.scales[0] * (v[0] - self.min[0]) * self.scales[2]
-            + self.scales[1] * (v[1] - self.min[1]);
+        let h = self.scales[0] * (v.x() - self.min.x()) * self.scales[2]
+            + self.scales[1] * (v.y() - self.min.y());
         if h < 0.0 {
             return NUM_HASH - 1;
         }
@@ -99,8 +99,8 @@ impl Lines {
 
     /// `FindEdge`: the line through `p1` and `p2` and their distances along it, sorted.
     fn find(&mut self, p1: Vec3, p2: Vec3) -> Result<(usize, f32, f32), CompileError> {
-        let dir = canonical(sub(p2, p1));
-        let (mut t1, mut t2) = (dot(p1, dir), dot(p2, dir));
+        let dir = canonical(p2 - p1);
+        let (mut t1, mut t2) = (p1.dot(dir), p2.dot(dir));
         let origin = ma(p1, -f64::from(t1), dir);
         if t1 > t2 {
             core::mem::swap(&mut t1, &mut t2);
@@ -299,12 +299,12 @@ fn split_for_tjunc(points: Vec<Vec3>) -> Result<(Vec<Vec<Vec3>>, Vec<Vec3>), Com
         loop {
             let n = f.len();
             let straight = |a: Vec3, b: Vec3, dir: Vec3| {
-                let v = f64::from(dot(normalize(sub(a, b)), dir));
+                let v = f64::from(normalize(a - b).dot(dir));
                 (STRAIGHT_LOW..=STRAIGHT_HIGH).contains(&v)
             };
             let first = *f.first().ok_or(CompileError::TooManyPoints)?;
             let last = *f.last().ok_or(CompileError::TooManyPoints)?;
-            let dir = normalize(sub(last, first));
+            let dir = normalize(last - first);
             let mut lastcorner = n.saturating_sub(1);
             while lastcorner > 0 {
                 let (Some(&a), Some(&b)) = (f.get(lastcorner.saturating_sub(1)), f.get(lastcorner))
@@ -317,7 +317,7 @@ fn split_for_tjunc(points: Vec<Vec3>) -> Result<(Vec<Vec<Vec3>>, Vec<Vec3>), Com
                 lastcorner = lastcorner.saturating_sub(1);
             }
             let second = *f.get(1).ok_or(CompileError::TooManyPoints)?;
-            let dir = normalize(sub(second, first));
+            let dir = normalize(second - first);
             let mut firstcorner = 1;
             while firstcorner < n.saturating_sub(1) {
                 let (Some(&a), Some(&b)) =

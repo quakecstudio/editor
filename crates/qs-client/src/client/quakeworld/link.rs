@@ -9,10 +9,12 @@
 //! entities of the frame read last, each with the lights its effects make, the trail its model
 //! leaves and a carried flag.
 
-use qc_builtins::math::{anglemod, makevectors};
+use qc_builtins::math::anglemod;
 use qc_vm::convert::{float_to_int, int_to_float};
+use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 use qs_sim::quakeworld_client::Role;
+use qs_units::{Axis, Vec3};
 
 use super::{
     Client, EntityState, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage, scene_entity,
@@ -22,7 +24,6 @@ use crate::client::{Event, ModelIndex};
 use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::SceneEntity;
-use crate::view::AXES;
 
 /// QuakeWorld's entity effects (`QW/client/model.h`).
 const EF_BRIGHTLIGHT: i32 = 4;
@@ -319,10 +320,10 @@ impl Client {
                 // "not in last message"
                 continue;
             };
-            if old_origin
-                .iter()
-                .zip(s1.origin)
-                .any(|(a, b)| float_to_int(a - b).wrapping_abs() > TRAIL_DISTANCE)
+            let moved = old_origin - s1.origin;
+            if Axis::ALL
+                .into_iter()
+                .any(|axis| float_to_int(moved[axis]).wrapping_abs() > TRAIL_DISTANCE)
             {
                 old_origin = s1.origin;
             }
@@ -361,7 +362,7 @@ impl Client {
     /// `CL_NewDlight` for an entity's effects (QW-14.16): red and blue together, blue, red,
     /// bright and dim, the first that is set, a tenth of a second at the entity, a bright light
     /// 16 units up and twice as wide.
-    fn effect_light(&mut self, key: i32, origin: [f32; 3], effects: i32, rand: &mut dyn Random) {
+    fn effect_light(&mut self, key: i32, origin: Vec3, effects: i32, rand: &mut dyn Random) {
         let bright = effects & (EF_BLUE | EF_RED) == 0 && effects & EF_BRIGHTLIGHT != 0;
         let lit = effects & (EF_BLUE | EF_RED | EF_BRIGHTLIGHT | EF_DIMLIGHT) != 0;
         if !lit {
@@ -375,7 +376,7 @@ impl Client {
         };
         let time = self.time;
         let dl = self.alloc_dlight(key);
-        dl.origin = [origin[0], origin[1], origin[2] + up];
+        dl.origin = origin.with_z(origin.z() + up);
         dl.radius = radius + jitter;
         dl.die = time + EFFECT_LIGHT_TIME;
     }
@@ -383,7 +384,7 @@ impl Client {
     /// `CL_AddFlagModels (ent, team)` (QW-14.16): `progs/flag.mdl` in skin `team`, behind the
     /// player by 14 units and more in its pain and attack frames, 22 to its right and 16 down,
     /// tilted 45 degrees; nothing when the level has no flag model.
-    fn add_flag_model(&mut self, origin: [f32; 3], angles: [f32; 3], frame: i32, team: i32) {
+    fn add_flag_model(&mut self, origin: Vec3, angles: [f32; 3], frame: i32, team: i32) {
         let flag = match &self.state {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
@@ -394,18 +395,11 @@ impl Client {
             return;
         };
         let f = FLAG_BEHIND + flag_lag(frame);
-        let (mut forward, right, _) = makevectors(angles);
+        let (mut forward, right, _) = angle_vectors(angles);
         // "reverse z component"
-        if let Some(z) = forward.get_mut(2) {
-            *z = -*z;
-        }
-        let mut at = [0.0; AXES];
-        for (a, ((o, fw), r)) in at.iter_mut().zip(origin.iter().zip(forward).zip(right)) {
-            *a = o - f * fw + FLAG_RIGHT * r;
-        }
-        if let Some(z) = at.get_mut(2) {
-            *z -= FLAG_DOWN;
-        }
+        forward[Axis::Z] = -forward.z();
+        let mut at = origin - forward * f + right * FLAG_RIGHT;
+        at[Axis::Z] -= FLAG_DOWN;
         let mut entity: SceneEntity =
             scene_entity(flag, at, [angles[0], angles[1], angles[2] - FLAG_TILT], 0);
         entity.skin = team;

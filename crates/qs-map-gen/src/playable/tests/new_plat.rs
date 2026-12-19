@@ -5,6 +5,7 @@
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Surface};
+use qs_units::{Axis, Vec3};
 
 use super::super::new_plat::{Moved, NewPlat};
 use super::super::{Held, MOST_DOORS, Volume};
@@ -169,20 +170,27 @@ fn a_plat2_at_its_top_is_ridden_down() {
         assert_eq!(found.not_judged, Vec::new());
         // The route to the pit stands on the plat at its top, then at its bottom under it.
         let below = [250.0, 0.0, -176.0];
-        let route = ground.path([-400.0, 0.0, 24.0], below).unwrap();
+        let route = ground
+            .path(Vec3::new(-400.0, 0.0, 24.0), Vec3::from(below))
+            .unwrap();
         let down = route
             .points()
             .windows(2)
-            .find(|pair| pair[1][2] < -100.0)
+            .find(|pair| pair[1][Axis::Z] < -100.0)
             .unwrap();
-        assert_eq!(down[0][..2], down[1][..2], "{:?}", route.points());
-        assert!((down[0][2] - 24.0).abs() < 2.0, "{down:?}");
-        assert!((down[1][2] + 176.0).abs() < 2.0, "{down:?}");
-        assert!(down[0][0].abs() <= 48.0, "{down:?}");
+        assert_eq!(
+            down[0].get()[..2],
+            down[1].get()[..2],
+            "{:?}",
+            route.points()
+        );
+        assert!((down[0][Axis::Z] - 24.0).abs() < 2.0, "{down:?}");
+        assert!((down[1][Axis::Z] + 176.0).abs() < 2.0, "{down:?}");
+        assert!(down[0][Axis::X].abs() <= 48.0, "{down:?}");
         assert!(
             ground
-                .path(below, [-400.0, 0.0, 24.0])
-                .is_none_or(|way| { way.points().last().is_none_or(|end| end[2] < -100.0) })
+                .path(Vec3::from(below), Vec3::new(-400.0, 0.0, 24.0))
+                .is_none_or(|way| { way.points().last().is_none_or(|end| end.z() < -100.0) })
         );
     });
 }
@@ -362,8 +370,8 @@ fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
     NewPlat {
         model: 0,
         volume: Volume {
-            min: [-half, -half, -10.0],
-            max: [half, half, 0.0],
+            min: Vec3::new(-half, -half, -10.0),
+            max: Vec3::new(half, half, 0.0),
         },
         stops: stops.to_vec(),
         moved,
@@ -375,18 +383,30 @@ fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
 #[test]
 fn a_plat_bears_and_catches_at_its_stops() {
     let fired = plat(64.0, [0.0, -96.0], Moved::Fired(FIRED));
-    assert!(fired.bears(Held(0), [64.0, -64.0, 24.0]));
-    assert!(!fired.bears(Held(0), [64.5, 0.0, 24.0]), "beside it");
-    assert!(!fired.bears(Held(0), [0.0, -64.5, 24.0]), "beside it");
-    assert!(fired.bears(Held(0), [0.0, 0.0, 25.9]));
-    assert!(!fired.bears(Held(0), [0.0, 0.0, 26.0]), "over it");
-    assert!(!fired.bears(Held(0), [0.0, 0.0, -72.0]), "not fired");
-    assert!(fired.bears(FIRED, [0.0, 0.0, -72.0]), "fired");
-    assert!(fired.bears(FIRED, [0.0, 0.0, 24.0]), "and back");
-    assert_eq!(fired.catches(Held(0), [0.0, 0.0, 22.0]), Some(24.0));
-    assert_eq!(fired.catches(Held(0), [0.0, 0.0, 21.9]), None);
-    assert_eq!(fired.catches(FIRED, [0.0, 0.0, 21.9]), Some(-72.0));
-    assert_eq!(fired.catches(FIRED, [0.0, 65.0, 100.0]), None);
+    assert!(fired.bears(Held(0), Vec3::new(64.0, -64.0, 24.0)));
+    assert!(
+        !fired.bears(Held(0), Vec3::new(64.5, 0.0, 24.0)),
+        "beside it"
+    );
+    assert!(
+        !fired.bears(Held(0), Vec3::new(0.0, -64.5, 24.0)),
+        "beside it"
+    );
+    assert!(fired.bears(Held(0), Vec3::new(0.0, 0.0, 25.9)));
+    assert!(!fired.bears(Held(0), Vec3::new(0.0, 0.0, 26.0)), "over it");
+    assert!(
+        !fired.bears(Held(0), Vec3::new(0.0, 0.0, -72.0)),
+        "not fired"
+    );
+    assert!(fired.bears(FIRED, Vec3::new(0.0, 0.0, -72.0)), "fired");
+    assert!(fired.bears(FIRED, Vec3::new(0.0, 0.0, 24.0)), "and back");
+    assert_eq!(
+        fired.catches(Held(0), Vec3::new(0.0, 0.0, 22.0)),
+        Some(24.0)
+    );
+    assert_eq!(fired.catches(Held(0), Vec3::new(0.0, 0.0, 21.9)), None);
+    assert_eq!(fired.catches(FIRED, Vec3::new(0.0, 0.0, 21.9)), Some(-72.0));
+    assert_eq!(fired.catches(FIRED, Vec3::new(0.0, 65.0, 100.0)), None);
 }
 
 // spec BOT-2.5: a PLAT2's trigger is 25 units in from its sides, a unit across when it is 50
@@ -402,10 +422,12 @@ fn a_plat2_is_called_from_its_trigger() {
             };
             // In the open room over the floor west of the pit.
             let mut plat = plat(half, [96.0, 0.0], touched);
-            plat.volume.min[0] -= 300.0;
-            plat.volume.max[0] -= 300.0;
-            plat.volume.max[2] += 14.0;
-            !plat.rides(ground, Held(0), [x - 300.0, y, 24.0]).is_empty()
+            plat.volume.min[Axis::X] -= 300.0;
+            plat.volume.max[Axis::X] -= 300.0;
+            plat.volume.max[Axis::Z] += 14.0;
+            !plat
+                .rides(ground, Held(0), Vec3::new(x - 300.0, y, 24.0))
+                .is_empty()
         };
         for (half, least, most) in [(64.0, -47.0, 47.0), (20.0, -8.0, 9.0), (25.0, -8.0, 9.0)] {
             for at in [least, most] {
@@ -428,10 +450,10 @@ fn a_plat_rides_from_where_the_player_stands() {
     with_ground(&map, |ground| {
         let rides = |moved: Moved, stops: [f32; 2], held: Held, z: f32| {
             let mut plat = plat(64.0, stops, moved);
-            plat.volume.min[0] -= 300.0;
-            plat.volume.max[0] -= 300.0;
-            plat.volume.max[2] += 14.0;
-            plat.rides(ground, held, [-300.0, 0.0, z]).len()
+            plat.volume.min[Axis::X] -= 300.0;
+            plat.volume.max[Axis::X] -= 300.0;
+            plat.volume.max[Axis::Z] += 14.0;
+            plat.rides(ground, held, Vec3::new(-300.0, 0.0, z)).len()
         };
         // Its top is 14 over the floor at its lower stop: a player on it has its origin at 38.
         let fired = Moved::Fired(FIRED);
@@ -463,12 +485,16 @@ fn a_plat_rides_from_where_the_player_stands() {
 #[test]
 fn a_box_reaches_across_by_its_margin() {
     let volume = Volume {
-        min: [0.0; 3],
-        max: [64.0; 3],
+        min: Vec3::ZERO,
+        max: Vec3::splat(64.0),
     };
     for (at, reached) in [(-16.0, true), (-16.5, false), (80.0, true), (80.5, false)] {
         for place in [[at, 32.0, 500.0], [32.0, at, 500.0]] {
-            assert_eq!(volume.reaches_across(place, 16.0), reached, "{place:?}");
+            assert_eq!(
+                volume.reaches_across(Vec3::from(place), 16.0),
+                reached,
+                "{place:?}"
+            );
         }
     }
 }

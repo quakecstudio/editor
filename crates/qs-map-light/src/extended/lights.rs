@@ -13,9 +13,7 @@ use crate::extended::debug::Shortest;
 use crate::extended::keys::{
     CHANNEL_DEFAULT, DEFAULT_LIGHT, Dict, Dirt, Formula, LightKeys, Source, World,
 };
-use crate::extended::math::{
-    Aabb, add, length, normalize_with_length, polygon_centroid, scale, sub, vec_from_mangle,
-};
+use crate::extended::math::{Aabb, normalize_with_length, polygon_centroid, vec_from_mangle};
 use crate::extended::options::{LightOptions, Switch, VisApprox};
 use crate::extended::parser::Parser;
 use crate::extended::project::Projection;
@@ -26,7 +24,7 @@ use crate::extended::sun::{Random, Sun, SunLight, Suns};
 use crate::extended::surflight::BY_LIGHTS;
 use crate::extended::vis::leaf_at;
 use crate::face::FaceId;
-use crate::{AXES, EntityText, Jitter, LightError, LightWarning, Vec3, to_f32};
+use crate::{Axis, EntityText, Jitter, LightError, LightWarning, Vec3, to_f32};
 
 /// `light`: the start of a light entity's classname (LIGHT-10.1).
 const LIGHT_PREFIX: &[u8] = b"light";
@@ -113,7 +111,7 @@ pub(crate) struct Lights {
 
 /// A point as a warning names it.
 fn place_of(point: Vec3) -> String {
-    let [x, y, z] = point;
+    let [x, y, z] = point.get();
     format!("{x} {y} {z}")
 }
 
@@ -239,10 +237,11 @@ impl Lights {
                 keys.project_mangle.set(keys.mangle.get(), Source::Map);
             }
             if !keys.project_texture.get().is_empty() && !keys.project_mangle.is_changed() {
-                let [pitch, yaw, roll] = dict.vector(b"angles");
-                keys.project_mangle.set([yaw, -pitch, roll], Source::Map);
+                let [pitch, yaw, roll] = dict.vector(b"angles").get();
+                keys.project_mangle
+                    .set(Vec3::new(yaw, -pitch, roll), Source::Map);
                 spot.get_or_insert(Spot {
-                    vec: [0.0; AXES],
+                    vec: Vec3::ZERO,
                     falloff: 0.0,
                     falloff2: 0.0,
                 });
@@ -440,8 +439,7 @@ impl Lights {
         for lamp in &mut self.lamps {
             let mut target_dist = 0.0;
             if let Some(target) = lamp.target.and_then(|at| self.dicts.get(at)) {
-                let (vec, dist) =
-                    normalize_with_length(sub(target.vector(b"origin"), lamp.origin()));
+                let (vec, dist) = normalize_with_length(target.vector(b"origin") - lamp.origin());
                 target_dist = dist;
                 lamp.spot = Some(Spot {
                     vec,
@@ -530,12 +528,12 @@ impl Lights {
             }
             let mangle = lamp.keys.mangle.get();
             let direction = if let Some(target) = lamp.target.and_then(|at| self.dicts.get(at)) {
-                sub(target.vector(b"origin"), lamp.origin())
-            } else if length(mangle) > 0.0 {
+                target.vector(b"origin") - lamp.origin()
+            } else if mangle.length() > 0.0 {
                 vec_from_mangle(mangle)
             } else {
                 self.warnings.push(LightWarning::SunMissingTarget);
-                scale(lamp.origin(), -1.0)
+                lamp.origin() * -1.0
             };
             suns.sun(direction, lamp.keys.deviance.get(), of(lamp));
             lamp.keys.light.set(0.0, Source::Map);
@@ -677,13 +675,13 @@ impl Lights {
                 if matching.is_empty() {
                     continue;
                 }
-                let offset = map.models.get(model).map_or([0.0; AXES], |m| m.offset);
+                let offset = map.models.get(model).map_or(Vec3::ZERO, |m| m.offset);
                 let normal = map.plane(face).normal;
                 let mut pieces = Vec::new();
                 subdivide(map.points(face), &mut pieces);
                 for piece in pieces {
                     let middle = polygon_centroid(&piece);
-                    if middle.iter().any(|c| c.is_nan()) {
+                    if middle.get().iter().any(|c| c.is_nan()) {
                         continue;
                     }
                     for template in &matching {
@@ -693,7 +691,7 @@ impl Lights {
                             above = SURFACE_OFFSET;
                         }
                         let mut copy = (*template).clone();
-                        let origin = add(add(middle, scale(normal, above)), offset);
+                        let origin = (middle + (normal * above)) + offset;
                         copy.keys.origin.set(origin, Source::Map);
                         // `SurfLights_WriteEntityToFile`: the template's keys but `_surface`,
                         // at the light's origin.
@@ -829,10 +827,10 @@ impl Rays {
                 let theta = to_f32(f64::from(u1) * 2.0 * core::f64::consts::PI);
                 let u = to_f32(2.0 * f64::from(u2) - 1.0);
                 let s = to_f32((1.0 - f64::from(u * u)).sqrt());
-                let dir = [s * theta.cos(), s * theta.sin(), u];
+                let dir = Vec3::new(s * theta.cos(), s * theta.sin(), u);
                 let struck = rays.struck((point, dir, SIGHT_REACH), &Asker::NOBODY, texels, stack);
                 let reach = struck.hit.map_or(SIGHT_REACH, |(_, dist)| dist);
-                bounds = bounds.with(add(point, scale(dir, reach)));
+                bounds = bounds.with(point + (dir * reach));
             }
         }
         bounds.grown(SIGHT_GROWTH)
@@ -847,16 +845,14 @@ fn subdivide(points: Vec<Vec3>, out: &mut Vec<Vec<Vec3>>) {
         return;
     };
     let bounds = points.iter().fold(Aabb::at(first), |b, &p| b.with(p));
-    for axis in 0..AXES {
-        let (Some(&low), Some(&high)) = (bounds.mins.get(axis), bounds.maxs.get(axis)) else {
-            continue;
-        };
+    for axis in Axis::ALL {
+        let (low, high) = (bounds.mins[axis], bounds.maxs[axis]);
         let middle = to_f32((f64::from(low) + f64::from(high)) * HALF);
         let cut = SUBDIVIDE * to_f32((f64::from(middle / SUBDIVIDE) + HALF).floor());
         if high - cut < LEAST_CUT || cut - low < LEAST_CUT {
             continue;
         }
-        let dist = |point: &Vec3| point.get(axis).copied().unwrap_or_default() - cut;
+        let dist = |point: &Vec3| point[axis] - cut;
         let (mut front, mut back) = (Vec::new(), Vec::new());
         for (here, next) in points.iter().zip(points.iter().cycle().skip(1)) {
             let (d0, d1) = (dist(here), dist(next));
@@ -871,7 +867,7 @@ fn subdivide(points: Vec<Vec3>, out: &mut Vec<Vec<Vec3>>) {
             }
             if (d0 > 0.0) != (d1 > 0.0) {
                 let fraction = d0 / (d0 - d1);
-                let crossing = add(*here, scale(sub(*next, *here), fraction));
+                let crossing = *here + ((*next - *here) * fraction);
                 front.push(crossing);
                 back.push(crossing);
             }
@@ -1076,12 +1072,12 @@ mod tests {
         lights.aim_spotlights();
         let spot = |at: usize| lights.lamps.get(at).and_then(|lamp| lamp.spot);
         let aimed = spot(0).unwrap();
-        assert_eq!(aimed.vec, [0.0, 0.0, -1.0]);
+        assert_eq!(aimed.vec, Vec3::new(0.0, 0.0, -1.0));
         let default_cone = to_f32(-(20.0_f64.to_radians().cos()));
         assert_eq!(aimed.falloff, default_cone);
         assert_eq!(aimed.falloff2, default_cone);
         let mangled = spot(1).unwrap();
-        assert!((mangled.vec[1] - 1.0).abs() < 1e-6);
+        assert!((mangled.vec.y() - 1.0).abs() < 1e-6);
         assert_eq!(mangled.falloff, to_f32(-(45.0_f64.to_radians().cos())));
         assert_eq!(mangled.falloff2, to_f32(-(30.0_f64.to_radians().cos())));
         let wide = spot(2).unwrap();
@@ -1103,9 +1099,9 @@ mod tests {
         lights.scatter(&mut Random::new(Jitter::Bsd));
         assert_eq!(lights.lamps.len(), 5);
         for lamp in lights.lamps.iter().skip(1) {
-            let away = sub(lamp.origin(), [100.0; 3]);
-            assert!(away.iter().all(|c| c.abs() <= 4.0));
-            assert_ne!(away, [0.0; 3]);
+            let away = lamp.origin() - Vec3::splat(100.0);
+            assert!(away.get().iter().all(|c| c.abs() <= 4.0));
+            assert_ne!(away, Vec3::ZERO);
         }
     }
 
@@ -1125,17 +1121,17 @@ mod tests {
         // The light's sun, the world's two suns, its two domes and the lights' two domes.
         assert_eq!(lights.suns.len(), 1 + 2 + 130 + 65 + 65);
         let first = lights.suns.first().copied().unwrap();
-        assert!((first.vec[2] - 16384.0).abs() < 0.01);
+        assert!((first.vec.z() - 16384.0).abs() < 0.01);
         assert_eq!((first.light, first.style), (80.0, 3));
         let world = lights.suns.get(1).copied().unwrap();
         assert_eq!(world.light, 200.0);
         assert!(world.dirt);
-        assert!((world.vec[2] - 16384.0).abs() < 0.01);
+        assert!((world.vec.z() - 16384.0).abs() < 0.01);
         let second = lights.suns.get(2).copied().unwrap();
         assert_eq!(second.light, 50.0);
         assert_eq!(
             second.vec,
-            [0.0, 0.0, 16384.0],
+            Vec3::new(0.0, 0.0, 16384.0),
             "straight down with no mangle"
         );
         let dome = lights.suns.get(3).copied().unwrap();
@@ -1150,18 +1146,18 @@ mod tests {
     fn a_face_is_cut_into_squares_of_128() {
         let square = |size: f32| {
             vec![
-                [0.0, 0.0, 0.0],
-                [0.0, size, 0.0],
-                [size, size, 0.0],
-                [size, 0.0, 0.0],
+                Vec3::ZERO,
+                Vec3::new(0.0, size, 0.0),
+                Vec3::new(size, size, 0.0),
+                Vec3::new(size, 0.0, 0.0),
             ]
         };
         let mut pieces = Vec::new();
         subdivide(square(256.0), &mut pieces);
         assert_eq!(pieces.len(), 4);
         let middles: Vec<Vec3> = pieces.iter().map(|p| polygon_centroid(p)).collect();
-        assert!(middles.contains(&[64.0, 64.0, 0.0]));
-        assert!(middles.contains(&[192.0, 192.0, 0.0]));
+        assert!(middles.contains(&Vec3::new(64.0, 64.0, 0.0)));
+        assert!(middles.contains(&Vec3::new(192.0, 192.0, 0.0)));
         let mut small = Vec::new();
         subdivide(square(100.0), &mut small);
         assert_eq!(small.len(), 1, "the nearest multiple is its edge");

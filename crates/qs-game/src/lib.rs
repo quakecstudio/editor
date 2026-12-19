@@ -26,6 +26,7 @@ mod view_script;
 mod window;
 
 use load::{Start, Startup};
+use qs_units::Vec3;
 
 pub use args::{Args, LookArg, Rules, Show, SkillArg, Stats};
 pub use error::Error;
@@ -60,7 +61,7 @@ impl args::Args {
                 (None, None, load::Entry::default()),
                 None,
             )?;
-            let line = loaded.timerefresh(start.elapsed(), eye)?;
+            let line = loaded.timerefresh(start.elapsed(), Vec3::from(eye))?;
             let mut out = std::io::stdout().lock();
             std::io::Write::write_all(&mut out, format!("{line}\n").as_bytes())
                 .map_err(|e| Error::Script(e.to_string()))?;

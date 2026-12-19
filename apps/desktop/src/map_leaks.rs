@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use eframe::egui::{Painter, RichText, Stroke, Ui};
 use qs_map_edit::{MapReport, Seal};
 use qs_render::{Camera, Degrees};
+use qs_units::Vec3;
 
 use crate::icons::Icon;
 use crate::map_panes::Projection;
@@ -34,7 +35,7 @@ const TRAIL_DOT: f32 = 3.0;
 #[derive(Clone, Debug, PartialEq)]
 struct Flight {
     /// The trail's points, the entity's origin first.
-    trail: Vec<[f32; 3]>,
+    trail: Vec<Vec3>,
     /// How far along it the camera has come, in map units.
     travelled: f32,
 }
@@ -49,18 +50,18 @@ impl Flight {
             let (Some(&from), Some(&to)) = (pair.first(), pair.get(1)) else {
                 continue;
             };
-            let along = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+            let along = [to.x() - from.x(), to.y() - from.y(), to.z() - from.z()];
             let length = along.iter().map(|c| c * c).sum::<f32>().sqrt();
             if length <= 0.0 {
                 continue;
             }
             let ahead = left < length;
             let t = left.min(length) / length;
-            camera.origin = [
-                from[0] + along[0] * t,
-                from[1] + along[1] * t,
-                from[2] + along[2] * t,
-            ];
+            camera.origin = Vec3::new(
+                from.x() + along[0] * t,
+                from.y() + along[1] * t,
+                from.z() + along[2] * t,
+            );
             // Straight up or down has no heading: the camera keeps the one it had.
             if along[0].abs() > 0.0 || along[1].abs() > 0.0 {
                 camera.yaw =
@@ -195,6 +196,7 @@ impl LeakView {
 #[cfg(test)]
 mod tests {
     use qs_render::{Camera, Degrees};
+    use qs_units::Vec3;
 
     use super::Flight;
 
@@ -203,15 +205,19 @@ mod tests {
     #[test]
     fn the_camera_flies_along_the_trail() {
         let mut flight = Flight {
-            trail: vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 0.0, -50.0]],
+            trail: vec![
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(100.0, 0.0, 0.0),
+                Vec3::new(100.0, 0.0, -50.0),
+            ],
             travelled: 0.0,
         };
-        let mut camera = Camera::new([9.0; 3], Degrees::new(45.0));
+        let mut camera = Camera::new(Vec3::splat(9.0), Degrees::new(45.0));
         assert!(flight.advance(&mut camera, 40.0));
-        assert_eq!(camera.origin, [40.0, 0.0, 0.0]);
+        assert_eq!(camera.origin, Vec3::new(40.0, 0.0, 0.0));
         assert_eq!((camera.yaw.get(), camera.pitch.get()), (0.0, 0.0));
         assert!(flight.advance(&mut camera, 85.0));
-        assert_eq!(camera.origin, [100.0, 0.0, -25.0]);
+        assert_eq!(camera.origin, Vec3::new(100.0, 0.0, -25.0));
         assert_eq!(
             camera.pitch.get(),
             89.0,
@@ -219,15 +225,15 @@ mod tests {
         );
         assert_eq!(camera.yaw.get(), 0.0, "straight down keeps the heading");
         let mut back = Flight {
-            trail: vec![[0.0; 3], [-10.0, -10.0, 0.0]],
+            trail: vec![Vec3::ZERO, Vec3::new(-10.0, -10.0, 0.0)],
             travelled: 0.0,
         };
         assert!(back.advance(&mut camera, 1.0));
         assert_eq!(camera.yaw.get(), 225.0, "kept within a turn");
         assert!(!flight.advance(&mut camera, 100.0));
-        assert_eq!(camera.origin, [100.0, 0.0, -50.0]);
+        assert_eq!(camera.origin, Vec3::new(100.0, 0.0, -50.0));
         let mut still = Flight {
-            trail: vec![[1.0; 3]],
+            trail: vec![Vec3::splat(1.0)],
             travelled: 0.0,
         };
         assert!(!still.advance(&mut camera, 10.0));

@@ -8,7 +8,8 @@ commands that change it, `view.toggle_panel` and `view.resize_panel`, and the fo
 showing a hidden panel first; the focus and its count of commands (`Layout::focus_requests`,
 which lets the window apply every one) are not written to the file.
 
-- **Layer:** L5 commands. It depends on `qs-commands`, `schemars`, `serde` and `toml`.
+- **Layer:** L5 commands. It depends on `qs-commands`, `qs-units` (the `Vec3` a map view's
+  camera stands at), `schemars`, `serde` and `toml`.
 - **Decision:** plan requirement UI-2, P2-17 (#73); not engine behaviour.
 - **Spec sections:** none; it implements a plan requirement, not engine behaviour.
 - **Shipped:** yes.

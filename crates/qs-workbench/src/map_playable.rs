@@ -76,7 +76,7 @@ impl PlayFound {
                 line: 0,
                 message: trap.message(),
                 fix: None,
-                point: Some(trap.at.map(f64::from)),
+                point: Some(trap.at.get().map(f64::from)),
             });
         }
         Self {

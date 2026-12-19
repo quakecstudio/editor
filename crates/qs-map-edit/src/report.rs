@@ -10,6 +10,7 @@ use qs_bsp::LumpId;
 use qs_bsp::write::BspCounts;
 use qs_map::qbsp::QbspWarning;
 use qs_map_bsp::{Compiled, Warning};
+use qs_units::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -198,7 +199,7 @@ pub struct MapReport {
     pub seal: Seal,
     /// When the map leaks, the way from the entity the outside reached out to the void: its
     /// origin, then the middle of each portal crossed; empty when it does not (QBSP-9.8).
-    pub leak: Vec<[f32; 3]>,
+    pub leak: Vec<Vec3>,
     /// The textures the map's faces name that its WADs lack, each once (MAP-6.8).
     pub missing_textures: Vec<String>,
     /// The WADs the world names that were not found, whose textures could not be read.

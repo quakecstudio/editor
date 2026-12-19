@@ -90,7 +90,7 @@ fn jumps_onto(height: f64) -> bool {
         world.set_command(qs_sim::ClientId::FIRST, UserCmd { buttons, ..run });
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if f64::from(eye[0]) > FACE + 16.0 && eye[2] > on_top {
+        if f64::from(eye.x()) > FACE + 16.0 && eye.z() > on_top {
             return true;
         }
     }
@@ -171,7 +171,7 @@ fn leaps(width: f64, rise: f32) -> bool {
     for _ in 0..FRAMES {
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
         // Jump from the last moment the box still stands on the edge: its back 16 short of it.
-        let buttons = if f64::from(eye[0]) >= 16.0 - GAP_STEP {
+        let buttons = if f64::from(eye.x()) >= 16.0 - GAP_STEP {
             2
         } else {
             0
@@ -186,10 +186,10 @@ fn leaps(width: f64, rise: f32) -> bool {
         );
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if f64::from(eye[0]) > width + 16.0 && eye[2] > rise + 24.0 + EYE - 1.0 {
+        if f64::from(eye.x()) > width + 16.0 && eye.z() > rise + 24.0 + EYE - 1.0 {
             return true;
         }
-        if eye[2] < 0.0 {
+        if eye.z() < 0.0 {
             return false;
         }
     }

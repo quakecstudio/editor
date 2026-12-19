@@ -39,8 +39,9 @@ tests and `qs-sim` run on.
 
 ## Layer
 
-L1 VM. It depends on `qc-vm`, `qc-edict` (both L1) and `qc-progs`, `qc-types` (both L0), and
-nothing higher.
+L1 VM. It depends on `qc-vm`, `qc-edict` (both L1) and `qc-progs`, `qc-types` and `qs-units`
+(all L0), and nothing higher. The math builtins compute with `qs_units::Vec3`; their
+signatures keep `[f32; 3]`, the VM's vector slots.
 
 ## Spec sections
 

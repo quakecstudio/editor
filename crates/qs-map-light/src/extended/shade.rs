@@ -14,9 +14,7 @@ use crate::extended::bounce::{Emitter, Reach, Stage};
 use crate::extended::dirt::Dirt;
 use crate::extended::keys::{CHANNEL_DEFAULT, Dirt as DirtKey, FULL, Formula, World};
 use crate::extended::lights::{Lamp, Lights, Spot};
-use crate::extended::math::{
-    add, distance, dot, length, normalize, normalize_with_length, scale, sub,
-};
+use crate::extended::math::{normalize, normalize_with_length};
 use crate::extended::options::DebugMode;
 use crate::extended::points::{Patch, Sample};
 use crate::extended::rays::{Asker, LastBlocker, ModelId, Passed, Rays, Stack, Surface};
@@ -25,7 +23,7 @@ use crate::extended::sun::Sun;
 use crate::extended::surflight::SurfaceLit;
 use crate::extended::vis::{is_unseen, leaf_at};
 use crate::face::FaceId;
-use crate::{AXES, Vec3, to_f32};
+use crate::{AXES, Axis, Vec3, to_f32};
 
 /// How many luxels a side a block is that asks one ray of a bounce before its luxels do,
 /// and how many luxels a side a face has before it asks by blocks (LIGHT-20.7).
@@ -140,9 +138,9 @@ impl Lightmaps {
         }
         self.all.push(Lightmap {
             style: None,
-            samples: vec![[0.0; AXES]; self.size],
-            directions: vec![[0.0; AXES]; self.size],
-            bounce: [0.0; AXES],
+            samples: vec![Vec3::ZERO; self.size],
+            directions: vec![Vec3::ZERO; self.size],
+            bounce: Vec3::ZERO,
         });
         self.all.len().saturating_sub(1)
     }
@@ -154,9 +152,9 @@ impl Lightmaps {
             return;
         };
         lightmap.style.get_or_insert(style);
-        lightmap.bounce = add(lightmap.bounce, colour);
+        lightmap.bounce += colour;
         if let Some(total) = lightmap.samples.get_mut(sample) {
-            *total = add(*total, colour);
+            *total += colour;
         }
     }
 
@@ -170,7 +168,7 @@ impl Lightmaps {
             .get_mut(at)
             .and_then(|lightmap| lightmap.directions.get_mut(sample))
         {
-            *total = add(*total, direction);
+            *total += direction;
         }
     }
 }
@@ -179,10 +177,10 @@ impl Lightmaps {
 /// was.
 fn clamp_min(sample: &mut Vec3, light: f32, colour: Vec3) -> bool {
     let mut changed = false;
-    for (channel, of) in sample.iter_mut().zip(colour) {
-        let least = of * (light / FULL);
-        if least > *channel {
-            *channel = least;
+    for axis in Axis::ALL {
+        let least = colour[axis] * (light / FULL);
+        if least > sample[axis] {
+            sample[axis] = least;
             changed = true;
         }
     }
@@ -229,12 +227,12 @@ impl Lamp {
     fn contribution(&self, map: &Map<'_>, point: Vec3, facing: Facing) -> Contribution {
         let world = &map.world;
         let lamp = self;
-        let (mut dir, mut dist) = normalize_with_length(sub(lamp.origin(), point));
+        let (mut dir, mut dist) = normalize_with_length(lamp.origin() - point);
         if dist < NEAREST {
             dist = NEAREST;
-            dir = [0.0, 0.0, 1.0];
+            dir = Vec3::new(0.0, 0.0, 1.0);
         }
-        let mut angle = facing.normal.map_or(1.0, |normal| dot(dir, normal));
+        let mut angle = facing.normal.map_or(1.0, |normal| dir.dot(normal));
         if (lamp.keys.bleed.get() || facing.twosided) && angle < 0.0 {
             angle = -angle;
         }
@@ -249,16 +247,13 @@ impl Lamp {
         let colour = match &lamp.projection {
             Some(projection) => {
                 let own = lamp.keys.color.get();
-                let mut colour = map.projected(projection, point).unwrap_or([0.0; AXES]);
-                for (channel, own) in colour.iter_mut().zip(own) {
-                    *channel *= own * (1.0 / FULL);
-                }
-                colour
+                let colour = map.projected(projection, point).unwrap_or(Vec3::ZERO);
+                colour.mul_each(own * (1.0 / FULL))
             }
             None => lamp.keys.color.get(),
         };
         Contribution {
-            colour: scale(scale(colour, value), 1.0 / FULL),
+            colour: ((colour * value) * (1.0 / FULL)),
             value,
             dir,
             dist,
@@ -291,7 +286,7 @@ fn spot_scale(spot: Option<Spot>, dir: Vec3) -> f32 {
     let Some(spot) = spot else {
         return 1.0;
     };
-    let falloff = dot(spot.vec, dir);
+    let falloff = spot.vec.dot(dir);
     if falloff > spot.falloff {
         0.0
     } else if falloff > spot.falloff2 {
@@ -404,7 +399,7 @@ impl Shader<'_> {
         {
             return true;
         }
-        let dist = distance(lamp.origin(), patch.extents.origin) - patch.extents.radius;
+        let dist = (lamp.origin() - patch.extents.origin).length() - patch.extents.radius;
         dist >= 0.0 && lamp.value_at(self.world(), dist).abs() <= self.gate()
     }
 
@@ -465,7 +460,7 @@ impl Shader<'_> {
                 DirtFor::Lamp(lamp, given.dist),
                 Some(patch),
             );
-            let colour = scale(given.colour, dirt);
+            let colour = given.colour * dirt;
             if brightness(colour).abs() <= self.gate() {
                 continue;
             }
@@ -478,7 +473,7 @@ impl Shader<'_> {
             ) else {
                 continue;
             };
-            let direction = scale(given.dir, given.value);
+            let direction = given.dir * given.value;
             self.add(
                 lightmaps,
                 &mut slot,
@@ -525,7 +520,7 @@ impl Shader<'_> {
         stack: &mut Stack,
     ) {
         let incoming = normalize(sun.vec);
-        if dot(incoming, patch.plane.normal) < -ANGLE_EPSILON && !patch.curved && !patch.twosided {
+        if incoming.dot(patch.plane.normal) < -ANGLE_EPSILON && !patch.curved && !patch.twosided {
             return;
         }
         if !patch.is_on_default_channel() {
@@ -542,7 +537,7 @@ impl Shader<'_> {
         let mut slot: Option<(i32, usize)> = None;
         // What the sun gives a sample before any shadow; none within the gate.
         let colour_of = |sample: &Sample| {
-            let mut angle = dot(incoming, sample.normal);
+            let mut angle = incoming.dot(sample.normal);
             if patch.twosided && angle < 0.0 {
                 angle = -angle;
             }
@@ -551,8 +546,8 @@ impl Shader<'_> {
             if sun.dirt {
                 value *= self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
             }
-            let colour = scale(sun.color, value / FULL);
-            (brightness(colour).abs() > self.gate()).then_some((colour, scale(incoming, value)))
+            let colour = sun.color * (value / FULL);
+            (brightness(colour).abs() > self.gate()).then_some((colour, (incoming * value)))
         };
         // What a ray from `point` toward the sun passes on its way to sky; none when it
         // reaches none, or sky of another texture than the sun's (LIGHT-14.8).
@@ -663,7 +658,7 @@ impl Shader<'_> {
                     value *= self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
                 }
                 if world.addminlight.get() {
-                    *total = add(*total, scale(colour, value / FULL));
+                    *total += colour * (value / FULL);
                     hit = true;
                 } else {
                     if patch.mottle {
@@ -717,7 +712,7 @@ impl Shader<'_> {
                 if !world.addminlight.get() && brightness(current) >= light {
                     continue;
                 }
-                let (dir, dist) = normalize_with_length(sub(lamp.origin(), sample.point));
+                let (dir, dist) = normalize_with_length(lamp.origin() - sample.point);
                 if self
                     .rays
                     .occluded((sample.point, dir, dist), &asker, self.map, stack)
@@ -735,7 +730,7 @@ impl Shader<'_> {
                     continue;
                 };
                 if world.addminlight.get() {
-                    *total = add(*total, scale(colour, value / FULL));
+                    *total += colour * (value / FULL);
                     hit = true;
                 } else {
                     hit |= clamp_min(total, value, colour);
@@ -834,7 +829,9 @@ impl Shader<'_> {
         let green = [0.0, FULL, 0.0];
         match debug {
             Some(DebugMode::Dirt) => lightmaps.overwrite(patch.samples.iter().map(|sample| {
-                [FULL * self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch)); AXES]
+                Vec3::from(
+                    [FULL * self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch)); AXES],
+                )
             })),
             Some(DebugMode::Phong) => lightmaps.overwrite(
                 patch
@@ -847,7 +844,7 @@ impl Shader<'_> {
                     patch
                         .samples
                         .iter()
-                        .map(|sample| if sample.occluded { red } else { green }),
+                        .map(|sample| Vec3::from(if sample.occluded { red } else { green })),
                 );
                 for sample in &mut patch.samples {
                     sample.occluded = false;
@@ -859,13 +856,13 @@ impl Shader<'_> {
                 };
                 let touches = patch.samples.iter().any(on_it);
                 lightmaps.overwrite(patch.samples.iter().map(|sample| {
-                    if on_it(sample) {
+                    Vec3::from(if on_it(sample) {
                         red
                     } else if touches {
                         green
                     } else {
-                        [0.0; AXES]
-                    }
+                        (Vec3::ZERO).get()
+                    })
                 }));
                 for sample in &mut patch.samples {
                     sample.occluded = false;
@@ -940,7 +937,7 @@ impl Shader<'_> {
                         let (dir, dist) = source.toward(sample.point);
                         let normal = (!patch.twosided).then_some(sample.normal);
                         let given = source.lighting(world, emission, (dir, dist), normal);
-                        (!given.iter().all(|c| *c <= gate)).then_some(given)
+                        (!given.get().iter().all(|c| *c <= gate)).then_some(given)
                     };
                     // What a ray from the point to `point` passes; none when it is stopped.
                     let mut passed_to = |point: Vec3, stack: &mut Stack| {
@@ -955,7 +952,7 @@ impl Shader<'_> {
                         };
                         let dirt = self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
                         let slot = *at.get_or_insert_with(|| lightmaps.for_style(emission.style));
-                        lightmaps.reach(slot, emission.style, index, scale(given, dirt));
+                        lightmaps.reach(slot, emission.style, index, given * dirt);
                     };
                     let by_luxel = matches!(stage, Stage::Bounce(_)) && !patch.middles.is_empty();
                     if !by_luxel {
@@ -1097,7 +1094,7 @@ impl Shader<'_> {
                     patch
                         .samples
                         .iter()
-                        .map(|sample| [DEBUG_MOTTLE_MINLIGHT + mottle(sample.point); AXES]),
+                        .map(|sample| Vec3::splat(DEBUG_MOTTLE_MINLIGHT + mottle(sample.point))),
                 );
                 return;
             }
@@ -1159,7 +1156,9 @@ impl Shader<'_> {
             .bsp
             .models
             .get(patch.model)
-            .map_or([0.0; AXES], |m| scale(add(m.mins, m.maxs), HALF));
+            .map_or(Vec3::ZERO, |m| {
+                (Vec3::from(m.mins) + Vec3::from(m.maxs)) * HALF
+            });
         let target = model.keys.autominlight_target.get();
         if !target.is_empty()
             && let Some(entity) = self
@@ -1185,11 +1184,7 @@ impl Shader<'_> {
             };
             for (sample, total) in patch.samples.iter().zip(&mut lightmap.samples) {
                 if every || sample.occluded {
-                    *total = [
-                        total[0].max(colour[0]),
-                        total[1].max(colour[1]),
-                        total[2].max(colour[2]),
-                    ];
+                    *total = total.max(colour);
                 }
             }
             lightmap.style.get_or_insert(style);
@@ -1278,7 +1273,7 @@ impl Shader<'_> {
                 continue;
             }
             let incoming = normalize(sun.vec);
-            let colour = scale(sun.color, sun.light / FULL);
+            let colour = sun.color * (sun.light / FULL);
             if brightness(colour).abs() <= self.gate() {
                 continue;
             }
@@ -1323,15 +1318,16 @@ impl Shader<'_> {
                 if !wanted(emission.stage) {
                     continue;
                 }
-                let away = sub(point, source.at);
-                let dist = length(away);
+                let away = point - source.at;
+                let dist = away.length();
                 let dir = if dist == 0.0 {
-                    [0.0, 0.0, 1.0]
+                    Vec3::new(0.0, 0.0, 1.0)
                 } else {
                     away.map(|c| c / dist)
                 };
                 let given = source.lighting(world, emission, (dir, dist), None);
                 if given
+                    .get()
                     .iter()
                     .all(|c| *c <= world.light.emissivequality.get().gate())
                 {
@@ -1341,7 +1337,7 @@ impl Shader<'_> {
                     self.rays
                         .occluded((source.at, dir, dist), &Asker::NOBODY, self.map, stack)
                 {
-                    cube.add(passed.tinted(given), emission.style, scale(dir, -1.0), 1.0);
+                    cube.add(passed.tinted(given), emission.style, dir * -1.0, 1.0);
                 }
             }
         }
@@ -1364,17 +1360,17 @@ impl StyleAtPoint {
     fn add(&mut self, colour: Vec3, to_light: Vec3, anglescale: f32) {
         let mut most = 0.0_f32;
         // The sides face along x, y and z, each way.
-        let facings = to_light.into_iter().flat_map(|along| [along, -along]);
+        let facings = to_light.get().into_iter().flat_map(|along| [along, -along]);
         for (total, facing) in self.sides.iter_mut().zip(facings) {
             if facing < 0.0 {
                 continue;
             }
             // `mix(1.0f, dp, anglescale)`.
             let coefficient = 1.0 * (1.0 - anglescale) + facing * anglescale;
-            *total = add(*total, scale(colour, coefficient));
+            *total += colour * coefficient;
             most = most.max(coefficient);
         }
-        self.flat = add(self.flat, scale(colour, most));
+        self.flat += colour * most;
     }
 
     /// Its style as a byte, `static_cast<uint8_t>`: the low byte (LIGHT-21.3).
@@ -1385,7 +1381,7 @@ impl StyleAtPoint {
 
     /// `lightgrid_sample_t::brightness`.
     fn brightness(&self) -> f32 {
-        let total: f32 = self.sides.iter().flatten().sum();
+        let total: f32 = self.sides.iter().flat_map(|side| side.get()).sum();
         total / SIDE_CHANNELS
     }
 }
@@ -1442,7 +1438,7 @@ impl World {
     ) -> Vec3 {
         let world = self;
         let mut colour = colour.map(|c| c.max(0.0));
-        let most = |c: Vec3| c[0].max(c[1]).max(c[2]);
+        let most = |c: Vec3| c.x().max(c.y()).max(c.z());
         let limit = if maxlight != 0.0 {
             maxlight
         } else {
@@ -1451,14 +1447,14 @@ impl World {
         if limit != 0.0 {
             let (brightest, limit) = (most(colour), limit * 2.0);
             if brightest > limit {
-                colour = scale(colour, limit / brightest);
+                colour = colour * (limit / brightest);
             }
         }
         if lightcolorscale != 1.0 {
             let grey = most(colour);
             colour = colour.map(|c| grey + (c - grey) * lightcolorscale);
         }
-        colour = scale(colour, world.rangescale.get());
+        colour = colour * world.rangescale.get();
         let gamma = world.gamma.get();
         if gamma != 1.0 {
             colour = colour.map(|c| (c / FULL).powf(1.0 / gamma) * FULL);

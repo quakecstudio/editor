@@ -13,9 +13,9 @@ use qs_mdl::spr::{
     SPR_FACING_UPRIGHT, SPR_ORIENTED, SPR_VP_PARALLEL, SPR_VP_PARALLEL_ORIENTED,
     SPR_VP_PARALLEL_UPRIGHT, Sprite, SpriteFrame, SpriteFrameEntry,
 };
+use qs_units::{Axis, Vec3};
 
 use crate::mesh::{Image, Palette};
-use crate::vector::{add, cross, dot, scale, sub};
 use qs_client::EntScale;
 
 /// The palette index a sprite does not draw, `GL_LoadTexture (..., alpha)` with
@@ -63,7 +63,7 @@ pub struct SpriteVertex {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpriteEntity {
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `angles`: pitch, yaw and roll in degrees.
     pub angles: [f32; 3],
     /// `frame`.
@@ -78,13 +78,13 @@ pub struct SpriteEntity {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
     /// `r_origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `vpn`.
-    pub forward: [f32; 3],
+    pub forward: Vec3,
     /// `vright`.
-    pub right: [f32; 3],
+    pub right: Vec3,
     /// `vup`.
-    pub up: [f32; 3],
+    pub up: Vec3,
 }
 
 /// A frame's extent and image, `mspriteframe_t` (SPR-2.3).
@@ -207,10 +207,7 @@ impl SpriteModel {
         // times the entity's scale.
         let size = entity.scale.decode();
         let corner = |up: f32, right: f32, texture: [f32; 2]| SpriteVertex {
-            position: add(
-                add(entity.origin, scale(s_up, up * size)),
-                scale(s_right, right * size),
-            ),
+            position: (entity.origin + s_up * (up * size) + s_right * (right * size)).get(),
             texture,
             alpha: 1.0,
         };
@@ -241,8 +238,8 @@ impl SpriteModel {
             } => {
                 if *angled {
                     let (forward, _, _) = angle_vectors(entity.angles);
-                    let f = f64::from(dot(eye.forward, forward));
-                    let r = f64::from(dot(eye.right, forward));
+                    let f = f64::from(eye.forward.dot(forward));
+                    let r = f64::from(eye.right.dot(forward));
                     let dir = truncate((r.atan2(f) + ANGLED_OFFSET) * ANGLED_SCALE);
                     let dir = usize::try_from(dir & ANGLED_DIRECTIONS).unwrap_or(0);
                     return frames.get(dir).or_else(|| frames.last()).copied();
@@ -264,15 +261,15 @@ impl SpriteModel {
     }
 
     /// `R_DrawSpriteModel`'s `s_up` and `s_right` by the sprite's type (REND-11.2).
-    fn axes(&self, entity: &SpriteEntity, eye: &Eye) -> Option<([f32; 3], [f32; 3])> {
-        let world_up = [0.0, 0.0, 1.0];
+    fn axes(&self, entity: &SpriteEntity, eye: &Eye) -> Option<(Vec3, Vec3)> {
+        let world_up = Vec3::new(0.0, 0.0, 1.0);
         Some(match self.orientation {
-            Orientation::ParallelUpright => (world_up, normalize(cross(eye.forward, world_up))),
+            Orientation::ParallelUpright => (world_up, eye.forward.cross(world_up).normalize().0),
             Orientation::FacingUpright => {
-                let mut forward = sub(entity.origin, eye.origin);
-                forward[2] = 0.0;
-                let forward = normalize(forward);
-                (world_up, [forward[1], -forward[0], 0.0])
+                let mut forward = entity.origin - eye.origin;
+                forward[Axis::Z] = 0.0;
+                let (forward, _) = forward.normalize();
+                (world_up, Vec3::new(forward.y(), -forward.x(), 0.0))
             }
             Orientation::Parallel => (eye.up, eye.right),
             Orientation::Oriented => {
@@ -281,8 +278,8 @@ impl SpriteModel {
             }
             Orientation::ParallelOriented => {
                 let (sr, cr) = entity.angles[2].to_radians().sin_cos();
-                let right = add(scale(eye.right, cr), scale(eye.up, sr));
-                let up = add(scale(eye.right, -sr), scale(eye.up, cr));
+                let right = eye.right * cr + eye.up * sr;
+                let up = eye.right * -sr + eye.up * cr;
                 (up, right)
             }
             Orientation::Unknown => return None,
@@ -322,24 +319,14 @@ impl Palette {
 }
 
 /// `AngleVectors`: the forward, right and up vectors of `angles` (pitch, yaw, roll).
-pub(crate) fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
+pub(crate) fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> (Vec3, Vec3, Vec3) {
     let (sy, cy) = yaw.to_radians().sin_cos();
     let (sp, cp) = pitch.to_radians().sin_cos();
     let (sr, cr) = roll.to_radians().sin_cos();
-    let forward = [cp * cy, cp * sy, -sp];
-    let right = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
-    let up = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
+    let forward = Vec3::new(cp * cy, cp * sy, -sp);
+    let right = Vec3::new(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp);
+    let up = Vec3::new(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp);
     (forward, right, up)
-}
-
-/// `VectorNormalizeFast`'s direction; a zero vector stays zero.
-fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let length = dot(v, v).sqrt();
-    if length == 0.0 {
-        v
-    } else {
-        scale(v, 1.0 / length)
-    }
 }
 
 /// C's double to int conversion, toward zero.

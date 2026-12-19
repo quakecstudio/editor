@@ -6,6 +6,7 @@
 )]
 
 use qc_progs::Progs;
+use qs_units::{Axis, Vec3};
 
 use super::EditError;
 use crate::LoadOptions;
@@ -101,7 +102,7 @@ fn the_player_moves_as_a_teleporter_moves_it() {
     let progs_bytes = run.progs.clone();
     let progs = Progs::read(&progs_bytes).unwrap();
     run.world
-        .move_player(&progs, [32.0, 16.0, 40.0], [0.0, 90.0, 0.0])
+        .move_player(&progs, Vec3::new(32.0, 16.0, 40.0), [0.0, 90.0, 0.0])
         .unwrap();
     assert_eq!(run.world.vector(1, "origin"), [32.0, 16.0, 40.0]);
     assert_eq!(run.world.vector(1, "angles"), [0.0, 90.0, 0.0]);
@@ -125,19 +126,21 @@ fn the_player_is_put_where_its_box_is_free() {
     let progs = Progs::read(&progs_bytes).unwrap();
     let angles = [0.0, 90.0, 0.0];
     // Free: the floor is at 24 for the player's origin.
-    let free = [32.0, 16.0, 40.0];
+    let free = Vec3::new(32.0, 16.0, 40.0);
     assert_eq!(run.world.place_player(&progs, free, angles), Ok(free));
-    assert_eq!(run.world.vector(1, "origin"), free);
+    assert_eq!(run.world.vector(1, "origin"), free.get());
     assert_eq!(run.world.vector(1, "angles"), angles);
     assert_eq!(run.world.float(1, "fixangle"), 1.0);
     // In the floor: the first free height above.
     assert_eq!(
-        run.world.place_player(&progs, [32.0, 16.0, 10.0], angles),
-        Ok([32.0, 16.0, 24.0])
+        run.world
+            .place_player(&progs, Vec3::new(32.0, 16.0, 10.0), angles),
+        Ok(Vec3::new(32.0, 16.0, 24.0))
     );
     // Too deep for the search: refused, and the player has not moved.
     assert_eq!(
-        run.world.place_player(&progs, [32.0, 16.0, -100.0], angles),
+        run.world
+            .place_player(&progs, Vec3::new(32.0, 16.0, -100.0), angles),
         Err(EditError::NoRoom)
     );
     assert_eq!(run.world.vector(1, "origin"), [32.0, 16.0, 24.0]);
@@ -148,18 +151,23 @@ fn the_player_is_put_where_its_box_is_free() {
     ];
     run.world.spawn_entity(&progs, &pairs).unwrap();
     let beside = [-60.0, 16.0, 40.0];
-    let placed = run.world.place_player(&progs, beside, angles).unwrap();
-    assert_eq!(placed, [-60.0, 16.0, 80.0]);
+    let placed = run
+        .world
+        .place_player(&progs, Vec3::from(beside), angles)
+        .unwrap();
+    assert_eq!(placed, Vec3::new(-60.0, 16.0, 80.0));
     run.frames(1, 1.0 / 72.0).unwrap();
     let after = run.world.vector(1, "origin");
     assert_eq!([after[0], after[1]], [-60.0, 16.0], "still above the block");
     // Without the check the game takes the player back to where it was last free.
     run.world.place_player(&progs, free, angles).unwrap();
     run.frames(1, 1.0 / 72.0).unwrap();
-    run.world.move_player(&progs, beside, angles).unwrap();
+    run.world
+        .move_player(&progs, Vec3::from(beside), angles)
+        .unwrap();
     run.frames(1, 1.0 / 72.0).unwrap();
     let back = run.world.vector(1, "origin");
-    assert_eq!([back[0], back[1]], [free[0], free[1]]);
+    assert_eq!([back[0], back[1]], [free.x(), free.y()]);
 }
 
 // spec BRIDGE-4.4: an edit held while paused is checked when it is asked for: a value of
@@ -212,22 +220,38 @@ fn a_line_finds_the_entity_it_hits() {
     let n = run.world.spawn_entity(&progs, &pairs).unwrap();
     let hit = run
         .world
-        .trace_line(&progs, [50.0, -100.0, 40.0], [50.0, 100.0, 40.0])
+        .trace_line(
+            &progs,
+            Vec3::new(50.0, -100.0, 40.0),
+            Vec3::new(50.0, 100.0, 40.0),
+        )
         .unwrap();
     assert_eq!(hit.edict, Some(qc_edict::EdictNumber::new(n)));
-    assert!((hit.point.unwrap()[1] + 8.0).abs() < 0.1, "{:?}", hit.point);
+    assert!(
+        (hit.point.unwrap()[Axis::Y] + 8.0).abs() < 0.1,
+        "{:?}",
+        hit.point
+    );
     let over = run
         .world
-        .trace_line(&progs, [50.0, -100.0, 200.0], [50.0, 100.0, 200.0])
+        .trace_line(
+            &progs,
+            Vec3::new(50.0, -100.0, 200.0),
+            Vec3::new(50.0, 100.0, 200.0),
+        )
         .unwrap();
     assert_eq!(over.edict, None);
     assert_eq!(over.point, None, "nothing met");
     let down = run
         .world
-        .trace_line(&progs, [50.0, -50.0, 100.0], [50.0, -50.0, -100.0])
+        .trace_line(
+            &progs,
+            Vec3::new(50.0, -50.0, 100.0),
+            Vec3::new(50.0, -50.0, -100.0),
+        )
         .unwrap();
     assert_eq!(down.edict, None, "the floor is the world");
-    assert!(down.point.unwrap()[2].abs() < 0.1, "{:?}", down.point);
+    assert!(down.point.unwrap()[Axis::Z].abs() < 0.1, "{:?}", down.point);
 }
 
 /// A world with spawn functions that precache, and two that link by `target`.

@@ -29,7 +29,7 @@ id's qbsp is in `qutils/` of Quake-Tools, which is not a portable upstream
 nothing here is ported: the code is written from the spec, whose vectors were checked by
 running qbsp's parser.
 
-- **Layer:** L0 formats, with no dependencies. `qs-vfs`'s `walk` example reads every BSP's
+- **Layer:** L0 formats. It depends only on `qs-units`, for the `Axis` a shear names. `qs-vfs`'s `walk` example reads every BSP's
   entity text with it, and `cargo xtask map-corpus` reads the corpus's maps.
 - **Spec sections:** MAP-1 to MAP-7, and MAP-9 (rooms, TrenchBroom's layers and groups, in
   `rooms`), in [`map.md`](../../docs/spec/map.md).

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use qs_bsp::write::{BspFile, DiskClipNode, DiskFace, DiskLeaf, DiskModel, DiskNode, DiskPlane};
 use qs_bsp::{BSP_MAXLIGHTMAPS, BSP_NUM_AMBIENTS};
 
-use crate::math::{ORIGIN, Vec3, all, cyclic, rint, within};
+use crate::math::{Vec3, all, cyclic, rint, within};
 use crate::planes::{PlaneId, PlaneType, Planes};
 use crate::tree::{NodeKind, SIDESPACE, Tree};
 use crate::{CompileError, Contents, Hull, Limits};
@@ -68,8 +68,8 @@ impl Output {
         file.leafs.push(DiskLeaf {
             contents: Contents::Solid.value(),
             visofs: 0,
-            mins: ORIGIN,
-            maxs: ORIGIN,
+            mins: (Vec3::ZERO).get(),
+            maxs: (Vec3::ZERO).get(),
             firstmarksurface: 0,
             nummarksurfaces: 0,
             ambient_level: [0; BSP_NUM_AMBIENTS],
@@ -107,7 +107,7 @@ impl Output {
                 let stored = planes.get(*plane);
                 mapping.insert(*plane, self.file.planes.len());
                 self.file.planes.push(DiskPlane {
-                    normal: stored.normal,
+                    normal: stored.normal.get(),
                     dist: stored.dist,
                     plane_type: planes.kind(*plane).number(),
                 });
@@ -268,11 +268,11 @@ impl Output {
         let (mins, maxs) = tree
             .nodes
             .get(head)
-            .map_or((ORIGIN, ORIGIN), |n| (n.mins, n.maxs));
+            .map_or((Vec3::ZERO, Vec3::ZERO), |n| (n.mins, n.maxs));
         self.file.models.push(DiskModel {
-            mins: mins.map(|c| c + SIDESPACE + 1.0),
-            maxs: maxs.map(|c| c - SIDESPACE - 1.0),
-            origin: ORIGIN,
+            mins: (mins.map(|c| c + SIDESPACE + 1.0)).get(),
+            maxs: (maxs.map(|c| c - SIDESPACE - 1.0)).get(),
+            origin: (Vec3::ZERO).get(),
             headnode: [headnode, 0, 0, 0, 0, 0, 0, 0],
             visleafs: index(self.file.leafs.len().saturating_sub(start), "MAX_MAP_LEAFS")?,
             firstface: index(firstface, "MAX_MAP_FACES")?,
@@ -312,8 +312,8 @@ impl Output {
                 "MAX_MAP_PLANES",
             )?,
             children: [0, 0],
-            mins: n.mins,
-            maxs: n.maxs,
+            mins: n.mins.get(),
+            maxs: n.maxs.get(),
             firstface: index(range.first, "MAX_MAP_FACES")?,
             numfaces: index(range.count, "MAX_MAP_FACES")?,
         });
@@ -374,8 +374,8 @@ impl Output {
         self.file.leafs.push(DiskLeaf {
             contents: contents.value(),
             visofs: -1,
-            mins: n.mins,
-            maxs: n.maxs,
+            mins: n.mins.get(),
+            maxs: n.maxs.get(),
             firstmarksurface: index(first, "MAX_MAP_MARKSURFACES")?,
             nummarksurfaces: index(
                 self.file.marksurfaces.len().saturating_sub(first),
@@ -441,11 +441,10 @@ impl Output {
         dist: f32,
         plane_type: i32,
     ) -> Result<usize, CompileError> {
-        if let Some(found) = self
-            .file
-            .planes
-            .iter()
-            .position(|p| p.plane_type == plane_type && p.dist == dist && p.normal == normal)
+        if let Some(found) =
+            self.file.planes.iter().position(|p| {
+                p.plane_type == plane_type && p.dist == dist && p.normal == normal.get()
+            })
         {
             return Ok(found);
         }
@@ -453,7 +452,7 @@ impl Output {
             return Err(CompileError::Limit("numplanes == MAX_MAP_PLANES"));
         }
         self.file.planes.push(DiskPlane {
-            normal,
+            normal: normal.get(),
             dist,
             plane_type,
         });
@@ -479,8 +478,8 @@ impl VertexHash {
         reason = "spec QBSP-13.3: qbsp converts the float to an unsigned bucket"
     )]
     fn bucket(v: Vec3) -> usize {
-        let h = VERTEX_HASH_SCALE * (v[0] - VERTEX_HASH_MIN) * VERTEX_HASH_ROW
-            + VERTEX_HASH_SCALE * (v[1] - VERTEX_HASH_MIN);
+        let h = VERTEX_HASH_SCALE * (v.x() - VERTEX_HASH_MIN) * VERTEX_HASH_ROW
+            + VERTEX_HASH_SCALE * (v.y() - VERTEX_HASH_MIN);
         if h < 0.0 {
             return VERTEX_BUCKETS - 1;
         }
@@ -509,7 +508,7 @@ impl VertexHash {
             return Err(CompileError::Limit("numvertexes == MAX_MAP_VERTS"));
         }
         let id = file.vertexes.len();
-        file.vertexes.push(vert);
+        file.vertexes.push(vert.get());
         if let Some(list) = self.buckets.get_mut(bucket) {
             list.push((vert, id));
         }

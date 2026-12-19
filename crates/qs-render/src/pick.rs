@@ -8,7 +8,7 @@
 //! is placed by its current matrix, so a door is picked where it is drawn.
 
 use crate::mesh::{MapMesh, ModelIndex, TextureIndex, Vertex};
-use crate::vector::{add, cross, dot, scale, sub};
+use qs_units::Vec3;
 
 /// What a ray hit first.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,7 +22,7 @@ pub struct Hit {
     /// How far along the ray it was, in map units.
     pub distance: f32,
     /// Where it was, in the map.
-    pub point: [f32; 3],
+    pub point: Vec3,
 }
 
 impl MapMesh {
@@ -31,12 +31,7 @@ impl MapMesh {
     /// `crate::MapRenderer::set_placements` draws them; a model with no matrix there by its
     /// placement when the mesh was built. `None` when it hits nothing.
     #[must_use]
-    pub fn pick(
-        &self,
-        origin: [f32; 3],
-        direction: [f32; 3],
-        placements: &[[[f32; 4]; 4]],
-    ) -> Option<Hit> {
+    pub fn pick(&self, origin: Vec3, direction: Vec3, placements: &[[[f32; 4]; 4]]) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         for batch in &self.batches {
             let Some(matrix) = placements
@@ -53,7 +48,7 @@ impl MapMesh {
                 .get(first..first.saturating_add(count))
                 .unwrap_or_default();
             for (n, &[i, j, k]) in indices.as_chunks::<3>().0.iter().enumerate() {
-                let corner = |index: u32| -> Option<[f32; 3]> {
+                let corner = |index: u32| -> Option<Vec3> {
                     let Vertex { position, .. } =
                         self.vertices.get(usize::try_from(index).ok()?)?;
                     Some(transform(&matrix, *position))
@@ -70,7 +65,7 @@ impl MapMesh {
                         texture: batch.texture,
                         triangle: first.saturating_add(n.saturating_mul(3)),
                         distance,
-                        point: add(origin, scale(direction, distance)),
+                        point: origin + direction * distance,
                     });
                 }
             }
@@ -79,37 +74,37 @@ impl MapMesh {
     }
 }
 
-/// `point` moved by the column-major `matrix`.
-fn transform(&[c0, c1, c2, c3]: &[[f32; 4]; 4], [x, y, z]: [f32; 3]) -> [f32; 3] {
+/// The vertex `point` moved by the column-major `matrix`.
+fn transform(&[c0, c1, c2, c3]: &[[f32; 4]; 4], [x, y, z]: [f32; 3]) -> Vec3 {
     let row = |i: usize| -> f32 {
         let at = |column: [f32; 4]| column.get(i).copied().unwrap_or(0.0);
         at(c0) * x + at(c1) * y + at(c2) * z + at(c3)
     };
-    [row(0), row(1), row(2)]
+    Vec3::new(row(0), row(1), row(2))
 }
 
 /// The Möller–Trumbore ray and triangle test: how far along the ray it meets the triangle,
 /// in front of the origin, from either side.
-fn intersect(origin: [f32; 3], direction: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> Option<f32> {
-    let e1 = sub(b, a);
-    let e2 = sub(c, a);
-    let p = cross(direction, e2);
+fn intersect(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let p = direction.cross(e2);
     // A ray along the triangle's plane has no crossing: its inverse is not finite.
-    let inverse = 1.0 / dot(e1, p);
+    let inverse = 1.0 / e1.dot(p);
     if !inverse.is_finite() {
         return None;
     }
-    let t_vector = sub(origin, a);
-    let u = dot(t_vector, p) * inverse;
+    let t_vector = origin - a;
+    let u = t_vector.dot(p) * inverse;
     if !(0.0..=1.0).contains(&u) {
         return None;
     }
-    let q = cross(t_vector, e1);
-    let v = dot(direction, q) * inverse;
+    let q = t_vector.cross(e1);
+    let v = direction.dot(q) * inverse;
     if v < 0.0 || u + v > 1.0 {
         return None;
     }
-    let t = dot(e2, q) * inverse;
+    let t = e2.dot(q) * inverse;
     (t > 0.0).then_some(t)
 }
 

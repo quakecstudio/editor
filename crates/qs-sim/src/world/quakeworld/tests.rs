@@ -861,7 +861,7 @@ fn a_teleport_moves_only_a_spectator() {
             .unwrap();
         let origin = SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
             .vector(first().edict(), "origin");
-        let teleported = origin.map(f32::to_bits) == [1.0_f32, 2.0, -1.0].map(f32::to_bits);
+        let teleported = origin.get().map(f32::to_bits) == [1.0_f32, 2.0, -1.0].map(f32::to_bits);
         assert_eq!(teleported, moved, "{userinfo}");
     }
 }

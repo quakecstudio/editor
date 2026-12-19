@@ -17,6 +17,7 @@ use egui_wgpu::wgpu::{
 use std::sync::Arc;
 
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
+use qs_units::Vec3;
 
 use crate::alias::AliasVertex;
 use crate::hexen2::{ClassKey, GlowVertex, SkinBlend};
@@ -1289,7 +1290,8 @@ impl MapRenderer {
 
     /// Writes `view` into `eye`'s uniform.
     fn write_view(&self, queue: &Queue, eye: &EyeBuffers, view: &View) {
-        let eye_time = [view.eye[0], view.eye[1], view.eye[2], view.time];
+        let [x, y, z] = view.eye.get();
+        let eye_time = [x, y, z, view.time];
         let [r, g, b] = view.fog.color;
         let fog = [r, g, b, view.fog.density / REND_FOG_DENSITY_SCALE];
         // REND-8.1: the fog's share of the sky only while there is fog.
@@ -1959,7 +1961,7 @@ pub struct View {
     /// The matrix from map coordinates to clip space.
     pub clip_from_world: [[f32; 4]; 4],
     /// The eye's position, which the sky is seen from (REND-2.3).
-    pub eye: [f32; 3],
+    pub eye: Vec3,
     /// Seconds since the map started, which moving textures follow (REND-2).
     pub time: f32,
     /// The fog (REND-10).
@@ -2068,7 +2070,7 @@ impl View {
     /// A view through `clip_from_world` from `eye` at `time`, with no fog, opaque water and
     /// a 2D layer of GLQuake's default 640 by 480 (`-conwidth`).
     #[must_use]
-    pub fn new(clip_from_world: [[f32; 4]; 4], eye: [f32; 3], time: f32) -> Self {
+    pub fn new(clip_from_world: [[f32; 4]; 4], eye: Vec3, time: f32) -> Self {
         Self {
             clip_from_world,
             eye,
@@ -2305,6 +2307,8 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test; the image's pixels are small, exact numbers"
     )]
 
+    use qs_units::Vec3;
+
     use egui_wgpu::wgpu;
     use egui_wgpu::wgpu::naga::front::wgsl;
     use egui_wgpu::wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -2381,8 +2385,8 @@ mod tests {
     /// the middle of the image: the pixel at (32, 32) is the face's (32, 16).
     fn looking_down() -> View {
         View::new(
-            Camera::clip_from_view([32.0, 16.0, 40.0], [90.0, 0.0, 0.0], 90.0, 1.0),
-            [32.0, 16.0, 40.0],
+            Camera::clip_from_view(Vec3::new(32.0, 16.0, 40.0), [90.0, 0.0, 0.0], 90.0, 1.0),
+            Vec3::new(32.0, 16.0, 40.0),
             0.0,
         )
     }
@@ -2580,7 +2584,7 @@ mod tests {
     // its own sprites and particles, on the odd rows
     #[test]
     fn two_views_take_alternate_rows() {
-        let eye = [32.0, 16.0, 40.0];
+        let eye = Vec3::new(32.0, 16.0, 40.0);
         let looking_up = View::new(
             Camera::clip_from_view(eye, [-90.0, 0.0, 0.0], 90.0, 1.0),
             eye,
@@ -3009,7 +3013,7 @@ mod tests {
             ([0.0, -1.0], 90.0, 20),
             ([0.0, 1.0], 270.0, 40),
         ] {
-            let eye = [32.0 + 60.0 * dx, 16.0 + 60.0 * dy, 40.0];
+            let eye = Vec3::new(32.0 + 60.0 * dx, 16.0 + 60.0 * dy, 40.0);
             let pitch = (40.0_f32 / 60.0).atan().to_degrees();
             let view = View::new(
                 Camera::clip_from_view(eye, [pitch, yaw, 0.0], 90.0, 1.0),
@@ -3534,7 +3538,7 @@ mod tests {
         let mut resources = egui_wgpu::CallbackResources::default();
         resources.insert(renderer);
         let callback = MapCallback {
-            view: View::new([[0.0; 4]; 4], [0.0; 3], 0.0),
+            view: View::new([[0.0; 4]; 4], Vec3::ZERO, 0.0),
             models: ModelFrame::default(),
             weapon: ModelFrame::default(),
             sprites: SpriteFrame::default(),

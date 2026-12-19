@@ -4,6 +4,7 @@
 //! takes to react.
 
 use qs_sim::BotSkill;
+use qs_units::Vec3;
 
 use crate::rng::BotRng;
 
@@ -74,8 +75,8 @@ pub(crate) fn angle_between(from: f32, to: f32) -> f32 {
 /// The angles, pitch and yaw in degrees as `v_angle` holds them, of the line from `from` to
 /// `to`: pitch up negative, as the engine's view pitch is.
 #[must_use]
-pub(crate) fn angles_to(from: [f32; 3], to: [f32; 3]) -> [f32; 2] {
-    let [dx, dy, dz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+pub(crate) fn angles_to(from: Vec3, to: Vec3) -> [f32; 2] {
+    let [dx, dy, dz] = (to - from).get();
     let yaw = dy.atan2(dx).to_degrees();
     let pitch = -dz.atan2(dx.hypot(dy)).to_degrees();
     [pitch, yaw]

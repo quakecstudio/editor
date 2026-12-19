@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qs_sim::spawn::Inhibit;
+use qs_units::Vec3;
 
 use super::{Held, Read, Volume, movedir};
 
@@ -112,16 +113,14 @@ impl Rules {
     /// How far door `r`, drawn in `volume`, moves to open: `pos2 = pos1 + movedir*(fabs(movedir*size)
     /// - lip)`, or `level` for its size in Hexen II. `None` for a Hexen II door that turns
     /// (`v_angle`), which is taken to be out of the way.
-    pub(super) fn opens_by(self, r: &Read<'_>, volume: Volume) -> Option<[f32; 3]> {
+    pub(super) fn opens_by(self, r: &Read<'_>, volume: Volume) -> Option<Vec3> {
         if let Some(by) = r.movedir() {
             return Some(by);
         }
         let mut way = movedir(r.angles());
         let mut level = None;
         if self == Self::Hexen2 {
-            if r.vector(b"v_angle")
-                .is_some_and(|turn| turn.iter().any(|part| part.abs() > 0.0))
-            {
+            if r.vector(b"v_angle").is_some_and(|turn| !turn.is_zero()) {
                 return None;
             }
             if r.number(b"spawnflags") & HEXEN2_REVERSE != 0 {

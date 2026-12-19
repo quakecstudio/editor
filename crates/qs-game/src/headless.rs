@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::wgpu;
+use qs_units::Vec3;
 use std::path::Path;
 
 use qs_client::GameState;
@@ -200,11 +201,7 @@ impl Loaded {
     /// Why the GPU device or a frame failed, or that the map asked the host to change level, start
     /// a game or quit in its first second, which would leave the frames measured on a server the
     /// host would not have kept.
-    pub(crate) fn timerefresh(
-        self,
-        load: std::time::Duration,
-        eye: [f32; 3],
-    ) -> Result<String, Error> {
+    pub(crate) fn timerefresh(self, load: std::time::Duration, eye: Vec3) -> Result<String, Error> {
         let offscreen = Offscreen::new(DEPTH).map_err(|error| Error::Draw(error.to_string()))?;
         let mut drawer = Drawer::new(offscreen);
         let mut world = Headless::new(self, Some(&drawer));
@@ -1015,7 +1012,7 @@ impl Headless {
 
     /// The paint callback of the client's view, from `eye` at its yaw when one is given, as
     /// `timerefresh` turns the view, else from the client's own eye.
-    fn callback(&mut self, eye: Option<([f32; 3], f32)>) -> qs_render::MapCallback {
+    fn callback(&mut self, eye: Option<(Vec3, f32)>) -> qs_render::MapCallback {
         // The view size and gamma first: the scene places the weapon and blends by them.
         self.apply_settings();
         let mut scene = self.client.scene();

@@ -156,6 +156,10 @@ and float behaviour exactly. `arithmetic_side_effects` and the cast lints force 
 wrap, saturate or checked conversion to be spelled out, which is how the spec's
 semantics become visible in the code.
 
+The lint skips `f32` and `f64`, whose operations cannot overflow or panic. `.clippy.toml`'s
+`arithmetic-side-effects-allowed` skips `qs_units::Vec3` for the same reason: it is three
+`f32`s, and its operators are float operations.
+
 **Same as vouch, settled in P0-01: no crate needs `unsafe`.** Windowing and rendering do not require
 it. wgpu's `Instance::create_surface` is a safe function that takes any window implementing the
 `raw-window-handle` traits, as winit's windows do. Only the deprecated `create_surface_unsafe` path

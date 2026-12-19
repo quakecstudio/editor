@@ -7,6 +7,8 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
+use qs_units::{Axis, Vec3};
+
 use super::{Bearer, CLIMB, Cell, Ground, Mover, PACE, Search, Stays, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
@@ -97,14 +99,14 @@ impl Place {
 /// how far it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
-    points: Vec<[f32; 3]>,
+    points: Vec<Vec3>,
     length: f32,
 }
 
 impl Route {
     /// The points it passes, each a player's origin, the first where it starts.
     #[must_use]
-    pub fn points(&self) -> &[[f32; 3]] {
+    pub fn points(&self) -> &[Vec3] {
         &self.points
     }
 
@@ -119,7 +121,7 @@ impl Route {
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     /// Each place's point, a player's origin there.
-    places: Vec<[f32; 3]>,
+    places: Vec<Vec3>,
     /// The moves from each place: where to, and how far.
     moves: Vec<Vec<(u32, f32)>>,
     /// The places by the square of [`BUCKET`] their point is over.
@@ -130,29 +132,24 @@ pub struct Graph {
     borne: HashMap<u32, Vec<Bearer>>,
     /// The moves a teleporter makes, each from one place to another, and where the player comes to
     /// it (BOT-4.12).
-    sent: HashMap<(u32, u32), [f32; 3]>,
+    sent: HashMap<(u32, u32), Vec3>,
 }
 
 /// The square of the index `at` is over.
-fn bucket(at: [f32; 3]) -> [i32; 2] {
+fn bucket(at: Vec3) -> [i32; 2] {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a map's coordinates are far inside i32's range"
     )]
     let square = |c: f32| (c / BUCKET).floor() as i32;
-    [square(at[0]), square(at[1])]
-}
-
-/// How far apart `a` and `b` are.
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let [dx, dy, dz] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    [square(at.x()), square(at.y())]
 }
 
 /// Whether the line from `a` to `b` meets the box `min` to `max`, its faces included.
-fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
+fn line_meets_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
     let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
-    for (((from, to), low), high) in a.into_iter().zip(b).zip(min).zip(max) {
+    for axis in Axis::ALL {
+        let (from, to, low, high) = (a[axis], b[axis], min[axis], max[axis]);
         let along = to - from;
         if along == 0.0 {
             if from < low || from > high {
@@ -170,15 +167,10 @@ fn line_meets_box(a: [f32; 3], b: [f32; 3], min: [f32; 3], max: [f32; 3]) -> boo
     true
 }
 
-/// The dot product of `a` and `b`.
-pub(super) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 impl Bearer {
     /// Whether it bears a player at its place as `mover` has it now.
     fn bears(&self, mover: Mover) -> bool {
-        distance(mover.origin, self.moved) <= BEARS_WITHIN
+        (mover.origin - self.moved).length() <= BEARS_WITHIN
     }
 
     /// Whether, as `mover` has it now, it comes back to its place by itself: a plat that does
@@ -216,7 +208,7 @@ impl Graph {
 
     /// The point of `place`.
     #[must_use]
-    pub fn point(&self, place: Place) -> Option<[f32; 3]> {
+    pub fn point(&self, place: Place) -> Option<Vec3> {
         self.places.get(place.index()).copied()
     }
 
@@ -233,7 +225,7 @@ impl Graph {
     /// Where a player that goes from the place at `from` to the one at `to` comes to the
     /// teleporter that sends it there; `None` when it goes there itself (BOT-4.12).
     #[must_use]
-    pub fn sent(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+    pub fn sent(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
         let (Place(from), Place(to)) = (self.nearest(from)?, self.nearest(to)?);
         self.sent.get(&(from, to)).copied()
     }
@@ -247,27 +239,27 @@ impl Graph {
     /// The place nearest `at` (BOT-2.2): among those over the squares around it, else among
     /// all; a height apart counts twice, so a floor above or below is farther than one beside.
     #[must_use]
-    pub fn nearest(&self, at: [f32; 3]) -> Option<Place> {
+    pub fn nearest(&self, at: Vec3) -> Option<Place> {
         self.nearest_not_in(at, &Avoid::default())
     }
 
     /// The nearest place `avoid` does not keep routes out of, as [`Graph::nearest`] weighs them
     /// (BOT-2.7).
     #[must_use]
-    pub fn nearest_not_in(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
+    pub fn nearest_not_in(&self, at: Vec3, avoid: &Avoid) -> Option<Place> {
         self.nearest_where(at, |place| !avoid.keeps_out(place))
     }
 
     /// As [`Graph::nearest_not_in`], and none that a thing takes up (BOT-2.15).
     #[must_use]
-    pub fn nearest_free(&self, at: [f32; 3], avoid: &Avoid) -> Option<Place> {
+    pub fn nearest_free(&self, at: Vec3, avoid: &Avoid) -> Option<Place> {
         self.nearest_where(at, |place| {
             !avoid.keeps_out(place) && !avoid.taken.contains(&place)
         })
     }
 
     /// The nearest place `keep` keeps, as [`Graph::nearest`] weighs them.
-    fn nearest_where(&self, at: [f32; 3], keep: impl Fn(Place) -> bool) -> Option<Place> {
+    fn nearest_where(&self, at: Vec3, keep: impl Fn(Place) -> bool) -> Option<Place> {
         let weighed = |n: u32| {
             if !keep(Place(n)) {
                 return None;
@@ -305,7 +297,7 @@ impl Graph {
     /// The places whose points `keep` keeps, nearest `at` first as [`Graph::nearest`] weighs
     /// them (BOT-2.2), then by index.
     #[must_use]
-    pub fn nearest_kept(&self, at: [f32; 3], mut keep: impl FnMut([f32; 3]) -> bool) -> Vec<Place> {
+    pub fn nearest_kept(&self, at: Vec3, mut keep: impl FnMut(Vec3) -> bool) -> Vec<Place> {
         let mut kept: Vec<(f32, u32)> = (0..u32::try_from(self.places.len()).unwrap_or(u32::MAX))
             .filter_map(|n| {
                 let point = *self.places.get(usize::try_from(n).ok()?)?;
@@ -343,10 +335,7 @@ impl Graph {
     }
 
     /// The places `keep` keeps by their points, in no order of nearness.
-    pub fn places_where(
-        &self,
-        mut keep: impl FnMut([f32; 3]) -> bool,
-    ) -> impl Iterator<Item = Place> {
+    pub fn places_where(&self, mut keep: impl FnMut(Vec3) -> bool) -> impl Iterator<Item = Place> {
         (0..)
             .zip(&self.places)
             .filter_map(move |(n, &point)| keep(point).then_some(Place(n)))
@@ -355,7 +344,7 @@ impl Graph {
     /// The brush model of the plat on its way back to the place nearest `at`, when none that
     /// bears a player there is where it does (BOT-4.9), by `now` as [`Graph::away`] has it.
     #[must_use]
-    pub fn coming(&self, at: [f32; 3], now: impl Fn(usize) -> Option<Mover>) -> Option<usize> {
+    pub fn coming(&self, at: Vec3, now: impl Fn(usize) -> Option<Mover>) -> Option<usize> {
         let Place(place) = self.nearest(at)?;
         let mut comes = None;
         for bearer in self.borne.get(&place)? {
@@ -399,12 +388,7 @@ impl Graph {
     /// move whose direction makes less than a right angle with it (AGPLAY-4.21): every way
     /// through where a walk was stuck going that way, and none back from it.
     #[must_use]
-    pub fn moves_through(
-        &self,
-        min: [f32; 3],
-        max: [f32; 3],
-        heading: [f32; 3],
-    ) -> Vec<(Place, Place)> {
+    pub fn moves_through(&self, min: Vec3, max: Vec3, heading: Vec3) -> Vec<(Place, Place)> {
         let mut through = Vec::new();
         for (from, (&a, moves)) in self.places.iter().zip(&self.moves).enumerate() {
             let Ok(from) = u32::try_from(from) else {
@@ -414,8 +398,7 @@ impl Graph {
                 let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
                     continue;
                 };
-                let way = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                if dot(way, heading) > 0.0 && line_meets_box(a, b, min, max) {
+                if (b - a).dot(heading) > 0.0 && line_meets_box(a, b, min, max) {
                     through.push((Place(from), Place(to)));
                 }
             }
@@ -509,9 +492,9 @@ impl Graph {
     pub fn way_over(
         &self,
         from: Place,
-        keep: impl Fn([f32; 3], [f32; 3]) -> bool,
-        there: impl Fn([f32; 3]) -> bool,
-    ) -> Option<Vec<[f32; 3]>> {
+        keep: impl Fn(Vec3, Vec3) -> bool,
+        there: impl Fn(Vec3) -> bool,
+    ) -> Option<Vec<Vec3>> {
         let mut came: HashMap<Place, Place> = HashMap::new();
         let mut open = VecDeque::from([from]);
         while let Some(place) = open.pop_front() {
@@ -548,7 +531,7 @@ impl Graph {
     }
 
     /// The place of `at`'s cell, added when it has none.
-    fn place_of(&mut self, cells: &mut HashMap<Cell, u32>, at: [f32; 3]) -> Option<u32> {
+    fn place_of(&mut self, cells: &mut HashMap<Cell, u32>, at: Vec3) -> Option<u32> {
         if let Some(&n) = cells.get(&cell(at)) {
             return Some(n);
         }
@@ -563,11 +546,11 @@ impl Graph {
 
 /// The square of how far `point` is from `at`, a height apart counting `HEIGHT_WEIGHT` times
 /// (BOT-2.2).
-fn weighed_distance(point: [f32; 3], at: [f32; 3]) -> f32 {
+fn weighed_distance(point: Vec3, at: Vec3) -> f32 {
     let [dx, dy, dz] = [
-        point[0] - at[0],
-        point[1] - at[1],
-        (point[2] - at[2]) * HEIGHT_WEIGHT,
+        point.x() - at.x(),
+        point.y() - at.y(),
+        (point.z() - at.z()) * HEIGHT_WEIGHT,
     ];
     dx * dx + dy * dy + dz * dz
 }
@@ -585,7 +568,7 @@ impl Ground<'_> {
     /// Where a player spawns: each `info_player_start`, `info_player_coop` and
     /// `info_player_deathmatch` the game keeps, in the lump's order.
     #[must_use]
-    pub fn spawns(&self) -> &[[f32; 3]] {
+    pub fn spawns(&self) -> &[Vec3] {
         &self.spawns
     }
 
@@ -594,7 +577,7 @@ impl Ground<'_> {
     /// it in some state, a place searched with all that any way to it opened; `None` when a
     /// search passes `super::MOST_PLACES`.
     #[must_use]
-    pub fn graph(&self, starts: &[[f32; 3]]) -> Option<Graph> {
+    pub fn graph(&self, starts: &[Vec3]) -> Option<Graph> {
         let mut graph = Graph::default();
         let mut cells: HashMap<Cell, u32> = HashMap::new();
         let mut drops: HashSet<u32> = HashSet::new();
@@ -606,10 +589,9 @@ impl Ground<'_> {
             let held = super::Held::default();
             let landed = self.fall(held, self.on_lattice(held, start)).at;
             let reached = graph.nearest(landed).and_then(|place| graph.point(place));
-            if reached.is_some_and(|[x, y, z]| {
-                (x - landed[0]).abs() <= PACE
-                    && (y - landed[1]).abs() <= PACE
-                    && (z - landed[2]).abs() <= CLIMB
+            if reached.is_some_and(|point| {
+                let [x, y, z] = (point - landed).get();
+                x.abs() <= PACE && y.abs() <= PACE && z.abs() <= CLIMB
             }) {
                 continue;
             }
@@ -667,7 +649,7 @@ impl Ground<'_> {
                 if out.iter().any(|&(next, _)| next == to) {
                     continue;
                 }
-                let mut length = distance(*a, *b);
+                let mut length = (*a - *b).length();
                 if graph.hurting.contains(&to) {
                     length *= HURT_WEIGHT;
                 }
@@ -707,7 +689,7 @@ impl Ground<'_> {
     /// The shortest way a player at `from` goes to `to` (BOT-2.3): the route along the graph
     /// reached from `from` to its place nearest `to`; `None` when none leads there.
     #[must_use]
-    pub fn path(&self, from: [f32; 3], to: [f32; 3]) -> Option<Route> {
+    pub fn path(&self, from: Vec3, to: Vec3) -> Option<Route> {
         let graph = self.graph(&[from])?;
         let start = graph.nearest(from)?;
         let end = graph.nearest(to)?;
@@ -723,10 +705,11 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Avoid, Bearer, Graph, Mover, Place, Stays, Wading, bucket, distance, nearer};
+    use super::{Avoid, Bearer, Graph, Mover, Place, Stays, Wading, bucket, nearer};
+    use qs_units::Vec3;
 
     /// A graph of `points` and one way `moves`, each its length.
-    fn graph(points: &[[f32; 3]], moves: &[(u32, u32)]) -> Graph {
+    fn graph(points: &[Vec3], moves: &[(u32, u32)]) -> Graph {
         let mut graph = Graph::default();
         for (n, &at) in points.iter().enumerate() {
             graph.places.push(at);
@@ -738,10 +721,9 @@ mod tests {
                 .push(u32::try_from(n).unwrap());
         }
         for &(from, to) in moves {
-            let length = distance(
-                graph.places[usize::try_from(from).unwrap()],
-                graph.places[usize::try_from(to).unwrap()],
-            );
+            let length = (graph.places[usize::try_from(from).unwrap()]
+                - graph.places[usize::try_from(to).unwrap()])
+            .length();
             graph.moves[usize::try_from(from).unwrap()].push((to, length));
         }
         graph
@@ -750,7 +732,11 @@ mod tests {
     // spec BOT-2.15, BOT-2.3: a thing in the way weighs on which route is taken, not on its length
     #[test]
     fn a_thing_in_the_way_adds_nothing_to_a_routes_length() {
-        let points = [[0.0; 3], [16.0, 0.0, 0.0], [32.0, 0.0, 0.0]];
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(16.0, 0.0, 0.0),
+            Vec3::new(32.0, 0.0, 0.0),
+        ];
         let graph = graph(&points, &[(0, 1), (1, 2)]);
         let avoid = Avoid::default().and_taken([Place(1)]);
         let route = graph
@@ -763,7 +749,11 @@ mod tests {
     // one way only
     #[test]
     fn the_moves_from_a_place_are_its_one_way_moves() {
-        let points = [[0.0; 3], [16.0, 0.0, 0.0], [32.0, 0.0, 0.0]];
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(16.0, 0.0, 0.0),
+            Vec3::new(32.0, 0.0, 0.0),
+        ];
         let graph = graph(&points, &[(0, 1), (0, 2), (1, 2)]);
         assert_eq!(
             graph.moves_from(Place(0)).collect::<Vec<_>>(),
@@ -777,10 +767,13 @@ mod tests {
     // spec BOT-2.4: a move's length is the straight distance; a point's square is 64 across
     #[test]
     fn lengths_and_squares() {
-        assert_eq!(distance([1.0, 2.0, 3.0], [4.0, 6.0, 15.0]), 13.0);
-        assert_eq!(bucket([0.0, 63.9, 0.0]), [0, 0]);
-        assert_eq!(bucket([64.0, -0.1, 0.0]), [1, -1]);
-        assert_eq!(bucket([-130.0, 200.0, 0.0]), [-3, 3]);
+        assert_eq!(
+            (Vec3::new(1.0, 2.0, 3.0) - Vec3::new(4.0, 6.0, 15.0)).length(),
+            13.0
+        );
+        assert_eq!(bucket(Vec3::new(0.0, 63.9, 0.0)), [0, 0]);
+        assert_eq!(bucket(Vec3::new(64.0, -0.1, 0.0)), [1, -1]);
+        assert_eq!(bucket(Vec3::new(-130.0, 200.0, 0.0)), [-3, 3]);
     }
 
     // spec BOT-2.2, AGPLAY-4.9: the places kept, nearest first, a height counting twice, the
@@ -789,16 +782,16 @@ mod tests {
     fn the_places_kept_nearest_first() {
         let g = graph(
             &[
-                [30.0, 0.0, 0.0],
-                [0.0, 0.0, 20.0],
-                [-30.0, 0.0, 0.0],
-                [500.0, 0.0, 0.0],
+                Vec3::new(30.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 20.0),
+                Vec3::new(-30.0, 0.0, 0.0),
+                Vec3::new(500.0, 0.0, 0.0),
             ],
             &[],
         );
-        let kept = g.nearest_kept([0.0, 0.0, 0.0], |point| point[0] < 100.0);
+        let kept = g.nearest_kept(Vec3::new(0.0, 0.0, 0.0), |point| point.x() < 100.0);
         assert_eq!(kept, [Place(0), Place(2), Place(1)]);
-        assert!(g.nearest_kept([0.0; 3], |_| false).is_empty());
+        assert!(g.nearest_kept(Vec3::ZERO, |_| false).is_empty());
     }
 
     // spec BOT-2.2: the nearest place among the squares around a point, a height counting
@@ -807,43 +800,43 @@ mod tests {
     fn the_nearest_place() {
         let g = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [40.0, 0.0, 0.0],
-                [0.0, 0.0, 30.0],
-                [1000.0, 0.0, 0.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(40.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 30.0),
+                Vec3::new(1000.0, 0.0, 0.0),
             ],
             &[],
         );
-        assert_eq!(g.nearest([25.0, 0.0, 0.0]), Some(Place(1)));
+        assert_eq!(g.nearest(Vec3::new(25.0, 0.0, 0.0)), Some(Place(1)));
         // 30 away along the floor beats 20 up, which counts as 40.
-        let floors = graph(&[[30.0, 0.0, 0.0], [0.0, 0.0, 20.0]], &[]);
-        assert_eq!(floors.nearest([0.0, 0.0, 0.0]), Some(Place(0)));
-        assert_eq!(g.nearest([0.0, 0.0, 26.0]), Some(Place(2)));
+        let floors = graph(&[Vec3::new(30.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 20.0)], &[]);
+        assert_eq!(floors.nearest(Vec3::new(0.0, 0.0, 0.0)), Some(Place(0)));
+        assert_eq!(g.nearest(Vec3::new(0.0, 0.0, 26.0)), Some(Place(2)));
         assert_eq!(
-            g.nearest([900.0, 0.0, 0.0]),
+            g.nearest(Vec3::new(900.0, 0.0, 0.0)),
             Some(Place(3)),
             "the square around it"
         );
         assert_eq!(
-            g.nearest([600.0, 0.0, 0.0]),
+            g.nearest(Vec3::new(600.0, 0.0, 0.0)),
             Some(Place(3)),
             "no square near: of all"
         );
         assert_eq!(
-            g.nearest([20.0, 0.0, 0.0]),
+            g.nearest(Vec3::new(20.0, 0.0, 0.0)),
             Some(Place(0)),
             "as near: the first"
         );
         assert_eq!(nearer(Some((1.0, 0)), Some((1.0, 1))), Some((1.0, 0)));
         assert_eq!(nearer(None, Some((1.0, 1))), Some((1.0, 1)));
         assert_eq!(nearer(Some((1.0, 0)), None), Some((1.0, 0)));
-        assert_eq!(Graph::default().nearest([0.0; 3]), None);
+        assert_eq!(Graph::default().nearest(Vec3::ZERO), None);
         assert!(Graph::default().is_empty());
         assert!(!g.is_empty());
         assert_eq!(g.len(), 4);
         assert_eq!(g.place(3), Some(Place(3)));
         assert_eq!(g.place(4), None);
-        assert_eq!(g.point(Place(1)), Some([40.0, 0.0, 0.0]));
+        assert_eq!(g.point(Place(1)), Some(Vec3::new(40.0, 0.0, 0.0)));
     }
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
@@ -854,10 +847,10 @@ mod tests {
     fn a_route_goes_round_the_moves_avoided() {
         let g = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [10.0, 0.0, 0.0],
-                [20.0, 0.0, 0.0],
-                [10.0, 0.0, 100.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 100.0),
             ],
             &[(0, 1), (1, 2), (0, 3), (3, 2)],
         );
@@ -871,7 +864,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             round.points(),
-            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+            [
+                Vec3::ZERO,
+                Vec3::new(10.0, 0.0, 100.0),
+                Vec3::new(20.0, 0.0, 0.0)
+            ]
         );
         assert_eq!(
             g.route_avoiding(
@@ -899,12 +896,16 @@ mod tests {
     #[test]
     fn a_place_whose_bridge_is_away_is_kept_out_of() {
         let mut g = graph(
-            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]],
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+            ],
             &[(0, 1), (1, 2)],
         );
         let bearer = |model: usize, x: f32| Bearer {
             model,
-            moved: [x, 0.0, 0.0],
+            moved: Vec3::new(x, 0.0, 0.0),
             stays: Stays::Open,
         };
         g.borne.insert(1, vec![bearer(3, 0.0), bearer(4, 100.0)]);
@@ -913,7 +914,7 @@ mod tests {
                 let x = if model == 3 { third } else { fourth };
                 // What stays where it goes is away while it moves.
                 x.map(|x| Mover {
-                    origin: [x, 0.0, 0.0],
+                    origin: Vec3::new(x, 0.0, 0.0),
                     nextthink: 1.0,
                 })
             });
@@ -933,17 +934,17 @@ mod tests {
     // yet fired, and not while it has one, for it comes back down by itself
     #[test]
     fn a_plat_on_its_way_back_is_not_away() {
-        let mut g = graph(&[[0.0; 3], [10.0, 0.0, 0.0]], &[(0, 1)]);
+        let mut g = graph(&[Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)], &[(0, 1)]);
         let bearer = Bearer {
             model: 3,
-            moved: [0.0, 0.0, -128.0],
+            moved: Vec3::new(0.0, 0.0, -128.0),
             stays: Stays::Returns,
         };
         g.borne.insert(1, vec![bearer]);
         let goes = |z: f32, nextthink: f32| {
             let away = g.away(|_| {
                 Some(Mover {
-                    origin: [0.0, 0.0, z],
+                    origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
                 })
             });
@@ -954,9 +955,9 @@ mod tests {
         assert!(goes(0.0, 2.5), "waiting at its top");
         assert!(goes(-128.0, 0.0), "at its bottom");
         let coming = |x: f32, z: f32, nextthink: f32| {
-            g.coming([x, 0.0, 0.0], |_| {
+            g.coming(Vec3::new(x, 0.0, 0.0), |_| {
                 Some(Mover {
-                    origin: [0.0, 0.0, z],
+                    origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
                 })
             })
@@ -973,10 +974,10 @@ mod tests {
     fn a_dry_route_keeps_out_of_what_hurts() {
         let mut g = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [10.0, 0.0, 0.0],
-                [20.0, 0.0, 0.0],
-                [10.0, 0.0, 100.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 100.0),
             ],
             &[(0, 1), (1, 2), (0, 3), (3, 2)],
         );
@@ -986,12 +987,16 @@ mod tests {
             .unwrap();
         assert_eq!(
             dry.points(),
-            [[0.0, 0.0, 0.0], [10.0, 0.0, 100.0], [20.0, 0.0, 0.0]]
+            [
+                Vec3::ZERO,
+                Vec3::new(10.0, 0.0, 100.0),
+                Vec3::new(20.0, 0.0, 0.0)
+            ]
         );
         let wading = g
             .route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Through)
             .unwrap();
-        assert_eq!(wading.points()[1], [10.0, 0.0, 0.0]);
+        assert_eq!(wading.points()[1], Vec3::new(10.0, 0.0, 0.0));
         g.hurting.insert(3);
         assert!(
             g.route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Dry)
@@ -1010,34 +1015,57 @@ mod tests {
     fn the_moves_through_a_box_go_its_way() {
         let g = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [100.0, 0.0, 0.0],
-                [0.0, 20.0, 0.0],
-                [100.0, 20.0, 0.0],
-                [0.0, 200.0, 0.0],
-                [100.0, 200.0, 0.0],
-                [0.0, 30.0, 0.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(100.0, 0.0, 0.0),
+                Vec3::new(0.0, 20.0, 0.0),
+                Vec3::new(100.0, 20.0, 0.0),
+                Vec3::new(0.0, 200.0, 0.0),
+                Vec3::new(100.0, 200.0, 0.0),
+                Vec3::new(0.0, 30.0, 0.0),
             ],
             &[(0, 1), (1, 0), (2, 3), (4, 5), (0, 6)],
         );
         let wall = ([40.0, -30.0, -10.0], [60.0, 30.0, 10.0]);
-        let mut through = g.moves_through(wall.0, wall.1, [1.0, 0.0, 0.0]);
+        let mut through = g.moves_through(
+            Vec3::from(wall.0),
+            Vec3::from(wall.1),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
         through.sort();
         assert_eq!(through, [(Place(0), Place(1)), (Place(2), Place(3))]);
-        let mut back = g.moves_through(wall.0, wall.1, [-1.0, 0.0, 0.0]);
+        let mut back = g.moves_through(
+            Vec3::from(wall.0),
+            Vec3::from(wall.1),
+            Vec3::new(-1.0, 0.0, 0.0),
+        );
         back.sort();
         assert_eq!(back, [(Place(1), Place(0))]);
         assert_eq!(
-            g.moves_through([90.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0]),
+            g.moves_through(
+                Vec3::new(90.0, -5.0, -5.0),
+                Vec3::new(120.0, 5.0, 5.0),
+                Vec3::new(1.0, 0.0, 0.0)
+            ),
             [(Place(0), Place(1))],
             "a move ending in the box"
         );
         assert!(
-            g.moves_through([110.0, -5.0, -5.0], [120.0, 5.0, 5.0], [1.0, 0.0, 0.0])
-                .is_empty(),
+            g.moves_through(
+                Vec3::new(110.0, -5.0, -5.0),
+                Vec3::new(120.0, 5.0, 5.0),
+                Vec3::new(1.0, 0.0, 0.0)
+            )
+            .is_empty(),
             "the box past a move's end"
         );
-        assert!(g.moves_through(wall.0, wall.1, [0.0, 0.0, 0.0]).is_empty());
+        assert!(
+            g.moves_through(
+                Vec3::from(wall.0),
+                Vec3::from(wall.1),
+                Vec3::new(0.0, 0.0, 0.0)
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -1045,17 +1073,21 @@ mod tests {
         // 0 -> 1 -> 2 is 20; 0 -> 2 straight is 30 but goes up a long way round (3).
         let g = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [10.0, 0.0, 0.0],
-                [20.0, 0.0, 0.0],
-                [10.0, 0.0, 100.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 100.0),
             ],
             &[(0, 1), (1, 2), (0, 3), (3, 2)],
         );
         let route = g.route(Place(0), Place(2)).unwrap();
         assert_eq!(
             route.points(),
-            [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]]
+            [
+                Vec3::ZERO,
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0)
+            ]
         );
         assert_eq!(route.length(), 20.0);
         assert!(
@@ -1066,22 +1098,22 @@ mod tests {
         let both = g.routes(Place(0), &[Place(3), Place(1)], &Avoid::default());
         assert_eq!(
             both[0].as_ref().unwrap().length(),
-            distance([0.0; 3], [10.0, 0.0, 100.0])
+            (Vec3::ZERO - Vec3::new(10.0, 0.0, 100.0)).length()
         );
         assert_eq!(both[1].as_ref().unwrap().length(), 10.0);
         let tie = graph(
             &[
-                [0.0, 0.0, 0.0],
-                [10.0, 10.0, 0.0],
-                [10.0, -10.0, 0.0],
-                [20.0, 0.0, 0.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 10.0, 0.0),
+                Vec3::new(10.0, -10.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
             ],
             &[(0, 1), (0, 2), (1, 3), (2, 3)],
         );
         let first = tie.route(Place(0), Place(3)).unwrap();
         assert_eq!(
             first.points()[1],
-            [10.0, 10.0, 0.0],
+            Vec3::new(10.0, 10.0, 0.0),
             "through the first found"
         );
     }

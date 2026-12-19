@@ -18,6 +18,7 @@ use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
 };
+use qs_units::Vec3;
 
 use qs_client::{DynamicLight, LightKind};
 
@@ -790,7 +791,7 @@ fn a_placed_model_moves_and_turns_its_corners() {
     let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
     let placed = Placement {
         model: 0,
-        origin: [100.0, 200.0, 300.0],
+        origin: Vec3::new(100.0, 200.0, 300.0),
         angles: [0.0, 90.0, 0.0],
     };
     builder.add(&world, &[Placement::WORLD, placed]).unwrap();
@@ -808,12 +809,15 @@ fn a_placed_model_moves_and_turns_its_corners() {
     assert_eq!(apply(moved[2].position), [68.0, 264.0, 300.0]);
     assert_eq!(
         apply(moved[2].position),
-        placed.position(moved[2].position).map(f32::round)
+        placed
+            .position(Vec3::from(moved[2].position))
+            .map(f32::round)
+            .get()
     );
     assert_eq!(moved[1].texture, unmoved[1].texture);
     assert_eq!(moved[1].light, unmoved[1].light);
     // The first model added gives the bounds.
-    assert_eq!(mesh.maxs, [64.0, 32.0, 0.0]);
+    assert_eq!(mesh.maxs, Vec3::new(64.0, 32.0, 0.0));
     // The world's copy and the entity's are batches of their own (REND-1.11).
     assert_eq!(mesh.batches.len(), 2);
     assert_eq!(mesh.batches[0].count, 6);
@@ -825,20 +829,20 @@ fn a_placed_model_moves_and_turns_its_corners() {
 fn pitch_and_roll_turn_as_r_rotate_for_entity() {
     let pitched = Placement {
         model: 0,
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         angles: [90.0, 0.0, 0.0],
     };
     // glRotatef (90, 0, 1, 0) takes x to -z.
-    let p = pitched.position([1.0, 0.0, 0.0]).map(f32::round);
-    assert_eq!(p, [0.0, 0.0, -1.0]);
+    let p = pitched.position(Vec3::new(1.0, 0.0, 0.0)).map(f32::round);
+    assert_eq!(p, Vec3::new(0.0, 0.0, -1.0));
     let rolled = Placement {
         angles: [0.0, 0.0, 90.0],
         ..pitched
     };
     // glRotatef (90, 1, 0, 0) takes y to z.
     assert_eq!(
-        rolled.position([0.0, 1.0, 0.0]).map(f32::round),
-        [0.0, 0.0, 1.0]
+        rolled.position(Vec3::new(0.0, 1.0, 0.0)).map(f32::round),
+        Vec3::new(0.0, 0.0, 1.0)
     );
 }
 
@@ -923,7 +927,7 @@ fn the_world_is_drawn_before_entities() {
     let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
     let lift = Placement {
         model: 0,
-        origin: [0.0, 0.0, 5.0],
+        origin: Vec3::new(0.0, 0.0, 5.0),
         angles: [0.0; 3],
     };
     builder.add(&world, &[Placement::WORLD, lift]).unwrap();
@@ -1393,7 +1397,7 @@ fn a_texture_may_carry_its_own_palette() {
 
 fn light(origin: [f32; 3], radius: f32, minlight: f32) -> DynamicLight {
     DynamicLight {
-        origin,
+        origin: Vec3::from(origin),
         radius,
         minlight,
         ..DynamicLight::default()
@@ -1624,7 +1628,7 @@ fn brush_models_are_lit_through_their_own_nodes() {
     });
     let moved = Placement {
         model: 1,
-        origin: [1000.0, 0.0, 0.0],
+        origin: Vec3::new(1000.0, 0.0, 0.0),
         angles: [0.0; 3],
     };
     let palette = palette();
@@ -1633,7 +1637,7 @@ fn brush_models_are_lit_through_their_own_nodes() {
     // The world's BSP again as an instanced model, its model 0 with `firstface` 0.
     let instanced = Placement {
         model: 0,
-        origin: [2000.0, 0.0, 0.0],
+        origin: Vec3::new(2000.0, 0.0, 0.0),
         angles: [0.0; 3],
     };
     builder.add(&bsp, &[instanced]).unwrap();
@@ -1659,14 +1663,22 @@ fn light_point_ignores_the_dynamic_lights() {
     let lighting = samples(&[50]);
     let bsp = bsp(&MapSpec::default(), &lighting);
     let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
-    let before = qs_client::light_point(&bsp, &|_| qs_client::UNSET_STYLE_SCALE, [8.0, 8.0, 10.0]);
+    let before = qs_client::light_point(
+        &bsp,
+        &|_| qs_client::UNSET_STYLE_SCALE,
+        Vec3::new(8.0, 8.0, 10.0),
+    );
     assert!(
         !mesh
             .relight_with(&LightStyles::unset(), &[light([0.0, 0.0, 3.0], 5.0, 0.0)])
             .is_empty()
     );
     assert_eq!(texel(&mesh, 0, 0)[0], 104);
-    let after = qs_client::light_point(&bsp, &|_| qs_client::UNSET_STYLE_SCALE, [8.0, 8.0, 10.0]);
+    let after = qs_client::light_point(
+        &bsp,
+        &|_| qs_client::UNSET_STYLE_SCALE,
+        Vec3::new(8.0, 8.0, 10.0),
+    );
     assert_eq!((before, after), (50, 50));
 }
 

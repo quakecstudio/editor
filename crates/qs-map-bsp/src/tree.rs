@@ -5,9 +5,7 @@
 
 use qs_map::qbsp::QbspTexinfo;
 
-use crate::math::{
-    Axis, CLEAR_MAXS, CLEAR_MINS, ORIGIN, Vec3, dot, length, max, min, normalize, same,
-};
+use crate::math::{Axis, CLEAR_MAXS, CLEAR_MINS, Vec3, length, normalize, same};
 use crate::planes::{Plane, PlaneId, Planes, Side};
 use crate::portals::PortalId;
 use crate::winding::{ON_EPSILON, split_face};
@@ -105,11 +103,11 @@ impl Face {
             // double precision; any other, the float distance with the epsilon.
             let (ahead, behind) = match axial {
                 Some(axis) => {
-                    let (p, dist) = (f64::from(axis.of(*point)), f64::from(plane.dist));
+                    let (p, dist) = (f64::from(point[axis]), f64::from(plane.dist));
                     (p > dist + ON_EPSILON, p < dist - ON_EPSILON)
                 }
                 None => {
-                    let d = f64::from(dot(*point, plane.normal) - plane.dist);
+                    let d = f64::from(point.dot(plane.normal) - plane.dist);
                     (d > ON_EPSILON, d < -ON_EPSILON)
                 }
             };
@@ -136,10 +134,10 @@ impl Face {
 impl Plane {
     /// An axial plane's value over `mins` to `maxs` (QBSP-7.3).
     pub(crate) fn axial_value(self, axis: Axis, mins: Vec3, maxs: Vec3) -> f32 {
-        let dist = self.dist * axis.of(self.normal);
+        let dist = self.dist * self.normal[axis];
         let mut value = 0.0;
         for j in Axis::ALL {
-            let (low, high) = (j.of(mins), j.of(maxs));
+            let (low, high) = (mins[j], maxs[j]);
             if j == axis {
                 value += (high - dist) * (high - dist);
                 value += (dist - low) * (dist - low);
@@ -234,8 +232,8 @@ impl Builder<'_> {
         let mut mins = CLEAR_MINS;
         let mut maxs = CLEAR_MAXS;
         for surface in surfaces {
-            mins = min(mins, surface.mins);
-            maxs = max(maxs, surface.maxs);
+            mins = mins.min(surface.mins);
+            maxs = maxs.max(surface.maxs);
         }
         match self.choice {
             Choice::MidSplit => self.mid_plane(surfaces, mins, maxs),
@@ -275,10 +273,10 @@ impl Builder<'_> {
             loop {
                 let vecs = texinfo.vecs.get(axis).copied().unwrap_or_default();
                 let [s0, s1, s2, _] = vecs;
-                let along = [s0, s1, s2];
+                let along = Vec3::new(s0, s1, s2);
                 let (mut min, mut max) = (SUBDIVIDE_CLEAR, -SUBDIVIDE_CLEAR);
                 for point in &current.points {
-                    let v = dot(*point, along);
+                    let v = point.dot(along);
                     min = min.min(v);
                     max = max.max(v);
                 }
@@ -375,12 +373,12 @@ impl Builder<'_> {
         let (mins, maxs) = tree
             .nodes
             .get(node)
-            .map_or((ORIGIN, ORIGIN), |n| (n.mins, n.maxs));
+            .map_or((Vec3::ZERO, Vec3::ZERO), |n| (n.mins, n.maxs));
         // `DivideNodeBounds` (QBSP-7.5).
         let (mut front_mins, mut back_maxs) = (mins, maxs);
         if kind.is_axial() {
-            *kind.axis().of_mut(&mut front_mins) = plane.dist;
-            *kind.axis().of_mut(&mut back_maxs) = plane.dist;
+            front_mins[kind.axis()] = plane.dist;
+            back_maxs[kind.axis()] = plane.dist;
         }
         let front = tree.leaf_node(front_mins, maxs);
         let back = tree.leaf_node(mins, back_maxs);

@@ -11,6 +11,7 @@ use eframe::egui::{Pos2, Rect, Vec2};
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::uv::{Axis, FaceIndex, FaceRef, JustifyTo, UvChoice};
 use qs_map_edit::{BrushIndex, EntityIndex};
+use qs_units::Vec3;
 
 use super::{Frame, PickMode, UvEditor, edges, snapped};
 use crate::map_scene::{BrushShape, FaceShape, Scene};
@@ -21,7 +22,7 @@ use crate::strings::Text;
 fn floor(index: usize) -> FaceShape {
     FaceShape {
         index: FaceIndex::new(index),
-        plane: ([0.0, 0.0, 1.0], 0.0),
+        plane: (Vec3::new(0.0, 0.0, 1.0), 0.0),
         polygon: vec![
             [0.0, 0.0, 0.0],
             [64.0, 0.0, 0.0],
@@ -89,7 +90,7 @@ fn moved_faces_are_forgotten() {
     uv.copied = Some((face(1), floor(1).plane));
     uv.keep_found(&scene);
     assert_eq!(uv.faces(), vec![face(0), face(1)], "unchanged faces stay");
-    scene.brushes[0].faces[0].plane = ([0.0, 0.0, 1.0], 8.0);
+    scene.brushes[0].faces[0].plane = (Vec3::new(0.0, 0.0, 1.0), 8.0);
     scene.brushes[0].faces.pop();
     uv.keep_found(&scene);
     assert!(uv.is_empty());

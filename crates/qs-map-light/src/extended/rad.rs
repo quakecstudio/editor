@@ -119,7 +119,7 @@ impl RadFiles<'_> {
             };
             let mut dict = Dict::default();
             dict.set(b"_surface", texture);
-            let mut colour = [0.0_f32; AXES];
+            let mut colour = [0.0; AXES];
             for channel in &mut colour {
                 let token = parser.token(warnings)?.unwrap_or_default();
                 *channel = Value::number(&token).ok_or(LightError::RadColour { of })?;

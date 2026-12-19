@@ -10,6 +10,7 @@ use qc_progs::Game;
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
+use qs_units::Vec3;
 
 /// QuakeWorld's server's `maxclients` by default.
 const QW_MAXCLIENTS: i32 = 8;
@@ -244,7 +245,7 @@ pub(crate) struct FrameFigures {
     /// The models and sprites drawn.
     pub(crate) entities: usize,
     /// Where the eye is.
-    pub(crate) eye: [f32; 3],
+    pub(crate) eye: Vec3,
     /// The frames a second.
     pub(crate) fps: f32,
 }
@@ -255,7 +256,7 @@ impl Stats {
         match self {
             Self::Hidden => format!("QuakeC Studio preview: {map}"),
             Self::Title => {
-                let [x, y, z] = figures.eye;
+                let [x, y, z] = figures.eye.get();
                 format!(
                     "QuakeC Studio preview: {map}  {} triangles  {} entities  ({x:.0} {y:.0} \
                      {z:.0})  {:.0} fps",

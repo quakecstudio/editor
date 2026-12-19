@@ -7,8 +7,8 @@ sounds, and the integer mixer that writes 16-bit stereo frames, as id's `snd_dma
 QuakeSpasm looks them up; and Hexen II's MIDI songs, played with a bundled General MIDI
 SoundFont.
 
-- **Layer:** L4 bridges. It depends on `qs-wav` (L0) for the WAV files and `qc-vm` (L1) for
-  C's conversions.
+- **Layer:** L4 bridges. It depends on `qs-wav` (L0) for the WAV files, `qs-units` (L0) for the
+  `Vec3` a sound and the listener are at and `qc-vm` (L1) for C's conversions.
 - **Public surface:** the whole engine model is public, as `qs-sim`'s is
   (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** SND-1 to SND-6 of [`sound.md`](../../docs/spec/engine/sound.md) and

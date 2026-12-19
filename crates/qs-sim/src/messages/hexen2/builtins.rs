@@ -109,7 +109,7 @@ impl SimCall<'_, '_, '_> {
         }
         datagram.write_short((number << SOUND_CHANNEL_SHIFT) | channel);
         datagram.write_byte(sound_num);
-        for c in centre {
+        for c in centre.get() {
             datagram.write_coord(c);
         }
     }
@@ -132,7 +132,7 @@ impl SimCall<'_, '_, '_> {
         }
         datagram.write_short((number << SOUND_CHANNEL_SHIFT) | channel);
         if sound == ChannelSound::Position {
-            for c in centre {
+            for c in centre.get() {
                 datagram.write_coord(c);
             }
         }
@@ -338,8 +338,9 @@ impl SimCall<'_, '_, '_> {
         }
         for (o, a) in self
             .vector(ent, "origin")
+            .get()
             .into_iter()
-            .zip(self.vector(ent, "angles"))
+            .zip(self.angles(ent, "angles"))
         {
             msg.write_coord(o);
             msg.write_angle(a);
@@ -429,7 +430,7 @@ impl SimCall<'_, '_, '_> {
                     .map(|(id, _)| id)
                     .collect();
                 for id in active {
-                    let [x, y, z] = self.vector(id.edict(), "origin");
+                    let [x, y, z] = self.vector(id.edict(), "origin").get();
                     let [dx, dy, dz] = [x - origin[0], y - origin[1], z - origin[2]];
                     if dx * dx + dy * dy + dz * dz > reach {
                         continue;

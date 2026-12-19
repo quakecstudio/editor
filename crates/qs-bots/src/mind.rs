@@ -12,6 +12,7 @@ use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
     World, WorldError,
 };
+use qs_units::{Axis, Vec3};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
@@ -143,8 +144,9 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
     graph
         .away(|model| mover(bodies, model))
-        .and_taken(graph.places_where(|[x, y, z]| {
-            let feet = [x, y, z - PLAYER_FEET];
+        .and_taken(graph.places_where(|at| {
+            let mut feet = at;
+            feet[Axis::Z] -= PLAYER_FEET;
             things
                 .iter()
                 .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
@@ -164,7 +166,7 @@ fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
 
 /// Whether a plat on its way back down will bear a walker that stands at `at` at the point
 /// `place` of `graph`, and is not under it already (BOT-4.9).
-pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], place: [f32; 3], at: [f32; 3]) -> bool {
+pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], place: Vec3, at: Vec3) -> bool {
     let ridden = |model| {
         bodies
             .iter()
@@ -189,7 +191,7 @@ fn is_model(body: &Body, model: usize) -> bool {
 /// that bears a player somewhere, as a boat between its stops, from which no other is walked to. One on
 /// top of a thing starts from the nearest place the thing does not take up (BOT-2.15).
 #[must_use]
-pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -> Option<Place> {
+pub fn route_start(graph: &Graph, bodies: &[Body], at: Vec3, away: &Avoid) -> Option<Place> {
     let borne = bodies
         .iter()
         .filter(|body| is_under(body, at))
@@ -208,9 +210,9 @@ pub fn route_start(graph: &Graph, bodies: &[Body], at: [f32; 3], away: &Avoid) -
 
 /// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
 /// over it.
-fn is_under(body: &Body, at: [f32; 3]) -> bool {
+fn is_under(body: &Body, at: Vec3) -> bool {
     body.is_across(at, PLAYER_HALF_WIDTH)
-        && (at[2] - PLAYER_FEET - body.top()).abs() <= Body::LINK_MARGIN
+        && (at.z() - PLAYER_FEET - body.top()).abs() <= Body::LINK_MARGIN
 }
 
 impl<'a> View<'a> {
@@ -273,32 +275,31 @@ pub struct Mind {
 }
 
 /// How far apart `a` and `b` are across, and up or down.
-pub(crate) fn apart(a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
-    ((b[0] - a[0]).hypot(b[1] - a[1]), b[2] - a[2])
+pub(crate) fn apart(a: Vec3, b: Vec3) -> (f32, f32) {
+    let [x, y, z] = (b - a).get();
+    (x.hypot(y), z)
 }
 
 /// The middle of `body`'s box.
-pub(crate) fn middle(body: &Body) -> [f32; 3] {
-    let ([a, b, c], [d, e, f]) = (body.absmin, body.absmax);
-    [(a + d) / 2.0, (b + e) / 2.0, (c + f) / 2.0]
+pub(crate) fn middle(body: &Body) -> Vec3 {
+    body.absmin.midpoint(body.absmax)
 }
 
 /// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
 /// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
-pub fn standing(body: &Body) -> [f32; 3] {
-    let [x, y, _] = body.origin;
-    [x, y, body.absmin[2] + Body::LINK_MARGIN + PLAYER_FEET]
+pub fn standing(body: &Body) -> Vec3 {
+    body.origin
+        .with_z(body.absmin.z() + Body::LINK_MARGIN + PLAYER_FEET)
 }
 
 /// `body`'s eye.
-pub(crate) fn eye(body: &Body) -> [f32; 3] {
-    let ([x, y, z], [a, b, c]) = (body.origin, body.view_ofs);
-    [x + a, y + b, z + c]
+pub(crate) fn eye(body: &Body) -> Vec3 {
+    body.origin + body.view_ofs
 }
 
 /// How far apart two points are.
-pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn distance(a: Vec3, b: Vec3) -> f32 {
     let (across, up) = apart(a, b);
     across.hypot(up)
 }
@@ -502,7 +503,7 @@ impl Mind {
 
     /// Walks `route` from its start, as though it had chosen it.
     #[cfg(test)]
-    pub(crate) fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
+    pub(crate) fn follow(&mut self, route: Vec<Vec3>, time: f64) {
         self.walk.follow(route, time);
         self.stale = false;
         self.chosen_at = time;
@@ -519,7 +520,7 @@ impl Mind {
 
     /// The route it walks.
     #[cfg(test)]
-    pub(crate) fn route(&self) -> &[[f32; 3]] {
+    pub(crate) fn route(&self) -> &[Vec3] {
         self.walk.route()
     }
 
@@ -581,8 +582,8 @@ impl Mind {
             if need <= 0.0 {
                 continue;
             }
-            let [x, y, z] = body.origin;
-            if let Some(place) = graph.nearest([x, y, z + PLAYER_FEET]) {
+            let [x, y, z] = body.origin.get();
+            if let Some(place) = graph.nearest(Vec3::new(x, y, z + PLAYER_FEET)) {
                 goals.push((Goal::Item(body.number), need, place));
             }
         }
@@ -734,7 +735,7 @@ pub(crate) const SIGHT_CONE: f32 = 90.0;
 /// Whether `body` is where `me` could see it (BOT-3.2), before the line to it is traced: in
 /// range and within the cone of where it looks; and the two ends of that line.
 #[must_use]
-pub(crate) fn in_sight(me: &Body, body: &Body) -> Option<([f32; 3], [f32; 3])> {
+pub(crate) fn in_sight(me: &Body, body: &Body) -> Option<(Vec3, Vec3)> {
     let from = eye(me);
     let to = middle(body);
     if distance(from, to) > SIGHT_RANGE {

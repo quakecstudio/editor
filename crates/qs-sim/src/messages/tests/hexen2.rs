@@ -7,6 +7,7 @@
     reason = "test code: a missing message is a failed test"
 )]
 
+use qs_units::Vec3;
 use std::fmt::Write as _;
 
 use qc_builtins::hexen2_strings::HostStrings;
@@ -502,7 +503,7 @@ fn hexen2_entities_send_skin_scale_and_origin() {
     );
     acknowledge(&mut run);
     with_call(&mut run, |call| {
-        call.set_vector(THING, "angles", [0.0, 45.0, 0.0])
+        call.set_vector(THING, "angles", Vec3::new(0.0, 45.0, 0.0))
     });
     let prepared = prepare(&mut run);
     let thing = prepared.of(THING).unwrap();
@@ -527,7 +528,7 @@ fn hexen2_entities_send_skin_scale_and_origin() {
     assert_eq!(thing.fields, [100, 63]);
     acknowledge(&mut run);
     with_call(&mut run, |call| {
-        call.set_vector(THING, "origin", [5.0, 20.0, 30.0])
+        call.set_vector(THING, "origin", Vec3::new(5.0, 20.0, 30.0))
     });
     let prepared = prepare(&mut run);
     assert_eq!(prepared.of(THING).unwrap().bits, U_ORIGIN1);
@@ -553,9 +554,9 @@ fn hexen2_entities_send_what_the_eye_sees() {
     run.world.builtins.messages.vis = Vis {
         nodes: vec![(0, [1, -3]), (1, [2, -3]), (2, [-2, -3])],
         planes: vec![
-            ([1.0, 0.0, 0.0], 25.0),
-            ([0.0, 1.0, 0.0], 25.0),
-            ([0.0, 0.0, 1.0], 25.0),
+            (Vec3::new(1.0, 0.0, 0.0), 25.0),
+            (Vec3::new(0.0, 1.0, 0.0), 25.0),
+            (Vec3::new(0.0, 0.0, 1.0), 25.0),
         ],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
         pvs: vec![Vec::new(), seen, unseen],
@@ -564,8 +565,8 @@ fn hexen2_entities_send_what_the_eye_sees() {
     };
     // The eye at 40.25 on each axis; the origin less, or times, the view_ofs is not.
     with_call(&mut run, |call| {
-        call.set_vector(1, "origin", [0.25; 3]);
-        call.set_vector(1, "view_ofs", [40.0; 3]);
+        call.set_vector(1, "origin", Vec3::splat(0.25));
+        call.set_vector(1, "view_ofs", Vec3::splat(40.0));
     });
     // Whether the thing is sent, and what is removed: never the client.
     let thing = i16::try_from(THING).unwrap();
@@ -640,7 +641,7 @@ fn clear_thing(run: &mut Running) {
         let model = call.entity_raw(0, "model");
         call.set_entity_raw(THING, "model", model);
         call.set_float(THING, "modelindex", 1.0);
-        call.set_vector(THING, "origin", [10.0, 20.0, 30.0]);
+        call.set_vector(THING, "origin", Vec3::new(10.0, 20.0, 30.0));
     });
 }
 
@@ -857,8 +858,8 @@ fn hexen2_clientdata_sends_each_view_field() {
     run.connect();
     sent(&mut run);
     with_call(&mut run, |call| {
-        call.set_vector(1, "punchangle", [1.0, 2.0, 3.0]);
-        call.set_vector(1, "velocity", [16.0, 32.0, 48.0]);
+        call.set_vector(1, "punchangle", Vec3::new(1.0, 2.0, 3.0));
+        call.set_vector(1, "velocity", Vec3::new(16.0, 32.0, 48.0));
     });
     // The second client data, the spawn's the first.
     let (data, _) = clientdata(&mut run);
@@ -875,7 +876,7 @@ fn hexen2_clientdata_sends_each_view_field() {
         run.world.set_float_field(1, name, value);
     }
     with_call(&mut run, |call| {
-        call.set_vector(1, "view_ofs", [0.0, 0.0, 9.0])
+        call.set_vector(1, "view_ofs", Vec3::new(0.0, 0.0, 9.0))
     });
     let (data, _) = clientdata(&mut run);
     // SU_VIEWHEIGHT, SU_IDEALPITCH, SU_IDEALROLL, SU_WEAPONFRAME and SU_ARMOR.
@@ -1373,7 +1374,11 @@ fn own_datagram(run: &mut Running) -> Vec<u8> {
 fn moved_client(settings: &[(&str, &str)]) -> Running {
     let mut run = scene(settings, &message_builtins());
     with_call(&mut run, |call| {
-        call.set_vector(ClientId::FIRST.edict(), "origin", [100.0, 100.0, 40.0]);
+        call.set_vector(
+            ClientId::FIRST.edict(),
+            "origin",
+            Vec3::new(100.0, 100.0, 40.0),
+        );
     });
     run
 }

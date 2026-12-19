@@ -11,9 +11,10 @@
 //! animation and its end.
 
 use qc_builtins::hexen2_effects::EffectParams;
-use qc_builtins::math::makevectors;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::BSP_CONTENTS_SOLID;
+use qs_sim::angle_vectors;
+use qs_units::{Axis, Vec3};
 
 use super::super::{Client, EntitySlot, GameState, ModelIndex, ParseError};
 use super::Hexen2;
@@ -349,7 +350,7 @@ pub struct EffectEntity {
     pub model: ModelIndex,
     /// Its model's `numframes`.
     pub numframes: i32,
-    pub origin: [f32; AXES],
+    pub origin: Vec3,
     pub angles: [f32; AXES],
     pub frame: i32,
     pub skin: i32,
@@ -378,7 +379,7 @@ pub struct Chunks {
     pub count: usize,
     /// Each chunk's entity and velocity.
     pub entities: [EffectEntityId; MAX_CHUNKS],
-    pub velocity: [[f32; AXES]; MAX_CHUNKS],
+    pub velocity: [Vec3; MAX_CHUNKS],
     /// `avel`: three spins, chunk `i` taking `i % 3`.
     pub avel: [[f32; AXES]; CHUNK_SPINS],
     /// `time_amount`, the time left.
@@ -406,9 +407,9 @@ pub enum EffectRun {
     Fall { next_time: f32 },
     /// The fountain: `AngleVectors` of its angle.
     Fountain {
-        forward: [f32; AXES],
-        right: [f32; AXES],
-        up: [f32; AXES],
+        forward: Vec3,
+        right: Vec3,
+        up: Vec3,
     },
     /// The quake.
     Quake,
@@ -437,7 +438,7 @@ pub enum EffectRun {
     /// The teleporter's eight puffs.
     Puffs {
         entities: [EffectEntityId; PUFFS],
-        velocity: [[f32; AXES]; PUFFS],
+        velocity: [Vec3; PUFFS],
         time_amount: f32,
     },
     /// The teleporter's body.
@@ -721,7 +722,7 @@ impl Hexen2 {
     }
 
     /// `r_origin`: the view origin of the frame drawn.
-    pub(in crate::client) fn set_view_origin(&mut self, origin: [f32; AXES]) {
+    pub(in crate::client) fn set_view_origin(&mut self, origin: Vec3) {
         self.view_origin = origin;
     }
 
@@ -815,7 +816,7 @@ impl Client {
                 EffectRun::Fall { next_time: 0.0 }
             }
             EffectParams::Fountain { angle, .. } => {
-                let (forward, right, up) = makevectors(angle);
+                let (forward, right, up) = angle_vectors(angle);
                 EffectRun::Fountain { forward, right, up }
             }
             EffectParams::Quake { .. } => EffectRun::Quake,
@@ -840,7 +841,7 @@ impl Client {
                 let Some(ent) = h2.effect_entity_mut(entity) else {
                     return Ok(());
                 };
-                ent.origin = origin;
+                ent.origin = Vec3::from(origin);
                 if let Some((model, numframes)) = model {
                     ent.model = model;
                     ent.numframes = numframes;
@@ -882,7 +883,7 @@ impl Client {
             EffectParams::Burst { origin } if kind == CE_TELEPORTERPUFFS => {
                 let (model, numframes) = self.effect_model("models/telesmk2.spr")?;
                 let mut entities = [EffectEntityId::default(); PUFFS];
-                let mut velocity = [[0.0; AXES]; PUFFS];
+                let mut velocity = [Vec3::ZERO; PUFFS];
                 let mut dir = 0_i32;
                 for i in 0..PUFFS {
                     let Some(entity) = h2.new_effect_entity(full) else {
@@ -897,11 +898,11 @@ impl Client {
                     let (sin, cos) = sin_cos_degrees(int_to_float(dir));
                     if let (Some(e), Some(v)) = (entities.get_mut(i), velocity.get_mut(i)) {
                         *e = entity;
-                        *v = [PUFF_SPEED * cos, PUFF_SPEED * sin, 0.0];
+                        *v = Vec3::new(PUFF_SPEED * cos, PUFF_SPEED * sin, 0.0);
                     }
                     dir = dir.wrapping_add(PUFF_TURN);
                     if let Some(ent) = h2.effect_entity_mut(entity) {
-                        ent.origin = origin;
+                        ent.origin = Vec3::from(origin);
                         ent.model = model;
                         ent.numframes = numframes;
                         ent.drawflags = DRF_TRANSLUCENT;
@@ -922,7 +923,7 @@ impl Client {
                     .map(|n| self.effect_model(n))
                     .transpose()?;
                 if let Some(ent) = h2.effect_entity_mut(entity) {
-                    ent.origin = origin;
+                    ent.origin = Vec3::from(origin);
                     if let Some((model, numframes)) = model {
                         ent.model = model;
                         ent.numframes = numframes;
@@ -944,7 +945,7 @@ impl Client {
                     .map(|n| self.effect_model(n))
                     .transpose()?;
                 if let Some(ent) = h2.effect_entity_mut(entity) {
-                    ent.origin = origin;
+                    ent.origin = Vec3::from(origin);
                     if let Some((model, numframes)) = model {
                         ent.model = model;
                         ent.numframes = numframes;
@@ -990,7 +991,7 @@ impl Client {
                 };
                 let (model, numframes) = self.effect_model("models/teleport.mdl")?;
                 if let Some(ent) = h2.effect_entity_mut(entity) {
-                    ent.origin = origin;
+                    ent.origin = Vec3::from(origin);
                     ent.model = model;
                     ent.numframes = numframes;
                     ent.drawflags = SCALE_TYPE_XYONLY | DRF_TRANSLUCENT;
@@ -1014,7 +1015,7 @@ impl Client {
                 };
                 let (model, numframes) = self.effect_model(name)?;
                 if let Some(ent) = h2.effect_entity_mut(entity) {
-                    ent.origin = origin;
+                    ent.origin = Vec3::from(origin);
                     ent.model = model;
                     ent.numframes = numframes;
                 }
@@ -1108,7 +1109,7 @@ impl Client {
             }
             let (model, numframes) = self.effect_model(name)?;
             if let Some(ent) = h2.effect_entity_mut(entity) {
-                ent.origin = origin;
+                ent.origin = Vec3::from(origin);
                 ent.angles = angles;
                 ent.scale = scale;
                 ent.model = model;
@@ -1120,7 +1121,7 @@ impl Client {
             }
             if let (Some(e), Some(v)) = (chunks.entities.get_mut(i), chunks.velocity.get_mut(i)) {
                 *e = entity;
-                *v = velocity;
+                *v = Vec3::from(velocity);
             }
         }
         for spin in &mut chunks.avel {
@@ -1201,7 +1202,7 @@ impl Client {
                         h2.particles
                             .rain(
                                 rand,
-                                (time, org, e_size),
+                                (time, Vec3::from(org), Vec3::from(e_size)),
                                 (float_to_int(dir[0]), float_to_int(dir[1])),
                                 color,
                                 count,
@@ -1221,20 +1222,21 @@ impl Client {
                     },
                 ) => {
                     let eye = h2.view_origin;
-                    let mut centre = [0.0; AXES];
-                    for (c, (low, high)) in centre.iter_mut().zip(min_org.iter().zip(max_org)) {
-                        *c = (low + high) * SNOW_MIDDLE;
-                    }
-                    centre[2] = eye[2];
-                    let away = [centre[0] - eye[0], centre[1] - eye[1], centre[2] - eye[2]];
-                    let (_, distance) = normalize_fast(away);
+                    let (min_org, max_org) = (Vec3::from(min_org), Vec3::from(max_org));
+                    let mut centre = (min_org + max_org) * SNOW_MIDDLE;
+                    centre[Axis::Z] = eye.z();
+                    let (_, distance) = normalize_fast(centre - eye);
                     *next_time += frametime;
                     if *next_time >= SNOW_WAIT && distance < SNOW_RANGE {
                         let flags = SnowFlags::new(u8::try_from(flags).unwrap_or(0));
                         h2.particles
-                            .snow(rand, (time, min_org, max_org), (flags, dir), count, &|p| {
-                                self.leaf_contents(p)
-                            })
+                            .snow(
+                                rand,
+                                (time, min_org, max_org),
+                                (flags, Vec3::from(dir)),
+                                count,
+                                &|p| self.leaf_contents(p),
+                            )
                             .map_err(ParseError::Particle)?;
                         *next_time = 0.0;
                     }
@@ -1249,30 +1251,20 @@ impl Client {
                         ..
                     },
                 ) => {
-                    let corner = |k: [f32; 3]| {
-                        let mut c = [0.0; AXES];
-                        for (axis, c) in c.iter_mut().enumerate() {
-                            let (Some(r), Some(f), Some(u)) =
-                                (right.get(axis), forward.get(axis), up.get(axis))
-                            else {
-                                continue;
-                            };
-                            *c = (k[0] * r * movedir[0]
-                                + k[1] * f * movedir[1]
-                                + k[2] * u * movedir[2])
-                                * FOUNTAIN_SCALE;
-                        }
-                        c
+                    let [mx, my, mz] = movedir;
+                    let corner = |[kx, ky, kz]: [f32; 3]| {
+                        (*right * kx * mx + *forward * ky * my + *up * kz * mz) * FOUNTAIN_SCALE
                     };
                     h2.particles.run_effect2(
                         rand,
-                        (time, pos),
+                        (time, Vec3::from(pos)),
                         (corner(FOUNTAIN_LOW), corner(FOUNTAIN_HIGH)),
                         (color, PT_FASTGRAV, count),
                     );
                 }
                 (EffectRun::Quake, EffectParams::Quake { origin, radius }) => {
-                    h2.particles.quake_effect(rand, time, origin, radius);
+                    h2.particles
+                        .quake_effect(rand, time, Vec3::from(origin), radius);
                 }
                 (
                     EffectRun::Smoke {
@@ -1293,9 +1285,9 @@ impl Client {
                         framelength
                     };
                     if let Some(ent) = h2.effect_entity_mut(*entity) {
-                        for (o, v) in ent.origin.iter_mut().zip(velocity) {
-                            *o += (frametime / smoketime) * v;
-                        }
+                        ent.origin = ent
+                            .origin
+                            .scaled_add(frametime / smoketime, Vec3::from(velocity));
                         while *time_amount >= smoketime {
                             ent.frame = ent.frame.wrapping_add(1);
                             *time_amount -= smoketime;
@@ -1369,11 +1361,12 @@ impl Client {
                         *stage = stage.wrapping_add(1);
                         *time_amount -= RIDER_STAGE_TIME;
                     }
-                    let org = circle(origin, *time_amount);
+                    let org = circle(Vec3::from(origin), *time_amount);
                     if *stage <= RIDER_LAST_COUNT {
-                        h2.particles.rider(rand, time, stage.wrapping_add(1), org);
+                        h2.particles
+                            .rider(rand, time, stage.wrapping_add(1), Vec3::from(org));
                     } else {
-                        h2.particles.rider(rand, time, 0, org);
+                        h2.particles.rider(rand, time, 0, Vec3::from(org));
                         if *stage == RIDER_FLASH_STAGE {
                             self.view.rider_flash();
                         } else if *stage > RIDER_LAST_STAGE {
@@ -1393,12 +1386,13 @@ impl Client {
                     if *time_amount >= 1.0 {
                         *time_amount -= 1.0;
                     }
-                    let org = circle(origin, *time_amount);
+                    let org = circle(Vec3::from(origin), *time_amount);
                     if lifetime < time {
                         free = true;
                     } else {
                         let count = rand.rand().checked_rem(WELL_COUNTS).unwrap_or(0);
-                        h2.particles.gravity_well(rand, (time, org), count, color);
+                        h2.particles
+                            .gravity_well(rand, (time, Vec3::from(org)), count, color);
                     }
                 }
                 (
@@ -1424,9 +1418,8 @@ impl Client {
                     } else {
                         for (id, v) in entities.iter().zip(velocity.iter()) {
                             if let Some(ent) = h2.effect_entity_mut(*id) {
-                                for (o, v) in ent.origin.iter_mut().zip(v) {
-                                    *o += (frametime / TELEPORTER_FRAME_TIME) * v;
-                                }
+                                ent.origin =
+                                    ent.origin.scaled_add(frametime / TELEPORTER_FRAME_TIME, *v);
                                 ent.frame = cur_frame;
                             }
                             links.push(*id);
@@ -1467,9 +1460,7 @@ impl Client {
                         for (a, v) in ent.angles.iter_mut().zip(avelocity) {
                             *a += frametime * v;
                         }
-                        for (o, v) in ent.origin.iter_mut().zip(velocity) {
-                            *o += frametime * v;
-                        }
+                        ent.origin = ent.origin.scaled_add(frametime, Vec3::from(velocity));
                     }
                     links.push(*entity);
                 }
@@ -1495,9 +1486,7 @@ impl Client {
                                 continue;
                             };
                             let oldorg = ent.origin;
-                            for (o, v) in ent.origin.iter_mut().zip(velocity.iter()) {
-                                *o += frametime * v;
-                            }
+                            ent.origin = ent.origin.scaled_add(frametime, *velocity);
                             let moving = self.leaf_contents(ent.origin) == CONTENTS_EMPTY;
                             if moving {
                                 for (a, s) in ent.angles.iter_mut().zip(spin) {
@@ -1505,14 +1494,14 @@ impl Client {
                                 }
                             } else {
                                 ent.origin = oldorg;
-                                *velocity = [0.0; AXES];
+                                *velocity = Vec3::ZERO;
                             }
                             if last {
                                 ent.scale = double_to_int(f64::from(ent.scale) * CHUNK_SHRINK);
                             }
                             let origin = ent.origin;
                             links.push(id);
-                            velocity[2] -= frametime * CHUNK_GRAVITY;
+                            velocity[Axis::Z] -= frametime * CHUNK_GRAVITY;
                             if let Some((trail, need)) = trail
                                 && (moving || need == Moving::Always)
                             {
@@ -1540,7 +1529,7 @@ impl Client {
 
     /// `Mod_PointInLeaf (p, cl.worldmodel)->contents`; a point the walk cannot place is not
     /// empty (H2-19.6).
-    fn leaf_contents(&self, p: [f32; AXES]) -> i32 {
+    fn leaf_contents(&self, p: Vec3) -> i32 {
         self.world
             .as_ref()
             .and_then(|w| w.point_contents(p).ok())
@@ -1590,14 +1579,14 @@ impl Client {
 
 /// `org[0] += sinval * 30; org[1] += cosval * 30;` of `q_sincosrad (time_amount * 2 * M_PI)`:
 /// the rider's and the well's point on their circle (H2-21.5).
-fn circle(origin: [f32; AXES], time_amount: f32) -> [f32; AXES] {
+fn circle(origin: Vec3, time_amount: f32) -> [f32; AXES] {
     let (sin, cos) = sin_cos(double_to_float(
         f64::from(time_amount * 2.0) * core::f64::consts::PI,
     ));
     [
-        origin[0] + sin * RIDER_RADIUS,
-        origin[1] + cos * RIDER_RADIUS,
-        origin[2],
+        origin.x() + sin * RIDER_RADIUS,
+        origin.y() + cos * RIDER_RADIUS,
+        origin.z(),
     ]
 }
 

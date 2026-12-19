@@ -13,8 +13,8 @@
 //! grazes the edge of a triangle may be answered differently (LIGHT-11.9).
 
 use crate::extended::keys::CHANNEL_DEFAULT;
-use crate::extended::math::{Aabb, add, dot, scale, sub};
-use crate::{AXES, Vec3};
+use crate::extended::math::Aabb;
+use crate::{AXES, Axis, Vec3};
 
 /// The most triangles a leaf of the tree holds.
 const LEAF_TRIANGLES: usize = 4;
@@ -107,12 +107,8 @@ impl Passed {
     pub(crate) fn tinted(&self, colour: Vec3) -> Vec3 {
         match self.glass {
             Some((glass, opacity)) => {
-                let tinted = [
-                    colour[0] * glass[0],
-                    colour[1] * glass[1],
-                    colour[2] * glass[2],
-                ];
-                add(scale(colour, 1.0 - opacity), scale(tinted, opacity))
+                let tinted = colour.mul_each(glass);
+                (colour * (1.0 - opacity)) + (tinted * opacity)
             }
             None => colour,
         }
@@ -151,20 +147,19 @@ impl Triangle {
     /// Moller-Trumbore test, a hit on an edge counting (LIGHT-11.9).
     #[inline(always)]
     fn hit(&self, origin: Vec3, dir: Vec3, far: f32) -> Option<f32> {
-        let (cross, dot) = (fused_cross, fused_dot);
-        let to_corner = sub(self.v0, origin);
-        let around = cross(to_corner, dir);
-        let den = dot(self.normal, dir);
+        let to_corner = self.v0 - origin;
+        let around = fused_cross(to_corner, dir);
+        let den = fused_dot(self.normal, dir);
         if den == 0.0 {
             return None;
         }
         let (size, sign) = (den.abs(), den.signum());
-        let u = dot(around, self.e2) * sign;
-        let v = dot(around, self.e1) * sign;
+        let u = fused_dot(around, self.e2) * sign;
+        let v = fused_dot(around, self.e1) * sign;
         if u < 0.0 || v < 0.0 || u + v > size {
             return None;
         }
-        let t = dot(self.normal, to_corner) * sign;
+        let t = fused_dot(self.normal, to_corner) * sign;
         if !(t > 0.0 && t <= size * far) {
             return None;
         }
@@ -174,18 +169,11 @@ impl Triangle {
     /// For each axis `dir` does not move along, the side of the plane through `origin`
     /// across that axis the triangle lies wholly on; none where it spans it.
     fn sides_of(&self, origin: Vec3, dir: Vec3) -> [Option<Side>; AXES] {
-        let (v1, v2) = (sub(self.v0, self.e1), add(self.v0, self.e2));
+        let (v1, v2) = ((self.v0 - self.e1), (self.v0 + self.e2));
         let mut out = [None; AXES];
-        for (axis, slot) in out.iter_mut().enumerate() {
-            let (Some(&d), Some(&o), Some(&a), Some(&b), Some(&c)) = (
-                dir.get(axis),
-                origin.get(axis),
-                self.v0.get(axis),
-                v1.get(axis),
-                v2.get(axis),
-            ) else {
-                continue;
-            };
+        for (axis, slot) in Axis::ALL.into_iter().zip(out.iter_mut()) {
+            let (d, o) = (dir[axis], origin[axis]);
+            let (a, b, c) = (self.v0[axis], v1[axis], v2[axis]);
             if d.abs() >= NEARLY_IN_PLANE {
                 continue;
             }
@@ -227,16 +215,16 @@ const fn count_of(count: u32) -> f32 {
 /// A dot product with each product but the last fused into the sum, as Embree works it
 /// where the processor fuses a multiply and an add (LIGHT-11.9).
 fn fused_dot(a: Vec3, b: Vec3) -> f32 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
+    a.x().mul_add(b.x(), a.y().mul_add(b.y(), a.z() * b.z()))
 }
 
 /// A cross product with the first product of each difference fused into it.
 fn fused_cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1].mul_add(b[2], -(a[2] * b[1])),
-        a[2].mul_add(b[0], -(a[0] * b[2])),
-        a[0].mul_add(b[1], -(a[1] * b[0])),
-    ]
+    Vec3::new(
+        a.y().mul_add(b.z(), -(a.z() * b.y())),
+        a.z().mul_add(b.x(), -(a.x() * b.z())),
+        a.x().mul_add(b.y(), -(a.y() * b.x())),
+    )
 }
 
 /// A side of a plane across an axis.
@@ -267,57 +255,47 @@ struct Bounds {
 
 impl Bounds {
     const EMPTY: Self = Self {
-        min: [f32::INFINITY; AXES],
-        max: [f32::NEG_INFINITY; AXES],
+        min: Vec3::splat(f32::INFINITY),
+        max: Vec3::splat(f32::NEG_INFINITY),
     };
 
     fn with(self, point: Vec3) -> Self {
         Self {
-            min: [
-                self.min[0].min(point[0]),
-                self.min[1].min(point[1]),
-                self.min[2].min(point[2]),
-            ],
-            max: [
-                self.max[0].max(point[0]),
-                self.max[1].max(point[1]),
-                self.max[2].max(point[2]),
-            ],
+            min: self.min.min(point),
+            max: self.max.max(point),
         }
     }
 
     /// The box widened to hold `triangle`.
     fn with_triangle(self, triangle: &Triangle) -> Self {
         self.with(triangle.v0)
-            .with(sub(triangle.v0, triangle.e1))
-            .with(add(triangle.v0, triangle.e2))
+            .with(triangle.v0 - triangle.e1)
+            .with(triangle.v0 + triangle.e2)
     }
 
     /// The box's surface, halved; nothing for a box that holds nothing.
     fn half_surface(self) -> f32 {
-        let size = sub(self.max, self.min);
-        if size.iter().any(|c| *c < 0.0) {
+        let size = self.max - self.min;
+        if size.get().iter().any(|c| *c < 0.0) {
             return 0.0;
         }
-        size[0] * size[1] + size[1] * size[2] + size[2] * size[0]
+        size.x() * size.y() + size.y() * size.z() + size.z() * size.x()
     }
 
     /// Where to part `pending`, whose middles this box holds: the axis and the coordinate
     /// that leave the least surface, each side's box weighed by its triangles, of the
     /// [`SPLIT_BINS`] even cuts of each axis; none when no cut parts them.
-    fn best_split(self, pending: &[(Vec3, Triangle)]) -> Option<(usize, f32)> {
-        let mut best: Option<(f32, usize, f32)> = None;
-        for axis in 0..AXES {
-            let (Some(&low), Some(&high)) = (self.min.get(axis), self.max.get(axis)) else {
-                continue;
-            };
+    fn best_split(self, pending: &[(Vec3, Triangle)]) -> Option<(Axis, f32)> {
+        let mut best: Option<(f32, Axis, f32)> = None;
+        for axis in Axis::ALL {
+            let (low, high) = (self.min[axis], self.max[axis]);
             let width = (high - low) / f32::from(SPLIT_BINS);
             if width <= 0.0 {
                 continue;
             }
             let mut bins = [(Self::EMPTY, 0_u32); SPLIT_BINS as usize];
             for (middle, triangle) in pending {
-                let along = middle.get(axis).copied().unwrap_or_default();
+                let along = middle[axis];
                 let bin = bin_of((along - low) / width);
                 if let Some((bounds, count)) = bins.get_mut(bin) {
                     *bounds = bounds.with_triangle(triangle);
@@ -352,16 +330,16 @@ impl Bounds {
     /// The box that holds both.
     fn union(self, other: Self) -> Self {
         Self {
-            min: [
-                self.min[0].min(other.min[0]),
-                self.min[1].min(other.min[1]),
-                self.min[2].min(other.min[2]),
-            ],
-            max: [
-                self.max[0].max(other.max[0]),
-                self.max[1].max(other.max[1]),
-                self.max[2].max(other.max[2]),
-            ],
+            min: Vec3::new(
+                self.min.x().min(other.min.x()),
+                self.min.y().min(other.min.y()),
+                self.min.z().min(other.min.z()),
+            ),
+            max: Vec3::new(
+                self.max.x().max(other.max.x()),
+                self.max.y().max(other.max.y()),
+                self.max.z().max(other.max.z()),
+            ),
         }
     }
 }
@@ -401,7 +379,9 @@ impl Node {
     /// The box `bounds`, with `child` under it, as the node's box `slot`.
     fn put(&mut self, slot: usize, bounds: Bounds, child: Child) {
         let sides = self.low.iter_mut().zip(&mut self.high);
-        for ((low, high), (min, max)) in sides.zip(bounds.min.into_iter().zip(bounds.max)) {
+        for ((low, high), (min, max)) in
+            sides.zip(bounds.min.get().into_iter().zip(bounds.max.get()))
+        {
             if let (Some(low), Some(high)) = (low.get_mut(slot), high.get_mut(slot)) {
                 *low = min;
                 *high = max;
@@ -419,7 +399,7 @@ impl Node {
             high: self.high,
             children: self.children,
         };
-        for ((low, high), half) in wide.low.iter_mut().zip(&mut wide.high).zip(half) {
+        for ((low, high), half) in wide.low.iter_mut().zip(&mut wide.high).zip(half.get()) {
             for (low, high) in low.iter_mut().zip(high) {
                 *low -= half;
                 *high += half;
@@ -438,7 +418,7 @@ impl Node {
             .low
             .iter()
             .zip(&self.high)
-            .zip(origin.into_iter().zip(inverse));
+            .zip(origin.get().into_iter().zip(inverse.get()));
         for ((low, high), (o, i)) in axes {
             if i.is_infinite() {
                 // A ray along this axis crosses a box only from between its two sides.
@@ -493,7 +473,7 @@ impl Group {
         let Some((axis, at_coordinate)) = middles.best_split(&self.pending) else {
             return Err(self);
         };
-        let coordinate = |middle: &Vec3| middle.get(axis).copied().unwrap_or_default();
+        let coordinate = |middle: &Vec3| middle[axis];
         let (lower, mut upper): (Vec<_>, Vec<_>) = self
             .pending
             .into_iter()
@@ -540,8 +520,8 @@ impl Rays {
         let mut sky: Vec<(Vec3, Triangle)> = Vec::new();
         for (index, corner) in corners.into_iter().enumerate() {
             let [v0, v1, v2] = corner.points;
-            let (e1, e2) = (sub(v0, v1), sub(v2, v0));
-            let middle = scale(add(add(v0, v1), v2), 1.0 / CORNERS);
+            let (e1, e2) = ((v0 - v1), (v2 - v0));
+            let middle = ((v0 + v1) + v2) * (1.0 / CORNERS);
             let triangle = || Triangle {
                 v0,
                 e1,
@@ -616,9 +596,9 @@ impl Rays {
                     caster.alpha
                 };
                 // Only the side the ray leaves the glass by gives its colour.
-                if dot(dir, normal) < 0.0 {
+                if dir.dot(normal) < 0.0 {
                     let colour = [r, g, b].map(|c| f32::from(c) / f32::from(OPAQUE));
-                    passed.glass = Some((colour, alpha.clamp(0.0, 1.0)));
+                    passed.glass = Some((Vec3::from(colour), alpha.clamp(0.0, 1.0)));
                 }
                 return false;
             }
@@ -653,7 +633,7 @@ impl Rays {
         stack: &mut Stack,
         last: &mut LastBlocker,
     ) -> Option<Passed> {
-        if dir.iter().any(|c| c.abs() < NEARLY_IN_PLANE) {
+        if dir.get().iter().any(|c| c.abs() < NEARLY_IN_PLANE) {
             let struck = self.along_axis_plane((origin, dir, far), asker, texels, stack);
             return struck.hit.is_none().then_some(struck.passed);
         }
@@ -664,7 +644,7 @@ impl Rays {
                 caster,
                 asker,
                 texels,
-                (add(origin, scale(dir, t)), dir, triangle.normal),
+                ((origin + (dir * t)), dir, triangle.normal),
                 &mut Passed::default(),
             )
         {
@@ -676,7 +656,7 @@ impl Rays {
             let Some(caster) = self.casters.get(triangle.caster) else {
                 return Some(far);
             };
-            let point = add(origin, scale(dir, t));
+            let point = origin + (dir * t);
             if Self::stops(
                 caster,
                 asker,
@@ -703,7 +683,7 @@ impl Rays {
         texels: &dyn Texels,
         stack: &mut Stack,
     ) -> Struck {
-        if dir.iter().any(|c| c.abs() < NEARLY_IN_PLANE) {
+        if dir.get().iter().any(|c| c.abs() < NEARLY_IN_PLANE) {
             return self.along_axis_plane((origin, dir, far), asker, texels, stack);
         }
         let mut hit: Option<(Surface, f32)> = None;
@@ -716,7 +696,7 @@ impl Rays {
             let Some(caster) = self.casters.get(triangle.caster) else {
                 return Some(nearest);
             };
-            let point = add(origin, scale(dir, t));
+            let point = origin + (dir * t);
             let mut passed = Passed::default();
             if Self::stops(
                 caster,
@@ -755,7 +735,9 @@ impl Rays {
             return None;
         }
         // A ray along a plane of the grid, or one that sky may not stop, is asked whole.
-        if asker.shadow_mask != CHANNEL_DEFAULT || dir.iter().any(|c| c.abs() < NEARLY_IN_PLANE) {
+        if asker.shadow_mask != CHANNEL_DEFAULT
+            || dir.get().iter().any(|c| c.abs() < NEARLY_IN_PLANE)
+        {
             let struck = self.struck((origin, dir, far), asker, texels, stack);
             return match (struck.hit, struck.face) {
                 (Some((Surface::Sky, _)), Some(face)) => Some((struck.passed, face)),
@@ -781,7 +763,7 @@ impl Rays {
             if caster.surface == Surface::Sky {
                 return Some(to_sky);
             }
-            let point = add(origin, scale(dir, t));
+            let point = origin + (dir * t);
             if Self::stops(
                 caster,
                 asker,
@@ -826,7 +808,7 @@ impl Rays {
             let Some(caster) = self.casters.get(triangle.caster) else {
                 return Some(far);
             };
-            let point = add(origin, scale(dir, t));
+            let point = origin + (dir * t);
             let mut passed = Passed::default();
             if Self::stops(
                 caster,
@@ -996,8 +978,8 @@ impl Tree {
     /// tree. The box of the samples is taken as a point at its middle, and each of the
     /// tree's boxes as wider by half of it.
     fn is_swept_into(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
-        let middle = scale(add(bounds.mins, bounds.maxs), HALF);
-        let half = sub(bounds.maxs, middle).map(|c| c + SWEPT_MARGIN);
+        let middle = (bounds.mins + bounds.maxs) * HALF;
+        let half = (bounds.maxs - middle).map(|c| c + SWEPT_MARGIN);
         let inverse = dir.map(|c| 1.0 / c);
         stack.clear();
         if !self.nodes.is_empty() {
@@ -1092,17 +1074,25 @@ mod tests {
         let corner = |x: f32, y: f32| [x, y, z];
         vec![
             Corners {
-                points: [corner(0.0, 0.0), corner(8.0, 0.0), corner(8.0, 8.0)],
+                points: [
+                    Vec3::from(corner(0.0, 0.0)),
+                    Vec3::from(corner(8.0, 0.0)),
+                    Vec3::from(corner(8.0, 8.0)),
+                ],
                 caster,
             },
             Corners {
-                points: [corner(0.0, 0.0), corner(8.0, 8.0), corner(0.0, 8.0)],
+                points: [
+                    Vec3::from(corner(0.0, 0.0)),
+                    Vec3::from(corner(8.0, 8.0)),
+                    Vec3::from(corner(0.0, 8.0)),
+                ],
                 caster,
             },
         ]
     }
 
-    const UP: Vec3 = [0.0, 0.0, 1.0];
+    const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
     const WORLD: Asker = Asker {
         model: Some(ModelId(0)),
         switch_style: 0,
@@ -1121,12 +1111,28 @@ mod tests {
         let low = 1000.0_f32;
         let high = low.next_up();
         let triangle = |z: f32| Corners {
-            points: [[0.0, 0.0, z], [8.0, 0.0, z], [8.0, 8.0, z]],
+            points: [
+                Vec3::new(0.0, 0.0, z),
+                Vec3::new(8.0, 0.0, z),
+                Vec3::new(8.0, 8.0, z),
+            ],
             caster: caster(Surface::Solid),
         };
         let rays = Rays::new([low, low, low, high, high, high].map(triangle).into());
-        assert!(!clear(&rays, [6.0, 2.0, 0.0], 2000.0, &WORLD, &NoTexels));
-        assert!(clear(&rays, [6.0, 2.0, 0.0], 900.0, &WORLD, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(6.0, 2.0, 0.0),
+            2000.0,
+            &WORLD,
+            &NoTexels
+        ));
+        assert!(clear(
+            &rays,
+            Vec3::new(6.0, 2.0, 0.0),
+            900.0,
+            &WORLD,
+            &NoTexels
+        ));
     }
 
     // spec LIGHT-11.11: what stopped the last ray is tried first and stops the next ray it
@@ -1135,29 +1141,32 @@ mod tests {
     fn the_last_blocker_is_tried_first() {
         let rays = Rays::new(square(10.0, caster(Surface::Solid)));
         // A ray in no plane of the grid, which is asked of the tree (LIGHT-11.9).
-        let slant = normalize([0.01, 0.02, 1.0]);
+        let slant = normalize(Vec3::new(0.01, 0.02, 1.0));
         let mut stack = Vec::new();
         let mut ask = |from: Vec3, last: &mut LastBlocker| {
             rays.occluded_after((from, slant, 20.0), &WORLD, &NoTexels, &mut stack, last)
                 .is_some()
         };
         let mut last = LastBlocker::default();
-        assert!(ask([20.0, 4.0, 0.0], &mut last), "nothing in the way");
+        assert!(
+            ask(Vec3::new(20.0, 4.0, 0.0), &mut last),
+            "nothing in the way"
+        );
         assert!(last.0.is_none());
-        assert!(!ask([6.0, 2.0, 0.0], &mut last));
+        assert!(!ask(Vec3::new(6.0, 2.0, 0.0), &mut last));
         assert!(last.0.is_some(), "the triangle that stopped it is kept");
         assert!(
-            !ask([7.0, 1.0, 0.0], &mut last),
+            !ask(Vec3::new(7.0, 1.0, 0.0), &mut last),
             "stopped by the same triangle"
         );
         // The square's other triangle, and a ray past both: the kept one is not in the way.
-        assert!(!ask([2.0, 6.0, 0.0], &mut last));
-        assert!(ask([20.0, 4.0, 0.0], &mut last));
+        assert!(!ask(Vec3::new(2.0, 6.0, 0.0), &mut last));
+        assert!(ask(Vec3::new(20.0, 4.0, 0.0), &mut last));
         // The same answers with nothing kept.
         for (from, clear) in [
-            ([6.0, 2.0, 0.0], false),
-            ([2.0, 6.0, 0.0], false),
-            ([20.0, 4.0, 0.0], true),
+            (Vec3::new(6.0, 2.0, 0.0), false),
+            (Vec3::new(2.0, 6.0, 0.0), false),
+            (Vec3::new(20.0, 4.0, 0.0), true),
         ] {
             assert_eq!(ask(from, &mut LastBlocker::default()), clear);
         }
@@ -1168,15 +1177,33 @@ mod tests {
     #[test]
     fn a_solid_triangle_stops_a_ray_that_reaches_it() {
         let rays = Rays::new(square(10.0, caster(Surface::Solid)));
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
-        assert!(clear(&rays, [4.0, 4.0, 0.0], 9.0, &WORLD, &NoTexels));
-        assert!(clear(&rays, [20.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
+        assert!(clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            9.0,
+            &WORLD,
+            &NoTexels
+        ));
+        assert!(clear(
+            &rays,
+            Vec3::new(20.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
         assert!(
-            clear(&rays, [4.0, 4.0, 20.0], 20.0, &WORLD, &NoTexels),
+            clear(&rays, Vec3::new(4.0, 4.0, 20.0), 20.0, &WORLD, &NoTexels),
             "a ray starting past it"
         );
         let down = rays.occluded(
-            ([4.0, 4.0, 20.0], [0.0, 0.0, -1.0], 20.0),
+            (Vec3::new(4.0, 4.0, 20.0), Vec3::new(0.0, 0.0, -1.0), 20.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1189,22 +1216,28 @@ mod tests {
     // ends on the plane.
     #[test]
     fn a_ray_in_a_grid_plane_passes_an_edge_and_is_stopped_by_a_surface() {
-        let slant = normalize([1.0, 0.0, 10.0]);
+        let slant = normalize(Vec3::new(1.0, 0.0, 10.0));
         let rays = Rays::new(square(10.0, caster(Surface::Solid)));
         let through_edge = rays.occluded(
-            ([-1.0, 4.0, 0.0], slant, 40.0),
+            (Vec3::new(-1.0, 4.0, 0.0), slant, 40.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert!(through_edge.is_none(), "a slanting ray through the edge");
         assert!(
-            clear(&rays, [0.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels),
+            clear(&rays, Vec3::new(0.0, 4.0, 0.0), 20.0, &WORLD, &NoTexels),
             "a ray straight up the plane the square ends on only touches it"
         );
-        assert!(clear(&rays, [8.0, 8.0, 0.0], 20.0, &WORLD, &NoTexels));
+        assert!(clear(
+            &rays,
+            Vec3::new(8.0, 8.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
         assert!(
-            !clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels),
+            !clear(&rays, Vec3::new(4.0, 4.0, 0.0), 20.0, &WORLD, &NoTexels),
             "the seam of its two triangles is within it"
         );
         // A second square across the plane: the ray crosses a surface.
@@ -1212,21 +1245,27 @@ mod tests {
         let mut beyond = square(10.0, caster(Surface::Solid));
         for corner in &mut beyond {
             for point in &mut corner.points {
-                point[0] -= 8.0;
+                point[Axis::X] -= 8.0;
             }
         }
         both.extend(beyond);
         let rays = Rays::new(both);
-        assert!(!clear(&rays, [0.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(0.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
         let struck = rays.struck(
-            ([0.0, 4.0, 0.0], UP, 20.0),
+            (Vec3::new(0.0, 4.0, 0.0), UP, 20.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert_eq!(struck.hit, Some((Surface::Solid, 10.0)));
         let along = rays.occluded(
-            ([-12.0, 4.0, 10.0], [1.0, 0.0, 0.0], 40.0),
+            (Vec3::new(-12.0, 4.0, 10.0), Vec3::new(1.0, 0.0, 0.0), 40.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1234,14 +1273,22 @@ mod tests {
         assert!(along.is_some(), "a ray in the triangles' plane misses them");
         // A ray that barely moves across the plane is stopped by what it moves toward only.
         let toward = rays_of_one_square().occluded(
-            ([0.0, 4.0, 0.0], normalize([1e-8, 0.0, 1.0]), 20.0),
+            (
+                Vec3::new(0.0, 4.0, 0.0),
+                normalize(Vec3::new(1e-8, 0.0, 1.0)),
+                20.0,
+            ),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert!(toward.is_none());
         let away = rays_of_one_square().occluded(
-            ([0.0, 4.0, 0.0], normalize([-1e-8, 0.0, 1.0]), 20.0),
+            (
+                Vec3::new(0.0, 4.0, 0.0),
+                normalize(Vec3::new(-1e-8, 0.0, 1.0)),
+                20.0,
+            ),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1264,41 +1311,71 @@ mod tests {
             let bounds = Aabb::at(mins).with(maxs);
             rays.may_see_sky(bounds, normalize(dir), far, &mut stack)
         };
-        assert!(may([2.0, 2.0, 0.0], [6.0, 6.0, 1.0], UP, 200.0));
-        // Only a corner of the face is under the sky.
-        assert!(may([-20.0, -20.0, 0.0], [1.0, 1.0, 0.0], UP, 200.0));
-        // Beside the sky by less than the margin: a ray may touch its edge.
-        assert!(may([8.01, 0.0, 0.0], [12.0, 8.0, 0.0], UP, 200.0));
-        assert!(!may([9.0, 0.0, 0.0], [12.0, 8.0, 0.0], UP, 200.0));
-        // Toward the sky aslant, and aslant past it.
         assert!(may(
-            [-104.0, 0.0, 0.0],
-            [-100.0, 8.0, 0.0],
-            [1.0, 0.0, 1.0],
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(6.0, 6.0, 1.0),
+            UP,
+            200.0
+        ));
+        // Only a corner of the face is under the sky.
+        assert!(may(
+            Vec3::new(-20.0, -20.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            UP,
+            200.0
+        ));
+        // Beside the sky by less than the margin: a ray may touch its edge.
+        assert!(may(
+            Vec3::new(8.01, 0.0, 0.0),
+            Vec3::new(12.0, 8.0, 0.0),
+            UP,
             200.0
         ));
         assert!(!may(
-            [-104.0, 0.0, 0.0],
-            [-100.0, 8.0, 0.0],
-            [-1.0, 0.0, 1.0],
+            Vec3::new(9.0, 0.0, 0.0),
+            Vec3::new(12.0, 8.0, 0.0),
+            UP,
+            200.0
+        ));
+        // Toward the sky aslant, and aslant past it.
+        assert!(may(
+            Vec3::new(-104.0, 0.0, 0.0),
+            Vec3::new(-100.0, 8.0, 0.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            200.0
+        ));
+        assert!(!may(
+            Vec3::new(-104.0, 0.0, 0.0),
+            Vec3::new(-100.0, 8.0, 0.0),
+            Vec3::new(-1.0, 0.0, 1.0),
             200.0
         ));
         // Away from it, and too far below it.
         assert!(!may(
-            [2.0, 2.0, 0.0],
-            [6.0, 6.0, 1.0],
-            [0.0, 0.0, -1.0],
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(6.0, 6.0, 1.0),
+            Vec3::new(0.0, 0.0, -1.0),
             200.0
         ));
-        assert!(!may([2.0, 2.0, 0.0], [6.0, 6.0, 1.0], UP, 50.0));
+        assert!(!may(
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(6.0, 6.0, 1.0),
+            UP,
+            50.0
+        ));
         // Every ray sees_sky answers with sky is one the face was told it may have.
         for x in -4_i8..12 {
             let from = [f32::from(x) + 0.5, 4.0, 0.0];
-            let slant = normalize([0.01, 0.02, 1.0]);
+            let slant = normalize(Vec3::new(0.01, 0.02, 1.0));
             let seen = rays
-                .sees_sky((from, slant, 200.0), &WORLD, &NoTexels, &mut stack)
+                .sees_sky(
+                    (Vec3::from(from), slant, 200.0),
+                    &WORLD,
+                    &NoTexels,
+                    &mut stack,
+                )
                 .is_some();
-            let bounds = Aabb::at(from);
+            let bounds = Aabb::at(Vec3::from(from));
             assert!(
                 !seen || rays.may_see_sky(bounds, slant, 200.0, &mut stack),
                 "{x}"
@@ -1306,7 +1383,7 @@ mod tests {
         }
         // With no sky at all there is none to reach.
         let none = Rays::new(square(100.0, caster(Surface::Solid)));
-        assert!(!none.may_see_sky(Aabb::at([4.0, 4.0, 0.0]), UP, 200.0, &mut stack));
+        assert!(!none.may_see_sky(Aabb::at(Vec3::new(4.0, 4.0, 0.0)), UP, 200.0, &mut stack));
     }
 
     // spec LIGHT-11.3: the first thing a ray reaches is the nearest that stops it, sky or
@@ -1319,35 +1396,35 @@ mod tests {
             let mut far = square(100.0 + f32::from(z), caster(Surface::Sky));
             for corner in &mut far {
                 for point in &mut corner.points {
-                    point[0] += 100.0;
+                    point[Axis::X] += 100.0;
                 }
             }
             corners.extend(far);
         }
         let rays = Rays::new(corners);
         let from_below = rays.struck(
-            ([4.0, 4.0, 0.0], UP, 1000.0),
+            (Vec3::new(4.0, 4.0, 0.0), UP, 1000.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert_eq!(from_below.hit, Some((Surface::Solid, 10.0)));
         let between = rays.struck(
-            ([4.0, 4.0, 20.0], UP, 1000.0),
+            (Vec3::new(4.0, 4.0, 20.0), UP, 1000.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert_eq!(between.hit, Some((Surface::Sky, 10.0)));
         let aside = rays.struck(
-            ([104.0, 4.0, 0.0], UP, 1000.0),
+            (Vec3::new(104.0, 4.0, 0.0), UP, 1000.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
         );
         assert_eq!(aside.hit, Some((Surface::Sky, 100.0)));
         let nothing = rays.struck(
-            ([50.0, 4.0, 0.0], UP, 1000.0),
+            (Vec3::new(50.0, 4.0, 0.0), UP, 1000.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1367,11 +1444,23 @@ mod tests {
         world_only.world_only = true;
         world_only.model = ModelId(1);
         let rays = Rays::new(square(10.0, world_only));
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
-        assert!(clear(&rays, [4.0, 4.0, 0.0], 20.0, &other, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
         assert!(clear(
             &rays,
-            [4.0, 4.0, 0.0],
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &other,
+            &NoTexels
+        ));
+        assert!(clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
             20.0,
             &Asker::NOBODY,
             &NoTexels
@@ -1380,8 +1469,20 @@ mod tests {
         self_only.self_only = true;
         self_only.model = ModelId(2);
         let rays = Rays::new(square(10.0, self_only));
-        assert!(clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &other, &NoTexels));
+        assert!(clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &other,
+            &NoTexels
+        ));
     }
 
     // spec LIGHT-11.5: a switchable shadow does not stop a ray; the ray carries its style,
@@ -1393,7 +1494,7 @@ mod tests {
         switchable.model = ModelId(1);
         let rays = Rays::new(square(10.0, switchable));
         let through = rays.occluded(
-            ([4.0, 4.0, 0.0], UP, 20.0),
+            (Vec3::new(4.0, 4.0, 0.0), UP, 20.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1404,9 +1505,15 @@ mod tests {
             switch_style: 33,
             shadow_mask: CHANNEL_DEFAULT,
         };
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &own, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &own,
+            &NoTexels
+        ));
         let struck = rays.struck(
-            ([4.0, 4.0, 0.0], UP, 20.0),
+            (Vec3::new(4.0, 4.0, 0.0), UP, 20.0),
             &WORLD,
             &NoTexels,
             &mut Vec::new(),
@@ -1425,9 +1532,14 @@ mod tests {
         glass.alpha = 0.5;
         // The normal of these triangles is down, so a ray going up enters by their back.
         let rays = Rays::new(square(10.0, glass));
-        let up = rays.occluded(([4.0, 4.0, 0.0], UP, 20.0), &WORLD, &Grey, &mut Vec::new());
+        let up = rays.occluded(
+            (Vec3::new(4.0, 4.0, 0.0), UP, 20.0),
+            &WORLD,
+            &Grey,
+            &mut Vec::new(),
+        );
         let down = rays.occluded(
-            ([4.0, 4.0, 20.0], [0.0, 0.0, -1.0], 20.0),
+            (Vec3::new(4.0, 4.0, 20.0), Vec3::new(0.0, 0.0, -1.0), 20.0),
             &WORLD,
             &Grey,
             &mut Vec::new(),
@@ -1439,16 +1551,22 @@ mod tests {
             .collect();
         assert_eq!(tinted.len(), 1, "only the side the ray leaves by tints");
         let passed = tinted.first().copied().unwrap_or_default();
-        assert_eq!(passed.glass, Some(([1.0, 0.0, 0.0], 0.5)));
-        assert_eq!(passed.tinted([100.0, 100.0, 100.0]), [100.0, 50.0, 50.0]);
-        assert_eq!(Passed::default().tinted([1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]);
+        assert_eq!(passed.glass, Some((Vec3::new(1.0, 0.0, 0.0), 0.5)));
+        assert_eq!(
+            passed.tinted(Vec3::new(100.0, 100.0, 100.0)),
+            Vec3::new(100.0, 50.0, 50.0)
+        );
+        assert_eq!(
+            Passed::default().tinted(Vec3::new(1.0, 2.0, 3.0)),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
 
         let mut fence = caster(Surface::Filtered);
         fence.fence = true;
         let rays = Rays::new(square(10.0, fence));
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &Grey));
+        assert!(!clear(&rays, Vec3::new(4.0, 4.0, 0.0), 20.0, &WORLD, &Grey));
         assert!(
-            clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels),
+            clear(&rays, Vec3::new(4.0, 4.0, 0.0), 20.0, &WORLD, &NoTexels),
             "a missing texture is see-through"
         );
     }
@@ -1467,16 +1585,40 @@ mod tests {
             shadow_mask: 4,
             ..WORLD
         };
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &on_two, &NoTexels));
-        assert!(clear(&rays, [4.0, 4.0, 0.0], 20.0, &on_four, &NoTexels));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &on_two,
+            &NoTexels
+        ));
+        assert!(clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &on_four,
+            &NoTexels
+        ));
         assert!(
-            !clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels),
+            !clear(&rays, Vec3::new(4.0, 4.0, 0.0), 20.0, &WORLD, &NoTexels),
             "a ray on the default channel asks only filtered triangles"
         );
         let mut filtered = caster(Surface::Filtered);
         filtered.channels = 2;
         let rays = Rays::new(square(10.0, filtered));
-        assert!(clear(&rays, [4.0, 4.0, 0.0], 20.0, &WORLD, &NoTexels));
-        assert!(!clear(&rays, [4.0, 4.0, 0.0], 20.0, &on_two, &NoTexels));
+        assert!(clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &WORLD,
+            &NoTexels
+        ));
+        assert!(!clear(
+            &rays,
+            Vec3::new(4.0, 4.0, 0.0),
+            20.0,
+            &on_two,
+            &NoTexels
+        ));
     }
 }

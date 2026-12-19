@@ -8,7 +8,7 @@
 
 use super::{KeepOn, PointSide, classify, clip, divide, split_face};
 use crate::CompileError;
-use crate::math::{Vec3, dot};
+use crate::math::Vec3;
 use crate::planes::Plane;
 
 fn plane(normal: Vec3, dist: f32) -> Plane {
@@ -18,10 +18,10 @@ fn plane(normal: Vec3, dist: f32) -> Plane {
 /// A 64-unit square on z = 0.
 fn square() -> Vec<Vec3> {
     vec![
-        [0.0, 0.0, 0.0],
-        [0.0, 64.0, 0.0],
-        [64.0, 64.0, 0.0],
-        [64.0, 0.0, 0.0],
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 64.0, 0.0),
+        Vec3::new(64.0, 64.0, 0.0),
+        Vec3::new(64.0, 0.0, 0.0),
     ]
 }
 
@@ -29,20 +29,20 @@ fn square() -> Vec<Vec3> {
 // `normal * dist`
 #[test]
 fn a_base_winding_is_a_large_square_on_its_plane() {
-    let p = plane([0.0, 0.0, 1.0], 32.0);
+    let p = plane(Vec3::new(0.0, 0.0, 1.0), 32.0);
     let w = p.base_winding();
     assert_eq!(w.len(), 4);
-    assert!(w.iter().all(|point| point[2] == 32.0));
-    let xs: Vec<f32> = w.iter().map(|point| point[0]).collect();
+    assert!(w.iter().all(|point| point.z() == 32.0));
+    let xs: Vec<f32> = w.iter().map(|point| point.x()).collect();
     assert_eq!(
         xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min),
         16384.0
     );
     let centre = w.iter().fold([0.0; 3], |acc, point| {
         [
-            acc[0] + point[0] / 4.0,
-            acc[1] + point[1] / 4.0,
-            acc[2] + point[2] / 4.0,
+            acc[0] + point.x() / 4.0,
+            acc[1] + point.y() / 4.0,
+            acc[2] + point.z() / 4.0,
         ]
     });
     assert_eq!(centre, [0.0, 0.0, 32.0]);
@@ -53,12 +53,12 @@ fn a_base_winding_is_a_large_square_on_its_plane() {
 #[test]
 fn equal_components_take_the_earlier_axis() {
     let h = std::f32::consts::FRAC_1_SQRT_2;
-    let w = (plane([h, 0.0, h], 0.0)).base_winding();
+    let w = (plane(Vec3::new(h, 0.0, h), 0.0)).base_winding();
     // With +z as up the winding spans y fully: up x normal lies along y.
-    let ys: Vec<f32> = w.iter().map(|point| point[1]).collect();
+    let ys: Vec<f32> = w.iter().map(|point| point.y()).collect();
     assert!(ys.iter().any(|&y| y > 8000.0) && ys.iter().any(|&y| y < -8000.0));
     for point in &w {
-        assert!(dot(*point, [h, 0.0, h]).abs() < 0.01);
+        assert!(point.dot(Vec3::new(h, 0.0, h)).abs() < 0.01);
     }
 }
 
@@ -67,12 +67,12 @@ fn equal_components_take_the_earlier_axis() {
 fn points_are_classed_by_on_epsilon() {
     let sides: Vec<PointSide> = classify(
         &[
-            [0.0, 0.0, 0.06],
-            [0.0, 0.0, 0.04],
-            [0.0, 0.0, -0.04],
-            [0.0, 0.0, -0.06],
+            Vec3::new(0.0, 0.0, 0.06),
+            Vec3::new(0.0, 0.0, 0.04),
+            Vec3::new(0.0, 0.0, -0.04),
+            Vec3::new(0.0, 0.0, -0.06),
         ],
-        plane([0.0, 0.0, 1.0], 0.0),
+        plane(Vec3::new(0.0, 0.0, 1.0), 0.0),
     )
     .into_iter()
     .map(|(_, side)| side)
@@ -94,25 +94,25 @@ fn points_are_classed_by_on_epsilon() {
 fn clipping_keeps_the_front() {
     let w = square();
     assert_eq!(
-        clip(&w, plane([0.0, 0.0, 1.0], 8.0), KeepOn::Keep).unwrap(),
+        clip(&w, plane(Vec3::new(0.0, 0.0, 1.0), 8.0), KeepOn::Keep).unwrap(),
         None
     );
     assert_eq!(
-        clip(&w, plane([0.0, 0.0, 1.0], -8.0), KeepOn::Keep).unwrap(),
+        clip(&w, plane(Vec3::new(0.0, 0.0, 1.0), -8.0), KeepOn::Keep).unwrap(),
         Some(w.clone())
     );
     assert_eq!(
-        clip(&w, plane([0.0, 0.0, 1.0], 0.0), KeepOn::Keep).unwrap(),
+        clip(&w, plane(Vec3::new(0.0, 0.0, 1.0), 0.0), KeepOn::Keep).unwrap(),
         Some(w.clone())
     );
     assert_eq!(
-        clip(&w, plane([0.0, 0.0, 1.0], 0.0), KeepOn::Drop).unwrap(),
+        clip(&w, plane(Vec3::new(0.0, 0.0, 1.0), 0.0), KeepOn::Drop).unwrap(),
         None
     );
-    let half = clip(&w, plane([1.0, 0.0, 0.0], 16.0), KeepOn::Keep)
+    let half = clip(&w, plane(Vec3::new(1.0, 0.0, 0.0), 16.0), KeepOn::Keep)
         .unwrap()
         .unwrap();
-    assert!(half.iter().all(|point| point[0] >= 16.0));
+    assert!(half.iter().all(|point| point.x() >= 16.0));
     assert_eq!(half.len(), 4);
 }
 
@@ -120,15 +120,15 @@ fn clipping_keeps_the_front() {
 #[test]
 fn dividing_gives_both_sides() {
     let w = square();
-    let (front, back) = divide(&w, plane([1.0, 0.0, 0.0], 16.0)).unwrap();
-    assert!(front.unwrap().iter().all(|point| point[0] >= 16.0));
-    assert!(back.unwrap().iter().all(|point| point[0] <= 16.0));
+    let (front, back) = divide(&w, plane(Vec3::new(1.0, 0.0, 0.0), 16.0)).unwrap();
+    assert!(front.unwrap().iter().all(|point| point.x() >= 16.0));
+    assert!(back.unwrap().iter().all(|point| point.x() <= 16.0));
     assert_eq!(
-        divide(&w, plane([0.0, 0.0, 1.0], 0.0)).unwrap(),
+        divide(&w, plane(Vec3::new(0.0, 0.0, 1.0), 0.0)).unwrap(),
         (None, Some(w.clone()))
     );
     assert_eq!(
-        divide(&w, plane([0.0, 0.0, 1.0], -1.0)).unwrap(),
+        divide(&w, plane(Vec3::new(0.0, 0.0, 1.0), -1.0)).unwrap(),
         (Some(w.clone()), None)
     );
 }
@@ -139,16 +139,16 @@ fn dividing_gives_both_sides() {
 fn a_split_face_past_its_limit_stops() {
     // An octagon cut across two edges: four corners and two new points on each side.
     let octagon: Vec<Vec3> = vec![
-        [2.0, 0.0, 0.0],
-        [4.0, 0.0, 0.0],
-        [6.0, 2.0, 0.0],
-        [6.0, 4.0, 0.0],
-        [4.0, 6.0, 0.0],
-        [2.0, 6.0, 0.0],
-        [0.0, 4.0, 0.0],
-        [0.0, 2.0, 0.0],
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(6.0, 2.0, 0.0),
+        Vec3::new(6.0, 4.0, 0.0),
+        Vec3::new(4.0, 6.0, 0.0),
+        Vec3::new(2.0, 6.0, 0.0),
+        Vec3::new(0.0, 4.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
     ];
-    let cut = plane([1.0, 0.0, 0.0], 3.0);
+    let cut = plane(Vec3::new(1.0, 0.0, 0.0), 3.0);
     assert_eq!(
         split_face(&octagon, cut, 6).unwrap(),
         divide(&octagon, cut).unwrap()

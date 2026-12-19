@@ -29,6 +29,9 @@ mod winding;
 use core::fmt;
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_units::Vec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::flow::{BYTE_BITS, Flow, Leaves};
 use crate::portals::{Format, PortalFile};
@@ -153,15 +156,29 @@ impl std::error::Error for VisError {}
 /// # Errors
 ///
 /// The [`VisError`] vis stops with on reading it.
-pub fn portal_windings(prt: &str) -> Result<Vec<Vec<[f32; 3]>>, VisError> {
+pub fn portal_windings(prt: &str) -> Result<Vec<PortalOutline>, VisError> {
     let file = PortalFile::read(prt)?;
     // Each file portal is read as two one-way portals, forward then backward (VIS-2.2).
     Ok(file
         .portals
         .iter()
         .step_by(2)
-        .map(|portal| portal.winding.points().to_vec())
+        .map(|portal| PortalOutline(portal.winding.points().to_vec()))
         .collect())
+}
+
+/// One portal's outline: the points of its winding, in order round it. It is a bare array of
+/// points in JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct PortalOutline(Vec<Vec3>);
+
+impl PortalOutline {
+    /// Its points, in order round it.
+    #[must_use]
+    pub fn points(&self) -> &[Vec3] {
+        &self.0
+    }
 }
 
 /// The visibility compiler.

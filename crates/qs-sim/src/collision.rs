@@ -19,6 +19,7 @@ mod trace;
 
 use qc_vm::RunError;
 use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
+use qs_units::Vec3;
 
 pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
@@ -138,17 +139,17 @@ pub struct Body {
     /// `modelindex`.
     pub modelindex: f32,
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `mins`.
-    pub mins: [f32; 3],
+    pub mins: Vec3,
     /// `maxs`.
-    pub maxs: [f32; 3],
+    pub maxs: Vec3,
     /// `absmin`.
-    pub absmin: [f32; 3],
+    pub absmin: Vec3,
     /// `absmax`.
-    pub absmax: [f32; 3],
+    pub absmax: Vec3,
     /// `size`.
-    pub size: [f32; 3],
+    pub size: Vec3,
     /// `(int)flags`.
     pub flags: i32,
     /// The edict `owner` names, id's `PROG_TO_EDICT`.
@@ -174,7 +175,7 @@ pub trait Host {
     /// Entity `n`'s classname, which Hexen II's errors name (H2-11.4).
     fn classname(&self, n: usize) -> String;
     /// Sets entity `n`'s `absmin` and `absmax` (WORLD-6.2).
-    fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]);
+    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3);
     /// Runs trigger `trigger`'s touch with `other` as `other`, saving and restoring `self` and
     /// `other` and setting `time` to the server's (WORLD-6.6).
     ///
@@ -205,7 +206,7 @@ impl Collision {
         let (mins, maxs) = bsp
             .models
             .first()
-            .map_or(([0.0; 3], [0.0; 3]), |m| (m.mins, m.maxs));
+            .map_or((Vec3::ZERO, Vec3::ZERO), |m| (m.mins.into(), m.maxs.into()));
         let mut collision = Self {
             sets: vec![HullSet::new(bsp)],
             models: vec![None],
@@ -281,12 +282,12 @@ impl Collision {
     /// `origin` is `origin`: in the hull of a player's box, which each game has as hull 1. A hull
     /// that cannot be read is taken as solid.
     #[must_use]
-    pub fn holds_player(&self, model: &BrushModel, origin: [f32; 3], feet: [f32; 3]) -> bool {
+    pub fn holds_player(&self, model: &BrushModel, origin: Vec3, feet: Vec3) -> bool {
         self.sets.get(model.set).is_none_or(|set| {
             let hull = set.hull(PLAYER_HULL, &model.heads);
-            let [x, y, z] = hull::sub(feet, origin);
-            let [_, _, below] = hull.clip_mins;
-            hull.point_contents(hull.first, [x, y, z - below])
+            let local = feet - origin;
+            let point = local.with_z(local.z() - hull.clip_mins.z());
+            hull.point_contents(hull.first, point)
                 .map_or(true, |contents| contents == CONTENTS_SOLID)
         })
     }
@@ -314,7 +315,7 @@ impl Collision {
     /// The efrags a static entity whose box is `absmin` to `absmax` takes in the world,
     /// QuakeSpasm's `R_SplitEntityOnNode` (VIEW-7.12).
     #[must_use]
-    pub fn efrags(&self, absmin: [f32; 3], absmax: [f32; 3]) -> usize {
+    pub fn efrags(&self, absmin: Vec3, absmax: Vec3) -> usize {
         self.leafs.efrags(absmin, absmax)
     }
 
@@ -335,7 +336,7 @@ impl Collision {
     /// # Errors
     ///
     /// The errors of [`Hull::point_contents`].
-    pub fn point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
+    pub fn point_contents(&self, p: Vec3) -> Result<i32, CollisionError> {
         Ok(hull::currents_as_water(self.true_point_contents(p)?))
     }
 
@@ -344,7 +345,7 @@ impl Collision {
     /// # Errors
     ///
     /// The errors of [`Hull::point_contents`].
-    pub fn true_point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
+    pub fn true_point_contents(&self, p: Vec3) -> Result<i32, CollisionError> {
         let set = self.sets.first().ok_or(CollisionError::PushWithoutBsp)?;
         let world = self
             .models
@@ -370,8 +371,8 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     BrushModel {
         set,
         heads: model.headnode,
-        mins: model.mins,
-        maxs: model.maxs,
+        mins: Vec3::from(model.mins),
+        maxs: Vec3::from(model.maxs),
     }
 }
 

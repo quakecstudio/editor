@@ -7,7 +7,6 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::float_cmp_const,
     clippy::arithmetic_side_effects,
     clippy::modulo_arithmetic,
     clippy::integer_division,
@@ -27,7 +26,7 @@ use super::bounce::{Emitter, Stage};
 use super::dirt::Dirt;
 use super::keys::{DEFAULT_LUXEL, Dict, Source, World};
 use super::lights::Lights;
-use super::math::{Plane, length, sub};
+use super::math::Plane;
 use super::options::{EmissiveQuality, LightOptions};
 use super::phong::Smoothing;
 use super::points::{Extents, Patch, Sample};
@@ -38,8 +37,8 @@ use crate::face::FaceId;
 use crate::lump;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
-    DebugFileKind, Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted,
-    Notice, OptionError, RadFile, RadFiles, Sampling, SidecarFile, SurfaceFlags, Vec3,
+    Axis, DebugFileKind, Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning,
+    Lighted, Notice, OptionError, RadFile, RadFiles, Sampling, SidecarFile, SurfaceFlags, Vec3,
 };
 
 /// The textures the rooms are built of.
@@ -95,9 +94,9 @@ fn lit(bsp: &[u8]) -> Lighted {
 fn normal_of(bsp: &Bsp<'_>, face: &Face) -> Vec3 {
     let normal = bsp.planes[face.planenum].normal;
     if face.side == 0 {
-        normal
+        Vec3::from(normal)
     } else {
-        normal.map(|c| -c)
+        Vec3::from(normal.map(|c| -c))
     }
 }
 
@@ -116,8 +115,8 @@ fn lightmaps(bytes: &[u8], normal: Vec3) -> Vec<Vec<u8>> {
         .collect()
 }
 
-const UP: Vec3 = [0.0, 0.0, 1.0];
-const DOWN: Vec3 = [0.0, 0.0, -1.0];
+const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
 
 /// The floor's lightmap: the room's one face that faces up.
 fn floor(bytes: &[u8]) -> Vec<u8> {
@@ -236,7 +235,7 @@ fn the_dome_lights_from_all_above() {
         "by a wall half the dome is hidden"
     );
     assert!(
-        !lightmaps(&domed.bsp, [1.0, 0.0, 0.0]).is_empty(),
+        !lightmaps(&domed.bsp, Vec3::new(1.0, 0.0, 0.0)).is_empty(),
         "the walls see the dome too"
     );
 }
@@ -386,8 +385,8 @@ fn the_full_mode_averages_four_samples() {
     assert_eq!([patch.width, patch.height], face.lightmap_size);
     // A sample well inside the face lies on the 16 unit grid, a unit above the floor.
     let inner = patch.samples[patch.width + 1];
-    assert_eq!(inner.point[2], 1.0);
-    assert!(inner.point[0] % 16.0 == 0.0 && inner.point[1] % 16.0 == 0.0);
+    assert_eq!(inner.point.z(), 1.0);
+    assert!(inner.point.x() % 16.0 == 0.0 && inner.point.y() % 16.0 == 0.0);
     assert_eq!(inner.normal, UP);
     let finer = Patch::new(
         &made.map,
@@ -403,9 +402,9 @@ fn the_full_mode_averages_four_samples() {
     );
     // The four samples of that luxel are a quarter of a luxel from it each way.
     let first = finer.samples[(2 * finer.width) + 2].point;
-    assert_eq!(first[2], 1.0);
-    assert_eq!((first[0] - inner.point[0]).abs(), 4.0);
-    assert_eq!((first[1] - inner.point[1]).abs(), 4.0);
+    assert_eq!(first.z(), 1.0);
+    assert_eq!((first.x() - inner.point.x()).abs(), 4.0);
+    assert_eq!((first.y() - inner.point.y()).abs(), 4.0);
 }
 
 // spec LIGHT-12.6: a sample off its face snaps to the face's edge within a luxel, and is
@@ -437,26 +436,26 @@ fn samples_at_the_edges_are_moved_out_of_solid() {
     let moved = patch
         .samples
         .iter()
-        .filter(|sample| sample.point[2] != 1.0)
+        .filter(|sample| sample.point.z() != 1.0)
         .count();
     assert!(moved > 0 && moved < patch.samples.len());
     assert!(
         patch
             .samples
             .iter()
-            .all(|sample| (sample.point[2] - 1.0).abs() <= 0.5)
+            .all(|sample| (sample.point.z() - 1.0).abs() <= 0.5)
     );
     assert!(
-        made.map.in_any_solid(0, [0.0, 0.0, 1.0]),
+        made.map.in_any_solid(0, Vec3::new(0.0, 0.0, 1.0)),
         "on the walls' planes"
     );
     assert!(
-        made.map.in_any_solid(0, [-8.0, 64.0, 64.0]),
+        made.map.in_any_solid(0, Vec3::new(-8.0, 64.0, 64.0)),
         "inside a wall"
     );
-    assert!(!made.map.in_any_solid(0, [64.0, 64.0, 64.0]));
+    assert!(!made.map.in_any_solid(0, Vec3::new(64.0, 64.0, 64.0)));
     // A wall's lightmap runs 16 units past its top and bottom: those rows snap to its edge.
-    let wall = face_facing(&read, [1.0, 0.0, 0.0]);
+    let wall = face_facing(&read, Vec3::new(1.0, 0.0, 0.0));
     let wall_patch = Patch::new(
         &made.map,
         &smoothing,
@@ -470,7 +469,7 @@ fn samples_at_the_edges_are_moved_out_of_solid() {
         wall_patch
             .samples
             .iter()
-            .all(|sample| (0.0..=128.0).contains(&sample.point[2]))
+            .all(|sample| (0.0..=128.0).contains(&sample.point.z()))
     );
 }
 
@@ -1069,11 +1068,11 @@ fn a_surface_lights_points_follow_the_emissive_quality() {
         assert_eq!(emitter.shared_by, emitter.points.len());
         assert!(emitter.points.len() >= 4, "{:?}", emitter.points);
         for point in emitter.points.iter().skip(1) {
-            let toward = sub(emitter.pos, *point);
+            let toward = emitter.pos - *point;
             // Out a unit then in a unit along the way to the middle: under a unit and a half
             // from z 9 and nearer the middle than its corner.
-            assert!(point[2] > 9.0 && point[2] < 10.0, "{point:?}");
-            assert!(length(toward) > 0.0);
+            assert!(point.z() > 9.0 && point.z() < 10.0, "{point:?}");
+            assert!(toward.length() > 0.0);
         }
     }
     let high = panel_emitters(EmissiveQuality::High);
@@ -1082,7 +1081,7 @@ fn a_surface_lights_points_follow_the_emissive_quality() {
     assert_eq!(points, 16);
     for emitter in high {
         assert_eq!(emitter.shared_by, emitter.points.len());
-        assert!(emitter.points.iter().all(|point| point[2] == 9.0));
+        assert!(emitter.points.iter().all(|point| point.z() == 9.0));
     }
 }
 
@@ -1282,8 +1281,8 @@ fn leaf_kinds_say_where_samples_may_lie() {
         };
         let made = parts(&read, extras);
         (
-            made.map.in_solid(0, [-8.0, 64.0, 64.0]),
-            made.map.in_solid(0, [64.0, 64.0, 64.0]),
+            made.map.in_solid(0, Vec3::new(-8.0, 64.0, 64.0)),
+            made.map.in_solid(0, Vec3::new(64.0, 64.0, 64.0)),
         )
     };
     assert_eq!(with(LeafKind::Native), (true, false));
@@ -1325,16 +1324,29 @@ fn lights_are_set_up_in_order() {
     let in_wall = &made.lights.lamps[1];
     assert_eq!(
         in_wall.origin(),
-        [1.0, 128.0, 64.0],
+        Vec3::new(1.0, 128.0, 64.0),
         "moved 2 units out of the wall"
     );
     let sees = made
         .rays
-        .visible_bounds(&made.map, [128.0, 128.0, 64.0], &mut Vec::new());
+        .visible_bounds(&made.map, Vec3::new(128.0, 128.0, 64.0), &mut Vec::new());
     // The room is 256 by 256 by 128: the box of it, grown by a quarter of its size.
-    let near = |a: Vec3, b: Vec3| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.001);
-    assert!(near(sees.mins, [-64.0, -64.0, -32.0]), "{:?}", sees.mins);
-    assert!(near(sees.maxs, [320.0, 320.0, 160.0]), "{:?}", sees.maxs);
+    let near = |a: Vec3, b: Vec3| {
+        a.get()
+            .iter()
+            .zip(b.get())
+            .all(|(x, y)| (x - y).abs() < 0.001)
+    };
+    assert!(
+        near(sees.mins, Vec3::new(-64.0, -64.0, -32.0)),
+        "{:?}",
+        sees.mins
+    );
+    assert!(
+        near(sees.maxs, Vec3::new(320.0, 320.0, 160.0)),
+        "{:?}",
+        sees.maxs
+    );
     assert!(made.lights.lamps.iter().all(|lamp| lamp.bounds.is_some()));
 }
 
@@ -1380,7 +1392,7 @@ fn phong_smooths_the_corners_of_a_model() {
     let smoothing = Smoothing::new(&made.map);
     let model = &read.models[1];
     let side = (model.firstface..model.firstface + model.numfaces)
-        .find(|&face| normal_of(&read, &read.faces[face]) == [-1.0, 0.0, 0.0])
+        .find(|&face| normal_of(&read, &read.faces[face]) == Vec3::new(-1.0, 0.0, 0.0))
         .unwrap();
     let texinfo = read.faces[side].texinfo;
     assert_eq!(made.map.flags[texinfo].phong_angle, 100.0);
@@ -1388,8 +1400,8 @@ fn phong_smooths_the_corners_of_a_model() {
     // Each corner of the side is shared with a neighbouring side and the top or the bottom,
     // all at right angles: within 100 degrees, so its normal leans toward them.
     for normal in &shape.normals {
-        assert!(normal[0] < -0.3 && normal[0] > -0.95, "{normal:?}");
-        assert!(normal[1].abs() > 0.3);
+        assert!(normal.x() < -0.3 && normal.x() > -0.95, "{normal:?}");
+        assert!(normal.y().abs() > 0.3);
     }
     // spec LIGHT-13.7: its corners' tangents are smoothed the same way: units, and leaning
     // from the side's own texture axes toward its neighbours'.
@@ -1401,10 +1413,7 @@ fn phong_smooths_the_corners_of_a_model() {
     assert_eq!(shape.tangents.len(), shape.normals.len());
     for pair in &shape.tangents {
         for tangent in pair {
-            assert!(
-                (super::math::length(*tangent) - 1.0).abs() < 1e-5,
-                "{tangent:?}"
-            );
+            assert!((tangent.length() - 1.0).abs() < 1e-5, "{tangent:?}");
         }
     }
     assert!(shape.tangents.iter().any(|pair| *pair != own), "{own:?}");
@@ -1454,10 +1463,7 @@ fn phong_smooths_the_corners_of_a_model() {
             .map(super::math::normalize);
         for pair in &smoothing.shapes[face].tangents {
             for (tangent, own) in pair.iter().zip(own) {
-                assert!(
-                    super::math::distance(*tangent, own) < 1e-6,
-                    "{tangent:?} {own:?}"
-                );
+                assert!((*tangent - own).length() < 1e-6, "{tangent:?} {own:?}");
             }
         }
     }
@@ -1487,11 +1493,11 @@ fn surface_lights_are_put_over_their_faces() {
     // The panel's top and its four sides, in as many parts as the BSP cut them into: each
     // copy is 2 units off the panel, over one of its faces.
     assert!(copies.len() >= 5);
-    let over_top = copies.iter().filter(|copy| copy[2] == 10.0).count();
+    let over_top = copies.iter().filter(|copy| copy.z() == 10.0).count();
     assert!(over_top >= 1);
     assert!(copies.iter().all(|copy| {
         let off = |c: f32| c == 94.0 || c == 162.0;
-        copy[2] == 10.0 || off(copy[0]) || off(copy[1])
+        copy.z() == 10.0 || off(copy.x()) || off(copy.y())
     }));
     let lighted = lit(&bsp);
     assert!(
@@ -1516,7 +1522,7 @@ fn surface_lights_are_put_over_their_faces() {
         .lights
         .lamps
         .iter()
-        .find(|lamp| lamp.origin()[2] == 24.0)
+        .find(|lamp| lamp.origin()[Axis::Z] == 24.0)
         .unwrap();
     assert_eq!(top.spot.unwrap().vec, UP);
 }
@@ -1576,10 +1582,10 @@ fn a_models_hidden_samples_take_the_light_at_its_middle() {
     let away = (100.0_f32 * 100.0 + 64.0 * 64.0 + 32.0 * 32.0).sqrt();
     let expected = (300.0 - away) * (1.0 * (1.0 - 0.5) + 100.0 / away * 0.5) * 0.5;
     assert!(
-        (filled[0] - expected).abs() < 0.01,
+        (filled.x() - expected).abs() < 0.01,
         "{filled:?} against {expected}"
     );
-    assert_eq!(filled[0], filled[1]);
+    assert_eq!(filled.x(), filled.y());
 }
 
 // spec LIGHT-19.3: dirt darkens a sample by how much of the space about it is closed off.
@@ -1660,7 +1666,7 @@ fn a_textures_colour_tints_what_it_bounces() {
     let unpaletted = parts(&read, Extras::default());
     assert_eq!(
         unpaletted.map.bounce_colours()[floor_face],
-        [127.0 / 255.0; 3]
+        Vec3::splat(127.0 / 255.0)
     );
     // The room's textures are all of index 1: a palette whose colour 1 is orange.
     let mut palette = vec![0_u8; 768];
@@ -1673,9 +1679,9 @@ fn a_textures_colour_tints_what_it_bounces() {
         },
     );
     let colour = paletted.map.bounce_colours()[floor_face];
-    assert_eq!(colour, [1.0, 128.0 / 255.0, 0.0]);
+    assert_eq!(colour, Vec3::new(1.0, 128.0 / 255.0, 0.0));
     // spec LIGHT-11.6: a texel's colour is the palette's, and white with no palette.
-    let on_floor = [128.0, 128.0, 0.0];
+    let on_floor = Vec3::new(128.0, 128.0, 0.0);
     assert_eq!(
         paletted.map.sample(floor_face, on_floor),
         [255, 128, 0, 255]
@@ -1687,7 +1693,10 @@ fn a_textures_colour_tints_what_it_bounces() {
     let grey = room("", "wall", "", "");
     let read = Bsp::read(&grey, BspLoader::FitzQuake).unwrap();
     let made = parts(&read, Extras::default());
-    assert_eq!(made.map.bounce_colours()[floor_face], [127.0 / 255.0; 3]);
+    assert_eq!(
+        made.map.bounce_colours()[floor_face],
+        Vec3::splat(127.0 / 255.0)
+    );
 }
 
 // spec LIGHT-8.8: the quick light does everything but dirt and bounce.
@@ -1719,8 +1728,8 @@ fn a_light_is_culled_by_what_a_faces_leaves_see() {
     use super::vis::{is_unseen, leaf_at};
     let bsp = room("", "wall", "", &light_at("128 128 64", ""));
     let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
-    let inside = leaf_at(&read, [128.0, 128.0, 64.0]);
-    let in_wall = leaf_at(&read, [-8.0, 128.0, 64.0]);
+    let inside = leaf_at(&read, Vec3::new(128.0, 128.0, 64.0));
+    let in_wall = leaf_at(&read, Vec3::new(-8.0, 128.0, 64.0));
     assert!(inside.is_some_and(|leaf| leaf > 0));
     assert_eq!(in_wall, Some(0), "the solid leaf");
     let nothing = vec![0_u8; 8];
@@ -1750,10 +1759,10 @@ fn a_lightmap_past_any_a_map_has_is_not_made() {
     let vecs = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]];
     let square = |side: f32| {
         vec![
-            [0.0, 0.0, 0.0],
-            [side, 0.0, 0.0],
-            [side, side, 0.0],
-            [0.0, side, 0.0],
+            Vec3::ZERO,
+            Vec3::new(side, 0.0, 0.0),
+            Vec3::new(side, side, 0.0),
+            Vec3::new(0.0, side, 0.0),
         ]
     };
     let just_under = Extents::new(&square(4095.0 * 16.0), plane, vecs, 16.0).unwrap();
@@ -1924,7 +1933,7 @@ fn a_bounces_ray_is_asked_once_for_a_luxel() {
         if own.is_empty() {
             continue;
         }
-        for axis in 0..3 {
+        for axis in Axis::ALL {
             let seen = f32::from(u8::try_from(own.len()).unwrap());
             let mean = own.iter().map(|s| s.point[axis]).sum::<f32>() / seen;
             assert!((middle.point[axis] - mean).abs() < 1e-3, "luxel {luxel}");
@@ -2108,19 +2117,19 @@ fn a_radiosity_surface_light_lights_from_its_faces() {
     let mut area = 0.0;
     for &face in &top {
         let emitter = emitters[face].as_ref().unwrap();
-        assert_eq!(emitter.pos[2], 9.0, "a unit above the panel's top");
+        assert_eq!(emitter.pos.z(), 9.0, "a unit above the panel's top");
         assert_eq!(emitter.emissions.len(), 1);
         let emission = emitter.emissions[0];
         // No palette: the texture's mean is grey, 127 of 255, times 150, and the colour is
         // made to have its brightest channel 1.
         assert_eq!(emission.stage, Stage::Direct);
-        assert_eq!(emission.colour, [1.0; 3]);
+        assert_eq!(emission.colour, Vec3::splat(1.0));
         assert!(!emission.omnidirectional && emission.rescale);
         assert_eq!((emission.style, emission.atten), (0, 1.0));
         area += emission.intensity / (127.0 / 255.0 * 150.0);
         let lit = surface_lit[face].unwrap();
         assert_eq!((lit.light, lit.style, lit.minlight_scale), (150.0, 0, 1.0));
-        assert_eq!(lit.colour, [127.0; 3]);
+        assert_eq!(lit.colour, Vec3::splat(127.0));
     }
     assert!((area - 64.0 * 64.0).abs() < 0.5, "{area}");
     let lighted = lit(&bsp);
@@ -2723,7 +2732,7 @@ fn wrnormals_writes_each_corners_normal_and_tangents() {
         for _ in 0..face.numedges {
             let [n, t, b] = [0, 1, 2].map(|i| table[usize::try_from(places[at + i]).unwrap()]);
             if normal_of(&read, face) == UP {
-                assert_eq!((n, t, b), (UP, [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]));
+                assert_eq!((n, t, b), (UP.get(), [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]));
                 floors += 1;
             }
             at += 3;

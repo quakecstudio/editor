@@ -15,6 +15,7 @@ qs-map = { workspace = true }
 # them, the engine's collision and its skill inhibition (EDICT-8.4).
 qs-bsp = { workspace = true }
 qs-sim = { workspace = true }
+qs-units = { workspace = true }
 # map.playability answers the check's own findings.
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive", "std"] }

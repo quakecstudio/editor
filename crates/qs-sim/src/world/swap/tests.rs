@@ -8,6 +8,7 @@
 
 use qc_progs::Progs;
 use qs_bsp::Bsp;
+use qs_units::Vec3;
 
 use qs_bsp::Submodel;
 
@@ -113,7 +114,13 @@ fn the_world_collides_and_links_in_the_new_bsp() {
     let mut game = doors();
     let progs = Progs::read(&game.progs).unwrap();
     let below = [100.0, 100.0, -10.0];
-    let collision = |world: &World| world.builtins.collision.true_point_contents(below).ok();
+    let collision = |world: &World| {
+        world
+            .builtins
+            .collision
+            .true_point_contents(Vec3::from(below))
+            .ok()
+    };
     assert_eq!(collision(&game.world), Some(CONTENTS_SOLID));
     game.world.remove_entity(&progs, 2).unwrap();
     let door_b = [(MapPlace::new(2), Submodel::parse("*1").unwrap())];
@@ -161,7 +168,7 @@ fn a_model_the_swap_cannot_give_is_refused() {
         game.world
             .builtins
             .collision
-            .true_point_contents(below)
+            .true_point_contents(Vec3::from(below))
             .ok(),
         Some(CONTENTS_SOLID)
     );

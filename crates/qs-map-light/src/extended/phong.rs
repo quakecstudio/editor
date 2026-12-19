@@ -12,14 +12,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use qs_bsp::{BSP_TEX_SPECIAL, Face};
 
+use crate::Vec3;
 use crate::extended::keys::DEFAULT_PHONG_ANGLE;
-use crate::extended::math::{
-    Plane, add, dot, edge_planes, is_zero, length, normalize, polygon_area, polygon_centroid,
-    scale, sub,
-};
+use crate::extended::math::{Plane, edge_planes, normalize, polygon_area, polygon_centroid};
 use crate::extended::scene::Map;
 use crate::face::FaceId;
-use crate::{AXES, Vec3};
 
 /// How far in front of a face another's middle is for the two to meet in a hollow
 /// (LIGHT-13.3).
@@ -56,8 +53,8 @@ struct Corner {
 impl Default for Corner {
     fn default() -> Self {
         Self {
-            normal: [0.0; AXES],
-            tangents: Some([[0.0; AXES]; 2]),
+            normal: Vec3::ZERO,
+            tangents: Some([Vec3::ZERO; 2]),
         }
     }
 }
@@ -65,11 +62,11 @@ impl Default for Corner {
 impl Corner {
     /// A face's `normal` and `tangents` added by `weight`.
     fn add(&mut self, normal: Vec3, tangents: Option<[Vec3; 2]>, weight: f32) {
-        self.normal = add(self.normal, scale(normal, weight));
+        self.normal += normal * weight;
         self.tangents = self.tangents.zip(tangents).map(|(sum, more)| {
             let [a, b] = sum;
             let [c, d] = more;
-            [add(a, scale(c, weight)), add(b, scale(d, weight))]
+            [(a + (c * weight)), (b + (d * weight))]
         });
     }
 }
@@ -87,12 +84,12 @@ pub(crate) struct Smoothing {
 /// `AngleBetweenPoints`: the angle at `corner` between `before` and `after`, in radians; 0
 /// when either is at the corner.
 fn corner_angle(before: Vec3, corner: Vec3, after: Vec3) -> f32 {
-    let (d1, d2) = (sub(before, corner), sub(after, corner));
-    let product = length(d1) * length(d2);
+    let (d1, d2) = ((before - corner), (after - corner));
+    let product = d1.length() * d2.length();
     if product == 0.0 {
         return 0.0;
     }
-    (dot(d1, d2) / product).clamp(-1.0, 1.0).acos()
+    (d1.dot(d2) / product).clamp(-1.0, 1.0).acos()
 }
 
 impl Map<'_> {
@@ -196,7 +193,7 @@ impl Smoothing {
                         continue;
                     }
                     let widest = (f64::from(threshold) * core::f64::consts::PI / HALF_TURN).cos();
-                    if f64::from(dot(plane.normal, plane2.normal)) >= widest {
+                    if f64::from(plane.normal.dot(plane2.normal)) >= widest {
                         set.insert(other);
                     }
                 }
@@ -208,7 +205,7 @@ impl Smoothing {
             let corners = vertices.get(index).cloned().unwrap_or_default();
             let own = points.get(index).cloned().unwrap_or_default();
             let plane = planes.get(index).copied();
-            let normal = plane.map_or([0.0; AXES], |p| p.normal);
+            let normal = plane.map_or(Vec3::ZERO, |p| p.normal);
             let mut normals = Vec::new();
             let mut tangents = Vec::new();
             let own_tangents = face_tangents.get(index).copied().flatten();
@@ -252,7 +249,7 @@ impl Smoothing {
                     let sum = smoothed.get(vertex).copied().unwrap_or_default();
                     // Corners on a line give no area to weigh by: the face's own normal and
                     // tangents.
-                    let flat = is_zero(sum.normal) || length(sum.normal) == 0.0;
+                    let flat = sum.normal.is_zero() || sum.normal.length() == 0.0;
                     normals.push(if flat { normal } else { normalize(sum.normal) });
                     // A tangent that is NaN is the face's own, and that NaN too is nothing.
                     let pair = sum

@@ -27,8 +27,10 @@
 //!
 //! Implements CLIENT-1 to CLIENT-7, with PART and VIEW through their modules.
 
-use qc_builtins::math::{anglemod, makevectors, vector_normalize};
+use qc_builtins::math::anglemod;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_sim::angle_vectors;
+use qs_units::{Axis, Vec3};
 
 use qc_edict::SoundEntity;
 use qs_sim::plain_text;
@@ -231,7 +233,7 @@ pub struct SentEntity {
     /// Its number, the edict's on the server.
     pub number: usize,
     /// Where the message put it.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its model ([`Client::model_name`]).
     pub model: ModelIndex,
     /// The frame it is drawn with: a brush model's 1 is its alternate textures, as a pressed
@@ -670,7 +672,7 @@ pub struct SoundStart {
     /// The sound: a precache index, or a name the client precaches itself (CLIENT-6.1).
     pub sound: SoundRef,
     /// Where it is.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its volume, 0 to 1.
     pub volume: f32,
     /// Its attenuation.
@@ -745,7 +747,7 @@ pub struct HeardSound {
     /// The sound's name, as the server precached it.
     pub name: String,
     /// Where it started.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The volume the player heard it start at on each side.
     pub volumes: Volumes,
 }
@@ -867,7 +869,7 @@ pub enum Event {
     /// and the attenuation byte, for SND-4.1.
     StaticSound {
         /// Where it is.
-        origin: [f32; 3],
+        origin: Vec3,
         /// The sound precache index.
         sound: usize,
         /// The volume byte.
@@ -917,7 +919,7 @@ pub enum Event {
         /// The channel.
         channel: i32,
         /// Where the sound is now.
-        origin: [f32; 3],
+        origin: Vec3,
     },
     /// Hexen II's `svc_midi_name` (H2-18.9): the music to play, `BGM_PlayMIDIorMusic`.
     Music(Vec<u8>),
@@ -1038,7 +1040,7 @@ pub enum Whose {
 /// A dynamic light, `dlight_t` (CLIENT-5.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct DLight {
-    origin: [f32; 3],
+    origin: Vec3,
     radius: f32,
     die: f32,
     decay: f32,
@@ -1055,8 +1057,8 @@ struct Beam {
     /// The beam model as a [`CLIENT_BEAM_MODELS`] index plus 1, 0 for none.
     model: usize,
     endtime: f32,
-    start: [f32; 3],
-    end: [f32; 3],
+    start: Vec3,
+    end: Vec3,
 }
 
 /// The mission packs the client plays Quake with (CLIENT-3.2, CLIENT-3.4): neither, or either mission pack
@@ -1181,15 +1183,15 @@ pub struct Client {
     realtime: f64,
     /// `cl.viewent`'s origin as the last scene placed it, before the dead, invisible or
     /// spectating view hid its model; `None` with no view model (H2-17.8).
-    view_model_origin: Option<[f32; 3]>,
+    view_model_origin: Option<Vec3>,
     /// Hexen II's `cl.light_level`: the light at the view model, which each move sends
     /// (H2-17.6, H2-17.8).
     light_level: u8,
     /// `cl.mtime` (CLIENT-1.4).
     mtime: [f32; 2],
     /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
-    mvelocity: [[f32; 3]; 2],
-    velocity: [f32; 3],
+    mvelocity: [Vec3; 2],
+    velocity: Vec3,
     /// `cl.viewangles`.
     viewangles: [f32; 3],
     viewheight: f32,
@@ -1301,8 +1303,8 @@ impl Client {
             view_model_origin: None,
             light_level: 0,
             mtime: [0.0; 2],
-            mvelocity: [[0.0; AXES]; 2],
-            velocity: [0.0; AXES],
+            mvelocity: [Vec3::from([0.0; AXES]); 2],
+            velocity: Vec3::from([0.0; AXES]),
             viewangles: [0.0; AXES],
             viewheight: CLIENT_DEFAULT_VIEWHEIGHT,
             idealpitch: 0.0,
@@ -2258,7 +2260,7 @@ impl Client {
             // H2-19.6: `Mod_PointInLeaf (p->org, cl.worldmodel)->contents`; a point the walk
             // cannot place is not empty.
             let world = self.world.as_ref();
-            let contents = |p: [f32; 3]| {
+            let contents = |p: Vec3| {
                 world
                     .and_then(|w| w.point_contents(p).ok())
                     .unwrap_or(BSP_CONTENTS_SOLID)
@@ -2359,13 +2361,7 @@ impl Client {
             // "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`", the same
             // sums as `VectorAdd` when the scale is 1.
             let scale = ent.scale.decode();
-            let corner = |bound: [f32; 3]| {
-                let mut out = ent.origin;
-                for (o, b) in out.iter_mut().zip(bound) {
-                    *o += scale * b;
-                }
-                out
-            };
+            let corner = |bound: Vec3| ent.origin.scaled_add(scale, bound);
             total = total.saturating_add(world.efrags(corner(mins), corner(maxs)));
         }
         let efrags = count_of(total);
@@ -2853,7 +2849,7 @@ impl Client {
                 SVC_DAMAGE => {
                     let armor = r.byte();
                     let blood = r.byte();
-                    let from = [r.coord(), r.coord(), r.coord()];
+                    let from = r.coords();
                     let entity = self
                         .entities
                         .get(self.viewentity)
@@ -2915,7 +2911,7 @@ impl Client {
                     self.score_mut(i)?.colors = colors;
                 }
                 SVC_PARTICLE => {
-                    let org = [r.coord(), r.coord(), r.coord()];
+                    let org = r.coords();
                     let dir = [r.char(), r.char(), r.char()]
                         .map(|c| double_to_float(f64::from(c) * PARTICLE_DIRECTION_STEP));
                     let msgcount = r.byte();
@@ -2926,7 +2922,7 @@ impl Client {
                         msgcount
                     };
                     self.particles
-                        .run_effect(rand, self.time, org, dir, color, count);
+                        .run_effect(rand, self.time, org, Vec3::from(dir), color, count);
                 }
                 SVC_SPAWNBASELINE | SVC_SPAWNBASELINE2 => {
                     let i = r.short();
@@ -2968,7 +2964,7 @@ impl Client {
                     *slot = value;
                 }
                 SVC_SPAWNSTATICSOUND | SVC_SPAWNSTATICSOUND2 => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     // CLIENT-9.7: `svc_spawnstaticsound2`'s sound is a short.
                     let sound = if cmd == SVC_SPAWNSTATICSOUND2 {
                         r.short() & SHORT_BITS
@@ -3258,18 +3254,16 @@ impl Client {
         ent.msg_angles[1] = ent.msg_angles[0];
         let mut origin = ent.baseline.origin;
         let mut angles = ent.baseline.angles;
-        for (i, (origin_bit, angle_bit)) in [
-            (U_ORIGIN1, U_ANGLE1),
-            (U_ORIGIN2, U_ANGLE2),
-            (U_ORIGIN3, U_ANGLE3),
+        for (i, (axis, origin_bit, angle_bit)) in [
+            (Axis::X, U_ORIGIN1, U_ANGLE1),
+            (Axis::Y, U_ORIGIN2, U_ANGLE2),
+            (Axis::Z, U_ORIGIN3, U_ANGLE3),
         ]
         .into_iter()
         .enumerate()
         {
-            if bits & origin_bit != 0
-                && let Some(o) = origin.get_mut(i)
-            {
-                *o = r.coord();
+            if bits & origin_bit != 0 {
+                origin[axis] = r.coord();
             }
             if bits & angle_bit != 0
                 && let Some(a) = angles.get_mut(i)
@@ -3363,7 +3357,7 @@ impl Client {
             0.0
         };
         self.mvelocity[1] = self.mvelocity[0];
-        for i in 0..AXES {
+        for (i, axis) in Axis::ALL.into_iter().enumerate() {
             let punch = if bits & (SU_PUNCH1 << i) != 0 {
                 int_to_float(r.char())
             } else {
@@ -3377,9 +3371,7 @@ impl Client {
             if let Some(p) = self.punchangle.get_mut(i) {
                 *p = punch;
             }
-            if let Some(v) = self.mvelocity[0].get_mut(i) {
-                *v = velocity;
-            }
+            self.mvelocity[0][axis] = velocity;
         }
         let items = r.long();
         if self.items != items {
@@ -3497,7 +3489,7 @@ impl Client {
         if usize::try_from(ent).unwrap_or(usize::MAX) > self.limits.edicts {
             return Err(ParseError::SoundEntity(ent));
         }
-        let origin = [r.coord(), r.coord(), r.coord()];
+        let origin = r.coords();
         Ok(SoundStart {
             entity: SoundEntity::new(ent),
             channel,
@@ -3530,7 +3522,7 @@ impl Client {
         let time = self.time;
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 let (color, count) = match kind {
                     TE_WIZSPIKE => WIZSPIKE_EFFECT,
                     TE_KNIGHTSPIKE => KNIGHTSPIKE_EFFECT,
@@ -3538,7 +3530,7 @@ impl Client {
                     _ => GUNSHOT_EFFECT,
                 };
                 self.particles
-                    .run_effect(rand, time, pos, [0.0; AXES], color, count);
+                    .run_effect(rand, time, pos, Vec3::from([0.0; AXES]), color, count);
                 match kind {
                     TE_WIZSPIKE => events.push(Self::temp_sound("wizard/hit.wav", pos)),
                     TE_KNIGHTSPIKE => events.push(Self::temp_sound("hknight/hit.wav", pos)),
@@ -3547,7 +3539,7 @@ impl Client {
                 }
             }
             TE_EXPLOSION | TE_EXPLOSION2 => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 if kind == TE_EXPLOSION {
                     self.particles.explosion(rand, time, pos);
                 } else {
@@ -3560,7 +3552,7 @@ impl Client {
                 events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_TAREXPLOSION => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 self.particles.blob_explosion(rand, time, pos);
                 events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
@@ -3574,11 +3566,11 @@ impl Client {
                 self.parse_beam(r, model);
             }
             TE_LAVASPLASH => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 self.particles.lava_splash(rand, time, pos);
             }
             TE_TELEPORT => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 self.particles.teleport_splash(rand, time, pos);
             }
             other => return Err(ParseError::TempEntity(other)),
@@ -3588,7 +3580,7 @@ impl Client {
 
     /// A temporary entity's sound at `pos`: entity -1, channel 0, full volume and
     /// attenuation 1 (CLIENT-6.1).
-    fn temp_sound(name: &'static str, pos: [f32; 3]) -> Event {
+    fn temp_sound(name: &'static str, pos: Vec3) -> Event {
         Event::Sound(SoundStart {
             entity: SoundEntity::TEMPORARY,
             channel: 0,
@@ -3601,7 +3593,7 @@ impl Client {
 
     /// A spike's hit (CLIENT-6.1, H2-18.12): `tink1` when `rand() % 5`, else `ric1`, `ric2`
     /// or `ric3` by `rand() & 3`.
-    fn ricochet(rand: &mut dyn Random, pos: [f32; 3]) -> Event {
+    fn ricochet(rand: &mut dyn Random, pos: Vec3) -> Event {
         if rand.rand().checked_rem(RICOCHET_ODDS).unwrap_or(0) != 0 {
             return Self::temp_sound("weapons/tink1.wav", pos);
         }
@@ -3615,7 +3607,7 @@ impl Client {
 
     /// An explosion's light at `pos` (CLIENT-6.1, H2-18.12): radius 350, half a second,
     /// fading 300 a second.
-    fn explosion_light(&mut self, pos: [f32; 3]) {
+    fn explosion_light(&mut self, pos: Vec3) {
         let die = self.time + EXPLOSION_LIGHT_TIME;
         let dl = self.alloc_dlight(0);
         dl.origin = pos;
@@ -3627,8 +3619,8 @@ impl Client {
     /// `CL_ParseBeam (m)` (CLIENT-6.2).
     fn parse_beam(&mut self, r: &mut Reader<'_>, model: usize) {
         let ent = r.short();
-        let start = [r.coord(), r.coord(), r.coord()];
-        let end = [r.coord(), r.coord(), r.coord()];
+        let start = r.coords();
+        let end = r.coords();
         let time = self.time;
         let set = |b: &mut Beam| {
             b.entity = ent;
@@ -3735,13 +3727,8 @@ impl Client {
     fn relink_entities(&mut self, rand: &mut dyn Random) {
         let frac = self.lerp_point();
         self.visedicts.clear();
-        for (v, (m0, m1)) in self
-            .velocity
-            .iter_mut()
-            .zip(self.mvelocity[0].iter().zip(self.mvelocity[1].iter()))
-        {
-            *v = m1 + frac * (m0 - m1);
-        }
+        let [m0, m1] = self.mvelocity;
+        self.velocity = m1.scaled_add(frac, m0 - m1);
         // CLIENT-10.7: a playing demo's view turns between its last two messages' angles,
         // the short way round.
         if let Some(playback) = self.playback {
@@ -3791,15 +3778,12 @@ impl Client {
                 ent.angles = ent.msg_angles[0];
             } else {
                 let mut f = frac;
-                let mut delta = [0.0_f32; AXES];
-                for (d, (new, old)) in delta
-                    .iter_mut()
-                    .zip(ent.msg_origins[0].iter().zip(ent.msg_origins[1].iter()))
-                {
-                    *d = new - old;
-                    if *d > CLIENT_TELEPORT_DISTANCE || *d < -CLIENT_TELEPORT_DISTANCE {
-                        f = 1.0;
-                    }
+                let delta = ent.msg_origins[0] - ent.msg_origins[1];
+                if Axis::ALL.into_iter().any(|axis| {
+                    delta[axis] > CLIENT_TELEPORT_DISTANCE
+                        || delta[axis] < -CLIENT_TELEPORT_DISTANCE
+                }) {
+                    f = 1.0;
                 }
                 // CLIENT-7.2: a stepping entity under r_lerpmove is moved by its own lerp.
                 if ent.lerpflags.movestep && self.lerp.moves {
@@ -3809,18 +3793,15 @@ impl Client {
                     clippy::float_cmp,
                     reason = "spec CLIENT-7.2: a teleport, f exactly 1 from a large delta, resets the move lerp"
                 )]
-                if f == 1.0 && delta.iter().any(|&d| d.abs() > CLIENT_TELEPORT_DISTANCE) {
+                if f == 1.0
+                    && Axis::ALL
+                        .into_iter()
+                        .any(|axis| delta[axis].abs() > CLIENT_TELEPORT_DISTANCE)
+                {
                     ent.lerpflags.reset_move = true;
                 }
+                ent.origin = ent.msg_origins[1].scaled_add(f, delta);
                 for j in 0..AXES {
-                    let (Some(o), Some(d), Some(old)) = (
-                        ent.origin.get_mut(j),
-                        delta.get(j),
-                        ent.msg_origins[1].get(j),
-                    ) else {
-                        break;
-                    };
-                    *o = old + f * d;
                     let (Some(a), Some(new), Some(old)) = (
                         ent.angles.get_mut(j),
                         ent.msg_angles[0].get(j),
@@ -3843,7 +3824,8 @@ impl Client {
                 ent.angles[1] = match self.state {
                     // H2-20.5: `R_RotateForEntity2`'s yaw, which starts from the origin.
                     GameState::Hexen2(_) => anglemod(
-                        (ent.origin[0] + ent.origin[1]) * H2_ROTATE_PHASE + H2_ROTATE_SPEED * time,
+                        (ent.origin.x() + ent.origin.y()) * H2_ROTATE_PHASE
+                            + H2_ROTATE_SPEED * time,
                     ),
                     GameState::Quake | GameState::QuakeWorld(_) => bobjrotate,
                 };
@@ -3883,7 +3865,7 @@ impl Client {
         &mut self,
         rand: &mut dyn Random,
         i: usize,
-        (oldorg, origin): ([f32; 3], [f32; 3]),
+        (oldorg, origin): (Vec3, Vec3),
         model_flags: i32,
     ) {
         let time = self.time;
@@ -3898,14 +3880,12 @@ impl Client {
             self.particles.entity_field(rand, time, origin);
         }
         if effects & EF_MUZZLEFLASH != 0 {
-            let (forward, _, _) = makevectors(angles);
+            let (forward, _, _) = angle_vectors(angles);
             let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
             let dl = self.alloc_dlight(n);
-            dl.origin = [
-                origin[0] + FLASH_AHEAD * forward[0],
-                origin[1] + FLASH_AHEAD * forward[1],
-                origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
-            ];
+            let mut at = origin;
+            at[Axis::Z] += FLASH_UP;
+            dl.origin = at.scaled_add(FLASH_AHEAD, forward);
             dl.radius = radius;
             dl.minlight = FLASH_MINLIGHT;
             dl.die = time + FLASH_TIME;
@@ -3921,7 +3901,8 @@ impl Client {
         if effects & EF_BRIGHTLIGHT != 0 {
             let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
             let dl = self.alloc_dlight(n);
-            dl.origin = [origin[0], origin[1], origin[2] + BRIGHT_UP];
+            dl.origin = origin;
+            dl.origin[Axis::Z] += BRIGHT_UP;
             dl.radius = radius;
             dl.die = time + ONE_FRAME;
         }
@@ -4043,21 +4024,19 @@ impl Client {
             if b.entity == viewentity {
                 b.start = viewentity_origin;
             }
-            let [sx, sy, sz] = b.start;
-            let [ex, ey, ez] = b.end;
-            let dist = [ex - sx, ey - sy, ez - sz];
-            let (yaw, pitch) = if dist[1] == 0.0 && dist[0] == 0.0 {
-                (0.0, if dist[2] > 0.0 { PITCH_UP } else { PITCH_DOWN })
+            let dist = b.end - b.start;
+            let [dx, dy, dz] = dist.get();
+            let (yaw, pitch) = if dy == 0.0 && dx == 0.0 {
+                (0.0, if dz > 0.0 { PITCH_UP } else { PITCH_DOWN })
             } else {
-                let yaw = f64::from(dist[1]).atan2(f64::from(dist[0])) * f64::from(HALF_TURN)
+                let yaw = f64::from(dy).atan2(f64::from(dx)) * f64::from(HALF_TURN)
                     / core::f64::consts::PI;
                 let mut yaw = int_to_float(double_to_int(yaw));
                 if yaw < 0.0 {
                     yaw += FULL_TURN;
                 }
-                let forward =
-                    double_to_float(f64::from(dist[0] * dist[0] + dist[1] * dist[1]).sqrt());
-                let pitch = f64::from(dist[2]).atan2(f64::from(forward)) * f64::from(HALF_TURN)
+                let forward = double_to_float(f64::from(dx * dx + dy * dy).sqrt());
+                let pitch = f64::from(dz).atan2(f64::from(forward)) * f64::from(HALF_TURN)
                     / core::f64::consts::PI;
                 let mut pitch = int_to_float(double_to_int(pitch));
                 if pitch < 0.0 {
@@ -4066,7 +4045,7 @@ impl Client {
                 (yaw, pitch)
             };
             let mut org = b.start;
-            let (unit, mut d) = vector_normalize(dist);
+            let (unit, mut d) = dist.normalize();
             let model = beam_models
                 .get(b.model.wrapping_sub(1))
                 .copied()
@@ -4097,9 +4076,7 @@ impl Client {
                     scale: EntScale::DEFAULT,
                     looks: None,
                 });
-                for (o, u) in org.iter_mut().zip(unit) {
-                    *o += u * CLIENT_BEAM_STEP;
-                }
+                org += unit * CLIENT_BEAM_STEP;
                 d -= CLIENT_BEAM_STEP;
             }
         }
@@ -4177,7 +4154,7 @@ impl Reader<'_> {
             *a = self.angle();
         }
         Ok(Baseline {
-            origin,
+            origin: Vec3::from(origin),
             angles,
             modelindex,
             frame,
@@ -4269,7 +4246,7 @@ impl Entity {
 
     /// `R_SetupEntityTransform` (CLIENT-7.4): where the entity is drawn this frame, `lerp.moves`
     /// its `r_lerpmove`.
-    fn setup_transform(&mut self, time: f32, lerp: LerpSettings) -> ([f32; 3], [f32; 3]) {
+    fn setup_transform(&mut self, time: f32, lerp: LerpSettings) -> (Vec3, [f32; 3]) {
         if self.lerpflags.reset_move {
             self.lerp.move_start = 0.0;
             self.lerp.previous_origin = self.origin;
@@ -4292,17 +4269,10 @@ impl Entity {
             };
             let elapsed = f64::from(double_to_float(f64::from(time) - self.lerp.move_start));
             let blend = finished_blend(elapsed, span);
-            let mut origin = [0.0; AXES];
+            let (p, c) = (self.lerp.previous_origin, self.lerp.current_origin);
+            let origin = p + (c - p) * blend;
             let mut angles = [0.0; AXES];
             for i in 0..AXES {
-                let (Some(o), Some(p), Some(c)) = (
-                    origin.get_mut(i),
-                    self.lerp.previous_origin.get(i),
-                    self.lerp.current_origin.get(i),
-                ) else {
-                    break;
-                };
-                *o = p + (c - p) * blend;
                 let (Some(a), Some(p), Some(c)) = (
                     angles.get_mut(i),
                     self.lerp.previous_angles.get(i),

@@ -21,6 +21,7 @@ use qs_client::{
     DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource, q_sqrt,
 };
 use qs_mdl::mdl::{IdLimits, MDL_EF_ROTATE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
+use qs_units::Vec3;
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
@@ -136,7 +137,7 @@ pub struct AliasVertex {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AliasEntity {
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `angles`: pitch, yaw and roll in degrees.
     pub angles: [f32; 3],
     /// `frame`.
@@ -193,7 +194,7 @@ impl AliasLight {
     pub fn uhexen2(
         color: LightColor,
         kind: AliasKind,
-        origin: [f32; 3],
+        origin: Vec3,
         lights: &[DynamicLight],
     ) -> Self {
         let mut rgb = color.rgb();
@@ -201,12 +202,8 @@ impl AliasLight {
             rgb = rgb.map(|c| c.max(UHEXEN2_VIEW_MODEL_FLOOR));
         }
         for dlight in lights.iter().filter(|dlight| dlight.radius != 0.0) {
-            let [dx, dy, dz] = [
-                origin[0] - dlight.origin[0],
-                origin[1] - dlight.origin[1],
-                origin[2] - dlight.origin[2],
-            ];
-            let add = dlight.radius - q_sqrt(dx * dx + dy * dy + dz * dz);
+            let dist = origin - dlight.origin;
+            let add = dlight.radius - q_sqrt(dist.dot(dist));
             if add > 0.0 {
                 // "`lightcolor[0] += (cl_dlights[lnum].color[0] * add);`"
                 for (c, color) in rgb.iter_mut().zip(dlight.color) {
@@ -258,7 +255,7 @@ impl AliasEntity {
     /// drawn as GLQuake draws one.
     #[must_use]
     pub const fn new(
-        origin: [f32; 3],
+        origin: Vec3,
         angles: [f32; 3],
         frame: usize,
         skin: usize,
@@ -309,7 +306,7 @@ pub struct AliasModel {
     /// (QW-25.6).
     base: Option<usize>,
     /// Each pose's vertices: position in the model and normal index.
-    poses: Vec<Vec<([f32; 3], u8)>>,
+    poses: Vec<Vec<(Vec3, u8)>>,
     frames: Vec<Frame>,
     corners: Vec<Corner>,
     rotates: bool,
@@ -321,8 +318,8 @@ pub struct AliasModel {
     /// Its glow, Hexen II's (H2-22.11).
     glow: Option<Glow>,
     /// The header's `scale` and `scale_origin`, which Hexen II's stretch works from (H2-22.3).
-    scale: [f32; AXES],
-    scale_origin: [f32; AXES],
+    scale: Vec3,
+    scale_origin: Vec3,
     /// `Mod_CalcAliasBounds`' `maxs[2]`: the highest of its poses' vertices (REND-13.21).
     top: f32,
     /// uHexen2's `(e->model->mins[2] + e->model->maxs[2]) / 2`, its bounds its poses'
@@ -355,7 +352,7 @@ impl AliasModel {
             skins,
             base,
         } = palette.skin_images(bytes, &mdl, (width, height), texels_of);
-        let mut poses: Vec<Vec<([f32; 3], u8)>> = Vec::new();
+        let mut poses: Vec<Vec<(Vec3, u8)>> = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
             let (list, interval) = match entry {
@@ -374,7 +371,7 @@ impl AliasModel {
                 poses.push(
                     (0..frame.vertex_count())
                         .filter_map(|i| frame.vertex(i))
-                        .map(|v| (mdl.position(v), v.lightnormalindex))
+                        .map(|v| (Vec3::from(mdl.position(v)), v.lightnormalindex))
                         .collect(),
                 );
             }
@@ -409,21 +406,19 @@ impl AliasModel {
                 .iter()
                 .flatten()
                 // `q_max (loadmodel->maxs[k], v[k])`: `((a) > (b) ? (a) : (b))`.
-                .fold(
-                    f32::MIN,
-                    |top: f32, &([_, _, z], _): &([f32; 3], u8)| {
-                        if top > z { top } else { z }
-                    },
-                ),
-            middle: uhexen2_middle(poses.iter().flatten().map(|&([_, _, z], _)| z)),
+                .fold(f32::MIN, |top: f32, &(position, _): &(Vec3, u8)| {
+                    let z = position.z();
+                    if top > z { top } else { z }
+                }),
+            middle: uhexen2_middle(poses.iter().flatten().map(|&(position, _)| position.z())),
             poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
             blend: texels_of.blend(),
             facing: upload.facing(header.flags),
             glow: upload.glow(name),
             shading: Shading::of(name),
-            scale: header.scale,
-            scale_origin: header.scale_origin,
+            scale: Vec3::from(header.scale),
+            scale_origin: Vec3::from(header.scale_origin),
         })
     }
 
@@ -595,20 +590,19 @@ impl AliasModel {
                 AliasLight::Ambient(_) | AliasLight::Absolute(_) => {
                     dots.get(usize::from(normal)).copied().unwrap_or(0.0)
                 }
-                AliasLight::Color { .. } => MDL_VERTEX_NORMALS
-                    .get(usize::from(normal))
-                    .map_or(0.0, |n| {
-                        normal_dot(n.map(|c| (NORMAL_BYTE * c).trunc() / NORMAL_BYTE), vector)
-                    }),
+                AliasLight::Color { .. } => {
+                    MDL_VERTEX_NORMALS
+                        .get(usize::from(normal))
+                        .map_or(0.0, |n| {
+                            normal_dot(
+                                Vec3::from(n.map(|c| (NORMAL_BYTE * c).trunc() / NORMAL_BYTE)),
+                                vector,
+                            )
+                        })
+                }
             };
             // REND-4.12: `verts1->v * iblend + verts2->v * blend`, and the shade dots the same.
-            let mut position = position1;
-            for (p, (a, b)) in position
-                .iter_mut()
-                .zip(position1.into_iter().zip(position2))
-            {
-                *p = a * iblend + b * blend;
-            }
+            let position = position1 * iblend + position2 * blend;
             let shade = dot(normal1) * iblend + dot(normal2) * blend;
             // H2-22.3: Hexen II's `tmatrix` in the model's own space.
             let position = entity
@@ -618,7 +612,10 @@ impl AliasModel {
             let position = position.map(|c| c * entity.scale);
             Some(AliasVertex {
                 // REND-4.5, H2-22.8: R_RotateForEntity's turn, or Hexen II's.
-                position: entity.turn.place(entity.origin, entity.angles, position),
+                position: entity
+                    .turn
+                    .place(entity.origin, entity.angles, position)
+                    .get(),
                 texture: corner.texture,
                 shade: entity.light.shade(self.shading, shade, entity.tint),
                 alpha: entity.alpha,
@@ -690,19 +687,14 @@ impl Shading {
         self,
         color: LightColor,
         kind: AliasKind,
-        origin: [f32; 3],
+        origin: Vec3,
         lights: &[DynamicLight],
         surfaces: Surfaces,
     ) -> AliasLight {
         let mut rgb = color.rgb();
         let sum = |[r, g, b]: [f32; AXES]| r + g + b;
         for dlight in lights {
-            let [dx, dy, dz] = [
-                origin[0] - dlight.origin[0],
-                origin[1] - dlight.origin[1],
-                origin[2] - dlight.origin[2],
-            ];
-            let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
+            let add = dlight.radius - (origin - dlight.origin).length();
             if add > 0.0 {
                 // `VectorMA (lightcolor, add, cl_dlights[i].color, lightcolor)`.
                 for (c, color) in rgb.iter_mut().zip(dlight.color) {
@@ -761,7 +753,7 @@ impl Shading {
 pub(crate) fn entity_light(
     light: i32,
     kind: AliasKind,
-    origin: [f32; 3],
+    origin: Vec3,
     lights: &[DynamicLight],
 ) -> f32 {
     let mut light = f32_of_i32(light);
@@ -769,12 +761,7 @@ pub(crate) fn entity_light(
         light = light.max(VIEW_MODEL_FLOOR);
     }
     for dlight in lights {
-        let [dx, dy, dz] = [
-            origin[0] - dlight.origin[0],
-            origin[1] - dlight.origin[1],
-            origin[2] - dlight.origin[2],
-        ];
-        let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
+        let add = dlight.radius - (origin - dlight.origin).length();
         if add > 0.0 {
             light += add;
         }
@@ -799,9 +786,10 @@ fn shade_dots(yaw: f32) -> &'static [f32; 256] {
 
 /// QuakeSpasm's `shadevector`: the yaw quantised to 16 steps as `shadedots` are, then
 /// `(cos(-a), sin(-a), 1)` normalised (REND-12.6).
-pub(crate) fn shade_vector(yaw: f32) -> [f32; 3] {
+pub(crate) fn shade_vector(yaw: f32) -> Vec3 {
     let radians = (quantise(yaw) / SHADE_STEPS) * 2.0 * SHADE_PI;
-    normalize([(-radians).cos(), (-radians).sin(), 1.0])
+    let (vector, _) = Vec3::new((-radians).cos(), (-radians).sin(), 1.0).normalize();
+    vector
 }
 
 /// `((int)(yaw * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)`, in double as C
@@ -819,8 +807,8 @@ fn quantise(yaw: f32) -> f32 {
 
 /// `r_avertexnormal_dot`: `1 + dot * 13/44` for a normal facing away from the light, else
 /// `1 + dot` (REND-12.6).
-pub(crate) fn normal_dot(normal: [f32; 3], light: [f32; 3]) -> f32 {
-    let dot = normal.iter().zip(light).map(|(a, b)| a * b).sum::<f32>();
+pub(crate) fn normal_dot(normal: Vec3, light: Vec3) -> f32 {
+    let dot = normal.dot(light);
     if dot < 0.0 {
         1.0 + dot * SHADE_AWAY
     } else {
@@ -828,21 +816,11 @@ pub(crate) fn normal_dot(normal: [f32; 3], light: [f32; 3]) -> f32 {
     }
 }
 
-/// `VectorNormalize`: `v` over its length, a zero vector left zero.
-pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let length = v.iter().map(|c| c * c).sum::<f32>().sqrt();
-    if length > 0.0 {
-        v.map(|c| c / length)
-    } else {
-        v
-    }
-}
-
 /// `R_RotateForEntity`: `position` turned by `turn[2]` about x, `turn[0]` about y and
 /// `turn[1]` about z, then moved by `origin`, as `glRotatef` turns (REND-1.9, REND-4.5).
-pub(crate) fn rotate_for_entity(origin: [f32; 3], turn: [f32; 3], position: [f32; 3]) -> [f32; 3] {
+pub(crate) fn rotate_for_entity(origin: Vec3, turn: [f32; 3], position: Vec3) -> Vec3 {
     let [about_y, about_z, about_x] = turn.map(f32::to_radians);
-    let [x, y, z] = position;
+    let [x, y, z] = position.get();
     let (y, z) = (
         y * about_x.cos() - z * about_x.sin(),
         y * about_x.sin() + z * about_x.cos(),
@@ -855,8 +833,7 @@ pub(crate) fn rotate_for_entity(origin: [f32; 3], turn: [f32; 3], position: [f32
         x * about_z.cos() - y * about_z.sin(),
         x * about_z.sin() + y * about_z.cos(),
     );
-    let [dx, dy, dz] = origin;
-    [x + dx, y + dy, z + dz]
+    Vec3::new(x, y, z) + origin
 }
 
 /// `TOP_RANGE` and `BOTTOM_RANGE` (`WinQuake/render.h`): the first palette index of the

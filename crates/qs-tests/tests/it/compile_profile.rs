@@ -19,6 +19,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_commands::{Registry, Session};
 use qs_map_edit::MAP_OPEN;
 use qs_sim::{LoadOptions, UserCmd, World};
+use qs_units::Vec3;
 use qs_workbench::map_profile::{FULL_PROFILE, MAP_RUN_PROFILE, ProfileRun, TaskResult};
 use qs_workbench::{
     Config, HasPreview, HasWorkbench, Preview, PreviewConfig, Workbench, register, register_preview,
@@ -140,7 +141,7 @@ fn the_full_profile_makes_a_map_that_plays() {
     world.frame(&progs, FRAME).unwrap();
     // Due east from the west room, through the doorway at y from -32 to 32.
     world
-        .move_player(&progs, [-96.0, 0.0, 24.0], [0.0; 3])
+        .move_player(&progs, Vec3::new(-96.0, 0.0, 24.0), [0.0; 3])
         .unwrap();
     world.set_command(
         qs_sim::ClientId::FIRST,
@@ -154,7 +155,7 @@ fn the_full_profile_makes_a_map_that_plays() {
     for _ in 0..216 {
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if eye[0] > 64.0 {
+        if eye.x() > 64.0 {
             through = true;
             break;
         }

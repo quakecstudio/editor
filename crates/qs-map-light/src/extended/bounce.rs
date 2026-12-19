@@ -12,12 +12,12 @@
 
 use super::math::count_of;
 use crate::extended::keys::World;
-use crate::extended::math::{Aabb, add, cross, dot, is_zero, length, normalize, scale, sub};
+use crate::extended::math::{Aabb, normalize};
 use crate::extended::options::EmissiveQuality;
 use crate::extended::points::Patch;
 use crate::extended::shade::Lightmaps;
 use crate::extended::winding::Winding;
-use crate::{AXES, Vec3, to_f32};
+use crate::{Axis, Vec3, to_f32};
 
 /// The least a face's area for it to bounce light.
 const LEAST_AREA: f32 = 1.0;
@@ -128,8 +128,8 @@ pub(crate) fn without_colinear(points: &[Vec3]) -> Vec<Vec3> {
         ) else {
             continue;
         };
-        let (v1, v2) = (normalize(sub(next, here)), normalize(sub(here, before)));
-        if f64::from(dot(v1, v2)) < 1.0 - DIST_EPSILON {
+        let (v1, v2) = (normalize(next - here), normalize(here - before));
+        if f64::from(v1.dot(v2)) < 1.0 - DIST_EPSILON {
             out.push(here);
         }
     }
@@ -145,7 +145,7 @@ fn area(points: &[Vec3]) -> f32 {
     let mut total = 0.0_f32;
     for pair in points.windows(2).skip(1) {
         if let [a, b] = *pair {
-            let triangle = f64::from(length(cross(sub(a, first), sub(b, first))));
+            let triangle = f64::from((a - first).cross(b - first).length());
             total = to_f32(f64::from(total) + f64::from(HALF) * triangle);
         }
     }
@@ -201,8 +201,8 @@ impl Bouncer<'_> {
                 continue;
             }
             let taken = core::mem::take(&mut lightmap.bounce);
-            if !is_zero(taken) {
-                sums.push((style, scale(taken, 1.0 / samples)));
+            if !taken.is_zero() {
+                sums.push((style, (taken * (1.0 / samples))));
             }
         }
         if sums.is_empty() {
@@ -214,25 +214,21 @@ impl Bouncer<'_> {
         else {
             return false;
         };
-        let normal = normalize(cross(sub(p0, p1), sub(p2, p1)));
-        let mut middle = [0.0; AXES];
+        let normal = normalize((p0 - p1).cross(p2 - p1));
+        let mut middle = Vec3::ZERO;
         for &corner in &corners {
-            middle = add(middle, corner);
+            middle += corner;
         }
-        let pos = add(scale(middle, 1.0 / count_of(corners.len())), normal);
+        let pos = (middle * (1.0 / count_of(corners.len()))) + normal;
         for (style, sum) in sums {
             // `MakeBounceLight`.
-            let mut colour = [
-                sum[0] * texture[0],
-                sum[1] * texture[1],
-                sum[2] * texture[2],
-            ];
-            let intensity = colour[0].max(colour[1]).max(colour[2]);
+            let mut colour = sum.mul_each(texture);
+            let intensity = colour.x().max(colour.y()).max(colour.z());
             if intensity <= 0.0 {
                 continue;
             }
             if intensity > 1.0 {
-                colour = scale(colour, 1.0 / intensity);
+                colour = colour * (1.0 / intensity);
             }
             let emitter = slot.get_or_insert_with(|| {
                 let points = self.points(&corners, pos, normal);
@@ -266,12 +262,12 @@ impl Bouncer<'_> {
         match self.world.light.emissivequality.get() {
             EmissiveQuality::Low => vec![middle],
             EmissiveQuality::Medium => core::iter::once(middle)
-                .chain(corners.iter().map(|&corner| add(corner, normal)))
+                .chain(corners.iter().map(|&corner| corner + normal))
                 .collect(),
             EmissiveQuality::High => {
                 let mut points = Vec::new();
                 Winding(corners.to_vec()).dice(self.world.bounce_subdivision.get(), &mut |piece| {
-                    points.push(add(piece.center(), normal));
+                    points.push(piece.center() + normal);
                 });
                 points
             }
@@ -285,7 +281,7 @@ impl Emission {
     /// `by` (LIGHT-20.4).
     fn colour_at(&self, world: &World, (intensity, by): (f32, f32), dist: f32, clamp: f32) -> Vec3 {
         let reach = (world.scaledist.get() * self.atten * dist).max(clamp);
-        scale(self.colour, intensity / (reach * reach) * by)
+        self.colour * (intensity / (reach * reach) * by)
     }
 }
 
@@ -311,12 +307,13 @@ impl Reach {
         let first = seen.next()?;
         let mut bounds = Aabb::at(first.point);
         let mut uniform = true;
-        let mut least = dot(first.point, first.normal);
+        let mut least = first.point.dot(first.normal);
         for sample in seen {
             bounds = bounds.with(sample.point);
             // The very same normal, bit for bit.
-            uniform &= sample.normal.map(f32::to_bits) == first.normal.map(f32::to_bits);
-            least = least.min(dot(sample.point, first.normal));
+            uniform &=
+                sample.normal.get().map(f32::to_bits) == first.normal.get().map(f32::to_bits);
+            least = least.min(sample.point.dot(first.normal));
         }
         Some(Self {
             bounds,
@@ -358,7 +355,7 @@ impl Emitter {
         if quality == EmissiveQuality::High {
             return false;
         }
-        let dist = length(sub(patch.extents.origin, self.pos)) + patch.extents.radius;
+        let dist = (patch.extents.origin - self.pos).length() + patch.extents.radius;
         let (_, _, clamp) = emission.stage.scales(world);
         let by = if emission.omnidirectional {
             world.surflightskyscale.get()
@@ -367,6 +364,7 @@ impl Emitter {
         };
         emission
             .colour_at(world, (emission.intensity, by), dist, clamp)
+            .get()
             .iter()
             .all(|c| *c <= quality.gate())
     }
@@ -389,24 +387,21 @@ impl EmitterPoint<'_> {
         }
         // The farthest a sample is from the emitter, and the farthest along the emitter's
         // normal.
-        let mut farthest = [0.0; AXES];
+        let mut farthest = Vec3::ZERO;
         let mut ahead = 0.0_f32;
-        for (((slot, &at), &low), (&high, &normal)) in farthest
-            .iter_mut()
-            .zip(&self.at)
-            .zip(&reach.bounds.mins)
-            .zip(reach.bounds.maxs.iter().zip(&self.emitter.normal))
-        {
-            *slot = (at - low).abs().max((at - high).abs());
+        for axis in Axis::ALL {
+            let (at, normal) = (self.at[axis], self.emitter.normal[axis]);
+            let (low, high) = (reach.bounds.mins[axis], reach.bounds.maxs[axis]);
+            farthest[axis] = (at - low).abs().max((at - high).abs());
             ahead += (normal * low).max(normal * high);
         }
-        let limit = -(ANGLE_EPSILON * length(farthest)) - TURNED_MARGIN;
-        if ahead - dot(self.emitter.normal, self.at) < limit {
+        let limit = -(ANGLE_EPSILON * farthest.length()) - TURNED_MARGIN;
+        if ahead - self.emitter.normal.dot(self.at) < limit {
             return true;
         }
         reach
             .facing
-            .is_some_and(|(normal, least)| dot(self.at, normal) - least < limit)
+            .is_some_and(|(normal, least)| self.at.dot(normal) - least < limit)
     }
 
     /// Whether no sample within `reach` is given more of `emission` than the gate: the most
@@ -420,23 +415,20 @@ impl EmitterPoint<'_> {
         } else {
             standard
         };
-        if by < 0.0 || emission.colour.iter().any(|c| *c < 0.0) {
+        if by < 0.0 || emission.colour.get().iter().any(|c| *c < 0.0) {
             return false;
         }
         // The nearest the box is to the emitter, and the farthest it is along the
         // emitter's normal.
-        let mut apart = [0.0; AXES];
+        let mut apart = Vec3::ZERO;
         let mut ahead = 0.0_f32;
-        for (((slot, &at), &low), (&high, &normal)) in apart
-            .iter_mut()
-            .zip(&self.at)
-            .zip(&reach.bounds.mins)
-            .zip(reach.bounds.maxs.iter().zip(&self.emitter.normal))
-        {
-            *slot = (low - at).max(at - high).max(0.0);
+        for axis in Axis::ALL {
+            let (at, normal) = (self.at[axis], self.emitter.normal[axis]);
+            let (low, high) = (reach.bounds.mins[axis], reach.bounds.maxs[axis]);
+            apart[axis] = (low - at).max(at - high).max(0.0);
             ahead += (normal * low).max(normal * high);
         }
-        let nearest = length(apart).max(NEAREST);
+        let nearest = apart.length().max(NEAREST);
         // The most of a cosine a height over a plane leaves at the nearest distance.
         let most = |height: f32| (height.max(0.0) / nearest + ANGLE_EPSILON).min(1.0);
         let (factor, dist) = if emission.omnidirectional {
@@ -444,10 +436,10 @@ impl EmitterPoint<'_> {
         } else if emission.rescale {
             (1.0, nearest)
         } else {
-            let from_emitter = most(ahead - dot(self.emitter.normal, self.at));
+            let from_emitter = most(ahead - self.emitter.normal.dot(self.at));
             let to_emitter = reach
                 .facing
-                .map_or(1.0, |(normal, least)| most(dot(self.at, normal) - least));
+                .map_or(1.0, |(normal, least)| most(self.at.dot(normal) - least));
             (from_emitter * to_emitter, nearest)
         };
         emission
@@ -457,6 +449,7 @@ impl EmitterPoint<'_> {
                 dist,
                 clamp,
             )
+            .get()
             .iter()
             .all(|c| *c <= world.light.emissivequality.get().gate())
     }
@@ -471,15 +464,15 @@ impl EmitterPoint<'_> {
         (dir, dist): (Vec3, f32),
         normal: Option<Vec3>,
     ) -> Vec3 {
-        let mut from_emitter = dot(self.emitter.normal, dir);
-        let mut to_emitter = normal.map_or(1.0, |normal| dot(scale(dir, -1.0), normal));
+        let mut from_emitter = self.emitter.normal.dot(dir);
+        let mut to_emitter = normal.map_or(1.0, |normal| (dir * -1.0).dot(normal));
         let (standard, sky, clamp) = emission.stage.scales(world);
         let factor = if emission.omnidirectional {
             // A sky's light, which no seam of the geometry under it turns away.
             to_emitter * HALF
         } else {
             if from_emitter < -ANGLE_EPSILON || to_emitter < -ANGLE_EPSILON {
-                return [0.0; AXES];
+                return Vec3::ZERO;
             }
             if emission.rescale {
                 from_emitter = HALF + from_emitter * HALF;
@@ -489,7 +482,7 @@ impl EmitterPoint<'_> {
         }
         .max(0.0);
         if factor <= 0.0 {
-            return [0.0; AXES];
+            return Vec3::ZERO;
         }
         let (by, dist) = if emission.omnidirectional {
             (sky, dist + world.surflightskydist.get())
@@ -502,8 +495,8 @@ impl EmitterPoint<'_> {
     /// The unit direction and the distance from the emitter to `point`, the distance at
     /// least 0.01.
     pub(crate) fn toward(&self, point: Vec3) -> (Vec3, f32) {
-        let away = sub(point, self.at);
-        let dist = length(away).max(NEAREST);
+        let away = point - self.at;
+        let dist = away.length().max(NEAREST);
         (away.map(|c| c / dist), dist)
     }
 }
@@ -521,19 +514,19 @@ mod tests {
     use crate::extended::shade::Lightmap;
 
     const SQUARE: [Vec3; 5] = [
-        [0.0, 0.0, 0.0],
-        [0.0, 32.0, 0.0],
-        [0.0, 64.0, 0.0],
-        [64.0, 64.0, 0.0],
-        [64.0, 0.0, 0.0],
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 32.0, 0.0),
+        Vec3::new(0.0, 64.0, 0.0),
+        Vec3::new(64.0, 64.0, 0.0),
+        Vec3::new(64.0, 0.0, 0.0),
     ];
 
     fn lightmaps(style: Option<i32>, bounce: Vec3) -> Lightmaps {
         let mut lightmaps = Lightmaps::new(4);
         lightmaps.all.push(Lightmap {
             style,
-            samples: vec![[0.0; 3]; 4],
-            directions: vec![[0.0; 3]; 4],
+            samples: vec![Vec3::ZERO; 4],
+            directions: vec![Vec3::ZERO; 4],
             bounce,
         });
         lightmaps
@@ -549,27 +542,27 @@ mod tests {
             world: &world,
             bounces: &[true, false],
             corners: &[SQUARE.to_vec(), SQUARE.to_vec()],
-            texture: &[[0.5; 3], [0.5; 3]],
+            texture: &[Vec3::splat(0.5), Vec3::splat(0.5)],
         };
-        let mut lit = lightmaps(Some(0), [800.0, 400.0, 0.0]);
+        let mut lit = lightmaps(Some(0), Vec3::new(800.0, 400.0, 0.0));
         let mut slot = None;
         assert!(bouncer.emit(0, &mut lit, &mut slot, 0));
         let emitter = slot.clone().unwrap();
         // The corner on the straight edge is dropped: the middle is that of the four.
-        assert_eq!(emitter.pos, [32.0, 32.0, 1.0]);
-        assert_eq!(emitter.normal, [0.0, 0.0, 1.0]);
+        assert_eq!(emitter.pos, Vec3::new(32.0, 32.0, 1.0));
+        assert_eq!(emitter.normal, Vec3::new(0.0, 0.0, 1.0));
         let emission = emitter.emissions.first().copied().unwrap();
         // 800 over 4 samples is 200, by the texture's half is 100: past 1, so the colour is
         // scaled to it and the brightness keeps it, times the area of 4096.
-        assert_eq!(emission.colour, [1.0, 0.5, 0.0]);
+        assert_eq!(emission.colour, Vec3::new(1.0, 0.5, 0.0));
         assert_eq!(emission.intensity, 100.0 * 4096.0);
         assert_eq!((emission.stage, emission.style), (Stage::Bounce(0), 0));
-        assert_eq!(lit.all.first().map(|lm| lm.bounce), Some([0.0; 3]));
+        assert_eq!(lit.all.first().map(|lm| lm.bounce), Some(Vec3::ZERO));
         assert!(
             !bouncer.emit(0, &mut lit, &mut slot, 1),
             "nothing new to give back"
         );
-        assert!(!bouncer.emit(1, &mut lightmaps(Some(0), [8.0; 3]), &mut None, 0));
+        assert!(!bouncer.emit(1, &mut lightmaps(Some(0), Vec3::splat(8.0)), &mut None, 0));
         assert!(!bouncer.emit(0, &mut Lightmaps::new(4), &mut None, 0));
     }
 
@@ -582,10 +575,10 @@ mod tests {
             world: &world,
             bounces: &[true],
             corners: &[SQUARE.to_vec()],
-            texture: &[[0.5; 3]],
+            texture: &[Vec3::splat(0.5)],
         };
         let mut slot = None;
-        assert!(bouncer.emit(0, &mut lightmaps(Some(0), [8.0; 3]), &mut slot, 0));
+        assert!(bouncer.emit(0, &mut lightmaps(Some(0), Vec3::splat(8.0)), &mut slot, 0));
         let emitter = slot.unwrap();
         (emitter.points, emitter.shared_by)
     }
@@ -596,17 +589,17 @@ mod tests {
     // each point gives its share of the brightness.
     #[test]
     fn a_bounces_points_follow_the_emissive_quality() {
-        let middle = [32.0, 32.0, 1.0];
+        let middle = Vec3::new(32.0, 32.0, 1.0);
         assert_eq!(bounce_points(EmissiveQuality::Low, 64.0), (vec![middle], 1));
         let (medium, shared) = bounce_points(EmissiveQuality::Medium, 64.0);
         assert_eq!(
             medium,
             [
                 middle,
-                [0.0, 0.0, 1.0],
-                [0.0, 64.0, 1.0],
-                [64.0, 64.0, 1.0],
-                [64.0, 0.0, 1.0]
+                Vec3::new(0.0, 0.0, 1.0),
+                Vec3::new(0.0, 64.0, 1.0),
+                Vec3::new(64.0, 64.0, 1.0),
+                Vec3::new(64.0, 0.0, 1.0)
             ]
         );
         assert_eq!(shared, 5);
@@ -614,10 +607,10 @@ mod tests {
         assert_eq!(
             high,
             [
-                [48.0, 48.0, 1.0],
-                [48.0, 16.0, 1.0],
-                [16.0, 48.0, 1.0],
-                [16.0, 16.0, 1.0]
+                Vec3::new(48.0, 48.0, 1.0),
+                Vec3::new(48.0, 16.0, 1.0),
+                Vec3::new(16.0, 48.0, 1.0),
+                Vec3::new(16.0, 16.0, 1.0)
             ]
         );
         assert_eq!(shared, 4);
@@ -630,10 +623,10 @@ mod tests {
     fn each_point_gives_its_share() {
         let world = World::default();
         let mut emitter = Emitter {
-            pos: [0.0, 0.0, 1.0],
-            points: vec![[0.0, 0.0, 1.0]],
+            pos: Vec3::new(0.0, 0.0, 1.0),
+            points: vec![Vec3::new(0.0, 0.0, 1.0)],
             shared_by: 1,
-            normal: [0.0, 0.0, 1.0],
+            normal: Vec3::new(0.0, 0.0, 1.0),
             bounds: None,
             leaves: Vec::new(),
             emissions: Vec::new(),
@@ -642,12 +635,12 @@ mod tests {
             stage: Stage::Bounce(0),
             style: 0,
             intensity: 128.0 * 128.0 * 4.0,
-            colour: [1.0; 3],
+            colour: Vec3::splat(1.0),
             omnidirectional: false,
             rescale: false,
             atten: 1.0,
         };
-        let up = ([0.0, 0.0, 1.0], 128.0);
+        let up = (Vec3::new(0.0, 0.0, 1.0), 128.0);
         let whole = emitter
             .from(emitter.pos)
             .lighting(&world, &emission, up, None);
@@ -655,8 +648,8 @@ mod tests {
         let share = emitter
             .from(emitter.pos)
             .lighting(&world, &emission, up, None);
-        assert_eq!(whole, [2.0; 3]);
-        assert_eq!(share, [0.5; 3]);
+        assert_eq!(whole, Vec3::splat(2.0));
+        assert_eq!(share, Vec3::splat(0.5));
     }
 
     // spec LIGHT-20.3: only the lightmap of style 0 bounces, unless _bouncestyled is set.
@@ -664,15 +657,15 @@ mod tests {
     fn only_style_zero_bounces_unless_styled() {
         let mut world = World::default();
         let corners = [SQUARE.to_vec()];
-        let texture = [[0.5; 3]];
+        let texture = [Vec3::splat(0.5)];
         let bouncer = Bouncer {
             world: &world,
             bounces: &[true],
             corners: &corners,
             texture: &texture,
         };
-        assert!(!bouncer.emit(0, &mut lightmaps(Some(5), [8.0; 3]), &mut None, 0));
-        assert!(!bouncer.emit(0, &mut lightmaps(None, [8.0; 3]), &mut None, 0));
+        assert!(!bouncer.emit(0, &mut lightmaps(Some(5), Vec3::splat(8.0)), &mut None, 0));
+        assert!(!bouncer.emit(0, &mut lightmaps(None, Vec3::splat(8.0)), &mut None, 0));
         world.bouncestyled.set(true, Source::Map);
         let bouncer = Bouncer {
             world: &world,
@@ -681,7 +674,7 @@ mod tests {
             texture: &texture,
         };
         let mut slot = None;
-        assert!(bouncer.emit(0, &mut lightmaps(Some(5), [8.0; 3]), &mut slot, 0));
+        assert!(bouncer.emit(0, &mut lightmaps(Some(5), Vec3::splat(8.0)), &mut slot, 0));
         assert_eq!(
             slot.and_then(|e| e.emissions.first().map(|e| e.style)),
             Some(5)
@@ -695,10 +688,10 @@ mod tests {
     fn a_bounce_falls_with_the_square_of_the_distance_and_both_cosines() {
         let world = World::default();
         let emitter = Emitter {
-            pos: [0.0, 0.0, 1.0],
-            points: vec![[0.0, 0.0, 1.0]],
+            pos: Vec3::new(0.0, 0.0, 1.0),
+            points: vec![Vec3::new(0.0, 0.0, 1.0)],
             shared_by: 1,
-            normal: [0.0, 0.0, 1.0],
+            normal: Vec3::new(0.0, 0.0, 1.0),
             bounds: None,
             leaves: Vec::new(),
             emissions: Vec::new(),
@@ -710,36 +703,44 @@ mod tests {
             atten: 1.0,
             style: 0,
             intensity: 128.0 * 128.0 * 100.0,
-            colour: [1.0, 0.5, 0.0],
+            colour: Vec3::new(1.0, 0.5, 0.0),
         };
-        let above = [0.0, 0.0, 257.0];
+        let above = Vec3::new(0.0, 0.0, 257.0);
         let (dir, dist) = emitter.from(emitter.pos).toward(above);
-        assert_eq!((dir, dist), ([0.0, 0.0, 1.0], 256.0));
+        assert_eq!((dir, dist), (Vec3::new(0.0, 0.0, 1.0), 256.0));
         let facing = emitter.from(emitter.pos).lighting(
             &world,
             &emission,
             (dir, dist),
-            Some([0.0, 0.0, -1.0]),
+            Some(Vec3::new(0.0, 0.0, -1.0)),
         );
         // 100 at 128 units is 25 at 256, by a half.
-        assert_eq!(facing, [12.5, 6.25, 0.0]);
-        let near =
-            emitter
-                .from(emitter.pos)
-                .lighting(&world, &emission, ([0.0, 0.0, 1.0], 8.0), None);
-        assert_eq!(near, [50.0, 25.0, 0.0], "nearer than 128 is as at 128");
+        assert_eq!(facing, Vec3::new(12.5, 6.25, 0.0));
+        let near = emitter.from(emitter.pos).lighting(
+            &world,
+            &emission,
+            (Vec3::new(0.0, 0.0, 1.0), 8.0),
+            None,
+        );
+        assert_eq!(
+            near,
+            Vec3::new(50.0, 25.0, 0.0),
+            "nearer than 128 is as at 128"
+        );
         let turned = emitter.from(emitter.pos).lighting(
             &world,
             &emission,
             (dir, dist),
-            Some([0.0, 0.0, 1.0]),
+            Some(Vec3::new(0.0, 0.0, 1.0)),
         );
-        assert_eq!(turned, [0.0; 3]);
-        let below =
-            emitter
-                .from(emitter.pos)
-                .lighting(&world, &emission, ([0.0, 0.0, -1.0], 64.0), None);
-        assert_eq!(below, [0.0; 3]);
+        assert_eq!(turned, Vec3::ZERO);
+        let below = emitter.from(emitter.pos).lighting(
+            &world,
+            &emission,
+            (Vec3::new(0.0, 0.0, -1.0), 64.0),
+            None,
+        );
+        assert_eq!(below, Vec3::ZERO);
         assert_eq!(emitter.from(emitter.pos).toward(emitter.pos).1, 0.01);
     }
 
@@ -749,10 +750,10 @@ mod tests {
     #[test]
     fn a_face_turned_from_an_emitter_is_passed_over() {
         let emitter = Emitter {
-            pos: [0.0, 0.0, 1.0],
-            points: vec![[0.0, 0.0, 1.0]],
+            pos: Vec3::new(0.0, 0.0, 1.0),
+            points: vec![Vec3::new(0.0, 0.0, 1.0)],
             shared_by: 1,
-            normal: [0.0, 0.0, 1.0],
+            normal: Vec3::new(0.0, 0.0, 1.0),
             bounds: None,
             leaves: Vec::new(),
             emissions: Vec::new(),
@@ -764,7 +765,7 @@ mod tests {
             atten: 1.0,
             style: 0,
             intensity: 1.0,
-            colour: [1.0; 3],
+            colour: Vec3::splat(1.0),
         };
         let reach = |low: Vec3, high: Vec3, facing: Option<(Vec3, f32)>| Reach {
             bounds: Aabb {
@@ -775,26 +776,30 @@ mod tests {
         };
         // A ceiling above, facing down: lit.
         let above = reach(
-            [-8.0, -8.0, 64.0],
-            [8.0, 8.0, 64.0],
-            Some(([0.0, 0.0, -1.0], -64.0)),
+            Vec3::new(-8.0, -8.0, 64.0),
+            Vec3::new(8.0, 8.0, 64.0),
+            Some((Vec3::new(0.0, 0.0, -1.0), -64.0)),
         );
         assert!(!emitter.from(emitter.pos).is_turned_from(&emission, &above));
         // The same samples facing up: the emitter is behind their face.
         let backs = reach(
-            [-8.0, -8.0, 64.0],
-            [8.0, 8.0, 64.0],
-            Some(([0.0, 0.0, 1.0], 64.0)),
+            Vec3::new(-8.0, -8.0, 64.0),
+            Vec3::new(8.0, 8.0, 64.0),
+            Some((Vec3::new(0.0, 0.0, 1.0), 64.0)),
         );
         assert!(emitter.from(emitter.pos).is_turned_from(&emission, &backs));
         // With no one normal, or lit from both sides, that test is not made.
-        let curved = reach([-8.0, -8.0, 64.0], [8.0, 8.0, 64.0], None);
+        let curved = reach(Vec3::new(-8.0, -8.0, 64.0), Vec3::new(8.0, 8.0, 64.0), None);
         assert!(!emitter.from(emitter.pos).is_turned_from(&emission, &curved));
         // Samples all below the emitter are behind it, whatever they face.
-        let below = reach([-8.0, -8.0, -64.0], [8.0, 8.0, -32.0], None);
+        let below = reach(
+            Vec3::new(-8.0, -8.0, -64.0),
+            Vec3::new(8.0, 8.0, -32.0),
+            None,
+        );
         assert!(emitter.from(emitter.pos).is_turned_from(&emission, &below));
         // Level with it, within the margin: not passed over.
-        let level = reach([32.0, -8.0, 0.9], [64.0, 8.0, 1.0], None);
+        let level = reach(Vec3::new(32.0, -8.0, 0.9), Vec3::new(64.0, 8.0, 1.0), None);
         assert!(!emitter.from(emitter.pos).is_turned_from(&emission, &level));
         let sky = Emission {
             omnidirectional: true,
@@ -810,10 +815,10 @@ mod tests {
     fn a_face_too_dim_at_its_nearest_is_passed_over() {
         let world = World::default();
         let emitter = Emitter {
-            pos: [0.0, 0.0, 1.0],
-            points: vec![[0.0, 0.0, 1.0]],
+            pos: Vec3::new(0.0, 0.0, 1.0),
+            points: vec![Vec3::new(0.0, 0.0, 1.0)],
             shared_by: 1,
-            normal: [0.0, 0.0, 1.0],
+            normal: Vec3::new(0.0, 0.0, 1.0),
             bounds: None,
             leaves: Vec::new(),
             emissions: Vec::new(),
@@ -825,7 +830,7 @@ mod tests {
             atten: 1.0,
             style: 0,
             intensity: 128.0 * 128.0,
-            colour: [1.0; 3],
+            colour: Vec3::splat(1.0),
         };
         let reach = |low: Vec3, high: Vec3, facing: Option<(Vec3, f32)>| Reach {
             bounds: Aabb {
@@ -836,16 +841,16 @@ mod tests {
         };
         let most_at_corners = |reach: &Reach, normal: Option<Vec3>| {
             let mut most = 0.0_f32;
-            for x in [reach.bounds.mins[0], reach.bounds.maxs[0]] {
-                for y in [reach.bounds.mins[1], reach.bounds.maxs[1]] {
-                    for z in [reach.bounds.mins[2], reach.bounds.maxs[2]] {
+            for x in [reach.bounds.mins.x(), reach.bounds.maxs.x()] {
+                for y in [reach.bounds.mins.y(), reach.bounds.maxs.y()] {
+                    for z in [reach.bounds.mins.z(), reach.bounds.maxs.z()] {
                         let given = emitter.from(emitter.pos).lighting(
                             &world,
                             &emission,
-                            emitter.from(emitter.pos).toward([x, y, z]),
+                            emitter.from(emitter.pos).toward(Vec3::new(x, y, z)),
                             normal,
                         );
-                        most = most.max(given[0]);
+                        most = most.max(given.x());
                     }
                 }
             }
@@ -853,19 +858,25 @@ mod tests {
         };
         // A ceiling close above, facing down, is given half of one.
         let above = reach(
-            [-8.0, -8.0, 64.0],
-            [8.0, 8.0, 64.0],
-            Some(([0.0, 0.0, -1.0], -64.0)),
+            Vec3::new(-8.0, -8.0, 64.0),
+            Vec3::new(8.0, 8.0, 64.0),
+            Some((Vec3::new(0.0, 0.0, -1.0), -64.0)),
         );
         assert!(
             !emitter
                 .from(emitter.pos)
                 .is_dim_within(&world, &emission, &above)
         );
-        assert!(most_at_corners(&above, Some([0.0, 0.0, -1.0])) > EmissiveQuality::Low.gate());
+        assert!(
+            most_at_corners(&above, Some(Vec3::new(0.0, 0.0, -1.0))) > EmissiveQuality::Low.gate()
+        );
         // A strip far to the side and barely ahead of the emitter: no face is turned from
         // the other, but the emitter's cosine leaves it under the gate.
-        let aside = reach([300.0, -8.0, 1.0], [316.0, 8.0, 3.0], None);
+        let aside = reach(
+            Vec3::new(300.0, -8.0, 1.0),
+            Vec3::new(316.0, 8.0, 3.0),
+            None,
+        );
         assert!(!emitter.from(emitter.pos).is_turned_from(&emission, &aside));
         assert!(
             emitter
@@ -874,7 +885,11 @@ mod tests {
         );
         assert!(most_at_corners(&aside, None) <= EmissiveQuality::Low.gate());
         // The same strip reaching high over the emitter is not.
-        let tall = reach([300.0, -8.0, 1.0], [316.0, 8.0, 300.0], None);
+        let tall = reach(
+            Vec3::new(300.0, -8.0, 1.0),
+            Vec3::new(316.0, 8.0, 300.0),
+            None,
+        );
         assert!(
             !emitter
                 .from(emitter.pos)
@@ -884,20 +899,24 @@ mod tests {
         // A floor far off, facing up, that the emitter is barely over: its own cosine
         // leaves it under the gate; with no one normal that is not known.
         let low = reach(
-            [400.0, -8.0, -4.0],
-            [416.0, 8.0, -4.0],
-            Some(([0.0, 0.0, 1.0], -4.0)),
+            Vec3::new(400.0, -8.0, -4.0),
+            Vec3::new(416.0, 8.0, -4.0),
+            Some((Vec3::new(0.0, 0.0, 1.0), -4.0)),
         );
         let bright = Emission {
             intensity: 128.0 * 128.0 * 8.0,
             ..emission
         };
         let over = Emitter {
-            normal: [1.0, 0.0, 0.0],
+            normal: Vec3::new(1.0, 0.0, 0.0),
             ..emitter.clone()
         };
         assert!(over.from(over.pos).is_dim_within(&world, &bright, &low));
-        let unknown = reach([400.0, -8.0, -4.0], [416.0, 8.0, -4.0], None);
+        let unknown = reach(
+            Vec3::new(400.0, -8.0, -4.0),
+            Vec3::new(416.0, 8.0, -4.0),
+            None,
+        );
         assert!(!over.from(over.pos).is_dim_within(&world, &bright, &unknown));
         // A light that shines every way has no cosine of its own; one whose colour or
         // scale could turn the sum is never passed over.
@@ -921,7 +940,7 @@ mod tests {
                 .is_dim_within(&world, &faint, &above)
         );
         let odd = Emission {
-            colour: [-1.0, 0.0, 0.0],
+            colour: Vec3::new(-1.0, 0.0, 0.0),
             intensity: 1.0,
             ..emission
         };
@@ -940,10 +959,10 @@ mod tests {
     fn a_surface_lights_own_light() {
         let mut world = World::default();
         let emitter = Emitter {
-            pos: [0.0, 0.0, 1.0],
-            points: vec![[0.0, 0.0, 1.0]],
+            pos: Vec3::new(0.0, 0.0, 1.0),
+            points: vec![Vec3::new(0.0, 0.0, 1.0)],
             shared_by: 1,
-            normal: [0.0, 0.0, 1.0],
+            normal: Vec3::new(0.0, 0.0, 1.0),
             bounds: None,
             leaves: Vec::new(),
             emissions: Vec::new(),
@@ -955,23 +974,23 @@ mod tests {
             atten: 1.0,
             style: 0,
             intensity: 64.0 * 64.0,
-            colour: [1.0, 0.5, 0.0],
+            colour: Vec3::new(1.0, 0.5, 0.0),
         };
-        let up = [0.0, 0.0, 1.0];
-        let facing = Some([0.0, 0.0, -1.0]);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let facing = Some(Vec3::new(0.0, 0.0, -1.0));
         // 4096 over 64 squared is 1, by a scale of 1.
         assert_eq!(
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &direct, (up, 64.0), facing),
-            [1.0, 0.5, 0.0]
+            Vec3::new(1.0, 0.5, 0.0)
         );
         // Nearer than 16 is as at 16: 4096 over 256.
         assert_eq!(
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &direct, (up, 4.0), facing),
-            [16.0, 8.0, 0.0]
+            Vec3::new(16.0, 8.0, 0.0)
         );
         let steep = Emission {
             atten: 2.0,
@@ -981,24 +1000,24 @@ mod tests {
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &steep, (up, 64.0), facing),
-            [0.25, 0.125, 0.0]
+            Vec3::new(0.25, 0.125, 0.0)
         );
         world.surflightscale.set(0.5, Source::Map);
         assert_eq!(
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &direct, (up, 64.0), facing),
-            [0.5, 0.25, 0.0]
+            Vec3::new(0.5, 0.25, 0.0)
         );
         // Across from it, side on: nothing plain, a quarter rescaled.
-        let side = [1.0, 0.0, 0.0];
-        let across = Some([-1.0, 0.0, 0.0]);
+        let side = Vec3::new(1.0, 0.0, 0.0);
+        let across = Some(Vec3::new(-1.0, 0.0, 0.0));
         world.surflightscale.set(1.0, Source::Map);
         assert_eq!(
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &direct, (side, 64.0), across),
-            [0.0; 3]
+            Vec3::ZERO
         );
         let rescaled = Emission {
             rescale: true,
@@ -1008,7 +1027,7 @@ mod tests {
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &rescaled, (side, 64.0), across),
-            [0.5, 0.25, 0.0]
+            Vec3::new(0.5, 0.25, 0.0)
         );
         // Every way: half the sample's facing, whatever the emitter's own.
         let sky = Emission {
@@ -1019,14 +1038,17 @@ mod tests {
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &sky, (side, 64.0), across),
-            [0.5, 0.25, 0.0]
+            Vec3::new(0.5, 0.25, 0.0)
         );
-        let down = [0.0, 0.0, -1.0];
+        let down = Vec3::new(0.0, 0.0, -1.0);
         assert_eq!(
-            emitter
-                .from(emitter.pos)
-                .lighting(&world, &sky, (down, 64.0), Some([0.0, 0.0, 1.0])),
-            [0.5, 0.25, 0.0],
+            emitter.from(emitter.pos).lighting(
+                &world,
+                &sky,
+                (down, 64.0),
+                Some(Vec3::new(0.0, 0.0, 1.0))
+            ),
+            Vec3::new(0.5, 0.25, 0.0),
             "behind the emitter"
         );
         world.surflightskyscale.set(2.0, Source::Map);
@@ -1035,7 +1057,7 @@ mod tests {
             emitter
                 .from(emitter.pos)
                 .lighting(&world, &sky, (side, 64.0), across),
-            [0.25, 0.125, 0.0]
+            Vec3::new(0.25, 0.125, 0.0)
         );
         assert_eq!(Stage::Direct.scales(&World::default()), (1.0, 1.0, 16.0));
         assert_eq!(

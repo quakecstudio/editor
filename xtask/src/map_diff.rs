@@ -11,6 +11,7 @@
 //! does, or those under `--maps`, and the fixtures in `oracles/maps/`. The oracles are built as
 //! `cargo xtask oracles maps` builds them.
 
+use qs_units::Vec3;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -414,7 +415,7 @@ impl Points {
 /// does and both are all solid or not and end within [`END_TOLERANCE`]. A trace that starts in
 /// solid is `allsolid` by which leaves the tree's splits lead it through, not by the solids
 /// themselves (WORLD-2, id's `SV_RecursiveHullCheck`), so for it only `startsolid` is compared.
-fn agree(a: &Hull<'_>, b: &Hull<'_>, line: ([f32; 3], [f32; 3])) -> bool {
+fn agree(a: &Hull<'_>, b: &Hull<'_>, line: (Vec3, Vec3)) -> bool {
     let run = |hull: &Hull<'_>| {
         let mut trace = Trace::new(line.1);
         recursive_hull_check(hull, hull.first, line, &mut trace).map(|_| trace)
@@ -423,8 +424,9 @@ fn agree(a: &Hull<'_>, b: &Hull<'_>, line: ([f32; 3], [f32; 3])) -> bool {
         (Ok(x), Ok(y)) => {
             let apart = x
                 .endpos
+                .get()
                 .iter()
-                .zip(y.endpos)
+                .zip(y.endpos.get())
                 .map(|(p, q)| (p - q) * (p - q))
                 .sum::<f32>()
                 .sqrt();
@@ -500,7 +502,9 @@ fn compare(ours: &Compiled, theirs: &Compiled, traces: usize) -> Result<Comparis
         for _ in 0..traces {
             let line = (points.within(mins, maxs), points.within(mins, maxs));
             count.0 = count.0.saturating_add(1);
-            let differs = |line: ([f32; 3], [f32; 3])| !agree(&hull_a, &hull_b, line);
+            let differs = |line: ([f32; 3], [f32; 3])| {
+                !agree(&hull_a, &hull_b, (Vec3::from(line.0), Vec3::from(line.1)))
+            };
             if differs(line) && nudged(line).into_iter().all(differs) {
                 count.1 = count.1.saturating_add(1);
             }

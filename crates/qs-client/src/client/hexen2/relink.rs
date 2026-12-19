@@ -9,8 +9,9 @@
 //! What Hexen II's `CL_RelinkEntities` does beyond Quake's (H2-20): its effects' lights and
 //! particles, its models' trails and the lights some of them carry.
 
-use qc_builtins::math::makevectors;
 use qc_vm::convert::{double_to_float, int_to_float};
+use qs_sim::angle_vectors;
+use qs_units::{Axis, Vec3};
 
 use super::super::{
     BRIGHT_RADIUS, BRIGHT_UP, Client, DIM_RADIUS, DLight, FLASH_AHEAD, FLASH_MINLIGHT,
@@ -208,7 +209,7 @@ impl Client {
         &mut self,
         rand: &mut dyn Random,
         i: usize,
-        (oldorg, origin): ([f32; 3], [f32; 3]),
+        (oldorg, origin): (Vec3, Vec3),
         model_flags: i32,
     ) {
         let time = self.time;
@@ -228,18 +229,17 @@ impl Client {
             h2.particles.dark_field(rand, time, origin);
         }
         if effects & EF_MUZZLEFLASH != 0 {
-            let (forward, _, _) = makevectors(angles);
-            let at = [
-                origin[0] + FLASH_AHEAD * forward[0],
-                origin[1] + FLASH_AHEAD * forward[1],
-                origin[2] + FLASH_UP + FLASH_AHEAD * forward[2],
-            ];
+            let (forward, _, _) = angle_vectors(angles);
+            let mut at = origin;
+            at[Axis::Z] += FLASH_UP;
+            let at = at.scaled_add(FLASH_AHEAD, forward);
             let radius = FLASH_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
             self.light_hexen2(key, (at, radius), FLASH_LIFE, Some(MUZZLE_COLOR))
                 .minlight = FLASH_MINLIGHT;
         }
         if effects & EF_BRIGHTLIGHT != 0 {
-            let at = [origin[0], origin[1], origin[2] + BRIGHT_UP];
+            let mut at = origin;
+            at[Axis::Z] += BRIGHT_UP;
             let radius = BRIGHT_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
             self.light_hexen2(key, (at, radius), EFFECT_LIFE, Some(BRIGHT_COLOR));
         }
@@ -288,7 +288,7 @@ impl Client {
     fn light_hexen2(
         &mut self,
         key: i32,
-        (origin, radius): ([f32; 3], f32),
+        (origin, radius): (Vec3, f32),
         life: f64,
         color: Option<[f32; 3]>,
     ) -> &mut DLight {

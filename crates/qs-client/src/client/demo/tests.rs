@@ -129,8 +129,8 @@ fn heard(client: &Client) -> Heard {
             .collect(),
         viewentity: client.viewentity(),
         thing: (
-            thing.msg_origins[0],
-            thing.msg_origins[1],
+            thing.msg_origins[0].get(),
+            thing.msg_origins[1].get(),
             thing.msgtime,
             thing.model,
         ),

@@ -17,6 +17,7 @@ use super::{Compiled, Compiler};
 use crate::fixtures::{
     BrushSpec, EntitySpec, Form, MapSpec, PLAYER, ROOM_MAXS, ROOM_MINS, Shape, map_text,
 };
+use crate::math::Vec3;
 use crate::{CompileError, Dialect, Warning};
 
 fn compile(spec: &MapSpec, dialect: Dialect) -> Result<Compiled, CompileError> {
@@ -84,11 +85,13 @@ fn a_leak_s_trail_runs_from_the_entity_out() {
     );
     assert_eq!(
         trail.first(),
-        Some(&PLAYER.map(|c| f32::from(i16::try_from(c).unwrap())))
+        Some(&Vec3::from(
+            PLAYER.map(|c| f32::from(i16::try_from(c).unwrap()))
+        ))
     );
     let last = trail.last().unwrap();
     assert!(
-        last[1] > f32::from(i16::try_from(ROOM_MAXS[1]).unwrap()),
+        last.y() > f32::from(i16::try_from(ROOM_MAXS[1]).unwrap()),
         "out through the +y hole: {trail:?}"
     );
     let sealed = compile(&MapSpec::default(), Dialect::Id).unwrap();
@@ -110,7 +113,9 @@ fn a_leak_s_trail_skips_an_entity_at_the_origin() {
     let compiled = compile(&spec, Dialect::Id).unwrap();
     assert_eq!(
         compiled.leak_trail.first(),
-        Some(&PLAYER.map(|c| f32::from(i16::try_from(c).unwrap())))
+        Some(&Vec3::from(
+            PLAYER.map(|c| f32::from(i16::try_from(c).unwrap()))
+        ))
     );
 }
 

@@ -330,7 +330,7 @@ fn shoot(
 ) -> Result<(), ScenarioRunError> {
     client.pause()?;
     for shot in shots {
-        client.spawn_player_at(shot.origin, shot.angles)?;
+        client.spawn_player_at(shot.origin.get(), shot.angles)?;
         client.step(StepKind::Frame)?;
         let png = client.screenshot_png(None)?;
         let file = image_path(scenario, &shot.name);

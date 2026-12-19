@@ -14,15 +14,14 @@ use std::cmp::Ordering;
 use super::math::count_of;
 use crate::extended::keys::{CHANNEL_DEFAULT, DEFAULT_LUXEL, Dirt};
 use crate::extended::math::{
-    Aabb, POINT_EQUAL_EPSILON, Plane, add, closest_on_boundary, cross, distance, dot, edge_plane,
-    fraction_of_line, inside_distance, interpolated_normal, is_inside, length, normalize, scale,
-    sub,
+    Aabb, POINT_EQUAL_EPSILON, Plane, closest_on_boundary, edge_plane, fraction_of_line,
+    inside_distance, interpolated_normal, is_inside, normalize,
 };
 use crate::extended::phong::Smoothing;
 use crate::extended::scene::{Map, Skin};
 use crate::extended::vis::leaf_at;
 use crate::face::{FaceId, float_of};
-use crate::{AXES, Sampling, Vec3, to_f32};
+use crate::{AXES, Axis, Sampling, Vec3, to_f32};
 
 /// `sampleOffPlaneDist`: how far in front of its face a sample lies (LIGHT-12.3).
 const OFF_PLANE: f32 = 1.0;
@@ -59,14 +58,14 @@ impl Sample {
     /// Where `samples` are, taken together: the mean of those that are not hidden, and of
     /// their normals; hidden when each of them is (LIGHT-20.7).
     fn together<'a>(samples: impl Iterator<Item = &'a Self>) -> Self {
-        let (mut point, mut normal, mut seen) = ([0.0; AXES], [0.0; AXES], 0.0_f32);
+        let (mut point, mut normal, mut seen) = (Vec3::ZERO, Vec3::ZERO, 0.0_f32);
         for sample in samples.filter(|sample| !sample.occluded) {
-            point = add(point, sample.point);
-            normal = add(normal, sample.normal);
+            point += sample.point;
+            normal += sample.normal;
             seen += 1.0;
         }
         Self {
-            point: scale(point, 1.0 / seen.max(1.0)),
+            point: (point * (1.0 / seen.max(1.0))),
             normal: normalize(normal),
             occluded: seen == 0.0,
             occlusion: 0.0,
@@ -170,7 +169,7 @@ impl Extents {
     ) -> Option<Self> {
         let [s, t] = vecs;
         let n = plane.normal;
-        let to_texture = [s, t, [n[0], n[1], n[2], -plane.dist]];
+        let to_texture = [s, t, [n.x(), n.y(), n.z(), -plane.dist]];
         let to_world = inverse(to_texture)?;
         let first = points.first().copied()?;
         let mut bounds = Aabb::at(first);
@@ -181,9 +180,9 @@ impl Extents {
             for ((axis, low), high) in vecs.iter().zip(&mut low).zip(&mut high) {
                 // The texture coordinate is worked in `double` and kept as a float.
                 let coordinate = f64::from(to_f32(
-                    f64::from(axis[0]) * f64::from(point[0])
-                        + f64::from(axis[1]) * f64::from(point[1])
-                        + f64::from(axis[2]) * f64::from(point[2])
+                    f64::from(axis[0]) * f64::from(point.x())
+                        + f64::from(axis[1]) * f64::from(point.y())
+                        + f64::from(axis[2]) * f64::from(point.z())
                         + f64::from(axis[OFFSET]),
                 ));
                 if !coordinate.is_finite() {
@@ -203,7 +202,7 @@ impl Extents {
         }) {
             return None;
         }
-        let half = scale(sub(bounds.maxs, bounds.mins), HALF);
+        let half = (bounds.maxs - bounds.mins) * HALF;
         Some(Self {
             space: Space::Texture {
                 mins: floor.map(whole),
@@ -212,8 +211,8 @@ impl Extents {
             extents: [whole(ceil[0] - floor[0]), whole(ceil[1] - floor[1])],
             to_texture,
             to_world,
-            origin: add(bounds.mins, half),
-            radius: length(half),
+            origin: (bounds.mins + half),
+            radius: half.length(),
             bounds,
         })
     }
@@ -232,28 +231,14 @@ impl Extents {
         let texture = Self::new(points, plane, vecs, f32::MAX)?;
         let n = plane.normal;
         // `indexOfLargestMagnitudeComponent`: the first axis of the largest magnitude.
-        let mut axis = 0;
-        let mut largest = 0.0;
-        for (at, component) in n.iter().enumerate() {
-            if component.abs() > largest {
-                largest = component.abs();
-                axis = at;
-            }
-        }
-        let mut snapped = [0.0; AXES];
-        if let Some(slot) = snapped.get_mut(axis) {
-            *slot = if n.get(axis).is_some_and(|&c| c > 0.0) {
-                1.0
-            } else {
-                -1.0
-            };
-        }
-        let [tangent, bitangent] = Self::tangents(snapped, axis).map(|v| scale(v, 1.0 / units));
+        let axis = n.largest_axis();
+        let snapped = Vec3::along(axis, if n[axis] > 0.0 { 1.0 } else { -1.0 });
+        let [tangent, bitangent] = Self::tangents(snapped, axis).map(|v| v * (1.0 / units));
         let mut low = [f32::INFINITY; 2];
         let mut high = [f32::NEG_INFINITY; 2];
         for &point in points {
             for ((row, low), high) in [tangent, bitangent].iter().zip(&mut low).zip(&mut high) {
-                let coordinate = dot(*row, point);
+                let coordinate = (*row).dot(point);
                 *low = low.min(coordinate);
                 *high = high.max(coordinate);
             }
@@ -261,11 +246,14 @@ impl Extents {
         let floor = low.map(f32::floor);
         let ceil = high.map(f32::ceil);
         let mins = floor.map(|c| whole(f64::from(c)));
-        let row = |axis: Vec3, min: i32| [axis[0], axis[1], axis[2], -float_of(min)];
+        let row = |axis: Vec3, min: i32| {
+            let [x, y, z] = axis.get();
+            [x, y, z, -float_of(min)]
+        };
         let to_lightmap = [
             row(tangent, mins[0]),
             row(bitangent, mins[1]),
-            [n[0], n[1], n[2], -plane.dist],
+            [n.x(), n.y(), n.z(), -plane.dist],
         ];
         let from_lightmap = inverse(to_lightmap)?;
         Some(Self {
@@ -284,17 +272,10 @@ impl Extents {
     /// `MakeTangentAndBitangentUnnormalized` of `normal`, whose largest component is on
     /// `axis`: its cross products with the next two axes, swapped when the first across the
     /// second points away from it.
-    fn tangents(normal: Vec3, axis: usize) -> [Vec3; 2] {
-        let unit = |at: usize| {
-            let mut v = [0.0; AXES];
-            if let Some(slot) = v.get_mut(at.checked_rem(AXES).unwrap_or(0)) {
-                *slot = 1.0;
-            }
-            v
-        };
-        let tangent = cross(normal, unit(axis.saturating_add(1)));
-        let bitangent = cross(normal, unit(axis.saturating_add(2)));
-        if dot(cross(tangent, bitangent), normal) < 0.0 {
+    fn tangents(normal: Vec3, axis: Axis) -> [Vec3; 2] {
+        let tangent = normal.cross(Vec3::along(axis.next(), 1.0));
+        let bitangent = normal.cross(Vec3::along(axis.next().next(), 1.0));
+        if tangent.cross(bitangent).dot(normal) < 0.0 {
             [bitangent, tangent]
         } else {
             [tangent, bitangent]
@@ -346,11 +327,13 @@ impl Extents {
                     luxel * (float_of(mins[0]) + s),
                     luxel * (float_of(mins[1]) + t),
                 ];
-                self.to_world
-                    .map(|row| row[0] * texel[0] + row[1] * texel[1] + row[OFFSET])
+                Vec3::from(
+                    self.to_world
+                        .map(|row| row[0] * texel[0] + row[1] * texel[1] + row[OFFSET]),
+                )
             }
             Space::World { from_lightmap, .. } => {
-                from_lightmap.map(|row| row[0] * s + row[1] * t + row[OFFSET])
+                Vec3::from(from_lightmap.map(|row| row[0] * s + row[1] * t + row[OFFSET]))
             }
         }
     }
@@ -360,13 +343,18 @@ impl Extents {
     /// (`CreateLightmapSurface`, LIGHT-18.14).
     pub(crate) fn lux_axes(&self) -> [Vec3; AXES] {
         let [s, t, n] = self.to_texture.map(|row| [row[0], row[1], row[2]]);
-        [normalize(s), scale(normalize(t), -1.0), n]
+        [
+            normalize(Vec3::from(s)),
+            (normalize(Vec3::from(t)) * -1.0),
+            Vec3::from(n),
+        ]
     }
 
     /// `worldToLMCoord`: the lightmap coordinates of `point`.
     fn luxel_at(&self, point: Vec3) -> [f32; 2] {
-        let along =
-            |row: [f32; 4]| row[0] * point[0] + row[1] * point[1] + row[2] * point[2] + row[OFFSET];
+        let along = |row: [f32; 4]| {
+            row[0] * point.x() + row[1] * point.y() + row[2] * point.z() + row[OFFSET]
+        };
         match self.space {
             Space::Texture { mins, luxel } => [
                 along(self.to_texture[0]) / luxel - float_of(mins[0]),
@@ -431,9 +419,9 @@ impl Plane {
     pub(crate) fn texture_tangents(self, vecs: [[f32; 4]; 2]) -> Option<[Vec3; 2]> {
         let [s, t] = vecs;
         let n = self.normal;
-        let to_world = inverse([s, t, [n[0], n[1], n[2], -self.dist]])?;
+        let to_world = inverse([s, t, [n.x(), n.y(), n.z(), -self.dist]])?;
         let column = |at: usize| to_world.map(|row| row.get(at).copied().unwrap_or_default());
-        Some([column(0), normalize(column(1))])
+        Some([Vec3::from(column(0)), normalize(Vec3::from(column(1)))])
     }
 }
 
@@ -536,7 +524,7 @@ impl Patch {
         } else if flags.minlight_color == [0; AXES] {
             world.minlight_color.get()
         } else {
-            flags.minlight_color.map(f32::from)
+            Vec3::from(flags.minlight_color.map(f32::from))
         };
         let plane = map.plane(face);
         let texinfo = map.bsp.texinfo.get(face.texinfo)?;
@@ -576,9 +564,9 @@ impl Patch {
             for s in 0..width {
                 let on_plane =
                     extents.world_at(start + count_of(s) * step, start + count_of(t) * step);
-                let placed = placer.place(face_index, add(on_plane, plane.normal), 0);
+                let placed = placer.place(face_index, on_plane + plane.normal, 0);
                 samples.push(Sample {
-                    point: add(placed.point, model.offset),
+                    point: (placed.point + model.offset),
                     normal: placed.on.map_or_else(Vec3::default, |(_, normal)| normal),
                     occluded: placed.on.is_none(),
                     occlusion: 0.0,
@@ -616,15 +604,15 @@ impl Patch {
             seen = visibility.seen_from(map.bsp, &leaves);
         }
         // The plane and the sphere follow the model only now: the points were found without.
-        let moved = add(scale(plane.normal, plane.dist), model.offset);
-        extents.origin = add(extents.origin, model.offset);
+        let moved = (plane.normal * plane.dist) + model.offset;
+        extents.origin += model.offset;
         extents.bounds = extents.bounds.moved(model.offset);
         Some(Self {
             face: face_id,
             model: model_index,
             plane: Plane {
                 normal: plane.normal,
-                dist: dot(plane.normal, moved),
+                dist: plane.normal.dot(moved),
             },
             extents,
             luxel,
@@ -703,8 +691,8 @@ impl Placer<'_> {
         if shape.points.is_empty() || shape.edge_planes.is_empty() {
             return Placed::hidden(wanted);
         }
-        let lift = scale(plane.normal, OFF_PLANE);
-        let point = add(plane.projected(wanted), lift);
+        let lift = plane.normal * OFF_PLANE;
+        let point = plane.projected(wanted) + lift;
         if is_inside(&shape.edge_planes, point) {
             return self.put(face, point);
         }
@@ -723,7 +711,7 @@ impl Placer<'_> {
                 continue;
             }
             let along = fraction_of_line(v0, v1, point);
-            let span = distance(v0, v1);
+            let span = (v0 - v1).length();
             let past = if along < 0.0 {
                 along.abs() * span
             } else if along > 1.0 {
@@ -746,7 +734,7 @@ impl Placer<'_> {
         let [s0, t0] = self.extents.luxel_at(point);
         let [s1, t1] = self.extents.luxel_at(closest);
         if (s0 - s1).hypot(t0 - t1) <= 1.0 {
-            return self.put(face, add(closest, lift));
+            return self.put(face, closest + lift);
         }
         Placed::hidden(point)
     }
@@ -776,7 +764,7 @@ impl Placer<'_> {
         } else {
             plane.normal
         };
-        if !self.map.in_any_solid(model, add(point, self.offset)) {
+        if !self.map.in_any_solid(model, point + self.offset) {
             return Placed {
                 point,
                 on: Some((FaceId::new(face), normal)),
@@ -785,8 +773,8 @@ impl Placer<'_> {
         for x in [-NUDGE, NUDGE] {
             for y in [-NUDGE, NUDGE] {
                 for z in [-NUDGE, NUDGE] {
-                    let nudged = add(point, [x, y, z]);
-                    if !self.map.in_any_solid(model, add(nudged, self.offset)) {
+                    let nudged = point + Vec3::new(x, y, z);
+                    if !self.map.in_any_solid(model, nudged + self.offset) {
                         return Placed {
                             point: nudged,
                             on: Some((FaceId::new(face), normal)),

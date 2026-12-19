@@ -530,7 +530,7 @@ impl QuakeWorld {
                 .byte(ent.skin);
             for axis in 0..AXES {
                 let at = |v: [f32; AXES]| v.get(axis).copied().unwrap_or(0.0);
-                buf.coord(at(ent.origin)).angle(at(ent.angles));
+                buf.coord(at(ent.origin.get())).angle(at(ent.angles));
             }
             if buf.0.len() > FLUSH_AT {
                 flush(&mut self.demos, &mut buf);
@@ -551,7 +551,7 @@ impl QuakeWorld {
                 .byte(es.skin);
             for axis in 0..AXES {
                 let at = |v: [f32; AXES]| v.get(axis).copied().unwrap_or(0.0);
-                buf.coord(at(es.origin)).angle(at(es.angles));
+                buf.coord(at(es.origin.get())).angle(at(es.angles));
             }
             if buf.0.len() > FLUSH_AT {
                 flush(&mut self.demos, &mut buf);

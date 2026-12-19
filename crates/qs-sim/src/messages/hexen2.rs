@@ -318,8 +318,8 @@ impl SimCall<'_, '_, '_> {
             abslight: double_to_int(f64::from(self.float(n, "abslight")) * ABSLIGHT_STEPS) & BYTE,
         };
         let baseline = Baseline {
-            origin: self.vector(n, "origin"),
-            angles: self.vector(n, "angles"),
+            origin: self.vector(n, "origin").get(),
+            angles: self.angles(n, "angles"),
             modelindex,
             frame: byte(self.float(n, "frame")),
             colormap,
@@ -419,9 +419,7 @@ impl SimCall<'_, '_, '_> {
         msg.write_byte(sequence);
         frames.client_reads_reference(frames.current_frame, frames.current_sequence);
         let eye = if self.entity_raw(client, "cameramode") == 0 {
-            let [ox, oy, oz] = self.vector(client, "origin");
-            let [vx, vy, vz] = self.vector(client, "view_ofs");
-            [ox + vx, oy + vy, oz + vz]
+            self.vector(client, "origin") + self.vector(client, "view_ofs")
         } else {
             self.vector(self.entity(client, "cameramode"), "origin")
         };
@@ -505,8 +503,8 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             let mut bits = 0;
-            let origin = self.vector(e, "origin");
-            let angles = self.vector(e, "angles");
+            let origin = self.vector(e, "origin").get();
+            let angles = self.angles(e, "angles");
             for (i, ((o, r), out)) in origin
                 .into_iter()
                 .zip(was.origin)

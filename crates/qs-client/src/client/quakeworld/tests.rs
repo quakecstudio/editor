@@ -21,6 +21,7 @@ use qs_sim::protocol::quakeworld::{
     U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
 use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
+use qs_units::{Axis, Vec3};
 
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
@@ -510,15 +511,15 @@ fn a_frame_places_the_players_and_entities() {
     read(&mut client, 1.0, msg).unwrap();
     assert_eq!(qw(&client).stage(), Stage::Active);
     let me = &client.entities()[1];
-    assert_eq!(me.msg_origins[0], [8.0, 16.0, 24.0]);
+    assert_eq!(me.msg_origins[0], Vec3::new(8.0, 16.0, 24.0));
     assert_eq!(me.msg_angles[0], client.viewangles, "the view's own angles");
     assert_eq!(me.model, 2, "player.mdl when the flags name none");
     assert_eq!(me.colormap, 1);
     assert_eq!(client.viewheight, 22.0);
-    assert_eq!(client.mvelocity[0], [100.0, 0.0, 0.0]);
+    assert_eq!(client.mvelocity[0], Vec3::new(100.0, 0.0, 0.0));
     assert_eq!(client.stats[stat::WEAPONFRAME], 5);
     let other = &client.entities()[2];
-    assert_eq!(other.msg_origins[0], [-8.0, 0.0, 24.0]);
+    assert_eq!(other.msg_origins[0], Vec3::new(-8.0, 0.0, 24.0));
     assert!(
         (other.msg_angles[0][0] - 5.0).abs() < 0.01,
         "a third of the view's pitch: {:?}",
@@ -526,7 +527,7 @@ fn a_frame_places_the_players_and_entities() {
     );
     assert_eq!(other.colormap, 2);
     assert_eq!(client.entities()[40].colormap, 2);
-    assert_eq!(client.entities()[40].msg_origins[0][0], 64.0);
+    assert_eq!(client.entities()[40].msg_origins[0][Axis::X], 64.0);
     assert_eq!(client.entities()[41].colormap, 0, "not a player's model");
     let removed = Msg::default()
         .byte(SVC_PACKETENTITIES)
@@ -652,7 +653,7 @@ fn delta_packets_change_the_frame_they_delta_from() {
     assert_eq!(frame.entities, Entities::Read);
     assert_eq!(frame.packet_entities.len(), 1);
     assert_eq!(frame.packet_entities[0].number, 40);
-    assert_eq!(frame.packet_entities[0].origin[0], 64.0);
+    assert_eq!(frame.packet_entities[0].origin[Axis::X], 64.0);
     let drawn = |client: &Client, model: usize| {
         client
             .visedicts
@@ -673,7 +674,7 @@ fn delta_packets_change_the_frame_they_delta_from() {
     read(&mut client, 0.0, moved).unwrap();
     let incoming = qw(&client).netchan.incoming();
     let frame = qw(&client).frame(incoming).unwrap();
-    assert_eq!(frame.packet_entities[0].origin[0], 32.0);
+    assert_eq!(frame.packet_entities[0].origin[Axis::X], 32.0);
     assert_eq!(
         frame.packet_entities[0].modelindex, 2,
         "kept from the old frame"
@@ -758,7 +759,7 @@ fn nails_are_unpacked_and_drawn_for_their_frame() {
     read(&mut client, 0.0, msg).unwrap();
     let nails = &qw(&client).projectiles;
     assert_eq!(nails.len(), 1);
-    assert_eq!(nails[0].origin, [2.0, 4.0, 6.0]);
+    assert_eq!(nails[0].origin, Vec3::new(2.0, 4.0, 6.0));
     assert_eq!(nails[0].angles, [90.0, 90.0, 0.0]);
     assert!(client.visedicts.iter().any(|e| e.model.0 == 3));
     read(&mut client, 0.0, Msg::default()).unwrap();
@@ -1023,8 +1024,8 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], 0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     read(&mut client, 1.0, msg).unwrap();
-    assert_eq!(qw(&client).simorg, [8.0, 16.0, 24.0]);
-    assert_eq!(qw(&client).simvel, [100.0, 0.0, 0.0]);
+    assert_eq!(qw(&client).simorg, Vec3::new(8.0, 16.0, 24.0));
+    assert_eq!(qw(&client).simvel, Vec3::new(100.0, 0.0, 0.0));
 }
 
 // spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a
@@ -1038,7 +1039,7 @@ fn the_eye_is_the_predicted_origin_without_a_model() {
     read(&mut client, 1.0, msg).unwrap();
     assert_eq!(client.entities()[1].model, 0, "the player has no model");
     let nudge = 1.0 / 16.0;
-    let [x, y, z] = client.scene().view.origin;
+    let [x, y, z] = client.scene().view.origin.get();
     assert_eq!([x, y], [-1852.0 + nudge, -484.0 + nudge]);
     assert!(
         (z - (75.625 + 22.0 + nudge)).abs() < 1.0,
@@ -1061,11 +1062,11 @@ fn the_intermission_moves_the_predicted_player() {
         .byte(64)
         .byte(0);
     read(&mut client, 1.0, msg).unwrap();
-    assert_eq!(qw(&client).simorg, [100.0, 200.0, 300.0]);
+    assert_eq!(qw(&client).simorg, Vec3::new(100.0, 200.0, 300.0));
     assert_eq!(qw(&client).simangles, [0.0, 90.0, 0.0]);
-    assert_eq!(qw(&client).simvel, [0.0; 3]);
+    assert_eq!(qw(&client).simvel, Vec3::ZERO);
     let view = client.scene().view;
-    assert_eq!(view.origin, [100.0, 200.0, 300.0]);
+    assert_eq!(view.origin, Vec3::new(100.0, 200.0, 300.0));
     assert!((view.angles[1] - 90.0).abs() < 1.0, "{:?}", view.angles);
 }
 
@@ -1117,7 +1118,7 @@ fn the_own_beam_starts_at_the_predicted_origin() {
         .iter()
         .find(|e| e.model.0 == bolt)
         .map(|e| e.origin);
-    assert_eq!(first, Some([8.0, 16.0, 24.0]));
+    assert_eq!(first, Some(Vec3::new(8.0, 16.0, 24.0)));
 }
 
 // spec QW-14.9: a frame runs once a frame of the rate's has passed, `rate/80` frames a second

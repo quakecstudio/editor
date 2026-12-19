@@ -36,11 +36,11 @@ use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
 use qs_bsp::Bsp;
+use qs_units::Vec3;
 use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::quakeworld::{KeptClients, Reconnect};
-use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::{UserCmd, move_angle};
 use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
@@ -127,7 +127,7 @@ pub struct Entity {
     /// submodel, or a file such as `progs/soldier.mdl`.
     pub model: String,
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `angles`: pitch, yaw and roll in degrees.
     pub angles: [f32; 3],
     /// `frame`.
@@ -1414,7 +1414,7 @@ impl World {
             // BOT-1.1: the host's move, read as it would come over the connection.
             SlotKind::HostBot => call.read_move(ent, &cmd),
             SlotKind::Bot => UserCmd {
-                angles: call.vector(ent, "v_angle"),
+                angles: call.angles(ent, "v_angle"),
                 ..UserCmd::default()
             },
         };
@@ -2010,14 +2010,14 @@ impl World {
     /// Client `id`'s eye: its edict's `origin + view_ofs`, and its `v_angle`; `None` before it
     /// has entered the game.
     #[must_use]
-    pub fn player_view(&self, id: ClientId) -> Option<([f32; 3], [f32; 3])> {
+    pub fn player_view(&self, id: ClientId) -> Option<(Vec3, [f32; 3])> {
         if !self.is_spawned(id) {
             return None;
         }
         let edicts = self.machine.edicts();
         let vector = |name: &str| {
             let Some(first) = self.field_slot(name) else {
-                return ZERO;
+                return Vec3::ZERO.get();
             };
             [0, 1, 2].map(|i| {
                 edicts
@@ -2025,9 +2025,8 @@ impl World {
                     .map_or(0.0, Slot::as_f32)
             })
         };
-        let [x, y, z] = vector("origin");
-        let [a, b, c] = vector("view_ofs");
-        Some(([x + a, y + b, z + c], vector("v_angle")))
+        let eye = Vec3::from(vector("origin")) + Vec3::from(vector("view_ofs"));
+        Some((eye, vector("v_angle")))
     }
 
     /// The wall time the frames' runs of QuakeC have taken since the world loaded, the
@@ -2108,7 +2107,7 @@ impl World {
         };
         let vector = |n: usize, field: &str| {
             let Some(first) = self.field_slot(field) else {
-                return ZERO;
+                return Vec3::ZERO.get();
             };
             [0, 1, 2].map(|i| {
                 edicts
@@ -2125,7 +2124,7 @@ impl World {
                 Some(Entity {
                     number: EdictNumber::new(n),
                     model,
-                    origin: vector(n, "origin"),
+                    origin: Vec3::from(vector(n, "origin")),
                     angles: vector(n, "angles"),
                     frame: float(n, "frame"),
                     skin: float(n, "skin"),

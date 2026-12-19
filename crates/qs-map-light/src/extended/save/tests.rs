@@ -9,6 +9,7 @@
 )]
 
 use super::*;
+use crate::Vec3;
 use crate::extended::output::Styled;
 
 /// E5BGR9's parts: the exponent and the red, green and blue channels.
@@ -24,15 +25,18 @@ fn parts(packed: u32) -> (u32, [u32; 3]) {
 // exponent 16; nothing, a negative and a NaN are 0, and a channel past what it holds is held.
 #[test]
 fn hdr_colours_pack_to_a_shared_exponent() {
-    assert_eq!(parts(e5bgr9([1.0, 1.0, 1.0])), (16, [256, 256, 256]));
-    assert_eq!(parts(e5bgr9([1.0, 0.5, 0.0])), (16, [256, 128, 0]));
-    assert_eq!(e5bgr9([0.0; 3]), 0);
-    assert_eq!(e5bgr9([-4.0, f32::NAN, 0.0]), 0);
-    assert_eq!(parts(e5bgr9([1.0e9, 0.0, 0.0])), (31, [511, 0, 0]));
-    // Just under a power of two rounds up into the next exponent.
-    assert_eq!(parts(e5bgr9([1.999, 0.0, 0.0])), (17, [256, 0, 0]));
     assert_eq!(
-        e5bgr9([1.0e-10, 0.0, 0.0]),
+        parts(e5bgr9(Vec3::new(1.0, 1.0, 1.0))),
+        (16, [256, 256, 256])
+    );
+    assert_eq!(parts(e5bgr9(Vec3::new(1.0, 0.5, 0.0))), (16, [256, 128, 0]));
+    assert_eq!(e5bgr9(Vec3::ZERO), 0);
+    assert_eq!(e5bgr9(Vec3::new(-4.0, f32::NAN, 0.0)), 0);
+    assert_eq!(parts(e5bgr9(Vec3::new(1.0e9, 0.0, 0.0))), (31, [511, 0, 0]));
+    // Just under a power of two rounds up into the next exponent.
+    assert_eq!(parts(e5bgr9(Vec3::new(1.999, 0.0, 0.0))), (17, [256, 0, 0]));
+    assert_eq!(
+        e5bgr9(Vec3::new(1.0e-10, 0.0, 0.0)),
         0,
         "too small for the least exponent"
     );
@@ -90,15 +94,21 @@ fn counting(size: [usize; 2]) -> Finished {
     Finished {
         styles: vec![Styled {
             style: 0,
-            luxels: (0..width * height).map(|n| [n as f32; 3]).collect(),
-            directions: (0..width * height).map(|n| [n as f32, 0.0, 0.0]).collect(),
-            vanilla: vec![[300.0, 20.0, 10.0]; 4],
+            luxels: (0..width * height).map(|n| Vec3::splat(n as f32)).collect(),
+            directions: (0..width * height)
+                .map(|n| Vec3::new(n as f32, 0.0, 0.0))
+                .collect(),
+            vanilla: vec![Vec3::new(300.0, 20.0, 10.0); 4],
         }],
         width,
         height,
         vanilla: [2, 2],
         luxel: 8.0,
-        lux_axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        lux_axes: [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ],
         world_to_lightmap: Some([[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]]),
         coloured: false,
         warnings: Vec::new(),
@@ -134,7 +144,7 @@ fn a_lightmap_is_written_through_the_float_fraction() {
     let hdr = buffers.hdr.unwrap();
     assert_eq!(
         u32::from_le_bytes(hdr[12..16].try_into().unwrap()),
-        e5bgr9([10.0 / HDR_ONE; 3])
+        e5bgr9(Vec3::splat(10.0 / HDR_ONE))
     );
     // The directions are written through the same fraction: luxel 0's is none, straight out
     // of the face, the others along s.
@@ -157,19 +167,44 @@ fn a_lightmap_is_written_through_the_float_fraction() {
 // component (c + 1) * 128 cut to an int and held to 255; none is straight out of the face.
 #[test]
 fn a_direction_is_written_along_the_face_axes() {
-    let axes = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
-    assert_eq!(Buffers::lux_bytes([0.0; 3], axes), [128, 128, 255]);
-    assert_eq!(Buffers::lux_bytes([0.0, 0.0, 5.0], axes), [128, 128, 255]);
-    assert_eq!(Buffers::lux_bytes([3.0, 0.0, 0.0], axes), [255, 128, 128]);
-    assert_eq!(Buffers::lux_bytes([-3.0, 0.0, 0.0], axes), [0, 128, 128]);
-    assert_eq!(Buffers::lux_bytes([0.0, 2.0, 0.0], axes), [128, 0, 128]);
+    let axes = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    assert_eq!(Buffers::lux_bytes(Vec3::ZERO, axes), [128, 128, 255]);
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(0.0, 0.0, 5.0), axes),
+        [128, 128, 255]
+    );
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(3.0, 0.0, 0.0), axes),
+        [255, 128, 128]
+    );
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(-3.0, 0.0, 0.0), axes),
+        [0, 128, 128]
+    );
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(0.0, 2.0, 0.0), axes),
+        [128, 0, 128]
+    );
     // 1 / sqrt 2 is 0.7071..., (1.7071...) * 128 is 218.5..., cut to 218.
-    assert_eq!(Buffers::lux_bytes([1.0, 0.0, 1.0], axes), [218, 128, 218]);
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(1.0, 0.0, 1.0), axes),
+        [218, 128, 218]
+    );
     // A direction along none of the axes is none: an axis of nothing.
-    let flat = [[0.0; 3], [0.0; 3], [0.0; 3]];
-    assert_eq!(Buffers::lux_bytes([1.0, 1.0, 1.0], flat), [128, 128, 255]);
+    let flat = [Vec3::ZERO, Vec3::ZERO, Vec3::ZERO];
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(1.0, 1.0, 1.0), flat),
+        [128, 128, 255]
+    );
     // A NaN is cut to 0, as x86 cuts it to INT_MIN and keeps its low byte.
-    assert_eq!(Buffers::lux_bytes([f32::NAN, 0.0, 0.0], axes)[0], 0);
+    assert_eq!(
+        Buffers::lux_bytes(Vec3::new(f32::NAN, 0.0, 0.0), axes)[0],
+        0
+    );
 }
 
 // spec LIGHT-18.18: the lightmap at 16 texels a luxel of a face over the world is its colours
@@ -191,7 +226,7 @@ fn a_decoupled_faces_vanilla_lightmap_has_colours_only() {
     let hdr = buffers.hdr.unwrap();
     assert_eq!(
         u32::from_le_bytes(hdr[4..8].try_into().unwrap()),
-        e5bgr9([300.0 / HDR_ONE, 20.0 / HDR_ONE, 10.0 / HDR_ONE])
+        e5bgr9(Vec3::new(300.0 / HDR_ONE, 20.0 / HDR_ONE, 10.0 / HDR_ONE))
     );
 }
 

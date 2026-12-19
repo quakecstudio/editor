@@ -562,7 +562,7 @@ impl Brush {
 
 mod tools;
 
-pub use tools::{Affine, BrushFace, MAP_MAX_CHAMFER_FACES, WorldAxis};
+pub use tools::{Affine, BrushFace, MAP_MAX_CHAMFER_FACES};
 
 #[cfg(test)]
 mod tests;

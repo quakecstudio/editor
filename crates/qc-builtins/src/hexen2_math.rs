@@ -16,6 +16,7 @@ use core::f64::consts::PI;
 
 use qc_vm::H2_RAND_MAX;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
+use qs_units::Vec3;
 
 use crate::math::{AngleTrig, DEGREES_PER_TURN, vectoangles};
 use crate::mock::LIMIT_MAX_LIGHTSTYLES;
@@ -35,8 +36,7 @@ fn unit(draw: u32) -> f64 {
 
 /// `DotProductDBL(v, v)`: each component made a double before it is multiplied.
 fn dot_double(v: [f32; 3]) -> f64 {
-    let [x, y, z] = v.map(f64::from);
-    x * x + y * y + z * z
+    Vec3::from(v).dot_f64(Vec3::from(v))
 }
 
 /// `random()`, `PF_random` (H2-4.2): `rand() * (1.0 / RAND_MAX)` rounded to a float.
@@ -223,13 +223,6 @@ pub struct Axes {
 /// The degrees `matchAngleToSlope` takes from `vectoangles`' pitch (H2-4.23).
 const H2_SLOPE_PITCH: f32 = 90.0;
 
-/// `DotProduct`, `x[0]*y[0] + x[1]*y[1] + x[2]*y[2]` in floats from the left.
-fn dot(x: [f32; 3], y: [f32; 3]) -> f32 {
-    let [x0, x1, x2] = x;
-    let [y0, y1, y2] = y;
-    x0 * y0 + x1 * y1 + x2 * y2
-}
-
 /// What `matchAngleToSlope(slope, actor)` leaves (H2-4.23): `OFS_RETURN`, the globals
 /// `v_right` and `v_up`, and the actor's new pitch and roll.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,12 +250,12 @@ impl SlopeMatch {
         let [slope_pitch, slope_yaw, _] = returned;
         let pitch = slope_pitch - H2_SLOPE_PITCH;
         let new = Axes::of_angles([0.0, slope_yaw, 0.0]);
-        let side = if dot(new.forward, old.right) < 0.0 {
+        let side = if Vec3::from(new.forward).dot(Vec3::from(old.right)) < 0.0 {
             1.0
         } else {
             -1.0
         };
-        let facing = dot(new.forward, old.forward);
+        let facing = Vec3::from(new.forward).dot(Vec3::from(old.forward));
         Self {
             angles: returned,
             v_right: new.right,

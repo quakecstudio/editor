@@ -9,6 +9,7 @@
 )]
 
 use qs_map_edit::testing::level_bsp;
+use qs_units::{Axis, Vec3};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2669,19 +2670,15 @@ fn focus_frames_the_selection_and_escape_clears_it() {
     assert!((framed.yaw.get() - before.yaw.get()).abs() < f32::EPSILON);
     let [forward, _, _] = framed.axes();
     // The middle of the ogre's box, -32 -32 -24 to 32 32 64 about its origin, 96 64 24.
-    let to_ogre = [
-        96.0 - framed.origin[0],
-        64.0 - framed.origin[1],
-        44.0 - framed.origin[2],
-    ];
-    let along: f32 = to_ogre.iter().zip(forward).map(|(a, b)| a * b).sum();
-    let off: f32 = to_ogre.iter().map(|c| c * c).sum::<f32>() - along * along;
+    let to_ogre = Vec3::new(96.0, 64.0, 44.0) - framed.origin;
+    let along = to_ogre.dot(forward);
+    let off = to_ogre.dot(to_ogre) - along * along;
     assert!(along > 0.0 && off.abs() < 1.0, "the ogre is dead ahead");
     // The Properties panel shows where the camera now stands, a field per axis.
     let x = harness.get_by_label(Text::MapCameraX.get());
     let shown = x.accesskit_node().numeric_value().unwrap();
     assert!(
-        (shown - f64::from(framed.origin[0])).abs() < 1e-3,
+        (shown - f64::from(framed.origin.x())).abs() < 1e-3,
         "{shown}"
     );
     harness.key_press(egui::Key::Escape);
@@ -4699,10 +4696,10 @@ fn a_leak_is_found_and_flown_along() {
     assert!(shell.map_editor().leaks().flying(), "{trail:?}");
     let first = shell.map_editor().camera().unwrap().origin;
     assert!(
-        first
+        (first - trail.first().copied().unwrap_or_default())
+            .get()
             .iter()
-            .zip(trail.first().copied().unwrap_or_default())
-            .any(|(a, b)| (a - b).abs() > 1e-3),
+            .any(|c| c.abs() > 1e-3),
         "it moved"
     );
     for _ in 0..600 {
@@ -4724,7 +4721,7 @@ fn a_leak_is_found_and_flown_along() {
     let end = *trail.last().unwrap();
     let at = shell.map_editor().camera().unwrap().origin;
     assert!(
-        at.iter().zip(end).all(|(a, b)| (a - b).abs() < 1e-3),
+        (at - end).get().iter().all(|c| c.abs() < 1e-3),
         "{at:?} at the trail's end {end:?}"
     );
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
@@ -5164,7 +5161,7 @@ fn an_instance_follows_its_file() {
             .iter()
             .find(|shape| shape.index == EntityIndex::new(1))
             .unwrap();
-        instance.bounds[1][2]
+        instance.bounds[1][Axis::Z]
     };
     assert!((top(&harness) - 64.0).abs() < 1e-3);
     let watched = harness
@@ -5824,7 +5821,8 @@ fn the_map_tab_keeps_its_view_and_browser_at_200_percent() {
 /// room: 128 units behind the keep's player start, outside the west wall, as the tests that aim
 /// their clicks from there were written for.
 fn outside_the_keep(harness: &mut Harness<'static, Option<App>>) {
-    let mut camera = qs_render::Camera::new([-320.0, 0.0, 88.0], qs_render::Degrees::new(0.0));
+    let mut camera =
+        qs_render::Camera::new(Vec3::new(-320.0, 0.0, 88.0), qs_render::Degrees::new(0.0));
     camera.pitch = qs_render::Degrees::new(15.0);
     harness
         .state_mut()
@@ -6448,30 +6446,20 @@ fn the_map_view_is_turned_orbited_panned_and_zoomed_from_the_keyboard() {
         let entities = entities.file().entities.len();
         let world = shell.map_editor().bounds(entities).unwrap();
         let [low, high] = world;
-        let middle: Vec<f32> = low
-            .iter()
-            .zip(high)
-            .zip(turned.origin)
-            .map(|((low, high), at)| (low + high) / 2.0 - at)
-            .collect();
-        let along = |way: [f32; 3]| -> f32 { middle.iter().zip(way).map(|(a, b)| a * b).sum() };
-        assert!(along(forward) > 0.0, "{view:?}");
-        assert!(along(right).abs() < 0.01, "{view:?}: {}", along(right));
+        let middle = low.midpoint(high) - turned.origin;
+        assert!(middle.dot(forward) > 0.0, "{view:?}");
+        assert!(
+            middle.dot(right).abs() < 0.01,
+            "{view:?}: {}",
+            middle.dot(right)
+        );
     }
     // An orbit about the selected ogre keeps it as far away and turns the heading a step.
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell.execute("map.select", json!({ "entity": 2 })).unwrap();
     harness.run();
-    let ogre = [96.0_f32, 64.0, 44.0];
-    let away = |camera: &qs_render::Camera| -> f32 {
-        let squared: f32 = camera
-            .origin
-            .iter()
-            .zip(ogre)
-            .map(|(at, o)| (at - o) * (at - o))
-            .sum();
-        squared.sqrt()
-    };
+    let ogre = Vec3::new(96.0, 64.0, 44.0);
+    let away = |camera: &qs_render::Camera| (camera.origin - ogre).length();
     let before = camera(&harness);
     let orbited = key(&mut harness, orbit, egui::Key::ArrowLeft);
     assert!((orbited.yaw.get() - before.yaw.get() - ORBIT_STEP).abs() < 1e-3);
@@ -6495,23 +6483,17 @@ fn the_map_view_is_turned_orbited_panned_and_zoomed_from_the_keyboard() {
     let pan = egui::Modifiers::COMMAND | shift;
     let panned = key(&mut harness, pan, egui::Key::ArrowRight);
     let [forward, right, _] = level.axes();
-    let moved = |from: &qs_render::Camera, to: &qs_render::Camera, way: [f32; 3]| -> f32 {
-        let gone = to
-            .origin
-            .iter()
-            .zip(from.origin)
-            .map(|(to, from)| to - from);
-        gone.zip(way).map(|(gone, way)| gone * way).sum()
+    let moved = |from: &qs_render::Camera, to: &qs_render::Camera, way: Vec3| {
+        (to.origin - from.origin).dot(way)
     };
-
     assert!((moved(&level, &panned, right) - PAN_STEP).abs() < 1e-3);
     assert_eq!((panned.yaw, panned.pitch), (level.yaw, level.pitch));
     let raised = key(&mut harness, pan, egui::Key::ArrowUp);
-    assert!((raised.origin[2] - panned.origin[2] - PAN_STEP).abs() < 1e-3);
+    assert!((raised.origin.z() - panned.origin.z() - PAN_STEP).abs() < 1e-3);
     let left = key(&mut harness, pan, egui::Key::ArrowLeft);
     let lowered = key(&mut harness, pan, egui::Key::ArrowDown);
     assert!((moved(&raised, &left, right) + PAN_STEP).abs() < 1e-3);
-    assert!((lowered.origin[2] - level.origin[2]).abs() < 1e-3);
+    assert!((lowered.origin.z() - level.origin.z()).abs() < 1e-3);
     let nearer = key(&mut harness, orbit, egui::Key::PageUp);
     assert!((moved(&lowered, &nearer, forward) - ZOOM_STEP).abs() < 1e-3);
     let farther = key(&mut harness, orbit, egui::Key::PageDown);

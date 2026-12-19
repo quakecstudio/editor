@@ -14,6 +14,7 @@ use qs_sim::protocol::quakeworld::{MAX_CLIENTS, PF_DEAD};
 use qs_sim::quakeworld_client::{
     CollisionError, Life, MoveCmd, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, Role, Shape,
 };
+use qs_units::{Axis, Vec3};
 
 use super::{
     Client, ParseError, PlayerNum, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
@@ -62,7 +63,7 @@ impl QuakeWorld {
             return physents;
         };
         physents.push(PhysEnt {
-            origin: [0.0; AXES],
+            origin: Vec3::from([0.0; AXES]),
             shape: Shape::Brush(*world),
             info: 0,
         });
@@ -103,7 +104,7 @@ impl QuakeWorld {
         let own = self
             .frame(self.netchan.outgoing())
             .and_then(|f| f.playerstate.get(self.playernum.index()))
-            .map_or([0.0; AXES], |s| s.origin);
+            .map_or(Vec3::ZERO, |s| s.origin);
         let states = self
             .frame(parsecount)
             .map_or_default(|f| f.playerstate.clone());
@@ -343,11 +344,10 @@ impl Client {
             ((time - from_sent) / (to_sent - from_sent)).clamp(0.0, 1.0)
         };
         let (from, to) = (from.1, to.1);
-        if from
-            .origin
-            .iter()
-            .zip(to.origin)
-            .any(|(a, b)| (a - b).abs() > TELEPORT_DISTANCE)
+        let jump = from.origin - to.origin;
+        if Axis::ALL
+            .into_iter()
+            .any(|axis| jump[axis].abs() > TELEPORT_DISTANCE)
         {
             // "teleported, so don't lerp"
             qw.simvel = to.velocity;
@@ -355,19 +355,8 @@ impl Client {
             return Ok(());
         }
         let f = double_to_float(f);
-        for axis in 0..AXES {
-            let (Some(o), Some(v)) = (qw.simorg.get_mut(axis), qw.simvel.get_mut(axis)) else {
-                break;
-            };
-            let (Some(fo), Some(to_o)) = (from.origin.get(axis), to.origin.get(axis)) else {
-                break;
-            };
-            let (Some(fv), Some(to_v)) = (from.velocity.get(axis), to.velocity.get(axis)) else {
-                break;
-            };
-            *o = fo + f * (to_o - fo);
-            *v = fv + f * (to_v - fv);
-        }
+        qw.simorg = from.origin.scaled_add(f, to.origin - from.origin);
+        qw.simvel = from.velocity.scaled_add(f, to.velocity - from.velocity);
         Ok(())
     }
 

@@ -13,13 +13,13 @@
 
 use super::bounce::{Emission, Emitter, Stage, without_colinear};
 use super::lights::{Lamp, Lights};
-use super::math::{add, cross, length, normalize, scale, sub};
+use super::math::normalize;
 use super::options::{EmissiveQuality, VisApprox};
 use super::rays::Rays;
 use super::scene::Map;
 use super::winding::Winding;
 use crate::face::FaceId;
-use crate::{AXES, LightError, Vec3};
+use crate::{LightError, Vec3};
 
 /// `SURFLIGHT_Q1` and `SURFLIGHT_RAD`: the two ways a `_surface` light lights.
 pub(crate) const BY_LIGHTS: i32 = 0;
@@ -60,7 +60,7 @@ fn poly_area(points: &[Vec3]) -> f32 {
     let mut total = 0.0_f32;
     for pair in points.windows(2).skip(1) {
         if let [a, b] = *pair {
-            total += HALF * length(cross(sub(b, first), sub(a, first)));
+            total += HALF * (b - first).cross(a - first).length();
         }
     }
     total
@@ -120,13 +120,13 @@ impl Lights {
             EmissiveQuality::Low => {}
             EmissiveQuality::Medium => {
                 for &corner in &corners.0 {
-                    let toward = normalize(sub(middle, corner));
-                    place(add(add(corner, normal), toward));
+                    let toward = normalize(middle - corner);
+                    place((corner + normal) + toward);
                 }
             }
             EmissiveQuality::High => {
                 corners.dice(map.world.surflightsubdivision.get(), &mut |piece| {
-                    place(add(piece.center(), normal));
+                    place(piece.center() + normal);
                 });
             }
         }
@@ -199,30 +199,30 @@ impl Lights {
                 // The colour: the face's own, else the light's, else the world's
                 // `_sky_surface` for a sky, else the texture's mean.
                 let mut colour = match flags.surflight_color {
-                    Some(colour) => colour.map(f32::from),
+                    Some(colour) => Vec3::from(colour.map(f32::from)),
                     None if template.keys.color.is_changed() => template.keys.color.get(),
                     None if sky && self.world.sky_surface.is_changed() => {
-                        scale(self.world.sky_surface.get(), FULL)
+                        self.world.sky_surface.get() * FULL
                     }
                     None => mean,
                 };
-                colour = scale(scale(colour, 1.0 / FULL), template.keys.light.get());
-                let intensity = colour[0].max(colour[1]).max(colour[2]);
+                colour = (colour * (1.0 / FULL)) * template.keys.light.get();
+                let intensity = colour.x().max(colour.y()).max(colour.z());
                 if intensity == 0.0 {
                     continue;
                 }
                 if intensity > 1.0 {
-                    colour = scale(colour, 1.0 / intensity);
+                    colour = colour * (1.0 / intensity);
                 }
                 let Some(slot) = emitters.get_mut(face_index) else {
                     continue;
                 };
                 if slot.is_none() {
-                    let offset = map.models.get(model).map_or([0.0; AXES], |m| m.offset);
-                    let moved: Vec<Vec3> = points.iter().map(|p| add(*p, offset)).collect();
+                    let offset = map.models.get(model).map_or(Vec3::ZERO, |m| m.offset);
+                    let moved: Vec<Vec3> = points.iter().map(|p| *p + offset).collect();
                     let corners = Winding(without_colinear(&moved));
                     let normal = map.plane(face).normal;
-                    let pos = add(corners.center(), normal);
+                    let pos = corners.center() + normal;
                     let (placed, shared_by) = Self::points(map, &corners, pos, normal);
                     // Culled as a light is: by what it sees with `rays`, from its middle and
                     // each point, by the leaves the world lists its face in with `vis`

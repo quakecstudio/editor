@@ -11,7 +11,6 @@
 //! The server's builtins: `qc-builtins`' for the engine state it keeps, and the world builtins
 //! on this crate's collision (WORLD-8) and movement (MOVE).
 
-use qc_builtins::math::vector_normalize;
 use qc_builtins::mock::EngineProfile;
 use std::rc::Rc;
 
@@ -40,13 +39,14 @@ use crate::messages::hexen2::{ChannelSound, Particles};
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
+use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
-use crate::physics::{Sound, dot};
 use crate::protocol::EntAlpha;
 use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
 use crate::settings::Setting;
 use crate::world::Tracer;
-use crate::{HALF, POINT, ZERO};
+use crate::{HALF, POINT};
+use qs_units::{Axis, Vec3};
 
 /// `setorigin`.
 const SETORIGIN: u32 = 2;
@@ -742,7 +742,7 @@ impl Builtins for SimBuiltins {
             POINTCONTENTS => {
                 let p = Vm::Builtin(context).parm_vector(PARM0);
                 let mut call = SimCall::new(context, self);
-                let contents = call.point_contents(p)?;
+                let contents = call.point_contents(Vec3::from(p))?;
                 call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
             }
             _ => self.mock.call(number, context),
@@ -927,7 +927,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// `SV_Move`, ignoring `pass`.
     pub(crate) fn trace(
         &self,
-        line: ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+        line: (Vec3, Vec3, Vec3, Vec3),
         kind: MoveKind,
         pass: usize,
     ) -> Result<Trace, RunError> {
@@ -940,9 +940,20 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         field(&self.context, n, name).map_or(0.0, Slot::as_f32)
     }
 
-    pub(crate) fn vector(&self, n: usize, name: &str) -> [f32; 3] {
+    /// A vector field: a position, a velocity, a direction or a size.
+    pub(crate) fn vector(&self, n: usize, name: &str) -> Vec3 {
+        Vec3::from(self.field_triple(n, name))
+    }
+
+    /// An angles field, pitch, yaw and roll: `angles`, `avelocity`, `punchangle` or `v_angle`.
+    pub(crate) fn angles(&self, n: usize, name: &str) -> [f32; 3] {
+        self.field_triple(n, name)
+    }
+
+    /// The three floats of a vector field, 0 for a field the progs does not have.
+    fn field_triple(&self, n: usize, name: &str) -> [f32; 3] {
         let Some(first) = field_slot(self.defs(), name) else {
-            return ZERO;
+            return Vec3::ZERO.get();
         };
         let edicts = self.context.machine_view().edicts();
         [0, 1, 2].map(|i| {
@@ -976,7 +987,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
     /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
-    pub(crate) fn point_contents(&self, p: [f32; 3]) -> Result<i32, RunError> {
+    pub(crate) fn point_contents(&self, p: Vec3) -> Result<i32, RunError> {
         let contents = match self.game() {
             Game::Quake | Game::Hexen2 => self.sim.collision.point_contents(p),
             Game::QuakeWorld => self.sim.collision.true_point_contents(p),
@@ -1035,7 +1046,17 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         );
     }
 
-    pub(crate) fn set_vector(&mut self, n: usize, name: &str, value: [f32; 3]) {
+    /// Sets a vector field: a position, a velocity, a direction or a size.
+    pub(crate) fn set_vector(&mut self, n: usize, name: &str, value: Vec3) {
+        self.set_field_triple(n, name, value.get());
+    }
+
+    /// Sets an angles field, pitch, yaw and roll.
+    pub(crate) fn set_angles(&mut self, n: usize, name: &str, value: [f32; 3]) {
+        self.set_field_triple(n, name, value);
+    }
+
+    fn set_field_triple(&mut self, n: usize, name: &str, value: [f32; 3]) {
         let Some(first) = field_slot(self.defs(), name) else {
             return;
         };
@@ -1141,11 +1162,12 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// `PF_traceline` (WORLD-8.4, BUILTIN-14.1, BUILTIN-14.2), with Hexen II's `hull` 0
     /// (H2-14.1).
     fn traceline(&mut self) -> Result<(), RunError> {
-        let v1 = self.context.parm_vector(PARM0);
-        let v2 = self.context.parm_vector(PARM1);
+        let v1 = Vec3::from(self.context.parm_vector(PARM0));
+        let v2 = Vec3::from(self.context.parm_vector(PARM1));
         let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM2)), self.game());
         let pass = self.context.parm_edict(PARM3)?;
-        let trace = self.hull_cleared(pass, |call| call.trace((v1, ZERO, ZERO, v2), kind, pass))?;
+        let trace =
+            self.hull_cleared(pass, |call| call.trace((v1, POINT, POINT, v2), kind, pass))?;
         self.set_trace_globals(&trace);
         Ok(())
     }
@@ -1154,7 +1176,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// traced with `forent`'s `hull` 0 (H2-14.1), into the trace globals.
     fn hexen2_tracearea(&mut self) -> Result<(), RunError> {
         let [v1, v2, mins, maxs] =
-            [PARM0, PARM1, PARM2, PARM3].map(|parm| self.context.parm_vector(parm));
+            [PARM0, PARM1, PARM2, PARM3].map(|parm| Vec3::from(self.context.parm_vector(parm)));
         let kind = MoveKind::from_int(float_to_int(self.context.parm_float(PARM4)), Game::Hexen2);
         let ent = self.context.parm_edict(PARM5)?;
         let trace = self.hull_cleared(ent, |call| call.trace((v1, mins, maxs, v2), kind, ent))?;
@@ -1259,12 +1281,12 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         };
         // H2-14.8: Hexen II shoots from its second argument.
         let shot = if hexen2 {
-            self.context.parm_vector(PARM1)
+            Vec3::from(self.context.parm_vector(PARM1))
         } else {
             self.vector(ent, "origin")
         };
         let mut start = shot;
-        start[2] += AIM_EYE;
+        start[Axis::Z] += AIM_EYE;
         let forward = self.global_vector("v_forward");
         // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
         // is above 0, `if (i>0 && i<MAX_CLIENTS)`, aims straight ahead.
@@ -1283,11 +1305,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
                 return self.set_return_vector(forward);
             }
         }
-        let end = [
-            start[0] + AIM_RANGE * forward[0],
-            start[1] + AIM_RANGE * forward[1],
-            start[2] + AIM_RANGE * forward[2],
-        ];
+        let end = start.scaled_add(AIM_RANGE, forward);
         // "try sending a trace straight"
         let teamplay = if hexen2 {
             float_to_int(self.setting(Setting::Teamplay)) != 0
@@ -1320,13 +1338,13 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
             let mins = self.vector(check, "mins");
             let maxs = self.vector(check, "maxs");
             // `origin[j] + 0.5*(mins[j] + maxs[j])`, in double (PHYS-9.7's rule).
-            let mut end = ZERO;
-            for (((e, o), lo), hi) in end.iter_mut().zip(origin).zip(mins).zip(maxs) {
-                *e = double_to_float(f64::from(o) + f64::from(HALF) * f64::from(lo + hi));
+            let mut end = Vec3::ZERO;
+            for axis in Axis::ALL {
+                let (o, lo, hi) = (origin[axis], mins[axis], maxs[axis]);
+                end[axis] = double_to_float(f64::from(o) + f64::from(HALF) * f64::from(lo + hi));
             }
-            let (dir, _) =
-                vector_normalize([end[0] - start[0], end[1] - start[1], end[2] - start[2]]);
-            let dist = dot(dir, forward);
+            let (dir, _) = (end - start).normalize();
+            let dist = dir.dot(forward);
             // "to far to turn"
             if dist < bestdist {
                 continue;
@@ -1344,41 +1362,41 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let mut to = self.vector(best, "origin");
         let from = if hexen2 {
             // "move the point to the middle of the victim model", in double.
-            let [_, _, top] = self.vector(best, "maxs");
-            to[2] = double_to_float(f64::from(to[2]) + f64::from(HALF) * f64::from(top));
+            let top = self.vector(best, "maxs").z();
+            to[Axis::Z] = double_to_float(f64::from(to.z()) + f64::from(HALF) * f64::from(top));
             shot
         } else {
             self.vector(ent, "origin")
         };
-        let dir = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let dist = dot(dir, forward);
-        let mut end = forward.map(|c| c * dist);
-        end[2] = dir[2];
-        let (end, _) = vector_normalize(end);
+        let dir = to - from;
+        let dist = dir.dot(forward);
+        let mut end = forward * dist;
+        end[Axis::Z] = dir.z();
+        let (end, _) = end.normalize();
         self.set_return_vector(end)
     }
 
     /// The system global vector `name`.
-    fn global_vector(&self, name: &str) -> [f32; 3] {
+    fn global_vector(&self, name: &str) -> Vec3 {
         let Some(first) = self
             .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
         else {
-            return ZERO;
+            return Vec3::ZERO;
         };
-        core::array::from_fn(|i| {
+        Vec3::from(core::array::from_fn(|i| {
             let slot = first.saturating_add(i32::try_from(i).unwrap_or(0));
             self.context
                 .machine_view()
                 .global(slot)
                 .map_or(0.0, Slot::as_f32)
-        })
+        }))
     }
 
     /// Returns the vector `value`.
-    fn set_return_vector(&mut self, value: [f32; 3]) -> Result<(), RunError> {
-        for (i, v) in (0..).zip(value) {
+    fn set_return_vector(&mut self, value: Vec3) -> Result<(), RunError> {
+        for (i, v) in (0..).zip(value.get()) {
             if self
                 .context
                 .machine()
@@ -1436,14 +1454,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     /// Edict `n`'s `origin + view_ofs`.
-    fn eye(&self, n: usize) -> [f32; 3] {
-        let origin = self.vector(n, "origin");
-        let view_ofs = self.vector(n, "view_ofs");
-        [
-            origin[0] + view_ofs[0],
-            origin[1] + view_ofs[1],
-            origin[2] + view_ofs[2],
-        ]
+    fn eye(&self, n: usize) -> Vec3 {
+        self.vector(n, "origin") + self.vector(n, "view_ofs")
     }
 
     /// Returns the entity value of edict `n`.
@@ -1460,13 +1472,13 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         Ok(())
     }
 
-    pub(crate) fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
+    pub(crate) fn set_global_vector(&mut self, name: &str, value: Vec3) {
         if let Some(first) = self
             .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
         {
-            for (i, v) in (0..).zip(value) {
+            for (i, v) in (0..).zip(value.get()) {
                 if self
                     .context
                     .machine()
@@ -1483,8 +1495,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     fn droptofloor(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
         let origin = self.vector(ent, "origin");
-        let [x, y, z] = origin;
-        let end = [x, y, z - DROP_DEPTH];
+        let end = origin.with_z(origin.z() - DROP_DEPTH);
         let line = (
             origin,
             self.vector(ent, "mins"),
@@ -1537,7 +1548,7 @@ impl Host for SimCall<'_, '_, '_> {
             flags: self.flags(n),
             owner: Some(self.entity(n, "owner")),
             touch: field(&self.context, n, "touch").map_or(0, Slot::as_i32),
-            angles: self.vector(n, "angles"),
+            angles: self.angles(n, "angles"),
             hull: self.float(n, "hull"),
             spawnflags: self.float(n, "spawnflags"),
         })
@@ -1548,7 +1559,7 @@ impl Host for SimCall<'_, '_, '_> {
         String::from_utf8_lossy(&self.string_text(value)).into_owned()
     }
 
-    fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3) {
         self.set_vector(n, "absmin", absmin);
         self.set_vector(n, "absmax", absmax);
     }

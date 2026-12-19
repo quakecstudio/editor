@@ -11,6 +11,7 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_vm::ErrorKind;
 use qs_bsp::BspFormat;
+use qs_units::Vec3;
 
 use super::{
     P, PLAYER_SIZE, Running, bsp_file, compile_hexen2, entity, ledge, ledge_over, plane, pool,
@@ -896,10 +897,14 @@ fn hexen2_lines_past_the_player_trace_as_a_point() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::Hexen2)).unwrap();
     let (from, to) = ([0.0, 0.0, -10.0], [200.0, 0.0, -10.0]);
     for hit in [
-        run.world.sight_line(&progs, from, to).unwrap(),
-        run.world.trace_line(&progs, from, to).unwrap(),
+        run.world
+            .sight_line(&progs, Vec3::from(from), Vec3::from(to))
+            .unwrap(),
+        run.world
+            .trace_line(&progs, Vec3::from(from), Vec3::from(to))
+            .unwrap(),
     ] {
-        let [x, _, _] = hit.point.unwrap();
+        let [x, _, _] = hit.point.unwrap().get();
         assert!((x - 100.0).abs() < 0.1, "{x}");
     }
     assert_eq!(run.world.float(P, "hull"), 2.0, "put back");

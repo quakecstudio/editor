@@ -10,6 +10,7 @@
 )]
 
 use qs_client::normalize_fast;
+use qs_units::Vec3;
 
 use super::{Glow, GlowAt, GlowKind, GlowSetting, GlowVertex, Glows};
 use crate::hexen2::Rotates;
@@ -23,13 +24,13 @@ const ALL: Glows = Glows {
 
 /// An eye at the origin looking along x, right along -y and up along z.
 const EYE: Eye = Eye {
-    origin: [0.0; 3],
-    forward: [1.0, 0.0, 0.0],
-    right: [0.0, -1.0, 0.0],
-    up: [0.0, 0.0, 1.0],
+    origin: Vec3::ZERO,
+    forward: Vec3::new(1.0, 0.0, 0.0),
+    right: Vec3::new(0.0, -1.0, 0.0),
+    up: Vec3::new(0.0, 0.0, 1.0),
 };
 
-fn at(origin: [f32; 3]) -> GlowAt {
+fn at(origin: Vec3) -> GlowAt {
     GlowAt {
         origin,
         yaw: 0.0,
@@ -86,12 +87,12 @@ fn a_models_name_gives_its_glow() {
 fn a_glow_is_a_fan_toward_the_eye() {
     let glow = Glow::of("models/fireball.mdl").unwrap();
     let origin = [512.0, 0.0, 0.0];
-    let out = drawn(glow, at(origin), ALL, &[]);
+    let out = drawn(glow, at(Vec3::from(origin)), ALL, &[]);
     assert_eq!(out.len(), 16 * 3);
-    let (toward, distance) = normalize_fast(origin);
+    let (toward, distance) = normalize_fast(Vec3::from(origin));
     let intensity = (1.0 - (1024.0 - distance) / 1024.0) * 256.0 / 255.0;
     let centre = out[0];
-    assert_eq!(centre.position, [origin[0] - toward[0] * 20.0, 0.0, 0.0]);
+    assert_eq!(centre.position, [origin[0] - toward.x() * 20.0, 0.0, 0.0]);
     assert_eq!(
         centre.color,
         [intensity, 0.25 * intensity, 0.25 * intensity]
@@ -113,14 +114,14 @@ fn a_glow_is_a_fan_toward_the_eye() {
         }
     }
     // Far off the intensity is 1; style 6's letter at (int)(time*10) % length flickers it.
-    let far = drawn(glow, at([4096.0, 0.0, 0.0]), ALL, &[]);
+    let far = drawn(glow, at(Vec3::new(4096.0, 0.0, 0.0)), ALL, &[]);
     assert_eq!(far[0].color[0], 256.0 / 255.0);
     let styles: [&[u8]; 7] = [b"", b"", b"", b"", b"", b"", b"am"];
-    let dark = drawn(glow, at([4096.0, 0.0, 0.0]), ALL, &styles);
+    let dark = drawn(glow, at(Vec3::new(4096.0, 0.0, 0.0)), ALL, &styles);
     assert_eq!(dark[0].color, [0.0; 3]);
     let lit = GlowAt {
         time: 0.1,
-        ..at([4096.0, 0.0, 0.0])
+        ..at(Vec3::new(4096.0, 0.0, 0.0))
     };
     assert_eq!(drawn(glow, lit, ALL, &styles)[0].color[0], 264.0 / 255.0);
 }
@@ -134,13 +135,13 @@ fn a_glow_is_drawn_by_its_setting_and_distance() {
         missiles: GlowSetting::Off,
         ..ALL
     };
-    assert!(drawn(missile, at([512.0, 0.0, 0.0]), off, &[]).is_empty());
-    assert!(drawn(missile, at([15.0, 0.0, 0.0]), ALL, &[]).is_empty());
-    assert!(!drawn(missile, at([30.0, 0.0, 0.0]), ALL, &[]).is_empty());
+    assert!(drawn(missile, at(Vec3::new(512.0, 0.0, 0.0)), off, &[]).is_empty());
+    assert!(drawn(missile, at(Vec3::new(15.0, 0.0, 0.0)), ALL, &[]).is_empty());
+    assert!(!drawn(missile, at(Vec3::new(30.0, 0.0, 0.0)), ALL, &[]).is_empty());
     // The distance is Q_sqrt's estimate, which at 20 is past the radius.
-    let (_, estimate) = normalize_fast([20.0, 0.0, 0.0]);
+    let (_, estimate) = normalize_fast(Vec3::new(20.0, 0.0, 0.0));
     assert!(estimate > 20.0);
-    assert!(!drawn(missile, at([20.0, 0.0, 0.0]), ALL, &[]).is_empty());
+    assert!(!drawn(missile, at(Vec3::new(20.0, 0.0, 0.0)), ALL, &[]).is_empty());
     let dark: &[u8] = b"a";
     let mut styles: [&[u8]; 12] = [b""; 12];
     for (name, style) in [
@@ -151,7 +152,7 @@ fn a_glow_is_drawn_by_its_setting_and_distance() {
         styles[style] = dark;
         let glow = Glow::of(name).unwrap();
         assert_eq!(
-            drawn(glow, at([4096.0, 0.0, 0.0]), ALL, &styles)[0].color,
+            drawn(glow, at(Vec3::new(4096.0, 0.0, 0.0)), ALL, &styles)[0].color,
             [0.0; 3]
         );
         styles[style] = b"";
@@ -174,12 +175,12 @@ fn a_glow_is_drawn_by_its_setting_and_distance() {
 fn a_glow_moves_with_its_flame() {
     let origin = [4096.0, 0.0, 0.0];
     let centre = |name: &str, at: GlowAt| drawn(Glow::of(name).unwrap(), at, ALL, &[])[0];
-    let plain = centre("models/i_bmana.mdl", self::at(origin)).position;
-    let torch = centre("models/flame.mdl", self::at(origin)).position;
+    let plain = centre("models/i_bmana.mdl", self::at(Vec3::from(origin))).position;
+    let torch = centre("models/flame.mdl", self::at(Vec3::from(origin))).position;
     assert_eq!(torch, [plain[0], plain[1], plain[2] + 8.0]);
     let egypt = GlowAt {
         yaw: 90.0,
-        ..self::at(origin)
+        ..self::at(Vec3::from(origin))
     };
     let egypt = centre("models/eflmtrch.mdl", egypt).position;
     assert!((egypt[0] - plain[0]).abs() < 1e-3);
@@ -187,7 +188,7 @@ fn a_glow_moves_with_its_flame() {
     let float = GlowAt {
         rotates: Rotates::Yes,
         time: 0.5,
-        ..self::at(origin)
+        ..self::at(Vec3::from(origin))
     };
     let lift = ((4096.0_f64 + 1.5).sin() * 5.5) as f32;
     assert_eq!(centre("models/i_bmana.mdl", float).position[2], lift);

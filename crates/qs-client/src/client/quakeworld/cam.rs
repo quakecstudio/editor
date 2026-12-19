@@ -9,10 +9,12 @@
 //! or from the player's own eyes under `cl_chasecam`; its jump button moves to the next player,
 //! and `cl_hightrack` follows the one with the most frags.
 
-use qc_builtins::math::{makevectors, vectoangles, vector_normalize, vlen};
+use qc_builtins::math::vectoangles;
 use qc_vm::convert::float_to_int;
+use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::{CLC_TMOVE, MAX_CLIENTS};
 use qs_sim::quakeworld_client::{CollisionError, MoveCmd, PlayerMove, Trace};
+use qs_units::Vec3;
 
 use super::predict::WORLD_MODEL;
 use super::{Event, PlayerState, QuakeWorld, Role, Stage};
@@ -84,7 +86,7 @@ pub(super) enum Moves {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Cam {
     /// `desired_position`, "where the camera wants to be".
-    desired_position: [f32; AXES],
+    desired_position: Vec3,
     locked: Lock,
     /// `oldbuttons`, the buttons held last command.
     oldbuttons: u8,
@@ -126,22 +128,21 @@ impl Cam {
         sight: Sight,
     ) -> Result<bool, CollisionError> {
         let [_, yaw, roll] = player.viewangles;
-        let (forward, right, up) = makevectors([0.0, yaw, roll]);
-        let zero = [0.0; AXES];
+        let (forward, right, up) = angle_vectors([0.0, yaw, roll]);
         let directions = [
-            sum(sum(forward, up), right),
-            difference(sum(forward, up), right),
-            sum(forward, right),
-            difference(forward, right),
-            sum(forward, up),
-            difference(forward, up),
-            difference(sum(up, right), forward),
-            difference(difference(up, right), forward),
+            forward + up + right,
+            forward + up - right,
+            forward + right,
+            forward - right,
+            forward + up,
+            forward - up,
+            up + right - forward,
+            up - right - forward,
             // "invert"
-            difference(zero, forward),
+            Vec3::ZERO - forward,
             forward,
             // "invert"
-            difference(zero, right),
+            Vec3::ZERO - right,
             right,
         ];
         let mut max = FLYBY_MAX;
@@ -170,7 +171,7 @@ struct Tracer<'a>(PlayerMove<'a>);
 
 impl Tracer<'_> {
     /// `Cam_DoTrace (start, end)`.
-    fn trace(&self, start: [f32; AXES], end: [f32; AXES]) -> Result<Trace, CollisionError> {
+    fn trace(&self, start: Vec3, end: Vec3) -> Result<Trace, CollisionError> {
         self.0.player_trace(start, end)
     }
 
@@ -181,26 +182,23 @@ impl Tracer<'_> {
     fn try_flyby(
         &self,
         (me, player): (&PlayerState, &PlayerState),
-        direction: [f32; AXES],
+        direction: Vec3,
         sight: Sight,
-    ) -> Result<(f32, [f32; AXES]), CollisionError> {
-        let (vec, _) = vector_normalize(direction);
-        let end = core::array::from_fn(|i| {
-            player.origin.get(i).copied().unwrap_or(0.0)
-                + FLYBY_REACH * vec.get(i).copied().unwrap_or(0.0)
-        });
+    ) -> Result<(f32, Vec3), CollisionError> {
+        let (vec, _) = direction.normalize();
+        let end = player.origin.scaled_add(FLYBY_REACH, vec);
         // "fake a player move"
         let trace = self.trace(player.origin, end)?;
         if trace.inwater {
             return Ok((NO_FLYBY, vec));
         }
         let place = trace.endpos;
-        let mut len = vlen(difference(place, player.origin));
+        let mut len = (place - player.origin).length();
         if len < FLYBY_RANGE.0 || len > FLYBY_RANGE.1 {
             return Ok((NO_FLYBY, place));
         }
         if sight == Sight::Checked {
-            len = vlen(difference(place, me.origin));
+            len = (place - me.origin).length();
             let trace = self.trace(me.origin, place)?;
             #[expect(
                 clippy::float_cmp,
@@ -215,7 +213,7 @@ impl Tracer<'_> {
 
     /// `Cam_IsVisible` (QW-19.4): whether a player move from `player` reaches `place` whole,
     /// not through liquid, and `place` is 16 units or more from it.
-    fn is_visible(&self, player: &PlayerState, place: [f32; AXES]) -> Result<bool, CollisionError> {
+    fn is_visible(&self, player: &PlayerState, place: Vec3) -> Result<bool, CollisionError> {
         let trace = self.trace(player.origin, place)?;
         #[expect(
             clippy::float_cmp,
@@ -225,18 +223,8 @@ impl Tracer<'_> {
             return Ok(false);
         }
         // "check distance, don't let the player get too far away or too close"
-        Ok(vlen(difference(player.origin, place)) >= CLOSE_ENOUGH)
+        Ok((player.origin - place).length() >= CLOSE_ENOUGH)
     }
-}
-
-/// `VectorAdd (a, b, ...)`.
-fn sum(a: [f32; AXES], b: [f32; AXES]) -> [f32; AXES] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-/// `VectorSubtract (a, b, ...)`.
-fn difference(a: [f32; AXES], b: [f32; AXES]) -> [f32; AXES] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 impl QuakeWorld {
@@ -296,9 +284,9 @@ impl QuakeWorld {
 
     /// `clc_tmove` and `place`'s coordinates on the reliable message, `MSG_WriteCoord`'s short
     /// `(int)(f*8)`.
-    fn write_tmove(&mut self, place: [f32; AXES]) {
+    fn write_tmove(&mut self, place: Vec3) {
         let mut msg = vec![CLC_TMOVE];
-        for coord in place {
+        for coord in place.get() {
             let [low, high, ..] = float_to_int(coord * COORD_SCALE).to_le_bytes();
             msg.extend([low, high]);
         }
@@ -377,18 +365,18 @@ impl QuakeWorld {
         let mut moved = me;
         if self.settings.chasecam == 0.0 {
             // "Ok, move to our desired position and set our angles to view the player"
-            if vlen(difference(cam.desired_position, me.origin)) > CLOSE_ENOUGH {
+            if (cam.desired_position - me.origin).length() > CLOSE_ENOUGH {
                 self.write_tmove(cam.desired_position);
             }
             // "move there locally immediately"
             moved.origin = cam.desired_position;
-            let [pitch, yaw, roll] = vectoangles(difference(player.origin, cam.desired_position));
+            let [pitch, yaw, roll] = vectoangles((player.origin - cam.desired_position).get());
             *viewangles = [-pitch, yaw, roll];
         } else {
             *viewangles = player.viewangles;
             self.cam.desired_position = player.origin;
             // `memcmp`: the bits of each coordinate.
-            if player.origin.map(f32::to_bits) != me.origin.map(f32::to_bits) {
+            if player.origin.get().map(f32::to_bits) != me.origin.get().map(f32::to_bits) {
                 self.write_tmove(player.origin);
                 // "move there locally immediately"
                 moved.origin = player.origin;

@@ -9,6 +9,7 @@
 )]
 
 use qs_client::DrawLooks;
+use qs_units::Vec3;
 
 use super::{Looks, Rotates, Stretch, Turn, narrow};
 use crate::mesh::Palette;
@@ -37,7 +38,7 @@ fn doubled(drawflags: i32) -> Looks {
     })
 }
 
-const STILL: ([f32; 3], f32) = ([0.0; 3], 0.0);
+const STILL: (Vec3, f32) = (Vec3::ZERO, 0.0);
 
 // spec H2-22.1: an EF_ROTATE model's light is "60 + 34 + sin(origin[0] + origin[1] +
 // cl.time*3.8) * 34", whatever its model light style.
@@ -48,7 +49,7 @@ fn a_rotating_model_swings_its_light() {
         abslight: 5,
         ..DrawLooks::default()
     });
-    let light = looks.light(Rotates::Yes, ([1.0, 2.0, 0.0], 0.5), |_| 0);
+    let light = looks.light(Rotates::Yes, (Vec3::new(1.0, 2.0, 0.0), 0.5), |_| 0);
     let expected = narrow(94.0 + (3.0_f64 + 0.5 * 3.8).sin() * 34.0);
     assert_eq!(light, Some(expected));
 }
@@ -146,7 +147,8 @@ fn an_unknown_type_or_origin_keeps_the_model() {
 // spec H2-22.3: an EF_ROTATE model floats "sin(origin[0] + origin[1] + cl.time*3) * 5.5".
 #[test]
 fn a_rotating_model_floats() {
-    let stretch = looks(DrawLooks::default()).stretch(Rotates::Yes, ([1.0, 2.0, 9.0], 0.5));
+    let stretch =
+        looks(DrawLooks::default()).stretch(Rotates::Yes, (Vec3::new(1.0, 2.0, 9.0), 0.5));
     assert_eq!(stretch.lift, narrow((3.0_f64 + 1.5).sin() * 5.5));
     assert_eq!(stretch.factor, [1.0; 3]);
 }
@@ -164,16 +166,19 @@ fn a_stretch_moves_a_vertex_as_tmatrix_does() {
     let origin = [-8.0, 2.0, 10.0];
     // Vertex 10 of each axis: 10 * scale + origin.
     let position = [-3.0, 12.0, 30.0];
-    let moved = stretch.apply(position, scale, origin);
+    let moved = stretch.apply(Vec3::from(position), Vec3::from(scale), Vec3::from(origin));
     assert_eq!(
         moved,
-        [
+        Vec3::new(
             10.0 * 0.5 * 2.0 - 8.0 - 0.5 * 4.0,
             12.0,
             60.0 + 10.0 - 2.0 + 0.5
-        ]
+        )
     );
-    assert_eq!(Stretch::NONE.apply(position, scale, origin), position);
+    assert_eq!(
+        Stretch::NONE.apply(Vec3::from(position), Vec3::from(scale), Vec3::from(origin)),
+        Vec3::from(position)
+    );
 }
 
 // spec H2-22.4: DRF_TRANSLUCENT draws at r_wateralpha; any other entity at 1.
@@ -231,11 +236,20 @@ fn a_brush_entitys_looks_give_its_light_and_alpha() {
 #[test]
 fn hexen2_rolls_the_other_way() {
     let up = [0.0, 0.0, 1.0];
-    let rolled = |turn: Turn| turn.place([0.0; 3], [0.0, 0.0, 90.0], up).map(f32::round);
-    assert_eq!(rolled(Turn::Quake), [0.0, -1.0, 0.0]);
-    assert_eq!(rolled(Turn::Hexen2), [0.0, 1.0, 0.0]);
+    let rolled = |turn: Turn| {
+        turn.place(Vec3::ZERO, [0.0, 0.0, 90.0], Vec3::from(up))
+            .map(f32::round)
+    };
+    assert_eq!(rolled(Turn::Quake), Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(rolled(Turn::Hexen2), Vec3::new(0.0, 1.0, 0.0));
     let forward = [1.0, 0.0, 0.0];
-    let turned = |turn: Turn| turn.place([1.0, 2.0, 3.0], [30.0, 45.0, 0.0], forward);
+    let turned = |turn: Turn| {
+        turn.place(
+            Vec3::new(1.0, 2.0, 3.0),
+            [30.0, 45.0, 0.0],
+            Vec3::from(forward),
+        )
+    };
     assert_eq!(turned(Turn::Quake), turned(Turn::Hexen2));
 }
 
@@ -243,16 +257,16 @@ fn hexen2_rolls_the_other_way() {
 // taken round once; an eye straight above is pitch 90, straight below 270, yaw 0
 #[test]
 fn a_model_facing_the_view_turns_toward_the_eye() {
-    let facing = |eye| Turn::facing(eye, [0.0; 3]);
+    let facing = |eye| Turn::facing(eye, Vec3::ZERO);
     assert_eq!(
-        facing([0.0, 0.0, 5.0]),
+        facing(Vec3::new(0.0, 0.0, 5.0)),
         Turn::FacingView {
             pitch: 90.0,
             yaw: 0.0
         }
     );
     assert_eq!(
-        facing([0.0, 0.0, -5.0]),
+        facing(Vec3::new(0.0, 0.0, -5.0)),
         Turn::FacingView {
             pitch: 270.0,
             yaw: 0.0
@@ -260,7 +274,7 @@ fn a_model_facing_the_view_turns_toward_the_eye() {
     );
     // Behind, right and below: atan2 gives -135 degrees, and -31.01 truncates to -31.
     assert_eq!(
-        facing([-1.0, -1.0, -0.85]),
+        facing(Vec3::new(-1.0, -1.0, -0.85)),
         Turn::FacingView {
             pitch: 329.0,
             yaw: 225.0
@@ -268,7 +282,7 @@ fn a_model_facing_the_view_turns_toward_the_eye() {
     );
     // 26.56 degrees truncates to 26.
     assert_eq!(
-        facing([2.0, 1.0, 0.0]),
+        facing(Vec3::new(2.0, 1.0, 0.0)),
         Turn::FacingView {
             pitch: 0.0,
             yaw: 26.0
@@ -286,11 +300,14 @@ fn a_facing_model_pitches_after_it_turns() {
     };
     // x turned by the yaw to y, which the pitch about y leaves; Quake's order would pitch x
     // up to z first.
-    let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
-    assert_eq!(moved.map(f32::round), [0.0, 1.0, 0.0]);
+    let moved = turn.place(Vec3::ZERO, [0.0, 0.0, 0.0], Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(moved.map(f32::round), Vec3::new(0.0, 1.0, 0.0));
     // y turned by the yaw to -x, which "-angles[0]" about y, -90 degrees, takes to -z.
-    let moved = turn.place([0.0; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    assert_eq!(moved.map(f32::round).map(|c| c + 0.0), [0.0, 0.0, -1.0]);
+    let moved = turn.place(Vec3::ZERO, [0.0, 0.0, 0.0], Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(
+        moved.map(f32::round).map(|c| c + 0.0),
+        Vec3::new(0.0, 0.0, -1.0)
+    );
 }
 
 // spec H2-22.7: Hexen II draws its own models, Quake and QuakeWorld Quake's

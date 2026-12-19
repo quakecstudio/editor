@@ -49,6 +49,7 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use qs_agent::{Message, Model, ModelError, Reply, ToolCall, ToolSpec};
 use qs_models::{ProviderConfig, ProviderKind};
 use qs_render::{Camera, Degrees, Offscreen};
+use qs_units::Vec3;
 use qs_workbench::engine::ENGINE_SCREENSHOT;
 use qs_workbench::{BREAKPOINT, PLAY, PlayState, STEP_BY, STOP, WATCH};
 use quakec_studio::App;
@@ -215,11 +216,11 @@ impl Orbit {
         let angle = self.from + self.step * frame as f32;
         let radians = angle.to_radians();
         let [x, y, z] = self.centre;
-        let origin = [
+        let origin = Vec3::new(
             x + self.radius * radians.cos(),
             y + self.radius * radians.sin(),
             z + self.height,
-        ];
+        );
         let mut camera = Camera::new(origin, Degrees::new(angle + 180.0));
         camera.pitch = Degrees::new(self.pitch);
         camera
@@ -1091,7 +1092,7 @@ impl<'a> Shoot<'a> {
                     Some(&[x, y, z, yaw, pitch]) => ([x, y, z], yaw, pitch),
                     _ => (*origin, *yaw, *pitch),
                 };
-                let mut camera = Camera::new(origin, Degrees::new(yaw));
+                let mut camera = Camera::new(Vec3::from(origin), Degrees::new(yaw));
                 camera.pitch = Degrees::new(pitch);
                 self.app()?.shell_mut().set_map_camera(camera);
             }

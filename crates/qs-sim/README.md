@@ -5,7 +5,10 @@ entities spawned through the game's progs on our QuakeC VM, and server frames ru
 server runs them. Collision, monster movement, physics and the player all follow the engine.
 
 - **Layer:** L4 bridges. It depends on `qc-builtins`, `qc-edict` and `qc-vm` (L1),
-  and `qc-progs`, `qc-types`, `qs-bsp` and `qs-mdl` (L0). Its tests also compile QuakeC with
+  and `qc-progs`, `qc-types`, `qs-bsp`, `qs-mdl` and `qs-units` (L0).
+- **Vectors:** positions, velocities, normals and sizes are `qs_units::Vec3`, and their maths
+  is its methods. A vector is a `[f32; 3]` only where it meets a format, a wire message or the
+  VM's globals and fields. Angles stay `[f32; 3]`. Its tests also compile QuakeC with
   `qc-sema` and `qc-codegen`; its examples use `qs-vfs` and `clap`.
 - **Spec sections:** WORLD-1 to WORLD-8 of [`world.md`](../../docs/spec/engine/world.md),
   MOVE-1 to MOVE-5 of [`move.md`](../../docs/spec/engine/move.md), PHYS-1 to PHYS-13 of

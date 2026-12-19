@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_units::{Axis, Vec3};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::client::UserCmd;
@@ -182,7 +183,7 @@ impl SimCall<'_, '_, '_> {
         let player = id.edict();
         let fixed = self.float(player, "fixangle") != 0.0;
         if !fixed {
-            self.set_vector(player, "v_angle", cmd.angles);
+            self.set_angles(player, "v_angle", cmd.angles);
         }
         self.set_float(player, "button0", f32::from(cmd.buttons & 1));
         self.set_float(player, "button2", f32::from((cmd.buttons & 2) >> 1));
@@ -191,14 +192,14 @@ impl SimCall<'_, '_, '_> {
         }
         // "show 1/3 the pitch angle and all the roll angle"
         if self.float(player, "health") > 0.0 {
-            let mut angles = self.vector(player, "angles");
+            let mut angles = self.angles(player, "angles");
             if !fixed {
-                let v_angle = self.vector(player, "v_angle");
+                let v_angle = self.angles(player, "v_angle");
                 angles[0] = -v_angle[0] / PITCH_SHARE;
                 angles[1] = v_angle[1];
             }
             angles[2] = self.calc_roll(angles, self.vector(player, "velocity")) * ROLL_SCALE;
-            self.set_vector(player, "angles", angles);
+            self.set_angles(player, "angles", angles);
         }
         let frametime = (f64::from(cmd.msec) * MSEC).min(MAX_FRAMETIME);
         if role == Role::Player {
@@ -237,16 +238,9 @@ impl SimCall<'_, '_, '_> {
             .ok_or_else(|| self.error(CollisionError::PushWithoutBsp))?;
         let mut pm = PlayerMove::new(collision, world, &self.sim.quakeworld.pmove);
         let (origin, mins) = (self.vector(player, "origin"), self.vector(player, "mins"));
-        for ((o, m), (at, p)) in pm
-            .origin
-            .iter_mut()
-            .zip(mins)
-            .zip(origin.into_iter().zip(PLAYER_MINS))
-        {
-            *o = at + (m - p);
-        }
+        pm.origin = origin + (mins - PLAYER_MINS);
         pm.velocity = self.vector(player, "velocity");
-        pm.angles = self.vector(player, "v_angle");
+        pm.angles = self.angles(player, "v_angle");
         pm.role = role;
         pm.waterjumptime = self.float(player, "teleport_time");
         pm.cmd = cmd;
@@ -295,7 +289,7 @@ impl SimCall<'_, '_, '_> {
         &self,
         node: usize,
         player: usize,
-        (mins, maxs): ([f32; 3], [f32; 3]),
+        (mins, maxs): (Vec3, Vec3),
         physents: &mut Vec<PhysEnt>,
     ) -> Result<(), CollisionError> {
         let area = self.sim.collision.area();
@@ -311,12 +305,9 @@ impl SimCall<'_, '_, '_> {
             {
                 continue;
             }
-            let apart = body
-                .absmin
+            let apart = Axis::ALL
                 .iter()
-                .zip(body.absmax)
-                .zip(mins.iter().zip(maxs))
-                .any(|((&low, high), (&min, max))| low > max || high < min);
+                .any(|&axis| body.absmin[axis] > maxs[axis] || body.absmax[axis] < mins[axis]);
             if apart {
                 continue;
             }
@@ -342,10 +333,10 @@ impl SimCall<'_, '_, '_> {
         }
         // "recurse down both sides"
         if let Some((axis, dist, [front, back])) = area.split(node) {
-            if maxs.get(axis).is_some_and(|&m| m > dist) {
+            if maxs.get().get(axis).is_some_and(|&m| m > dist) {
                 self.add_links_to_pmove(front, player, (mins, maxs), physents)?;
             }
-            if mins.get(axis).is_some_and(|&m| m < dist) {
+            if mins.get().get(axis).is_some_and(|&m| m < dist) {
                 self.add_links_to_pmove(back, player, (mins, maxs), physents)?;
             }
         }
@@ -386,13 +377,9 @@ impl SimCall<'_, '_, '_> {
             self.set_float(player, "flags", int_to_float(flags & !FL_ONGROUND));
         }
         let mins = self.vector(player, "mins");
-        let mut origin = moved.origin;
-        for ((o, m), p) in origin.iter_mut().zip(mins).zip(PLAYER_MINS) {
-            *o -= m - p;
-        }
-        self.set_vector(player, "origin", origin);
+        self.set_vector(player, "origin", moved.origin - (mins - PLAYER_MINS));
         self.set_vector(player, "velocity", moved.velocity);
-        self.set_vector(player, "v_angle", moved.angles);
+        self.set_angles(player, "v_angle", moved.angles);
         if role == Role::Spectator {
             return Ok(());
         }
@@ -436,8 +423,8 @@ impl SimCall<'_, '_, '_> {
 
 /// What a player's move left, read back onto its edict and client.
 struct Moved {
-    origin: [f32; 3],
-    velocity: [f32; 3],
+    origin: Vec3,
+    velocity: Vec3,
     angles: [f32; 3],
     oldbuttons: u8,
     waterjumptime: f32,

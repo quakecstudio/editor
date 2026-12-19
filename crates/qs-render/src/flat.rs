@@ -11,6 +11,7 @@ use crate::mesh::{
     Batch, Image, Lightmaps, MapMesh, ModelIndex, Placement, Surface, TextureIndex, Vertex, u32_of,
 };
 use crate::{CHANNEL_MAX, RGBA_BYTES};
+use qs_units::Vec3;
 
 /// How brightly a face is drawn, as a share of full light out of [`Shade::FULL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,7 +40,7 @@ impl Shade {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlatFace {
     /// Each corner and its texture coordinates.
-    pub corners: Vec<([f32; 3], [f32; 2])>,
+    pub corners: Vec<(Vec3, [f32; 2])>,
     /// The texture, an index into the textures the mesh is made with.
     pub texture: TextureIndex,
     /// How brightly it is drawn.
@@ -81,15 +82,15 @@ impl MapMesh {
                 rgba: lightmap,
             },
             lightmaps: Lightmaps::new(look),
-            mins: [0.0, 0.0, 0.0],
-            maxs: [0.0, 0.0, 0.0],
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
             models: vec![Placement::WORLD],
             look,
             surfaces: look.surfaces(),
             lightdata: Vec::new(),
             textures,
         };
-        let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+        let mut bounds: Option<(Vec3, Vec3)> = None;
         let span = f32_of(width);
         for texture in (0..mesh.textures.len()).map(TextureIndex::new) {
             let first = u32_of(mesh.indices.len());
@@ -100,16 +101,13 @@ impl MapMesh {
                 let column = shades.binary_search(&face.shade).unwrap_or_default();
                 let light = [(f32_of(column) + TEXEL_CENTRE) / span, TEXEL_CENTRE];
                 let base = u32_of(mesh.vertices.len());
-                for &(position, texture) in &face.corners {
+                for &(point, texture) in &face.corners {
                     bounds = Some(match bounds {
-                        None => (position, position),
-                        Some((low, high)) => (
-                            widened(low, position, f32::min),
-                            widened(high, position, f32::max),
-                        ),
+                        None => (point, point),
+                        Some((low, high)) => (low.min(point), high.max(point)),
                     });
                     mesh.vertices.push(Vertex {
-                        position,
+                        position: point.get(),
                         texture,
                         light,
                     });
@@ -136,12 +134,6 @@ impl MapMesh {
         (mesh.mins, mesh.maxs) = bounds.unwrap_or_default();
         mesh
     }
-}
-
-/// `bound` taken each axis with `point` by `pick`, the smaller or the larger.
-fn widened(bound: [f32; 3], point: [f32; 3], pick: fn(f32, f32) -> f32) -> [f32; 3] {
-    let ([bx, by, bz], [px, py, pz]) = (bound, point);
-    [pick(bx, px), pick(by, py), pick(bz, pz)]
 }
 
 /// The corners of the smallest face drawn, a triangle.

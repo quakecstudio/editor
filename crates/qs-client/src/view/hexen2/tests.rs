@@ -5,7 +5,7 @@
     reason = "test code: the numbers are the spec's, exact in binary"
 )]
 
-use qc_builtins::math::vector_normalize;
+use qs_units::{Axis, Vec3};
 
 use super::super::{
     Body, CSHIFT_BONUS, CSHIFT_DAMAGE, CSHIFT_POWERUP, CrossPixmap, Crosshair, CrosshairSettings,
@@ -24,10 +24,10 @@ fn still(game: ViewGame) -> ViewInput {
         time: 1.0,
         frametime: FRAMETIME,
         steptime: FRAMETIME,
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         entity_angles: [0.0; 3],
         viewangles: [0.0; 3],
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         viewheight: VIEWHEIGHT,
         punchangle: [0.0; 3],
         onground: Footing::OnGround,
@@ -166,17 +166,17 @@ fn a_camera_of_anything_but_none_is_remote() {
 fn no_bob_while_flying() {
     let settings = ViewSettings::default();
     let running = |motion| ViewInput {
-        velocity: [300.0, 0.0, 0.0],
+        velocity: Vec3::new(300.0, 0.0, 0.0),
         time: 0.2,
         ..still(hexen2(motion))
     };
     let flying = ViewState::default().render(&running(Motion::Flying), &settings);
-    assert_eq!(flying.origin[2], VIEWHEIGHT + 1.0 + 1.0 / 32.0);
-    assert_eq!(flying.weapon.origin[2], VIEWHEIGHT + 1.0 + 2.0);
+    assert_eq!(flying.origin.z(), VIEWHEIGHT + 1.0 + 1.0 / 32.0);
+    assert_eq!(flying.weapon.origin.z(), VIEWHEIGHT + 1.0 + 2.0);
     let walking = ViewState::default().render(&running(Motion::Other), &settings);
-    let bob = settings.calc_bob(0.2, [300.0, 0.0, 0.0]);
+    let bob = settings.calc_bob(0.2, Vec3::new(300.0, 0.0, 0.0));
     assert_ne!(bob, 1.0);
-    assert_eq!(walking.origin[2], VIEWHEIGHT + bob + 1.0 / 32.0);
+    assert_eq!(walking.origin.z(), VIEWHEIGHT + bob + 1.0 / 32.0);
 }
 
 // spec H2-25.6: the intermission's eye is at the view height; Quake's is at the entity
@@ -192,7 +192,7 @@ fn the_intermission_eye_is_at_the_view_height() {
                 },
                 &settings,
             )
-            .origin[2]
+            .origin[Axis::Z]
     };
     assert_eq!(at(hexen2(Motion::Other)), VIEWHEIGHT);
     assert_eq!(at(ViewGame::Quake), 0.0);
@@ -212,7 +212,7 @@ fn the_eye_bounds_and_the_weapon_lift() {
                 },
                 &settings,
             )
-            .origin[2]
+            .origin[Axis::Z]
     };
     assert_eq!(eye(hexen2(Motion::Other), 100.0), 86.0);
     assert_eq!(eye(hexen2(Motion::Other), -10.0), 0.0);
@@ -225,7 +225,7 @@ fn the_eye_bounds_and_the_weapon_lift() {
         ViewState::default()
             .render(&still(hexen2(Motion::Other)), &sized)
             .weapon
-            .origin[2]
+            .origin[Axis::Z]
             - VIEWHEIGHT
     };
     assert_eq!(lift(120.0), 1.0, "past 110");
@@ -309,8 +309,8 @@ fn damage_normalizes_fast() {
     let hit = Hit {
         armor: 0,
         blood: 0,
-        from: [3.0, 4.0, 0.0],
-        origin: [0.0; 3],
+        from: Vec3::new(3.0, 4.0, 0.0),
+        origin: Vec3::ZERO,
         angles: [0.0; 3],
     };
     let kick = |dialect| {
@@ -319,8 +319,8 @@ fn damage_normalizes_fast() {
         assert_eq!(view.shifts[CSHIFT_DAMAGE].percent, 30);
         view.dmg_pitch
     };
-    let fast = normalize_fast([3.0, 4.0, 0.0]).0[0];
-    let exact = vector_normalize([3.0, 4.0, 0.0]).0[0];
+    let fast = normalize_fast(Vec3::new(3.0, 4.0, 0.0)).0[Axis::X];
+    let exact = Vec3::new(3.0, 4.0, 0.0).normalize().0[Axis::X];
     assert_ne!(fast, exact);
     assert_eq!(kick(Dialect::Hexen2), 10.0 * fast * settings.kickpitch);
     assert_eq!(kick(Dialect::Quake), 10.0 * exact * settings.kickpitch);

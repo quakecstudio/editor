@@ -7,6 +7,7 @@
 )]
 
 use super::*;
+use crate::Vec3;
 use crate::extended::shade::StyleAtPoint;
 
 /// A light of one style, `flat` taken whole and `sides` on the cube.
@@ -22,11 +23,15 @@ fn grid(size: [i32; AXES], open: impl Fn([i32; AXES]) -> bool) -> Grid {
     for z in 0..size[2] {
         for y in 0..size[1] {
             for x in 0..size[0] {
-                samples.push(open([x, y, z]).then(|| light(0, [10.0; 3], [[0.0; 3]; 6])));
+                samples.push(open([x, y, z]).then(|| light(0, Vec3::splat(10.0), [Vec3::ZERO; 6])));
             }
         }
     }
-    Grid::new([32.0; 3], ([-16.0, 0.0, 8.0], size), samples)
+    Grid::new(
+        Vec3::splat(32.0),
+        (Vec3::new(-16.0, 0.0, 8.0), size),
+        samples,
+    )
 }
 
 // spec LIGHT-21.3: octant i of a block takes, on x, y and z for bits 4, 2 and 1, the part past
@@ -100,9 +105,9 @@ fn the_octree_is_at_most_five_deep() {
 // (INT_MIN for NaN or past int's range), and held to 0 to 255.
 #[test]
 fn a_channel_is_rounded_and_held_to_a_byte() {
-    assert_eq!(Grid::bytes([254.5, 300.0, -3.0]), [255, 255, 0]);
-    assert_eq!(Grid::bytes([1.49, f32::NAN, 3.0e9]), [1, 0, 0]);
-    assert_eq!(Grid::bytes([0.5, -0.4, 2.5]), [1, 0, 3]);
+    assert_eq!(Grid::bytes(Vec3::new(254.5, 300.0, -3.0)), [255, 255, 0]);
+    assert_eq!(Grid::bytes(Vec3::new(1.49, f32::NAN, 3.0e9)), [1, 0, 0]);
+    assert_eq!(Grid::bytes(Vec3::new(0.5, -0.4, 2.5)), [1, 0, 3]);
 }
 
 // spec LIGHT-21.3: LIGHTGRID_OCTREE's sample is 255 in solid, else its count of styles, then
@@ -110,10 +115,10 @@ fn a_channel_is_rounded_and_held_to_a_byte() {
 // cube that is not black and only those sides' light.
 #[test]
 fn samples_are_written_as_the_lumps_hold_them() {
-    let mut sides = [[0.0; 3]; 6];
-    sides[0] = [4.0; 3];
-    sides[5] = [5.0, 0.0, 0.0];
-    let lit = light(258, [1.0, 2.0, 3.0], sides);
+    let mut sides = [Vec3::ZERO; 6];
+    sides[0] = Vec3::splat(4.0);
+    sides[5] = Vec3::new(5.0, 0.0, 0.0);
+    let lit = light(258, Vec3::new(1.0, 2.0, 3.0), sides);
     let mut body = Vec::new();
     Grid::flat_sample(&mut body, None);
     Grid::flat_sample(&mut body, Some(&lit));
@@ -200,8 +205,12 @@ fn the_debug_portals_draw_each_leaf() {
 // at the first point plus its place times the spacing.
 #[test]
 fn a_points_place_is_z_then_y_then_x() {
-    let point = GridPoint::new(11).in_world([-16.0, 0.0, 8.0], [3, 2, 2], [32.0, 16.0, 8.0]);
-    assert_eq!(point, [48.0, 16.0, 16.0]);
+    let point = GridPoint::new(11).in_world(
+        Vec3::new(-16.0, 0.0, 8.0),
+        [3, 2, 2],
+        Vec3::new(32.0, 16.0, 8.0),
+    );
+    assert_eq!(point, Vec3::new(48.0, 16.0, 16.0));
 }
 
 // spec LIGHT-21.1: a count of points converted from a float past int's range or NaN is

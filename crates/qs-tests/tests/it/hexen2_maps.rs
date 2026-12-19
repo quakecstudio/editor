@@ -15,6 +15,7 @@ use qs_map_bsp::{Compiler, Dialect, Hexen2Hulls};
 use qs_map_light::{Light, Sampling};
 use qs_map_vis::{Mode, Vis};
 use qs_sim::collision::HullSet;
+use qs_units::Vec3;
 
 /// `CONTENTS_SOLID` (BSP-10.2).
 const SOLID: i32 = -2;
@@ -122,7 +123,7 @@ fn a_map_compiled_for_hexen2_has_its_hulls() {
         let (lo, pillar) = (-ROOM, PILLAR);
         for (number, maxs) in sizes {
             let hull = hulls.hull(number, &heads);
-            let contents = |p: [f32; 3]| hull.point_contents(heads[number], p).unwrap();
+            let contents = |p: [f32; 3]| hull.point_contents(heads[number], Vec3::from(p)).unwrap();
             for gap in [
                 4.0, 10.0, 14.0, 18.0, 22.0, 26.0, 30.0, 36.0, 38.0, 44.0, 46.0, 52.0, 54.0,
             ] {

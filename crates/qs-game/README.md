@@ -8,7 +8,7 @@ view.
 
 - **Layer:** L7 UI. It draws with `qs-render` and `eframe` (L7) over `qs-sim`, `qs-client`,
   `qs-sound` and `qs-bridge` (L4), `qc-vm`, `qc-edict` and `qc-builtins` (L1) and the formats
-  (L0).
+  and `qs-units` (L0).
 - **Spec sections:** the host's side of BRIDGE-1 to BRIDGE-7 of
   [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md); WORLD-9 and WORLD-10's debugger
   and reload as the host drives them; AGPLAY-1 and AGPLAY-2 of

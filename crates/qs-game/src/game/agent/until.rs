@@ -10,6 +10,7 @@ use qs_bots::Mode;
 use qs_bridge::{FieldValue, Place, Until};
 use qs_client::Client;
 use qs_sim::{CLIENT_EDICT, QcValue};
+use qs_units::{Axis, Vec3};
 
 use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
@@ -25,7 +26,7 @@ pub(super) enum Heard {
 
 impl Heard {
     /// A sound from `origin` as a player at `me` hears it.
-    pub(super) fn at(me: [f32; 3], origin: [f32; 3]) -> Self {
+    pub(super) fn at(me: Vec3, origin: Vec3) -> Self {
         if box_distance(me, origin, origin) <= KNOWN_FOE_NEAR {
             Self::Near
         } else {
@@ -36,9 +37,10 @@ impl Heard {
 
 /// The distance from `point` to the box `min` to `max`: 0 inside it, and to a point the
 /// box of that point alone.
-pub(super) fn box_distance(point: [f32; 3], min: [f32; 3], max: [f32; 3]) -> f32 {
+pub(super) fn box_distance(point: Vec3, min: Vec3, max: Vec3) -> f32 {
     let mut squared = 0.0;
-    for ((p, lo), hi) in point.into_iter().zip(min).zip(max) {
+    for axis in Axis::ALL {
+        let (p, lo, hi) = (point[axis], min[axis], max[axis]);
         let away = (lo - p).max(p - hi).max(0.0);
         squared += away * away;
     }
@@ -76,9 +78,9 @@ fn holds(field: &QcValue, value: &FieldValue) -> bool {
 }
 
 /// The vector `value` holds, `None` for another type.
-pub(super) const fn vector(value: Option<&QcValue>) -> Option<[f32; 3]> {
+pub(super) const fn vector(value: Option<&QcValue>) -> Option<Vec3> {
     match value {
-        Some(QcValue::Vector(v)) => Some(*v),
+        Some(QcValue::Vector(v)) => Some(Vec3::from_array(*v)),
         _ => None,
     }
 }
@@ -137,7 +139,9 @@ impl Game {
                     return false;
                 };
                 let away = match to {
-                    Place::Point { point } => box_distance(origin, *point, *point),
+                    Place::Point { point } => {
+                        box_distance(origin, Vec3::from(*point), Vec3::from(*point))
+                    }
                     Place::Edict { edict } => {
                         let corner =
                             |name| vector(self.world.edict_field(progs, *edict, name).as_ref());

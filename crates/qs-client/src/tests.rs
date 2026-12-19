@@ -14,6 +14,7 @@
 
 use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_sim::Message;
+use qs_units::{Axis, Vec3};
 
 mod devstats;
 
@@ -76,7 +77,7 @@ fn alias(flags: i32, random_sync: bool) -> ModelInfo {
         random_sync,
         nolerp: false,
         crc: 0,
-        bounds: ([0.0; 3], [0.0; 3]),
+        bounds: (Vec3::ZERO, Vec3::ZERO),
     }
 }
 
@@ -95,7 +96,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
-                bounds: ([0.0; 3], [0.0; 3]),
+                bounds: (Vec3::ZERO, Vec3::ZERO),
             }),
             _ => None,
         }
@@ -388,7 +389,10 @@ fn baselines_and_statics() {
     let mut client = connected();
     assert_eq!(client.entities().len(), 3);
     let b = client.entities()[2].baseline;
-    assert_eq!((b.modelindex, b.origin), (THING, [100.0, 0.0, 0.0]));
+    assert_eq!(
+        (b.modelindex, b.origin),
+        (THING, Vec3::new(100.0, 0.0, 0.0))
+    );
     frame(
         &mut client,
         0.0,
@@ -410,11 +414,11 @@ fn baselines_and_statics() {
     let s = client.statics()[0];
     assert_eq!(
         (s.model, s.origin, s.angles[1]),
-        (THING, [5.0, 6.0, 7.0], 90.0)
+        (THING, Vec3::new(5.0, 6.0, 7.0), 90.0)
     );
     let scene = client.scene();
     assert_eq!(scene.statics.len(), 1);
-    assert_eq!(scene.statics[0].origin, [5.0, 6.0, 7.0]);
+    assert_eq!(scene.statics[0].origin, Vec3::new(5.0, 6.0, 7.0));
     for _ in 1..CLIENT_MAX_STATIC_ENTITIES {
         frame(&mut client, 0.0, std::slice::from_ref(&stat));
     }
@@ -651,7 +655,7 @@ fn every_command_is_read() {
             },
             Event::Pause(true),
             Event::StaticSound {
-                origin: [1.0, 2.0, 3.0],
+                origin: Vec3::new(1.0, 2.0, 3.0),
                 sound: 2,
                 volume: 128,
                 attenuation: 64
@@ -845,10 +849,14 @@ fn updates_read_their_bits() {
     let thing = client.entities()[2];
     assert_eq!(thing.frame, 1);
     assert_eq!(thing.effects, 8);
-    assert_eq!(thing.msg_origins[0], [100.0, 0.0, 0.0], "from the baseline");
+    assert_eq!(
+        thing.msg_origins[0],
+        Vec3::new(100.0, 0.0, 0.0),
+        "from the baseline"
+    );
     assert_eq!(thing.model, THING);
     let far = client.entities()[300];
-    assert_eq!(far.msg_origins[0], [1.0, 2.0, 3.0]);
+    assert_eq!(far.msg_origins[0], Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(far.msg_angles[0], [0.0, 90.0, 0.0]);
     assert_eq!(far.model, THING);
     let mut m = msg();
@@ -903,8 +911,8 @@ fn forced_updates_and_sync_bases() {
     );
     frame(&mut client, 1.0, &[first]);
     let thing = client.entities()[2];
-    assert_eq!(thing.msg_origins, [[10.0, 0.0, 0.0], [0.0; 3]]);
-    assert_eq!(thing.origin, [10.0, 0.0, 0.0], "at frac 1");
+    assert_eq!(thing.msg_origins, [Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO]);
+    assert_eq!(thing.origin, Vec3::new(10.0, 0.0, 0.0), "at frac 1");
     // Left out of the next message, then back: forced.
     frame(&mut client, 0.1, &[datagram(1.1, &[])]);
     assert_eq!(client.entities()[2].model, 0);
@@ -924,10 +932,10 @@ fn forced_updates_and_sync_bases() {
     let thing = client.entities()[2];
     assert_eq!(
         thing.msg_origins,
-        [[20.0, 0.0, 0.0], [20.0, 0.0, 0.0]],
+        [Vec3::new(20.0, 0.0, 0.0); 2],
         "forced: the position is copied"
     );
-    assert_eq!(thing.origin, [20.0, 0.0, 0.0]);
+    assert_eq!(thing.origin, Vec3::new(20.0, 0.0, 0.0));
     assert!(!thing.forcelink, "relinked and cleared");
     let stepped = datagram(
         1.3,
@@ -980,7 +988,7 @@ fn forced_updates_and_sync_bases() {
     assert_eq!(thing.model, 0);
     assert_eq!(
         thing.msg_origins[1],
-        [40.0, 0.0, 0.0],
+        Vec3::new(40.0, 0.0, 0.0),
         "no model forces the update"
     );
 }
@@ -1028,7 +1036,8 @@ fn the_client_data_is_read() {
     assert_eq!(s[stat::ACTIVEWEAPON], 3);
     let view = client.scene().view;
     assert_eq!(
-        view.origin[2], 30.0,
+        view.origin.z(),
+        30.0,
         "the view height, no bob at rest, the nudge bounded at 30 above the origin"
     );
     frame(&mut client, 0.1, &[datagram(1.0, &[])]);
@@ -1079,7 +1088,7 @@ fn sounds_are_read() {
     };
     assert_eq!((first.entity, first.channel), (SoundEntity::new(7), 5));
     assert_eq!(first.sound, SoundRef::Index(2));
-    assert_eq!(first.origin, [1.0, 2.0, 3.0]);
+    assert_eq!(first.origin, Vec3::new(1.0, 2.0, 3.0));
     assert!((first.volume - 128.0 / 255.0).abs() < 1e-6);
     assert_eq!(first.attenuation, 2.0);
     let Event::Sound(second) = &events[1] else {
@@ -1148,10 +1157,10 @@ fn the_clock_and_the_lerp_fraction() {
         )],
     );
     // frac = (1.1 - 1.1) / 0.1 = 0: the thing is drawn at the previous message's spot.
-    assert_eq!(client.entities()[2].origin, [110.0, 0.0, 0.0]);
+    assert_eq!(client.entities()[2].origin, Vec3::new(110.0, 0.0, 0.0));
     frame(&mut client, 0.05, &[]);
     assert!(
-        (client.entities()[2].origin[0] - 115.0).abs() < 1e-3,
+        (client.entities()[2].origin[Axis::X] - 115.0).abs() < 1e-3,
         "{:?}",
         client.entities()[2].origin
     );
@@ -1161,7 +1170,7 @@ fn the_clock_and_the_lerp_fraction() {
         1.2,
         "past the latest message by more than 1 percent, the clock snaps to it"
     );
-    assert_eq!(client.entities()[2].origin, [120.0, 0.0, 0.0]);
+    assert_eq!(client.entities()[2].origin, Vec3::new(120.0, 0.0, 0.0));
     // A gap of 0.5 between messages counts as 0.1.
     frame(
         &mut client,
@@ -1185,7 +1194,7 @@ fn the_clock_and_the_lerp_fraction() {
         1.6,
         "below the earlier message by more than 1 percent: the clock snaps to mtime[1]"
     );
-    assert_eq!(client.entities()[2].origin, [120.0, 0.0, 0.0]);
+    assert_eq!(client.entities()[2].origin, Vec3::new(120.0, 0.0, 0.0));
     let spin = datagram(
         1.8,
         &[update(2, None, None, Some(SPIN as i32), None, None, false)],
@@ -1269,7 +1278,7 @@ fn relinking_interpolates_and_drops() {
     );
     assert_eq!(client.time(), 1.05);
     let thing = client.entities()[2];
-    assert!((thing.origin[1] - 5.0).abs() < 1e-3);
+    assert!((thing.origin.y() - 5.0).abs() < 1e-3);
     assert!(
         (thing.angles[1] + 0.703).abs() < 0.01,
         "halfway from -11.25 to 9.84 the short way: {}",
@@ -1304,7 +1313,7 @@ fn relinking_interpolates_and_drops() {
     frame(&mut client, 0.05, &[]);
     assert_eq!(
         client.entities()[2].origin,
-        [0.0, 500.0, 0.0],
+        Vec3::new(0.0, 500.0, 0.0),
         "a teleport is not interpolated"
     );
     frame(
@@ -1623,8 +1632,8 @@ fn temporary_entities_and_beams() {
         .filter(|e| e.model.get() == BOLT)
         .collect();
     assert_eq!(bolts.len(), 3);
-    assert_eq!(bolts[0].origin, [0.0; 3]);
-    assert_eq!(bolts[1].origin, [30.0, 0.0, 0.0]);
+    assert_eq!(bolts[0].origin, Vec3::ZERO);
+    assert_eq!(bolts[1].origin, Vec3::new(30.0, 0.0, 0.0));
     assert_eq!(bolts[0].angles, [0.0, 0.0, 45.0]);
     client
         .frame(
@@ -1744,7 +1753,7 @@ fn temporary_entities_and_beams() {
         .collect();
     assert_eq!(
         bolts[0].origin,
-        [50.0, 0.0, 0.0],
+        Vec3::new(50.0, 0.0, 0.0),
         "the view entity's beam starts at it"
     );
     assert_eq!(bolts.len(), 1);
@@ -1956,21 +1965,21 @@ fn move_lerps() {
     let drawn = client.scene().entities[0];
     assert_eq!(
         client.entities()[2].origin,
-        [10.0, 0.0, 0.0],
+        Vec3::new(10.0, 0.0, 0.0),
         "relinked at the latest spot"
     );
     assert!(
-        (drawn.origin[0] - 0.0).abs() < 1e-3,
+        (drawn.origin.x() - 0.0).abs() < 1e-3,
         "the move lerp just started: {:?}",
         drawn.origin
     );
     frame(&mut client, 0.05, &[]);
     let drawn = client.scene().entities[0];
-    assert!((drawn.origin[0] - 5.0).abs() < 1e-3, "{:?}", drawn.origin);
+    assert!((drawn.origin.x() - 5.0).abs() < 1e-3, "{:?}", drawn.origin);
     // 350 and 10 degrees arrive as -11.25 and 9.84375: halfway is -0.703.
     assert!((drawn.angles[1] + 0.703).abs() < 0.01, "{:?}", drawn.angles);
     frame(&mut client, 0.1, &[]);
-    assert_eq!(client.scene().entities[0].origin, [10.0, 0.0, 0.0]);
+    assert_eq!(client.scene().entities[0].origin, Vec3::new(10.0, 0.0, 0.0));
     // A stepping entity's update is always forced, so a teleport of one is lerped over 0.1
     // seconds, as QuakeSpasm does; the reset is for the others.
     frame(
@@ -1989,7 +1998,7 @@ fn move_lerps() {
             )],
         )],
     );
-    assert_eq!(client.scene().entities[0].origin, [10.0, 0.0, 0.0]);
+    assert_eq!(client.scene().entities[0].origin, Vec3::new(10.0, 0.0, 0.0));
     frame(
         &mut client,
         0.1,
@@ -2006,7 +2015,10 @@ fn move_lerps() {
             )],
         )],
     );
-    assert_eq!(client.scene().entities[0].origin, [500.0, 0.0, 0.0]);
+    assert_eq!(
+        client.scene().entities[0].origin,
+        Vec3::new(500.0, 0.0, 0.0)
+    );
     // A walking entity that teleports is drawn at its new spot at once.
     frame(
         &mut client,
@@ -2032,7 +2044,7 @@ fn move_lerps() {
             )],
         )],
     );
-    let [x, _, _] = client.scene().entities[0].origin;
+    let [x, _, _] = client.scene().entities[0].origin.get();
     assert!(
         (x - 0.5).abs() < 1e-5,
         "lerped by the frame's fraction: {x}"
@@ -2057,7 +2069,10 @@ fn move_lerps() {
             )],
         )],
     );
-    assert_eq!(client.scene().entities[0].origin, [520.0, 0.0, 0.0]);
+    assert_eq!(
+        client.scene().entities[0].origin,
+        Vec3::new(520.0, 0.0, 0.0)
+    );
 }
 
 // spec PART-1.1: the pool holds 2048 particles, at least 512; clearing frees them all
@@ -2077,7 +2092,7 @@ fn every_effect_fills_the_pool_its_way() {
     let mut pool = Particles::new(10);
     assert_eq!(pool.capacity(), PART_ABSOLUTE_MIN_PARTICLES);
     assert_eq!(Particles::default().capacity(), 2048);
-    pool.explosion(&mut Counting(0), 1.0, [0.0; 3]);
+    pool.explosion(&mut Counting(0), 1.0, Vec3::ZERO);
     assert_eq!(
         pool.active().len(),
         PART_ABSOLUTE_MIN_PARTICLES,
@@ -2087,7 +2102,7 @@ fn every_effect_fills_the_pool_its_way() {
     assert!(pool.active().is_empty());
     let mut pool = Particles::default();
     let mut rand = Fixed(vec![17, 300, 5, 100, 20, 600]);
-    pool.explosion(&mut rand, 1.0, [10.0; 3]);
+    pool.explosion(&mut rand, 1.0, Vec3::new(10.0, 10.0, 10.0));
     let p = pool.active();
     assert_eq!(p.len(), 1024);
     let last = p[p.len() - 1];
@@ -2097,17 +2112,20 @@ fn every_effect_fills_the_pool_its_way() {
     // The draws alternate per axis: origin, velocity, origin, velocity, ...
     assert_eq!(
         last.origin,
-        [
+        Vec3::new(
             10.0 + 300.0 % 32.0 - 16.0,
             10.0 + 100.0 % 32.0 - 16.0,
             10.0 + 600.0 % 32.0 - 16.0
-        ]
+        )
     );
-    assert_eq!(last.velocity, [5.0 - 256.0, 20.0 - 256.0, 0.0 - 256.0]);
+    assert_eq!(
+        last.velocity,
+        Vec3::new(5.0 - 256.0, 20.0 - 256.0, 0.0 - 256.0)
+    );
     assert_eq!(last.die, 6.0);
     assert_eq!(p[p.len() - 2].kind, ParticleType::Explode);
     let mut pool = Particles::default();
-    pool.explosion2(&mut Counting(0), 1.0, [0.0; 3], 100, 3);
+    pool.explosion2(&mut Counting(0), 1.0, Vec3::ZERO, 100, 3);
     let p = pool.active();
     assert_eq!(p.len(), 512);
     assert_eq!(p[511].color, 100);
@@ -2118,7 +2136,7 @@ fn every_effect_fills_the_pool_its_way() {
             .all(|q| q.kind == ParticleType::Blob && (q.die - 1.3).abs() < 1e-6)
     );
     let mut pool = Particles::default();
-    pool.blob_explosion(&mut Fixed(vec![8, 5, 0, 0, 0, 0, 0, 0, 7]), 1.0, [0.0; 3]);
+    pool.blob_explosion(&mut Fixed(vec![8, 5, 0, 0, 0, 0, 0, 0, 7]), 1.0, Vec3::ZERO);
     let p = pool.active();
     assert_eq!(p.len(), 1024);
     assert_eq!(p[1023].kind, ParticleType::Blob2);
@@ -2131,8 +2149,8 @@ fn every_effect_fills_the_pool_its_way() {
     pool.run_effect(
         &mut Fixed(vec![3, 2, 16, 32, 48]),
         1.0,
-        [0.0; 3],
-        [1.0, 0.0, 0.0],
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.0, 0.0),
         73,
         2,
     );
@@ -2141,12 +2159,12 @@ fn every_effect_fills_the_pool_its_way() {
     assert_eq!(p[1].die, 1.3);
     assert_eq!(p[1].color, 72 + 2);
     assert_eq!(p[1].kind, ParticleType::SlowGrav);
-    assert_eq!(p[1].origin, [-8.0, -8.0, -8.0]);
-    assert_eq!(p[1].velocity, [15.0, 0.0, 0.0]);
-    pool.run_effect(&mut Counting(0), 1.0, [0.0; 3], [0.0; 3], 0, 1024);
+    assert_eq!(p[1].origin, Vec3::new(-8.0, -8.0, -8.0));
+    assert_eq!(p[1].velocity, Vec3::new(15.0, 0.0, 0.0));
+    pool.run_effect(&mut Counting(0), 1.0, Vec3::ZERO, Vec3::ZERO, 0, 1024);
     assert_eq!(pool.active().len(), 1026, "1024 is an explosion");
     let mut pool = Particles::default();
-    pool.lava_splash(&mut Fixed(vec![]), 1.0, [0.0; 3]);
+    pool.lava_splash(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
     let p = pool.active();
     assert_eq!(p.len(), 1024);
     assert!(
@@ -2154,38 +2172,38 @@ fn every_effect_fills_the_pool_its_way() {
             .all(|q| q.color == 224 && q.die == 3.0 && q.kind == ParticleType::SlowGrav)
     );
     let last = p[1023];
-    assert_eq!(last.origin, [-128.0, -128.0, 0.0]);
+    assert_eq!(last.origin, Vec3::new(-128.0, -128.0, 0.0));
     assert!(
-        (last.velocity[2] - 50.0 * 256.0 / (128.0_f32 * 128.0 * 2.0 + 256.0 * 256.0).sqrt()).abs()
+        (last.velocity.z() - 50.0 * 256.0 / (128.0_f32 * 128.0 * 2.0 + 256.0 * 256.0).sqrt()).abs()
             < 0.01
     );
     let mut pool = Particles::default();
-    pool.teleport_splash(&mut Fixed(vec![]), 1.0, [0.0; 3]);
+    pool.teleport_splash(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
     let p = pool.active();
     assert_eq!(p.len(), 8 * 8 * 14);
     let last = p[p.len() - 1];
-    assert_eq!(last.origin, [-16.0, -16.0, -24.0]);
+    assert_eq!(last.origin, Vec3::new(-16.0, -16.0, -24.0));
     assert_eq!(last.color, 7);
     assert!((last.die - 1.2).abs() < 1e-6);
     let mut pool = Particles::default();
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [9.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(9.0, 0.0, 0.0)),
         Trail::Rocket,
         TrailSpacing::Normal,
     );
     let p = pool.active();
     assert_eq!(p.len(), 3);
-    assert_eq!(p[2].origin, [-3.0, -3.0, -3.0]);
+    assert_eq!(p[2].origin, Vec3::new(-3.0, -3.0, -3.0));
     assert_eq!(p[2].color, PART_RAMP3[0]);
     assert_eq!(p[2].kind, ParticleType::Fire);
-    assert_eq!(p[1].origin, [1.0 - 3.0, -3.0, -3.0]);
+    assert_eq!(p[1].origin, Vec3::new(1.0 - 3.0, -3.0, -3.0));
     pool.clear();
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Smoke,
         TrailSpacing::Normal,
     );
@@ -2198,7 +2216,7 @@ fn every_effect_fills_the_pool_its_way() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Blood,
         TrailSpacing::Normal,
     );
@@ -2210,7 +2228,7 @@ fn every_effect_fills_the_pool_its_way() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [6.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(6.0, 0.0, 0.0)),
         Trail::Tracer,
         TrailSpacing::Normal,
     );
@@ -2220,15 +2238,15 @@ fn every_effect_fills_the_pool_its_way() {
     assert_eq!(p[1].color, 52);
     assert_eq!(
         p[1].velocity,
-        [0.0, -30.0, 0.0],
+        Vec3::new(0.0, -30.0, 0.0),
         "the first tracer, an odd count, turns right"
     );
-    assert_eq!(p[0].velocity, [0.0, 30.0, 0.0]);
+    assert_eq!(p[0].velocity, Vec3::new(0.0, 30.0, 0.0));
     pool.clear();
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Tracer2,
         TrailSpacing::Normal,
     );
@@ -2237,7 +2255,7 @@ fn every_effect_fills_the_pool_its_way() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [12.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(12.0, 0.0, 0.0)),
         Trail::SlightBlood,
         TrailSpacing::Normal,
     );
@@ -2250,32 +2268,33 @@ fn every_effect_fills_the_pool_its_way() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Voor,
         TrailSpacing::Normal,
     );
     assert_eq!((pool.active()[0].color, pool.active()[0].die), (152, 1.3));
-    assert_eq!(pool.active()[0].origin, [-8.0; 3]);
+    assert_eq!(pool.active()[0].origin, Vec3::new(-8.0, -8.0, -8.0));
     pool.clear();
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Rocket,
         TrailSpacing::Dense,
     );
     assert_eq!(pool.active().len(), 3, "128 and up step by 1");
     pool.clear();
-    pool.entity_field(&mut Fixed(vec![]), 0.0, [1.0, 2.0, 3.0]);
+    pool.entity_field(&mut Fixed(vec![]), 0.0, Vec3::new(1.0, 2.0, 3.0));
     let p = pool.active();
     assert_eq!(p.len(), 162);
     assert!(
-        p.iter()
-            .all(|q| q.color == 0x6f && q.kind == ParticleType::Explode && q.velocity == [0.0; 3])
+        p.iter().all(|q| q.color == 0x6f
+            && q.kind == ParticleType::Explode
+            && q.velocity == Vec3::ZERO)
     );
     let first = p[161];
     assert!(
-        (first.origin[0] - (1.0 + 16.0 + (-0.525731 * 64.0))).abs() < 0.01,
+        (first.origin.x() - (1.0 + 16.0 + (-0.525731 * 64.0))).abs() < 0.01,
         "{:?}",
         first.origin
     );
@@ -2289,12 +2308,12 @@ fn particles_move_by_their_type() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Rocket,
         TrailSpacing::Normal,
     );
-    pool.explosion(&mut Fixed(vec![]), 1.0, [0.0; 3]);
-    pool.blob_explosion(&mut Fixed(vec![]), 1.0, [0.0; 3]);
+    pool.explosion(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
+    pool.blob_explosion(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
     pool.update(0.0, 0.0, 800.0);
     let blobs = pool.active().to_vec();
     pool.clear();
@@ -2302,7 +2321,7 @@ fn particles_move_by_their_type() {
         pool.rocket_trail(
             &mut Fixed(vec![]),
             1.0,
-            ([0.0; 3], [0.0; 3]),
+            (Vec3::ZERO, Vec3::ZERO),
             Trail::Rocket,
             TrailSpacing::Normal,
         );
@@ -2312,23 +2331,23 @@ fn particles_move_by_their_type() {
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Rocket,
         TrailSpacing::Normal,
     );
-    pool.explosion(&mut Fixed(vec![]), 1.0, [0.0; 3]);
-    pool.blob_explosion(&mut Fixed(vec![]), 1.0, [0.0; 3]);
+    pool.explosion(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
+    pool.blob_explosion(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
     pool.clear();
     pool.rocket_trail(
         &mut Fixed(vec![]),
         1.0,
-        ([0.0; 3], [3.0, 0.0, 0.0]),
+        (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
         Trail::Rocket,
         TrailSpacing::Normal,
     );
-    pool.explosion(&mut Fixed(vec![]), 1.0, [0.0; 3]);
-    pool.explosion2(&mut Fixed(vec![]), 1.0, [0.0; 3], 66, 1);
-    pool.teleport_splash(&mut Fixed(vec![]), 1.0, [0.0; 3]);
+    pool.explosion(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
+    pool.explosion2(&mut Fixed(vec![]), 1.0, Vec3::ZERO, 66, 1);
+    pool.teleport_splash(&mut Fixed(vec![]), 1.0, Vec3::ZERO);
     let before = pool.active().len();
     pool.update(1.0, 0.1, 800.0);
     assert_eq!(pool.active().len(), before, "nothing dies at its own time");
@@ -2338,22 +2357,22 @@ fn particles_move_by_their_type() {
             ParticleType::Fire => {
                 assert_eq!(p.ramp, 0.5);
                 assert_eq!(p.color, PART_RAMP3[0]);
-                assert_eq!(p.velocity[2], grav);
+                assert_eq!(p.velocity.z(), grav);
             }
             ParticleType::Explode => {
                 assert_eq!(p.ramp, 1.0);
                 assert_eq!(p.color, PART_RAMP1[1]);
-                assert!((p.velocity[0] - (-256.0 * 1.4)).abs() < 1e-3);
-                assert!((p.velocity[2] - (-256.0 * 1.4 - grav)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 1.4)).abs() < 1e-3);
+                assert!((p.velocity.z() - (-256.0 * 1.4 - grav)).abs() < 1e-3);
             }
             ParticleType::Explode2 => {
                 assert_eq!(p.ramp, 1.5);
-                assert!((p.velocity[0] - (-256.0 * 0.9)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 0.9)).abs() < 1e-3);
             }
-            ParticleType::Blob => assert!((p.velocity[0] - (-256.0 * 1.4)).abs() < 1e-3),
+            ParticleType::Blob => assert!((p.velocity.x() - (-256.0 * 1.4)).abs() < 1e-3),
             ParticleType::Blob2 => {
-                assert!((p.velocity[0] - (-256.0 * 0.6)).abs() < 1e-3);
-                assert!((p.velocity[2] - (-256.0 - grav)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 0.6)).abs() < 1e-3);
+                assert!((p.velocity.z() - (-256.0 - grav)).abs() < 1e-3);
             }
             ParticleType::SlowGrav | ParticleType::Grav | ParticleType::Static => {}
         }
@@ -2364,7 +2383,7 @@ fn particles_move_by_their_type() {
         .find(|p| p.kind == ParticleType::SlowGrav)
         .unwrap();
     assert!(
-        slow.velocity[2] < 0.0 || slow.origin[2] != -24.0,
+        slow.velocity.z() < 0.0 || slow.origin.z() != -24.0,
         "moved and pulled down"
     );
     for _ in 0..20 {
@@ -2400,8 +2419,8 @@ fn hit(armor: i32, blood: i32, from: [f32; 3], origin: [f32; 3], angles: [f32; 3
     Hit {
         armor,
         blood,
-        from,
-        origin,
+        from: Vec3::from(from),
+        origin: Vec3::from(origin),
         angles,
     }
 }
@@ -2426,28 +2445,32 @@ fn each_damage_read_is_counted() {
 #[test]
 fn roll_and_bob() {
     assert_eq!(
-        ViewSettings::default().calc_roll([0.0; 3], [0.0, -100.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], Vec3::new(0.0, -100.0, 0.0)),
         1.0,
         "half the roll speed to the right"
     );
     assert_eq!(
-        ViewSettings::default().calc_roll([0.0; 3], [0.0, 400.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], Vec3::new(0.0, 400.0, 0.0)),
         -2.0,
         "capped, to the left"
     );
-    assert_eq!(ViewSettings::default().calc_roll([0.0; 3], [0.0; 3]), 0.0);
-    assert_eq!(ViewSettings::default().calc_bob(0.0, [0.0; 3]), 0.0);
+    assert_eq!(ViewSettings::default().calc_roll([0.0; 3], Vec3::ZERO), 0.0);
+    assert_eq!(ViewSettings::default().calc_bob(0.0, Vec3::ZERO), 0.0);
     // At speed 320 the bob is 6.4 * 0.3 + 6.4 * 0.7 * sin (cycle): at cycle 0 that is 1.92.
-    assert!((ViewSettings::default().calc_bob(0.0, [320.0, 0.0, 0.0]) - 1.92).abs() < 1e-3);
+    assert!(
+        (ViewSettings::default().calc_bob(0.0, Vec3::new(320.0, 0.0, 0.0)) - 1.92).abs() < 1e-3
+    );
     // A quarter into the cycle, sin (pi / 2) = 1: 6.4, capped at 4.
     assert_eq!(
-        ViewSettings::default().calc_bob(0.15, [320.0, 0.0, 0.0]),
+        ViewSettings::default().calc_bob(0.15, Vec3::new(320.0, 0.0, 0.0)),
         4.0
     );
     // Three quarters in: sin (3 pi / 2) = -1: 1.92 - 4.48 = -2.56.
-    assert!((ViewSettings::default().calc_bob(0.45, [320.0, 0.0, 0.0]) + 2.56).abs() < 1e-3);
     assert!(
-        ViewSettings::default().calc_bob(0.45, [2000.0, 0.0, 0.0]) == -7.0,
+        (ViewSettings::default().calc_bob(0.45, Vec3::new(320.0, 0.0, 0.0)) + 2.56).abs() < 1e-3
+    );
+    assert!(
+        ViewSettings::default().calc_bob(0.45, Vec3::new(2000.0, 0.0, 0.0)) == -7.0,
         "floored at -7"
     );
 }
@@ -2605,10 +2628,10 @@ fn the_eye_and_the_weapon() {
         time: 1.0,
         frametime: 0.1,
         steptime: 0.1,
-        origin: [10.0, 20.0, 30.0],
+        origin: Vec3::new(10.0, 20.0, 30.0),
         entity_angles: [0.0, 0.0, 0.0],
         viewangles: [5.0, 90.0, 0.0],
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         viewheight: 22.0,
         punchangle: [0.0, 0.0, 1.0],
         onground: Footing::OnGround,
@@ -2629,7 +2652,7 @@ fn the_eye_and_the_weapon() {
     let r = view.render(&still, &settings);
     assert_eq!(
         r.origin,
-        [10.0 + 1.0 / 32.0, 20.0 + 1.0 / 32.0, 52.0 + 1.0 / 32.0]
+        Vec3::new(10.0 + 1.0 / 32.0, 20.0 + 1.0 / 32.0, 52.0 + 1.0 / 32.0)
     );
     assert_eq!(r.angles, [5.0, 90.0, 1.0], "the punch angle added");
     assert_eq!(r.entity_angles, [-5.0, 90.0, 0.0]);
@@ -2637,12 +2660,12 @@ fn the_eye_and_the_weapon() {
     assert_eq!(r.weapon.frame, 2);
     assert_eq!(
         r.weapon.origin,
-        [10.0, 20.0, 52.0 + 2.0],
+        Vec3::new(10.0, 20.0, 52.0 + 2.0),
         "lifted 2 at view size 100"
     );
     assert_eq!(r.weapon.angles, [-5.0, 90.0, 0.0]);
     let moving = ViewInput {
-        velocity: [0.0, -100.0, 0.0],
+        velocity: Vec3::new(0.0, -100.0, 0.0),
         ..still
     };
     let r = view.render(&moving, &settings);
@@ -2663,7 +2686,13 @@ fn the_eye_and_the_weapon() {
     // A damage kick from straight ahead pitches the view by 0.6 * 10 at its start.
     view.damage(
         1.0,
-        &hit(0, 5, [100.0, 20.0, 30.0], still.origin, [0.0, 0.0, 0.0]),
+        &hit(
+            0,
+            5,
+            [100.0, 20.0, 30.0],
+            still.origin.get(),
+            [0.0, 0.0, 0.0],
+        ),
         Dialect::Quake,
         &ViewSettings::default(),
     );
@@ -2710,7 +2739,7 @@ fn the_eye_and_the_weapon() {
     };
     let r = fresh.render(&still, &offset);
     assert_eq!(
-        r.origin[1],
+        r.origin.y(),
         20.0 + 14.0,
         "bounded at 14 along the yaw's forward"
     );
@@ -2728,24 +2757,24 @@ fn the_eye_and_the_weapon() {
         &settings,
     );
     let up = ViewInput {
-        origin: [10.0, 20.0, 40.0],
+        origin: Vec3::new(10.0, 20.0, 40.0),
         ..still
     };
     let r = stepping.render(&up, &settings);
     assert!(
-        (r.origin[2] - (62.0 + 1.0 / 32.0 - 2.0)).abs() < 1e-3,
+        (r.origin.z() - (62.0 + 1.0 / 32.0 - 2.0)).abs() < 1e-3,
         "8 of the 10 caught up: {}",
-        r.origin[2]
+        r.origin.z()
     );
     let high = ViewInput {
-        origin: [10.0, 20.0, 100.0],
+        origin: Vec3::new(10.0, 20.0, 100.0),
         ..still
     };
     let r = stepping.render(&high, &settings);
     assert!(
-        (r.origin[2] - (122.0 + 1.0 / 32.0 - 12.0)).abs() < 1e-3,
+        (r.origin.z() - (122.0 + 1.0 / 32.0 - 12.0)).abs() < 1e-3,
         "at most 12 behind: {}",
-        r.origin[2]
+        r.origin.z()
     );
     let inter = ViewInput {
         intermission: true,
@@ -2758,7 +2787,7 @@ fn the_eye_and_the_weapon() {
     // `v_iyaw_cycle` 2 and `v_iyaw_level` 0.3 at `v_idlescale` 1.
     assert!((r.angles[1] - (2.0 + (2.0_f32).sin() * 0.3)).abs() < 1e-5);
     let mut client = Client::new(MissionPacks::Standard);
-    assert_eq!(client.scene().view.origin, [0.0; 3], "no map yet");
+    assert_eq!(client.scene().view.origin, Vec3::ZERO, "no map yet");
 }
 
 // spec VIEW-6.8: with lcd_x set the first view turns lcd_yaw left and moves lcd_x along the
@@ -2772,10 +2801,10 @@ fn lcd_x_gives_two_views() {
         time: 1.0,
         frametime: 0.1,
         steptime: 0.1,
-        origin: [10.0, 20.0, 30.0],
+        origin: Vec3::new(10.0, 20.0, 30.0),
         entity_angles: [0.0; 3],
         viewangles: [5.0, 90.0, 0.0],
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::InAir,
@@ -2790,9 +2819,9 @@ fn lcd_x_gives_two_views() {
     // At yaw 90, `right` is +x (and a rounding's worth of y).
     let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
     let both = view.stereo(&refdef, lcd).unwrap();
-    let [x, y, z] = refdef.origin;
-    assert!(near(both.even.origin, [x - 2.0, y, z]), "{both:?}");
-    assert!(near(both.odd.origin, [x + 2.0, y, z]), "{both:?}");
+    let [x, y, z] = refdef.origin.get();
+    assert!(near(both.even.origin.get(), [x - 2.0, y, z]), "{both:?}");
+    assert!(near(both.odd.origin.get(), [x + 2.0, y, z]), "{both:?}");
     assert_eq!(both.even.angles[1], refdef.angles[1] - 3.0);
     assert_eq!(both.odd.angles[1], refdef.angles[1] - 3.0 + 6.0);
     assert_eq!(both.even.angles[0], refdef.angles[0]);
@@ -2806,8 +2835,8 @@ fn lcd_x_gives_two_views() {
         &settings,
     );
     let kept = view.stereo(&inter, lcd).unwrap();
-    let [x, y, z] = inter.origin;
-    assert!(near(kept.even.origin, [x - 2.0, y, z]), "{kept:?}");
+    let [x, y, z] = inter.origin.get();
+    assert!(near(kept.even.origin.get(), [x - 2.0, y, z]), "{kept:?}");
     // A fresh view has moved no eye yet: `right` is 0.
     let fresh = ViewState::default().stereo(&refdef, lcd).unwrap();
     assert_eq!(fresh.even.origin, refdef.origin);
@@ -3818,10 +3847,10 @@ fn the_weapon_follows_the_kicked_view() {
         time: 1.0,
         frametime: 0.01,
         steptime: 0.01,
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         entity_angles: [0.0; 3],
         viewangles: [5.0, 90.0, 0.0],
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         viewheight: 22.0,
         punchangle: [0.0; 3],
         onground: Footing::OnGround,
@@ -3940,10 +3969,10 @@ fn quakeworld_still() -> ViewInput {
         time: 1.0,
         frametime: 0.1,
         steptime: 0.1,
-        origin: [10.0, 20.0, 30.0],
+        origin: Vec3::new(10.0, 20.0, 30.0),
         entity_angles: [0.0; 3],
         viewangles: [5.0, 90.0, 0.0],
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         viewheight: 0.0,
         punchangle: [3.0, 0.0, 1.0],
         onground: Footing::OnGround,
@@ -3995,19 +4024,23 @@ fn quakeworlds_eye_and_weapon() {
     let nudge = 1.0 / 16.0;
     assert_eq!(
         r.origin,
-        [10.0 + nudge, 20.0 + nudge, 52.0 + nudge],
+        Vec3::new(10.0 + nudge, 20.0 + nudge, 52.0 + nudge),
         "no scr_ofs offset"
     );
     assert_eq!(r.angles, [8.0, 90.0, 0.0], "the punch on the pitch alone");
     assert_eq!(r.weapon.model.get(), 3);
     assert_eq!(r.weapon.frame, 2);
-    assert_eq!(r.weapon.origin, [10.0, 20.0, 54.0], "lifted 2 at size 100");
+    assert_eq!(
+        r.weapon.origin,
+        Vec3::new(10.0, 20.0, 54.0),
+        "lifted 2 at size 100"
+    );
     assert_eq!(r.weapon.angles, [-5.0, 90.0, 0.0]);
     assert_eq!(r.fov_x, 90.0);
     for (body, height) in [(Body::Dead, -16.0), (Body::Gibbed, 8.0)] {
         let input = with_quakeworld(still, body, Role::Player, Footing::OnGround);
         let r = view.render(&input, &settings);
-        assert_eq!(r.origin[2], 30.0 + height + nudge, "{body:?}");
+        assert_eq!(r.origin.z(), 30.0 + height + nudge, "{body:?}");
         assert_eq!(r.angles[2], 80.0, "{body:?}");
         assert_eq!(r.weapon.model.get(), 0, "{body:?}");
     }
@@ -4019,12 +4052,12 @@ fn quakeworlds_eye_and_weapon() {
 fn quakeworlds_bob_keeps_its_own_clock() {
     let settings = ViewSettings::default();
     let running = ViewInput {
-        velocity: [100.0, 0.0, 0.0],
+        velocity: Vec3::new(100.0, 0.0, 0.0),
         ..quakeworld_still()
     };
     let mut view = primed(&running, &settings);
     let eye = |view: &mut ViewState, input: &ViewInput| {
-        view.render(input, &settings).origin[2] - (52.0 + 1.0 / 16.0)
+        view.render(input, &settings).origin[Axis::Z] - (52.0 + 1.0 / 16.0)
     };
     // bobtime 0.1: a sixth of the 0.6 cycle, under `cl_bobup` 0.5 of it.
     let speed_bob = 100.0 * 0.02;
@@ -4616,7 +4649,7 @@ fn the_hits_read_since_a_count() {
     let first = Damage {
         armor: 2,
         blood: 8,
-        from: [5.0, 6.0, 7.0],
+        from: Vec3::new(5.0, 6.0, 7.0),
     };
     assert_eq!(view.hits_since(0), vec![first]);
     assert!(view.hits_since(1).is_empty());
@@ -4631,10 +4664,10 @@ fn the_hits_read_since_a_count() {
     }
     let all = view.hits_since(0);
     assert_eq!(all.len(), HITS_KEPT);
-    assert_eq!(all[0].from, [0.0; 3], "the oldest kept, the first gone");
+    assert_eq!(all[0].from, Vec3::ZERO, "the oldest kept, the first gone");
     let last = view.hits_since(view.damage_read().wrapping_sub(1));
     assert_eq!(last.len(), 1);
-    assert_eq!(last[0].from[0], 15.0);
+    assert_eq!(last[0].from[Axis::X], 15.0);
     let cleared = view.cleared();
     assert_eq!(
         cleared.damage_read(),

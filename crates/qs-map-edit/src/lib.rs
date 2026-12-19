@@ -24,7 +24,7 @@ use qs_commands::{BoxError, Command, Outcome, Precondition, RegisterError, Regis
 use qs_map::{Entity, Item, MapFile};
 
 pub use brush_tools::{
-    Axis, BrushChamferParams, BrushExtrudeParams, BrushHollowParams, BrushIntersectParams,
+    BrushChamferParams, BrushExtrudeParams, BrushHollowParams, BrushIntersectParams,
     BrushScaleParams, BrushShearParams, BrushSplitEdgeParams, BrushSplitFaceParams,
     BrushSweepParams, BrushVerticesParams, ExtrudeMode, FlipParams, MAP_BRUSH_CHAMFER,
     MAP_BRUSH_EXTRUDE, MAP_BRUSH_HOLLOW, MAP_BRUSH_INTERSECT, MAP_BRUSH_SCALE, MAP_BRUSH_SHEAR,

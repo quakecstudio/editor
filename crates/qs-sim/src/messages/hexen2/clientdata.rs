@@ -171,7 +171,7 @@ impl SimCall<'_, '_, '_> {
         bits |= self.sim.messages.hexen2.rotation.advance();
         msg.write_byte(SVC_CLIENTDATA);
         msg.write_short(bits);
-        let [_, _, viewheight] = self.vector(ent, "view_ofs");
+        let [_, _, viewheight] = self.vector(ent, "view_ofs").get();
         if bits & SU_VIEWHEIGHT != 0 {
             msg.write_byte(float_to_int(viewheight));
         }
@@ -181,8 +181,8 @@ impl SimCall<'_, '_, '_> {
         if bits & SU_IDEALROLL != 0 {
             msg.write_byte(float_to_int(self.float(ent, "idealroll")));
         }
-        let punch = self.vector(ent, "punchangle");
-        let velocity = self.vector(ent, "velocity");
+        let punch = self.angles(ent, "punchangle");
+        let velocity = self.vector(ent, "velocity").get();
         for (i, (p, v)) in punch.into_iter().zip(velocity).enumerate() {
             if bits & (SU_PUNCH1 << i) != 0 {
                 msg.write_byte(float_to_int(p));
@@ -257,7 +257,7 @@ impl SimCall<'_, '_, '_> {
             }
         };
         let mut bits = 0;
-        let [_, _, viewheight] = self.vector(ent, "view_ofs");
+        let [_, _, viewheight] = self.vector(ent, "view_ofs").get();
         let [_, _, old_viewheight] = sent.old_vector(defs, "view_ofs");
         if viewheight != old_viewheight {
             bits |= SU_VIEWHEIGHT;
@@ -268,8 +268,8 @@ impl SimCall<'_, '_, '_> {
         if differs("idealroll", InvWire::Float) {
             bits |= SU_IDEALROLL;
         }
-        let punch = self.vector(ent, "punchangle");
-        let velocity = self.vector(ent, "velocity");
+        let punch = self.angles(ent, "punchangle");
+        let velocity = self.vector(ent, "velocity").get();
         let old_punch = sent.old_vector(defs, "punchangle");
         let old_velocity = sent.old_vector(defs, "velocity");
         for (i, ((p, old_p), (v, old_v))) in punch

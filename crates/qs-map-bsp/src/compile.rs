@@ -40,7 +40,7 @@ pub struct Compiled {
     pub leak_file: Option<Vec<u8>>,
     /// When the map leaks, the way from the entity the outside reached out to the void: its
     /// origin, then the middle of each portal crossed (QBSP-9.8). Not in id's leak file.
-    pub leak_trail: Vec<[f32; 3]>,
+    pub leak_trail: Vec<Vec3>,
     /// What qbsp would have printed and gone on after.
     pub warnings: Vec<Warning>,
     /// In the extended dialect, each texinfo's lighting flags, in the BSP's order
@@ -57,7 +57,7 @@ pub struct Compiled {
 struct FillFiles {
     portal_file: Option<Vec<u8>>,
     leak_file: Option<Vec<u8>>,
-    leak_trail: Vec<[f32; 3]>,
+    leak_trail: Vec<Vec3>,
 }
 
 /// How a compile reads a file an external map instance names, by that name (MAP-14).
@@ -168,7 +168,12 @@ impl Run<'_> {
 
     /// The entities' origins after the world's, where the fill looks for occupants (QBSP-9.1).
     fn origins(&self) -> Vec<Vec3> {
-        self.map.entities.iter().skip(1).map(|e| e.origin).collect()
+        self.map
+            .entities
+            .iter()
+            .skip(1)
+            .map(|e| Vec3::from(e.origin))
+            .collect()
     }
 
     /// A clipping hull: each entity's tree, the world's outside filled (QBSP-1.7).

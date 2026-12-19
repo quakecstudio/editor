@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::Limit;
+use crate::Vec3;
 use crate::extended::keys::Dict;
 
 fn args(line: &str) -> Vec<String> {
@@ -132,7 +133,7 @@ fn flags_take_only_one_zero_or_minus_one() {
 #[test]
 fn vectors_mangles_and_choices_take_their_tokens() {
     let (world, _) = world_of("-sunlight_color 1 0 0 -sun_mangle 90 -45 start.bsp", &[]);
-    assert_eq!(world.sunlight_color.get(), [255.0, 0.0, 0.0]);
+    assert_eq!(world.sunlight_color.get(), Vec3::new(255.0, 0.0, 0.0));
     assert!(world.sunvec.is_changed());
     assert_eq!(
         error_of("-debugface 1 2 start.bsp"),

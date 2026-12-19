@@ -12,6 +12,7 @@ use qs_client::{
     BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity, Whose,
 };
 use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
+use qs_units::{Axis, Vec3};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
@@ -191,7 +192,7 @@ impl Game {
     }
 
     /// The player's origin on the server (AGPLAY-2.5), `None` with no player edict in use.
-    pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
+    pub(super) fn player_origin(&self, progs: &Progs<'_>) -> Option<Vec3> {
         vector(
             self.world
                 .edict_field(progs, CLIENT_EDICT, "origin")
@@ -201,7 +202,7 @@ impl Game {
 
     /// Where the player stands in the graph's heights, which are above its feet (AGPLAY-5.3): Hexen
     /// II's player has its origin at its feet.
-    pub(super) fn player_place(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
+    pub(super) fn player_place(&self, progs: &Progs<'_>) -> Option<Vec3> {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         Some(qs_bots::standing(me))
@@ -232,13 +233,7 @@ impl Game {
         let origin = vector(player("origin").as_ref());
         let eye = origin
             .zip(vector(player("view_ofs").as_ref()))
-            .map(|(origin, view_ofs)| {
-                [
-                    origin[0] + view_ofs[0],
-                    origin[1] + view_ofs[1],
-                    origin[2] + view_ofs[2],
-                ]
-            });
+            .map(|(origin, view_ofs)| origin + view_ofs);
         let velocity = vector(player("velocity").as_ref());
         let water_level = float(player("waterlevel").as_ref());
         let liquid = liquid(float(player("watertype").as_ref()));
@@ -271,6 +266,7 @@ impl Game {
                 // The world's origin is where `svc_damage` places a missile removed as it hit.
                 let from = hit
                     .from
+                    .get()
                     .iter()
                     .any(|axis| axis.abs() > 0.0)
                     .then_some(hit.from);
@@ -319,7 +315,7 @@ impl Game {
 
     /// The sounds the player heard start since the last digest given (AGPLAY-2.16), the player's
     /// own origin `origin`.
-    fn sounds_told(&mut self, client: &Client, origin: Option<[f32; 3]>) -> Vec<Value> {
+    fn sounds_told(&mut self, client: &Client, origin: Option<Vec3>) -> Vec<Value> {
         let (_, total) = client.sounds_since(u64::MAX);
         // A client made afresh has heard fewer sounds than were given.
         let since = if total < self.agent.told.sounds {
@@ -360,12 +356,13 @@ impl Game {
         &mut self,
         progs: &Progs<'_>,
         client: &Client,
-        (origin, eye): ([f32; 3], [f32; 3]),
+        (origin, eye): (Vec3, Vec3),
         radius: f64,
     ) -> Vec<Value> {
         let sent = client.sent_entities();
-        let gun = [origin[0], origin[1], origin[2] + GUN_HEIGHT];
-        let mut near: Vec<(f32, SentEntity, [[f32; 3]; 2])> = Vec::new();
+        let mut gun = origin;
+        gun[Axis::Z] += GUN_HEIGHT;
+        let mut near: Vec<(f32, SentEntity, [Vec3; 2])> = Vec::new();
         for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
             let (min, max) = self.sight_box(progs, &sent);
             let away = box_distance(origin, min, max);
@@ -393,8 +390,7 @@ impl Game {
                     }
                 }
                 entity.insert("origin".to_owned(), json!(sent.origin));
-                let [[x, y, z], [a, b, c]] = [min, max];
-                let middle = [(x + a) / 2.0, (y + b) / 2.0, (z + c) / 2.0];
+                let middle = min.midpoint(max);
                 entity.insert("middle".to_owned(), json!(middle));
                 // AGPLAY-2.15: what a shot does to it, for what takes damage.
                 let takedamage = self.world.edict_field(progs, sent.number, "takedamage");
@@ -414,12 +410,10 @@ impl Game {
     /// The box of an entity the client was sent, which the player sees and the digest measures
     /// (AGPLAY-2.10): the model's own size, not `absmin` and `absmax`, which Hexen II widens round
     /// a brush model to hold it however it turns; the point where it was sent without one.
-    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> ([f32; 3], [f32; 3]) {
+    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> (Vec3, Vec3) {
         let field = |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
         match (field("origin"), field("mins"), field("maxs")) {
-            (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
-                ([x + a, y + b, z + c], [x + d, y + e, z + f])
-            }
+            (Some(origin), Some(mins), Some(maxs)) => (origin + mins, origin + maxs),
             _ => (sent.origin, sent.origin),
         }
     }
@@ -430,7 +424,7 @@ impl Game {
         &mut self,
         progs: &Progs<'_>,
         client: &Client,
-        eye: [f32; 3],
+        eye: Vec3,
         number: usize,
     ) -> bool {
         let sent = client.sent_entities();
@@ -447,25 +441,23 @@ impl Game {
     fn sees(
         &mut self,
         progs: &Progs<'_>,
-        eye: [f32; 3],
+        eye: Vec3,
         number: usize,
-        (min, max): ([f32; 3], [f32; 3]),
+        (min, max): (Vec3, Vec3),
     ) -> bool {
-        let middle: [f32; 3] = std::array::from_fn(|axis| {
-            let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
-            low.zip(high).map_or(0.0, |(low, high)| (low + high) / 2.0)
-        });
-        let corner = |bits: usize| -> [f32; 3] {
-            std::array::from_fn(|axis| {
-                let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
-                let (low, high) = low.zip(high).unwrap_or_default();
+        let middle = min.midpoint(max);
+        let corner = |bits: usize| -> Vec3 {
+            let mut corner = Vec3::ZERO;
+            for (bit, axis) in Axis::ALL.into_iter().enumerate() {
+                let (low, high) = (min[axis], max[axis]);
                 let inward = CORNER_IN.min((high - low) / 2.0);
-                if (bits >> axis) & 1 == 0 {
+                corner[axis] = if (bits >> bit) & 1 == 0 {
                     low + inward
                 } else {
                     high - inward
-                }
-            })
+                };
+            }
+            corner
         };
         let corners = (0..CORNERS).map(corner);
         std::iter::once(middle).chain(corners).any(|point| {

@@ -13,6 +13,8 @@ qc-builtins = { workspace = true }
 # A sound's entity, as the client parses it.
 qc-edict = { workspace = true }
 qc-vm = { workspace = true }
+# Where a sound and the listener are.
+qs-units = { workspace = true }
 qs-wav = { workspace = true }
 rustysynth = { workspace = true }
 symphonia = { workspace = true, features = ["ogg", "vorbis"] }

@@ -13,6 +13,8 @@ publish.workspace = true
 qc-progs = { workspace = true }
 # The shared fixed-size reads of id's little-endian formats.
 qs-bytes = { workspace = true }
+# A triangle's edges and their cross product.
+qs-units = { workspace = true }
 
 # Inflates the arrays of a binary fbx (MDL-11.3); already linked for PAK and git objects.
 miniz_oxide = { workspace = true, features = ["with-alloc"] }

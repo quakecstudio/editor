@@ -37,11 +37,11 @@ use qs_sim::{
     Arrival, ClientId, Hexen2Save, HostState, LoadOptions, ObjectiveMasks, SaveGame, SavedLevel,
     SpawnParms, World, WorldError,
 };
+use qs_units::Vec3;
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, MissionPack, QW_GAMENAME, StdFs, Vfs};
 use qs_wad::{MapWad, QPic};
 
-use crate::AXES;
 use crate::Error;
 use crate::args::{Args, HostGame, Show};
 use crate::audio::{Audio, CdImage, Device, MusicFiles, MusicPlace, NoMusic, RootMusic};
@@ -682,26 +682,24 @@ fn facing(mesh: &MapMesh, surface: Surface) -> Option<Camera> {
     let batch = mesh.batches.iter().find(|b| b.surface.drawn_as(surface))?;
     let first = usize::try_from(batch.first).ok()?;
     let count = usize::try_from(batch.count).ok()?;
-    let corners: Vec<[f32; 3]> = mesh
+    let corners: Vec<Vec3> = mesh
         .indices
         .get(first..first.checked_add(count)?)?
         .iter()
         .filter_map(|&i| mesh.vertices.get(usize::try_from(i).ok()?))
-        .map(|v| v.position)
+        .map(|v| Vec3::from(v.position))
         .collect();
     let n = f32::from(u16::try_from(corners.len()).ok()?);
-    let mut middle = [0.0_f32; AXES];
+    let mut middle = Vec3::ZERO;
     for corner in &corners {
-        for (m, c) in middle.iter_mut().zip(corner) {
-            *m += c / n;
-        }
+        middle += corner.map(|c| c / n);
     }
     let (rise, pitch) = match surface {
         Surface::Sky => SKY_VIEW,
         Surface::Turbulent(_) | Surface::Lit => SURFACE_VIEW,
     };
     let mut camera = Camera::new(
-        [middle[0] - STAND_BACK, middle[1], middle[2] + rise],
+        Vec3::new(middle.x() - STAND_BACK, middle.y(), middle.z() + rise),
         Degrees::new(0.0),
     );
     camera.turn(Degrees::new(0.0), Degrees::new(pitch));
@@ -735,7 +733,7 @@ fn start(entities: &[u8]) -> Option<Camera> {
         if classname.as_deref() == Some("info_player_start")
             && let Some(origin) = origin
         {
-            return Some(Camera::new(origin, Degrees::new(angle)));
+            return Some(Camera::new(Vec3::from(origin), Degrees::new(angle)));
         }
     }
     None
@@ -1764,21 +1762,14 @@ impl Args {
         }
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
-            let mut camera = Camera::new([x, y, z], Degrees::new(yaw));
+            let mut camera = Camera::new(Vec3::new(x, y, z), Degrees::new(yaw));
             camera.turn(Degrees::new(0.0), Degrees::new(PLACED_PITCH));
             camera
         });
         let camera = placed
             .or_else(|| show.and_then(|surface| facing(&mesh, surface)))
             .or_else(|| start(game.world().map_text()))
-            .unwrap_or_else(|| {
-                let [a, b, c] = mesh.mins;
-                let [x, y, z] = mesh.maxs;
-                Camera::new(
-                    [(a + x) / 2.0, (b + y) / 2.0, (c + z) / 2.0],
-                    Degrees::new(0.0),
-                )
-            });
+            .unwrap_or_else(|| Camera::new(mesh.mins.midpoint(mesh.maxs), Degrees::new(0.0)));
         let bsp = MapBsp::read(bytes.clone(), vis_file, format)
             .map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {

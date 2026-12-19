@@ -16,6 +16,7 @@ use qs_client::{EntScale, ModelInfo, ModelKind};
 use qs_commands::{Registry, Session};
 use qs_mdl::spr::Sprite;
 use qs_render::{Eye, Palette, SpriteEntity, SpriteModel};
+use qs_units::Vec3;
 use qs_wad::texture::Palette as WadPalette;
 use qs_workbench::{Config, Preview, PreviewConfig, Workbench, register, register_preview};
 use serde_json::json;
@@ -92,14 +93,14 @@ fn a_sprite_made_from_pictures_is_drawn_with_its_clear_pixels_left_out() {
     assert_eq!(texel(0, 3), [41, 214, 20, 255]);
     assert!((0..4).all(|n| texel(1, n) == [7, 248, 3, 255]));
     let eye = Eye {
-        origin: [-64.0, 0.0, 0.0],
-        forward: [1.0, 0.0, 0.0],
-        right: [0.0, -1.0, 0.0],
-        up: [0.0, 0.0, 1.0],
+        origin: Vec3::new(-64.0, 0.0, 0.0),
+        forward: Vec3::new(1.0, 0.0, 0.0),
+        right: Vec3::new(0.0, -1.0, 0.0),
+        up: Vec3::new(0.0, 0.0, 1.0),
     };
     let mut quad = Vec::new();
     let entity = |frame| SpriteEntity {
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         angles: [0.0; 3],
         frame,
         syncbase: 0.0,

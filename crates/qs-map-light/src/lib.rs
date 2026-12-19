@@ -56,8 +56,9 @@ pub use crate::preview::{Cone, LightPreview};
 pub(crate) const NO_STYLE: u8 = 255;
 /// The axes of a point, and the channels of a colour.
 pub(crate) const AXES: usize = 3;
-/// A point or direction, or a colour's red, green and blue.
-pub(crate) type Vec3 = [f32; AXES];
+/// A point or direction, or a colour's red, green and blue, as ericw-tools' `qvec3f` holds
+/// both.
+pub(crate) use qs_units::{Axis, Vec3};
 /// A colour as bytes.
 pub(crate) type Rgb = [u8; AXES];
 

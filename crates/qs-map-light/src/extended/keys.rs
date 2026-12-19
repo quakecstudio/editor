@@ -22,7 +22,7 @@ pub(crate) use crate::entities::FULL;
 /// A colour whose channels are all at most this is a fraction of full (LIGHT-9.6).
 const FRACTION_MAX: f32 = 1.0;
 /// White.
-pub(crate) const WHITE: Vec3 = [FULL; AXES];
+pub(crate) const WHITE: Vec3 = Vec3::splat(FULL);
 /// `DEFAULTLIGHTLEVEL` (LIGHT-10.1).
 pub(crate) const DEFAULT_LIGHT: f32 = 300.0;
 /// `CHANNEL_MASK_DEFAULT`: the channel every light and model is on unless told otherwise.
@@ -134,7 +134,7 @@ impl Dict {
             *slot = to_f32(number);
             rest = rest.get(used..).unwrap_or_default();
         }
-        out
+        Vec3::from(out)
     }
 
     /// `EntData_Write`: the entity's lines between braces, its pairs in order (LIGHT-8.6).
@@ -201,7 +201,7 @@ impl<'a> Value<'a> {
         for slot in &mut out {
             *slot = Self::number(tokens.next()?)?;
         }
-        Some(out)
+        Some(Vec3::from(out))
     }
 
     /// A `setting_color`: three numbers, scaled by 255 when each is 0 to 1 (LIGHT-9.6).
@@ -218,7 +218,7 @@ impl<'a> Value<'a> {
                 None => break,
             }
         }
-        vec_from_mangle(out)
+        vec_from_mangle(Vec3::from(out))
     }
 
     /// A `setting_string`: the first token.
@@ -238,7 +238,11 @@ const fn low_word(value: u64) -> i32 {
 
 /// `qv::normalize_color_format` (LIGHT-9.6).
 pub(crate) fn colour_of(colour: Vec3) -> Vec3 {
-    if colour.iter().all(|&c| (0.0..=FRACTION_MAX).contains(&c)) {
+    if colour
+        .get()
+        .iter()
+        .all(|&c| (0.0..=FRACTION_MAX).contains(&c))
+    {
         colour.map(|c| c * FULL)
     } else {
         colour
@@ -509,7 +513,7 @@ pub(crate) struct World {
 }
 
 /// Straight down, the default of a sun's direction.
-const DOWN: Vec3 = [0.0, 0.0, -1.0];
+const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
 /// The widest a setting with a top of 100 goes.
 const HUNDRED: f32 = 100.0;
 /// `LMSCALE_DEFAULT`: the size of a luxel in texels.
@@ -567,7 +571,7 @@ impl Default for World {
             surflight_minlight_scale: Setting::new(1.0),
             surflight_atten: Setting::new(1.0),
             surflight_radiosity: Setting::new(0),
-            sky_surface: Setting::new([0.0; AXES]),
+            sky_surface: Setting::new(Vec3::ZERO),
             phong: Setting::new(true),
             phong_angle: Setting::new(0.0),
             bounce: Setting::new(0),
@@ -918,9 +922,9 @@ impl Default for LightKeys {
             sunlight3: Setting::new(false),
             falloff: Setting::new(0.0),
             bleed: Setting::new(false),
-            origin: Setting::new([0.0; AXES]),
+            origin: Setting::new(Vec3::ZERO),
             color: Setting::new(WHITE),
-            mangle: Setting::new([0.0; AXES]),
+            mangle: Setting::new(Vec3::ZERO),
             nostaticlight: Setting::new(false),
             surflight_group: Setting::new(0),
             light_channel_mask: Setting::new(CHANNEL_DEFAULT),
@@ -957,11 +961,13 @@ impl LightKeys {
         let [r, g, b, brightness] = numbers;
         match count {
             LIGHT_WITH_COLOUR => {
-                self.color.set(colour_of([r, g, b]), Source::Implied);
+                self.color
+                    .set(colour_of(Vec3::new(r, g, b)), Source::Implied);
                 self.light.set(brightness, Source::Map);
             }
             AXES => {
-                self.color.set(colour_of([r, g, b]), Source::Implied);
+                self.color
+                    .set(colour_of(Vec3::new(r, g, b)), Source::Implied);
                 self.light = Setting::new(DEFAULT_LIGHT);
             }
             1 => self.light.set(r, Source::Map),
@@ -1039,7 +1045,7 @@ impl LightKeys {
 
 /// `projfov{this, "project_fov", 90.0f}` and `projangle{this, "project_mangle", 20, 0, 0}`.
 const DEFAULT_PROJECT_FOV: f32 = 90.0;
-const DEFAULT_PROJECT_MANGLE: Vec3 = [20.0, 0.0, 0.0];
+const DEFAULT_PROJECT_MANGLE: Vec3 = Vec3::new(20.0, 0.0, 0.0);
 
 /// A brush model's settings, `modelinfo_t` (LIGHT-9.7).
 #[derive(Clone, Debug, PartialEq)]
@@ -1190,7 +1196,7 @@ mod tests {
         assert!(!Value(b"0").flag());
         assert!(!Value(b"-1").flag());
         assert_eq!(Value(b"1 2").vec3(), None);
-        assert_eq!(Value(b"1 2 3 4").vec3(), Some([1.0, 2.0, 3.0]));
+        assert_eq!(Value(b"1 2 3 4").vec3(), Some(Vec3::new(1.0, 2.0, 3.0)));
         assert_eq!(Value(b"tex name").word(), Some(b"tex".to_vec()));
         assert_eq!(Value(b" 42").atoi(), 42);
         assert_eq!(Value(b"none").atoi(), 0);
@@ -1313,7 +1319,7 @@ mod tests {
             ("_choplight", "32"),
         ]);
         assert!(world.minlight_mottle.is_nonzero());
-        assert_eq!(world.sky_surface.get(), [255.0, 127.5, 0.0]);
+        assert_eq!(world.sky_surface.get(), Vec3::new(255.0, 127.5, 0.0));
         assert_eq!(world.surflightsubdivision.get(), 32.0);
         assert!(
             !read_world(&[("_minlight_mottle", "0")])
@@ -1326,9 +1332,18 @@ mod tests {
     // spec LIGHT-9.6: a colour whose three numbers are each 0 to 1 is scaled by 255.
     #[test]
     fn a_colour_of_fractions_is_scaled_to_bytes() {
-        assert_eq!(colour_of([1.0, 0.5, 0.0]), [255.0, 127.5, 0.0]);
-        assert_eq!(colour_of([255.0, 0.5, 0.0]), [255.0, 0.5, 0.0]);
-        assert_eq!(colour_of([-0.1, 0.5, 0.0]), [-0.1, 0.5, 0.0]);
+        assert_eq!(
+            colour_of(Vec3::new(1.0, 0.5, 0.0)),
+            Vec3::new(255.0, 127.5, 0.0)
+        );
+        assert_eq!(
+            colour_of(Vec3::new(255.0, 0.5, 0.0)),
+            Vec3::new(255.0, 0.5, 0.0)
+        );
+        assert_eq!(
+            colour_of(Vec3::new(-0.1, 0.5, 0.0)),
+            Vec3::new(-0.1, 0.5, 0.0)
+        );
     }
 
     // spec LIGHT-10.1: light is a brightness, or a colour and a brightness, or a colour alone.
@@ -1341,16 +1356,16 @@ mod tests {
         assert!(plain.light.is_changed());
         let four = LightKeys::read(&dict(&[("_light", "255 128 0 400")]), &mut Vec::new());
         assert_eq!(four.light.get(), 400.0);
-        assert_eq!(four.color.get(), [255.0, 128.0, 0.0]);
+        assert_eq!(four.color.get(), Vec3::new(255.0, 128.0, 0.0));
         let three = LightKeys::read(&dict(&[("light", "1 0 0")]), &mut Vec::new());
         assert_eq!(three.light.get(), 300.0);
         assert!(!three.light.is_changed());
-        assert_eq!(three.color.get(), [255.0, 0.0, 0.0]);
+        assert_eq!(three.color.get(), Vec3::new(255.0, 0.0, 0.0));
         let both = LightKeys::read(
             &dict(&[("_color", "0 0 1"), ("light", "1 0 0 200")]),
             &mut Vec::new(),
         );
-        assert_eq!(both.color.get(), [0.0, 0.0, 255.0]);
+        assert_eq!(both.color.get(), Vec3::new(0.0, 0.0, 255.0));
         let unread = LightKeys::read(&dict(&[("light", "1 x")]), &mut Vec::new());
         assert!(!unread.light.is_changed());
         assert!(
@@ -1439,8 +1454,8 @@ mod tests {
             out,
             b"{\n\"classname\" \"light_torch\"\n\"origin\" \"1 2 3\"\n\"style\" \"32\"\n}\n"
         );
-        assert_eq!(entity.vector(b"origin"), [1.0, 2.0, 3.0]);
-        assert_eq!(entity.vector(b"style"), [32.0, 0.0, 0.0]);
+        assert_eq!(entity.vector(b"origin"), Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(entity.vector(b"style"), Vec3::new(32.0, 0.0, 0.0));
         assert_eq!(entity.int(b"style"), 32);
         assert_eq!(entity.float(b"style"), 32.0);
         assert_eq!(entity.get(b"missing"), b"");

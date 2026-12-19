@@ -10,9 +10,9 @@
 //!
 //! Implements PART-1 to PART-3.
 
-use qc_builtins::math::vector_normalize;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qs_mdl::mdl::MDL_VERTEX_NORMALS;
+use qs_units::{Axis, Vec3};
 
 use crate::models::Random;
 
@@ -44,8 +44,6 @@ const FIELD_COLOR: i32 = 0x6f;
 const FIELD_LIFE: f32 = 0.01;
 const FIELD_SPIN_MASK: i32 = 255;
 const FIELD_SPIN_SCALE: f32 = 0.01;
-/// No position or velocity yet.
-const NOWHERE: [f32; 3] = [0.0; 3];
 
 /// `R_ParticleExplosion`'s and `R_BlobExplosion`'s particles, and the count
 /// `R_RunParticleEffect` takes as an explosion (PART-2.1, PART-2.3, PART-2.4).
@@ -142,9 +140,9 @@ pub enum ParticleType {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
     /// Its position.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its velocity.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// Its palette colour.
     pub color: i32,
     /// Its place in a colour ramp.
@@ -157,10 +155,10 @@ pub struct Particle {
 
 impl Particle {
     /// A particle at `origin`, still, of `color`, dying at `die`, moving as `kind`.
-    const fn at(origin: [f32; 3], color: i32, die: f32, kind: ParticleType) -> Self {
+    const fn at(origin: Vec3, color: i32, die: f32, kind: ParticleType) -> Self {
         Self {
             origin,
-            velocity: NOWHERE,
+            velocity: Vec3::ZERO,
             color,
             ramp: 0.0,
             die,
@@ -170,9 +168,7 @@ impl Particle {
 
     /// The origin and velocity of an explosion's particle (PART-2.1): each component of the
     /// origin `org + (r % 32) - 16` and of the velocity `(r % 512) - 256`.
-    fn scatter(&mut self, rand: &mut dyn Random, org: [f32; 3]) {
-        let mut origin = NOWHERE;
-        let mut velocity = NOWHERE;
+    fn scatter(&mut self, rand: &mut dyn Random, org: Vec3) {
         let mut spread = |range: i32, centre: i32| {
             int_to_float(
                 rand.rand()
@@ -181,12 +177,10 @@ impl Particle {
                     .wrapping_sub(centre),
             )
         };
-        for (o, (v, base)) in origin.iter_mut().zip(velocity.iter_mut().zip(org)) {
-            *o = base + spread(SCATTER_ORIGIN, SCATTER_ORIGIN_CENTRE);
-            *v = spread(SCATTER_SPEED, SCATTER_SPEED_CENTRE);
+        for axis in Axis::ALL {
+            self.origin[axis] = org[axis] + spread(SCATTER_ORIGIN, SCATTER_ORIGIN_CENTRE);
+            self.velocity[axis] = spread(SCATTER_SPEED, SCATTER_SPEED_CENTRE);
         }
-        self.origin = origin;
-        self.velocity = velocity;
     }
 }
 
@@ -305,10 +299,10 @@ impl Particles {
     }
 
     /// `R_ParticleExplosion (org)` (PART-2.1).
-    pub fn explosion(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn explosion(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in 0..EXPLOSION_PARTICLES {
             let mut p = Particle::at(
-                NOWHERE,
+                Vec3::ZERO,
                 PART_RAMP1[0],
                 time + EXPLOSION_LIFE,
                 ParticleType::Explode,
@@ -329,13 +323,18 @@ impl Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        org: [f32; 3],
+        org: Vec3,
         color_start: i32,
         color_length: i32,
     ) {
         for i in 0..EXPLOSION2_PARTICLES {
             let color = color_start.wrapping_add(i.checked_rem(color_length).unwrap_or(0));
-            let mut p = Particle::at(NOWHERE, color, time + EXPLOSION2_LIFE, ParticleType::Blob);
+            let mut p = Particle::at(
+                Vec3::ZERO,
+                color,
+                time + EXPLOSION2_LIFE,
+                ParticleType::Blob,
+            );
             p.scatter(rand, org);
             if !self.alloc(p) {
                 return;
@@ -344,7 +343,7 @@ impl Particles {
     }
 
     /// `R_BlobExplosion (org)` (PART-2.3).
-    pub fn blob_explosion(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn blob_explosion(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in 0..EXPLOSION_PARTICLES {
             let die = time + 1.0 + int_to_float(rand.rand() & BLOB_LIFE_MASK) * BLOB_LIFE_STEP;
             let (kind, base): (ParticleType, i32) = if i & 1 == 1 {
@@ -353,7 +352,7 @@ impl Particles {
                 (ParticleType::Blob2, BLOB2_COLOR)
             };
             let color = base.wrapping_add(rand.rand().checked_rem(BLOB_COLORS).unwrap_or(0));
-            let mut p = Particle::at(NOWHERE, color, die, kind);
+            let mut p = Particle::at(Vec3::ZERO, color, die, kind);
             p.scatter(rand, org);
             if !self.alloc(p) {
                 return;
@@ -366,8 +365,8 @@ impl Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        org: [f32; 3],
-        dir: [f32; 3],
+        org: Vec3,
+        dir: Vec3,
         color: i32,
         count: i32,
     ) {
@@ -379,13 +378,13 @@ impl Particles {
             let steps = rand.rand().checked_rem(EFFECT_LIFE_STEPS).unwrap_or(0);
             let die = time + EFFECT_LIFE_STEP * int_to_float(steps);
             let c = (color & !COLOR_SPREAD).wrapping_add(rand.rand() & COLOR_SPREAD);
-            let mut p = Particle::at(NOWHERE, c, die, ParticleType::SlowGrav);
-            let [ox, oy, oz] = org;
+            let mut p = Particle::at(Vec3::ZERO, c, die, ParticleType::SlowGrav);
+            let [ox, oy, oz] = org.get();
             let jx = jitter(rand);
             let jy = jitter(rand);
             let jz = jitter(rand);
-            p.origin = [ox + jx, oy + jy, oz + jz];
-            p.velocity = dir.map(|d| d * EFFECT_SPEED);
+            p.origin = Vec3::new(ox + jx, oy + jy, oz + jz);
+            p.velocity = dir * EFFECT_SPEED;
             if !self.alloc(p) {
                 return;
             }
@@ -393,7 +392,7 @@ impl Particles {
     }
 
     /// `R_LavaSplash (org)` (PART-2.5).
-    pub fn lava_splash(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn lava_splash(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in -SPLASH_HALF..SPLASH_HALF {
             for j in -SPLASH_HALF..SPLASH_HALF {
                 let life = int_to_float(rand.rand() & LAVA_LIFE_MASK) * SPLASH_LIFE_STEP;
@@ -402,17 +401,17 @@ impl Particles {
                 let cell = |n: i32, r: i32| n.wrapping_mul(SPLASH_CELL).wrapping_add(r);
                 let dx = int_to_float(cell(j, rand.rand() & CELL_JITTER_MASK));
                 let dy = int_to_float(cell(i, rand.rand() & CELL_JITTER_MASK));
-                let dir = [dx, dy, LAVA_UP];
-                let [ox, oy, oz] = org;
-                let origin = [
+                let dir = Vec3::new(dx, dy, LAVA_UP);
+                let [ox, oy, oz] = org.get();
+                let origin = Vec3::new(
                     ox + dx,
                     oy + dy,
                     oz + int_to_float(rand.rand() & LAVA_HEIGHT_MASK),
-                ];
-                let (unit, _) = vector_normalize(dir);
+                );
+                let (unit, _) = dir.normalize();
                 let vel = splash_speed(rand);
                 let mut p = Particle::at(origin, color, die, ParticleType::SlowGrav);
-                p.velocity = unit.map(|d| d * vel);
+                p.velocity = unit * vel;
                 if !self.alloc(p) {
                     return;
                 }
@@ -421,29 +420,29 @@ impl Particles {
     }
 
     /// `R_TeleportSplash (org)` (PART-2.6).
-    pub fn teleport_splash(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn teleport_splash(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in (-SPLASH_HALF..SPLASH_HALF).step_by(TELEPORT_STEP) {
             for j in (-SPLASH_HALF..SPLASH_HALF).step_by(TELEPORT_STEP) {
                 for k in (TELEPORT_LOW..TELEPORT_HIGH).step_by(TELEPORT_STEP) {
                     let life = int_to_float(rand.rand() & TELEPORT_LIFE_MASK) * SPLASH_LIFE_STEP;
                     let die = time + TELEPORT_LIFE + life;
                     let color = TELEPORT_COLOR.wrapping_add(rand.rand() & COLOR_SPREAD);
-                    let dir = [
+                    let dir = Vec3::new(
                         int_to_float(j.wrapping_mul(SPLASH_CELL)),
                         int_to_float(i.wrapping_mul(SPLASH_CELL)),
                         int_to_float(k.wrapping_mul(SPLASH_CELL)),
-                    ];
-                    let [ox, oy, oz] = org;
+                    );
+                    let [ox, oy, oz] = org.get();
                     let spread = |n: i32, r: i32| int_to_float(n.wrapping_add(r));
-                    let origin = [
+                    let origin = Vec3::new(
                         ox + spread(i, rand.rand() & TELEPORT_SPREAD_MASK),
                         oy + spread(j, rand.rand() & TELEPORT_SPREAD_MASK),
                         oz + spread(k, rand.rand() & TELEPORT_SPREAD_MASK),
-                    ];
-                    let (unit, _) = vector_normalize(dir);
+                    );
+                    let (unit, _) = dir.normalize();
                     let vel = splash_speed(rand);
                     let mut p = Particle::at(origin, color, die, ParticleType::SlowGrav);
-                    p.velocity = unit.map(|d| d * vel);
+                    p.velocity = unit * vel;
                     if !self.alloc(p) {
                         return;
                     }
@@ -458,13 +457,11 @@ impl Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        (start, end): ([f32; 3], [f32; 3]),
+        (start, end): (Vec3, Vec3),
         trail: Trail,
         spacing: TrailSpacing,
     ) {
-        let [sx, sy, sz] = start;
-        let [ex, ey, ez] = end;
-        let (vec, mut len) = vector_normalize([ex - sx, ey - sy, ez - sz]);
+        let (vec, mut len) = (end - start).normalize();
         let dec = match spacing {
             TrailSpacing::Normal => TRAIL_STEP,
             TrailSpacing::Dense => TRAIL_DENSE_STEP,
@@ -473,7 +470,7 @@ impl Particles {
         while len > 0.0 {
             len -= dec;
             let mut p = Particle::at(at, 0, time + TRAIL_LIFE, ParticleType::Static);
-            let [ax, ay, az] = at;
+            let [ax, ay, az] = at.get();
             let near = |rand: &mut dyn Random| {
                 let r = rand.rand().checked_rem(TRAIL_JITTER).unwrap_or(0);
                 int_to_float(r.wrapping_sub(TRAIL_JITTER_CENTRE))
@@ -489,13 +486,13 @@ impl Particles {
                     p.color = ramp3(p.ramp);
                     p.kind = ParticleType::Fire;
                     let (jx, jy, jz) = (near(rand), near(rand), near(rand));
-                    p.origin = [ax + jx, ay + jy, az + jz];
+                    p.origin = Vec3::new(ax + jx, ay + jy, az + jz);
                 }
                 Trail::Blood | Trail::SlightBlood => {
                     p.kind = ParticleType::Grav;
                     p.color = BLOOD_COLOR.wrapping_add(rand.rand() & TRAIL_SPREAD_MASK);
                     let (jx, jy, jz) = (near(rand), near(rand), near(rand));
-                    p.origin = [ax + jx, ay + jy, az + jz];
+                    p.origin = Vec3::new(ax + jx, ay + jy, az + jz);
                     if trail == Trail::SlightBlood {
                         len -= TRAIL_STEP;
                     }
@@ -510,11 +507,11 @@ impl Particles {
                     };
                     p.color = base.wrapping_add((self.tracercount & TRACER_BRIGHT) << 1);
                     self.tracercount = self.tracercount.wrapping_add(1);
-                    let [vx, vy, _] = vec;
+                    let [vx, vy, _] = vec.get();
                     p.velocity = if self.tracercount & 1 != 0 {
-                        [TRACER_SPEED * vy, TRACER_SPEED * -vx, 0.0]
+                        Vec3::new(TRACER_SPEED * vy, TRACER_SPEED * -vx, 0.0)
                     } else {
-                        [TRACER_SPEED * -vy, TRACER_SPEED * vx, 0.0]
+                        Vec3::new(TRACER_SPEED * -vy, TRACER_SPEED * vx, 0.0)
                     };
                 }
                 Trail::Voor => {
@@ -522,20 +519,19 @@ impl Particles {
                     p.kind = ParticleType::Static;
                     p.die = time + VOOR_LIFE;
                     let (jx, jy, jz) = (jitter(rand), jitter(rand), jitter(rand));
-                    p.origin = [ax + jx, ay + jy, az + jz];
+                    p.origin = Vec3::new(ax + jx, ay + jy, az + jz);
                 }
             }
             if !self.alloc(p) {
                 return;
             }
-            let [vx, vy, vz] = vec;
-            at = [ax + vx, ay + vy, az + vz];
+            at += vec;
         }
     }
 
     /// `R_EntityParticles (ent)`, the `EF_BRIGHTFIELD` field (PART-2.8): with velocity 0, a
     /// deliberate divergence from reading a dead particle's.
-    pub fn entity_field(&mut self, rand: &mut dyn Random, time: f32, origin: [f32; 3]) {
+    pub fn entity_field(&mut self, rand: &mut dyn Random, time: f32, origin: Vec3) {
         if self.avelocities.is_none() {
             let drawn = (0..PART_ENTITY_PARTICLES)
                 .map(|_| {
@@ -557,15 +553,9 @@ impl Particles {
             let angle = f64::from(time * ap);
             let (sp, cp) = (double_to_float(angle.sin()), double_to_float(angle.cos()));
             let _roll = time * ar;
-            let forward = [cp * cy, cp * sy, -sp];
-            let [ox, oy, oz] = origin;
-            let [nx, ny, nz] = *normal;
+            let forward = Vec3::new(cp * cy, cp * sy, -sp);
             let p = Particle::at(
-                [
-                    ox + nx * FIELD_DIST + forward[0] * BEAM_LENGTH,
-                    oy + ny * FIELD_DIST + forward[1] * BEAM_LENGTH,
-                    oz + nz * FIELD_DIST + forward[2] * BEAM_LENGTH,
-                ],
+                origin + Vec3::from(*normal) * FIELD_DIST + forward * BEAM_LENGTH,
                 FIELD_COLOR,
                 time + FIELD_LIFE,
                 ParticleType::Explode,
@@ -587,13 +577,7 @@ impl Particles {
         let grav = frametime * gravity * PART_GRAVITY_SCALE;
         let dvel = EXPLODE_GROWTH * frametime;
         for p in &mut self.active {
-            let [vx, vy, vz] = p.velocity;
-            let [ox, oy, oz] = p.origin;
-            p.origin = [
-                ox + vx * frametime,
-                oy + vy * frametime,
-                oz + vz * frametime,
-            ];
+            p.origin += p.velocity * frametime;
             match p.kind {
                 ParticleType::Static => {}
                 ParticleType::Fire => {
@@ -603,7 +587,7 @@ impl Particles {
                     } else {
                         p.color = ramp3(p.ramp);
                     }
-                    p.velocity[2] += grav;
+                    p.velocity[Axis::Z] += grav;
                 }
                 ParticleType::Explode => {
                     p.ramp += time2;
@@ -613,7 +597,7 @@ impl Particles {
                         p.color = ramp(&PART_RAMP1, p.ramp);
                     }
                     p.velocity = p.velocity.map(|v| v + v * dvel);
-                    p.velocity[2] -= grav;
+                    p.velocity[Axis::Z] -= grav;
                 }
                 ParticleType::Explode2 => {
                     p.ramp += time3;
@@ -623,18 +607,18 @@ impl Particles {
                         p.color = ramp(&PART_RAMP2, p.ramp);
                     }
                     p.velocity = p.velocity.map(|v| v - v * frametime);
-                    p.velocity[2] -= grav;
+                    p.velocity[Axis::Z] -= grav;
                 }
                 ParticleType::Blob => {
                     p.velocity = p.velocity.map(|v| v + v * dvel);
-                    p.velocity[2] -= grav;
+                    p.velocity[Axis::Z] -= grav;
                 }
                 ParticleType::Blob2 => {
-                    let [vx, vy, vz] = p.velocity;
-                    p.velocity = [vx - vx * dvel, vy - vy * dvel, vz - grav];
+                    let [vx, vy, vz] = p.velocity.get();
+                    p.velocity = Vec3::new(vx - vx * dvel, vy - vy * dvel, vz - grav);
                 }
                 ParticleType::Grav | ParticleType::SlowGrav => {
-                    p.velocity[2] -= grav;
+                    p.velocity[Axis::Z] -= grav;
                 }
             }
         }

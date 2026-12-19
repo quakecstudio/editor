@@ -7,8 +7,11 @@ handed to the renderer. The server's messages come from `qs-sim`, byte for byte 
 them (NET), so the client knows exactly what id's client knows.
 
 - **Layer:** L4 bridges. It depends on `qc-builtins` and `qc-vm` (L1) and `qs-mdl`,
-  `qs-bsp` and `qc-progs` (L0), reading `qc_progs::Game` for the game it plays (ADR-0033);
-  its tests build packets with `qs-sim`'s writers.
+  `qs-bsp`, `qc-progs` and `qs-units` (L0), reading `qc_progs::Game` for the game it plays
+  (ADR-0033); its tests build packets with `qs-sim`'s writers.
+- **Vectors:** positions, velocities, normals and sizes are `qs_units::Vec3`, and their maths
+  is its methods. A vector is a `[f32; 3]` only where it meets a format, a wire message, the
+  VM or the renderer. Angles stay `[f32; 3]`.
 - **Public surface:** the whole engine model is public, as `qs-sim`'s is
   (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** CLIENT-1 to CLIENT-10 of [`client.md`](../../docs/spec/engine/client.md),

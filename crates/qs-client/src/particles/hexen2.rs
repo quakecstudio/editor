@@ -14,6 +14,7 @@
 //! Implements H2-19.
 
 use core::f64::consts::PI;
+use qs_units::{Axis, Vec3};
 
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
@@ -27,8 +28,6 @@ pub const H2_MAX_PARTICLES: usize = 7000;
 const HX_FRAME_TIME: f64 = 0.05;
 /// `CONTENTS_EMPTY`, the leaf a snowflake may be in (H2-19.6).
 const H2_CONTENTS_EMPTY: i32 = -1;
-/// The zero vector: a particle at rest, and the rider's origin before one is set.
-const ZERO_VECTOR: [f32; 3] = [0.0; 3];
 
 /// `ramp1`, the explosion's colours (H2-19.10).
 const H2_RAMP1: [i32; 8] = [416, 418, 420, 422, 424, 426, 428, 430];
@@ -467,9 +466,9 @@ impl SnowFlags {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hexen2Particle {
     /// `org`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `vel`.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// `color`, a float: below 256 the palette's, 256 to 511 the translucent table's.
     pub color: f32,
     /// `ramp`.
@@ -479,8 +478,8 @@ pub struct Hexen2Particle {
     /// `type`.
     pub kind: Hexen2ParticleType,
     /// A snowflake's box, `min_org` and `max_org`.
-    pub min_org: [f32; 3],
-    pub max_org: [f32; 3],
+    pub min_org: Vec3,
+    pub max_org: Vec3,
     /// A snowflake's size, `count`.
     pub count: u8,
     /// A snowflake's flags.
@@ -491,14 +490,14 @@ impl Hexen2Particle {
     /// A particle with every field 0, the fields an effect does not set as a fresh one has
     /// them (H2-19.1).
     const ZERO: Self = Self {
-        origin: [0.0; 3],
-        velocity: [0.0; 3],
+        origin: Vec3::ZERO,
+        velocity: Vec3::ZERO,
         color: 0.0,
         ramp: 0.0,
         die: 0.0,
         kind: Hexen2ParticleType::Static,
-        min_org: [0.0; 3],
-        max_org: [0.0; 3],
+        min_org: Vec3::ZERO,
+        max_org: Vec3::ZERO,
         count: 0,
         flags: SnowFlags(0),
     };
@@ -529,7 +528,7 @@ impl Hexen2Particle {
                 } else {
                     self.color = self.ramp_color(&H2_RAMP3);
                 }
-                self.velocity[2] += frame.grav;
+                self.velocity[Axis::Z] += frame.grav;
             }
             Hexen2ParticleType::Explode => {
                 self.ramp += frame.time2;
@@ -539,7 +538,7 @@ impl Hexen2Particle {
                     self.color = self.ramp_color(&H2_RAMP1);
                 }
                 self.velocity = self.velocity.map(|v| v + v * frame.dvel);
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::Explode2 => {
                 self.ramp += frame.time3;
@@ -549,7 +548,7 @@ impl Hexen2Particle {
                     self.color = self.ramp_color(&H2_RAMP2);
                 }
                 self.velocity = self.velocity.map(|v| v - v * frame.frametime);
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::ColoredExplode => {
                 self.ramp += frame.time2;
@@ -559,7 +558,7 @@ impl Hexen2Particle {
                     self.color -= 1.0;
                 }
                 self.velocity = self.velocity.map(|v| v + v * frame.dvel);
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::ColoredExplode2 => {
                 self.ramp += frame.time3;
@@ -569,12 +568,12 @@ impl Hexen2Particle {
                     self.color -= 2.0;
                 }
                 self.velocity = self.velocity.map(|v| v - v * frame.frametime);
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::Grav | Hexen2ParticleType::SlowGrav => {
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
-            Hexen2ParticleType::FastGrav => self.velocity[2] -= frame.grav * FAST_GRAVITY,
+            Hexen2ParticleType::FastGrav => self.velocity[Axis::Z] -= frame.grav * FAST_GRAVITY,
             Hexen2ParticleType::Fireball => self.run_ramp(frame.time3, &H2_RAMP4),
             Hexen2ParticleType::AcidBall => {
                 self.ramp =
@@ -589,20 +588,20 @@ impl Hexen2Particle {
                 } else {
                     self.color = self.ramp_color(&H2_RAMP10);
                 }
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::Spit => self.run_ramp(frame.time3, &H2_RAMP6),
             Hexen2ParticleType::Ice => {
                 self.run_ramp(frame.time4, &H2_RAMP5);
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
             }
             Hexen2ParticleType::Spell => self.run_ramp(frame.time2, &H2_RAMP7),
             Hexen2ParticleType::Test => {
-                self.velocity[2] = double_to_float(f64::from(self.velocity[2]) + TEST_LIFT);
+                self.velocity[Axis::Z] = double_to_float(f64::from(self.velocity.z()) + TEST_LIFT);
                 self.ramp += frame.time3;
                 let at = ramp(self);
                 if at >= TEST_RAMP_END
-                    || (at > TEST_SLOW_RAMP && float_to_int(self.velocity[2]) < TEST_SLOW)
+                    || (at > TEST_SLOW_RAMP && float_to_int(self.velocity.z()) < TEST_SLOW)
                 {
                     self.die = DEAD;
                 } else {
@@ -610,10 +609,11 @@ impl Hexen2Particle {
                 }
             }
             Hexen2ParticleType::Quake => {
-                for v in self.velocity.iter_mut().take(2) {
-                    *v = double_to_float(f64::from(*v) * QUAKE_SPREAD_RATE);
+                for axis in [Axis::X, Axis::Y] {
+                    self.velocity[axis] =
+                        double_to_float(f64::from(self.velocity[axis]) * QUAKE_SPREAD_RATE);
                 }
-                self.velocity[2] -= frame.grav * FAST_GRAVITY;
+                self.velocity[Axis::Z] -= frame.grav * FAST_GRAVITY;
             }
             Hexen2ParticleType::RiderDeath => {
                 if frame.frametime != 0.0 {
@@ -635,10 +635,10 @@ impl Hexen2Particle {
             Hexen2ParticleType::SetStaff => {
                 self.run_ramp(frame.time1, &H2_RAMP9);
                 let spread = SETSTAFF_SPREAD * f64::from(frame.percent);
-                for v in self.velocity.iter_mut().take(2) {
-                    *v = double_to_float(f64::from(*v) * spread);
+                for axis in [Axis::X, Axis::Y] {
+                    self.velocity[axis] = double_to_float(f64::from(self.velocity[axis]) * spread);
                 }
-                self.velocity[2] -= frame.grav2;
+                self.velocity[Axis::Z] -= frame.grav2;
             }
             Hexen2ParticleType::RedFire => {
                 self.ramp += frame.frametime * REDFIRE_RATE;
@@ -647,10 +647,11 @@ impl Hexen2Particle {
                 } else {
                     self.color = self.ramp_color(&H2_RAMP12) + int_to_float(H2_TRANSLUCENT);
                 }
-                for v in self.velocity.iter_mut().take(2) {
-                    *v = double_to_float(f64::from(*v) * REDFIRE_SLOW);
+                for axis in [Axis::X, Axis::Y] {
+                    self.velocity[axis] =
+                        double_to_float(f64::from(self.velocity[axis]) * REDFIRE_SLOW);
                 }
-                self.velocity[2] += frame.grav / HALF;
+                self.velocity[Axis::Z] += frame.grav / HALF;
             }
             Hexen2ParticleType::MagicMissile => {
                 self.color -= 1.0;
@@ -665,7 +666,7 @@ impl Hexen2Particle {
             Hexen2ParticleType::BoneShard => self.fade_to(BONE_END),
             Hexen2ParticleType::Scarab => self.fade_to(SCARAB_END),
             Hexen2ParticleType::Darken => {
-                self.velocity[2] -= frame.grav;
+                self.velocity[Axis::Z] -= frame.grav;
                 self.color -= 1.0;
                 let mut colindex = 0.0;
                 while colindex < DARKEN_END {
@@ -710,8 +711,8 @@ impl Hexen2Particle {
             self.die = DEAD;
         }
         let pull = 1.0 / (int_to_float(steps.wrapping_add(1)) - self.ramp);
-        for (o, r) in self.origin.iter_mut().zip(frame.rider_origin) {
-            *o += (r - *o) * pull;
+        for axis in Axis::ALL {
+            self.origin[axis] += (frame.rider_origin[axis] - self.origin[axis]) * pull;
         }
     }
 
@@ -720,7 +721,7 @@ impl Hexen2Particle {
     /// 31 times in 32, keeping its speed; then moves, and dies leaving its box, or in a
     /// leaf that is not empty dies or melts.
     fn fall(&mut self, rand: &mut dyn Random, frametime: f32, contents: LeafContents<'_>) {
-        let still = self.velocity == ZERO_VECTOR;
+        let still = self.velocity == Vec3::ZERO;
         if still {
             #[expect(
                 clippy::float_cmp_const,
@@ -738,8 +739,8 @@ impl Hexen2Particle {
             return;
         }
         if SNOW_FLURRY == 1 && rand.rand() & FLURRY_MASK != 0 {
-            let [vx, vy, vz] = self.velocity;
-            let speed = q_sqrt(vx * vx + vy * vy + vz * vz);
+            let [vx, vy, vz] = self.velocity.get();
+            let speed = q_sqrt(self.velocity.dot(self.velocity));
             let turn = |rand: &mut dyn Random, v: f32| {
                 let r = f64::from(rand.rand()) * (2.0 / f64::from(CLIENT_RAND_MAX));
                 double_to_float(f64::from(v) + (r - 1.0) * FLURRY_SPEED)
@@ -751,19 +752,15 @@ impl Hexen2Particle {
             } else {
                 vz
             };
-            let (dir, _) = normalize_fast([x, y, z]);
-            self.velocity = dir.map(|d| d * speed);
+            let (dir, _) = normalize_fast(Vec3::new(x, y, z));
+            self.velocity = dir * speed;
         }
-        let diff = self.velocity.map(|v| v * frametime);
-        for (o, d) in self.origin.iter_mut().zip(diff) {
-            *o += d;
-        }
+        let diff = self.velocity * frametime;
+        self.origin += diff;
         if self.flags.has(SnowFlags::IN_BOUNDS) {
-            let outside = self
-                .origin
-                .iter()
-                .zip(self.min_org.iter().zip(self.max_org))
-                .any(|(&o, (&low, high))| o < low || o > high);
+            let outside = Axis::ALL.into_iter().any(|axis| {
+                self.origin[axis] < self.min_org[axis] || self.origin[axis] > self.max_org[axis]
+            });
             if outside {
                 self.die = DEAD;
             }
@@ -779,16 +776,14 @@ impl Hexen2Particle {
         self.velocity = diff.map(|d| double_to_float(f64::from(d) * MELT_STEP));
         let mut tries = MELT_TRIES;
         while contents(self.origin) != H2_CONTENTS_EMPTY {
-            for (o, v) in self.origin.iter_mut().zip(self.velocity) {
-                *o -= v;
-            }
+            self.origin -= self.velocity;
             tries = tries.wrapping_sub(1);
             if tries == 0 {
                 self.die = DEAD;
                 break;
             }
         }
-        self.velocity = ZERO_VECTOR;
+        self.velocity = Vec3::ZERO;
         self.ramp = 0.0;
     }
 }
@@ -804,7 +799,7 @@ struct Frame {
     grav2: f32,
     dvel: f32,
     percent: f32,
-    rider_origin: [f32; 3],
+    rider_origin: Vec3,
 }
 
 /// What stops a Hexen II effect as it would stop uHexen2 (H2-19.6, H2-19.4).
@@ -829,7 +824,7 @@ impl core::fmt::Display for Hexen2ParticleError {
 }
 
 /// The contents of the world's leaf at a point, `Mod_PointInLeaf (p, cl.worldmodel)->contents`.
-pub(crate) type LeafContents<'a> = &'a dyn Fn([f32; 3]) -> i32;
+pub(crate) type LeafContents<'a> = &'a dyn Fn(Vec3) -> i32;
 
 /// Hexen II's particle pool (H2-19.1): the live particles, oldest first, the newest being
 /// first in id's list; `tracercount` and `rider_origin`, which outlive a new map.
@@ -838,7 +833,7 @@ pub struct Hexen2Particles {
     active: Vec<Hexen2Particle>,
     capacity: usize,
     tracercount: i32,
-    rider_origin: [f32; 3],
+    rider_origin: Vec3,
 }
 
 impl Default for Hexen2Particles {
@@ -882,11 +877,10 @@ fn q_rsqrt(x: f32) -> f32 {
 
 /// `VectorNormalizeFast (v)` (H2-19.11): `v` times `Q_rsqrt` of its dot product, and
 /// `Q_sqrt` of it as the length.
-pub fn normalize_fast(v: [f32; 3]) -> ([f32; 3], f32) {
-    let [x, y, z] = v;
-    let d = x * x + y * y + z * z;
+pub fn normalize_fast(v: Vec3) -> (Vec3, f32) {
+    let d = v.dot(v);
     let inverse = q_rsqrt(d);
-    (v.map(|c| c * inverse), q_sqrt(d))
+    (v * inverse, q_sqrt(d))
 }
 
 /// `q_sincosrad (ang, ...)` of the GL build: the double sine and cosine of the float angle,
@@ -910,7 +904,7 @@ impl Hexen2Particles {
             active: Vec::new(),
             capacity: capacity.max(PART_ABSOLUTE_MIN_PARTICLES),
             tracercount: 0,
-            rider_origin: ZERO_VECTOR,
+            rider_origin: Vec3::ZERO,
         }
     }
 
@@ -928,7 +922,7 @@ impl Hexen2Particles {
 
     /// `rider_origin`, where the rider's and the gravity well's particles are pulled.
     #[must_use]
-    pub const fn rider_origin(&self) -> [f32; 3] {
+    pub const fn rider_origin(&self) -> Vec3 {
         self.rider_origin
     }
 
@@ -949,7 +943,7 @@ impl Hexen2Particles {
         rand: &mut dyn Random,
         time: f32,
         i: i32,
-        org: [f32; 3],
+        org: Vec3,
     ) {
         p.die = time + EXPLOSION_LIFE;
         p.color = int_to_float(H2_RAMP1[0]);
@@ -959,9 +953,9 @@ impl Hexen2Particles {
         } else {
             Hexen2ParticleType::Explode2
         };
-        for ((o, v), base) in p.origin.iter_mut().zip(p.velocity.iter_mut()).zip(org) {
-            *o = base + int_to_float(masked(rand, SCATTER_MASK, SCATTER_CENTRE));
-            *v = int_to_float(masked(rand, SCATTER_SPEED_MASK, SCATTER_SPEED_CENTRE));
+        for axis in Axis::ALL {
+            p.origin[axis] = org[axis] + int_to_float(masked(rand, SCATTER_MASK, SCATTER_CENTRE));
+            p.velocity[axis] = int_to_float(masked(rand, SCATTER_SPEED_MASK, SCATTER_SPEED_CENTRE));
         }
     }
 
@@ -971,8 +965,8 @@ impl Hexen2Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        org: [f32; 3],
-        dir: [f32; 3],
+        org: Vec3,
+        dir: Vec3,
         count: i32,
     ) {
         for i in 0..count.max(0) {
@@ -985,14 +979,9 @@ impl Hexen2Particles {
             p.die = later(time, EFFECT_LIFE_STEP * f64::from(steps));
             p.color = int_to_float(EFFECT_COLOR.wrapping_add(rand.rand() & EFFECT_COLOR_MASK));
             p.kind = Hexen2ParticleType::SlowGrav;
-            for ((o, v), (base, d)) in p
-                .origin
-                .iter_mut()
-                .zip(p.velocity.iter_mut())
-                .zip(org.into_iter().zip(dir))
-            {
-                *o = base + int_to_float(masked(rand, JITTER_MASK, JITTER_CENTRE));
-                *v = d * EFFECT_SPEED;
+            for axis in Axis::ALL {
+                p.origin[axis] = org[axis] + int_to_float(masked(rand, JITTER_MASK, JITTER_CENTRE));
+                p.velocity[axis] = dir[axis] * EFFECT_SPEED;
             }
         }
     }
@@ -1003,9 +992,9 @@ impl Hexen2Particles {
     fn requested(
         &mut self,
         rand: &mut dyn Random,
-        (time, org, color, effect, count): (f32, [f32; 3], i32, i32, i32),
+        (time, org, color, effect, count): (f32, Vec3, i32, i32, i32),
         jitter: (i32, i32),
-        speed: &dyn Fn(usize, f32) -> f32,
+        speed: &dyn Fn(Axis, f32) -> f32,
     ) {
         let (mask, centre) = jitter;
         for _ in 0..count.max(0) {
@@ -1014,16 +1003,10 @@ impl Hexen2Particles {
             p.color = int_to_float(color);
             p.kind = Hexen2ParticleType::of(effect);
             p.ramp = 0.0;
-            for (axis, ((o, v), base)) in p
-                .origin
-                .iter_mut()
-                .zip(p.velocity.iter_mut())
-                .zip(org)
-                .enumerate()
-            {
+            for axis in Axis::ALL {
                 let num = unit(rand);
-                *o = base + int_to_float(masked(rand, mask, centre));
-                *v = speed(axis, num);
+                p.origin[axis] = org[axis] + int_to_float(masked(rand, mask, centre));
+                p.velocity[axis] = speed(axis, num);
             }
         }
     }
@@ -1033,13 +1016,12 @@ impl Hexen2Particles {
     pub fn run_effect2(
         &mut self,
         rand: &mut dyn Random,
-        (time, org): (f32, [f32; 3]),
-        (dmin, dmax): ([f32; 3], [f32; 3]),
+        (time, org): (f32, Vec3),
+        (dmin, dmax): (Vec3, Vec3),
         (color, effect, count): (i32, i32, i32),
     ) {
-        let speed = |axis: usize, num: f32| {
-            let low = dmin.get(axis).copied().unwrap_or(0.0);
-            let high = dmax.get(axis).copied().unwrap_or(0.0);
+        let speed = |axis: Axis, num: f32| {
+            let (low, high) = (dmin[axis], dmax[axis]);
             low + (high - low) * num
         };
         self.requested(
@@ -1055,12 +1037,12 @@ impl Hexen2Particles {
     pub fn run_effect3(
         &mut self,
         rand: &mut dyn Random,
-        (time, org): (f32, [f32; 3]),
-        size: [f32; 3],
+        (time, org): (f32, Vec3),
+        size: Vec3,
         (color, effect, count): (i32, i32, i32),
     ) {
-        let speed = |axis: usize, num: f32| {
-            let b = size.get(axis).copied().unwrap_or(0.0);
+        let speed = |axis: Axis, num: f32| {
+            let b = size[axis];
             (b * num * 2.0) - b
         };
         self.requested(
@@ -1076,11 +1058,11 @@ impl Hexen2Particles {
     pub fn run_effect4(
         &mut self,
         rand: &mut dyn Random,
-        (time, org): (f32, [f32; 3]),
+        (time, org): (f32, Vec3),
         radius: f32,
         (color, effect, count): (i32, i32, i32),
     ) {
-        let speed = |_: usize, num: f32| (radius * num * 2.0) - radius;
+        let speed = |_: Axis, num: f32| (radius * num * 2.0) - radius;
         self.requested(
             rand,
             (time, org, color, effect, count),
@@ -1090,7 +1072,7 @@ impl Hexen2Particles {
     }
 
     /// `R_ParticleExplosion (org)` (H2-19.4): 1024 explosion particles.
-    pub fn explosion(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn explosion(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in 0..EXPLOSION_COUNT {
             let Some(p) = self.alloc() else { return };
             Self::explosion_particle(p, rand, time, i, org);
@@ -1107,7 +1089,7 @@ impl Hexen2Particles {
     pub fn colored_explosion(
         &mut self,
         rand: &mut dyn Random,
-        (time, org): (f32, [f32; 3]),
+        (time, org): (f32, Vec3),
         color: i32,
         radius: i32,
         counter: i32,
@@ -1125,13 +1107,14 @@ impl Hexen2Particles {
             } else {
                 Hexen2ParticleType::ColoredExplode2
             };
-            for ((o, v), base) in p.origin.iter_mut().zip(p.velocity.iter_mut()).zip(org) {
+            for axis in Axis::ALL {
                 let r = rand
                     .rand()
                     .checked_rem(width)
                     .ok_or(Hexen2ParticleError::ZeroRadius)?;
-                *o = base + int_to_float(r.wrapping_sub(radius));
-                *v = int_to_float(masked(rand, SCATTER_SPEED_MASK, SCATTER_SPEED_CENTRE));
+                p.origin[axis] = org[axis] + int_to_float(r.wrapping_sub(radius));
+                p.velocity[axis] =
+                    int_to_float(masked(rand, SCATTER_SPEED_MASK, SCATTER_SPEED_CENTRE));
             }
         }
         Ok(())
@@ -1139,14 +1122,14 @@ impl Hexen2Particles {
 
     /// A splash particle (H2-19.5): moving along `dir`, normalised fast, at `50 + (rand() &
     /// 63)`.
-    fn splash_velocity(rand: &mut dyn Random, dir: [f32; 3]) -> [f32; 3] {
+    fn splash_velocity(rand: &mut dyn Random, dir: Vec3) -> Vec3 {
         let (unit_dir, _) = normalize_fast(dir);
         let speed = int_to_float(SPLASH_SPEED.wrapping_add(rand.rand() & SPLASH_SPEED_MASK));
-        unit_dir.map(|d| d * speed)
+        unit_dir * speed
     }
 
     /// `R_LavaSplash (org)` (H2-19.5).
-    pub fn lava_splash(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn lava_splash(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in -SPLASH_HALF..SPLASH_HALF {
             for j in -SPLASH_HALF..SPLASH_HALF {
                 let Some(p) = self.alloc() else { return };
@@ -1158,13 +1141,13 @@ impl Hexen2Particles {
                     |n: i32, r: i32| int_to_float(n.wrapping_mul(SPLASH_CELL).wrapping_add(r));
                 let dx = cell(j, rand.rand() & COLOR_SPREAD_MASK);
                 let dy = cell(i, rand.rand() & COLOR_SPREAD_MASK);
-                let [ox, oy, oz] = org;
-                p.origin = [
+                let [ox, oy, oz] = org.get();
+                p.origin = Vec3::new(
                     ox + dx,
                     oy + dy,
                     oz + int_to_float(rand.rand() & LAVA_HEIGHT_MASK),
-                ];
-                p.velocity = Self::splash_velocity(rand, [dx, dy, LAVA_UP]);
+                );
+                p.velocity = Self::splash_velocity(rand, Vec3::new(dx, dy, LAVA_UP));
             }
         }
     }
@@ -1172,19 +1155,19 @@ impl Hexen2Particles {
     /// The teleport splash's and the dark field's particle at cell `(i, j, k)` (H2-19.5):
     /// `org + i + (rand() & 3)` on each axis, added in that order, moving along `(j, i, k) *
     /// 8`.
-    fn flash(p: &mut Hexen2Particle, rand: &mut dyn Random, org: [f32; 3], [i, j, k]: [i32; 3]) {
-        let [ox, oy, oz] = org;
+    fn flash(p: &mut Hexen2Particle, rand: &mut dyn Random, org: Vec3, [i, j, k]: [i32; 3]) {
+        let [ox, oy, oz] = org.get();
         let at = |base: f32, n: i32, r: i32| base + int_to_float(n) + int_to_float(r);
         let x = at(ox, i, rand.rand() & FLASH_OFFSET_MASK);
         let y = at(oy, j, rand.rand() & FLASH_OFFSET_MASK);
         let z = at(oz, k, rand.rand() & FLASH_OFFSET_MASK);
-        p.origin = [x, y, z];
+        p.origin = Vec3::new(x, y, z);
         let dir = [j, i, k].map(|n| int_to_float(n.wrapping_mul(SPLASH_CELL)));
-        p.velocity = Self::splash_velocity(rand, dir);
+        p.velocity = Self::splash_velocity(rand, Vec3::from(dir));
     }
 
     /// `R_TeleportSplash (org)` (H2-19.5).
-    pub fn teleport_splash(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn teleport_splash(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in (-SPLASH_HALF..SPLASH_HALF).step_by(TELEPORT_STEP) {
             for j in (-SPLASH_HALF..SPLASH_HALF).step_by(TELEPORT_STEP) {
                 for k in (TELEPORT_LOW..TELEPORT_HIGH).step_by(TELEPORT_STEP) {
@@ -1202,7 +1185,7 @@ impl Hexen2Particles {
 
     /// `R_DarkFieldParticles (ent)`, `EF_DARKFIELD` (H2-19.5): the teleport's splash on a
     /// grid of 8 from the entity's origin up, coloured `150 + (rand() % 6)`.
-    pub fn dark_field(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3]) {
+    pub fn dark_field(&mut self, rand: &mut dyn Random, time: f32, org: Vec3) {
         for i in (-SPLASH_HALF..SPLASH_HALF).step_by(FIELD_STEP) {
             for j in (-SPLASH_HALF..SPLASH_HALF).step_by(FIELD_STEP) {
                 for k in (0..FIELD_HIGH).step_by(FIELD_STEP) {
@@ -1219,7 +1202,7 @@ impl Hexen2Particles {
 
     /// `R_RunQuakeEffect (org, distance)` (H2-19.7): 100 particles on a circle of up to
     /// `distance` around `org`, at its height.
-    pub fn quake_effect(&mut self, rand: &mut dyn Random, time: f32, org: [f32; 3], distance: f32) {
+    pub fn quake_effect(&mut self, rand: &mut dyn Random, time: f32, org: Vec3, distance: f32) {
         for _ in 0..QUAKE_PARTICLES {
             let Some(p) = self.alloc() else { return };
             p.die = later(
@@ -1235,15 +1218,15 @@ impl Hexen2Particles {
             let reach = distance * unit(rand);
             let num = unit(rand);
             let (sin, cos) = sin_cos(double_to_float(f64::from(num * 2.0) * PI));
-            let [ox, oy, oz] = org;
+            let [ox, oy, oz] = org.get();
             // "p->org[2] = org[2] + 15*num; p->org[2] = org[2];": the draw is taken and dropped.
             unit(rand);
-            p.origin = [cos * reach + ox, sin * reach + oy, oz];
+            p.origin = Vec3::new(cos * reach + ox, sin * reach + oy, oz);
             let across = |n: f32| (n * QUAKE_SPREAD) - QUAKE_SPREAD_CENTRE;
             let vx = across(unit(rand));
             let vy = across(unit(rand));
             let vz = QUAKE_RISE * unit(rand) + QUAKE_RISE_BASE;
-            p.velocity = [vx, vy, vz];
+            p.velocity = Vec3::new(vx, vy, vz);
         }
     }
 
@@ -1254,12 +1237,10 @@ impl Hexen2Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        source: &mut [f32; 3],
-        dest: [f32; 3],
+        source: &mut Vec3,
+        dest: Vec3,
     ) {
-        let [sx, sy, sz] = *source;
-        let [dx, dy, dz] = dest;
-        let (dist, mut length) = normalize_fast([dx - sx, dy - sy, dz - sz]);
+        let (dist, mut length) = normalize_fast(dest - *source);
         while length > 0.0 {
             length -= SUNSTAFF_STEP;
             let Some(p) = self.alloc() else { return };
@@ -1267,16 +1248,13 @@ impl Hexen2Particles {
             p.ramp = int_to_float(rand.rand() & RAMP_START_MASK);
             p.color = p.ramp_color(&H2_RAMP6);
             p.kind = Hexen2ParticleType::Spit;
-            for (o, s) in p.origin.iter_mut().zip(*source) {
-                *o = s + int_to_float(masked(rand, SMALL_JITTER_MASK, SMALL_JITTER_CENTRE));
-            }
+            p.origin = source
+                .map(|s| s + int_to_float(masked(rand, SMALL_JITTER_MASK, SMALL_JITTER_CENTRE)));
             let vx = int_to_float(rem(rand, DRIFT).wrapping_sub(DRIFT_CENTRE));
             let vy = int_to_float(rem(rand, DRIFT).wrapping_sub(DRIFT_CENTRE));
             let vz = int_to_float(rem(rand, DRIFT));
-            p.velocity = [vx, vy, vz];
-            for (s, d) in source.iter_mut().zip(dist) {
-                *s += d;
-            }
+            p.velocity = Vec3::new(vx, vy, vz);
+            *source += dist;
         }
     }
 
@@ -1285,7 +1263,7 @@ impl Hexen2Particles {
     fn swirl(
         &mut self,
         rand: &mut dyn Random,
-        (time, origin, count): (f32, [f32; 3], i32),
+        (time, origin, count): (f32, Vec3, i32),
         kind: Hexen2ParticleType,
         color: &dyn Fn(&mut dyn Random) -> i32,
     ) {
@@ -1299,18 +1277,18 @@ impl Hexen2Particles {
             let angle = double_to_float(f64::from(rem(rand, DEGREES)) / (2.0 * PI));
             let radius = int_to_float(SWIRL_RADIUS.wrapping_add(rand.rand() & BYTE_MASK));
             let (sin, cos) = sin_cos(angle);
-            let [ox, oy, oz] = origin;
+            let [ox, oy, oz] = origin.get();
             let height = int_to_float(masked(rand, BYTE_MASK, SWIRL_HEIGHT_CENTRE));
-            p.origin = [sin * radius + ox, cos * radius + oy, oz + height];
+            p.origin = Vec3::new(sin * radius + ox, cos * radius + oy, oz + height);
             let vx = int_to_float(masked(rand, BYTE_MASK, SWIRL_SPEED_CENTRE));
             let vy = int_to_float(masked(rand, BYTE_MASK, SWIRL_SPEED_CENTRE));
             let vz = int_to_float(masked(rand, BYTE_MASK, SWIRL_SPEED_CENTRE));
-            p.velocity = [vx, vy, vz];
+            p.velocity = Vec3::new(vx, vy, vz);
         }
     }
 
     /// `RiderParticle (count, origin)` (H2-19.7).
-    pub fn rider(&mut self, rand: &mut dyn Random, time: f32, count: i32, origin: [f32; 3]) {
+    pub fn rider(&mut self, rand: &mut dyn Random, time: f32, count: i32, origin: Vec3) {
         self.swirl(
             rand,
             (time, origin, count),
@@ -1323,7 +1301,7 @@ impl Hexen2Particles {
     pub fn gravity_well(
         &mut self,
         rand: &mut dyn Random,
-        (time, origin): (f32, [f32; 3]),
+        (time, origin): (f32, Vec3),
         count: i32,
         color: i32,
     ) {
@@ -1344,14 +1322,12 @@ impl Hexen2Particles {
         &mut self,
         rand: &mut dyn Random,
         time: f32,
-        (start, end): ([f32; 3], [f32; 3]),
+        (start, end): (Vec3, Vec3),
         trail: Hexen2Trail,
     ) {
-        let [sx, sy, sz] = start;
-        let [ex, ey, ez] = end;
-        let (vec, mut len) = normalize_fast([ex - sx, ey - sy, ez - sz]);
+        let (vec, mut len) = normalize_fast(end - start);
         let (size, step) = trail.spacing();
-        let dist = vec.map(|v| v * step);
+        let dist = vec * step;
         let lifetime = if trail == Hexen2Trail::AcidBall {
             ACID_LIFE
         } else {
@@ -1359,17 +1335,17 @@ impl Hexen2Particles {
         };
         let mut at = start;
         let mut tracercount = self.tracercount;
-        let near = |rand: &mut dyn Random, base: [f32; 3], range: i32, centre: i32| {
+        let near = |rand: &mut dyn Random, base: Vec3, range: i32, centre: i32| {
             base.map(|b| b + int_to_float(rem(rand, range).wrapping_sub(centre)))
         };
-        let masked3 = |rand: &mut dyn Random, base: [f32; 3], mask: i32, centre: i32| {
+        let masked3 = |rand: &mut dyn Random, base: Vec3, mask: i32, centre: i32| {
             base.map(|b| b + int_to_float(masked(rand, mask, centre)))
         };
         while len > 0.0 {
             len -= size;
             let Some(p) = self.alloc() else { break };
             p.die = time + lifetime;
-            let [ax, ay, az] = at;
+            let [ax, ay, az] = at.get();
             match trail {
                 Hexen2Trail::RocketTrail | Hexen2Trail::Smoke => {
                     let first = if trail == Hexen2Trail::Smoke {
@@ -1401,11 +1377,11 @@ impl Hexen2Particles {
                     });
                     tracercount = tracercount.wrapping_add(1);
                     p.origin = at;
-                    let [vx, vy, _] = vec;
+                    let [vx, vy, _] = vec.get();
                     p.velocity = if tracercount & 1 != 0 {
-                        [TRACER_SPEED * vy, TRACER_SPEED * -vx, 0.0]
+                        Vec3::new(TRACER_SPEED * vy, TRACER_SPEED * -vx, 0.0)
                     } else {
-                        [TRACER_SPEED * -vy, TRACER_SPEED * vx, 0.0]
+                        Vec3::new(TRACER_SPEED * -vy, TRACER_SPEED * vx, 0.0)
                     };
                 }
                 Hexen2Trail::Bloodshot => {
@@ -1437,8 +1413,8 @@ impl Hexen2Particles {
                     if trail == Hexen2Trail::AcidBall {
                         p.die = time + ACID_PARTICLE_LIFE;
                     }
-                    let [x, y, z] = masked3(rand, at, SMALL_JITTER_MASK, SMALL_JITTER_CENTRE);
-                    p.origin = [x, y, z + MODEL_LIFT];
+                    let [x, y, z] = masked3(rand, at, SMALL_JITTER_MASK, SMALL_JITTER_CENTRE).get();
+                    p.origin = Vec3::new(x, y, z + MODEL_LIFT);
                     let drift = |rand: &mut dyn Random, range: i32, centre: i32| {
                         int_to_float(rem(rand, range).wrapping_sub(centre))
                     };
@@ -1446,22 +1422,22 @@ impl Hexen2Particles {
                         Hexen2Trail::Fireball => {
                             let x = drift(rand, FIREBALL_SPEED, FIREBALL_SPEED_CENTRE);
                             let y = drift(rand, FIREBALL_SPEED, FIREBALL_SPEED_CENTRE);
-                            [x, y, drift(rand, FIREBALL_SPEED, FIREBALL_SPEED_CENTRE)]
+                            Vec3::new(x, y, drift(rand, FIREBALL_SPEED, FIREBALL_SPEED_CENTRE))
                         }
                         Hexen2Trail::AcidBall => {
                             let x = drift(rand, ACID_SPEED, ACID_SPEED_CENTRE);
                             let y = drift(rand, ACID_SPEED, ACID_SPEED_CENTRE);
-                            [x, y, drift(rand, ACID_SPEED, ACID_SPEED_CENTRE)]
+                            Vec3::new(x, y, drift(rand, ACID_SPEED, ACID_SPEED_CENTRE))
                         }
                         Hexen2Trail::Ice => {
                             let x = drift(rand, ICE_SPEED, ICE_SPEED_CENTRE);
                             let y = drift(rand, ICE_SPEED, ICE_SPEED_CENTRE);
-                            [x, y, drift(rand, ICE_FALL, ICE_FALL_CENTRE)]
+                            Vec3::new(x, y, drift(rand, ICE_FALL, ICE_FALL_CENTRE))
                         }
                         _ => {
                             let x = drift(rand, DRIFT, DRIFT_CENTRE);
                             let y = drift(rand, DRIFT, DRIFT_CENTRE);
-                            [x, y, drift(rand, DRIFT, 0)]
+                            Vec3::new(x, y, drift(rand, DRIFT, 0))
                         }
                     };
                 }
@@ -1471,10 +1447,10 @@ impl Hexen2Particles {
                     p.kind = Hexen2ParticleType::Spell;
                     p.origin = masked3(rand, at, SMALL_JITTER_MASK, SMALL_JITTER_CENTRE);
                     // The drift is drawn and then replaced by the speed back along the trail.
-                    for _ in ZERO_VECTOR {
+                    for _ in Axis::ALL {
                         rem(rand, DRIFT);
                     }
-                    p.velocity = vec.map(|v| v * SPELL_SPEED);
+                    p.velocity = vec * SPELL_SPEED;
                 }
                 Hexen2Trail::Vorpal => {
                     p.kind = Hexen2ParticleType::Vorpal;
@@ -1485,7 +1461,7 @@ impl Hexen2Particles {
                     let y =
                         ay + int_to_float(rem(rand, WIDE_JITTER).wrapping_sub(WIDE_JITTER_CENTRE));
                     let z = az + int_to_float(masked(rand, JITTER_MASK, JITTER_CENTRE));
-                    p.origin = [x, y, z];
+                    p.origin = Vec3::new(x, y, z);
                 }
                 Hexen2Trail::SetStaff => {
                     p.kind = Hexen2ParticleType::SetStaff;
@@ -1496,10 +1472,10 @@ impl Hexen2Particles {
                     let y = ay
                         + int_to_float(rem(rand, TRAIL_JITTER).wrapping_sub(TRAIL_JITTER_CENTRE));
                     let z = az + int_to_float(rem(rand, DRIFT).wrapping_sub(DRIFT_CENTRE));
-                    p.origin = [x, y, z];
+                    p.origin = Vec3::new(x, y, z);
                     let vx = int_to_float(masked(rand, SETSTAFF_SPEED_MASK, SETSTAFF_SPEED_CENTRE));
                     let vy = int_to_float(masked(rand, SETSTAFF_SPEED_MASK, SETSTAFF_SPEED_CENTRE));
-                    p.velocity = [vx, vy, 0.0];
+                    p.velocity = Vec3::new(vx, vy, 0.0);
                 }
                 Hexen2Trail::MagicMissile | Hexen2Trail::BoneShard => {
                     if trail == Hexen2Trail::MagicMissile {
@@ -1519,9 +1495,9 @@ impl Hexen2Particles {
                     let x = ax + wide(rand);
                     let y = ay + wide(rand);
                     let z = az + wide(rand);
-                    p.origin = [x, y, z];
+                    p.origin = Vec3::new(x, y, z);
                     let fall = (rand.rand() & JITTER_MASK).wrapping_add(MISSILE_FALL_BASE);
-                    p.velocity = [0.0, 0.0, int_to_float(fall.wrapping_neg())];
+                    p.velocity = Vec3::new(0.0, 0.0, int_to_float(fall.wrapping_neg()));
                 }
                 Hexen2Trail::Scarab => {
                     p.kind = Hexen2ParticleType::Scarab;
@@ -1529,12 +1505,10 @@ impl Hexen2Particles {
                         int_to_float(SCARAB_COLOR.wrapping_add(rand.rand() & RAMP_START_MASK));
                     p.origin = masked3(rand, at, SCARAB_MASK, 0);
                     let fall = rand.rand() & SCARAB_MASK;
-                    p.velocity = [0.0, 0.0, int_to_float(fall.wrapping_neg())];
+                    p.velocity = Vec3::new(0.0, 0.0, int_to_float(fall.wrapping_neg()));
                 }
             }
-            for (a, d) in at.iter_mut().zip(dist) {
-                *a += d;
-            }
+            at += dist;
         }
         self.tracercount = tracercount;
     }
@@ -1549,13 +1523,13 @@ impl Hexen2Particles {
     pub fn rain(
         &mut self,
         rand: &mut dyn Random,
-        (time, org, size): (f32, [f32; 3], [f32; 3]),
+        (time, org, size): (f32, Vec3, Vec3),
         (x_dir, y_dir): (i32, i32),
         color: i32,
         count: i32,
     ) -> Result<(), Hexen2ParticleError> {
-        let [ox, oy, oz] = org;
-        let [wide, deep, tall] = size;
+        let [ox, oy, oz] = org.get();
+        let [wide, deep, tall] = size.get();
         for _ in 0..count.max(0) {
             let Some(p) = self.alloc() else {
                 return Ok(());
@@ -1564,7 +1538,7 @@ impl Hexen2Particles {
             if fall > -RAIN_MIN_FALL {
                 fall += -RAIN_MIN_FALL;
             }
-            p.velocity = [int_to_float(x_dir), int_to_float(y_dir), fall];
+            p.velocity = Vec3::new(int_to_float(x_dir), int_to_float(y_dir), fall);
             p.die = time + -(tall / fall);
             p.color = int_to_float(color);
             p.ramp = int_to_float(rand.rand() & RAMP_START_MASK);
@@ -1577,7 +1551,7 @@ impl Hexen2Particles {
             };
             let x = ox + across(rand, wide)?;
             let y = oy + across(rand, deep)?;
-            p.origin = [x, y, oz];
+            p.origin = Vec3::new(x, y, oz);
         }
         Ok(())
     }
@@ -1592,13 +1566,13 @@ impl Hexen2Particles {
     pub fn snow(
         &mut self,
         rand: &mut dyn Random,
-        (time, org1, org2): (f32, [f32; 3], [f32; 3]),
-        (flags, alldir): (SnowFlags, [f32; 3]),
+        (time, org1, org2): (f32, Vec3, Vec3),
+        (flags, alldir): (SnowFlags, Vec3),
         count: i32,
         contents: LeafContents<'_>,
     ) -> Result<(), Hexen2ParticleError> {
-        let [x1, y1, _] = org1;
-        let [x2, y2, top] = org2;
+        let [x1, y1, _] = org1.get();
+        let [x2, y2, top] = org2.get();
         let place = |rand: &mut dyn Random| -> Result<(f32, f32), Hexen2ParticleError> {
             let across = |rand: &mut dyn Random, low: f32, high: f32| {
                 rand.rand()
@@ -1613,9 +1587,9 @@ impl Hexen2Particles {
             let Some(p) = self.alloc() else {
                 return Ok(());
             };
-            let [dx, dy, dz] = alldir;
+            let [dx, dy, dz] = alldir.get();
             let fall = (rand.rand() & SNOW_FALL_MASK).wrapping_add(SNOW_FALL_BASE);
-            p.velocity = [dx, dy, dz * int_to_float(fall) / SNOW_FALL_SCALE];
+            p.velocity = Vec3::new(dx, dy, dz * int_to_float(fall) / SNOW_FALL_SCALE);
             p.flags = flags;
             p.count = if (rand.rand() & HAPPY_MASK) <= HAPPY_ODDS {
                 H2_HAPPY_SNOW
@@ -1640,11 +1614,11 @@ impl Hexen2Particles {
             p.ramp = int_to_float(rand.rand() & RAMP_START_MASK);
             p.kind = Hexen2ParticleType::Snow;
             let (x, y) = place(rand)?;
-            p.origin = [x, y, top];
+            p.origin = Vec3::new(x, y, top);
             let mut tries = SNOW_TRIES;
             while contents(p.origin) != H2_CONTENTS_EMPTY && tries != 0 {
                 let (x, y) = place(rand)?;
-                p.origin = [x, y, top];
+                p.origin = Vec3::new(x, y, top);
                 tries = tries.wrapping_sub(1);
             }
             if contents(p.origin) != H2_CONTENTS_EMPTY {
@@ -1686,21 +1660,17 @@ impl Hexen2Particles {
                         .velocity
                         .map(|v| double_to_float(f64::from(v) * RAIN_STEP));
                     for _ in 0..RAIN_STEPS {
-                        for (o, s) in p.origin.iter_mut().zip(step) {
-                            *o += s;
-                        }
+                        p.origin += step;
                     }
                     let rest = f64::from(frametime) - RAIN_REST;
-                    for (o, v) in p.origin.iter_mut().zip(p.velocity) {
-                        *o = double_to_float(f64::from(*o) + f64::from(v) * rest);
+                    for axis in Axis::ALL {
+                        p.origin[axis] = double_to_float(
+                            f64::from(p.origin[axis]) + f64::from(p.velocity[axis]) * rest,
+                        );
                     }
                 }
                 Hexen2ParticleType::Snow => p.fall(rand, frametime, contents),
-                _ => {
-                    for (o, v) in p.origin.iter_mut().zip(p.velocity) {
-                        *o += v * frametime;
-                    }
-                }
+                _ => p.origin += p.velocity * frametime,
             }
             p.step(&frame);
         }

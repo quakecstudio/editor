@@ -57,6 +57,8 @@ qs-settings = { workspace = true }
 # The console's commands and settings, which its box offers (CON-4.3).
 qs-sim = { workspace = true }
 qs-templates = { workspace = true }
+# The map view's points and directions.
+qs-units = { workspace = true }
 qs-update = { workspace = true }
 qs-vfs = { workspace = true }
 qs-workbench = { workspace = true }

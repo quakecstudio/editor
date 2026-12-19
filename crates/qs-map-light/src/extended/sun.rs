@@ -10,7 +10,7 @@
 //! the dome a ring of them over each hemisphere.
 
 use crate::extended::keys::Dirt;
-use crate::extended::math::{normalize, scale};
+use crate::extended::math::normalize;
 use crate::{Jitter, Vec3, to_f32};
 
 /// How far away a sun is put (`AddSun`).
@@ -164,7 +164,7 @@ impl Suns<'_> {
             return;
         }
         self.all.push(Sun {
-            vec: scale(normalize(direction), SUN_DISTANCE),
+            vec: (normalize(direction) * SUN_DISTANCE),
             light: sun.light,
             color: sun.color,
             dirt: match sun.dirt {
@@ -195,9 +195,9 @@ impl Suns<'_> {
             }
             // The angles are worked in single precision: C++ takes the float `cos`, `sin`,
             // `sqrt` and `atan2` for float arguments.
-            let flat = (along[0] * along[0] + along[1] * along[1]).sqrt();
-            let mut angle = along[1].atan2(along[0]);
-            let mut elevation = along[2].atan2(flat);
+            let flat = (along.x() * along.x() + along.y() * along.y()).sqrt();
+            let mut angle = along.y().atan2(along.x());
+            let mut elevation = along.z().atan2(flat);
             let (da, de) = loop {
                 let da = to_f32(self.random.signed_unit() * f64::from(radians));
                 let de = to_f32(self.random.signed_unit() * f64::from(radians));
@@ -208,11 +208,11 @@ impl Suns<'_> {
             angle += da;
             elevation += de;
             self.add(
-                [
+                Vec3::new(
                     angle.cos() * elevation.cos(),
                     angle.sin() * elevation.cos(),
                     elevation.sin(),
-                ],
+                ),
                 sun,
             );
         }
@@ -263,10 +263,10 @@ impl Suns<'_> {
                 let y = angle.sin() * elevation.cos();
                 let z = elevation.sin();
                 if let Some(sun) = upper {
-                    self.add([x, y, -z], sun);
+                    self.add(Vec3::new(x, y, -z), sun);
                 }
                 if let Some(sun) = lower {
-                    self.add([x, y, z], sun);
+                    self.add(Vec3::new(x, y, z), sun);
                 }
                 angle += angle_step;
             }
@@ -274,10 +274,10 @@ impl Suns<'_> {
             angle += angle_step / float_of(elevation_steps);
         }
         if let Some(sun) = upper {
-            self.add([0.0, 0.0, -1.0], sun);
+            self.add(Vec3::new(0.0, 0.0, -1.0), sun);
         }
         if let Some(sun) = lower {
-            self.add([0.0, 0.0, 1.0], sun);
+            self.add(Vec3::new(0.0, 0.0, 1.0), sun);
         }
     }
 }
@@ -311,11 +311,10 @@ mod tests {
     )]
 
     use super::*;
-    use crate::extended::math::{dot, length};
 
     const WHITE: SunLight = SunLight {
         light: 130.0,
-        color: [255.0; 3],
+        color: Vec3::splat(255.0),
         dirt: Dirt::World,
         anglescale: 0.5,
         style: 0,
@@ -372,14 +371,14 @@ mod tests {
     fn a_sun_with_no_penumbra_is_one_sun_far_against_its_light() {
         let mut random = Random::new(Jitter::Bsd);
         let mut suns = suns(&mut random);
-        suns.sun([0.0, 0.0, -2.0], 0.0, WHITE);
+        suns.sun(Vec3::new(0.0, 0.0, -2.0), 0.0, WHITE);
         assert_eq!(suns.all.len(), 1);
         let sun = suns.all.first().copied().unwrap();
-        assert_eq!(sun.vec, [0.0, 0.0, 16384.0]);
+        assert_eq!(sun.vec, Vec3::new(0.0, 0.0, 16384.0));
         assert_eq!(sun.light, 130.0);
         assert!(!sun.dirt);
         suns.sun(
-            [0.0, 0.0, -1.0],
+            Vec3::new(0.0, 0.0, -1.0),
             0.0,
             SunLight {
                 light: 0.0,
@@ -388,10 +387,10 @@ mod tests {
         );
         assert_eq!(suns.all.len(), 1, "a sun of no light");
         suns.world_dirt = true;
-        suns.sun([1.0, 0.0, 0.0], 0.0, WHITE);
+        suns.sun(Vec3::new(1.0, 0.0, 0.0), 0.0, WHITE);
         assert!(suns.all.last().is_some_and(|sun| sun.dirt));
         suns.sun(
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
             0.0,
             SunLight {
                 dirt: Dirt::Off,
@@ -407,16 +406,16 @@ mod tests {
     fn a_penumbra_scatters_sixty_four_suns() {
         let mut random = Random::new(Jitter::Bsd);
         let mut suns = suns(&mut random);
-        suns.sun([0.0, 0.0, -1.0], 4.0, WHITE);
+        suns.sun(Vec3::new(0.0, 0.0, -1.0), 4.0, WHITE);
         assert_eq!(suns.all.len(), 64);
         assert!(suns.all.iter().all(|sun| sun.light == 130.0 / 64.0));
         let first = suns.all.first().map(|sun| sun.vec);
-        assert_eq!(first, Some([0.0, 0.0, 16384.0]));
+        assert_eq!(first, Some(Vec3::new(0.0, 0.0, 16384.0)));
         // Each is within 4 degrees on each of the two angles, so within about 6 in all.
         let widest = (6.0_f32).to_radians().cos();
         for sun in &suns.all {
-            let toward = scale(sun.vec, 1.0 / length(sun.vec));
-            assert!(dot(toward, [0.0, 0.0, 1.0]) >= widest);
+            let toward = sun.vec * (1.0 / sun.vec.length());
+            assert!(toward.dot(Vec3::new(0.0, 0.0, 1.0)) >= widest);
         }
         let distinct = suns.all.iter().filter(|sun| Some(sun.vec) != first).count();
         assert_eq!(distinct, 63);
@@ -432,7 +431,7 @@ mod tests {
                 samples,
                 ..suns(&mut random)
             };
-            few.sun([0.0, 0.0, -1.0], 4.0, WHITE);
+            few.sun(Vec3::new(0.0, 0.0, -1.0), 4.0, WHITE);
             assert_eq!(few.all.len(), penumbra);
             few.all.clear();
             few.dome(Some(WHITE), None);
@@ -451,21 +450,21 @@ mod tests {
         assert_eq!(suns.all.len(), 65);
         assert!(suns.all.iter().all(|sun| sun.light == 2.0));
         assert!(
-            suns.all.iter().all(|sun| sun.vec[2] > 0.0),
+            suns.all.iter().all(|sun| sun.vec.z() > 0.0),
             "every sun of the upper dome is above"
         );
         assert_eq!(
             suns.all.last().map(|sun| sun.vec),
-            Some([0.0, 0.0, 16384.0])
+            Some(Vec3::new(0.0, 0.0, 16384.0))
         );
         // The first ring is 9 degrees up, its first sun along x.
-        let first = suns.all.first().map_or([0.0; 3], |sun| sun.vec);
-        assert!((first[2] / 16384.0 - 9.0_f32.to_radians().sin()).abs() < 1e-6);
-        assert!(first[1].abs() < 1e-3);
+        let first = suns.all.first().map_or(Vec3::ZERO, |sun| sun.vec);
+        assert!((first.z() / 16384.0 - 9.0_f32.to_radians().sin()).abs() < 1e-6);
+        assert!(first.y().abs() < 1e-3);
         suns.all.clear();
         suns.dome(Some(WHITE), Some(WHITE));
         assert_eq!(suns.all.len(), 130);
-        assert_eq!(suns.all.iter().filter(|sun| sun.vec[2] < 0.0).count(), 65);
+        assert_eq!(suns.all.iter().filter(|sun| sun.vec.z() < 0.0).count(), 65);
         suns.all.clear();
         suns.dome(None, None);
         suns.dome(

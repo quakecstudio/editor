@@ -9,7 +9,7 @@
 use core::fmt;
 
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
-use qs_units::Degrees;
+use qs_units::{Degrees, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -120,7 +120,7 @@ impl fmt::Display for ViewSlot {
 #[serde(deny_unknown_fields)]
 pub struct MapPose {
     /// Its place, in map units.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its yaw in degrees: 0 looks down +x, growing towards +y.
     pub yaw: Degrees,
     /// Its pitch in degrees, positive looking down.
@@ -417,7 +417,7 @@ pub struct KeepViewParams {
     /// The slot to save the view in.
     pub slot: ViewSlot,
     /// The camera's place, in map units.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its yaw in degrees: 0 looks down +x, growing towards +y.
     pub yaw: Degrees,
     /// Its pitch in degrees, positive looking down.
@@ -464,7 +464,7 @@ mod tests {
     )]
 
     use qs_commands::{Registry, Session};
-    use qs_units::Degrees;
+    use qs_units::{Degrees, Vec3};
     use serde_json::json;
 
     use super::{LOOKS_KEPT, MAP_KEEP_VIEW, MAP_LOOKS, MapLook, MapPose, StandardView, ViewSlot};
@@ -552,7 +552,7 @@ mod tests {
             )
             .unwrap();
         let pose = MapPose {
-            origin: [8.0, -16.0, 24.0],
+            origin: Vec3::new(8.0, -16.0, 24.0),
             yaw: Degrees::new(45.0),
             pitch: Degrees::new(10.0),
         };

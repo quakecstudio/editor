@@ -7,6 +7,7 @@
 
 use eframe::egui::{Painter, RichText, Stroke, Ui};
 use qs_map_edit::{EntityIndex, MapRevision};
+use qs_units::Vec3;
 use qs_workbench::map_playable::{ExitReach, Playability};
 
 use crate::map_panes::Projection;
@@ -82,12 +83,17 @@ impl PlayView {
         };
         let stroke = Stroke::new(TRAP_WIDTH, theme.color(Token::StatusError));
         for trap in &found.traps {
-            let [x0, y0, z0] = trap.min;
-            let [x1, y1, z1] = trap.max;
-            let (x0, y0, z0) = (x0 - HALF, y0 - HALF, z0 - FEET);
-            let (x1, y1, z1) = (x1 + HALF, y1 + HALF, z1 + HEAD);
+            let [x0, y0, z0] = (trap.min - Vec3::new(HALF, HALF, FEET)).get();
+            let [x1, y1, z1] = (trap.max + Vec3::new(HALF, HALF, HEAD)).get();
             // The box's edges: from each corner of its least face up, and round both faces.
-            let face = |z: f32| [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
+            let face = |z: f32| {
+                [
+                    Vec3::new(x0, y0, z),
+                    Vec3::new(x1, y0, z),
+                    Vec3::new(x1, y1, z),
+                    Vec3::new(x0, y1, z),
+                ]
+            };
             let (bottom, top) = (face(z0), face(z1));
             let after = bottom
                 .iter()

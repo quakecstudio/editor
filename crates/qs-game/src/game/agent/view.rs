@@ -14,6 +14,7 @@ use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
+use qs_units::Vec3;
 use serde_json::{Value, json};
 
 use super::super::Game;
@@ -112,8 +113,8 @@ impl Cell {
         clippy::cast_possible_truncation,
         reason = "AGPLAY-5.2: a floored float saturates into i32, and a level's cubes fit"
     )]
-    fn of(point: [f32; 3]) -> Self {
-        Self(point.map(|axis| (axis / VIEW_CELL).floor() as i32))
+    fn of(point: Vec3) -> Self {
+        Self(point.get().map(|axis| (axis / VIEW_CELL).floor() as i32))
     }
 
     /// Its middle.
@@ -121,8 +122,8 @@ impl Cell {
         clippy::cast_precision_loss,
         reason = "AGPLAY-5.2: a level's cubes are numbered far inside f32's whole numbers"
     )]
-    fn middle(self) -> [f32; 3] {
-        self.0.map(|n| (n as f32 + TO_MIDDLE) * VIEW_CELL)
+    fn middle(self) -> Vec3 {
+        Vec3::from(self.0.map(|n| (n as f32 + TO_MIDDLE) * VIEW_CELL))
     }
 }
 
@@ -176,7 +177,7 @@ enum Footing {
 #[derive(Clone, Copy, Debug)]
 struct Seen<K> {
     what: K,
-    point: [f32; 3],
+    point: Vec3,
 }
 
 /// The cubes of a level's graph and of its turbulent surfaces, each with the point that stands
@@ -190,7 +191,7 @@ pub(crate) struct Sights {
 impl Sights {
     /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
     pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
-        let mut places: Vec<((Cell, Footing), f32, [f32; 3])> = Vec::new();
+        let mut places: Vec<((Cell, Footing), f32, Vec3)> = Vec::new();
         for place in (0..graph.len()).filter_map(|n| graph.place(n)) {
             if let Some(point) = graph.point(place) {
                 let cell = Cell::of(point);
@@ -199,12 +200,12 @@ impl Sights {
                 } else {
                     Footing::Dry
                 };
-                places.push(((cell, footing), distance(point, cell.middle()), point));
+                places.push(((cell, footing), (point - cell.middle()).length(), point));
             }
         }
         let mut places = nearest_middles(places);
         places.dedup_by_key(|((cell, _), _)| *cell);
-        let mut surfaces: Vec<((SurfaceKind, Cell), f32, [f32; 3])> = Vec::new();
+        let mut surfaces: Vec<((SurfaceKind, Cell), f32, Vec3)> = Vec::new();
         if let Ok(map) = Bsp::read_format(bsp, BspLoader::default(), format, &[]) {
             let world = map.models.first();
             let faces = world.map_or(0..0, |model| {
@@ -218,10 +219,14 @@ impl Sights {
                     .and_then(|n| map.textures.get(n))
                     .and_then(Option::as_ref)
                     .and_then(|texture| SurfaceKind::of(&texture.name));
-                let corners = map.face_vertices(face);
+                let corners: Vec<Vec3> = map
+                    .face_vertices(face)
+                    .into_iter()
+                    .map(Vec3::from)
+                    .collect();
                 if let (Some(kind), Some(middle)) = (kind, mean(&corners)) {
                     let cell = Cell::of(middle);
-                    surfaces.push(((kind, cell), distance(middle, cell.middle()), middle));
+                    surfaces.push(((kind, cell), (middle - cell.middle()).length(), middle));
                 }
             }
         }
@@ -253,20 +258,15 @@ impl Sights {
         else {
             return json!({ "places": [], "surfaces": [] });
         };
-        let raised = |point: [f32; 3]| {
-            [
-                point[0] + view_ofs[0],
-                point[1] + view_ofs[1],
-                point[2] + view_ofs[2],
-            ]
-        };
+        let (origin, view_ofs) = (origin, view_ofs);
+        let raised = |point: Vec3| point + view_ofs;
         let eye = raised(origin);
-        let within = |point: [f32; 3]| f64::from(distance(origin, point)) <= radius;
+        let within = |point: Vec3| f64::from((origin - point).length()) <= radius;
         let mut things = world.bodies(progs);
         things.retain(qs_sim::Body::is_thing);
         // AGPLAY-5.2: a place a thing stands on is none to walk to.
-        let is_free = |[x, y, z]: [f32; 3]| {
-            let feet = [x, y, z - PLAYER_FEET];
+        let is_free = |point: Vec3| {
+            let feet = point.with_z(point.z() - PLAYER_FEET);
             !things
                 .iter()
                 .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))
@@ -284,7 +284,7 @@ impl Sights {
             {
                 let visited = visited.cells.contains(&Cell::of(seen.point));
                 places.push((
-                    distance(origin, seen.point),
+                    (origin - seen.point).length(),
                     seen.point,
                     json!({ "visited": visited, "hurts": seen.what == Footing::Hurts }),
                 ));
@@ -295,11 +295,11 @@ impl Sights {
             if within(seen.point)
                 && world.sight_line(progs, eye, seen.point).is_ok_and(|hit| {
                     hit.point
-                        .is_none_or(|stop| distance(stop, seen.point) <= SURFACE_REACH)
+                        .is_none_or(|stop| (stop - seen.point).length() <= SURFACE_REACH)
                 })
             {
                 surfaces.push((
-                    distance(origin, seen.point),
+                    (origin - seen.point).length(),
                     seen.point,
                     json!({ "kind": seen.what.name() }),
                 ));
@@ -317,7 +317,7 @@ pub(crate) struct Visited {
 
 impl Visited {
     /// The player's origin was at `origin` after a frame's read.
-    pub(crate) fn stood(&mut self, origin: [f32; 3]) {
+    pub(crate) fn stood(&mut self, origin: Vec3) {
         self.cells.insert(Cell::of(origin));
     }
 
@@ -328,9 +328,9 @@ impl Visited {
 }
 
 /// For each cube, the point in it nearest its middle, ties to the first; in cube order.
-fn nearest_middles<K: Ord + Copy>(mut points: Vec<(K, f32, [f32; 3])>) -> Vec<(K, [f32; 3])> {
+fn nearest_middles<K: Ord + Copy>(mut points: Vec<(K, f32, Vec3)>) -> Vec<(K, Vec3)> {
     points.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let mut kept: Vec<(K, [f32; 3])> = Vec::new();
+    let mut kept: Vec<(K, Vec3)> = Vec::new();
     for (key, _, point) in points {
         if kept.last().is_none_or(|(last, _)| *last != key) {
             kept.push((key, point));
@@ -341,11 +341,12 @@ fn nearest_middles<K: Ord + Copy>(mut points: Vec<(K, f32, [f32; 3])>) -> Vec<(K
 
 /// `found`, each with its distance and point, nearest first then by point, as the digest
 /// lists them: its own fields with `point` and `distance`.
-fn listed(mut found: Vec<(f32, [f32; 3], Value)>) -> Vec<Value> {
+fn listed(mut found: Vec<(f32, Vec3, Value)>) -> Vec<Value> {
     found.sort_by(|a, b| {
         a.0.total_cmp(&b.0).then_with(|| {
-            a.1.iter()
-                .zip(&b.1)
+            a.1.get()
+                .iter()
+                .zip(&b.1.get())
                 .map(|(x, y)| x.total_cmp(y))
                 .find(|order| order.is_ne())
                 .unwrap_or(core::cmp::Ordering::Equal)
@@ -363,25 +364,17 @@ fn listed(mut found: Vec<(f32, [f32; 3], Value)>) -> Vec<Value> {
         .collect()
 }
 
-/// The straight distance from `a` to `b`.
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    (x * x + y * y + z * z).sqrt()
-}
-
 /// The mean of `points`, `None` when there are none.
 #[expect(
     clippy::cast_precision_loss,
     reason = "AGPLAY-5.4: a face has a handful of corners"
 )]
-fn mean(points: &[[f32; 3]]) -> Option<[f32; 3]> {
+fn mean(points: &[Vec3]) -> Option<Vec3> {
     if points.is_empty() {
         return None;
     }
     let count = points.len() as f32;
-    let sum = points.iter().fold([0.0_f32, 0.0, 0.0], |sum, point| {
-        [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
-    });
+    let sum = points.iter().fold(Vec3::ZERO, |sum, &point| sum + point);
     Some(sum.map(|axis| axis / count))
 }
 
@@ -397,12 +390,12 @@ impl Game {
         bodies: &[Body],
     ) -> Result<Vec<usize>, WorldError> {
         let seen = Mode::of(&self.world).foes_seen(&mut self.world, progs, me, bodies)?;
-        let [x, y, z] = me.origin;
-        let [a, b, c] = me.view_ofs;
+        let [x, y, z] = me.origin.get();
+        let [a, b, c] = me.view_ofs.get();
         let eye = [x + a, y + b, z + c];
         Ok(seen
             .into_iter()
-            .filter(|&foe| self.player_sees(progs, client, eye, foe))
+            .filter(|&foe| self.player_sees(progs, client, Vec3::from(eye), foe))
             .collect())
     }
 
@@ -413,9 +406,9 @@ impl Game {
     pub(super) fn gun_on(
         &mut self,
         progs: &Progs<'_>,
-        (me, gun): (usize, [f32; 3]),
+        (me, gun): (usize, Vec3),
         target: usize,
-        middle: [f32; 3],
+        middle: Vec3,
     ) -> (Option<&'static str>, [f32; 2]) {
         let shot = match self.world.trace_line_past(progs, gun, middle, me) {
             Ok(hit) => Some(Shot::of(&hit, target).name()),
@@ -424,7 +417,7 @@ impl Game {
                 None
             }
         };
-        let [x, y, z] = [middle[0] - gun[0], middle[1] - gun[1], middle[2] - gun[2]];
+        let [x, y, z] = (middle - gun).get();
         let pitch = -z.atan2(x.hypot(y)).to_degrees();
         let yaw = y.atan2(x).to_degrees();
         let aim = [
@@ -474,17 +467,12 @@ impl Game {
                     tracing::warn!(%error, "the player's sight was not traced");
                     Vec::new()
                 });
-            let gun = [me.origin[0], me.origin[1], me.origin[2] + GUN_HEIGHT];
+            let gun = me.origin.with_z(me.origin.z() + GUN_HEIGHT);
             for foe in seen
                 .into_iter()
                 .filter_map(|number| bodies.iter().find(|body| body.number == number))
             {
-                let ([low_x, low_y, low_z], [high_x, high_y, high_z]) = (foe.absmin, foe.absmax);
-                let middle = [
-                    (low_x + high_x) / 2.0,
-                    (low_y + high_y) / 2.0,
-                    (low_z + high_z) / 2.0,
-                ];
+                let middle = foe.absmin.midpoint(foe.absmax);
                 let (shot, aim) = self.gun_on(progs, (me.number, gun), foe.number, middle);
                 // AGPLAY-4.13.
                 self.agent.listed.insert(foe.number);
@@ -519,25 +507,38 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, distance, mean};
+    use super::{Cell, mean};
+    use qs_units::Vec3;
 
     // spec AGPLAY-5.2: a cube's middle is half a cube past its corner on each axis, on either
     // side of the origin
     #[test]
     fn a_cube_has_its_middle_half_a_cube_in() {
-        assert_eq!(Cell::of([130.0, 0.0, -1.0]).middle(), [192.0, 64.0, -64.0]);
         assert_eq!(
-            Cell::of([-256.0, 255.0, 128.0]).middle(),
-            [-192.0, 192.0, 192.0]
+            Cell::of(Vec3::new(130.0, 0.0, -1.0)).middle(),
+            Vec3::new(192.0, 64.0, -64.0)
+        );
+        assert_eq!(
+            Cell::of(Vec3::new(-256.0, 255.0, 128.0)).middle(),
+            Vec3::new(-192.0, 192.0, 192.0)
         );
     }
 
     // spec AGPLAY-5.2: places are ordered by their straight distance from the player
     #[test]
     fn distance_is_straight_along_every_axis() {
-        assert_eq!(distance([1.0, 2.0, 3.0], [4.0, 6.0, 3.0]), 5.0);
-        assert_eq!(distance([0.0, 3.0, 4.0], [0.0, 0.0, 0.0]), 5.0);
-        assert_eq!(distance([2.0, 0.0, 1.0], [-1.0, 0.0, 5.0]), 5.0);
+        assert_eq!(
+            (Vec3::new(1.0, 2.0, 3.0) - Vec3::new(4.0, 6.0, 3.0)).length(),
+            5.0
+        );
+        assert_eq!(
+            (Vec3::new(0.0, 3.0, 4.0) - Vec3::new(0.0, 0.0, 0.0)).length(),
+            5.0
+        );
+        assert_eq!(
+            (Vec3::new(2.0, 0.0, 1.0) - Vec3::new(-1.0, 0.0, 5.0)).length(),
+            5.0
+        );
     }
 
     // spec AGPLAY-5.4: a surface's point is the middle of its face's corners, and a face with
@@ -545,8 +546,8 @@ mod tests {
     #[test]
     fn a_face_has_the_mean_of_its_corners() {
         assert_eq!(
-            mean(&[[0.0, 0.0, 0.0], [2.0, 4.0, 6.0]]),
-            Some([1.0, 2.0, 3.0])
+            mean(&[Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 4.0, 6.0)]),
+            Some(Vec3::new(1.0, 2.0, 3.0))
         );
         assert_eq!(mean(&[]), None);
     }

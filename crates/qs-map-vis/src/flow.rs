@@ -387,11 +387,11 @@ impl<'a> Flow<'a> {
                         && t.winding
                             .points()
                             .iter()
-                            .any(|&q| f64::from(dot(q, p.plane)) > VIS_ON_EPSILON)
+                            .any(|&q| p.plane.side(q) > VIS_ON_EPSILON)
                         && p.winding
                             .points()
                             .iter()
-                            .any(|&q| f64::from(dot(q, t.plane)) < -VIS_ON_EPSILON)
+                            .any(|&q| t.plane.side(q) < -VIS_ON_EPSILON)
                 })
                 .collect();
             let mut seen = Leaves::none(file.leafs);
@@ -1217,12 +1217,6 @@ impl<'a> Flow<'a> {
         }
         Ok(rows)
     }
-}
-
-/// How far `point` is in front of `plane`.
-fn dot(point: [f32; 3], plane: Plane) -> f32 {
-    point[0] * plane.normal[0] + point[1] * plane.normal[1] + point[2] * plane.normal[2]
-        - plane.dist
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use qs_bsp::{BSP_CONTENTS_SKY, BSP_CONTENTS_SOLID, Bsp};
 use qs_map::MapFile;
 use qs_map_gen::playable::{Graph, Ground, Moves, Place};
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit, PlayerClass};
+use qs_units::Vec3;
 
 /// How far up or down a face's normal points before it is a floor or a ceiling and no wall:
 /// within about 45 degrees of upright, as `scripts/measure-textures.py` counts.
@@ -348,7 +349,7 @@ impl Lattice {
     fn of(graph: &Graph) -> Self {
         let points: Vec<[f64; 3]> = (0..graph.len())
             .filter_map(|n| graph.place(n).and_then(|place| graph.point(place)))
-            .map(|p| p.map(f64::from))
+            .map(|p| p.get().map(f64::from))
             .collect();
         let origin = points.first().map_or([0.0; 2], |p| [p[0], p[1]]);
         let mut lattice = Self {
@@ -600,7 +601,7 @@ pub(crate) fn centile(values: &mut [f64], share: f64) -> Option<f64> {
 
 impl Layout {
     /// The layout of `bsp` from its graph; with it, each leaf a place of the graph stands in.
-    pub(crate) fn of(bsp: &Bsp<'_>, start: [f32; 3], graph: &Graph) -> (Self, Vec<usize>) {
+    pub(crate) fn of(bsp: &Bsp<'_>, start: Vec3, graph: &Graph) -> (Self, Vec<usize>) {
         let lattice = Lattice::of(graph);
         let count = lattice.points.len();
         let clearance = lattice.clearances();
@@ -658,7 +659,7 @@ impl Layout {
     )]
     fn of_parts(
         bsp: &Bsp<'_>,
-        start: [f32; 3],
+        start: Vec3,
         (lattice, clearance): (&Lattice, &[f64]),
         parts: &HashMap<usize, Part>,
         joined: &mut Joined,
@@ -729,7 +730,7 @@ impl Layout {
         }
         // The room of the place nearest `point`; from a passage or a small space, the first
         // room a player walking out of it comes to.
-        let room_at = |point: [f32; 3], joined: &mut Joined| -> Option<usize> {
+        let room_at = |point: Vec3, joined: &mut Joined| -> Option<usize> {
             let nearest = lattice
                 .points
                 .iter()
@@ -737,7 +738,7 @@ impl Layout {
                 .min_by(|a, b| {
                     let d = |p: &[f64; 3]| {
                         p.iter()
-                            .zip(point)
+                            .zip(point.get())
                             .map(|(&a, b)| (a - f64::from(b)).powi(2))
                             .sum::<f64>()
                     };
@@ -1010,7 +1011,7 @@ fn line_spread(points: &[[f64; 2]]) -> (f64, f64) {
 }
 
 /// Where the first `info_player_start` of `bsp` stands: the single player start.
-fn start_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
+fn start_point(bsp: &Bsp<'_>) -> Option<Vec3> {
     let map = MapFile::parse(bsp.entities()).ok()?;
     let start = map
         .entities
@@ -1018,11 +1019,11 @@ fn start_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
         .find(|entity| entity.classname() == Some(b"info_player_start"))?;
     let text = std::str::from_utf8(start.value(b"origin")?).ok()?;
     let mut parts = text.split_whitespace().map(|part| part.parse::<f32>().ok());
-    Some([parts.next()??, parts.next()??, parts.next()??])
+    Some(Vec3::new(parts.next()??, parts.next()??, parts.next()??))
 }
 
 /// The middle of the first `trigger_changelevel`'s model in `bsp`.
-fn exit_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
+fn exit_point(bsp: &Bsp<'_>) -> Option<Vec3> {
     let map = MapFile::parse(bsp.entities()).ok()?;
     let exit = map
         .entities
@@ -1031,9 +1032,7 @@ fn exit_point(bsp: &Bsp<'_>) -> Option<[f32; 3]> {
     let model = exit.value(b"model")?.strip_prefix(b"*")?;
     let index: usize = std::str::from_utf8(model).ok()?.parse().ok()?;
     let found = bsp.models.get(index)?;
-    let [x, y, z] = found.mins;
-    let [mx, my, mz] = found.maxs;
-    Some([(x + mx) / 2.0, (y + my) / 2.0, (z + mz) / 2.0])
+    Some(Vec3::from(found.mins).midpoint(Vec3::from(found.maxs)))
 }
 
 /// A count on easy, normal and hard.

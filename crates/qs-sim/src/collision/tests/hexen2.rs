@@ -14,6 +14,7 @@ use qs_bsp::{
     BSP_H2_HULL2_MINS, BSP_H2_HULL3_MINS, BSP_H2_HULL4_MINS, BSP_H2_HULL5_MINS, BSP_HULL1_MINS,
     BspFormat,
 };
+use qs_units::Vec3;
 
 use super::super::{HULL2, HullSet, Plane};
 use super::{
@@ -41,13 +42,13 @@ fn linked(spec: &MapSpec, bodies: Vec<Body>) -> TestHost {
 }
 
 /// The player's box.
-const PLAYER: ([f32; 3], [f32; 3]) = ([-16.0, -16.0, -24.0], [16.0, 16.0, 32.0]);
+const PLAYER: (Vec3, Vec3) = (Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
 
 /// A box of `mins` to `maxs` moved from `from` to `to` past `pass`.
 fn boxed(
     host: &TestHost,
-    (mins, maxs): ([f32; 3], [f32; 3]),
-    (from, to): ([f32; 3], [f32; 3]),
+    (mins, maxs): (Vec3, Vec3),
+    (from, to): (Vec3, Vec3),
     kind: MoveKind,
     pass: Option<usize>,
 ) -> Trace {
@@ -62,25 +63,31 @@ fn hexen2_hulls_by_index() {
     let set = HullSet::new(&map);
     let heads = map.models[0].headnode;
     assert_eq!(set.format(), BspFormat::Hexen2);
-    assert_eq!(set.hull(0, &heads).clip_mins, [0.0; 3]);
-    assert_eq!(set.hull(1, &heads).clip_mins, BSP_HULL1_MINS);
-    assert_eq!(set.hull(2, &heads).clip_mins, BSP_H2_HULL2_MINS);
-    assert_eq!(set.hull(3, &heads).clip_mins, BSP_H2_HULL3_MINS);
-    assert_eq!(set.hull(4, &heads).clip_mins, BSP_H2_HULL4_MINS);
-    assert_eq!(set.hull(5, &heads).clip_mins, BSP_H2_HULL5_MINS);
+    assert_eq!(set.hull(0, &heads).clip_mins, Vec3::ZERO);
+    assert_eq!(set.hull(1, &heads).clip_mins, Vec3::from(BSP_HULL1_MINS));
+    assert_eq!(set.hull(2, &heads).clip_mins, Vec3::from(BSP_H2_HULL2_MINS));
+    assert_eq!(set.hull(3, &heads).clip_mins, Vec3::from(BSP_H2_HULL3_MINS));
+    assert_eq!(set.hull(4, &heads).clip_mins, Vec3::from(BSP_H2_HULL4_MINS));
+    assert_eq!(set.hull(5, &heads).clip_mins, Vec3::from(BSP_H2_HULL5_MINS));
     // Hulls 1 to 5 share the clipnodes: the floor at z = 24.
     for hull in 1..=5 {
         let hull = set.hull(hull, &heads);
-        assert_eq!(hull.point_contents(0, [0.0, 0.0, 30.0]).unwrap(), -1);
-        assert_eq!(hull.point_contents(0, [0.0, 0.0, 20.0]).unwrap(), -2);
+        assert_eq!(
+            hull.point_contents(0, Vec3::new(0.0, 0.0, 30.0)).unwrap(),
+            -1
+        );
+        assert_eq!(
+            hull.point_contents(0, Vec3::new(0.0, 0.0, 20.0)).unwrap(),
+            -2
+        );
     }
     for hull in [6, 7] {
         let hull = set.hull(hull, &heads);
         assert!(matches!(
-            hull.point_contents(0, [0.0; 3]),
+            hull.point_contents(0, Vec3::ZERO),
             Err(CollisionError::BadNode(_))
         ));
-        assert_eq!(hull.point_contents(CONTENTS_EMPTY, [0.0; 3]).unwrap(), -1);
+        assert_eq!(hull.point_contents(CONTENTS_EMPTY, Vec3::ZERO).unwrap(), -1);
     }
     let quake = bsp(&MapSpec::default());
     let quake = HullSet::new(&quake);
@@ -89,21 +96,13 @@ fn hexen2_hulls_by_index() {
 }
 
 /// The hull Hexen II's world clips a box of `mins` to `maxs` with for `mover`, and the offset.
-fn pick(
-    (mins, maxs): ([f32; 3], [f32; 3]),
-    mover: &Mover,
-) -> Result<([f32; 3], [f32; 3]), CollisionError> {
+fn pick(size: (Vec3, Vec3), mover: &Mover) -> Result<([f32; 3], [f32; 3]), CollisionError> {
     let collision = Collision::new(&bsp(&hexen2()));
     let mut ent = world();
-    ent.origin = [5.0, 6.0, 7.0];
-    let (hull, offset) = hull_for_entity(
-        &ent,
-        collision.model(1.0),
-        collision.sets(),
-        (mins, maxs),
-        mover,
-    )?;
-    Ok((hull.hull().clip_mins, offset))
+    ent.origin = Vec3::new(5.0, 6.0, 7.0);
+    let (hull, offset) =
+        hull_for_entity(&ent, collision.model(1.0), collision.sets(), size, mover)?;
+    Ok((hull.hull().clip_mins.get(), offset.get()))
 }
 
 // spec H2-11.2: a box's size picks Hexen II's hull 0, 4 (in a world whose first spawnflag is
@@ -111,19 +110,25 @@ fn pick(
 #[test]
 fn hexen2_picks_a_hull_by_size() {
     let mover = Mover::default();
-    let mins_of = |size: ([f32; 3], [f32; 3]), mover: &Mover| pick(size, mover).unwrap().0;
-    assert_eq!(mins_of(([-1.4; 3], [1.4; 3]), &mover), [0.0; 3]);
-    assert_eq!(mins_of(([-1.5; 3], [1.5; 3]), &mover), BSP_H2_HULL3_MINS);
+    let mins_of = |size: (Vec3, Vec3), mover: &Mover| pick(size, mover).unwrap().0;
+    assert_eq!(
+        mins_of((Vec3::splat(-1.4), Vec3::splat(1.4)), &mover),
+        [0.0; 3]
+    );
+    assert_eq!(
+        mins_of((Vec3::splat(-1.5), Vec3::splat(1.5)), &mover),
+        BSP_H2_HULL3_MINS
+    );
     let pentacles = Mover {
         world_spawnflags: 1,
         ..mover
     };
     assert_eq!(
-        mins_of(([-4.0; 3], [4.0; 3]), &pentacles),
+        mins_of((Vec3::splat(-4.0), Vec3::splat(4.0)), &pentacles),
         BSP_H2_HULL4_MINS
     );
     assert_eq!(
-        mins_of(([-4.5; 3], [4.5; 3]), &pentacles),
+        mins_of((Vec3::splat(-4.5), Vec3::splat(4.5)), &pentacles),
         BSP_H2_HULL3_MINS
     );
     let other_flags = Mover {
@@ -131,19 +136,19 @@ fn hexen2_picks_a_hull_by_size() {
         ..mover
     };
     assert_eq!(
-        mins_of(([-4.0; 3], [4.0; 3]), &other_flags),
+        mins_of((Vec3::splat(-4.0), Vec3::splat(4.0)), &other_flags),
         BSP_H2_HULL3_MINS
     );
     // Half a player: 32 wide, 28 high at most.
-    let half = ([-16.0, -16.0, -14.0], [16.0, 16.0, 14.0]);
+    let half = (Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.0));
     assert_eq!(mins_of(half, &mover), BSP_H2_HULL3_MINS);
-    let taller = ([-16.0, -16.0, -14.0], [16.0, 16.0, 14.5]);
+    let taller = (Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.5));
     assert_eq!(mins_of(taller, &mover), BSP_HULL1_MINS);
     assert_eq!(mins_of(PLAYER, &mover), BSP_HULL1_MINS);
-    let wider = ([-16.5, -16.0, -24.0], [16.0, 16.0, 32.0]);
+    let wider = (Vec3::new(-16.5, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
     assert_eq!(mins_of(wider, &mover), BSP_H2_HULL5_MINS);
     // Only x's width counts.
-    let deep = ([-16.0, -40.0, -10.0], [16.0, 40.0, 10.0]);
+    let deep = (Vec3::new(-16.0, -40.0, -10.0), Vec3::new(16.0, 40.0, 10.0));
     assert_eq!(mins_of(deep, &mover), BSP_H2_HULL3_MINS);
 }
 
@@ -184,14 +189,14 @@ fn hexen2_keeps_a_monsters_box_in_place() {
         flags: FL_MONSTER,
         ..Mover::default()
     };
-    let narrow = ([-10.0, -10.0, -24.0], [10.0, 10.0, 32.0]);
+    let narrow = (Vec3::new(-10.0, -10.0, -24.0), Vec3::new(10.0, 10.0, 32.0));
     assert_eq!(pick(narrow, &Mover::default()).unwrap().1, [-1.0, 0.0, 7.0]);
     assert_eq!(pick(narrow, &monster).unwrap().1, [5.0, 6.0, 7.0]);
     // A box moved only up or down keeps its height.
-    let low = ([-16.0, -16.0, -20.0], [16.0, 16.0, 36.0]);
+    let low = (Vec3::new(-16.0, -16.0, -20.0), Vec3::new(16.0, 16.0, 36.0));
     assert_eq!(pick(low, &monster).unwrap().1, [5.0, 6.0, 3.0]);
     // Only x moved: y is cleared with it.
-    let shifted = ([-15.0, -16.0, -24.0], [17.0, 16.0, 32.0]);
+    let shifted = (Vec3::new(-15.0, -16.0, -24.0), Vec3::new(17.0, 16.0, 32.0));
     assert_eq!(pick(shifted, &monster).unwrap().1, [5.0, 6.0, 7.0]);
     // Quake moves a monster's box as any other.
     let collision = Collision::new(&bsp(&MapSpec::default()));
@@ -203,7 +208,7 @@ fn hexen2_keeps_a_monsters_box_in_place() {
         &monster,
     )
     .unwrap();
-    assert_eq!(offset, [-6.0, -6.0, 0.0]);
+    assert_eq!(offset, Vec3::new(-6.0, -6.0, 0.0));
 }
 
 /// A general plane, the normal (0.6, 0.8, 0), through the origin.
@@ -242,21 +247,36 @@ fn hexen2_places_points_in_double() {
     let hexen2_map = bsp(&spec);
     let set = HullSet::new(&hexen2_map);
     let hull = set.hull(0, &[0]);
-    assert_eq!(hull.point_contents(0, p).unwrap(), CONTENTS_SOLID);
+    assert_eq!(
+        hull.point_contents(0, Vec3::from(p)).unwrap(),
+        CONTENTS_SOLID
+    );
     let quake_map = bsp(&MapSpec {
         format: BspFormat::Quake,
         ..spec.clone()
     });
     let quake = HullSet::new(&quake_map);
-    assert_eq!(quake.hull(0, &[0]).point_contents(0, p).unwrap(), -1);
+    assert_eq!(
+        quake
+            .hull(0, &[0])
+            .point_contents(0, Vec3::from(p))
+            .unwrap(),
+        -1
+    );
     // The line check reads the plane the same way: from just in front, the move to the point
     // is cut short in Hexen II and made whole in Quake.
     let start = [p[0] + 1.0, p[1] + 1.0, 0.0];
-    let mut trace = Trace::new(p);
-    recursive_hull_check(&hull, 0, (start, p), &mut trace).unwrap();
+    let mut trace = Trace::new(Vec3::from(p));
+    recursive_hull_check(&hull, 0, (Vec3::from(start), Vec3::from(p)), &mut trace).unwrap();
     assert!(trace.fraction < 1.0);
-    let mut trace = Trace::new(p);
-    recursive_hull_check(&quake.hull(0, &[0]), 0, (start, p), &mut trace).unwrap();
+    let mut trace = Trace::new(Vec3::from(p));
+    recursive_hull_check(
+        &quake.hull(0, &[0]),
+        0,
+        (Vec3::from(start), Vec3::from(p)),
+        &mut trace,
+    )
+    .unwrap();
     assert_eq!(trace.fraction, 1.0);
 }
 
@@ -272,41 +292,41 @@ fn hexen2_negates_an_impact_plane() {
     let up = |format| {
         let map = bsp(&spec(format));
         let set = HullSet::new(&map);
-        let mut trace = Trace::new([0.0, 0.0, 10.0]);
-        let line = ([0.0, 0.0, -10.0], [0.0, 0.0, 10.0]);
+        let mut trace = Trace::new(Vec3::new(0.0, 0.0, 10.0));
+        let line = (Vec3::new(0.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 10.0));
         recursive_hull_check(&set.hull(0, &[0]), 0, line, &mut trace).unwrap();
         trace.plane
     };
     let negated = up(BspFormat::Hexen2);
-    assert_eq!(negated.normal, [0.0, 0.0, -1.0]);
-    assert!(negated.normal[0].is_sign_negative() && negated.normal[1].is_sign_negative());
+    assert_eq!(negated.normal, Vec3::new(0.0, 0.0, -1.0));
+    assert!(negated.normal.x().is_sign_negative() && negated.normal.y().is_sign_negative());
     assert_eq!(negated.dist, -0.0);
     let quake = up(BspFormat::Quake);
-    assert!(quake.normal[0].is_sign_positive() && quake.normal[1].is_sign_positive());
+    assert!(quake.normal.x().is_sign_positive() && quake.normal.y().is_sign_positive());
     // A box hull in a Hexen II world is walked as Hexen II walks one.
     let mut host = linked(&spec(BspFormat::Hexen2), vec![body()]);
-    host.bodies[1].origin = [0.0, 0.0, 100.0];
+    host.bodies[1].origin = Vec3::new(0.0, 0.0, 100.0);
     link(&mut host, 1);
-    let from_below = ([0.0, 0.0, 50.0], [0.0, 0.0, 150.0]);
+    let from_below = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(0.0, 0.0, 150.0));
     let open_world = linked(&hexen2(), vec![host.bodies[1]]);
     let trace = boxed(
         &open_world,
-        ([0.0; 3], [0.0; 3]),
+        (Vec3::ZERO, Vec3::ZERO),
         from_below,
         MoveKind::Normal,
         None,
     );
     assert_eq!(trace.ent, Some(1));
-    assert!(trace.plane.normal[0].is_sign_negative());
+    assert!(trace.plane.normal.x().is_sign_negative());
     let quake_world = linked(&MapSpec::default(), vec![host.bodies[1]]);
     let trace = boxed(
         &quake_world,
-        ([0.0; 3], [0.0; 3]),
+        (Vec3::ZERO, Vec3::ZERO),
         from_below,
         MoveKind::Normal,
         None,
     );
-    assert!(trace.plane.normal[0].is_sign_positive());
+    assert!(trace.plane.normal.x().is_sign_positive());
 }
 
 /// A brush model on `*1`, which shares the world's floor, raised to z = 200.
@@ -315,10 +335,10 @@ fn platform() -> Body {
         solid: Solid::Bsp,
         pusher: true,
         modelindex: 2.0,
-        origin: [0.0, 0.0, 200.0],
-        mins: [-100.0; 3],
-        maxs: [100.0; 3],
-        size: [200.0; 3],
+        origin: Vec3::new(0.0, 0.0, 200.0),
+        mins: Vec3::splat(-100.0),
+        maxs: Vec3::splat(100.0),
+        size: Vec3::splat(200.0),
         ..body()
     }
 }
@@ -337,35 +357,35 @@ fn with_platform(format: BspFormat) -> MapSpec {
 fn hexen2_clips_each_entity_for_its_own_move_ent() {
     let crouching = Body {
         hull: 4.0,
-        origin: [500.0, 0.0, 500.0],
+        origin: Vec3::new(500.0, 0.0, 500.0),
         ..body()
     };
     let host = linked(&hexen2(), vec![crouching]);
-    let down = ([0.0, 0.0, 100.0], [0.0, 0.0, 0.0]);
+    let down = (Vec3::new(0.0, 0.0, 100.0), Vec3::ZERO);
     // The player's box takes hull 1, standing on the floor at 24.
     let alone = boxed(&host, PLAYER, down, MoveKind::Normal, None);
-    assert_eq!(alone.endpos, [0.0, 0.0, 24.03125]);
+    assert_eq!(alone.endpos, Vec3::new(0.0, 0.0, 24.03125));
     // Passed an entity that names hull 4, the box is clipped in hull 3, 12 higher.
     let passed = boxed(&host, PLAYER, down, MoveKind::Normal, Some(1));
-    assert_eq!(passed.endpos, [0.0, 0.0, 36.031_254]);
+    assert_eq!(passed.endpos, Vec3::new(0.0, 0.0, 36.031_254));
     // Quake reads no hull.
     let quake = linked(&MapSpec::default(), vec![crouching]);
     let passed = boxed(&quake, PLAYER, down, MoveKind::Normal, Some(1));
-    assert_eq!(passed.endpos, [0.0, 0.0, 24.03125]);
+    assert_eq!(passed.endpos, Vec3::new(0.0, 0.0, 24.03125));
     // The platform is clipped with its own hull, not the passed entity's.
-    let onto = ([0.0, 0.0, 400.0], [0.0, 0.0, 210.0]);
+    let onto = (Vec3::new(0.0, 0.0, 400.0), Vec3::new(0.0, 0.0, 210.0));
     let host = linked(
         &with_platform(BspFormat::Hexen2),
         vec![platform(), crouching],
     );
     let trace = boxed(&host, PLAYER, onto, MoveKind::Normal, Some(2));
     assert_eq!(trace.ent, Some(1));
-    assert_eq!(trace.endpos, [0.0, 0.0, 224.03125]);
+    assert_eq!(trace.endpos, Vec3::new(0.0, 0.0, 224.03125));
     let mut named = platform();
     named.hull = 4.0;
     let host = linked(&with_platform(BspFormat::Hexen2), vec![named, crouching]);
     let trace = boxed(&host, PLAYER, onto, MoveKind::Normal, None);
-    assert_eq!(trace.endpos, [0.0, 0.0, 236.03125]);
+    assert_eq!(trace.endpos, Vec3::new(0.0, 0.0, 236.03125));
     // Each entity's own hull and flags, so a monster's box is kept in place for it.
     let monster = Body {
         flags: FL_MONSTER,
@@ -380,12 +400,12 @@ fn hexen2_clips_each_entity_for_its_own_move_ent() {
 #[test]
 fn hexen2_walks_area_nodes_back_first() {
     let triggers = vec![
-        trigger_at([600.0, 0.0, 0.0]),
-        trigger_at([-600.0, 0.0, 0.0]),
+        trigger_at(Vec3::new(600.0, 0.0, 0.0)),
+        trigger_at(Vec3::new(-600.0, 0.0, 0.0)),
     ];
     let mut wide = body();
-    wide.mins = [-700.0, -16.0, -16.0];
-    wide.maxs = [700.0, 16.0, 16.0];
+    wide.mins = Vec3::new(-700.0, -16.0, -16.0);
+    wide.maxs = Vec3::new(700.0, 16.0, 16.0);
     for (format, order) in [
         (BspFormat::Hexen2, [(2, 3), (1, 3)]),
         (BspFormat::Quake, [(1, 3), (2, 3)]),
@@ -402,14 +422,14 @@ fn hexen2_walks_area_nodes_back_first() {
     // Two boxes the move starts in: the first the walk reaches leaves the trace all solid,
     // and the walk stops there.
     let east = Body {
-        origin: [600.0, 0.0, 50.0],
+        origin: Vec3::new(600.0, 0.0, 50.0),
         ..body()
     };
     let west = Body {
-        origin: [-600.0, 0.0, 50.0],
+        origin: Vec3::new(-600.0, 0.0, 50.0),
         ..body()
     };
-    let still = ([0.0, 0.0, 50.0], [0.0, 0.0, 50.0]);
+    let still = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(0.0, 0.0, 50.0));
     for (format, first) in [(BspFormat::Hexen2, 2), (BspFormat::Quake, 1)] {
         let spec = MapSpec {
             format,
@@ -433,13 +453,13 @@ fn hexen2_names_a_trigger_in_the_clip_list() {
             format,
             ..MapSpec::default()
         };
-        let mut host = TestHost::new(&spec, vec![trigger_at([0.0, 0.0, 50.0])]);
+        let mut host = TestHost::new(&spec, vec![trigger_at(Vec3::new(0.0, 0.0, 50.0))]);
         link(&mut host, 1);
         host.collision.area.insert_at(1, 0, false);
-        let line = ([-100.0, 0.0, 50.0], [100.0, 0.0, 50.0]);
+        let line = (Vec3::new(-100.0, 0.0, 50.0), Vec3::new(100.0, 0.0, 50.0));
         let error = sv_move(
             &host,
-            (line.0, [0.0; 3], [0.0; 3], line.1),
+            (line.0, Vec3::ZERO, Vec3::ZERO, line.1),
             MoveKind::Normal,
             None,
         )
@@ -452,9 +472,9 @@ fn hexen2_names_a_trigger_in_the_clip_list() {
 #[test]
 fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
     let lopsided = Body {
-        mins: [-10.0, -20.0, -5.0],
-        maxs: [30.0, 5.0, 5.0],
-        origin: [1.0, 2.0, 3.0],
+        mins: Vec3::new(-10.0, -20.0, -5.0),
+        maxs: Vec3::new(30.0, 5.0, 5.0),
+        origin: Vec3::new(1.0, 2.0, 3.0),
         ..platform()
     };
     let abs = |format, angles, solid| {
@@ -468,8 +488,8 @@ fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
         link(&mut host, 1);
         (host.bodies[1].absmin, host.bodies[1].absmax)
     };
-    let turned = ([-30.0, -29.0, -28.0], [32.0, 33.0, 34.0]);
-    let straight = ([-10.0, -19.0, -3.0], [32.0, 8.0, 9.0]);
+    let turned = (Vec3::new(-30.0, -29.0, -28.0), Vec3::new(32.0, 33.0, 34.0));
+    let straight = (Vec3::new(-10.0, -19.0, -3.0), Vec3::new(32.0, 8.0, 9.0));
     let hexen2 = BspFormat::Hexen2;
     assert_eq!(abs(hexen2, [0.0, 0.5, 0.0], Solid::Bsp), turned);
     assert_eq!(abs(hexen2, [-0.5, 0.0, 0.0], Solid::Bsp), turned);
@@ -480,7 +500,7 @@ fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
 }
 
 /// The world model, turned to `angles`, clipping a point moved from `from` to `to`.
-fn through_turned(format: BspFormat, angles: [f32; 3], (from, to): ([f32; 3], [f32; 3])) -> Trace {
+fn through_turned(format: BspFormat, angles: [f32; 3], (from, to): (Vec3, Vec3)) -> Trace {
     let collision = Collision::new(&bsp(&MapSpec {
         format,
         ..MapSpec::default()
@@ -491,7 +511,7 @@ fn through_turned(format: BspFormat, angles: [f32; 3], (from, to): ([f32; 3], [f
             (0, &ent),
             collision.model(1.0),
             collision.sets(),
-            (from, [0.0; 3], [0.0; 3], to),
+            (from, Vec3::ZERO, Vec3::ZERO, to),
         )
         .unwrap()
 }
@@ -501,17 +521,17 @@ fn through_turned(format: BspFormat, angles: [f32; 3], (from, to): ([f32; 3], [f
 #[test]
 fn hexen2_clips_a_turned_brush_model_in_its_frame() {
     // Rolled over, the floor faces down: a move up from below hits it from beneath.
-    let up = ([0.0, 0.0, -100.0], [0.0, 0.0, 20.0]);
+    let up = (Vec3::new(0.0, 0.0, -100.0), Vec3::new(0.0, 0.0, 20.0));
     let rolled = through_turned(BspFormat::Hexen2, [0.0, 0.0, 180.0], up);
     assert!(!rolled.startsolid);
     assert!(rolled.fraction < 1.0);
     assert!(
-        (rolled.endpos[2] + 0.031_25).abs() < 1e-4,
+        (rolled.endpos.z() + 0.031_25).abs() < 1e-4,
         "{:?}",
         rolled.endpos
     );
     assert!(
-        (rolled.plane.normal[2] + 1.0).abs() < 1e-4,
+        (rolled.plane.normal.z() + 1.0).abs() < 1e-4,
         "{:?}",
         rolled.plane
     );
@@ -533,26 +553,26 @@ fn hexen2_clips_a_turned_brush_model_in_its_frame() {
     let yawed = through_turned(
         BspFormat::Hexen2,
         [0.0, 45.0, 0.0],
-        ([1.0, 2.0, 50.0], [3.0, 4.0, 60.0]),
+        (Vec3::new(1.0, 2.0, 50.0), Vec3::new(3.0, 4.0, 60.0)),
     );
     assert_eq!(yawed.fraction, 1.0);
-    assert_eq!(yawed.endpos, [3.0, 4.0, 60.0]);
+    assert_eq!(yawed.endpos, Vec3::new(3.0, 4.0, 60.0));
     let down = through_turned(
         BspFormat::Hexen2,
         [0.0, 45.0, 0.0],
-        ([10.0, 0.0, 10.0], [10.0, 0.0, -10.0]),
+        (Vec3::new(10.0, 0.0, 10.0), Vec3::new(10.0, 0.0, -10.0)),
     );
     assert!(down.fraction < 1.0);
-    assert!((down.endpos[0] - 10.0).abs() < 1e-4, "{:?}", down.endpos);
-    assert!(down.endpos[1].abs() < 1e-4, "{:?}", down.endpos);
+    assert!((down.endpos.x() - 10.0).abs() < 1e-4, "{:?}", down.endpos);
+    assert!(down.endpos.y().abs() < 1e-4, "{:?}", down.endpos);
     assert!(
-        (down.plane.normal[2] - 1.0).abs() < 1e-6,
+        (down.plane.normal.z() - 1.0).abs() < 1e-6,
         "{:?}",
         down.plane
     );
     // Pitched past a degree, the floor rises across a long move just above it; pitched by
     // exactly one degree either way, the model is not turned and the move misses it.
-    let skim = ([0.0, 0.0, 1.0], [500.0, 0.0, 1.0]);
+    let skim = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(500.0, 0.0, 1.0));
     let pitched = through_turned(BspFormat::Hexen2, [-1.5, 0.0, 0.0], skim);
     assert!(pitched.fraction < 1.0, "{pitched:?}");
     for pitch in [1.0, -1.0] {
@@ -583,8 +603,8 @@ fn hexen2_water_moves_stay_in_water() {
         leafs: vec![CONTENTS_SOLID, CONTENTS_WATER],
         ..hexen2()
     };
-    let line = ([0.0, 0.0, 100.0], [0.0, 0.0, 50.0]);
-    let point = ([0.0; 3], [0.0; 3]);
+    let line = (Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, 50.0));
+    let point = (Vec3::ZERO, Vec3::ZERO);
     let host = linked(&hexen2(), Vec::new());
     let dry = boxed(&host, point, line, MoveKind::Water, None);
     assert_eq!(dry.fraction, 0.0);
@@ -613,7 +633,7 @@ fn hexen2_water_moves_stay_in_water() {
     );
     assert_eq!(swept.fraction, 1.0);
     // A move cut short in water ends where it hit.
-    let into_floor = ([0.0, 0.0, 100.0], [0.0, 0.0, -100.0]);
+    let into_floor = (Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, -100.0));
     let floored = boxed(
         &linked(&flooded, Vec::new()),
         point,
@@ -621,7 +641,7 @@ fn hexen2_water_moves_stay_in_water() {
         MoveKind::Water,
         None,
     );
-    assert_eq!(floored.endpos, [0.0, 0.0, 0.031_25]);
+    assert_eq!(floored.endpos, Vec3::new(0.0, 0.0, 0.031_25));
     // Any other kind, or in Quake, moves.
     let normal = boxed(&host, point, line, MoveKind::Normal, None);
     assert_eq!(normal.fraction, 1.0);
@@ -639,11 +659,11 @@ fn hexen2_water_moves_stay_in_water() {
 #[test]
 fn hexen2_phase_moves_pass_monsters() {
     let in_the_way = Body {
-        origin: [100.0, 0.0, 50.0],
+        origin: Vec3::new(100.0, 0.0, 50.0),
         ..body()
     };
-    let across = ([0.0, 0.0, 50.0], [200.0, 0.0, 50.0]);
-    let point = ([0.0; 3], [0.0; 3]);
+    let across = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(200.0, 0.0, 50.0));
+    let point = (Vec3::ZERO, Vec3::ZERO);
     let host = linked(&hexen2(), vec![in_the_way]);
     assert_eq!(
         boxed(&host, point, across, MoveKind::Phase, None).fraction,
@@ -660,7 +680,7 @@ fn hexen2_phase_moves_pass_monsters() {
         ..platform()
     };
     let host = linked(&with_platform(BspFormat::Hexen2), vec![monster]);
-    let over = ([-50.0, 0.0, 210.0], [50.0, 0.0, 210.0]);
+    let over = (Vec3::new(-50.0, 0.0, 210.0), Vec3::new(50.0, 0.0, 210.0));
     let phased = boxed(&host, point, over, MoveKind::Phase, None);
     assert!(phased.startsolid);
     assert_eq!(phased.ent, Some(1));
@@ -673,9 +693,9 @@ fn hexen2_phase_moves_pass_monsters() {
 // touch linked an entity with its triggers first
 #[test]
 fn hexen2_touch_walk_follows_link_next() {
-    let triggers = vec![trigger_at([0.0; 3]); 3];
+    let triggers = vec![trigger_at(Vec3::ZERO); 3];
     let far = Body {
-        origin: [0.0, 300.0, 0.0],
+        origin: Vec3::new(0.0, 300.0, 0.0),
         ..body()
     };
     let bodies = [triggers, vec![body(), far]].concat();

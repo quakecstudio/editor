@@ -24,6 +24,7 @@ use qs_render::{
     Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, SkinBlend, SkinUpload,
     TextureIndex, View,
 };
+use qs_units::Vec3;
 use qs_wad::texture::Palette;
 
 use crate::icons::{Icon, Toggled};
@@ -278,13 +279,13 @@ impl FaceShape {
         for &point in &self.polygon {
             let [s, t] = self.texels(point)?;
             corners.push((
-                point.map(to_f32),
+                Vec3::from(point.map(to_f32)),
                 [to_f32(s / size[0]), to_f32(t / size[1])],
             ));
         }
         // The renderer draws a face wound clockwise seen from its front, as Quake winds them
         // (REND-1.10): seen from where the face's normal points, its corners turn against it.
-        if dot(winding_normal(&corners), self.plane.0) > 0.0 {
+        if winding_normal(&corners).dot(self.plane.0) > 0.0 {
             corners.reverse();
         }
         Some(FlatFace {
@@ -425,35 +426,24 @@ impl Scene {
 
 /// The normal the corners' turn makes by the right hand: the sum of the cross products of
 /// each pair of corners about the first, sound for any convex polygon.
-fn winding_normal(corners: &[([f32; 3], [f32; 2])]) -> [f32; 3] {
-    let Some(&([fx, fy, fz], _)) = corners.first() else {
-        return [0.0, 0.0, 0.0];
+fn winding_normal(corners: &[(Vec3, [f32; 2])]) -> Vec3 {
+    let Some(&(first, _)) = corners.first() else {
+        return Vec3::ZERO;
     };
-    let mut normal = [0.0_f32, 0.0, 0.0];
+    let mut normal = Vec3::ZERO;
     for pair in corners.windows(2).skip(1) {
-        if let [([ax, ay, az], _), ([bx, by, bz], _)] = pair {
-            let [ux, uy, uz] = [ax - fx, ay - fy, az - fz];
-            let [vx, vy, vz] = [bx - fx, by - fy, bz - fz];
-            let [nx, ny, nz] = normal;
-            normal = [
-                nx + (uy * vz - uz * vy),
-                ny + (uz * vx - ux * vz),
-                nz + (ux * vy - uy * vx),
-            ];
+        if let [(a, _), (b, _)] = pair {
+            normal += (*a - first).cross(*b - first);
         }
     }
     normal
 }
 
-/// The dot product of `a` and `b`.
-fn dot([ax, ay, az]: [f32; 3], [bx, by, bz]: [f32; 3]) -> f32 {
-    ax * bx + ay * by + az * bz
-}
-
 /// How brightly a face pointing along `normal` is drawn: floors and ceilings brightest, walls
 /// facing x a little darker and walls facing y darker again, as TrenchBroom shades its 3D view,
 /// so neighbouring faces read apart without a light.
-pub(crate) fn shade_of([x, y, z]: [f32; 3]) -> Shade {
+pub(crate) fn shade_of(normal: Vec3) -> Shade {
+    let [x, y, z] = normal.get();
     let level = SHADE_FLOOR + (1.0 - SHADE_FLOOR) * (z * z + x * x * SHADE_X + y * y * SHADE_Y);
     Shade::new(level_of(level * f32::from(Shade::FULL.get())))
 }
@@ -588,7 +578,7 @@ fn placements(bsp: &Bsp<'_>) -> Vec<Placement> {
         }
         placements.push(Placement {
             model,
-            origin: entity.origin().map(to_f32),
+            origin: Vec3::from(entity.origin().map(to_f32)),
             ..Placement::WORLD
         });
     }

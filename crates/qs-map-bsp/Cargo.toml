@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 qs-bsp = { workspace = true }
 qs-map = { workspace = true }
+qs-units = { workspace = true } # Points, normals and sizes.
 qs-wad = { workspace = true }
 rayon = { workspace = true }
 

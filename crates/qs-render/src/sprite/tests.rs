@@ -11,6 +11,7 @@ use qs_mdl::spr::{
     SPR_FACING_UPRIGHT, SPR_MAGIC, SPR_ORIENTED, SPR_SINGLE, SPR_VERSION, SPR_VP_PARALLEL,
     SPR_VP_PARALLEL_ORIENTED, SPR_VP_PARALLEL_UPRIGHT,
 };
+use qs_units::Vec3;
 
 use super::{Eye, SPR_ANGLED, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 use crate::mesh::Palette;
@@ -105,14 +106,14 @@ fn read(spec: &SprSpec) -> SpriteModel {
 /// An eye at the origin looking down +x, right -y, up +z.
 fn eye() -> Eye {
     Eye {
-        origin: [0.0; 3],
-        forward: [1.0, 0.0, 0.0],
-        right: [0.0, -1.0, 0.0],
-        up: [0.0, 0.0, 1.0],
+        origin: Vec3::ZERO,
+        forward: Vec3::new(1.0, 0.0, 0.0),
+        right: Vec3::new(0.0, -1.0, 0.0),
+        up: Vec3::new(0.0, 0.0, 1.0),
     }
 }
 
-fn entity(origin: [f32; 3]) -> SpriteEntity {
+fn entity(origin: Vec3) -> SpriteEntity {
     SpriteEntity {
         origin,
         angles: [0.0; 3],
@@ -204,7 +205,7 @@ fn a_missing_frame_draws_frame_0() {
     let at = |frame| {
         let entity = SpriteEntity {
             frame,
-            ..entity([10.0, 0.0, 0.0])
+            ..entity(Vec3::new(10.0, 0.0, 0.0))
         };
         draw(&model, &entity, 0.0).1
     };
@@ -221,7 +222,7 @@ fn a_group_picks_its_frame_by_time_and_syncbase() {
     let at = |time: f32, syncbase: f32| {
         let entity = SpriteEntity {
             syncbase,
-            ..entity([10.0, 0.0, 0.0])
+            ..entity(Vec3::new(10.0, 0.0, 0.0))
         };
         draw(&model, &entity, time).1.unwrap()
     };
@@ -244,7 +245,7 @@ fn an_angled_group_picks_its_frame_by_direction() {
     let facing = |yaw: f32| {
         let entity = SpriteEntity {
             angles: [0.0, yaw, 0.0],
-            ..entity([10.0, 0.0, 0.0])
+            ..entity(Vec3::new(10.0, 0.0, 0.0))
         };
         draw(&model, &entity, 0.0).1.unwrap()
     };
@@ -262,7 +263,7 @@ fn an_angled_group_picks_its_frame_by_direction() {
 #[test]
 fn the_quad_is_the_frames_extent_along_the_axes() {
     let model = read(&SprSpec::default());
-    let (out, image) = draw(&model, &entity([10.0, 0.0, 0.0]), 0.0);
+    let (out, image) = draw(&model, &entity(Vec3::new(10.0, 0.0, 0.0)), 0.0);
     assert_eq!(image, Some(0));
     // `SPR_VP_PARALLEL`: the view's up and right. down = 8 - 3 = 5, left = -16, right = -14.
     let corner = |up: f32, right: f32| [10.0, -right, up];
@@ -295,7 +296,7 @@ fn the_quad_is_the_frames_extent_along_the_axes() {
 // spec REND-11.2: each type's up and right axes; an unknown type is not drawn
 #[test]
 fn each_type_faces_the_eye_its_own_way() {
-    let axes = |sprite_type: i32, origin: [f32; 3], angles: [f32; 3]| {
+    let axes = |sprite_type: i32, origin: Vec3, angles: [f32; 3]| {
         let model = read(&SprSpec {
             sprite_type,
             ..SprSpec::default()
@@ -306,39 +307,44 @@ fn each_type_faces_the_eye_its_own_way() {
         };
         model.axes(&entity, &eye())
     };
-    let eye_up = [0.0, 0.0, 1.0];
+    let eye_up = Vec3::new(0.0, 0.0, 1.0);
     // Upright, parallel to the view plane: world up, and `forward x up` normalised.
     assert_eq!(
-        axes(SPR_VP_PARALLEL_UPRIGHT, [10.0, 0.0, 0.0], [0.0; 3]),
-        Some((eye_up, [0.0, -1.0, 0.0]))
+        axes(SPR_VP_PARALLEL_UPRIGHT, Vec3::new(10.0, 0.0, 0.0), [0.0; 3]),
+        Some((eye_up, Vec3::new(0.0, -1.0, 0.0)))
     );
     // Facing the eye: forward from the eye to the sprite, flattened; right `(f.y, -f.x, 0)`.
     assert_eq!(
-        axes(SPR_FACING_UPRIGHT, [0.0, 10.0, 5.0], [0.0; 3]),
-        Some((eye_up, [1.0, 0.0, 0.0]))
+        axes(SPR_FACING_UPRIGHT, Vec3::new(0.0, 10.0, 5.0), [0.0; 3]),
+        Some((eye_up, Vec3::new(1.0, 0.0, 0.0)))
     );
     assert_eq!(
-        axes(SPR_VP_PARALLEL, [10.0, 0.0, 0.0], [0.0; 3]),
-        Some(([0.0, 0.0, 1.0], [0.0, -1.0, 0.0]))
+        axes(SPR_VP_PARALLEL, Vec3::new(10.0, 0.0, 0.0), [0.0; 3]),
+        Some((eye_up, Vec3::new(0.0, -1.0, 0.0)))
     );
     // Oriented: the sprite's own angles, here yaw 90: forward is +y and right is +x.
-    let (up, right) = axes(SPR_ORIENTED, [10.0, 0.0, 0.0], [0.0, 90.0, 0.0]).unwrap();
+    let (up, right) = axes(SPR_ORIENTED, Vec3::new(10.0, 0.0, 0.0), [0.0, 90.0, 0.0]).unwrap();
     assert!(
-        (right[0] - 1.0).abs() < 1e-6 && right[1].abs() < 1e-6,
+        (right.x() - 1.0).abs() < 1e-6 && right.y().abs() < 1e-6,
         "{right:?}"
     );
-    assert_eq!(up, [0.0, 0.0, 1.0]);
+    assert_eq!(up, Vec3::new(0.0, 0.0, 1.0));
     // Parallel, turned by the roll: at 90 degrees right becomes up and up becomes -right.
-    let (up, right) = axes(SPR_VP_PARALLEL_ORIENTED, [10.0, 0.0, 0.0], [0.0, 0.0, 90.0]).unwrap();
-    assert!((right[2] - 1.0).abs() < 1e-6, "{right:?}");
-    assert!((up[1] - 1.0).abs() < 1e-6, "{up:?}");
-    assert_eq!(axes(9, [10.0, 0.0, 0.0], [0.0; 3]), None);
+    let (up, right) = axes(
+        SPR_VP_PARALLEL_ORIENTED,
+        Vec3::new(10.0, 0.0, 0.0),
+        [0.0, 0.0, 90.0],
+    )
+    .unwrap();
+    assert!((right.z() - 1.0).abs() < 1e-6, "{right:?}");
+    assert!((up.y() - 1.0).abs() < 1e-6, "{up:?}");
+    assert_eq!(axes(9, Vec3::new(10.0, 0.0, 0.0), [0.0; 3]), None);
     let unknown = read(&SprSpec {
         sprite_type: 9,
         ..SprSpec::default()
     });
     assert_eq!(
-        draw(&unknown, &entity([10.0, 0.0, 0.0]), 0.0),
+        draw(&unknown, &entity(Vec3::new(10.0, 0.0, 0.0)), 0.0),
         (Vec::new(), None)
     );
 }
@@ -371,7 +377,7 @@ fn a_sprite_is_scaled_by_its_entity() {
     let corners = |scale| {
         let entity = SpriteEntity {
             scale: EntScale::from_byte(scale),
-            ..entity(origin)
+            ..entity(Vec3::from(origin))
         };
         draw(&model, &entity, 0.0).0
     };

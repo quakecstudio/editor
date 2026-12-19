@@ -3,7 +3,7 @@
 //! The portal file `vis` reads (QBSP-12).
 
 use crate::Contents;
-use crate::math::{ORIGIN, Vec3, cross, dot, normalize, rint, sub, within};
+use crate::math::{Vec3, normalize, rint, within};
 use crate::planes::Planes;
 use crate::portals::{PortalId, Portals};
 use crate::tree::{NodeKind, Tree};
@@ -19,8 +19,8 @@ const SAME_WAY: f64 = 0.99;
 /// `PlaneFromWinding`'s normal.
 fn winding_normal(w: &[Vec3]) -> Vec3 {
     match w {
-        [p0, p1, p2, ..] => normalize(cross(sub(*p0, *p1), sub(*p2, *p1))),
-        _ => ORIGIN,
+        [p0, p1, p2, ..] => normalize((*p0 - *p1).cross(*p2 - *p1)),
+        _ => Vec3::ZERO,
     }
 }
 
@@ -111,7 +111,7 @@ impl Tree {
                 }
                 let plane = planes.get(portal.plane);
                 let [first, second] =
-                    if f64::from(dot(plane.normal, winding_normal(&portal.winding))) < SAME_WAY {
+                    if f64::from(plane.normal.dot(winding_normal(&portal.winding))) < SAME_WAY {
                         [portal.nodes[1], portal.nodes[0]]
                     } else {
                         portal.nodes
@@ -125,7 +125,7 @@ impl Tree {
                 );
                 for point in &portal.winding {
                     out.push('(');
-                    for &c in point {
+                    for c in point.get() {
                         write_float(&mut out, c);
                     }
                     out.push_str(") ");

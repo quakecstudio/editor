@@ -15,6 +15,7 @@ use qc_builtins::localization::Localization;
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
+use qs_units::Vec3;
 
 use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
 use crate::UserCmd;
@@ -544,26 +545,30 @@ fn the_fat_pvs_reaches_the_leafs_near_the_eye() {
     // One plane at x = 0: front is leaf 1, back is leaf 2; leaf 0 is solid.
     let vis = Vis {
         nodes: vec![(0, [-2, -3])],
-        planes: vec![([1.0, 0.0, 0.0], 0.0)],
+        planes: vec![(Vec3::new(1.0, 0.0, 0.0), 0.0)],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
         pvs: vec![vec![0xff], vec![0b01], vec![0b10]],
         phs: Vec::new(),
         row: 1,
     };
-    assert_eq!(vis.fat_pvs([20.0, 0.0, 0.0]), [0b01]);
-    assert_eq!(vis.fat_pvs([-20.0, 0.0, 0.0]), [0b10]);
-    assert_eq!(vis.fat_pvs([5.0, 0.0, 0.0]), [0b11]);
-    assert_eq!(vis.fat_pvs([-8.0, 0.0, 0.0]), [0b11], "exactly 8 is both");
+    assert_eq!(vis.fat_pvs(Vec3::new(20.0, 0.0, 0.0)), [0b01]);
+    assert_eq!(vis.fat_pvs(Vec3::new(-20.0, 0.0, 0.0)), [0b10]);
+    assert_eq!(vis.fat_pvs(Vec3::new(5.0, 0.0, 0.0)), [0b11]);
+    assert_eq!(
+        vis.fat_pvs(Vec3::new(-8.0, 0.0, 0.0)),
+        [0b11],
+        "exactly 8 is both"
+    );
     let solid = Vis {
         nodes: vec![(0, [-1, -3])],
         ..vis
     };
     assert_eq!(
-        solid.fat_pvs([20.0, 0.0, 0.0]),
+        solid.fat_pvs(Vec3::new(20.0, 0.0, 0.0)),
         [0],
         "a solid leaf adds nothing"
     );
-    assert_eq!(Vis::default().fat_pvs([0.0; 3]), Vec::<u8>::new());
+    assert_eq!(Vis::default().fat_pvs(Vec3::ZERO), Vec::<u8>::new());
 }
 
 // spec NET-3.2: the client is always sent; an entity with no model, or one not linked into

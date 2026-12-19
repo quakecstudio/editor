@@ -148,7 +148,7 @@ pub(crate) fn leaf_at(bsp: &Bsp<'_>, point: Vec3) -> Option<usize> {
         let node = bsp.nodes.get(node)?;
         let plane = bsp.planes.get(node.planenum)?;
         let n = plane.normal;
-        let dist = n[0] * point[0] + n[1] * point[1] + n[2] * point[2] - plane.dist;
+        let dist = n[0] * point.x() + n[1] * point.y() + n[2] * point.z() - plane.dist;
         let [front, back] = node.children;
         at = if dist < 0.0 { back } else { front };
     }

@@ -19,6 +19,7 @@ use qs_sim::spawn::{
     EDICT_SPAWNFLAG_NOT_DEATHMATCH, EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD,
     EDICT_SPAWNFLAG_NOT_MEDIUM,
 };
+use qs_units::Vec3;
 
 /// The id of `project.entities`.
 pub const PROJECT_ENTITIES: &str = "project.entities";
@@ -67,9 +68,9 @@ pub(crate) fn class_info(class: &EntityClass, files: &BTreeMap<String, GameFileK
         }
         .to_owned(),
         color: class.color,
-        size: class.size,
+        size: class.size.map(|corners| corners.map(Vec3::from)),
         model: class.model.clone(),
-        shift: class.shift,
+        shift: class.shift.map(Vec3::from),
         placement: placement_of(class),
         doc: class.doc.clone(),
         keys: class

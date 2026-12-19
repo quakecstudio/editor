@@ -4,12 +4,12 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::float_cmp_const,
     reason = "test code: a failed unwrap or index is a failed test, and the moves compared are \
               exact"
 )]
 
 use qs_bsp::ClipNode;
+use qs_units::Vec3;
 
 use super::{
     BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, PmoveGlobals, Shape,
@@ -34,7 +34,7 @@ const VARS: MoveVars = MoveVars {
 };
 
 /// Where a player stands on the default map's floor: its hull 1 floor is at z = 24.
-const STANDING: [f32; 3] = [0.0, 0.0, 24.0];
+const STANDING: Vec3 = Vec3::new(0.0, 0.0, 24.0);
 
 const CONTENTS_LAVA: i32 = -5;
 
@@ -102,7 +102,7 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
-fn box_ent(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3], info: usize) -> PhysEnt {
+fn box_ent(origin: Vec3, mins: Vec3, maxs: Vec3, info: usize) -> PhysEnt {
     PhysEnt {
         origin,
         shape: Shape::Box { mins, maxs },
@@ -130,7 +130,7 @@ fn a_player_takes_the_commands_angles() {
             (pm.origin, pm.velocity, pm.angles, pm.onground)
         },
     );
-    assert_eq!(pm, (STANDING, [0.0; 3], [10.0, 20.0, 0.0], Some(0)));
+    assert_eq!(pm, (STANDING, Vec3::ZERO, [10.0, 20.0, 0.0], Some(0)));
 }
 
 // spec QW-10.1: the move lasts the command's milliseconds; a player walking forward moves that
@@ -142,7 +142,7 @@ fn a_move_lasts_the_commands_milliseconds() {
             &MapSpec::default(),
             |pm| {
                 pm.origin = STANDING;
-                pm.velocity = [100.0, 0.0, 0.0];
+                pm.velocity = Vec3::new(100.0, 0.0, 0.0);
                 pm.cmd = MoveCmd {
                     msec,
                     moves: [100, 0, 0],
@@ -158,8 +158,8 @@ fn a_move_lasts_the_commands_milliseconds() {
     assert_eq!(walk(0), STANDING);
     // friction takes 100 * 4 * 0.1 = 40 off and the command adds 40 back: 100 a second
     let moved = walk(100);
-    assert!(close(moved[0], 10.0), "{moved:?}");
-    assert_eq!(moved[2], 24.0);
+    assert!(close(moved.x(), 10.0), "{moved:?}");
+    assert_eq!(moved.z(), 24.0);
 }
 
 // spec QW-10.1: a spectator keeps the angles it had and moves by SpectatorMove alone, through
@@ -170,7 +170,7 @@ fn a_spectator_keeps_its_angles() {
         &MapSpec::default(),
         |pm| {
             pm.role = Role::Spectator;
-            pm.origin = [0.0, 0.0, -100.0];
+            pm.origin = Vec3::new(0.0, 0.0, -100.0);
             pm.cmd = MoveCmd {
                 msec: 100,
                 angles: [30.0, 40.0, 0.0],
@@ -184,8 +184,8 @@ fn a_spectator_keeps_its_angles() {
         },
     );
     assert_eq!(angles, [0.0; 3]);
-    assert!(close(origin[0], 10.0), "{origin:?}");
-    assert_eq!(origin[2], -100.0);
+    assert!(close(origin.x(), 10.0), "{origin:?}");
+    assert_eq!(origin.z(), -100.0);
 }
 
 // spec QW-10.2: a trace keeps the physent that stopped it first, a box grown by the player's
@@ -194,10 +194,17 @@ fn a_trace_keeps_the_nearest_physent() {
     let trace = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.physents
-                .push(box_ent([64.0, 0.0, 24.0], [-8.0; 3], [8.0; 3], 7));
+            pm.physents.push(box_ent(
+                Vec3::new(64.0, 0.0, 24.0),
+                Vec3::splat(-8.0),
+                Vec3::splat(8.0),
+                7,
+            ));
         },
-        |pm| pm.player_trace(STANDING, [100.0, 0.0, 24.0]).unwrap(),
+        |pm| {
+            pm.player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
+                .unwrap()
+        },
     );
     assert_eq!(trace.ent, Some(1));
     assert!(
@@ -205,15 +212,22 @@ fn a_trace_keeps_the_nearest_physent() {
         "{}",
         trace.fraction
     );
-    assert!(close(trace.endpos[0], 40.0 - 0.03125), "{:?}", trace.endpos);
+    assert!(
+        close(trace.endpos.x(), 40.0 - 0.03125),
+        "{:?}",
+        trace.endpos
+    );
     let clear = with_move(
         &MapSpec::default(),
         |_| {},
-        |pm| pm.player_trace(STANDING, [100.0, 0.0, 24.0]).unwrap(),
+        |pm| {
+            pm.player_trace(STANDING, Vec3::new(100.0, 0.0, 24.0))
+                .unwrap()
+        },
     );
     assert_eq!(
         (clear.ent, clear.fraction, clear.endpos),
-        (None, 1.0, [100.0, 0.0, 24.0])
+        (None, 1.0, Vec3::new(100.0, 0.0, 24.0))
     );
 }
 
@@ -223,7 +237,10 @@ fn a_trace_from_solid_goes_nowhere() {
     let trace = with_move(
         &MapSpec::default(),
         |_| {},
-        |pm| pm.player_trace([0.0, 0.0, 10.0], [0.0, 0.0, 12.0]).unwrap(),
+        |pm| {
+            pm.player_trace(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 0.0, 12.0))
+                .unwrap()
+        },
     );
     assert!(trace.startsolid && trace.allsolid);
     assert_eq!((trace.fraction, trace.ent), (0.0, Some(0)));
@@ -236,15 +253,19 @@ fn the_player_fits_outside_every_physent() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.physents
-                    .push(box_ent([64.0, 0.0, 24.0], [-8.0; 3], [8.0; 3], 7));
+                pm.physents.push(box_ent(
+                    Vec3::new(64.0, 0.0, 24.0),
+                    Vec3::splat(-8.0),
+                    Vec3::splat(8.0),
+                    7,
+                ));
             },
             |pm| pm.test_player_position(at).unwrap(),
         )
     };
     assert!(fits(STANDING));
-    assert!(!fits([64.0, 0.0, 24.0]));
-    assert!(!fits([0.0, 0.0, 10.0]));
+    assert!(!fits(Vec3::new(64.0, 0.0, 24.0)));
+    assert!(!fits(Vec3::new(0.0, 0.0, 10.0)));
 }
 
 // spec QW-10.2: point contents are the world's hull 0, with a current kept as itself
@@ -257,9 +278,9 @@ fn point_contents_read_hull_0_and_keep_currents() {
         |_| {},
         |pm| {
             (
-                pm.point_contents([0.0, 0.0, 1.0]).unwrap(),
-                pm.point_contents([0.0, 0.0, 41.0]).unwrap(),
-                pm.point_contents([0.0, 0.0, -1.0]).unwrap(),
+                pm.point_contents(Vec3::new(0.0, 0.0, 1.0)).unwrap(),
+                pm.point_contents(Vec3::new(0.0, 0.0, 41.0)).unwrap(),
+                pm.point_contents(Vec3::new(0.0, 0.0, -1.0)).unwrap(),
             )
         },
     );
@@ -280,7 +301,7 @@ fn a_bad_node_names_the_player_move() {
         &trace_spec,
         |_| {},
         |pm| {
-            pm.player_trace([0.0, 0.0, 30.0], [0.0, 0.0, 40.0])
+            pm.player_trace(Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 0.0, 40.0))
                 .unwrap_err()
         },
     );
@@ -292,7 +313,7 @@ fn a_bad_node_names_the_player_move() {
     let error = with_move(
         &point_spec,
         |_| {},
-        |pm| pm.point_contents([0.0, 0.0, 1.0]).unwrap_err(),
+        |pm| pm.point_contents(Vec3::new(0.0, 0.0, 1.0)).unwrap_err(),
     );
     assert_eq!(error.to_string(), "PM_HullPointContents: bad node number");
 }
@@ -311,10 +332,16 @@ fn a_player_in_solid_is_nudged() {
             },
         )
     };
-    assert_eq!(nudged([5.0, 5.0, 23.9]), [5.0, 5.0, 23.9 + 0.125]);
-    assert_eq!(nudged([5.0, 5.0, 10.0]), [5.0, 5.0, 10.0]);
+    assert_eq!(
+        nudged(Vec3::new(5.0, 5.0, 23.9)),
+        Vec3::new(5.0, 5.0, 23.9 + 0.125)
+    );
+    assert_eq!(nudged(Vec3::new(5.0, 5.0, 10.0)), Vec3::new(5.0, 5.0, 10.0));
     // a player that fits keeps its origin, untruncated
-    assert_eq!(nudged([5.03, 5.0, 30.0]), [5.03, 5.0, 30.0]);
+    assert_eq!(
+        nudged(Vec3::new(5.03, 5.0, 30.0)),
+        Vec3::new(5.03, 5.0, 30.0)
+    );
 }
 
 // spec QW-10.4: a fly move slides along the plane it hits, touching it
@@ -323,8 +350,8 @@ fn a_fly_move_slides_along_the_floor() {
     let (origin, velocity, touches) = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 40.0];
-            pm.velocity = [100.0, 0.0, -200.0];
+            pm.origin = Vec3::new(0.0, 0.0, 40.0);
+            pm.velocity = Vec3::new(100.0, 0.0, -200.0);
             pm.frametime = 0.1;
         },
         |pm| {
@@ -332,9 +359,9 @@ fn a_fly_move_slides_along_the_floor() {
             (pm.origin, pm.velocity, pm.touches.clone())
         },
     );
-    assert_eq!(velocity, [100.0, 0.0, 0.0]);
+    assert_eq!(velocity, Vec3::new(100.0, 0.0, 0.0));
     assert!(
-        close(origin[0], 10.0) && (origin[2] - 24.0).abs() < 0.1,
+        close(origin.x(), 10.0) && (origin.z() - 24.0).abs() < 0.1,
         "{origin:?}"
     );
     assert_eq!(touches, [0]);
@@ -346,8 +373,8 @@ fn a_fly_move_from_solid_stops_dead() {
     let moved = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 10.0];
-            pm.velocity = [100.0, 0.0, 0.0];
+            pm.origin = Vec3::new(0.0, 0.0, 10.0);
+            pm.velocity = Vec3::new(100.0, 0.0, 0.0);
             pm.frametime = 0.1;
         },
         |pm| {
@@ -355,7 +382,7 @@ fn a_fly_move_from_solid_stops_dead() {
             (pm.origin, pm.velocity)
         },
     );
-    assert_eq!(moved, ([0.0, 0.0, 10.0], [0.0; 3]));
+    assert_eq!(moved, (Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO));
 }
 
 // spec QW-10.4: during a water jump a fly move keeps the velocity it started with
@@ -364,8 +391,8 @@ fn a_water_jump_keeps_its_velocity() {
     let velocity = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 40.0];
-            pm.velocity = [100.0, 0.0, -200.0];
+            pm.origin = Vec3::new(0.0, 0.0, 40.0);
+            pm.velocity = Vec3::new(100.0, 0.0, -200.0);
             pm.waterjumptime = 1.0;
             pm.frametime = 0.1;
         },
@@ -374,19 +401,19 @@ fn a_water_jump_keeps_its_velocity() {
             pm.velocity
         },
     );
-    assert_eq!(velocity, [100.0, 0.0, -200.0]);
+    assert_eq!(velocity, Vec3::new(100.0, 0.0, -200.0));
 }
 
 // spec QW-10.4: clipping takes the part into the plane off and zeroes what is left within 0.1
 #[test]
 fn clipping_zeroes_small_components() {
     assert_eq!(
-        clip_velocity([1.0, 0.05, -5.0], [0.0, 0.0, 1.0]),
-        [1.0, 0.0, 0.0]
+        clip_velocity(Vec3::new(1.0, 0.05, -5.0), Vec3::new(0.0, 0.0, 1.0)),
+        Vec3::new(1.0, 0.0, 0.0)
     );
     assert_eq!(
-        clip_velocity([1.0, -0.1, -5.0], [0.0, 0.0, 1.0]),
-        [1.0, -0.1, 0.0]
+        clip_velocity(Vec3::new(1.0, -0.1, -5.0), Vec3::new(0.0, 0.0, 1.0)),
+        Vec3::new(1.0, -0.1, 0.0)
     );
 }
 
@@ -408,10 +435,10 @@ fn a_clear_ground_move_goes_straight() {
         )
     };
     assert_eq!(
-        run([100.0, 0.0, -50.0]),
-        ([10.0, 0.0, 24.0], [100.0, 0.0, 0.0])
+        run(Vec3::new(100.0, 0.0, -50.0)),
+        (Vec3::new(10.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 0.0))
     );
-    assert_eq!(run([0.0, 0.0, -50.0]), (STANDING, [0.0; 3]));
+    assert_eq!(run(Vec3::new(0.0, 0.0, -50.0)), (STANDING, Vec3::ZERO));
 }
 
 // spec QW-10.5: a ground move steps up a stair when that goes farther than the slide
@@ -421,12 +448,12 @@ fn a_ground_move_steps_up_a_stair() {
         &MapSpec::default(),
         |pm| {
             pm.origin = STANDING;
-            pm.velocity = [320.0, 0.0, 0.0];
+            pm.velocity = Vec3::new(320.0, 0.0, 0.0);
             pm.frametime = 0.1;
             pm.physents.push(box_ent(
-                [100.0, 0.0, 0.0],
-                [-60.0, -60.0, 0.0],
-                [60.0, 60.0, 10.0],
+                Vec3::new(100.0, 0.0, 0.0),
+                Vec3::new(-60.0, -60.0, 0.0),
+                Vec3::new(60.0, 60.0, 10.0),
                 3,
             ));
         },
@@ -436,10 +463,10 @@ fn a_ground_move_steps_up_a_stair() {
         },
     );
     assert!(
-        close(origin[0], 32.0) && close(origin[2], 34.0 + 0.03125),
+        close(origin.x(), 32.0) && close(origin.z(), 34.0 + 0.03125),
         "{origin:?}"
     );
-    assert_eq!(velocity, [320.0, 0.0, 0.0]);
+    assert_eq!(velocity, Vec3::new(320.0, 0.0, 0.0));
 }
 
 // spec QW-10.5: a step too high to climb leaves the player against it
@@ -449,12 +476,12 @@ fn a_ground_move_stops_at_a_wall() {
         &MapSpec::default(),
         |pm| {
             pm.origin = STANDING;
-            pm.velocity = [320.0, 0.0, 0.0];
+            pm.velocity = Vec3::new(320.0, 0.0, 0.0);
             pm.frametime = 0.1;
             pm.physents.push(box_ent(
-                [100.0, 0.0, 0.0],
-                [-60.0, -60.0, 0.0],
-                [60.0, 60.0, 100.0],
+                Vec3::new(100.0, 0.0, 0.0),
+                Vec3::new(-60.0, -60.0, 0.0),
+                Vec3::new(60.0, 60.0, 100.0),
                 3,
             ));
         },
@@ -464,7 +491,7 @@ fn a_ground_move_stops_at_a_wall() {
         },
     );
     assert!(
-        (origin[0] - 24.0).abs() < 0.1 && origin[2] == 24.0,
+        (origin.x() - 24.0).abs() < 0.1 && origin.z() == 24.0,
         "{origin:?}"
     );
 }
@@ -477,7 +504,7 @@ fn the_ground_is_a_unit_below() {
             &MapSpec::default(),
             |pm| {
                 pm.origin = STANDING;
-                pm.velocity = [0.0, 0.0, velocity_z];
+                pm.velocity = Vec3::new(0.0, 0.0, velocity_z);
                 pm.waterjumptime = 1.0;
             },
             |pm| {
@@ -497,11 +524,11 @@ fn ground_on_an_entity_is_touched() {
     let ground = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 74.0];
+            pm.origin = Vec3::new(0.0, 0.0, 74.0);
             pm.physents.push(box_ent(
-                [0.0; 3],
-                [-32.0, -32.0, 0.0],
-                [32.0, 32.0, 50.0],
+                Vec3::ZERO,
+                Vec3::new(-32.0, -32.0, 0.0),
+                Vec3::new(32.0, 32.0, 50.0),
                 9,
             ));
         },
@@ -545,7 +572,7 @@ fn a_jump_is_once_a_press() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.velocity[2], pm.oldbuttons, pm.onground)
+                (pm.velocity.z(), pm.oldbuttons, pm.onground)
             },
         )
     };
@@ -571,7 +598,7 @@ fn the_jump_button_swims_up() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.velocity[2], pm.onground)
+                (pm.velocity.z(), pm.onground)
             },
         )
     };
@@ -593,7 +620,7 @@ fn the_jump_button_counts_a_water_jump_down() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.waterjumptime, pm.velocity[2])
+                (pm.waterjumptime, pm.velocity.z())
             },
         )
     };
@@ -627,14 +654,14 @@ fn acceleration_reaches_the_wished_speed() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.velocity = [speed, 0.0, 0.0];
+                pm.velocity = Vec3::new(speed, 0.0, 0.0);
                 pm.life = life;
                 pm.waterjumptime = waterjumptime;
                 pm.frametime = 0.01;
             },
             |pm| {
-                pm.accelerate([1.0, 0.0, 0.0], 320.0, 10.0);
-                pm.velocity[0]
+                pm.accelerate(Vec3::new(1.0, 0.0, 0.0), 320.0, 10.0);
+                pm.velocity.x()
             },
         )
     };
@@ -652,12 +679,12 @@ fn air_acceleration_aims_at_30() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.velocity = [speed, 0.0, 0.0];
+                pm.velocity = Vec3::new(speed, 0.0, 0.0);
                 pm.frametime = 0.001;
             },
             |pm| {
-                pm.air_accelerate([1.0, 0.0, 0.0], wishspeed, 10.0);
-                pm.velocity[0]
+                pm.air_accelerate(Vec3::new(1.0, 0.0, 0.0), wishspeed, 10.0);
+                pm.velocity.x()
             },
         )
     };
@@ -674,13 +701,13 @@ fn off_the_ground_the_player_falls() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.origin = [0.0, 0.0, 100.0];
+                pm.origin = Vec3::new(0.0, 0.0, 100.0);
                 pm.vars.entgravity = entgravity;
                 pm.frametime = 0.1;
             },
             |pm| {
                 pm.air_move().unwrap();
-                (pm.origin[2], pm.velocity[2])
+                (pm.origin.z(), pm.velocity.z())
             },
         )
     };
@@ -701,15 +728,15 @@ fn a_walk_is_level_and_cut_to_the_top_speed() {
             pm.cmd.moves = [508, 0, 0];
             pm.vars.maxspeed = 200.0;
             pm.frametime = 1.0;
-            pm.forward = [0.6, 0.0, -0.8];
-            pm.right = [0.0, -1.0, 0.0];
+            pm.forward = Vec3::new(0.6, 0.0, -0.8);
+            pm.right = Vec3::new(0.0, -1.0, 0.0);
         },
         |pm| {
             pm.air_move().unwrap();
             pm.velocity
         },
     );
-    assert_eq!(velocity, [200.0, 0.0, 0.0]);
+    assert_eq!(velocity, Vec3::new(200.0, 0.0, 0.0));
 }
 
 // spec QW-10.9: a swimmer with no move drifts down at seven tenths of 60
@@ -718,18 +745,18 @@ fn a_still_swimmer_drifts_down() {
     let (origin, velocity) = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 100.0];
+            pm.origin = Vec3::new(0.0, 0.0, 100.0);
             pm.frametime = 0.1;
-            pm.forward = [1.0, 0.0, 0.0];
-            pm.right = [0.0, -1.0, 0.0];
+            pm.forward = Vec3::new(1.0, 0.0, 0.0);
+            pm.right = Vec3::new(0.0, -1.0, 0.0);
         },
         |pm| {
             pm.water_move().unwrap();
             (pm.origin, pm.velocity)
         },
     );
-    assert!(close(velocity[2], -42.0), "{velocity:?}");
-    assert!(close(origin[2], 95.8), "{origin:?}");
+    assert!(close(velocity.z(), -42.0), "{velocity:?}");
+    assert!(close(origin.z(), 95.8), "{origin:?}");
 }
 
 // spec QW-10.9: a swim is cut to the top speed, then to seven tenths, and accelerates by
@@ -739,12 +766,12 @@ fn a_swim_is_cut_to_seven_tenths() {
     let velocity = with_move(
         &MapSpec::default(),
         |pm| {
-            pm.origin = [0.0, 0.0, 100.0];
+            pm.origin = Vec3::new(0.0, 0.0, 100.0);
             pm.cmd.moves = [508, 0, 0];
             pm.vars.wateraccelerate = 100.0;
             pm.frametime = 1.0;
-            pm.forward = [1.0, 0.0, 0.0];
-            pm.right = [0.0, -1.0, 0.0];
+            pm.forward = Vec3::new(1.0, 0.0, 0.0);
+            pm.right = Vec3::new(0.0, -1.0, 0.0);
         },
         |pm| {
             pm.water_move().unwrap();
@@ -752,7 +779,7 @@ fn a_swim_is_cut_to_seven_tenths() {
         },
     );
     assert!(
-        close(velocity[0], 224.0) && velocity[2] == 0.0,
+        close(velocity.x(), 224.0) && velocity.z() == 0.0,
         "{velocity:?}"
     );
 }
@@ -775,8 +802,11 @@ fn slow_players_stop_level() {
             },
         )
     };
-    assert_eq!(friction([0.5, 0.5, 0.5], 0.0), [0.0, 0.0, 0.5]);
-    assert_eq!(friction([100.0, 0.0, 0.0], 1.0), [100.0, 0.0, 0.0]);
+    assert_eq!(friction(Vec3::splat(0.5), 0.0), Vec3::new(0.0, 0.0, 0.5));
+    assert_eq!(
+        friction(Vec3::new(100.0, 0.0, 0.0), 1.0),
+        Vec3::new(100.0, 0.0, 0.0)
+    );
 }
 
 // spec QW-10.10: ground friction is doubled at a drop-off ahead, and the speed it works on is at
@@ -787,14 +817,14 @@ fn friction_doubles_at_a_drop_off() {
         with_move(
             &drop_off(),
             |pm| {
-                pm.origin = [x, 0.0, 24.0];
-                pm.velocity = [speed, 0.0, 0.0];
+                pm.origin = Vec3::new(x, 0.0, 24.0);
+                pm.velocity = Vec3::new(speed, 0.0, 0.0);
                 pm.onground = Some(0);
                 pm.frametime = 0.1;
             },
             |pm| {
                 pm.friction().unwrap();
-                pm.velocity[0]
+                pm.velocity.x()
             },
         )
     };
@@ -811,14 +841,14 @@ fn water_friction_is_by_the_level() {
         with_move(
             &MapSpec::default(),
             |pm| {
-                pm.origin = [0.0, 0.0, 100.0];
-                pm.velocity = [100.0, 0.0, 0.0];
+                pm.origin = Vec3::new(0.0, 0.0, 100.0);
+                pm.velocity = Vec3::new(100.0, 0.0, 0.0);
                 pm.waterlevel = waterlevel;
                 pm.frametime = 0.1;
             },
             |pm| {
                 pm.friction().unwrap();
-                pm.velocity[0]
+                pm.velocity.x()
             },
         )
     };
@@ -835,9 +865,9 @@ fn a_water_jump_climbs_a_ledge() {
             spec,
             |pm| {
                 pm.origin = STANDING;
-                pm.velocity = [0.0, 0.0, velocity_z];
+                pm.velocity = Vec3::new(0.0, 0.0, velocity_z);
                 pm.waterjumptime = waterjumptime;
-                pm.forward = [1.0, 0.0, 0.0];
+                pm.forward = Vec3::new(1.0, 0.0, 0.0);
             },
             |pm| {
                 pm.check_water_jump().unwrap();
@@ -847,13 +877,16 @@ fn a_water_jump_climbs_a_ledge() {
     };
     assert_eq!(
         jump(&ledge(), 0.0, 0.0),
-        ([50.0, 0.0, 310.0], 2.0, BUTTON_JUMP)
+        (Vec3::new(50.0, 0.0, 310.0), 2.0, BUTTON_JUMP)
     );
-    assert_eq!(jump(&ledge(), -181.0, 0.0), ([0.0, 0.0, -181.0], 0.0, 0));
-    assert_eq!(jump(&ledge(), 0.0, 0.5), ([0.0; 3], 0.5, 0));
-    assert_eq!(jump(&water_to(40.0), 0.0, 0.0), ([0.0; 3], 0.0, 0));
+    assert_eq!(
+        jump(&ledge(), -181.0, 0.0),
+        (Vec3::new(0.0, 0.0, -181.0), 0.0, 0)
+    );
+    assert_eq!(jump(&ledge(), 0.0, 0.5), (Vec3::ZERO, 0.5, 0));
+    assert_eq!(jump(&water_to(40.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
     // a wall with no air above it
-    assert_eq!(jump(&water_to(100.0), 0.0, 0.0), ([0.0; 3], 0.0, 0));
+    assert_eq!(jump(&water_to(100.0), 0.0, 0.0), (Vec3::ZERO, 0.0, 0));
 }
 
 // spec QW-10.12: a spectator's friction is half again the ground's, and with nothing to add it
@@ -864,7 +897,7 @@ fn a_spectator_coasts_to_a_stop_in_place() {
         &MapSpec::default(),
         |pm| {
             pm.role = Role::Spectator;
-            pm.velocity = [1000.0, 0.0, 0.0];
+            pm.velocity = Vec3::new(1000.0, 0.0, 0.0);
             pm.cmd.msec = 100;
         },
         |pm| {
@@ -872,8 +905,8 @@ fn a_spectator_coasts_to_a_stop_in_place() {
             (pm.origin, pm.velocity)
         },
     );
-    assert_eq!(origin, [0.0; 3]);
-    assert!(close(velocity[0], 400.0), "{velocity:?}");
+    assert_eq!(origin, Vec3::ZERO);
+    assert!(close(velocity.x(), 400.0), "{velocity:?}");
 }
 
 // spec QW-10.12: a spectator flies along its view and the up move, cut to
@@ -896,9 +929,9 @@ fn a_spectator_flies_up_to_its_top_speed() {
             pm.velocity
         },
     );
-    let speed = velocity.iter().map(|c| c * c).sum::<f32>().sqrt();
+    let speed = velocity.get().iter().map(|c| c * c).sum::<f32>().sqrt();
     assert!(
-        close(speed, 500.0) && close(velocity[0], velocity[2]),
+        close(speed, 500.0) && close(velocity.x(), velocity.z()),
         "{velocity:?}"
     );
 }
@@ -926,7 +959,7 @@ fn a_spectator_keeps_the_last_moves_ground_and_water() {
     pm.cmd.msec = 13;
     pm.cmd.moves = [200, 0, 0];
     pm.player_move().unwrap();
-    assert!(pm.velocity[0] > 0.0, "the spectator moved");
+    assert!(pm.velocity.x() > 0.0, "the spectator moved");
     let after = left.after(&pm);
     assert_eq!(
         (after.onground, after.waterlevel, after.watertype),
@@ -955,10 +988,10 @@ fn the_ground_is_read_from_the_place_onground_names() {
     let mut pm = PlayerMove::new(&collision, world, &start);
     for info in [5, 9] {
         pm.physents.push(PhysEnt {
-            origin: [0.0; 3],
+            origin: Vec3::ZERO,
             shape: Shape::Box {
-                mins: [-1.0; 3],
-                maxs: [1.0; 3],
+                mins: Vec3::splat(-1.0),
+                maxs: Vec3::splat(1.0),
             },
             info,
         });
@@ -969,7 +1002,7 @@ fn the_ground_is_read_from_the_place_onground_names() {
     let mut pm = PlayerMove::new(&collision, world, &earlier);
     pm.role = Role::Spectator;
     pm.physents.push(PhysEnt {
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         shape: Shape::Brush(world),
         info: 7,
     });
@@ -982,7 +1015,7 @@ fn the_ground_is_read_from_the_place_onground_names() {
     assert_eq!(later.infos[1], 7);
     assert_eq!(
         later.boxes[1],
-        ([-1.0; 3], [1.0; 3]),
+        (Vec3::splat(-1.0), Vec3::splat(1.0)),
         "a brush keeps the box"
     );
     let off = PmoveGlobals {

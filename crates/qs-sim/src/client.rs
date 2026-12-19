@@ -14,12 +14,13 @@
 //! client asks for each
 //! frame, and how the server moves the player for it.
 
-use qc_builtins::math::vector_normalize;
 use qc_progs::{Game, H2_PROGS_V112_CRC};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{ErrorKind, RunError};
+use qs_units::{Axis, Vec3};
 
+use crate::POINT;
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{CONTENTS_WATER, MoveKind, Solid, Trace, test_entity_position};
 use crate::motion::STEP_HEIGHT;
@@ -138,8 +139,10 @@ fn wire_short(f: f32) -> f32 {
     f32::from(i16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
-/// `AngleVectors`: forward, right and up for `angles` in degrees.
-pub(crate) fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
+/// `AngleVectors`: forward, right and up for `angles` in degrees, each angle stored in a
+/// float before its double `sin` and `cos` (PHYS-9.2).
+#[must_use]
+pub fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> (Vec3, Vec3, Vec3) {
     let radians = |a: f32| double_to_float(f64::from(a) * (core::f64::consts::PI * 2.0 / 360.0));
     let trig = |a: f32| {
         let a = f64::from(radians(a));
@@ -148,30 +151,21 @@ pub(crate) fn angle_vectors([pitch, yaw, roll]: [f32; 3]) -> ([f32; 3], [f32; 3]
     let (sy, cy) = trig(yaw);
     let (sp, cp) = trig(pitch);
     let (sr, cr) = trig(roll);
-    let forward = [cp * cy, cp * sy, -sp];
-    let right = [
+    let forward = Vec3::new(cp * cy, cp * sy, -sp);
+    let right = Vec3::new(
         -sr * sp * cy + -cr * -sy,
         -sr * sp * sy + -cr * cy,
         -sr * cp,
-    ];
-    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    );
+    let up = Vec3::new(cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp);
     (forward, right, up)
-}
-
-fn dot([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f32 {
-    a * x + b * y + c * z
-}
-
-/// `Length`.
-fn length(v: [f32; 3]) -> f32 {
-    double_to_float(f64::from(dot(v, v)).sqrt())
 }
 
 /// `V_CalcRoll`: the lean of a sideways `velocity` across `angles`, up to `rollangle` at
 /// `rollspeed`, toward the side moved (PHYS-9.1).
-fn calc_roll(angles: [f32; 3], velocity: [f32; 3], (rollangle, rollspeed): (f32, f32)) -> f32 {
+fn calc_roll(angles: [f32; 3], velocity: Vec3, (rollangle, rollspeed): (f32, f32)) -> f32 {
     let (_, right, _) = angle_vectors(angles);
-    let side = dot(velocity, right);
+    let side = velocity.dot(right);
     let sign = if side < 0.0 { -1.0 } else { 1.0 };
     let side = side.abs();
     let lean = if side < rollspeed {
@@ -199,7 +193,7 @@ enum Ground {
 impl SimCall<'_, '_, '_> {
     /// `V_CalcRoll`, which either game's server runs (PHYS-9.1, QW-11.2), with the settings
     /// `cl_rollangle` and `cl_rollspeed` as they are.
-    pub(crate) fn calc_roll(&self, angles: [f32; 3], velocity: [f32; 3]) -> f32 {
+    pub(crate) fn calc_roll(&self, angles: [f32; 3], velocity: Vec3) -> f32 {
         let roll = (
             self.setting(Setting::RollAngle),
             self.setting(Setting::RollSpeed),
@@ -219,7 +213,7 @@ impl SimCall<'_, '_, '_> {
             up: wire_short(cmd.up),
             ..*cmd
         };
-        self.set_vector(ent, "v_angle", cmd.angles);
+        self.set_angles(ent, "v_angle", cmd.angles);
         self.set_float(ent, "button0", f32::from(cmd.buttons & 1));
         self.set_float(ent, "button2", f32::from((cmd.buttons & 2) >> 1));
         if cmd.impulse != 0 {
@@ -261,21 +255,23 @@ impl SimCall<'_, '_, '_> {
             Ground::Off
         };
         // DropPunchAngle
-        let (punch, len) = vector_normalize(self.vector(ent, "punchangle"));
+        let (punch, len) = Vec3::from(self.angles(ent, "punchangle")).normalize();
         // PHYS-9.7: `len -= 10*host_frametime`, in double.
         let len = double_to_float(f64::from(len) - f64::from(PUNCH_FADE) * frametime).max(0.0);
-        self.set_vector(ent, "punchangle", punch.map(|c| c * len));
+        self.set_angles(ent, "punchangle", (punch * len).get());
         if self.float(ent, "health") <= 0.0 {
             return Ok(());
         }
-        let v_angle = add(self.vector(ent, "v_angle"), self.vector(ent, "punchangle"));
-        let mut angles = self.vector(ent, "angles");
+        let v_angle =
+            Vec3::from(self.angles(ent, "v_angle")) + Vec3::from(self.angles(ent, "punchangle"));
+        let v_angle = v_angle.get();
+        let mut angles = self.angles(ent, "angles");
         angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * 4.0;
         if self.float(ent, "fixangle") == 0.0 {
             angles[0] = -v_angle[0] / 3.0;
             angles[1] = v_angle[1];
         }
-        self.set_vector(ent, "angles", angles);
+        self.set_angles(ent, "angles", angles);
         if self.flags(ent) & FL_WATERJUMP != 0 {
             self.water_jump(ent);
             return Ok(());
@@ -308,16 +304,13 @@ impl SimCall<'_, '_, '_> {
     /// velocity the view's forward and right moves, and twice the up move, at most
     /// `sv_maxspeed` long.
     fn noclip_move(&mut self, ent: usize, cmd: &UserCmd) {
-        let (forward, right, _) = angle_vectors(self.vector(ent, "v_angle"));
-        let mut velocity = forward.map(|f| f * cmd.forward);
-        for (v, r) in velocity.iter_mut().zip(right) {
-            *v += r * cmd.side;
-        }
-        velocity[2] += cmd.up * NOCLIP_UP_SCALE;
+        let (forward, right, _) = angle_vectors(self.angles(ent, "v_angle"));
+        let mut velocity = forward * cmd.forward + right * cmd.side;
+        velocity[Axis::Z] += cmd.up * NOCLIP_UP_SCALE;
         let max_speed = self.setting(Setting::MaxSpeed);
-        if length(velocity) > max_speed {
-            let (dir, _) = vector_normalize(velocity);
-            velocity = dir.map(|c| c * max_speed);
+        if velocity.length() > max_speed {
+            let (dir, _) = velocity.normalize();
+            velocity = dir * max_speed;
         }
         self.set_vector(ent, "velocity", velocity);
     }
@@ -326,11 +319,8 @@ impl SimCall<'_, '_, '_> {
     /// make it flight" (H2-17.3): the wish is the view's forward, right and up moves at most
     /// `sv_maxspeed`, at its full speed, with no sinking.
     fn flight_move(&mut self, ent: usize, cmd: &UserCmd, frametime: f64) {
-        let (forward, right, up) = angle_vectors(self.vector(ent, "v_angle"));
-        let mut wishvel = forward.map(|f| f * cmd.forward);
-        for ((w, r), u) in wishvel.iter_mut().zip(right).zip(up) {
-            *w += r * cmd.side + u * cmd.up;
-        }
+        let (forward, right, up) = angle_vectors(self.angles(ent, "v_angle"));
+        let wishvel = forward * cmd.forward + (right * cmd.side + up * cmd.up);
         self.swim(ent, wishvel, SwimScale::Full, frametime);
     }
 
@@ -343,8 +333,8 @@ impl SimCall<'_, '_, '_> {
             self.set_float(ent, "teleport_time", 0.0);
         }
         let movedir = self.vector(ent, "movedir");
-        let [_, _, z] = self.vector(ent, "velocity");
-        self.set_vector(ent, "velocity", [movedir[0], movedir[1], z]);
+        let z = self.vector(ent, "velocity").z();
+        self.set_vector(ent, "velocity", movedir.with_z(z));
     }
 
     /// `SV_AirMove` (PHYS-9.2).
@@ -355,26 +345,23 @@ impl SimCall<'_, '_, '_> {
         ground: Ground,
         frametime: f64,
     ) -> Result<(), RunError> {
-        let (forward, right, _) = angle_vectors(self.vector(ent, "angles"));
+        let (forward, right, _) = angle_vectors(self.angles(ent, "angles"));
         let mut fmove = cmd.forward;
         let smove = cmd.side;
         if self.clock() < f64::from(self.float(ent, "teleport_time")) && fmove < 0.0 {
             fmove = 0.0;
         }
         let movetype = self.movetype(ent);
-        let mut wishvel = [0.0; 3];
-        for ((w, f), r) in wishvel.iter_mut().zip(forward).zip(right) {
-            *w = f * fmove + r * smove;
-        }
-        wishvel[2] = if movetype == MoveType::Walk {
+        let mut wishvel = forward * fmove + right * smove;
+        wishvel[Axis::Z] = if movetype == MoveType::Walk {
             0.0
         } else {
             cmd.up
         };
-        let (wishdir, mut wishspeed) = vector_normalize(wishvel);
+        let (wishdir, mut wishspeed) = wishvel.normalize();
         let max_speed = self.setting(Setting::MaxSpeed);
         if wishspeed > max_speed {
-            wishvel = wishvel.map(|c| c * (max_speed / wishspeed));
+            wishvel = wishvel * (max_speed / wishspeed);
             wishspeed = max_speed;
         }
         if movetype == MoveType::Noclip {
@@ -391,18 +378,23 @@ impl SimCall<'_, '_, '_> {
     /// `SV_UserFriction` (PHYS-9.3).
     fn user_friction(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
         let vel = self.vector(ent, "velocity");
-        let speed = double_to_float(f64::from(vel[0] * vel[0] + vel[1] * vel[1]).sqrt());
+        let speed = double_to_float(f64::from(vel.x() * vel.x() + vel.y() * vel.y()).sqrt());
         if speed == 0.0 {
             return Ok(());
         }
         let origin = self.vector(ent, "origin");
-        let x = origin[0] + vel[0] / speed * EDGE_AHEAD;
-        let y = origin[1] + vel[1] / speed * EDGE_AHEAD;
-        let z = origin[2] + self.vector(ent, "mins")[2];
+        let x = origin.x() + vel.x() / speed * EDGE_AHEAD;
+        let y = origin.y() + vel.y() / speed * EDGE_AHEAD;
+        let z = origin.z() + self.vector(ent, "mins").z();
         // H2-17.5: Hexen II's trace is with the player's `hull` 0.
         let trace = self.hull_cleared(ent, |call| {
             call.trace(
-                ([x, y, z], [0.0; 3], [0.0; 3], [x, y, z - EDGE_DEPTH]),
+                (
+                    Vec3::new(x, y, z),
+                    POINT,
+                    POINT,
+                    Vec3::new(x, y, z - EDGE_DEPTH),
+                ),
                 MoveKind::NoMonsters,
                 ent,
             )
@@ -440,14 +432,14 @@ impl SimCall<'_, '_, '_> {
         )
         .max(0.0)
             / speed;
-        self.set_vector(ent, "velocity", vel.map(|c| c * newspeed));
+        self.set_vector(ent, "velocity", vel * newspeed);
         Ok(())
     }
 
     /// `SV_Accelerate` (PHYS-9.4).
-    fn accelerate(&mut self, ent: usize, wishdir: [f32; 3], wishspeed: f32, frametime: f64) {
+    fn accelerate(&mut self, ent: usize, wishdir: Vec3, wishspeed: f32, frametime: f64) {
         let velocity = self.vector(ent, "velocity");
-        let addspeed = wishspeed - dot(velocity, wishdir);
+        let addspeed = wishspeed - velocity.dot(wishdir);
         if addspeed <= 0.0 {
             return;
         }
@@ -456,19 +448,15 @@ impl SimCall<'_, '_, '_> {
             f64::from(self.setting(Setting::Accelerate)) * frametime * f64::from(wishspeed),
         )
         .min(addspeed);
-        self.set_vector(
-            ent,
-            "velocity",
-            add(velocity, wishdir.map(|c| c * accelspeed)),
-        );
+        self.set_vector(ent, "velocity", velocity + wishdir * accelspeed);
     }
 
     /// `SV_AirAccelerate` (PHYS-9.4).
-    fn air_accelerate(&mut self, ent: usize, wishvel: [f32; 3], wishspeed: f32, frametime: f64) {
+    fn air_accelerate(&mut self, ent: usize, wishvel: Vec3, wishspeed: f32, frametime: f64) {
         let velocity = self.vector(ent, "velocity");
-        let (wishveloc, wishspd) = vector_normalize(wishvel);
+        let (wishveloc, wishspd) = wishvel.normalize();
         let wishspd = wishspd.min(AIR_SPEED);
-        let addspeed = wishspd - dot(velocity, wishveloc);
+        let addspeed = wishspd - velocity.dot(wishveloc);
         if addspeed <= 0.0 {
             return;
         }
@@ -477,26 +465,19 @@ impl SimCall<'_, '_, '_> {
         let accelspeed =
             double_to_float(f64::from(self.setting(Setting::Accelerate) * wishspeed) * frametime)
                 .min(addspeed);
-        self.set_vector(
-            ent,
-            "velocity",
-            add(velocity, wishveloc.map(|c| c * accelspeed)),
-        );
+        self.set_vector(ent, "velocity", velocity + wishveloc * accelspeed);
     }
 
     /// `SV_WaterMove` (PHYS-9.5): the view's forward and right moves, sinking with no move
     /// and rising with the up move; Hexen II's speed by class (H2-17.4).
     fn water_move(&mut self, ent: usize, cmd: &UserCmd, frametime: f64) {
-        let (forward, right, _) = angle_vectors(self.vector(ent, "v_angle"));
-        let mut wishvel = [0.0; 3];
-        for ((w, f), r) in wishvel.iter_mut().zip(forward).zip(right) {
-            *w = f * cmd.forward + r * cmd.side;
-        }
+        let (forward, right, _) = angle_vectors(self.angles(ent, "v_angle"));
+        let mut wishvel = forward * cmd.forward + right * cmd.side;
         if cmd.forward == 0.0 && cmd.side == 0.0 && cmd.up == 0.0 {
             // "drift towards bottom"
-            wishvel[2] -= SINK;
+            wishvel[Axis::Z] -= SINK;
         } else {
-            wishvel[2] += cmd.up;
+            wishvel[Axis::Z] += cmd.up;
         }
         let scale = match self.game() {
             Game::Hexen2 => SwimScale::Hexen2Class,
@@ -508,11 +489,11 @@ impl SimCall<'_, '_, '_> {
     /// `SV_WaterMove`'s and Hexen II's `SV_FlightMove`'s tail (PHYS-9.5, H2-17.3): the wish
     /// held to `sv_maxspeed` and scaled, the velocity slowed by `sv_friction`, then sped
     /// toward the wish by `sv_accelerate`.
-    fn swim(&mut self, ent: usize, mut wishvel: [f32; 3], scale: SwimScale, frametime: f64) {
-        let mut wishspeed = length(wishvel);
+    fn swim(&mut self, ent: usize, mut wishvel: Vec3, scale: SwimScale, frametime: f64) {
+        let mut wishspeed = wishvel.length();
         let max_speed = self.setting(Setting::MaxSpeed);
         if wishspeed > max_speed {
-            wishvel = wishvel.map(|c| c * (max_speed / wishspeed));
+            wishvel = wishvel * (max_speed / wishspeed);
             wishspeed = max_speed;
         }
         wishspeed *= match scale {
@@ -521,7 +502,7 @@ impl SimCall<'_, '_, '_> {
             SwimScale::Hexen2Class => self.hexen2_swim_scale(ent),
         };
         let velocity = self.vector(ent, "velocity");
-        let speed = length(velocity);
+        let speed = velocity.length();
         let newspeed = if speed == 0.0 {
             0.0
         } else {
@@ -531,7 +512,7 @@ impl SimCall<'_, '_, '_> {
                     - frametime * f64::from(speed) * f64::from(self.setting(Setting::Friction)),
             )
             .max(0.0);
-            self.set_vector(ent, "velocity", velocity.map(|c| c * (newspeed / speed)));
+            self.set_vector(ent, "velocity", velocity * (newspeed / speed));
             newspeed
         };
         if wishspeed == 0.0 {
@@ -541,18 +522,14 @@ impl SimCall<'_, '_, '_> {
         if addspeed <= 0.0 {
             return;
         }
-        let (wishvel, _) = vector_normalize(wishvel);
+        let (wishvel, _) = wishvel.normalize();
         // PHYS-9.7: `sv_accelerate.value * wishspeed * host_frametime`: a float product, then
         // double.
         let accelspeed =
             double_to_float(f64::from(self.setting(Setting::Accelerate) * wishspeed) * frametime)
                 .min(addspeed);
         let velocity = self.vector(ent, "velocity");
-        self.set_vector(
-            ent,
-            "velocity",
-            add(velocity, wishvel.map(|c| c * accelspeed)),
-        );
+        self.set_vector(ent, "velocity", velocity + wishvel * accelspeed);
     }
 
     /// Hexen II's swimming speed for the player's class (H2-17.4): the Demoness's half, a
@@ -633,7 +610,7 @@ impl SimCall<'_, '_, '_> {
                     return Ok(());
                 }
                 let velocity = self.vector(ent, "velocity");
-                let origin = add(self.vector(ent, "origin"), velocity.map(|c| c * t));
+                let origin = self.vector(ent, "origin") + velocity * t;
                 self.set_vector(ent, "origin", origin);
             }
             other => {
@@ -657,7 +634,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_CheckWater`: whether the player is in liquid to the waist (PHYS-8.4).
     fn check_water(&mut self, ent: usize) -> Result<bool, RunError> {
-        let [x, y, z] = self.vector(ent, "origin");
+        let [x, y, z] = self.vector(ent, "origin").get();
         let mins = self.vector(ent, "mins");
         let maxs = self.vector(ent, "maxs");
         self.set_float(ent, "waterlevel", 0.0);
@@ -665,10 +642,10 @@ impl SimCall<'_, '_, '_> {
         let contents = |call: &Self, h: f32| {
             call.sim
                 .collision
-                .point_contents([x, y, z + h])
+                .point_contents(Vec3::new(x, y, z + h))
                 .map_err(|e| call.error(e))
         };
-        let feet = contents(self, mins[2] + 1.0)?;
+        let feet = contents(self, mins.z() + 1.0)?;
         if feet <= CONTENTS_WATER {
             self.set_float(
                 ent,
@@ -676,9 +653,9 @@ impl SimCall<'_, '_, '_> {
                 f32::from(i16::try_from(feet).unwrap_or(-3)),
             );
             self.set_float(ent, "waterlevel", 1.0);
-            if contents(self, (mins[2] + maxs[2]) * 0.5)? <= CONTENTS_WATER {
+            if contents(self, (mins.z() + maxs.z()) * 0.5)? <= CONTENTS_WATER {
                 self.set_float(ent, "waterlevel", 2.0);
-                let eyes = self.vector(ent, "view_ofs")[2];
+                let eyes = self.vector(ent, "view_ofs").z();
                 if contents(self, eyes)? <= CONTENTS_WATER {
                     self.set_float(ent, "waterlevel", 3.0);
                 }
@@ -705,11 +682,7 @@ impl SimCall<'_, '_, '_> {
         for z in 0..18_u8 {
             for i in [-1.0, 0.0, 1.0] {
                 for j in [-1.0, 0.0, 1.0] {
-                    self.set_vector(
-                        ent,
-                        "origin",
-                        [org[0] + i, org[1] + j, org[2] + f32::from(z)],
-                    );
+                    self.set_vector(ent, "origin", org + Vec3::new(i, j, f32::from(z)));
                     if !stuck(self)? {
                         return self.link(ent, true);
                     }
@@ -723,24 +696,19 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_WallFriction` (PHYS-8.5).
     fn wall_friction(&mut self, ent: usize, trace: &Trace) {
-        let (forward, _, _) = angle_vectors(self.vector(ent, "v_angle"));
-        let d = dot(trace.plane.normal, forward) + 0.5;
+        let (forward, _, _) = angle_vectors(self.angles(ent, "v_angle"));
+        let d = trace.plane.normal.dot(forward) + 0.5;
         if d >= 0.0 {
             return;
         }
         let velocity = self.vector(ent, "velocity");
-        let i = dot(trace.plane.normal, velocity);
-        let into = trace.plane.normal.map(|c| c * i);
-        let side = [velocity[0] - into[0], velocity[1] - into[1]];
-        self.set_vector(
-            ent,
-            "velocity",
-            [side[0] * (1.0 + d), side[1] * (1.0 + d), velocity[2]],
-        );
+        let i = trace.plane.normal.dot(velocity);
+        let side = velocity - trace.plane.normal * i;
+        self.set_vector(ent, "velocity", (side * (1.0 + d)).with_z(velocity.z()));
     }
 
     /// `SV_TryUnstick` (PHYS-8.6).
-    fn try_unstick(&mut self, ent: usize, oldvel: [f32; 3]) -> Result<i32, RunError> {
+    fn try_unstick(&mut self, ent: usize, oldvel: Vec3) -> Result<i32, RunError> {
         let oldorg = self.vector(ent, "origin");
         let pushes = [
             [2.0, 0.0],
@@ -753,17 +721,17 @@ impl SimCall<'_, '_, '_> {
             [-2.0, -2.0],
         ];
         for [x, y] in pushes {
-            self.push_entity(ent, [x, y, 0.0])?;
-            self.set_vector(ent, "velocity", [oldvel[0], oldvel[1], 0.0]);
+            self.push_entity(ent, Vec3::new(x, y, 0.0))?;
+            self.set_vector(ent, "velocity", oldvel.with_z(0.0));
             let mut steptrace = None;
             let clip = self.fly_move(ent, 0.1, &mut steptrace)?;
             let origin = self.vector(ent, "origin");
-            if (oldorg[1] - origin[1]).abs() > 4.0 || (oldorg[0] - origin[0]).abs() > 4.0 {
+            if (oldorg.y() - origin.y()).abs() > 4.0 || (oldorg.x() - origin.x()).abs() > 4.0 {
                 return Ok(clip);
             }
             self.set_vector(ent, "origin", oldorg);
         }
-        self.set_vector(ent, "velocity", [0.0; 3]);
+        self.set_vector(ent, "velocity", Vec3::ZERO);
         // "still not moving"
         Ok(7)
     }
@@ -808,20 +776,20 @@ impl SimCall<'_, '_, '_> {
         let nostepvel = self.vector(ent, "velocity");
         // "try moving up and forward to go up a step"
         self.set_vector(ent, "origin", oldorg);
-        let upmove = [0.0, 0.0, STEP_HEIGHT];
+        let upmove = Vec3::new(0.0, 0.0, STEP_HEIGHT);
         // PHYS-9.7: `-STEP_HEIGHT + oldvel[2]*host_frametime`, in double.
-        let downmove = [
+        let downmove = Vec3::new(
             0.0,
             0.0,
-            double_to_float(f64::from(-STEP_HEIGHT) + f64::from(oldvel[2]) * host_frametime),
-        ];
+            double_to_float(f64::from(-STEP_HEIGHT) + f64::from(oldvel.z()) * host_frametime),
+        );
         self.push_entity(ent, upmove)?;
-        self.set_vector(ent, "velocity", [oldvel[0], oldvel[1], 0.0]);
+        self.set_vector(ent, "velocity", oldvel.with_z(0.0));
         let mut clip = self.fly_move(ent, frametime, &mut steptrace)?;
         if clip != 0 {
             let origin = self.vector(ent, "origin");
-            if (oldorg[1] - origin[1]).abs() < STEP_PROGRESS
-                && (oldorg[0] - origin[0]).abs() < STEP_PROGRESS
+            if (oldorg.y() - origin.y()).abs() < STEP_PROGRESS
+                && (oldorg.x() - origin.x()).abs() < STEP_PROGRESS
             {
                 // "stepping up didn't make any progress"
                 clip = self.try_unstick(ent, oldvel)?;
@@ -833,7 +801,7 @@ impl SimCall<'_, '_, '_> {
             self.wall_friction(ent, &trace);
         }
         let downtrace = self.push_entity(ent, downmove)?;
-        if downtrace.plane.normal[2] > 0.7 {
+        if downtrace.plane.normal.z() > 0.7 {
             // id tests the player's own solid here, which is never SOLID_BSP.
             if self.solid(ent) == Solid::Bsp {
                 let flags = self.flags(ent) | FL_ONGROUND;
@@ -849,13 +817,10 @@ impl SimCall<'_, '_, '_> {
     }
 }
 
-fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + x, b + y, c + z]
-}
-
 #[cfg(test)]
 mod tests {
     use super::{angle_vectors, calc_roll, wire_angle, wire_short};
+    use qs_units::Vec3;
 
     fn near(got: [f32; 3], want: [f32; 3]) -> bool {
         got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5)
@@ -866,14 +831,17 @@ mod tests {
     fn angle_vectors_of_pitch_yaw_and_roll() {
         let (forward, right, up) = angle_vectors([30.0, 45.0, 60.0]);
         assert!(
-            near(forward, [0.612_372_4, 0.612_372_4, -0.5]),
+            near(forward.get(), [0.612_372_4, 0.612_372_4, -0.5]),
             "{forward:?}"
         );
         assert!(
-            near(right, [0.047_367_17, -0.659_739_6, -0.75]),
+            near(right.get(), [0.047_367_17, -0.659_739_6, -0.75]),
             "{right:?}"
         );
-        assert!(near(up, [0.789_149_1, -0.435_595_7, 0.433_012_7]), "{up:?}");
+        assert!(
+            near(up.get(), [0.789_149_1, -0.435_595_7, 0.433_012_7]),
+            "{up:?}"
+        );
     }
 
     // spec PHYS-9.6: angles go as (int)f*256/360 in a byte, read back signed; moves as the
@@ -896,13 +864,19 @@ mod tests {
     #[test]
     fn the_roll_leans_with_the_sideways_speed() {
         let roll = (2.0, 200.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -100.0, 0.0], roll), 1.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, 100.0, 0.0], roll), -1.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -200.0, 0.0], roll), 2.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -900.0, 0.0], roll), 2.0);
-        assert_eq!(calc_roll([0.0; 3], [500.0, 0.0, 0.0], roll), 0.0);
+        assert_eq!(calc_roll([0.0; 3], Vec3::new(0.0, -100.0, 0.0), roll), 1.0);
+        assert_eq!(calc_roll([0.0; 3], Vec3::new(0.0, 100.0, 0.0), roll), -1.0);
+        assert_eq!(calc_roll([0.0; 3], Vec3::new(0.0, -200.0, 0.0), roll), 2.0);
+        assert_eq!(calc_roll([0.0; 3], Vec3::new(0.0, -900.0, 0.0), roll), 2.0);
+        assert_eq!(calc_roll([0.0; 3], Vec3::new(500.0, 0.0, 0.0), roll), 0.0);
         // `cl_rollangle` and `cl_rollspeed` as they are set: 4 degrees at 100.
-        assert_eq!(calc_roll([0.0; 3], [0.0, -50.0, 0.0], (4.0, 100.0)), 2.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -150.0, 0.0], (4.0, 100.0)), 4.0);
+        assert_eq!(
+            calc_roll([0.0; 3], Vec3::new(0.0, -50.0, 0.0), (4.0, 100.0)),
+            2.0
+        );
+        assert_eq!(
+            calc_roll([0.0; 3], Vec3::new(0.0, -150.0, 0.0), (4.0, 100.0)),
+            4.0
+        );
     }
 }

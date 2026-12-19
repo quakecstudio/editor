@@ -15,6 +15,7 @@ use qs_sim::{
     Arrival, EdictChange, EditError, Hexen2Save, HostCommand, HostState, MapPlace, RestartFrom,
     SaveStamp, SpawnParms, World, WorldError,
 };
+use qs_units::Vec3;
 use serde_json::{Map, Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -246,7 +247,7 @@ pub(crate) type Event = (&'static str, Value);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Eye {
     /// The eye's origin.
-    pub(crate) origin: [f32; 3],
+    pub(crate) origin: Vec3,
     /// Its pitch, yaw and roll.
     pub(crate) angles: [f32; 3],
     /// The field of view across, in degrees.
@@ -368,10 +369,10 @@ pub(crate) struct Game {
     map_bsp: Vec<u8>,
     /// Where an agent's player has stood on that map off the bots' graph, each a start of the
     /// graph made since (AGPLAY-4.22).
-    stood: Vec<[f32; 3]>,
+    stood: Vec<Vec3>,
     /// Where it stood there that the graph could not be made from, not asked for again
     /// (AGPLAY-4.22).
-    unwalkable: Vec<[f32; 3]>,
+    unwalkable: Vec<Vec3>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
     /// The local players after the first, each in its slot (NET-7.13), and the last level's,
@@ -500,7 +501,7 @@ impl Game {
 
     /// Where the player stood off the graph that it was made from (AGPLAY-4.22).
     #[cfg(test)]
-    pub(crate) fn stood(&self) -> &[[f32; 3]] {
+    pub(crate) fn stood(&self) -> &[Vec3] {
         &self.stood
     }
 
@@ -1054,7 +1055,7 @@ impl Game {
     /// # Errors
     ///
     /// Why the progs did not read or the player could not be moved.
-    pub(crate) fn place_player(&mut self, origin: [f32; 3], angles: [f32; 3]) -> Result<(), Error> {
+    pub(crate) fn place_player(&mut self, origin: Vec3, angles: [f32; 3]) -> Result<(), Error> {
         self.with_progs(|game, progs| game.world.move_player(progs, origin, angles))
             .map_err(|error| Error::Load(error.message))?
             .map_err(|error| Error::Load(error.to_string()))
@@ -1576,7 +1577,7 @@ impl Game {
             "entity/edit" => self.entity_edit(progs, params),
             "player/spawn_at" => {
                 self.require_between_frames()?;
-                let origin = vector_param(params, "origin");
+                let origin = Vec3::from(vector_param(params, "origin"));
                 let angles = vector_param(params, "angles");
                 // BRIDGE-4.19: at the point as a teleporter puts it, or with `room` `find`
                 // where the player's box is in nothing solid, at or near the point.
@@ -1660,10 +1661,7 @@ impl Game {
         // Clip space runs from -1 at the left and bottom to 1 at the right and top.
         let at = [fraction("x") * 2.0 - 1.0, 1.0 - fraction("y") * 2.0];
         let (origin, direction) = camera.ray(eye.aspect, at);
-        let mut end = origin;
-        for (point, along) in end.iter_mut().zip(direction) {
-            *point += along * PICK_REACH;
-        }
+        let end = origin + direction * PICK_REACH;
         let hit = self
             .world
             .trace_line(progs, origin, end)

@@ -14,6 +14,7 @@
 //! QuakeSpasm's coloured one (REND-13.20) and uHexen2's (H2-28.6).
 
 use qs_bsp::{Bsp, SURF_DRAWTILED};
+use qs_units::{Axis, Vec3};
 
 /// What a light style's samples are multiplied by, `d_lightstylevalue` as an `unsigned`
 /// (REND-5.4): 256 is the light as the map was lit.
@@ -21,10 +22,6 @@ pub type StyleScale<'a> = &'a dyn Fn(u8) -> u32;
 
 /// The scale of every style before any light string is set (REND-5.2).
 pub const UNSET_STYLE_SCALE: u32 = 256;
-
-fn dot([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f32 {
-    a * x + b * y + c * z
-}
 
 /// `end[2] = p[2] - 2048`: how far below the point the light is looked for (REND-4.10).
 const LIGHT_DEPTH: f32 = 2048.0;
@@ -41,12 +38,12 @@ const SAMPLE_SHIFT: u32 = 4;
 /// 2048 units, each style's samples scaled as `styles` says; 0 when there is none, 255 in a
 /// map with no lighting lump (REND-4.10, REND-5.6).
 #[must_use]
-pub fn light_point(bsp: &Bsp<'_>, styles: StyleScale<'_>, point: [f32; 3]) -> i32 {
+pub fn light_point(bsp: &Bsp<'_>, styles: StyleScale<'_>, point: Vec3) -> i32 {
     if bsp.lighting.is_empty() {
         return FULL_BRIGHT;
     }
-    let [x, y, z] = point;
-    let end = [x, y, z - LIGHT_DEPTH];
+    let mut end = point;
+    end[Axis::Z] -= LIGHT_DEPTH;
     // A tree is never deeper than its node count; a cycle in a damaged one ends there.
     recursive_light_point(bsp, styles, 0, point, end, bsp.nodes.len()).map_or(0, |r| r.max(0))
 }
@@ -56,16 +53,16 @@ fn recursive_light_point(
     bsp: &Bsp<'_>,
     styles: StyleScale<'_>,
     child: i32,
-    start: [f32; 3],
-    end: [f32; 3],
+    start: Vec3,
+    end: Vec3,
     depth: usize,
 ) -> Option<i32> {
     // "didn't hit anything": a leaf.
     let node = bsp.nodes.get(usize::try_from(child).ok()?)?;
     let depth = depth.checked_sub(1)?;
     let plane = bsp.planes.get(node.planenum)?;
-    let front = dot(start, plane.normal) - plane.dist;
-    let back = dot(end, plane.normal) - plane.dist;
+    let front = start.dot(Vec3::from(plane.normal)) - plane.dist;
+    let back = end.dot(Vec3::from(plane.normal)) - plane.dist;
     let [first, second] = node.children;
     let (near, far) = if front < 0.0 {
         (second, first)
@@ -76,10 +73,7 @@ fn recursive_light_point(
         return recursive_light_point(bsp, styles, near, start, end, depth);
     }
     let frac = front / (front - back);
-    let mut mid = start;
-    for ((m, s), e) in mid.iter_mut().zip(start).zip(end) {
-        *m = s + (e - s) * frac;
-    }
+    let mid = start + (end - start) * frac;
     if let Some(r) = recursive_light_point(bsp, styles, near, start, mid, depth)
         && r >= 0
     {
@@ -97,8 +91,8 @@ fn recursive_light_point(
             continue;
         };
         let [(sdir, sofs), (tdir, tofs)] = tex.vecs.map(axis);
-        let s = truncate(dot(mid, sdir) + sofs);
-        let t = truncate(dot(mid, tdir) + tofs);
+        let s = truncate(mid.dot(sdir) + sofs);
+        let t = truncate(mid.dot(tdir) + tofs);
         let [smin, tmin] = face.texturemins.map(i32::from);
         if s < smin || t < tmin {
             continue;
@@ -205,7 +199,7 @@ impl LightColor {
     /// its four nearest samples from `lightdata`, the world's [`Bsp::light_data`], each
     /// style's scaled as `styles` says (REND-13.20).
     #[must_use]
-    pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleScale<'_>, point: [f32; 3]) -> Self {
+    pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleScale<'_>, point: Vec3) -> Self {
         Self::traced(ColorPoint::QuakeSpasm, (bsp, lightdata), styles, point)
     }
 
@@ -218,7 +212,7 @@ impl LightColor {
         bsp: &Bsp<'_>,
         lightdata: &[u8],
         styles: StyleScale<'_>,
-        point: [f32; 3],
+        point: Vec3,
     ) -> Self {
         Self::traced(ColorPoint::Uhexen2, (bsp, lightdata), styles, point)
     }
@@ -228,13 +222,14 @@ impl LightColor {
         engine: ColorPoint,
         (bsp, lightdata): (&Bsp<'_>, &[u8]),
         styles: StyleScale<'_>,
-        point: [f32; 3],
+        point: Vec3,
     ) -> Self {
         if lightdata.is_empty() {
             return Self::new([f32::from(u8::MAX); CHANNELS]);
         }
-        let [x, y, z] = point;
         let depth = engine.depth();
+        let mut end = point;
+        end[Axis::Z] -= depth;
         let mut trace = ColorTrace {
             engine,
             bsp,
@@ -245,7 +240,7 @@ impl LightColor {
             rgb: [0.0; CHANNELS],
         };
         // A tree is never deeper than its node count; a cycle in a damaged one ends there.
-        trace.walk(0, point, [x, y, z - depth], bsp.nodes.len());
+        trace.walk(0, point, end, bsp.nodes.len());
         Self::new(trace.rgb)
     }
 
@@ -256,15 +251,16 @@ impl LightColor {
     pub fn for_model(
         (bsp, lightdata): (&Bsp<'_>, &[u8]),
         styles: StyleScale<'_>,
-        origin: [f32; 3],
+        origin: Vec3,
         top: f32,
     ) -> Self {
         let color = Self::at(bsp, lightdata, styles, origin);
         if color.level() != 0 {
             return color;
         }
-        let [x, y, z] = origin;
-        Self::at(bsp, lightdata, styles, [x, y, z + top * RETRY_HEIGHT])
+        let mut lpos = origin;
+        lpos[Axis::Z] += top * RETRY_HEIGHT;
+        Self::at(bsp, lightdata, styles, lpos)
     }
 }
 
@@ -275,7 +271,7 @@ struct ColorTrace<'b, 's> {
     bsp: &'b Bsp<'b>,
     lightdata: &'b [u8],
     styles: StyleScale<'s>,
-    origin: [f32; 3],
+    origin: Vec3,
     maxdist: f32,
     rgb: [f32; CHANNELS],
 }
@@ -283,7 +279,7 @@ struct ColorTrace<'b, 's> {
 impl ColorTrace<'_, '_> {
     /// `RecursiveLightPoint`: whether a lit face was hit below `child` between `start` and
     /// `end`.
-    fn walk(&mut self, child: i32, start: [f32; 3], end: [f32; 3], depth: usize) -> bool {
+    fn walk(&mut self, child: i32, start: Vec3, end: Vec3, depth: usize) -> bool {
         let bsp = self.bsp;
         // "didn't hit anything": a leaf.
         let Some(node) = usize::try_from(child).ok().and_then(|n| bsp.nodes.get(n)) else {
@@ -293,8 +289,8 @@ impl ColorTrace<'_, '_> {
         else {
             return false;
         };
-        let front = dot(start, plane.normal) - plane.dist;
-        let back = dot(end, plane.normal) - plane.dist;
+        let front = start.dot(Vec3::from(plane.normal)) - plane.dist;
+        let back = end.dot(Vec3::from(plane.normal)) - plane.dist;
         let [first, second] = node.children;
         let (near, far) = if front < 0.0 {
             (second, first)
@@ -305,10 +301,7 @@ impl ColorTrace<'_, '_> {
             return self.walk(near, start, end, depth);
         }
         let frac = front / (front - back);
-        let mut mid = start;
-        for ((m, s), e) in mid.iter_mut().zip(start).zip(end) {
-            *m = s + (e - s) * frac;
-        }
+        let mid = start + (end - start) * frac;
         if self.walk(near, start, mid, depth) {
             return true;
         }
@@ -329,11 +322,11 @@ impl ColorTrace<'_, '_> {
             let [s, t] = match self.engine {
                 // "added double casts to force 64-bit precision".
                 ColorPoint::QuakeSpasm => [(sdir, sofs), (tdir, tofs)]
-                    .map(|(dir, ofs)| truncate_double(dot_double(mid, dir) + f64::from(ofs))),
+                    .map(|(dir, ofs)| truncate_double(mid.dot_f64(dir) + f64::from(ofs))),
                 // "`ds = (int) ((float) DotProduct(mid, surf->texinfo->vecs[0]) +
                 // surf->texinfo->vecs[0][3]);`"
                 ColorPoint::Uhexen2 => {
-                    [(sdir, sofs), (tdir, tofs)].map(|(dir, ofs)| truncate(dot(mid, dir) + ofs))
+                    [(sdir, sofs), (tdir, tofs)].map(|(dir, ofs)| truncate(mid.dot(dir) + ofs))
                 }
             };
             let [smin, tmin] = face.texturemins.map(i32::from);
@@ -355,11 +348,9 @@ impl ColorTrace<'_, '_> {
                 }
                 ColorPoint::QuakeSpasm => {}
             }
-            let sfront = dot(self.origin, surface.normal) - surface.dist;
-            let sback = dot(end, surface.normal) - surface.dist;
-            let ([ex, ey, ez], [ox, oy, oz]) = (end, self.origin);
-            let [x, y, z] = [ex - ox, ey - oy, ez - oz];
-            let mut dist = sfront / (sfront - sback) * (x * x + y * y + z * z).sqrt();
+            let sfront = self.origin.dot(Vec3::from(surface.normal)) - surface.dist;
+            let sback = end.dot(Vec3::from(surface.normal)) - surface.dist;
+            let mut dist = sfront / (sfront - sback) * (end - self.origin).length();
             if self.bsp.version.lightdata_start(face.lightofs).is_none() {
                 // A lit face with no samples: the search goes on, but no further than 8 past it.
                 dist += NEARBY;
@@ -448,11 +439,6 @@ fn float_of(value: i32) -> f32 {
     value as f32
 }
 
-/// `DoublePrecisionDotProduct`.
-fn dot_double([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f64 {
-    f64::from(a) * f64::from(x) + f64::from(b) * f64::from(y) + f64::from(c) * f64::from(z)
-}
-
 /// C's double to int conversion, toward zero, pinned to `i32` as [`truncate`] is.
 #[expect(
     clippy::cast_possible_truncation,
@@ -463,8 +449,8 @@ fn truncate_double(value: f64) -> i32 {
 }
 
 /// A texinfo vector as its direction and its offset.
-const fn axis([x, y, z, offset]: [f32; 4]) -> ([f32; 3], f32) {
-    ([x, y, z], offset)
+const fn axis([x, y, z, offset]: [f32; 4]) -> (Vec3, f32) {
+    (Vec3::new(x, y, z), offset)
 }
 
 /// C's float to int conversion, toward zero (REND-4.10); a value past `i32` is out of every

@@ -113,15 +113,15 @@ impl Tree {
                 (
                     low,
                     Plane {
-                        normal: axis.along(1.0),
-                        dist: axis.of(mins),
+                        normal: Vec3::along(axis, 1.0),
+                        dist: mins[axis],
                     },
                 ),
                 (
                     high,
                     Plane {
-                        normal: axis.along(-1.0),
-                        dist: -axis.of(maxs),
+                        normal: Vec3::along(axis, -1.0),
+                        dist: -maxs[axis],
                     },
                 ),
             ];

@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use qs_map_edit::EntityIndex;
+use qs_units::Vec3;
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{ClassLook, LinkView, Scene};
@@ -35,7 +36,7 @@ fn the_scene_holds_the_brushes_and_the_entities_boxes() {
     let classes = HashMap::from([(
         "monster_ogre".to_owned(),
         ClassLook {
-            size: Some([[-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]]),
+            size: Some([Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0)]),
             ..ClassLook::default()
         },
     )]);
@@ -56,11 +57,20 @@ fn the_scene_holds_the_brushes_and_the_entities_boxes() {
             .find(|s| s.index == EntityIndex::new(index))
             .unwrap()
     };
-    assert_eq!(shape(2).bounds, [[64.0, 32.0, 0.0], [128.0, 96.0, 88.0]]);
+    assert_eq!(
+        shape(2).bounds,
+        [Vec3::new(64.0, 32.0, 0.0), Vec3::new(128.0, 96.0, 88.0)]
+    );
     assert!((shape(2).yaw.get() - 180.0).abs() < f32::EPSILON);
-    assert_eq!(shape(3).bounds, [[-8.0, -8.0, 184.0], [8.0, 8.0, 200.0]]);
+    assert_eq!(
+        shape(3).bounds,
+        [Vec3::new(-8.0, -8.0, 184.0), Vec3::new(8.0, 8.0, 200.0)]
+    );
     assert!(shape(4).brush);
-    assert_eq!(shape(4).bounds, [[224.0, -64.0, 0.0], [240.0, 64.0, 128.0]]);
+    assert_eq!(
+        shape(4).bounds,
+        [Vec3::new(224.0, -64.0, 0.0), Vec3::new(240.0, 64.0, 128.0)]
+    );
     assert_eq!(
         scene.entities.len(),
         4,
@@ -79,18 +89,18 @@ fn the_selection_s_box_holds_its_entities_and_brushes() {
     let door = EntityIndex::new(4);
     assert_eq!(
         scene.bounds_of(core::iter::once(ogre), None),
-        Some([[88.0, 56.0, 16.0], [104.0, 72.0, 32.0]])
+        Some([Vec3::new(88.0, 56.0, 16.0), Vec3::new(104.0, 72.0, 32.0)])
     );
     assert_eq!(
         scene.bounds_of([ogre, door].into_iter(), None),
-        Some([[88.0, -64.0, 0.0], [240.0, 72.0, 128.0]])
+        Some([Vec3::new(88.0, -64.0, 0.0), Vec3::new(240.0, 72.0, 128.0)])
     );
     assert_eq!(
         scene.bounds_of(
             core::iter::once(ogre),
             Some([[-16.0, 0.0, 0.0], [0.0, 8.0, 300.0]])
         ),
-        Some([[-16.0, 0.0, 0.0], [104.0, 72.0, 300.0]])
+        Some([Vec3::new(-16.0, 0.0, 0.0), Vec3::new(104.0, 72.0, 300.0)])
     );
     assert_eq!(
         scene.bounds_of(core::iter::once(EntityIndex::new(0)), None),
@@ -109,14 +119,24 @@ fn a_ray_s_hit_is_its_first_brush() {
     let inside = [0.0, 0.0, 64.0];
     let east = [1.0, 0.0, 0.0];
     let door = EntityIndex::new(4);
-    let to_door = scene.hit_distance(inside, east, &BTreeSet::new()).unwrap();
+    let to_door = scene
+        .hit_distance(Vec3::from(inside), Vec3::from(east), &BTreeSet::new())
+        .unwrap();
     assert!((to_door - 224.0).abs() < 1e-3, "{to_door}");
     let past = scene
-        .hit_distance(inside, east, &BTreeSet::from([door]))
+        .hit_distance(
+            Vec3::from(inside),
+            Vec3::from(east),
+            &BTreeSet::from([door]),
+        )
         .unwrap();
     assert!(past > to_door, "{past}");
     assert_eq!(
-        scene.hit_distance([0.0, 0.0, 9999.0], [0.0, 0.0, 1.0], &BTreeSet::new()),
+        scene.hit_distance(
+            Vec3::new(0.0, 0.0, 9999.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            &BTreeSet::new()
+        ),
         None
     );
 }
@@ -131,29 +151,53 @@ fn a_ray_picks_the_nearest_box() {
     // Along +x at the door's height: the ogre's 8-unit default box is off this line, the door
     // is on it.
     assert_eq!(
-        scene.pick([0.0, 0.0, 64.0], [1.0, 0.0, 0.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(0.0, 0.0, 64.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            &BTreeSet::new()
+        ),
         Some(EntityIndex::new(4))
     );
     assert_eq!(
-        scene.pick([0.0, 64.0, 24.0], [1.0, 0.0, 0.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(0.0, 64.0, 24.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            &BTreeSet::new()
+        ),
         Some(EntityIndex::new(2))
     );
     assert_eq!(
-        scene.pick([0.0, 200.0, 24.0], [1.0, 0.0, 0.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(0.0, 200.0, 24.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            &BTreeSet::new()
+        ),
         None
     );
     assert_eq!(
-        scene.pick([0.0, 0.0, 64.0], [-1.0, 0.0, 0.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(0.0, 0.0, 64.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            &BTreeSet::new()
+        ),
         None,
         "behind the ray"
     );
     // From inside the door's box, the ogre ahead is picked, and the door when nothing is.
     assert_eq!(
-        scene.pick([232.0, 64.0, 24.0], [-1.0, 0.0, 0.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(232.0, 64.0, 24.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            &BTreeSet::new()
+        ),
         Some(EntityIndex::new(2))
     );
     assert_eq!(
-        scene.pick([232.0, 0.0, 120.0], [0.0, 0.0, 1.0], &BTreeSet::new()),
+        scene.pick(
+            Vec3::new(232.0, 0.0, 120.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            &BTreeSet::new()
+        ),
         Some(EntityIndex::new(4))
     );
 }
@@ -172,7 +216,7 @@ fn links_follow_the_keys_the_code_fires_by() {
         &mut |_| None,
     );
     let none = BTreeSet::new();
-    let ogre_to_door = [[96.0, 64.0, 24.0], [232.0, 0.0, 64.0]];
+    let ogre_to_door = [Vec3::new(96.0, 64.0, 24.0), Vec3::new(232.0, 0.0, 64.0)];
     assert_eq!(scene.links(LinkView::All, &none, &none), [ogre_to_door]);
     assert!(scene.links(LinkView::Selection, &none, &none).is_empty());
     let door = BTreeSet::from([EntityIndex::new(4)]);
@@ -183,7 +227,10 @@ fn links_follow_the_keys_the_code_fires_by() {
     let light = BTreeSet::from([EntityIndex::new(3)]);
     assert!(scene.links(LinkView::Selection, &light, &none).is_empty());
     assert!(scene.links(LinkView::All, &none, &door).is_empty());
-    assert_eq!(scene.pick([0.0, 0.0, 64.0], [1.0, 0.0, 0.0], &door), None);
+    assert_eq!(
+        scene.pick(Vec3::new(0.0, 0.0, 64.0), Vec3::new(1.0, 0.0, 0.0), &door),
+        None
+    );
     // A key the code does not fire by links nothing.
     let other = Scene::build(workbench.map().unwrap(), &HashMap::new(), &[], &mut |_| {
         None
@@ -236,7 +283,10 @@ fn a_bsp_brush_entity_is_boxed_by_its_submodel() {
     let door = scene.entities.first().unwrap();
     assert!(door.brush);
     // Submodel 1's (0, 0, 0) to (64, 64, 8), widened by 1 as the engine loads it (BSP-15.4).
-    assert_eq!(door.bounds, [[-1.0, -1.0, -1.0], [65.0, 65.0, 9.0]]);
+    assert_eq!(
+        door.bounds,
+        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(65.0, 65.0, 9.0)]
+    );
 }
 
 // No spec statement: P5-06, P7-13: the camera starts behind and above the player start, facing
@@ -249,9 +299,9 @@ fn the_camera_starts_behind_the_player_start() {
     let scene = Scene::build(document, &HashMap::new(), &[], &mut |_| None);
     let camera = scene.start_camera(document);
     // The player start is at x -192 and the room's west wall's inner face at x -256.
-    assert_eq!(camera.origin, [-240.0, 0.0, 88.0]);
+    assert_eq!(camera.origin, Vec3::new(-240.0, 0.0, 88.0));
     let open = Scene::default().start_camera(document);
-    assert_eq!(open.origin, [-320.0, 0.0, 88.0]);
+    assert_eq!(open.origin, Vec3::new(-320.0, 0.0, 88.0));
     assert!(camera.yaw.get().abs() < f32::EPSILON);
     assert!(camera.pitch.get() > 0.0, "looking down at it");
 }
@@ -299,9 +349,9 @@ fn an_instance_draws_its_map_in_place() {
     let shape = scene.entities.iter().find(|s| s.index == instance).unwrap();
     // Turned a quarter about z, 32 along x becomes 32 along y; then moved 100 along x.
     let [min, max] = shape.bounds;
-    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
-    assert!(near(min, [92.0, 0.0, 0.0]), "{min:?}");
-    assert!(near(max, [100.0, 32.0, 64.0]), "{max:?}");
+    let near = |a: Vec3, b: Vec3| (a - b).get().iter().all(|c| c.abs() < 1e-3);
+    assert!(near(min, Vec3::new(92.0, 0.0, 0.0)), "{min:?}");
+    assert!(near(max, Vec3::new(100.0, 32.0, 64.0)), "{max:?}");
     assert!(
         scene.brushes.is_empty(),
         "an instance's brushes are not the map's to edit"
@@ -328,10 +378,7 @@ fn a_light_is_drawn_at_its_reach() {
     let light = EntityIndex::new(3);
     assert_eq!(scene.lights.len(), 1);
     assert_eq!(scene.lights[0].index, light);
-    let reach = |scene: &Scene| {
-        let [x, y, z] = scene.lights[0].lines[0][0];
-        (x * x + y * y + (z - 192.0) * (z - 192.0)).sqrt()
-    };
+    let reach = |scene: &Scene| (scene.lights[0].lines[0][0] - Vec3::new(0.0, 0.0, 192.0)).length();
     assert!((reach(&scene) - 300.0).abs() < 0.01, "{}", reach(&scene));
     let none = BTreeSet::new();
     let chosen = BTreeSet::from([light]);

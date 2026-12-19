@@ -4,13 +4,14 @@ use super::{Baseline, EntityState, Send, Vis};
 use crate::clients::connection::Msg;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
 use crate::pmove::MoveCmd;
+use qs_units::Vec3;
 
 /// Two leaves either side of the plane x = 0, leaf `front` in front and leaf 2 behind, each
 /// seeing only itself.
 fn two_rooms(front: i32) -> Vis {
     Vis {
         nodes: vec![(0, [front, -3])],
-        planes: vec![([1.0, 0.0, 0.0], 0.0)],
+        planes: vec![(Vec3::new(1.0, 0.0, 0.0), 0.0)],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
         pvs: vec![vec![0xff], vec![0b01], vec![0b10]],
         phs: Vec::new(),
@@ -41,14 +42,14 @@ fn the_phs_adds_what_each_visible_leaf_sees() {
 #[test]
 fn a_client_in_leaf_zero_reads_the_byte_before_the_row() {
     let vis = two_rooms(-2);
-    assert!(vis.sees(&[0b01], None, [10.0, 0.0, 0.0]));
-    assert!(!vis.sees(&[0b10], None, [10.0, 0.0, 0.0]));
-    assert!(vis.sees(&[0b10], None, [-10.0, 0.0, 0.0]));
+    assert!(vis.sees(&[0b01], None, Vec3::new(10.0, 0.0, 0.0)));
+    assert!(!vis.sees(&[0b10], None, Vec3::new(10.0, 0.0, 0.0)));
+    assert!(vis.sees(&[0b10], None, Vec3::new(-10.0, 0.0, 0.0)));
     let leaf_zero = two_rooms(-1);
     let point = [10.0, 0.0, 0.0];
-    assert!(leaf_zero.sees(&[0], Some(&[0, 0b1000_0000]), point));
-    assert!(!leaf_zero.sees(&[0xff], Some(&[0b1000_0000, 0x7f]), point));
-    assert!(!leaf_zero.sees(&[0xff], None, point));
+    assert!(leaf_zero.sees(&[0], Some(&[0, 0b1000_0000]), Vec3::from(point)));
+    assert!(!leaf_zero.sees(&[0xff], Some(&[0b1000_0000, 0x7f]), Vec3::from(point)));
+    assert!(!leaf_zero.sees(&[0xff], None, Vec3::from(point)));
 }
 
 /// `cmd`'s delta from `nullcmd`.

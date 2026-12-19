@@ -12,13 +12,13 @@
 
 use qs_client::PoseBlend;
 use qs_mdl::md5::{Md5Anim, Md5Error, Md5Mesh, Md5Pose, Md5Surface, md5_anim_path, md5_skin_path};
+use qs_units::Vec3;
 
 use crate::alias::{
-    AliasEntity, AliasError, AliasVertex, SKIN_RATE, SKIN_SLOTS, Shading, normal_dot, normalize,
+    AliasEntity, AliasError, AliasVertex, SKIN_RATE, SKIN_SLOTS, Shading, normal_dot,
     rotate_for_entity, shade_vector, uhexen2_middle, whole,
 };
 use crate::mesh::{Image, Palette};
-use crate::vector::{add, cross, sub};
 use crate::{AXES, CHANNEL_MAX, RGBA_BYTES};
 
 /// `MAX_SKINS` in QuakeSpasm-Spiked's `gl_model.h`: the most skins a surface looks for.
@@ -26,18 +26,17 @@ const MAX_SKINS: u32 = 32;
 /// A joint's place in one frame: its position and its orientation quaternion, x, y, z, w.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Joint {
-    position: [f32; 3],
+    position: Vec3,
     orientation: [f32; 4],
 }
 
 impl Joint {
     /// `v` turned by the joint's orientation, then moved to its position.
-    fn transform(&self, v: [f32; 3]) -> [f32; 3] {
+    fn transform(&self, v: Vec3) -> Vec3 {
         let [x, y, z, w] = self.orientation;
-        let q = [x, y, z];
-        let t = cross(q, v).map(|c| 2.0 * c);
-        let turned = add(add(v, t.map(|c| w * c)), cross(q, t));
-        add(turned, self.position)
+        let q = Vec3::new(x, y, z);
+        let t = q.cross(v) * 2.0;
+        v + t * w + q.cross(t) + self.position
     }
 
     /// `child`, a joint placed relative to this one, in this one's space (REND-12.2).
@@ -59,8 +58,8 @@ impl Joint {
 /// A vertex in one frame, in the model's space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Vertex {
-    position: [f32; 3],
-    normal: [f32; 3],
+    position: Vec3,
+    normal: Vec3,
 }
 
 /// One mesh of the model: its triangles' corners and its skins.
@@ -153,7 +152,7 @@ impl Md5Model {
             .flatten()
             .flatten()
             .fold(f32::MIN, |top: f32, vertex: &Vertex| {
-                let [_, _, z] = vertex.position;
+                let z = vertex.position.z();
                 if top > z { top } else { z }
             });
         let middle = uhexen2_middle(
@@ -161,7 +160,7 @@ impl Md5Model {
                 .iter()
                 .flatten()
                 .flatten()
-                .map(|vertex| vertex.position[2]),
+                .map(|vertex| vertex.position.z()),
         );
         Ok(Self {
             parts,
@@ -237,15 +236,12 @@ impl Md5Model {
             out.extend(part.corners.iter().filter_map(|&(vertex, texture)| {
                 let one = *first.get(vertex)?;
                 let two = second.get(vertex).copied().unwrap_or(one);
-                let position = add(
-                    one.position.map(|c| c * iblend),
-                    two.position.map(|c| c * blend),
-                );
+                let position = one.position * iblend + two.position * blend;
                 let shade =
                     normal_dot(one.normal, light) * iblend + normal_dot(two.normal, light) * blend;
-                let position = position.map(|c| c * entity.scale);
+                let position = position * entity.scale;
                 Some(AliasVertex {
-                    position: rotate_for_entity(entity.origin, turn, position),
+                    position: rotate_for_entity(entity.origin, turn, position).get(),
                     texture,
                     shade: entity.light.shade(self.shading, shade, entity.tint),
                     alpha: entity.alpha,
@@ -265,7 +261,7 @@ fn bind_joints(mesh: &Md5Mesh) -> Vec<Joint> {
     mesh.joints
         .iter()
         .map(|joint| Joint {
-            position: joint.position,
+            position: Vec3::from(joint.position),
             orientation: joint.orientation,
         })
         .collect()
@@ -282,7 +278,7 @@ fn frame_joints(mesh: &Md5Mesh, anim: &Md5Anim, frame: u64) -> Vec<Joint> {
             orientation: [0.0, 0.0, 0.0, -1.0],
         });
         let local = Joint {
-            position: pose.position,
+            position: Vec3::from(pose.position),
             orientation: pose.orientation,
         };
         let parent = usize::try_from(joint.parent)
@@ -300,21 +296,21 @@ fn frame_joints(mesh: &Md5Mesh, anim: &Md5Anim, frame: u64) -> Vec<Joint> {
 /// of its triangles as `MD5_ComputeNormals` sums them, turned to point out of a triangle
 /// wound as Quake winds its own (REND-12.2).
 fn surface_vertices(surface: &Md5Surface, joints: &[Joint]) -> Vec<Vertex> {
-    let positions: Vec<[f32; 3]> = (0..surface.num_verts)
+    let positions: Vec<Vec3> = (0..surface.num_verts)
         .map(|v| {
             let Some(vert) = surface.vert(v) else {
-                return [0.0; AXES];
+                return Vec3::ZERO;
             };
             (0..vert.weight_count)
                 .filter_map(|i| surface.weight(vert.first_weight.checked_add(i)?))
                 .filter_map(|weight| {
                     let joint = joints.get(usize::try_from(weight.joint).ok()?)?;
-                    Some(joint.transform(weight.position).map(|c| c * weight.bias))
+                    Some(joint.transform(Vec3::from(weight.position)) * weight.bias)
                 })
-                .fold([0.0; AXES], add)
+                .fold(Vec3::ZERO, |sum, weighted| sum + weighted)
         })
         .collect();
-    let mut normals = vec![[0.0_f32; AXES]; positions.len()];
+    let mut normals = vec![Vec3::ZERO; positions.len()];
     for triangle in (0..surface.num_tris).filter_map(|t| surface.tri(t)) {
         let [Ok(a), Ok(b), Ok(c)] = triangle.map(usize::try_from) else {
             continue;
@@ -324,10 +320,10 @@ fn surface_vertices(surface: &Md5Surface, joints: &[Joint]) -> Vec<Vertex> {
         else {
             continue;
         };
-        let normal = normalize(cross(sub(p2, p0), sub(p1, p0)));
+        let (normal, _) = (p2 - p0).cross(p1 - p0).normalize();
         for vertex in [a, b, c] {
             if let Some(sum) = normals.get_mut(vertex) {
-                *sum = add(*sum, normal);
+                *sum += normal;
             }
         }
     }
@@ -336,7 +332,7 @@ fn surface_vertices(surface: &Md5Surface, joints: &[Joint]) -> Vec<Vertex> {
         .zip(normals)
         .map(|(position, normal)| Vertex {
             position,
-            normal: normalize(normal),
+            normal: normal.normalize().0,
         })
         .collect()
 }
