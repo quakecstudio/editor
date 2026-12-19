@@ -3245,6 +3245,32 @@ fn the_map_filter_is_found_again_after_an_edit() {
     );
 }
 
+// No spec statement: L-245: Play starts at the skill the map view's filter shows, keeping the
+// game preview.set_game chose; with every entity shown it plays the chosen game as it is
+#[test]
+fn play_starts_at_the_skill_the_map_filter_shows() {
+    use crate::map_editor::{MapEditor, ShowFilter};
+    use qs_map_edit::MapRevision;
+    use qs_workbench::map_filter::Skill;
+    use qs_workbench::{GameMode, GameOptions};
+
+    let chosen = GameOptions {
+        mode: GameMode::Deathmatch,
+        bots: 2,
+        ..GameOptions::default()
+    };
+    let mut editor = MapEditor::default();
+    assert_eq!(editor.played_game(chosen), None, "every entity shown");
+    editor.set_hidden(ShowFilter::Easy, Some(Vec::new()), MapRevision::default());
+    assert_eq!(
+        editor.played_game(chosen),
+        Some(GameOptions {
+            skill: Some(Skill::Easy),
+            ..chosen
+        })
+    );
+}
+
 /// A TrenchBroom map with two linked groups and a locked layer holding a light (P5-14).
 const LINKED_MAP: &str = "{\n\"classname\" \"worldspawn\"\n}\n\
 {\n\"classname\" \"func_group\"\n\"_tb_type\" \"_tb_group\"\n\"_tb_name\" \"group\"\n\"_tb_id\" \"1\"\n\

@@ -8162,7 +8162,7 @@ Parameters:
     },
     "GameOptions": {
       "additionalProperties": false,
-      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play.\nThe default is single player with no bots.",
+      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play,\nand the skill. The default is single player with no bots at the game's own skill.",
       "properties": {
         "bot_skill": {
           "anyOf": [
@@ -8196,6 +8196,18 @@ Parameters:
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Skill"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
         }
       },
       "type": "object"
@@ -8211,6 +8223,31 @@ Parameters:
         {
           "const": "paused",
           "description": "The game is paused before a frame runs (BRIDGE-3.6): every entity is where the map\nput it, the monsters not yet awake, until it is resumed or stepped.",
+          "type": "string"
+        }
+      ]
+    },
+    "Skill": {
+      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "oneOf": [
+        {
+          "const": "easy",
+          "description": "0.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "1, the game's own default.",
+          "type": "string"
+        },
+        {
+          "const": "hard",
+          "description": "2.",
+          "type": "string"
+        },
+        {
+          "const": "nightmare",
+          "description": "3.",
           "type": "string"
         }
       ]
@@ -10311,7 +10348,7 @@ Parameters:
     },
     "GameOptions": {
       "additionalProperties": false,
-      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play.\nThe default is single player with no bots.",
+      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play,\nand the skill. The default is single player with no bots at the game's own skill.",
       "properties": {
         "bot_skill": {
           "anyOf": [
@@ -10345,9 +10382,46 @@ Parameters:
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Skill"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
         }
       },
       "type": "object"
+    },
+    "Skill": {
+      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "oneOf": [
+        {
+          "const": "easy",
+          "description": "0.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "1, the game's own default.",
+          "type": "string"
+        },
+        {
+          "const": "hard",
+          "description": "2.",
+          "type": "string"
+        },
+        {
+          "const": "nightmare",
+          "description": "3.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10605,7 +10679,7 @@ Parameters:
     },
     "GameOptions": {
       "additionalProperties": false,
-      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play.\nThe default is single player with no bots.",
+      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play,\nand the skill. The default is single player with no bots at the game's own skill.",
       "properties": {
         "bot_skill": {
           "anyOf": [
@@ -10639,9 +10713,46 @@ Parameters:
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Skill"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The skill the game starts at, set as the `skill` setting before the map spawns, so it\ndecides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when\nabsent."
         }
       },
       "type": "object"
+    },
+    "Skill": {
+      "description": "The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the\ngame keeps (EDICT-8.4).",
+      "oneOf": [
+        {
+          "const": "easy",
+          "description": "0.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "1, the game's own default.",
+          "type": "string"
+        },
+        {
+          "const": "hard",
+          "description": "2.",
+          "type": "string"
+        },
+        {
+          "const": "nightmare",
+          "description": "3.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

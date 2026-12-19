@@ -26,6 +26,7 @@ use qs_map_light::Sidecars;
 use serde_json::{Value, json};
 
 use crate::full_build::tests::{Scratch, compiled_room};
+use crate::map_compile::tests::Context as MapContext;
 use crate::preview::engine::{
     GAME_ACT, GAME_CHECKPOINT, GAME_GOTO, GAME_RESTORE, GAME_STATE, register_engine,
 };
@@ -757,17 +758,18 @@ fn a_breakpoint_the_host_did_not_answer_is_kept() {
     preview.stop();
 }
 
-// No spec statement: L-88: map.play_from_here in deathmatch with three bots, the game
-// preview.set_game chose, starts the game with a deathmatch's slots and the three bots, and puts
-// the player at the map's start; the host brings the bots in as its first frame runs
-// (`qs-game`'s `a_deathmatch_with_three_bots_spawns_the_player_and_the_bots`)
-#[test]
-fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
-    use crate::map_compile::MAP_PLAY_FROM_HERE;
-    use crate::map_compile::tests::Context;
-    use crate::{SET_GAME, register, register_preview};
+/// The launches an embedded host started, and what each host it started was sent.
+type Launches = (
+    std::rc::Rc<std::cell::RefCell<(Vec<qs_engine::LaunchSpec>, u32)>>,
+    std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
+);
+
+/// A session with a project over a game, its preview in the app's own window, and a sealed room
+/// open as the map, called `name`; and the launches its Plays start.
+fn map_session(name: &str) -> (Session<MapContext>, Launches) {
+    use crate::{register, register_preview};
     use qs_map_edit::testing::{Opening, room};
-    let dir = std::env::temp_dir().join(format!("qs-wb-dm-bots-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("qs-wb-{name}-{}", std::process::id()));
     let _gone = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -778,12 +780,11 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     std::fs::write(game.join("id1/pak0.pak"), b"PACK").unwrap();
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench.open_project(&project).unwrap();
-    let counts = std::rc::Rc::default();
-    let seen = std::rc::Rc::default();
+    let launches: Launches = (std::rc::Rc::default(), std::rc::Rc::default());
     let window = Box::new(Window {
         shows: true,
-        counts: std::rc::Rc::clone(&counts),
-        seen: std::rc::Rc::clone(&seen),
+        counts: std::rc::Rc::clone(&launches.0),
+        seen: std::rc::Rc::clone(&launches.1),
     });
     let config = PreviewConfig {
         host: Some(dir.join("no-host")),
@@ -796,9 +797,21 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     let mut registry = Registry::new();
     register(&mut registry).unwrap();
     register_preview(&mut registry).unwrap();
-    let mut session = Session::new(Context::new(workbench, preview), registry);
-    let map = room("dm-bots", "wall", Opening::Sealed);
+    let mut session = Session::new(MapContext::new(workbench, preview), registry);
+    let map = room(name, "wall", Opening::Sealed);
     session.execute(MAP_OPEN, json!({ "path": map })).unwrap();
+    (session, launches)
+}
+
+// No spec statement: L-88: map.play_from_here in deathmatch with three bots, the game
+// preview.set_game chose, starts the game with a deathmatch's slots and the three bots, and puts
+// the player at the map's start; the host brings the bots in as its first frame runs
+// (`qs-game`'s `a_deathmatch_with_three_bots_spawns_the_player_and_the_bots`)
+#[test]
+fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
+    use crate::SET_GAME;
+    use crate::map_compile::MAP_PLAY_FROM_HERE;
+    let (mut session, (counts, seen)) = map_session("dm-bots");
     session
         .execute(
             SET_GAME,
@@ -819,6 +832,37 @@ fn play_from_here_in_deathmatch_starts_the_player_and_three_bots() {
     assert!(
         sent.iter().any(|(method, _)| method == "player/spawn_at"),
         "the player was put at the start: {sent:?}"
+    );
+}
+
+// spec DIFF-3.2: preview.play and map.play_from_here start the host at the skill their game
+// gives, `--skill` and its number, so the new game's `skill` setting is it (qs-tests'
+// `play_skill`); with none the host starts at the game's own
+#[test]
+fn a_play_starts_the_host_at_the_skill_given() {
+    use crate::map_compile::MAP_PLAY_FROM_HERE;
+    use crate::preview::PLAY;
+    let (mut session, (counts, _)) = map_session("skill");
+    session
+        .execute(PLAY, json!({ "game": { "skill": "easy" } }))
+        .unwrap();
+    session
+        .execute(PLAY, json!({ "game": { "skill": "hard" } }))
+        .unwrap();
+    session
+        .execute(MAP_PLAY_FROM_HERE, json!({ "game": { "skill": "hard" } }))
+        .unwrap();
+    session.execute(MAP_PLAY_FROM_HERE, json!({})).unwrap();
+    let counts = counts.borrow();
+    let extra: Vec<&[String]> = counts.0.iter().map(|spec| spec.extra.as_slice()).collect();
+    assert_eq!(
+        extra,
+        [
+            ["--skill", "0", "--definition", "quake"].as_slice(),
+            ["--skill", "2", "--definition", "quake"].as_slice(),
+            ["--skill", "2", "--definition", "quake"].as_slice(),
+            ["--definition", "quake"].as_slice(),
+        ]
     );
 }
 

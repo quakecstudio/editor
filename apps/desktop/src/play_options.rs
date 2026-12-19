@@ -338,6 +338,7 @@ mod tests {
             players: 2,
             bots: 14,
             bot_skill: Some(BotSkillParam::Nightmare),
+            skill: None,
         });
         assert_eq!(args.bot_lines(), vec!["addbot 3\n"; 14]);
         assert_eq!(args.maxplayers().get(), 16, "every client a slot");

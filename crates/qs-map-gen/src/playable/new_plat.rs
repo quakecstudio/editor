@@ -14,7 +14,7 @@ use qs_bsp::Bsp;
 
 use super::{
     CLIMB, Chains, Event, FEET, FINE, FOOTING, Ground, HALF, Held, Landing, MOST_STOPS, PLAT_LIP,
-    PLAYER_HULL, Read, SPREAD, Volume,
+    PLAYER_HULL, Read, Volume,
 };
 
 /// `spawnflags` of a `func_new_plat`, its kinds in the order it tests them.
@@ -140,12 +140,12 @@ impl NewPlat {
 
     /// Where a player standing on it at the stop `up` from where it is drawn has its origin.
     fn on(&self, up: f32) -> f32 {
-        self.volume.max[2] - SPREAD + up + FEET
+        self.volume.max[2] + up + FEET
     }
 
     /// Whether a player's middle at `at` is over it.
     fn under(&self, at: [f32; 3]) -> bool {
-        self.volume.reaches_across(at, -SPREAD)
+        self.volume.reaches_across(at, 0.0)
     }
 
     /// The stops it may be at for a player holding `held`.
@@ -243,10 +243,7 @@ impl NewPlat {
     fn triggered(&self, at: [f32; 3]) -> bool {
         [0, 1].into_iter().all(|axis| {
             let side = |of: &[f32; 3]| of.get(axis).copied().unwrap_or(0.0);
-            let (min, max) = (
-                side(&self.volume.min) + SPREAD,
-                side(&self.volume.max) - SPREAD,
-            );
+            let (min, max) = (side(&self.volume.min), side(&self.volume.max));
             let (low, high) = if max - min <= TRIGGER_LEAST {
                 let middle = f32::midpoint(min, max);
                 (middle, middle + 1.0)

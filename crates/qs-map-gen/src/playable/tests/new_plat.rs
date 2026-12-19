@@ -355,14 +355,15 @@ fn what_is_named_past_the_most_doors_is_not_judged() {
 const FIRED: Held = Held(1);
 const AWAY: Held = Held(2);
 
-/// A plat 2 `half` wide whose top is at 0 where it is drawn, stopping at `stops`: the height
-/// its model is read at is a unit out (BSP-15.4).
+/// A plat 2 `half` wide whose top is at 0 where it is drawn, stopping at `stops`: its model is
+/// read at its brushes' own bounds, which qbsp writes a unit within them (QBSP-13.5) and the
+/// engine spreads back out (BSP-15.4).
 fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
     NewPlat {
         model: 0,
         volume: Volume {
-            min: [-half - 1.0, -half - 1.0, -9.0],
-            max: [half + 1.0, half + 1.0, 1.0],
+            min: [-half, -half, -10.0],
+            max: [half, half, 0.0],
         },
         stops: stops.to_vec(),
         moved,

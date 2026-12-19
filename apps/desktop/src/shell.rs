@@ -2120,13 +2120,19 @@ impl Shell {
                 Played::Project
             };
         }
+        // L-245: Play starts at the skill the map view's filter shows.
+        let game = self
+            .features
+            .map
+            .map_editor
+            .played_game(self.session.context().workbench.game());
         let result = if id == PLAY && map_shown {
             let params = PlayFromHereParams {
                 eye: None,
                 angles: None,
                 region: None,
                 start: qs_workbench::GameStart::Running,
-                game: None,
+                game,
             };
             serde_json::to_value(params)
                 .map_err(ShellError::from)
@@ -2134,7 +2140,7 @@ impl Shell {
         } else if id == PLAY {
             let params = PlayParams {
                 map: None,
-                game: None,
+                game,
                 module: None,
             };
             serde_json::to_value(params)

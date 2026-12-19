@@ -185,6 +185,25 @@ fn coop_sets_coop_and_not_deathmatch() {
     assert!(parse(&["--rules", "ctf"]).is_err());
 }
 
+// spec DIFF-3.2: `--skill` sets the new game's skill, in single player as in deathmatch; none
+// leaves the game's own
+#[test]
+fn skill_sets_the_new_games_skill() {
+    let args = parse(&["--skill", "0"]).unwrap();
+    let settings = args.new_game_settings(args.maxplayers());
+    assert_eq!(settings, [("skill".to_owned(), "0".to_owned())]);
+    let args = parse(&["-listen", "4", "--skill", "3"]).unwrap();
+    let settings = args.new_game_settings(args.maxplayers());
+    assert_eq!(setting(&settings, "skill"), Some("3"));
+    assert_eq!(setting(&settings, "deathmatch"), Some("1"));
+    let args = parse(&[]).unwrap();
+    assert_eq!(
+        setting(&args.new_game_settings(args.maxplayers()), "skill"),
+        None
+    );
+    assert!(parse(&["--skill", "4"]).is_err(), "skill is 0 to 3");
+}
+
 // spec BOT-9.3: `--bots n` types `addbot` n times, with `--bot-skill` when given
 #[test]
 fn bots_are_typed_as_addbot() {

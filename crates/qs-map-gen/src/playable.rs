@@ -239,9 +239,11 @@ const ITEM_HEIGHT: f32 = 56.0;
 const ITEM_REST: f32 = 32.0;
 /// How far a player may be from a point and have reached it.
 const NEAR: f32 = 48.0;
-/// How much the engine spreads a brush model's bounds on every side when it loads them
-/// (BSP-15.4).
-const SPREAD: f32 = 1.0;
+/// What `SV_LinkEdict` adds to every side of an edict's box, its `absmin` and `absmax`
+/// (WinQuake/world.c). A brush model's own bounds need no such change: qbsp writes them a unit
+/// within its brushes (QBSP-13.5) and the engine spreads them back by as much when it loads them
+/// (BSP-15.4), so the bounds `qs-bsp` reads are the brushes' own.
+const LINK_MARGIN: f32 = 1.0;
 /// How much lower a `func_plat` with no `height` goes than it is tall (`plats.qc`:
 /// `self.pos2_z = self.origin_z - self.size_z + 8`).
 const PLAT_LIP: f32 = 8.0;
@@ -802,11 +804,9 @@ impl Train {
         (0..)
             .zip(self.stops_made(held))
             .filter_map(move |(stop, &[dx, dy, dz])| {
-                let on = self.volume.max[2] - SPREAD + dz + FEET;
-                ((self.volume.min[0] + SPREAD + dx..=self.volume.max[0] - SPREAD + dx)
-                    .contains(&at[0])
-                    && (self.volume.min[1] + SPREAD + dy..=self.volume.max[1] - SPREAD + dy)
-                        .contains(&at[1])
+                let on = self.volume.max[2] + dz + FEET;
+                ((self.volume.min[0] + dx..=self.volume.max[0] + dx).contains(&at[0])
+                    && (self.volume.min[1] + dy..=self.volume.max[1] + dy).contains(&at[1])
                     && (on - CLIMB..=on + FINE).contains(&at[2]))
                 .then_some(stop)
             })
@@ -1502,12 +1502,12 @@ impl<'a> Ground<'a> {
             if let Some([0.0, 0.0, up]) = offset
                 && up != 0.0
             {
-                let drawn = volume.max[2] - SPREAD;
+                let drawn = volume.max[2];
                 ground.lifts.push(Lift {
                     opener,
                     plat: None,
-                    min: [volume.min[0] + SPREAD, volume.min[1] + SPREAD],
-                    max: [volume.max[0] - SPREAD, volume.max[1] - SPREAD],
+                    min: [volume.min[0], volume.min[1]],
+                    max: [volume.max[0], volume.max[1]],
                     top: drawn.max(drawn + up),
                     bottom: drawn.min(drawn + up),
                     down: up.min(0.0),
@@ -1883,14 +1883,14 @@ impl<'a> Ground<'a> {
                         .extend(r.model.filter(|model| !removable.contains(model)));
                 }
                 ("func_plat", Some(volume)) => {
-                    let top = volume.max[2] - SPREAD;
+                    let top = volume.max[2];
                     let height = r
                         .text(b"height")
                         .and_then(|text| text.trim().parse::<f32>().ok())
                         .filter(|height| *height != 0.0)
                         .unwrap_or(volume.max[2] - volume.min[2] - PLAT_LIP);
-                    let min = [volume.min[0] + SPREAD, volume.min[1] + SPREAD];
-                    let max = [volume.max[0] - SPREAD, volume.max[1] - SPREAD];
+                    let min = [volume.min[0], volume.min[1]];
+                    let max = [volume.max[0], volume.max[1]];
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
                         plat: r.model,
@@ -1900,7 +1900,7 @@ impl<'a> Ground<'a> {
                         bottom: top - height,
                         down: -height,
                         depth: 0.0,
-                        // The QuakeC reads the bounds the engine has, spread by a unit a side.
+                        // The QuakeC reads the bounds the engine has, its brushes' own.
                         trigger: Some(LiftTrigger::of_plat(
                             [volume.min[0], volume.min[1]],
                             [volume.max[0], volume.max[1]],
@@ -2105,7 +2105,7 @@ impl<'a> Ground<'a> {
             let [x, y, z] = point;
             let under = (volume.min[0] + sx..=volume.max[0] + sx).contains(&x)
                 && (volume.min[1] + sy..=volume.max[1] + sy).contains(&y)
-                && (volume.max[2] + sz - SPREAD..=volume.max[2] + sz + ITEM_REST).contains(&z);
+                && (volume.max[2] + sz - LINK_MARGIN..=volume.max[2] + sz + ITEM_REST).contains(&z);
             if under {
                 return [x + moves[0], y + moves[1], z + moves[2]];
             }
@@ -2365,8 +2365,7 @@ impl<'a> Ground<'a> {
     /// several ways to it opened (BOT-2.1) is borne by a door both as it starts and as it is then.
     fn bearers(&self, held: Held, at: [f32; 3]) -> Option<Vec<Bearer>> {
         let under = [at[0], at[1], at[2] - FINE];
-        let solid = |model: &usize| self.solid_in(PLAYER_HULL, *model, under);
-        if self.swimming(at) || solid(&0) || self.walls.iter().any(solid) {
+        if self.swimming(at) || self.floor_bears(at) {
             return None;
         }
         let mut bearers = Vec::new();
@@ -2716,7 +2715,23 @@ impl<'a> Ground<'a> {
 
     /// The lift whose top `at` stands on, if any.
     fn riding(&self, at: [f32; 3]) -> Option<&Lift> {
+        if self.floor_bears(at) {
+            return None;
+        }
         self.lifts.iter().find(|lift| lift.at_top(at))
+    }
+
+    /// Whether the world, or a wall that never moves, is under a player standing at `at`, so
+    /// nothing that moves alone bears the player there (BOT-2.7): at a lift's edge, a player whose
+    /// box is partly over the landing beside it stands on the landing. A floor the box is already
+    /// in bears nothing: a lift's top a little lower than the landing beside it reaches under the
+    /// landing's edge, and a player there stands on the lift.
+    fn floor_bears(&self, at: [f32; 3]) -> bool {
+        let under = [at[0], at[1], at[2] - FINE];
+        let bears = |model: &usize| {
+            !self.solid_in(PLAYER_HULL, *model, at) && self.solid_in(PLAYER_HULL, *model, under)
+        };
+        bears(&0) || self.walls.iter().any(bears)
     }
 
     /// The places a player at `at` holding `held` moves to in one move.
@@ -2787,6 +2802,11 @@ impl<'a> Ground<'a> {
                     {
                         next.push(Landing::still(to));
                     }
+                    // A door holds nothing up for the player: where it may have moved from under
+                    // the player's next pace, as a bridge lowered, that pace falls as from a floor.
+                    if lift.bears() == Bears::Door {
+                        next.extend(self.paced(held, at, [dx, dy], CLIMB));
+                    }
                 } else {
                     next.extend(self.paced(held, at, [dx, dy], CLIMB));
                 }
@@ -2854,8 +2874,27 @@ impl<'a> Ground<'a> {
                 let Some(&[ox, oy, oz]) = train.stops.get(on) else {
                     continue;
                 };
-                let top = train.volume.max[2] - SPREAD + oz + FEET;
-                for &[sx, sy, sz] in &train.stops {
+                let top = train.volume.max[2] + oz + FEET;
+                // A player on the train where it has stopped may step anywhere across its top
+                // (BOT-2.7). The search's collision has the train only at its first stop, where
+                // the map draws it. So an ordinary step at any other stop finds nothing under
+                // the player and falls.
+                for [dx, dy] in flat {
+                    let to = [at[0] + dx, at[1] + dy, top];
+                    if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
+                        next.push(Landing::still(to));
+                    }
+                }
+                // It carries the player to its other stops only from where it alone holds the
+                // player up at this one (BOT-2.7). A player on the floor beside it is not
+                // carried, and a route makes no move from the floor while the train is away.
+                let carried = self.bearers(held, at).is_some_and(|bearers| {
+                    bearers.iter().any(|bearer| bearer.model == train.model)
+                });
+                if !carried {
+                    continue;
+                }
+                for &[sx, sy, sz] in train.stops_made(held) {
                     let to =
                         self.on_lattice(held, [at[0] + sx - ox, at[1] + sy - oy, top + sz - oz]);
                     if !self.blocked(held, to) {
@@ -3226,13 +3265,13 @@ impl Explored {
 /// by [`ITEM_REACH`] across "to make items easier to pick up", and the player's by a unit on
 /// every side (`SV_LinkEdict`, WinQuake/world.c).
 fn item_touched(at: [f32; 3], point: [f32; 3], below: f32) -> bool {
-    let across = HALF + SPREAD + HALF + ITEM_REACH;
+    let across = HALF + LINK_MARGIN + HALF + ITEM_REACH;
     let bottom = point[2] - below;
     let top = bottom + ITEM_HEIGHT;
     (at[0] - point[0]).abs() <= across
         && (at[1] - point[1]).abs() <= across
-        && at[2] - FEET - SPREAD <= top
-        && at[2] + HEAD + SPREAD >= bottom
+        && at[2] - FEET - LINK_MARGIN <= top
+        && at[2] + HEAD + LINK_MARGIN >= bottom
 }
 
 /// Whether `at` is within [`NEAR`] of `place` on each axis.

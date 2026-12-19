@@ -104,7 +104,12 @@ pub struct Args {
     pub bots: u8,
     /// How well those bots play, 0 to 3 (BOT-1.4); the game's `skill` setting without it.
     #[arg(long, value_enum)]
-    pub bot_skill: Option<BotSkillArg>,
+    pub bot_skill: Option<SkillArg>,
+    /// The skill a new game starts at, 0 to 3, the `skill` setting set before the first map
+    /// spawns (DIFF-3.2), as the console's `skill 2` before a `map` sets it; the game's own
+    /// `skill` setting without it.
+    #[arg(long, value_enum)]
+    pub skill: Option<SkillArg>,
     /// Where a free camera starts: x, y, z and yaw.
     #[arg(long, num_args = 4, value_names = ["x", "y", "z", "yaw"], allow_negative_numbers = true)]
     pub at: Option<Vec<f32>>,
@@ -369,9 +374,9 @@ impl clap::builder::TypedValueParser for DefinitionParser {
     }
 }
 
-/// What `--bot-skill` takes (BOT-1.4).
+/// What `--bot-skill` (BOT-1.4) and `--skill` take.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotSkillArg {
+pub enum SkillArg {
     /// Skill 0.
     #[value(name = "0")]
     Easy,
@@ -386,7 +391,7 @@ pub enum BotSkillArg {
     Nightmare,
 }
 
-impl BotSkillArg {
+impl SkillArg {
     /// The skill it names.
     pub const fn skill(self) -> BotSkill {
         match self {
@@ -483,7 +488,7 @@ impl Args {
     }
 
     /// The settings a new game of `maxplayers` slots starts with: `deathmatch` 1 for more
-    /// than one (NET-7.1), then what `--rules` sets (DIFF-3.2).
+    /// than one (NET-7.1), then what `--rules` sets and `--skill`'s `skill` (DIFF-3.2).
     pub fn new_game_settings(&self, maxplayers: MaxPlayers) -> Vec<(String, String)> {
         let mut settings = Vec::new();
         if maxplayers.is_multiplayer() {
@@ -494,6 +499,9 @@ impl Args {
             Some(Rules::Coop) => settings.extend([set("coop", "1"), set("deathmatch", "0")]),
             Some(Rules::Deathmatch) => settings.push(set("deathmatch", "1")),
             None => {}
+        }
+        if let Some(skill) = self.skill {
+            settings.push(set("skill", &skill.skill().level().to_string()));
         }
         settings
     }

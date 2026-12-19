@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What a Play plays (L-86, ADR-0031): single player, coop or deathmatch, the players on this
-//! machine and the bots, as `preview.play` and `map.play_from_here` take them and the preview
+//! machine, the bots and the skill (L-245), as `preview.play` and `map.play_from_here` take them and the preview
 //! host's command line gives them. The model is Roblox Studio's local test, which starts a
 //! server with a number of players and a window for each.
 
 use qs_commands::{Command, Outcome};
+use qs_map_gen::playable::Skill;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -41,8 +42,8 @@ impl GameMode {
     }
 }
 
-/// What a Play plays: the game, the players on this machine, the bots and how well they play.
-/// The default is single player with no bots.
+/// What a Play plays: the game, the players on this machine, the bots and how well they play,
+/// and the skill. The default is single player with no bots at the game's own skill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GameOptions {
@@ -60,6 +61,11 @@ pub struct GameOptions {
     /// How well the bots play; the game's `skill` setting when absent.
     #[serde(default)]
     pub bot_skill: Option<BotSkillParam>,
+    /// The skill the game starts at, set as the `skill` setting before the map spawns, so it
+    /// decides the entities the map keeps (EDICT-8.4); the game's own `skill` setting when
+    /// absent.
+    #[serde(default)]
+    pub skill: Option<Skill>,
 }
 
 const fn one_player() -> u8 {
@@ -73,6 +79,7 @@ impl Default for GameOptions {
             players: one_player(),
             bots: 0,
             bot_skill: None,
+            skill: None,
         }
     }
 }
@@ -110,9 +117,9 @@ impl core::fmt::Display for GameOptionsError {
 impl std::error::Error for GameOptionsError {}
 
 impl GameOptions {
-    /// The preview host's command line for these options: none for single player; for coop
-    /// and deathmatch `-listen` with room for every player and bot and at least 8 slots, then
-    /// `--coop`, `--players`, `--bots` and `--bot-skill` as they apply.
+    /// The preview host's command line for these options: `--skill` when a skill is given;
+    /// for coop and deathmatch `-listen` with room for every player and bot and at least 8
+    /// slots, then `--rules coop`, `--players`, `--bots` and `--bot-skill` as they apply.
     ///
     /// # Errors
     ///
@@ -125,17 +132,21 @@ impl GameOptions {
         if clients > MAX_SCOREBOARD {
             return Err(GameOptionsError::Clients(clients));
         }
+        let mut words = Vec::new();
+        if let Some(skill) = self.skill {
+            words.extend(["--skill".to_owned(), skill.level().to_string()]);
+        }
         if !self.mode.is_multiplayer() {
             return if clients > 1 {
                 Err(GameOptionsError::SinglePlayerAlone)
             } else {
-                Ok(Vec::new())
+                Ok(words)
             };
         }
         let slots = i32::try_from(clients)
             .unwrap_or(qs_sim::LISTEN_SLOTS)
             .max(qs_sim::LISTEN_SLOTS);
-        let mut words = vec!["-listen".to_owned(), slots.to_string()];
+        words.extend(["-listen".to_owned(), slots.to_string()]);
         if self.mode == GameMode::Coop {
             words.extend(["--rules".to_owned(), "coop".to_owned()]);
         }

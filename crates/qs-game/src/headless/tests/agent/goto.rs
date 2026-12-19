@@ -7,7 +7,7 @@ use qc_progs::Game as GameKind;
 use qs_bridge::{Answer, ErrorCode, Host as _, Id, check_schema};
 use qs_bsp::BspFormat;
 use qs_map::geometry::plane;
-use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_map_gen::playable::{JUMP, QW_JUMP};
 use serde_json::{Value, json};
 
@@ -907,6 +907,134 @@ fn the_player_walks_to_a_far_point_across_a_jump_water_and_a_lift() {
             "{game:?}: jump held while not let go"
         );
     }
+}
+
+/// The level of the 2026-12-18 play test that found L-246: random_small_2000, the generator's
+/// small level of seed 2000 with id's textures, and the bounds of its lift's plat as drawn, at its
+/// top. The level is moved so that its `info_player_start` is where the courses' QuakeC puts the
+/// player, `-448 0 24`.
+fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
+    use qs_map_gen::{Classes, Request, Roster, Size};
+    let textures: Vec<String> = [
+        "tech04_1",
+        "tech06_1",
+        "sfloor4_1",
+        "tech01_1",
+        "tech03_1",
+        "adoor01_2",
+        "wbrick1_5",
+        "city4_7",
+        "wizwood1_8",
+        "wizmet1_2",
+        "door02_2",
+        "metal4_4",
+        "metal5_2",
+        "metal2_2",
+        "rune1_1",
+        "door01_2",
+        "*lava1",
+        "*slime0",
+        "*water1",
+        "sky1",
+        "sky4",
+        "trigger",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let level = Request {
+        seed: 2000,
+        size: Size::Small,
+        textures: &textures,
+        classes: &Classes::Any,
+        name: "random",
+        roster: Roster::Quake,
+    }
+    .generate()
+    .unwrap();
+    let mut map = level.map;
+    let origin = |entity: &Entity| -> Option<[f64; 3]> {
+        let text = std::str::from_utf8(entity.value(b"origin")?).ok()?;
+        let mut parts = text.split_whitespace().map(|part| part.parse::<f64>().ok());
+        Some([parts.next()??, parts.next()??, parts.next()??])
+    };
+    let start = map
+        .entities
+        .iter()
+        .find(|entity| entity.classname() == Some(b"info_player_start".as_slice()))
+        .and_then(origin)
+        .unwrap();
+    let by = [-448.0 - start[0], -start[1], 24.0 - start[2]];
+    for entity in &mut map.entities {
+        if let Some([x, y, z]) = origin(entity) {
+            let moved = format!("{} {} {}", x + by[0], y + by[1], z + by[2]);
+            entity.set(b"origin", moved.as_bytes()).unwrap();
+        }
+        for item in &mut entity.items {
+            if let Item::Brush(brush) = item {
+                *brush = brush.translated(by, TextureLock::Locked).unwrap();
+            }
+        }
+    }
+    let plat = map
+        .entities
+        .iter()
+        .find(|entity| entity.classname() == Some(b"func_plat".as_slice()))
+        .unwrap();
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for corner in plat.brushes().flat_map(Brush::vertices) {
+        for ((lo, hi), value) in lo.iter_mut().zip(&mut hi).zip(corner) {
+            *lo = lo.min(value);
+            *hi = hi.max(value);
+        }
+    }
+    (map, lo, hi)
+}
+
+// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
+// gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
+// back down, a walk to the lower floor past the lift arrives within one walk, in Quake
+#[test]
+fn a_walk_goes_down_a_lift_from_its_top_landing() {
+    /// How far the lift goes down: its `height`.
+    const HEIGHT: f64 = 128.0;
+    /// How many walks of a walk's frames the first may take, from the level's start, far off.
+    const FIRST_WALKS: usize = 4;
+    /// Frames to wait on the landing for the plat to go back down: 3 seconds at its top
+    /// (`plat_hit_top`), and its way down.
+    const PLAT_BACK: u32 = 600;
+    let (mut map, lo, hi) = random_small_2000();
+    map.entities.retain(|entity| {
+        !entity
+            .classname()
+            .is_some_and(|name| name.starts_with(b"monster_"))
+    });
+    // The courses' QuakeC gives a plat id's trigger field (`plat_center_touch`) with
+    // `spawnflags` 128, as the play test's game, id 1.01, gives every plat.
+    for entity in &mut map.entities {
+        if entity.classname() == Some(b"func_plat".as_slice()) {
+            entity.set(b"spawnflags", b"128").unwrap();
+        }
+    }
+    // The lift runs along x, its top landing to the west and its lower floor to the east.
+    assert!(hi[0] - lo[0] > hi[1] - lo[1], "{lo:?} {hi:?}");
+    let middle = (lo[1] + hi[1]) / 2.0;
+    let standing = |x: f64, top: f64| json!({ "point": [x, middle, top + 24.0] });
+    let mut host = on_map(COURSES[0], "random", &map);
+    // Onto the plat at its bottom, which carries the player up.
+    let on_plat = standing((lo[0] + hi[0]) / 2.0, hi[2] - HEIGHT);
+    let (mut ended, _) = walked(&mut host, &on_plat);
+    for _ in 1..FIRST_WALKS {
+        if ended["end"] != "done" {
+            break;
+        }
+        (ended, _) = walked(&mut host, &on_plat);
+    }
+    assert_eq!(ended["end"], "arrived", "onto the plat: {ended}");
+    let (ended, _) = walked(&mut host, &standing(lo[0] - 32.0, hi[2]));
+    assert_eq!(ended["end"], "arrived", "to the landing: {ended}");
+    super::advanced_state(&mut host, PLAT_BACK);
+    let (ended, _) = walked(&mut host, &standing(hi[0] + 124.0, hi[2] - HEIGHT));
+    assert_eq!(ended["end"], "arrived", "down the lift: {ended}");
 }
 
 // spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it

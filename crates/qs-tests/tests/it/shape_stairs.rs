@@ -33,7 +33,7 @@ pub(crate) const EYE: f32 = 22.0;
 const STANDING: f32 = 24.0;
 
 /// A player that walks, put at the player start.
-const PLAYER: &str = "\
+pub(crate) const PLAYER: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, vector min, vector max) setsize = #4;
 entity(entity start, .string fld, string match) find = #18;
