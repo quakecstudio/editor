@@ -4,8 +4,12 @@
 //! floats, [`Vec3`]. Each is written to JSON as the bare number or array, so a command's
 //! parameters and results keep their shape.
 
+mod bounds;
+mod dvec3;
 mod vec3;
 
+pub use bounds::{Bounds, Corner, DBounds};
+pub use dvec3::DVec3;
 pub use vec3::{Axis, Vec3};
 
 use schemars::JsonSchema;

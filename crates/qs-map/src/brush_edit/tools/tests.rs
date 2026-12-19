@@ -11,11 +11,11 @@
 )]
 
 use proptest::prelude::*;
-use qs_units::Axis;
+use qs_units::{Axis, DBounds, DVec3};
 
 use super::{Affine, BrushFace, MAP_MAX_CHAMFER_FACES};
 use crate::brush_edit::{BrushError, Surface, TextureLock};
-use crate::geometry::{MAP_ON_EPSILON, Turn, normalize, plane};
+use crate::geometry::{MAP_ON_EPSILON, Turn, plane};
 use crate::{Brush, TexDef};
 
 fn standard() -> Surface {
@@ -41,8 +41,8 @@ fn valve() -> Surface {
     }
 }
 
-fn cuboid(min: [f64; 3], max: [f64; 3], surface: &Surface) -> Brush {
-    Brush::cuboid(min, max, surface).unwrap()
+fn cuboid(bounds: DBounds, surface: &Surface) -> Brush {
+    Brush::cuboid(bounds, surface).unwrap()
 }
 
 /// The solid's volume, by the divergence theorem over its faces' polygons.
@@ -56,14 +56,14 @@ fn volume(brush: &Brush) -> f64 {
         let origin = polygon[0];
         let mut area = [0.0; 3];
         for pair in polygon.windows(2).skip(1) {
-            let a = [0, 1, 2].map(|i| pair[0][i] - origin[i]);
-            let b = [0, 1, 2].map(|i| pair[1][i] - origin[i]);
+            let a = [0, 1, 2].map(|i| pair[0].get()[i] - origin.get()[i]);
+            let b = [0, 1, 2].map(|i| pair[1].get()[i] - origin.get()[i]);
             area[0] += a[1] * b[2] - a[2] * b[1];
             area[1] += a[2] * b[0] - a[0] * b[2];
             area[2] += a[0] * b[1] - a[1] * b[0];
         }
         let area = (area[0] * area[0] + area[1] * area[1] + area[2] * area[2]).sqrt() / 2.0;
-        let height = origin[0] * normal[0] + origin[1] * normal[1] + origin[2] * normal[2];
+        let height = origin.x() * normal.x() + origin.y() * normal.y() + origin.z() * normal.z();
         total += area * height / 3.0;
     }
     total
@@ -75,9 +75,9 @@ fn near(a: f64, b: f64) -> bool {
 
 /// The texel of `point` on `face` along axis `i`, from its texture vectors (MAP-4.2 to MAP-4.4,
 /// MAP-5.3).
-fn texel(face: &crate::Face, i: usize, point: [f64; 3]) -> f64 {
+fn texel(face: &crate::Face, i: usize, point: DVec3) -> f64 {
     let v = face.texvecs().unwrap()[i];
-    v[0] * point[0] + v[1] * point[1] + v[2] * point[2] + v[3]
+    v[0] * point.x() + v[1] * point.y() + v[2] * point.z() + v[3]
 }
 
 /// Whether every corner of each face of `before`, mapped by `map`, has on the matching face of
@@ -99,12 +99,16 @@ fn texture_fixed(before: &Brush, after: &Brush, map: &Affine) -> bool {
 }
 
 /// Whether `a` and `b` hold the same points, each within a thousandth.
-fn same_points(a: &[[f64; 3]], b: &[[f64; 3]]) -> bool {
-    let close = |p: &[f64; 3], q: &[f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-3);
+fn same_points(a: &[DVec3], b: &[DVec3]) -> bool {
+    let close = |p: &DVec3, q: &DVec3| (0..3).all(|k| (p.get()[k] - q.get()[k]).abs() < 1e-3);
     a.len() == b.len() && a.iter().all(|p| b.iter().any(|q| close(p, q)))
 }
 
-const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+const IDENTITY: [DVec3; 3] = [
+    DVec3::new(1.0, 0.0, 0.0),
+    DVec3::new(0.0, 1.0, 0.0),
+    DVec3::new(0.0, 0.0, 1.0),
+];
 
 // spec MAP-15.1, MAP-15.2: a scale about a point keeps the brush valid, scales its volume and,
 // with texture lock, keeps every face's texture fixed in the world in both forms; without it
@@ -112,8 +116,11 @@ const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.
 #[test]
 fn a_scaled_brush_keeps_its_textures_in_the_world() {
     for surface in [standard(), valve()] {
-        let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &surface);
-        let map = Affine::scale([32.0, 16.0, 8.0], [2.0, 0.5, 3.0]);
+        let brush = cuboid(
+            DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+            &surface,
+        );
+        let map = Affine::scale(DVec3::new(32.0, 16.0, 8.0), DVec3::new(2.0, 0.5, 3.0));
         let scaled = brush.transformed(&map, TextureLock::Locked).unwrap();
         assert!(scaled.is_valid());
         assert!(near(volume(&scaled), volume(&brush) * 3.0));
@@ -129,28 +136,37 @@ fn a_scaled_brush_keeps_its_textures_in_the_world() {
 // keeps every face facing out; a map that flattens is refused
 #[test]
 fn shears_mirrors_and_flattening() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &valve());
-    let map = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.75).unwrap();
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+        &valve(),
+    );
+    let map = Affine::shear(DVec3::splat(0.0), Axis::X, Axis::Z, 0.75).unwrap();
     let sheared = brush.transformed(&map, TextureLock::Locked).unwrap();
     assert!(sheared.is_valid());
     assert!(near(volume(&sheared), volume(&brush)));
     assert!(texture_fixed(&brush, &sheared, &map));
-    assert_eq!(Affine::shear([0.0; 3], Axis::Y, Axis::Y, 1.0), None);
-    let standard = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
+    assert_eq!(
+        Affine::shear(DVec3::splat(0.0), Axis::Y, Axis::Y, 1.0),
+        None
+    );
+    let standard = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+        &standard(),
+    );
     assert!(
         standard
             .transformed(&map, TextureLock::Locked)
             .unwrap()
             .is_valid()
     );
-    let mirror = Affine::scale([0.0; 3], [-1.0, 1.0, 1.0]);
+    let mirror = Affine::scale(DVec3::splat(0.0), DVec3::new(-1.0, 1.0, 1.0));
     let mirrored = brush.transformed(&mirror, TextureLock::Locked).unwrap();
     assert!(mirrored.is_valid());
     assert!(near(volume(&mirrored), volume(&brush)));
     assert!(texture_fixed(&brush, &mirrored, &mirror));
     assert!(matches!(
         brush.transformed(
-            &Affine::scale([0.0; 3], [1.0, 0.0, 1.0]),
+            &Affine::scale(DVec3::splat(0.0), DVec3::new(1.0, 0.0, 1.0)),
             TextureLock::Locked
         ),
         Err(BrushError::Degenerate)
@@ -161,11 +177,14 @@ fn shears_mirrors_and_flattening() {
 // they are, its texture fixed under lock; a move through the brush is refused
 #[test]
 fn faces_extrude_out_and_in() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+        &standard(),
+    );
     let top = brush
         .faces
         .iter()
-        .position(|f| f.plane().unwrap().normal == [0.0, 0.0, 1.0])
+        .position(|f| f.plane().unwrap().normal == DVec3::new(0.0, 0.0, 1.0))
         .unwrap();
     let out = brush
         .extruded(BrushFace::new(top), 8.0, TextureLock::Locked)
@@ -178,7 +197,7 @@ fn faces_extrude_out_and_in() {
     }
     let lift = Affine {
         linear: IDENTITY,
-        offset: [0.0, 0.0, 8.0],
+        offset: DVec3::new(0.0, 0.0, 8.0),
     };
     for p in brush.face_polygons()[top].as_ref().unwrap() {
         assert!((0..2).all(|i| near(
@@ -204,8 +223,15 @@ fn faces_extrude_out_and_in() {
 // brush at the step's two ends; a path of one point, or a step of no length, is refused
 #[test]
 fn a_brush_sweeps_along_a_path() {
-    let brush = cuboid([0.0, 0.0, 0.0], [16.0, 16.0, 16.0], &standard());
-    let path = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [64.0, 64.0, 32.0]];
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(16.0, 16.0, 16.0)),
+        &standard(),
+    );
+    let path = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(64.0, 0.0, 0.0),
+        DVec3::new(64.0, 64.0, 32.0),
+    ];
     let swept = brush.swept(&path, TextureLock::Locked).unwrap();
     assert_eq!(swept.len(), 2);
     assert!(swept.iter().all(Brush::is_valid));
@@ -215,7 +241,7 @@ fn a_brush_sweeps_along_a_path() {
         Err(BrushError::Degenerate)
     ));
     assert!(matches!(
-        brush.swept(&[[0.0; 3], [0.0; 3]], TextureLock::Locked),
+        brush.swept(&[DVec3::splat(0.0), DVec3::splat(0.0)], TextureLock::Locked),
         Err(BrushError::Degenerate)
     ));
 }
@@ -224,7 +250,10 @@ fn a_brush_sweeps_along_a_path() {
 // the room inside; a wall that leaves no room, or is not positive, is refused
 #[test]
 fn a_brush_hollows_into_walls() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 32.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 32.0)),
+        &standard(),
+    );
     let walls = brush.hollowed(8.0).unwrap();
     assert!(walls.len() >= 6);
     assert!(walls.iter().all(Brush::is_valid));
@@ -242,8 +271,14 @@ fn a_brush_hollows_into_walls() {
 // were; brushes that share no volume are refused
 #[test]
 fn brushes_intersect() {
-    let a = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
-    let b = cuboid([32.0, 16.0, -8.0], [96.0, 48.0, 40.0], &valve());
+    let a = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
+    let b = cuboid(
+        DBounds::new(DVec3::new(32.0, 16.0, -8.0), DVec3::new(96.0, 48.0, 40.0)),
+        &valve(),
+    );
     let both = a.intersected(&[&b]).unwrap();
     assert!(both.is_valid());
     assert!(near(volume(&both), 32.0 * 32.0 * 40.0));
@@ -252,7 +287,10 @@ fn brushes_intersect() {
             .iter()
             .all(|f| a.faces.contains(f) || b.faces.contains(f))
     );
-    let apart = cuboid([100.0, 0.0, 0.0], [120.0, 20.0, 20.0], &standard());
+    let apart = cuboid(
+        DBounds::new(DVec3::new(100.0, 0.0, 0.0), DVec3::new(120.0, 20.0, 20.0)),
+        &standard(),
+    );
     assert!(matches!(
         a.intersected(&[&apart]),
         Err(BrushError::Degenerate)
@@ -263,11 +301,14 @@ fn brushes_intersect() {
 // one, and no other vertex may be lost
 #[test]
 fn several_vertices_move_together() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
     let moved = brush
         .moved_vertices(&[
-            ([0.0, 0.0, 64.0], [0.0, 0.0, 96.0]),
-            ([64.0, 0.0, 64.0], [64.0, 0.0, 96.0]),
+            (DVec3::new(0.0, 0.0, 64.0), DVec3::new(0.0, 0.0, 96.0)),
+            (DVec3::new(64.0, 0.0, 64.0), DVec3::new(64.0, 0.0, 96.0)),
         ])
         .unwrap();
     assert!(moved.is_valid());
@@ -276,11 +317,11 @@ fn several_vertices_move_together() {
         64.0 * 64.0 * 64.0 + 64.0 * 64.0 * 32.0 / 2.0
     ));
     assert!(matches!(
-        brush.moved_vertices(&[([1.0, 2.0, 3.0], [0.0; 3])]),
+        brush.moved_vertices(&[(DVec3::new(1.0, 2.0, 3.0), DVec3::splat(0.0))]),
         Err(BrushError::NoVertex(_))
     ));
     assert!(matches!(
-        brush.moved_vertices(&[([0.0, 0.0, 64.0], [32.0, 32.0, 32.0])]),
+        brush.moved_vertices(&[(DVec3::new(0.0, 0.0, 64.0), DVec3::new(32.0, 32.0, 32.0))]),
         Err(BrushError::VertexInside(_))
     ));
 }
@@ -289,44 +330,68 @@ fn several_vertices_move_together() {
 // or a point that would not be a vertex, is refused
 #[test]
 fn edges_and_faces_split() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
     let roof = brush
-        .split_edge([0.0, 0.0, 64.0], [64.0, 0.0, 64.0], [32.0, -16.0, 80.0])
+        .split_edge(
+            DVec3::new(0.0, 0.0, 64.0),
+            DVec3::new(64.0, 0.0, 64.0),
+            DVec3::new(32.0, -16.0, 80.0),
+        )
         .unwrap();
     assert!(roof.is_valid());
     assert_eq!(roof.vertices().len(), 9);
     assert!(matches!(
-        brush.split_edge([0.0, 0.0, 64.0], [64.0, 64.0, 64.0], [32.0, 32.0, 80.0]),
+        brush.split_edge(
+            DVec3::new(0.0, 0.0, 64.0),
+            DVec3::new(64.0, 64.0, 64.0),
+            DVec3::new(32.0, 32.0, 80.0)
+        ),
         Err(BrushError::NoVertex(_))
     ));
     assert!(matches!(
-        brush.split_edge([0.0, 0.0, 64.0], [64.0, 0.0, 64.0], [32.0, 8.0, 32.0]),
+        brush.split_edge(
+            DVec3::new(0.0, 0.0, 64.0),
+            DVec3::new(64.0, 0.0, 64.0),
+            DVec3::new(32.0, 8.0, 32.0)
+        ),
         Err(BrushError::VertexInside(_))
     ));
     let top = brush
         .faces
         .iter()
-        .position(|f| f.plane().unwrap().normal == [0.0, 0.0, 1.0])
+        .position(|f| f.plane().unwrap().normal == DVec3::new(0.0, 0.0, 1.0))
         .unwrap();
     assert_eq!(
         brush.face_out(BrushFace::new(top), 32.0),
-        Some([32.0, 32.0, 96.0])
+        Some(DVec3::new(32.0, 32.0, 96.0))
     );
     assert_eq!(brush.face_out(BrushFace::new(42), 32.0), None);
     let out = brush
-        .edge_out([0.0, 0.0, 64.0], [64.0, 0.0, 64.0], 2.0_f64.sqrt())
+        .edge_out(
+            DVec3::new(0.0, 0.0, 64.0),
+            DVec3::new(64.0, 0.0, 64.0),
+            2.0_f64.sqrt(),
+        )
         .unwrap();
     assert!(
-        out.iter()
+        out.get()
+            .into_iter()
             .zip([32.0, -1.0, 65.0])
             .all(|(a, b)| (a - b).abs() < 1e-9)
     );
     assert_eq!(
-        brush.edge_out([0.0, 0.0, 64.0], [64.0, 64.0, 64.0], 1.0),
+        brush.edge_out(
+            DVec3::new(0.0, 0.0, 64.0),
+            DVec3::new(64.0, 64.0, 64.0),
+            1.0
+        ),
         None
     );
     let pyramid = brush
-        .split_face(BrushFace::new(top), [32.0, 32.0, 96.0])
+        .split_face(BrushFace::new(top), DVec3::new(32.0, 32.0, 96.0))
         .unwrap();
     assert!(pyramid.is_valid());
     assert_eq!(pyramid.vertices().len(), 9);
@@ -335,11 +400,11 @@ fn edges_and_faces_split() {
         64.0 * 64.0 * 64.0 + 64.0 * 64.0 * 32.0 / 3.0
     ));
     assert!(matches!(
-        brush.split_face(BrushFace::new(top), [32.0, 32.0, 32.0]),
+        brush.split_face(BrushFace::new(top), DVec3::new(32.0, 32.0, 32.0)),
         Err(BrushError::VertexInside(_))
     ));
     assert!(matches!(
-        brush.split_face(BrushFace::new(42), [32.0, 32.0, 96.0]),
+        brush.split_face(BrushFace::new(42), DVec3::new(32.0, 32.0, 96.0)),
         Err(BrushError::Degenerate)
     ));
 }
@@ -348,8 +413,11 @@ fn edges_and_faces_split() {
 // its faces, the edge's ends gone; a bad distance, count or pair is refused
 #[test]
 fn edges_chamfer_into_bevels() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
-    let (a, b) = ([0.0, 0.0, 64.0], [64.0, 0.0, 64.0]);
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
+    let (a, b) = (DVec3::new(0.0, 0.0, 64.0), DVec3::new(64.0, 0.0, 64.0));
     let flat = brush.chamfered(a, b, 16.0, 1).unwrap();
     assert!(flat.is_valid());
     assert_eq!(flat.faces.len(), 7);
@@ -378,7 +446,7 @@ fn edges_chamfer_into_bevels() {
         Err(BrushError::Degenerate)
     ));
     assert!(matches!(
-        brush.chamfered(a, [64.0, 64.0, 64.0], 16.0, 1),
+        brush.chamfered(a, DVec3::new(64.0, 64.0, 64.0), 16.0, 1),
         Err(BrushError::NoVertex(_))
     ));
 }
@@ -401,7 +469,7 @@ fn sound(brush: &Brush) -> bool {
     brush.face_polygons().iter().all(Option::is_some)
         && corners.iter().enumerate().all(|(i, a)| {
             corners.iter().skip(i + 1).all(|b| {
-                let d = [0, 1, 2].map(|k| a[k] - b[k]);
+                let d = [0, 1, 2].map(|k| a.get()[k] - b.get()[k]);
                 (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() >= 8.0
             })
         })
@@ -419,11 +487,11 @@ fn arbitrary_brush() -> impl Strategy<Value = Brush> {
         ),
     )
         .prop_filter_map("a sound brush", |(corner, size, cuts)| {
-            let min = corner.map(|c| f64::from(c) * 8.0);
-            let max = [0, 1, 2].map(|i| min[i] + f64::from(size[i]) * 8.0);
-            let mut brush = Brush::cuboid(min, max, &valve()).ok()?;
+            let min = DVec3::from_array(corner.map(|c| f64::from(c) * 8.0));
+            let max = min + DVec3::from_array(size.map(|s| f64::from(s) * 8.0));
+            let mut brush = Brush::cuboid(DBounds::new(min, max), &valve()).ok()?;
             for points in cuts {
-                let points = points.map(|p| p.map(|c| f64::from(c) * 8.0));
+                let points = points.map(|p| DVec3::from_array(p.map(|c| f64::from(c) * 8.0)));
                 let Some(plane) = plane(points) else {
                     continue;
                 };
@@ -446,11 +514,11 @@ proptest! {
         factors in prop::array::uniform3(prop_oneof![0.25..4.0_f64, -4.0..-0.25_f64]),
         shear in -2.0..2.0_f64,
     ) {
-        let scale = Affine::scale([5.0, -3.0, 7.0], factors);
+        let scale = Affine::scale(DVec3::new(5.0, -3.0, 7.0), DVec3::from_array(factors));
         let scaled = brush.transformed(&scale, TextureLock::Locked).unwrap();
         prop_assert!(scaled.is_valid());
         prop_assert!(texture_fixed(&brush, &scaled, &scale));
-        let sheared_map = Affine::shear([0.0; 3], Axis::Y, Axis::X, shear).unwrap();
+        let sheared_map = Affine::shear(DVec3::splat(0.0), Axis::Y, Axis::X, shear).unwrap();
         let sheared = brush.transformed(&sheared_map, TextureLock::Locked).unwrap();
         prop_assert!(sheared.is_valid());
         prop_assert!(texture_fixed(&brush, &sheared, &sheared_map));
@@ -496,23 +564,29 @@ proptest! {
 // spec MAP-15.2: a scale maps every vertex by the map, the point it is about kept
 #[test]
 fn a_scale_maps_every_vertex() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
-    let map = Affine::scale([16.0, 8.0, 4.0], [2.0, 0.5, 3.0]);
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+        &standard(),
+    );
+    let map = Affine::scale(DVec3::new(16.0, 8.0, 4.0), DVec3::new(2.0, 0.5, 3.0));
     let scaled = brush.transformed(&map, TextureLock::Free).unwrap();
-    let mapped: Vec<[f64; 3]> = brush.vertices().iter().map(|&p| map.apply(p)).collect();
+    let mapped: Vec<DVec3> = brush.vertices().iter().map(|&p| map.apply(p)).collect();
     assert!(same_points(&scaled.vertices(), &mapped));
-    assert_eq!(map.apply([16.0, 8.0, 4.0]), [16.0, 8.0, 4.0]);
+    assert_eq!(
+        map.apply(DVec3::new(16.0, 8.0, 4.0)),
+        DVec3::new(16.0, 8.0, 4.0)
+    );
     assert!(same_points(
         &scaled.vertices(),
         &[
-            [-16.0, 4.0, -8.0],
-            [112.0, 4.0, -8.0],
-            [112.0, 20.0, -8.0],
-            [-16.0, 20.0, -8.0],
-            [-16.0, 4.0, 40.0],
-            [112.0, 4.0, 40.0],
-            [112.0, 20.0, 40.0],
-            [-16.0, 20.0, 40.0],
+            DVec3::new(-16.0, 4.0, -8.0),
+            DVec3::new(112.0, 4.0, -8.0),
+            DVec3::new(112.0, 20.0, -8.0),
+            DVec3::new(-16.0, 20.0, -8.0),
+            DVec3::new(-16.0, 4.0, 40.0),
+            DVec3::new(112.0, 4.0, 40.0),
+            DVec3::new(112.0, 20.0, 40.0),
+            DVec3::new(-16.0, 20.0, 40.0),
         ]
     ));
 }
@@ -529,8 +603,11 @@ fn a_standard_lock_fits_rotation_and_scale() {
             scale: [0.5, 2.0],
         },
     };
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &turned);
-    let map = Affine::scale([0.0; 3], [2.0, 2.0, 2.0]);
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &turned,
+    );
+    let map = Affine::scale(DVec3::splat(0.0), DVec3::new(2.0, 2.0, 2.0));
     let scaled = brush.transformed(&map, TextureLock::Locked).unwrap();
     assert!(texture_fixed(&brush, &scaled, &map));
     for face in &scaled.faces {
@@ -545,24 +622,27 @@ fn a_standard_lock_fits_rotation_and_scale() {
 // spec MAP-15.4: a path that does not start at the origin sweeps the brush from where it is
 #[test]
 fn a_sweep_starts_where_the_brush_is() {
-    let brush = cuboid([0.0, 0.0, 0.0], [16.0, 16.0, 16.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(16.0, 16.0, 16.0)),
+        &standard(),
+    );
     let swept = brush
         .swept(
-            &[[100.0, 50.0, 25.0], [164.0, 50.0, 25.0]],
+            &[DVec3::new(100.0, 50.0, 25.0), DVec3::new(164.0, 50.0, 25.0)],
             TextureLock::Locked,
         )
         .unwrap();
     assert!(same_points(
         &swept[0].vertices(),
         &[
-            [0.0, 0.0, 0.0],
-            [80.0, 0.0, 0.0],
-            [80.0, 16.0, 0.0],
-            [0.0, 16.0, 0.0],
-            [0.0, 0.0, 16.0],
-            [80.0, 0.0, 16.0],
-            [80.0, 16.0, 16.0],
-            [0.0, 16.0, 16.0],
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(80.0, 0.0, 0.0),
+            DVec3::new(80.0, 16.0, 0.0),
+            DVec3::new(0.0, 16.0, 0.0),
+            DVec3::new(0.0, 0.0, 16.0),
+            DVec3::new(80.0, 0.0, 16.0),
+            DVec3::new(80.0, 16.0, 16.0),
+            DVec3::new(0.0, 16.0, 16.0),
         ]
     ));
 }
@@ -571,22 +651,31 @@ fn a_sweep_starts_where_the_brush_is() {
 // from the origin; one as wide as a face, or wider than the narrower of the two, is refused
 #[test]
 fn chamfers_lie_on_their_arc() {
-    let brush = cuboid([100.0, 200.0, 300.0], [164.0, 232.0, 364.0], &standard());
-    let (a, b) = ([100.0, 200.0, 364.0], [164.0, 200.0, 364.0]);
+    let brush = cuboid(
+        DBounds::new(
+            DVec3::new(100.0, 200.0, 300.0),
+            DVec3::new(164.0, 232.0, 364.0),
+        ),
+        &standard(),
+    );
+    let (a, b) = (
+        DVec3::new(100.0, 200.0, 364.0),
+        DVec3::new(164.0, 200.0, 364.0),
+    );
     let flat = brush.chamfered(a, b, 16.0, 1).unwrap();
     assert!(same_points(
         &flat.vertices(),
         &[
-            [100.0, 200.0, 300.0],
-            [164.0, 200.0, 300.0],
-            [100.0, 232.0, 300.0],
-            [164.0, 232.0, 300.0],
-            [100.0, 232.0, 364.0],
-            [164.0, 232.0, 364.0],
-            [100.0, 200.0, 348.0],
-            [164.0, 200.0, 348.0],
-            [100.0, 216.0, 364.0],
-            [164.0, 216.0, 364.0],
+            DVec3::new(100.0, 200.0, 300.0),
+            DVec3::new(164.0, 200.0, 300.0),
+            DVec3::new(100.0, 232.0, 300.0),
+            DVec3::new(164.0, 232.0, 300.0),
+            DVec3::new(100.0, 232.0, 364.0),
+            DVec3::new(164.0, 232.0, 364.0),
+            DVec3::new(100.0, 200.0, 348.0),
+            DVec3::new(164.0, 200.0, 348.0),
+            DVec3::new(100.0, 216.0, 364.0),
+            DVec3::new(164.0, 216.0, 364.0),
         ]
     ));
     let round = brush.chamfered(a, b, 16.0, 2).unwrap();
@@ -597,14 +686,17 @@ fn chamfers_lie_on_their_arc() {
             round
                 .vertices()
                 .iter()
-                .any(|v| (0..3).all(|k| (v[k] - middle[k]).abs() < 1e-3)),
+                .any(|v| (0..3).all(|k| (v.get()[k] - middle[k]).abs() < 1e-3)),
             "the arc's middle at {middle:?}"
         );
     }
     assert!(brush.chamfered(a, b, 31.0, 1).is_ok());
     // Wider than the edge's front face but not its top: the cut alone would succeed.
-    let low = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 32.0], &standard());
-    let edge = ([0.0, 0.0, 32.0], [64.0, 0.0, 32.0]);
+    let low = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 32.0)),
+        &standard(),
+    );
+    let edge = (DVec3::new(0.0, 0.0, 32.0), DVec3::new(64.0, 0.0, 32.0));
     assert!(low.chamfered(edge.0, edge.1, 24.0, 1).is_ok());
     assert!(matches!(
         low.chamfered(edge.0, edge.1, 40.0, 1),
@@ -622,19 +714,25 @@ fn chamfers_lie_on_their_arc() {
 // its brushes, is refused
 #[test]
 fn an_intersection_that_reaches_out_is_refused() {
-    let a = cuboid([0.0, -40.0, 48.0], [48.0, 8.0, 136.0], &valve());
-    let box_b = cuboid([0.0, -40.0, 100.0], [48.0, -8.0, 160.0], &valve());
+    let a = cuboid(
+        DBounds::new(DVec3::new(0.0, -40.0, 48.0), DVec3::new(48.0, 8.0, 136.0)),
+        &valve(),
+    );
+    let box_b = cuboid(
+        DBounds::new(DVec3::new(0.0, -40.0, 100.0), DVec3::new(48.0, -8.0, 160.0)),
+        &valve(),
+    );
     let slant = plane([
-        [0.0, -40.0, 145.069_307],
-        [48.0, -40.0, 136.013_202],
-        [0.0, -8.0, 117.311_331],
+        DVec3::new(0.0, -40.0, 145.069_307),
+        DVec3::new(48.0, -40.0, 136.013_202),
+        DVec3::new(0.0, -8.0, 117.311_331),
     ])
     .unwrap();
     let (back, front) = box_b.split(slant, &valve()).unwrap();
     let b = [back, front]
         .into_iter()
         .flatten()
-        .find(|part| part.vertices().iter().any(|v| v[2] == 160.0))
+        .find(|part| part.vertices().iter().any(|v| v.z() == 160.0))
         .unwrap();
     assert!(matches!(a.intersected(&[&b]), Err(BrushError::Degenerate)));
 }
@@ -643,14 +741,17 @@ fn an_intersection_that_reaches_out_is_refused() {
 // sheared on it: the faces it tilts across the projection, and those it moves within their plane
 #[test]
 fn a_shear_keeps_standard_textures_it_does_not_shear() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
-    let map = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.75).unwrap();
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 32.0, 16.0)),
+        &standard(),
+    );
+    let map = Affine::shear(DVec3::splat(0.0), Axis::X, Axis::Z, 0.75).unwrap();
     let sheared = brush.transformed(&map, TextureLock::Locked).unwrap();
     let polygons = brush.face_polygons();
     let mut exact = 0;
     for (i, (old, new)) in brush.faces.iter().zip(&sheared.faces).enumerate() {
         let normal = old.plane().unwrap().normal;
-        if normal[1] != 0.0 {
+        if normal.y() != 0.0 {
             continue;
         }
         for &p in polygons[i].as_ref().unwrap() {
@@ -678,9 +779,9 @@ fn rotations_near_whole_are_whole() {
 }
 
 /// The box from `min` to `max` made of its six faces' planes, not as a hull.
-fn planed(min: [f64; 3], max: [f64; 3]) -> Brush {
-    let [x0, y0, z0] = min;
-    let [x1, y1, z1] = max;
+fn planed(min: DVec3, max: DVec3) -> Brush {
+    let [x0, y0, z0] = min.get();
+    let [x1, y1, z1] = max.get();
     let mut brush = Brush::new();
     for points in [
         [[x0, 0.0, 0.0], [x0, 1.0, 0.0], [x0, 0.0, 1.0]],
@@ -690,9 +791,9 @@ fn planed(min: [f64; 3], max: [f64; 3]) -> Brush {
         [[0.0, 0.0, z0], [1.0, 0.0, z0], [0.0, 1.0, z0]],
         [[0.0, 0.0, z1], [0.0, 1.0, z1], [1.0, 0.0, z1]],
     ] {
-        brush
-            .faces
-            .push(crate::Face::new(points, b"rock", standard().texdef).unwrap());
+        brush.faces.push(
+            crate::Face::new(points.map(DVec3::from_array), b"rock", standard().texdef).unwrap(),
+        );
     }
     brush
 }
@@ -701,9 +802,12 @@ fn planed(min: [f64; 3], max: [f64; 3]) -> Brush {
 // an extrusion of less than 0.01 is refused, and one of 0.01 is not
 #[test]
 fn volume_and_no_extrusion() {
-    assert!(!planed([0.0, 0.0, -0.01], [64.0, 64.0, 0.0]).has_volume());
-    assert!(planed([0.0, 0.0, -0.02], [64.0, 64.0, 0.0]).has_volume());
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
+    assert!(!planed(DVec3::new(0.0, 0.0, -0.01), DVec3::new(64.0, 64.0, 0.0)).has_volume());
+    assert!(planed(DVec3::new(0.0, 0.0, -0.02), DVec3::new(64.0, 64.0, 0.0)).has_volume());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
     for by in [0.0, 0.009] {
         assert!(matches!(
             brush.extruded(BrushFace::new(0), by, TextureLock::Locked),
@@ -719,12 +823,18 @@ fn volume_and_no_extrusion() {
 
 /// The rotation by 50 degrees about the unit axis along (1, 2, 3), as an [`Affine`].
 fn turned() -> Affine {
-    let axis = normalize([1.0, 2.0, 3.0]);
+    let axis = DVec3::new(1.0, 2.0, 3.0).normalize().0;
     let turn = Turn::about(axis, 50.0_f64.to_radians());
-    let columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|e| turn.of(e));
+    let columns = [
+        DVec3::new(1.0, 0.0, 0.0),
+        DVec3::new(0.0, 1.0, 0.0),
+        DVec3::new(0.0, 0.0, 1.0),
+    ]
+    .map(|e| turn.of(e));
     Affine {
-        linear: [0, 1, 2].map(|row| [0, 1, 2].map(|column| columns[column][row])),
-        offset: [10.0, -20.0, 30.0],
+        linear: [0, 1, 2]
+            .map(|row| DVec3::from_array([0, 1, 2].map(|column| columns[column].get()[row]))),
+        offset: DVec3::new(10.0, -20.0, 30.0),
     }
 }
 
@@ -733,25 +843,40 @@ fn turned() -> Affine {
 #[test]
 fn chamfers_turn_with_the_brush() {
     let map = turned();
-    let brush = cuboid([100.0, 200.0, 300.0], [164.0, 232.0, 364.0], &standard());
+    let brush = cuboid(
+        DBounds::new(
+            DVec3::new(100.0, 200.0, 300.0),
+            DVec3::new(164.0, 232.0, 364.0),
+        ),
+        &standard(),
+    );
     let turned_brush = brush.transformed(&map, TextureLock::Free).unwrap();
-    let (a, b) = ([100.0, 200.0, 364.0], [164.0, 200.0, 364.0]);
+    let (a, b) = (
+        DVec3::new(100.0, 200.0, 364.0),
+        DVec3::new(164.0, 200.0, 364.0),
+    );
     for (ends, faces) in [((a, b), 1), ((a, b), 3), ((b, a), 2)] {
         let plain = brush.chamfered(ends.0, ends.1, 12.0, faces).unwrap();
         let turned_ends = (map.apply(ends.0), map.apply(ends.1));
         let chamfered = turned_brush
             .chamfered(turned_ends.0, turned_ends.1, 12.0, faces)
             .unwrap();
-        let expected: Vec<[f64; 3]> = plain.vertices().iter().map(|&v| map.apply(v)).collect();
+        let expected: Vec<DVec3> = plain.vertices().iter().map(|&v| map.apply(v)).collect();
         assert!(
             same_points(&chamfered.vertices(), &expected),
             "{faces} faces"
         );
     }
-    let low = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 32.0], &standard())
-        .transformed(&map, TextureLock::Free)
-        .unwrap();
-    let edge = (map.apply([0.0, 0.0, 32.0]), map.apply([64.0, 0.0, 32.0]));
+    let low = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 32.0)),
+        &standard(),
+    )
+    .transformed(&map, TextureLock::Free)
+    .unwrap();
+    let edge = (
+        map.apply(DVec3::new(0.0, 0.0, 32.0)),
+        map.apply(DVec3::new(64.0, 0.0, 32.0)),
+    );
     assert!(low.chamfered(edge.0, edge.1, 24.0, 1).is_ok());
     assert!(matches!(
         low.chamfered(edge.0, edge.1, 40.0, 1),
@@ -767,22 +892,33 @@ fn chamfers_turn_with_the_brush() {
 // as one
 #[test]
 fn vertices_move_through_each_others_places() {
-    let brush = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
+    let brush = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
     let moved = brush
         .moved_vertices(&[
-            ([0.0, 64.0, 64.0], [64.0, 64.0, 64.0]),
-            ([64.0, 64.0, 64.0], [128.0, 64.0, 64.0]),
+            (DVec3::new(0.0, 64.0, 64.0), DVec3::new(64.0, 64.0, 64.0)),
+            (DVec3::new(64.0, 64.0, 64.0), DVec3::new(128.0, 64.0, 64.0)),
         ])
         .unwrap();
-    assert!(moved.vertices().contains(&[128.0, 64.0, 64.0]));
-    assert!(moved.vertices().contains(&[64.0, 64.0, 64.0]));
-    assert!(!moved.vertices().contains(&[0.0, 64.0, 64.0]));
+    assert!(moved.vertices().contains(&DVec3::new(128.0, 64.0, 64.0)));
+    assert!(moved.vertices().contains(&DVec3::new(64.0, 64.0, 64.0)));
+    assert!(!moved.vertices().contains(&DVec3::new(0.0, 64.0, 64.0)));
 }
 
 /// The part of a box above a plane slanting down along x, the slant its underside.
 fn wedge() -> Brush {
-    let block = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 64.0], &standard());
-    let slant = plane([[0.0, 0.0, 48.0], [64.0, 0.0, 16.0], [0.0, 64.0, 48.0]]).unwrap();
+    let block = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 64.0)),
+        &standard(),
+    );
+    let slant = plane([
+        DVec3::new(0.0, 0.0, 48.0),
+        DVec3::new(64.0, 0.0, 16.0),
+        DVec3::new(0.0, 64.0, 48.0),
+    ])
+    .unwrap();
     block.split(slant, &standard()).unwrap().0.unwrap()
 }
 
@@ -793,10 +929,10 @@ fn a_slanted_standard_face_keeps_its_texture() {
     let wedge = wedge();
     let polygons = wedge.face_polygons();
     for map in [
-        Affine::translation([5.0, 7.0, 11.0]),
-        Affine::scale([3.0, 4.0, 5.0], [2.0, 2.0, 2.0]),
-        Affine::shear([0.0; 3], Axis::Z, Axis::X, 0.5).unwrap(),
-        Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.5).unwrap(),
+        Affine::translation(DVec3::new(5.0, 7.0, 11.0)),
+        Affine::scale(DVec3::new(3.0, 4.0, 5.0), DVec3::new(2.0, 2.0, 2.0)),
+        Affine::shear(DVec3::splat(0.0), Axis::Z, Axis::X, 0.5).unwrap(),
+        Affine::shear(DVec3::splat(0.0), Axis::X, Axis::Z, 0.5).unwrap(),
     ] {
         let out = wedge.transformed(&map, TextureLock::Locked).unwrap();
         let slanted = wedge
@@ -804,7 +940,7 @@ fn a_slanted_standard_face_keeps_its_texture() {
             .iter()
             .position(|f| {
                 let n = f.plane().unwrap().normal;
-                n[0] != 0.0 && n[2] != 0.0
+                n.x() != 0.0 && n.z() != 0.0
             })
             .unwrap();
         for &p in polygons[slanted].as_ref().unwrap() {
@@ -824,26 +960,31 @@ fn a_slanted_standard_face_keeps_its_texture() {
 #[test]
 fn a_round_chamfer_follows_its_radius() {
     let wedge = wedge();
-    let (a, b) = ([0.0, 0.0, 48.0], [0.0, 64.0, 48.0]);
+    let (a, b) = (DVec3::new(0.0, 0.0, 48.0), DVec3::new(0.0, 64.0, 48.0));
     let distance = 8.0;
     let round = wedge.chamfered(a, b, distance, 2).unwrap();
     // Into the edge's two faces: up the face at x = 0, and down the slant.
-    let w1 = [0.0, 0.0, 1.0];
-    let w2 = normalize([64.0, 0.0, -32.0]);
-    let half = (w1[0] * w2[0] + w1[1] * w2[1] + w1[2] * w2[2]).acos() / 2.0;
-    let towards = normalize([w1[0] + w2[0], 0.0, w1[2] + w2[2]]);
+    let w1 = DVec3::new(0.0, 0.0, 1.0);
+    let w2 = DVec3::new(64.0, 0.0, -32.0).normalize().0;
+    let half = (w1.x() * w2.x() + w1.y() * w2.y() + w1.z() * w2.z()).acos() / 2.0;
+    let towards = DVec3::new(w1.x() + w2.x(), 0.0, w1.z() + w2.z())
+        .normalize()
+        .0;
     let out = distance / half.cos() - distance * half.tan();
-    let middle = [towards[0] * out, 0.0, 48.0 + towards[2] * out];
+    let middle = [towards.x() * out, 0.0, 48.0 + towards.z() * out];
     assert!(
         round
             .vertices()
             .iter()
-            .any(|v| (0..3).all(|k| (v[k] - middle[k]).abs() < 1e-3)),
+            .any(|v| (0..3).all(|k| (v.get()[k] - middle[k]).abs() < 1e-3)),
         "{middle:?} in {:?}",
         round.vertices()
     );
-    let low = cuboid([0.0, 0.0, 0.0], [64.0, 64.0, 32.0], &standard());
-    let edge = ([0.0, 0.0, 32.0], [64.0, 0.0, 32.0]);
+    let low = cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(64.0, 64.0, 32.0)),
+        &standard(),
+    );
+    let edge = (DVec3::new(0.0, 0.0, 32.0), DVec3::new(64.0, 0.0, 32.0));
     assert!(matches!(
         low.chamfered(edge.0, edge.1, 31.995, 1),
         Err(BrushError::Degenerate)

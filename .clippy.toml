@@ -79,4 +79,4 @@ allowed-idents-below-min-chars = ["x", "y", "z", "i", "j", "k", "n", "s", "e"]
 
 # `arithmetic_side_effects` skips `f32` and `f64`, whose operations cannot overflow or panic.
 # `qs_units::Vec3` is three `f32`s, and its operators are float operations, so it is skipped too.
-arithmetic-side-effects-allowed = ["qs_units::Vec3"]
+arithmetic-side-effects-allowed = ["qs_units::Vec3", "qs_units::DVec3"]

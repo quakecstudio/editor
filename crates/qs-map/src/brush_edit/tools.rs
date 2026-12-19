@@ -6,12 +6,12 @@
 //! vertex, and an edge chamfered into one or more bevel faces. Each gives only valid brushes,
 //! and each keeps every face's texture fixed in the world under texture lock.
 
-use qs_units::Axis;
+use qs_units::{Axis, DVec3};
 
 use super::{BrushError, Surface, TextureLock, round, same_point};
 use crate::geometry::{
-    MAP_ON_EPSILON, MIN_CORNERS, ON_PLANE, Plane, Turn, centroid, cross, dot, normalize,
-    plane as plane_of, polygons_on, texvecs,
+    MAP_ON_EPSILON, MIN_CORNERS, ON_PLANE, Plane, Turn, centroid, plane as plane_of, polygons_on,
+    texvecs,
 };
 use crate::uv::tidied;
 use crate::{Brush, Face, TexDef};
@@ -27,9 +27,13 @@ const FLAT: f64 = 1e-12;
 /// The smallest length a texture axis keeps before it has none.
 const NO_LENGTH: f64 = 1e-12;
 /// The origin.
-const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
+const ORIGIN: DVec3 = DVec3::ZERO;
 /// The linear map that changes nothing.
-const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+const IDENTITY: [DVec3; 3] = [
+    DVec3::new(1.0, 0.0, 0.0),
+    DVec3::new(0.0, 1.0, 0.0),
+    DVec3::new(0.0, 0.0, 1.0),
+];
 /// The most bevel faces a chamfer makes (MAP-15.9).
 pub const MAP_MAX_CHAMFER_FACES: u32 = 16;
 
@@ -64,31 +68,31 @@ const THREE_RIGHT_ANGLES: f64 = 3.0;
 /// An affine map of the world, `p' = linear * p + offset`, `linear` given by rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Affine {
-    linear: [[f64; 3]; 3],
-    offset: [f64; 3],
+    linear: [DVec3; 3],
+    offset: DVec3,
 }
 
 impl Affine {
     /// The scale by `factors` along x, y and z about `about` (MAP-15.2).
     #[must_use]
-    pub fn scale(about: [f64; 3], factors: [f64; 3]) -> Self {
-        let [fx, fy, fz] = factors;
-        Self::about(about, [[fx, 0.0, 0.0], [0.0, fy, 0.0], [0.0, 0.0, fz]])
+    pub fn scale(about: DVec3, factors: DVec3) -> Self {
+        let [fx, fy, fz] = factors.get();
+        Self::about(
+            about,
+            [[fx, 0.0, 0.0], [0.0, fy, 0.0], [0.0, 0.0, fz]].map(DVec3::from_array),
+        )
     }
 
     /// The shear that moves each point along `along` by `factor` times its distance from
     /// `about` along `by`, the two axes different (MAP-15.2); none when they are one.
     #[must_use]
-    pub fn shear(about: [f64; 3], along: Axis, by: Axis, factor: f64) -> Option<Self> {
+    pub fn shear(about: DVec3, along: Axis, by: Axis, factor: f64) -> Option<Self> {
         if along == by {
             return None;
         }
         let mut linear = IDENTITY;
-        if let Some(cell) = linear
-            .get_mut(along.index())
-            .and_then(|row| row.get_mut(by.index()))
-        {
-            *cell = factor;
+        if let Some(row) = linear.get_mut(along.index()) {
+            row[by] = factor;
         }
         Some(Self::about(about, linear))
     }
@@ -97,7 +101,7 @@ impl Affine {
     /// from above, as an entity's yaw turns (P7-08). A right angle's sine and cosine are taken
     /// as exactly 0 and 1, so a brush on the grid turned a right angle stays on it.
     #[must_use]
-    pub fn turn(about: [f64; 3], degrees: f64) -> Self {
+    pub fn turn(about: DVec3, degrees: f64) -> Self {
         let quarters = degrees / QUARTER;
         #[expect(
             clippy::float_cmp,
@@ -118,12 +122,15 @@ impl Affine {
         } else {
             degrees.to_radians().sin_cos()
         };
-        Self::about(about, [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
+        Self::about(
+            about,
+            [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]].map(DVec3::from_array),
+        )
     }
 
     /// The move by `by`.
     #[must_use]
-    pub const fn translation(by: [f64; 3]) -> Self {
+    pub const fn translation(by: DVec3) -> Self {
         Self {
             linear: IDENTITY,
             offset: by,
@@ -131,7 +138,7 @@ impl Affine {
     }
 
     /// The linear map `linear` with `about` kept where it is.
-    fn about(about: [f64; 3], linear: [[f64; 3]; 3]) -> Self {
+    fn about(about: DVec3, linear: [DVec3; 3]) -> Self {
         let moved = Self {
             linear,
             offset: ORIGIN,
@@ -139,37 +146,34 @@ impl Affine {
         .apply(about);
         Self {
             linear,
-            offset: [0, 1, 2].map(|i| {
-                about.get(i).copied().unwrap_or_default()
-                    - moved.get(i).copied().unwrap_or_default()
-            }),
+            offset: about - moved,
         }
     }
 
     /// `point` mapped.
     #[must_use]
-    pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
+    pub fn apply(&self, point: DVec3) -> DVec3 {
         let [a, b, c] = self.linear;
-        let [ox, oy, oz] = self.offset;
-        [dot(a, point) + ox, dot(b, point) + oy, dot(c, point) + oz]
+        let [ox, oy, oz] = self.offset.get();
+        DVec3::new(a.dot(point) + ox, b.dot(point) + oy, c.dot(point) + oz)
     }
 
     /// The linear part's determinant.
     fn determinant(&self) -> f64 {
         let [a, b, c] = self.linear;
-        dot(a, cross(b, c))
+        a.dot(b.cross(c))
     }
 
     /// The inverse of the linear part, transposed: what a direction a texture is projected
     /// along becomes so that each point keeps its texel; none for a map that flattens.
-    fn inverse_transpose(&self) -> Option<[[f64; 3]; 3]> {
+    fn inverse_transpose(&self) -> Option<[DVec3; 3]> {
         let det = self.determinant();
         if det.abs() <= FLAT {
             return None;
         }
         let [a, b, c] = self.linear;
         // The cofactors, rows of the inverse transposed.
-        Some([cross(b, c), cross(c, a), cross(a, b)].map(|row| row.map(|v| v / det)))
+        Some([b.cross(c), c.cross(a), a.cross(b)].map(|row| row / det))
     }
 }
 
@@ -177,7 +181,7 @@ impl Affine {
 /// shift[i]` (MAP-4.2 to MAP-4.4, MAP-5.3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WorldTexture {
-    axes: [[f64; 3]; 2],
+    axes: [DVec3; 2],
     shift: [f64; 2],
 }
 
@@ -186,7 +190,7 @@ impl WorldTexture {
     fn of(face: &Face) -> Option<Self> {
         let [[sx, sy, sz, ss], [tx, ty, tz, ts]] = face.texvecs()?;
         Some(Self {
-            axes: [[sx, sy, sz], [tx, ty, tz]],
+            axes: [DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)],
             shift: [ss, ts],
         })
     }
@@ -194,17 +198,19 @@ impl WorldTexture {
     /// The texture that gives each point `map` moves the texel its point had (MAP-15.1).
     fn mapped(self, map: &Affine) -> Option<Self> {
         let [r0, r1, r2] = map.inverse_transpose()?;
-        let axes = self.axes.map(|v| [dot(r0, v), dot(r1, v), dot(r2, v)]);
+        let axes = self
+            .axes
+            .map(|v| DVec3::new(r0.dot(v), r1.dot(v), r2.dot(v)));
         let shift = [0, 1].map(|i| {
             let axis = axes.get(i).copied().unwrap_or_default();
-            self.shift.get(i).copied().unwrap_or_default() - dot(axis, map.offset)
+            self.shift.get(i).copied().unwrap_or_default() - axis.dot(map.offset)
         });
         Some(Self { axes, shift })
     }
 
     /// The texel of `point` along axis `i`.
-    fn texel(&self, i: usize, point: [f64; 3]) -> f64 {
-        dot(self.axes.get(i).copied().unwrap_or_default(), point)
+    fn texel(&self, i: usize, point: DVec3) -> f64 {
+        self.axes.get(i).copied().unwrap_or_default().dot(point)
             + self.shift.get(i).copied().unwrap_or_default()
     }
 
@@ -216,8 +222,8 @@ impl WorldTexture {
             TexDef::Valve { rotate, .. } => {
                 // A face's axes have length: MAP-5.4 refuses a scale of 0.
                 let [s, t] = self.axes.map(|axis| {
-                    let length = dot(axis, axis).sqrt();
-                    (axis.map(|c| c / length), 1.0 / length)
+                    let length = axis.length();
+                    ((axis / length).get(), 1.0 / length)
                 });
                 let ([sx, sy, sz], s_scale) = s;
                 let ([tx, ty, tz], t_scale) = t;
@@ -237,26 +243,24 @@ impl WorldTexture {
         let n = plane.normal;
         let base = |rotate: f64| {
             let [[sx, sy, sz, _], [tx, ty, tz, _]] = texvecs(n, [0.0; 2], rotate, [1.0; 2]);
-            [[sx, sy, sz], [tx, ty, tz]]
+            [DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)]
         };
         let [s0, _] = base(0.0);
         let [s90, _] = base(QUARTER);
         // The axis the face is projected along: neither base axis has a part along it, and
         // the face's normal has, the base axes being those of the axis nearest it (MAP-4.2).
-        let projection = normalize(cross(s0, s90));
-        let flat = |axis: [f64; 3]| {
-            let k = dot(axis, projection) / dot(n, projection);
-            [0, 1, 2].map(|i| {
-                axis.get(i).copied().unwrap_or_default() - k * n.get(i).copied().unwrap_or_default()
-            })
+        let (projection, _) = s0.cross(s90).normalize();
+        let flat = |axis: DVec3| {
+            let k = axis.dot(projection) / n.dot(projection);
+            axis - n * k
         };
         let [s_axis, t_axis] = self.axes.map(flat);
-        let (along, across) = (dot(s_axis, s0), dot(s_axis, s90));
+        let (along, across) = (s_axis.dot(s0), s_axis.dot(s90));
         let length = along.hypot(across);
         let rotate =
             tidied(across.atan2(along).to_degrees(), WHOLE_DEGREES).rem_euclid(TURN_DEGREES);
         let [_, t_turned] = base(rotate);
-        let t_length = dot(t_axis, t_turned);
+        let t_length = t_axis.dot(t_turned);
         let scale = [
             if length <= NO_LENGTH {
                 1.0
@@ -270,10 +274,10 @@ impl WorldTexture {
             },
         ];
         let [[sx, sy, sz, _], [tx, ty, tz, _]] = texvecs(n, [0.0; 2], rotate, scale);
-        let point = n.map(|c| c * plane.dist);
+        let point = n * plane.dist;
         let shift = [
-            self.texel(0, point) - dot(point, [sx, sy, sz]),
-            self.texel(1, point) - dot(point, [tx, ty, tz]),
+            self.texel(0, point) - point.dot(DVec3::new(sx, sy, sz)),
+            self.texel(1, point) - point.dot(DVec3::new(tx, ty, tz)),
         ];
         TexDef::Standard {
             shift,
@@ -382,7 +386,7 @@ impl Brush {
     }
 
     /// The face `face`'s polygon and its outward plane.
-    fn face_and_plane(&self, face: BrushFace) -> Result<(Vec<[f64; 3]>, Plane<f64>), BrushError> {
+    fn face_and_plane(&self, face: BrushFace) -> Result<(Vec<DVec3>, Plane<f64>), BrushError> {
         let polygon = self
             .face_polygons()
             .into_iter()
@@ -406,11 +410,8 @@ impl Brush {
     /// [`BrushError::Degenerate`] for no such face or a move of nothing.
     pub fn stamped(&self, face: BrushFace, by: f64, surface: &Surface) -> Result<Self, BrushError> {
         let (polygon, plane) = self.face_and_plane(face)?;
-        let [nx, ny, nz] = plane.normal;
-        let moved = polygon
-            .iter()
-            .map(|&[x, y, z]| [x + nx * by, y + ny * by, z + nz * by]);
-        let points: Vec<[f64; 3]> = polygon.iter().copied().chain(moved).collect();
+        let moved = polygon.iter().map(|&corner| corner + plane.normal * by);
+        let points: Vec<DVec3> = polygon.iter().copied().chain(moved).collect();
         Self::hull(&points, &[self], surface)
     }
 
@@ -454,10 +455,9 @@ impl Brush {
     /// As [`Brush::moved_vertices`].
     pub fn face_moved(&self, face: BrushFace, by: f64) -> Result<Self, BrushError> {
         let (polygon, plane) = self.face_and_plane(face)?;
-        let [nx, ny, nz] = plane.normal;
-        let moves: Vec<([f64; 3], [f64; 3])> = polygon
+        let moves: Vec<(DVec3, DVec3)> = polygon
             .iter()
-            .map(|&[x, y, z]| ([x, y, z], [x + nx * by, y + ny * by, z + nz * by]))
+            .map(|&corner| (corner, corner + plane.normal * by))
             .collect();
         self.moved_vertices(&moves)
     }
@@ -497,12 +497,12 @@ impl Brush {
     ///
     /// [`BrushError::Degenerate`] for a path of fewer than two points or a step of no length,
     /// and [`BrushError::Map`] when a face cannot be written.
-    pub fn swept(&self, path: &[[f64; 3]], lock: TextureLock) -> Result<Vec<Self>, BrushError> {
+    pub fn swept(&self, path: &[DVec3], lock: TextureLock) -> Result<Vec<Self>, BrushError> {
         let (&first, rest) = path.split_first().ok_or(BrushError::Degenerate)?;
         if rest.is_empty() {
             return Err(BrushError::Degenerate);
         }
-        let offset = |p: [f64; 3]| [p[0] - first[0], p[1] - first[1], p[2] - first[2]];
+        let offset = |p: DVec3| p - first;
         let surface = self
             .faces
             .first()
@@ -587,7 +587,7 @@ impl Brush {
     /// [`BrushError::NoVertex`] for a `from` that is no vertex, [`BrushError::VertexInside`]
     /// for a `to` that would not be a vertex, [`BrushError::CornerLost`] for another vertex
     /// that would not, and [`BrushError::Degenerate`] when the result has no volume.
-    pub fn moved_vertices(&self, moves: &[([f64; 3], [f64; 3])]) -> Result<Self, BrushError> {
+    pub fn moved_vertices(&self, moves: &[(DVec3, DVec3)]) -> Result<Self, BrushError> {
         let mut points = self.vertices();
         // Each vertex moves once, matched where it was before any move.
         let before = points.clone();
@@ -603,7 +603,7 @@ impl Brush {
             }
             moved.push(index);
         }
-        let placed: Vec<[f64; 3]> = moved
+        let placed: Vec<DVec3> = moved
             .iter()
             .filter_map(|&i| points.get(i).copied())
             .collect();
@@ -613,7 +613,7 @@ impl Brush {
     /// The hull of `points` painted as this brush, refusing one that loses a point of
     /// `points`, with [`BrushError::VertexInside`] for one of `new` and
     /// [`BrushError::CornerLost`] for another.
-    fn hull_keeping(&self, points: &[[f64; 3]], new: &[[f64; 3]]) -> Result<Self, BrushError> {
+    fn hull_keeping(&self, points: &[DVec3], new: &[DVec3]) -> Result<Self, BrushError> {
         let surface = self
             .faces
             .first()
@@ -621,7 +621,7 @@ impl Brush {
             .ok_or(BrushError::Degenerate)?;
         let brush = Self::hull(points, &[self], &surface)?;
         let corners = brush.vertices();
-        let kept = |point: [f64; 3]| corners.iter().any(|&v| same_point(v, point));
+        let kept = |point: DVec3| corners.iter().any(|&v| same_point(v, point));
         if let Some(&lost) = new.iter().find(|&&p| !kept(p)) {
             return Err(BrushError::VertexInside(lost));
         }
@@ -632,13 +632,13 @@ impl Brush {
     }
 
     /// The faces whose polygons hold both `a` and `b`: the two of an edge.
-    fn faces_of_edge(&self, a: [f64; 3], b: [f64; 3]) -> Vec<(usize, Vec<[f64; 3]>)> {
+    fn faces_of_edge(&self, a: DVec3, b: DVec3) -> Vec<(usize, Vec<DVec3>)> {
         self.face_polygons()
             .into_iter()
             .enumerate()
             .filter_map(|(i, polygon)| polygon.map(|polygon| (i, polygon)))
             .filter(|(_, polygon)| {
-                let holds = |p: [f64; 3]| polygon.iter().any(|&q| same_point(q, p));
+                let holds = |p: DVec3| polygon.iter().any(|&q| same_point(q, p));
                 holds(a) && holds(b)
             })
             .collect()
@@ -647,38 +647,27 @@ impl Brush {
     /// The point `by` out from the middle of face `face`'s polygon along its normal: where
     /// [`Brush::split_face`] raises a face to (MAP-15.8); none for no such face.
     #[must_use]
-    pub fn face_out(&self, face: BrushFace, by: f64) -> Option<[f64; 3]> {
+    pub fn face_out(&self, face: BrushFace, by: f64) -> Option<DVec3> {
         let normal = self.faces.get(face.get())?.plane()?.normal;
         let polygon = self.face_polygons().into_iter().nth(face.get())??;
-        let middle = centroid(&polygon);
-        Some([0, 1, 2].map(|i| {
-            middle.get(i).copied().unwrap_or_default()
-                + normal.get(i).copied().unwrap_or_default() * by
-        }))
+        Some(centroid(&polygon) + normal * by)
     }
 
     /// The point `by` out from the middle of the edge from `a` to `b`, along the mean of its
     /// two faces' normals: where [`Brush::split_edge`] raises an edge to (MAP-15.8); none when
     /// the pair is no edge.
     #[must_use]
-    pub fn edge_out(&self, a: [f64; 3], b: [f64; 3], by: f64) -> Option<[f64; 3]> {
+    pub fn edge_out(&self, a: DVec3, b: DVec3, by: f64) -> Option<DVec3> {
         let sides = self.faces_of_edge(a, b);
         if sides.len() != 2 {
             return None;
         }
         let mut out = ORIGIN;
         for (i, _) in &sides {
-            let normal = self.faces.get(*i)?.plane()?.normal;
-            for (o, n) in out.iter_mut().zip(normal) {
-                *o += n;
-            }
+            out += self.faces.get(*i)?.plane()?.normal;
         }
-        let out = normalize(out);
-        let middle = centroid(&[a, b]);
-        Some([0, 1, 2].map(|i| {
-            middle.get(i).copied().unwrap_or_default()
-                + out.get(i).copied().unwrap_or_default() * by
-        }))
+        let (out, _) = out.normalize();
+        Some(centroid(&[a, b]) + out * by)
     }
 
     /// The brush with its edge from `a` to `b` split by a new vertex at `to` (MAP-15.8).
@@ -687,7 +676,7 @@ impl Brush {
     ///
     /// [`BrushError::NoVertex`] when `a` and `b` are no edge, [`BrushError::VertexInside`] when
     /// `to` would not be a vertex, [`BrushError::CornerLost`] when another vertex would not.
-    pub fn split_edge(&self, a: [f64; 3], b: [f64; 3], to: [f64; 3]) -> Result<Self, BrushError> {
+    pub fn split_edge(&self, a: DVec3, b: DVec3, to: DVec3) -> Result<Self, BrushError> {
         if same_point(a, b) || self.faces_of_edge(a, b).len() < 2 {
             return Err(BrushError::NoVertex(b));
         }
@@ -704,7 +693,7 @@ impl Brush {
     /// [`BrushError::Degenerate`] for no such face, [`BrushError::VertexInside`] when `to` is
     /// not in front of it or would not be a vertex, [`BrushError::CornerLost`] when another
     /// vertex would not.
-    pub fn split_face(&self, face: BrushFace, to: [f64; 3]) -> Result<Self, BrushError> {
+    pub fn split_face(&self, face: BrushFace, to: DVec3) -> Result<Self, BrushError> {
         let plane = self
             .faces
             .get(face.get())
@@ -731,8 +720,8 @@ impl Brush {
     /// [`BrushError::Map`] when a face cannot be written.
     pub fn chamfered(
         &self,
-        a: [f64; 3],
-        b: [f64; 3],
+        a: DVec3,
+        b: DVec3,
         distance: f64,
         faces: u32,
     ) -> Result<Self, BrushError> {
@@ -750,7 +739,7 @@ impl Brush {
         ) else {
             return Err(BrushError::NoVertex(b));
         };
-        let edge = normalize([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+        let (edge, _) = (b - a).normalize();
         let normal_of = |i: usize| {
             self.faces
                 .get(i)
@@ -759,11 +748,10 @@ impl Brush {
                 .ok_or(BrushError::Degenerate)
         };
         // Along each face, at right angles to the edge, into the face.
-        let into = |normal: [f64; 3], polygon: &[[f64; 3]]| {
-            let w = normalize(cross(normal, edge));
-            let middle = centroid(polygon);
-            if dot(w, [middle[0] - a[0], middle[1] - a[1], middle[2] - a[2]]).is_sign_negative() {
-                w.map(|c| -c)
+        let into = |normal: DVec3, polygon: &[DVec3]| {
+            let (w, _) = normal.cross(edge).normalize();
+            if w.dot(centroid(polygon) - a).is_sign_negative() {
+                -w
             } else {
                 w
             }
@@ -771,10 +759,10 @@ impl Brush {
         let w1 = into(normal_of(first)?, &first_polygon);
         let w2 = into(normal_of(second)?, &second_polygon);
         // The bevel must start within each face: short of its far side from the edge.
-        let width = |w: [f64; 3], polygon: &[[f64; 3]]| {
+        let width = |w: DVec3, polygon: &[DVec3]| {
             polygon
                 .iter()
-                .map(|p| dot(w, [p[0] - a[0], p[1] - a[1], p[2] - a[2]]))
+                .map(|&p| w.dot(p - a))
                 .fold(0.0_f64, f64::max)
         };
         if distance >= width(w1, &first_polygon) - ON_PLANE
@@ -782,32 +770,22 @@ impl Brush {
         {
             return Err(BrushError::Degenerate);
         }
-        let half = dot(w1, w2).clamp(-1.0, 1.0).acos() / 2.0;
-        let towards = normalize([w1[0] + w2[0], w1[1] + w2[1], w1[2] + w2[2]]);
+        let half = w1.dot(w2).clamp(-1.0, 1.0).acos() / 2.0;
+        let (towards, _) = (w1 + w2).normalize();
         let radius = distance * half.tan();
-        let centre = [0, 1, 2].map(|i| {
-            a.get(i).copied().unwrap_or_default()
-                + towards.get(i).copied().unwrap_or_default() * distance / half.cos()
-        });
-        let start = [0, 1, 2].map(|i| {
-            a.get(i).copied().unwrap_or_default()
-                + w1.get(i).copied().unwrap_or_default() * distance
-        });
-        let end = [0, 1, 2].map(|i| {
-            a.get(i).copied().unwrap_or_default()
-                + w2.get(i).copied().unwrap_or_default() * distance
-        });
+        let centre = a + towards * distance / half.cos();
+        let start = a + w1 * distance;
+        let end = a + w2 * distance;
         let sweep = core::f64::consts::PI - 2.0 * half;
-        let out_of =
-            |p: [f64; 3]| normalize([p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]]);
+        let out_of = |p: DVec3| (p - centre).normalize().0;
         // The turn about the edge that takes the start toward the end.
-        let axis = if dot(cross(out_of(start), out_of(end)), edge) >= 0.0 {
+        let axis = if out_of(start).cross(out_of(end)).dot(edge) >= 0.0 {
             edge
         } else {
-            edge.map(|c| -c)
+            -edge
         };
         let steps = f64::from(faces);
-        let arc: Vec<[f64; 3]> = (0..=faces)
+        let arc: Vec<DVec3> = (0..=faces)
             .map(|k| {
                 if k == 0 {
                     return start;
@@ -816,10 +794,7 @@ impl Brush {
                     return end;
                 }
                 let turned = Turn::about(axis, sweep * f64::from(k) / steps).of(out_of(start));
-                [0, 1, 2].map(|i| {
-                    centre.get(i).copied().unwrap_or_default()
-                        + turned.get(i).copied().unwrap_or_default() * radius
-                })
+                centre + turned * radius
             })
             .collect();
         let surface = self
@@ -832,7 +807,7 @@ impl Brush {
             let (Some(&p), Some(&q)) = (pair.first(), pair.get(1)) else {
                 continue;
             };
-            let along = [p[0] + edge[0], p[1] + edge[1], p[2] + edge[2]];
+            let along = p + edge;
             let mut plane = plane_of([p, q, along]).ok_or(BrushError::Degenerate)?;
             if plane.side(centre).is_sign_positive() {
                 plane = plane.flipped();

@@ -8,6 +8,7 @@
 
 use super::Region;
 use crate::{Entity, MapFile, Surface, TexDef};
+use qs_units::{DBounds, DVec3};
 use std::fmt::Write as _;
 
 /// A brush filling the box `min` to `max`, its faces as qbsp reads them.
@@ -36,7 +37,7 @@ fn entity(classname: &str, keys: &[(&str, &str)], body: &str) -> String {
 }
 
 fn region() -> Region {
-    Region::new([0.0; 3], [128.0, 128.0, 64.0]).unwrap()
+    Region::new(DBounds::new(DVec3::ZERO, DVec3::new(128.0, 128.0, 64.0))).unwrap()
 }
 
 fn wall() -> Surface {
@@ -107,8 +108,8 @@ fn names(file: &MapFile) -> Vec<String> {
 // bounds, and rooms with none have none
 #[test]
 fn a_region_is_a_box_with_volume() {
-    assert!(Region::new([0.0; 3], [1.0, 1.0, 0.0]).is_none());
-    assert!(Region::new([2.0; 3], [1.0; 3]).is_none());
+    assert!(Region::new(DBounds::new(DVec3::ZERO, DVec3::new(1.0, 1.0, 0.0))).is_none());
+    assert!(Region::new(DBounds::new(DVec3::splat(2.0), DVec3::splat(1.0))).is_none());
     let text = [
         entity("worldspawn", &[], ""),
         entity(
@@ -142,7 +143,10 @@ fn a_region_is_a_box_with_volume() {
     .concat();
     let rooms = MapFile::parse(text.as_bytes()).unwrap().rooms();
     let both = Region::of_rooms(rooms.list()).unwrap();
-    assert_eq!((both.min(), both.max()), ([0.0; 3], [640.0; 3]));
+    assert_eq!(
+        both.bounds(),
+        DBounds::new(DVec3::ZERO, DVec3::splat(640.0))
+    );
     let empty = rooms.list().iter().filter(|r| r.name == "Empty");
     assert_eq!(Region::of_rooms(empty), None);
     assert_eq!(Region::of_rooms([]), None);
@@ -185,29 +189,45 @@ fn a_cut_is_sealed_on_six_sides() {
         )
         .unwrap();
     let world: &Entity = &cut.entities[0];
-    let boxes: Vec<[[f64; 3]; 2]> = world
+    let boxes: Vec<[DVec3; 2]> = world
         .brushes()
         .map(|brush| {
             let corners = brush.vertices();
-            let lo = [0, 1, 2].map(|a| corners.iter().map(|c| c[a]).fold(f64::INFINITY, f64::min));
-            let hi = [0, 1, 2].map(|a| {
-                corners
-                    .iter()
-                    .map(|c| c[a])
-                    .fold(f64::NEG_INFINITY, f64::max)
-            });
-            [lo, hi]
+            let around = corners
+                .iter()
+                .fold(DBounds::at(corners[0]), |around, &corner| {
+                    around.with(corner)
+                });
+            around.into()
         })
         .collect();
     assert_eq!(
         boxes,
         [
-            [[-16.0, -16.0, -16.0], [0.0, 144.0, 80.0]],
-            [[128.0, -16.0, -16.0], [144.0, 144.0, 80.0]],
-            [[-16.0, -16.0, -16.0], [144.0, 0.0, 80.0]],
-            [[-16.0, 128.0, -16.0], [144.0, 144.0, 80.0]],
-            [[-16.0, -16.0, -16.0], [144.0, 144.0, 0.0]],
-            [[-16.0, -16.0, 64.0], [144.0, 144.0, 80.0]],
+            [
+                DVec3::new(-16.0, -16.0, -16.0),
+                DVec3::new(0.0, 144.0, 80.0)
+            ],
+            [
+                DVec3::new(128.0, -16.0, -16.0),
+                DVec3::new(144.0, 144.0, 80.0)
+            ],
+            [
+                DVec3::new(-16.0, -16.0, -16.0),
+                DVec3::new(144.0, 0.0, 80.0)
+            ],
+            [
+                DVec3::new(-16.0, 128.0, -16.0),
+                DVec3::new(144.0, 144.0, 80.0)
+            ],
+            [
+                DVec3::new(-16.0, -16.0, -16.0),
+                DVec3::new(144.0, 144.0, 0.0)
+            ],
+            [
+                DVec3::new(-16.0, -16.0, 64.0),
+                DVec3::new(144.0, 144.0, 80.0)
+            ],
         ]
     );
     assert!(

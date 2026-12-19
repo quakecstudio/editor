@@ -3,6 +3,8 @@
 //! Rooms: TrenchBroom's layers and groups, the names a mapper gives parts of a map (MAP-9),
 //! described from TrenchBroom's `isLayer`, `isGroup` and `extractContainerInfo`, not ported.
 
+use qs_units::{DBounds, DVec3};
+
 use crate::{ContainerId, Entity, MapError, MapFile};
 
 /// The classname TrenchBroom saves a layer or a group as (MAP-9.1).
@@ -54,9 +56,8 @@ pub struct Room {
     pub name: String,
     /// A layer or a group.
     pub kind: RoomKind,
-    /// The box around its brushes and those of the rooms in it, `[min, max]`, `None` with none
-    /// (MAP-9.3).
-    pub bounds: Option<[[f64; 3]; 2]>,
+    /// The box around its brushes and those of the rooms in it, `None` with none (MAP-9.3).
+    pub bounds: Option<DBounds>,
     /// The room it is in, by its place in [`Rooms::list`].
     parent: Option<usize>,
 }
@@ -64,19 +65,15 @@ pub struct Room {
 impl Room {
     /// Whether `point` lies in the room's bounds, edges included (MAP-9.4).
     #[must_use]
-    pub fn holds(&self, point: [f64; 3]) -> bool {
-        self.bounds.is_some_and(|[min, max]| {
-            point
-                .iter()
-                .zip(min.iter().zip(&max))
-                .all(|(p, (lo, hi))| lo <= p && p <= hi)
-        })
+    pub fn holds(&self, point: DVec3) -> bool {
+        self.bounds.is_some_and(|bounds| bounds.holds(point))
     }
 
     /// The volume of its bounds, 0 with none.
     fn volume(&self) -> f64 {
-        self.bounds.map_or(0.0, |[min, max]| {
-            min.iter().zip(&max).map(|(lo, hi)| hi - lo).product()
+        self.bounds.map_or(0.0, |bounds| {
+            let [x, y, z] = bounds.size().get();
+            x * y * z
         })
     }
 }
@@ -106,13 +103,8 @@ pub(crate) fn container_id(value: &[u8]) -> Option<u64> {
 }
 
 /// The box `bounds` grown to hold `point`.
-pub(crate) fn grow(bounds: Option<[[f64; 3]; 2]>, point: [f64; 3]) -> [[f64; 3]; 2] {
-    let [mut min, mut max] = bounds.unwrap_or([point, point]);
-    for ((lo, hi), p) in min.iter_mut().zip(max.iter_mut()).zip(point) {
-        *lo = lo.min(p);
-        *hi = hi.max(p);
-    }
-    [min, max]
+pub(crate) fn grow(bounds: Option<DBounds>, point: DVec3) -> DBounds {
+    bounds.map_or(DBounds::at(point), |bounds| bounds.with(point))
 }
 
 impl Entity {

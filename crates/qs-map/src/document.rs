@@ -11,6 +11,7 @@
 mod tests;
 
 use core::fmt;
+use qs_units::DVec3;
 
 use crate::cnum::{c_atof, c_atoi, c_strtod, scan_vector};
 use crate::geometry::{Plane, TexVecs, plane, solid_polygons, texvecs, valve_texvecs};
@@ -141,7 +142,7 @@ pub struct Face {
     leading: Vec<u8>,
     raw: Vec<u8>,
     line: u32,
-    points: [[f64; 3]; 3],
+    points: [DVec3; 3],
     texture: Vec<u8>,
     texdef: TexDef,
     qbsp_differs: bool,
@@ -155,7 +156,7 @@ impl Face {
     /// [`MapError::Unwritable`] for a texture name that is empty or holds whitespace, `"`
     /// or NUL; [`MapError::NotFinite`]; [`MapError::ValveScaleZero`] for a Valve 220 scale
     /// of 0.
-    pub fn new(points: [[f64; 3]; 3], texture: &[u8], texdef: TexDef) -> Result<Self, MapError> {
+    pub fn new(points: [DVec3; 3], texture: &[u8], texdef: TexDef) -> Result<Self, MapError> {
         let mut face = Self {
             leading: b"\n".to_vec(),
             raw: Vec::new(),
@@ -176,7 +177,7 @@ impl Face {
     /// As [`Face::new`].
     pub fn set(
         &mut self,
-        points: [[f64; 3]; 3],
+        points: [DVec3; 3],
         texture: &[u8],
         texdef: TexDef,
     ) -> Result<(), MapError> {
@@ -190,8 +191,8 @@ impl Face {
             });
         }
         let mut integers = Vec::new();
-        for value in points.iter().flatten() {
-            integers.push(number(*value)?);
+        for value in points.iter().flat_map(|point| point.get()) {
+            integers.push(number(value)?);
         }
         let mut words = Vec::new();
         let mut scales = Vec::new();
@@ -263,7 +264,7 @@ impl Face {
 
     /// The three points (MAP-3.2).
     #[must_use]
-    pub const fn points(&self) -> &[[f64; 3]; 3] {
+    pub const fn points(&self) -> &[DVec3; 3] {
         &self.points
     }
 
@@ -344,7 +345,7 @@ impl Brush {
     /// face's plane (MAP-3.4). A face whose points are collinear (MAP-3.6), or that the others
     /// leave nothing of, has none.
     #[must_use]
-    pub fn polygons(&self) -> Vec<Vec<[f64; 3]>> {
+    pub fn polygons(&self) -> Vec<Vec<DVec3>> {
         let planes: Vec<Plane<f64>> = self.faces.iter().filter_map(Face::plane).collect();
         solid_polygons(&planes)
     }
@@ -556,8 +557,8 @@ impl Entity {
 
     /// The `origin`, read as three `%lf` numbers that default to 0 (MAP-2.7).
     #[must_use]
-    pub fn origin(&self) -> [f64; 3] {
-        scan_vector(self.value(b"origin").unwrap_or_default())
+    pub fn origin(&self) -> DVec3 {
+        DVec3::from_array(scan_vector(self.value(b"origin").unwrap_or_default()))
     }
 
     /// Whether the entity has a brush (MAP-6.2).
@@ -916,7 +917,7 @@ impl<'a> Parser<'a> {
             leading,
             raw,
             line,
-            points,
+            points: points.map(DVec3::from_array),
             texture,
             texdef,
             qbsp_differs,

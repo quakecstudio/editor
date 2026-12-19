@@ -9,6 +9,7 @@
 use crate::cnum::{c_atof, scan_vector};
 use crate::rooms::{RoomKind, container_id};
 use crate::{Entity, Item, MapError, MapFile};
+use qs_units::DVec3;
 
 /// The key holding a group's link id (MAP-9.5).
 const LINK_KEY: &[u8] = b"_tb_linked_group_id";
@@ -64,11 +65,11 @@ impl Transform {
 
     /// A move by `by`.
     #[must_use]
-    pub const fn translation(by: [f64; 3]) -> Self {
+    pub const fn translation(by: DVec3) -> Self {
         let mut rows = Self::IDENTITY.rows;
-        rows[0][TRANSLATION_COLUMN] = by[0];
-        rows[1][TRANSLATION_COLUMN] = by[1];
-        rows[2][TRANSLATION_COLUMN] = by[2];
+        rows[0][TRANSLATION_COLUMN] = by.x();
+        rows[1][TRANSLATION_COLUMN] = by.y();
+        rows[2][TRANSLATION_COLUMN] = by.z();
         Self { rows }
     }
 
@@ -163,10 +164,10 @@ impl Transform {
 
     /// Where `point` goes.
     #[must_use]
-    pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = point;
+    pub fn apply(&self, point: DVec3) -> DVec3 {
+        let [x, y, z] = point.get();
         let row = |r: &[f64; SIZE]| round(r[0] * x + r[1] * y + r[2] * z + r[TRANSLATION_COLUMN]);
-        [row(&self.rows[0]), row(&self.rows[1]), row(&self.rows[2])]
+        DVec3::new(row(&self.rows[0]), row(&self.rows[1]), row(&self.rows[2]))
     }
 
     /// Its linear part: the turn, mirror and scale, without the move.
@@ -599,7 +600,7 @@ impl Entity {
             }
         }
         if self.value(b"origin").is_some() {
-            let origin = transform.apply(self.origin()).map(number).join(" ");
+            let origin = transform.apply(self.origin()).get().map(number).join(" ");
             copy.set(b"origin", origin.as_bytes())?;
         }
         if transform.turns() {

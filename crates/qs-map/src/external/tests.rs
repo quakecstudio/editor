@@ -7,6 +7,7 @@
 )]
 
 use proptest::prelude::*;
+use qs_units::DVec3;
 
 use super::{ExternalMapError, Placement, scan_floats};
 use crate::{Entity, Face, MapFile};
@@ -54,10 +55,10 @@ fn expanded(keys: &str) -> MapFile {
 }
 
 /// The texels of `point` on `face`.
-fn texels(face: &Face, point: [f64; 3]) -> [f64; 2] {
+fn texels(face: &Face, point: DVec3) -> [f64; 2] {
     face.texvecs()
         .unwrap()
-        .map(|a| point[0] * a[0] + point[1] * a[1] + point[2] * a[2] + a[3])
+        .map(|a| point.x() * a[0] + point.y() * a[1] + point.z() * a[2] + a[3])
 }
 
 /// Every face of `entity`'s brushes.
@@ -74,8 +75,8 @@ fn prefab_faces() -> Vec<Face> {
     prefab.entities.iter().flat_map(faces).collect()
 }
 
-fn near(a: [f64; 3], b: [f64; 3]) -> bool {
-    (0..3).all(|i| (a[i] - b[i]).abs() < NEAR)
+fn near(a: DVec3, b: DVec3) -> bool {
+    (0..3).all(|i| (a.get()[i] - b.get()[i]).abs() < NEAR)
 }
 
 /// Whether every point of every placed face keeps its texel, within `within`.
@@ -107,7 +108,7 @@ fn an_instance_takes_the_prefab_s_brushes() {
         assert_eq!(from.texture(), to.texture());
         for (a, b) in from.points().iter().zip(to.points()) {
             assert!(
-                near([a[0] + 64.0, a[1] - 32.0, a[2] + 16.0], *b),
+                near(DVec3::new(a.x() + 64.0, a.y() - 32.0, a.z() + 16.0), *b),
                 "{a:?} {b:?}"
             );
         }
@@ -145,28 +146,28 @@ fn placed_faces_keep_their_texels() {
 // Rx(roll); with none, the yaw is _external_map_angle
 #[test]
 fn angles_turn_right_handed() {
-    let x = [1.0, 0.0, 0.0];
+    let x = DVec3::new(1.0, 0.0, 0.0);
     assert!(near(
         placement("\"_external_map_angle\" \"90\"\n").point(x),
-        [0.0, 1.0, 0.0]
+        DVec3::new(0.0, 1.0, 0.0)
     ));
     assert!(near(
         placement("\"_external_map_angles\" \"0 90 0\"\n").point(x),
-        [0.0, 1.0, 0.0]
+        DVec3::new(0.0, 1.0, 0.0)
     ));
     assert!(near(
         placement("\"_external_map_angles\" \"90 0 0\"\n").point(x),
-        [0.0, 0.0, -1.0]
+        DVec3::new(0.0, 0.0, -1.0)
     ));
     assert!(near(
-        placement("\"_external_map_angles\" \"0 0 90\"\n").point([0.0, 1.0, 0.0]),
-        [0.0, 0.0, 1.0]
+        placement("\"_external_map_angles\" \"0 0 90\"\n").point(DVec3::new(0.0, 1.0, 0.0)),
+        DVec3::new(0.0, 0.0, 1.0)
     ));
     assert!(
         near(
             placement("\"_external_map_angles\" \"0 180 0\"\n\"_external_map_angle\" \"90\"\n")
                 .point(x),
-            [-1.0, 0.0, 0.0]
+            DVec3::new(-1.0, 0.0, 0.0)
         ),
         "angles that are not all 0 win"
     );
@@ -174,16 +175,22 @@ fn angles_turn_right_handed() {
         near(
             placement("\"_external_map_angles\" \"0.00001 0 0\"\n\"_external_map_angle\" \"90\"\n")
                 .point(x),
-            [0.0, 1.0, 0.0]
+            DVec3::new(0.0, 1.0, 0.0)
         ),
         "angles within 0.0001 of 0 are none"
     );
     let both = placement("\"_external_map_angles\" \"90 90 0\"\n");
-    assert!(near(both.point(x), [0.0, 0.0, -1.0]));
-    assert!(near(both.point([0.0, 0.0, 1.0]), [0.0, 1.0, 0.0]));
+    assert!(near(both.point(x), DVec3::new(0.0, 0.0, -1.0)));
+    assert!(near(
+        both.point(DVec3::new(0.0, 0.0, 1.0)),
+        DVec3::new(0.0, 1.0, 0.0)
+    ));
     let rolled = placement("\"_external_map_angles\" \"0 90 90\"\n");
     assert!(
-        near(rolled.point([0.0, 1.0, 0.0]), [0.0, 0.0, 1.0]),
+        near(
+            rolled.point(DVec3::new(0.0, 1.0, 0.0)),
+            DVec3::new(0.0, 0.0, 1.0)
+        ),
         "the roll comes first"
     );
 }
@@ -193,13 +200,16 @@ fn angles_turn_right_handed() {
 #[test]
 fn scales_one_or_three() {
     let scale = |keys: &str| placement(keys).scale;
-    assert_eq!(scale(""), [1.0; 3]);
-    assert_eq!(scale("\"_external_map_scale\" \"0\"\n"), [1.0; 3]);
-    assert_eq!(scale("\"_external_map_scale\" \"2\"\n"), [2.0; 3]);
-    assert_eq!(scale("\"_external_map_scale\" \"2 3\"\n"), [2.0; 3]);
+    assert_eq!(scale(""), DVec3::splat(1.0));
+    assert_eq!(scale("\"_external_map_scale\" \"0\"\n"), DVec3::splat(1.0));
+    assert_eq!(scale("\"_external_map_scale\" \"2\"\n"), DVec3::splat(2.0));
+    assert_eq!(
+        scale("\"_external_map_scale\" \"2 3\"\n"),
+        DVec3::splat(2.0)
+    );
     assert_eq!(
         scale("\"_external_map_scale\" \"2 3 0.5\"\n"),
-        [2.0, 3.0, 0.5]
+        DVec3::new(2.0, 3.0, 0.5)
     );
     assert!(matches!(
         instance("\"_external_map_scale\" \"1 0 1\"\n").with_external_maps(&mut load),
@@ -325,29 +335,30 @@ proptest! {
 #[test]
 fn the_turn_composes_roll_pitch_and_yaw() {
     let (pitch, yaw, roll) = (30.0_f64, 50.0_f64, 20.0_f64);
-    let turn = |v: [f64; 3], axis: usize, degrees: f64| {
+    let turn = |v: DVec3, axis: usize, degrees: f64| {
         let (s, c) = degrees.to_radians().sin_cos();
         let (i, j) = match axis {
             0 => (1, 2),
             1 => (2, 0),
             _ => (0, 1),
         };
+        let v = v.get();
         let mut out = v;
         out[i] = c * v[i] - s * v[j];
         out[j] = s * v[i] + c * v[j];
-        out
+        DVec3::from_array(out)
     };
     let placed = placement(&format!(
         "\"_external_map_angles\" \"{pitch} {yaw} {roll}\"\n\"origin\" \"1 2 3\"\n"
     ));
     for v in [
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [3.0, -2.0, 5.0],
+        DVec3::new(1.0, 0.0, 0.0),
+        DVec3::new(0.0, 1.0, 0.0),
+        DVec3::new(0.0, 0.0, 1.0),
+        DVec3::new(3.0, -2.0, 5.0),
     ] {
         let want = turn(turn(turn(v, 0, roll), 1, pitch), 2, yaw);
-        let want = [want[0] + 1.0, want[1] + 2.0, want[2] + 3.0];
+        let want = DVec3::new(want.x() + 1.0, want.y() + 2.0, want.z() + 3.0);
         assert!(
             near(placed.point(v), want),
             "{v:?}: {:?} {want:?}",

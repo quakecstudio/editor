@@ -3,8 +3,10 @@
 //! Texture alignment (MAP-12): a face's shift, rotation and scale set as an editor's texture
 //! panel sets them, in either form of texture definition.
 
+use qs_units::DVec3;
+
 use crate::TexDef;
-use crate::geometry::{Turn, cross, dot};
+use crate::geometry::Turn;
 
 /// The parts of a texture definition to set; a part not given is kept (MAP-12.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -42,7 +44,8 @@ impl TexDef {
             } => {
                 let [s_shift, t_shift] = alignment.shift.unwrap_or([s_kept, t_kept]);
                 let turn = alignment.rotate.map_or(0.0, |to| to - rotate);
-                let [[sx, sy, sz], [tx, ty, tz]] = turned([[sx, sy, sz], [tx, ty, tz]], turn);
+                let [[sx, sy, sz], [tx, ty, tz]] =
+                    turned([DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)], turn).map(DVec3::get);
                 Self::Valve {
                     s: [sx, sy, sz, s_shift],
                     t: [tx, ty, tz, t_shift],
@@ -56,13 +59,13 @@ impl TexDef {
 
 /// The axes `s` and `t` turned by `degrees` about their normal, `s` toward `t` (MAP-12.2):
 /// a rotation about the unit normal `s x t`; axes with no normal are kept.
-fn turned([s, t]: [[f64; 3]; 2], degrees: f64) -> [[f64; 3]; 2] {
-    let normal = cross(s, t);
-    let length = dot(normal, normal).sqrt();
+fn turned([s, t]: [DVec3; 2], degrees: f64) -> [DVec3; 2] {
+    let normal = s.cross(t);
+    let length = normal.length();
     if length <= 0.0 || !length.is_finite() {
         return [s, t];
     }
-    let turn = Turn::about(normal.map(|c| c / length), degrees.to_radians());
+    let turn = Turn::about(normal / length, degrees.to_radians());
     [turn.of(s), turn.of(t)]
 }
 
@@ -78,6 +81,7 @@ mod tests {
 
     use super::Alignment;
     use crate::TexDef;
+    use qs_units::DVec3;
 
     const STANDARD: TexDef = TexDef::Standard {
         shift: [4.0, 8.0],
@@ -178,11 +182,11 @@ mod tests {
             }) else {
                 unreachable!("the form is kept");
             };
-            let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-            let (a, b) = ([a[0], a[1], a[2]], [b[0], b[1], b[2]]);
-            prop_assert!((dot(a, a) - dot(s, s)).abs() < 1e-9);
-            prop_assert!((dot(b, b) - dot(t, t)).abs() < 1e-9);
-            prop_assert!((dot(a, b) - dot(s, t)).abs() < 1e-9);
+            let (a, b) = (DVec3::new(a[0], a[1], a[2]), DVec3::new(b[0], b[1], b[2]));
+            let (s, t) = (DVec3::from_array(s), DVec3::from_array(t));
+            prop_assert!((a.dot(a) - s.dot(s)).abs() < 1e-9);
+            prop_assert!((b.dot(b) - t.dot(t)).abs() < 1e-9);
+            prop_assert!((a.dot(b) - s.dot(t)).abs() < 1e-9);
         }
     }
 }

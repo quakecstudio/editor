@@ -12,10 +12,8 @@
 
 use std::collections::HashMap;
 
-/// A point or direction, `qvec3d`.
-pub(crate) type Vec3 = [f64; 3];
-/// A vector's components.
-pub(crate) const AXES: usize = 3;
+use qs_units::{Axis, DBounds, DVec3};
+
 /// Half, by which `find_plane_nonfatal` halves each epsilon.
 const HALF: f64 = 0.5;
 
@@ -24,94 +22,41 @@ pub(crate) const NORMAL_EPSILON: f64 = 0.000_001;
 /// `DIST_EPSILON`: how far two planes' distances may differ and be one plane (`mathlib.hh`).
 pub(crate) const DIST_EPSILON: f64 = 0.0001;
 
-/// The dot product.
-pub(crate) fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// `a - b`.
-pub(crate) fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-/// `a + b`.
-pub(crate) fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-/// `v * s`.
-pub(crate) fn scale(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-/// The cross product, `qv::cross`.
-pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// The length, `qv::length`.
-pub(crate) fn length(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
-/// `v` scaled to length 1, `qv::normalize`: divided by its length, or itself when that is 0.
-pub(crate) fn normalize(v: Vec3) -> Vec3 {
-    normalize_with_length(v).0
-}
-
-/// `v` scaled to length 1 and its length before, `qv::normalizeInPlace`.
-pub(crate) fn normalize_with_length(v: Vec3) -> (Vec3, f64) {
-    let l = length(v);
-    let zero = l == 0.0;
-    if zero {
-        return (v, l);
-    }
-    ([v[0] / l, v[1] / l, v[2] / l], l)
-}
-
 /// How near a plane a point is on it in the brush checks, qbsp's `-epsilon` option's default.
 pub(crate) const POINT_EPSILON: f64 = 0.0001;
 
 /// A plane: its normal and its distance from the origin along it, `qplane3d`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Plane {
-    pub(crate) normal: Vec3,
+    pub(crate) normal: DVec3,
     pub(crate) dist: f64,
 }
 
 impl Plane {
     /// How far `p` is in front of the plane, `distance_to`.
-    pub(crate) fn distance_to(&self, p: Vec3) -> f64 {
-        dot(self.normal, p) - self.dist
+    pub(crate) fn distance_to(&self, p: DVec3) -> f64 {
+        self.normal.dot(p) - self.dist
     }
 
     /// The plane facing the other way, `-plane`.
     pub(crate) fn flipped(self) -> Self {
         Self {
-            normal: scale(self.normal, -1.0),
+            normal: self.normal * -1.0,
             dist: -self.dist,
         }
     }
 
     /// The point where it meets `p2` and `p3`, `GetIntersection` (QBSP-15.19); `None` when the
     /// three normals' triple product is exactly 0.
-    pub(crate) fn intersection(self, p2: Self, p3: Self) -> Option<Vec3> {
-        let denom = dot(self.normal, cross(p2.normal, p3.normal));
+    pub(crate) fn intersection(self, p2: Self, p3: Self) -> Option<DVec3> {
+        let denom = self.normal.dot(p2.normal.cross(p3.normal));
         if denom == 0.0 {
             return None;
         }
-        let sum = sub(
-            sub(
-                scale(cross(p2.normal, p3.normal), self.dist),
-                scale(cross(p3.normal, self.normal), -p2.dist),
-            ),
-            scale(cross(self.normal, p2.normal), -p3.dist),
-        );
-        Some(sum.map(|c| c / denom))
+        let sum = p2.normal.cross(p3.normal) * self.dist
+            - p3.normal.cross(self.normal) * -p2.dist
+            - self.normal.cross(p2.normal) * -p3.dist;
+        Some(sum / denom)
     }
 }
 
@@ -129,11 +74,11 @@ pub(crate) enum PlaneType {
 
 impl PlaneType {
     /// The axis the type is along or nearest to.
-    pub(crate) const fn axis(self) -> usize {
+    pub(crate) const fn axis(self) -> Axis {
         match self {
-            Self::X | Self::AnyX => 0,
-            Self::Y | Self::AnyY => 1,
-            Self::Z | Self::AnyZ => 2,
+            Self::X | Self::AnyX => Axis::X,
+            Self::Y | Self::AnyY => Axis::Y,
+            Self::Z | Self::AnyZ => Axis::Z,
         }
     }
 
@@ -153,10 +98,10 @@ pub(crate) enum Facing {
 }
 
 /// The axial types, each with its unit normal.
-const AXIAL: [(PlaneType, Vec3); 3] = [
-    (PlaneType::X, [1.0, 0.0, 0.0]),
-    (PlaneType::Y, [0.0, 1.0, 0.0]),
-    (PlaneType::Z, [0.0, 0.0, 1.0]),
+const AXIAL: [(PlaneType, DVec3); 3] = [
+    (PlaneType::X, DVec3::new(1.0, 0.0, 0.0)),
+    (PlaneType::Y, DVec3::new(0.0, 1.0, 0.0)),
+    (PlaneType::Z, DVec3::new(0.0, 0.0, 1.0)),
 ];
 
 /// A plane with its type, `qbsp_plane_t`.
@@ -173,7 +118,7 @@ impl BspPlane {
     /// axis's negative side is turned; whether it was turned.
     pub(crate) fn new(plane: Plane, facing: Facing) -> (Self, bool) {
         let flip = facing == Facing::Positive;
-        for (component, (kind, unit)) in plane.normal.into_iter().zip(AXIAL) {
+        for (component, (kind, unit)) in plane.normal.get().into_iter().zip(AXIAL) {
             #[expect(
                 clippy::float_cmp,
                 reason = "spec QBSP-15.1: `plane.normal[i] == 1.0` exactly"
@@ -184,7 +129,7 @@ impl BspPlane {
                 let (normal, dist) = if positive || turned {
                     (unit, if turned { -plane.dist } else { plane.dist })
                 } else {
-                    (scale(unit, -1.0), plane.dist)
+                    (unit * -1.0, plane.dist)
                 };
                 return (
                     Self {
@@ -195,13 +140,13 @@ impl BspPlane {
                 );
             }
         }
-        let [ax, ay, az] = plane.normal.map(f64::abs);
+        let [ax, ay, az] = plane.normal.get().map(f64::abs);
         let (nearest, kind) = if ax >= ay && ax >= az {
-            (plane.normal[0], PlaneType::AnyX)
+            (plane.normal.x(), PlaneType::AnyX)
         } else if ay >= ax && ay >= az {
-            (plane.normal[1], PlaneType::AnyY)
+            (plane.normal.y(), PlaneType::AnyY)
         } else {
-            (plane.normal[2], PlaneType::AnyZ)
+            (plane.normal.z(), PlaneType::AnyZ)
         };
         if flip && nearest < 0.0 {
             return (
@@ -233,7 +178,7 @@ impl BspPlane {
         let near = |a: f64, b: f64, epsilon: f64| (a - b).abs() <= epsilon;
         if self.kind.is_axial() && other.kind.is_axial() {
             let axis = self.kind.axis();
-            let same_way = self.plane.normal.get(axis) == other.plane.normal.get(axis);
+            let same_way = self.plane.normal[axis] == other.plane.normal[axis];
             return self.kind == other.kind
                 && same_way
                 && near(self.plane.dist, other.plane.dist, DIST_EPSILON);
@@ -242,58 +187,17 @@ impl BspPlane {
             && self
                 .plane
                 .normal
-                .iter()
-                .zip(other.plane.normal)
-                .all(|(a, b)| near(*a, b, NORMAL_EPSILON))
+                .get()
+                .into_iter()
+                .zip(other.plane.normal.get())
+                .all(|(a, b)| near(a, b, NORMAL_EPSILON))
     }
 }
 
-/// An axis-aligned box, `aabb3d`; empty until a point is added.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Bounds {
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
-}
-
-impl Default for Bounds {
-    /// The empty box: `aabb3d`'s default, its minimum the largest value and its maximum the
-    /// smallest, so any point widens it.
-    fn default() -> Self {
-        Self {
-            mins: [f64::MAX; AXES],
-            maxs: [f64::MIN; AXES],
-        }
-    }
-}
-
-impl Bounds {
-    /// The box widened to hold `p`, `aabb3d::operator+=`.
-    pub(crate) fn add(&mut self, p: Vec3) {
-        for ((lo, hi), c) in self.mins.iter_mut().zip(self.maxs.iter_mut()).zip(p) {
-            *lo = lo.min(c);
-            *hi = hi.max(c);
-        }
-    }
-
-    /// The box widened to hold `other`, `aabb3d::unionWith_in_place`.
-    pub(crate) fn union(&mut self, other: &Self) {
-        for (((lo, hi), olo), ohi) in self
-            .mins
-            .iter_mut()
-            .zip(self.maxs.iter_mut())
-            .zip(other.mins)
-            .zip(other.maxs)
-        {
-            *lo = lo.min(olo);
-            *hi = hi.max(ohi);
-        }
-    }
-
-    /// Its middle, `aabb3d::centroid`.
-    pub(crate) fn centroid(&self) -> Vec3 {
-        scale(add(self.mins, self.maxs), HALF)
-    }
-}
+/// The empty box, `aabb3d`'s default: its minimum the largest value and its maximum the
+/// smallest, so any point widens it.
+pub(crate) const NO_BOUNDS: DBounds =
+    DBounds::new(DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
 
 /// A plane's number in the [`Planes`] table; its opposite is the number with the lowest bit
 /// flipped (`planenum ^ 1`).
@@ -363,8 +267,9 @@ impl Planes {
                 let c = candidate.plane;
                 let inside = c
                     .normal
-                    .iter()
-                    .zip(plane.normal)
+                    .get()
+                    .into_iter()
+                    .zip(plane.normal.get())
                     .all(|(a, b)| (a - b).abs() <= half_normal)
                     && (c.dist - plane.dist).abs() <= half_dist;
                 if inside && best.is_none_or(|b| index < b) {
@@ -386,11 +291,7 @@ impl Planes {
         let first = self.planes.len();
         // The pair's first plane faces its axis's positive side; `plane` is whichever it is.
         let second = first.saturating_add(1);
-        let leans_negative = positive
-            .plane
-            .normal
-            .get(positive.kind.axis())
-            .is_some_and(|c| *c < 0.0);
+        let leans_negative = positive.plane.normal[positive.kind.axis()] < 0.0;
         let (front, back, given) = if leans_negative {
             (negative, positive, second)
         } else {
