@@ -5,7 +5,7 @@
 
 use core::ops::{Add, AddAssign, Div, Index, IndexMut, Mul, Neg, Sub, SubAssign};
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 use crate::{Axis, Vec3};
@@ -15,10 +15,25 @@ use crate::{Axis, Vec3};
 ///
 /// Each method computes in double, in the order its rustdoc gives, so a result agrees bit for
 /// bit with the code it replaces. It is written to JSON as the bare array.
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-#[schemars(inline)]
 pub struct DVec3([f64; 3]);
+
+/// Its schema is the bare array's, with no text of its own, so a command's reference reads as
+/// it did before a point had a type.
+impl JsonSchema for DVec3 {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        <[f64; 3]>::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        <[f64; 3]>::json_schema(generator)
+    }
+}
 
 /// A vector prints as its bare array, `[1.0, 2.0, 3.0]`, so a message that names a point reads
 /// the same as before the point had a type.

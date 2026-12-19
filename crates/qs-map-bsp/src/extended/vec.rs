@@ -187,6 +187,10 @@ impl BspPlane {
         let near = |a: f64, b: f64, epsilon: f64| (a - b).abs() <= epsilon;
         if self.kind.is_axial() && other.kind.is_axial() {
             let axis = self.kind.axis();
+            #[expect(
+                clippy::float_cmp,
+                reason = "spec QBSP-15.14: axial planes are equal with the same normal component"
+            )]
             let same_way = self.plane.normal[axis] == other.plane.normal[axis];
             return self.kind == other.kind
                 && same_way

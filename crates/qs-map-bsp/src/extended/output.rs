@@ -104,8 +104,8 @@ impl Writer {
             // `emplace_back` value-initialises the leaf: `visofs` is 0, not the -1 of a leaf
             // `ExportLeaf` writes.
             visofs: 0,
-            mins: [0.0; 3],
-            maxs: [0.0; 3],
+            mins: qs_units::Vec3::ZERO.get(),
+            maxs: qs_units::Vec3::ZERO.get(),
             firstmarksurface: 0,
             nummarksurfaces: 0,
             ambient_level: [0; BSP_NUM_AMBIENTS],
@@ -524,7 +524,7 @@ impl Writer {
     /// The file finished, `FinishBSPFile`: a vertex 0 when none was written.
     pub(crate) fn finish(&mut self) {
         if self.file.vertexes.is_empty() {
-            self.file.vertexes.push([0.0; 3]);
+            self.file.vertexes.push(qs_units::Vec3::ZERO.get());
         }
     }
 }

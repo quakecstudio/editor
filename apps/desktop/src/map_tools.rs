@@ -692,10 +692,6 @@ enum Restrict {
 }
 
 /// `point`, a grid point of a map, as drawn.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a grid point of a map is well inside f32's range"
-)]
 fn single_point(point: DVec3) -> Vec3 {
     point.to_f32()
 }
@@ -736,10 +732,6 @@ fn snapped(point: Vec3, grid: MapGrid) -> DVec3 {
 }
 
 /// `point` on the grid, for drawing.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a grid point of a map is well inside f32's range"
-)]
 fn snapped_f32(point: Vec3, grid: MapGrid) -> Vec3 {
     snapped(point, grid).to_f32()
 }
@@ -1399,10 +1391,6 @@ impl BrushTools {
     }
 
     /// Where `corner` is among the corners picked.
-    #[expect(
-        clippy::float_cmp,
-        reason = "corners are copies of the scene's vertices: equal is the same corner"
-    )]
     fn corner_place(&self, corner: DVec3) -> Option<usize> {
         self.corners.iter().position(|&c| c == corner)
     }
@@ -1433,10 +1421,6 @@ impl BrushTools {
     }
 
     /// The edit a drag ending on `ray` makes.
-    #[expect(
-        clippy::float_cmp,
-        reason = "both ends are snapped to the grid: equal is the same grid point"
-    )]
     fn finish(&self, drag: Drag, ray: Ray) -> Option<BrushAction> {
         match (self.tool, drag) {
             (_, Drag::Face(face, from, normal, mode)) => {

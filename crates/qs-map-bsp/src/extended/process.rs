@@ -524,10 +524,6 @@ fn compile_in_pool(
                 let [x, y, z] = p.get().map(fmt_number);
                 _ = writeln!(text, "{x} {y} {z}");
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the trail is drawn in single precision"
-            )]
             let trail = points
                 .iter()
                 .step_by(2)

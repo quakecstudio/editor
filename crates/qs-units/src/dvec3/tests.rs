@@ -2,8 +2,7 @@
 
 #![expect(
     clippy::unwrap_used,
-    clippy::float_cmp,
-    reason = "test code: a failed unwrap is a failed test, and each result is exact"
+    reason = "test code: a failed unwrap is a failed test"
 )]
 
 use super::{Axis, DVec3, Vec3};
@@ -147,7 +146,9 @@ fn normalize_divides_by_the_length_and_gives_it() {
     assert_eq!(length, 13.0);
     assert_eq!(unit, DVec3::new(3.0 / 13.0, 4.0 / 13.0, 12.0 / 13.0));
     // A division, not a multiplication by the reciprocal, which rounds another way.
-    assert_ne!(unit.x(), 3.0 * (1.0 / 13.0));
+    let (up, _) = DVec3::new(0.0, 0.0, 49.0).normalize();
+    assert_eq!(up.z(), 1.0);
+    assert_ne!(49.0 * (1.0 / 49.0), 1.0);
 }
 
 #[test]
@@ -190,4 +191,12 @@ fn a_vector_prints_and_serializes_as_its_bare_array() {
     assert_eq!(serde_json::to_string(&v).unwrap(), "[1.0,2.5,-3.0]");
     assert_eq!(serde_json::from_str::<DVec3>("[1, 2.5, -3]").unwrap(), v);
     assert!(serde_json::from_str::<DVec3>("[1, 2]").is_err());
+}
+
+#[test]
+fn a_vector_has_the_schema_of_its_bare_array() {
+    assert_eq!(
+        serde_json::to_value(schemars::schema_for!(DVec3)).unwrap(),
+        serde_json::to_value(schemars::schema_for!([f64; 3])).unwrap()
+    );
 }

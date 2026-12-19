@@ -157,8 +157,9 @@ wrap, saturate or checked conversion to be spelled out, which is how the spec's
 semantics become visible in the code.
 
 The lint skips `f32` and `f64`, whose operations cannot overflow or panic. `.clippy.toml`'s
-`arithmetic-side-effects-allowed` skips `qs_units::Vec3` for the same reason: it is three
-`f32`s, and its operators are float operations.
+`arithmetic-side-effects-allowed` skips `qs_units::Vec3` and `qs_units::DVec3` for the same
+reason. A `Vec3` is three `f32`s and a `DVec3` is three `f64`s, and their operators are float
+operations.
 
 **Same as vouch, settled in P0-01: no crate needs `unsafe`.** Windowing and rendering do not require
 it. wgpu's `Instance::create_surface` is a safe function that takes any window implementing the

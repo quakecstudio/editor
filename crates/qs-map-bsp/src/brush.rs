@@ -110,7 +110,7 @@ impl Brush {
             .rev()
             .map(|face| BrushPlane {
                 plane: Plane {
-                    normal: Vec3::from(face.plane.normal),
+                    normal: face.plane.normal,
                     dist: face.plane.dist,
                 },
                 texinfo: if hull == Hull::Draw { face.texinfo } else { 0 },

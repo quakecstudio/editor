@@ -4,7 +4,6 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::float_cmp,
     reason = "test code: a failed unwrap or index, or a wrong variant, is a failed test; the \
               normals and axes compared are exact"
 )]

@@ -247,10 +247,6 @@ fn entity_lump(entities: &[&qs_map::Entity]) -> Vec<u8> {
 impl Scene {
     /// The box around `entities` and `brushes`, a box of selected brushes' corners; none when
     /// neither holds anything drawn.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a brush corner of a map is well inside f32's range"
-    )]
     pub(crate) fn bounds_of(
         &self,
         entities: impl Iterator<Item = EntityIndex>,

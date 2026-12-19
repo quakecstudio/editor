@@ -104,7 +104,7 @@ pub(crate) fn container_id(value: &[u8]) -> Option<u64> {
 
 /// The box `bounds` grown to hold `point`.
 pub(crate) fn grow(bounds: Option<DBounds>, point: DVec3) -> DBounds {
-    bounds.map_or(DBounds::at(point), |bounds| bounds.with(point))
+    bounds.map_or_else(|| DBounds::at(point), |bounds| bounds.with(point))
 }
 
 impl Entity {
