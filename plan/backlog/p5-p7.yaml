@@ -7537,3 +7537,45 @@ groups:
     - cargo xtask ci
     - cargo xtask sim-diff <route>, with --game quakeworld and --game hexen2, before and after, in the PR
     - cargo run --release -p xtask -- map-diff and light-diff, before and after, in the PR
+  - key: L-249
+    title: Add DVec3 and Bounds to qs-units and move every crate's double vector maths and boxes to them
+    labels:
+    - L0-formats
+    - area:map
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    depends:
+    - L-248
+    summary: |
+      Justin, 2026-12-19: L-248 gave the workspace `Vec3` for `f32` vectors and left two things as they were. The map tools' double-precision vectors are still bare `[f64; 3]`, and a box is still two loose corners. Checked on main at a55c5be13:
+
+      - `rg -c '\[f64; 3\]' crates apps xtask` counts 436 sites in 88 files. qs-map has 174 outside its tests, qs-map-edit 101 and the desktop app 56.
+      - Four private aliases hide more: `type Vec3 = [f64; 3]` in qs-map-bsp (`extended/vec.rs`) and qs-mdl (`mesh/rig.rs`), used 72 times, and `type Point = [f64; 3]` in qs-map-gen (`mass.rs`), used 57 times, and in qs-map-bsp (`fixtures.rs`).
+      - The same maths is written again in each crate: `dot`, `sub`, `add`, `scale`, `cross`, `length`, `normalize` and `normalize_with_length` in qs-map-bsp `extended/vec.rs`; `dot`, `cross`, `normalize` and `centroid` in qs-map `geometry.rs` and `distance` in `brush_edit.rs`; `dot` in qs-map-edit `solid.rs`; `dot` and `cross` in qs-mdl `mesh/rig.rs`. qs-map has 67 more lines that write `a[0] - b[0]` out by hand.
+      - Five crates each define a private box of two corners: `Aabb` (`extended/math.rs`) and `Bounds` (`extended/rays.rs`) in qs-map-light, and `Bounds` in qs-map (`shapes.rs`), qs-map-bsp (`extended/vec.rs`) and qs-map-gen (`mass.rs`). qs-map's `Region` and qs-map-edit's `BoxSize` each hold the same two corners again.
+      - `[[f64; 3]; 2]` appears 48 times in 21 files. It means a box in most of them and a texture's two axes in qs-map's `uv.rs`, `align.rs` and `brush_edit/tools.rs`, so the type does not say which.
+      - About 14 functions take `mins` and `maxs` as two vectors side by side, in qs-sim's `collision/area.rs` and `collision/hull.rs`, qs-map-bsp's `tree.rs`, `portals.rs` and `compile.rs`, and qc-builtins. Two arguments of one type in a row can be swapped and still compile.
+      - Tried first, as a throwaway: `DVec3` and a `Bounds` generic over its corner type build in qs-units with no clippy finding, and qs-map-bsp's `extended/vec.rs` moves to them with each expression unchanged.
+
+      `DVec3` is the double twin of `Vec3`. Each method computes in double in one stated order, and that order is the one the code it replaces uses, so no result changes. Two normalizations exist today: qs-map-bsp's divides unless the length is exactly 0, as ericw-tools' `qv::normalize` does, and qs-map's divides only when the length is above 0. They differ only for a vector that holds a NaN. `DVec3::normalize` is the first. A site whose arithmetic differs in any other way keeps a named function of its own beside the type, as L-248 ruled for `Vec3`.
+
+      `Bounds` is a box held as its least and greatest corner, id's `mins` and `maxs`. It is generic over the corner, `Vec3` or `DVec3`, and `DBounds` names the double one. A box that starts empty and is widened point by point starts from the value its own code uses today (ericw-tools' largest and smallest double, light's infinities), which stays a named constant at that site.
+
+      What stays an array: a file format's own fields (qs-bsp's disk structures), the VM's globals and fields, wire messages, GPU vertices and parse buffers, converted at that edge, as L-248 ruled. A pair of texture axes is not a box and does not become a `Bounds`. Angles are not vectors; an `Angles` type is its own follow-up.
+    deliverable:
+    - 'crates/qs-units: `DVec3`, a newtype over `[f64; 3]` with a private field and the constructors, accessors, operators and `Axis` indexing `Vec3` has, with `dot`, `cross`, `length`, `normalize` (dividing), `scaled_add`, `midpoint`, `min` and `max`, a widening `From<Vec3>` and a rounding `to_f32`. It is written to JSON as the bare array'
+    - 'crates/qs-units: `Bounds<V>`, with private `mins` and `maxs`, for a corner type `V` sealed to `Vec3` and `DVec3`, and the alias `DBounds`. It is written to JSON as the two corners, `[mins, maxs]`, so a command''s parameters and results keep their shape'
+    - 'Every crate and app that computes with double vectors (qs-map, qs-map-edit, qs-map-gen, qs-map-bsp''s extended dialect, qs-mdl''s rig, qs-workbench, the desktop app, xtask and the tests that call them): the helpers and aliases listed in the summary deleted for `DVec3`''s methods and operators'
+    - 'The five private box structs listed in the summary deleted for `Bounds` or `DBounds`; `Region` and `BoxSize` hold one; each function that takes a `mins` and a `maxs` vector side by side takes a box; each `[[f64; 3]; 2]` that means a box is a `DBounds`'
+    - 'The crate READMEs of qs-units and of each crate moved say what they hold or use; docs/conventions.md records the clippy setting for `DVec3`'
+    acceptance:
+    - 'Unit tests pin each `DVec3` method against the expression it stands for, and each `Bounds` method on `Vec3` and on `DVec3`, with a box that holds nothing among the cases'
+    - '`rg -n "type \w+ = \[f64; 3\]" crates apps xtask` finds nothing, and `rg -n "fn (dot|cross|sub|add|scale|length|normalize|normalize_with_length|distance|centroid)\(" crates/qs-map/src crates/qs-map-edit/src crates/qs-map-bsp/src/extended crates/qs-mdl/src/mesh` finds none on `[f64; 3]`'
+    - '`rg -n "struct (Aabb|Bounds)\b" crates apps` finds only qs-units'' `Bounds`'
+    - '`cargo xtask commands --check` passes, and docs/commands.md changes in no parameter''s or result''s JSON shape'
+    - 'Every map-diff and light-diff result, and every test of the crates moved, is what it was before'
+    verify:
+    - cargo xtask ci
+    - cargo run --release -p xtask -- map-diff and light-diff, before and after, in the PR
