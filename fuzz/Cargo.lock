@@ -357,6 +357,7 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -572,6 +573,7 @@ name = "qs-map"
 version = "2026.12.1"
 dependencies = [
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -581,6 +583,7 @@ dependencies = [
  "miniz_oxide",
  "qc-progs",
  "qs-bytes",
+ "qs-units",
 ]
 
 [[package]]
@@ -633,6 +636,7 @@ dependencies = [
  "qc-builtins",
  "qc-edict",
  "qc-vm",
+ "qs-units",
  "qs-wav",
  "rustysynth",
  "symphonia",
