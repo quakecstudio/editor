@@ -29,6 +29,15 @@ fn dot_f64_sums_in_double() {
 }
 
 #[test]
+fn dot_multiplies_each_pair_of_components() {
+    let a = Vec3::new(2.0, 3.0, 5.0);
+    let b = Vec3::new(7.0, 11.0, 13.0);
+    assert_eq!(a.dot(b), 2.0 * 7.0 + 3.0 * 11.0 + 5.0 * 13.0);
+    assert_eq!(a.dot_f64(b), 2.0 * 7.0 + 3.0 * 11.0 + 5.0 * 13.0);
+    assert_eq!((a.x(), a.y(), a.z()), (2.0, 3.0, 5.0));
+}
+
+#[test]
 fn cross_rounds_each_product() {
     let a = Vec3::new(0.0, 1.1, ROUNDED_SQUARE);
     let b = Vec3::new(0.0, 1.0, 1.1);
