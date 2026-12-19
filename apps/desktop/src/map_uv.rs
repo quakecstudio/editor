@@ -135,11 +135,7 @@ impl UvEditor {
             let Some(face) = scene.face(at) else {
                 continue;
             };
-            let corners: Vec<Vec3> = face
-                .polygon
-                .iter()
-                .map(|p| Vec3::from(p.map(single)))
-                .collect();
+            let corners: Vec<Vec3> = face.polygon.iter().map(|p| p.to_f32()).collect();
             let next = corners.iter().cycle().skip(1);
             for (&a, &b) in corners.iter().zip(next) {
                 projection.line(painter, [a, b], stroke);

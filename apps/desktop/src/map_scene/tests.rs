@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use qs_map_edit::EntityIndex;
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{ClassLook, LinkView, Scene};
@@ -98,7 +98,10 @@ fn the_selection_s_box_holds_its_entities_and_brushes() {
     assert_eq!(
         scene.bounds_of(
             core::iter::once(ogre),
-            Some([[-16.0, 0.0, 0.0], [0.0, 8.0, 300.0]])
+            Some(DBounds::new(
+                DVec3::new(-16.0, 0.0, 0.0),
+                DVec3::new(0.0, 8.0, 300.0)
+            ))
         ),
         Some([Vec3::new(-16.0, 0.0, 0.0), Vec3::new(104.0, 72.0, 300.0)])
     );

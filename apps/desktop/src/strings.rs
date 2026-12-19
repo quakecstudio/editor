@@ -11,7 +11,7 @@ use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
 use qs_templates::Template;
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions, Severity};
 
@@ -3340,25 +3340,27 @@ pub fn texture_count(wads: &[String], shown: usize, total: usize) -> String {
 }
 
 /// A point or offset in map units, its coordinates as the `.map` file writes them.
-fn units([x, y, z]: [f64; 3]) -> String {
+fn units(point: DVec3) -> String {
+    let [x, y, z] = point.get();
     format!("{x} {y} {z}")
 }
 
 /// What the Move tool shows: the move so far and where the pointer is (P6-09).
 #[must_use]
-pub fn move_readout(by: [f64; 3], at: [f64; 3]) -> String {
+pub fn move_readout(by: DVec3, at: DVec3) -> String {
     format!("Move {}, pointer at {}", units(by), units(at))
 }
 
 /// What the Measure tool shows: the distance between two points and along each axis (P6-09).
 #[must_use]
-pub fn measure_readout(distance: f64, along: [f64; 3]) -> String {
+pub fn measure_readout(distance: f64, along: DVec3) -> String {
     format!("Distance {distance:.2} ({})", units(along))
 }
 
 /// The size of the selected brushes' bounds (P6-09).
 #[must_use]
-pub fn selection_size([x, y, z]: [f64; 3]) -> String {
+pub fn selection_size(size: DVec3) -> String {
+    let [x, y, z] = size.get();
     format!("Size {x} x {y} x {z}")
 }
 
@@ -3657,9 +3659,10 @@ pub fn fix_label(fix: &QuickFix) -> String {
         QuickFix::SetClassname { classname, .. } => format!("Make {classname}"),
         QuickFix::AddPlayerStart { .. } => "Add player start".to_owned(),
         QuickFix::AddCoopStart { .. } => "Add coop start".to_owned(),
-        QuickFix::MoveTo {
-            origin: [x, y, z], ..
-        } => format!("Move to ({x} {y} {z})"),
+        QuickFix::MoveTo { origin, .. } => {
+            let [x, y, z] = origin.get();
+            format!("Move to ({x} {y} {z})")
+        }
         QuickFix::SetKey { key, value, .. } => format!("Set {key} to {value}"),
     }
 }

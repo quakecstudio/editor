@@ -4,6 +4,7 @@
 //! map's backups and disk watch, and the Entities outliner and Properties panel, which the
 //! shell used to hold.
 
+use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self};
@@ -868,7 +869,7 @@ impl MapFeature {
         let played = commands.attempt(
             MAP_PLAY_FROM_HERE,
             &PlayFromHereParams {
-                eye: Some(camera.origin.get().map(f64::from)),
+                eye: Some(DVec3::from_array(camera.origin.get().map(f64::from))),
                 angles: Some([
                     f64::from(camera.pitch.get()),
                     f64::from(camera.yaw.get()),
@@ -941,7 +942,7 @@ impl MapFeature {
         &self,
         commands: &mut Commands<'_>,
         classname: String,
-        origin: [f64; 3],
+        origin: DVec3,
     ) -> Result<serde_json::Value, ShellError> {
         let keys = self
             .map_editor

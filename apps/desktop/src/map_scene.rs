@@ -17,7 +17,7 @@ use qs_map_light::{Light, LightPreview};
 use qs_mdl::Mdl;
 use qs_mdl::mdl::MdlFrameEntry;
 use qs_render::{Camera, Degrees};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 use qs_vfs::{StdFs, Vfs};
 
 use crate::strings::Text;
@@ -254,12 +254,12 @@ impl Scene {
     pub(crate) fn bounds_of(
         &self,
         entities: impl Iterator<Item = EntityIndex>,
-        brushes: Option<[[f64; 3]; 2]>,
+        brushes: Option<DBounds>,
     ) -> Option<[Vec3; 2]> {
         let boxes = entities
             .filter_map(|entity| self.entities.iter().find(|s| s.index == entity))
             .map(|shape| shape.bounds)
-            .chain(brushes.map(|bounds| bounds.map(|corner| Vec3::from(corner.map(|c| c as f32)))));
+            .chain(brushes.map(|bounds| [bounds.mins().to_f32(), bounds.maxs().to_f32()]));
         boxes.reduce(|[min, max], [low, high]| [min.min(low), max.max(high)])
     }
 
@@ -300,8 +300,7 @@ impl Scene {
             let mut lines = Vec::new();
             for (number, brush) in entity.brushes().enumerate() {
                 let face_polygons = brush.face_polygons();
-                let polygons: Vec<Vec<[f64; 3]>> =
-                    face_polygons.iter().flatten().cloned().collect();
+                let polygons: Vec<Vec<DVec3>> = face_polygons.iter().flatten().cloned().collect();
                 let mut shape = BrushShape {
                     entity: EntityIndex::new(index),
                     brush: BrushIndex::new(number),
@@ -311,7 +310,7 @@ impl Scene {
                         .faces
                         .iter()
                         .filter_map(qs_map::Face::plane)
-                        .map(|p| (Vec3::from(p.normal.map(single)), single(p.dist)))
+                        .map(|p| (p.normal.to_f32(), single(p.dist)))
                         .collect(),
                     textures: Vec::new(),
                     faces: Vec::new(),
@@ -322,7 +321,7 @@ impl Scene {
                     };
                     shape.faces.push(FaceShape {
                         index: FaceIndex::new(place),
-                        plane: (Vec3::from(plane.normal.map(single)), single(plane.dist)),
+                        plane: (plane.normal.to_f32(), single(plane.dist)),
                         polygon,
                         texture: String::from_utf8_lossy(face.texture()).into_owned(),
                         texvecs: face.texvecs(),
@@ -335,8 +334,7 @@ impl Scene {
                     }
                 }
                 for polygon in &polygons {
-                    let points: Vec<Vec3> =
-                        polygon.iter().map(|p| Vec3::from(p.map(single))).collect();
+                    let points: Vec<Vec3> = polygon.iter().map(|p| p.to_f32()).collect();
                     for &point in &points {
                         bounds = Some(grow(bounds, point));
                     }
@@ -349,8 +347,7 @@ impl Scene {
             }
             for brush in instance_brushes(entity, load) {
                 for polygon in brush.polygons() {
-                    let points: Vec<Vec3> =
-                        polygon.iter().map(|p| Vec3::from(p.map(single))).collect();
+                    let points: Vec<Vec3> = polygon.iter().map(|p| p.to_f32()).collect();
                     for &point in &points {
                         bounds = Some(grow(bounds, point));
                     }
@@ -376,7 +373,7 @@ impl Scene {
                 .classname()
                 .map(|name| String::from_utf8_lossy(name).into_owned())
                 .and_then(|name| classes.get(&name));
-            let origin = Vec3::from(entity.origin().map(single));
+            let origin = entity.origin().to_f32();
             // A brush entity read from a BSP draws its submodel, whose box the BSP holds.
             let submodel = entity
                 .submodel()
@@ -611,21 +608,21 @@ impl Scene {
             .find(|entity| entity.classname() == Some(PLAYER_START));
         let mut camera = Camera::new(MAP_ORIGIN, Degrees::new(NO_START_YAW));
         if let Some(start) = start {
-            let origin = start.origin().map(single);
+            let origin = start.origin().to_f32();
             camera.yaw = Degrees::new(single(start.yaw()));
             let (sin, cos) = camera.yaw.to_radians().sin_cos();
-            let eye = [origin[0], origin[1], origin[2] + START_UP];
-            let back = [-cos, -sin, 0.0];
+            let eye = Vec3::new(origin.x(), origin.y(), origin.z() + START_UP);
+            let back = Vec3::new(-cos, -sin, 0.0);
             let clear = self
                 .brushes
                 .iter()
-                .filter_map(|brush| brush.entered(Vec3::from(eye), Vec3::from(back)))
+                .filter_map(|brush| brush.entered(eye, back))
                 .fold(START_BACK + START_CLEAR, f32::min);
             let distance = (clear - START_CLEAR).clamp(0.0, START_BACK);
             camera.origin = Vec3::new(
-                eye[0] + back[0] * distance,
-                eye[1] + back[1] * distance,
-                eye[2],
+                eye.x() + back.x() * distance,
+                eye.y() + back.y() * distance,
+                eye.z(),
             );
             camera.pitch = Degrees::new(START_PITCH);
         }
@@ -643,7 +640,7 @@ pub(crate) struct BrushShape {
     /// Its edges.
     pub(crate) lines: Vec<Line>,
     /// Its corners, as exact as the commands that edit it match them.
-    pub(crate) vertices: Vec<[f64; 3]>,
+    pub(crate) vertices: Vec<DVec3>,
     /// Its faces' planes, each a normal pointing out and a distance: the solid behind them all.
     pub(crate) planes: Vec<(Vec3, f32)>,
     /// The names of its faces' textures, each once.
@@ -660,7 +657,7 @@ pub(crate) struct FaceShape {
     /// Its plane: a normal pointing out and a distance.
     pub(crate) plane: (Vec3, f32),
     /// Its polygon's corners, going around it.
-    pub(crate) polygon: Vec<[f64; 3]>,
+    pub(crate) polygon: Vec<DVec3>,
     /// Its texture's name.
     pub(crate) texture: String,
     /// Its texture's axes and offsets; none for a Valve 220 scale of 0 (MAP-5.4).
@@ -669,9 +666,10 @@ pub(crate) struct FaceShape {
 
 impl FaceShape {
     /// The texels of `point` on the face, by its texture's axes and offsets.
-    pub(crate) fn texels(&self, point: [f64; 3]) -> Option<[f64; 2]> {
+    pub(crate) fn texels(&self, point: DVec3) -> Option<[f64; 2]> {
         let [s, t] = self.texvecs?;
-        let at = |[x, y, z, offset]: [f64; 4]| point[0] * x + point[1] * y + point[2] * z + offset;
+        let at =
+            |[x, y, z, offset]: [f64; 4]| point.x() * x + point.y() * y + point.z() * z + offset;
         Some([at(s), at(t)])
     }
 }

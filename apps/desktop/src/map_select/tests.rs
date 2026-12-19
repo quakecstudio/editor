@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_edit::{BrushIndex, EntityIndex};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{Picked, Region};
@@ -69,7 +69,11 @@ fn scene(name: &str) -> Scene {
         ([200.0; 3], [264.0; 3]),
         ([16.0, 16.0, 500.0], [48.0, 48.0, 564.0]),
     ] {
-        let brush = Brush::cuboid(min, max, &surface).unwrap();
+        let brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(brush));
     }
     let dir = std::env::temp_dir().join(format!("qs-select-{name}-{}", std::process::id()));
@@ -206,7 +210,7 @@ fn edges_crossing_apart_do_not_touch() {
             [32.0, 0.0, 64.0 + gap],
         ];
         for points in [below, above] {
-            let brush = Brush::convex_hull(&points, &rock()).unwrap();
+            let brush = Brush::convex_hull(&points.map(DVec3::from_array), &rock()).unwrap();
             file.entities[0].items.push(Item::Brush(brush));
         }
         let scene = scene_of(&format!("edges-{gap}"), &file);
@@ -224,7 +228,8 @@ fn a_brush_does_not_select_its_own_entity() {
           {\n\"classname\" \"light\"\n\"origin\" \"32 32 32\"\n}\n",
     )
     .unwrap();
-    let brush = Brush::cuboid([0.0; 3], [64.0; 3], &rock()).unwrap();
+    let brush =
+        Brush::cuboid(DBounds::new(DVec3::splat(0.0), DVec3::splat(64.0)), &rock()).unwrap();
     file.entities[1].items.push(Item::Brush(brush));
     let scene = scene_of("owner", &file);
     let by = [(EntityIndex::new(1), BrushIndex::new(0))];
