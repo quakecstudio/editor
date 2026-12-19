@@ -407,6 +407,34 @@ fn seeds() -> u64 {
         .unwrap_or(SEEDS)
 }
 
+// No spec statement: L-244, no item, weapon or monster of a generated level stands in the dark,
+// under the 24 the player's weapon is raised to (REND-4.11): each light reaches the floor around
+// the point under it
+#[test]
+fn nothing_a_level_places_stands_in_the_dark() {
+    use qs_map_light::{Light, Sampling};
+    use qs_workbench::map_compile::PlaceLight;
+
+    let placed = |name: &str| {
+        ["item_", "weapon_", "monster_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    };
+    for seed in 0..seeds() {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let level = level(seed, size, ID_TEXTURES);
+            let compiled = qs_map_bsp::Compiler::default()
+                .compile(&level.map.to_bytes(), None)
+                .unwrap();
+            let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
+            let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
+            let start = level.rooms[0].stand.map(|at| at as f32);
+            let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
+            assert!(dark.is_empty(), "seed {seed} {size:?}: {dark:?}");
+        }
+    }
+}
+
 // No spec statement: L-48, a generated level painted from id's textures compiles sealed, and a
 // player who walks reaches every room and the exit from the start
 #[test]

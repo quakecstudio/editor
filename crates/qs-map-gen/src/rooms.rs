@@ -187,6 +187,14 @@ pub(crate) struct Built {
     pub(crate) lamps: Vec<Point>,
 }
 
+impl Built {
+    /// Whether `space` is clear of its solids: of the box around each, as [`Mass::clear`].
+    pub(crate) fn clear(&self, space: &Bounds) -> bool {
+        (self.solids.iter())
+            .all(|solid| Bounds::around(&solid.vertices()).is_none_or(|it| !it.overlaps(space)))
+    }
+}
+
 /// How bright a room's main light and its lesser lights are (`light`'s default is 300,
 /// `DEFAULTLIGHTLEVEL`). A light reaches about as far as it is bright (LIGHT-4.3's falloff),
 /// so the main light, under a ceiling up to 300 above the floor, is the one that lights the
@@ -439,10 +447,14 @@ impl<'a> Room<'a> {
                     .push((self.at(offset, floor + LIGHT_LIFT), LESSER_LIGHT));
             }
         }
+        // A room too low for a light partway down has its lamp's own light near its floor
+        // already, and a light there would stand in its ceiling.
+        let partway = floor + LIGHT_LIFT + LIGHT_LIFT;
+        if partway >= floor + self.plan.height - LIGHT_DROP {
+            return;
+        }
         for &[x, y, _] in &built.lamps.clone() {
-            built
-                .lights
-                .push(([x, y, floor + LIGHT_LIFT + LIGHT_LIFT], LESSER_LIGHT));
+            built.lights.push(([x, y, partway], LESSER_LIGHT));
         }
     }
 

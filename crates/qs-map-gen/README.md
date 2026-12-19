@@ -88,8 +88,10 @@ check does not follow to fire its target once seen.
   and the last on Hard alone (`spawnflags` 256 and 512, EDICT-8.4); id1's mix of monsters;
   supplies in level passages as well as rooms. **The lights** are each room's own, dimmed by a
   mood drawn for the room and by how many lamps it has, but each bright enough to reach the
-  floor under it, with a small light inside each doorway; and a light in about one room in six
-  flickers (`style` 1, or 10 in a base).
+  floor under it, with a small light inside each doorway; a light in about one room in six
+  flickers (`style` 1, or 10 in a base); and each item, weapon and monster those lights leave
+  in the dark gets a small light over it. A room's spare items stand beside its monsters, on
+  floor clear of its rock and solids.
 
 - **The kit** (`kit`, L-49) builds one room or one passage on its own, for a map built by
   hand or by an agent: `RoomKit::build` gives a room in a block of rock of its own, sealed but

@@ -767,6 +767,52 @@ fn no_item_stands_where_a_monster_stands() {
     assert!(items > 0);
 }
 
+// No spec statement: L-244, a room's spare item stands beside a monster only where its floor
+// says a box is clear: with none clear, a room holds only as many items as it has free places,
+// and the rock's own check finds a box in rock and one in the space carved out of it
+#[test]
+fn a_spare_item_stands_only_where_the_floor_is_clear() {
+    let mut rng = rng::Rng::new(1);
+    let spots: Vec<Point> = (0..6).map(|i| [f64::from(i) * 256.0, 0.0, 24.0]).collect();
+    let closed = |_: &Bounds| false;
+    let floor = populate::Floor {
+        spots: &spots,
+        clear: &closed,
+    };
+    let depth = populate::Depth {
+        rooms: 4,
+        deepest: 4,
+    };
+    for _ in 0..32 {
+        let mut muster = populate::Muster::default();
+        let filled = Classes::Any.fill(Roster::Quake, depth, &floor, None, &mut muster, &mut rng);
+        let taken = filled.items.len() + filled.monsters.len();
+        assert!(taken <= spots.len(), "{filled:?}");
+    }
+    let rock = Bounds {
+        min: [0.0, 0.0, 0.0],
+        max: [512.0, 512.0, 256.0],
+    };
+    let wall = theme::surface("wall");
+    let mut mass = mass::Mass::of_blocks(&[rock], &wall).unwrap();
+    let space = Bounds {
+        min: [64.0, 64.0, 64.0],
+        max: [448.0, 448.0, 192.0],
+    };
+    mass.carve(&mass::Coat::all(&wall).boxed(space).unwrap())
+        .unwrap();
+    let inside = Bounds {
+        min: [128.0, 128.0, 80.0],
+        max: [160.0, 160.0, 128.0],
+    };
+    let in_rock = Bounds {
+        min: [16.0, 128.0, 80.0],
+        max: [48.0, 160.0, 128.0],
+    };
+    assert!(mass.clear(&inside));
+    assert!(!mass.clear(&in_rock));
+}
+
 // No spec statement: L-244, a secret door is flush with walls of its own texture: the room it is
 // hidden in keeps the level's paints and no band, so every upright face beside the door is
 // painted as the door is
@@ -1382,12 +1428,19 @@ fn a_weapon_due_in_a_full_room_waits_for_the_next() {
             .filter(|classname| classname.starts_with("weapon_"))
             .collect()
     };
-    let spots = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]];
+    let open = |_: &Bounds| true;
+    let spots = populate::Floor {
+        spots: &[[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]],
+        clear: &open,
+    };
     let mut muster = populate::Muster::default();
     let junction = Classes::Any.fill(
         Roster::Quake,
         at(1),
-        &[],
+        &populate::Floor {
+            spots: &[],
+            clear: &open,
+        },
         Some(&mut armoury),
         &mut muster,
         &mut rng,

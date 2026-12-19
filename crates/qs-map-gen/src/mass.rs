@@ -47,7 +47,7 @@ impl Bounds {
     }
 
     /// Whether the two boxes share any volume.
-    fn overlaps(&self, other: &Self) -> bool {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
         self.min
             .iter()
             .zip(&other.max)
@@ -289,6 +289,15 @@ impl Mass {
             block.pieces = banded;
         }
         Ok(())
+    }
+
+    /// Whether `space` is clear of the rock: of the box around each piece of it, so a box
+    /// beside a slanted piece may be taken for in it.
+    pub(crate) fn clear(&self, space: &Bounds) -> bool {
+        (self.blocks.iter())
+            .filter(|block| block.bounds.overlaps(space))
+            .flat_map(|block| &block.pieces)
+            .all(|piece| Bounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(space)))
     }
 
     /// The rock's brushes.

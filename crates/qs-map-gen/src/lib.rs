@@ -358,14 +358,14 @@ const LOWER_BAND: f64 = 64.0;
 const STRIP: f64 = 16.0;
 /// How bright a room is lit, as a share of its lights' brightness: rooms differ, but none is
 /// dimmed so far that its lights no longer reach its walls (LIGHT-4.3). With these,
-/// [`FILL_LIGHT`] and [`FLOOR_GLOW`], a level's faces are lit 74 on the mean, 141 at the
-/// brightest tenth and 16 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179) and 14 (5
-/// to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest tenth of
-/// the faces", "light of the darkest tenth of the faces").
-const MOODS: &[f64] = &[0.7, 0.8, 0.9];
+/// [`FILL_LIGHT`], [`FLOOR_GLOW`] and [`SPOT_LIGHT`], a level's faces are lit 75 on the mean,
+/// 138 at the brightest tenth and 19 at the darkest, against id1's 58 (47 to 76), 117 (90 to 179)
+/// and 14 (5 to 20) (`docs/level-study.md`, "mean light of the faces", "light of the brightest
+/// tenth of the faces", "light of the darkest tenth of the faces").
+const MOODS: &[f64] = &[0.6, 0.7, 0.8];
 /// The most lights a room has before each is dimmed by the square root of how many more it has,
 /// so a gallery of lamps is no brighter than a room of a few and a level's brightest tenth of
-/// faces is lit 141, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
+/// faces is lit 138, against id1's 117 (90 to 179) (`docs/level-study.md`, "light of the
 /// brightest tenth of the faces").
 const FEW_LIGHTS: f64 = 6.0;
 /// A small light inside each doorway of a room, so the walls between its pools of light are not
@@ -400,6 +400,27 @@ const SECRET_HALF: f64 = 64.0;
 
 /// How many plans are drawn from a seed for the best to be kept.
 const CANDIDATES: usize = 8;
+
+/// What `light` does with a light's brightness (LIGHT-1.2): `scalecos`, the share of a light
+/// that falls off with the angle it meets a face at (LIGHT-4.3), and `rangescale`, what each
+/// lightmap byte is of the light a sample got (LIGHT-5.2).
+const SCALECOS: f64 = 0.5;
+const RANGESCALE: f64 = 0.5;
+/// The light an item, weapon or monster stands in at the least, as a lightmap byte of the floor
+/// under it: over the 24 below which the editor reports it dark (REND-4.11), with room for a wall
+/// that shadows it from a light it was counted lit by.
+const SEEN_LIGHT: f64 = 40.0;
+/// How far under an origin its floor is taken to be: a room's spots stand a player's feet over
+/// it ([`rooms::STAND`]); a passage's lie on it, and are lit more than reckoned.
+const ORIGIN_OVER_FLOOR: f64 = rooms::STAND;
+/// A small light over each thing placed in the dark, this far over its origin and bright enough
+/// that the floor under it is lit [`SEEN_LIGHT`], as id's levels light their corners with small
+/// lights: a level then has 185 lights, 47% of them below 200, against id1's 258 (149 to 400) and
+/// 29% (20% to 45%) (`docs/level-study.md`, "lights", "lights below 200").
+const SPOT_LIFT: f64 = 48.0;
+const SPOT_LIGHT: f64 = SPOT_LIFT + ORIGIN_OVER_FLOOR + SEEN_LIGHT / RANGESCALE;
+/// The classnames of what a player sees placed: items, weapons and monsters.
+const SEEN_CLASSES: [&[u8]; 3] = [b"item_", b"weapon_", b"monster_"];
 
 /// A level being put together.
 struct Assembly<'a> {
@@ -478,6 +499,52 @@ impl Assembly<'_> {
         let burns = !self.paints.world.lit_by_lamps() && self.request.classes.has(TORCH);
         let classname = if burns { TORCH } else { LIGHT };
         self.place(classname, origin, &[("light", TORCH_LIGHT)])
+    }
+
+    /// Lights each item, weapon and monster that the level's lights leave in the dark, with a
+    /// small light over it. A thing's light is what the brightest light on the floor under it adds
+    /// there, as `light` reckons it (LIGHT-4.3, LIGHT-5.2): a sum of the lights would count those a
+    /// column or a wall hides it from. A torch is not counted: it stands against a wall, which
+    /// hides it from all on the wall's other side. Each light added counts for the things after
+    /// it.
+    fn light_the_dark(&mut self) -> Result<(), MapError> {
+        let brightness = |made: &Entity| {
+            let value = made.value(b"light")?;
+            std::str::from_utf8(value).ok()?.parse::<f64>().ok()
+        };
+        let mut lights: Vec<(Point, f64)> = self
+            .entities
+            .iter()
+            .filter(|made| made.classname() == Some(LIGHT.as_bytes()))
+            .filter_map(|made| Some((made.origin(), brightness(made)?)))
+            .collect();
+        let seen: Vec<Point> = self
+            .entities
+            .iter()
+            .filter(|made| {
+                made.classname()
+                    .is_some_and(|name| SEEN_CLASSES.iter().any(|class| name.starts_with(class)))
+            })
+            .map(Entity::origin)
+            .collect();
+        for [x, y, z] in seen {
+            let floor = [x, y, z - ORIGIN_OVER_FLOOR];
+            let lit = lights
+                .iter()
+                .map(|&(at, light)| {
+                    let [dx, dy, dz] = [at[0] - floor[0], at[1] - floor[1], at[2] - floor[2]];
+                    let distance = dx.hypot(dy).hypot(dz).max(1.0);
+                    let cos = (dz / distance).max(0.0);
+                    (light - distance).max(0.0) * ((1.0 - SCALECOS) + SCALECOS * cos) * RANGESCALE
+                })
+                .fold(0.0, f64::max);
+            if lit < SEEN_LIGHT {
+                let spot = ([x, y, z + SPOT_LIFT], SPOT_LIGHT);
+                self.light(spot)?;
+                lights.push(spot);
+            }
+        }
+        Ok(())
     }
 
     /// Adds each of `placed`.
@@ -709,7 +776,7 @@ impl Assembly<'_> {
                     [&paints.lower, &paints.trim],
                 )?;
             }
-            self.solids.extend(built.solids);
+            self.solids.extend(built.solids.iter().cloned());
             // Rooms are lit unevenly, dim beside bright, as Romero's contrast has it.
             let mood = rng.pick(MOODS).copied().unwrap_or(1.0);
             let flickers = rng.chance(STYLE_CHANCE, STYLE_CHANCES);
@@ -717,7 +784,7 @@ impl Assembly<'_> {
             // for its lamps than a room of a few.
             let count = f64::from(u32::try_from(built.lights.len()).unwrap_or(u32::MAX));
             let crowd = (FEW_LIGHTS / count).sqrt().min(1.0);
-            for (index, (at, brightness)) in built.lights.into_iter().enumerate() {
+            for (index, (at, brightness)) in built.lights.iter().copied().enumerate() {
                 let reach = at[2] - room_plan.floor + FLOOR_GLOW;
                 let light = (at, (brightness * mood * crowd).max(reach).round());
                 if flickers && index == 0 {
@@ -741,7 +808,7 @@ impl Assembly<'_> {
                 self.light((at, FILL_LIGHT))?;
             }
             let entry = plan.entry(place);
-            for torch in built.torches {
+            for &torch in &built.torches {
                 self.torch(torch)?;
             }
             let stand = room.stand();
@@ -800,10 +867,15 @@ impl Assembly<'_> {
             // A weapon is handed out on the way: a secret room is missed and the exit ends the
             // level, so one that waits for a room with a free place never goes to either.
             let hands_out = place != exit && room_plan.role != Role::Secret;
+            let clear = |space: &mass::Bounds| self.mass.clear(space) && built.clear(space);
+            let floor = populate::Floor {
+                spots: &built.spots,
+                clear: &clear,
+            };
             let filled = self.request.classes.fill(
                 self.request.roster,
                 depth,
-                &built.spots,
+                &floor,
                 hands_out.then_some(&mut armoury),
                 &mut muster,
                 rng,
@@ -1044,6 +1116,7 @@ impl Request<'_> {
         let unopened = assembly.rooms(&plan, &mut level, &mut rng)?;
         let passages = assembly.passages(&plan, &unopened, &mut level, &mut rng)?;
         level.passages = passages;
+        assembly.light_the_dark()?;
         // The music: the server sends the world's `sounds` as the CD track (`svc_cdtrack`,
         // NET spec); id's music is tracks 2 to 11, track 1 being the data.
         let track = FIRST_TRACK.saturating_add(rng.below(TRACKS));

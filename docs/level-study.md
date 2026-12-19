@@ -305,24 +305,24 @@ cargo run --release -p xtask -- level-study --quake ~/Games/quake-enhanced-gog/i
 | passages that bend | 62% (36% to 80%) | 38% (17% to 62%) | 40% (17% to 62%) |
 | loops | 6 (0 to 16) | 2 (0 to 4) | 2 (0 to 5) |
 | rooms with one way in | 11% (0% to 40%) | 33% (17% to 57%) | 33% (17% to 50%) |
-| median leaf | 577 (389 to 840) | 544 (464 to 644) | 601 (518 to 718) |
+| median leaf | 577 (389 to 840) | 544 (464 to 644) | 603 (517 to 718) |
 | 90th centile leaf | 854 (709 to 1228) | 793 (670 to 966) | 873 (733 to 1060) |
-| lights | 258 (149 to 400) | 106 (60 to 148) | 131 (72 to 180) |
-| lights below 200 | 29% (20% to 45%) | 13% (10% to 16%) | 19% (12% to 25%) |
-| lights with a style | 2% (0% to 6%) | 0% (0% to 0%) | 1% (0% to 3%) |
+| lights | 258 (149 to 400) | 106 (60 to 148) | 185 (97 to 271) |
+| lights below 200 | 29% (20% to 45%) | 13% (10% to 16%) | 47% (33% to 54%) |
+| lights with a style | 2% (0% to 6%) | 0% (0% to 0%) | 1% (0% to 2%) |
 | textures | 30 (20 to 51) | | 18 (15 to 24) |
 | walls in the most used texture | 54% (27% to 76%) | | 40% (30% to 50%) |
-| mean light of the faces, 0 to 255 | 58 (47 to 76) | | 74 (65 to 85) |
-| light of the darkest tenth of the faces | 14 (5 to 20) | | 16 (12 to 20) |
-| light of the brightest tenth of the faces | 117 (90 to 179) | | 141 (122 to 163) |
+| mean light of the faces, 0 to 255 | 58 (47 to 76) | | 75 (65 to 83) |
+| light of the darkest tenth of the faces | 14 (5 to 20) | | 19 (14 to 25) |
+| light of the brightest tenth of the faces | 117 (90 to 179) | | 138 (120 to 158) |
 
-The monsters on each skill, the skill split, the passages that bend, the loops, the faces seen
-and the light of the faces now lie within id1's 10th to 90th centiles. Three measures do not:
+The monsters on each skill, the skill split, the passages that bend, the loops, the faces seen,
+the lights and the light of the faces now lie within id1's 10th to 90th centiles. Two measures
+do not:
 
-- **Lights**: 131 against id1's 149 at the 10th centile. Each room has its own lights and a
-  light inside each doorway, and long corridors one every 192 units. id1 hangs many more small
-  lights, often one for each lamp texture.
-- **Lights below 200**: 19% against id1's 20%. Rooms dimmed further than 70% left their walls
-  black in the preview host, as a light reaches only as far as it is bright (LIGHT-4.3).
+- **Lights below 200**: 47% against id1's 45% at the 90th centile. Each item, weapon and
+  monster the rooms' lights leave in the dark gets a small light of 152 over it, so none stands
+  under the 24 the editor reports as dark (REND-4.11). Rooms are dimmed to 60% to 80%, which
+  takes some of their lesser lights under 200 too.
 - **Textures**: 18 against id1's 20. A theme paints only with textures id's levels put on
   such faces (`theme/tests.rs`), and a level of few rooms draws few of them.
