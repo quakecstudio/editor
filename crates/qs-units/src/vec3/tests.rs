@@ -184,6 +184,18 @@ fn next_axis_wraps_from_z_to_x() {
 }
 
 #[test]
+fn each_axis_is_its_index_into_a_vec3_t() {
+    assert_eq!(Axis::ALL.map(Axis::index), [0, 1, 2]);
+}
+
+#[test]
+fn an_array_converts_both_ways_unchanged() {
+    let v = Vec3::from([1.0, -2.0, 3.5]);
+    assert_eq!(v, Vec3::new(1.0, -2.0, 3.5));
+    assert_eq!(<[f32; 3]>::from(v), [1.0, -2.0, 3.5]);
+}
+
+#[test]
 fn along_sets_one_component() {
     assert_eq!(Vec3::along(Axis::X, 3.0).get(), [3.0, 0.0, 0.0]);
     assert_eq!(Vec3::along(Axis::Y, -2.0).get(), [0.0, -2.0, 0.0]);

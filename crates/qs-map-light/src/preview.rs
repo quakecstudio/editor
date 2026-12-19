@@ -65,7 +65,10 @@ impl Light {
                 entity: EntityId(place),
                 origin: light.origin,
                 radius: float_of(light.light) / self.scale.dist,
-                colour: light.colour.map_or(Vec3::splat(1.0), |c| c.map(|v| v / FULL)).get(),
+                colour: light
+                    .colour
+                    .map_or(Vec3::splat(1.0), |c| c.map(|v| v / FULL))
+                    .get(),
                 cone,
             });
         }
