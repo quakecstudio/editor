@@ -6,9 +6,9 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
 use super::{DebugPortals, fmt_number};
 use crate::{Compiler, Dialect};
+use qs_units::{DBounds, DVec3};
 
 // spec QBSP-15.52: numbers are written as `{fmt}` writes them, the shortest digits that read
 // back, with a two-digit exponent below 1e-4 or from 1e16
@@ -216,8 +216,14 @@ fn portal_files_are_ericw_tools() {
 #[test]
 fn debug_portals_draw_each_box_face() {
     let mut portals = DebugPortals::default();
-    portals.add_box(DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 2.0, 3.0));
-    portals.add_box(DVec3::new(4.0, 4.0, 4.0), DVec3::new(4.0, 5.0, 6.0));
+    portals.add_box(DBounds::new(
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(1.0, 2.0, 3.0),
+    ));
+    portals.add_box(DBounds::new(
+        DVec3::new(4.0, 4.0, 4.0),
+        DVec3::new(4.0, 5.0, 6.0),
+    ));
     let text = portals.text();
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("PRT1"));

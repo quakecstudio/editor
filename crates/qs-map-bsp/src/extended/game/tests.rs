@@ -5,9 +5,9 @@
     reason = "test code: a failed index is a failed test"
 )]
 
-use qs_units::DVec3;
 use super::{Contents, Game, NativeContents, Unrepresentable};
 use crate::extended::winding::Side;
+use qs_units::DVec3;
 
 const fn c(flags: u64) -> Contents {
     Contents::new(flags)
@@ -175,7 +175,10 @@ fn quake_writes_its_own_contents() {
     assert_eq!(hulls.len(), 3);
     assert_eq!(
         (hulls[1].mins(), hulls[1].maxs()),
-        (DVec3::new(-16.0, -16.0, -32.0), DVec3::new(16.0, 16.0, 24.0))
+        (
+            DVec3::new(-16.0, -16.0, -32.0),
+            DVec3::new(16.0, 16.0, 24.0)
+        )
     );
 }
 

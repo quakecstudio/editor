@@ -8,8 +8,8 @@
     reason = "test code: a failed unwrap, index or comparison is a failed test"
 )]
 
-use qs_units::{Axis, DBounds, DVec3};
 use qs_map::MapFile;
+use qs_units::{Axis, DBounds, DVec3};
 
 use super::{
     BspInput, Builder, Cut, Cutter, NodeId, NodeKind, PlaneSides, Tree, TreeSplit, Workers,
@@ -94,7 +94,11 @@ fn brushes_are_cut_by_planes() {
     let extent = map.world_extent;
     let half = axial(&mut map.planes, Axis::X, 16.0);
     let near = axial(&mut map.planes, Axis::X, 31.95);
-    let box_brush = Cutter::from_bounds(&mut map.planes, bounds(DVec3::splat(0.0), DVec3::new(8.0, 4.0, 2.0)), extent);
+    let box_brush = Cutter::from_bounds(
+        &mut map.planes,
+        bounds(DVec3::splat(0.0), DVec3::new(8.0, 4.0, 2.0)),
+        extent,
+    );
     let cutter = Cutter {
         planes: &map.planes,
         extent,
@@ -190,7 +194,9 @@ fn planes_divide_boxes() {
     let [front, back] = plane(DVec3::new(0.0, 1.0, 0.0), 8.0).divide(b);
     assert_eq!((front.mins().y(), back.maxs().y()), (8.0, 8.0));
     assert!(plane(DVec3::new(0.0, 1.0, 0.0), 16.0).split_metric(b) < 1e-9);
-    assert!((plane(DVec3::new(0.0, 1.0, 0.0), 8.0).split_metric(b) - 32.0 * 32.0 * 16.0).abs() < 1e-9);
+    assert!(
+        (plane(DVec3::new(0.0, 1.0, 0.0), 8.0).split_metric(b) - 32.0 * 32.0 * 16.0).abs() < 1e-9
+    );
     let n = DVec3::new(1.0, 1.0, 0.0).normalize().0;
     let [front, back] = plane(n, n.x() * 48.0).divide(b);
     assert!((front.mins().x() - 16.0).abs() < 1e-9 && (front.mins().y() - 16.0).abs() < 1e-9);

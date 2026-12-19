@@ -7,9 +7,9 @@
 //! stairs, a courtyard under the sky, a cross of two aisles under a lantern, and a long room
 //! under a pitched vault.
 
-use qs_units::{Axis, DBounds, DVec3};
 use qs_map::{Brush, BrushError};
 use qs_sim::PLAYER_FEET;
+use qs_units::{Axis, DBounds, DVec3};
 
 mod halls;
 mod parts;
@@ -307,7 +307,10 @@ impl<'a> Room<'a> {
     fn bounds(&self, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> DBounds {
         let [mx, my] = self.middle();
         let ([x0, x1], [y0, y1], [z0, z1]) = (x, y, z);
-        DBounds::new(DVec3::new(mx + x0, my + y0, z0), DVec3::new(mx + x1, my + y1, z1))
+        DBounds::new(
+            DVec3::new(mx + x0, my + y0, z0),
+            DVec3::new(mx + x1, my + y1, z1),
+        )
     }
 
     /// The box of half-widths `half` about the room's middle, between the heights `z`.

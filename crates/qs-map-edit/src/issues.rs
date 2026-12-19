@@ -7,6 +7,7 @@
 //! quick fix where one exists; `map.apply_fix` applies one as a step with undo. `map.search` finds
 //! what a text or a query in TrenchBroom's query language matches (`crate::query`).
 
+use qs_units::{DBounds, DVec3};
 use std::collections::BTreeSet;
 
 use qs_commands::{Command, NoParams, Outcome, Precondition};
@@ -67,13 +68,13 @@ pub enum QuickFix {
     /// Place an `info_player_start` at a point inside the map.
     AddPlayerStart {
         /// Where.
-        origin: [f64; 3],
+        origin: DVec3,
     },
     /// Place an `info_player_coop`, facing as `angle` says, where a coop player has room
     /// (L-88).
     AddCoopStart {
         /// Where.
-        origin: [f64; 3],
+        origin: DVec3,
         /// Its `angle`, the way it faces, in degrees.
         angle: f64,
     },
@@ -82,7 +83,7 @@ pub enum QuickFix {
         /// The entity.
         entity: EntityIndex,
         /// Its new origin.
-        origin: [f64; 3],
+        origin: DVec3,
     },
     /// Set a key of an entity to a value, such as the world's `message`, the level's title
     /// (L-99).
@@ -111,7 +112,7 @@ pub struct MapIssue {
     pub fix: Option<QuickFix>,
     /// The point it is at, when it is about a place rather than an entity or a brush, such as
     /// a place a player cannot leave (`map.playability`).
-    pub point: Option<[f64; 3]>,
+    pub point: Option<DVec3>,
 }
 
 /// What `map.issues` answers.
@@ -209,66 +210,47 @@ fn is_empty(brush: &Brush) -> bool {
     brush.polygons().len() < SOLID_FACES
 }
 
-/// The least and greatest of `corners`, if there are any.
-pub(crate) fn bounds(corners: impl IntoIterator<Item = [f64; 3]>) -> Option<[[f64; 3]; 2]> {
-    let mut found: Option<[[f64; 3]; 2]> = None;
-    for corner in corners {
-        let [lo, hi] = found.unwrap_or([corner, corner]);
-        found = Some([
-            [0, 1, 2].map(|i| {
-                lo.get(i)
-                    .copied()
-                    .unwrap_or_default()
-                    .min(corner.get(i).copied().unwrap_or_default())
-            }),
-            [0, 1, 2].map(|i| {
-                hi.get(i)
-                    .copied()
-                    .unwrap_or_default()
-                    .max(corner.get(i).copied().unwrap_or_default())
-            }),
-        ]);
-    }
-    found
-}
-
 /// The least and greatest corner of `brush`, if it has corners.
-pub(crate) fn bounds_of(brush: &Brush) -> Option<[[f64; 3]; 2]> {
-    bounds(brush.vertices())
+pub(crate) fn bounds_of(brush: &Brush) -> Option<DBounds> {
+    DBounds::around(&brush.vertices())
 }
 
 /// The box around `brush` when it is a bounded solid (MAP-3.4); none for one that is not
 /// closed, whose corners are where its open faces were cut off, far outside the map.
-pub(crate) fn solid_bounds(brush: &Brush) -> Option<[[f64; 3]; 2]> {
+pub(crate) fn solid_bounds(brush: &Brush) -> Option<DBounds> {
     brush.is_valid().then(|| bounds_of(brush)).flatten()
 }
 
 /// Whether `point` is inside or on `brush`'s solid; a brush with no volume holds nothing.
-fn holds(brush: &Brush, point: [f64; 3]) -> bool {
+fn holds(brush: &Brush, point: DVec3) -> bool {
     !is_empty(brush)
         && brush.faces.iter().filter_map(Face::plane).all(|plane| {
-            let [x, y, z] = plane.normal;
-            point[0] * x + point[1] * y + point[2] * z <= plane.dist
+            let [x, y, z] = plane.normal.get();
+            point.x() * x + point.y() * y + point.z() * z <= plane.dist
         })
 }
 
 /// Where a player start can go in `file`: above the floor at the middle of the world's
 /// brushes, when that point is in no brush; none otherwise.
-fn start_point(file: &MapFile) -> Option<[f64; 3]> {
+fn start_point(file: &MapFile) -> Option<DVec3> {
     let world = file.world()?;
-    let boxes: Vec<[[f64; 3]; 2]> = world.brushes().filter_map(bounds_of).collect();
-    let [lo, hi] = bounds(boxes.iter().flatten().copied())?;
-    let (x, y) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+    let boxes: Vec<DBounds> = world.brushes().filter_map(bounds_of).collect();
+    let around = boxes.iter().copied().reduce(DBounds::joined)?;
+    let (lo, hi) = (around.mins(), around.maxs());
+    let (x, y) = ((lo.x() + hi.x()) / 2.0, (lo.y() + hi.y()) / 2.0);
     // The highest top of a brush under the middle that is below the middle's height.
-    let middle = (lo[2] + hi[2]) / 2.0;
+    let middle = (lo.z() + hi.z()) / 2.0;
     let floor = boxes
         .iter()
-        .filter(|[b, t]| b[0] <= x && x <= t[0] && b[1] <= y && y <= t[1] && t[2] <= middle)
-        .map(|[_, top]| top[2])
+        .filter(|found| {
+            let (b, t) = (found.mins(), found.maxs());
+            b.x() <= x && x <= t.x() && b.y() <= y && y <= t.y() && t.z() <= middle
+        })
+        .map(|found| found.maxs().z())
         .fold(None, |best: Option<f64>, z| {
             Some(best.map_or(z, |b| b.max(z)))
         })?;
-    let point = [x, y, floor + START_HEIGHT];
+    let point = DVec3::new(x, y, floor + START_HEIGHT);
     (!world.brushes().any(|brush| holds(brush, point))).then_some(point)
 }
 
@@ -486,7 +468,7 @@ fn past_reach(file: &MapFile) -> Option<(usize, u32)> {
         .iter()
         .enumerate()
         .find_map(|(place, entity)| {
-            let far = !entity.has_brushes() && !entity.origin().iter().all(held);
+            let far = !entity.has_brushes() && !entity.origin().get().iter().all(held);
             far.then(|| (place, entity.line()))
         })
 }
@@ -651,7 +633,7 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
             .filter_map(|name| {
                 let class = classes.iter().find(|class| class.name == name)?;
                 let [min, max] = class.size?;
-                Some((name, [min.get().map(f64::from), max.get().map(f64::from)]))
+                Some((name, DBounds::new(DVec3::from(min), DVec3::from(max))))
             })
             .collect();
         let document = context.map_store().map_mut()?;

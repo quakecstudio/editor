@@ -20,7 +20,9 @@ use qs_map::geometry::{TexVecs, texvecs};
 use qs_map::{Entity, Face, MapFile};
 
 use super::game::{Contents, Game, MirrorInside};
-use super::vec::{BspPlane, Facing, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes, NO_BOUNDS};
+use super::vec::{
+    BspPlane, Facing, NO_BOUNDS, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes,
+};
 use super::winding::{self, KeepOn, Winding};
 use crate::light_flags::SurfaceFlags;
 
@@ -899,9 +901,10 @@ impl Reader<'_> {
         let mut order = 0_usize;
         for axis in Axis::ALL {
             for dir in [-1.0, 1.0] {
-                let found = brush.faces.iter().position(|s| {
-                    self.plane(s.planenum).map(|p| p.normal[axis]) == Some(dir)
-                });
+                let found = brush
+                    .faces
+                    .iter()
+                    .position(|s| self.plane(s.planenum).map(|p| p.normal[axis]) == Some(dir));
                 let i = match found {
                     Some(i) => i,
                     None => {
@@ -1057,8 +1060,9 @@ impl Reader<'_> {
                             clippy::cast_possible_truncation,
                             reason = "spec QBSP-15.21: the offset is stored back as `float`"
                         )]
-                        let moved =
-                            (f64::from(offset) + origin.dot(DVec3::from_array([x, y, z].map(f64::from)))) as f32;
+                        let moved = (f64::from(offset)
+                            + origin.dot(DVec3::from_array([x, y, z].map(f64::from))))
+                            as f32;
                         *axis = [x, y, z, moved];
                     }
                     face.texinfo = self.texinfos.find(texinfo);
@@ -1124,7 +1128,9 @@ pub(crate) fn load(file: &MapFile, game: Game) -> LoadedMap {
             };
             MapEntity {
                 brushes,
-                origin: source.value(b"origin").map_or(DVec3::ZERO, |origin| DVec3::from_array(scan_vector(origin))),
+                origin: source
+                    .value(b"origin")
+                    .map_or(DVec3::ZERO, |origin| DVec3::from_array(scan_vector(origin))),
                 rotation: Rotation::None,
                 origin_key: None,
                 lmshift: lmshift(source.value(b"_lmscale").map_or(0.0, c_atof)),

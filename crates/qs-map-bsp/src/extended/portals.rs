@@ -11,13 +11,13 @@
 //! between neighbouring leaves, from the six around the head down through each node, and the
 //! brush sides each one shows.
 
-use qs_units::{Axis, DBounds, DVec3};
 use super::brush::{BspBrush, OriginalNum, VisibleFaces};
 use super::game::Contents;
 use super::map::{SIDESPACE, SideKind, SurfFlags, Texinfos};
 use super::tree::{Leaf, NodeId, Separator, Tree, Workers};
-use super::vec::{BspPlane, Facing, POINT_EPSILON, Plane, Planes, NO_BOUNDS};
+use super::vec::{BspPlane, Facing, NO_BOUNDS, POINT_EPSILON, Plane, Planes};
 use super::winding::{self, KeepOn, Winding};
+use qs_units::{Axis, DBounds, DVec3};
 
 /// `BASE_WINDING_EPSILON`: how near a parent's plane a node's polygon is on it.
 const BASE_WINDING_EPSILON: f64 = 0.001;

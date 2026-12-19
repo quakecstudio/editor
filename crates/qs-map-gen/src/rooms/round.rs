@@ -5,9 +5,9 @@
 //! space already taken out of the rock, never a space itself, so its faces at other angles
 //! than half a right angle make no corner off the grid where the rock is cut (MAP-3.3).
 
-use qs_units::DVec3;
 use qs_map::shapes::{CurveSides, Shape, ShapeError, Wall};
 use qs_map::{Brush, BrushError, Surface};
+use qs_units::DVec3;
 
 use crate::layout::{SEGMENT_DEGREES, TOWER_SEGMENTS};
 

@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
@@ -55,8 +56,8 @@ fn bounds(file: &MapFile) -> [[f64; 3]; 2] {
         .flat_map(qs_map::Brush::vertices)
     {
         for i in 0..3 {
-            lo[i] = lo[i].min(corner[i]);
-            hi[i] = hi[i].max(corner[i]);
+            lo[i] = lo[i].min(corner.get()[i]);
+            hi[i] = hi[i].max(corner.get()[i]);
         }
     }
     [lo, hi]
@@ -199,7 +200,7 @@ fn layers_stay_behind_and_grids_are_asked_for() {
     assert_eq!(light.value(b"_tb_layer"), None);
     // The box is 8 to 24 high and 0 to 8 across: the middle of its floor, with no grid, is
     // (4, 4, 8).
-    assert_eq!(light.origin(), [0.0, 0.0, 32.0]);
+    assert_eq!(light.origin(), DVec3::new(0.0, 0.0, 32.0));
     let before = map(&session);
     session
         .execute(
@@ -208,7 +209,10 @@ fn layers_stay_behind_and_grids_are_asked_for() {
         )
         .unwrap();
     let after = map(&session);
-    assert_eq!(after.entities.last().unwrap().origin(), [4.0, 4.0, 32.0]);
+    assert_eq!(
+        after.entities.last().unwrap().origin(),
+        DVec3::new(4.0, 4.0, 32.0)
+    );
     assert_eq!(after.entities.len(), before.entities.len() + 1);
 }
 

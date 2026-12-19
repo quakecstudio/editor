@@ -6,6 +6,7 @@
 //! hand; `map.summary` is the map in short, to judge it by and to compare maps with.
 
 use qs_commands::params::ValueSource;
+use qs_units::DBounds;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -15,28 +16,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{BrushIndex, EntityIndex, MAP_BRUSHES, MAP_SUMMARY, MapRead};
-use crate::issues::{bounds, solid_bounds};
+use crate::issues::solid_bounds;
 use crate::textures::uses_in;
 use crate::{HasMap, MapEditError};
-
-/// A box, its least corner then its greatest.
-pub type Bounds = [[f64; 3]; 2];
-
-/// The box with corners `a` and `b`, whichever way round they were given on each axis.
-fn ordered([a, b]: Bounds) -> Bounds {
-    let [ax, ay, az] = a;
-    let [bx, by, bz] = b;
-    [
-        [ax.min(bx), ay.min(by), az.min(bz)],
-        [ax.max(bx), ay.max(by), az.max(bz)],
-    ]
-}
-
-/// Whether the boxes `a` and `b` touch or overlap.
-fn touch([a_min, a_max]: Bounds, [b_min, b_max]: Bounds) -> bool {
-    a_min.iter().zip(b_max).all(|(&min, max)| min <= max)
-        && b_min.iter().zip(a_max).all(|(&min, max)| min <= max)
-}
 
 /// The textures of `brush`'s faces, each once, in face order.
 fn textures_of(brush: &Brush) -> Vec<String> {
@@ -60,7 +42,7 @@ pub struct BrushesParams {
     /// Only the brushes whose box touches this one, two opposite corners in either order;
     /// every brush when not given.
     #[serde(default)]
-    pub within: Option<Bounds>,
+    pub within: Option<DBounds>,
 }
 
 /// A brush, as `map.brushes` answers it.
@@ -69,7 +51,7 @@ pub struct BrushInfo {
     /// Its place among its entity's brushes, which the `map.brush_*` commands take.
     pub brush: BrushIndex,
     /// The box around it, `[min, max]`; none for a brush with no volume.
-    pub bounds: Option<Bounds>,
+    pub bounds: Option<DBounds>,
     /// The textures of its faces, each once.
     pub textures: Vec<String>,
 }
@@ -125,11 +107,14 @@ impl<C: HasMap + 'static> Command<C> for MapBrushes {
             })
             .collect();
         let total = all.len();
-        let within = params.within.map(ordered);
+        let within = params
+            .within
+            .map(|within| DBounds::between(within.mins(), within.maxs()));
         let brushes = all
             .into_iter()
             .filter(|brush| {
-                within.is_none_or(|within| brush.bounds.is_some_and(|bounds| touch(bounds, within)))
+                within
+                    .is_none_or(|within| brush.bounds.is_some_and(|bounds| bounds.touches(within)))
             })
             .collect();
         Ok(Outcome::unchanged(BrushesListed {
@@ -165,7 +150,7 @@ pub struct MapSummary {
     /// The map's file.
     pub path: PathBuf,
     /// The box around every brush, `[min, max]`; none for a map with no brush.
-    pub bounds: Option<Bounds>,
+    pub bounds: Option<DBounds>,
     /// How many brushes the world has.
     pub world_brushes: usize,
     /// How many brushes its other entities have, doors and platforms among them.
@@ -203,7 +188,7 @@ impl MapSummary {
     fn of(path: &Path, file: &MapFile) -> Self {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         let mut classes: BTreeMap<String, usize> = BTreeMap::new();
-        let mut corners = Vec::new();
+        let mut boxes = Vec::new();
         let (mut world_brushes, mut entity_brushes) = (0_usize, 0_usize);
         for (index, entity) in file.entities.iter().enumerate() {
             let class = entity.classname().map_or_default(text);
@@ -217,7 +202,7 @@ impl MapSummary {
                 };
                 *of = of.saturating_add(1);
                 // A brush that is not closed has no box of its own to count.
-                corners.extend(solid_bounds(brush).into_iter().flatten());
+                boxes.extend(solid_bounds(brush));
             }
         }
         let world = file
@@ -230,7 +215,7 @@ impl MapSummary {
         let textures = counted(uses_in(file));
         Self {
             path: path.to_path_buf(),
-            bounds: bounds(corners),
+            bounds: boxes.into_iter().reduce(DBounds::joined),
             world_brushes,
             entity_brushes,
             entities: file.entities.len(),

@@ -6,15 +6,15 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{Face, FaceMaker};
 use crate::extended::brush::FaceRef;
-use crate::extended::vec::NO_BOUNDS;
 use crate::extended::game::{Contents, Game};
 use crate::extended::map::{EntityNum, LoadedMap, TexinfoNum, Texinfos, load};
 use crate::extended::tree::Tree;
+use crate::extended::vec::NO_BOUNDS;
 use crate::extended::vec::{Plane, PlaneNum};
 use crate::extended::winding::Winding;
 use crate::fixtures::{BrushSpec, MapSpec, map_text};

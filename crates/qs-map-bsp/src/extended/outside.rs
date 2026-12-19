@@ -70,7 +70,10 @@ impl Occupant {
             .enumerate()
             .skip(1)
             .filter(|(_, (origin, source))| {
-                let at_origin = origin.get().iter().all(|c| c.abs() <= f64::from(ORIGIN_EPSILON));
+                let at_origin = origin
+                    .get()
+                    .iter()
+                    .all(|c| c.abs() <= f64::from(ORIGIN_EPSILON));
                 let nofill = NOFILL_KEYS
                     .iter()
                     .any(|key| source.value(key).is_some_and(|v| c_atoi(v) != 0));

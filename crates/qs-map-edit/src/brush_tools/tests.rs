@@ -9,6 +9,7 @@
 )]
 
 use qs_commands::Session;
+use qs_units::{DBounds, DVec3};
 use serde_json::{Value, json};
 
 use crate::testing::MapContext;
@@ -34,7 +35,11 @@ fn map_text() -> String {
         ([0.0; 3], [64.0; 3]),
         ([32.0, 0.0, 0.0], [96.0, 64.0, 64.0]),
     ] {
-        let brush = qs_map::Brush::cuboid(min, max, &surface).unwrap();
+        let brush = qs_map::Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap();
         file.entities[0].items.push(qs_map::Item::Brush(brush));
     }
     String::from_utf8(file.to_bytes()).unwrap()
@@ -92,7 +97,7 @@ fn top(session_name: &str) -> usize {
     world(&session)[0]
         .faces
         .iter()
-        .position(|f| f.plane().unwrap().normal[2] > 0.5)
+        .position(|f| f.plane().unwrap().normal.z() > 0.5)
         .unwrap()
 }
 
@@ -106,11 +111,11 @@ fn brushes_scale_and_shear() {
         &json!({ "entity": 0, "brushes": [0], "factors": [2, 1, 0.5] }),
     );
     let corners = after[0].vertices();
-    assert!(corners.iter().any(|c| (c[0] + 32.0).abs() < 1e-6));
+    assert!(corners.iter().any(|c| (c.x() + 32.0).abs() < 1e-6));
     assert!(
         corners
             .iter()
-            .all(|c| c[2] >= 16.0 - 1e-6 && c[2] <= 48.0 + 1e-6)
+            .all(|c| c.z() >= 16.0 - 1e-6 && c.z() <= 48.0 + 1e-6)
     );
     let after = edits(
         "shear",
@@ -118,14 +123,21 @@ fn brushes_scale_and_shear() {
         &json!({ "entity": 0, "brushes": [0, 1], "along": "x", "by": "z", "factor": 0.5,
                  "about": [0, 0, 0] }),
     );
-    assert!(after[0].vertices().iter().any(|c| c == &[32.0, 0.0, 64.0]));
+    assert!(
+        after[0]
+            .vertices()
+            .iter()
+            .any(|c| c.get() == [32.0, 0.0, 64.0])
+    );
     let twice = edits(
         "scale-twice",
         MAP_BRUSH_SCALE,
         &json!({ "entity": 0, "brushes": [0, 0], "factors": [2, 2, 2], "about": [0, 0, 0] }),
     );
     assert!(
-        twice[0].vertices().contains(&[128.0, 128.0, 128.0]),
+        twice[0]
+            .vertices()
+            .contains(&DVec3::new(128.0, 128.0, 128.0)),
         "scaled once"
     );
     refused(
@@ -151,7 +163,7 @@ fn a_face_extrudes() {
         &json!({ "face": { "entity": 0, "brush": 0, "face": face }, "by": 30 }),
     );
     assert!(
-        after[0].vertices().iter().any(|c| c[2] == 96.0),
+        after[0].vertices().iter().any(|c| c.z() == 96.0),
         "30 snaps to 32"
     );
     refused(
@@ -202,7 +214,7 @@ fn brushes_hollow_and_intersect() {
     assert!(
         corners
             .iter()
-            .all(|c| c[0] >= 32.0 - 1e-6 && c[0] <= 64.0 + 1e-6)
+            .all(|c| c.x() >= 32.0 - 1e-6 && c.x() <= 64.0 + 1e-6)
     );
     refused(
         "intersect-one",
@@ -223,7 +235,7 @@ fn vertices_move_and_split() {
             { "from": [64, 0, 64], "to": [64, 0, 96] },
         ] }),
     );
-    assert!(after[0].vertices().contains(&[64.0, 0.0, 96.0]));
+    assert!(after[0].vertices().contains(&DVec3::new(64.0, 0.0, 96.0)));
     refused(
         "vertices-none",
         MAP_BRUSH_VERTICES,
@@ -256,7 +268,7 @@ fn vertices_move_and_split() {
         MAP_BRUSH_SPLIT_FACE,
         &json!({ "face": { "entity": 0, "brush": 0, "face": face }, "at": { "out": { "by": 32 } } }),
     );
-    assert!(after[0].vertices().contains(&[32.0, 32.0, 96.0]));
+    assert!(after[0].vertices().contains(&DVec3::new(32.0, 32.0, 96.0)));
 }
 
 // spec MAP-15.9: an edge chamfers into bevel faces; a pair that is no edge is refused
@@ -364,7 +376,10 @@ fn a_selection_turns_about_the_vertical() {
     assert_eq!(key(&session, 2, "angle"), "-1");
     let corners = world(&session)[0].vertices();
     assert!(
-        corners.iter().flatten().all(|c| c.fract() == 0.0),
+        corners
+            .iter()
+            .flat_map(|c| c.get())
+            .all(|c| c.fract() == 0.0),
         "{corners:?}"
     );
     session

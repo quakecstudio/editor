@@ -285,7 +285,9 @@ impl Mass {
         (self.blocks.iter())
             .filter(|block| block.bounds.overlaps(*space))
             .flat_map(|block| &block.pieces)
-            .all(|piece| DBounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(*space)))
+            .all(|piece| {
+                DBounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(*space))
+            })
     }
 
     /// The box around each piece of the rock.

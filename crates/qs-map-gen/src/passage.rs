@@ -9,8 +9,8 @@
 //! upright or at half a right angle, so the rock it leaves keeps its corners on the grid too
 //! (`mass`).
 
-use qs_units::{DBounds, DVec3};
 use qs_map::{Brush, BrushError};
+use qs_units::{DBounds, DVec3};
 
 use crate::layout::{Climb, Doorway, Form, Heading, Link, Plan, Side, Span};
 use crate::mass::{Coat, Mass};

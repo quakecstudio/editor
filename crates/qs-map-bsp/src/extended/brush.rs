@@ -20,7 +20,7 @@ use super::game::{Contents, Game, MirrorInside};
 use super::map::{
     ChopOrder, EntityNum, LoadedMap, MapBrush, Rotation, SideKind, SurfFlags, TexinfoNum, Texinfos,
 };
-use super::vec::{POINT_EPSILON, Plane, PlaneNum, Planes, NO_BOUNDS};
+use super::vec::{NO_BOUNDS, POINT_EPSILON, Plane, PlaneNum, Planes};
 use super::winding::{self, KeepOn, Winding};
 use crate::Hull;
 
@@ -248,7 +248,12 @@ impl BspBrush {
                 };
                 w = current.clipped(*plane, POINT_EPSILON, KeepOn::No, winding::Part::Front);
             }
-            let w = w.filter(|w| w.points().iter().flat_map(|p| p.get()).all(|c| c.abs() <= extent));
+            let w = w.filter(|w| {
+                w.points()
+                    .iter()
+                    .flat_map(|p| p.get())
+                    .all(|c| c.abs() <= extent)
+            });
             match (w, side.source) {
                 (Some(w), source) => {
                     side.winding = w;
@@ -277,7 +282,8 @@ impl BspBrush {
         self.bounds = bounds;
         bounds
             .mins()
-            .get().iter()
+            .get()
+            .iter()
             .zip(bounds.maxs().get())
             .all(|(lo, hi)| *lo > -extent && hi < extent && *lo < extent && hi > -extent)
     }
@@ -502,7 +508,8 @@ impl Loader<'_> {
             let delta = brush
                 .bounds
                 .mins()
-                .get().into_iter()
+                .get()
+                .into_iter()
                 .chain(brush.bounds.maxs().get())
                 .fold(0.0, |m: f64, v| m.max(v.abs()));
             brush.bounds = DBounds::new(DVec3::splat(-delta), DVec3::splat(delta));

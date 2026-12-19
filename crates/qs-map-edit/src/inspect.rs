@@ -8,6 +8,7 @@
 use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map::RoomKind;
+use qs_units::{DBounds, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -54,7 +55,7 @@ pub struct RoomInfo {
     /// A layer or a group.
     pub kind: RoomShape,
     /// The box around its brushes, `[min, max]`; none for a room with no brush.
-    pub bounds: Option<[[f64; 3]; 2]>,
+    pub bounds: Option<DBounds>,
 }
 
 /// An entity of the map, as `map.list_entities` answers it.
@@ -65,7 +66,7 @@ pub struct EntityInfo {
     /// Its classname, empty for none.
     pub classname: String,
     /// Its origin, when it has one.
-    pub origin: Option<[f64; 3]>,
+    pub origin: Option<DVec3>,
     /// Its targetname, when it has one.
     pub targetname: Option<String>,
     /// The innermost room it is in, when it is in one (MAP-9.4).

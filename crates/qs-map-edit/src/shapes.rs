@@ -11,6 +11,7 @@ use qs_map::shapes::{
     CircleMode, CurveSides, Facing, SHAPE_STEP_DEPTH, SHAPE_STEP_HEIGHT, Shape, ShapeError,
     Spandrels, Wall,
 };
+use qs_units::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -325,9 +326,9 @@ pub struct BrushShapeParams {
     #[serde(default)]
     pub entity: Option<EntityIndex>,
     /// One corner of the box it fills.
-    pub min: [f64; 3],
+    pub min: DVec3,
     /// The opposite corner.
-    pub max: [f64; 3],
+    pub max: DVec3,
     /// The shape.
     pub shape: ShapeSpec,
     /// Its texture; the texture of the map's last brush face when not given.

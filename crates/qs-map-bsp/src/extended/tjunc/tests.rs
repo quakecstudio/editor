@@ -5,11 +5,11 @@
     reason = "test code: a failed index is a failed test"
 )]
 
-use qs_units::DVec3;
 use super::{MAX_EDGES, TJuncs};
 use crate::extended::game::Contents;
 use crate::extended::tree::Tree;
 use crate::extended::vec::{NO_BOUNDS, Planes};
+use qs_units::DVec3;
 
 fn tree() -> Tree {
     Tree {
@@ -25,14 +25,32 @@ fn tree() -> Tree {
 // as `float`s, is on it
 #[test]
 fn points_on_edges() {
-    let on = TJuncs::point_on_edge(DVec3::new(5.0, 0.05, 0.0), DVec3::splat(0.0), DVec3::new(1.0, 0.0, 0.0), 0.0, 10.0);
+    let on = TJuncs::point_on_edge(
+        DVec3::new(5.0, 0.05, 0.0),
+        DVec3::splat(0.0),
+        DVec3::new(1.0, 0.0, 0.0),
+        0.0,
+        10.0,
+    );
     assert_eq!(on, Some(5.0));
     assert_eq!(
-        TJuncs::point_on_edge(DVec3::new(5.0, 0.2, 0.0), DVec3::splat(0.0), DVec3::new(1.0, 0.0, 0.0), 0.0, 10.0),
+        TJuncs::point_on_edge(
+            DVec3::new(5.0, 0.2, 0.0),
+            DVec3::splat(0.0),
+            DVec3::new(1.0, 0.0, 0.0),
+            0.0,
+            10.0
+        ),
         None
     );
     assert_eq!(
-        TJuncs::point_on_edge(DVec3::new(10.0, 0.0, 0.0), DVec3::splat(0.0), DVec3::new(1.0, 0.0, 0.0), 0.0, 10.0),
+        TJuncs::point_on_edge(
+            DVec3::new(10.0, 0.0, 0.0),
+            DVec3::splat(0.0),
+            DVec3::new(1.0, 0.0, 0.0),
+            0.0,
+            10.0
+        ),
         None,
         "an end is not on the edge"
     );

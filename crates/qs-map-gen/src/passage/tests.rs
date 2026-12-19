@@ -6,6 +6,7 @@
 )]
 
 use qs_map::Brush;
+use qs_units::DVec3;
 
 use super::{CORNER_HALF_WIDTH, HALF_WIDTH, HEIGHT, Passage, Passed};
 use crate::layout::{Climb, Corner, Doorway, Form, Heading, Lean, Side, Span};
@@ -74,13 +75,16 @@ fn built(passage: &Passage) -> (Vec<Brush>, Passed) {
 /// way, and at most two are not 0.
 fn allowed(normal: DVec3) -> bool {
     let largest = normal
+        .get()
         .iter()
         .fold(0.0_f64, |most, part| most.max(part.abs()));
     let parts = normal.map(|part| part.abs() / largest);
     let whole = parts
+        .get()
         .iter()
         .all(|part| part.abs() < 1e-9 || (part - 1.0).abs() < 1e-9);
     let ones = parts
+        .get()
         .iter()
         .filter(|part| (*part - 1.0).abs() < 1e-9)
         .count();
@@ -95,7 +99,7 @@ fn check(passage: &Passage, what: &str) -> Passed {
     for brush in &brushes {
         assert!(brush.is_valid(), "{what}: {brush:?}");
         for corner in brush.vertices() {
-            for at in corner {
+            for at in corner.get() {
                 assert!(
                     (at - at.round()).abs() < 1e-6,
                     "{what}: a corner at {corner:?}"
@@ -104,7 +108,7 @@ fn check(passage: &Passage, what: &str) -> Passed {
         }
         for face in &brush.faces {
             for point in face.points() {
-                for at in point {
+                for at in point.get() {
                     assert!(
                         (at - at.round()).abs() < 1e-6,
                         "{what}: a point at {point:?}"
@@ -222,7 +226,7 @@ fn a_diagonal_passage_runs_at_half_a_right_angle() {
         [0.0, 0.0],
         Doorway::Open,
     );
-    let [x, y, _] = check(&level, "diagonal").bend;
+    let [x, y, _] = check(&level, "diagonal").bend.get();
     assert_eq!([x - 176.0, y - 176.0], [208.0, 208.0]);
 }
 
@@ -244,9 +248,9 @@ fn a_bent_passage_bends_to_its_side() {
             Doorway::Open,
         );
         let passed = check(&east, "bent");
-        let [_, y, _] = passed.bend;
+        let [_, y, _] = passed.bend.get();
         assert!((y - (176.0 + aside)).abs() < 1e-9, "{form:?}: {y}");
-        let ([_, light_y, _], _) = *passed.lights.first().unwrap();
+        let light_y = passed.lights.first().unwrap().0.y();
         assert!((light_y - y).abs() < 1e-9, "{form:?}");
     }
 }
@@ -269,7 +273,7 @@ fn a_bent_passage_climbs_between_its_bends() {
         let (_, passed) = built(&east);
         assert_eq!(passed.solids.len(), 6, "{form:?}: a step every 16");
         for step in &passed.solids {
-            for [x, _, _] in step.vertices() {
+            for x in step.vertices().into_iter().map(DVec3::x) {
                 let along = x - 176.0;
                 assert!(
                     along >= run.along[0] - 1e-9 && along <= run.along[1] + 1e-9,
@@ -279,7 +283,7 @@ fn a_bent_passage_climbs_between_its_bends() {
             }
         }
         // The first bend is at the lower end, before the stairs.
-        let [_, _, z] = passed.bend;
+        let [_, _, z] = passed.bend.get();
         assert!((z - STAND).abs() < 1e-9, "{form:?}: {z}");
     }
 }

@@ -10,15 +10,14 @@
 //! map's brushes loaded once, each entity's tree built for each hull in turn, the world filled
 //! from the void, and the trees, entities and textures written.
 
-use qs_units::{DBounds, DVec3};
 use qs_bsp::write::{BspFormat, BspWriteError, DiskModel};
 use qs_map::cnum::c_atoi;
 use qs_map::qbsp::QbspWarning;
 use qs_map::{Entity, MapFile};
+use qs_units::{DBounds, DVec3};
 use qs_wad::Wad;
 use std::fmt::Write as _;
 
-use super::vec::NO_BOUNDS;
 use super::brush::{HullBrushes, Loader, VisibleFaces, is_world_brush_entity};
 use super::faces::FaceMaker;
 use super::game::Game;
@@ -29,6 +28,7 @@ use super::portals::{Portalizer, SideMarker};
 use super::prt::fmt_number;
 use super::tjunc::TJuncs;
 use super::tree::{BspInput, Tree, TreeSplit};
+use super::vec::NO_BOUNDS;
 use crate::{CompileError, Compiled, Hexen2Hulls, Hull, Warning};
 
 /// The keys left out of the entity lump, TrenchBroom's.

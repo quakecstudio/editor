@@ -140,7 +140,8 @@ impl TJuncs<'_> {
         let apart = node
             .bounds
             .mins()
-            .get().iter()
+            .get()
+            .iter()
             .zip(node.bounds.maxs().get())
             .zip(bounds.mins().get().iter().zip(bounds.maxs().get()))
             .any(|((lo, hi), (blo, bhi))| hi < *blo || *lo > bhi);

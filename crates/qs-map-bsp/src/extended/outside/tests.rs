@@ -7,8 +7,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{Fill, FillType, Filler, Occupant, Prefer};
 use crate::Hull;

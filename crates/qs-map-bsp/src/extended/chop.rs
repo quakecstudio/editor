@@ -40,9 +40,17 @@ impl BspBrush {
         let apart = self
             .bounds
             .mins()
-            .get().iter()
+            .get()
+            .iter()
             .zip(self.bounds.maxs().get())
-            .zip(other.bounds.mins().get().iter().zip(other.bounds.maxs().get()))
+            .zip(
+                other
+                    .bounds
+                    .mins()
+                    .get()
+                    .iter()
+                    .zip(other.bounds.maxs().get()),
+            )
             .any(|((lo, hi), (olo, ohi))| hi <= *olo || *lo >= ohi);
         apart
             || self.sides.iter().any(|a| {

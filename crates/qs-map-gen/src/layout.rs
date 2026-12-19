@@ -8,15 +8,15 @@
 //! generator for Quake needs (Doomworld topic 114383, 2020). What locks the way and where its
 //! keys are is the mission's (`mission`).
 
-use qs_units::{DVec3};
-use crate::kit::JUNCTION_HALF;
 use crate::DBounds;
+use crate::kit::JUNCTION_HALF;
 use crate::mission::{KeyColour, Role, Signal};
 use crate::passage::{CORNER_HALF_WIDTH, Passage};
 use crate::rng::Rng;
 use crate::rooms::CHAMBER_CUT;
 use crate::theme::{Hazard, Paints};
 use crate::{GenError, RoomShape, Size};
+use qs_units::DVec3;
 
 /// The distance between the middles of two rooms side by side.
 pub(crate) const CELL: f64 = 768.0;
@@ -450,7 +450,10 @@ impl Cell {
     /// Its block of rock, from below the deepest pit to above the highest dome.
     fn block(self) -> DBounds {
         let [x, y] = self.middle();
-        DBounds::new(DVec3::new(x - HALF_CELL, y - HALF_CELL, BLOCK_BOTTOM), DVec3::new(x + HALF_CELL, y + HALF_CELL, BLOCK_TOP))
+        DBounds::new(
+            DVec3::new(x - HALF_CELL, y - HALF_CELL, BLOCK_BOTTOM),
+            DVec3::new(x + HALF_CELL, y + HALF_CELL, BLOCK_TOP),
+        )
     }
 
     /// Whether a room may be there: within [`GRID_REACH`] of the grid's middle.

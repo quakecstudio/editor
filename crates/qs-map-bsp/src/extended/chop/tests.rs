@@ -32,7 +32,11 @@ fn overlapping_brushes_are_chopped() {
     ]);
     assert_eq!(out.len(), 2);
     assert!((volume - 48.0 * 32.0 * 32.0).abs() < 1e-6);
-    assert_eq!(out[0].bounds.maxs().x(), 16.0, "the earlier brush was bitten");
+    assert_eq!(
+        out[0].bounds.maxs().x(),
+        16.0,
+        "the earlier brush was bitten"
+    );
     assert_eq!(out[1].bounds.mins().x(), 16.0);
 
     let (out, volume) = chopped(vec![

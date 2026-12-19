@@ -4,7 +4,7 @@
 //! player's or an entity's box is in solid, and the nearest place out of it.
 
 use qs_map::{Brush, Entity, MapFile};
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::Placement;
 use schemars::JsonSchema;
@@ -17,7 +17,11 @@ const NOT_SOLID: [&[u8]; 2] = [b"func_illusionary", b"func_detail_illusionary"];
 /// `func_detail` among them (START-3.3).
 const SOLID_PREFIX: &[u8] = b"func_";
 /// The axes of a box.
-const BOX_AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+const BOX_AXES: [DVec3; 3] = [
+    DVec3::new(1.0, 0.0, 0.0),
+    DVec3::new(0.0, 1.0, 0.0),
+    DVec3::new(0.0, 0.0, 1.0),
+];
 /// How far up a box in solid is looked for room, then down, a unit at a time (START-3.3,
 /// START-4.2).
 pub const ROOM_SEARCH: u8 = 64;
@@ -37,31 +41,11 @@ pub const ASIDE: [[f64; 2]; 8] = [
     [-1.0, -1.0],
 ];
 
-/// A box's eight corners.
-fn corners([lo, hi]: [[f64; 3]; 2]) -> [[f64; 3]; 8] {
-    let [lx, ly, lz] = lo;
-    let [hx, hy, hz] = hi;
-    [
-        [lx, ly, lz],
-        [hx, ly, lz],
-        [lx, hy, lz],
-        [hx, hy, lz],
-        [lx, ly, hz],
-        [hx, ly, hz],
-        [lx, hy, hz],
-        [hx, hy, hz],
-    ]
-}
-
-fn dot([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> f64 {
-    a * x + b * y + c * z
-}
-
 /// The least and greatest of `points` along `axis`.
-fn span(points: &[[f64; 3]], axis: [f64; 3]) -> [f64; 2] {
+fn span(points: &[DVec3], axis: DVec3) -> [f64; 2] {
     points
         .iter()
-        .map(|&point| dot(point, axis))
+        .map(|&point| point.dot(axis))
         .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], at| {
             [lo.min(at), hi.max(at)]
         })
@@ -70,8 +54,8 @@ fn span(points: &[[f64; 3]], axis: [f64; 3]) -> [f64; 2] {
 /// A solid brush (START-3.3): its corners, and the axes a box is apart from it along when it
 /// is: the box's, the brush's faces' normals and each brush edge crossed with each box axis.
 struct Solid {
-    corners: Vec<[f64; 3]>,
-    axes: Vec<[f64; 3]>,
+    corners: Vec<DVec3>,
+    axes: Vec<DVec3>,
 }
 
 impl Solid {
@@ -90,7 +74,7 @@ impl Solid {
         if corners.is_empty() {
             return None;
         }
-        let mut axes: Vec<[f64; 3]> = BOX_AXES.to_vec();
+        let mut axes: Vec<DVec3> = BOX_AXES.to_vec();
         axes.extend(
             brush
                 .faces
@@ -100,11 +84,11 @@ impl Solid {
         );
         for polygon in brush.polygons() {
             let next = polygon.iter().cycle().skip(1);
-            for (&[fx, fy, fz], &[tx, ty, tz]) in polygon.iter().zip(next) {
-                let [ex, ey, ez] = [tx - fx, ty - fy, tz - fz];
-                for [ax, ay, az] in BOX_AXES {
-                    let cross = [ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax];
-                    if dot(cross, cross) > f64::EPSILON {
+            for (&from, &to) in polygon.iter().zip(next) {
+                let edge = to - from;
+                for axis in BOX_AXES {
+                    let cross = edge.cross(axis);
+                    if cross.dot(cross) > f64::EPSILON {
                         axes.push(cross);
                     }
                 }
@@ -115,8 +99,19 @@ impl Solid {
 
     /// Whether `area`, a box, shares a volume with the brush: along no axis are the two apart
     /// or only touching.
-    fn holds(&self, area: [[f64; 3]; 2]) -> bool {
-        let area = corners(area);
+    fn holds(&self, area: DBounds) -> bool {
+        let [lx, ly, lz] = area.mins().get();
+        let [hx, hy, hz] = area.maxs().get();
+        let area = [
+            DVec3::new(lx, ly, lz),
+            DVec3::new(hx, ly, lz),
+            DVec3::new(lx, hy, lz),
+            DVec3::new(hx, hy, lz),
+            DVec3::new(lx, ly, hz),
+            DVec3::new(hx, ly, hz),
+            DVec3::new(lx, hy, hz),
+            DVec3::new(hx, hy, hz),
+        ];
         self.axes.iter().all(|&axis| {
             let [a_lo, a_hi] = span(&self.corners, axis);
             let [b_lo, b_hi] = span(&area, axis);
@@ -138,13 +133,13 @@ fn solid_entity(entity: &Entity) -> bool {
 /// A box at a point: its least and greatest corner from the point, as a class's `/*QUAKED*/`
 /// size gives them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BoxSize([[f64; 3]; 2]);
+pub struct BoxSize(DBounds);
 
 impl BoxSize {
     /// The box from `min` to `max` around a point.
     #[must_use]
-    pub const fn new(min: [f64; 3], max: [f64; 3]) -> Self {
-        Self([min, max])
+    pub const fn new(min: DVec3, max: DVec3) -> Self {
+        Self(DBounds::new(min, max))
     }
 
     /// The box of a class, `size` as its `/*QUAKED*/` comment gives it, around the origin a
@@ -157,19 +152,17 @@ impl BoxSize {
             Placement::Live => [min, max],
             Placement::Static => [Vec3::ZERO; 2],
         };
-        let [dx, dy, dz] = shift.unwrap_or_default().get().map(f64::from);
-        let moved = |corner: Vec3| {
-            let [x, y, z] = corner.get().map(f64::from);
-            [x + dx, y + dy, z + dz]
-        };
-        Self([moved(min), moved(max)])
+        let shift = DVec3::from(shift.unwrap_or_default());
+        Self(DBounds::new(
+            DVec3::from(min) + shift,
+            DVec3::from(max) + shift,
+        ))
     }
 
     /// The box at `origin`.
     #[must_use]
-    pub fn at(self, [x, y, z]: [f64; 3]) -> [[f64; 3]; 2] {
-        let [[lx, ly, lz], [hx, hy, hz]] = self.0;
-        [[x + lx, y + ly, z + lz], [x + hx, y + hy, z + hz]]
+    pub fn at(self, origin: DVec3) -> DBounds {
+        DBounds::new(origin + self.0.mins(), origin + self.0.maxs())
     }
 }
 
@@ -179,7 +172,7 @@ pub struct InSolid {
     /// What is wrong.
     pub message: String,
     /// The nearest origin where its box is out of solid, when one is near.
-    pub free: Option<[f64; 3]>,
+    pub free: Option<DVec3>,
 }
 
 /// The solid brushes of a map (START-3.3).
@@ -202,7 +195,7 @@ impl Solids {
     /// Whether `area`, a box, shares a volume with a solid brush; boxes that only touch share
     /// none.
     #[must_use]
-    pub fn hold(&self, area: [[f64; 3]; 2]) -> bool {
+    pub fn hold(&self, area: DBounds) -> bool {
         self.0.iter().any(|solid| solid.holds(area))
     }
 
@@ -210,29 +203,32 @@ impl Solids {
     /// within [`ROOM_SEARCH`] units, above first, then the first of the [`ASIDE`] places
     /// [`STEP_ASIDE`] away (START-4.2).
     #[must_use]
-    pub fn free_near(&self, size: BoxSize, origin: [f64; 3]) -> Option<[f64; 3]> {
-        let [x, y, z] = origin;
+    pub fn free_near(&self, size: BoxSize, origin: DVec3) -> Option<DVec3> {
+        let [x, y, z] = origin.get();
         let heights = (1..=ROOM_SEARCH)
             .map(|n| z + f64::from(n))
             .chain((1..=ROOM_SEARCH).map(|n| z - f64::from(n)))
-            .map(|at| [x, y, at]);
+            .map(|at| DVec3::new(x, y, at));
         let aside = ASIDE
             .iter()
-            .map(|[dx, dy]| [x + dx * STEP_ASIDE, y + dy * STEP_ASIDE, z]);
+            .map(|[dx, dy]| DVec3::new(x + dx * STEP_ASIDE, y + dy * STEP_ASIDE, z));
         heights.chain(aside).find(|&at| !self.hold(size.at(at)))
     }
 
     /// Whether an entity of `classname`, whose class's box is `size`, is in solid at `origin`
     /// (START-4.1), with the nearest place out of it (START-4.2).
     #[must_use]
-    pub fn in_solid(&self, classname: &str, size: BoxSize, origin: [f64; 3]) -> Option<InSolid> {
+    pub fn in_solid(&self, classname: &str, size: BoxSize, origin: DVec3) -> Option<InSolid> {
         if !self.hold(size.at(origin)) {
             return None;
         }
         let free = self.free_near(size, origin);
         let way_out = free.map_or_else(
             || format!("no place within {ROOM_SEARCH} units of it is out of solid"),
-            |[x, y, z]| format!("the nearest place out of solid is {x} {y} {z}"),
+            |at| {
+                let [x, y, z] = at.get();
+                format!("the nearest place out of solid is {x} {y} {z}")
+            },
         );
         Some(InSolid {
             message: format!(

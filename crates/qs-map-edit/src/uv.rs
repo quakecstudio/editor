@@ -5,6 +5,7 @@
 //! carries one face's alignment onto others so the texture continues across them. Each is one
 //! step with undo.
 
+use qs_units::DVec3;
 use std::collections::BTreeMap;
 
 use qs_commands::{Command, Outcome, Precondition};
@@ -200,7 +201,7 @@ impl MapDocument {
     fn edit_faces(
         &mut self,
         faces: &[FaceRef],
-        mut edit: impl FnMut(&Face, &[[f64; 3]]) -> Result<Option<qs_map::TexDef>, MapEditError>,
+        mut edit: impl FnMut(&Face, &[DVec3]) -> Result<Option<qs_map::TexDef>, MapEditError>,
     ) -> Result<(), MapEditError> {
         let mut by_brush: BTreeMap<(EntityIndex, BrushIndex), Vec<FaceIndex>> = BTreeMap::new();
         for at in faces {

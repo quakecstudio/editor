@@ -499,7 +499,8 @@ impl Cutter<'_> {
             && piece
                 .bounds
                 .mins()
-                .get().iter()
+                .get()
+                .iter()
                 .zip(piece.bounds.maxs().get())
                 .all(|(lo, hi)| *lo >= -self.extent && hi <= self.extent)
     }
@@ -647,7 +648,8 @@ impl Cutter<'_> {
                 && part
                     .bounds
                     .mins()
-                    .get().iter()
+                    .get()
+                    .iter()
                     .zip(part.bounds.maxs().get())
                     .all(|(lo, hi)| *lo >= -self.extent && hi <= self.extent);
             let own = self
@@ -882,7 +884,8 @@ impl Builder<'_> {
             let largest = node
                 .bounds
                 .maxs()
-                .get().iter()
+                .get()
+                .iter()
                 .zip(node.bounds.mins().get())
                 .map(|(hi, lo)| hi - lo)
                 .fold(f64::MIN, f64::max);
@@ -1103,8 +1106,14 @@ impl Builder<'_> {
             })
         {
             child_bounds = [
-                DBounds::new(node.bounds.mins().with(axis, plane.dist), node.bounds.maxs()),
-                DBounds::new(node.bounds.mins(), node.bounds.maxs().with(axis, plane.dist)),
+                DBounds::new(
+                    node.bounds.mins().with(axis, plane.dist),
+                    node.bounds.maxs(),
+                ),
+                DBounds::new(
+                    node.bounds.mins(),
+                    node.bounds.maxs().with(axis, plane.dist),
+                ),
             ];
         }
         let volumes = node

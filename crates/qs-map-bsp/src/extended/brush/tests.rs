@@ -6,8 +6,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{HullBrushes, Loader, Side, VisibleFaces, is_world_brush_entity};
 use crate::Hull;
@@ -71,13 +71,19 @@ fn brushes_for_each_hull() {
     let b = &player.brushes[0];
     assert_eq!(
         (b.bounds.mins(), b.bounds.maxs()),
-        (DVec3::new(-16.0, -16.0, -32.0), DVec3::new(48.0, 48.0, 56.0))
+        (
+            DVec3::new(-16.0, -16.0, -32.0),
+            DVec3::new(48.0, 48.0, 56.0)
+        )
     );
     let (large, _) = hull(&spec, 0, Hull::Large);
     let b = &large.brushes[0];
     assert_eq!(
         (b.bounds.mins(), b.bounds.maxs()),
-        (DVec3::new(-32.0, -32.0, -64.0), DVec3::new(64.0, 64.0, 56.0))
+        (
+            DVec3::new(-32.0, -32.0, -64.0),
+            DVec3::new(64.0, 64.0, 56.0)
+        )
     );
 
     let spec = only_world(vec![wedge()]);
@@ -129,7 +135,11 @@ fn polygons_are_checked() {
     ]);
     s.check(floor);
     assert!(s.winding.is_empty(), "not convex");
-    let mut s = side(vec![DVec3::new(0.0, 0.0, 0.0), DVec3::new(0.0, 8.0, 0.0), DVec3::new(8.0, 0.0, 0.0)]);
+    let mut s = side(vec![
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 8.0, 0.0),
+        DVec3::new(8.0, 0.0, 0.0),
+    ]);
     s.check(floor);
     assert_eq!(s.winding.len(), 3);
 }

@@ -5,10 +5,10 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qs_units::{Axis, DBounds, DVec3};
 use super::{
     BspPlane, DIST_EPSILON, Facing, NO_BOUNDS, NORMAL_EPSILON, Plane, PlaneNum, PlaneType, Planes,
 };
+use qs_units::{Axis, DBounds, DVec3};
 
 fn plane(normal: DVec3, dist: f64) -> Plane {
     Plane { normal, dist }
@@ -25,19 +25,31 @@ fn planes_are_normalized_and_typed() {
         (plane(DVec3::new(0.0, -1.0, 0.0), 8.0), PlaneType::Y, false)
     );
     let (p, turned) = BspPlane::new(plane(DVec3::new(0.0, -1.0, 0.0), 8.0), Facing::Positive);
-    assert_eq!((p.plane(), turned), (plane(DVec3::new(0.0, 1.0, 0.0), -8.0), true));
+    assert_eq!(
+        (p.plane(), turned),
+        (plane(DVec3::new(0.0, 1.0, 0.0), -8.0), true)
+    );
     let (p, _) = BspPlane::new(plane(DVec3::new(0.0, 0.0, 1.0), 2.0), Facing::Positive);
     assert_eq!(p.kind(), PlaneType::Z);
-    let (p, turned) = BspPlane::new(plane(DVec3::new(0.6, 0.6, 0.2).normalize().0, 1.0), Facing::AsGiven);
+    let (p, turned) = BspPlane::new(
+        plane(DVec3::new(0.6, 0.6, 0.2).normalize().0, 1.0),
+        Facing::AsGiven,
+    );
     assert_eq!(
         (p.kind(), turned),
         (PlaneType::AnyX, false),
         "a tie goes to x"
     );
-    let (p, turned) = BspPlane::new(plane(DVec3::new(0.1, -0.9, 0.3).normalize().0, 1.0), Facing::Positive);
+    let (p, turned) = BspPlane::new(
+        plane(DVec3::new(0.1, -0.9, 0.3).normalize().0, 1.0),
+        Facing::Positive,
+    );
     assert_eq!((p.kind(), turned), (PlaneType::AnyY, true));
     assert!(p.plane().normal.y() > 0.0);
-    let (p, _) = BspPlane::new(plane(DVec3::new(0.1, 0.2, -0.9).normalize().0, 1.0), Facing::AsGiven);
+    let (p, _) = BspPlane::new(
+        plane(DVec3::new(0.1, 0.2, -0.9).normalize().0, 1.0),
+        Facing::AsGiven,
+    );
     assert_eq!(p.kind(), PlaneType::AnyZ);
     assert!(PlaneType::X.is_axial() && !PlaneType::AnyZ.is_axial());
     assert_eq!(PlaneType::AnyY.axis(), Axis::Y);
@@ -59,7 +71,10 @@ fn the_table_holds_each_plane_with_its_opposite() {
         planes.get(up).unwrap().plane(),
         plane(DVec3::new(0.0, 0.0, 1.0), -16.0)
     );
-    assert_eq!(planes.add_or_find(plane(DVec3::new(0.0, 0.0, 1.0), -16.0)), up);
+    assert_eq!(
+        planes.add_or_find(plane(DVec3::new(0.0, 0.0, 1.0), -16.0)),
+        up
+    );
     assert_eq!(
         planes.add_or_find(plane(DVec3::new(0.0, 0.0, -1.0), 16.0 + 0.4 * DIST_EPSILON)),
         down

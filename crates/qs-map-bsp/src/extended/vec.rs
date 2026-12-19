@@ -205,8 +205,7 @@ impl BspPlane {
 
 /// The empty box, `aabb3d`'s default: its minimum the largest value and its maximum the
 /// smallest, so any point widens it.
-pub(crate) const NO_BOUNDS: DBounds =
-    DBounds::new(DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+pub(crate) const NO_BOUNDS: DBounds = DBounds::new(DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
 
 /// A plane's number in the [`Planes`] table; its opposite is the number with the lowest bit
 /// flipped (`planenum ^ 1`).

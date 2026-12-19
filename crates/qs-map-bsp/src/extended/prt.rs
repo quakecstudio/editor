@@ -9,7 +9,7 @@
 //! The portal file vis reads, ericw-tools' `WritePortalFile` (QBSP-15.52): the vis portals of
 //! the pruned tree, numbered by leaf as `PRT1`, or by cluster as `PRT2` when the map has detail.
 
-use qs_units::DVec3;
+use qs_units::{DBounds, DVec3};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -53,9 +53,9 @@ pub struct DebugPortals {
 }
 
 impl DebugPortals {
-    /// The six faces of the box from `mins` to `maxs` added (`aabb_windings`).
-    pub fn add_box(&mut self, mins: DVec3, maxs: DVec3) {
-        self.windings.extend(Winding::box_faces(mins, maxs));
+    /// The six faces of `bounds` added (`aabb_windings`).
+    pub fn add_box(&mut self, bounds: DBounds) {
+        self.windings.extend(Winding::box_faces(bounds));
     }
 
     /// The file's text.

@@ -203,7 +203,8 @@ impl Writer {
                             .ok()
                             .and_then(|i| self.vertex_points.get(i));
                         let inside = near.is_some_and(|q| {
-                            q.get().iter()
+                            q.get()
+                                .iter()
                                 .zip(p.get())
                                 .all(|(a, b)| (a - b).abs() <= HALF_POINT_EPSILON)
                         });
@@ -460,11 +461,13 @@ impl Writer {
                 model.mins = head
                     .bounds
                     .mins()
-                    .get().map(|c| (c + SIDESPACE + MODEL_SHRINK) as f32);
+                    .get()
+                    .map(|c| (c + SIDESPACE + MODEL_SHRINK) as f32);
                 model.maxs = head
                     .bounds
                     .maxs()
-                    .get().map(|c| (c - SIDESPACE - MODEL_SHRINK) as f32);
+                    .get()
+                    .map(|c| (c - SIDESPACE - MODEL_SHRINK) as f32);
             }
         }
         Ok(())

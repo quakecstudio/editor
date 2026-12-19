@@ -6,12 +6,12 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
 use super::Writer;
 use crate::extended::game::Game;
 use crate::extended::map::{Texinfos, load};
 use crate::extended::vec::Plane;
 use crate::fixtures::{MapSpec, map_text};
+use qs_units::DVec3;
 
 // spec QBSP-15.43: the file begins with edge 0 unused and leaf 0 solid; a plane and a texinfo
 // are written once, the first time they are used, and a texinfo not drawn is -1

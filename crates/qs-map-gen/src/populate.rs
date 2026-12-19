@@ -6,11 +6,11 @@
 //! Raven's for Hexen II (uHexen2's `gamecode/hc/h2`, H2-30.2 to H2-30.6); only those the
 //! game defines are placed.
 
-use qs_units::{DVec3};
 use crate::DBounds;
 use crate::rng::Rng;
 use crate::rooms::STAND;
 use crate::{Classes, DOOR, KEY, TORCH, mission};
+use qs_units::DVec3;
 
 /// The monsters of the first third of a level, of its middle, and of its end, each as often
 /// as its share of id1's monsters has it (`docs/level-study.md`, "Monsters on normal, by
@@ -294,14 +294,20 @@ impl Floor<'_> {
     /// the floor up as high as a spot is over it.
     fn item_space(at: DVec3) -> DBounds {
         let [x, y, z] = at.get();
-        DBounds::new(DVec3::new(x - ITEM_HALF, y - ITEM_HALF, z - STAND), DVec3::new(x + ITEM_HALF, y + ITEM_HALF, z + STAND))
+        DBounds::new(
+            DVec3::new(x - ITEM_HALF, y - ITEM_HALF, z - STAND),
+            DVec3::new(x + ITEM_HALF, y + ITEM_HALF, z + STAND),
+        )
     }
 
     /// A thin box just under the floor at the middle of the item over `spot`: in rock or a
     /// solid where there is floor under it, empty over a pit.
     fn underfoot(at: DVec3) -> DBounds {
         let [x, y, z] = at.get();
-        DBounds::new(DVec3::new(x - UNDERFOOT, y - UNDERFOOT, z - STAND - UNDERFOOT), DVec3::new(x + UNDERFOOT, y + UNDERFOOT, z - STAND - UNDERFOOT / 2.0))
+        DBounds::new(
+            DVec3::new(x - UNDERFOOT, y - UNDERFOOT, z - STAND - UNDERFOOT),
+            DVec3::new(x + UNDERFOOT, y + UNDERFOOT, z - STAND - UNDERFOOT / 2.0),
+        )
     }
 }
 
@@ -582,7 +588,9 @@ impl Classes {
                 toward.sort_by(|a, b| a.0.total_cmp(&b.0));
                 toward
                     .into_iter()
-                    .map(|(far, [dx, dy])| DVec3::new(x + dx / far * BESIDE, y + dy / far * BESIDE, z))
+                    .map(|(far, [dx, dy])| {
+                        DVec3::new(x + dx / far * BESIDE, y + dy / far * BESIDE, z)
+                    })
                     .find(|spot| clear(spot))
             })
             .collect();

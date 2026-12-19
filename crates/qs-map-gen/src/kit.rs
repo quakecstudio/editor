@@ -5,8 +5,8 @@
 //! taken out, sealed but for the doorways asked for; a passage joins two doorways, with stairs
 //! where their floors differ. Rooms and passages that meet at a doorway seal each other.
 
-use qs_units::{DBounds, DVec3};
 use qs_map::{Brush, Surface, TexDef};
+use qs_units::{DBounds, DVec3};
 
 use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side, WallDoor};
 use crate::mass::Mass;
@@ -530,15 +530,18 @@ impl RoomKit {
         let [hx, hy] = self.half;
         let [below, above] = room.beyond();
         let mut mass = Mass::of_blocks(
-            &[DBounds::new(DVec3::new(
+            &[DBounds::new(
+                DVec3::new(
                     mx - hx - self.wall,
                     my - hy - self.wall,
                     self.floor - below - self.wall,
-                ), DVec3::new(
+                ),
+                DVec3::new(
                     mx + hx + self.wall,
                     my + hy + self.wall,
                     self.floor + self.height + above + self.wall,
-                ))],
+                ),
+            )],
             &paints.wall,
         )?;
         let built = room.build(&mut mass, &paints)?;

@@ -10,8 +10,8 @@
 //! Convex polygons in double precision, ericw-tools' `winding_t`
 //! (`winding_base_t<winding_storage_heap_t<double>>`, QBSP-15.5 to QBSP-15.8).
 
+use super::vec::{NO_BOUNDS, Plane};
 use qs_units::{Axis, DBounds, DVec3};
-use super::vec::{Plane, NO_BOUNDS};
 
 /// `DEFAULT_ON_EPSILON`: how near a plane a point is on it (`mathlib.hh`).
 pub(crate) const ON_EPSILON: f64 = 0.1;
@@ -55,11 +55,12 @@ pub(crate) const BOX_FACES: usize = 6;
 pub(crate) struct Winding(Vec<DVec3>);
 
 impl Winding {
-    /// The six faces of the box from `mins` to `maxs`, as ericw-tools draws one in a debug
+    /// The six faces of `bounds`, as ericw-tools draws a box in a debug
     /// portal file (`aabb_windings`, LIGHT-21.4): each a square on one of the box's planes,
     /// `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, reaching one past the furthest coordinate from
     /// 0, cut by the other five in that order, each cut keeping what is behind the plane.
-    pub(crate) fn box_faces(mins: DVec3, maxs: DVec3) -> [Self; BOX_FACES] {
+    pub(crate) fn box_faces(bounds: DBounds) -> [Self; BOX_FACES] {
+        let (mins, maxs) = (bounds.mins(), bounds.maxs());
         let mut extent = 0.0_f64;
         for (low, high) in mins.get().iter().zip(maxs.get()) {
             extent = extent.max(high.abs()).max(low.abs());

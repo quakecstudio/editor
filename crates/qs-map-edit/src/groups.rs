@@ -6,6 +6,7 @@
 //! (MAP-9.9); and any selection can be hidden, isolated or locked in the editor. An edit that
 //! would change a locked entity is refused.
 
+use qs_units::DVec3;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -322,7 +323,7 @@ impl MapDocument {
     pub(super) fn move_with_group(
         &mut self,
         entity: EntityIndex,
-        by: [f64; 3],
+        by: DVec3,
     ) -> Result<(), MapEditError> {
         let group = self
             .file

@@ -6,9 +6,9 @@
 //! round arches. Their round parts are `qs-map`'s grid curves ([`super::round`]), and the
 //! arches are curves of segments on the grid too.
 
-use qs_units::{DVec3};
 use qs_map::BrushError;
 use qs_map::shapes::CurveSides;
+use qs_units::DVec3;
 
 use super::round::Round;
 use super::{Built, LESSER_LIGHT, LIGHT_DROP, LIGHT_LIFT, MAIN_LIGHT, Room, TOWER_STAND};

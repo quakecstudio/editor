@@ -5,7 +5,7 @@
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Surface};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use super::super::new_plat::{Moved, NewPlat};
 use super::super::{Held, MOST_DOORS, Volume};

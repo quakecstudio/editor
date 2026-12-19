@@ -8,8 +8,8 @@
 //! Which parts a room may take is its shape's; which it takes is the theme's and the seed's;
 //! and no room takes more brushes than [`ROOM_BUDGET`].
 
-use qs_units::{DBounds, DVec3};
 use qs_map::BrushError;
+use qs_units::{DBounds, DVec3};
 
 use qs_map::shapes::CurveSides;
 
@@ -372,7 +372,10 @@ impl Room<'_> {
                     break;
                 }
                 let half = LAMP_SIZE / 2.0;
-                let panel = DBounds::new(DVec3::new(x - half, y - half, z - PANEL_THICK), DVec3::new(x + half, y + half, z));
+                let panel = DBounds::new(
+                    DVec3::new(x - half, y - half, z - PANEL_THICK),
+                    DVec3::new(x + half, y + half, z),
+                );
                 // Its face looks down: x is its texture's s, and -y its t.
                 let surface = paints.fixture.on([panel.mins().x(), panel.mins().y()]);
                 built.solids.push(Coat::all(&surface).boxed(panel)?);

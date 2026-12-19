@@ -11,15 +11,15 @@
 //! each made on its portal's node, merged with its neighbours, cut to the lightmap's size, and
 //! listed in the leaves it touches.
 
-use qs_units::DVec3;
 use super::brush::{BspBrush, FaceRef};
 use super::game::Contents;
 use super::map::{LoadedMap, SurfFlags, TexinfoNum};
 use super::portals::SideRef;
 use super::tree::{NodeId, Separator, Tree};
+use qs_units::DVec3;
 use std::collections::BTreeSet;
 
-use super::vec::{POINT_EPSILON, Plane, PlaneNum, NO_BOUNDS};
+use super::vec::{NO_BOUNDS, POINT_EPSILON, Plane, PlaneNum};
 use super::winding::{KeepOn, Winding};
 
 /// `CONTINUOUS_EPSILON`: two edges meeting this near a line are one.
@@ -372,7 +372,12 @@ impl FaceMaker<'_> {
             return None;
         }
         let at = |w: &[DVec3], n: usize, k: usize| w.get(k.checked_rem(n)?).copied();
-        let close = |a: DVec3, b: DVec3| a.get().iter().zip(b.get()).all(|(x, y)| (x - y).abs() <= EQUAL_EPSILON);
+        let close = |a: DVec3, b: DVec3| {
+            a.get()
+                .iter()
+                .zip(b.get())
+                .all(|(x, y)| (x - y).abs() <= EQUAL_EPSILON)
+        };
         let (i, j, p1, p2) = (0..n1).find_map(|i| {
             let (p1, p2) = (at(w1, n1, i)?, at(w1, n1, i.saturating_add(1))?);
             (0..n2).find_map(|j| {
@@ -388,7 +393,10 @@ impl FaceMaker<'_> {
             return None;
         }
         let keep1 = d < -CONTINUOUS_EPSILON;
-        let normal = plane_normal.cross(at(w1, n1, i.saturating_add(2))? - p2).normalize().0;
+        let normal = plane_normal
+            .cross(at(w1, n1, i.saturating_add(2))? - p2)
+            .normalize()
+            .0;
         let back = at(w2, n2, j.saturating_add(n2).saturating_sub(1))?;
         let d = (back - p2).dot(normal);
         if d > CONTINUOUS_EPSILON {

@@ -5,9 +5,9 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
-use qs_units::DVec3;
 use super::{KeepOn, ON_EPSILON, Part, Winding};
 use crate::extended::vec::Plane;
+use qs_units::DVec3;
 
 fn square(z: f64) -> Winding {
     Winding::new(vec![
@@ -26,7 +26,10 @@ fn area_and_centre() {
     assert_eq!(w.center(), DVec3::new(2.0, 2.0, 1.0));
     assert_eq!(Winding::default().area(), 0.0);
     let b = w.bounds();
-    assert_eq!((b.mins(), b.maxs()), (DVec3::new(0.0, 0.0, 1.0), DVec3::new(4.0, 4.0, 1.0)));
+    assert_eq!(
+        (b.mins(), b.maxs()),
+        (DVec3::new(0.0, 0.0, 1.0), DVec3::new(4.0, 4.0, 1.0))
+    );
     assert_eq!((w.len(), w.is_empty()), (4, false));
 }
 
@@ -127,7 +130,11 @@ fn clipping_cuts_at_the_plane() {
 // spec QBSP-15.8: a point exactly `on_epsilon` from the plane, in front or behind, is on it
 #[test]
 fn a_point_at_the_epsilon_is_on_the_plane() {
-    let w = Winding::new(vec![DVec3::new(2.5, 0.0, 0.0), DVec3::new(1.5, 0.0, 0.0), DVec3::new(2.0, 1.0, 0.0)]);
+    let w = Winding::new(vec![
+        DVec3::new(2.5, 0.0, 0.0),
+        DVec3::new(1.5, 0.0, 0.0),
+        DVec3::new(2.0, 1.0, 0.0),
+    ]);
     let x2 = Plane {
         normal: DVec3::new(1.0, 0.0, 0.0),
         dist: 2.0,
@@ -140,7 +147,11 @@ fn a_point_at_the_epsilon_is_on_the_plane() {
 // in both parts after the last point
 #[test]
 fn the_closing_edge_is_cut() {
-    let w = Winding::new(vec![DVec3::new(0.0, 0.0, 0.0), DVec3::new(0.0, 4.0, 0.0), DVec3::new(4.0, 0.0, 0.0)]);
+    let w = Winding::new(vec![
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 4.0, 0.0),
+        DVec3::new(4.0, 0.0, 0.0),
+    ]);
     let x2 = Plane {
         normal: DVec3::new(1.0, 0.0, 0.0),
         dist: 2.0,

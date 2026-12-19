@@ -7,6 +7,7 @@
 //! refused and changes nothing.
 
 use qs_commands::params::ValueSource;
+use qs_units::{DBounds, DVec3};
 use std::collections::BTreeMap;
 
 use qs_commands::{Command, Outcome, Precondition};
@@ -44,7 +45,7 @@ impl BrushesEdited {
         let first = brush
             .faces
             .first()
-            .map(|face| face.points().map(|point| point.map(f64::to_bits)));
+            .map(|face| face.points().map(|point| point.get().map(f64::to_bits)));
         (brush.faces.len(), first)
     }
 
@@ -114,7 +115,7 @@ pub struct BrushHullParams {
     #[serde(default)]
     pub entity: Option<EntityIndex>,
     /// The points, each snapped to the grid; the brush is the convex shape around them.
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<DVec3>,
     /// Its texture; the texture of the map's last brush face when not given.
     #[serde(default)]
     pub texture: Option<String>,
@@ -148,7 +149,7 @@ impl<C: HasMap + 'static> Command<C> for BrushHull {
         let entity = params.entity.unwrap_or(EntityIndex::WORLD);
         edit_brushes(context, entity, |document| {
             document.editable(entity)?;
-            let points: Vec<[f64; 3]> = params
+            let points: Vec<DVec3> = params
                 .points
                 .iter()
                 .map(|p| p.map(|c| snap(c, params.grid)))
@@ -222,9 +223,9 @@ pub struct BrushCreateParams {
     #[serde(default)]
     pub entity: Option<EntityIndex>,
     /// One corner of the box.
-    pub min: [f64; 3],
+    pub min: DVec3,
     /// The opposite corner.
-    pub max: [f64; 3],
+    pub max: DVec3,
     /// Its texture; the texture of the map's last brush face when not given.
     #[serde(default)]
     pub texture: Option<String>,
@@ -243,7 +244,7 @@ pub struct BrushClipParams {
     pub brush: BrushIndex,
     /// Three points on the clipping plane; its normal is `(p0 - p1) x (p2 - p1)`, as a
     /// face's (MAP-3.4).
-    pub points: [[f64; 3]; 3],
+    pub points: [DVec3; 3],
     /// Which parts stay.
     #[serde(default)]
     pub keep: Keep,
@@ -258,9 +259,9 @@ pub struct BrushVertexParams {
     /// The brush.
     pub brush: BrushIndex,
     /// The vertex.
-    pub from: [f64; 3],
+    pub from: DVec3,
     /// Where it goes.
-    pub to: [f64; 3],
+    pub to: DVec3,
     /// The grid `to` snaps to; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -315,7 +316,7 @@ pub struct BrushMoveParams {
     /// The brushes.
     pub brushes: Vec<BrushIndex>,
     /// How far to move them, snapped to the grid.
-    pub by: [f64; 3],
+    pub by: DVec3,
     /// Whether their textures stay fixed in the world; locked when not given.
     #[serde(default)]
     pub lock: Lock,
@@ -448,22 +449,9 @@ impl<C: HasMap + 'static> Command<C> for BrushCreate {
     ) -> Result<Outcome<BrushesEdited, C>, MapEditError> {
         let entity = params.entity.unwrap_or(EntityIndex::WORLD);
         edit_brushes(context, entity, |document| {
-            let corners = [params.min, params.max].map(|p| p.map(|c| snap(c, params.grid)));
-            let [a, b] = corners;
-            let min = [0, 1, 2].map(|i| {
-                a.get(i)
-                    .copied()
-                    .unwrap_or_default()
-                    .min(b.get(i).copied().unwrap_or_default())
-            });
-            let max = [0, 1, 2].map(|i| {
-                a.get(i)
-                    .copied()
-                    .unwrap_or_default()
-                    .max(b.get(i).copied().unwrap_or_default())
-            });
+            let [a, b] = [params.min, params.max].map(|p| p.map(|c| snap(c, params.grid)));
             let surface = document.new_surface(params.texture.as_deref());
-            let brush = Brush::cuboid(min, max, &surface)?;
+            let brush = Brush::cuboid(DBounds::between(a, b), &surface)?;
             document.entity_mut(entity)?.items.push(Item::Brush(brush));
             Ok(())
         })

@@ -445,7 +445,7 @@ fn entity(classname: &str, pairs: &[(&str, &str)]) -> Result<Entity, MapError> {
 
 /// `point` as an `origin` key writes it.
 fn written(at: DVec3) -> String {
-        let [x, y, z] = at.get();
+    let [x, y, z] = at.get();
     format!("{x} {y} {z}")
 }
 
@@ -552,7 +552,11 @@ impl Assembly<'_> {
             .collect();
         for [x, y, z] in seen.into_iter().map(DVec3::get) {
             let floor = [x, y, z - ORIGIN_OVER_FLOOR];
-            let seen_from = |at: DVec3| walls.iter().all(|wall| !mass::crosses(*wall, at, DVec3::new(x, y, z)));
+            let seen_from = |at: DVec3| {
+                walls
+                    .iter()
+                    .all(|wall| !mass::crosses(*wall, at, DVec3::new(x, y, z)))
+            };
             // The light each light adds there, found before whether a wall hides it, which costs
             // more.
             let lit = lights
@@ -702,8 +706,14 @@ impl Assembly<'_> {
         let floor = z - rooms::STAND;
         let name = "shortcut";
         let trim = Coat::all(&self.paints.trim);
-        self.solids.push(trim.boxed(DBounds::new(DVec3::new(x - PAD_HALF, y - PAD_HALF, floor), DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT)))?);
-        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - PAD_HALF, y - PAD_HALF, floor + PAD_HEIGHT), DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT + EXIT_HEIGHT)))?;
+        self.solids.push(trim.boxed(DBounds::new(
+            DVec3::new(x - PAD_HALF, y - PAD_HALF, floor),
+            DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT),
+        ))?);
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(
+            DVec3::new(x - PAD_HALF, y - PAD_HALF, floor + PAD_HEIGHT),
+            DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT + EXIT_HEIGHT),
+        ))?;
         self.place_brush(mission::TELEPORT, trigger, &[("target", name)])?;
         let [sx, sy, sz] = start.get();
         self.place(
@@ -720,13 +730,20 @@ impl Assembly<'_> {
     fn secret(&mut self, point: DVec3) -> Result<(), GenError> {
         let [x, y, z] = point.get();
         let floor = z - rooms::STAND;
-        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - SECRET_HALF, y - SECRET_HALF, floor), DVec3::new(x + SECRET_HALF, y + SECRET_HALF, floor + EXIT_HEIGHT)))?;
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(
+            DVec3::new(x - SECRET_HALF, y - SECRET_HALF, floor),
+            DVec3::new(x + SECRET_HALF, y + SECRET_HALF, floor + EXIT_HEIGHT),
+        ))?;
         self.place_brush(mission::SECRET, trigger, &[])?;
         let reward = self.request.roster.reward();
         if !self.request.classes.has(reward.classname) {
             return Ok(());
         }
-        self.place_seen(reward.classname, reward.origin_at(DVec3::new(x, y, z)), reward.pairs)?;
+        self.place_seen(
+            reward.classname,
+            reward.origin_at(DVec3::new(x, y, z)),
+            reward.pairs,
+        )?;
         Ok(())
     }
 
@@ -1061,14 +1078,23 @@ impl Assembly<'_> {
         let [x, y, z] = point.get();
         let floor = z - rooms::STAND;
         if let Some(gate) = &self.paints.gate {
-            self.solids.push(Coat::all(gate).boxed(DBounds::new(DVec3::new(x - GATE_HALF, y - GATE_HALF, floor), DVec3::new(x + GATE_HALF, y + GATE_HALF, floor + GATE_DEPTH)))?);
+            self.solids.push(Coat::all(gate).boxed(DBounds::new(
+                DVec3::new(x - GATE_HALF, y - GATE_HALF, floor),
+                DVec3::new(x + GATE_HALF, y + GATE_HALF, floor + GATE_DEPTH),
+            ))?);
         }
         let trim = Coat::all(&self.paints.trim);
         for (px, py) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
             let (cx, cy) = (x + px * POST_AT, y + py * POST_AT);
-            self.solids.push(trim.boxed(DBounds::new(DVec3::new(cx - POST_HALF, cy - POST_HALF, floor), DVec3::new(cx + POST_HALF, cy + POST_HALF, floor + POST_HEIGHT)))?);
+            self.solids.push(trim.boxed(DBounds::new(
+                DVec3::new(cx - POST_HALF, cy - POST_HALF, floor),
+                DVec3::new(cx + POST_HALF, cy + POST_HALF, floor + POST_HEIGHT),
+            ))?);
         }
-        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - EXIT_HALF, y - EXIT_HALF, floor), DVec3::new(x + EXIT_HALF, y + EXIT_HALF, floor + EXIT_HEIGHT)))?;
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(
+            DVec3::new(x - EXIT_HALF, y - EXIT_HALF, floor),
+            DVec3::new(x + EXIT_HALF, y + EXIT_HALF, floor + EXIT_HEIGHT),
+        ))?;
         self.place_brush(CHANGE_LEVEL, trigger, &[("map", self.request.name)])?;
         self.light((DVec3::new(x, y, floor + EXIT_LIGHT_LIFT), EXIT_LIGHT))?;
         Ok(())

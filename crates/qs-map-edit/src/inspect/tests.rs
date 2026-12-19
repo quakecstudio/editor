@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::DVec3;
 use serde_json::json;
 
 use super::MapInspected;
@@ -42,7 +43,7 @@ fn the_map_is_inspected_by_room() {
     assert_eq!(all.rooms[0].name, "Armory");
     assert_eq!(all.entities.len(), 3);
     assert_eq!(all.entities[2].targetname.as_deref(), Some("rex"));
-    assert_eq!(all.entities[2].origin, Some([500.0, 0.0, 24.0]));
+    assert_eq!(all.entities[2].origin, Some(DVec3::new(500.0, 0.0, 24.0)));
     assert_eq!(all.entities[2].room, None);
     assert_eq!(
         all.entities[1].room.as_deref(),

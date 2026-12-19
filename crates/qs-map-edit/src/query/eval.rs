@@ -5,6 +5,7 @@
 use super::domain::{Field, Fields};
 use super::syntax::{Binary, Builtin, Expr, Unary};
 use super::value::{Fails, Value};
+use qs_units::DVec3;
 
 impl Expr {
     /// The value of this expression for the object whose fields `fields` reads.
@@ -83,7 +84,11 @@ impl Expr {
         let any_undefined = values.iter().any(|v| matches!(v, Value::Undefined));
         match (function, values) {
             (Builtin::Vec, _) if any_undefined => Ok(Value::Undefined),
-            (Builtin::Vec, [x, y, z]) => Ok(Value::Vector([x.number()?, y.number()?, z.number()?])),
+            (Builtin::Vec, [x, y, z]) => Ok(Value::Vector(DVec3::new(
+                x.number()?,
+                y.number()?,
+                z.number()?,
+            ))),
             (Builtin::Bbox, _) if any_undefined => Ok(Value::Undefined),
             (Builtin::Bbox, [min, max]) => Ok(Value::bounds(min.vector()?, max.vector()?)),
             (Builtin::Is, [a, b]) => a.equals(b).map(Value::Bool),

@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use serde_json::json;
 
 use super::{BrushesListed, Counted, MapSummary};
@@ -73,12 +74,18 @@ fn brushes_are_listed_with_their_places_and_boxes() {
     assert_eq!(places, [BrushIndex::new(0), BrushIndex::new(1)]);
     assert_eq!(
         world.brushes[0].bounds,
-        Some([[0.0, 0.0, 0.0], [128.0, 128.0, 64.0]])
+        Some(DBounds::new(
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(128.0, 128.0, 64.0)
+        ))
     );
     assert_eq!(world.brushes[0].textures, ["brick", "floor"]);
     assert_eq!(
         world.brushes[1].bounds,
-        Some([[256.0, -32.0, 0.0], [512.0, 96.0, 192.0]])
+        Some(DBounds::new(
+            DVec3::new(256.0, -32.0, 0.0),
+            DVec3::new(512.0, 96.0, 192.0)
+        ))
     );
 
     let door = listed(&mut session, json!({ "entity": 1 }));
@@ -179,7 +186,10 @@ fn the_summary_counts_what_the_map_holds() {
     );
     assert_eq!(
         summary.bounds,
-        Some([[0.0, -32.0, 0.0], [512.0, 128.0, 192.0]])
+        Some(DBounds::new(
+            DVec3::new(0.0, -32.0, 0.0),
+            DVec3::new(512.0, 128.0, 192.0)
+        ))
     );
     assert_eq!(
         summary.world,
@@ -294,7 +304,10 @@ fn a_brush_that_is_not_closed_has_no_box() {
         serde_json::from_value(session.execute(MAP_SUMMARY, json!({})).unwrap()).unwrap();
     assert_eq!(
         summary.bounds,
-        Some([[128.0, 0.0, 0.0], [192.0, 64.0, 64.0]])
+        Some(DBounds::new(
+            DVec3::new(128.0, 0.0, 0.0),
+            DVec3::new(192.0, 64.0, 64.0)
+        ))
     );
     assert_eq!(summary.world_brushes, 2, "it is still counted");
 }

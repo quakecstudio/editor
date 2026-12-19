@@ -7,6 +7,7 @@
 )]
 
 use qs_commands::Session;
+use qs_units::{DBounds, DVec3};
 use serde_json::json;
 
 use crate::testing::MapContext;
@@ -30,7 +31,11 @@ fn map_text() -> String {
             scale: [1.0, 1.0],
         },
     };
-    let brush = qs_map::Brush::cuboid([0.0; 3], [64.0; 3], &surface).unwrap();
+    let brush = qs_map::Brush::cuboid(
+        DBounds::new(DVec3::splat(0.0), DVec3::splat(64.0)),
+        &surface,
+    )
+    .unwrap();
     file.entities[0].items.push(qs_map::Item::Brush(brush));
     String::from_utf8(file.to_bytes()).unwrap()
 }
@@ -71,8 +76,8 @@ fn a_box_is_created_on_the_grid() {
     assert_eq!(brushes.len(), 2);
     let made = &brushes[1];
     assert!(made.is_valid());
-    assert!(made.vertices().contains(&[64.0, 0.0, 0.0]));
-    assert!(made.vertices().contains(&[128.0, 64.0, 64.0]));
+    assert!(made.vertices().contains(&DVec3::new(64.0, 0.0, 0.0)));
+    assert!(made.vertices().contains(&DVec3::new(128.0, 64.0, 64.0)));
     assert!(made.faces.iter().all(|face| face.texture() == b"rock"));
     session
         .execute(
@@ -121,7 +126,7 @@ fn a_brush_is_clipped() {
         )
         .unwrap();
     let kept = &world(&session)[0];
-    assert!(kept.vertices().iter().all(|v| v[0] <= 16.0));
+    assert!(kept.vertices().iter().all(|v| v.x() <= 16.0));
     session.undo().unwrap();
     let outside = [[200, 0, 0], [200, 0, 1], [200, 1, 0]];
     assert!(
@@ -168,7 +173,7 @@ fn a_vertex_is_moved() {
         .unwrap();
     let moved = &world(&session)[0];
     assert!(moved.is_valid());
-    assert!(moved.vertices().contains(&[64.0, 64.0, 96.0]));
+    assert!(moved.vertices().contains(&DVec3::new(64.0, 64.0, 96.0)));
     session.undo().unwrap();
     assert!(
         session
@@ -201,7 +206,7 @@ fn a_brush_is_subtracted() {
     assert!(
         left.iter()
             .flat_map(qs_map::Brush::vertices)
-            .all(|v| v[0] <= 32.0 || v[1] <= 32.0),
+            .all(|v| v.x() <= 32.0 || v.y() <= 32.0),
         "nothing of the cutter's corner is left"
     );
     session.undo().unwrap();
@@ -225,7 +230,11 @@ fn brushes_are_merged_and_deleted() {
         .unwrap();
     let merged = world(&session);
     assert_eq!(merged.len(), 1);
-    assert!(merged[0].vertices().contains(&[128.0, 64.0, 64.0]));
+    assert!(
+        merged[0]
+            .vertices()
+            .contains(&DVec3::new(128.0, 64.0, 64.0))
+    );
     assert!(
         session
             .execute(MAP_BRUSH_MERGE, json!({ "entity": 0, "brushes": [0] }))
@@ -260,7 +269,7 @@ fn a_brush_moves_with_its_textures_locked() {
     };
     // 30 snaps to 32; the faces facing +y take the move along their s axis.
     assert_eq!(
-        moved.faces[0].points()[0][0] - start.faces[0].points()[0][0],
+        moved.faces[0].points()[0].x() - start.faces[0].points()[0].x(),
         32.0
     );
     assert_ne!(shifts(&moved), shifts(&start));

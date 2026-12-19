@@ -113,7 +113,10 @@ impl<V: Corner> Bounds<V> {
     #[must_use]
     pub fn around(points: &[V]) -> Option<Self> {
         let (&first, rest) = points.split_first()?;
-        Some(rest.iter().fold(Self::at(first), |around, &point| around.with(point)))
+        Some(
+            rest.iter()
+                .fold(Self::at(first), |around, &point| around.with(point)),
+        )
     }
 
     /// The least corner.

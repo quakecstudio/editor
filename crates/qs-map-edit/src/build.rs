@@ -12,6 +12,7 @@ use qs_map_gen::{
     Arch, DOOR, DOOR_SILVER_KEY, Door, KIT_WALL, PassageKit, RoomKit, RoomPart, RoomShape, Side,
     TORCH, TORCH_LIGHT, Textures, UP, WallLights,
 };
+use qs_units::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -427,7 +428,7 @@ pub struct DoorwayBuilt {
     pub side: RoomSide,
     /// The middle of the doorway on the room's outer face, at the floor there: an end for
     /// `map.build_passage`.
-    pub at: [f64; 3],
+    pub at: DVec3,
 }
 
 /// What `map.build_room` answers.
@@ -441,9 +442,9 @@ pub struct RoomBuilt {
     pub doorways: Vec<DoorwayBuilt>,
     /// Where a player's box stands in it, on its floor and clear of what is built there: the
     /// origin for an `info_player_start`.
-    pub stand: [f64; 3],
+    pub stand: DVec3,
     /// Where other things may stand: origins for monsters and items.
-    pub spots: Vec<[f64; 3]>,
+    pub spots: Vec<DVec3>,
     /// How many lights and torches it placed.
     pub lights: usize,
     /// The textures it was given that no WAD of the map, its BSP or the game's levels hold,
@@ -456,9 +457,9 @@ pub struct RoomBuilt {
 #[serde(deny_unknown_fields)]
 pub struct BuildPassageParams {
     /// One end: a doorway's `at`, as `map.build_room` answers it.
-    pub from: [f64; 3],
+    pub from: DVec3,
     /// The other end: a doorway that faces the first along x or along y.
-    pub to: [f64; 3],
+    pub to: DVec3,
     /// How the passage's top is shaped; square when not given, and square with a door,
     /// which is a box.
     #[serde(default)]
