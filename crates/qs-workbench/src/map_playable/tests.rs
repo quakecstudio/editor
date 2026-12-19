@@ -5,6 +5,7 @@
     reason = "test code: a failed unwrap is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::path::PathBuf;
 
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
@@ -41,12 +42,26 @@ fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entit
 /// along its west wall, and a health box on the ledge: 0 the world, 1 the start, 2 the group,
 /// 3 the exit and 4 the health. The group's brushes join the world, so the compiled map's lump
 /// has no entity for it.
-fn ledged() -> PathBuf {
-    let path = room("playable", "wall", Opening::Sealed);
+fn ledged(name: &str) -> PathBuf {
+    let path = room(name, "wall", Opening::Sealed);
     let mut file = MapFile::parse(&std::fs::read(&path).unwrap()).unwrap();
-    let ledge = Brush::cuboid([48.0, 48.0, -128.0], [128.0, 128.0, -40.0], &wall()).unwrap();
+    let ledge = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(48.0, 48.0, -128.0),
+            DVec3::new(128.0, 128.0, -40.0),
+        ),
+        &wall(),
+    )
+    .unwrap();
     file.push_entity(entity("func_group", &[], vec![ledge]));
-    let exit = Brush::cuboid([-128.0, -128.0, -128.0], [-112.0, 128.0, 0.0], &wall()).unwrap();
+    let exit = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(-128.0, -128.0, -128.0),
+            DVec3::new(-112.0, 128.0, 0.0),
+        ),
+        &wall(),
+    )
+    .unwrap();
     file.push_entity(entity(
         "trigger_changelevel",
         &[("map", "next")],
@@ -66,7 +81,7 @@ fn ledged() -> PathBuf {
 // map.issues
 #[test]
 fn map_playability_names_the_open_maps_entities() {
-    let mut session = open(&ledged());
+    let mut session = open(&ledged("playable-names"));
     let found: Playability<EntityIndex> =
         serde_json::from_value(session.execute(MAP_PLAYABILITY, json!({})).unwrap()).unwrap();
     assert_eq!(found.exit, ExitReach::Reached);
@@ -87,10 +102,14 @@ fn map_playability_names_the_open_maps_entities() {
 // world in the compile, as one does, and the findings after it still name their own entities
 #[test]
 fn an_instance_joined_to_the_world_keeps_the_names_after_it() {
-    let path = ledged();
+    let path = ledged("playable-instance");
     let dir = path.parent().unwrap();
     let mut prefab = MapFile::new();
-    let block = Brush::cuboid([0.0, 0.0, 0.0], [16.0, 16.0, 16.0], &wall()).unwrap();
+    let block = Brush::cuboid(
+        DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(16.0, 16.0, 16.0)),
+        &wall(),
+    )
+    .unwrap();
     prefab.push_entity(entity("worldspawn", &[], vec![block]));
     std::fs::write(dir.join("block.map"), prefab.to_bytes()).unwrap();
     let mut file = MapFile::parse(&std::fs::read(&path).unwrap()).unwrap();
@@ -118,7 +137,7 @@ fn an_instance_joined_to_the_world_keeps_the_names_after_it() {
 // once the map has changed
 #[test]
 fn a_later_answer_is_found_until_the_map_changes() {
-    let mut session = open(&ledged());
+    let mut session = open(&ledged("playable-later"));
     let now: Playability<EntityIndex> =
         serde_json::from_value(session.execute(MAP_PLAYABILITY, json!({})).unwrap()).unwrap();
     let started = session

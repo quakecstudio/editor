@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::DVec3;
 use std::path::PathBuf;
 
 use qc_project::FsLoader;
@@ -484,7 +485,7 @@ fn an_entity_in_solid_is_an_issue_with_a_way_out() {
         fixed(&mut session, &issues, "monster_ogre's box"),
         QuickFix::MoveTo {
             entity: EntityIndex::new(2),
-            origin: [0.0, 64.0, 24.0],
+            origin: DVec3::new(0.0, 64.0, 24.0),
         }
     );
 }

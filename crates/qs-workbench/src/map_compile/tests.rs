@@ -12,7 +12,7 @@ use qc_project::FsLoader;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Registry, Session as Commands};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 use qs_wad::texture::Palette;
 use serde_json::json;
 
@@ -369,7 +369,11 @@ fn external_maps_are_compiled_in_place() {
             scale: [1.0; 2],
         },
     };
-    let pillar = Brush::cuboid([-8.0, -8.0, 0.0], [8.0, 8.0, 64.0], &surface).unwrap();
+    let pillar = Brush::cuboid(
+        DBounds::new(DVec3::new(-8.0, -8.0, 0.0), DVec3::new(8.0, 8.0, 64.0)),
+        &surface,
+    )
+    .unwrap();
     prefab.entities[0].items.push(Item::Brush(pillar));
     std::fs::write(dir.join("prefabs/pillar.map"), prefab.to_bytes()).unwrap();
     let mut text = std::fs::read_to_string(&path).unwrap();
@@ -599,20 +603,26 @@ fn with_no_eye_a_map_plays_from_its_own_start() {
     let file = MapFile::parse(starts.as_bytes()).unwrap();
     assert_eq!(
         params(None, None).view_in(&file).unwrap(),
-        ([8.0, -16.0, 46.0], Some([0.0, 90.0, 0.0]))
+        (DVec3::new(8.0, -16.0, 46.0), Some([0.0, 90.0, 0.0]))
     );
     assert_eq!(
         params(None, Some([10.0, 20.0, 0.0]))
             .view_in(&file)
             .unwrap(),
-        ([8.0, -16.0, 46.0], Some([10.0, 20.0, 0.0]))
+        (DVec3::new(8.0, -16.0, 46.0), Some([10.0, 20.0, 0.0]))
     );
     assert_eq!(
-        params(Some([1.0, 2.0, 3.0]), None).view_in(&file).unwrap(),
-        ([1.0, 2.0, 3.0], None)
+        params(Some(DVec3::new(1.0, 2.0, 3.0)), None)
+            .view_in(&file)
+            .unwrap(),
+        (DVec3::new(1.0, 2.0, 3.0), None)
     );
     let none = MapFile::parse(world.as_bytes()).unwrap();
-    assert!(params(Some([1.0, 2.0, 3.0]), None).view_in(&none).is_ok());
+    assert!(
+        params(Some(DVec3::new(1.0, 2.0, 3.0)), None)
+            .view_in(&none)
+            .is_ok()
+    );
     let error = params(None, None).view_in(&none).unwrap_err();
     assert!(error.to_string().contains("no player start"), "{error}");
 
@@ -639,7 +649,7 @@ fn with_no_eye_a_map_plays_from_its_own_start() {
         "{error}"
     );
     assert!(!path.with_extension("bsp").exists(), "nothing was compiled");
-    let said = PreviewError::NoRoomAtStart([8.0, -16.0, 24.0]).to_string();
+    let said = PreviewError::NoRoomAtStart(DVec3::new(8.0, -16.0, 24.0)).to_string();
     assert!(
         said.contains("player start, (8 -16 24)") && said.contains("info_player_start"),
         "{said}"
@@ -671,10 +681,18 @@ fn a_layer_compiles_as_its_region() {
         ([-112.0, -112.0, -128.0], [-96.0, -96.0, 100.0]),
         ([96.0, 96.0, -128.0], [112.0, 112.0, 100.0]),
     ] {
-        let pillar = Brush::cuboid(min, max, &surface).unwrap();
+        let pillar = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap();
         file.entities[2].items.push(Item::Brush(pillar));
     }
-    let far = Brush::cuboid([4000.0; 3], [4064.0; 3], &surface).unwrap();
+    let far = Brush::cuboid(
+        DBounds::new(DVec3::splat(4000.0), DVec3::splat(4064.0)),
+        &surface,
+    )
+    .unwrap();
     file.entities[0].items.push(Item::Brush(far));
     std::fs::write(&path, file.to_bytes()).unwrap();
     let mut session = open(&path);

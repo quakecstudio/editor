@@ -7,6 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::fmt::Write as _;
 
 use qs_commands::Session;
@@ -40,18 +41,24 @@ fn room(starts: &[(&str, [f64; 3])]) -> MapFile {
         },
     };
     let floor = Brush::cuboid(
-        [-256.0, -256.0, -16.0],
-        [256.0, 256.0, 0.0],
+        DBounds::new(
+            DVec3::new(-256.0, -256.0, -16.0),
+            DVec3::new(256.0, 256.0, 0.0),
+        ),
         &surface(b"floor"),
     );
     let water = Brush::cuboid(
-        [128.0, 128.0, 0.0],
-        [256.0, 256.0, 64.0],
+        DBounds::new(
+            DVec3::new(128.0, 128.0, 0.0),
+            DVec3::new(256.0, 256.0, 64.0),
+        ),
         &surface(b"*water"),
     );
     let pillar = Brush::cuboid(
-        [-256.0, 192.0, 0.0],
-        [-192.0, 256.0, 216.0],
+        DBounds::new(
+            DVec3::new(-256.0, 192.0, 0.0),
+            DVec3::new(-192.0, 256.0, 216.0),
+        ),
         &surface(b"rock"),
     );
     file.entities[0]
@@ -151,7 +158,7 @@ fn coop_needs_a_coop_start() {
     assert_eq!(
         missing[0].fix,
         Some(QuickFix::AddCoopStart {
-            origin: [64.0, 0.0, 24.0],
+            origin: DVec3::new(64.0, 0.0, 24.0),
             angle: 90.0,
         })
     );
@@ -184,7 +191,7 @@ fn a_new_coop_start_stands_on_the_floor() {
     assert_eq!(
         fix,
         Some(QuickFix::AddCoopStart {
-            origin: [-160.0, -224.0, 24.0],
+            origin: DVec3::new(-160.0, -224.0, 24.0),
             angle: 90.0,
         }),
         "west of it is off the floor"
@@ -205,7 +212,7 @@ fn a_start_in_solid_is_moved_out() {
         stuck[0].fix,
         Some(QuickFix::MoveTo {
             entity: EntityIndex::new(1),
-            origin: [0.0, 0.0, 23.0],
+            origin: DVec3::new(0.0, 0.0, 23.0),
         }),
         "the box's bottom, 24 below and 1 up, rests on the floor"
     );
@@ -262,7 +269,7 @@ fn a_start_moved_out_of_solid_telefrags_no_one() {
         found(&problems, "in solid")[0].fix,
         Some(QuickFix::MoveTo {
             entity: EntityIndex::new(2),
-            origin: [0.0, 0.0, 23.0],
+            origin: DVec3::new(0.0, 0.0, 23.0),
         })
     );
 }
@@ -279,9 +286,13 @@ fn brush_entity(classname: &str, min: [f64; 3], max: [f64; 3]) -> Entity {
             scale: [1.0; 2],
         },
     };
-    entity
-        .items
-        .push(Item::Brush(Brush::cuboid(min, max, &surface).unwrap()));
+    entity.items.push(Item::Brush(
+        Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap(),
+    ));
     entity
 }
 
@@ -329,12 +340,30 @@ fn face(normal: [f64; 3], point: [f64; 3]) -> Face {
         rotate: 0.0,
         scale: [1.0; 2],
     };
-    let made = Face::new([point, step(along[0]), step(along[1])], b"rock", texdef).unwrap();
+    let made = Face::new(
+        [
+            DVec3::from_array(point),
+            DVec3::from_array(step(along[0])),
+            DVec3::from_array(step(along[1])),
+        ],
+        b"rock",
+        texdef,
+    )
+    .unwrap();
     let out = made.plane().unwrap().normal;
-    if out[0] * nx + out[1] * ny + out[2] * nz > 0.0 {
+    if out.x() * nx + out.y() * ny + out.z() * nz > 0.0 {
         made
     } else {
-        Face::new([point, step(along[1]), step(along[0])], b"rock", texdef).unwrap()
+        Face::new(
+            [
+                DVec3::from_array(point),
+                DVec3::from_array(step(along[1])),
+                DVec3::from_array(step(along[0])),
+            ],
+            b"rock",
+            texdef,
+        )
+        .unwrap()
     }
 }
 
@@ -395,7 +424,7 @@ fn starts_close_enough_to_telefrag_are_moved_apart() {
         telefrag[0].fix,
         Some(QuickFix::MoveTo {
             entity: EntityIndex::new(2),
-            origin: [99.0, 0.0, 24.0],
+            origin: DVec3::new(99.0, 0.0, 24.0),
         })
     );
     for (at, telefrags) in [

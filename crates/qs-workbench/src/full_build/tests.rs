@@ -10,6 +10,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_bsp::{Compiled, Compiler, Dialect};
 use qs_map_light::Sidecars;
+use qs_units::{DBounds, DVec3};
 
 use super::{FullBuild, FullBuildError, Start, brush_models};
 
@@ -41,10 +42,18 @@ pub(crate) fn compiled_room() -> Compiled {
         ([-a, a, -a], [a, b, a]),
     ];
     for (min, max) in walls {
-        let brush = Brush::cuboid(min, max, &surface).unwrap();
+        let brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(brush));
     }
-    let door = Brush::cuboid([32.0, -16.0, -128.0], [48.0, 16.0, 0.0], &surface).unwrap();
+    let door = Brush::cuboid(
+        DBounds::new(DVec3::new(32.0, -16.0, -128.0), DVec3::new(48.0, 16.0, 0.0)),
+        &surface,
+    )
+    .unwrap();
     file.entities[3].items.push(Item::Brush(door));
     Compiler::default()
         .with_dialect(Dialect::Extended)

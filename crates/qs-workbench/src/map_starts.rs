@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use qs_map::{Entity, MapFile};
 use qs_map_edit::solid::{ASIDE, BoxSize, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
-use qs_units::Vec3;
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use crate::entity_classes::placement_of;
 use crate::{GameMode, GameOptions};
@@ -28,8 +28,10 @@ use crate::{GameMode, GameOptions};
 pub(crate) const DEATHMATCH_PLAYERS: usize = 4;
 
 /// The player's box, `VEC_HULL_MIN` and `VEC_HULL_MAX` in id1's `defs.qc` (START-1.3).
-const HULL_MIN: [f64; 3] = [-16.0, -16.0, -24.0];
-const HULL_MAX: [f64; 3] = [16.0, 16.0, 32.0];
+const HULL: DBounds = DBounds::new(
+    DVec3::new(-16.0, -16.0, -24.0),
+    DVec3::new(16.0, 16.0, 32.0),
+);
 /// How far above its spot `PutClientInServer` puts the player: `spot.origin + '0 0 1'`
 /// (START-1.3).
 const SPAWN_LIFT: f64 = 1.0;
@@ -105,7 +107,7 @@ struct Start {
     entity: EntityIndex,
     line: u32,
     class: StartClass,
-    origin: [f64; 3],
+    origin: DVec3,
     /// The way it faces, its yaw.
     angle: f64,
 }
@@ -114,37 +116,25 @@ impl Start {
     /// Whether a player spawning at this start telefrags one standing at `other`: the
     /// spawner's `spawn_tdeath` trigger and the other's box, each as `SV_LinkEdict` links it,
     /// touch (START-2.2).
-    fn telefrags(self, other: [f64; 3]) -> bool {
-        touch(
-            player_box(self.origin, TDEATH_GROW + LINK_GROW),
-            player_box(other, LINK_GROW),
-        )
+    fn telefrags(self, other: DVec3) -> bool {
+        player_box(self.origin, TDEATH_GROW + LINK_GROW).touches(player_box(other, LINK_GROW))
     }
 }
 
 /// The box of a player put at a start at `origin` (START-1.3), `grow` bigger each way.
-fn player_box(origin: [f64; 3], grow: f64) -> [[f64; 3]; 2] {
-    let [x, y, z] = origin;
-    let [lx, ly, lz] = HULL_MIN;
-    let [hx, hy, hz] = HULL_MAX;
-    let z = z + SPAWN_LIFT;
-    [
-        [x + lx - grow, y + ly - grow, z + lz - grow],
-        [x + hx + grow, y + hy + grow, z + hz + grow],
-    ]
-}
-
-/// Whether two boxes touch or share a volume, as `SV_TouchLinks` tests them: neither is wholly
-/// past the other (START-2.2).
-fn touch([a_lo, a_hi]: [[f64; 3]; 2], [b_lo, b_hi]: [[f64; 3]; 2]) -> bool {
-    a_lo.iter().zip(&b_hi).all(|(a, b)| a <= b) && b_lo.iter().zip(&a_hi).all(|(b, a)| b <= a)
+///
+/// Two such boxes touch or share a volume as `SV_TouchLinks` tests them, when neither is wholly
+/// past the other (START-2.2): [`DBounds::touches`].
+fn player_box(origin: DVec3, grow: f64) -> DBounds {
+    let lifted = origin.with(Axis::Z, origin.z() + SPAWN_LIFT);
+    HULL.moved(lifted).grown(DVec3::splat(grow))
 }
 
 /// The most two starts may be apart across, on x and on y, and up and down, and still
 /// telefrag (START-2.2).
 fn telefrag_reach() -> [f64; 2] {
-    let [lx, _, lz] = HULL_MIN;
-    let [hx, _, hz] = HULL_MAX;
+    let [lx, _, lz] = HULL.mins().get();
+    let [hx, _, hz] = HULL.maxs().get();
     let grown = TDEATH_GROW + LINK_GROW + LINK_GROW;
     [hx - lx + grown, hz - lz + grown]
 }
@@ -203,22 +193,26 @@ impl Starts {
     }
 
     /// Whether a player at `origin` would be in a solid brush (START-3.3).
-    fn in_solid(&self, origin: [f64; 3]) -> bool {
+    fn in_solid(&self, origin: DVec3) -> bool {
         let area = player_box(origin, 0.0);
         self.solids.hold(area)
     }
 
     /// Whether a player at `origin` stands: a solid brush is within [`FLOOR_REACH`] below its
     /// feet (START-3.5).
-    fn stands(&self, origin: [f64; 3]) -> bool {
-        let [[lx, ly, feet], [hx, hy, _]] = player_box(origin, 0.0);
-        let below = [[lx, ly, feet - FLOOR_REACH], [hx, hy, feet]];
+    fn stands(&self, origin: DVec3) -> bool {
+        let area = player_box(origin, 0.0);
+        let feet = area.mins().z();
+        let below = DBounds::new(
+            area.mins().with(Axis::Z, feet - FLOOR_REACH),
+            area.maxs().with(Axis::Z, feet),
+        );
         self.solids.hold(below)
     }
 
     /// Whether `origin` is a place for `start`: a player there is out of solid, stands, and
     /// telefrags none of `others` but itself, nor is telefragged by them.
-    fn fits(&self, origin: [f64; 3], start: Start, others: &[Start]) -> bool {
+    fn fits(&self, origin: DVec3, start: Start, others: &[Start]) -> bool {
         let placed = Start { origin, ..start };
         !self.in_solid(origin)
             && self.stands(origin)
@@ -230,23 +224,23 @@ impl Starts {
 
     /// The nearest height above, then below, `start` within [`ROOM_SEARCH`] units that fits it
     /// among `others` (START-3.3).
-    fn room_for(&self, start: Start, others: &[Start]) -> Option<[f64; 3]> {
-        let [x, y, z] = start.origin;
+    fn room_for(&self, start: Start, others: &[Start]) -> Option<DVec3> {
+        let [x, y, z] = start.origin.get();
         let heights = (1..=ROOM_SEARCH)
             .map(|n| z + f64::from(n))
             .chain((1..=ROOM_SEARCH).map(|n| z - f64::from(n)));
         heights
-            .map(|at| [x, y, at])
+            .map(|at| DVec3::new(x, y, at))
             .find(|&origin| self.fits(origin, start, others))
     }
 
     /// The first of the eight places [`STEP_ASIDE`] from `start` that fits it among `others`
     /// (START-3.2, START-3.4).
-    fn aside(&self, start: Start, others: &[Start]) -> Option<[f64; 3]> {
-        let [x, y, z] = start.origin;
+    fn aside(&self, start: Start, others: &[Start]) -> Option<DVec3> {
+        let [x, y, z] = start.origin.get();
         ASIDE
             .iter()
-            .map(|[dx, dy]| [x + dx * STEP_ASIDE, y + dy * STEP_ASIDE, z])
+            .map(|[dx, dy]| DVec3::new(x + dx * STEP_ASIDE, y + dy * STEP_ASIDE, z))
             .find(|&at| self.fits(at, start, others))
     }
 

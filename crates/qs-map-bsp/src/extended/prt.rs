@@ -9,7 +9,7 @@
 //! The portal file vis reads, ericw-tools' `WritePortalFile` (QBSP-15.52): the vis portals of
 //! the pruned tree, numbered by leaf as `PRT1`, or by cluster as `PRT2` when the map has detail.
 
-use qs_units::{DBounds, DVec3};
+use qs_units::DBounds;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
