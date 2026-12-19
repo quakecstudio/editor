@@ -17,8 +17,8 @@ use qs_sim::Motion;
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
-    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, SPREAD, Search,
-    Skill, Sought, Starts, Stays, Train, Volume, Wading,
+    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
+    Sought, Starts, Stays, Train, Volume, Wading,
 };
 
 mod locks;
@@ -793,6 +793,54 @@ fn a_plat_at_its_bottom_is_stepped_onto_and_ridden() {
     assert_eq!(shaft_plat("108"), ExitReach::Reached);
     // Its bottom 200 down, on the floor of its shaft, it is reached only by falling there.
     assert_eq!(shaft_plat("296"), ExitReach::Reached);
+}
+
+// spec BOT-2.7, BOT-2.13, BSP-15.4: a plat's bounds as loaded are its brushes' own, so a place at
+// the edge of its top landing has its box half over the plat; the landing's floor bears the player
+// there, so the place is beside the plat and not on it, and a player drops from there onto the plat
+// at its bottom (L-246)
+#[test]
+fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
+    /// The plat's ends along x and its half width.
+    const WEST: f64 = -64.0;
+    const EAST: f64 = 160.0;
+    const SIDE: f64 = 56.0;
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [WEST, WIDE, 0.0]),
+        cuboid([EAST, -WIDE, bottom], [LONG, WIDE, -128.0]),
+        cuboid([WEST, -WIDE, bottom], [EAST, -SIDE, -128.0]),
+        cuboid([WEST, SIDE, bottom], [EAST, WIDE, -128.0]),
+        cuboid([WEST, -SIDE, bottom], [EAST, SIDE, -144.0]),
+    ];
+    let plat = entity(
+        "func_plat",
+        &[("height", "128")],
+        vec![cuboid([WEST, -SIDE, -16.0], [EAST, SIDE, 0.0])],
+    );
+    let map = Room {
+        floor,
+        entities: vec![plat],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: whole map units"
+    )]
+    let (west, edge) = (WEST as f32, [WEST as f32, 0.0, 24.0]);
+    assert!(ground.riding(edge).is_none());
+    let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
+    let from = graph.nearest(edge).unwrap();
+    assert_eq!(graph.point(from), Some(edge));
+    let dropped = graph
+        .moves_from(from)
+        .filter_map(|to| graph.point(to))
+        .any(|to| to[0] > west && (to[2] - (-104.0)).abs() < FINE);
+    assert!(dropped, "{edge:?}");
 }
 
 /// The room with stairs of ten steps of 8 from x -320, each 32 deep, under a ceiling 80 above
@@ -2200,8 +2248,8 @@ fn a_door_stands_where_it_starts_and_where_it_goes() {
 }
 
 // spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
-// the model's less what its bounds are spread by, from a step below its top up; one that waits to
-// be fired, only at its first
+// the model's bounds as the engine loads them, its brushes' own (QBSP-13.5, BSP-15.4), from a step
+// below its top up; one that waits to be fired, only at its first
 #[test]
 fn a_train_is_boarded_at_each_stop_the_player_is_over() {
     let fired = Held::door(3);
@@ -2215,11 +2263,11 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
         opener: Some(fired),
     };
     let on = |at: [f32; 3], held: Held| train.boarded(at, held).collect::<Vec<usize>>();
-    let top = 64.0 - SPREAD + 30.0 + FEET;
+    let top = 64.0 + 30.0 + FEET;
     assert_eq!(on([180.0, 300.0, top], fired), vec![0, 1]);
     assert_eq!(on([180.0, 300.0, top], Held::default()), vec![0]);
-    let (west, east) = (110.0 + SPREAD, 210.0 - SPREAD);
-    let (south, north) = (220.0 + SPREAD, 420.0 - SPREAD);
+    let (west, east) = (110.0, 210.0);
+    let (south, north) = (220.0, 420.0);
     for at in [[west, south, top], [west, south, top - CLIMB]] {
         assert_eq!(on(at, fired), vec![0], "{at:?}");
     }

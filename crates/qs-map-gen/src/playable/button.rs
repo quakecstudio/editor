@@ -6,8 +6,7 @@
 use qs_bsp::Bsp;
 
 use super::{
-    Bearer, FEET, FINE, FOOTING, Ground, Held, NOT_MOVED, PLAYER_HULL, Read, SPREAD, Stays, Volume,
-    movedir,
+    Bearer, FEET, FINE, FOOTING, Ground, Held, NOT_MOVED, PLAYER_HULL, Read, Stays, Volume, movedir,
 };
 
 /// The classes that are buttons.
@@ -55,7 +54,7 @@ impl Button {
 
     /// Where a player standing on it has its origin, with the button `up` from where it is drawn.
     fn on(&self, up: f32) -> f32 {
-        self.volume.max[2] - SPREAD + up + FEET
+        self.volume.max[2] + up + FEET
     }
 
     /// Whether its top, as it is drawn, bears a player whose middle is at `[x, y, _]` with
