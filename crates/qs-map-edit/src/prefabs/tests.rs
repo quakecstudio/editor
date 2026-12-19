@@ -6,7 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qs_units::DVec3;
+use qs_units::{DBounds, DVec3};
 use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
@@ -46,21 +46,19 @@ fn map(session: &Session<MapContext>) -> MapFile {
 }
 
 /// The least and greatest corner of every brush of `file`.
-fn bounds(file: &MapFile) -> [[f64; 3]; 2] {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for corner in file
+fn bounds(file: &MapFile) -> DBounds {
+    let corners: Vec<DVec3> = file
         .entities
         .iter()
         .flat_map(qs_map::Entity::brushes)
         .flat_map(qs_map::Brush::vertices)
-    {
-        for i in 0..3 {
-            lo[i] = lo[i].min(corner.get()[i]);
-            hi[i] = hi[i].max(corner.get()[i]);
-        }
-    }
-    [lo, hi]
+        .collect();
+    DBounds::around(&corners).unwrap()
+}
+
+/// The two corners of `bounds` as arrays.
+fn corners(bounds: DBounds) -> ([f64; 3], [f64; 3]) {
+    (bounds.mins().get(), bounds.maxs().get())
 }
 
 // No spec statement: P6-23, MAP-33: the selection saved as a prefab keeps the world's brushes
@@ -87,7 +85,7 @@ fn a_selection_saved_as_a_prefab_is_placed_again() {
     assert_eq!(prefab.entities[0].brushes().count(), 1);
     assert_eq!(prefab.entities[1].classname(), Some(&b"func_door"[..]));
     assert_eq!(prefab.entities[1].value(b"targetname"), Some(&b"gate"[..]));
-    let [lo, hi] = bounds(&prefab);
+    let (lo, hi) = corners(bounds(&prefab));
     assert_eq!(
         (lo[2], (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0),
         (0.0, 0.0, 0.0)
@@ -113,11 +111,11 @@ fn a_selection_saved_as_a_prefab_is_placed_again() {
     assert_eq!(placed.classname(), Some(&b"func_door"[..]));
     let mut alone = MapFile::new();
     alone.push_entity(placed.clone());
-    let [plo, phi] = bounds(&alone);
+    let (plo, phi) = corners(bounds(&alone));
     // The origin snaps to the 16 grid: 1024, 0, 256.
     let mut door_only = MapFile::new();
     door_only.push_entity(prefab.entities[1].clone());
-    let [olo, ohi] = bounds(&door_only);
+    let (olo, ohi) = corners(bounds(&door_only));
     assert_eq!(plo, [olo[0] + 1024.0, olo[1], olo[2] + 256.0]);
     assert_eq!(phi, [ohi[0] + 1024.0, ohi[1], ohi[2] + 256.0]);
     session.execute("edit.undo", json!({})).unwrap();
@@ -238,7 +236,7 @@ fn a_copy_pastes_in_place_or_at_a_point() {
     assert_eq!(text.entities.len(), 3, "the world, the ogre and the door");
     assert_eq!(text.entities[1].value(b"origin"), Some(&b"96 64 24"[..]));
     assert_eq!(
-        bounds(&text)[0],
+        bounds(&text).mins().get(),
         [224.0, -64.0, 0.0],
         "the door where it is"
     );

@@ -28,7 +28,7 @@ use qs_sim::{LoadOptions, UserCmd, World};
 /// The server's frame, 1/72 of a second.
 pub(crate) const FRAME: f64 = 1.0 / 72.0;
 /// The stairs' box: six steps of the default size.
-const STAIRS: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [192.0, 64.0, 96.0]];
+const STAIRS: DBounds = DBounds::new(DVec3::ZERO, DVec3::new(192.0, 64.0, 96.0));
 /// How high the player's eye is above its origin, and its origin above the floor.
 pub(crate) const EYE: f32 = 22.0;
 const STANDING: f32 = 24.0;
@@ -141,14 +141,13 @@ fn map() -> Vec<u8> {
         )
         .unwrap(),
     ];
-    let [low, high] = STAIRS;
     brushes.extend(
         Shape::Stairs {
             height: SHAPE_STEP_HEIGHT,
             depth: SHAPE_STEP_DEPTH,
             facing: Facing::East,
         }
-        .brushes(DVec3::from_array(low), DVec3::from_array(high), &surface)
+        .brushes(STAIRS.mins(), STAIRS.maxs(), &surface)
         .unwrap(),
     );
     file.entities[0]
