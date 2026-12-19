@@ -15,6 +15,7 @@
 use crate::view::FULL_TURN;
 use qc_vm::convert::double_to_float;
 use qs_sim::protocol::{Protocol, ProtocolFlags};
+use qs_units::Vec3;
 
 /// The bytes of a long and a float.
 const LONG_BYTES: usize = 4;
@@ -195,6 +196,15 @@ impl<'a> Reader<'a> {
         }
         self.at = self.at.saturating_add(read);
         text
+    }
+
+    /// A vector's three coordinates, each read by [`coord`](Self::coord) in index order, as
+    /// id's `for (i = 0; i < 3; i++) pos[i] = MSG_ReadCoord ();` (CLIENT-9.1).
+    pub fn coords(&mut self) -> Vec3 {
+        let x = self.coord();
+        let y = self.coord();
+        let z = self.coord();
+        Vec3::new(x, y, z)
     }
 
     /// `MSG_ReadCoord (flags)`: a float with `PRFL_FLOATCOORD`, a long over 16 with

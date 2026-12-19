@@ -170,7 +170,7 @@ impl Palette {
             };
             // "hack a scale up to keep particles from disapearing"
             let distance = {
-                let d = sub(particle.origin, eye.origin);
+                let d = sub(particle.origin.get(), eye.origin);
                 d[0] * eye.forward[0] + d[1] * eye.forward[1] + d[2] * eye.forward[2]
             };
             let scale_by = if distance < NEAR {
@@ -190,9 +190,9 @@ impl Palette {
                 color,
             };
             out.extend([
-                corner(particle.origin, first),
-                corner(add(particle.origin, scale(up, scale_by)), second),
-                corner(add(particle.origin, scale(right, scale_by)), third),
+                corner(particle.origin.get(), first),
+                corner(add(particle.origin.get(), scale(up, scale_by)), second),
+                corner(add(particle.origin.get(), scale(right, scale_by)), third),
             ]);
         }
         out
@@ -231,6 +231,7 @@ mod tests {
     )]
 
     use qs_client::{ParticleShade, ParticleSprite, ParticleTexture, SceneParticle};
+    use qs_units::Vec3;
 
     use super::particle_texture;
     use crate::mesh::Palette;
@@ -275,12 +276,12 @@ mod tests {
     fn a_particle_is_a_triangle_that_grows_with_distance() {
         let particles = [
             SceneParticle {
-                origin: [10.0, 0.0, 0.0],
+                origin: Vec3::new(10.0, 0.0, 0.0),
                 color: 9,
                 ..SceneParticle::default()
             },
             SceneParticle {
-                origin: [100.0, 5.0, 5.0],
+                origin: Vec3::new(100.0, 5.0, 5.0),
                 color: 250,
                 ..SceneParticle::default()
             },
@@ -303,7 +304,7 @@ mod tests {
         // At exactly 20 the scale is already 1 + 0.08.
         let edge = palette().particle_triangles(
             &[SceneParticle {
-                origin: [20.0, 0.0, 0.0],
+                origin: Vec3::new(20.0, 0.0, 0.0),
                 color: 0,
                 ..SceneParticle::default()
             }],
@@ -314,7 +315,7 @@ mod tests {
         // Quake has no flakes: a flake is the dot at scale 1 over the whole texture.
         let flake = palette().particle_triangles(
             &[SceneParticle {
-                origin: [10.0, 0.0, 0.0],
+                origin: Vec3::new(10.0, 0.0, 0.0),
                 sprite: ParticleSprite::Flake(69),
                 ..SceneParticle::default()
             }],
@@ -346,7 +347,7 @@ mod tests {
     fn hexen2(particle: SceneParticle, at: f32) -> Vec<super::ParticleVertex> {
         palette().particle_triangles(
             &[SceneParticle {
-                origin: [at, 0.0, 0.0],
+                origin: Vec3::new(at, 0.0, 0.0),
                 ..particle
             }],
             ParticleTexture::Hexen2,

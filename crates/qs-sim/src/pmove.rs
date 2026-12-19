@@ -9,10 +9,9 @@
 //! player by its command alone, through the world and the solid entities near it, with no
 //! QuakeC, as the client predicts the same move.
 
-use qc_builtins::math::vector_normalize;
 use qc_vm::convert::double_to_float;
+use qs_units::{Axis, Vec3};
 
-use crate::ZERO;
 use crate::client::angle_vectors;
 use crate::clients::Role;
 use crate::collision::{
@@ -22,9 +21,9 @@ use crate::collision::{
 use crate::motion::{JUMP_SPEED, STEP_HEIGHT};
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
-pub const PLAYER_MINS: [f32; 3] = HULL1.0;
+pub const PLAYER_MINS: Vec3 = HULL1.0;
 /// `player_maxs`, the player's box above its origin (QW-10.1).
-pub const PLAYER_MAXS: [f32; 3] = HULL1.1;
+pub const PLAYER_MAXS: Vec3 = HULL1.1;
 /// `MAX_PHYSENTS`, the most entities one move clips against, the world among them (QW-10.2).
 pub(crate) const MAX_PHYSENTS: usize = 32;
 /// `BUTTON_JUMP`, the command's jump button (QW-10.7).
@@ -45,11 +44,11 @@ const CONTENTS_SLIME: i32 = -4;
 const SWIM_UP: [f32; 3] = [100.0, 80.0, 50.0];
 /// `if (wishspd > 30)`, the most an air move accelerates toward (QW-10.8).
 const AIR_WISH: f32 = 30.0;
-/// `wishvel[2] -= 60;`, the drift down of a swimmer giving no move (QW-10.9).
+/// `wishvel[Axis::Z] -= 60;`, the drift down of a swimmer giving no move (QW-10.9).
 const WATER_DRIFT: f32 = 60.0;
 /// `wishspeed *= 0.7;`, a swimmer's share of the wished speed (QW-10.9).
 const WATER_SPEED: f64 = 0.7;
-/// `stop[2] = start[2] - 34;`, how far below the leading edge friction looks for ground
+/// `stop[2] = start[Axis::Z] - 34;`, how far below the leading edge friction looks for ground
 /// (QW-10.10).
 const EDGE_DROP: f32 = 34.0;
 /// `vel[0]/speed*16`, how far ahead friction looks for an edge (QW-10.10).
@@ -140,7 +139,7 @@ pub struct PmoveGlobals {
     /// index names no brush model, `pe->model = sv.models[(int)(check->v.modelindex)];` with
     /// that entry `NULL`, is clipped as the box a box entity last left in its place, all zero
     /// until one has.
-    boxes: [([f32; 3], [f32; 3]); MAX_PHYSENTS],
+    boxes: [(Vec3, Vec3); MAX_PHYSENTS],
     /// Each place's `info`, its edict.
     infos: [usize; MAX_PHYSENTS],
     /// `onground`.
@@ -156,7 +155,7 @@ impl Default for PmoveGlobals {
     /// world, out of water, a `watertype` of 0.
     fn default() -> Self {
         Self {
-            boxes: [(ZERO, ZERO); MAX_PHYSENTS],
+            boxes: [(Vec3::ZERO, Vec3::ZERO); MAX_PHYSENTS],
             infos: [0; MAX_PHYSENTS],
             onground: Some(0),
             waterlevel: 0,
@@ -210,9 +209,9 @@ pub enum Shape {
     /// `pe->mins` and `pe->maxs`: a box.
     Box {
         /// Its bounds below the origin.
-        mins: [f32; 3],
+        mins: Vec3,
         /// Its bounds above the origin.
-        maxs: [f32; 3],
+        maxs: Vec3,
     },
 }
 
@@ -220,7 +219,7 @@ pub enum Shape {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhysEnt {
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `model`, or `mins` and `maxs`.
     pub shape: Shape,
     /// `info`, the edict it is.
@@ -247,11 +246,11 @@ pub struct PlayerMove<'a> {
     /// `cmd`.
     pub cmd: MoveCmd,
     /// `origin`, the player's box's centre as the player hull sees it.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `angles`.
     pub angles: [f32; 3],
     /// `velocity`.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// `oldbuttons`.
     pub oldbuttons: u8,
     /// `waterjumptime`.
@@ -269,8 +268,8 @@ pub struct PlayerMove<'a> {
     /// `watertype`.
     pub watertype: i32,
     frametime: f32,
-    forward: [f32; 3],
-    right: [f32; 3],
+    forward: Vec3,
+    right: Vec3,
 }
 
 impl<'a> PlayerMove<'a> {
@@ -280,15 +279,15 @@ impl<'a> PlayerMove<'a> {
         Self {
             collision,
             physents: vec![PhysEnt {
-                origin: ZERO,
+                origin: Vec3::ZERO,
                 shape: Shape::Brush(world),
                 info: 0,
             }],
             vars: MoveVars::default(),
             cmd: MoveCmd::default(),
-            origin: ZERO,
-            angles: ZERO,
-            velocity: ZERO,
+            origin: Vec3::ZERO,
+            angles: Vec3::ZERO.get(),
+            velocity: Vec3::ZERO,
             oldbuttons: 0,
             waterjumptime: 0.0,
             life: Life::Alive,
@@ -298,8 +297,8 @@ impl<'a> PlayerMove<'a> {
             waterlevel: globals.waterlevel,
             watertype: globals.watertype,
             frametime: 0.0,
-            forward: ZERO,
-            right: ZERO,
+            forward: Vec3::ZERO,
+            right: Vec3::ZERO,
         }
     }
 
@@ -312,7 +311,8 @@ impl<'a> PlayerMove<'a> {
     pub fn player_move(&mut self) -> Result<(), CollisionError> {
         self.frametime = double_to_float(f64::from(self.cmd.msec) * MSEC);
         self.touches.clear();
-        (self.forward, self.right, _) = angle_vectors(self.angles);
+        let (forward, right, _) = angle_vectors(self.angles);
+        (self.forward, self.right) = (forward, right);
         if self.role == Role::Spectator {
             self.spectator_move();
             return Ok(());
@@ -324,7 +324,7 @@ impl<'a> PlayerMove<'a> {
         if self.waterlevel == WATERLEVEL_WAIST {
             self.check_water_jump()?;
         }
-        if self.velocity[2] < 0.0 {
+        if self.velocity[Axis::Z] < 0.0 {
             self.waterjumptime = 0.0;
         }
         if self.cmd.buttons & BUTTON_JUMP == 0 {
@@ -346,14 +346,14 @@ impl<'a> PlayerMove<'a> {
     fn fly_move(&mut self) -> Result<(), CollisionError> {
         let original = self.velocity;
         let primal = self.velocity;
-        let mut planes: Vec<[f32; 3]> = Vec::with_capacity(MAX_CLIP_PLANES);
+        let mut planes: Vec<Vec3> = Vec::with_capacity(MAX_CLIP_PLANES);
         let mut time_left = self.frametime;
         for _ in 0..NUM_BUMPS {
-            let end = add(self.origin, scale(self.velocity, time_left));
+            let end = self.origin.scaled_add(time_left, self.velocity);
             let trace = self.player_trace(self.origin, end)?;
             if trace.startsolid || trace.allsolid {
                 // "entity is trapped in another solid"
-                self.velocity = ZERO;
+                self.velocity = Vec3::ZERO;
                 return Ok(());
             }
             if trace.fraction > 0.0 {
@@ -370,7 +370,7 @@ impl<'a> PlayerMove<'a> {
             time_left -= time_left * trace.fraction;
             if planes.len() >= MAX_CLIP_PLANES {
                 // "this shouldn't really happen"
-                self.velocity = ZERO;
+                self.velocity = Vec3::ZERO;
                 break;
             }
             planes.push(trace.plane.normal);
@@ -380,7 +380,7 @@ impl<'a> PlayerMove<'a> {
                 let parallel = planes
                     .iter()
                     .enumerate()
-                    .all(|(j, other)| j == i || dot(self.velocity, *other) >= 0.0);
+                    .all(|(j, other)| j == i || self.velocity.dot(*other) >= 0.0);
                 if parallel {
                     along = true;
                     break;
@@ -390,16 +390,16 @@ impl<'a> PlayerMove<'a> {
                 // "go along the crease"
                 let [Some(&a), Some(&b), None] = [planes.first(), planes.get(1), planes.get(2)]
                 else {
-                    self.velocity = ZERO;
+                    self.velocity = Vec3::ZERO;
                     break;
                 };
-                let dir = cross(a, b);
-                let d = dot(dir, self.velocity);
-                self.velocity = scale(dir, d);
+                let dir = a.cross(b);
+                let d = dir.dot(self.velocity);
+                self.velocity = dir * d;
             }
             // "if original velocity is against the original velocity, stop dead"
-            if dot(self.velocity, primal) <= 0.0 {
-                self.velocity = ZERO;
+            if self.velocity.dot(primal) <= 0.0 {
+                self.velocity = Vec3::ZERO;
                 break;
             }
         }
@@ -412,17 +412,15 @@ impl<'a> PlayerMove<'a> {
     /// `PM_GroundMove` (QW-10.5): straight to the next spot when nothing is in the way, else
     /// the farther along the ground of a slide and a slide stepped up a stair.
     fn ground_move(&mut self) -> Result<(), CollisionError> {
-        self.velocity[2] = 0.0;
-        let [vx, vy, vz] = self.velocity;
-        if vx == 0.0 && vy == 0.0 && vz == 0.0 {
+        self.velocity[Axis::Z] = 0.0;
+        if self.velocity.is_zero() {
             return Ok(());
         }
-        let [x, y, z] = self.origin;
-        let dest = [
-            x + self.velocity[0] * self.frametime,
-            y + self.velocity[1] * self.frametime,
-            z,
-        ];
+        let dest = Vec3::new(
+            self.origin.x() + self.velocity.x() * self.frametime,
+            self.origin.y() + self.velocity.y() * self.frametime,
+            self.origin.z(),
+        );
         let trace = self.player_trace(self.origin, dest)?;
         #[expect(clippy::float_cmp, reason = "spec QW-10.5: id tests fraction == 1")]
         let whole = trace.fraction == 1.0;
@@ -439,7 +437,7 @@ impl<'a> PlayerMove<'a> {
         self.velocity = originalvel;
         // "move up a stair height"
         let mut dest = self.origin;
-        dest[2] += STEP_HEIGHT;
+        dest[Axis::Z] += STEP_HEIGHT;
         let trace = self.player_trace(self.origin, dest)?;
         if !trace.startsolid && !trace.allsolid {
             self.origin = trace.endpos;
@@ -447,9 +445,9 @@ impl<'a> PlayerMove<'a> {
         self.fly_move()?;
         // "press down the stepheight"
         let mut dest = self.origin;
-        dest[2] -= STEP_HEIGHT;
+        dest[Axis::Z] -= STEP_HEIGHT;
         let trace = self.player_trace(self.origin, dest)?;
-        if f64::from(trace.plane.normal[2]) < FLOOR_NORMAL {
+        if f64::from(trace.plane.normal.z()) < FLOOR_NORMAL {
             self.origin = down;
             self.velocity = downvel;
             return Ok(());
@@ -458,8 +456,11 @@ impl<'a> PlayerMove<'a> {
             self.origin = trace.endpos;
         }
         let up = self.origin;
-        let flat = |p: [f32; 3]| {
-            let (dx, dy) = (p[0] - original[0], p[1] - original[1]);
+        let flat = |p: Vec3| {
+            let (dx, dy) = (
+                p[Axis::X] - original[Axis::X],
+                p[Axis::Y] - original[Axis::Y],
+            );
             dx * dx + dy * dy
         };
         if flat(down) > flat(up) {
@@ -467,7 +468,7 @@ impl<'a> PlayerMove<'a> {
             self.velocity = downvel;
         } else {
             // "copy z value from slide move"
-            self.velocity[2] = downvel[2];
+            self.velocity[Axis::Z] = downvel[Axis::Z];
         }
         Ok(())
     }
@@ -478,19 +479,19 @@ impl<'a> PlayerMove<'a> {
         if self.waterjumptime != 0.0 {
             return Ok(());
         }
-        let speed = length(self.velocity);
+        let speed = self.velocity.length();
         if speed < 1.0 {
-            self.velocity[0] = 0.0;
-            self.velocity[1] = 0.0;
+            self.velocity[Axis::X] = 0.0;
+            self.velocity[Axis::Y] = 0.0;
             return Ok(());
         }
         let mut friction = self.vars.friction;
         if self.onground.is_some() {
             // "if the leading edge is over a dropoff, increase friction"
-            let x = self.origin[0] + self.velocity[0] / speed * EDGE_AHEAD;
-            let y = self.origin[1] + self.velocity[1] / speed * EDGE_AHEAD;
-            let start = [x, y, self.origin[2] + PLAYER_MINS[2]];
-            let stop = [x, y, start[2] - EDGE_DROP];
+            let x = self.origin[Axis::X] + self.velocity[Axis::X] / speed * EDGE_AHEAD;
+            let y = self.origin[Axis::Y] + self.velocity[Axis::Y] / speed * EDGE_AHEAD;
+            let start = Vec3::new(x, y, self.origin.z() + PLAYER_MINS.z());
+            let stop = Vec3::new(x, y, start.z() - EDGE_DROP);
             let trace = self.player_trace(start, stop)?;
             #[expect(clippy::float_cmp, reason = "spec QW-10.10: id tests fraction == 1")]
             let edge = trace.fraction == 1.0;
@@ -514,17 +515,17 @@ impl<'a> PlayerMove<'a> {
             newspeed = 0.0;
         }
         newspeed /= speed;
-        self.velocity = scale(self.velocity, newspeed);
+        self.velocity = self.velocity * newspeed;
         Ok(())
     }
 
     /// `PM_Accelerate` (QW-10.8): toward `wishspeed` along `wishdir`, by `accel` of it a
     /// second; nothing for the dead or in a water jump.
-    fn accelerate(&mut self, wishdir: [f32; 3], wishspeed: f32, accel: f32) {
+    fn accelerate(&mut self, wishdir: Vec3, wishspeed: f32, accel: f32) {
         if self.life == Life::Dead || self.waterjumptime != 0.0 {
             return;
         }
-        let currentspeed = dot(self.velocity, wishdir);
+        let currentspeed = self.velocity.dot(wishdir);
         let addspeed = wishspeed - currentspeed;
         if addspeed <= 0.0 {
             return;
@@ -533,12 +534,12 @@ impl<'a> PlayerMove<'a> {
         if accelspeed > addspeed {
             accelspeed = addspeed;
         }
-        self.velocity = add(self.velocity, scale(wishdir, accelspeed));
+        self.velocity = self.velocity.scaled_add(accelspeed, wishdir);
     }
 
     /// `PM_AirAccelerate` (QW-10.8): as [`Self::accelerate`] toward at most 30, by `accel` of
     /// the whole wished speed.
-    fn air_accelerate(&mut self, wishdir: [f32; 3], wishspeed: f32, accel: f32) {
+    fn air_accelerate(&mut self, wishdir: Vec3, wishspeed: f32, accel: f32) {
         if self.life == Life::Dead || self.waterjumptime != 0.0 {
             return;
         }
@@ -547,7 +548,7 @@ impl<'a> PlayerMove<'a> {
         } else {
             wishspeed
         };
-        let currentspeed = dot(self.velocity, wishdir);
+        let currentspeed = self.velocity.dot(wishdir);
         let addspeed = wishspd - currentspeed;
         if addspeed <= 0.0 {
             return;
@@ -556,30 +557,30 @@ impl<'a> PlayerMove<'a> {
         if accelspeed > addspeed {
             accelspeed = addspeed;
         }
-        self.velocity = add(self.velocity, scale(wishdir, accelspeed));
+        self.velocity = self.velocity.scaled_add(accelspeed, wishdir);
     }
 
     /// `PM_WaterMove` (QW-10.9): a swim toward the command, drifting down with none, then up a
     /// step when the spot above the next one is clear, else a fly move.
     fn water_move(&mut self) -> Result<(), CollisionError> {
         let (fmove, smove, upmove) = (self.cmd.axis(0), self.cmd.axis(1), self.cmd.axis(2));
-        let mut wishvel = add(scale(self.forward, fmove), scale(self.right, smove));
+        let mut wishvel = self.forward * fmove + self.right * smove;
         if self.cmd.moves == NO_MOVE {
             // "drift towards bottom"
-            wishvel[2] -= WATER_DRIFT;
+            wishvel[Axis::Z] -= WATER_DRIFT;
         } else {
-            wishvel[2] += upmove;
+            wishvel[Axis::Z] += upmove;
         }
-        let (wishdir, mut wishspeed) = normalize(wishvel);
+        let (wishdir, mut wishspeed) = wishvel.normalize();
         if wishspeed > self.vars.maxspeed {
             wishspeed = self.vars.maxspeed;
         }
         wishspeed = double_to_float(f64::from(wishspeed) * WATER_SPEED);
         self.accelerate(wishdir, wishspeed, self.vars.wateraccelerate);
         // "assume it is a stair or a slope, so press down from stepheight above"
-        let dest = add(self.origin, scale(self.velocity, self.frametime));
+        let dest = self.origin.scaled_add(self.frametime, self.velocity);
         let mut start = dest;
-        start[2] += STEP_HEIGHT + 1.0;
+        start[Axis::Z] += STEP_HEIGHT + 1.0;
         let trace = self.player_trace(start, dest)?;
         if !trace.startsolid && !trace.allsolid {
             // "walked up the step"
@@ -593,27 +594,27 @@ impl<'a> PlayerMove<'a> {
     /// when on it and a fly move off it.
     fn air_move(&mut self) -> Result<(), CollisionError> {
         let (fmove, smove) = (self.cmd.axis(0), self.cmd.axis(1));
-        self.forward[2] = 0.0;
-        self.right[2] = 0.0;
-        self.forward = normalize(self.forward).0;
-        self.right = normalize(self.right).0;
-        let mut wishvel = add(scale(self.forward, fmove), scale(self.right, smove));
-        wishvel[2] = 0.0;
-        let (wishdir, mut wishspeed) = normalize(wishvel);
+        self.forward[Axis::Z] = 0.0;
+        self.right[Axis::Z] = 0.0;
+        self.forward = self.forward.normalize().0;
+        self.right = self.right.normalize().0;
+        let mut wishvel = self.forward * fmove + self.right * smove;
+        wishvel[Axis::Z] = 0.0;
+        let (wishdir, mut wishspeed) = wishvel.normalize();
         // "clamp to server defined max speed"
         if wishspeed > self.vars.maxspeed {
             wishspeed = self.vars.maxspeed;
         }
         let gravity = self.vars.entgravity * self.vars.gravity * self.frametime;
         if self.onground.is_some() {
-            self.velocity[2] = 0.0;
+            self.velocity[Axis::Z] = 0.0;
             self.accelerate(wishdir, wishspeed, self.vars.accelerate);
-            self.velocity[2] -= gravity;
+            self.velocity[Axis::Z] -= gravity;
             self.ground_move()
         } else {
             // "not on ground, so little effect on velocity"
             self.air_accelerate(wishdir, wishspeed, self.vars.accelerate);
-            self.velocity[2] -= gravity;
+            self.velocity[Axis::Z] -= gravity;
             self.fly_move()
         }
     }
@@ -621,12 +622,12 @@ impl<'a> PlayerMove<'a> {
     /// `PM_CatagorizePosition` (QW-10.6): the ground a unit below, unless moving up fast, and
     /// how deep in liquid the player stands.
     fn categorize_position(&mut self) -> Result<(), CollisionError> {
-        let [x, y, z] = self.origin;
-        if self.velocity[2] > LEAVING_GROUND {
+        let [x, y, z] = self.origin.get();
+        if self.velocity.z() > LEAVING_GROUND {
             self.onground = None;
         } else {
-            let tr = self.player_trace(self.origin, [x, y, z - 1.0])?;
-            self.onground = if f64::from(tr.plane.normal[2]) < FLOOR_NORMAL {
+            let tr = self.player_trace(self.origin, Vec3::new(x, y, z - 1.0))?;
+            self.onground = if f64::from(tr.plane.normal.z()) < FLOOR_NORMAL {
                 // "too steep"
                 None
             } else {
@@ -645,18 +646,19 @@ impl<'a> PlayerMove<'a> {
         }
         self.waterlevel = 0;
         self.watertype = CONTENTS_EMPTY;
-        let feet = self.origin[2] + PLAYER_MINS[2] + 1.0;
-        let cont = self.point_contents([x, y, feet])?;
+        let feet = self.origin[Axis::Z] + PLAYER_MINS[Axis::Z] + 1.0;
+        let cont = self.point_contents(Vec3::new(x, y, feet))?;
         if cont <= CONTENTS_WATER {
             self.watertype = cont;
             self.waterlevel = 1;
             let waist = double_to_float(
-                f64::from(self.origin[2]) + f64::from(PLAYER_MINS[2] + PLAYER_MAXS[2]) * HALF,
+                f64::from(self.origin[Axis::Z])
+                    + f64::from(PLAYER_MINS[Axis::Z] + PLAYER_MAXS[Axis::Z]) * HALF,
             );
-            if self.point_contents([x, y, waist])? <= CONTENTS_WATER {
+            if self.point_contents(Vec3::new(x, y, waist))? <= CONTENTS_WATER {
                 self.waterlevel = WATERLEVEL_WAIST;
-                let eyes = self.origin[2] + EYE_DEPTH;
-                if self.point_contents([x, y, eyes])? <= CONTENTS_WATER {
+                let eyes = self.origin[Axis::Z] + EYE_DEPTH;
+                if self.point_contents(Vec3::new(x, y, eyes))? <= CONTENTS_WATER {
                     self.waterlevel = WATERLEVEL_EYES;
                 }
             }
@@ -683,7 +685,7 @@ impl<'a> PlayerMove<'a> {
             // "swimming, not jumping"
             self.onground = None;
             let [water, slime, lava] = SWIM_UP;
-            self.velocity[2] = match self.watertype {
+            self.velocity[Axis::Z] = match self.watertype {
                 CONTENTS_WATER => water,
                 CONTENTS_SLIME => slime,
                 _ => lava,
@@ -695,32 +697,34 @@ impl<'a> PlayerMove<'a> {
             return;
         }
         self.onground = None;
-        self.velocity[2] += JUMP_SPEED;
+        self.velocity[Axis::Z] += JUMP_SPEED;
         self.oldbuttons |= BUTTON_JUMP;
     }
 
     /// `CheckWaterJump` (QW-10.11): out of the water onto a ledge, a wall ahead at the waist
     /// and air above it.
     fn check_water_jump(&mut self) -> Result<(), CollisionError> {
-        if self.waterjumptime != 0.0 || self.velocity[2] < WATER_JUMP_FALL {
+        if self.waterjumptime != 0.0 || self.velocity[Axis::Z] < WATER_JUMP_FALL {
             // "don't hop out if we just jumped in"
             return Ok(());
         }
-        let flatforward = normalize([self.forward[0], self.forward[1], 0.0]).0;
-        let mut spot = add(self.origin, scale(flatforward, WATER_JUMP_AHEAD));
+        let flatforward = Vec3::new(self.forward.x(), self.forward.y(), 0.0)
+            .normalize()
+            .0;
+        let mut spot = self.origin.scaled_add(WATER_JUMP_AHEAD, flatforward);
         let [wall, air] = WATER_JUMP_RISE;
-        spot[2] += wall;
+        spot[Axis::Z] += wall;
         if self.point_contents(spot)? != CONTENTS_SOLID {
             return Ok(());
         }
-        spot[2] += air;
+        spot[Axis::Z] += air;
         if self.point_contents(spot)? != CONTENTS_EMPTY {
             return Ok(());
         }
         // "jump out of water"
         let [ahead, up, time] = WATER_JUMP;
-        self.velocity = scale(flatforward, ahead);
-        self.velocity[2] = up;
+        self.velocity = flatforward * ahead;
+        self.velocity[Axis::Z] = up;
         self.waterjumptime = time;
         self.oldbuttons |= BUTTON_JUMP;
         Ok(())
@@ -734,7 +738,11 @@ impl<'a> PlayerMove<'a> {
         for z in NUDGE_SIGNS {
             for x in NUDGE_SIGNS {
                 for y in NUDGE_SIGNS {
-                    self.origin = [nudged(base[0], x), nudged(base[1], y), nudged(base[2], z)];
+                    self.origin = Vec3::new(
+                        nudged(base.x(), x),
+                        nudged(base.y(), y),
+                        nudged(base.z(), z),
+                    );
                     if self.test_player_position(self.origin)? {
                         return Ok(());
                     }
@@ -748,9 +756,9 @@ impl<'a> PlayerMove<'a> {
     /// `SpectatorMove` (QW-10.12): friction half again the ground's, an acceleration toward
     /// the command in three dimensions, and the move through everything.
     fn spectator_move(&mut self) {
-        let speed = length(self.velocity);
+        let speed = self.velocity.length();
         if speed < 1.0 {
-            self.velocity = ZERO;
+            self.velocity = Vec3::ZERO;
         } else {
             let friction = double_to_float(f64::from(self.vars.friction) * SPECTATOR_FRICTION);
             let control = if speed < self.vars.stopspeed {
@@ -764,26 +772,26 @@ impl<'a> PlayerMove<'a> {
                 newspeed = 0.0;
             }
             newspeed /= speed;
-            self.velocity = scale(self.velocity, newspeed);
+            self.velocity = self.velocity * newspeed;
         }
         let (fmove, smove, upmove) = (self.cmd.axis(0), self.cmd.axis(1), self.cmd.axis(2));
-        self.forward = normalize(self.forward).0;
-        self.right = normalize(self.right).0;
-        let mut wishvel = add(scale(self.forward, fmove), scale(self.right, smove));
-        wishvel[2] += upmove;
-        let (wishdir, mut wishspeed) = normalize(wishvel);
+        self.forward = self.forward.normalize().0;
+        self.right = self.right.normalize().0;
+        let mut wishvel = self.forward * fmove + self.right * smove;
+        wishvel[Axis::Z] += upmove;
+        let (wishdir, mut wishspeed) = wishvel.normalize();
         if wishspeed > self.vars.spectatormaxspeed {
             wishspeed = self.vars.spectatormaxspeed;
         }
-        let currentspeed = dot(self.velocity, wishdir);
+        let currentspeed = self.velocity.dot(wishdir);
         let addspeed = wishspeed - currentspeed;
         if addspeed > 0.0 {
             let mut accelspeed = self.vars.accelerate * self.frametime * wishspeed;
             if accelspeed > addspeed {
                 accelspeed = addspeed;
             }
-            self.velocity = add(self.velocity, scale(wishdir, accelspeed));
-            self.origin = add(self.origin, scale(self.velocity, self.frametime));
+            self.velocity = self.velocity.scaled_add(accelspeed, wishdir);
+            self.origin = self.origin.scaled_add(self.frametime, self.velocity);
         }
     }
 
@@ -800,15 +808,15 @@ impl<'a> PlayerMove<'a> {
                 Ok(PhysHull::Brush(set.hull(1, &model.heads)))
             }
             Shape::Box { mins, maxs } => Ok(PhysHull::Box(BoxHull::new(
-                sub(mins, PLAYER_MAXS),
-                sub(maxs, PLAYER_MINS),
+                mins - PLAYER_MAXS,
+                maxs - PLAYER_MINS,
             ))),
         }
     }
 
     /// `PM_PointContents` (QW-10.2): the contents of `p` in the world's hull 0, a current as
     /// itself.
-    fn point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
+    fn point_contents(&self, p: Vec3) -> Result<i32, CollisionError> {
         let Some(Shape::Brush(world)) = self.physents.first().map(|pe| pe.shape) else {
             return Err(CollisionError::PushWithoutBsp);
         };
@@ -824,11 +832,11 @@ impl<'a> PlayerMove<'a> {
 
     /// `PM_TestPlayerPosition` (QW-10.2): whether the player fits at `pos`, in no physent's
     /// solid.
-    fn test_player_position(&self, pos: [f32; 3]) -> Result<bool, CollisionError> {
+    fn test_player_position(&self, pos: Vec3) -> Result<bool, CollisionError> {
         for pe in &self.physents {
             let hull = self.hull_of(pe)?;
             let hull = hull.hull();
-            let test = sub(pos, pe.origin);
+            let test = pos - pe.origin;
             if hull
                 .point_contents(hull.first, test)
                 .map_err(CollisionError::in_player_move)?
@@ -846,7 +854,7 @@ impl<'a> PlayerMove<'a> {
     /// # Errors
     ///
     /// [`CollisionError::BadNode`] at a clipnode outside a hull, with `PM_` in its name.
-    pub fn player_trace(&self, start: [f32; 3], end: [f32; 3]) -> Result<Trace, CollisionError> {
+    pub fn player_trace(&self, start: Vec3, end: Vec3) -> Result<Trace, CollisionError> {
         let mut total = Trace {
             allsolid: false,
             startsolid: false,
@@ -865,7 +873,7 @@ impl<'a> PlayerMove<'a> {
             recursive_hull_check(
                 &hull,
                 hull.first,
-                (sub(start, offset), sub(end, offset)),
+                (start - offset, end - offset),
                 &mut trace,
             )
             .map_err(CollisionError::in_player_move)?;
@@ -877,7 +885,7 @@ impl<'a> PlayerMove<'a> {
             }
             // "did we clip the move?"
             if trace.fraction < total.fraction {
-                trace.endpos = add(trace.endpos, offset);
+                trace.endpos += offset;
                 total = Trace {
                     ent: Some(i),
                     ..trace
@@ -905,53 +913,15 @@ impl PhysHull<'_> {
 
 /// `PM_ClipVelocity (in, normal, out, 1)` (QW-10.4): `in` with its part into the plane taken
 /// off, each component nearer 0 than [`STOP_EPSILON`] made 0.
-fn clip_velocity(velocity: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
-    let backoff = dot(velocity, normal);
-    let mut out = ZERO;
-    for ((o, v), n) in out.iter_mut().zip(velocity).zip(normal) {
-        let change = n * backoff;
-        *o = v - change;
-        if f64::from(*o) > -STOP_EPSILON && f64::from(*o) < STOP_EPSILON {
-            *o = 0.0;
+fn clip_velocity(velocity: Vec3, normal: Vec3) -> Vec3 {
+    let backoff = velocity.dot(normal);
+    (velocity - normal * backoff).map(|o| {
+        if f64::from(o) > -STOP_EPSILON && f64::from(o) < STOP_EPSILON {
+            0.0
+        } else {
+            o
         }
-    }
-    out
-}
-
-/// `DotProduct`, in float.
-fn dot([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f32 {
-    a * x + b * y + c * z
-}
-
-/// `CrossProduct`.
-fn cross([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [b * z - c * y, c * x - a * z, a * y - b * x]
-}
-
-/// `VectorScale`.
-fn scale(v: [f32; 3], s: f32) -> [f32; 3] {
-    v.map(|c| c * s)
-}
-
-/// `VectorAdd`, and `VectorMA` of a scaled vector.
-fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + x, b + y, c + z]
-}
-
-/// `VectorSubtract`.
-fn sub([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a - x, b - y, c - z]
-}
-
-/// `Length`: the float sum of the squares, its square root in double stored to a float.
-fn length(v: [f32; 3]) -> f32 {
-    double_to_float(f64::from(dot(v, v)).sqrt())
-}
-
-/// `VectorNormalize`: the vector scaled to length 1, and its length; a vector of length 0
-/// as it is.
-fn normalize(v: [f32; 3]) -> ([f32; 3], f32) {
-    vector_normalize(v)
+    })
 }
 
 #[cfg(test)]

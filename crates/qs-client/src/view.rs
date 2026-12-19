@@ -16,9 +16,11 @@ pub use self::hexen2::{Camera, Hexen2View, Motion};
 
 use crate::client::{DynamicLightSettings, ModelIndex, Role};
 use crate::particles::hexen2::normalize_fast;
-use qc_builtins::math::{anglemod, makevectors, vector_normalize};
+use qc_builtins::math::anglemod;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_bsp::{BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SLIME, BSP_CONTENTS_SOLID};
+use qs_sim::angle_vectors;
+use qs_units::{Axis, Vec3};
 
 /// `cl_rollspeed`'s default (VIEW-1.1).
 const DEFAULT_ROLLSPEED: f32 = 200.0;
@@ -283,7 +285,7 @@ impl IdleSettings {
     }
 
     /// `V_AddIdle` (VIEW-3.3): the idle sway added to `angles`' roll, then pitch, then yaw.
-    fn add(&self, angles: &mut [f32; 3], time: f32) {
+    fn add_idle(&self, angles: &mut [f32; 3], time: f32) {
         let [sp, sy, sr] = self.sway(time);
         angles[2] += sr;
         angles[0] += sp;
@@ -418,7 +420,7 @@ pub struct LcdSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StereoEye {
     /// Its `r_refdef.vieworg`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its `r_refdef.viewangles`.
     pub angles: [f32; 3],
 }
@@ -497,9 +499,9 @@ impl ViewSettings {
 
     /// `V_CalcRoll (angles, velocity)` with `cl_rollangle` and `cl_rollspeed` (VIEW-1.1).
     #[must_use]
-    pub fn calc_roll(&self, angles: [f32; 3], velocity: [f32; 3]) -> f32 {
-        let (_, right, _) = makevectors(angles);
-        let side = velocity[0] * right[0] + velocity[1] * right[1] + velocity[2] * right[2];
+    pub fn calc_roll(&self, angles: [f32; 3], velocity: Vec3) -> f32 {
+        let (_, right, _) = angle_vectors(angles);
+        let side = velocity.dot(right);
         let sign = if side < 0.0 { -1.0 } else { 1.0 };
         let side = side.abs();
         let value = if side < self.rollspeed {
@@ -512,7 +514,7 @@ impl ViewSettings {
 
     /// `V_CalcBob` (VIEW-1.2), of the float `cl.time`.
     #[must_use]
-    pub fn calc_bob(&self, time: f32, velocity: [f32; 3]) -> f32 {
+    pub fn calc_bob(&self, time: f32, velocity: Vec3) -> f32 {
         let whole = float_to_int(time / self.bobcycle);
         let cycle = time - int_to_float(whole) * self.bobcycle;
         self.bob_of_cycle(cycle, velocity)
@@ -520,7 +522,7 @@ impl ViewSettings {
 
     /// `V_CalcBob`'s bob from `cycle`, `t - (int)(t/cl_bobcycle.value)*cl_bobcycle.value` of
     /// its clock `t`, for `velocity` (VIEW-1.2, VIEW-5.2).
-    fn bob_of_cycle(&self, cycle: f32, velocity: [f32; 3]) -> f32 {
+    fn bob_of_cycle(&self, cycle: f32, velocity: Vec3) -> f32 {
         let mut cycle = cycle / self.bobcycle;
         let pi = double_to_float(core::f64::consts::PI);
         cycle = if cycle < self.bobup {
@@ -528,7 +530,7 @@ impl ViewSettings {
         } else {
             pi + pi * (cycle - self.bobup) / (1.0 - self.bobup)
         };
-        let [vx, vy, _] = velocity;
+        let [vx, vy, _] = velocity.get();
         let speed = double_to_float(f64::from(vx * vx + vy * vy).sqrt());
         let bob = speed * self.bob;
         let bob = bob * BOB_STEADY + bob * BOB_SWING * double_to_float(f64::from(cycle).sin());
@@ -576,10 +578,10 @@ pub enum Dialect {
 impl Dialect {
     /// `V_ParseDamage`'s normalized direction of `v`: `VectorNormalize`'s, or Hexen II's
     /// `VectorNormalizeFast`, of `Q_rsqrt` (H2-25.13).
-    fn normalize(self, v: [f32; 3]) -> [f32; 3] {
+    fn normalize(self, v: Vec3) -> Vec3 {
         match self {
             Self::Hexen2 => normalize_fast(v).0,
-            Self::Quake | Self::QuakeWorld => vector_normalize(v).0,
+            Self::Quake | Self::QuakeWorld => v.normalize().0,
         }
     }
 }
@@ -679,7 +681,7 @@ pub struct ViewState {
     bobtime: f64,
     bob: f32,
     /// The global `right` that `V_CalcRoll` last wrote (VIEW-6.8).
-    right: [f32; 3],
+    right: Vec3,
     /// The `svc_damage` messages read, wrapping, for an agent waiting for damage (AGPLAY-3.3).
     damage_read: u32,
     /// The last [`HITS_KEPT`] of them, oldest first (AGPLAY-2.14).
@@ -698,7 +700,7 @@ pub struct Damage {
     /// The blood byte.
     pub blood: i32,
     /// Where it came from.
-    pub from: [f32; 3],
+    pub from: Vec3,
 }
 
 impl Default for ViewState {
@@ -720,7 +722,7 @@ impl Default for ViewState {
             empty: EMPTY_SHIFT,
             bobtime: 0.0,
             bob: 0.0,
-            right: [0.0; AXES],
+            right: Vec3::ZERO,
             damage_read: 0,
             hits: std::collections::VecDeque::new(),
         }
@@ -773,9 +775,9 @@ pub struct Hit {
     /// The blood byte.
     pub blood: i32,
     /// Where the damage came from.
-    pub from: [f32; 3],
+    pub from: Vec3,
     /// The view entity's origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The view entity's angles.
     pub angles: [f32; 3],
 }
@@ -790,13 +792,13 @@ pub struct ViewInput {
     /// `cl.time - cl.oldtime`, Quake's `steptime` (VIEW-3.7).
     pub steptime: f32,
     /// The view entity's origin; QuakeWorld's `cl.simorg`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The view entity's angles, which VIEW-3.1 turns to the view.
     pub entity_angles: [f32; 3],
     /// `cl.viewangles`; QuakeWorld's `cl.simangles`.
     pub viewangles: [f32; 3],
     /// `cl.velocity` (CLIENT-5.3); QuakeWorld's `cl.simvel`.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// `cl.viewheight`.
     pub viewheight: f32,
     /// `cl.punchangle`.
@@ -856,7 +858,7 @@ impl ViewGame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Refdef {
     /// `r_refdef.vieworg`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `r_refdef.viewangles`, pitch, yaw, roll.
     pub angles: [f32; 3],
     /// The view entity's angles as VIEW-3.1 sets them.
@@ -870,7 +872,7 @@ pub struct Refdef {
 impl Default for Refdef {
     fn default() -> Self {
         Self {
-            origin: [0.0; AXES],
+            origin: Vec3::from([0.0; AXES]),
             angles: [0.0; AXES],
             entity_angles: [0.0; AXES],
             weapon: Weapon::default(),
@@ -885,7 +887,7 @@ pub struct Weapon {
     /// Its model index, 0 for none.
     pub model: ModelIndex,
     /// Its origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its angles.
     pub angles: [f32; 3],
     /// Its frame.
@@ -1092,13 +1094,11 @@ impl ViewState {
         } else {
             DAMAGE_BLOOD_COLOR
         };
-        let [fx, fy, fz] = from;
-        let [ox, oy, oz] = origin;
-        let dir = dialect.normalize([fx - ox, fy - oy, fz - oz]);
-        let (forward, right, _) = makevectors(angles);
-        let side = dir[0] * right[0] + dir[1] * right[1] + dir[2] * right[2];
+        let dir = dialect.normalize(from - origin);
+        let (forward, right, _) = angle_vectors(angles);
+        let side = dir.dot(right);
         self.dmg_roll = count * side * settings.kickroll;
-        let side = dir[0] * forward[0] + dir[1] * forward[1] + dir[2] * forward[2];
+        let side = dir.dot(forward);
         self.dmg_pitch = count * side * settings.kickpitch;
         self.dmg_time = settings.kicktime;
     }
@@ -1218,14 +1218,10 @@ impl ViewState {
             angles: refdef.angles,
         };
         even.angles[1] -= lcd.yaw;
-        for (o, r) in even.origin.iter_mut().zip(self.right) {
-            *o -= r * lcd.x;
-        }
+        even.origin -= self.right * lcd.x;
         let mut odd = even;
         odd.angles[1] += lcd.yaw * 2.0;
-        for (o, r) in odd.origin.iter_mut().zip(self.right) {
-            *o += 2.0 * r * lcd.x;
-        }
+        odd.origin += self.right * 2.0 * lcd.x;
         Some(Stereo { even, odd })
     }
 
@@ -1240,14 +1236,14 @@ impl ViewState {
         };
         let mut origin = input.origin;
         match input.game {
-            ViewGame::Hexen2(_) => origin[2] += input.viewheight,
+            ViewGame::Hexen2(_) => origin[Axis::Z] += input.viewheight,
             ViewGame::Quake | ViewGame::QuakeWorld(_) => {}
         }
         let idle = IdleSettings {
             scale: 1.0,
             ..settings.idle
         };
-        idle.add(&mut angles, input.time);
+        idle.add_idle(&mut angles, input.time);
         Refdef {
             origin,
             angles,
@@ -1262,44 +1258,40 @@ impl ViewState {
         let [pitch, yaw, _] = input.viewangles;
         let entity_angles = [-pitch, yaw, input.entity_angles[2]];
         let bob = input.game.bob(input, settings);
-        let [ox, oy, oz] = input.origin;
-        let mut vieworg = [
+        let [ox, oy, oz] = input.origin.get();
+        let mut vieworg = Vec3::new(
             ox + EYE_NUDGE,
             oy + EYE_NUDGE,
             oz + input.viewheight + bob + EYE_NUDGE,
-        ];
+        );
         let mut viewangles = input.viewangles;
         // V_CalcViewRoll (VIEW-3.2), whose `V_CalcRoll` leaves `right` (VIEW-6.8).
         viewangles[2] += settings.calc_roll(entity_angles, input.velocity);
-        (_, self.right, _) = makevectors(entity_angles);
+        (_, self.right, _) = angle_vectors(entity_angles);
         self.kick(&mut viewangles, input.frametime, settings);
         if input.body != Body::Alive {
             viewangles[2] = DEAD_ROLL;
         }
-        settings.idle.add(&mut viewangles, input.time);
+        settings.idle.add_idle(&mut viewangles, input.time);
         // VIEW-3.4: the offsets along the entity's axes with its pitch negated.
         let angles = [-entity_angles[0], entity_angles[1], entity_angles[2]];
-        let (forward, right, up) = makevectors(angles);
+        let (forward, right, up) = angle_vectors(angles);
         let [sx, sy, sz] = settings.offsets;
-        for (v, ((f, r), u)) in vieworg.iter_mut().zip(forward.iter().zip(&right).zip(&up)) {
-            *v += sx * f + sy * r + sz * u;
-        }
+        vieworg += forward * sx + right * sy + up * sz;
         // V_BoundOffsets.
-        vieworg[0] = vieworg[0].clamp(ox - BOUND_SIDE, ox + BOUND_SIDE);
-        vieworg[1] = vieworg[1].clamp(oy - BOUND_SIDE, oy + BOUND_SIDE);
+        vieworg[Axis::X] = vieworg.x().clamp(ox - BOUND_SIDE, ox + BOUND_SIDE);
+        vieworg[Axis::Y] = vieworg.y().clamp(oy - BOUND_SIDE, oy + BOUND_SIDE);
         let (down, up) = input.game.bounds();
-        vieworg[2] = vieworg[2].clamp(oz - down, oz + up);
+        vieworg[Axis::Z] = vieworg.z().clamp(oz - down, oz + up);
         // VIEW-3.5: the weapon's angles, from `r_refdef.viewangles` as the roll, the kick
         // and the idle have left them.
         let mut weapon_angles = input.viewangles;
         self.gun_angle(input, viewangles, &mut weapon_angles, &settings.idle);
         // VIEW-3.6: the weapon's origin.
-        let mut weapon_origin = [ox, oy, oz + input.viewheight];
-        for (o, f) in weapon_origin.iter_mut().zip(forward) {
-            *o += f * bob * WEAPON_BOB;
-        }
-        weapon_origin[2] += bob;
-        weapon_origin[2] += input.game.weapon_lift(settings.viewsize);
+        let mut weapon_origin = Vec3::new(ox, oy, oz + input.viewheight);
+        weapon_origin += forward * bob * WEAPON_BOB;
+        weapon_origin[Axis::Z] += bob;
+        weapon_origin[Axis::Z] += input.game.weapon_lift(settings.viewsize);
         let (weapon_model, weapon_frame) = input.weapon;
         for (v, p) in viewangles.iter_mut().zip(input.punchangle) {
             *v += p;
@@ -1333,17 +1325,15 @@ impl ViewState {
     ) -> Refdef {
         let bob = self.quakeworld_bob(input.frametime, input.velocity, qw, settings);
         let mut vieworg = input.origin;
-        vieworg[2] += bob;
-        for v in &mut vieworg {
-            *v += QUAKEWORLD_EYE_NUDGE;
-        }
+        vieworg[Axis::Z] += bob;
+        vieworg = vieworg.map(|v| v + QUAKEWORLD_EYE_NUDGE);
         let simangles = input.viewangles;
         let mut viewangles = simangles;
         // V_CalcViewRoll: "`side = V_CalcRoll (cl.simangles, cl.simvel);`", then the kick.
         viewangles[2] += settings.calc_roll(simangles, input.velocity);
         self.kick(&mut viewangles, input.frametime, settings);
-        settings.idle.add(&mut viewangles, input.time);
-        vieworg[2] += match qw.body {
+        settings.idle.add_idle(&mut viewangles, input.time);
+        vieworg[Axis::Z] += match qw.body {
             Body::Gibbed => QUAKEWORLD_GIB_HEIGHT,
             Body::Dead => QUAKEWORLD_CORPSE_HEIGHT,
             Body::Alive => QUAKEWORLD_VIEW_HEIGHT,
@@ -1352,16 +1342,14 @@ impl ViewState {
         if qw.body != Body::Alive {
             viewangles[2] = DEAD_ROLL;
         }
-        let (forward, _, _) = makevectors(simangles);
+        let (forward, _, _) = angle_vectors(simangles);
         let mut weapon_angles = simangles;
         self.gun_angle(input, viewangles, &mut weapon_angles, &settings.idle);
         let mut weapon_origin = input.origin;
-        weapon_origin[2] += QUAKEWORLD_VIEW_HEIGHT;
-        for (o, f) in weapon_origin.iter_mut().zip(forward) {
-            *o += f * bob * WEAPON_BOB;
-        }
-        weapon_origin[2] += bob;
-        weapon_origin[2] += viewsize_lift(settings.viewsize);
+        weapon_origin[Axis::Z] += QUAKEWORLD_VIEW_HEIGHT;
+        weapon_origin += forward * bob * WEAPON_BOB;
+        weapon_origin[Axis::Z] += bob;
+        weapon_origin[Axis::Z] += viewsize_lift(settings.viewsize);
         let (weapon_model, weapon_frame) = input.weapon;
         let weapon_model = match qw.body {
             Body::Alive => weapon_model,
@@ -1391,7 +1379,7 @@ impl ViewState {
     fn quakeworld_bob(
         &mut self,
         frametime: f32,
-        simvel: [f32; 3],
+        simvel: Vec3,
         qw: QuakeWorldView,
         settings: &ViewSettings,
     ) -> f32 {
@@ -1423,8 +1411,8 @@ impl ViewState {
     /// The smoothed step (VIEW-3.7): on the ground and risen above `oldz`, `oldz` climbs by
     /// `steptime * 80`, no higher than the origin nor more than 12 below it, and the eye and
     /// the weapon drop to it; otherwise `oldz` is the origin's z.
-    fn smooth_step(&mut self, input: &ViewInput, steptime: f32, [eye, weapon]: [&mut [f32; 3]; 2]) {
-        let oz = input.origin[2];
+    fn smooth_step(&mut self, input: &ViewInput, steptime: f32, [eye, weapon]: [&mut Vec3; 2]) {
+        let oz = input.origin[Axis::Z];
         if input.onground == Footing::OnGround && oz - self.oldz > 0.0 {
             self.oldz += steptime * STEP_SPEED;
             if self.oldz > oz {
@@ -1433,8 +1421,8 @@ impl ViewState {
             if oz - self.oldz > STEP_MAX_LAG {
                 self.oldz = oz - STEP_MAX_LAG;
             }
-            eye[2] += self.oldz - oz;
-            weapon[2] += self.oldz - oz;
+            eye[Axis::Z] += self.oldz - oz;
+            weapon[Axis::Z] += self.oldz - oz;
         } else {
             self.oldz = oz;
         }

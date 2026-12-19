@@ -11,6 +11,7 @@
 )]
 
 use qc_builtins::math::anglemod;
+use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
@@ -52,7 +53,7 @@ fn client(effects: i32, flags: i32, lights: DynamicLightSettings) -> Client {
     let ent = &mut c.entities[1];
     ent.model = 1;
     ent.effects = effects;
-    ent.origin = [10.0, 20.0, 30.0];
+    ent.origin = Vec3::new(10.0, 20.0, 30.0);
     ent.angles = [0.0, 90.0, 0.0];
     c
 }
@@ -85,12 +86,19 @@ const COLORED: DynamicLightSettings = DynamicLightSettings {
 fn hexen2_effects_light() {
     let lit = |effects: i32| light(&mut client(effects, 0, WHITE), 37).unwrap();
     let flash = lit(EF_MUZZLEFLASH);
-    assert!((flash.origin[0] - 10.0).abs() < 1e-5, "{:?}", flash.origin);
-    assert_eq!(flash.origin[1..], [38.0, 46.0]);
+    assert!(
+        (flash.origin[Axis::X] - 10.0).abs() < 1e-5,
+        "{:?}",
+        flash.origin
+    );
+    assert_eq!((flash.origin[Axis::Y], flash.origin[Axis::Z]), (38.0, 46.0));
     assert_eq!((flash.radius, flash.minlight), (205.0, 32.0));
     assert_eq!(flash.die, (f64::from(TIME) + 0.1) as f32);
     let bright = lit(EF_BRIGHTLIGHT);
-    assert_eq!((bright.origin, bright.radius), ([10.0, 20.0, 46.0], 405.0));
+    assert_eq!(
+        (bright.origin, bright.radius),
+        (Vec3::new(10.0, 20.0, 46.0), 405.0)
+    );
     assert_eq!(bright.die, (f64::from(TIME) + 0.001) as f32);
     for (effect, kind) in [
         (EF_DIMLIGHT, LightKind::Bright),
@@ -99,7 +107,7 @@ fn hexen2_effects_light() {
         let dim = lit(effect);
         assert_eq!(
             (dim.origin, dim.radius, dim.minlight, dim.kind),
-            ([10.0, 20.0, 30.0], 205.0, 0.0, kind)
+            (Vec3::new(10.0, 20.0, 30.0), 205.0, 0.0, kind)
         );
     }
     assert_eq!(flash.kind, LightKind::Bright);
@@ -169,7 +177,12 @@ fn hexen2_missiles_trail_and_light() {
     );
     let moved = |flags: i32, draw: i32| {
         let mut c = client(0, flags, WHITE);
-        c.relink_effects_hexen2(&mut Always(draw), 1, ([0.0; 3], [64.0, 0.0, 0.0]), flags);
+        c.relink_effects_hexen2(
+            &mut Always(draw),
+            1,
+            (Vec3::ZERO, Vec3::new(64.0, 0.0, 0.0)),
+            flags,
+        );
         particles(&c)
     };
     assert!(moved(EF_FIREBALL, 0) > 0);
@@ -196,7 +209,7 @@ fn hexen2_kept_entities_snap() {
         c.time = 1.0;
         let ent = &mut c.entities[1];
         ent.msgtime = 0.9;
-        ent.msg_origins = [[1.0, 2.0, 3.0], [0.0; 3]];
+        ent.msg_origins = [Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO];
         ent.msg_angles = [[0.0, 45.0, 0.0], [0.0; 3]];
         if kept {
             c.hexen2_state_mut().unwrap().slot_mut(1).unwrap().flags = BE_ON;
@@ -209,7 +222,10 @@ fn hexen2_kept_entities_snap() {
             c.visedicts.len(),
         )
     };
-    assert_eq!(relink(true), (1, [1.0, 2.0, 3.0], [0.0, 45.0, 0.0], 1));
+    assert_eq!(
+        relink(true),
+        (1, Vec3::new(1.0, 2.0, 3.0), [0.0, 45.0, 0.0], 1)
+    );
     assert_eq!(relink(false).0, 0);
 }
 
@@ -224,7 +240,7 @@ fn hexen2_rotates_and_hides() {
         let ent = &mut c.entities[1];
         ent.msgtime = 1.0;
         ent.forcelink = true;
-        ent.msg_origins = [[100.0, 50.0, 0.0]; 2];
+        ent.msg_origins = [Vec3::new(100.0, 50.0, 0.0); 2];
         c.relink_entities(&mut Always(0));
         (c.entities[1].angles[1], c.visedicts.len())
     };

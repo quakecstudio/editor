@@ -22,6 +22,7 @@ use qs_sim::protocol::hexen2::{
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
 use qs_sim::{BarCommand, Message, Overflow};
+use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::{
@@ -355,7 +356,7 @@ fn hexen2_update_reads_ravens_fields() {
     .unwrap();
     let ent = &c.entities[5];
     assert_eq!((ent.model, ent.skin, ent.frame), (2, 4, 2));
-    assert_eq!(ent.msg_origins[0], [10.0, 20.0, 30.0]);
+    assert_eq!(ent.msg_origins[0], Vec3::new(10.0, 20.0, 30.0));
     let slot = *h2(&c).entity(5).unwrap();
     assert_eq!(
         (
@@ -467,8 +468,8 @@ fn hexen2_update_clears_the_entity() {
     let slot = *h2(&c).entity(5).unwrap();
     assert_eq!(slot.flags & BE_ON, 0);
     assert_eq!(slot.baseline.scale, 0);
-    assert_eq!(c.entities[5].baseline.origin, [0.0; 3]);
-    assert_eq!(c.entities[5].msg_origins[0], [0.0; 3]);
+    assert_eq!(c.entities[5].baseline.origin, Vec3::ZERO);
+    assert_eq!(c.entities[5].msg_origins[0], Vec3::ZERO);
 }
 
 // spec H2-18.4: the client data reads each field only with its bit and keeps the rest; the
@@ -522,7 +523,7 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
     )
     .unwrap();
     assert_eq!(c.punchangle, [0.0, -2.0, 0.0]);
-    assert_eq!(c.mvelocity[0], [0.0, 0.0, 48.0]);
+    assert_eq!(c.mvelocity[0], Vec3::new(0.0, 0.0, 48.0));
     assert_eq!(c.onground, Footing::OnGround);
     assert!(c.inwater);
     // SU_VELOCITY2 alone.
@@ -535,7 +536,7 @@ fn hexen2_clientdata_keeps_what_is_not_sent() {
         }),
     )
     .unwrap();
-    assert_eq!(c.mvelocity[0], [0.0, 32.0, 48.0]);
+    assert_eq!(c.mvelocity[0], Vec3::new(0.0, 32.0, 48.0));
 }
 
 // spec H2-18.5: a static entity reads the baseline's fields and draws as them; the 257th is
@@ -562,7 +563,7 @@ fn hexen2_statics_read_the_baseline() {
     read(&mut c, spawn()).unwrap();
     let ent = &c.statics[0];
     assert_eq!((ent.model, ent.frame, ent.skin), (3, 1, 2));
-    assert_eq!(ent.origin, [8.0, 16.0, 24.0]);
+    assert_eq!(ent.origin, Vec3::new(8.0, 16.0, 24.0));
     assert_eq!(ent.angles, [90.0; 3]);
     let looks = h2(&c).static_looks(0).unwrap();
     assert_eq!(
@@ -612,10 +613,10 @@ fn hexen2_sounds_overflow() {
     assert_eq!(sounds.len(), 1);
     assert_eq!(sounds[0].sound, SoundRef::Index(266));
     assert_eq!(sounds[0].channel, 2);
-    assert_eq!(sounds[0].origin, [1.0, 2.0, 3.0]);
+    assert_eq!(sounds[0].origin, Vec3::new(1.0, 2.0, 3.0));
     assert!(events.iter().any(|e| matches!(
         e,
-        Event::SoundPosition { channel: 1, origin, .. } if *origin == [5.0, 6.0, 7.0]
+        Event::SoundPosition { channel: 1, origin, .. } if *origin == Vec3::new(5.0, 6.0, 7.0)
     )));
     let sound = |mask: i32, entity: i32| {
         one(|m| {
@@ -663,7 +664,7 @@ fn hexen2_sounds_overflow() {
         [Event::SoundPosition {
             entity: SoundEntity::new(600),
             channel: 7,
-            origin: [0.0; 3]
+            origin: Vec3::ZERO
         }]
     );
     assert_eq!(read(&mut c, moved(601)), Err(ParseError::SoundEntity(601)));
@@ -732,7 +733,8 @@ fn hexen2_frames_merge_on_a_new_sequence() {
     assert_eq!(h2(&c).base_entities(), [(2, 2), (3, 3)]);
     read(&mut c, update(0, 2, |_| {})).unwrap();
     assert_eq!(
-        c.entities[2].msg_origins[0][0], 100.0,
+        c.entities[2].msg_origins[0][Axis::X],
+        100.0,
         "frame 0's entry, not the baseline"
     );
     read(
@@ -1282,13 +1284,16 @@ fn hexen2_reads_particle_requests() {
     assert_eq!(blob.color, 300.0);
     // `org + ((rand() & 8) - 4)` at dmin; the clock, back at the message's time 0, has not
     // moved.
-    assert_eq!(blob.origin, [-3.0, -2.0, -1.0]);
-    assert_eq!(blob.velocity, [-1.0, -2.0, -3.0]);
+    assert_eq!(blob.origin, Vec3::new(-3.0, -2.0, -1.0));
+    assert_eq!(blob.velocity, Vec3::new(-1.0, -2.0, -3.0));
     let rain = particles
         .iter()
         .find(|p| p.kind == Hexen2ParticleType::Rain)
         .unwrap();
-    assert_eq!((rain.color, rain.velocity), (17.0, [45.0, -90.0, -256.0]));
+    assert_eq!(
+        (rain.color, rain.velocity),
+        (17.0, Vec3::new(45.0, -90.0, -256.0))
+    );
     let explosion = particles.last().unwrap();
     assert_eq!(explosion.color, 19.0);
     read(&mut c, Vec::new()).unwrap();
@@ -1392,13 +1397,13 @@ fn hexen2_reads_temporary_entities_and_streams() {
         m.write_coord(40.0);
     });
     read(&mut c, placed).unwrap();
-    assert_eq!(c.entities[2].origin[0], 40.0);
+    assert_eq!(c.entities[2].origin[Axis::X], 40.0);
     read(&mut c, stream(29, 2, 16 | 2, [50.0, 0.0, 0.0])).unwrap();
     let streams = h2(&c).streams();
     assert_eq!(streams[0].kind, Some(StreamKind::ColorBeam));
     assert_eq!(streams[0].entity.number(), 2);
     assert_eq!((streams[0].tag, streams[0].skin), (2, 3));
-    assert_eq!(streams[0].offset, [10.0, 0.0, 0.0]);
+    assert_eq!(streams[0].offset, Vec3::new(10.0, 0.0, 0.0));
     assert!((streams[0].end_time - (FRAME + 1.0)).abs() < 1e-6);
     read(&mut c, stream(25, 2, 2, [0.0; 3])).unwrap();
     let streams = h2(&c).streams();
@@ -1451,25 +1456,29 @@ fn hexen2_temporary_entities_run_hexen2_particles() {
 fn hexen2_scene_particles() {
     let mut h = Hexen2::new(Hexen2Edition::Registered, MissionPack::Absent);
     let mut rand = NoRand;
-    h.particles
-        .run_effect2(&mut rand, (0.0, [0.0; 3]), ([0.0; 3], [0.0; 3]), (7, 0, 1));
     h.particles.run_effect2(
         &mut rand,
-        (0.0, [0.0; 3]),
-        ([0.0; 3], [0.0; 3]),
+        (0.0, Vec3::ZERO),
+        (Vec3::ZERO, Vec3::ZERO),
+        (7, 0, 1),
+    );
+    h.particles.run_effect2(
+        &mut rand,
+        (0.0, Vec3::ZERO),
+        (Vec3::ZERO, Vec3::ZERO),
         (300, 0, 1),
     );
     h.particles.run_effect2(
         &mut rand,
-        (0.0, [0.0; 3]),
-        ([0.0; 3], [0.0; 3]),
+        (0.0, Vec3::ZERO),
+        (Vec3::ZERO, Vec3::ZERO),
         (513, 0, 1),
     );
     h.particles
         .snow(
             &mut rand,
-            (0.0, [0.0; 3], [8.0, 8.0, 8.0]),
-            (Default::default(), [0.0; 3]),
+            (0.0, Vec3::ZERO, Vec3::new(8.0, 8.0, 8.0)),
+            (Default::default(), Vec3::ZERO),
             1,
             &|_| -1,
         )
@@ -1488,7 +1497,7 @@ fn hexen2_scene_particles() {
     assert_eq!(
         scene[1],
         SceneParticle {
-            origin: [-4.0; 3],
+            origin: Vec3::new(-4.0, -4.0, -4.0),
             color: 1,
             shade: ParticleShade::Palette,
             sprite: ParticleSprite::Dot,
@@ -1555,7 +1564,7 @@ fn hexen2_reads_each_stream_type() {
         assert_eq!(first.kind, Some(kind), "{te}");
         assert_eq!(
             (first.tag, first.offset),
-            (15, [0.0; 3]),
+            (15, Vec3::ZERO),
             "{te}: not attached"
         );
     }
@@ -1627,7 +1636,7 @@ fn hexen2_inventory_counts_choose_the_selection() {
 fn measured(c: &mut Client, sample: u8) -> u8 {
     let lighting = samples(&[sample]);
     let map = bsp(&MapSpec::default(), &lighting);
-    c.view_model_origin = Some(VIEW_MODEL);
+    c.view_model_origin = Some(Vec3::from(VIEW_MODEL));
     c.measure_light_level(&map, UNSET);
     c.light_level
 }
@@ -1638,7 +1647,7 @@ const VIEW_MODEL: [f32; 3] = [40.0, 20.0, 10.0];
 /// A dynamic light of `radius` at `origin` that lives until 1 second.
 fn dlight(origin: [f32; 3], radius: f32) -> DLight {
     DLight {
-        origin,
+        origin: Vec3::from(origin),
         radius,
         die: 1.0,
         ..DLight::default()
@@ -2017,11 +2026,11 @@ fn hexen2_a_paused_view_stands() {
     let before = c.scene().view;
     c.paused = true;
     let viewentity = c.viewentity;
-    c.entities[viewentity].origin = [64.0, 0.0, 0.0];
+    c.entities[viewentity].origin = Vec3::new(64.0, 0.0, 0.0);
     assert_eq!(c.scene().view, before, "paused");
     c.paused = false;
     assert_eq!(
-        c.scene().view.origin[0],
+        c.scene().view.origin[Axis::X],
         64.0 + 1.0 / 32.0,
         "running, nudged off the plane"
     );

@@ -18,9 +18,9 @@
 //! `CL_LinkPacketEntities` do, so the client's relink and the renderer draw them.
 
 use qc_builtins::info::{HighChars, InfoString, MAX_INFO_STRING, MAX_SERVERINFO_STRING};
-use qc_builtins::math::makevectors;
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
+use qs_sim::angle_vectors;
 use qs_sim::protocol::quakeworld::{
     CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES, DEFAULT_SOUND_PACKET_ATTENUATION,
     DEFAULT_SOUND_PACKET_VOLUME, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, PF_COMMAND,
@@ -42,6 +42,7 @@ use qs_sim::quakeworld_client::{
     Collision, MoveCmd, MoveVars, NetAdr, Netchan, PhysEnt, PmoveGlobals, Side,
 };
 use qs_sim::{ParseRules, next_line, tokenize};
+use qs_units::{Axis, Vec3};
 
 use super::{
     BaselineForm, CLIENT_BEAM_MODELS, CONSOLE_MARK, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
@@ -224,7 +225,7 @@ struct EntityState {
     colormap: i32,
     skin: i32,
     effects: i32,
-    origin: [f32; 3],
+    origin: Vec3,
     angles: [f32; 3],
 }
 
@@ -267,21 +268,19 @@ impl EntityState {
         if bits & U_EFFECTS != 0 {
             to.effects = r.byte();
         }
-        for (axis, (origin_bit, angle_bit)) in [
-            (U_ORIGIN1, U_ANGLE1),
-            (U_ORIGIN2, U_ANGLE2),
-            (U_ORIGIN3, U_ANGLE3),
+        for (i, (axis, origin_bit, angle_bit)) in [
+            (Axis::X, U_ORIGIN1, U_ANGLE1),
+            (Axis::Y, U_ORIGIN2, U_ANGLE2),
+            (Axis::Z, U_ORIGIN3, U_ANGLE3),
         ]
         .into_iter()
         .enumerate()
         {
-            if bits & origin_bit != 0
-                && let Some(origin) = to.origin.get_mut(axis)
-            {
-                *origin = r.coord();
+            if bits & origin_bit != 0 {
+                to.origin[axis] = r.coord();
             }
             if bits & angle_bit != 0
-                && let Some(angle) = to.angles.get_mut(axis)
+                && let Some(angle) = to.angles.get_mut(i)
             {
                 *angle = r.angle();
             }
@@ -307,10 +306,10 @@ struct PlayerState {
     /// `oldbuttons`.
     oldbuttons: u8,
     flags: i32,
-    origin: [f32; 3],
+    origin: Vec3,
     frame: i32,
     viewangles: [f32; 3],
-    velocity: [f32; 3],
+    velocity: Vec3,
     modelindex: usize,
     skin: i32,
     effects: i32,
@@ -328,10 +327,10 @@ impl Default for PlayerState {
             onground: Some(0),
             oldbuttons: 0,
             flags: 0,
-            origin: [0.0; AXES],
+            origin: Vec3::from([0.0; AXES]),
             frame: 0,
             viewangles: [0.0; AXES],
-            velocity: [0.0; AXES],
+            velocity: Vec3::from([0.0; AXES]),
             modelindex: 0,
             skin: 0,
             effects: 0,
@@ -405,7 +404,7 @@ struct PredictedPlayer {
     active: Presence,
     flags: i32,
     /// `origin`, predicted.
-    origin: [f32; 3],
+    origin: Vec3,
 }
 
 /// Whether a player is in the latest packet with a model, `predicted_player`'s `active`.
@@ -466,14 +465,14 @@ impl Default for PlayerInfo {
 /// A nail, `projectile_t`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Projectile {
-    origin: [f32; 3],
+    origin: Vec3,
     angles: [f32; 3],
 }
 
 /// A rocket's explosion sprite, `explosion_t`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Explosion {
-    origin: [f32; 3],
+    origin: Vec3,
     start: f32,
 }
 
@@ -521,9 +520,9 @@ pub struct QuakeWorld {
     /// The packets the client sent this frame, for the host to carry.
     sent: Vec<Vec<u8>>,
     /// `cl.simorg`, the predicted origin.
-    simorg: [f32; 3],
+    simorg: Vec3,
     /// `cl.simvel`.
-    simvel: [f32; 3],
+    simvel: Vec3,
     /// `cl.simangles`: `cl.viewangles` as the prediction found them, or the intermission's.
     simangles: [f32; 3],
     /// What `pmove.c`'s globals keep from one move to the next.
@@ -538,7 +537,7 @@ pub struct QuakeWorld {
     /// The client's settings.
     settings: QuakeWorldSettings,
     /// Where each packet entity was drawn last frame, `cl_oldvisedicts`' keys and origins.
-    old_origins: Vec<(usize, [f32; 3])>,
+    old_origins: Vec<(usize, Vec3)>,
     /// The entity slots this frame links, `cl_visedicts`: `CL_EmitEntities` starts the list
     /// empty, so a slot not linked again is not drawn.
     linked: Vec<usize>,
@@ -642,8 +641,8 @@ impl QuakeWorld {
             packet_latency: vec![0; NET_TIMINGS],
             pending: qs_sim::UserCmd::default(),
             sent: Vec::new(),
-            simorg: [0.0; AXES],
-            simvel: [0.0; AXES],
+            simorg: Vec3::from([0.0; AXES]),
+            simvel: Vec3::from([0.0; AXES]),
             simangles: [0.0; AXES],
             pmove: PmoveGlobals::default(),
             physents: Vec::new(),
@@ -676,7 +675,7 @@ impl QuakeWorld {
     }
 
     /// `cl.simorg`, the predicted origin (QW-14.14).
-    pub(super) const fn simorg(&self) -> [f32; 3] {
+    pub(super) const fn simorg(&self) -> Vec3 {
         self.simorg
     }
 
@@ -884,11 +883,11 @@ pub(super) struct SimulatedView {
     /// The own player's body and role, and the ground the last move left.
     pub(super) view: QuakeWorldView,
     /// `cl.simorg`.
-    pub(super) origin: [f32; 3],
+    pub(super) origin: Vec3,
     /// `cl.simangles`, its roll zeroed.
     pub(super) angles: [f32; 3],
     /// `cl.simvel`.
-    pub(super) velocity: [f32; 3],
+    pub(super) velocity: Vec3,
     /// The last command sent's `forwardmove`.
     pub(super) forwardmove: f32,
 }
@@ -1046,7 +1045,7 @@ impl Client {
                     self.set_stat_quakeworld(i, value)?;
                 }
                 SVC_SPAWNSTATICSOUND => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let sound = usize::try_from(r.byte()).unwrap_or(0);
                     let volume = r.byte();
                     let attenuation = r.byte();
@@ -1071,13 +1070,13 @@ impl Client {
                     // "`cl.completed_time = realtime;`", stored in an int.
                     let qw = self.qw_reading()?;
                     qw.completed_time = double_to_int(qw.realtime);
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let angles = [r.angle(), r.angle(), r.angle()];
                     // "`cl.simorg[i] = MSG_ReadCoord ();`", "`cl.simangles[i] = MSG_ReadAngle
                     // ();`", "`VectorCopy (vec3_origin, cl.simvel);`" (VIEW-5.1).
                     qw.simorg = origin;
                     qw.simangles = angles;
-                    qw.simvel = [0.0; AXES];
+                    qw.simvel = Vec3::from([0.0; AXES]);
                 }
                 SVC_FINALE => {
                     self.intermission = INTERMISSION_FINALE;
@@ -1363,7 +1362,7 @@ impl Client {
             DEFAULT_SOUND_PACKET_ATTENUATION
         };
         let sound_num = r.byte();
-        let origin = [r.coord(), r.coord(), r.coord()];
+        let origin = r.coords();
         let ent = (channel >> SOUND_CHANNEL_SHIFT) & ENTITY_BITS;
         channel &= SOUND_CHANNEL_MASK;
         if usize::try_from(ent).unwrap_or(usize::MAX) > QW_MAX_EDICTS {
@@ -1383,7 +1382,7 @@ impl Client {
     fn parse_damage(&mut self, r: &mut Reader<'_>) {
         let armor = r.byte();
         let blood = r.byte();
-        let from = [r.coord(), r.coord(), r.coord()];
+        let from = r.coords();
         // "`VectorSubtract (from, cl.simorg, from);`", "`AngleVectors (cl.simangles, ...)`".
         let (origin, angles) = match &self.state {
             GameState::QuakeWorld(state) => Some(&**state),
@@ -1513,7 +1512,7 @@ impl Client {
     fn parse_playerinfo(&mut self, r: &mut Reader<'_>) -> Result<(), ParseError> {
         let num = r.byte();
         let flags = r.short();
-        let origin = [r.coord(), r.coord(), r.coord()];
+        let origin = r.coords();
         let frame = r.byte();
         let (parsecount, parsecounttime) = {
             let qw = self.qw_reading()?;
@@ -1576,7 +1575,7 @@ impl Client {
                 origin,
                 frame,
                 viewangles: command.angles,
-                velocity,
+                velocity: Vec3::from(velocity),
                 modelindex,
                 skin,
                 effects,
@@ -1750,7 +1749,7 @@ impl Client {
                 .checked_div(NAIL_YAW_STEPS)
                 .unwrap_or(0);
             qw.projectiles.push(Projectile {
-                origin,
+                origin: Vec3::from(origin),
                 angles: [
                     f32::from(i16::try_from(pitch).unwrap_or(0)),
                     f32::from(i16::try_from(yaw).unwrap_or(0)),
@@ -1773,7 +1772,7 @@ impl Client {
         match u8::try_from(kind) {
             Ok(TE_GUNSHOT | TE_BLOOD) => {
                 let count = r.byte();
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 let color = if kind == i32::from(TE_GUNSHOT) {
                     GUNSHOT_COLOR
                 } else {
@@ -1783,23 +1782,23 @@ impl Client {
                     rand,
                     time,
                     pos,
-                    [0.0; AXES],
+                    Vec3::from([0.0; AXES]),
                     color,
                     SHOT_PARTICLES.wrapping_mul(count),
                 );
             }
             Ok(TE_LIGHTNINGBLOOD) => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 let (color, count) = LIGHTNING_BLOOD;
                 self.particles
-                    .run_effect(rand, time, pos, [0.0; AXES], color, count);
+                    .run_effect(rand, time, pos, Vec3::from([0.0; AXES]), color, count);
             }
             Ok(TE_EXPLOSION) => {
                 let before = r.clone();
                 self.temp_entity(kind, r, rand, events)?;
                 let mut again = before;
                 let origin = [again.coord(), again.coord(), again.coord()];
-                self.alloc_explosion(origin);
+                self.alloc_explosion(Vec3::from(origin));
             }
             _ => self.temp_entity(kind, r, rand, events)?,
         }
@@ -1807,7 +1806,7 @@ impl Client {
     }
 
     /// `CL_AllocExplosion`: a free slot, else the one that started first.
-    fn alloc_explosion(&mut self, origin: [f32; 3]) {
+    fn alloc_explosion(&mut self, origin: Vec3) {
         let time = self.time;
         let Some(qw) = self.qw_mut() else {
             return;
@@ -1855,13 +1854,11 @@ impl Client {
         .and_then(|qw| qw.frame(qw.parsecount))
         .and_then(|f| f.playerstate.get(player).copied())
         .unwrap_or_default();
-        let (forward, _, _) = makevectors(state.viewangles);
+        let (forward, _, _) = angle_vectors(state.viewangles);
         let jitter = rand.rand() & FLASH_JITTER;
         let time = self.time;
         let dl = self.alloc_dlight(i);
-        for (o, (s, f)) in dl.origin.iter_mut().zip(state.origin.iter().zip(forward)) {
-            *o = s + FLASH_AHEAD * f;
-        }
+        dl.origin = state.origin.scaled_add(FLASH_AHEAD, forward);
         dl.radius = FLASH_RADIUS + f32::from(i16::try_from(jitter).unwrap_or(0));
         dl.minlight = FLASH_MINLIGHT;
         dl.die = time + FLASH_TIME;
@@ -1939,7 +1936,7 @@ impl Client {
             GameState::QuakeWorld(state) => Some(&**state),
             GameState::Quake | GameState::Hexen2(_) => None,
         }
-        .map_or([0.0; AXES], |qw| qw.simvel);
+        .map_or(Vec3::ZERO, |qw| qw.simvel);
         if self.intermission == 0 {
             self.mvelocity = [simvel; 2];
         }
@@ -1974,7 +1971,7 @@ impl Client {
         ent.colormap = state.colormap;
         ent.skin = state.skin;
         ent.effects = state.effects;
-        ent.msg_origins = [state.origin; 2];
+        ent.msg_origins = [Vec3::from(state.origin.get()); 2];
         ent.msg_angles = [state.angles; 2];
         ent.forcelink = true;
     }
@@ -2043,7 +2040,7 @@ impl Client {
 }
 
 /// A drawn entity with no slot of its own: a nail or an explosion's sprite.
-fn scene_entity(model: usize, origin: [f32; 3], angles: [f32; 3], frame: i32) -> SceneEntity {
+fn scene_entity(model: usize, origin: Vec3, angles: [f32; 3], frame: i32) -> SceneEntity {
     SceneEntity {
         entity: EntitySlot::NONE,
         model: super::ModelIndex::new(model),

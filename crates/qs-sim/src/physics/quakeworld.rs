@@ -13,8 +13,9 @@ use qc_progs::QW_LIMIT_MAX_CLIENTS;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, RunError};
+use qs_units::{Axis, Vec3};
 
-use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
+use super::{MoveType, Solid, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use qs_bytes::crc::crc_block;
 
@@ -281,8 +282,8 @@ impl SimCall<'_, '_, '_> {
                 return Ok(());
             }
             let origin = self.vector(ent, "origin");
-            let moved = subtract(origin, oldorg);
-            if f64::from(length(moved)) > SNAP_LENGTH {
+            let moved = origin - oldorg;
+            if f64::from(moved.length()) > SNAP_LENGTH {
                 self.set_vector(ent, "origin", oldorg);
                 self.push(ent, moved)?;
             }
@@ -294,12 +295,12 @@ impl SimCall<'_, '_, '_> {
     /// was not blocked.
     fn push_move_quakeworld(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
         let velocity = self.vector(pusher, "velocity");
-        if is_zero(velocity) {
+        if velocity.is_zero() {
             let ltime = self.float(pusher, "ltime");
             self.set_float(pusher, "ltime", ltime + movetime);
             return Ok(());
         }
-        let step = velocity.map(|v| v * movetime);
+        let step = velocity * movetime;
         if self.push(pusher, step)? {
             let ltime = self.float(pusher, "ltime");
             self.set_float(pusher, "ltime", ltime + movetime);
@@ -309,13 +310,13 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_Push` (QW-6.4): moves `pusher` by `step` and each entity in its way or riding it,
     /// none by a trace; whether nothing blocked it.
-    fn push(&mut self, pusher: usize, step: [f32; 3]) -> Result<bool, RunError> {
-        let mins = add(self.vector(pusher, "absmin"), step);
-        let maxs = add(self.vector(pusher, "absmax"), step);
+    fn push(&mut self, pusher: usize, step: Vec3) -> Result<bool, RunError> {
+        let mins = self.vector(pusher, "absmin") + step;
+        let maxs = self.vector(pusher, "absmax") + step;
         let pushorig = self.vector(pusher, "origin");
-        self.set_vector(pusher, "origin", add(pushorig, step));
+        self.set_vector(pusher, "origin", pushorig + step);
         self.link(pusher, false)?;
-        let mut moved: Vec<(usize, [f32; 3])> = Vec::new();
+        let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
         while check < self.context.machine_view().edicts().num_edicts() {
             let n = check;
@@ -339,15 +340,15 @@ impl SimCall<'_, '_, '_> {
                 self.flags(n) & FL_ONGROUND != 0 && self.entity(n, "groundentity") == pusher;
             if !riding {
                 let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-                let apart = absmin.iter().zip(maxs).any(|(a, m)| *a >= m)
-                    || absmax.iter().zip(mins).any(|(a, m)| *a <= m);
+                let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
+                    || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
                 if apart || !self.stuck(n)? {
                     continue;
                 }
             }
             let from = self.vector(n, "origin");
             moved.push((n, from));
-            self.set_vector(n, "origin", add(from, step));
+            self.set_vector(n, "origin", from + step);
             if !self.stuck(n)? {
                 // "pushed ok"
                 self.link(n, false)?;
@@ -355,21 +356,21 @@ impl SimCall<'_, '_, '_> {
             }
             // "if it is ok to leave in the old position, do it"
             let origin = self.vector(n, "origin");
-            self.set_vector(n, "origin", subtract(origin, step));
+            self.set_vector(n, "origin", origin - step);
             if !self.stuck(n)? {
                 moved.pop();
                 continue;
             }
             let (mins_n, maxs_n) = (self.vector(n, "mins"), self.vector(n, "maxs"));
             #[expect(clippy::float_cmp, reason = "spec QW-6.4: id tests mins[0] == maxs[0]")]
-            let flat = mins_n[0] == maxs_n[0];
+            let flat = mins_n.x() == maxs_n.x();
             if flat {
                 self.link(n, false)?;
                 continue;
             }
             if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
                 // "corpse"
-                let corpse = [0.0, 0.0, mins_n[2]];
+                let corpse = Vec3::new(0.0, 0.0, mins_n.z());
                 self.set_vector(n, "mins", corpse);
                 self.set_vector(n, "maxs", corpse);
                 self.link(n, false)?;
@@ -397,13 +398,6 @@ impl SimCall<'_, '_, '_> {
     fn stuck(&self, n: usize) -> Result<bool, RunError> {
         test_entity_position(self, n).map_err(|e| self.error(e))
     }
-}
-
-/// `Length`: the float sum of the squares, its square root in double stored to a float
-/// (`QW/client/mathlib.c`).
-fn length([x, y, z]: [f32; 3]) -> f32 {
-    let sum = x * x + y * y + z * z;
-    double_to_float(f64::from(sum).sqrt())
 }
 
 #[cfg(test)]

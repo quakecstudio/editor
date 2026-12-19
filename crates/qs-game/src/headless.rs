@@ -9,6 +9,7 @@
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
 //! first size; with none, the host does not offer it (BRIDGE-2.20).
 
+use qs_units::Vec3;
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::wgpu;
@@ -1022,11 +1023,11 @@ impl Headless {
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
         self.bsp.measure_light_level(&mut self.client, &scene);
         if let Some((origin, yaw)) = eye {
-            scene.view.origin = origin;
+            scene.view.origin = Vec3::from(origin);
             scene.view.angles = [0.0, yaw, 0.0];
         }
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin.get());
         self.client.tint(&mut scene, contents);
         self.play.screen = Look::GlQuake.layer([0; 2], ASPECT);
         // No console or menu is open over a headless frame: the keys are the game's.
@@ -1166,7 +1167,7 @@ impl Headless {
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
         self.bsp.measure_light_level(&mut self.client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin.get());
         self.client.tint(&mut scene, contents);
         if view == ScriptView::Alone {
             scene.view.weapon.model = qs_client::ModelIndex::NONE;
@@ -1256,10 +1257,10 @@ impl Headless {
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         if self.audio.captures() {
             self.audio
-                .update(self.bsp.bsp(), view.origin, view.angles, frametime);
+                .update(self.bsp.bsp(), view.origin.get(), view.angles, frametime);
         }
         self.game.set_eye(Eye {
-            origin: view.origin,
+            origin: view.origin.get(),
             angles: view.angles,
             // The view's width as it is drawn, widened by the look (REND-13.6).
             fov_x: self

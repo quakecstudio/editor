@@ -14,6 +14,7 @@
 use qc_vm::convert::float_to_int;
 pub use qs_bsp::Plane;
 use qs_bsp::{BSP_HEADNODE_SLOTS, BSP_HULL1_MAXS, BSP_HULL1_MINS, Bsp, BspFormat};
+use qs_units::Vec3;
 
 use super::area::{FL_MONSTER, MoveKind};
 use super::{Body, CollisionError, Solid};
@@ -30,9 +31,12 @@ pub const CONTENTS_CURRENT_0: i32 = -9;
 pub const CONTENTS_CURRENT_DOWN: i32 = -14;
 
 /// Hull 1's box, the player's (WORLD-1.2).
-pub const HULL1: ([f32; 3], [f32; 3]) = (BSP_HULL1_MINS, BSP_HULL1_MAXS);
+pub const HULL1: (Vec3, Vec3) = (
+    Vec3::from_array(BSP_HULL1_MINS),
+    Vec3::from_array(BSP_HULL1_MAXS),
+);
 /// Hull 2's box (WORLD-1.2).
-pub const HULL2: ([f32; 3], [f32; 3]) = ([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
+pub const HULL2: (Vec3, Vec3) = (Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0));
 /// `size[0] < 3` picks hull 0 (WORLD-1.4).
 const POINT_SIZE: f32 = 3.0;
 /// `size[0] <= 32` picks hull 1 (WORLD-1.4).
@@ -125,7 +129,7 @@ impl HullSet {
     /// # Errors
     ///
     /// The errors of [`Hull::point_contents`].
-    pub fn point_contents(&self, p: [f32; 3]) -> Result<i32, CollisionError> {
+    pub fn point_contents(&self, p: Vec3) -> Result<i32, CollisionError> {
         let contents = self.hull(0, &[]).point_contents(0, p)?;
         Ok(currents_as_water(contents))
     }
@@ -146,11 +150,11 @@ impl HullSet {
         match (index, self.format.hull_box(index), self.format) {
             (0, _, _) => Hull {
                 last: last_index(self.nodes.len()),
-                ..clip(&self.nodes, [0.0; 3])
+                ..clip(&self.nodes, Vec3::ZERO)
             },
-            (_, Some((mins, _)), _) => clip(&self.clipnodes, mins),
+            (_, Some((mins, _)), _) => clip(&self.clipnodes, Vec3::from(mins)),
             (_, None, BspFormat::Quake) => clip(&self.clipnodes, HULL2.0),
-            (_, None, BspFormat::Hexen2) => clip(&[], [0.0; 3]),
+            (_, None, BspFormat::Hexen2) => clip(&[], Vec3::ZERO),
         }
     }
 }
@@ -180,9 +184,9 @@ pub struct BrushModel {
     /// Its head node in each hull: Quake's 0 to 2 and Hexen II's 0 to 7.
     pub heads: [i32; BSP_HEADNODE_SLOTS],
     /// Its bounds.
-    pub mins: [f32; 3],
+    pub mins: Vec3,
     /// Its bounds.
-    pub maxs: [f32; 3],
+    pub maxs: Vec3,
 }
 
 /// A hull: a tree of clipnodes over planes, the indices a walk may visit, and the box it was
@@ -196,7 +200,7 @@ pub struct Hull<'a> {
     /// `lastclipnode`.
     pub last: i32,
     /// `clip_mins`.
-    pub clip_mins: [f32; 3],
+    pub clip_mins: Vec3,
     /// The game, which says how a point is placed against a plane.
     format: BspFormat,
 }
@@ -215,10 +219,10 @@ impl<'a> Hull<'a> {
 
     /// How far `p` is in front of `plane`: id's `DotProduct (plane->normal, p) - plane->dist`
     /// in floats (WORLD-2.1), Hexen II's dot product in doubles (H2-11.3).
-    pub(crate) fn distance(&self, plane: &Plane, p: [f32; 3]) -> f32 {
+    pub(crate) fn distance(&self, plane: &Plane, p: Vec3) -> f32 {
         match self.format {
-            BspFormat::Quake => plane.distance(p),
-            BspFormat::Hexen2 => plane.distance_double(p),
+            BspFormat::Quake => plane.distance(p.get()),
+            BspFormat::Hexen2 => plane.distance_double(p.get()),
         }
     }
 
@@ -249,7 +253,7 @@ impl<'a> Hull<'a> {
     ///
     /// [`CollisionError::BadNode`] at a clipnode outside the hull, and when the walk visits
     /// more clipnodes than the hull has, which only a cycle can do.
-    pub fn point_contents(&self, num: i32, p: [f32; 3]) -> Result<i32, CollisionError> {
+    pub fn point_contents(&self, num: i32, p: Vec3) -> Result<i32, CollisionError> {
         let mut num = num;
         let mut budget = self.nodes.len();
         while num >= 0 {
@@ -281,7 +285,7 @@ impl<'a> Hull<'a> {
             nodes,
             first: 0,
             last,
-            clip_mins: [0.0; 3],
+            clip_mins: Vec3::ZERO,
             format: BspFormat::Quake,
         }
     }
@@ -298,8 +302,8 @@ pub struct BoxHull {
 impl BoxHull {
     /// The box of `mins` to `maxs`.
     #[must_use]
-    pub fn new(mins: [f32; 3], maxs: [f32; 3]) -> Self {
-        let dists = [maxs[0], mins[0], maxs[1], mins[1], maxs[2], mins[2]];
+    pub fn new(mins: Vec3, maxs: Vec3) -> Self {
+        let dists = [maxs.x(), mins.x(), maxs.y(), mins.y(), maxs.z(), mins.z()];
         let mut planes = [Plane {
             normal: [0.0; 3],
             dist: 0.0,
@@ -406,7 +410,7 @@ impl Mover {
     ///
     /// [`CollisionError::NoSuchHull`] for a `hull` past the eight, which C reads outside
     /// `hulls`.
-    fn hexen2_hull(&self, size: [f32; 3]) -> Result<usize, CollisionError> {
+    fn hexen2_hull(&self, size: Vec3) -> Result<usize, CollisionError> {
         if self.hull != 0.0 {
             let index = float_to_int(self.hull - 1.0);
             return usize::try_from(index)
@@ -414,7 +418,7 @@ impl Mover {
                 .filter(|&index| index < BSP_HEADNODE_SLOTS)
                 .ok_or(CollisionError::NoSuchHull(index));
         }
-        let [width, _, height] = size;
+        let (width, height) = (size.x(), size.z());
         Ok(if width < POINT_SIZE {
             0
         } else if width <= PENTACLE_SIZE && self.world_spawnflags & WORLD_PENTACLES != 0 {
@@ -442,22 +446,21 @@ pub fn hull_for_entity<'a>(
     ent: &Body,
     model: Option<&BrushModel>,
     sets: &'a [HullSet],
-    (mins, maxs): ([f32; 3], [f32; 3]),
+    (mins, maxs): (Vec3, Vec3),
     mover: &Mover,
-) -> Result<(EntityHull<'a>, [f32; 3]), CollisionError> {
+) -> Result<(EntityHull<'a>, Vec3), CollisionError> {
     if ent.solid == Solid::Bsp {
         if !ent.pusher {
             return Err(CollisionError::SolidBspWithoutPush);
         }
         let model = model.ok_or(CollisionError::PushWithoutBsp)?;
         let set = sets.get(model.set).ok_or(CollisionError::PushWithoutBsp)?;
-        let size = sub(maxs, mins);
+        let size = maxs - mins;
         let index = match set.format {
             BspFormat::Quake => {
-                let [width, ..] = size;
-                if width < POINT_SIZE {
+                if size.x() < POINT_SIZE {
                     0
-                } else if width <= PLAYER_SIZE {
+                } else if size.x() <= PLAYER_SIZE {
                     1
                 } else {
                     2
@@ -466,28 +469,17 @@ pub fn hull_for_entity<'a>(
             BspFormat::Hexen2 => mover.hexen2_hull(size)?,
         };
         let hull = set.hull(index, &model.heads);
-        let mut offset = sub(hull.clip_mins, mins);
+        let mut offset = hull.clip_mins - mins;
         // H2-11.2: a monster's box is not moved across. C clears x and y only when one is not
         // 0, which leaves the same offset as clearing them always.
         match set.format {
             BspFormat::Hexen2 if mover.flags & FL_MONSTER != 0 => {
-                let [_, _, z] = offset;
-                offset = [0.0, 0.0, z];
+                offset = Vec3::new(0.0, 0.0, offset.z());
             }
             BspFormat::Hexen2 | BspFormat::Quake => {}
         }
-        return Ok((EntityHull::Brush(hull), add(offset, ent.origin)));
+        return Ok((EntityHull::Brush(hull), offset + ent.origin));
     }
-    let hull = BoxHull::new(sub(ent.mins, maxs), sub(ent.maxs, mins));
+    let hull = BoxHull::new(ent.mins - maxs, ent.maxs - mins);
     Ok((EntityHull::Box(hull), ent.origin))
-}
-
-/// `VectorSubtract`.
-pub(crate) fn sub([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a - x, b - y, c - z]
-}
-
-/// `VectorAdd`.
-pub(crate) fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + x, b + y, c + z]
 }

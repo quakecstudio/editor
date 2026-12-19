@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Units as types: an angle in [`Degrees`] and a length of time in [`Seconds`]. Each is written
-//! to JSON as the bare number, so a command's parameters and results keep their shape.
+//! Units as types: an angle in [`Degrees`], a length of time in [`Seconds`] and a vector of three
+//! floats, [`Vec3`]. Each is written to JSON as the bare number or array, so a command's
+//! parameters and results keep their shape.
+
+mod vec3;
+
+pub use vec3::{Axis, Vec3};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

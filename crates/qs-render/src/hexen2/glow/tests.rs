@@ -10,6 +10,7 @@
 )]
 
 use qs_client::normalize_fast;
+use qs_units::{Axis, Vec3};
 
 use super::{Glow, GlowAt, GlowKind, GlowSetting, GlowVertex, Glows};
 use crate::hexen2::Rotates;
@@ -88,10 +89,13 @@ fn a_glow_is_a_fan_toward_the_eye() {
     let origin = [512.0, 0.0, 0.0];
     let out = drawn(glow, at(origin), ALL, &[]);
     assert_eq!(out.len(), 16 * 3);
-    let (toward, distance) = normalize_fast(origin);
+    let (toward, distance) = normalize_fast(Vec3::from(origin));
     let intensity = (1.0 - (1024.0 - distance) / 1024.0) * 256.0 / 255.0;
     let centre = out[0];
-    assert_eq!(centre.position, [origin[0] - toward[0] * 20.0, 0.0, 0.0]);
+    assert_eq!(
+        centre.position,
+        [origin[0] - toward[Axis::X] * 20.0, 0.0, 0.0]
+    );
     assert_eq!(
         centre.color,
         [intensity, 0.25 * intensity, 0.25 * intensity]
@@ -138,7 +142,7 @@ fn a_glow_is_drawn_by_its_setting_and_distance() {
     assert!(drawn(missile, at([15.0, 0.0, 0.0]), ALL, &[]).is_empty());
     assert!(!drawn(missile, at([30.0, 0.0, 0.0]), ALL, &[]).is_empty());
     // The distance is Q_sqrt's estimate, which at 20 is past the radius.
-    let (_, estimate) = normalize_fast([20.0, 0.0, 0.0]);
+    let (_, estimate) = normalize_fast(Vec3::new(20.0, 0.0, 0.0));
     assert!(estimate > 20.0);
     assert!(!drawn(missile, at([20.0, 0.0, 0.0]), ALL, &[]).is_empty());
     let dark: &[u8] = b"a";

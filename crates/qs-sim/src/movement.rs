@@ -14,8 +14,9 @@ use qc_builtins::math::anglemod;
 use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, RunError};
+use qs_units::{Axis, Vec3};
 
-use crate::ZERO;
+use crate::POINT;
 use crate::builtins::{FL_ONGROUND, PARM0, PARM1, PARM2, PARM3, SimCall, Vm};
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, MoveKind, Trace};
 use crate::motion::STEP_HEIGHT;
@@ -102,9 +103,9 @@ impl StepCall {
 
 impl SimCall<'_, '_, '_> {
     /// A point trace for `SV_CheckBottom`, with Hexen II's `hull` 0 (H2-14.1).
-    fn point(&mut self, (from, to): ([f32; 3], [f32; 3]), ent: usize) -> Result<Trace, RunError> {
+    fn point(&mut self, (from, to): (Vec3, Vec3), ent: usize) -> Result<Trace, RunError> {
         self.hull_cleared(ent, |call| {
-            call.trace((from, ZERO, ZERO, to), MoveKind::NoMonsters, ent)
+            call.trace((from, POINT, POINT, to), MoveKind::NoMonsters, ent)
         })
     }
 
@@ -112,7 +113,7 @@ impl SimCall<'_, '_, '_> {
     /// `set_move_trace` (H2-14.3).
     fn step_trace(
         &mut self,
-        line: ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+        line: (Vec3, Vec3, Vec3, Vec3),
         ent: usize,
         globals: TraceGlobals,
     ) -> Result<Trace, RunError> {
@@ -124,7 +125,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// Moves edict `ent` to `origin`, relinking it when `relink` says to.
-    fn step_to(&mut self, ent: usize, origin: [f32; 3], relink: Relink) -> Result<(), RunError> {
+    fn step_to(&mut self, ent: usize, origin: Vec3, relink: Relink) -> Result<(), RunError> {
         self.set_vector(ent, "origin", origin);
         if relink == Relink::Link {
             self.link(ent, true)?;
@@ -135,18 +136,18 @@ impl SimCall<'_, '_, '_> {
     /// `SV_CheckBottom` (MOVE-1).
     pub(crate) fn bottom(&mut self, ent: usize) -> Result<bool, RunError> {
         let origin = self.vector(ent, "origin");
-        let mins = add(origin, self.vector(ent, "mins"));
-        let maxs = add(origin, self.vector(ent, "maxs"));
+        let mins = origin + self.vector(ent, "mins");
+        let maxs = origin + self.vector(ent, "maxs");
         let corners = [
-            (mins[0], mins[1]),
-            (mins[0], maxs[1]),
-            (maxs[0], mins[1]),
-            (maxs[0], maxs[1]),
+            (mins.x(), mins.y()),
+            (mins.x(), maxs.y()),
+            (maxs.x(), mins.y()),
+            (maxs.x(), maxs.y()),
         ];
         // MOVE-1.1
         let mut all_solid = true;
         for (x, y) in corners {
-            let contents = self.point_contents([x, y, mins[2] - 1.0])?;
+            let contents = self.point_contents(Vec3::new(x, y, mins.z() - 1.0))?;
             if contents != CONTENTS_SOLID {
                 all_solid = false;
                 break;
@@ -156,21 +157,19 @@ impl SimCall<'_, '_, '_> {
             return Ok(true);
         }
         // MOVE-1.2
-        let middle = [(mins[0] + maxs[0]) * 0.5, (mins[1] + maxs[1]) * 0.5];
-        let top = mins[2];
+        let middle = [(mins.x() + maxs.x()) * 0.5, (mins.y() + maxs.y()) * 0.5];
+        let top = mins.z();
         let floor = top - 2.0 * STEP_HEIGHT;
-        let centre = self.point(
-            ([middle[0], middle[1], top], [middle[0], middle[1], floor]),
-            ent,
-        )?;
+        let [mx, my] = middle;
+        let centre = self.point((Vec3::new(mx, my, top), Vec3::new(mx, my, floor)), ent)?;
         if is_whole(centre.fraction) {
             return Ok(false);
         }
-        let mid = centre.endpos[2];
+        let mid = centre.endpos.z();
         // MOVE-1.3
         for (x, y) in corners {
-            let trace = self.point(([x, y, top], [x, y, floor]), ent)?;
-            if is_whole(trace.fraction) || mid - trace.endpos[2] > STEP_HEIGHT {
+            let trace = self.point((Vec3::new(x, y, top), Vec3::new(x, y, floor)), ent)?;
+            if is_whole(trace.fraction) || mid - trace.endpos.z() > STEP_HEIGHT {
                 return Ok(false);
             }
         }
@@ -178,7 +177,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_movestep` (MOVE-2, H2-14.2).
-    fn movestep(&mut self, ent: usize, step: [f32; 3], call: StepCall) -> Result<bool, RunError> {
+    fn movestep(&mut self, ent: usize, step: Vec3, call: StepCall) -> Result<bool, RunError> {
         let oldorg = self.vector(ent, "origin");
         let mins = self.vector(ent, "mins");
         let maxs = self.vector(ent, "maxs");
@@ -198,16 +197,16 @@ impl SimCall<'_, '_, '_> {
             }
         }
         // MOVE-2.2: push down from a step height above the wished position.
-        let mut neworg = add(oldorg, step);
-        neworg[2] += STEP_HEIGHT;
+        let mut neworg = oldorg + step;
+        neworg[Axis::Z] += STEP_HEIGHT;
         let mut end = neworg;
-        end[2] -= STEP_HEIGHT * 2.0;
+        end[Axis::Z] -= STEP_HEIGHT * 2.0;
         let mut trace = self.step_trace((neworg, mins, maxs, end), ent, call.trace)?;
         if trace.allsolid {
             return Ok(false);
         }
         if trace.startsolid {
-            neworg[2] -= STEP_HEIGHT;
+            neworg[Axis::Z] -= STEP_HEIGHT;
             trace = self.step_trace((neworg, mins, maxs, end), ent, call.trace)?;
             if trace.allsolid || trace.startsolid {
                 return Ok(false);
@@ -217,7 +216,7 @@ impl SimCall<'_, '_, '_> {
         if is_whole(trace.fraction) {
             if flags & FL_PARTIALGROUND != 0 {
                 // "if monster had the ground pulled out, go ahead and fall"
-                self.step_to(ent, add(oldorg, step), call.relink)?;
+                self.step_to(ent, oldorg + step, call.relink)?;
                 let flags = self.flags(ent) & !FL_ONGROUND;
                 self.set_flags(ent, flags);
                 return Ok(true);
@@ -250,21 +249,21 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// Quake's step of a flying or swimming monster (MOVE-2.1).
-    fn fly_step(&mut self, ent: usize, step: [f32; 3], relink: Relink) -> Result<bool, RunError> {
+    fn fly_step(&mut self, ent: usize, step: Vec3, relink: Relink) -> Result<bool, RunError> {
         let mins = self.vector(ent, "mins");
         let maxs = self.vector(ent, "maxs");
         let flags = self.flags(ent);
         let enemy = self.entity(ent, "enemy");
         for attempt in 0..2 {
             let origin = self.vector(ent, "origin");
-            let mut neworg = add(origin, step);
+            let mut neworg = origin + step;
             if attempt == 0 && enemy != 0 {
-                let dz = origin[2] - self.vector(enemy, "origin")[2];
+                let dz = origin.z() - self.vector(enemy, "origin").z();
                 if dz > FLY_HIGH {
-                    neworg[2] -= FLY_ADJUST;
+                    neworg[Axis::Z] -= FLY_ADJUST;
                 }
                 if dz < FLY_LOW {
-                    neworg[2] += FLY_ADJUST;
+                    neworg[Axis::Z] += FLY_ADJUST;
                 }
             }
             let trace = self.trace((origin, mins, maxs, neworg), MoveKind::Normal, ent)?;
@@ -289,7 +288,7 @@ impl SimCall<'_, '_, '_> {
     fn hexen2_fly_step(
         &mut self,
         ent: usize,
-        step: [f32; 3],
+        step: Vec3,
         call: StepCall,
     ) -> Result<bool, RunError> {
         let mins = self.vector(ent, "mins");
@@ -302,18 +301,18 @@ impl SimCall<'_, '_, '_> {
         };
         for attempt in 0..2 {
             let origin = self.vector(ent, "origin");
-            let mut neworg = add(origin, step);
+            let mut neworg = origin + step;
             if attempt == 0 && enemy != 0 {
-                let dz = origin[2] - self.vector(enemy, "origin")[2];
+                let dz = origin.z() - self.vector(enemy, "origin").z();
                 if dz > FLY_HIGH {
-                    neworg[2] -= FLY_ADJUST;
+                    neworg[Axis::Z] -= FLY_ADJUST;
                 } else if dz < FLY_LOW {
-                    neworg[2] += FLY_ADJUST;
+                    neworg[Axis::Z] += FLY_ADJUST;
                 }
             }
             let trace = if flags & FL_SWIM != 0 && self.point_contents(neworg)? == CONTENTS_EMPTY {
                 // "Would end up out of water, don't do z move"
-                neworg[2] = origin[2];
+                neworg[Axis::Z] = origin.z();
                 let trace = self.step_trace((origin, mins, maxs, neworg), ent, call.trace)?;
                 if !is_whole(trace.fraction) || self.point_contents(trace.endpos)? == CONTENTS_EMPTY
                 {
@@ -354,7 +353,7 @@ impl SimCall<'_, '_, '_> {
             Game::Hexen2 | Game::Quake | Game::QuakeWorld => StepCall::quake(Relink::Hold),
         };
         if self.movestep(ent, step, call)? {
-            let delta = self.vector(ent, "angles")[1] - self.float(ent, "ideal_yaw");
+            let delta = self.angles(ent, "angles")[1] - self.float(ent, "ideal_yaw");
             if delta > TURN_TOLERANCE.0 && delta < TURN_TOLERANCE.1 {
                 // "not turned far enough, so don't take the step"
                 self.set_vector(ent, "origin", oldorigin);
@@ -375,9 +374,8 @@ impl SimCall<'_, '_, '_> {
         let ideal = self.float(actor, "ideal_yaw");
         let olddir = anglemod(int_to_float(float_to_int(ideal / 45.0).wrapping_mul(45)));
         let turnaround = anglemod(olddir - 180.0);
-        let [ex, ey, _] = self.vector(enemy, "origin");
-        let [ax, ay, _] = self.vector(actor, "origin");
-        let (deltax, deltay) = (ex - ax, ey - ay);
+        let (enemy_at, actor_at) = (self.vector(enemy, "origin"), self.vector(actor, "origin"));
+        let (deltax, deltay) = (enemy_at.x() - actor_at.x(), enemy_at.y() - actor_at.y());
         // MOVE-4.1: `None` is id's DI_NODIR.
         let mut d1 = if deltax > CHASE_SLACK {
             Some(0.0)
@@ -449,10 +447,9 @@ impl SimCall<'_, '_, '_> {
     fn close_enough(&self, ent: usize, goal: usize, dist: f32) -> bool {
         let (gmin, gmax) = (self.vector(goal, "absmin"), self.vector(goal, "absmax"));
         let (emin, emax) = (self.vector(ent, "absmin"), self.vector(ent, "absmax"));
-        gmin.iter()
-            .zip(gmax)
-            .zip(emin.iter().zip(emax))
-            .all(|((&gn, gx), (&en, ex))| gn <= ex + dist && gx >= en - dist)
+        Axis::ALL
+            .iter()
+            .all(|&axis| gmin[axis] <= emax[axis] + dist && gmax[axis] >= emin[axis] - dist)
     }
 
     /// `SV_MoveToGoal`, builtin `movetogoal` (MOVE-5, H2-14.5).
@@ -465,7 +462,7 @@ impl SimCall<'_, '_, '_> {
             Game::Quake | Game::QuakeWorld => false,
         };
         if hexen2 {
-            self.set_global_vector("trace_plane_normal", ZERO);
+            self.set_global_vector("trace_plane_normal", Vec3::ZERO);
         }
         if self.flags(ent) & (FL_ONGROUND | FL_FLY | FL_SWIM) == 0 {
             return self.set_return(0.0);
@@ -520,7 +517,7 @@ impl SimCall<'_, '_, '_> {
     /// stepped by the vector, not relinked, with no bend toward the enemy; the int 1 or 0.
     pub(crate) fn hexen2_movestep(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
-        let step = [PARM0, PARM1, PARM2].map(|parm| self.context.parm_float(parm));
+        let step = Vec3::from([PARM0, PARM1, PARM2].map(|parm| self.context.parm_float(parm)));
         let call = StepCall {
             relink: Relink::Hold,
             enemy: Enemy::Ignore,
@@ -536,16 +533,16 @@ impl SimCall<'_, '_, '_> {
 
 /// `(cos(y)*dist, sin(y)*dist, 0)` with `y = yaw*M_PI*2 / 360` in `double` stored in `float`
 /// (MOVE-3.1).
-fn step(yaw: f32, dist: f32) -> [f32; 3] {
+fn step(yaw: f32, dist: f32) -> Vec3 {
     let y = f64::from(double_to_float(
         f64::from(yaw) * core::f64::consts::PI * 2.0 / 360.0,
     ));
     let d = f64::from(dist);
-    [
+    Vec3::new(
         double_to_float(y.cos() * d),
         double_to_float(y.sin() * d),
         0.0,
-    ]
+    )
 }
 
 /// `fraction == 1`.
@@ -555,8 +552,4 @@ fn step(yaw: f32, dist: f32) -> [f32; 3] {
 )]
 fn is_whole(fraction: f32) -> bool {
     fraction == 1.0
-}
-
-fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + x, b + y, c + z]
 }

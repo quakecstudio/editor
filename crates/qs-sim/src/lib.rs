@@ -31,15 +31,15 @@ mod settings;
 pub mod spawn;
 mod world;
 
+use qs_units::Vec3;
+
 /// A point's extent: a trace with no mins or maxs (WORLD-4).
-const POINT: [f32; 3] = [0.0; 3];
-/// A vector of zeros: no velocity, or a vector not found.
-const ZERO: [f32; 3] = [0.0; 3];
+const POINT: Vec3 = Vec3::ZERO;
 /// Half: an edict's centre is its origin plus half its mins and maxs (BUILTIN-12.3, WORLD-8.8).
 const HALF: f32 = 0.5;
 
 pub use builtins::{ModelFiles, SimBuiltins};
-pub use client::UserCmd;
+pub use client::{UserCmd, angle_vectors};
 pub use clients::connection::NetAdr;
 pub use clients::{
     ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,

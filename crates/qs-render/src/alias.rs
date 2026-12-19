@@ -21,6 +21,7 @@ use qs_client::{
     DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource, q_sqrt,
 };
 use qs_mdl::mdl::{IdLimits, MDL_EF_ROTATE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
+use qs_units::Axis;
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::gpu::EntityPass;
@@ -202,9 +203,9 @@ impl AliasLight {
         }
         for dlight in lights.iter().filter(|dlight| dlight.radius != 0.0) {
             let [dx, dy, dz] = [
-                origin[0] - dlight.origin[0],
-                origin[1] - dlight.origin[1],
-                origin[2] - dlight.origin[2],
+                origin[0] - dlight.origin[Axis::X],
+                origin[1] - dlight.origin[Axis::Y],
+                origin[2] - dlight.origin[Axis::Z],
             ];
             let add = dlight.radius - q_sqrt(dx * dx + dy * dy + dz * dz);
             if add > 0.0 {
@@ -698,9 +699,9 @@ impl Shading {
         let sum = |[r, g, b]: [f32; AXES]| r + g + b;
         for dlight in lights {
             let [dx, dy, dz] = [
-                origin[0] - dlight.origin[0],
-                origin[1] - dlight.origin[1],
-                origin[2] - dlight.origin[2],
+                origin[0] - dlight.origin[Axis::X],
+                origin[1] - dlight.origin[Axis::Y],
+                origin[2] - dlight.origin[Axis::Z],
             ];
             let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
             if add > 0.0 {
@@ -770,9 +771,9 @@ pub(crate) fn entity_light(
     }
     for dlight in lights {
         let [dx, dy, dz] = [
-            origin[0] - dlight.origin[0],
-            origin[1] - dlight.origin[1],
-            origin[2] - dlight.origin[2],
+            origin[0] - dlight.origin[Axis::X],
+            origin[1] - dlight.origin[Axis::Y],
+            origin[2] - dlight.origin[Axis::Z],
         ];
         let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
         if add > 0.0 {

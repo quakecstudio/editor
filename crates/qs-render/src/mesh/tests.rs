@@ -18,6 +18,7 @@ use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_HEADNODE_SLOTS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
 };
+use qs_units::Vec3;
 
 use qs_client::{DynamicLight, LightKind};
 
@@ -1393,7 +1394,7 @@ fn a_texture_may_carry_its_own_palette() {
 
 fn light(origin: [f32; 3], radius: f32, minlight: f32) -> DynamicLight {
     DynamicLight {
-        origin,
+        origin: Vec3::from(origin),
         radius,
         minlight,
         ..DynamicLight::default()
@@ -1659,14 +1660,22 @@ fn light_point_ignores_the_dynamic_lights() {
     let lighting = samples(&[50]);
     let bsp = bsp(&MapSpec::default(), &lighting);
     let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
-    let before = qs_client::light_point(&bsp, &|_| qs_client::UNSET_STYLE_SCALE, [8.0, 8.0, 10.0]);
+    let before = qs_client::light_point(
+        &bsp,
+        &|_| qs_client::UNSET_STYLE_SCALE,
+        Vec3::new(8.0, 8.0, 10.0),
+    );
     assert!(
         !mesh
             .relight_with(&LightStyles::unset(), &[light([0.0, 0.0, 3.0], 5.0, 0.0)])
             .is_empty()
     );
     assert_eq!(texel(&mesh, 0, 0)[0], 104);
-    let after = qs_client::light_point(&bsp, &|_| qs_client::UNSET_STYLE_SCALE, [8.0, 8.0, 10.0]);
+    let after = qs_client::light_point(
+        &bsp,
+        &|_| qs_client::UNSET_STYLE_SCALE,
+        Vec3::new(8.0, 8.0, 10.0),
+    );
     assert_eq!((before, after), (50, 50));
 }
 

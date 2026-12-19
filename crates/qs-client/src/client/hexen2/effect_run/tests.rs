@@ -11,6 +11,7 @@
 
 use qs_sim::protocol::hexen2::{SVC_END_EFFECT, SVC_START_EFFECT};
 use qs_sim::{Message, Overflow};
+use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::super::Hexen2;
@@ -217,12 +218,12 @@ fn hexen2_smoke_drifts_and_animates() {
         panic!("not a smoke");
     };
     let ent = *h2(&c).effect_entity(entity).unwrap();
-    assert_eq!(ent.origin, [1.0, 2.0, 3.0]);
+    assert_eq!(ent.origin, Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(ent.drawflags, TRANSLUCENT);
     assert_eq!(ent.numframes, 3);
     tick(&mut c, 0.125, 0.125, |_| {});
     let ent = *h2(&c).effect_entity(entity).unwrap();
-    assert_eq!(ent.origin, [5.0, 2.0, 3.0]);
+    assert_eq!(ent.origin, Vec3::new(5.0, 2.0, 3.0));
     assert_eq!(ent.frame, 0);
     assert_eq!(drawn(&c, "models/whtsmk1.spr"), 1);
     tick(&mut c, 0.125, 0.25, |_| {});
@@ -261,7 +262,7 @@ fn hexen2_effects_wait_for_time() {
     };
     assert_eq!(
         h2(&c).effect_entity(entity).unwrap().origin,
-        [1.0, 2.0, 3.0]
+        Vec3::new(1.0, 2.0, 3.0)
     );
     assert_eq!(drawn(&c, "models/whtsmk1.spr"), 0);
 }
@@ -368,14 +369,14 @@ fn hexen2_teleporter_puffs_spread() {
     else {
         panic!("not puffs");
     };
-    assert_eq!(velocity[0], [10.0, 0.0, 0.0]);
+    assert_eq!(velocity[0], Vec3::new(10.0, 0.0, 0.0));
     let (sin, cos) = sin_cos(FRAC_PI_4);
-    assert_eq!(velocity[1], [10.0 * cos, 10.0 * sin, 0.0]);
-    assert_eq!(velocity[2][1], 10.0);
+    assert_eq!(velocity[1], Vec3::new(10.0 * cos, 10.0 * sin, 0.0));
+    assert_eq!(velocity[2][Axis::Y], 10.0);
     tick(&mut c, 0.0625, 0.0625, |_| {});
     let ent = *h2(&c).effect_entity(entities[2]).unwrap();
     assert_eq!(ent.frame, 1);
-    assert_eq!(ent.origin[1], (0.0625 / 0.05_f32) * 10.0);
+    assert_eq!(ent.origin[Axis::Y], (0.0625 / 0.05_f32) * 10.0);
     assert_eq!(drawn(&c, "models/telesmk2.spr"), 8);
 }
 
@@ -400,7 +401,7 @@ fn hexen2_chunks_fly_fall_and_shrink() {
         panic!("not chunks");
     };
     assert_eq!(run.count, 16);
-    assert_eq!(run.velocity[0], [10.0, -70.0, -70.0]);
+    assert_eq!(run.velocity[0], Vec3::new(10.0, -70.0, -70.0));
     assert_eq!(run.avel[2], [-425.0; 3]);
     let ent = *h2(&c).effect_entity(run.entities[0]).unwrap();
     // 30 + 100 * (40 / 40.0)
@@ -421,14 +422,14 @@ fn hexen2_chunks_fly_fall_and_shrink() {
         tick(&mut c, 1.0, time, |_| {});
         let ent = *h2(&c).effect_entity(webs.entities[0]).unwrap();
         // No world: every point is solid, so the chunk never moves.
-        assert_eq!(ent.origin, [0.0; 3]);
+        assert_eq!(ent.origin, Vec3::ZERO);
         scales.push(ent.scale);
     }
     assert_eq!(scales, [32, 22, 15, 10]);
     let EffectRun::Chunk(after) = h2(&c).effect(1).unwrap().run else {
         panic!("not chunks");
     };
-    assert_eq!(after.velocity[0], [0.0, 0.0, -500.0]);
+    assert_eq!(after.velocity[0], Vec3::new(0.0, 0.0, -500.0));
     tick(&mut c, 1.0, time + 1.0, |_| {});
     assert_eq!(h2(&c).effect(1).unwrap().kind, 0);
     assert_eq!(used(&c), 0);
@@ -585,7 +586,7 @@ fn hexen2_bone_shard_flies() {
         panic!("not a missile");
     };
     let ent = *h2(&c).effect_entity(entity).unwrap();
-    assert_eq!(ent.origin, [25.0, 0.0, 0.0]);
+    assert_eq!(ent.origin, Vec3::new(25.0, 0.0, 0.0));
     assert_eq!(ent.angles, [0.0, 90.0, 0.0]);
     assert_eq!(c.model_names[ent.model.get()], "models/boneshot.mdl");
 }

@@ -27,6 +27,7 @@ use qs_bsp::{
     Texinfo,
 };
 use qs_client::{DynamicLight, LightKind};
+use qs_units::Axis;
 use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
 use crate::alias::rotate_for_entity;
@@ -1583,7 +1584,7 @@ impl Tree {
             return;
         };
         let (normal, dist) = node.plane;
-        let dist = vector::dot(light.origin, normal) - dist;
+        let dist = vector::dot(light.origin.get(), normal) - dist;
         let [front, back] = node.children;
         if dist > light.radius {
             self.mark(light, bit, front, (faces, marks), depth);
@@ -1814,11 +1815,11 @@ impl PlacedLight {
     /// clamped to the face's extents in texture space, within the radius of the light.
     fn reaches(&self, light: &DynamicLight) -> bool {
         let (normal, plane_dist) = self.plane;
-        let dist = vector::dot(light.origin, normal) - plane_dist;
+        let dist = vector::dot(light.origin.get(), normal) - plane_dist;
         let impact = [
-            light.origin[0] - normal[0] * dist,
-            light.origin[1] - normal[1] * dist,
-            light.origin[2] - normal[2] * dist,
+            light.origin[Axis::X] - normal[0] * dist,
+            light.origin[Axis::Y] - normal[1] * dist,
+            light.origin[Axis::Z] - normal[2] * dist,
         ];
         // "s = l+0.5;if (s < 0) s = 0;else if (s > surf->extents[0]) s = surf->extents[0];
         // s = l - s;": each float assigned to the int `s`, toward zero.
@@ -1842,16 +1843,16 @@ impl PlacedLight {
     /// `R_AddDynamicLights` for one light (REND-7.2).
     fn add_dynamic_light(&self, light: &DynamicLight, sums: &mut [[u32; 3]]) {
         let (normal, plane_dist) = self.plane;
-        let dist = vector::dot(light.origin, normal) - plane_dist;
+        let dist = vector::dot(light.origin.get(), normal) - plane_dist;
         let rad = light.radius - dist.abs();
         if rad < light.minlight {
             return;
         }
         let minlight = rad - light.minlight;
         let impact = [
-            light.origin[0] - normal[0] * dist,
-            light.origin[1] - normal[1] * dist,
-            light.origin[2] - normal[2] * dist,
+            light.origin[Axis::X] - normal[0] * dist,
+            light.origin[Axis::Y] - normal[1] * dist,
+            light.origin[Axis::Z] - normal[2] * dist,
         ];
         let [[sx, sy, sz, s_offset], [tx, ty, tz, t_offset]] = self.vecs;
         let local = [

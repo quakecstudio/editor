@@ -8,6 +8,7 @@
 //! exports (MAP-9), and its WADs from the project, the map's folder or the game, as the
 //! texture browser finds them. The last report is kept with the map, for the map view.
 
+use qs_units::Vec3;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -488,7 +489,7 @@ impl PlayFromHereParams {
         let hulls = HullSet::new(bsp);
         let hull = hulls.hull(PLAYER_HULL, &heads);
         let fits = |p: [f32; 3]| {
-            hull.point_contents(hull.first, p)
+            hull.point_contents(hull.first, Vec3::from(p))
                 .is_ok_and(|contents| contents != CONTENTS_SOLID)
         };
         (0..=PLAYER_ROOM_SEARCH)
@@ -548,7 +549,7 @@ impl PlaceLight {
                 qs_client::UNSET_STYLE_SCALE
             }
         };
-        qs_client::light_point(bsp, &scale, origin)
+        qs_client::light_point(bsp, &scale, Vec3::from(origin))
     }
 
     /// The light styles of `lump`'s lights that start off: each light with a switchable

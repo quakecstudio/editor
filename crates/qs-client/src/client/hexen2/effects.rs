@@ -12,6 +12,7 @@
 use qc_builtins::hexen2_effects::{EffectParams, EffectShape};
 use qc_vm::convert::double_to_float;
 use qs_sim::protocol::hexen2::PROTOCOL_RAVEN_111;
+use qs_units::Vec3;
 
 use super::super::{
     Client, EXPLOSION_SOUND, Event, GUNSHOT_EFFECT, KNIGHTSPIKE_EFFECT, ModelIndex, ParseError,
@@ -139,10 +140,10 @@ pub struct Stream {
     /// The colour beam's skin.
     pub skin: i32,
     /// Where it starts and ends.
-    pub source: [f32; AXES],
-    pub dest: [f32; AXES],
+    pub source: Vec3,
+    pub dest: Vec3,
     /// An attached stream's source less its entity's origin.
-    pub offset: [f32; AXES],
+    pub offset: Vec3,
     /// `models`: the beam's, the sunstaff's second beam, and the sunstaff's two ends; `NONE`
     /// for one the kind has not.
     pub models: [ModelIndex; STREAM_MODELS],
@@ -214,7 +215,7 @@ impl Reader<'_> {
     /// What `CL_ParseEffect` reads for `shape`, as `SV_SendEffect` writes it (H2-7.3, H2-18.10).
     pub(super) fn effect_params(&mut self, shape: EffectShape, protocol: i32) -> EffectParams {
         let r = self;
-        let coords = |r: &mut Reader<'_>| [r.coord(), r.coord(), r.coord()];
+        let coords = |r: &mut Reader<'_>| r.coords().get();
         let floats = |r: &mut Reader<'_>| [r.float(), r.float(), r.float()];
         match shape {
             EffectShape::Rain => EffectParams::Rain {
@@ -300,30 +301,31 @@ impl Client {
         let time = self.time;
         match kind {
             TE_WIZSPIKE | TE_KNIGHTSPIKE | TE_SPIKE | TE_SUPERSPIKE | TE_GUNSHOT => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 let (_, count) = match kind {
                     TE_WIZSPIKE => WIZSPIKE_EFFECT,
                     TE_KNIGHTSPIKE => KNIGHTSPIKE_EFFECT,
                     TE_SPIKE => SPIKE_EFFECT,
                     _ => GUNSHOT_EFFECT,
                 };
-                h2.particles.run_effect(rand, time, pos, [0.0; AXES], count);
+                h2.particles
+                    .run_effect(rand, time, pos, Vec3::from([0.0; AXES]), count);
                 if kind == TE_SPIKE || kind == TE_SUPERSPIKE {
                     events.push(Self::ricochet(rand, pos));
                 }
             }
             TE_EXPLOSION => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 h2.particles.explosion(rand, time, pos);
                 self.explosion_light(pos);
                 events.push(Self::temp_sound(EXPLOSION_SOUND, pos));
             }
             TE_LAVASPLASH => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 h2.particles.lava_splash(rand, time, pos);
             }
             TE_TELEPORT => {
-                let pos = [r.coord(), r.coord(), r.coord()];
+                let pos = r.coords();
                 h2.particles.teleport_splash(rand, time, pos);
             }
             TE_LIGHTNING1 | TE_LIGHTNING2 | TE_LIGHTNING3 => {
@@ -360,12 +362,12 @@ impl Client {
         } else {
             0
         };
-        let source = [r.coord(), r.coord(), r.coord()];
-        let dest = [r.coord(), r.coord(), r.coord()];
+        let source = r.coords();
+        let dest = r.coords();
         let origin = usize::try_from(entity.number())
             .ok()
             .and_then(|e| self.entities.get(e))
-            .map_or([0.0; AXES], |e| e.origin);
+            .map_or(Vec3::ZERO, |e| e.origin);
         // H2-21.1: "`Mod_ForName("models/...", true)`" for each of the stream's models.
         let mut models = [ModelIndex::NONE; STREAM_MODELS];
         for (model, name) in models.iter_mut().zip(stream.models()) {
@@ -379,11 +381,7 @@ impl Client {
             return Ok(());
         };
         let offset = if flags & STREAM_ATTACHED != 0 {
-            let mut offset = slot.offset;
-            for ((o, s), e) in offset.iter_mut().zip(source).zip(origin) {
-                *o = s - e;
-            }
-            offset
+            source - origin
         } else {
             slot.offset
         };

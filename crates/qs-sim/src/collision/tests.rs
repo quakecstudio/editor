@@ -9,6 +9,7 @@
 
 use qc_progs::Game;
 use qs_bsp::{Bsp, Model};
+use qs_units::{Axis, Vec3};
 
 use crate::fixtures::{MapSpec, bsp, node, plane};
 
@@ -24,12 +25,12 @@ fn body() -> Body {
         solid: Solid::BBox,
         pusher: false,
         modelindex: 0.0,
-        origin: [0.0; 3],
-        mins: [-16.0; 3],
-        maxs: [16.0; 3],
-        absmin: [0.0; 3],
-        absmax: [0.0; 3],
-        size: [32.0; 3],
+        origin: Vec3::ZERO,
+        mins: Vec3::splat(-16.0),
+        maxs: Vec3::splat(16.0),
+        absmin: Vec3::ZERO,
+        absmax: Vec3::ZERO,
+        size: Vec3::splat(32.0),
         flags: 0,
         owner: None,
         touch: 0,
@@ -45,8 +46,8 @@ fn world() -> Body {
         solid: Solid::Bsp,
         pusher: true,
         modelindex: 1.0,
-        mins: [-1000.0; 3],
-        maxs: [1000.0; 3],
+        mins: Vec3::splat(-1000.0),
+        maxs: Vec3::splat(1000.0),
         ..body()
     }
 }
@@ -97,7 +98,7 @@ impl Host for TestHost {
         format!("entity {n}")
     }
 
-    fn set_abs(&mut self, n: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3) {
         let body = &mut self.bodies[n];
         body.absmin = absmin;
         body.absmax = absmax;
@@ -126,7 +127,7 @@ fn link(host: &mut TestHost, n: usize) {
     link_edict(host, n, false).unwrap();
 }
 
-fn trace_world(spec: &MapSpec, hull: usize, from: [f32; 3], to: [f32; 3]) -> Trace {
+fn trace_world(spec: &MapSpec, hull: usize, from: Vec3, to: Vec3) -> Trace {
     let collision = Collision::new(&bsp(spec));
     let model = collision.model(1.0).copied().unwrap();
     let hull = collision.sets()[0].hull(hull, &model.heads);
@@ -141,9 +142,9 @@ fn trace_world(spec: &MapSpec, hull: usize, from: [f32; 3], to: [f32; 3]) -> Tra
 fn hull_0_is_the_drawing_nodes() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
     let at = |p| collision.true_point_contents(p).unwrap();
-    assert_eq!(at([0.0, 0.0, 5.0]), CONTENTS_EMPTY);
-    assert_eq!(at([0.0, 0.0, 0.0]), CONTENTS_EMPTY);
-    assert_eq!(at([0.0, 0.0, -0.5]), CONTENTS_SOLID);
+    assert_eq!(at(Vec3::new(0.0, 0.0, 5.0)), CONTENTS_EMPTY);
+    assert_eq!(at(Vec3::ZERO), CONTENTS_EMPTY);
+    assert_eq!(at(Vec3::new(0.0, 0.0, -0.5)), CONTENTS_SOLID);
 }
 
 // spec WORLD-1.2: hulls 1 and 2 are the clipnodes from their own head nodes, with the
@@ -155,27 +156,30 @@ fn hulls_1_and_2_are_the_clipnodes() {
     let set = &collision.sets()[0];
     let hull1 = set.hull(1, &heads);
     let at = |p| hull1.point_contents(hull1.first, p).unwrap();
-    assert_eq!(at([0.0, 0.0, 23.0]), CONTENTS_SOLID);
-    assert_eq!(at([0.0, 0.0, 24.0]), CONTENTS_EMPTY);
-    assert_eq!(hull1.clip_mins, [-16.0, -16.0, -24.0]);
-    assert_eq!(set.hull(2, &heads).clip_mins, [-32.0, -32.0, -24.0]);
-    assert_eq!(set.hull(0, &heads).clip_mins, [0.0; 3]);
+    assert_eq!(at(Vec3::new(0.0, 0.0, 23.0)), CONTENTS_SOLID);
+    assert_eq!(at(Vec3::new(0.0, 0.0, 24.0)), CONTENTS_EMPTY);
+    assert_eq!(hull1.clip_mins, Vec3::new(-16.0, -16.0, -24.0));
+    assert_eq!(
+        set.hull(2, &heads).clip_mins,
+        Vec3::new(-32.0, -32.0, -24.0)
+    );
+    assert_eq!(set.hull(0, &heads).clip_mins, Vec3::ZERO);
     assert_eq!((hull1.first, hull1.last), (0, 0));
 }
 
 // spec WORLD-1.3: a box is six clipnodes, solid only inside all six planes
 #[test]
 fn a_box_is_a_hull_of_six_clipnodes() {
-    let box_hull = BoxHull::new([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0]);
+    let box_hull = BoxHull::new(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0));
     let hull = box_hull.hull();
     let at = |p| hull.point_contents(0, p).unwrap();
-    assert_eq!(at([0.0, 0.0, 0.0]), CONTENTS_SOLID);
-    assert_eq!(at([0.5, 1.5, -2.5]), CONTENTS_SOLID);
+    assert_eq!(at(Vec3::ZERO), CONTENTS_SOLID);
+    assert_eq!(at(Vec3::new(0.5, 1.5, -2.5)), CONTENTS_SOLID);
     // On a maximum face the distance is 0, which is in front: empty.
-    assert_eq!(at([1.0, 0.0, 0.0]), CONTENTS_EMPTY);
+    assert_eq!(at(Vec3::new(1.0, 0.0, 0.0)), CONTENTS_EMPTY);
     // On a minimum face too the distance is 0, which there is the inside.
-    assert_eq!(at([0.0, -2.0, 0.0]), CONTENTS_SOLID);
-    assert_eq!(at([0.0, -2.5, 0.0]), CONTENTS_EMPTY);
+    assert_eq!(at(Vec3::new(0.0, -2.0, 0.0)), CONTENTS_SOLID);
+    assert_eq!(at(Vec3::new(0.0, -2.5, 0.0)), CONTENTS_EMPTY);
     for p in [
         [2.0, 0.0, 0.0],
         [-2.0, 0.0, 0.0],
@@ -183,7 +187,7 @@ fn a_box_is_a_hull_of_six_clipnodes() {
         [0.0, 0.0, 4.0],
         [0.0, 0.0, -4.0],
     ] {
-        assert_eq!(at(p), CONTENTS_EMPTY, "{p:?}");
+        assert_eq!(at(Vec3::from(p)), CONTENTS_EMPTY, "{p:?}");
     }
     assert_eq!((hull.first, hull.last), (0, 5));
 }
@@ -196,53 +200,68 @@ fn hull_for_entity_picks_by_width() {
     let model = collision.model(1.0);
     let sets = collision.sets();
     let mut ent = world();
-    ent.origin = [5.0, 6.0, 7.0];
-    let pick = |mins: [f32; 3], maxs: [f32; 3]| {
+    ent.origin = Vec3::new(5.0, 6.0, 7.0);
+    let pick = |mins: Vec3, maxs: Vec3| {
         let (hull, offset) =
             hull_for_entity(&ent, model, sets, (mins, maxs), &Mover::default()).unwrap();
         (hull.hull().clip_mins, offset)
     };
-    assert_eq!(pick([0.0; 3], [0.0; 3]), ([0.0; 3], [5.0, 6.0, 7.0]));
-    assert_eq!(pick([-1.4; 3], [1.4; 3]).0, [0.0; 3]);
-    assert_eq!(pick([-1.5; 3], [1.5; 3]).0, [-16.0, -16.0, -24.0]);
     assert_eq!(
-        pick([-16.0, -16.0, -24.0], [16.0, 16.0, 32.0]),
-        ([-16.0, -16.0, -24.0], [5.0, 6.0, 7.0])
+        pick(Vec3::ZERO, Vec3::ZERO),
+        (Vec3::ZERO, Vec3::new(5.0, 6.0, 7.0))
+    );
+    assert_eq!(pick(Vec3::splat(-1.4), Vec3::splat(1.4)).0, Vec3::ZERO);
+    assert_eq!(
+        pick(Vec3::splat(-1.5), Vec3::splat(1.5)).0,
+        Vec3::new(-16.0, -16.0, -24.0)
     );
     assert_eq!(
-        pick([-16.0, -16.0, 0.0], [16.0, 16.0, 0.0]).0,
-        [-16.0, -16.0, -24.0]
+        pick(Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0)),
+        (Vec3::new(-16.0, -16.0, -24.0), Vec3::new(5.0, 6.0, 7.0))
     );
     assert_eq!(
-        pick([-16.0, -16.0, 0.0], [16.1, 16.0, 0.0]).0,
-        [-32.0, -32.0, -24.0]
+        pick(Vec3::new(-16.0, -16.0, 0.0), Vec3::new(16.0, 16.0, 0.0)).0,
+        Vec3::new(-16.0, -16.0, -24.0)
+    );
+    assert_eq!(
+        pick(Vec3::new(-16.0, -16.0, 0.0), Vec3::new(16.1, 16.0, 0.0)).0,
+        Vec3::new(-32.0, -32.0, -24.0)
     );
     // offset = clip_mins - mins + origin
-    assert_eq!(pick([-10.0; 3], [10.0; 3]).1, [-1.0, 0.0, -7.0]);
+    assert_eq!(
+        pick(Vec3::splat(-10.0), Vec3::splat(10.0)).1,
+        Vec3::new(-1.0, 0.0, -7.0)
+    );
 
     let boxed = Body {
-        origin: [1.0, 2.0, 3.0],
+        origin: Vec3::new(1.0, 2.0, 3.0),
         ..body()
     };
-    let (hull, offset) =
-        hull_for_entity(&boxed, None, sets, ([-4.0; 3], [4.0; 3]), &Mover::default()).unwrap();
-    assert_eq!(offset, [1.0, 2.0, 3.0]);
+    let (hull, offset) = hull_for_entity(
+        &boxed,
+        None,
+        sets,
+        (Vec3::splat(-4.0), Vec3::splat(4.0)),
+        &Mover::default(),
+    )
+    .unwrap();
+    assert_eq!(offset, Vec3::new(1.0, 2.0, 3.0));
     let hull = hull.hull();
     // The box is -16 - 4 to 16 + 4.
     assert_eq!(
-        hull.point_contents(0, [19.9, 0.0, 0.0]).unwrap(),
+        hull.point_contents(0, Vec3::new(19.9, 0.0, 0.0)).unwrap(),
         CONTENTS_SOLID
     );
     assert_eq!(
-        hull.point_contents(0, [20.0, 0.0, 0.0]).unwrap(),
+        hull.point_contents(0, Vec3::new(20.0, 0.0, 0.0)).unwrap(),
         CONTENTS_EMPTY
     );
     assert_eq!(
-        hull.point_contents(0, [-19.9, 0.0, 0.0]).unwrap(),
+        hull.point_contents(0, Vec3::new(-19.9, 0.0, 0.0)).unwrap(),
         CONTENTS_SOLID
     );
     assert_eq!(
-        hull.point_contents(0, [-20.1, 0.0, 0.0]).unwrap(),
+        hull.point_contents(0, Vec3::new(-20.1, 0.0, 0.0)).unwrap(),
         CONTENTS_EMPTY
     );
 }
@@ -261,7 +280,7 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
             &not_pushing,
             collision.model(1.0),
             sets,
-            ([0.0; 3], [0.0; 3]),
+            (Vec3::ZERO, Vec3::ZERO),
             &Mover::default()
         ),
         Err(CollisionError::SolidBspWithoutPush)
@@ -271,7 +290,7 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
             &world(),
             None,
             sets,
-            ([0.0; 3], [0.0; 3]),
+            (Vec3::ZERO, Vec3::ZERO),
             &Mover::default()
         ),
         Err(CollisionError::PushWithoutBsp)
@@ -296,17 +315,17 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
 fn a_bad_node_is_an_error() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
     let hull = collision.sets()[0].hull(0, &[0; 3]);
-    let error = hull.point_contents(1, [0.0; 3]).unwrap_err();
+    let error = hull.point_contents(1, Vec3::ZERO).unwrap_err();
     assert_eq!(error.to_string(), "SV_HullPointContents: bad node number");
     let below_first = collision.sets()[0].hull(0, &[1, 0, 0]);
-    assert!(below_first.point_contents(0, [0.0; 3]).is_err());
+    assert!(below_first.point_contents(0, Vec3::ZERO).is_err());
     // A cycle ends instead of walking for ever.
     let looped = MapSpec {
         nodes: vec![node(0, [0, 0])],
         ..MapSpec::default()
     };
     let collision = Collision::new(&bsp(&looped));
-    assert!(collision.true_point_contents([0.0; 3]).is_err());
+    assert!(collision.true_point_contents(Vec3::ZERO).is_err());
 }
 
 // spec WORLD-2.1: a general plane uses the dot product, and a negative type is general too
@@ -319,9 +338,9 @@ fn general_planes_use_the_dot_product() {
         };
         let collision = Collision::new(&bsp(&spec));
         let at = |p| collision.true_point_contents(p).unwrap();
-        assert_eq!(at([10.0, 5.0, 0.0]), CONTENTS_EMPTY);
-        assert_eq!(at([10.0, 4.0, 0.0]), CONTENTS_SOLID);
-        assert_eq!(at([0.0, 12.6, 0.0]), CONTENTS_EMPTY);
+        assert_eq!(at(Vec3::new(10.0, 5.0, 0.0)), CONTENTS_EMPTY);
+        assert_eq!(at(Vec3::new(10.0, 4.0, 0.0)), CONTENTS_SOLID);
+        assert_eq!(at(Vec3::new(0.0, 12.6, 0.0)), CONTENTS_EMPTY);
     }
 }
 
@@ -334,7 +353,7 @@ fn currents_read_as_water() {
             ..MapSpec::default()
         };
         let collision = Collision::new(&bsp(&spec));
-        let p = [0.0, 0.0, 1.0];
+        let p = Vec3::new(0.0, 0.0, 1.0);
         (
             collision.point_contents(p).unwrap(),
             collision.true_point_contents(p).unwrap(),
@@ -352,20 +371,40 @@ fn currents_read_as_water() {
 // spec WORLD-3.3: a line wholly on one side of a plane goes on in that child only
 #[test]
 fn a_line_in_open_space_or_liquid() {
-    let open = trace_world(&MapSpec::default(), 0, [0.0, 0.0, 10.0], [5.0, 0.0, 20.0]);
+    let open = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::new(0.0, 0.0, 10.0),
+        Vec3::new(5.0, 0.0, 20.0),
+    );
     assert!(!open.allsolid && open.inopen && !open.inwater && !open.startsolid);
     assert_eq!(open.fraction, 1.0);
     let water = MapSpec {
         leafs: vec![CONTENTS_SOLID, CONTENTS_WATER],
         ..MapSpec::default()
     };
-    let wet = trace_world(&water, 0, [0.0, 0.0, 10.0], [0.0, 0.0, 20.0]);
+    let wet = trace_world(
+        &water,
+        0,
+        Vec3::new(0.0, 0.0, 10.0),
+        Vec3::new(0.0, 0.0, 20.0),
+    );
     assert!(!wet.allsolid && wet.inwater && !wet.inopen);
-    let solid = trace_world(&MapSpec::default(), 0, [0.0, 0.0, -10.0], [0.0, 0.0, -20.0]);
+    let solid = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::new(0.0, 0.0, -10.0),
+        Vec3::new(0.0, 0.0, -20.0),
+    );
     assert!(solid.allsolid && solid.startsolid && !solid.inopen);
     assert_eq!(solid.fraction, 1.0);
     // One end on the plane: both distances 0 or more, so the front only.
-    let touching = trace_world(&MapSpec::default(), 0, [0.0, 0.0, 0.0], [0.0, 0.0, 10.0]);
+    let touching = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, 10.0),
+    );
     assert!(touching.inopen && !touching.startsolid);
 }
 
@@ -377,35 +416,40 @@ fn a_line_stops_an_epsilon_short_of_the_plane() {
     let down = trace_world(
         &MapSpec::default(),
         0,
-        [0.0, 0.0, 1.03125],
-        [0.0, 0.0, -0.96875],
+        Vec3::new(0.0, 0.0, 1.03125),
+        Vec3::new(0.0, 0.0, -0.96875),
     );
     assert_eq!(down.fraction, 0.5);
-    assert_eq!(down.endpos, [0.0, 0.0, 0.03125]);
-    assert_eq!(down.plane.normal, [0.0, 0.0, 1.0]);
+    assert_eq!(down.endpos, Vec3::new(0.0, 0.0, 0.03125));
+    assert_eq!(down.plane.normal, Vec3::new(0.0, 0.0, 1.0));
     assert_eq!(down.plane.dist, 0.0);
     assert!(!down.allsolid && !down.startsolid);
     // Only part of the move: midf is p1f + (p2f - p1f) * frac of the whole.
     let half = trace_world(
         &MapSpec::default(),
         0,
-        [0.0, 0.0, 3.03125],
-        [0.0, 0.0, -0.96875],
+        Vec3::new(0.0, 0.0, 3.03125),
+        Vec3::new(0.0, 0.0, -0.96875),
     );
     assert_eq!(half.fraction, 0.75);
     // A move up from solid into the open goes through: it started solid, it is not all solid.
-    let up = trace_world(&MapSpec::default(), 0, [0.0, 0.0, -10.0], [0.0, 0.0, 10.0]);
+    let up = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::new(0.0, 0.0, -10.0),
+        Vec3::new(0.0, 0.0, 10.0),
+    );
     assert!(up.startsolid && !up.allsolid && up.inopen);
     assert_eq!(up.fraction, 1.0);
     // Hull 1's floor is at 24.
     let player = trace_world(
         &MapSpec::default(),
         1,
-        [0.0, 0.0, 25.03125],
-        [0.0, 0.0, 23.03125],
+        Vec3::new(0.0, 0.0, 25.03125),
+        Vec3::new(0.0, 0.0, 23.03125),
     );
     assert_eq!(player.fraction, 0.5);
-    assert_eq!(player.endpos[2], 24.03125);
+    assert_eq!(player.endpos[Axis::Z], 24.03125);
 }
 
 // spec WORLD-3.6: hitting the underside of a ceiling gives the plane's negation
@@ -416,25 +460,40 @@ fn the_impact_plane_is_negated_from_behind() {
         nodes: vec![node(0, [-1, -2])],
         ..MapSpec::default()
     };
-    let up = trace_world(&ceiling, 0, [0.0, 0.0, -1.03125], [0.0, 0.0, 0.96875]);
+    let up = trace_world(
+        &ceiling,
+        0,
+        Vec3::new(0.0, 0.0, -1.03125),
+        Vec3::new(0.0, 0.0, 0.96875),
+    );
     assert_eq!(up.fraction, 0.5);
-    assert_eq!(up.endpos, [0.0, 0.0, -0.03125]);
-    assert_eq!(up.plane.normal, [0.0, 0.0, -1.0]);
+    assert_eq!(up.endpos, Vec3::new(0.0, 0.0, -0.03125));
+    assert_eq!(up.plane.normal, Vec3::new(0.0, 0.0, -1.0));
     assert_eq!(up.plane.dist, 0.0);
     let raised = MapSpec {
         planes: vec![plane([0.0, 0.0, 1.0], 8.0, 2)],
         ..ceiling
     };
-    let up = trace_world(&raised, 0, [0.0, 0.0, 6.96875], [0.0, 0.0, 8.96875]);
+    let up = trace_world(
+        &raised,
+        0,
+        Vec3::new(0.0, 0.0, 6.96875),
+        Vec3::new(0.0, 0.0, 8.96875),
+    );
     assert_eq!(up.plane.dist, -8.0);
 }
 
 // spec WORLD-3.4: frac is kept within 0 to 1, so a start closer than the epsilon stays put
 #[test]
 fn a_crossing_closer_than_the_epsilon_stays_at_the_start() {
-    let close = trace_world(&MapSpec::default(), 0, [0.0, 0.0, 0.01], [0.0, 0.0, -1.0]);
+    let close = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::new(0.0, 0.0, 0.01),
+        Vec3::new(0.0, 0.0, -1.0),
+    );
     assert_eq!(close.fraction, 0.0);
-    assert_eq!(close.endpos, [0.0, 0.0, 0.01]);
+    assert_eq!(close.endpos, Vec3::new(0.0, 0.0, 0.01));
 }
 
 // spec WORLD-3.5: the line goes up to the node and past it when the far side is open there
@@ -451,17 +510,32 @@ fn a_line_passes_planes_with_open_space_beyond() {
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY],
         ..MapSpec::default()
     };
-    let through = trace_world(&spec, 0, [0.0, 0.0, 20.0], [0.0, 0.0, 5.0]);
+    let through = trace_world(
+        &spec,
+        0,
+        Vec3::new(0.0, 0.0, 20.0),
+        Vec3::new(0.0, 0.0, 5.0),
+    );
     assert_eq!(through.fraction, 1.0);
     assert!(through.inopen && !through.allsolid);
-    let to_floor = trace_world(&spec, 0, [0.0, 0.0, 20.0], [0.0, 0.0, -20.0]);
+    let to_floor = trace_world(
+        &spec,
+        0,
+        Vec3::new(0.0, 0.0, 20.0),
+        Vec3::new(0.0, 0.0, -20.0),
+    );
     assert!(to_floor.fraction < 1.0);
-    assert!((to_floor.endpos[2] - 0.031_25).abs() < 1e-4);
+    assert!((to_floor.endpos[Axis::Z] - 0.031_25).abs() < 1e-4);
     let in_solid = MapSpec {
         nodes: vec![node(0, [-1, -1])],
         ..spec
     };
-    let stuck = trace_world(&in_solid, 0, [0.0, 0.0, 20.0], [0.0, 0.0, -20.0]);
+    let stuck = trace_world(
+        &in_solid,
+        0,
+        Vec3::new(0.0, 0.0, 20.0),
+        Vec3::new(0.0, 0.0, -20.0),
+    );
     assert!(stuck.allsolid && stuck.startsolid);
     assert_eq!(stuck.fraction, 1.0);
 }
@@ -475,8 +549,8 @@ fn a_check_through_a_bad_node_fails() {
     };
     let collision = Collision::new(&bsp(&spec));
     let hull = collision.sets()[0].hull(0, &[0; 3]);
-    let mut trace = Trace::new([0.0; 3]);
-    let line = ([0.0, 0.0, 5.0], [0.0, 0.0, 6.0]);
+    let mut trace = Trace::new(Vec3::ZERO);
+    let line = (Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, 6.0));
     let error = recursive_hull_check(&hull, 0, line, &mut trace).unwrap_err();
     assert_eq!(error.to_string(), "SV_RecursiveHullCheck: bad node number");
     let looped = MapSpec {
@@ -494,7 +568,7 @@ fn a_check_through_a_bad_node_fails() {
 fn a_move_clipped_to_a_box_entity() {
     let collision = Collision::new(&bsp(&MapSpec::default()));
     let ent = Body {
-        origin: [100.0, 0.0, 0.0],
+        origin: Vec3::new(100.0, 0.0, 0.0),
         ..body()
     };
     let clip = |start, end| {
@@ -503,45 +577,49 @@ fn a_move_clipped_to_a_box_entity() {
                 (3, &ent),
                 None,
                 collision.sets(),
-                (start, [0.0; 3], [0.0; 3], end),
+                (start, Vec3::ZERO, Vec3::ZERO, end),
             )
             .unwrap()
     };
-    let hit = clip([0.0; 3], [200.0, 0.0, 0.0]);
+    let hit = clip(Vec3::ZERO, Vec3::new(200.0, 0.0, 0.0));
     assert_eq!(hit.ent, Some(3));
-    assert!((hit.endpos[0] - 83.968_75).abs() < 1e-3, "{:?}", hit.endpos);
+    assert!(
+        (hit.endpos[Axis::X] - 83.968_75).abs() < 1e-3,
+        "{:?}",
+        hit.endpos
+    );
     assert!(
         (hit.fraction - 0.419_843_75).abs() < 1e-5,
         "{}",
         hit.fraction
     );
-    assert_eq!(hit.plane.normal, [-1.0, 0.0, 0.0]);
-    let miss = clip([0.0, 50.0, 0.0], [200.0, 50.0, 0.0]);
+    assert_eq!(hit.plane.normal, Vec3::new(-1.0, 0.0, 0.0));
+    let miss = clip(Vec3::new(0.0, 50.0, 0.0), Vec3::new(200.0, 50.0, 0.0));
     assert_eq!(miss.ent, None);
     assert_eq!(miss.fraction, 1.0);
-    assert_eq!(miss.endpos, [200.0, 50.0, 0.0]);
-    let inside = clip([100.0, 0.0, 0.0], [100.0, 1.0, 0.0]);
+    assert_eq!(miss.endpos, Vec3::new(200.0, 50.0, 0.0));
+    let inside = clip(Vec3::new(100.0, 0.0, 0.0), Vec3::new(100.0, 1.0, 0.0));
     assert!(inside.startsolid);
     assert_eq!(inside.ent, Some(3));
-    assert_eq!(inside.endpos, [100.0, 1.0, 0.0]);
+    assert_eq!(inside.endpos, Vec3::new(100.0, 1.0, 0.0));
     // A brush entity moved by its origin.
     let mut lift = world();
-    lift.origin = [0.0, 0.0, 100.0];
+    lift.origin = Vec3::new(0.0, 0.0, 100.0);
     let on_lift = Mover::default()
         .clip_move_to_entity(
             (4, &lift),
             collision.model(1.0),
             collision.sets(),
             (
-                [0.0, 0.0, 101.03125],
-                [0.0; 3],
-                [0.0; 3],
-                [0.0, 0.0, 99.03125],
+                Vec3::new(0.0, 0.0, 101.03125),
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, 99.03125),
             ),
         )
         .unwrap();
     assert_eq!(on_lift.fraction, 0.5);
-    assert_eq!(on_lift.endpos, [0.0, 0.0, 100.03125]);
+    assert_eq!(on_lift.endpos, Vec3::new(0.0, 0.0, 100.03125));
 }
 
 // spec WORLD-5.1: 31 nodes, numbered before their children, split on the longer of x and y
@@ -604,9 +682,9 @@ fn the_world_and_free_edicts_are_not_linked() {
     link(&mut host, 2);
     assert_eq!(host.collision.area().link_of(0), None);
     assert_eq!(host.collision.area().link_of(2), None);
-    assert_eq!(host.bodies[2].absmin, [0.0; 3]);
+    assert_eq!(host.bodies[2].absmin, Vec3::ZERO);
     link(&mut host, 1);
-    host.bodies[1].origin = [500.0, 100.0, 0.0];
+    host.bodies[1].origin = Vec3::new(500.0, 100.0, 0.0);
     link(&mut host, 1);
     let (node, _) = host.collision.area().link_of(1).unwrap();
     assert_ne!(node, 0);
@@ -623,21 +701,21 @@ fn the_world_and_free_edicts_are_not_linked() {
 fn abs_boxes_are_widened() {
     let item = Body {
         flags: FL_ITEM,
-        origin: [10.0, 20.0, 30.0],
+        origin: Vec3::new(10.0, 20.0, 30.0),
         ..body()
     };
     let plain = Body {
         flags: FL_MONSTER,
-        origin: [10.0, 20.0, 30.0],
+        origin: Vec3::new(10.0, 20.0, 30.0),
         ..body()
     };
     let mut host = TestHost::new(&MapSpec::default(), vec![item, plain]);
     link(&mut host, 1);
     link(&mut host, 2);
-    assert_eq!(host.bodies[1].absmin, [-21.0, -11.0, 14.0]);
-    assert_eq!(host.bodies[1].absmax, [41.0, 51.0, 46.0]);
-    assert_eq!(host.bodies[2].absmin, [-7.0, 3.0, 13.0]);
-    assert_eq!(host.bodies[2].absmax, [27.0, 37.0, 47.0]);
+    assert_eq!(host.bodies[1].absmin, Vec3::new(-21.0, -11.0, 14.0));
+    assert_eq!(host.bodies[1].absmax, Vec3::new(41.0, 51.0, 46.0));
+    assert_eq!(host.bodies[2].absmin, Vec3::new(-7.0, 3.0, 13.0));
+    assert_eq!(host.bodies[2].absmax, Vec3::new(27.0, 37.0, 47.0));
 }
 
 /// A row of 20 planes at x = 0, 10, ..., 190, each with a leaf in front.
@@ -675,45 +753,48 @@ fn entities_record_their_leaves() {
     let modelled = |origin| Body {
         modelindex: 2.0,
         origin,
-        mins: [-1.0; 3],
-        maxs: [1.0; 3],
+        mins: Vec3::splat(-1.0),
+        maxs: Vec3::splat(1.0),
         ..body()
     };
-    let mut host = TestHost::new(&MapSpec::default(), vec![modelled([0.0, 0.0, 50.0])]);
+    let mut host = TestHost::new(
+        &MapSpec::default(),
+        vec![modelled(Vec3::new(0.0, 0.0, 50.0))],
+    );
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0]);
     // Straddling the floor: the solid leaf adds nothing.
-    host.bodies[1].origin = [0.0, 0.0, 0.0];
+    host.bodies[1].origin = Vec3::ZERO;
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0]);
     // Wholly in the solid: none.
-    host.bodies[1].origin = [0.0, 0.0, -50.0];
+    host.bodies[1].origin = Vec3::new(0.0, 0.0, -50.0);
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0_i32; 0]);
-    host.bodies[1].origin = [0.0, 0.0, 50.0];
+    host.bodies[1].origin = Vec3::new(0.0, 0.0, 50.0);
     host.bodies[1].modelindex = 0.0;
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0_i32; 0]);
     assert_eq!(host.collision.leafs_of(30), [0_i32; 0]);
 
-    let mut wide = modelled([95.0, 0.0, 0.0]);
-    wide.mins = [-100.0; 3];
-    wide.maxs = [100.0; 3];
+    let mut wide = modelled(Vec3::new(95.0, 0.0, 0.0));
+    wide.mins = Vec3::splat(-100.0);
+    wide.maxs = Vec3::splat(100.0);
     let mut host = TestHost::new(&row(), vec![wide]);
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), (0..16).collect::<Vec<i32>>());
     // Every plane's front is a leaf: a box at x 21 to 29 is in front of plane 0, leaf 1.
-    host.bodies[1].origin = [25.0, 0.0, 0.0];
-    host.bodies[1].mins = [-3.0; 3];
-    host.bodies[1].maxs = [3.0; 3];
+    host.bodies[1].origin = Vec3::new(25.0, 0.0, 0.0);
+    host.bodies[1].mins = Vec3::splat(-3.0);
+    host.bodies[1].maxs = Vec3::splat(3.0);
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0]);
     // Behind every plane: the last leaf, 21.
-    host.bodies[1].origin = [-50.0, 0.0, 0.0];
+    host.bodies[1].origin = Vec3::new(-50.0, 0.0, 0.0);
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [20]);
     // Across plane 0 only: its front leaf first, then down its back to the last leaf.
-    host.bodies[1].origin = [0.0, 0.0, 0.0];
+    host.bodies[1].origin = Vec3::ZERO;
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0, 20]);
 }
@@ -723,18 +804,20 @@ fn entities_record_their_leaves() {
 #[test]
 fn efrags_are_every_open_leaf_with_no_limit() {
     let collision = Collision::new(&bsp(&row()));
-    let wide = |x: f32, half: f32| collision.efrags([x - half, -half, -half], [x + half; 3]);
+    let wide = |x: f32, half: f32| {
+        collision.efrags(Vec3::new(x - half, -half, -half), Vec3::splat(x + half))
+    };
     assert_eq!(wide(95.0, 100.0), 21, "past MAX_ENT_LEAFS");
     assert_eq!(wide(25.0, 3.0), 1);
     assert_eq!(wide(0.0, 3.0), 2);
     let floor = Collision::new(&bsp(&MapSpec::default()));
     assert_eq!(
-        floor.efrags([-1.0, -1.0, -51.0], [1.0, 1.0, -49.0]),
+        floor.efrags(Vec3::new(-1.0, -1.0, -51.0), Vec3::new(1.0, 1.0, -49.0)),
         0,
         "solid"
     );
     assert_eq!(
-        floor.efrags([-1.0, -1.0, -1.0], [1.0; 3]),
+        floor.efrags(Vec3::splat(-1.0), Vec3::splat(1.0)),
         1,
         "the solid side adds none"
     );
@@ -750,9 +833,12 @@ fn box_on_plane_side_is_front_back_or_both() {
         plane_type: 0,
         signbits: 0,
     };
-    assert_eq!(box_on_plane_side(([5.0; 3], [9.0; 3]), &axial), 1);
-    assert_eq!(box_on_plane_side(([0.0; 3], [5.0; 3]), &axial), 2);
-    assert_eq!(box_on_plane_side(([0.0; 3], [6.0; 3]), &axial), 3);
+    assert_eq!(
+        box_on_plane_side((Vec3::splat(5.0), Vec3::splat(9.0)), &axial),
+        1
+    );
+    assert_eq!(box_on_plane_side((Vec3::ZERO, Vec3::splat(5.0)), &axial), 2);
+    assert_eq!(box_on_plane_side((Vec3::ZERO, Vec3::splat(6.0)), &axial), 3);
     let on_y = super::Plane {
         normal: [0.0, 1.0, 0.0],
         dist: 5.0,
@@ -760,7 +846,7 @@ fn box_on_plane_side_is_front_back_or_both() {
         signbits: 0,
     };
     assert_eq!(
-        box_on_plane_side(([0.0, 6.0, 0.0], [1.0, 9.0, 1.0]), &on_y),
+        box_on_plane_side((Vec3::new(0.0, 6.0, 0.0), Vec3::new(1.0, 9.0, 1.0)), &on_y),
         1
     );
     let general = super::Plane {
@@ -771,17 +857,26 @@ fn box_on_plane_side_is_front_back_or_both() {
     };
     // Sign bit 0: the far corner takes mins on x.
     let side = |mins, maxs| box_on_plane_side((mins, maxs), &general);
-    assert_eq!(side([-10.0, 1.0, 0.0], [-1.0, 2.0, 0.0]), 1);
-    assert_eq!(side([1.0, -2.0, 0.0], [10.0, -1.0, 0.0]), 2);
-    assert_eq!(side([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), 3);
+    assert_eq!(
+        side(Vec3::new(-10.0, 1.0, 0.0), Vec3::new(-1.0, 2.0, 0.0)),
+        1
+    );
+    assert_eq!(
+        side(Vec3::new(1.0, -2.0, 0.0), Vec3::new(10.0, -1.0, 0.0)),
+        2
+    );
+    assert_eq!(
+        side(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)),
+        3
+    );
     // On the plane: dist1 >= dist is front, dist2 < dist is not.
-    assert_eq!(side([0.0; 3], [0.0; 3]), 1);
+    assert_eq!(side(Vec3::ZERO, Vec3::ZERO), 1);
     // The sign bits, not the normal, pick the corners: with none set the far corner is the
     // maxs, (1, 1), and the near one the mins, (0, 0), which is on the plane, not behind it.
-    assert_eq!(side([0.0; 3], [1.0, 1.0, 0.0]), 3);
+    assert_eq!(side(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), 3);
     assert_eq!(
         box_on_plane_side(
-            ([0.0; 3], [1.0, 1.0, 0.0]),
+            (Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)),
             &super::Plane {
                 signbits: 0,
                 ..general
@@ -797,11 +892,17 @@ fn box_on_plane_side_is_front_back_or_both() {
         signbits: 4,
     };
     assert_eq!(
-        box_on_plane_side(([0.0, 0.0, -2.0], [1.0, 1.0, -1.0]), &down),
+        box_on_plane_side(
+            (Vec3::new(0.0, 0.0, -2.0), Vec3::new(1.0, 1.0, -1.0)),
+            &down
+        ),
         1
     );
     assert_eq!(
-        box_on_plane_side(([0.0, -2.0, 1.0], [1.0, -1.0, 2.0]), &down),
+        box_on_plane_side(
+            (Vec3::new(0.0, -2.0, 1.0), Vec3::new(1.0, -1.0, 2.0)),
+            &down
+        ),
         2
     );
 }
@@ -819,11 +920,11 @@ fn entities_go_where_their_box_crosses() {
         ..body()
     };
     let east = Body {
-        origin: [600.0, 0.0, 0.0],
+        origin: Vec3::new(600.0, 0.0, 0.0),
         ..body()
     };
     let west = Body {
-        origin: [-600.0, 0.0, 0.0],
+        origin: Vec3::new(-600.0, 0.0, 0.0),
         ..body()
     };
     let mut host = TestHost::new(&MapSpec::default(), vec![body(), trigger, none, east, west]);
@@ -844,7 +945,7 @@ fn entities_go_where_their_box_crosses() {
     assert_eq!(area.listed(0, false), [1]);
 }
 
-fn trigger_at(origin: [f32; 3]) -> Body {
+fn trigger_at(origin: Vec3) -> Body {
     Body {
         solid: Solid::Trigger,
         touch: 7,
@@ -859,16 +960,16 @@ fn trigger_at(origin: [f32; 3]) -> Body {
 fn linking_touches_overlapping_triggers() {
     let no_touch = Body {
         touch: 0,
-        ..trigger_at([0.0; 3])
+        ..trigger_at(Vec3::ZERO)
     };
     let mut host = TestHost::new(
         &MapSpec::default(),
         vec![
-            trigger_at([0.0; 3]),
+            trigger_at(Vec3::ZERO),
             no_touch,
-            trigger_at([0.0; 3]),
-            trigger_at([300.0, 0.0, 0.0]),
-            trigger_at([10.0, 0.0, 0.0]),
+            trigger_at(Vec3::ZERO),
+            trigger_at(Vec3::new(300.0, 0.0, 0.0)),
+            trigger_at(Vec3::new(10.0, 0.0, 0.0)),
             body(),
         ],
     );
@@ -888,16 +989,16 @@ fn linking_touches_overlapping_triggers() {
     link_edict(&mut host, 6, false).unwrap();
     assert!(host.touched.is_empty());
     // A box that meets a trigger's edge exactly still touches it.
-    let mut host = TestHost::new(&MapSpec::default(), vec![trigger_at([0.0; 3]), body()]);
+    let mut host = TestHost::new(&MapSpec::default(), vec![trigger_at(Vec3::ZERO), body()]);
     link(&mut host, 1);
-    host.bodies[2].origin = [34.0, 0.0, 0.0];
+    host.bodies[2].origin = Vec3::new(34.0, 0.0, 0.0);
     link_edict(&mut host, 2, true).unwrap();
     assert_eq!(host.touched, [(1, 2)]);
     host.touched.clear();
-    host.bodies[2].origin = [34.5, 0.0, 0.0];
+    host.bodies[2].origin = Vec3::new(34.5, 0.0, 0.0);
     link_edict(&mut host, 2, true).unwrap();
     assert!(host.touched.is_empty());
-    host.bodies[2].origin = [0.0, 0.0, -34.5];
+    host.bodies[2].origin = Vec3::new(0.0, 0.0, -34.5);
     link_edict(&mut host, 2, true).unwrap();
     assert!(host.touched.is_empty());
 }
@@ -908,27 +1009,27 @@ fn touches_reach_triggers_in_child_nodes() {
     let mut host = TestHost::new(
         &MapSpec::default(),
         vec![
-            trigger_at([600.0, 0.0, 0.0]),
-            trigger_at([-600.0, 0.0, 0.0]),
+            trigger_at(Vec3::new(600.0, 0.0, 0.0)),
+            trigger_at(Vec3::new(-600.0, 0.0, 0.0)),
         ],
     );
     link(&mut host, 1);
     link(&mut host, 2);
     let mut wide = body();
-    wide.mins = [-700.0, -16.0, -16.0];
-    wide.maxs = [700.0, 16.0, 16.0];
+    wide.mins = Vec3::new(-700.0, -16.0, -16.0);
+    wide.maxs = Vec3::new(700.0, 16.0, 16.0);
     host.bodies.push(wide);
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(1, 3), (2, 3)]);
     // A box east of the root's split reaches only child 0.
     host.touched.clear();
-    host.bodies[3].mins = [0.0, -16.0, -16.0];
+    host.bodies[3].mins = Vec3::new(0.0, -16.0, -16.0);
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(1, 3)]);
     // And one west of it only child 1.
     host.touched.clear();
-    host.bodies[3].mins = [-700.0, -16.0, -16.0];
-    host.bodies[3].maxs = [-2.0, 16.0, 16.0];
+    host.bodies[3].mins = Vec3::new(-700.0, -16.0, -16.0);
+    host.bodies[3].maxs = Vec3::new(-2.0, 16.0, 16.0);
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(2, 3)]);
 }
@@ -937,7 +1038,7 @@ fn touches_reach_triggers_in_child_nodes() {
 // visited, one moved to the end still is, one taken out ends the list
 #[test]
 fn touches_that_change_the_list() {
-    let triggers = vec![trigger_at([0.0; 3]); 3];
+    let triggers = vec![trigger_at(Vec3::ZERO); 3];
     let mut host = TestHost::new(&MapSpec::default(), [triggers, vec![body()]].concat());
     for n in 1..=2 {
         link(&mut host, n);
@@ -974,39 +1075,34 @@ fn host_with(bodies: Vec<Body>) -> TestHost {
     host
 }
 
-fn moved(
-    host: &TestHost,
-    (from, to): ([f32; 3], [f32; 3]),
-    kind: MoveKind,
-    pass: Option<usize>,
-) -> Trace {
-    sv_move(host, (from, [0.0; 3], [0.0; 3], to), kind, pass).unwrap()
+fn moved(host: &TestHost, (from, to): (Vec3, Vec3), kind: MoveKind, pass: Option<usize>) -> Trace {
+    sv_move(host, (from, Vec3::ZERO, Vec3::ZERO, to), kind, pass).unwrap()
 }
 
 /// From x = 0 to x = 200 at height 50.
-const ACROSS: ([f32; 3], [f32; 3]) = ([0.0, 0.0, 50.0], [200.0, 0.0, 50.0]);
+const ACROSS: (Vec3, Vec3) = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(200.0, 0.0, 50.0));
 
 // spec WORLD-7.1: the trace starts as the move clipped to the world
 #[test]
 fn a_move_hits_the_world() {
     let host = host_with(Vec::new());
-    let down = ([0.0, 0.0, 1.03125], [0.0, 0.0, -0.96875]);
+    let down = (Vec3::new(0.0, 0.0, 1.03125), Vec3::new(0.0, 0.0, -0.96875));
     let trace = moved(&host, down, MoveKind::Normal, None);
     assert_eq!(trace.fraction, 0.5);
     assert_eq!(trace.ent, Some(0));
     let player = sv_move(
         &host,
         (
-            [0.0, 0.0, 100.0],
-            [-16.0, -16.0, -24.0],
-            [16.0, 16.0, 32.0],
-            [0.0, 0.0, 0.0],
+            Vec3::new(0.0, 0.0, 100.0),
+            Vec3::new(-16.0, -16.0, -24.0),
+            Vec3::new(16.0, 16.0, 32.0),
+            Vec3::ZERO,
         ),
         MoveKind::Normal,
         None,
     )
     .unwrap();
-    assert!((player.endpos[2] - 24.031_25).abs() < 1e-3);
+    assert!((player.endpos[Axis::Z] - 24.031_25).abs() < 1e-3);
 }
 
 // spec WORLD-7.1: a missile is clipped against monsters with a ±15 box and its bounds grow by
@@ -1016,11 +1112,11 @@ fn a_move_hits_the_world() {
 fn missiles_hit_monsters_with_a_wider_box() {
     let monster = Body {
         flags: FL_MONSTER,
-        origin: [100.0, 30.0, 50.0],
+        origin: Vec3::new(100.0, 30.0, 50.0),
         ..body()
     };
     let crate_box = Body {
-        origin: [100.0, -30.0, 50.0],
+        origin: Vec3::new(100.0, -30.0, 50.0),
         ..body()
     };
     let host = host_with(vec![monster, crate_box]);
@@ -1038,7 +1134,7 @@ fn missiles_hit_monsters_with_a_wider_box() {
     // end of a missile's path is in them, and the missile's box reaches it.
     let beyond = Body {
         flags: FL_MONSTER,
-        origin: [228.0, 0.0, 50.0],
+        origin: Vec3::new(228.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![beyond]);
@@ -1051,7 +1147,7 @@ fn missiles_hit_monsters_with_a_wider_box() {
 #[test]
 fn moves_skip_what_they_cannot_hit() {
     let in_way = Body {
-        origin: [100.0, 0.0, 50.0],
+        origin: Vec3::new(100.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![in_way]);
@@ -1065,10 +1161,10 @@ fn moves_skip_what_they_cannot_hit() {
         1.0
     );
     // Short of it: outside the move's bounds.
-    let short = ([0.0, 0.0, 50.0], [60.0, 0.0, 50.0]);
+    let short = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(60.0, 0.0, 50.0));
     assert_eq!(moved(&host, short, MoveKind::Normal, None).fraction, 1.0);
     // Below and above it on z.
-    let under = ([0.0, 0.0, 10.0], [200.0, 0.0, 10.0]);
+    let under = (Vec3::new(0.0, 0.0, 10.0), Vec3::new(200.0, 0.0, 10.0));
     assert_eq!(moved(&host, under, MoveKind::Normal, None).fraction, 1.0);
 
     let mut host = host_with(vec![in_way]);
@@ -1078,25 +1174,28 @@ fn moves_skip_what_they_cannot_hit() {
     // A brush entity stops a MOVE_NOMONSTERS.
     let mut host = host_with(vec![in_way]);
     host.bodies[1] = Body {
-        origin: [0.0, 0.0, 100.0],
+        origin: Vec3::new(0.0, 0.0, 100.0),
         ..world()
     };
     link(&mut host, 1);
-    let onto = ([0.0, 0.0, 101.03125], [0.0, 0.0, 99.03125]);
+    let onto = (
+        Vec3::new(0.0, 0.0, 101.03125),
+        Vec3::new(0.0, 0.0, 99.03125),
+    );
     assert_eq!(moved(&host, onto, MoveKind::NoMonsters, None).ent, Some(1));
 
     // A point entity is not hit by a passedict with a size.
     let point = Body {
-        origin: [100.0, 0.0, 50.0],
-        size: [0.0; 3],
+        origin: Vec3::new(100.0, 0.0, 50.0),
+        size: Vec3::ZERO,
         ..body()
     };
     let sized = Body {
-        origin: [0.0, 0.0, 500.0],
+        origin: Vec3::new(0.0, 0.0, 500.0),
         ..body()
     };
     let pointlike = Body {
-        size: [0.0; 3],
+        size: Vec3::ZERO,
         ..sized
     };
     let host = host_with(vec![point, sized, pointlike]);
@@ -1115,7 +1214,12 @@ fn a_trigger_among_the_solids_is_an_error() {
     host.bodies[1].solid = Solid::Trigger;
     let error = sv_move(
         &host,
-        ([0.0, 0.0, 50.0], [0.0; 3], [0.0; 3], [0.0, 0.0, 60.0]),
+        (
+            Vec3::new(0.0, 0.0, 50.0),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 60.0),
+        ),
         MoveKind::Normal,
         None,
     )
@@ -1128,12 +1232,12 @@ fn a_trigger_among_the_solids_is_an_error() {
 #[test]
 fn owners_and_missiles_pass_each_other() {
     let missile = Body {
-        origin: [100.0, 0.0, 50.0],
+        origin: Vec3::new(100.0, 0.0, 50.0),
         owner: Some(2),
         ..body()
     };
     let shooter = Body {
-        origin: [0.0, 0.0, 500.0],
+        origin: Vec3::new(0.0, 0.0, 500.0),
         ..body()
     };
     let host = host_with(vec![missile, shooter]);
@@ -1144,7 +1248,7 @@ fn owners_and_missiles_pass_each_other() {
     assert_eq!(moved(&host, ACROSS, MoveKind::Normal, None).ent, Some(1));
     // The shooter's owner is the box in the way: the shooter's move passes it too.
     let mut host = host_with(vec![body(), shooter]);
-    host.bodies[1].origin = [100.0, 0.0, 50.0];
+    host.bodies[1].origin = Vec3::new(100.0, 0.0, 50.0);
     link(&mut host, 1);
     host.bodies[2].owner = Some(1);
     assert_eq!(
@@ -1153,11 +1257,11 @@ fn owners_and_missiles_pass_each_other() {
     );
     // Inside the floor the world's trace is all solid: no entity is clipped.
     let mut host = host_with(vec![body()]);
-    host.bodies[1].origin = [0.0, 0.0, -50.0];
+    host.bodies[1].origin = Vec3::new(0.0, 0.0, -50.0);
     link(&mut host, 1);
     let buried = moved(
         &host,
-        ([0.0, 0.0, -40.0], [0.0, 0.0, -60.0]),
+        (Vec3::new(0.0, 0.0, -40.0), Vec3::new(0.0, 0.0, -60.0)),
         MoveKind::Normal,
         None,
     );
@@ -1169,11 +1273,11 @@ fn owners_and_missiles_pass_each_other() {
 #[test]
 fn the_nearest_hit_wins() {
     let near = Body {
-        origin: [100.0, 0.0, 50.0],
+        origin: Vec3::new(100.0, 0.0, 50.0),
         ..body()
     };
     let far = Body {
-        origin: [150.0, 0.0, 50.0],
+        origin: Vec3::new(150.0, 0.0, 50.0),
         ..body()
     };
     // Linked far first, so the near one replaces it; linked near first, it stays.
@@ -1182,10 +1286,10 @@ fn the_nearest_hit_wins() {
     let host = host_with(vec![near, far]);
     let trace = moved(&host, ACROSS, MoveKind::Normal, None);
     assert_eq!(trace.ent, Some(1));
-    assert!((trace.endpos[0] - 83.968_75).abs() < 1e-3);
+    assert!((trace.endpos[Axis::X] - 83.968_75).abs() < 1e-3);
     // Starting inside one box and hitting another: startsolid is kept from the first.
     let around = Body {
-        origin: [0.0, 0.0, 50.0],
+        origin: Vec3::new(0.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![around, near]);
@@ -1198,16 +1302,16 @@ fn the_nearest_hit_wins() {
 #[test]
 fn moves_reach_entities_in_child_nodes() {
     let east = Body {
-        origin: [600.0, 0.0, 50.0],
+        origin: Vec3::new(600.0, 0.0, 50.0),
         ..body()
     };
     let west = Body {
-        origin: [-600.0, 0.0, 50.0],
+        origin: Vec3::new(-600.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![east, west]);
-    let eastward = ([0.0, 0.0, 50.0], [900.0, 0.0, 50.0]);
-    let westward = ([0.0, 0.0, 50.0], [-900.0, 0.0, 50.0]);
+    let eastward = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(900.0, 0.0, 50.0));
+    let westward = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(-900.0, 0.0, 50.0));
     assert_eq!(moved(&host, eastward, MoveKind::Normal, None).ent, Some(1));
     assert_eq!(moved(&host, westward, MoveKind::Normal, None).ent, Some(2));
 }
@@ -1216,13 +1320,13 @@ fn moves_reach_entities_in_child_nodes() {
 #[test]
 fn test_entity_position_finds_solid() {
     let buried = Body {
-        origin: [0.0, 0.0, -50.0],
+        origin: Vec3::new(0.0, 0.0, -50.0),
         ..body()
     };
     let standing = Body {
-        origin: [300.0, 0.0, 100.0],
-        mins: [-16.0, -16.0, -24.0],
-        maxs: [16.0, 16.0, 32.0],
+        origin: Vec3::new(300.0, 0.0, 100.0),
+        mins: Vec3::new(-16.0, -16.0, -24.0),
+        maxs: Vec3::new(16.0, 16.0, 32.0),
         ..body()
     };
     let host = host_with(vec![buried, standing]);
@@ -1258,11 +1362,15 @@ fn a_planes_type_picks_how_it_is_read() {
     let collision = Collision::new(&bsp(&crooked));
     // Type 0 reads x, though the normal is y.
     assert_eq!(
-        collision.true_point_contents([1.0, -5.0, 0.0]).unwrap(),
+        collision
+            .true_point_contents(Vec3::new(1.0, -5.0, 0.0))
+            .unwrap(),
         CONTENTS_EMPTY
     );
     assert_eq!(
-        collision.true_point_contents([-1.0, 5.0, 0.0]).unwrap(),
+        collision
+            .true_point_contents(Vec3::new(-1.0, 5.0, 0.0))
+            .unwrap(),
         CONTENTS_SOLID
     );
     let tilted = MapSpec {
@@ -1271,15 +1379,21 @@ fn a_planes_type_picks_how_it_is_read() {
     };
     let collision = Collision::new(&bsp(&tilted));
     assert_eq!(
-        collision.true_point_contents([0.0, 0.0, 12.5]).unwrap(),
+        collision
+            .true_point_contents(Vec3::new(0.0, 0.0, 12.5))
+            .unwrap(),
         CONTENTS_EMPTY
     );
     assert_eq!(
-        collision.true_point_contents([0.0, 0.0, 12.4]).unwrap(),
+        collision
+            .true_point_contents(Vec3::new(0.0, 0.0, 12.4))
+            .unwrap(),
         CONTENTS_SOLID
     );
     assert_eq!(
-        collision.true_point_contents([0.0, 5.0, 9.0]).unwrap(),
+        collision
+            .true_point_contents(Vec3::new(0.0, 5.0, 9.0))
+            .unwrap(),
         CONTENTS_EMPTY
     );
 }
@@ -1289,12 +1403,22 @@ fn a_planes_type_picks_how_it_is_read() {
 // spec WORLD-3.4: from on the plane the crossing is an epsilon before the start, kept at 0
 #[test]
 fn lines_with_an_end_on_a_plane() {
-    let from_floor = trace_world(&MapSpec::default(), 0, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+    let from_floor = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, -1.0),
+    );
     assert_eq!(from_floor.fraction, 0.0);
-    assert_eq!(from_floor.endpos, [0.0, 0.0, 0.0]);
+    assert_eq!(from_floor.endpos, Vec3::ZERO);
     assert!(!from_floor.startsolid && !from_floor.allsolid);
-    assert_eq!(from_floor.plane.normal, [0.0, 0.0, 1.0]);
-    let up_to_floor = trace_world(&MapSpec::default(), 0, [0.0, 0.0, -1.0], [0.0, 0.0, 0.0]);
+    assert_eq!(from_floor.plane.normal, Vec3::new(0.0, 0.0, 1.0));
+    let up_to_floor = trace_world(
+        &MapSpec::default(),
+        0,
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::ZERO,
+    );
     assert!(up_to_floor.startsolid && !up_to_floor.allsolid && up_to_floor.inopen);
 }
 
@@ -1305,11 +1429,11 @@ fn crossings_keep_the_whole_line() {
     let slanted = trace_world(
         &MapSpec::default(),
         0,
-        [5.0, -2.0, 1.03125],
-        [15.0, 6.0, -0.96875],
+        Vec3::new(5.0, -2.0, 1.03125),
+        Vec3::new(15.0, 6.0, -0.96875),
     );
     assert_eq!(slanted.fraction, 0.5);
-    assert_eq!(slanted.endpos, [10.0, 2.0, 0.03125]);
+    assert_eq!(slanted.endpos, Vec3::new(10.0, 2.0, 0.03125));
     let spec = MapSpec {
         planes: vec![
             plane([0.0, 0.0, 1.0], 10.0, 2),
@@ -1318,13 +1442,18 @@ fn crossings_keep_the_whole_line() {
         nodes: vec![node(0, [-2, 1]), node(1, [-2, -1])],
         ..MapSpec::default()
     };
-    let to_floor = trace_world(&spec, 0, [0.0, 0.0, 20.0], [0.0, 0.0, -20.0]);
+    let to_floor = trace_world(
+        &spec,
+        0,
+        Vec3::new(0.0, 0.0, 20.0),
+        Vec3::new(0.0, 0.0, -20.0),
+    );
     assert!(
         (to_floor.fraction - 0.499_218_75).abs() < 1e-5,
         "{}",
         to_floor.fraction
     );
-    assert!((to_floor.endpos[2] - 0.031_25).abs() < 1e-4);
+    assert!((to_floor.endpos[Axis::Z] - 0.031_25).abs() < 1e-4);
 }
 
 // spec WORLD-3.6: the plane is negated on every axis when it is hit from behind
@@ -1336,23 +1465,33 @@ fn a_wall_hit_from_behind() {
         nodes: vec![node(0, [-1, -2])],
         ..MapSpec::default()
     };
-    let hit = trace_world(&wall, 0, [-1.03125, 0.0, 0.0], [0.96875, 0.0, 0.0]);
-    assert_eq!(hit.plane.normal, [-1.0, 0.0, 0.0]);
-    assert_eq!(hit.endpos, [-0.03125, 0.0, 0.0]);
+    let hit = trace_world(
+        &wall,
+        0,
+        Vec3::new(-1.03125, 0.0, 0.0),
+        Vec3::new(0.96875, 0.0, 0.0),
+    );
+    assert_eq!(hit.plane.normal, Vec3::new(-1.0, 0.0, 0.0));
+    assert_eq!(hit.endpos, Vec3::new(-0.03125, 0.0, 0.0));
     let sloped = MapSpec {
         planes: vec![plane([0.6, 0.8, 0.0], 0.0, 3)],
         nodes: vec![node(0, [-1, -2])],
         ..MapSpec::default()
     };
-    let hit = trace_world(&sloped, 0, [-3.0, -4.0, 0.0], [3.0, 4.0, 0.0]);
-    assert_eq!(hit.plane.normal, [-0.6, -0.8, 0.0]);
+    let hit = trace_world(
+        &sloped,
+        0,
+        Vec3::new(-3.0, -4.0, 0.0),
+        Vec3::new(3.0, 4.0, 0.0),
+    );
+    assert_eq!(hit.plane.normal, Vec3::new(-0.6, -0.8, 0.0));
 }
 
 // spec WORLD-7.4: of two hits at the same fraction, the first in the list stays
 #[test]
 fn a_tie_keeps_the_first_hit() {
     let twin = Body {
-        origin: [100.0, 0.0, 50.0],
+        origin: Vec3::new(100.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![twin, twin]);
@@ -1363,43 +1502,55 @@ fn a_tie_keeps_the_first_hit() {
 // end, so an entity overlapping the start or the side of the path is clipped
 #[test]
 fn move_bounds_hold_the_whole_box() {
-    let boxed = |host: &TestHost, from: [f32; 3], to: [f32; 3]| {
+    let boxed = |host: &TestHost, from: Vec3, to: Vec3| {
         sv_move(
             host,
-            (from, [-16.0; 3], [16.0; 3], to),
+            (from, Vec3::splat(-16.0), Vec3::splat(16.0), to),
             MoveKind::Normal,
             None,
         )
         .unwrap()
     };
     let behind = Body {
-        origin: [-20.0, 0.0, 50.0],
+        origin: Vec3::new(-20.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![behind]);
-    let trace = boxed(&host, [0.0, 0.0, 50.0], [200.0, 0.0, 50.0]);
+    let trace = boxed(
+        &host,
+        Vec3::new(0.0, 0.0, 50.0),
+        Vec3::new(200.0, 0.0, 50.0),
+    );
     assert!(trace.startsolid);
     assert_eq!(trace.ent, Some(1));
     let ahead_of_back = Body {
-        origin: [220.0, 0.0, 50.0],
+        origin: Vec3::new(220.0, 0.0, 50.0),
         ..body()
     };
     let host = host_with(vec![ahead_of_back]);
-    let trace = boxed(&host, [200.0, 0.0, 50.0], [0.0, 0.0, 50.0]);
+    let trace = boxed(
+        &host,
+        Vec3::new(200.0, 0.0, 50.0),
+        Vec3::new(0.0, 0.0, 50.0),
+    );
     assert!(trace.startsolid);
     for side in [-20.0, 20.0] {
         let beside = Body {
-            origin: [100.0, side, 50.0],
+            origin: Vec3::new(100.0, side, 50.0),
             ..body()
         };
         let host = host_with(vec![beside]);
-        let trace = boxed(&host, [0.0, 0.0, 50.0], [200.0, 0.0, 50.0]);
+        let trace = boxed(
+            &host,
+            Vec3::new(0.0, 0.0, 50.0),
+            Vec3::new(200.0, 0.0, 50.0),
+        );
         assert_eq!(trace.ent, Some(1), "{side}");
     }
     // A missile meets a monster on the other side of its path too.
     let monster = Body {
         flags: FL_MONSTER,
-        origin: [100.0, -30.0, 50.0],
+        origin: Vec3::new(100.0, -30.0, 50.0),
         ..body()
     };
     let host = host_with(vec![monster]);
@@ -1410,16 +1561,16 @@ fn move_bounds_hold_the_whole_box() {
 #[test]
 fn a_box_on_a_split_stays_in_the_node() {
     let east_edge = Body {
-        origin: [17.0, 0.0, 0.0],
+        origin: Vec3::new(17.0, 0.0, 0.0),
         ..body()
     };
     let west_edge = Body {
-        origin: [-17.0, 0.0, 0.0],
+        origin: Vec3::new(-17.0, 0.0, 0.0),
         ..body()
     };
     let host = host_with(vec![east_edge, west_edge]);
-    assert_eq!(host.bodies[1].absmin[0], 0.0);
-    assert_eq!(host.bodies[2].absmax[0], 0.0);
+    assert_eq!(host.bodies[1].absmin[Axis::X], 0.0);
+    assert_eq!(host.bodies[2].absmax[Axis::X], 0.0);
     assert_eq!(host.collision.area().link_of(1), Some((0, false)));
     assert_eq!(host.collision.area().link_of(2), Some((0, false)));
 }
@@ -1435,26 +1586,38 @@ fn every_axis_has_its_sign_bit() {
     };
     // Bit 1: the far corner takes the mins on y. Box x 0 to 1, y 0 to 1: far (1, 0), 0.6 in
     // front; near (0, 1), -0.8 behind.
-    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &on_y), 3);
+    assert_eq!(
+        box_on_plane_side((Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &on_y),
+        3
+    );
     // With no bits the far corner is (1, 1), -0.2, not in front, and the near (0, 0), on the
     // plane, not behind: no side at all, which the wrong bits can give.
     let no_bits = super::Plane {
         signbits: 0,
         ..on_y
     };
-    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &no_bits), 0);
+    assert_eq!(
+        box_on_plane_side((Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &no_bits),
+        0
+    );
     let on_z = super::Plane {
         normal: [0.0, 0.6, -0.8],
         dist: 0.0,
         plane_type: 4,
         signbits: 4,
     };
-    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &on_z), 3);
+    assert_eq!(
+        box_on_plane_side((Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &on_z),
+        3
+    );
     let no_bits = super::Plane {
         signbits: 0,
         ..on_z
     };
-    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &no_bits), 0);
+    assert_eq!(
+        box_on_plane_side((Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &no_bits),
+        0
+    );
 }
 
 // spec WORLD-1.2: another BSP's model 0 takes a model index of its own, with its own hulls
@@ -1473,7 +1636,8 @@ fn a_second_bsp_is_its_own_brush_model() {
     assert_eq!(model.set, 1);
     let hull = collision.sets()[model.set].hull(0, &model.heads);
     assert_eq!(
-        hull.point_contents(hull.first, [0.0, 0.0, 49.0]).unwrap(),
+        hull.point_contents(hull.first, Vec3::new(0.0, 0.0, 49.0))
+            .unwrap(),
         CONTENTS_SOLID
     );
     assert!(collision.model(4.0).is_none());
@@ -1508,14 +1672,15 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
     };
     let rebuilt = Collision::rebuilt(&bsp(&map), index_of, &old);
     assert_eq!(rebuilt.model(1.0).unwrap().set, 0, "the world");
-    assert_eq!(rebuilt.model(2.0).unwrap().maxs, [8.0; 3]);
+    assert_eq!(rebuilt.model(2.0).unwrap().maxs, Vec3::splat(8.0));
     assert!(rebuilt.model(3.0).is_none(), "*2 is not at 1 + 2");
-    assert_eq!(rebuilt.model(7.0).unwrap().mins, [16.0; 3]);
+    assert_eq!(rebuilt.model(7.0).unwrap().mins, Vec3::splat(16.0));
     let item = *rebuilt.model(5.0).unwrap();
     assert_ne!(item.set, 0, "the item keeps hulls of its own");
     let hull = rebuilt.sets()[item.set].hull(0, &item.heads);
     assert_eq!(
-        hull.point_contents(hull.first, [0.0, 0.0, 49.0]).unwrap(),
+        hull.point_contents(hull.first, Vec3::new(0.0, 0.0, 49.0))
+            .unwrap(),
         CONTENTS_SOLID
     );
 }

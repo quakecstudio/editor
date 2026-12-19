@@ -9,6 +9,7 @@
 //! the source to the destination, each frame.
 
 use qc_vm::convert::{double_to_int, int_to_float};
+use qs_units::Vec3;
 
 use super::super::{Client, EntitySlot, GameState, ModelIndex};
 use super::{Hexen2, StreamKind};
@@ -64,7 +65,7 @@ const DRF_TRANSLUCENT: i32 = 128;
 #[derive(Clone, Copy)]
 struct StreamEntity {
     model: ModelIndex,
-    origin: [f32; AXES],
+    origin: Vec3,
     angles: [f32; AXES],
     frame: i32,
     skin: i32,
@@ -73,7 +74,7 @@ struct StreamEntity {
 
 impl StreamEntity {
     /// An entity of `model` at `origin`, lit at 128, translucent or not.
-    const fn lit(model: ModelIndex, origin: [f32; AXES], translucent: Translucent) -> Self {
+    const fn lit(model: ModelIndex, origin: Vec3, translucent: Translucent) -> Self {
         Self {
             model,
             origin,
@@ -135,16 +136,13 @@ impl Client {
                 let owner = usize::try_from(stream.entity.number())
                     .ok()
                     .and_then(|e| self.entities.get(e))
-                    .map_or([0.0; AXES], |e| e.origin);
-                for ((s, o), offset) in stream.source.iter_mut().zip(owner).zip(stream.offset) {
-                    *s = o + offset;
-                }
+                    .map_or(Vec3::ZERO, |e| e.origin);
+                stream.source = owner + stream.offset;
             }
-            let [sx, sy, sz] = stream.source;
-            let [dx, dy, dz] = stream.dest;
-            let dist = [dx - sx, dy - sy, dz - sz];
-            let (yaw, pitch) = if dist[1] == 0.0 && dist[0] == 0.0 {
-                (0.0, if dist[2] > 0.0 { PITCH_UP } else { PITCH_DOWN })
+            let dist = stream.dest - stream.source;
+            let [dx, dy, dz] = dist.get();
+            let (yaw, pitch) = if dy == 0.0 && dx == 0.0 {
+                (0.0, if dz > 0.0 { PITCH_UP } else { PITCH_DOWN })
             } else {
                 let degrees = |y: f32, x: f32| {
                     let mut a = int_to_float(double_to_int(
@@ -156,16 +154,14 @@ impl Client {
                     }
                     a
                 };
-                let forward = q_sqrt(dist[0] * dist[0] + dist[1] * dist[1]);
-                (degrees(dist[1], dist[0]), degrees(dist[2], forward))
+                let forward = q_sqrt(dx * dx + dy * dy);
+                (degrees(dy, dx), degrees(dz, forward))
             };
             let mut org = stream.source;
             let (unit, mut d) = normalize_fast(dist);
             if kind == StreamKind::IceChunks {
                 let offset = double_to_int(f64::from(time) * ICE_RATE).wrapping_rem(ICE_OFFSETS);
-                for (o, u) in org.iter_mut().zip(unit) {
-                    *o += u * int_to_float(offset);
-                }
+                org += unit * int_to_float(offset);
             }
             let roll =
                 |rate: f64| int_to_float(double_to_int(f64::from(time) * rate).wrapping_rem(ROLLS));
@@ -216,9 +212,7 @@ impl Client {
                     ent.angles = [pitch, yaw, roll(FAST_ROLL_RATE)];
                     self.push_stream_entity(&mut count, ent);
                 }
-                for (o, u) in org.iter_mut().zip(unit) {
-                    *o += u * STREAM_STEP;
-                }
+                org += unit * STREAM_STEP;
                 d -= STREAM_STEP;
             }
             if matches!(kind, StreamKind::Sunstaff1 | StreamKind::Sunstaff2) {

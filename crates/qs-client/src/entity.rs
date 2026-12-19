@@ -11,12 +11,13 @@
 //! positions from the server, where it is drawn, and the interpolation flags of CLIENT-7.
 
 use qs_sim::protocol::{EntAlpha, EntScale};
+use qs_units::Vec3;
 
 /// An entity's baseline, `entity_state_t` (CLIENT-1.3).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Baseline {
     /// Its origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its angles.
     pub angles: [f32; 3],
     /// Its model precache index.
@@ -64,9 +65,9 @@ pub struct Lerp {
     /// `movelerpstart`.
     pub move_start: f64,
     /// `previousorigin`.
-    pub previous_origin: [f32; 3],
+    pub previous_origin: Vec3,
     /// `currentorigin`.
-    pub current_origin: [f32; 3],
+    pub current_origin: Vec3,
     /// `previousangles`.
     pub previous_angles: [f32; 3],
     /// `currentangles`.
@@ -81,11 +82,11 @@ pub struct Entity {
     /// `msgtime`: the time of its last update (CLIENT-2.2).
     pub msgtime: f32,
     /// `msg_origins`: the latest and the previous origin from the server.
-    pub msg_origins: [[f32; 3]; 2],
+    pub msg_origins: [Vec3; 2],
     /// `msg_angles`: the latest and the previous angles.
     pub msg_angles: [[f32; 3]; 2],
     /// Where it is drawn (CLIENT-5.4).
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// How it is turned.
     pub angles: [f32; 3],
     /// Its model precache index, 0 for none.

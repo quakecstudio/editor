@@ -15,7 +15,9 @@ use crate::clients::ClientId;
 use crate::collision::{MoveKind, test_entity_position};
 use crate::spawn::{EdictPlace, SpawnHost, apply_key};
 use crate::world::QcValue;
-use crate::{POINT, ZERO};
+use qs_units::Vec3;
+
+use crate::POINT;
 
 /// Why an edit was not made.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,9 +309,9 @@ impl World {
             return Err(EditError::NoSuchEdict(CLIENT));
         }
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        call.set_vector(CLIENT, "origin", origin);
-        call.set_vector(CLIENT, "angles", angles);
-        call.set_vector(CLIENT, "velocity", ZERO);
+        call.set_vector(CLIENT, "origin", Vec3::from(origin));
+        call.set_angles(CLIENT, "angles", angles);
+        call.set_vector(CLIENT, "velocity", Vec3::ZERO);
         call.set_float(CLIENT, "fixangle", 1.0);
         call.link(CLIENT, false)
             .map_err(|e| EditError::Spawn(e.to_string()))
@@ -341,7 +343,7 @@ impl World {
         let mut found = Ok(None);
         for lift in (0..=ROOM_SEARCH).flat_map(|step| [f32::from(step), -f32::from(step)]) {
             let at = [x, y, z + lift];
-            call.set_vector(CLIENT, "origin", at);
+            call.set_vector(CLIENT, "origin", Vec3::from(at));
             match test_entity_position(&call, CLIENT) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -436,12 +438,16 @@ impl World {
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let trace = call
             .hull_cleared(pass, |call| {
-                call.trace((start, POINT, POINT, end), kind, pass)
+                call.trace(
+                    (Vec3::from(start), POINT, POINT, Vec3::from(end)),
+                    kind,
+                    pass,
+                )
             })
             .map_err(super::WorldError::Frame)?;
         Ok(LineHit {
             edict: trace.ent.filter(|&n| n != 0).map(EdictNumber::new),
-            point: (trace.fraction < 1.0).then_some(trace.endpos),
+            point: (trace.fraction < 1.0).then_some(trace.endpos.get()),
         })
     }
 }

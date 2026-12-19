@@ -18,7 +18,6 @@ use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
 use crate::World;
-use crate::ZERO;
 use crate::builtins::SimCall;
 use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
@@ -28,6 +27,7 @@ use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::world::WorldError;
+use qs_units::Vec3;
 
 /// `SVC_DirectConnect`'s `strncpy (userinfo, Cmd_Argv(4), sizeof(userinfo)-2);`, the most of a
 /// connecting client's userinfo it reads.
@@ -792,8 +792,8 @@ impl SimCall<'_, '_, '_> {
     /// `SV_SpawnSpectator` (QW-9.8): the spectator's edict at the origin with a `view_ofs` of
     /// 22 up, then at the first `info_player_start` from edict `MAX_CLIENTS - 1` on.
     pub(super) fn spawn_spectator(&mut self, ent: usize) {
-        self.set_vector(ent, "origin", ZERO);
-        self.set_vector(ent, "view_ofs", [0.0, 0.0, SPECTATOR_VIEW_HEIGHT]);
+        self.set_vector(ent, "origin", Vec3::ZERO);
+        self.set_vector(ent, "view_ofs", Vec3::new(0.0, 0.0, SPECTATOR_VIEW_HEIGHT));
         let first = QW_LIMIT_MAX_CLIENTS.saturating_sub(1);
         let num_edicts = self.context.machine_view().edicts().num_edicts();
         for n in first..num_edicts {

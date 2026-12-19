@@ -9,9 +9,9 @@
 use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_vm::convert::float_to_int;
+use qs_units::Vec3;
 
 use super::{Signon, World, WorldError};
-use crate::ZERO;
 use crate::builtins::SimCall;
 use crate::clients::{ADDBOT_NO_ROOM, ClientId, SlotKind};
 use crate::collision::{Collision, FL_MONSTER, Solid};
@@ -215,9 +215,10 @@ impl Body {
         let sides = [-clear, 0.0, clear];
         sides.iter().any(|dx| {
             sides.iter().any(|dy| {
-                [0.0, STEP_HEIGHT]
-                    .iter()
-                    .all(|up| collision.holds_player(model, self.origin, [x + dx, y + dy, z + up]))
+                [0.0, STEP_HEIGHT].iter().all(|up| {
+                    let at = Vec3::new(x + dx, y + dy, z + up);
+                    collision.holds_player(model, Vec3::from(self.origin), at)
+                })
             })
         })
     }
@@ -512,7 +513,7 @@ impl World {
         let float = |n: usize, name: &str| self.field(n, name).as_f32();
         let vector = |n: usize, name: &str| {
             let Some(first) = self.field_slot(name) else {
-                return ZERO;
+                return Vec3::ZERO.get();
             };
             [0, 1, 2].map(|i| {
                 self.slot_of(n, FieldOffset::new(first.saturating_add(i)))

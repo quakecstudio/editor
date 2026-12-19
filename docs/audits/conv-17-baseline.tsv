@@ -886,7 +886,6 @@ magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3
-magic-number	crates/qs-sim/src/client.rs	SimCall::air_move:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::check_stuck:18
 magic-number	crates/qs-sim/src/client.rs	SimCall::check_water:0.5
 magic-number	crates/qs-sim/src/client.rs	SimCall::check_water:3
@@ -894,29 +893,22 @@ magic-number	crates/qs-sim/src/client.rs	SimCall::check_water:3.0
 magic-number	crates/qs-sim/src/client.rs	SimCall::client_think:3.0
 magic-number	crates/qs-sim/src/client.rs	SimCall::client_think:4.0
 magic-number	crates/qs-sim/src/client.rs	SimCall::try_unstick:0.1
-magic-number	crates/qs-sim/src/client.rs	SimCall::try_unstick:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::try_unstick:4.0
 magic-number	crates/qs-sim/src/client.rs	SimCall::try_unstick:7
-magic-number	crates/qs-sim/src/client.rs	SimCall::user_friction:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::walk_move:0.7
 magic-number	crates/qs-sim/src/client.rs	SimCall::wall_friction:0.5
-magic-number	crates/qs-sim/src/client.rs	SimCall::water_move:3
 magic-number	crates/qs-sim/src/client.rs	angle_vectors:360.0
 magic-number	crates/qs-sim/src/client.rs	wire_angle:255
 magic-number	crates/qs-sim/src/client.rs	wire_angle:256
 magic-number	crates/qs-sim/src/client.rs	wire_angle:256.0
 magic-number	crates/qs-sim/src/client.rs	wire_angle:360
 magic-number	crates/qs-sim/src/client.rs	wire_angle:360.0
-magic-number	crates/qs-sim/src/collision.rs	Collision::new:3
 magic-number	crates/qs-sim/src/collision/area.rs	Area::create:0.5
 magic-number	crates/qs-sim/src/collision/area.rs	box_on_plane_side:3
-magic-number	crates/qs-sim/src/collision/area.rs	sv_move:3
 magic-number	crates/qs-sim/src/collision/hull.rs	BoxHull::hull:5
 magic-number	crates/qs-sim/src/collision/hull.rs	BoxHull::new:3
 magic-number	crates/qs-sim/src/collision/hull.rs	BoxHull::new:5
 magic-number	crates/qs-sim/src/collision/hull.rs	BoxHull::new:6
-magic-number	crates/qs-sim/src/collision/hull.rs	Hull::over:3
-magic-number	crates/qs-sim/src/collision/hull.rs	HullSet::hull:3
 magic-number	crates/qs-sim/src/movement.rs	SimCall::bottom:0.5
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:135.0
 magic-number	crates/qs-sim/src/movement.rs	SimCall::new_chase_dir:180.0
@@ -933,7 +925,6 @@ magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:7
 magic-number	crates/qs-sim/src/physics.rs	SimCall::physics_toss:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::push_move:4.0
-magic-number	crates/qs-sim/src/physics.rs	clip_velocity:3
 magic-number	crates/qs-sim/src/spawn.rs	above_space:32
 magic-number	crates/qs-sim/src/spawn.rs	apply_key:4
 magic-number	crates/qs-sim/src/spawn.rs	c_atoi:10

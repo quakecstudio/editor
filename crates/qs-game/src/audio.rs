@@ -483,7 +483,7 @@ impl Audio {
                     entity,
                     channel,
                     origin,
-                } => self.mixer.update_sound_pos(*entity, *channel, *origin),
+                } => self.mixer.update_sound_pos(*entity, *channel, origin.get()),
                 // H2-26.10: "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop();`".
                 Event::Music(name) => match self.bgmtype {
                     BgmType::Midi => self.play_music(name),
@@ -510,7 +510,7 @@ impl Audio {
                         self.mixer.static_sound(
                             &mut self.table,
                             id,
-                            *origin,
+                            origin.get(),
                             int_to_f32(*volume),
                             int_to_f32(*attenuation),
                         );
@@ -784,7 +784,7 @@ impl Audio {
                 entnum: start.entity,
                 entchannel: start.channel,
                 sfx,
-                origin: start.origin,
+                origin: start.origin.get(),
                 fvol: start.volume,
                 attenuation: start.attenuation,
             },

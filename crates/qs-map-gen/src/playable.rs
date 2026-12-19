@@ -77,6 +77,7 @@ use qs_sim::{
     JUMP_SPEED, Motion, PLAYER_FEET as FEET, PLAYER_HALF_WIDTH as HALF, PLAYER_HEAD as HEAD,
     STEP_HEIGHT as CLIMB,
 };
+use qs_units::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -2141,7 +2142,7 @@ impl<'a> Ground<'a> {
         }
         self.hull(index, model).is_none_or(|(hull, head)| {
             !hull
-                .point_contents(head, at)
+                .point_contents(head, Vec3::from(at))
                 .is_ok_and(|contents| contents != CONTENTS_SOLID)
         })
     }
@@ -2174,7 +2175,7 @@ impl<'a> Ground<'a> {
     /// The contents of the point `at`, as the world's drawn hull has them.
     fn contents(&self, at: [f32; 3]) -> i32 {
         self.hull(DRAWN_HULL, 0)
-            .and_then(|(hull, head)| hull.point_contents(head, at).ok())
+            .and_then(|(hull, head)| hull.point_contents(head, Vec3::from(at)).ok())
             .unwrap_or(CONTENTS_SOLID)
     }
 
@@ -2213,8 +2214,14 @@ impl<'a> Ground<'a> {
             return false;
         };
         let eye = [at[0], at[1], at[2] + EYE];
-        let mut trace = Trace::new(point);
-        recursive_hull_check(&hull, head, (eye, point), &mut trace).is_ok()
+        let mut trace = Trace::new(Vec3::from(point));
+        recursive_hull_check(
+            &hull,
+            head,
+            (Vec3::from(eye), Vec3::from(point)),
+            &mut trace,
+        )
+        .is_ok()
             && !trace.startsolid
             && trace.fraction >= 1.0
     }
@@ -2345,9 +2352,11 @@ impl<'a> Ground<'a> {
             return Vec::new();
         };
         let under = [x, y, z - FINE];
-        let mut trace = Trace::new(under);
-        let traced = recursive_hull_check(&hull, head, (at, under), &mut trace).is_ok();
-        let [nx, ny, nz] = trace.plane.normal;
+        let mut trace = Trace::new(Vec3::from(under));
+        let traced =
+            recursive_hull_check(&hull, head, (Vec3::from(at), Vec3::from(under)), &mut trace)
+                .is_ok();
+        let [nx, ny, nz] = trace.plane.normal.get();
         if !traced || trace.fraction >= 1.0 || trace.startsolid || nz > FLOOR_NORMAL {
             return Vec::new();
         }

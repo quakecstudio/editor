@@ -21,6 +21,7 @@ use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_units::Vec3;
 
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, SimCall};
@@ -349,7 +350,7 @@ impl Vis {
     /// sv.worldmodel->leafs - 1; if ( !(mask[leafnum>>3] & (1<<(leafnum&7)) ) )`. A client in
     /// leaf 0 reads bit 7 of the byte before the row: the last of the row before it, or for row
     /// 0 the zeroed last byte of `Hunk_AllocName`'s header, `None` here (QW-13.4).
-    fn sees(&self, row: &[u8], before: Option<&[u8]>, point: [f32; 3]) -> bool {
+    fn sees(&self, row: &[u8], before: Option<&[u8]>, point: Vec3) -> bool {
         let Some(leaf) = self.point_in_leaf(point) else {
             return true;
         };
@@ -367,12 +368,6 @@ impl Vis {
 /// `strlen`: the bytes before the first NUL.
 fn c_len(text: &[u8]) -> usize {
     text.iter().position(|&b| b == 0).unwrap_or(text.len())
-}
-
-/// `Length (v)`, in float.
-fn length(v: [f32; 3]) -> f32 {
-    let [x, y, z] = v;
-    (x * x + y * y + z * z).sqrt()
 }
 
 /// What `SV_WriteEntitiesToClient` copies of an entity, `entity_state_t` (QW-13.6): what a
@@ -909,8 +904,9 @@ impl SimCall<'_, '_, '_> {
             .byte(float_to_int(self.float(n, "skin")));
         for (origin, angle) in self
             .vector(n, "origin")
+            .get()
             .into_iter()
-            .zip(self.vector(n, "angles"))
+            .zip(self.angles(n, "angles"))
         {
             msg = msg.coord(origin).angle(angle);
         }
@@ -1084,7 +1080,7 @@ impl SimCall<'_, '_, '_> {
         if channel & SND_ATTENUATION != 0 {
             msg = msg.byte(float_to_int(attenuation * ATTENUATION_SCALE));
         }
-        let [x, y, z] = origin;
+        let [x, y, z] = origin.get();
         msg = msg.byte(sound_num).coord(x).coord(y).coord(z);
         // `MSG_WriteByte (&sv.multicast, svc_sound);` and the rest, after what QuakeC has
         // written there, then `SV_Multicast` sends the whole buffer and clears it.
@@ -1095,7 +1091,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `multicast(org, to)` once the mock has checked `to` and emptied its count (QW-13.4).
     fn multicast_builtin(&mut self) -> Result<(), RunError> {
-        let origin = self.context.parm_vector(PARM0);
+        let origin = Vec3::from(self.context.parm_vector(PARM0));
         let to = float_to_int(self.context.parm_float(PARM1));
         let Some(&(kind, delivery)) = usize::try_from(to)
             .ok()
@@ -1111,7 +1107,7 @@ impl SimCall<'_, '_, '_> {
     /// all; for the PHS, also to every client within 1024 units; then `sv.multicast` cleared.
     fn multicast(
         &mut self,
-        origin: [f32; 3],
+        origin: Vec3,
         kind: Multicast,
         delivery: Delivery,
     ) -> Result<(), RunError> {
@@ -1138,13 +1134,9 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             let at = self.vector(id.edict(), "origin");
-            if kind == Multicast::Phs {
-                let [ox, oy, oz] = origin;
-                let [ax, ay, az] = at;
-                if length([ox - ax, oy - ay, oz - az]) <= PHS_RANGE {
-                    targets.push(id);
-                    continue;
-                }
+            if kind == Multicast::Phs && (origin - at).length() <= PHS_RANGE {
+                targets.push(id);
+                continue;
             }
             let row = rows.get(row_of).map_or(&[][..], Vec::as_slice);
             let before = row_of
@@ -1487,9 +1479,9 @@ impl SimCall<'_, '_, '_> {
         let save = self.float(ent, "dmg_save");
         if take != 0.0 || save != 0.0 {
             let other = self.edict_of(self.entity_raw(ent, "dmg_inflictor"));
-            let origin = self.vector(other, "origin");
-            let mins = self.vector(other, "mins");
-            let maxs = self.vector(other, "maxs");
+            let origin = self.vector(other, "origin").get();
+            let mins = self.vector(other, "mins").get();
+            let maxs = self.vector(other, "maxs").get();
             let mut msg = Msg::of(SVC_DAMAGE)
                 .byte(float_to_int(save))
                 .byte(float_to_int(take));
@@ -1502,7 +1494,7 @@ impl SimCall<'_, '_, '_> {
             self.set_float(ent, "dmg_save", 0.0);
         }
         if self.float(ent, "fixangle") != 0.0 {
-            let [a0, a1, a2] = self.vector(ent, "angles");
+            let [a0, a1, a2] = self.angles(ent, "angles");
             parts.push(
                 Msg::of(SVC_SETANGLE)
                     .angle(a0)
@@ -1521,9 +1513,8 @@ impl SimCall<'_, '_, '_> {
     /// each from its baseline, then the nails, at most 32.
     fn entities_to_client(&mut self, id: ClientId, msg: &mut SizeBuf) -> Result<(), RunError> {
         let clent = id.edict();
-        let [ox, oy, oz] = self.vector(clent, "origin");
-        let [vx, vy, vz] = self.vector(clent, "view_ofs");
-        let pvs = self.sim.messages.vis.fat_pvs([ox + vx, oy + vy, oz + vz]);
+        let eye = self.vector(clent, "origin") + self.vector(clent, "view_ofs");
+        let pvs = self.sim.messages.vis.fat_pvs(eye);
         let numbers = self.model_numbers();
         for part in self.players(id, &pvs, &numbers) {
             self.datagram_write(msg, &part)?;
@@ -1557,8 +1548,8 @@ impl SimCall<'_, '_, '_> {
             pack.push(EntityState {
                 number: e,
                 flags: 0,
-                origin: self.vector(e, "origin"),
-                angles: self.vector(e, "angles"),
+                origin: self.vector(e, "origin").get(),
+                angles: self.angles(e, "angles"),
                 modelindex: float_to_int(modelindex),
                 frame: float_to_int(self.float(e, "frame")),
                 colormap: float_to_int(self.float(e, "colormap")),
@@ -1664,8 +1655,9 @@ impl SimCall<'_, '_, '_> {
         for &ent in nails {
             let [x, y, z] = self
                 .vector(ent, "origin")
+                .get()
                 .map(|o| float_to_int(o + NAIL_BIAS) >> 1);
-            let [pitch, yaw, _] = self.vector(ent, "angles");
+            let [pitch, yaw, _] = self.angles(ent, "angles");
             let p = float_to_int(NAIL_PITCH_STEPS * pitch / FULL_TURN) & NIBBLE;
             let yaw = float_to_int(NAIL_YAW_STEPS * yaw / FULL_TURN) & BYTE;
             msg = msg
@@ -1720,7 +1712,7 @@ impl SimCall<'_, '_, '_> {
             if ent != clent && !is_tracked && (spectator || !self.touches(ent, pvs)) {
                 continue;
             }
-            let velocity = self.vector(ent, "velocity");
+            let velocity = self.vector(ent, "velocity").get();
             let mut pflags = PF_MSEC | PF_COMMAND;
             #[expect(
                 clippy::float_cmp,
@@ -1747,7 +1739,7 @@ impl SimCall<'_, '_, '_> {
             if health <= 0.0 {
                 pflags |= PF_DEAD;
             }
-            let [_, _, mins_z] = self.vector(ent, "mins");
+            let [_, _, mins_z] = self.vector(ent, "mins").get();
             #[expect(
                 clippy::float_cmp_const,
                 reason = "spec QW-13.6: `ent->v.mins[2] != -24`, exactly"
@@ -1769,7 +1761,7 @@ impl SimCall<'_, '_, '_> {
             if is_tracked && weaponframe != 0.0 {
                 pflags |= PF_WEAPONFRAME;
             }
-            let [o0, o1, o2] = self.vector(ent, "origin");
+            let [o0, o1, o2] = self.vector(ent, "origin").get();
             let mut msg = Msg::of(SVC_PLAYERINFO)
                 .byte(i32::try_from(j.slot()).unwrap_or(0))
                 .short(pflags)
@@ -1790,7 +1782,7 @@ impl SimCall<'_, '_, '_> {
                     // "don't show the corpse looking around...", which sets `angles[0]`
                     // twice and leaves `angles[2]`.
                     cmd.angles[0] = 0.0;
-                    cmd.angles[1] = self.vector(ent, "angles")[1];
+                    cmd.angles[1] = self.angles(ent, "angles")[1];
                 }
                 cmd.buttons = 0;
                 cmd.impulse = 0;

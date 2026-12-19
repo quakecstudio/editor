@@ -9,6 +9,7 @@
     reason = "test code: a field of the wrong type is a failed test"
 )]
 
+use qs_units::Axis;
 use std::rc::Rc;
 
 use qs_bsp::{Bsp, BspLoader};
@@ -197,7 +198,7 @@ fn a_client_signs_on_and_is_placed() {
     let QcValue::Vector(origin) = origin else {
         unreachable!("origin is a vector")
     };
-    let placed = client.entities().get(1).unwrap().origin;
+    let placed = client.entities().get(1).unwrap().origin.get();
     for axis in 0..3 {
         assert!(
             (placed[axis] - origin[axis]).abs() < 0.125,
@@ -421,11 +422,11 @@ fn walk_east(map: &[u8], frames: usize) -> (Vec<f32>, [f32; 3], Client, World) {
         forward: 200.0,
         ..UserCmd::default()
     };
-    let mut seen = vec![client.entities().get(1).unwrap().origin[0]];
+    let mut seen = vec![client.entities().get(1).unwrap().origin[Axis::X]];
     for _ in 0..frames {
         client.set_move(walk);
         frame(&mut world, &progs, id, &mut client);
-        seen.push(client.entities().get(1).unwrap().origin[0]);
+        seen.push(client.entities().get(1).unwrap().origin[Axis::X]);
     }
     let server = edict_origin(&world, &progs, 1);
     (seen, server, client, world)
@@ -562,7 +563,7 @@ fn a_recorded_demo_plays_back_the_server() {
         text(&client.stop_quakeworld_recording()),
         "Completed demo\n"
     );
-    let recorded = client.entities().get(1).unwrap().origin;
+    let recorded = client.entities().get(1).unwrap().origin.get();
 
     let mut player = Client::quake_world(MissionPacks::Standard, 0, 0);
     player
@@ -592,7 +593,7 @@ fn a_recorded_demo_plays_back_the_server() {
         player.take_sent_packets().is_empty(),
         "nothing is sent while playing"
     );
-    let played = player.entities().get(1).unwrap().origin;
+    let played = player.entities().get(1).unwrap().origin.get();
     for axis in 0..3 {
         assert!(
             (played[axis] - recorded[axis]).abs() < 0.125,

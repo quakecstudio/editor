@@ -12,8 +12,9 @@ use qc_builtins::hexen2_math::Axes;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
+use qs_units::{Axis, Vec3};
 
-use super::{MoveType, add, dot, is_nan, subtract};
+use super::{MoveType, is_nan};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{FL_MONSTER, MoveKind, Solid, Trace, test_entity_position};
 use crate::settings::Setting;
@@ -37,7 +38,7 @@ const HOVER_FRICTION: f64 = 0.1;
 /// `SOLID_BSP`, the pusher's solid put back after each push (H2-12.5).
 const SOLID_BSP: f32 = 4.0;
 /// No move: the first `testmove`, and try 3's (H2-12.5).
-const STILL: [f32; 3] = [0.0; 3];
+const STILL: Vec3 = Vec3::ZERO;
 /// How far tries 9 and 12 move along the vector to the centre's z (H2-12.5).
 const CENTRE_Z_SCALE: f32 = 3.0;
 /// `YAW`, the index of the angle an entity a pusher turns is turned on (H2-12.5).
@@ -49,7 +50,7 @@ const YAW: usize = 1;
 pub(super) struct ChainStart {
     /// The first entity of its chain.
     chain: usize,
-    origin: [f32; 3],
+    origin: Vec3,
     angles: [f32; 3],
 }
 
@@ -60,7 +61,7 @@ impl SimCall<'_, '_, '_> {
         (chain != 0).then(|| ChainStart {
             chain,
             origin: self.vector(ent, "origin"),
-            angles: self.vector(ent, "angles"),
+            angles: self.angles(ent, "angles"),
         })
     }
 
@@ -69,11 +70,8 @@ impl SimCall<'_, '_, '_> {
     /// `FL_MOVECHAIN_ANGLE`, and have `chainmoved` run when it moved.
     pub(super) fn move_chain(&mut self, ent: usize, start: ChainStart) -> Result<(), RunError> {
         let origin = self.vector(ent, "origin");
-        let angles = self.vector(ent, "angles");
-        #[expect(
-            clippy::float_cmp,
-            reason = "spec H2-12.2: VectorCompare compares the floats"
-        )]
+        let angles = self.angles(ent, "angles");
+        // VectorCompare: the floats compared exactly (H2-12.2).
         let origin_moved = origin != start.origin;
         #[expect(
             clippy::float_cmp,
@@ -83,18 +81,18 @@ impl SimCall<'_, '_, '_> {
         if !origin_moved && !turned {
             return Ok(());
         }
-        let moved = subtract(origin, start.origin);
-        let turn = subtract(angles, start.angles);
+        let moved = origin - start.origin;
+        let turn = Vec3::from(angles) - Vec3::from(start.angles);
         let mut link = start.chain;
         for _ in 0..MAX_CHAIN {
             if self.is_free(link) {
                 break;
             }
-            let at = add(moved, self.vector(link, "origin"));
+            let at = moved + self.vector(link, "origin");
             self.set_vector(link, "origin", at);
             if self.flags(link) & FL_MOVECHAIN_ANGLE != 0 {
-                let facing = add(turn, self.vector(link, "angles"));
-                self.set_vector(link, "angles", facing);
+                let facing = (turn + Vec3::from(self.angles(link, "angles"))).get();
+                self.set_angles(link, "angles", facing);
             }
             let chainmoved = self.function(link, "chainmoved");
             if origin_moved && chainmoved != 0 {
@@ -122,10 +120,10 @@ impl SimCall<'_, '_, '_> {
             .map(|v| if is_nan(v) { 0.0 } else { v });
         let max = self.setting(Setting::MaxVelocity);
         // `VectorLength`, the square root of the float dot product taken in double.
-        let length = double_to_float(f64::from(dot(velocity, velocity)).sqrt());
+        let length = velocity.length();
         let velocity = if length > max {
             let scale = max / length;
-            velocity.map(|v| v * scale)
+            velocity * scale
         } else {
             velocity
         };
@@ -136,13 +134,9 @@ impl SimCall<'_, '_, '_> {
     /// Hexen II's `SV_PushEntity` (H2-12.4): a bouncing missile is traced as a missile and a
     /// swimmer kept in water; a bouncer that starts in solid stays put; a phased entity passes
     /// through a monster or a walker, touching it on the way.
-    pub(super) fn push_entity_hexen2(
-        &mut self,
-        ent: usize,
-        push: [f32; 3],
-    ) -> Result<Trace, RunError> {
+    pub(super) fn push_entity_hexen2(&mut self, ent: usize, push: Vec3) -> Result<Trace, RunError> {
         let origin = self.vector(ent, "origin");
-        let end = add(origin, push);
+        let end = origin + push;
         let movetype = self.movetype(ent);
         let solid = self.solid(ent);
         let kind = if matches!(movetype, MoveType::FlyMissile | MoveType::BounceMissile) {
@@ -188,19 +182,20 @@ impl SimCall<'_, '_, '_> {
     /// each entity it carries or meets is pushed by the move and the turn about the pusher's
     /// origin, trying twelve other pushes before it blocks.
     pub(super) fn push_rotate(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
-        let amove = self.vector(pusher, "avelocity").map(|v| v * movetime);
-        let step = self.vector(pusher, "velocity").map(|v| v * movetime);
-        let mins = add(self.vector(pusher, "absmin"), step);
-        let maxs = add(self.vector(pusher, "absmax"), step);
+        let amove = self.angles(pusher, "avelocity").map(|v| v * movetime);
+        let step = self.vector(pusher, "velocity") * movetime;
+        let mins = self.vector(pusher, "absmin") + step;
+        let maxs = self.vector(pusher, "absmax") + step;
         let back = Axes::of_angles(amove.map(|a| -a));
         let pushorig = self.vector(pusher, "origin");
-        let pushorigangles = self.vector(pusher, "angles");
-        self.set_vector(pusher, "origin", add(pushorig, step));
-        self.set_vector(pusher, "angles", add(pushorigangles, amove));
+        let pushorigangles = self.angles(pusher, "angles");
+        self.set_vector(pusher, "origin", pushorig + step);
+        let turned = Vec3::from(pushorigangles) + Vec3::from(amove);
+        self.set_angles(pusher, "angles", turned.get());
         let ltime = self.float(pusher, "ltime");
         self.set_float(pusher, "ltime", ltime + movetime);
         self.link(pusher, false)?;
-        let mut moved: Vec<(usize, [f32; 3])> = Vec::new();
+        let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
         while check < self.context.machine_view().edicts().num_edicts() {
             let n = check;
@@ -217,8 +212,8 @@ impl SimCall<'_, '_, '_> {
                 self.flags(n) & FL_ONGROUND != 0 && self.entity(n, "groundentity") == pusher;
             if !riding {
                 let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-                let apart = absmin.iter().zip(maxs).any(|(a, m)| *a >= m)
-                    || absmax.iter().zip(mins).any(|(a, m)| *a <= m);
+                let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
+                    || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
                 if apart || !test_entity_position(self, n).map_err(|e| self.error(e))? {
                     continue;
                 }
@@ -233,11 +228,11 @@ impl SimCall<'_, '_, '_> {
                 self.block_rotation(pusher, n, (entorig, pushorig, pushorigangles), movetime)?;
                 for (m, from) in moved {
                     self.set_vector(m, "origin", from);
-                    let mut angles = self.vector(m, "angles");
+                    let mut angles = self.angles(m, "angles");
                     if let Some(yaw) = angles.get_mut(YAW) {
                         *yaw -= amove.get(YAW).copied().unwrap_or(0.0);
                     }
-                    self.set_vector(m, "angles", angles);
+                    self.set_angles(m, "angles", angles);
                     self.link(m, false)?;
                 }
                 return Ok(());
@@ -253,60 +248,60 @@ impl SimCall<'_, '_, '_> {
         &mut self,
         pusher: usize,
         n: usize,
-        (step, amove): ([f32; 3], [f32; 3]),
+        (step, amove): (Vec3, [f32; 3]),
         (back, movetime): (&Axes, f32),
     ) -> Result<bool, RunError> {
         // "Use center of model, like in QUAKE!!!!", from the box before the push.
         let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-        let center = [0, 1, 2].map(|i| (at(absmin, i) + at(absmax, i)) / 2.0);
+        let center = (absmin + absmax).map(|c| c / 2.0);
         // "put check in first move spot", then back.
-        let first = add(self.vector(n, "origin"), step);
-        self.set_vector(n, "origin", subtract(first, step));
-        let mut org = subtract(center, self.vector(pusher, "origin"));
-        let org2 = [
-            dot(org, back.forward),
-            -dot(org, back.right),
-            dot(org, back.up),
-        ];
-        let move3 = add(step, subtract(org2, org));
-        let [m0, m1, m2] = move3;
+        let first = self.vector(n, "origin") + step;
+        self.set_vector(n, "origin", first - step);
+        let mut org = center - self.vector(pusher, "origin");
+        let org2 = Vec3::new(
+            org.dot(Vec3::from(back.forward)),
+            -org.dot(Vec3::from(back.right)),
+            org.dot(Vec3::from(back.up)),
+        );
+        let move3 = step + (org2 - org);
+        let [m0, m1, m2] = move3.get();
         let mut testmove = STILL;
         let mut blocked = false;
         for t in 0..ROTATE_TRIES {
             let take_back = !matches!(t, 0 | 4);
             if take_back {
-                let origin = subtract(self.vector(n, "origin"), testmove);
+                let origin = self.vector(n, "origin") - testmove;
                 self.set_vector(n, "origin", origin);
             }
-            let [o0, o1, o2] = org;
+            let [o0, o1, o2] = org.get();
             testmove = match t {
                 0 => move3,
-                1 => [m0, m1, 0.0],
-                2 => [0.0, 0.0, m2],
+                1 => Vec3::new(m0, m1, 0.0),
+                2 => Vec3::new(0.0, 0.0, m2),
                 TRY_NONE => STILL,
                 // `x * -1` is `-x`, the sign flipped.
-                4 => [-m0, -m1, m2],
-                5 => [m0, m1, -m2],
-                6 => [-m0, -m1, -m2],
-                7 => move3.map(|m| m * 2.0),
+                4 => Vec3::new(-m0, -m1, m2),
+                5 => Vec3::new(m0, m1, -m2),
+                6 => -move3,
+                7 => move3 * 2.0,
                 8 => {
-                    org = org.map(|o| o * movetime);
+                    org = org * movetime;
                     org
                 }
-                9 => [0.0, 0.0, o2 * CENTRE_Z_SCALE],
-                10 => [o0 * 2.0, o1 * 2.0, 0.0],
-                11 => [o0 * -2.0, o1 * -2.0, o2],
-                _ => [o0, o1, -(o2 * CENTRE_Z_SCALE)],
+                9 => Vec3::new(0.0, 0.0, o2 * CENTRE_Z_SCALE),
+                10 => Vec3::new(o0 * 2.0, o1 * 2.0, 0.0),
+                11 => Vec3::new(o0 * -2.0, o1 * -2.0, o2),
+                _ => Vec3::new(o0, o1, -(o2 * CENTRE_Z_SCALE)),
             };
             if t != TRY_NONE {
                 // "THIS IS VERY BAD BAD HACK..."
                 self.set_float(pusher, "solid", 0.0);
                 self.push_entity(n, move3)?;
-                let mut angles = self.vector(n, "angles");
+                let mut angles = self.angles(n, "angles");
                 if let Some(yaw) = angles.get_mut(YAW) {
-                    *yaw += at(amove, YAW);
+                    *yaw += amove.get(YAW).copied().unwrap_or(0.0);
                 }
-                self.set_vector(n, "angles", angles);
+                self.set_angles(n, "angles", angles);
                 self.set_float(pusher, "solid", SOLID_BSP);
             }
             blocked = test_entity_position(self, n).map_err(|e| self.error(e))?;
@@ -322,13 +317,13 @@ impl SimCall<'_, '_, '_> {
             clippy::float_cmp,
             reason = "spec H2-12.5: id compares mins[0] == maxs[0] as floats"
         )]
-        let point = at(mins, 0) == at(maxs, 0);
+        let point = mins.x() == maxs.x();
         if point {
             return Ok(false);
         }
         if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
             // "corpse"
-            let flat = [0.0, 0.0, at(mins, 2)];
+            let flat = Vec3::new(0.0, 0.0, mins.z());
             self.set_vector(n, "mins", flat);
             self.set_vector(n, "maxs", flat);
             return Ok(false);
@@ -342,13 +337,13 @@ impl SimCall<'_, '_, '_> {
         &mut self,
         pusher: usize,
         n: usize,
-        (entorig, pushorig, pushorigangles): ([f32; 3], [f32; 3], [f32; 3]),
+        (entorig, pushorig, pushorigangles): (Vec3, Vec3, [f32; 3]),
         movetime: f32,
     ) -> Result<(), RunError> {
         self.set_vector(n, "origin", entorig);
         self.link(n, true)?;
         self.set_vector(pusher, "origin", pushorig);
-        self.set_vector(pusher, "angles", pushorigangles);
+        self.set_angles(pusher, "angles", pushorigangles);
         self.link(pusher, false)?;
         let ltime = self.float(pusher, "ltime");
         self.set_float(pusher, "ltime", ltime - movetime);
@@ -367,7 +362,8 @@ impl SimCall<'_, '_, '_> {
     pub(crate) fn fly_extras(&mut self, ent: usize, sv_player: usize) {
         let flags = self.flags(ent) | FL_ONGROUND;
         self.set_flags(ent, flags);
-        let [x, y, mut z] = self.vector(ent, "velocity");
+        let mut velocity = self.vector(ent, "velocity");
+        let mut z = velocity.z();
         if (-HOVER_BAND..=HOVER_BAND).contains(&z) {
             z += self.float(ent, "hoverz");
             let hoverz = if z >= HOVER_BAND {
@@ -382,14 +378,10 @@ impl SimCall<'_, '_, '_> {
                 z += hoverz;
             }
         } else {
-            let player = at(self.vector(sv_player, "velocity"), 2);
+            let player = self.vector(sv_player, "velocity").z();
             z = double_to_float(f64::from(z) - f64::from(player) * HOVER_FRICTION);
         }
-        self.set_vector(ent, "velocity", [x, y, z]);
+        velocity[Axis::Z] = z;
+        self.set_vector(ent, "velocity", velocity);
     }
-}
-
-/// `v[i]`.
-fn at(v: [f32; 3], i: usize) -> f32 {
-    v.get(i).copied().unwrap_or(0.0)
 }

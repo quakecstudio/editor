@@ -630,7 +630,7 @@ impl Viewer {
                 [self.camera.pitch.get(), self.camera.yaw.get(), 0.0],
             )
         } else {
-            (scene.view.origin, scene.view.angles)
+            (scene.view.origin.get(), scene.view.angles)
         };
         self.eye = origin;
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
@@ -653,7 +653,7 @@ impl Viewer {
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         self.audio.update(
             self.bsp.bsp(),
-            scene.view.origin,
+            scene.view.origin.get(),
             scene.view.angles,
             f64::from(seconds),
         );

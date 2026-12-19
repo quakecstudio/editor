@@ -44,6 +44,7 @@ qs-paths = { workspace = true }
 qs-render = { workspace = true }
 qs-wad = { workspace = true }
 qs-sim = { workspace = true }
+qs-units = { workspace = true }
 qs-templates = { workspace = true }
 qs-vfs = { workspace = true }
 qs-workbench = { workspace = true }

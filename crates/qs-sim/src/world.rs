@@ -36,11 +36,11 @@ use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
 use qs_bsp::Bsp;
+use qs_units::Vec3;
 use qs_vfs::GameEdition;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::quakeworld::{KeptClients, Reconnect};
-use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::{UserCmd, move_angle};
 use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
@@ -1414,7 +1414,7 @@ impl World {
             // BOT-1.1: the host's move, read as it would come over the connection.
             SlotKind::HostBot => call.read_move(ent, &cmd),
             SlotKind::Bot => UserCmd {
-                angles: call.vector(ent, "v_angle"),
+                angles: call.angles(ent, "v_angle"),
                 ..UserCmd::default()
             },
         };
@@ -2017,7 +2017,7 @@ impl World {
         let edicts = self.machine.edicts();
         let vector = |name: &str| {
             let Some(first) = self.field_slot(name) else {
-                return ZERO;
+                return Vec3::ZERO.get();
             };
             [0, 1, 2].map(|i| {
                 edicts
@@ -2108,7 +2108,7 @@ impl World {
         };
         let vector = |n: usize, field: &str| {
             let Some(first) = self.field_slot(field) else {
-                return ZERO;
+                return Vec3::ZERO.get();
             };
             [0, 1, 2].map(|i| {
                 edicts

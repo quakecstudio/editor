@@ -15,6 +15,7 @@ use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::double_to_float;
+use qs_units::Vec3;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
@@ -666,7 +667,7 @@ impl World {
                     if self.is_spectator(id) {
                         let ent = id.edict();
                         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-                        call.set_vector(ent, "origin", origin);
+                        call.set_vector(ent, "origin", Vec3::from(origin));
                         call.link(ent, false).map_err(WorldError::Frame)?;
                     }
                 }

@@ -10,11 +10,12 @@
 
 use qc_builtins::hexen2_math::Axes;
 use qs_bsp::BspFormat;
+use qs_units::Vec3;
 
 use super::area::MoveKind;
 use super::hull::{
-    BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Hull, HullSet, Mover, add,
-    hull_for_entity, sub,
+    BrushModel, CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Hull, HullSet, Mover,
+    hull_for_entity,
 };
 use super::{Body, CollisionError, Solid};
 
@@ -33,7 +34,7 @@ pub(crate) const BAD_NODE: &str = "SV_RecursiveHullCheck: bad node number";
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TracePlane {
     /// Its normal, facing the side the move came from.
-    pub normal: [f32; 3],
+    pub normal: Vec3,
     /// Its distance.
     pub dist: f32,
 }
@@ -52,7 +53,7 @@ pub struct Trace {
     /// How much of the move was made, 0 to 1.
     pub fraction: f32,
     /// Where the move ended.
-    pub endpos: [f32; 3],
+    pub endpos: Vec3,
     /// The plane it stopped on.
     pub plane: TracePlane,
     /// The entity it hit.
@@ -63,7 +64,7 @@ impl Trace {
     /// The trace a clip starts from: all zero but for `fraction` 1, `allsolid` and `endpos`
     /// `end` (WORLD-4.1).
     #[must_use]
-    pub fn new(end: [f32; 3]) -> Self {
+    pub fn new(end: Vec3) -> Self {
         Self {
             allsolid: true,
             startsolid: false,
@@ -82,18 +83,15 @@ impl Trace {
 struct Stretch {
     p1f: f32,
     p2f: f32,
-    p1: [f32; 3],
-    p2: [f32; 3],
+    p1: Vec3,
+    p2: Vec3,
 }
 
 impl Stretch {
     /// The point `frac` of the way along, and its share of the move (WORLD-3.4).
-    fn at(&self, frac: f32) -> (f32, [f32; 3]) {
+    fn at(&self, frac: f32) -> (f32, Vec3) {
         let midf = self.p1f + (self.p2f - self.p1f) * frac;
-        let mut mid = self.p1;
-        for ((m, a), b) in mid.iter_mut().zip(self.p1).zip(self.p2) {
-            *m = a + frac * (b - a);
-        }
+        let mid = self.p1.scaled_add(frac, self.p2 - self.p1);
         (midf, mid)
     }
 }
@@ -108,7 +106,7 @@ impl Stretch {
 pub fn recursive_hull_check(
     hull: &Hull<'_>,
     num: i32,
-    (p1, p2): ([f32; 3], [f32; 3]),
+    (p1, p2): (Vec3, Vec3),
     trace: &mut Trace,
 ) -> Result<bool, CollisionError> {
     let stretch = Stretch {
@@ -193,10 +191,10 @@ impl Hull<'_> {
         trace.plane = if t1 < 0.0 {
             // WORLD-3.7: `VectorSubtract (vec3_origin, plane->normal, ...)`, so a zero component
             // is +0, and `-plane->dist`; Hexen II's `VectorNegate` makes it -0 (H2-11.3).
-            let [a, b, c] = plane.normal;
+            let normal = Vec3::from(plane.normal);
             let normal = match self.format() {
-                BspFormat::Quake => [0.0 - a, 0.0 - b, 0.0 - c],
-                BspFormat::Hexen2 => [-a, -b, -c],
+                BspFormat::Quake => Vec3::ZERO - normal,
+                BspFormat::Hexen2 => -normal,
             };
             TracePlane {
                 normal,
@@ -204,7 +202,7 @@ impl Hull<'_> {
             }
         } else {
             TracePlane {
-                normal: plane.normal,
+                normal: Vec3::from(plane.normal),
                 dist: plane.dist,
             }
         };
@@ -247,7 +245,7 @@ impl Mover {
         (number, ent): (usize, &Body),
         model: Option<&BrushModel>,
         sets: &[HullSet],
-        (start, mins, maxs, end): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+        (start, mins, maxs, end): (Vec3, Vec3, Vec3, Vec3),
     ) -> Result<Trace, CollisionError> {
         let mover = self;
         let mut trace = Trace::new(end);
@@ -260,8 +258,8 @@ impl Mover {
         };
         // A box is walked as the world's game walks a hull.
         let hull = hull.hull().in_game(game);
-        let mut start_l = sub(start, offset);
-        let mut end_l = sub(end, offset);
+        let mut start_l = start - offset;
+        let mut end_l = end - offset;
         let turned = hexen2
             && ent.solid == Solid::Bsp
             && ent.angles.iter().any(|angle| angle.abs() > TURNED);
@@ -287,7 +285,7 @@ impl Mover {
             trace.plane.normal = into_frame(&back, trace.plane.normal);
         }
         if moved {
-            trace.endpos = add(trace.endpos, offset);
+            trace.endpos += offset;
         }
         if trace.fraction < 1.0 || trace.startsolid {
             trace.ent = Some(number);
@@ -298,7 +296,7 @@ impl Mover {
 
 /// `v` in the frame of `axes`: `DotProduct` with forward, less that with right, and with up,
 /// each in floats from the left (H2-11.5).
-fn into_frame(axes: &Axes, v: [f32; 3]) -> [f32; 3] {
-    let dot = |[a, b, c]: [f32; 3]| v[0] * a + v[1] * b + v[2] * c;
-    [dot(axes.forward), -dot(axes.right), dot(axes.up)]
+fn into_frame(axes: &Axes, v: Vec3) -> Vec3 {
+    let dot = |axis: [f32; 3]| v.dot(Vec3::from(axis));
+    Vec3::new(dot(axes.forward), -dot(axes.right), dot(axes.up))
 }

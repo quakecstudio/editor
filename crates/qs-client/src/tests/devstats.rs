@@ -10,6 +10,7 @@ use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_mdl::spr::{Sprite, SpriteHeader};
 use qs_sim::collision::Collision;
 use qs_sim::{PacketSize, ServerCounts};
+use qs_units::Vec3;
 
 use super::{connected, datagram, frame, msg, serverinfo, update};
 use crate::{
@@ -305,7 +306,10 @@ fn posed_mdl(scale: [f32; 3], origin: [f32; 3], poses: &[[u8; 3]]) -> Vec<u8> {
 fn models_take_quakespasms_boxes() {
     let bytes = posed_mdl([2.0, 1.0, 0.5], [-1.0, 0.0, 4.0], &[[1, 9, 4], [5, 2, 8]]);
     let info = ModelInfo::alias(&Mdl::read(&bytes).unwrap());
-    assert_eq!(info.bounds, ([1.0, 2.0, 6.0], [9.0, 9.0, 8.0]));
+    assert_eq!(
+        info.bounds,
+        (Vec3::new(1.0, 2.0, 6.0), Vec3::new(9.0, 9.0, 8.0))
+    );
     let sprite = |width, height| {
         ModelInfo::sprite(&Sprite {
             header: SpriteHeader {
@@ -321,7 +325,13 @@ fn models_take_quakespasms_boxes() {
         })
         .bounds
     };
-    assert_eq!(sprite(5, 8), ([-2.0, -2.0, -4.0], [2.0, 2.0, 4.0]));
-    assert_eq!(sprite(-3, 0), ([1.0, 1.0, 0.0], [-1.0, -1.0, 0.0]));
-    assert_eq!(ModelInfo::brush().bounds, ([0.0; 3], [0.0; 3]));
+    assert_eq!(
+        sprite(5, 8),
+        (Vec3::new(-2.0, -2.0, -4.0), Vec3::new(2.0, 2.0, 4.0))
+    );
+    assert_eq!(
+        sprite(-3, 0),
+        (Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, -1.0, 0.0))
+    );
+    assert_eq!(ModelInfo::brush().bounds, (Vec3::ZERO, Vec3::ZERO));
 }

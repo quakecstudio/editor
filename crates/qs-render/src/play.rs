@@ -20,6 +20,7 @@
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
 //! VIEW-4.6, HUD-1 to HUD-3).
 
+use qs_units::Vec3;
 use std::sync::Arc;
 
 use qc_builtins::math::q_atof;
@@ -914,7 +915,7 @@ impl Play {
                 up,
             }
         };
-        let eye = eye_at(origin, angles);
+        let eye = eye_at(origin.get(), angles);
         let mut models = ModelFrame::default();
         let mut sprite_list = Vec::new();
         let mut glow_list = Vec::new();
@@ -931,14 +932,15 @@ impl Play {
         // e->model->maxs[2]) / 2;`", or at the view model's origin.
         let light = |drawn: &Model, origin: [f32; 3], kind| match look {
             Look::GlQuake => AliasLight::Ambient(entity_light(
-                qs_client::light_point(bsp, &scale, origin),
+                qs_client::light_point(bsp, &scale, refdef.weapon.origin),
                 kind,
                 origin,
                 &scene.lights,
             )),
             Look::QuakeSpasm => {
                 let (top, shading) = drawn.lit_as();
-                let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
+                let color =
+                    LightColor::for_model((bsp, &mesh.lightdata), &scale, Vec3::from(origin), top);
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
             Look::Hexen2 => {
@@ -947,7 +949,7 @@ impl Play {
                     AliasKind::ViewModel => origin,
                     AliasKind::Player | AliasKind::Other => [x, y, z + drawn.middle()],
                 };
-                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, point);
+                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, Vec3::from(point));
                 AliasLight::uhexen2(color, kind, origin, &scene.lights)
             }
         };
@@ -980,15 +982,15 @@ impl Play {
                         AliasKind::Other
                     };
                     let rotates = drawn.rotation();
-                    let at = (entity.origin, scene.time);
+                    let at = (entity.origin.get(), scene.time);
                     let alias = AliasEntity {
-                        origin: entity.origin,
+                        origin: entity.origin.get(),
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
                         light: looks
                             .and_then(|l| l.light(rotates, at, style))
-                            .map_or_else(|| light(drawn, entity.origin, kind), given),
+                            .map_or_else(|| light(drawn, entity.origin.get(), kind), given),
                         blend: entity.poses,
                         kind,
                         alpha: alpha * looks.map_or(1.0, |l| l.alpha(water_alpha)),
@@ -999,7 +1001,9 @@ impl Play {
                         turn: match (looks, drawn.facing()) {
                             (None, _) => Turn::Quake,
                             (Some(_), Facing::Entity) => Turn::Hexen2,
-                            (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
+                            (Some(_), Facing::View) => {
+                                Turn::facing(eye.origin, entity.origin.get())
+                            }
                         },
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
@@ -1017,7 +1021,7 @@ impl Play {
                     // H2-22.11: `R_DrawAllGlows` over the alias entities on the list.
                     if let Some(glow) = model.glow() {
                         let at = GlowAt {
-                            origin: entity.origin,
+                            origin: entity.origin.get(),
                             yaw: entity.angles[1],
                             rotates,
                             time: scene.time,
@@ -1101,7 +1105,7 @@ impl Play {
                 }
                 Some(Model::Sprite(model, first)) => {
                     let sprite = SpriteEntity {
-                        origin: entity.origin,
+                        origin: entity.origin.get(),
                         angles: entity.angles,
                         frame: entity.frame,
                         syncbase: entity.syncbase,
@@ -1168,13 +1172,13 @@ impl Play {
         {
             let looks = scene.weapon_looks.map(Looks);
             let rotates = drawn.rotation();
-            let origin = refdef.weapon.origin;
+            let origin = refdef.weapon.origin.get();
             let at = (origin, scene.time);
             // H2-22.5: Hexen II's view model takes the light at it, at least 24, and the
             // dynamic lights, uncapped, unless its draw flags give one.
             let found = || match look {
                 Look::GlQuake if looks.is_some() => AliasLight::Absolute(entity_light(
-                    qs_client::light_point(bsp, &scale, origin),
+                    qs_client::light_point(bsp, &scale, refdef.weapon.origin),
                     AliasKind::ViewModel,
                     origin,
                     &scene.lights,
@@ -1270,9 +1274,9 @@ impl Play {
             None => Rows::All,
         };
         let second = stereo.map(|both| {
-            let eye = eye_at(both.odd.origin, both.odd.angles);
+            let eye = eye_at(both.odd.origin.get(), both.odd.angles);
             SecondView {
-                view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
+                view: view_from(both.odd.origin.get(), both.odd.angles, Rows::Odd),
                 sprites: sprites_for(&eye),
                 particles: self.palette.particle_triangles(
                     &scene.particles,
@@ -1282,7 +1286,7 @@ impl Play {
             }
         });
         MapCallback {
-            view: view_from(origin, angles, first_rows),
+            view: view_from(origin.get(), angles, first_rows),
             models,
             weapon,
             sprites: sprites_for(&eye),
@@ -1309,7 +1313,7 @@ impl Play {
         };
         let placed = Placement {
             model: n,
-            origin: entity.origin,
+            origin: entity.origin.get(),
             angles: entity.angles,
         };
         // REND-14.3: `R_RotateForEntity`'s scale, after the turn: the matrix's axes.

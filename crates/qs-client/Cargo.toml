@@ -22,6 +22,8 @@ qs-mdl = { workspace = true }
 qs-sim = { workspace = true }
 # How loud a sound the client starts is heard, `SND_Spatialize` (AGPLAY-2.16).
 qs-sound = { workspace = true }
+# Vec3, the positions, velocities and normals the client computes with.
+qs-units = { workspace = true }
 # The Hexen II edition, whose bundle's first intermission is its own (H2-18.9).
 qs-vfs = { workspace = true }
 

@@ -13,6 +13,7 @@
     reason = "test code: a failed unwrap, panic or index is a failed test, and map units fit"
 )]
 
+use qs_units::Vec3;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use qs_bots::Bots;
@@ -109,7 +110,7 @@ fn level(seed: u64, size: Size, textures: &[&str]) -> Level {
 
 /// Whether the player's box is in solid at `at`.
 pub(crate) fn blocked(hull: &Hull<'_>, head: i32, at: [f32; 3]) -> bool {
-    hull.point_contents(head, at).unwrap() == SOLID
+    hull.point_contents(head, Vec3::from(at)).unwrap() == SOLID
 }
 
 /// Where a player at `from` stands after a pace along `step`: up a step of at most
@@ -199,7 +200,7 @@ fn check(level: &Level, what: &str) {
         let behind =
             [middle[0] + dx * BEHIND, middle[1] + dy * BEHIND, middle[2]].map(|at| at as f32);
         assert_eq!(
-            drawn.point_contents(head, behind).unwrap(),
+            drawn.point_contents(head, Vec3::from(behind)).unwrap(),
             SOLID,
             "{what}: a button at {middle:?} is not set in a wall"
         );

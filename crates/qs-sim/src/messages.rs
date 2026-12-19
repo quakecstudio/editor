@@ -31,6 +31,7 @@ use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins as _, ErrorKind, RunError};
 use qs_bsp::Bsp;
+use qs_units::Vec3;
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4};
@@ -397,7 +398,7 @@ impl Message {
 pub(crate) struct Vis {
     /// Each node's plane and children: a node when 0 or more, else leaf `-1 - c`.
     nodes: Vec<(usize, [i32; 2])>,
-    planes: Vec<([f32; 3], f32)>,
+    planes: Vec<(Vec3, f32)>,
     /// Each leaf's contents.
     leafs: Vec<i32>,
     /// Each leaf's PVS row.
@@ -424,7 +425,11 @@ impl Vis {
             .collect();
         let mut vis = Self {
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
-            planes: bsp.planes.iter().map(|p| (p.normal, p.dist)).collect(),
+            planes: bsp
+                .planes
+                .iter()
+                .map(|p| (Vec3::from(p.normal), p.dist))
+                .collect(),
             leafs: bsp.leafs.iter().map(|l| l.contents).collect(),
             pvs,
             phs: Vec::new(),
@@ -439,7 +444,7 @@ impl Vis {
 
     /// `Mod_PointInLeaf (p, sv.worldmodel)`: the leaf `p` is in, walking to a node's front
     /// child when `p` is strictly in front of its plane (BSP-21.1); `None` with no nodes.
-    pub(crate) fn point_in_leaf(&self, p: [f32; 3]) -> Option<usize> {
+    pub(crate) fn point_in_leaf(&self, p: Vec3) -> Option<usize> {
         let mut child = 0_i32;
         for _ in 0..=self.nodes.len() {
             let Ok(node) = usize::try_from(child) else {
@@ -447,7 +452,7 @@ impl Vis {
             };
             let &(planenum, children) = self.nodes.get(node)?;
             let (normal, dist) = self.planes.get(planenum).copied()?;
-            let d = p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2] - dist;
+            let d = p.dot(normal) - dist;
             child = if d > 0.0 { children[0] } else { children[1] };
         }
         None
@@ -459,7 +464,7 @@ impl Vis {
     }
 
     /// `SV_FatPVS (org)`: the PVS of every non-solid leaf within 8 units of `org` (NET-3.1).
-    pub(crate) fn fat_pvs(&self, org: [f32; 3]) -> Vec<u8> {
+    pub(crate) fn fat_pvs(&self, org: Vec3) -> Vec<u8> {
         let mut fat = vec![0; self.row];
         if self.nodes.is_empty() {
             return fat;
@@ -482,7 +487,7 @@ impl Vis {
                 continue;
             };
             let (normal, dist) = self.planes.get(planenum).copied().unwrap_or_default();
-            let d = org[0] * normal[0] + org[1] * normal[1] + org[2] * normal[2] - dist;
+            let d = org.dot(normal) - dist;
             if d > NET_FAT_PVS_DISTANCE {
                 stack.push(children[0]);
             } else if d < -NET_FAT_PVS_DISTANCE {
@@ -730,18 +735,11 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// The centre of edict `n`: `origin + 0.5 * (mins + maxs)` (BUILTIN-12.3, NET-4.1).
-    fn centre(&self, n: usize) -> [f32; 3] {
+    fn centre(&self, n: usize) -> Vec3 {
         let origin = self.vector(n, "origin");
         let mins = self.vector(n, "mins");
         let maxs = self.vector(n, "maxs");
-        let [ox, oy, oz] = origin;
-        let [ax, ay, az] = mins;
-        let [bx, by, bz] = maxs;
-        [
-            ox + HALF * (ax + bx),
-            oy + HALF * (ay + by),
-            oz + HALF * (az + bz),
-        ]
+        origin + (mins + maxs) * HALF
     }
 
     fn maxclients(&self) -> usize {
@@ -936,7 +934,7 @@ impl SimCall<'_, '_, '_> {
         } else {
             datagram.write_byte(sound_num);
         }
-        for c in centre {
+        for c in centre.get() {
             datagram.write_coord(c);
         }
     }
@@ -1071,8 +1069,8 @@ impl SimCall<'_, '_, '_> {
         out.write_sized((bits, B_LARGEFRAME), frame);
         out.write_byte(float_to_int(self.float(ent, "colormap")));
         out.write_byte(float_to_int(self.float(ent, "skin")));
-        let origin = self.vector(ent, "origin");
-        let angles = self.vector(ent, "angles");
+        let origin = self.vector(ent, "origin").get();
+        let angles = self.angles(ent, "angles");
         for (o, a) in origin.into_iter().zip(angles) {
             out.write_coord(o);
             out.write_angle(a);
@@ -1203,8 +1201,8 @@ impl SimCall<'_, '_, '_> {
                 (self.sim.messages.alpha(n), scale)
             };
             let mut baseline = Baseline {
-                origin: self.vector(n, "origin"),
-                angles: self.vector(n, "angles"),
+                origin: self.vector(n, "origin").get(),
+                angles: self.angles(n, "angles"),
                 modelindex,
                 frame: float_to_int(self.float(n, "frame")),
                 colormap,
@@ -1502,7 +1500,7 @@ impl SimCall<'_, '_, '_> {
             (STAT_MONSTERS, "killed_monsters"),
         ]
         .map(|(stat, name)| (stat, float_to_int(self.global(name).as_f32())));
-        let angles = self.vector(client.edict(), "angles");
+        let angles = self.angles(client.edict(), "angles");
         let hexen2 = match self.game() {
             Game::Hexen2 => true,
             Game::Quake | Game::QuakeWorld => false,
@@ -1630,8 +1628,8 @@ impl SimCall<'_, '_, '_> {
             }
             // BOT-1.10: a client is told its new angles once, in its datagram, and turns to them.
             if is_driven && self.float(id.edict(), "fixangle") != 0.0 {
-                let angles = self.vector(id.edict(), "angles");
-                self.set_vector(id.edict(), "v_angle", angles);
+                let angles = self.angles(id.edict(), "angles");
+                self.set_angles(id.edict(), "v_angle", angles);
                 self.set_float(id.edict(), "fixangle", 0.0);
             }
             let Some(slot) = self.sim.messages.clients.get_mut(id) else {
@@ -1754,11 +1752,7 @@ impl SimCall<'_, '_, '_> {
         reason = "SV_WriteEntitiesToClient's one loop, the bits then the bytes, reads best whole"
     )]
     fn write_entities(&mut self, client: usize, msg: &mut Message) {
-        let origin = self.vector(client, "origin");
-        let view_ofs = self.vector(client, "view_ofs");
-        let [ox, oy, oz] = origin;
-        let [vx, vy, vz] = view_ofs;
-        let eye = [ox + vx, oy + vy, oz + vz];
+        let eye = self.vector(client, "origin") + self.vector(client, "view_ofs");
         let pvs = self.sim.messages.vis.fat_pvs(eye);
         let count = self.context.machine_view().edicts().num_edicts();
         let protocol = msg.protocol();
@@ -1798,8 +1792,8 @@ impl SimCall<'_, '_, '_> {
                 .get(e)
                 .copied()
                 .unwrap_or_default();
-            let origin = self.vector(e, "origin");
-            let angles = self.vector(e, "angles");
+            let origin = self.vector(e, "origin").get();
+            let angles = self.angles(e, "angles");
             let mut bits = 0;
             for (i, (o, b)) in origin.into_iter().zip(baseline.origin).enumerate() {
                 let miss = o - b;
@@ -1960,7 +1954,7 @@ impl SimCall<'_, '_, '_> {
             msg.write_byte(SVC_DAMAGE);
             msg.write_byte(float_to_int(dmg_save));
             msg.write_byte(float_to_int(dmg_take));
-            for c in centre {
+            for c in centre.get() {
                 msg.write_coord(c);
             }
             self.set_float(ent, "dmg_take", 0.0);
@@ -1971,7 +1965,7 @@ impl SimCall<'_, '_, '_> {
         // NET-4.3: a fixangle, once.
         if self.float(ent, "fixangle") != 0.0 {
             msg.write_byte(SVC_SETANGLE);
-            let angles = self.vector(ent, "angles");
+            let angles = self.angles(ent, "angles");
             for angle in angles {
                 msg.write_angle(angle);
             }
@@ -1992,10 +1986,10 @@ impl SimCall<'_, '_, '_> {
             Game::Quake | Game::QuakeWorld => {}
         }
         // NET-4.4: the bits.
-        let view_ofs = self.vector(ent, "view_ofs");
+        let view_ofs = self.vector(ent, "view_ofs").get();
         let idealpitch = self.float(ent, "idealpitch");
-        let punchangle = self.vector(ent, "punchangle");
-        let velocity = self.vector(ent, "velocity");
+        let punchangle = self.angles(ent, "punchangle");
+        let velocity = self.vector(ent, "velocity").get();
         let weaponframe = self.float(ent, "weaponframe");
         let armorvalue = self.float(ent, "armorvalue");
         let mut bits = 0;
@@ -2161,9 +2155,9 @@ impl SimCall<'_, '_, '_> {
     /// `SV_SetIdealPitch`'s probes ahead of edict `ent`, and its ideal pitch from them
     /// (NET-4.2).
     fn ideal_pitch_probes(&mut self, ent: usize) -> Result<(), RunError> {
-        let [ox, oy, oz] = self.vector(ent, "origin");
-        let [_, _, view_z] = self.vector(ent, "view_ofs");
-        let [_, yaw, _] = self.vector(ent, "angles");
+        let [ox, oy, oz] = self.vector(ent, "origin").get();
+        let [_, _, view_z] = self.vector(ent, "view_ofs").get();
+        let [_, yaw, _] = self.angles(ent, "angles");
         let angleval = double_to_float(
             f64::from(yaw) * core::f64::consts::PI * 2.0 / f64::from(FULL_TURN_DEGREES),
         );
@@ -2174,17 +2168,17 @@ impl SimCall<'_, '_, '_> {
             // `cosval*(i+3)*12`: the float times the int, then times 12, left to right.
             let steps = int_to_float(i32::try_from(i).unwrap_or(0).saturating_add(PROBE_FIRST));
             let top_z = oz + view_z;
-            let top = [
+            let top = Vec3::new(
                 ox + cosval * steps * PROBE_SPACING,
                 oy + sinval * steps * PROBE_SPACING,
                 top_z,
-            ];
+            );
             let bottom_z = top_z - PROBE_DEPTH;
-            let bottom = [
+            let bottom = Vec3::new(
                 ox + cosval * steps * PROBE_SPACING,
                 oy + sinval * steps * PROBE_SPACING,
                 bottom_z,
-            ];
+            );
             let trace = self.trace((top, POINT, POINT, bottom), MoveKind::NoMonsters, ent)?;
             if trace.allsolid {
                 return Ok(());

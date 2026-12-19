@@ -15,6 +15,7 @@ use qs_bsp::{
 use qs_sim::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
 use qs_sim::protocol::quakeworld::{CLC_STRINGCMD, CLC_TMOVE, MAX_CLIENTS};
 use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Netchan, Shown, Side};
+use qs_units::Vec3;
 
 use super::{BUTTON_ATTACK, BUTTON_JUMP, CamMode, Lock, Moves};
 use crate::client::quakeworld::send::ViewCmd;
@@ -116,8 +117,8 @@ fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
         scores[slot].frags = frags;
     }
     let frame = qw.frame_mut(0).unwrap();
-    frame.playerstate[0].origin = SPECTATOR;
-    frame.playerstate[1].origin = PLAYER;
+    frame.playerstate[0].origin = Vec3::from(SPECTATOR);
+    frame.playerstate[1].origin = Vec3::from(PLAYER);
     (qw, scores)
 }
 
@@ -265,12 +266,15 @@ fn the_camera_watches_from_the_nearest_place_it_can_see() {
     assert_eq!(qw.cam.locked, Lock::Locked);
     // Forward and down to the floor, `DIST_EPSILON` above it: the other places are further or
     // in water.
-    assert_eq!(qw.cam.desired_position, [75.968_75, 0.0, 24.031_25]);
+    assert_eq!(
+        qw.cam.desired_position,
+        Vec3::new(75.968_75, 0.0, 24.031_25)
+    );
     // 45 degrees down from the player's.
     assert_eq!(viewangles, [-45.0, 180.0, 0.0]);
     let own = qw.frame(0).unwrap().playerstate[0].origin;
     assert_eq!(own, qw.cam.desired_position);
-    assert_eq!(reliable(&mut qw), tmove(qw.cam.desired_position));
+    assert_eq!(reliable(&mut qw), tmove(qw.cam.desired_position.get()));
     // Within 16 units the server is not told.
     qw.realtime = 0.05;
     qw.cam_track(&scores, &mut viewangles).unwrap();
@@ -287,15 +291,15 @@ fn a_lost_player_is_waited_for() {
     qw.cam.locked = Lock::Locked;
     // Under the floor, out of the player's sight.
     let hidden = [0.0, 0.0, 0.0];
-    qw.cam.desired_position = hidden;
+    qw.cam.desired_position = Vec3::from(hidden);
     qw.realtime = 1.0;
     qw.cam.lastviewtime = 0.95;
     qw.cam_track(&scores, &mut [0.0; 3]).unwrap();
-    assert_eq!(qw.cam.desired_position, hidden);
+    assert_eq!(qw.cam.desired_position, Vec3::from(hidden));
     assert_eq!(qw.cam.lastviewtime, 0.95);
     qw.cam.lastviewtime = 0.85;
     qw.cam_track(&scores, &mut [0.0; 3]).unwrap();
-    assert_ne!(qw.cam.desired_position, hidden);
+    assert_ne!(qw.cam.desired_position, Vec3::from(hidden));
     assert_eq!(qw.cam.lastviewtime, 1.0);
 }
 
@@ -341,7 +345,7 @@ fn chasecam_looks_from_the_players_eyes() {
     qw.cam_track(&scores, &mut viewangles).unwrap();
     assert_eq!(viewangles, [10.0, 20.0, 0.0]);
     let own = qw.frame(0).unwrap().playerstate[0];
-    assert_eq!((own.origin, own.weaponframe), (PLAYER, 4));
+    assert_eq!((own.origin, own.weaponframe), (Vec3::from(PLAYER), 4));
     assert_eq!(reliable(&mut qw), tmove(PLAYER));
     qw.cam_track(&scores, &mut viewangles).unwrap();
     assert_eq!(reliable(&mut qw), b"", "already there");

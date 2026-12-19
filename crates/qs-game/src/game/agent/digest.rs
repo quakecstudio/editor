@@ -271,12 +271,13 @@ impl Game {
                 // The world's origin is where `svc_damage` places a missile removed as it hit.
                 let from = hit
                     .from
+                    .get()
                     .iter()
                     .any(|axis| axis.abs() > 0.0)
                     .then_some(hit.from);
                 let away = origin
                     .zip(from)
-                    .map(|(origin, from)| box_distance(origin, from, from));
+                    .map(|(origin, from)| box_distance(origin, from.get(), from.get()));
                 json!({
                     "armor": hit.armor,
                     "blood": hit.blood,
@@ -333,7 +334,7 @@ impl Game {
         let (level, _) = client.sounds_since(since.max(client.sounds_before_level()));
         for sound in level {
             if let (Some(me), Ok(edict)) = (origin, usize::try_from(sound.entity.get())) {
-                let at = Heard::at(me, sound.origin);
+                let at = Heard::at(me, sound.origin.get());
                 let told = self.agent.heard.entry(edict).or_insert(at);
                 *told = at.max(*told);
             }
@@ -345,7 +346,7 @@ impl Game {
                     "name": sound.name,
                     "edict": usize::try_from(sound.entity.get()).ok(),
                     "origin": sound.origin,
-                    "distance": origin.map(|me| box_distance(me, sound.origin, sound.origin)),
+                    "distance": origin.map(|me| box_distance(me, sound.origin.get(), sound.origin.get())),
                     "left": sound.volumes.left,
                     "right": sound.volumes.right,
                 })
@@ -420,7 +421,7 @@ impl Game {
             (Some([x, y, z]), Some([a, b, c]), Some([d, e, f])) => {
                 ([x + a, y + b, z + c], [x + d, y + e, z + f])
             }
-            _ => (sent.origin, sent.origin),
+            _ => (sent.origin.get(), sent.origin.get()),
         }
     }
 

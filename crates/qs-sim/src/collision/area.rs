@@ -17,8 +17,9 @@
 
 use qc_progs::Game;
 use qs_bsp::BspFormat;
+use qs_units::Vec3;
 
-use super::hull::{CONTENTS_SOLID, Mover, Plane, add, sub};
+use super::hull::{CONTENTS_SOLID, Mover, Plane};
 use super::trace::Trace;
 use super::{CollisionError, Host, Solid};
 
@@ -48,18 +49,18 @@ enum Axis {
 
 impl Axis {
     /// `v[axis]`.
-    const fn of(self, [x, y, _]: [f32; 3]) -> f32 {
+    const fn of(self, v: Vec3) -> f32 {
         match self {
-            Self::X => x,
-            Self::Y => y,
+            Self::X => v.x(),
+            Self::Y => v.y(),
         }
     }
 
     /// `v` with `v[axis]` set to `value`.
-    const fn with(self, [x, y, z]: [f32; 3], value: f32) -> [f32; 3] {
+    const fn with(self, v: Vec3, value: f32) -> Vec3 {
         match self {
-            Self::X => [value, y, z],
-            Self::Y => [x, value, z],
+            Self::X => Vec3::new(value, v.y(), v.z()),
+            Self::Y => Vec3::new(v.x(), value, v.z()),
         }
     }
 }
@@ -94,7 +95,7 @@ pub struct Area {
 impl Area {
     /// `SV_ClearWorld`'s nodes over the world's box (WORLD-5.1).
     #[must_use]
-    pub fn new(mins: [f32; 3], maxs: [f32; 3]) -> Self {
+    pub fn new(mins: Vec3, maxs: Vec3) -> Self {
         let mut area = Self {
             nodes: Vec::new(),
             links: Vec::new(),
@@ -106,7 +107,7 @@ impl Area {
 
     /// `SV_CreateAreaNode`: the node at `depth` over `mins` to `maxs`, numbered before its
     /// children; returns its number.
-    fn create(&mut self, depth: usize, mins: [f32; 3], maxs: [f32; 3]) -> usize {
+    fn create(&mut self, depth: usize, mins: Vec3, maxs: Vec3) -> usize {
         let number = self.nodes.len();
         self.nodes.push(AreaNode {
             split: None,
@@ -116,8 +117,12 @@ impl Area {
         if depth == AREA_DEPTH {
             return number;
         }
-        let [sx, sy, _] = sub(maxs, mins);
-        let axis = if sx > sy { Axis::X } else { Axis::Y };
+        let size = maxs - mins;
+        let axis = if size.x() > size.y() {
+            Axis::X
+        } else {
+            Axis::Y
+        };
         let dist = 0.5 * (axis.of(maxs) + axis.of(mins));
         let maxs1 = axis.with(maxs, dist);
         let mins2 = axis.with(mins, dist);
@@ -243,7 +248,7 @@ impl LeafTree {
     /// `SV_FindTouchedLeafs` from the world's node 0: the leaves, each its number less one,
     /// the box of `absmin` to `absmax` is in (WORLD-6.3).
     #[must_use]
-    pub fn touched(&self, absmin: [f32; 3], absmax: [f32; 3]) -> Vec<i32> {
+    pub fn touched(&self, absmin: Vec3, absmax: Vec3) -> Vec<i32> {
         let mut leafs = Vec::new();
         self.find(
             0,
@@ -258,7 +263,7 @@ impl LeafTree {
     /// entity whose box is `absmin` to `absmax` takes, one for each leaf it is in but a solid
     /// one, with no limit (VIEW-7.12). Its walk is `SV_FindTouchedLeafs`'s.
     #[must_use]
-    pub fn efrags(&self, absmin: [f32; 3], absmax: [f32; 3]) -> usize {
+    pub fn efrags(&self, absmin: Vec3, absmax: Vec3) -> usize {
         let mut leafs = Vec::new();
         self.find(
             0,
@@ -274,7 +279,7 @@ impl LeafTree {
     fn find(
         &self,
         child: i32,
-        bounds: ([f32; 3], [f32; 3]),
+        bounds: (Vec3, Vec3),
         (out, cap): (&mut Vec<i32>, usize),
         depth: usize,
     ) {
@@ -316,7 +321,8 @@ impl LeafTree {
 /// `BOX_ON_PLANE_SIDE`: 1 when the box is in front of the plane, 2 when behind it, 3 when it
 /// crosses it (WORLD-6.4).
 #[must_use]
-pub fn box_on_plane_side((emins, emaxs): ([f32; 3], [f32; 3]), p: &Plane) -> u8 {
+pub fn box_on_plane_side((emins, emaxs): (Vec3, Vec3), p: &Plane) -> u8 {
+    let (emins, emaxs) = (emins.get(), emaxs.get());
     if let Some(axis) = usize::try_from(p.plane_type).ok().filter(|&k| k < 3) {
         let (lo, hi) = (emins.get(axis).copied(), emaxs.get(axis).copied());
         if lo.is_some_and(|lo| p.dist <= lo) {
@@ -338,7 +344,8 @@ pub fn box_on_plane_side((emins, emaxs): ([f32; 3], [f32; 3]), p: &Plane) -> u8 
         );
         (*f, *n) = if negative { (lo, hi) } else { (hi, lo) };
     }
-    let dot = |c: [f32; 3]| p.normal[0] * c[0] + p.normal[1] * c[1] + p.normal[2] * c[2];
+    let normal = Vec3::from(p.normal);
+    let dot = |c: [f32; 3]| normal.dot(Vec3::from(c));
     let mut sides = 0;
     if dot(far) >= p.dist {
         sides = 1;
@@ -381,8 +388,9 @@ pub fn link_edict<H: Host + ?Sized>(
     let (mut absmin, mut absmax) = if turned {
         let reach = body
             .mins
-            .iter()
-            .zip(&body.maxs)
+            .get()
+            .into_iter()
+            .zip(body.maxs.get())
             .flat_map(|(min, max)| [min.abs(), max.abs()])
             .fold(0.0_f32, |reach, v| if v > reach { v } else { reach });
         (
@@ -390,13 +398,11 @@ pub fn link_edict<H: Host + ?Sized>(
             body.origin.map(|o| o + reach),
         )
     } else {
-        (add(body.origin, body.mins), add(body.origin, body.maxs))
+        (body.origin + body.mins, body.origin + body.maxs)
     };
     if body.flags & FL_ITEM != 0 {
-        let [x, y, z] = absmin;
-        absmin = [x - ITEM_REACH, y - ITEM_REACH, z];
-        let [x, y, z] = absmax;
-        absmax = [x + ITEM_REACH, y + ITEM_REACH, z];
+        absmin = Vec3::new(absmin.x() - ITEM_REACH, absmin.y() - ITEM_REACH, absmin.z());
+        absmax = Vec3::new(absmax.x() + ITEM_REACH, absmax.y() + ITEM_REACH, absmax.z());
     } else {
         absmin = absmin.map(|v| v - EDGE_REACH);
         absmax = absmax.map(|v| v + EDGE_REACH);
@@ -506,8 +512,8 @@ fn touch_links<H: Host + ?Sized>(
 }
 
 /// Whether two boxes overlap: neither's minimum is above the other's maximum on any axis.
-fn overlaps((amin, amax): ([f32; 3], [f32; 3]), (bmin, bmax): ([f32; 3], [f32; 3])) -> bool {
-    let above = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).any(|(a, b)| *a > b);
+fn overlaps((amin, amax): (Vec3, Vec3), (bmin, bmax): (Vec3, Vec3)) -> bool {
+    let above = |a: Vec3, b: Vec3| a.get().into_iter().zip(b.get()).any(|(a, b)| a > b);
     !(above(amin, bmax) || above(bmin, amax))
 }
 
@@ -567,14 +573,14 @@ impl MoveKind {
 
 /// One move being clipped: id's `moveclip_t`.
 struct MoveClip {
-    boxmins: [f32; 3],
-    boxmaxs: [f32; 3],
-    mins: [f32; 3],
-    maxs: [f32; 3],
-    mins2: [f32; 3],
-    maxs2: [f32; 3],
-    start: [f32; 3],
-    end: [f32; 3],
+    boxmins: Vec3,
+    boxmaxs: Vec3,
+    mins: Vec3,
+    maxs: Vec3,
+    mins2: Vec3,
+    maxs2: Vec3,
+    start: Vec3,
+    end: Vec3,
     trace: Trace,
     mover: Mover,
     pass: Option<usize>,
@@ -588,7 +594,7 @@ struct MoveClip {
 /// The errors of [`Mover::clip_move_to_entity`], and [`CollisionError::TriggerInClipList`].
 pub fn sv_move<H: Host + ?Sized>(
     host: &H,
-    (start, mins, maxs, end): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+    (start, mins, maxs, end): (Vec3, Vec3, Vec3, Vec3),
     kind: MoveKind,
     pass: Option<usize>,
 ) -> Result<Trace, CollisionError> {
@@ -604,22 +610,19 @@ pub fn sv_move<H: Host + ?Sized>(
         (start, mins, maxs, end),
     )?;
     let (mins2, maxs2) = if kind.wide_against_monsters() {
-        ([-MISSILE_BOX; 3], [MISSILE_BOX; 3])
+        (Vec3::splat(-MISSILE_BOX), Vec3::splat(MISSILE_BOX))
     } else {
         (mins, maxs)
     };
-    let mut boxmins = [0.0; 3];
-    let mut boxmaxs = [0.0; 3];
-    let axes = boxmins
-        .iter_mut()
-        .zip(&mut boxmaxs)
-        .zip(start.iter().zip(end));
-    for (((lo, hi), (&s, e)), (min, max)) in axes.zip(mins2.iter().zip(maxs2)) {
+    let mut boxmins = Vec3::ZERO;
+    let mut boxmaxs = Vec3::ZERO;
+    for axis in qs_units::Axis::ALL {
         // SV_MoveBounds
-        (*lo, *hi) = if e > s {
-            (s + min - 1.0, e + max + 1.0)
+        let (s, e) = (start[axis], end[axis]);
+        (boxmins[axis], boxmaxs[axis]) = if e > s {
+            (s + mins2[axis] - 1.0, e + maxs2[axis] + 1.0)
         } else {
-            (e + min - 1.0, s + max + 1.0)
+            (e + mins2[axis] - 1.0, s + maxs2[axis] + 1.0)
         };
     }
     let mut clip = MoveClip {
@@ -670,8 +673,8 @@ impl MoveClip {
                 continue;
             }
             if let Some((_, p)) = &pass
-                && p.size[0] != 0.0
-                && touch.size[0] == 0.0
+                && p.size.x() != 0.0
+                && touch.size.x() == 0.0
             {
                 continue;
             }

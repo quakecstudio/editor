@@ -8,6 +8,7 @@
 )]
 
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_MAGIC, MDL_VERSION};
+use qs_units::Vec3;
 
 use qs_client::{DynamicLight, LightColor, PoseBlend};
 
@@ -532,8 +533,8 @@ fn entity_light_adds_the_floors_and_the_lights() {
     assert_eq!(entity_light(0, AliasKind::Other, [0.0; 3], &[]), 0.0);
     // 100 away from a light of radius 150.5: 50.5 added, kept as a float.
     let lights = [
-        light([100.0, 0.0, 0.0], 150.5),
-        light([0.0, 300.0, 0.0], 100.0),
+        light(Vec3::new(100.0, 0.0, 0.0), 150.5),
+        light(Vec3::new(0.0, 300.0, 0.0), 100.0),
     ];
     assert_eq!(entity_light(10, AliasKind::Other, [0.0; 3], &lights), 60.5);
     // The floors come in order: the view model's before the lights, the player's after.
@@ -749,18 +750,18 @@ fn quakespasm_floors_the_sum_after_the_lights() {
     };
     // 100 - 40 to each channel, then the view model's sum of 180 is above 72.
     let near = [
-        light([0.0, 0.0, 40.0], 100.0),
-        light([0.0, 0.0, 200.0], 100.0),
+        light(Vec3::new(0.0, 0.0, 40.0), 100.0),
+        light(Vec3::new(0.0, 0.0, 200.0), 100.0),
     ];
     assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &near), [60.0; 3]);
     // A coloured light (CLIENT-5.8) adds its colour times its reach to each channel.
     let quad = [DynamicLight {
         color: [0.25, 0.25, 1.0],
-        ..light([0.0, 0.0, 40.0], 100.0)
+        ..light(Vec3::new(0.0, 0.0, 40.0), 100.0)
     }];
     assert_eq!(lit([0.0; 3], AliasKind::Other, &quad), [15.0, 15.0, 60.0]);
     // A light 10 short of the model adds nothing, and the floor follows.
-    let far = [light([0.0, 0.0, 110.0], 100.0)];
+    let far = [light(Vec3::new(0.0, 0.0, 110.0), 100.0)];
     assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &far), [24.0; 3]);
     // Far above GLQuake's caps of 128 and 192, under the sum of 288.
     assert_eq!(
@@ -1038,7 +1039,7 @@ fn uhexen2s_light_is_its_colour_over_200() {
         over([10.0, 30.0, 300.0])
     );
     let red = DynamicLight {
-        origin: [0.0, 0.0, 16.0],
+        origin: Vec3::new(0.0, 0.0, 16.0),
         radius: 100.0,
         color: [1.0, 0.5, 0.0],
         ..DynamicLight::default()

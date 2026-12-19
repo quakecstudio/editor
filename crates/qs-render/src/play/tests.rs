@@ -14,6 +14,7 @@ use qs_client::{
     Refdef, Row, Sbar, Scene, SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize,
     Weapon,
 };
+use qs_units::Vec3;
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
 use super::{CONBACK, FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
@@ -511,13 +512,13 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
     let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
     let scene = Scene {
         lights: vec![DynamicLight {
-            origin: [0.0, 0.0, 3.0],
+            origin: Vec3::new(0.0, 0.0, 3.0),
             radius: 5.0,
             minlight: 0.0,
             ..DynamicLight::default()
         }],
         particles: vec![SceneParticle {
-            origin: [1.0, 2.0, 3.0],
+            origin: Vec3::new(1.0, 2.0, 3.0),
             color: 4,
             ..SceneParticle::default()
         }],
@@ -562,12 +563,12 @@ fn the_id_look_draws_two_views() {
     let bsp = bsp(&MapSpec::default(), &lighting);
     let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
     let eye = |x: f32, yaw: f32| StereoEye {
-        origin: [x, 0.0, 10.0],
+        origin: Vec3::new(x, 0.0, 10.0),
         angles: [0.0, yaw, 0.0],
     };
     let scene = Scene {
         view: Refdef {
-            origin: [2.0, 0.0, 10.0],
+            origin: Vec3::new(2.0, 0.0, 10.0),
             ..Refdef::default()
         },
         stereo: Some(Stereo {
@@ -575,7 +576,7 @@ fn the_id_look_draws_two_views() {
             odd: eye(4.0, 3.0),
         }),
         particles: vec![SceneParticle {
-            origin: [50.0, 2.0, 3.0],
+            origin: Vec3::new(50.0, 2.0, 3.0),
             color: 4,
             ..SceneParticle::default()
         }],
@@ -1268,7 +1269,7 @@ fn a_brush_entity_is_placed_behind_by_default() {
     let scene = Scene {
         entities: vec![SceneEntity {
             model: ModelIndex::new(1),
-            origin: [0.0, 0.0, 9.0],
+            origin: Vec3::new(0.0, 0.0, 9.0),
             ..SceneEntity::default()
         }],
         ..Scene::default()
@@ -1366,7 +1367,7 @@ fn alias_entities_by_their_scale() {
             entities: vec![SceneEntity {
                 entity: EntitySlot::new(5),
                 model: ModelIndex::new(1),
-                origin: [100.0, 0.0, 0.0],
+                origin: Vec3::new(100.0, 0.0, 0.0),
                 scale: EntScale::from_byte(scale),
                 ..SceneEntity::default()
             }],
@@ -1656,7 +1657,7 @@ fn a_frame_is_drawn_in_its_view_rectangle() {
     assert_ne!(callback.view.clip_from_world, full.view.clip_from_world);
     let refdef = Scene::default().view;
     let window = Camera::clip_from_view(
-        refdef.origin,
+        refdef.origin.get(),
         refdef.angles,
         Look::GlQuake.fov_x(refdef.fov_x, 4.0 / 3.0, FovAdapt::Adapted),
         4.0 / 3.0,
@@ -2257,7 +2258,7 @@ fn hexen2_glows_reach_the_frame() {
         entities: vec![SceneEntity {
             entity: EntitySlot::new(5),
             model: ModelIndex::new(1),
-            origin: [512.0, 0.0, 0.0],
+            origin: Vec3::new(512.0, 0.0, 0.0),
             ..SceneEntity::default()
         }],
         ..Scene::default()

@@ -20,12 +20,12 @@ pub const JUMP_SPEED: f32 = 270.0;
 /// gravity of 54.
 const LONGEST_JUMP: f32 = 10.0;
 /// Half the width of a player's box (`VEC_HULL_MAX`).
-pub const PLAYER_HALF_WIDTH: f32 = HULL1.1[0];
+pub const PLAYER_HALF_WIDTH: f32 = HULL1.1.x();
 /// How far a player's box reaches below its origin, which stands so far above the floor
 /// (`VEC_HULL_MIN`).
-pub const PLAYER_FEET: f32 = -HULL1.0[2];
+pub const PLAYER_FEET: f32 = -HULL1.0.z();
 /// How far a player's box reaches above its origin (`VEC_HULL_MAX`).
-pub const PLAYER_HEAD: f32 = HULL1.1[2];
+pub const PLAYER_HEAD: f32 = HULL1.1.z();
 
 /// The numbers a player's moves are made with (BOT-4.16).
 #[derive(Clone, Copy, Debug, PartialEq)]

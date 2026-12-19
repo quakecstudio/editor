@@ -108,7 +108,7 @@ impl Game {
             .into_iter()
             .filter_map(|sound| {
                 let edict = usize::try_from(sound.entity.get()).ok()?;
-                Some((edict, Heard::at(me.origin, sound.origin)))
+                Some((edict, Heard::at(me.origin, sound.origin.get())))
             })
             .filter(|(edict, _)| {
                 bodies

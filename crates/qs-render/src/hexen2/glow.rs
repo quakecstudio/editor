@@ -11,6 +11,7 @@
 //! over the frame, fading in with its distance and flickering with a light style.
 
 use core::f64::consts::PI;
+use qs_units::Vec3;
 
 use qs_client::normalize_fast;
 
@@ -298,7 +299,7 @@ impl Glow {
             return;
         }
         let vp2 = sub(at.origin, eye.origin);
-        let (toward, distance) = normalize_fast(vp2);
+        let (toward, distance) = normalize_fast(Vec3::from(vp2));
         if distance <= self.radius || distance.is_nan() {
             return;
         }
@@ -322,7 +323,7 @@ impl Glow {
         let intensity = (1.0 - (FULL_DISTANCE - distance) / FULL_DISTANCE).clamp(0.0, 1.0);
         let intensity = intensity * widen(flicker_of(style(flicker), at.time)) / STYLE_FULL;
         let mut position = at.origin;
-        for ((p, t), s) in position.iter_mut().zip(toward).zip(shift) {
+        for ((p, t), s) in position.iter_mut().zip(toward.get()).zip(shift) {
             *p = *p - t * self.radius + s;
         }
         let centre = GlowVertex {

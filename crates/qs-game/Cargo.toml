@@ -38,6 +38,7 @@ qs-mdl = { workspace = true }
 qs-render = { workspace = true }
 qs-sim = { workspace = true }
 qs-sound = { workspace = true }
+qs-units = { workspace = true }
 qs-vfs = { workspace = true }
 # The WADs a world's external textures come from (WAD3-4).
 qs-wad = { workspace = true }

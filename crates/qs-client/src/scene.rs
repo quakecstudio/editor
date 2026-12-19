@@ -4,6 +4,7 @@
 //! interpolation, the dynamic lights, the particles, the eye and the weapon, and the blend
 //! over the view.
 
+use qs_units::Vec3;
 use std::sync::Arc;
 
 use crate::client::{ModelIndex, SkinPic};
@@ -58,7 +59,7 @@ pub struct SceneEntity {
     /// Its model precache index.
     pub model: ModelIndex,
     /// Where it is drawn, interpolated (CLIENT-5.4, CLIENT-7.4).
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its angles, interpolated.
     pub angles: [f32; 3],
     /// Its frame, for a sprite or a brush model; an alias model draws `poses`.
@@ -96,7 +97,7 @@ pub struct DrawLooks {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicLight {
     /// Its origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its radius.
     pub radius: f32,
     /// `minlight`: the light below which it adds nothing (REND-7.2).
@@ -121,7 +122,7 @@ pub enum LightKind {
 impl Default for DynamicLight {
     fn default() -> Self {
         Self {
-            origin: [0.0, 0.0, 0.0],
+            origin: Vec3::ZERO,
             radius: 0.0,
             minlight: 0.0,
             color: WHITE_LIGHT,
@@ -138,7 +139,7 @@ pub const WHITE_LIGHT: [f32; 3] = [1.0; 3];
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneParticle {
     /// Its origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Its colour, in the table its shade names.
     pub color: u8,
     /// Which table the colour is of.

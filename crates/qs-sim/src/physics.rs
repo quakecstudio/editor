@@ -12,6 +12,7 @@ use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
+use qs_units::{Axis, Vec3};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{
@@ -339,9 +340,11 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         let t = double_to_float(frametime);
-        let angles = ma(self.vector(ent, "angles"), t, self.vector(ent, "avelocity"));
-        self.set_vector(ent, "angles", angles);
-        let origin = ma(self.vector(ent, "origin"), t, self.vector(ent, "velocity"));
+        let angles = turned(self.angles(ent, "angles"), t, self.angles(ent, "avelocity"));
+        self.set_angles(ent, "angles", angles);
+        let origin = self
+            .vector(ent, "origin")
+            .scaled_add(t, self.vector(ent, "velocity"));
         self.set_vector(ent, "origin", origin);
         self.link(ent, false)
     }
@@ -359,7 +362,7 @@ impl SimCall<'_, '_, '_> {
         };
         // H2-12.5: a Hexen II pusher with an angular velocity turns.
         let turning = match self.game() {
-            Game::Hexen2 => self.vector(ent, "avelocity").iter().any(|&v| v != 0.0),
+            Game::Hexen2 => self.angles(ent, "avelocity").iter().any(|&v| v != 0.0),
             Game::Quake | Game::QuakeWorld => false,
         };
         if movetime != 0.0 {
@@ -386,18 +389,18 @@ impl SimCall<'_, '_, '_> {
     fn push_move(&mut self, pusher: usize, movetime: f32) -> Result<(), RunError> {
         let velocity = self.vector(pusher, "velocity");
         let ltime = self.float(pusher, "ltime");
-        if is_zero(velocity) {
+        if velocity.is_zero() {
             self.set_float(pusher, "ltime", ltime + movetime);
             return Ok(());
         }
-        let step = velocity.map(|v| v * movetime);
-        let mins = add(self.vector(pusher, "absmin"), step);
-        let maxs = add(self.vector(pusher, "absmax"), step);
+        let step = velocity * movetime;
+        let mins = self.vector(pusher, "absmin") + step;
+        let maxs = self.vector(pusher, "absmax") + step;
         let pushorig = self.vector(pusher, "origin");
-        self.set_vector(pusher, "origin", add(pushorig, step));
+        self.set_vector(pusher, "origin", pushorig + step);
         self.set_float(pusher, "ltime", ltime + movetime);
         self.link(pusher, false)?;
-        let mut moved: Vec<(usize, [f32; 3])> = Vec::new();
+        let mut moved: Vec<(usize, Vec3)> = Vec::new();
         let mut check = 1;
         while check < self.context.machine_view().edicts().num_edicts() {
             let n = check;
@@ -414,8 +417,8 @@ impl SimCall<'_, '_, '_> {
                 self.flags(n) & FL_ONGROUND != 0 && self.entity(n, "groundentity") == pusher;
             if !riding {
                 let (absmin, absmax) = (self.vector(n, "absmin"), self.vector(n, "absmax"));
-                let apart = absmin.iter().zip(maxs).any(|(a, m)| *a >= m)
-                    || absmax.iter().zip(mins).any(|(a, m)| *a <= m);
+                let apart = Axis::ALL.iter().any(|&axis| absmin[axis] >= maxs[axis])
+                    || Axis::ALL.iter().any(|&axis| absmax[axis] <= mins[axis]);
                 if apart || !test_entity_position(self, n).map_err(|e| self.error(e))? {
                     continue;
                 }
@@ -431,12 +434,12 @@ impl SimCall<'_, '_, '_> {
             self.set_float(pusher, "solid", 4.0);
             if test_entity_position(self, n).map_err(|e| self.error(e))? {
                 let (mins_n, maxs_n) = (self.vector(n, "mins"), self.vector(n, "maxs"));
-                if mins_n[0].to_bits() == maxs_n[0].to_bits() {
+                if mins_n.x().to_bits() == maxs_n.x().to_bits() {
                     continue;
                 }
                 if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
                     // "corpse"
-                    let flat = [0.0, 0.0, mins_n[2]];
+                    let flat = Vec3::new(0.0, 0.0, mins_n.z());
                     self.set_vector(n, "mins", flat);
                     self.set_vector(n, "maxs", flat);
                     continue;
@@ -465,7 +468,7 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_PushEntity` (PHYS-3.6), Hexen II's its own (H2-12.4).
-    pub(crate) fn push_entity(&mut self, ent: usize, push: [f32; 3]) -> Result<Trace, RunError> {
+    pub(crate) fn push_entity(&mut self, ent: usize, push: Vec3) -> Result<Trace, RunError> {
         match self.game() {
             Game::Hexen2 => {
                 return self.push_entity_hexen2(ent, push);
@@ -473,7 +476,7 @@ impl SimCall<'_, '_, '_> {
             Game::Quake | Game::QuakeWorld => {}
         }
         let origin = self.vector(ent, "origin");
-        let end = add(origin, push);
+        let end = origin + push;
         let kind = if self.movetype(ent) == MoveType::FlyMissile {
             MoveKind::Missile
         } else if matches!(self.solid(ent), Solid::Trigger | Solid::Not) {
@@ -521,7 +524,7 @@ impl SimCall<'_, '_, '_> {
         }
         // QW-6.3: QuakeWorld's leaves the ground when it moves up.
         match self.game() {
-            Game::QuakeWorld if self.vector(ent, "velocity")[2] > 0.0 => {
+            Game::QuakeWorld if self.vector(ent, "velocity").z() > 0.0 => {
                 let flags = self.flags(ent) & !FL_ONGROUND;
                 self.set_flags(ent, flags);
             }
@@ -540,9 +543,9 @@ impl SimCall<'_, '_, '_> {
             self.add_gravity(ent, frametime);
         }
         let t = double_to_float(frametime);
-        let angles = ma(self.vector(ent, "angles"), t, self.vector(ent, "avelocity"));
-        self.set_vector(ent, "angles", angles);
-        let push = self.vector(ent, "velocity").map(|v| v * t);
+        let angles = turned(self.angles(ent, "angles"), t, self.angles(ent, "avelocity"));
+        self.set_angles(ent, "angles", angles);
+        let push = self.vector(ent, "velocity") * t;
         let trace = self.push_entity(ent, push)?;
         #[expect(
             clippy::float_cmp,
@@ -569,15 +572,15 @@ impl SimCall<'_, '_, '_> {
         let (velocity, _) =
             clip_velocity(self.vector(ent, "velocity"), trace.plane.normal, overbounce);
         self.set_vector(ent, "velocity", velocity);
-        if trace.plane.normal[2] > FLOOR_NORMAL
+        if trace.plane.normal.z() > FLOOR_NORMAL
             && movetype != MoveType::BounceMissile
-            && (velocity[2] < LAND_SPEED || movetype != MoveType::Bounce)
+            && (velocity.z() < LAND_SPEED || movetype != MoveType::Bounce)
         {
             let flags = self.flags(ent) | FL_ONGROUND;
             self.set_flags(ent, flags);
             self.set_entity(ent, "groundentity", trace.ent.unwrap_or(0));
-            self.set_vector(ent, "velocity", [0.0; 3]);
-            self.set_vector(ent, "avelocity", [0.0; 3]);
+            self.set_vector(ent, "velocity", Vec3::ZERO);
+            self.set_angles(ent, "avelocity", [0.0; 3]);
         }
         self.check_water_transition(ent)
     }
@@ -629,7 +632,7 @@ impl SimCall<'_, '_, '_> {
         const SUPPORTED: i32 = FL_ONGROUND | 1 | 2;
         if self.flags(ent) & SUPPORTED == 0 {
             // PHYS-5.1, QW-6.2: `sv_gravity.value*-0.1`, a float by a double, compared in double.
-            let hitsound = f64::from(self.vector(ent, "velocity")[2])
+            let hitsound = f64::from(self.vector(ent, "velocity").z())
                 < f64::from(self.gravity()) * HARD_LANDING;
             self.add_gravity(ent, frametime);
             self.check_velocity(ent);
@@ -700,15 +703,12 @@ impl SimCall<'_, '_, '_> {
                 .unwrap_or(1.0),
             Game::QuakeWorld => 1.0,
         };
-        let [x, y, z] = self.vector(ent, "velocity");
+        let mut velocity = self.vector(ent, "velocity");
         // PHYS-6.5: the float product `gravity * sv_gravity`, then the rest in double and one
         // rounding to float, as C evaluates `velocity[2] -= ... * host_frametime`.
         let fall = f64::from(scale * self.gravity()) * frametime;
-        self.set_vector(
-            ent,
-            "velocity",
-            [x, y, double_to_float(f64::from(z) - fall)],
-        );
+        velocity[Axis::Z] = double_to_float(f64::from(velocity.z()) - fall);
+        self.set_vector(ent, "velocity", velocity);
     }
 
     /// `SV_FlyMove` (PHYS-7): what blocked the move.
@@ -721,17 +721,17 @@ impl SimCall<'_, '_, '_> {
         let mut blocked = 0;
         let mut original = self.vector(ent, "velocity");
         let primal = original;
-        let mut planes: Vec<[f32; 3]> = Vec::new();
+        let mut planes: Vec<Vec3> = Vec::new();
         let mut time_left = time;
         for _ in 0..BUMPS {
             let velocity = self.vector(ent, "velocity");
             // QW-6: QuakeWorld's traces on with no velocity, which no program sees.
             match self.game() {
-                Game::Quake if is_zero(velocity) => break,
+                Game::Quake if velocity.is_zero() => break,
                 Game::Quake | Game::QuakeWorld | Game::Hexen2 => {}
             }
             let origin = self.vector(ent, "origin");
-            let end = ma(origin, time_left, velocity);
+            let end = origin.scaled_add(time_left, velocity);
             let line = (
                 origin,
                 self.vector(ent, "mins"),
@@ -741,7 +741,7 @@ impl SimCall<'_, '_, '_> {
             let trace = self.trace(line, MoveKind::Normal, ent)?;
             if trace.allsolid {
                 // "entity is trapped in another solid"
-                self.set_vector(ent, "velocity", [0.0; 3]);
+                self.set_vector(ent, "velocity", Vec3::ZERO);
                 return Ok(3);
             }
             if trace.fraction > 0.0 {
@@ -763,7 +763,7 @@ impl SimCall<'_, '_, '_> {
                 }));
             };
             let normal = trace.plane.normal;
-            if normal[2] > FLOOR_NORMAL {
+            if normal.z() > FLOOR_NORMAL {
                 blocked |= 1;
                 if self.solid(hit) == Solid::Bsp {
                     let flags = self.flags(ent) | FL_ONGROUND;
@@ -771,7 +771,7 @@ impl SimCall<'_, '_, '_> {
                     self.set_entity(ent, "groundentity", hit);
                 }
             }
-            if normal[2] == 0.0 {
+            if normal.z() == 0.0 {
                 blocked |= 2;
                 // "save for player extrafriction"
                 *steptrace = Some(trace);
@@ -783,7 +783,7 @@ impl SimCall<'_, '_, '_> {
             time_left -= time_left * trace.fraction;
             if planes.len() >= MAX_CLIP_PLANES {
                 // "this shouldn't really happen"
-                self.set_vector(ent, "velocity", [0.0; 3]);
+                self.set_vector(ent, "velocity", Vec3::ZERO);
                 return Ok(3);
             }
             planes.push(normal);
@@ -793,26 +793,26 @@ impl SimCall<'_, '_, '_> {
                 let fits = planes
                     .iter()
                     .enumerate()
-                    .all(|(j, other)| j == i || dot(clipped, *other) >= 0.0);
+                    .all(|(j, other)| j == i || clipped.dot(*other) >= 0.0);
                 fits.then_some(clipped)
             });
             let velocity = match (along, planes.as_slice()) {
                 (Some(v), _) => v,
                 (None, [a, b]) => {
                     // "go along the crease"
-                    let dir = cross(*a, *b);
-                    let d = dot(dir, self.vector(ent, "velocity"));
-                    dir.map(|c| c * d)
+                    let dir = a.cross(*b);
+                    let d = dir.dot(self.vector(ent, "velocity"));
+                    dir * d
                 }
                 (None, _) => {
-                    self.set_vector(ent, "velocity", [0.0; 3]);
+                    self.set_vector(ent, "velocity", Vec3::ZERO);
                     return Ok(7);
                 }
             };
             self.set_vector(ent, "velocity", velocity);
             // "stop dead to avoid tiny occilations in sloping corners"
-            if dot(velocity, primal) <= 0.0 {
-                self.set_vector(ent, "velocity", [0.0; 3]);
+            if velocity.dot(primal) <= 0.0 {
+                self.set_vector(ent, "velocity", Vec3::ZERO);
                 return Ok(blocked);
             }
         }
@@ -821,30 +821,31 @@ impl SimCall<'_, '_, '_> {
 }
 
 /// `ClipVelocity` (PHYS-6.2): the velocity slid off the plane, and the blocked bits.
-fn clip_velocity(velocity: [f32; 3], normal: [f32; 3], overbounce: f32) -> ([f32; 3], i32) {
+fn clip_velocity(velocity: Vec3, normal: Vec3, overbounce: f32) -> (Vec3, i32) {
     let mut blocked = 0;
-    if normal[2] > 0.0 {
+    if normal.z() > 0.0 {
         blocked |= 1;
     }
-    if normal[2] == 0.0 {
+    if normal.z() == 0.0 {
         blocked |= 2;
     }
-    let backoff = dot(velocity, normal) * overbounce;
-    let mut out = [0.0; 3];
-    for ((o, v), n) in out.iter_mut().zip(velocity).zip(normal) {
-        let value = v - n * backoff;
-        *o = if value > -STOP_EPSILON && value < STOP_EPSILON {
+    let backoff = velocity.dot(normal) * overbounce;
+    let out = (velocity - normal * backoff).map(|value| {
+        if value > -STOP_EPSILON && value < STOP_EPSILON {
             0.0
         } else {
             value
-        };
-    }
+        }
+    });
     (out, blocked)
 }
 
-/// `!v[0] && !v[1] && !v[2]`.
-fn is_zero(v: [f32; 3]) -> bool {
-    v.iter().all(|c| *c == 0.0)
+/// `VectorMA (angles, time, avelocity, angles)`: `angles` turned by `avelocity` for `time`.
+/// id moves the angles with the vector macro, so they are added as a [`Vec3`] is.
+fn turned(angles: [f32; 3], time: f32, avelocity: [f32; 3]) -> [f32; 3] {
+    Vec3::from(angles)
+        .scaled_add(time, Vec3::from(avelocity))
+        .get()
 }
 
 /// id's `IS_NAN(x)`, `((*(int *)&x) & nanmask) == nanmask` with `nanmask` `255<<23`: every
@@ -854,46 +855,29 @@ const fn is_nan(x: f32) -> bool {
     x.to_bits() & NANMASK == NANMASK
 }
 
-/// `DotProduct`.
-pub(crate) fn dot([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f32 {
-    a * x + b * y + c * z
-}
-
-fn cross([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [b * z - c * y, c * x - a * z, a * y - b * x]
-}
-
-fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + x, b + y, c + z]
-}
-
-/// `VectorSubtract (a, b, out)`.
-fn subtract([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a - x, b - y, c - z]
-}
-
-/// `VectorMA (a, scale, b)`.
-fn ma([a, b, c]: [f32; 3], scale: f32, [x, y, z]: [f32; 3]) -> [f32; 3] {
-    [a + scale * x, b + scale * y, c + scale * z]
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{MoveType, add, clip_velocity, cross, is_zero};
+    use qs_units::Vec3;
+
+    use super::{MoveType, clip_velocity, turned};
 
     // spec PHYS-6.2: out is in less normal * dot * overbounce, components within 0.1 of 0
     // made 0; bit 1 for a floor, bit 2 for a wall
     #[test]
     fn clip_velocity_slides_off_the_plane() {
+        let clip = |v: [f32; 3], n: [f32; 3], overbounce| {
+            let (out, bits) = clip_velocity(Vec3::from(v), Vec3::from(n), overbounce);
+            (out.get(), bits)
+        };
         assert_eq!(
-            clip_velocity([100.0, 50.0, -200.0], [0.0, 0.0, 1.0], 1.0),
+            clip([100.0, 50.0, -200.0], [0.0, 0.0, 1.0], 1.0),
             ([100.0, 50.0, 0.0], 1)
         );
         assert_eq!(
-            clip_velocity([100.0, 50.0, -200.0], [-1.0, 0.0, 0.0], 1.5),
+            clip([100.0, 50.0, -200.0], [-1.0, 0.0, 0.0], 1.5),
             ([-50.0, 50.0, -200.0], 2)
         );
-        let ([x, y, z], bits) = clip_velocity([100.0, 0.05, 0.0], [0.6, 0.0, -0.8], 1.0);
+        let ([x, y, z], bits) = clip([100.0, 0.05, 0.0], [0.6, 0.0, -0.8], 1.0);
         assert!(
             (x - 64.0).abs() < 1e-4 && (z - 48.0).abs() < 1e-4,
             "{x} {z}"
@@ -901,18 +885,18 @@ mod tests {
         assert_eq!((y, bits), (0.0, 0));
         // 0.1 itself is kept, either side.
         assert_eq!(
-            clip_velocity([0.1, -0.1, 0.099], [0.0, 0.0, 1.0], 1.0),
+            clip([0.1, -0.1, 0.099], [0.0, 0.0, 1.0], 1.0),
             ([0.1, -0.1, 0.0], 1)
         );
     }
 
-    // spec PHYS-7.3: two planes leave the velocity along their crease, their cross product
+    // spec PHYS-2.3: the angles move by avelocity times the frame time, VectorMA
     #[test]
-    fn vector_helpers() {
-        assert_eq!(cross([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), [-3.0, 6.0, -3.0]);
-        assert_eq!(add([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]), [5.0, 7.0, 9.0]);
-        assert!(is_zero([0.0, -0.0, 0.0]));
-        assert!(!is_zero([0.0, 0.0, 1.0]));
+    fn angles_turn_by_their_velocity() {
+        assert_eq!(
+            turned([10.0, 90.0, 0.0], 0.5, [4.0, -20.0, 2.0]),
+            [12.0, 80.0, 1.0]
+        );
     }
 
     // spec PHYS-1.2: the movetype is read as id's switch on its int

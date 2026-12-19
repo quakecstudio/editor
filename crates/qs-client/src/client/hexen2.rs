@@ -32,6 +32,7 @@ use qs_sim::protocol::hexen2::{
     SVC_UPDATE_KINGOFHILL, SVC_UPDATECLASS,
 };
 use qs_sim::{BarCommand, UserCmd};
+use qs_units::{Axis, Vec3};
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
@@ -377,7 +378,7 @@ pub struct Hexen2 {
     /// `EffectEntities` and `EntityUsed`: the entities the effects draw (H2-21.2).
     effect_entities: Vec<Option<EffectEntity>>,
     /// `r_origin`, the last frame's view origin, which the snow reads (H2-21.4).
-    view_origin: [f32; AXES],
+    view_origin: Vec3,
     /// The status bar's state and `cl`'s inventory (H2-23).
     bar: BarState,
     /// What `Inv_Update` sent last, which the next move carries, `clc_inv_select`.
@@ -432,7 +433,7 @@ impl Hexen2 {
             intermission: None,
             particles: Hexen2Particles::default(),
             effect_entities: vec![None; H2_MAX_EFFECT_ENTITIES],
-            view_origin: [0.0; AXES],
+            view_origin: Vec3::from([0.0; AXES]),
             bar: BarState::new(),
             selection: None,
             texts: BarTexts::default(),
@@ -888,9 +889,8 @@ impl Client {
             .iter()
             .filter(|l| l.radius != 0.0 && l.die >= self.time)
         {
-            let [x, y, z] = origin;
-            let [lx, ly, lz] = light.origin;
-            let length = q_sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly) + (z - lz) * (z - lz));
+            let dist = origin - light.origin;
+            let length = q_sqrt(dist.dot(dist));
             let add = if light.radius > 0.0 {
                 Some(light.radius - length).filter(|add| *add > 0.0)
             } else {
@@ -1018,7 +1018,7 @@ impl Client {
                 SVC_DAMAGE => {
                     let armor = r.byte();
                     let blood = r.byte();
-                    let from = [r.coord(), r.coord(), r.coord()];
+                    let from = r.coords();
                     let entity = self
                         .entities
                         .get(self.viewentity)
@@ -1070,7 +1070,7 @@ impl Client {
                     if usize::try_from(entity).is_ok_and(|e| e > CLIENT_MAX_EDICTS) {
                         return Err(ParseError::SoundEntity(entity));
                     }
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     events.push(Event::SoundPosition {
                         entity: SoundEntity::new(entity),
                         channel: channel & SOUND_CHANNEL_MASK,
@@ -1111,7 +1111,7 @@ impl Client {
                     self.score_mut(i)?.colors = colors;
                 }
                 SVC_PARTICLE => {
-                    let org = [r.coord(), r.coord(), r.coord()];
+                    let org = r.coords();
                     let dir = [r.char(), r.char(), r.char()]
                         .map(|c| double_to_float(f64::from(c) * PARTICLE_DIRECTION_STEP));
                     let msgcount = r.byte();
@@ -1122,10 +1122,11 @@ impl Client {
                     } else {
                         msgcount
                     };
-                    h2.particles.run_effect(rand, self.time, org, dir, count);
+                    h2.particles
+                        .run_effect(rand, self.time, org, Vec3::from(dir), count);
                 }
                 SVC_PARTICLE2 => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let min = [r.float(), r.float(), r.float()];
                     let max = [r.float(), r.float(), r.float()];
                     let color = r.short();
@@ -1134,12 +1135,12 @@ impl Client {
                     h2.particles.run_effect2(
                         rand,
                         (self.time, origin),
-                        (min, max),
+                        (Vec3::from(min), Vec3::from(max)),
                         (color, effect, count),
                     );
                 }
                 SVC_PARTICLE3 => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let size = [r.byte(), r.byte(), r.byte()].map(int_to_float);
                     let color = r.short();
                     let count = r.byte();
@@ -1147,12 +1148,12 @@ impl Client {
                     h2.particles.run_effect3(
                         rand,
                         (self.time, origin),
-                        size,
+                        Vec3::from(size),
                         (color, effect, count),
                     );
                 }
                 SVC_PARTICLE4 => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let radius = int_to_float(r.byte());
                     let color = r.short();
                     let count = r.byte();
@@ -1177,8 +1178,8 @@ impl Client {
                 }
                 SVC_SPAWNSTATIC => self.parse_static_hexen2(h2, &mut r)?,
                 SVC_RAINEFFECT => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
-                    let size = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
+                    let size = r.coords();
                     let x_dir = float_to_int(r.angle());
                     let y_dir = float_to_int(r.angle());
                     let color = r.short();
@@ -1222,7 +1223,7 @@ impl Client {
                     *slot = value;
                 }
                 SVC_SPAWNSTATICSOUND => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let sound = if h2.protocol == PROTOCOL_RAVEN_111 {
                         r.byte()
                     } else {
@@ -1274,7 +1275,7 @@ impl Client {
                         .map(StringLine::new);
                 }
                 SVC_PARTICLE_EXPLOSION => {
-                    let origin = [r.coord(), r.coord(), r.coord()];
+                    let origin = r.coords();
                     let color = r.short();
                     let radius = r.short();
                     let counter = r.short();
@@ -1391,16 +1392,14 @@ impl Client {
             h2.idealroll = int_to_float(r.char());
         }
         self.mvelocity[1] = self.mvelocity[0];
-        for i in 0..AXES {
+        for (i, axis) in Axis::ALL.into_iter().enumerate() {
             if bits & (SU_PUNCH1 << i) != 0
                 && let Some(p) = self.punchangle.get_mut(i)
             {
                 *p = int_to_float(r.char());
             }
-            if bits & (SU_VELOCITY1 << i) != 0
-                && let Some(v) = self.mvelocity[0].get_mut(i)
-            {
-                *v = int_to_float(r.char().wrapping_mul(VELOCITY_STEP));
+            if bits & (SU_VELOCITY1 << i) != 0 {
+                self.mvelocity[0][axis] = int_to_float(r.char().wrapping_mul(VELOCITY_STEP));
             }
         }
         let items = STALE_ITEMS;
@@ -1486,7 +1485,7 @@ impl Client {
         if usize::try_from(entity).is_ok_and(|e| e > CLIENT_MAX_EDICTS) {
             return Err(ParseError::SoundEntity(entity));
         }
-        let origin = [r.coord(), r.coord(), r.coord()];
+        let origin = r.coords();
         Ok(Some(SoundStart {
             entity: SoundEntity::new(entity),
             channel: channel & SOUND_CHANNEL_MASK,

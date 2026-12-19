@@ -3795,6 +3795,7 @@ dependencies = [
  "qs-mdl",
  "qs-sim",
  "qs-sound",
+ "qs-units",
  "qs-vfs",
 ]
 
@@ -3893,6 +3894,7 @@ dependencies = [
  "qs-render",
  "qs-sim",
  "qs-sound",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "raw-window-handle",
@@ -3994,6 +3996,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-sim",
+ "qs-units",
  "schemars",
  "serde",
 ]
@@ -4188,6 +4191,7 @@ dependencies = [
  "qs-render",
  "qs-sim",
  "qs-templates",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "qs-workbench",
@@ -6534,6 +6538,7 @@ dependencies = [
  "qs-settings",
  "qs-sim",
  "qs-templates",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "qs-workbench",
