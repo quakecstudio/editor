@@ -7424,3 +7424,46 @@ groups:
     verify:
     - 'cargo nextest run -p qs-map-gen -p qs-tests'
     - 'cargo xtask level-study run on the generator''s seeds, recorded in the PR'
+  - key: L-245
+    title: Play and Play from here start the game at a skill the modder chooses
+    labels:
+    - L5-commands
+    - area:map
+    - type:feature
+    size: S
+    reqs:
+    - UI-3
+    - MAP-13
+    summary: |
+      Found in the 2026-12-18 play test round of generated levels. `preview.play` and `map.play_from_here` take no skill: `GameOptions` (crates/qs-workbench/src/preview/game_options.rs) holds `mode`, `players`, `bots` and `bot_skill` only, and the desktop app's Play does not read the skill the map view's filter shows (`MapEditor::shown_game` is read by the logic and filter commands only, apps/desktop/src/map_feature.rs). To play a level at Easy or Hard, an agent or a modder has to type `skill 0` and then `map <name>` in the console of a running game. A level's skill flags (`spawnflags` 256, 512 and 1024) are then checked in play only by hand.
+    deliverable:
+    - 'crates/qs-workbench/src/preview/game_options.rs: a `skill` in `GameOptions`, set as the game starts, the game''s `skill` setting when absent'
+    - '`map.play_from_here` takes the same `skill`'
+    - 'apps/desktop: Play and Play from here start at the skill the map view''s filter shows, when it shows one'
+    - 'the commands reference regenerated'
+    acceptance:
+    - 'A test starts `preview.play` with `skill` 0 and with 2 on a map with a monster flagged not on Easy, and the monster is spawned only at 2'
+    - 'A test runs `map.play_from_here` with `skill` 2 and the game''s `skill` setting is 2'
+    verify:
+    - 'cargo nextest run -p qs-workbench -p qs-tests'
+  - key: L-246
+    title: A walk down a lift from its top landing runs out of frames
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-18 play test round of generated levels, on random_small_2000 (seed 2000, size small, id1 textures), with `god` and `notarget` so no monster was in the way. The level's lift (a `func_plat`, edict 53, `height` 128) joins a lower floor at -128 to a landing at 0 by a door. A `game.goto` to a point on the lift's lowered floor, [-1136, 768, -104], walked on, rode the lift up, and then ran all 720 frames on the top landing at [-1272, 769, 24] (`done`). A second walk from that landing to [-900, 768, -104], on the lower floor past the lift, also ran all 720 frames without leaving the landing. In round 1 of the same day, a walk to the lift's edict ended `stuck` about 100 units short and a walk from its top to the door answered `no_route`. The walk up a lift works; the walk down one does not.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch feat/1452-study-constants at ae11efb35, the IDE's MCP server with the headless game, the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walks replayed on random_small_2000 in the headless host; the cause fixed where it lies (the bots'' graph at a lift, or the walk''s wait for one)'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk from a lift''s top landing to the floor it goes down to arrives'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
