@@ -76,7 +76,7 @@ impl<L: Loader> Preconditions for Workbench<L> {
         match precondition {
             Precondition::Project => self.root().is_some(),
             Precondition::Map => self.map().is_some(),
-            Precondition::Game | Precondition::PausedGame => false,
+            Precondition::Game | Precondition::PausedGame | Precondition::ProjectGame => false,
         }
     }
 }

@@ -216,6 +216,7 @@ fn every_precondition_is_checked_before_the_command_runs() {
         Precondition::Map,
         Precondition::Game,
         Precondition::PausedGame,
+        Precondition::ProjectGame,
     ] {
         assert!(
             declared.iter().any(|(_, first)| *first == precondition),

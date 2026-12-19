@@ -108,6 +108,35 @@ fn linux_steam_library_from_libraryfolders_vdf() {
     );
 }
 
+// No spec statement: L-247, an install's game of each release is its original base or its
+// rerelease, Hexen II's game its own base, and a release of another title none
+#[test]
+fn an_install_gives_the_base_of_each_release_it_holds() {
+    let fs = steam_quake(MemFs::default(), &p("/q"));
+    let install = examine(&fs, "/q").unwrap();
+    assert_eq!(install.base(Release::Original), install.original.as_ref());
+    assert_eq!(install.base(Release::Rerelease), install.rerelease.as_ref());
+    assert_eq!(install.base(Release::Hexen2), None);
+    let releases: Vec<Release> = install.bases().map(|(release, _)| release).collect();
+    assert_eq!(releases, [Release::Original, Release::Rerelease]);
+    let hexen2 = Install {
+        title: Title::Hexen2,
+        rerelease: install.rerelease.clone(),
+        ..install.clone()
+    };
+    assert_eq!(hexen2.base(Release::Hexen2), install.original.as_ref());
+    assert_eq!(hexen2.base(Release::Original), None);
+    assert_eq!(hexen2.base(Release::Rerelease), None);
+    let releases: Vec<Release> = hexen2.bases().map(|(release, _)| release).collect();
+    assert_eq!(releases, [Release::Hexen2]);
+    let bare = Install {
+        original: None,
+        rerelease: None,
+        ..install
+    };
+    assert_eq!(bare.bases().count(), 0);
+}
+
 #[test]
 fn linux_steam_folder_reached_through_a_link_is_reported_once() {
     let quake = p("/home/q/.local/share/Steam/steamapps/common/Quake");

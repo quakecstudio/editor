@@ -98,6 +98,7 @@ use crate::multibuffer::{MultiAction, Source as MultiSource};
 use crate::palette::Palette;
 use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
+use crate::play_installed::PlayInstalled;
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
 use crate::strings::{Text, Truncation, explain_task, icon_hint, panel_button, review_waiting};
@@ -107,6 +108,9 @@ use crate::welcome::{self, WelcomeAction};
 use qs_map_edit::MapGame as _;
 #[cfg(test)]
 use qs_map_edit::uv::FaceRef;
+use qs_workbench::{
+    INSTALLED_GAMES, InstalledGame, InstalledPlay, PLAY_INSTALLED, PlayInstalledParams,
+};
 
 /// What the window's commands work on.
 #[derive(Debug)]
@@ -317,6 +321,8 @@ pub struct Shell {
     pub(crate) drawn: [Option<f32>; 3],
     /// The command palette.
     pub(crate) palette: Palette,
+    /// The Play Installed Game dialog (L-247).
+    pub(crate) play_installed: PlayInstalled,
     /// The About window (P7-17).
     about: AboutWindow,
     /// The notice of a later release, and its window (P4-19).
@@ -409,6 +415,7 @@ impl Shell {
             centre_tab: CentreTab::default(),
             drawn: [None; 3],
             palette: Palette::default(),
+            play_installed: PlayInstalled::default(),
             about: AboutWindow::default(),
             update: UpdateNotice::new(),
             command_line: CommandLineView::default(),
@@ -848,10 +855,56 @@ impl Shell {
         self.features.project.ask_new_project(&commands);
     }
 
-    /// The project's dialogs while they are shown: New Project, and the question about the
-    /// open project's games (L-182).
+    /// The command palette while it is open: the command chosen in it runs, and
+    /// `game.play_installed` opens its dialog instead (L-247).
+    fn palette_ui(&mut self, ui: &mut Ui) {
+        let Some((id, params)) = self.palette.show(
+            ui,
+            Id::unique(Area::Palette),
+            &self.theme,
+            &mut self.session,
+            &self.keymap,
+        ) else {
+            return;
+        };
+        if id.as_str() == PLAY_INSTALLED {
+            self.palette.close();
+            self.ask_play_installed();
+            return;
+        }
+        match self.session.execute(id.as_str(), params) {
+            Ok(_) => self.palette.close(),
+            Err(error) => self.palette.failed(error.to_string()),
+        }
+    }
+
+    /// Shows the Play Installed Game dialog (L-247) over the games of every install found
+    /// (`game.installed`); a game chosen in it plays with no project (`game.play_installed`).
+    pub fn ask_play_installed(&mut self) {
+        let games: Option<Vec<InstalledGame>> = self.run(INSTALLED_GAMES, &serde_json::json!({}));
+        self.play_installed.open(games.unwrap_or_default());
+    }
+
+    /// The project's dialogs while they are shown: New Project, the question about the open
+    /// project's games (L-182), and Play Installed Game (L-247).
     fn project_dialogs(&mut self, ui: &Ui) {
         let ctx = ui.ctx().clone();
+        if let Some(play) = self.play_installed.show(&ctx, &self.theme) {
+            let InstalledPlay {
+                install,
+                release,
+                folder,
+                map,
+            } = play;
+            let params = PlayInstalledParams {
+                install,
+                release,
+                folder,
+                map,
+                game: None,
+            };
+            let _: Option<PreviewStatus> = self.run(PLAY_INSTALLED, &params);
+        }
         let mut commands = Commands::new(&mut self.session, &mut self.preview_error);
         let settings = self.settings_file.as_deref();
         let project = &mut self.features.project;
@@ -1643,18 +1696,7 @@ impl Shell {
             Some(Answer::GaveUp) => self.command_line.give_up(),
             None => {}
         }
-        if let Some((id, params)) = self.palette.show(
-            ui,
-            Id::unique(Area::Palette),
-            &self.theme,
-            &mut self.session,
-            &self.keymap,
-        ) {
-            match self.session.execute(id.as_str(), params) {
-                Ok(_) => self.palette.close(),
-                Err(error) => self.palette.failed(error.to_string()),
-            }
-        }
+        self.palette_ui(ui);
         let workbench = &self.session.context().workbench;
         // The files opened most recently first, then the rest in the tree's order.
         let mut files = workbench.history().to_vec();
@@ -3565,6 +3607,7 @@ impl Shell {
         };
         match page.page(ui, &self.theme) {
             Some(WelcomeAction::GameFiles) => self.show_game_guide(),
+            Some(WelcomeAction::PlayInstalled) => self.ask_play_installed(),
             Some(WelcomeAction::Project(asked)) => self.apply(FeatureAction::Left(asked), &ctx),
             Some(WelcomeAction::Palette) => self.open_palette(),
             Some(WelcomeAction::UserGuide) => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),

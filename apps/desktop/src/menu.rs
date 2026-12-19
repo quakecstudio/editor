@@ -38,6 +38,8 @@ pub enum MenuChoice {
     OpenFolder,
     /// File, New Project: the New Project dialog (P4-17, L-28).
     NewProject,
+    /// File, Play Installed Game: the dialog that plays an install with no project (L-247).
+    PlayInstalled,
     /// File, New Random Map: a generated level, opened in the map tab (L-48).
     RandomMap,
     /// File, Go to File: the file finder.
@@ -63,6 +65,7 @@ impl MenuChoice {
         match self {
             Self::OpenFolder => qs_workbench::OPEN_PROJECT,
             Self::NewProject => qs_templates::NEW_PROJECT,
+            Self::PlayInstalled => qs_workbench::PLAY_INSTALLED,
             Self::RandomMap => qs_map_edit::MAP_GENERATE,
             Self::FileFinder => PROJECT_FILES,
             Self::GameFiles => qs_workbench::CHOOSE_GAME,
@@ -80,6 +83,7 @@ impl MenuChoice {
         match self {
             Self::OpenFolder => Text::OpenFolderMenu,
             Self::NewProject => Text::NewProjectMenu,
+            Self::PlayInstalled => Text::PlayInstalledMenu,
             Self::RandomMap => Text::NewRandomMapMenu,
             Self::FileFinder => Text::FileFinderMenu,
             Self::GameFiles => Text::GameFilesMenu,
@@ -112,6 +116,7 @@ impl MenuChoice {
                 Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0))
             }
             Self::NewProject
+            | Self::PlayInstalled
             | Self::RandomMap
             | Self::RevertFile
             | Self::GameFiles
@@ -231,6 +236,7 @@ pub const MENUS: &[MenuSpec] = &[
         items: &[
             Item::Choice(MenuChoice::NewProject),
             Item::Choice(MenuChoice::OpenFolder),
+            Item::Choice(MenuChoice::PlayInstalled),
             Item::Choice(MenuChoice::RandomMap),
             Item::Choice(MenuChoice::FileFinder),
             Item::Separator,

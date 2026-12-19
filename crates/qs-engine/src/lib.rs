@@ -16,7 +16,9 @@ pub use qs_bridge::{
     Applied, BreakpointId, ErrorCode, FieldValue, Foes, InventoryKey, MOST_ADVANCE_FRAMES,
     MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
-pub use run_root::{Buildable, BuiltOn, Flavour, RunRoot, RunRootError, prepare_run_root};
+pub use run_root::{
+    Buildable, BuiltOn, Flavour, MISSION_PACK_OPTION, RunRoot, RunRootError, prepare_run_root,
+};
 
 #[cfg(test)]
 mod tests;

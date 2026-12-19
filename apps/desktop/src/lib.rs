@@ -66,6 +66,7 @@ pub mod open_documents;
 pub mod palette;
 mod pick;
 mod picker;
+mod play_installed;
 mod play_options;
 pub mod project;
 pub mod shell;
@@ -324,6 +325,7 @@ impl App {
             Chosen::Choice(choice) => match choice {
                 MenuChoice::OpenFolder => self.shell.open_folder(),
                 MenuChoice::NewProject => self.shell.ask_new_project(),
+                MenuChoice::PlayInstalled => self.shell.ask_play_installed(),
                 MenuChoice::RandomMap => self.shell.new_random_map(),
                 MenuChoice::GameFiles => self.shell.show_game_guide(),
                 MenuChoice::ExportMod => self.shell.export_mod(),

@@ -237,6 +237,9 @@ pub enum Text {
     UnmetGame,
     /// Why a command that needs the game paused is disabled (UI-25).
     UnmetPausedGame,
+    /// Why a command that needs the open project's game running, not an installed game's, is
+    /// disabled (UI-25, L-247).
+    UnmetProjectGame,
     /// Why Play and its options are disabled with no project open and no Quake found (UI-25):
     /// the Welcome page's first step comes first.
     PlayNeedsGameFiles,
@@ -591,6 +594,30 @@ pub enum Text {
     AddOnMg3,
     /// Capture the Flag, the rerelease's `ctf`.
     AddOnCtf,
+    /// Dimension of the Past, the `dopa` episode, in the Play Installed Game dialog.
+    AddOnDopa,
+    /// Quake 64, the rerelease's `q64`.
+    AddOnQ64,
+    /// Portal of Praevus, Hexen II's mission pack `portals`.
+    AddOnPortals,
+    /// File, Play Installed Game: the dialog that plays an install with no project (L-247).
+    PlayInstalledMenu,
+    /// The Play Installed Game dialog's heading.
+    PlayInstalledHeading,
+    /// Under it: what the dialog does, and what it leaves alone.
+    PlayInstalledWhy,
+    /// The button that plays an install's game with no game folder.
+    PlayInstalledBase,
+    /// Over an install's mission packs and add-ons.
+    PlayInstalledAddOns,
+    /// Over an install's other game folders.
+    PlayInstalledMods,
+    /// The dialog's field for the map to start on.
+    PlayInstalledMap,
+    /// The field's hint: what an empty field does.
+    PlayInstalledMapHint,
+    /// What the dialog says when no install was found.
+    PlayInstalledNone,
     /// What a project built on an add-on starts from and plays over.
     AddOnFrom,
     /// The New Project dialog's button that asks for the folder.
@@ -1384,8 +1411,37 @@ impl Text {
         }
     }
 
+    /// The name of an install's game of `release`, in the Play Installed Game dialog (L-247).
+    #[must_use]
+    pub(crate) const fn release(release: qs_install::Release) -> Self {
+        match release {
+            qs_install::Release::Original => Self::GameOriginal,
+            qs_install::Release::Rerelease => Self::GameRerelease,
+            qs_install::Release::Hexen2 => Self::GameHexen2,
+        }
+    }
+
+    /// The name of the published add-on or mission pack whose game folder is `folder`, in any
+    /// case (FS-6.8, H2-9.1); `None` for a folder of no published add-on.
+    #[must_use]
+    pub(crate) fn add_on(folder: &str) -> Option<Self> {
+        [
+            ("hipnotic", Self::AddOnHipnotic),
+            ("rogue", Self::AddOnRogue),
+            ("dopa", Self::AddOnDopa),
+            ("mg1", Self::AddOnMg1),
+            ("mg3", Self::AddOnMg3),
+            ("ctf", Self::AddOnCtf),
+            ("q64", Self::AddOnQ64),
+            ("portals", Self::AddOnPortals),
+        ]
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(folder))
+        .map(|(_, text)| text)
+    }
+
     /// Every string, in the order above.
-    pub const ALL: [Self; 672] = [
+    pub const ALL: [Self; 685] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1431,6 +1487,7 @@ impl Text {
         Self::UnmetMap,
         Self::UnmetGame,
         Self::UnmetPausedGame,
+        Self::UnmetProjectGame,
         Self::PlayNeedsGameFiles,
         Self::NotPlaying,
         Self::NoAgent,
@@ -1606,6 +1663,18 @@ impl Text {
         Self::AddOnMg1,
         Self::AddOnMg3,
         Self::AddOnCtf,
+        Self::AddOnDopa,
+        Self::AddOnQ64,
+        Self::AddOnPortals,
+        Self::PlayInstalledMenu,
+        Self::PlayInstalledHeading,
+        Self::PlayInstalledWhy,
+        Self::PlayInstalledBase,
+        Self::PlayInstalledAddOns,
+        Self::PlayInstalledMods,
+        Self::PlayInstalledMap,
+        Self::PlayInstalledMapHint,
+        Self::PlayInstalledNone,
         Self::AddOnFrom,
         Self::NewProjectChoose,
         Self::NewProjectTitle,
@@ -2075,6 +2144,7 @@ impl Text {
             Precondition::Map => Self::UnmetMap,
             Precondition::Game => Self::UnmetGame,
             Precondition::PausedGame => Self::UnmetPausedGame,
+            Precondition::ProjectGame => Self::UnmetProjectGame,
         }
     }
 
@@ -2148,6 +2218,10 @@ impl Text {
             Self::UnmetMap => "Needs an open map: open or create a map (map.open, map.new).",
             Self::UnmetGame => "Needs the game running: press Play (preview.play).",
             Self::UnmetPausedGame => "Needs the game paused: pause the game (preview.pause).",
+            Self::UnmetProjectGame => {
+                "Needs the open project's game running: open the game's project and press Play \
+                 (preview.play)."
+            }
             Self::PlayNeedsGameFiles => {
                 "Needs Quake's files and a project: find Quake's files first, the Welcome page's \
                  first step, then open a folder or create a new project."
@@ -2353,6 +2427,24 @@ impl Text {
             Self::AddOnMg1 => "Dimension of the Machine",
             Self::AddOnMg3 => "Dawn of the Machine",
             Self::AddOnCtf => "Capture the Flag",
+            Self::AddOnDopa => "Dimension of the Past",
+            Self::AddOnQ64 => "Quake 64",
+            Self::AddOnPortals => "Portal of Praevus",
+            Self::PlayInstalledMenu => "Play Installed Game\u{2026}",
+            Self::PlayInstalledHeading => "Play an installed game",
+            Self::PlayInstalledWhy => {
+                "Starts a game installed on this machine, with no project. Nothing is built or \
+                 copied, and nothing is written into the install but the game's own saves."
+            }
+            Self::PlayInstalledBase => "The game itself",
+            Self::PlayInstalledAddOns => "Mission packs and add-ons",
+            Self::PlayInstalledMods => "Mods",
+            Self::PlayInstalledMap => "Start on map",
+            Self::PlayInstalledMapHint => "The game's own first map when empty",
+            Self::PlayInstalledNone => {
+                "No install of Quake or Hexen II was found. Set up Quake's files first, from \
+                 the Welcome page or File, Quake Files."
+            }
             Self::AddOnFrom => "An add-on's mod starts from its QuakeC and plays over it.",
             Self::NewProjectChoose => "Choose Folder\u{2026}",
             Self::NewProjectTitle => "Name the new project's folder",

@@ -17,8 +17,20 @@ use crate::hexen2::{
 };
 use crate::md5::{Md5, hex};
 
-/// Which release of the game a file belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Which release of the game a file belongs to, and which of an install's games is played
+/// ([`crate::Install::base`]).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Release {
     /// The 1996 game, its 1997 mission packs, and the 2016 `dopa` episode.
     Original,

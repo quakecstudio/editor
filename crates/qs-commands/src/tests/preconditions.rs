@@ -105,11 +105,12 @@ fn unmet(session: &Session<Place>, id: &str) -> Option<Precondition> {
     session.unmet_precondition(info)
 }
 
-const ALL: [Precondition; 4] = [
+const ALL: [Precondition; 5] = [
     Precondition::Project,
     Precondition::Map,
     Precondition::Game,
     Precondition::PausedGame,
+    Precondition::ProjectGame,
 ];
 
 // No spec statement: L-114, UI-25: a command whose precondition is not met is refused with it,
@@ -223,6 +224,13 @@ fn the_refusal_names_the_need_and_how_to_meet_it() {
                 "place.x needs the game paused: pause the game (preview.pause)".to_owned(),
                 "the game paused",
                 "pause the game (preview.pause)",
+            ),
+            (
+                "place.x needs the open project's game running: open the game's project and \
+                 press Play (preview.play)"
+                    .to_owned(),
+                "the open project's game running",
+                "open the game's project and press Play (preview.play)",
             ),
         ]
     );

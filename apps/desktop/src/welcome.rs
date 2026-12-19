@@ -28,6 +28,8 @@ const HALF: f32 = 0.5;
 pub(crate) enum WelcomeAction {
     /// Open the guide to the game's files.
     GameFiles,
+    /// Open the Play Installed Game dialog (L-247).
+    PlayInstalled,
     /// Open or make a project, as the Project panel does.
     Project(LeftAction),
     /// Open the command palette.
@@ -76,7 +78,8 @@ impl Theme {
         });
     }
 
-    /// The first step: what was found of the game, and the way to its guide.
+    /// The first step: what was found of the game, the way to its guide, and the way to play
+    /// an install with no project.
     fn game_step(&self, ui: &mut Ui, files: Option<&GameFiles>) -> Option<WelcomeAction> {
         self.step(ui, Text::WelcomeFirst, Text::WelcomeGame);
         let muted = self.color(Token::TextMuted);
@@ -98,9 +101,16 @@ impl Theme {
         } else {
             ui.label(RichText::new(Text::WelcomeGameWhy.get()).color(muted));
         }
-        ui.button(Text::WelcomeGameButton.get())
-            .clicked()
-            .then_some(WelcomeAction::GameFiles)
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(Text::WelcomeGameButton.get()).clicked() {
+                action = Some(WelcomeAction::GameFiles);
+            }
+            if ui.button(Text::PlayInstalledMenu.get()).clicked() {
+                action = Some(WelcomeAction::PlayInstalled);
+            }
+        });
+        action
     }
 }
 

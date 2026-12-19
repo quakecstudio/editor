@@ -579,9 +579,10 @@ impl Theme {
             }
             DockPanel::Console => input.console(ui, self, preview).map(BottomAction::Debug),
             DockPanel::Debugger => {
-                // Breakpoints are set before the game runs, so the list stays under the note.
-                if unmet == Some(Precondition::Game) {
-                    self.note(ui, Text::unmet(Precondition::Game));
+                // Breakpoints are set before the game runs, so the list stays under the note,
+                // which says why stepping is off: no game, or an installed one (L-247).
+                if let Some(precondition) = unmet {
+                    self.note(ui, Text::unmet(precondition));
                 }
                 input
                     .debugger_ui(ui, self, preview)

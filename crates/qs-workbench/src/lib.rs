@@ -85,10 +85,13 @@ pub use crate::preview::game_options::{
     GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, SET_GAME,
     SetGameParams,
 };
+pub use crate::preview::installed::{
+    INSTALLED_GAMES, InstalledGame, InstalledPlay, PLAY_INSTALLED, PlayInstalledParams,
+};
 pub use crate::preview::{
     BREAKPOINT, BreakpointParams, CONSOLE, ConsoleParams, DOCK, STEP_BY, ScenarioRunParams, StepBy,
     StepByParams, UNWATCH, UnwatchParams, WATCH, WATCH_NAMES, WatchName, WatchParams, debug, dock,
-    engine, game_files, scenario,
+    engine, game_files, installed, scenario,
 };
 pub use crate::preview::{
     CHECK_FILES, CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview,

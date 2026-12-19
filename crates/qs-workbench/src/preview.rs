@@ -17,8 +17,8 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, Foes,
-    InspectWhat, LaunchError, LaunchSpec, Place, PlayerInput, RunRootError, StepKind, Until,
-    Wading, WindowPlacement, locate_host, prepare_run_root,
+    InspectWhat, LaunchError, LaunchSpec, Place, PlayerInput, RunRoot, RunRootError, StepKind,
+    Until, Wading, WindowPlacement, locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +52,7 @@ pub mod engine;
 pub mod entities;
 pub mod game_files;
 pub(crate) mod game_options;
+pub mod installed;
 pub mod scenario;
 
 use debug::{Debugger, Location, StopReason, Watch};
@@ -213,6 +214,13 @@ pub enum PreviewError {
         /// Why.
         error: std::io::Error,
     },
+    /// The install has no game folder of that name (L-247).
+    NoGameFolder {
+        /// The name asked for.
+        folder: String,
+        /// The install's base directory looked in.
+        base: PathBuf,
+    },
     /// No game was found, or the folder given holds none.
     NoGame {
         /// The folder given, if any.
@@ -319,6 +327,9 @@ impl core::fmt::Display for PreviewError {
                 from.display(),
                 to.display()
             ),
+            Self::NoGameFolder { folder, base } => {
+                write!(f, "{}: no game folder {folder} here", base.display())
+            }
             Self::NoGame {
                 folder: Some(path),
                 title,
@@ -405,13 +416,23 @@ enum Host {
     Embedded,
 }
 
+/// What a running game plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Played {
+    /// The open project's program, whose source the debugger reads and a save reloads.
+    Project,
+    /// An install's own game, its base game, an add-on or a mod (L-247): no source of the
+    /// project's goes with it.
+    Install,
+}
+
 /// A host that runs, and what it plays.
 struct Live {
     /// The bridge to it.
     client: Client,
     host: Host,
-    /// The program it loaded, which a reload reads again.
-    progs: PathBuf,
+    /// Whether it plays the open project or an install.
+    played: Played,
     /// The map the game is on, from its last `map/loaded` (BRIDGE-3.1).
     map: Option<String>,
     /// The classnames of the map's entities the game loaded, in order (BRIDGE-4.13).
@@ -565,6 +586,13 @@ impl Preview {
             .is_none_or(|live| live.client.offers("window/place"))
     }
 
+    /// Whether a game runs on the open project's program, not on an install's own (L-247).
+    fn plays_project(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.played == Played::Project)
+    }
+
     /// The breakpoints, where the game stopped, its stack and the watches.
     #[must_use]
     pub const fn debugger(&self) -> &Debugger {
@@ -589,7 +617,8 @@ impl Preview {
             // BRIDGE-4.9: the list follows the host's answer, so one it refuses is not kept.
             // One it did not answer in time stays, without an id: the host may still set it,
             // and the list must show where the game can stop.
-            None if self.live.is_some() => {
+            // L-247: a game played from its install has no source to stop in.
+            None if self.plays_project() => {
                 let set = self.set_breakpoint(file, line);
                 if let Err(error) = &set
                     && !matches!(error, PreviewError::Bridge(ClientError::Timeout))
@@ -1034,6 +1063,43 @@ impl Preview {
         self.flavour = flavour;
         let run_root = prepare_run_root(&project, flavour, &base, &mod_name, built_on.as_deref())
             .map_err(PreviewError::RunRoot)?;
+        self.launch(
+            run_root,
+            (map, start),
+            words,
+            (plays, Played::Project),
+            &mod_name,
+        )?;
+        let sounds: Vec<String> = self
+            .missing
+            .iter()
+            .filter(|(kind, _)| *kind == Precached::Sound)
+            .map(|(_, found)| {
+                format!(
+                    "{} is in neither the project nor the game: {} precaches it",
+                    found.file, found.at
+                )
+            })
+            .collect();
+        for said in sounds {
+            self.push_line(&said, "warning");
+        }
+        self.set_breakpoints();
+        self.refresh()
+    }
+
+    /// Starts the host in `run_root` on the map, or the host's own first map, running or
+    /// paused as the start says, with `words` after the configured extra words, playing the
+    /// game `plays`; the status then says it plays `name`. A host already running must have
+    /// been stopped.
+    fn launch(
+        &mut self,
+        run_root: RunRoot,
+        (map, start): (Option<String>, GameStart),
+        words: Vec<String>,
+        (plays, played): (Game, Played),
+        name: &str,
+    ) -> Result<(), PreviewError> {
         // A game embedded in the app's window needs no host program.
         let embeds = self.embedded.as_ref().is_some_and(|host| host.shows());
         let host = if embeds {
@@ -1044,7 +1110,7 @@ impl Preview {
         };
         let mut extra = self.config.extra.clone();
         extra.extend(words);
-        // QW-1.2, H2-1: the host plays the project's game.
+        // QW-1.2, H2-1: the host plays the game `plays`, the project's or the install's.
         extra.extend([LaunchSpec::DEFINITION.to_owned(), plays.name().to_owned()]);
         if start == GameStart::Paused {
             extra.push(LaunchSpec::PAUSED.to_owned());
@@ -1088,7 +1154,7 @@ impl Preview {
         self.live = Some(Live {
             client,
             host,
-            progs,
+            played,
             map: None,
             classnames: Vec::new(),
             step: Step::Unchecked,
@@ -1100,29 +1166,14 @@ impl Preview {
         };
         self.status = Some(if at_menu {
             format!(
-                "Playing {mod_name}: Hexen II is at its menu with no level; \
+                "Playing {name}: Hexen II is at its menu with no level; \
                  start a new game from it, or give Play a map"
             )
         } else {
-            format!("Playing {mod_name}")
+            format!("Playing {name}")
         });
         self.console.clear();
-        let sounds: Vec<String> = self
-            .missing
-            .iter()
-            .filter(|(kind, _)| *kind == Precached::Sound)
-            .map(|(_, found)| {
-                format!(
-                    "{} is in neither the project nor the game: {} precaches it",
-                    found.file, found.at
-                )
-            })
-            .collect();
-        for said in sounds {
-            self.push_line(&said, "warning");
-        }
-        self.set_breakpoints();
-        self.refresh()
+        Ok(())
     }
 
     /// The base directory the game's files are read from for a project that plays `game`
@@ -1303,9 +1354,6 @@ impl Preview {
         }
         self.would_reset.clear();
         let migrated = self.live_client()?.reload(Some(&path))?;
-        if let Some(live) = &mut self.live {
-            live.progs = progs;
-        }
         // L-147: the time is from the save that asked for the reload, when one did.
         self.status = Some(saved.map_or_else(
             || "Reloaded".to_owned(),
@@ -2374,12 +2422,14 @@ fn as_strs(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
 
 impl Preconditions for Preview {
     /// The game is met while a host runs, the paused game while it is paused, whether or not
-    /// the host is answering now, as [`Preview::set_field`] reads it; the preview has no
-    /// project or map of its own.
+    /// the host is answering now, as [`Preview::set_field`] reads it, and the project's game
+    /// while the host plays the open project, not an install; the preview has no project or
+    /// map of its own.
     fn is_met(&self, precondition: Precondition) -> bool {
         match precondition {
             Precondition::Game => self.live.is_some(),
             Precondition::PausedGame => self.live.is_some() && self.state == PlayState::Paused,
+            Precondition::ProjectGame => self.plays_project(),
             Precondition::Project | Precondition::Map => false,
         }
     }
@@ -2983,7 +3033,8 @@ impl Act for UnwatchAct {
 struct StepByAct;
 impl Act for StepByAct {
     const ID: &'static str = STEP_BY;
-    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
+    // L-247: a statement is stepped in the project's source, which an installed game lacks.
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game, Precondition::ProjectGame];
     const SUMMARY: &'static str = "Steps the game stopped in a frame by a statement, into a \
         call, over one or out to the caller.";
     type Params = StepByParams;
@@ -3155,7 +3206,9 @@ struct ReloadCommand;
 impl<C: HasPreview + 'static> Command<C> for ReloadCommand {
     const ID: &'static str = RELOAD;
     const SUMMARY: &'static str = "Builds the open project and reloads its program in the \
-        running game, the map going on; nothing when no game runs.";
+        running game, the map going on.";
+    // L-247: a game played from its install has no program of the project's to reload.
+    const PRECONDITIONS: &'static [Precondition] = &[Precondition::ProjectGame];
     type Params = ReloadParams;
     type Output = PreviewStatus;
     type Error = PreviewError;
@@ -3352,6 +3405,7 @@ pub fn register_preview<C: HasPreview + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(PlayCommand)?;
+    installed::register_installed(registry)?;
     registry.register(ControlCommand::<PauseControl>(core::marker::PhantomData))?;
     registry.register(ControlCommand::<ResumeControl>(core::marker::PhantomData))?;
     registry.register(ControlCommand::<StepControl>(core::marker::PhantomData))?;
@@ -3396,7 +3450,7 @@ impl Preview {
         preview.live = Some(Live {
             client: running.client,
             host: Host::Process(running.child),
-            progs: PathBuf::new(),
+            played: Played::Project,
             map: Some(map.to_owned()),
             classnames: classnames.iter().map(|&name| name.to_owned()).collect(),
             step: Step::Unchecked,
