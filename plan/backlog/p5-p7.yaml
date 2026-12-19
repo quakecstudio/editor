@@ -7467,3 +7467,35 @@ groups:
     - 'The test passes after the fix'
     verify:
     - 'The regression test runs in cargo xtask ci'
+  - key: L-247
+    title: Play an installed game or mod without a project
+    labels:
+    - L5-commands
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - UI-3
+    - PLAT-6
+    - UI-25
+    summary: |
+      Justin, 2026-12-18: launch a game he owns, Quake, Hexen II, a mission pack or a mod installed in the game's folder, without making a project first. Today the IDE cannot. Checked on 2026-12-18:
+
+      - `preview.play` needs a project. Its precondition is `Precondition::Project` (crates/qs-workbench/src/commands.rs), and the play path fails with `WorkbenchError::NoProject` without one (crates/qs-workbench/src/preview.rs).
+      - New Project (L-182, apps/desktop/src/new_project.rs) lists the installs found, but only to build a project on one.
+
+      The pieces exist. `qs-install` finds every install (`Title::find_installs`), and each `GameBase` lists its game folders in `game_dirs` (`GameDir { name, path, pak0 }`): the mission packs, the rerelease's add-ons, Hexen II's portals and mods of loose files. The preview host reads `-basedir` and `-game` as id's engine does (crates/qs-game/src/load.rs).
+
+      Prior art: Steam and GOG Galaxy start an owned game in one click. The rerelease's Add-Ons menu and Quake Injector list the game folders an install holds and start one. TrenchBroom's Launch Engine starts the game with no build step.
+    deliverable:
+    - 'crates/qs-workbench: a command `game.play_installed` with no precondition. It takes an install, one of the install''s game folders (none for the base game) and the usual `GameOptions`, and starts the preview host on the install with `-basedir` and `-game`. It reads the install and writes nothing into it (PLAT-6). Console, Entities and Pause work as in Play; Build, Reload and the debugger, which need source, are disabled with their reason (UI-25)'
+    - 'apps/desktop: a Play Installed Game dialog, opened from the File menu, the command palette and the Welcome page''s first step. It lists each install found (Quake, the Quake rerelease, Hexen II) and under each its game folders by name: the base game, the mission packs and add-ons, and other mods. The game runs where Play''s game runs (ADR-0028)'
+    - 'docs/commands.md regenerated; the user guide says how to play an install'
+    acceptance:
+    - 'A test runs `game.play_installed` with no project open on a fixture install with a mod folder, and the host starts with that install as its base directory and `-game <mod>`'
+    - 'A test with no project open finds `game.play_installed` enabled in the palette'
+    - 'A test over the fixture install finds no file in the install changed afterwards'
+    - 'A desktop test lists a fixture install''s base game, an add-on and a mod of loose files in the dialog'
+    verify:
+    - 'cargo nextest run -p qs-workbench -p qs-tests and the desktop app''s tests'
+    - 'One recorded run each on the Quake and Hexen II installs under ~/Games, in the PR'
