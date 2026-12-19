@@ -11,7 +11,7 @@
 //! does, or those under `--maps`, and the fixtures in `oracles/maps/`. The oracles are built as
 //! `cargo xtask oracles maps` builds them.
 
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -401,10 +401,14 @@ impl Points {
         unit
     }
 
-    /// A point within `mins` to `maxs`.
-    fn within(&mut self, mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
-        let mut p = [0.0; 3];
-        for ((p, lo), hi) in p.iter_mut().zip(mins).zip(maxs) {
+    /// A point within the box `bounds`.
+    fn within(&mut self, bounds: Bounds) -> [f32; 3] {
+        let mut p = Vec3::ZERO.get();
+        for ((p, lo), hi) in p
+            .iter_mut()
+            .zip(bounds.mins().get())
+            .zip(bounds.maxs().get())
+        {
             *p = lo + (hi - lo) * self.next();
         }
         p
@@ -478,14 +482,9 @@ fn compare(ours: &Compiled, theirs: &Compiled, traces: usize) -> Result<Comparis
         a.models.first().ok_or("our BSP has no world")?,
         b.models.first().ok_or("the oracle's BSP has no world")?,
     );
-    let mut mins = world_a.mins;
-    let mut maxs = world_a.maxs;
-    for (m, other) in mins.iter_mut().zip(world_b.mins) {
-        *m = m.min(other);
-    }
-    for (m, other) in maxs.iter_mut().zip(world_b.maxs) {
-        *m = m.max(other);
-    }
+    let bounds = Bounds::new(Vec3::from(world_a.mins), Vec3::from(world_a.maxs)).joined(
+        Bounds::new(Vec3::from(world_b.mins), Vec3::from(world_b.maxs)),
+    );
     let (ca, cb) = (Collision::new(&a), Collision::new(&b));
     let heads = |c: &Collision| c.model(1.0).map(|model| model.heads);
     let (ha, hb) = (
@@ -500,7 +499,7 @@ fn compare(ours: &Compiled, theirs: &Compiled, traces: usize) -> Result<Comparis
         };
         let (hull_a, hull_b) = (set_a.hull(hull, &ha), set_b.hull(hull, &hb));
         for _ in 0..traces {
-            let line = (points.within(mins, maxs), points.within(mins, maxs));
+            let line = (points.within(bounds), points.within(bounds));
             count.0 = count.0.saturating_add(1);
             let differs = |line: ([f32; 3], [f32; 3])| {
                 !agree(&hull_a, &hull_b, (Vec3::from(line.0), Vec3::from(line.1)))

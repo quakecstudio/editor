@@ -28,6 +28,7 @@ use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
 use qs_bytes::atof::atof;
+use qs_units::{Bounds, Vec3};
 
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::info::{InfoTable, InfoValue};
@@ -380,7 +381,7 @@ impl MockBuiltins {
                 let origin = read_field_vector(context, number, SysField::Origin)?;
                 let mins = read_field_vector(context, number, SysField::Mins)?;
                 let maxs = read_field_vector(context, number, SysField::Maxs)?;
-                let d = radius_delta(org, origin, mins, maxs);
+                let d = radius_delta(org, origin, Bounds::new(Vec3::from(mins), Vec3::from(maxs)));
                 // BUILTIN-8.5: included unless the length is greater than rad (NaN excludes).
                 if math::vlen(d) <= rad {
                     let this = number.to_i32().ok_or_else(invalid_entity)?;
@@ -466,7 +467,11 @@ impl MockBuiltins {
         if min.iter().zip(&max).any(|(a, b)| a > b) {
             return Err(BuiltinError::from(RuntimeError::BackwardsBounds));
         }
-        set_size(context, number, min, max)?;
+        set_size(
+            context,
+            number,
+            Bounds::new(Vec3::from(min), Vec3::from(max)),
+        )?;
         self.link_edict(context, number)
     }
 
@@ -487,7 +492,11 @@ impl MockBuiltins {
         write_field_float(context, number, SysField::Modelindex, index_f)?;
         let bounds = self.engine.model_bounds_for(&name);
         // Set the size as setsize does, from the model's bounds (these never go backwards).
-        set_size(context, number, bounds.mins, bounds.maxs)?;
+        set_size(
+            context,
+            number,
+            Bounds::new(Vec3::from(bounds.mins), Vec3::from(bounds.maxs)),
+        )?;
         self.link_edict(context, number)
     }
 
@@ -747,7 +756,11 @@ impl MockBuiltins {
             return Ok(());
         }
         let bounds = self.engine.model_bounds_for(&name);
-        set_size(context, number, bounds.mins, bounds.maxs)?;
+        set_size(
+            context,
+            number,
+            Bounds::new(Vec3::from(bounds.mins), Vec3::from(bounds.maxs)),
+        )?;
         self.link_edict(context, number)
     }
 
@@ -757,7 +770,11 @@ impl MockBuiltins {
         let number = read_parm_edict(context, PARM0)?;
         let min = read_parm_vector(context, PARM1)?;
         let max = read_parm_vector(context, PARM2)?;
-        set_size(context, number, min, max)?;
+        set_size(
+            context,
+            number,
+            Bounds::new(Vec3::from(min), Vec3::from(max)),
+        )?;
         self.link_edict(context, number)
     }
 
@@ -2745,7 +2762,8 @@ fn to_run_error(context: &Context<'_, '_>, error: BuiltinError) -> RunError {
 
 /// The per-axis delta `findradius` measures (BUILTIN-8.5): `org - (origin + (mins+maxs)*0.5)`,
 /// with `mins + maxs` in f32 and the rest in double, rounded to f32.
-fn radius_delta(org: [f32; 3], origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
+fn radius_delta(org: [f32; 3], origin: [f32; 3], size: Bounds) -> [f32; 3] {
+    let (mins, maxs) = (size.mins().get(), size.maxs().get());
     let delta = |o: f32, orig: f32, mn: f32, mx: f32| {
         let half = mn + mx; // f32 sum (BUILTIN-8.5)
         double_to_float(f64::from(o) - (f64::from(orig) + f64::from(half) * 0.5))
@@ -3001,13 +3019,11 @@ fn sound_flag_savings(volume: i32, atten: f32) -> usize {
 fn set_size(
     context: &mut Context<'_, '_>,
     number: EdictNumber,
-    min: [f32; 3],
-    max: [f32; 3],
+    bounds: Bounds,
 ) -> Result<(), BuiltinError> {
-    write_field_vector(context, number, SysField::Mins, min)?;
-    write_field_vector(context, number, SysField::Maxs, max)?;
-    let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-    write_field_vector(context, number, SysField::Size, size)
+    write_field_vector(context, number, SysField::Mins, bounds.mins().get())?;
+    write_field_vector(context, number, SysField::Maxs, bounds.maxs().get())?;
+    write_field_vector(context, number, SysField::Size, bounds.size().get())
 }
 
 /// Whether edict `number` is on the ground, flying or swimming, the monsters that may move

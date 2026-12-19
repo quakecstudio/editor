@@ -17,7 +17,7 @@
 
 use qc_progs::Game;
 use qs_bsp::BspFormat;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::hull::{CONTENTS_SOLID, Mover, Plane};
 use super::trace::Trace;
@@ -95,19 +95,20 @@ pub struct Area {
 impl Area {
     /// `SV_ClearWorld`'s nodes over the world's box (WORLD-5.1).
     #[must_use]
-    pub fn new(mins: Vec3, maxs: Vec3) -> Self {
+    pub fn new(world: Bounds) -> Self {
         let mut area = Self {
             nodes: Vec::new(),
             links: Vec::new(),
             link_next: None,
         };
-        area.create(0, mins, maxs);
+        area.create(0, world);
         area
     }
 
-    /// `SV_CreateAreaNode`: the node at `depth` over `mins` to `maxs`, numbered before its
+    /// `SV_CreateAreaNode`: the node at `depth` over the box `over`, numbered before its
     /// children; returns its number.
-    fn create(&mut self, depth: usize, mins: Vec3, maxs: Vec3) -> usize {
+    fn create(&mut self, depth: usize, over: Bounds) -> usize {
+        let (mins, maxs) = (over.mins(), over.maxs());
         let number = self.nodes.len();
         self.nodes.push(AreaNode {
             split: None,
@@ -127,8 +128,8 @@ impl Area {
         let maxs1 = axis.with(maxs, dist);
         let mins2 = axis.with(mins, dist);
         let deeper = depth.saturating_add(1);
-        let front = self.create(deeper, mins2, maxs);
-        let back = self.create(deeper, mins, maxs1);
+        let front = self.create(deeper, Bounds::new(mins2, maxs));
+        let back = self.create(deeper, Bounds::new(mins, maxs1));
         if let Some(node) = self.nodes.get_mut(number) {
             node.split = Some((axis, dist, [front, back]));
         }
@@ -246,13 +247,13 @@ impl LeafTree {
     }
 
     /// `SV_FindTouchedLeafs` from the world's node 0: the leaves, each its number less one,
-    /// the box of `absmin` to `absmax` is in (WORLD-6.3).
+    /// the box `abs` is in (WORLD-6.3).
     #[must_use]
-    pub fn touched(&self, absmin: Vec3, absmax: Vec3) -> Vec<i32> {
+    pub fn touched(&self, abs: Bounds) -> Vec<i32> {
         let mut leafs = Vec::new();
         self.find(
             0,
-            (absmin, absmax),
+            (abs.mins(), abs.maxs()),
             (&mut leafs, MAX_ENT_LEAFS),
             self.nodes.len(),
         );
@@ -260,14 +261,14 @@ impl LeafTree {
     }
 
     /// QuakeSpasm's `R_SplitEntityOnNode` from the world's node 0: how many efrags a static
-    /// entity whose box is `absmin` to `absmax` takes, one for each leaf it is in but a solid
+    /// entity whose box is `abs` takes, one for each leaf it is in but a solid
     /// one, with no limit (VIEW-7.12). Its walk is `SV_FindTouchedLeafs`'s.
     #[must_use]
-    pub fn efrags(&self, absmin: Vec3, absmax: Vec3) -> usize {
+    pub fn efrags(&self, abs: Bounds) -> usize {
         let mut leafs = Vec::new();
         self.find(
             0,
-            (absmin, absmax),
+            (abs.mins(), abs.maxs()),
             (&mut leafs, usize::MAX),
             self.nodes.len(),
         );
@@ -407,12 +408,13 @@ pub fn link_edict<H: Host + ?Sized>(
         absmin = absmin.map(|v| v - EDGE_REACH);
         absmax = absmax.map(|v| v + EDGE_REACH);
     }
-    host.set_abs(ent, absmin, absmax);
+    let abs = Bounds::new(absmin, absmax);
+    host.set_abs(ent, abs);
     // WORLD-6.3
     // `if (ent->v.modelindex)`
     let modelled = body.modelindex != 0.0;
     let leafs = if modelled {
-        host.collision().leafs.touched(absmin, absmax)
+        host.collision().leafs.touched(abs)
     } else {
         Vec::new()
     };

@@ -17,6 +17,7 @@ use qc_progs::opcode::Opcode;
 use qc_progs::{Function, H2_PROGS_V111_CRC, Progs, ProgsFile, Statement, write};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, Slot};
 use qc_vm::{H2_RAND_MAX, Machine, NoObserver, ServerState};
+use qs_units::{Bounds, Vec3};
 
 use qc_edict::EdictNumber;
 use qc_progs::{Game, ReadOptions};
@@ -521,46 +522,40 @@ fn hexen2_findradius_squares() {
     assert!(hexen2_math::within_radius(
         zero,
         [3.0, 4.0, 0.0],
-        zero,
-        zero,
+        Bounds::new(Vec3::from(zero), Vec3::from(zero)),
         25.0
     ));
     assert!(!hexen2_math::within_radius(
         zero,
         [3.0, 4.0, 0.001],
-        zero,
-        zero,
+        Bounds::new(Vec3::from(zero), Vec3::from(zero)),
         25.0
     ));
     // x alone is past the radius, so y's NaN is never reached.
     assert!(!hexen2_math::within_radius(
         zero,
         [6.0, f32::NAN, 0.0],
-        zero,
-        zero,
+        Bounds::new(Vec3::from(zero), Vec3::from(zero)),
         25.0
     ));
     assert!(hexen2_math::within_radius(
         zero,
         [f32::NAN, 0.0, 0.0],
-        zero,
-        zero,
+        Bounds::new(Vec3::from(zero), Vec3::from(zero)),
         25.0
     ));
     // The box's centre counts: mins + maxs over 2 is added to the origin.
     assert!(hexen2_math::within_radius(
         zero,
         [10.0, 0.0, 0.0],
-        [-20.0, 0.0, 0.0],
-        [0.0; 3],
+        Bounds::new(Vec3::from([-20.0, 0.0, 0.0]), Vec3::from([0.0; 3])),
         0.0
     ));
     // The centre is origin + (mins + maxs) * 0.5, subtracted from org: 13 - 12 is org's 1.
     assert!(hexen2_math::within_radius(
         [1.0, 0.0, 0.0],
         [13.0, 0.0, 0.0],
-        [-20.0, 0.0, 0.0],
-        [-4.0, 0.0, 0.0],
+        Bounds::new(Vec3::from([-20.0, 0.0, 0.0]), Vec3::from([-4.0, 0.0, 0.0])),
         0.0
     ));
 

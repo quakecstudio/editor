@@ -15,6 +15,7 @@ use qc_edict::system::{H2SysField, SysField, SysGlobal};
 use qc_types::Slot;
 use qc_vm::Context;
 use qc_vm::convert::{float_to_int, int_to_float};
+use qs_units::{Bounds, Vec3};
 
 use super::MockBuiltins;
 use super::{
@@ -363,7 +364,11 @@ impl MockBuiltins {
         write_field_int(context, number, SysField::Model, model)?;
         write_field_float(context, number, SysField::Modelindex, int_to_float(index))?;
         let bounds = self.engine.model_bounds_for(&path);
-        super::set_size(context, number, bounds.mins, bounds.maxs)?;
+        super::set_size(
+            context,
+            number,
+            Bounds::new(Vec3::from(bounds.mins), Vec3::from(bounds.maxs)),
+        )?;
         self.link_edict(context, number)
     }
 
@@ -534,7 +539,12 @@ impl MockBuiltins {
             let origin = read_field_vector(context, number, SysField::Origin)?;
             let mins = read_field_vector(context, number, SysField::Mins)?;
             let maxs = read_field_vector(context, number, SysField::Maxs)?;
-            if !hexen2_math::within_radius(org, origin, mins, maxs, rad_sq) {
+            if !hexen2_math::within_radius(
+                org,
+                origin,
+                Bounds::new(Vec3::from(mins), Vec3::from(maxs)),
+                rad_sq,
+            ) {
                 continue;
             }
             let this = number.to_i32().ok_or_else(super::invalid_entity)?;

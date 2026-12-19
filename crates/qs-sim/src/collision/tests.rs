@@ -9,7 +9,7 @@
 
 use qc_progs::Game;
 use qs_bsp::{Bsp, Model};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use crate::fixtures::{MapSpec, bsp, node, plane};
 
@@ -98,10 +98,10 @@ impl Host for TestHost {
         format!("entity {n}")
     }
 
-    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3) {
+    fn set_abs(&mut self, n: usize, abs: Bounds) {
         let body = &mut self.bodies[n];
-        body.absmin = absmin;
-        body.absmax = absmax;
+        body.absmin = abs.mins();
+        body.absmax = abs.maxs();
     }
 
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError> {
@@ -170,7 +170,10 @@ fn hulls_1_and_2_are_the_clipnodes() {
 // spec WORLD-1.3: a box is six clipnodes, solid only inside all six planes
 #[test]
 fn a_box_is_a_hull_of_six_clipnodes() {
-    let box_hull = BoxHull::new(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0));
+    let box_hull = BoxHull::new(Bounds::new(
+        Vec3::new(-1.0, -2.0, -3.0),
+        Vec3::new(1.0, 2.0, 3.0),
+    ));
     let hull = box_hull.hull();
     let at = |p| hull.point_contents(0, p).unwrap();
     assert_eq!(at(Vec3::ZERO), CONTENTS_SOLID);
@@ -805,19 +808,25 @@ fn entities_record_their_leaves() {
 fn efrags_are_every_open_leaf_with_no_limit() {
     let collision = Collision::new(&bsp(&row()));
     let wide = |x: f32, half: f32| {
-        collision.efrags(Vec3::new(x - half, -half, -half), Vec3::splat(x + half))
+        collision.efrags(Bounds::new(
+            Vec3::new(x - half, -half, -half),
+            Vec3::splat(x + half),
+        ))
     };
     assert_eq!(wide(95.0, 100.0), 21, "past MAX_ENT_LEAFS");
     assert_eq!(wide(25.0, 3.0), 1);
     assert_eq!(wide(0.0, 3.0), 2);
     let floor = Collision::new(&bsp(&MapSpec::default()));
     assert_eq!(
-        floor.efrags(Vec3::new(-1.0, -1.0, -51.0), Vec3::new(1.0, 1.0, -49.0)),
+        floor.efrags(Bounds::new(
+            Vec3::new(-1.0, -1.0, -51.0),
+            Vec3::new(1.0, 1.0, -49.0)
+        )),
         0,
         "solid"
     );
     assert_eq!(
-        floor.efrags(Vec3::splat(-1.0), Vec3::splat(1.0)),
+        floor.efrags(Bounds::new(Vec3::splat(-1.0), Vec3::splat(1.0))),
         1,
         "the solid side adds none"
     );

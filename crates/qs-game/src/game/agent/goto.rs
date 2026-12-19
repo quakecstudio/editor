@@ -16,7 +16,7 @@ use qs_bridge::{
 };
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
@@ -164,7 +164,7 @@ impl Goal {
         Ok(match (hit.point, edict) {
             (None, _) => true,
             (Some(_), Some(number)) => hit.edict.is_some_and(|hit| hit.index() == number),
-            (Some(stop), None) => box_distance(stop, to, to) <= view::SURFACE_REACH,
+            (Some(stop), None) => box_distance(stop, Bounds::at(to)) <= view::SURFACE_REACH,
         })
     }
 
@@ -178,8 +178,8 @@ impl Goal {
     /// How far `point` is from it: from the point, or from the edict's box.
     fn distance(self, point: Vec3) -> f32 {
         match self {
-            Self::Point(at) => box_distance(point, at, at),
-            Self::Edict { min, max, .. } => box_distance(point, min, max),
+            Self::Point(at) => box_distance(point, Bounds::at(at)),
+            Self::Edict { min, max, .. } => box_distance(point, Bounds::new(min, max)),
         }
     }
 
@@ -234,7 +234,7 @@ fn nearest_across(me: &Body, body: &Body) -> Option<(Vec3, f32)> {
         y.clamp(low_y + GROWN, (high_y - GROWN).max(low_y + GROWN)),
         z,
     );
-    let away = box_distance(me.origin, at, at);
+    let away = box_distance(me.origin, Bounds::at(at));
     (away > 0.0).then_some((at, away))
 }
 
@@ -244,7 +244,7 @@ impl Walking {
         let length = std::iter::once(from)
             .chain(points.iter().copied())
             .zip(points.iter().copied())
-            .map(|(a, b)| box_distance(a, b, b))
+            .map(|(a, b)| box_distance(a, Bounds::new(b, b)))
             .sum();
         Self {
             route,
@@ -305,7 +305,7 @@ impl Walking {
             .map(|axis| me.velocity[axis] * (at[axis] - me.origin[axis]) / away)
             .sum();
         let stopped = ran >= PRESS_LEAST && toward < PRESS_STOPPED;
-        let moved = box_distance(body.absmin, press.absmin, press.absmin) > 0.0;
+        let moved = box_distance(body.absmin, Bounds::at(press.absmin)) > 0.0;
         ran < PRESS_MOST && !stopped && !moved
     }
 
@@ -390,8 +390,8 @@ impl Stuck {
             bodies.iter().any(|body| {
                 body.number == on.number
                     && body.stops_walkers()
-                    && box_distance(body.absmin, on.absmin, on.absmin) <= STUCK_REACH
-                    && box_distance(body.absmax, on.absmax, on.absmax) <= STUCK_REACH
+                    && box_distance(body.absmin, Bounds::at(on.absmin)) <= STUCK_REACH
+                    && box_distance(body.absmax, Bounds::at(on.absmax)) <= STUCK_REACH
             })
         })
     }
@@ -644,11 +644,9 @@ impl Game {
         let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
             let from = qs_bots::route_start(graph, &bodies, start, &away)?;
             // AGPLAY-4.21: around where walks were stuck.
-            let stuck_on = self
-                .agent
-                .avoided
-                .iter()
-                .flat_map(|stuck| graph.moves_through(stuck.min, stuck.max, stuck.heading));
+            let stuck_on = self.agent.avoided.iter().flat_map(|stuck| {
+                graph.moves_through(Bounds::new(stuck.min, stuck.max), stuck.heading)
+            });
             let avoid = away.and_moves(stuck_on);
             in_line
                 .iter()
@@ -782,7 +780,7 @@ impl Game {
             Some(_) | None => WORLD,
         };
         let at = standing(me);
-        let known = |point: Vec3| box_distance(at, point, point) <= PLACE_REACH;
+        let known = |point: Vec3| box_distance(at, Bounds::at(point)) <= PLACE_REACH;
         let off = under == WORLD
             && !self
                 .stood
@@ -865,7 +863,8 @@ impl Game {
                         .iter()
                         .find(|body| body.number == *foe)
                         .is_some_and(|body| {
-                            box_distance(me.origin, body.absmin, body.absmax) <= KNOWN_FOE_NEAR
+                            box_distance(me.origin, Bounds::new(body.absmin, body.absmax))
+                                <= KNOWN_FOE_NEAR
                         })
                 };
                 let seen = seen

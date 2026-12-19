@@ -12,7 +12,7 @@ use qs_client::{
     BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity, Whose,
 };
 use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Map, Value, json};
 
 use super::super::{Game, Server};
@@ -272,7 +272,7 @@ impl Game {
                     .then_some(hit.from);
                 let away = origin
                     .zip(from)
-                    .map(|(origin, from)| box_distance(origin, from, from));
+                    .map(|(origin, from)| box_distance(origin, Bounds::new(from, from)));
                 json!({
                     "armor": hit.armor,
                     "blood": hit.blood,
@@ -341,7 +341,7 @@ impl Game {
                     "name": sound.name,
                     "edict": usize::try_from(sound.entity.get()).ok(),
                     "origin": sound.origin,
-                    "distance": origin.map(|me| box_distance(me, sound.origin, sound.origin)),
+                    "distance": origin.map(|me| box_distance(me, Bounds::new(sound.origin, sound.origin))),
                     "left": sound.volumes.left,
                     "right": sound.volumes.right,
                 })
@@ -365,7 +365,7 @@ impl Game {
         let mut near: Vec<(f32, SentEntity, [Vec3; 2])> = Vec::new();
         for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
             let (min, max) = self.sight_box(progs, &sent);
-            let away = box_distance(origin, min, max);
+            let away = box_distance(origin, Bounds::new(min, max));
             if f64::from(away) <= radius && self.sees(progs, eye, sent.number, (min, max)) {
                 near.push((away, sent, [min, max]));
             }

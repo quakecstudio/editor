@@ -10,7 +10,7 @@ use qs_bots::Mode;
 use qs_bridge::{FieldValue, Place, Until};
 use qs_client::Client;
 use qs_sim::{CLIENT_EDICT, QcValue};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use super::super::{Game, f64_to_f32};
 use super::digest::PlayerStatus;
@@ -27,7 +27,7 @@ pub(super) enum Heard {
 impl Heard {
     /// A sound from `origin` as a player at `me` hears it.
     pub(super) fn at(me: Vec3, origin: Vec3) -> Self {
-        if box_distance(me, origin, origin) <= KNOWN_FOE_NEAR {
+        if box_distance(me, Bounds::at(origin)) <= KNOWN_FOE_NEAR {
             Self::Near
         } else {
             Self::Far
@@ -35,9 +35,10 @@ impl Heard {
     }
 }
 
-/// The distance from `point` to the box `min` to `max`: 0 inside it, and to a point the
+/// The distance from `point` to the box `bounds`: 0 inside it, and to a point the
 /// box of that point alone.
-pub(super) fn box_distance(point: Vec3, min: Vec3, max: Vec3) -> f32 {
+pub(super) fn box_distance(point: Vec3, bounds: Bounds) -> f32 {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     let mut squared = 0.0;
     for axis in Axis::ALL {
         let (p, lo, hi) = (point[axis], min[axis], max[axis]);
@@ -139,14 +140,12 @@ impl Game {
                     return false;
                 };
                 let away = match to {
-                    Place::Point { point } => {
-                        box_distance(origin, Vec3::from(*point), Vec3::from(*point))
-                    }
+                    Place::Point { point } => box_distance(origin, Bounds::at(Vec3::from(*point))),
                     Place::Edict { edict } => {
                         let corner =
                             |name| vector(self.world.edict_field(progs, *edict, name).as_ref());
                         match (corner("absmin"), corner("absmax")) {
-                            (Some(min), Some(max)) => box_distance(origin, min, max),
+                            (Some(min), Some(max)) => box_distance(origin, Bounds::new(min, max)),
                             _ => return false,
                         }
                     }

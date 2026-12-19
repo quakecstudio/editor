@@ -8,6 +8,7 @@ use crate::planes::{Plane, PlaneId, Planes, Side};
 use crate::tree::{Node, NodeKind, Tree};
 use crate::winding::{KeepOn, clip, divide};
 use crate::{CompileError, Contents, Warning};
+use qs_units::Bounds;
 
 /// A portal: a polygon on a plane joining the node in front of it to the one behind.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,13 +78,12 @@ impl Portals {
 }
 
 impl Tree {
-    /// Builds every portal of `tree`, whose head bounds are `mins` to `maxs`, `PortalizeWorld`
+    /// Builds every portal of `tree`, whose head bounds are `bounds`, `PortalizeWorld`
     /// (QBSP-8).
     pub(crate) fn portalize(
         &mut self,
         planes: &mut Planes,
-        mins: Vec3,
-        maxs: Vec3,
+        bounds: Bounds,
         warnings: &mut Vec<Warning>,
     ) -> Result<Portals, CompileError> {
         self.nodes.push(Node {
@@ -91,8 +91,8 @@ impl Tree {
                 contents: Contents::Solid,
                 marks: Vec::new(),
             },
-            mins,
-            maxs,
+            mins: bounds.mins(),
+            maxs: bounds.maxs(),
             portals: Vec::new(),
             occupied: false,
         });
@@ -114,14 +114,14 @@ impl Tree {
                     low,
                     Plane {
                         normal: Vec3::along(axis, 1.0),
-                        dist: mins[axis],
+                        dist: bounds.mins()[axis],
                     },
                 ),
                 (
                     high,
                     Plane {
                         normal: Vec3::along(axis, -1.0),
-                        dist: -maxs[axis],
+                        dist: -bounds.maxs()[axis],
                     },
                 ),
             ];
