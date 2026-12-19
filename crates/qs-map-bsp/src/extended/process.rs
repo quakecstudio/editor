@@ -10,6 +10,7 @@
 //! map's brushes loaded once, each entity's tree built for each hull in turn, the world filled
 //! from the void, and the trees, entities and textures written.
 
+use qs_units::{DBounds, DVec3};
 use qs_bsp::write::{BspFormat, BspWriteError, DiskModel};
 use qs_map::cnum::c_atoi;
 use qs_map::qbsp::QbspWarning;
@@ -17,6 +18,7 @@ use qs_map::{Entity, MapFile};
 use qs_wad::Wad;
 use std::fmt::Write as _;
 
+use super::vec::NO_BOUNDS;
 use super::brush::{HullBrushes, Loader, VisibleFaces, is_world_brush_entity};
 use super::faces::FaceMaker;
 use super::game::Game;
@@ -27,7 +29,6 @@ use super::portals::{Portalizer, SideMarker};
 use super::prt::fmt_number;
 use super::tjunc::TJuncs;
 use super::tree::{BspInput, Tree, TreeSplit};
-use super::vec::{Bounds, Vec3};
 use crate::{CompileError, Compiled, Hexen2Hulls, Hull, Warning};
 
 /// The keys left out of the entity lump, TrenchBroom's.
@@ -44,7 +45,7 @@ struct Compile<'a> {
     occupants: Vec<Occupant>,
     writer: Writer,
     models: Vec<DiskModel>,
-    leak: Option<(Vec3, Vec<Vec3>)>,
+    leak: Option<(DVec3, Vec<DVec3>)>,
     portal_file: Option<Vec<u8>>,
     warnings: Vec<Warning>,
     subdivide: f64,
@@ -66,7 +67,7 @@ fn generates_clip_nodes(entity: &Entity, hull: Hull) -> bool {
 impl Compile<'_> {
     fn bsp(
         &mut self,
-        bounds: Bounds,
+        bounds: DBounds,
         brushes: &[super::brush::BspBrush],
         split: TreeSplit,
     ) -> Tree {
@@ -161,7 +162,7 @@ impl Compile<'_> {
             }
             .chop(brushes)
         };
-        if brushes.is_empty() && bounds == Bounds::default() {
+        if brushes.is_empty() && bounds == NO_BOUNDS {
             return Ok(());
         }
         let mut disk = self.models.get(model).copied().unwrap_or_default();
@@ -321,10 +322,10 @@ impl Compile<'_> {
                         clippy::cast_possible_truncation,
                         reason = "spec QBSP-15.21: a Hipnotic origin is a `qvec3f`"
                     )]
-                    let [x, y, z] = origin.map(|c| c as f32);
+                    let [x, y, z] = origin.get().map(|c| c as f32);
                     format!("{x} {y} {z}")
                 } else {
-                    let [x, y, z] = origin.map(fmt_number);
+                    let [x, y, z] = origin.get().map(fmt_number);
                     format!("{x} {y} {z}")
                 };
                 set(b"origin", text.into_bytes());
@@ -520,7 +521,7 @@ fn compile_in_pool(
         Some((_, points)) => {
             let mut text = String::new();
             for p in points {
-                let [x, y, z] = p.map(fmt_number);
+                let [x, y, z] = p.get().map(fmt_number);
                 _ = writeln!(text, "{x} {y} {z}");
             }
             #[expect(
@@ -531,7 +532,7 @@ fn compile_in_pool(
                 .iter()
                 .step_by(2)
                 .chain(points.last())
-                .map(|p| qs_units::Vec3::from(p.map(|c| c as f32)))
+                .map(|p| p.to_f32())
                 .collect();
             (Some(text.into_bytes()), trail)
         }

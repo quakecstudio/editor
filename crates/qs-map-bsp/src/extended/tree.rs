@@ -11,6 +11,7 @@
 //! divides the node or by how few sides it splits, each brush cut along it, and each leaf the
 //! contents of the brushes left in it.
 
+use qs_units::{Axis, DBounds, DVec3};
 use std::collections::HashSet;
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -20,7 +21,9 @@ use super::faces::{Face, FaceId};
 use super::game::Contents;
 use super::map::{EntityNum, SIDESPACE, SideKind, SurfFlags, TexinfoNum, Texinfos};
 use super::portals::{Portal, PortalId};
-use super::vec::{AXES, Bounds, BspPlane, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes};
+use super::vec::{
+    BspPlane, NO_BOUNDS, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes, next_two,
+};
 use super::winding::{self, KeepOn, ON_EPSILON, Winding};
 
 /// `PLANESIDE_EPSILON`: a box reaching no further than this past a plane is not across it.
@@ -57,8 +60,6 @@ const NO_SCORE: i64 = -99_999;
 /// The split choice's passes: visible structural, invisible structural, visible detail,
 /// invisible detail.
 const PASSES: usize = 4;
-/// For each axis, the next two, `(a + 1) % 3` and `(a + 2) % 3`.
-const OTHER_AXES: [(usize, usize); AXES] = [(1, 2), (2, 0), (0, 1)];
 /// The first pass of detail sides.
 const DETAIL_PASS: usize = 2;
 
@@ -160,7 +161,7 @@ pub(crate) enum NodeKind {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Node {
     /// The box it covers.
-    pub(crate) bounds: Bounds,
+    pub(crate) bounds: DBounds,
     /// The node it is a child of.
     pub(crate) parent: Option<NodeId>,
     /// The space it covers as a brush, until it is split.
@@ -179,7 +180,7 @@ pub(crate) struct Tree {
     /// Its nodes; [`Tree::head`] is the first.
     pub(crate) nodes: Vec<Node>,
     /// The box around its brushes.
-    pub(crate) bounds: Bounds,
+    pub(crate) bounds: DBounds,
     /// Its portals, `tree_t::portals`.
     pub(crate) portals: Vec<Portal>,
     /// The solid leaf beyond the head's portals, `outside_node`, once portals are made.
@@ -206,7 +207,7 @@ impl Tree {
         NodeId(self.nodes.len().saturating_sub(1))
     }
 
-    pub(crate) fn leaf(parent: Option<NodeId>, bounds: Bounds, leaf: Leaf) -> Node {
+    pub(crate) fn leaf(parent: Option<NodeId>, bounds: DBounds, leaf: Leaf) -> Node {
         Node {
             bounds,
             parent,
@@ -307,19 +308,16 @@ impl Tree {
     }
 }
 
-impl Bounds {
-    /// Which sides of `plane` the box is on, `BoxOnPlaneSide` (QBSP-15.26): an axial plane's by
-    /// its axis's extent beyond [`PLANESIDE_EPSILON`] of the distance; another's by the corners
-    /// leading and trailing along the normal.
-    fn plane_sides(&self, plane: &BspPlane) -> PlaneSides {
-        let p = plane.plane();
+impl BspPlane {
+    /// Which sides of the plane `bounds` is on, `BoxOnPlaneSide` (QBSP-15.26): an axial
+    /// plane's by its axis's extent beyond [`PLANESIDE_EPSILON`] of the distance; another's by
+    /// the corners leading and trailing along the normal.
+    fn sides_of(&self, bounds: DBounds) -> PlaneSides {
+        let p = self.plane();
         let mut sides = PlaneSides::default();
-        if plane.kind().is_axial() {
-            let axis = plane.kind().axis();
-            let (lo, hi) = (
-                self.mins.get(axis).copied().unwrap_or_default(),
-                self.maxs.get(axis).copied().unwrap_or_default(),
-            );
+        if self.kind().is_axial() {
+            let axis = self.kind().axis();
+            let (lo, hi) = (bounds.mins()[axis], bounds.maxs()[axis]);
             if hi > p.dist + PLANESIDE_EPSILON {
                 sides = sides.union(PlaneSides::FRONT);
             }
@@ -328,19 +326,16 @@ impl Bounds {
             }
             return sides;
         }
-        let mut corners = [[0.0; AXES]; 2];
-        for (i, n) in p.normal.iter().enumerate() {
-            let (lo, hi) = (
-                self.mins.get(i).copied().unwrap_or_default(),
-                self.maxs.get(i).copied().unwrap_or_default(),
-            );
-            let (lead, trail) = if *n < 0.0 { (lo, hi) } else { (hi, lo) };
-            if let [Some(c0), Some(c1)] = corners.each_mut().map(|c| c.get_mut(i)) {
-                *c0 = lead;
-                *c1 = trail;
-            }
+        let (mut lead, mut trail) = (DVec3::ZERO, DVec3::ZERO);
+        for axis in Axis::ALL {
+            let (lo, hi) = (bounds.mins()[axis], bounds.maxs()[axis]);
+            (lead[axis], trail[axis]) = if p.normal[axis] < 0.0 {
+                (lo, hi)
+            } else {
+                (hi, lo)
+            };
         }
-        let [lead, trail] = corners.map(|c| p.distance_to(c));
+        let [lead, trail] = [lead, trail].map(|c| p.distance_to(c));
         if lead >= PLANESIDE_EPSILON {
             sides = PlaneSides::FRONT;
         }
@@ -350,86 +345,61 @@ impl Bounds {
         sides
     }
 
-    /// Its volume, `aabb3d::volume`.
-    fn volume(&self) -> f64 {
-        self.mins
-            .iter()
-            .zip(self.maxs)
-            .map(|(lo, hi)| hi - lo)
-            .product()
-    }
-
-    /// The boxes holding its parts in front of and behind `split`, `DivideBounds`
-    /// (QBSP-15.27): an axial plane cuts it at its distance; another narrows each axis it is
-    /// not parallel to by where its edges along that axis cross the plane, the two boxes
-    /// overlapping.
-    fn divide(&self, split: &BspPlane) -> [Self; 2] {
-        let (mut front, mut back) = (*self, *self);
-        let p = split.plane();
-        if split.kind().is_axial() {
-            let axis = split.kind().axis();
-            if let (Some(f), Some(b)) = (front.mins.get_mut(axis), back.maxs.get_mut(axis)) {
-                *f = p.dist;
-                *b = p.dist;
-            }
-            return [front, back];
+    /// The boxes holding the parts of `bounds` in front of and behind the plane, `DivideBounds`
+    /// (QBSP-15.27): an axial plane cuts the box at its distance; another narrows each axis it
+    /// is not parallel to by where the box's edges along that axis cross the plane, the two
+    /// boxes overlapping.
+    fn divide(&self, bounds: DBounds) -> [DBounds; 2] {
+        let p = self.plane();
+        let (lows, highs) = (bounds.mins(), bounds.maxs());
+        if self.kind().is_axial() {
+            let axis = self.kind().axis();
+            return [
+                DBounds::new(lows.with(axis, p.dist), highs),
+                DBounds::new(lows, highs.with(axis, p.dist)),
+            ];
         }
-        let corners = [self.mins, self.maxs];
-        for a in 0..AXES {
-            let n = p.normal.get(a).copied().unwrap_or_default();
+        let (mut front_mins, mut front_maxs) = (lows, highs);
+        let (mut back_mins, mut back_maxs) = (lows, highs);
+        for a in Axis::ALL {
+            let n = p.normal[a];
             if n.abs() < NORMAL_EPSILON {
                 continue;
             }
-            let Some(&(b, c)) = OTHER_AXES.get(a) else {
-                continue;
-            };
-            let at = |corner: usize, axis: usize| {
-                corners
-                    .get(corner)
-                    .and_then(|v| v.get(axis))
-                    .copied()
-                    .unwrap_or_default()
-            };
-            let (lo_a, hi_a) = (at(0, a), at(1, a));
+            let (b, c) = next_two(a);
+            let (lo_a, hi_a) = (lows[a], highs[a]);
             let (mut split_mins, mut split_maxs) = (hi_a, lo_a);
-            for i in 0..2 {
-                for j in 0..2 {
-                    let mut corner = [0.0; AXES];
-                    for (axis, from) in [(b, i), (c, j)] {
-                        if let Some(v) = corner.get_mut(axis) {
-                            *v = at(from, axis);
-                        }
-                    }
-                    let mut end = |value: f64| {
-                        if let Some(v) = corner.get_mut(a) {
-                            *v = value;
-                        }
-                        p.distance_to(corner)
-                    };
+            for along_b in [lows, highs] {
+                for along_c in [lows, highs] {
+                    let corner = DVec3::ZERO.with(b, along_b[b]).with(c, along_c[c]);
+                    let end = |value: f64| p.distance_to(corner.with(a, value));
                     let (dist1, dist2) = (end(lo_a), end(hi_a));
                     let mid = (hi_a - lo_a) * (dist1 / (dist1 - dist2)) + lo_a;
                     split_mins = mid.min(split_mins).max(lo_a);
                     split_maxs = mid.max(split_maxs).min(hi_a);
                 }
             }
-            let (low, high) = if n > 0.0 {
-                (&mut front.mins, &mut back.maxs)
+            if n > 0.0 {
+                front_mins = front_mins.with(a, split_mins);
+                back_maxs = back_maxs.with(a, split_maxs);
             } else {
-                (&mut back.mins, &mut front.maxs)
-            };
-            if let (Some(l), Some(h)) = (low.get_mut(a), high.get_mut(a)) {
-                *l = split_mins;
-                *h = split_maxs;
+                back_mins = back_mins.with(a, split_mins);
+                front_maxs = front_maxs.with(a, split_maxs);
             }
         }
-        [front, back]
+        [
+            DBounds::new(front_mins, front_maxs),
+            DBounds::new(back_mins, back_maxs),
+        ]
     }
 
-    /// How unevenly `plane` divides the box, `SplitPlaneMetric` (QBSP-15.27): the difference of
-    /// its parts' volumes.
-    fn split_metric(&self, plane: &BspPlane) -> f64 {
-        let [front, back] = self.divide(plane);
-        (front.volume() - back.volume()).abs()
+    /// How unevenly the plane divides `bounds`, `SplitPlaneMetric` (QBSP-15.27): the
+    /// difference of its parts' volumes, `aabb3d::volume`.
+    fn split_metric(&self, bounds: DBounds) -> f64 {
+        let [front, back] = self
+            .divide(bounds)
+            .map(|part| part.size().get().into_iter().product::<f64>());
+        (front - back).abs()
     }
 }
 
@@ -528,9 +498,9 @@ impl Cutter<'_> {
         piece.update_bounds(self.extent)
             && piece
                 .bounds
-                .mins
-                .iter()
-                .zip(piece.bounds.maxs)
+                .mins()
+                .get().iter()
+                .zip(piece.bounds.maxs().get())
                 .all(|(lo, hi)| *lo >= -self.extent && hi <= self.extent)
     }
 
@@ -658,7 +628,7 @@ impl Cutter<'_> {
                 };
                 part.sides = part.sides.saturating_add(1);
                 for &point in points {
-                    part.bounds.add(point);
+                    part.bounds = part.bounds.with(point);
                 }
                 if let (Some(plane), Some(&corner), false) =
                     (plane, skip.points().first(), points.is_empty())
@@ -668,7 +638,7 @@ impl Cutter<'_> {
             }
         }
         parts.iter().zip(skips).all(|(part, (planenum, skip))| {
-            let (lo, hi) = (part.bounds.mins[0], part.bounds.maxs[0]);
+            let (lo, hi) = (part.bounds.mins().x(), part.bounds.maxs().x());
             let sound = part.sides >= MIN_SIDES
                 && lo > -self.extent
                 && hi < self.extent
@@ -676,9 +646,9 @@ impl Cutter<'_> {
                 && hi > -self.extent
                 && part
                     .bounds
-                    .mins
-                    .iter()
-                    .zip(part.bounds.maxs)
+                    .mins()
+                    .get().iter()
+                    .zip(part.bounds.maxs().get())
                     .all(|(lo, hi)| *lo >= -self.extent && hi <= self.extent);
             let own = self
                 .plane(planenum)
@@ -692,23 +662,19 @@ impl Cutter<'_> {
 
     /// The brush of `bounds`' six planes, `BrushFromBounds`: +x, +y, +z at the maximum, then
     /// -x, -y, -z at the minimum, with the skip texinfo.
-    pub(crate) fn from_bounds(planes: &mut Planes, bounds: Bounds, extent: f64) -> BspBrush {
-        let mut sides = Vec::with_capacity(AXES * 2);
+    pub(crate) fn from_bounds(planes: &mut Planes, bounds: DBounds, extent: f64) -> BspBrush {
+        let mut sides = Vec::with_capacity(winding::BOX_FACES);
         for (positive, sign) in [(true, 1.0), (false, -1.0)] {
-            for axis in 0..AXES {
-                let mut normal = [0.0; AXES];
-                if let Some(n) = normal.get_mut(axis) {
-                    *n = sign;
-                }
+            for axis in Axis::ALL {
                 let dist = if positive {
-                    bounds.maxs.get(axis).copied()
+                    bounds.maxs()[axis]
                 } else {
-                    bounds.mins.get(axis).map(|m| -m)
+                    -bounds.mins()[axis]
                 };
                 sides.push(Side {
                     planenum: planes.add_or_find(Plane {
-                        normal,
-                        dist: dist.unwrap_or_default(),
+                        normal: DVec3::along(axis, sign),
+                        dist,
                     }),
                     texinfo: Texinfos::SKIP,
                     kind: SideKind::Given,
@@ -801,7 +767,7 @@ impl Builder<'_> {
         let Some(plane) = self.cutter.planes.get(planenum) else {
             return Tested::default();
         };
-        let sides = brush.bounds.plane_sides(plane);
+        let sides = plane.sides_of(brush.bounds);
         let mut tested = Tested {
             sides,
             ..Tested::default()
@@ -884,7 +850,7 @@ impl Builder<'_> {
                     if !self.cuts_volume(node, positive) {
                         continue;
                     }
-                    let metric = node.bounds.split_metric(plane);
+                    let metric = plane.split_metric(node.bounds);
                     if best_any.is_none_or(|(m, _)| metric < m) {
                         best_any = Some((metric, side.planenum));
                     }
@@ -915,9 +881,9 @@ impl Builder<'_> {
         if split == TreeSplit::Auto {
             let largest = node
                 .bounds
-                .maxs
-                .iter()
-                .zip(node.bounds.mins)
+                .maxs()
+                .get().iter()
+                .zip(node.bounds.mins().get())
                 .map(|(hi, lo)| hi - lo)
                 .fold(f64::MIN, f64::max);
             if largest > MAX_NODE_SIZE - POINT_EPSILON {
@@ -1127,26 +1093,25 @@ impl Builder<'_> {
         let [front_brushes, back_brushes] = self.split_list(brushes, &sides, planenum);
         let mut child_bounds = [node.bounds, node.bounds];
         if let Some(plane) = self.cutter.planes.get(planenum).map(BspPlane::plane)
-            && let Some(axis) = plane.normal.iter().position(|n| {
+            && let Some(axis) = Axis::ALL.into_iter().find(|&axis| {
                 #[expect(
                     clippy::float_cmp,
                     reason = "spec QBSP-15.29: `get_normal()[i] == 1.0` exactly"
                 )]
-                let unit = *n == 1.0;
+                let unit = plane.normal[axis] == 1.0;
                 unit
             })
         {
-            let [front, back] = &mut child_bounds;
-            if let (Some(f), Some(b)) = (front.mins.get_mut(axis), back.maxs.get_mut(axis)) {
-                *f = plane.dist;
-                *b = plane.dist;
-            }
+            child_bounds = [
+                DBounds::new(node.bounds.mins().with(axis, plane.dist), node.bounds.maxs()),
+                DBounds::new(node.bounds.mins(), node.bounds.maxs().with(axis, plane.dist)),
+            ];
         }
         let volumes = node
             .volume
             .take()
             .map_or([None, None], |v| self.cutter.split(v, planenum));
-        let child = |bounds: Bounds, volume: Option<BspBrush>| Node {
+        let child = |bounds: DBounds, volume: Option<BspBrush>| Node {
             volume,
             ..Tree::leaf(None, bounds, Leaf::default())
         };
@@ -1189,11 +1154,21 @@ const PARALLEL_TESTS: usize = 1 << 17;
 
 /// What a part of a cut brush comes to, measured without the part made: its sides, the box
 /// round them and the sum its volume is a third of, less its skip side's.
-#[derive(Default)]
 struct Measured {
     sides: usize,
-    bounds: Bounds,
+    bounds: DBounds,
     volume: f64,
+}
+
+impl Default for Measured {
+    /// No sides, no volume, and a box that holds nothing.
+    fn default() -> Self {
+        Self {
+            sides: 0,
+            bounds: NO_BOUNDS,
+            volume: 0.0,
+        }
+    }
 }
 
 /// The fewest brushes across a node's plane for them to be cut on several threads.
@@ -1244,7 +1219,7 @@ impl Grown {
         }
     }
 
-    const fn bounds(&self) -> Bounds {
+    const fn bounds(&self) -> DBounds {
         match self {
             Self::Leaf(node) | Self::Split { node, .. } => node.bounds,
         }
@@ -1263,14 +1238,14 @@ impl BspInput<'_> {
     /// The tree of `brushes`, whose entity's bounds are `bounds`, `BrushBSP` (QBSP-15.29): with
     /// no brush a node on plane 0 with two empty leaves; else the head covering every brush and
     /// [`SIDESPACE`] around, its volume the brush of that box, each side's node mark cleared.
-    pub(crate) fn brush_bsp(self, bounds: Bounds, brushes: &[BspBrush], split: TreeSplit) -> Tree {
+    pub(crate) fn brush_bsp(self, bounds: DBounds, brushes: &[BspBrush], split: TreeSplit) -> Tree {
         self.brush_bsp_with(bounds, brushes, split, Workers::Pool)
     }
 
     /// [`BspInput::brush_bsp`] on the threads `workers` has, with this one.
     fn brush_bsp_with(
         self,
-        bounds: Bounds,
+        bounds: DBounds,
         brushes: &[BspBrush],
         split: TreeSplit,
         workers: Workers,
@@ -1285,8 +1260,8 @@ impl BspInput<'_> {
         if brushes.is_empty() {
             let head = tree.push(Tree::leaf(None, bounds, Leaf::default()));
             let children = [
-                tree.push(Tree::leaf(Some(head), Bounds::default(), Leaf::default())),
-                tree.push(Tree::leaf(Some(head), Bounds::default(), Leaf::default())),
+                tree.push(Tree::leaf(Some(head), NO_BOUNDS, Leaf::default())),
+                tree.push(Tree::leaf(Some(head), NO_BOUNDS, Leaf::default())),
             ];
             if let Some(node) = tree.node_mut(head) {
                 node.kind = NodeKind::Split {
@@ -1302,12 +1277,9 @@ impl BspInput<'_> {
             for side in &mut brush.sides {
                 side.marks = side.marks.without(SideMarks::ON_NODE);
             }
-            tree.bounds.union(&brush.bounds);
+            tree.bounds = tree.bounds.joined(brush.bounds);
         }
-        let head_bounds = Bounds {
-            mins: tree.bounds.mins.map(|c| c - SIDESPACE),
-            maxs: tree.bounds.maxs.map(|c| c + SIDESPACE),
-        };
+        let head_bounds = tree.bounds.grown(DVec3::splat(SIDESPACE));
         let volume = Cutter::from_bounds(self.planes, head_bounds, self.extent);
         let head = tree.push(Tree::leaf(None, head_bounds, Leaf::default()));
         let builder = Builder {

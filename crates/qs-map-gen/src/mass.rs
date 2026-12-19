@@ -11,6 +11,7 @@
 
 use qs_map::geometry::Plane;
 use qs_map::{Brush, BrushError, Surface};
+use qs_units::{Axis, DBounds, DVec3};
 
 /// How far up or down a face's normal points before the face is a top or a bottom, which a
 /// face at half a right angle is not, and before it is a slope and no wall.
@@ -21,66 +22,28 @@ const SLOPING: f64 = 0.3;
 /// or ending on one does not.
 const SKIN: f64 = 1.0;
 
-/// A point in map units.
-pub(crate) type Point = [f64; 3];
-
-/// A box: its lowest and its highest corner.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Bounds {
-    /// The lowest corner.
-    pub(crate) min: Point,
-    /// The highest corner.
-    pub(crate) max: Point,
-}
-
-impl Bounds {
-    /// The box around `points`; `None` with none.
-    pub(crate) fn around(points: &[Point]) -> Option<Self> {
-        let (&first, rest) = points.split_first()?;
-        let mut bounds = Self {
-            min: first,
-            max: first,
-        };
-        for point in rest {
-            for ((low, high), &at) in bounds.min.iter_mut().zip(&mut bounds.max).zip(point) {
-                *low = low.min(at);
-                *high = high.max(at);
-            }
-        }
-        Some(bounds)
-    }
-
-    /// Whether the line from `from` to `to` passes through the box's inside, more than
-    /// [`SKIN`] in from each face: a line along a face, or to a point on one, does not.
-    pub(crate) fn crosses(&self, from: Point, to: Point) -> bool {
-        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
-        for (((start, end), low), high) in from.into_iter().zip(to).zip(self.min).zip(self.max) {
-            let (low, high) = (low + SKIN, high - SKIN);
-            let step = end - start;
-            if step.abs() < f64::EPSILON {
-                if start <= low || start >= high {
-                    return false;
-                }
-                continue;
-            }
-            let [a, b] = [(low - start) / step, (high - start) / step];
-            enter = enter.max(a.min(b));
-            leave = leave.min(a.max(b));
-            if enter >= leave {
+/// Whether the line from `from` to `to` passes through the inside of `bounds`, more than
+/// [`SKIN`] in from each face: a line along a face, or to a point on one, does not.
+pub(crate) fn crosses(bounds: DBounds, from: DVec3, to: DVec3) -> bool {
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for axis in Axis::ALL {
+        let (start, end) = (from[axis], to[axis]);
+        let (low, high) = (bounds.mins()[axis] + SKIN, bounds.maxs()[axis] - SKIN);
+        let step = end - start;
+        if step.abs() < f64::EPSILON {
+            if start <= low || start >= high {
                 return false;
             }
+            continue;
         }
-        true
+        let [a, b] = [(low - start) / step, (high - start) / step];
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+        if enter >= leave {
+            return false;
+        }
     }
-
-    /// Whether the two boxes share any volume.
-    pub(crate) fn overlaps(&self, other: &Self) -> bool {
-        self.min
-            .iter()
-            .zip(&other.max)
-            .chain(other.min.iter().zip(&self.max))
-            .all(|(low, high)| low < high)
-    }
+    true
 }
 
 /// What the faces of a brush are painted with, by the way each faces.
@@ -128,7 +91,7 @@ impl<'a> Coat<'a> {
     /// # Errors
     ///
     /// The [`BrushError`] of corners that span no volume.
-    pub(crate) fn hull(&self, corners: &[Point]) -> Result<Brush, BrushError> {
+    pub(crate) fn hull(&self, corners: &[DVec3]) -> Result<Brush, BrushError> {
         let mut brush = Brush::convex_hull(corners, self.sides)?;
         self.paint(&mut brush)?;
         Ok(brush)
@@ -142,7 +105,7 @@ impl<'a> Coat<'a> {
     pub(crate) fn paint_sides(&self, brush: &mut Brush) -> Result<(), BrushError> {
         for face in &mut brush.faces {
             let Some(plane) = face.plane() else { continue };
-            let [_, _, up] = plane.normal;
+            let [_, _, up] = plane.normal.get();
             if up.abs() <= SLOPING {
                 let points = *face.points();
                 face.set(points, &self.sides.texture, self.sides.texdef)?;
@@ -159,7 +122,7 @@ impl<'a> Coat<'a> {
     pub(crate) fn paint(&self, brush: &mut Brush) -> Result<(), BrushError> {
         for face in &mut brush.faces {
             let Some(plane) = face.plane() else { continue };
-            let [_, _, up] = plane.normal;
+            let [_, _, up] = plane.normal.get();
             let surface = if up > LEVEL {
                 self.top
             } else if up < -LEVEL {
@@ -182,20 +145,18 @@ impl<'a> Coat<'a> {
     /// # Errors
     ///
     /// The [`BrushError`] of a box with no volume.
-    pub(crate) fn boxed(&self, bounds: Bounds) -> Result<Brush, BrushError> {
-        let Bounds {
-            min: [x0, y0, z0],
-            max: [x1, y1, z1],
-        } = bounds;
+    pub(crate) fn boxed(&self, bounds: DBounds) -> Result<Brush, BrushError> {
+        let [x0, y0, z0] = bounds.mins().get();
+        let [x1, y1, z1] = bounds.maxs().get();
         self.hull(&[
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x0, y1, z0],
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x1, y1, z1],
-            [x0, y1, z1],
+            DVec3::new(x0, y0, z0),
+            DVec3::new(x1, y0, z0),
+            DVec3::new(x1, y1, z0),
+            DVec3::new(x0, y1, z0),
+            DVec3::new(x0, y0, z1),
+            DVec3::new(x1, y0, z1),
+            DVec3::new(x1, y1, z1),
+            DVec3::new(x0, y1, z1),
         ])
     }
 
@@ -209,9 +170,9 @@ impl<'a> Coat<'a> {
         outline: &[[f64; 2]],
         [low, high]: [f64; 2],
     ) -> Result<Brush, BrushError> {
-        let corners: Vec<Point> = outline
+        let corners: Vec<DVec3> = outline
             .iter()
-            .flat_map(|&[x, y]| [[x, y, low], [x, y, high]])
+            .flat_map(|&[x, y]| [DVec3::new(x, y, low), DVec3::new(x, y, high)])
             .collect();
         self.hull(&corners)
     }
@@ -220,7 +181,7 @@ impl<'a> Coat<'a> {
 /// One cell's rock: what is left of its block.
 #[derive(Clone, Debug)]
 struct Block {
-    bounds: Bounds,
+    bounds: DBounds,
     pieces: Vec<Brush>,
 }
 
@@ -236,7 +197,7 @@ impl Mass {
     /// # Errors
     ///
     /// The [`BrushError`] of a block with no volume.
-    pub(crate) fn of_blocks(bounds: &[Bounds], rock: &Surface) -> Result<Self, BrushError> {
+    pub(crate) fn of_blocks(bounds: &[DBounds], rock: &Surface) -> Result<Self, BrushError> {
         let mut blocks = Vec::new();
         for &bounds in bounds {
             blocks.push(Block {
@@ -253,11 +214,11 @@ impl Mass {
     ///
     /// The [`BrushError`] of a piece too thin to be a brush.
     pub(crate) fn carve(&mut self, space: &Brush) -> Result<(), BrushError> {
-        let Some(reach) = Bounds::around(&space.vertices()) else {
+        let Some(reach) = DBounds::around(&space.vertices()) else {
             return Err(BrushError::Degenerate);
         };
         for block in &mut self.blocks {
-            if !block.bounds.overlaps(&reach) {
+            if !block.bounds.overlaps(reach) {
                 continue;
             }
             let mut left = Vec::new();
@@ -285,8 +246,8 @@ impl Mass {
     ) -> Result<(), BrushError> {
         let painted = [None, Some(lower), Some(strip)];
         for block in &mut self.blocks {
-            let [x0, y0, _] = block.bounds.min;
-            let [x1, y1, _] = block.bounds.max;
+            let [x0, y0, _] = block.bounds.mins().get();
+            let [x1, y1, _] = block.bounds.maxs().get();
             if !(x0 < x && x < x1 && y0 < y && y < y1) {
                 continue;
             }
@@ -296,7 +257,7 @@ impl Mass {
                 for (&cut, paint) in cuts.iter().zip(painted) {
                     let Some(whole) = rest.take() else { break };
                     let plane = Plane {
-                        normal: [0.0, 0.0, 1.0],
+                        normal: DVec3::new(0.0, 0.0, 1.0),
                         dist: cut,
                     };
                     let Ok((below, above)) = whole.split(plane, lower) else {
@@ -320,18 +281,18 @@ impl Mass {
 
     /// Whether `space` is clear of the rock: of the box around each piece of it, so a box
     /// beside a slanted piece may be taken for in it.
-    pub(crate) fn clear(&self, space: &Bounds) -> bool {
+    pub(crate) fn clear(&self, space: &DBounds) -> bool {
         (self.blocks.iter())
-            .filter(|block| block.bounds.overlaps(space))
+            .filter(|block| block.bounds.overlaps(*space))
             .flat_map(|block| &block.pieces)
-            .all(|piece| Bounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(space)))
+            .all(|piece| DBounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(*space)))
     }
 
     /// The box around each piece of the rock.
-    pub(crate) fn piece_bounds(&self) -> Vec<Bounds> {
+    pub(crate) fn piece_bounds(&self) -> Vec<DBounds> {
         (self.blocks.iter())
             .flat_map(|block| &block.pieces)
-            .filter_map(|piece| Bounds::around(&piece.vertices()))
+            .filter_map(|piece| DBounds::around(&piece.vertices()))
             .collect()
     }
 

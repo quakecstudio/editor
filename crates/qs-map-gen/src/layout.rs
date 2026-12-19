@@ -8,8 +8,9 @@
 //! generator for Quake needs (Doomworld topic 114383, 2020). What locks the way and where its
 //! keys are is the mission's (`mission`).
 
+use qs_units::{DVec3};
 use crate::kit::JUNCTION_HALF;
-use crate::mass::Bounds;
+use crate::DBounds;
 use crate::mission::{KeyColour, Role, Signal};
 use crate::passage::{CORNER_HALF_WIDTH, Passage};
 use crate::rng::Rng;
@@ -447,12 +448,9 @@ impl Cell {
     }
 
     /// Its block of rock, from below the deepest pit to above the highest dome.
-    fn block(self) -> Bounds {
+    fn block(self) -> DBounds {
         let [x, y] = self.middle();
-        Bounds {
-            min: [x - HALF_CELL, y - HALF_CELL, BLOCK_BOTTOM],
-            max: [x + HALF_CELL, y + HALF_CELL, BLOCK_TOP],
-        }
+        DBounds::new(DVec3::new(x - HALF_CELL, y - HALF_CELL, BLOCK_BOTTOM), DVec3::new(x + HALF_CELL, y + HALF_CELL, BLOCK_TOP))
     }
 
     /// Whether a room may be there: within [`GRID_REACH`] of the grid's middle.
@@ -1897,8 +1895,8 @@ impl Plan {
 
     /// The rock the level is taken out of: each room's cell, and around each passage on the
     /// diagonal, which crosses cells that hold no room, [`CORNER_ROCK`] of it.
-    pub(crate) fn rock(&self) -> Vec<Bounds> {
-        let mut blocks: Vec<Bounds> = self.cells.iter().map(|cell| cell.block()).collect();
+    pub(crate) fn rock(&self) -> Vec<DBounds> {
+        let mut blocks: Vec<DBounds> = self.cells.iter().map(|cell| cell.block()).collect();
         for link in &self.links {
             if let Heading::Corner(_) = link.heading
                 && let Some(shell) =

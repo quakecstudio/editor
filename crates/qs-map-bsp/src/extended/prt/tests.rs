@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::DVec3;
 use super::{DebugPortals, fmt_number};
 use crate::{Compiler, Dialect};
 
@@ -215,8 +216,8 @@ fn portal_files_are_ericw_tools() {
 #[test]
 fn debug_portals_draw_each_box_face() {
     let mut portals = DebugPortals::default();
-    portals.add_box([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
-    portals.add_box([4.0, 4.0, 4.0], [4.0, 5.0, 6.0]);
+    portals.add_box(DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 2.0, 3.0));
+    portals.add_box(DVec3::new(4.0, 4.0, 4.0), DVec3::new(4.0, 5.0, 6.0));
     let text = portals.text();
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("PRT1"));

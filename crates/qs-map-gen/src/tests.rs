@@ -8,7 +8,7 @@
 )]
 
 use super::*;
-use crate::mass::Bounds;
+use crate::DBounds;
 use crate::passage::Passage;
 
 fn names(list: &[&str]) -> Vec<String> {
@@ -283,10 +283,7 @@ fn pit_solids(liquid: &str) -> usize {
         None,
     );
     let mut mass = mass::Mass::of_blocks(
-        &[mass::Bounds {
-            min: [-384.0, -384.0, -384.0],
-            max: [384.0, 384.0, 704.0],
-        }],
+        &[DBounds::new(DVec3::new(-384.0, -384.0, -384.0), DVec3::new(384.0, 384.0, 704.0))],
         &wall,
     )
     .unwrap();
@@ -322,10 +319,7 @@ fn hall_solids(offset: f64, dress: &[RoomPart]) -> usize {
         None,
     );
     let mut mass = mass::Mass::of_blocks(
-        &[mass::Bounds {
-            min: [-384.0, -384.0, -64.0],
-            max: [384.0, 384.0, 320.0],
-        }],
+        &[DBounds::new(DVec3::new(-384.0, -384.0, -64.0), DVec3::new(384.0, 384.0, 320.0))],
         &wall,
     )
     .unwrap();
@@ -635,10 +629,7 @@ fn a_towers_sill_is_floor_on_top() {
         None,
     );
     let mut mass = mass::Mass::of_blocks(
-        &[mass::Bounds {
-            min: [-384.0, -384.0, -64.0],
-            max: [384.0, 384.0, 640.0],
-        }],
+        &[DBounds::new(DVec3::new(-384.0, -384.0, -64.0), DVec3::new(384.0, 384.0, 640.0))],
         &wall,
     )
     .unwrap();
@@ -670,18 +661,12 @@ fn a_rooms_walls_are_banded() {
     let strip = theme::surface("strip");
     let floor = theme::surface("floor");
     let mut mass = mass::Mass::of_blocks(
-        &[mass::Bounds {
-            min: [-384.0, -384.0, -128.0],
-            max: [384.0, 384.0, 384.0],
-        }],
+        &[DBounds::new(DVec3::new(-384.0, -384.0, -128.0), DVec3::new(384.0, 384.0, 384.0))],
         &rock,
     )
     .unwrap();
     let space = mass::Coat::space(&floor, &floor, &wall)
-        .boxed(mass::Bounds {
-            min: [-256.0, -256.0, 0.0],
-            max: [256.0, 256.0, 192.0],
-        })
+        .boxed(DBounds::new(DVec3::new(-256.0, -256.0, 0.0), DVec3::new(256.0, 256.0, 192.0)))
         .unwrap();
     mass.carve(&space).unwrap();
     mass.band([0.0, 0.0], [0.0, 64.0, 80.0], [&lower, &strip])
@@ -738,7 +723,7 @@ fn no_item_stands_where_a_monster_stands() {
         }
         .generate()
         .unwrap();
-        let origins = |prefix: &[u8]| -> Vec<Point> {
+        let origins = |prefix: &[u8]| -> Vec<DVec3> {
             level
                 .map
                 .entities
@@ -775,10 +760,10 @@ fn no_item_stands_where_a_monster_stands() {
 #[test]
 fn a_spare_item_stands_only_where_the_floor_is_clear() {
     let mut rng = rng::Rng::new(1);
-    let spots: Vec<Point> = (0..6).map(|i| [f64::from(i) * 256.0, 0.0, 24.0]).collect();
+    let spots: Vec<DVec3> = (0..6).map(|i| [f64::from(i) * 256.0, 0.0, 24.0]).collect();
     // Nothing clear: every box is in rock. All clear: no floor under any box, as over a pit.
-    let closed: &dyn Fn(&Bounds) -> bool = &|_| false;
-    let open: &dyn Fn(&Bounds) -> bool = &|_| true;
+    let closed: &dyn Fn(&DBounds) -> bool = &|_| false;
+    let open: &dyn Fn(&DBounds) -> bool = &|_| true;
     let depth = populate::Depth {
         rooms: 4,
         deepest: 4,
@@ -796,32 +781,20 @@ fn a_spare_item_stands_only_where_the_floor_is_clear() {
             assert!(taken <= spots.len(), "{filled:?}");
         }
     }
-    let block = Bounds {
-        min: [0.0, 0.0, 0.0],
-        max: [512.0, 512.0, 256.0],
-    };
+    let block = DBounds::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(512.0, 512.0, 256.0));
     let wall = theme::surface("wall");
     let mut mass = mass::Mass::of_blocks(&[block], &wall).unwrap();
-    let space = Bounds {
-        min: [64.0, 64.0, 64.0],
-        max: [448.0, 448.0, 192.0],
-    };
+    let space = DBounds::new(DVec3::new(64.0, 64.0, 64.0), DVec3::new(448.0, 448.0, 192.0));
     mass.carve(&mass::Coat::all(&wall).boxed(space).unwrap())
         .unwrap();
-    let inside = Bounds {
-        min: [128.0, 128.0, 80.0],
-        max: [160.0, 160.0, 128.0],
-    };
-    let in_rock = Bounds {
-        min: [16.0, 128.0, 80.0],
-        max: [48.0, 160.0, 128.0],
-    };
+    let inside = DBounds::new(DVec3::new(128.0, 128.0, 80.0), DVec3::new(160.0, 160.0, 128.0));
+    let in_rock = DBounds::new(DVec3::new(16.0, 128.0, 80.0), DVec3::new(48.0, 160.0, 128.0));
     assert!(mass.clear(&inside));
     assert!(!mass.clear(&in_rock));
     // A line across the carved space sees; one into the rock, or through it into the space
     // from outside, does not; one that ends on the space's face does.
     let rock = mass.piece_bounds();
-    let sees = |from: Point, to: Point| rock.iter().all(|piece| !piece.crosses(from, to));
+    let sees = |from: DVec3, to: DVec3| rock.iter().all(|piece| !piece.crosses(from, to));
     assert!(sees([100.0, 100.0, 100.0], [400.0, 400.0, 150.0]));
     assert!(!sees([100.0, 100.0, 100.0], [32.0, 100.0, 100.0]));
     assert!(!sees([-64.0, 100.0, 100.0], [100.0, 100.0, 100.0]));
@@ -1178,7 +1151,7 @@ fn an_arenas_monsters_stand_apart_from_its_stand() {
     for seed in 0..32 {
         for size in [Size::Medium, Size::Large] {
             let level = level(seed, size);
-            let counters: Vec<[f64; 3]> = level
+            let counters: Vec<DVec3> = level
                 .map
                 .entities
                 .iter()
@@ -1330,7 +1303,7 @@ fn passages_take_every_form() {
                 }
             }
             // No two passages meet outside a room, and none on the diagonal has a lift.
-            let mut boxes: Vec<(layout::Link, Bounds)> = Vec::new();
+            let mut boxes: Vec<(layout::Link, DBounds)> = Vec::new();
             for link in &plan.links {
                 let layout::Heading::Wall(_) = link.heading else {
                     assert_ne!(link.climb, layout::Climb::Lift, "seed {seed}");
@@ -1341,7 +1314,7 @@ fn passages_take_every_form() {
                     .unwrap();
                 for (other, before) in &boxes {
                     let apart = (0..3).any(|axis| {
-                        shell.max[axis] <= before.min[axis] || before.max[axis] <= shell.min[axis]
+                        shell.maxs()[axis] <= before.mins()[axis] || before.maxs()[axis] <= shell.mins()[axis]
                     });
                     assert!(apart, "seed {seed} {size:?}: {link:?} meets {other:?}");
                 }
@@ -1403,7 +1376,7 @@ fn a_pad_keeps_clear_of_its_rooms_stand() {
                     continue;
                 }
                 pads += 1;
-                let corners: Vec<Point> = entity.brushes().flat_map(Brush::vertices).collect();
+                let corners: Vec<DVec3> = entity.brushes().flat_map(Brush::vertices).collect();
                 let [x, y] = [0, 1].map(|axis| {
                     let low = corners
                         .iter()
@@ -1443,7 +1416,7 @@ fn a_weapon_due_in_a_full_room_waits_for_the_next() {
             .filter(|classname| classname.starts_with("weapon_"))
             .collect()
     };
-    let open = |_: &Bounds| true;
+    let open = |_: &DBounds| true;
     let spots = populate::Floor {
         spots: &[[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]],
         clear: &open,
@@ -1694,10 +1667,7 @@ fn a_canyon_opening_has_no_pilasters() {
     );
     let torches = |open: &[Side]| {
         let mut mass = mass::Mass::of_blocks(
-            &[mass::Bounds {
-                min: [-384.0, -384.0, -384.0],
-                max: [384.0, 384.0, 704.0],
-            }],
+            &[DBounds::new(DVec3::new(-384.0, -384.0, -384.0), DVec3::new(384.0, 384.0, 704.0))],
             &wall,
         )
         .unwrap();
@@ -1858,7 +1828,7 @@ fn the_exit_stands_on_a_slipgate_when_the_game_has_one() {
         let max = [0, 1, 2].map(|axis| corners.iter().map(|c| c[axis]).fold(f64::MIN, f64::max));
         (min, max)
     };
-    let gates = |level: &Level| -> Vec<([f64; 3], [f64; 3])> {
+    let gates = |level: &Level| -> Vec<(DVec3, DVec3)> {
         level
             .map
             .world()

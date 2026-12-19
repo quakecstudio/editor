@@ -7,6 +7,7 @@
 //! stairs, a courtyard under the sky, a cross of two aisles under a lantern, and a long room
 //! under a pitched vault.
 
+use qs_units::{Axis, DBounds, DVec3};
 use qs_map::{Brush, BrushError};
 use qs_sim::PLAYER_FEET;
 
@@ -18,7 +19,7 @@ pub use parts::RoomPart;
 
 use crate::RoomShape;
 use crate::layout::{Corner, RAISE, RoomPlan, STOREY, Side, WallDoor};
-use crate::mass::{Bounds, Coat, Mass, Point};
+use crate::mass::{Coat, Mass};
 use crate::theme::{Hazard, LAMP_SIZE, Paints};
 
 /// How far from a wall something stands: room for a large monster's box, 64 wide, and to
@@ -178,20 +179,20 @@ pub(crate) struct Built {
     /// Solid brushes of the world.
     pub(crate) solids: Vec<Brush>,
     /// Where things may stand, each the origin of a box standing on the floor there.
-    pub(crate) spots: Vec<Point>,
+    pub(crate) spots: Vec<DVec3>,
     /// Where lights hang, each with how bright it is.
-    pub(crate) lights: Vec<(Point, f64)>,
+    pub(crate) lights: Vec<(DVec3, f64)>,
     /// Where torches burn on its walls.
-    pub(crate) torches: Vec<Point>,
+    pub(crate) torches: Vec<DVec3>,
     /// Where on a ceiling a main light hangs below, for a lamp's panel there.
-    pub(crate) lamps: Vec<Point>,
+    pub(crate) lamps: Vec<DVec3>,
 }
 
 impl Built {
     /// Whether `space` is clear of its solids: of the box around each, as [`Mass::clear`].
-    pub(crate) fn clear(&self, space: &Bounds) -> bool {
+    pub(crate) fn clear(&self, space: &DBounds) -> bool {
         (self.solids.iter())
-            .all(|solid| Bounds::around(&solid.vertices()).is_none_or(|it| !it.overlaps(space)))
+            .all(|solid| DBounds::around(&solid.vertices()).is_none_or(|it| !it.overlaps(*space)))
     }
 }
 
@@ -303,28 +304,25 @@ impl<'a> Room<'a> {
     }
 
     /// The box `x` by `y` about the room's middle, between the heights `z`.
-    fn bounds(&self, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> Bounds {
+    fn bounds(&self, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> DBounds {
         let [mx, my] = self.middle();
         let ([x0, x1], [y0, y1], [z0, z1]) = (x, y, z);
-        Bounds {
-            min: [mx + x0, my + y0, z0],
-            max: [mx + x1, my + y1, z1],
-        }
+        DBounds::new(DVec3::new(mx + x0, my + y0, z0), DVec3::new(mx + x1, my + y1, z1))
     }
 
     /// The box of half-widths `half` about the room's middle, between the heights `z`.
-    fn centred(&self, [hx, hy]: [f64; 2], z: [f64; 2]) -> Bounds {
+    fn centred(&self, [hx, hy]: [f64; 2], z: [f64; 2]) -> DBounds {
         self.bounds([-hx, hx], [-hy, hy], z)
     }
 
     /// The point `[x, y]` from the room's middle, at height `z`.
-    fn at(&self, [x, y]: [f64; 2], z: f64) -> Point {
+    fn at(&self, [x, y]: [f64; 2], z: f64) -> DVec3 {
         let [mx, my] = self.middle();
-        [mx + x, my + y, z]
+        DVec3::new(mx + x, my + y, z)
     }
 
     /// Where a box stands at `offset` from the room's middle on a floor at `floor`.
-    fn standing(&self, offset: [f64; 2], floor: f64) -> Point {
+    fn standing(&self, offset: [f64; 2], floor: f64) -> DVec3 {
         self.at(offset, floor + STAND)
     }
 
@@ -360,7 +358,7 @@ impl<'a> Room<'a> {
 
     /// The box from `along[0]` to `along[1]` toward the side the room is turned to, `over`
     /// across that, between the heights `z`.
-    fn turned_bounds(&self, along: [f64; 2], over: [f64; 2], z: [f64; 2]) -> Bounds {
+    fn turned_bounds(&self, along: [f64; 2], over: [f64; 2], z: [f64; 2]) -> DBounds {
         let [a0, a1] = along;
         match self.plan.turned {
             Side::East => self.bounds([a0, a1], over, z),
@@ -372,7 +370,7 @@ impl<'a> Room<'a> {
 
     /// Where the player, the key or the exit stands in the room: on its floor, clear of what
     /// is built in it.
-    pub(crate) fn stand(&self) -> Point {
+    pub(crate) fn stand(&self) -> DVec3 {
         let floor = self.plan.floor;
         let [hx, hy] = self.plan.half;
         match (self.plan.shape, self.part) {
@@ -453,8 +451,8 @@ impl<'a> Room<'a> {
         if partway >= floor + self.plan.height - LIGHT_DROP {
             return;
         }
-        for &[x, y, _] in &built.lamps.clone() {
-            built.lights.push(([x, y, partway], LESSER_LIGHT));
+        for [x, y, _] in built.lamps.clone().iter().map(|at| at.get()) {
+            built.lights.push((DVec3::new(x, y, partway), LESSER_LIGHT));
         }
     }
 
@@ -539,11 +537,11 @@ impl<'a> Room<'a> {
                         [foot + TORCH_LIFT - half, foot + TORCH_LIFT + half],
                     );
                     let along = if fx.abs() > fy.abs() {
-                        lamp.min[1]
+                        lamp.mins().y()
                     } else {
-                        lamp.min[0]
+                        lamp.mins().x()
                     };
-                    let surface = paints.fixture.on([along, lamp.min[2]]);
+                    let surface = paints.fixture.on([along, lamp.mins().z()]);
                     built.solids.push(Coat::all(&surface).boxed(lamp)?);
                 }
             }
@@ -791,8 +789,8 @@ impl<'a> Room<'a> {
         }
         self.pilasters(paints, [floor, top], &mut built)?;
         // Above the raised floor as they are above the low one elsewhere.
-        for [_, _, z] in &mut built.torches {
-            *z += RAISE;
+        for torch in &mut built.torches {
+            torch[Axis::Z] += RAISE;
         }
         self.beams(paints, top, &mut built)?;
         let (along, over) = (reach - SPOT_INSET, across - SPOT_INSET);
@@ -833,10 +831,10 @@ impl<'a> Room<'a> {
         let [mx, my] = self.middle();
         let ring = |half: f64, z: f64| {
             [
-                [mx + half, my + half, z],
-                [mx - half, my + half, z],
-                [mx - half, my - half, z],
-                [mx + half, my - half, z],
+                DVec3::new(mx + half, my + half, z),
+                DVec3::new(mx - half, my + half, z),
+                DVec3::new(mx - half, my - half, z),
+                DVec3::new(mx + half, my - half, z),
             ]
         };
         let mut shaft = ring(OBELISK_BASE, foot_top).to_vec();

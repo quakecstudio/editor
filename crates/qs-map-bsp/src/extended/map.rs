@@ -12,6 +12,7 @@
 //! face's plane in double precision, its texinfo and surface flags, each brush's contents,
 //! bounds and bevels, origin brushes and the world's extent.
 
+use qs_units::{Axis, DBounds, DVec3};
 use std::collections::HashMap;
 
 use qs_map::cnum::{c_atof, c_atoi, c_strtod, scan_vector};
@@ -19,10 +20,7 @@ use qs_map::geometry::{TexVecs, texvecs};
 use qs_map::{Entity, Face, MapFile};
 
 use super::game::{Contents, Game, MirrorInside};
-use super::vec::{
-    AXES, Bounds, BspPlane, Facing, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes, Vec3,
-    cross, dot, normalize_with_length, sub,
-};
+use super::vec::{BspPlane, Facing, NORMAL_EPSILON, POINT_EPSILON, Plane, PlaneNum, Planes, NO_BOUNDS};
 use super::winding::{self, KeepOn, Winding};
 use crate::light_flags::SurfaceFlags;
 
@@ -317,7 +315,7 @@ pub(crate) struct MapBrush {
     /// Its contents.
     pub(crate) contents: Contents,
     /// The box around its sides' polygons.
-    pub(crate) bounds: Bounds,
+    pub(crate) bounds: DBounds,
     /// The line of its `{`.
     pub(crate) line: u32,
     /// The order it is chopped in.
@@ -374,11 +372,11 @@ pub(crate) struct MapEntity {
     /// Its brushes, in map order.
     pub(crate) brushes: Vec<MapBrush>,
     /// Its origin.
-    pub(crate) origin: Vec3,
+    pub(crate) origin: DVec3,
     /// How its brushes are placed about it.
     pub(crate) rotation: Rotation,
     /// The `origin` the compile writes in its place when it sets one.
-    pub(crate) origin_key: Option<Vec3>,
+    pub(crate) origin_key: Option<DVec3>,
     /// Its faces' lightmap scale as a power of two, from `_lmscale` (QBSP-15.21).
     pub(crate) lmshift: u32,
 }
@@ -526,8 +524,8 @@ const fn channel(value: f32) -> u8 {
 
 /// `get_vector` returning 3: the three numbers of `text`, when it has three (`sscanf(value,
 /// "%f %f %f")`).
-fn whole_vector(text: &[u8]) -> Option<Vec3> {
-    let mut out = [0.0; AXES];
+fn whole_vector(text: &[u8]) -> Option<[f64; 3]> {
+    let mut out = [0.0; 3];
     let mut rest = text;
     for slot in &mut out {
         let (value, used) = c_strtod(rest);
@@ -639,7 +637,7 @@ fn entity_light_flags(entity: &Entity, world: Option<&Entity>) -> SurfaceFlags {
     }
     // `_mincolor`, or `_minlight_color` when that is nothing; fractions are scaled to bytes.
     let colour_of = |key: &[u8]| scan_vector(entity.value(key).unwrap_or_default());
-    let nothing = |colour: Vec3| colour.iter().all(|c| c.abs() <= COLOUR_EPSILON);
+    let nothing = |colour: [f64; 3]| colour.iter().all(|c| c.abs() <= COLOUR_EPSILON);
     let mut colour = colour_of(b"_mincolor");
     if nothing(colour) {
         colour = colour_of(b"_minlight_color");
@@ -683,15 +681,11 @@ fn entity_light_flags(entity: &Entity, world: Option<&Entity>) -> SurfaceFlags {
 }
 
 /// `v` with a component within [`NORMAL_EPSILON`] of 1 or -1 made that axis alone, `qv::Snap`.
-fn snap(v: Vec3) -> Vec3 {
-    for (axis, c) in v.iter().enumerate() {
+fn snap(v: DVec3) -> DVec3 {
+    for axis in Axis::ALL {
         for unit in [1.0, -1.0] {
-            if (c - unit).abs() < NORMAL_EPSILON {
-                let mut snapped = [0.0; AXES];
-                if let Some(s) = snapped.get_mut(axis) {
-                    *s = unit;
-                }
-                return snapped;
+            if (v[axis] - unit).abs() < NORMAL_EPSILON {
+                return DVec3::along(axis, unit);
             }
         }
     }
@@ -708,10 +702,10 @@ impl Reader<'_> {
     /// found first; a side not drawn given the standard axes of its plane.
     fn face(&mut self, face: &Face, (entity, lit): (&Entity, &EntityLight<'_>)) -> Option<MapFace> {
         let [p0, p1, p2] = *face.points();
-        let (normal, len) = normalize_with_length(cross(sub(p0, p1), sub(p2, p1)));
+        let (normal, len) = (p0 - p1).cross(p2 - p1).normalize();
         let planenum = self.planes.add_or_find(Plane {
             normal,
-            dist: dot(p1, normal),
+            dist: p1.dot(normal),
         });
         let miptex = self.texinfos.find_miptex(face.texture());
         if len < NORMAL_EPSILON {
@@ -800,7 +794,7 @@ impl Reader<'_> {
         MapBrush {
             faces,
             contents,
-            bounds: Bounds::default(),
+            bounds: NO_BOUNDS,
             line: brush.line(),
             chop_order: ChopOrder::default(),
         }
@@ -848,7 +842,7 @@ impl Reader<'_> {
     /// side's square of `extent` clipped behind every other side but the bevels; a side clipped
     /// away keeps the polygon it had.
     fn bounds(&self, brush: &mut MapBrush, extent: f64) {
-        let mut bounds = Bounds::default();
+        let mut bounds = NO_BOUNDS;
         let planes: Vec<(Option<Plane>, Option<Plane>, SideKind)> = brush
             .faces
             .iter()
@@ -876,7 +870,7 @@ impl Reader<'_> {
             }
             if let Some(w) = w {
                 for &p in w.points() {
-                    bounds.add(p);
+                    bounds = bounds.with(p);
                 }
                 face.winding = w;
             }
@@ -903,28 +897,22 @@ impl Reader<'_> {
     /// side's polygon is behind and no side already has.
     fn bevels(&mut self, brush: &mut MapBrush) {
         let mut order = 0_usize;
-        for axis in 0..AXES {
+        for axis in Axis::ALL {
             for dir in [-1.0, 1.0] {
                 let found = brush.faces.iter().position(|s| {
-                    self.plane(s.planenum)
-                        .and_then(|p| p.normal.get(axis).copied())
-                        == Some(dir)
+                    self.plane(s.planenum).map(|p| p.normal[axis]) == Some(dir)
                 });
                 let i = match found {
                     Some(i) => i,
                     None => {
-                        let mut normal = [0.0; AXES];
-                        if let Some(n) = normal.get_mut(axis) {
-                            *n = dir;
-                        }
-                        let bound = if dir > 0.0 {
-                            brush.bounds.maxs.get(axis).copied()
+                        let dist = if dir > 0.0 {
+                            brush.bounds.maxs()[axis]
                         } else {
-                            brush.bounds.mins.get(axis).map(|m| -m)
+                            -brush.bounds.mins()[axis]
                         };
                         let plane = Plane {
-                            normal,
-                            dist: bound.unwrap_or_default(),
+                            normal: DVec3::along(axis, dir),
+                            dist,
                         };
                         let Some(side) = self.bevel(brush, 0, plane) else {
                             return;
@@ -954,7 +942,7 @@ impl Reader<'_> {
                 else {
                     continue;
                 };
-                let (vec, len) = normalize_with_length(sub(start, end));
+                let (vec, len) = (start - end).normalize();
                 if len < SHORTEST_BEVELLED_EDGE {
                     continue;
                 }
@@ -963,7 +951,7 @@ impl Reader<'_> {
                     clippy::float_cmp,
                     reason = "spec QBSP-15.20: a snapped axial edge is exactly 1 or -1"
                 )]
-                let axial = vec.iter().any(|c| c.abs() == 1.0);
+                let axial = vec.get().iter().any(|c| c.abs() == 1.0);
                 if axial {
                     continue;
                 }
@@ -974,20 +962,17 @@ impl Reader<'_> {
     }
 
     /// The bevels through the edge along `vec` from `start` of side `from` (QBSP-15.20).
-    fn edge_bevels(&mut self, brush: &mut MapBrush, from: usize, vec: Vec3, start: Vec3) {
-        for axis in 0..AXES {
+    fn edge_bevels(&mut self, brush: &mut MapBrush, from: usize, vec: DVec3, start: DVec3) {
+        for axis in Axis::ALL {
             for dir in [-1.0, 1.0] {
-                let mut unit = [0.0; AXES];
-                if let Some(u) = unit.get_mut(axis) {
-                    *u = dir;
-                }
-                let (normal, sin_of_angle) = normalize_with_length(cross(vec, unit));
+                let unit = DVec3::along(axis, dir);
+                let (normal, sin_of_angle) = vec.cross(unit).normalize();
                 if sin_of_angle < ANGLE_EPSILON {
                     continue;
                 }
                 let plane = Plane {
                     normal,
-                    dist: dot(start, normal),
+                    dist: start.dot(normal),
                 };
                 let (candidate, _) = BspPlane::new(plane, Facing::AsGiven);
                 let outer = brush.faces.iter().all(|side| {
@@ -1031,7 +1016,7 @@ impl Reader<'_> {
                         .iter()
                         .all(|p| p.distance_to(vertex) <= NORMAL_EPSILON)
                     {
-                        for v in vertex {
+                        for v in vertex.get() {
                             extents = extents.max(v.abs());
                         }
                     }
@@ -1053,7 +1038,7 @@ impl Reader<'_> {
             .game
             .hull_sizes()
             .iter()
-            .flat_map(|h| h.mins.into_iter().chain(h.maxs))
+            .flat_map(|h| h.mins().get().into_iter().chain(h.maxs().get()))
             .fold(0.0, |m: f64, v| m.max(v.abs()));
         ((extents + hull) * TWICE).ceil() + SIDESPACE
     }
@@ -1073,7 +1058,7 @@ impl Reader<'_> {
                             reason = "spec QBSP-15.21: the offset is stored back as `float`"
                         )]
                         let moved =
-                            (f64::from(offset) + dot(origin, [x, y, z].map(f64::from))) as f32;
+                            (f64::from(offset) + origin.dot(DVec3::from_array([x, y, z].map(f64::from)))) as f32;
                         *axis = [x, y, z, moved];
                     }
                     face.texinfo = self.texinfos.find(texinfo);
@@ -1081,7 +1066,7 @@ impl Reader<'_> {
                 if let Some(plane) = self.plane(face.planenum) {
                     face.planenum = self.planes.add_or_find(Plane {
                         normal: plane.normal,
-                        dist: plane.dist - dot(plane.normal, origin),
+                        dist: plane.dist - plane.normal.dot(origin),
                     });
                 }
             }
@@ -1093,9 +1078,9 @@ impl Reader<'_> {
 
 /// The origin of the entity `rotating` targets, `FixRotateOrigin`, in single precision; the
 /// origin when it has no target.
-fn rotate_origin(file: &MapFile, rotating: &Entity) -> Vec3 {
+fn rotate_origin(file: &MapFile, rotating: &Entity) -> DVec3 {
     let Some(target) = rotating.value(b"target").filter(|t| !t.is_empty()) else {
-        return [0.0; AXES];
+        return DVec3::ZERO;
     };
     let found = file.entities.iter().find(|e| {
         e.value(b"targetname")
@@ -1106,8 +1091,8 @@ fn rotate_origin(file: &MapFile, rotating: &Entity) -> Vec3 {
         reason = "spec QBSP-15.21: the target's origin is read into a `qvec3f`"
     )]
     let single = |v: f64| f64::from(v as f32);
-    found.map_or([0.0; AXES], |e| {
-        scan_vector(e.value(b"origin").unwrap_or_default()).map(single)
+    found.map_or(DVec3::ZERO, |e| {
+        DVec3::from_array(scan_vector(e.value(b"origin").unwrap_or_default()).map(single))
     })
 }
 
@@ -1139,7 +1124,7 @@ pub(crate) fn load(file: &MapFile, game: Game) -> LoadedMap {
             };
             MapEntity {
                 brushes,
-                origin: source.value(b"origin").map_or([0.0; AXES], scan_vector),
+                origin: source.value(b"origin").map_or(DVec3::ZERO, |origin| DVec3::from_array(scan_vector(origin))),
                 rotation: Rotation::None,
                 origin_key: None,
                 lmshift: lmshift(source.value(b"_lmscale").map_or(0.0, c_atof)),
@@ -1160,7 +1145,7 @@ pub(crate) fn load(file: &MapFile, game: Game) -> LoadedMap {
             if brush.contents.is_origin() {
                 let has_origin = source.value(b"origin").is_some() || entity.origin_key.is_some();
                 if index != 0 && !has_origin {
-                    entity.origin = brush.bounds.centroid();
+                    entity.origin = brush.bounds.centre();
                     entity.origin_key = Some(entity.origin);
                 }
                 entity.rotation = Rotation::OriginBrush;

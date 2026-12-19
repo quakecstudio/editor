@@ -25,6 +25,7 @@ mod score;
 mod tests;
 mod theme;
 
+use qs_units::{DBounds, DVec3};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -36,7 +37,7 @@ pub use kit::{
 };
 use layout::{Doorway, Form, Has, Heading, Plan, RoomPlan};
 pub use layout::{LevelForm, Side};
-use mass::{Coat, Mass, Point};
+use mass::{Coat, Mass};
 pub use mission::{LockKind, Report};
 use mission::{Mission, Role, Signal};
 use passage::Passage;
@@ -216,10 +217,10 @@ pub struct RoomMade {
     /// Its shape.
     pub shape: RoomShape,
     /// Where the player's box stands in it, on its floor and clear of what is built there.
-    pub stand: [f64; 3],
+    pub stand: DVec3,
     /// Where the player's box stands at the top of a stair tower's stairs, inside its upper
     /// doorway; `None` for any other room.
-    pub landing: Option<[f64; 3]>,
+    pub landing: Option<DVec3>,
 }
 
 /// The form a passage of a level made takes.
@@ -255,7 +256,7 @@ pub struct PassageMade {
     pub form: PassageForm,
     /// Where the player's box stands at its bend, or in the middle of a straight one, on its
     /// floor and its middle line.
-    pub bend: [f64; 3],
+    pub bend: DVec3,
 }
 
 /// A level made.
@@ -429,7 +430,7 @@ struct Assembly<'a> {
     entities: Vec<Entity>,
     /// The origins of what a player comes to see placed: items, weapons, artifacts, keys and
     /// monsters, of either roster.
-    seen: Vec<Point>,
+    seen: Vec<DVec3>,
 }
 
 /// An entity of `classname` with `pairs`.
@@ -443,7 +444,8 @@ fn entity(classname: &str, pairs: &[(&str, &str)]) -> Result<Entity, MapError> {
 }
 
 /// `point` as an `origin` key writes it.
-fn written([x, y, z]: Point) -> String {
+fn written(at: DVec3) -> String {
+        let [x, y, z] = at.get();
     format!("{x} {y} {z}")
 }
 
@@ -452,7 +454,7 @@ impl Assembly<'_> {
     fn place(
         &mut self,
         classname: &str,
-        origin: Point,
+        origin: DVec3,
         pairs: &[(&str, &str)],
     ) -> Result<(), MapError> {
         let mut made = entity(classname, pairs)?;
@@ -466,7 +468,7 @@ impl Assembly<'_> {
     fn place_seen(
         &mut self,
         classname: &str,
-        origin: Point,
+        origin: DVec3,
         pairs: &[(&str, &str)],
     ) -> Result<(), MapError> {
         self.seen.push(origin);
@@ -476,11 +478,11 @@ impl Assembly<'_> {
     /// The boxes around what a thing placed must keep out of besides the rock: the world's
     /// solids, such as the exit's posts and a teleporter's pad, and each brush entity's
     /// brushes, such as the exit's trigger.
-    fn keep_out(&self) -> Vec<mass::Bounds> {
+    fn keep_out(&self) -> Vec<DBounds> {
         let entities = self.entities.iter().flat_map(Entity::brushes);
         (self.solids.iter())
             .chain(entities)
-            .filter_map(|brush| mass::Bounds::around(&brush.vertices()))
+            .filter_map(|brush| DBounds::around(&brush.vertices()))
             .collect()
     }
 
@@ -498,13 +500,13 @@ impl Assembly<'_> {
     }
 
     /// Adds a light of `brightness` at `origin`.
-    fn light(&mut self, (origin, brightness): (Point, f64)) -> Result<(), MapError> {
+    fn light(&mut self, (origin, brightness): (DVec3, f64)) -> Result<(), MapError> {
         self.place(LIGHT, origin, &[("light", &format!("{brightness}"))])
     }
 
     /// Adds a light of `brightness` at `origin` that flickers: a lamp's light as a fluorescent
     /// tube does, any other as a flame.
-    fn flickering(&mut self, (origin, brightness): (Point, f64)) -> Result<(), MapError> {
+    fn flickering(&mut self, (origin, brightness): (DVec3, f64)) -> Result<(), MapError> {
         let style = if self.paints.world.lit_by_lamps() {
             FLUORESCENT_FLICKER
         } else {
@@ -519,7 +521,7 @@ impl Assembly<'_> {
 
     /// Adds a torch at `origin` where the game has one and the level is no base, whose light
     /// is electric; a light of a torch's brightness otherwise.
-    fn torch(&mut self, origin: Point) -> Result<(), MapError> {
+    fn torch(&mut self, origin: DVec3) -> Result<(), MapError> {
         let burns = !self.paints.world.lit_by_lamps() && self.request.classes.has(TORCH);
         let classname = if burns { TORCH } else { LIGHT };
         self.place(classname, origin, &[("light", TORCH_LIGHT)])
@@ -537,7 +539,7 @@ impl Assembly<'_> {
             let value = made.value(b"light")?;
             std::str::from_utf8(value).ok()?.parse::<f64>().ok()
         };
-        let mut lights: Vec<(Point, f64)> = self
+        let mut lights: Vec<(DVec3, f64)> = self
             .entities
             .iter()
             .filter(|made| made.classname() == Some(LIGHT.as_bytes()))
@@ -545,18 +547,18 @@ impl Assembly<'_> {
             .collect();
         let seen = self.seen.clone();
         // What hides a thing from a light: the world's brushes (LIGHT-4.1), not a door's.
-        let walls: Vec<mass::Bounds> = (self.mass.piece_bounds().into_iter())
-            .chain((self.solids.iter()).filter_map(|solid| mass::Bounds::around(&solid.vertices())))
+        let walls: Vec<DBounds> = (self.mass.piece_bounds().into_iter())
+            .chain((self.solids.iter()).filter_map(|solid| DBounds::around(&solid.vertices())))
             .collect();
-        for [x, y, z] in seen {
+        for [x, y, z] in seen.into_iter().map(DVec3::get) {
             let floor = [x, y, z - ORIGIN_OVER_FLOOR];
-            let seen_from = |at: Point| walls.iter().all(|wall| !wall.crosses(at, [x, y, z]));
+            let seen_from = |at: DVec3| walls.iter().all(|wall| !mass::crosses(*wall, at, DVec3::new(x, y, z)));
             // The light each light adds there, found before whether a wall hides it, which costs
             // more.
             let lit = lights
                 .iter()
                 .map(|&(at, light)| {
-                    let [dx, dy, dz] = [at[0] - floor[0], at[1] - floor[1], at[2] - floor[2]];
+                    let [dx, dy, dz] = [at.x() - floor[0], at.y() - floor[1], at.z() - floor[2]];
                     // A light not over the floor lights nothing on it (LIGHT-4.2).
                     if dz <= 0.0 {
                         return (0.0, at);
@@ -573,7 +575,7 @@ impl Assembly<'_> {
                 .map(|(amount, _)| amount)
                 .fold(0.0, f64::max);
             if lit < SEEN_LIGHT {
-                let spot = ([x, y, z + SPOT_LIFT], SPOT_LIGHT);
+                let spot = (DVec3::new(x, y, z + SPOT_LIFT), SPOT_LIGHT);
                 self.light(spot)?;
                 lights.push(spot);
             }
@@ -601,17 +603,17 @@ impl Assembly<'_> {
         let deep = [mx + fx * back, my + fy * back];
         let across = [-fy * BUTTON_HALF, fx * BUTTON_HALF];
         let floor = room.door_floor(Heading::Wall(side));
-        let min = [
+        let min = DVec3::new(
             wall[0].min(deep[0]) - across[0].abs(),
             wall[1].min(deep[1]) - across[1].abs(),
             floor + BUTTON_LIFT,
-        ];
-        let max = [
+        );
+        let max = DVec3::new(
             wall[0].max(deep[0]) + across[0].abs(),
             wall[1].max(deep[1]) + across[1].abs(),
             floor + BUTTON_LIFT + BUTTON_HALF + BUTTON_HALF,
-        ];
-        let brush = Coat::all(&self.paints.door).boxed(mass::Bounds { min, max })?;
+        );
+        let brush = Coat::all(&self.paints.door).boxed(DBounds::new(min, max))?;
         self.place_brush(
             mission::BUTTON,
             brush,
@@ -629,7 +631,7 @@ impl Assembly<'_> {
     fn arena(
         &mut self,
         signal: Signal,
-        stand: Point,
+        stand: DVec3,
         monsters: &[Placed],
         toward: [f64; 2],
     ) -> Result<(), GenError> {
@@ -656,7 +658,8 @@ impl Assembly<'_> {
     }
 
     /// The `angle` of something at `from` that faces `toward`, in whole degrees.
-    fn yaw([x, y, _]: Point, [tx, ty]: [f64; 2]) -> String {
+    fn yaw(point: DVec3, [tx, ty]: [f64; 2]) -> String {
+        let [x, y, _] = point.get();
         format!("{:.0}", (ty - y).atan2(tx - x).to_degrees())
     }
 
@@ -692,45 +695,38 @@ impl Assembly<'_> {
     /// (`triggers.qc`).
     fn teleporter(
         &mut self,
-        [x, y, z]: Point,
-        (start, facing): (Point, Heading),
+        point: DVec3,
+        (start, facing): (DVec3, Heading),
     ) -> Result<(), GenError> {
+        let [x, y, z] = point.get();
         let floor = z - rooms::STAND;
         let name = "shortcut";
         let trim = Coat::all(&self.paints.trim);
-        self.solids.push(trim.boxed(mass::Bounds {
-            min: [x - PAD_HALF, y - PAD_HALF, floor],
-            max: [x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT],
-        })?);
-        let trigger = Coat::all(self.paints.trigger()).boxed(mass::Bounds {
-            min: [x - PAD_HALF, y - PAD_HALF, floor + PAD_HEIGHT],
-            max: [x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT + EXIT_HEIGHT],
-        })?;
+        self.solids.push(trim.boxed(DBounds::new(DVec3::new(x - PAD_HALF, y - PAD_HALF, floor), DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT)))?);
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - PAD_HALF, y - PAD_HALF, floor + PAD_HEIGHT), DVec3::new(x + PAD_HALF, y + PAD_HALF, floor + PAD_HEIGHT + EXIT_HEIGHT)))?;
         self.place_brush(mission::TELEPORT, trigger, &[("target", name)])?;
-        let [sx, sy, sz] = start;
+        let [sx, sy, sz] = start.get();
         self.place(
             mission::DESTINATION,
-            [sx, sy, sz - rooms::STAND],
+            DVec3::new(sx, sy, sz - rooms::STAND),
             &[("targetname", name), ("angle", facing.yaw())],
         )?;
-        self.light(([x, y, floor + EXIT_LIGHT_LIFT], EXIT_LIGHT))?;
+        self.light((DVec3::new(x, y, floor + EXIT_LIGHT_LIFT), EXIT_LIGHT))?;
         Ok(())
     }
 
     /// A secret room's reward at `stand`, where the game has it, the roster's
     /// ([`Roster::reward`]), in a `trigger_secret` that counts it found.
-    fn secret(&mut self, [x, y, z]: Point) -> Result<(), GenError> {
+    fn secret(&mut self, point: DVec3) -> Result<(), GenError> {
+        let [x, y, z] = point.get();
         let floor = z - rooms::STAND;
-        let trigger = Coat::all(self.paints.trigger()).boxed(mass::Bounds {
-            min: [x - SECRET_HALF, y - SECRET_HALF, floor],
-            max: [x + SECRET_HALF, y + SECRET_HALF, floor + EXIT_HEIGHT],
-        })?;
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - SECRET_HALF, y - SECRET_HALF, floor), DVec3::new(x + SECRET_HALF, y + SECRET_HALF, floor + EXIT_HEIGHT)))?;
         self.place_brush(mission::SECRET, trigger, &[])?;
         let reward = self.request.roster.reward();
         if !self.request.classes.has(reward.classname) {
             return Ok(());
         }
-        self.place_seen(reward.classname, reward.origin_at([x, y, z]), reward.pairs)?;
+        self.place_seen(reward.classname, reward.origin_at(DVec3::new(x, y, z)), reward.pairs)?;
         Ok(())
     }
 
@@ -819,7 +815,7 @@ impl Assembly<'_> {
             let count = f64::from(u32::try_from(built.lights.len()).unwrap_or(u32::MAX));
             let crowd = (FEW_LIGHTS / count).sqrt().min(1.0);
             for (index, (at, brightness)) in built.lights.iter().copied().enumerate() {
-                let reach = at[2] - room_plan.floor + FLOOR_GLOW;
+                let reach = at.z() - room_plan.floor + FLOOR_GLOW;
                 let light = (at, (brightness * mood * crowd).max(reach).round());
                 if flickers && index == 0 {
                     self.flickering(light)?;
@@ -834,11 +830,11 @@ impl Assembly<'_> {
                     continue;
                 }
                 let along = FILL_INSET / reach;
-                let at = [
+                let at = DVec3::new(
                     x + (mx - x) * along,
                     y + (my - y) * along,
                     room_plan.floor + FILL_LIFT,
-                ];
+                );
                 self.light((at, FILL_LIGHT))?;
             }
             let entry = plan.entry(place);
@@ -866,15 +862,17 @@ impl Assembly<'_> {
             let pad = match room_plan.role {
                 Role::Shortcut => {
                     let doors = plan.door_points(place);
-                    let clear = |[x, y, _]: Point| {
+                    let clear = |point: DVec3| {
+                        let [x, y, _] = point.get();
                         doors
                             .iter()
                             .map(|[dx, dy]| (x - dx).hypot(y - dy))
                             .fold(f64::INFINITY, f64::min)
                     };
-                    let [sx, sy, _] = stand;
+                    let [sx, sy, _] = stand.get();
                     let off_stand = |&i: &usize| {
-                        built.spots.get(i).is_some_and(|&[x, y, _]| {
+                        built.spots.get(i).is_some_and(|point| {
+                            let [x, y, _] = point.get();
                             (x - sx).abs() > PAD_CLEAR || (y - sy).abs() > PAD_CLEAR
                         })
                     };
@@ -902,10 +900,10 @@ impl Assembly<'_> {
             // level, so one that waits for a room with a free place never goes to either.
             let hands_out = place != exit && room_plan.role != Role::Secret;
             let keep_out = self.keep_out();
-            let clear = |space: &mass::Bounds| {
+            let clear = |space: &DBounds| {
                 self.mass.clear(space)
                     && built.clear(space)
-                    && keep_out.iter().all(|kept| !kept.overlaps(space))
+                    && keep_out.iter().all(|kept| !kept.overlaps(*space))
             };
             let floor = populate::Floor {
                 spots: &built.spots,
@@ -1059,28 +1057,20 @@ impl Assembly<'_> {
 
     /// The exit at `stand`: a trigger back to the level's own start, between four posts
     /// under a light, on a slipgate when the game has one.
-    fn exit(&mut self, [x, y, z]: Point) -> Result<(), GenError> {
+    fn exit(&mut self, point: DVec3) -> Result<(), GenError> {
+        let [x, y, z] = point.get();
         let floor = z - rooms::STAND;
         if let Some(gate) = &self.paints.gate {
-            self.solids.push(Coat::all(gate).boxed(mass::Bounds {
-                min: [x - GATE_HALF, y - GATE_HALF, floor],
-                max: [x + GATE_HALF, y + GATE_HALF, floor + GATE_DEPTH],
-            })?);
+            self.solids.push(Coat::all(gate).boxed(DBounds::new(DVec3::new(x - GATE_HALF, y - GATE_HALF, floor), DVec3::new(x + GATE_HALF, y + GATE_HALF, floor + GATE_DEPTH)))?);
         }
         let trim = Coat::all(&self.paints.trim);
         for (px, py) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
             let (cx, cy) = (x + px * POST_AT, y + py * POST_AT);
-            self.solids.push(trim.boxed(mass::Bounds {
-                min: [cx - POST_HALF, cy - POST_HALF, floor],
-                max: [cx + POST_HALF, cy + POST_HALF, floor + POST_HEIGHT],
-            })?);
+            self.solids.push(trim.boxed(DBounds::new(DVec3::new(cx - POST_HALF, cy - POST_HALF, floor), DVec3::new(cx + POST_HALF, cy + POST_HALF, floor + POST_HEIGHT)))?);
         }
-        let trigger = Coat::all(self.paints.trigger()).boxed(mass::Bounds {
-            min: [x - EXIT_HALF, y - EXIT_HALF, floor],
-            max: [x + EXIT_HALF, y + EXIT_HALF, floor + EXIT_HEIGHT],
-        })?;
+        let trigger = Coat::all(self.paints.trigger()).boxed(DBounds::new(DVec3::new(x - EXIT_HALF, y - EXIT_HALF, floor), DVec3::new(x + EXIT_HALF, y + EXIT_HALF, floor + EXIT_HEIGHT)))?;
         self.place_brush(CHANGE_LEVEL, trigger, &[("map", self.request.name)])?;
-        self.light(([x, y, floor + EXIT_LIGHT_LIFT], EXIT_LIGHT))?;
+        self.light((DVec3::new(x, y, floor + EXIT_LIGHT_LIFT), EXIT_LIGHT))?;
         Ok(())
     }
 }

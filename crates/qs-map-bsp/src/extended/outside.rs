@@ -9,6 +9,7 @@
 //! entity reaches made solid, the leak when one does, and the brush sides seen from the leaves
 //! left.
 
+use qs_units::DVec3;
 use std::collections::{HashSet, VecDeque};
 
 use qs_map::Entity;
@@ -19,7 +20,7 @@ use super::game::Contents;
 use super::map::{EntityNum, Texinfos};
 use super::portals::{PortalId, SideMarker};
 use super::tree::{NodeId, Tree};
-use super::vec::{AXES, Planes, Vec3};
+use super::vec::Planes;
 
 /// `QBSP_EQUAL_EPSILON` as the `float` `MarkOccupiedLeafs` compares an origin with.
 const ORIGIN_EPSILON: f32 = 0.0001;
@@ -57,19 +58,19 @@ enum Passage {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Occupant {
     pub(crate) entity: EntityNum,
-    pub(crate) origin: Vec3,
+    pub(crate) origin: DVec3,
 }
 
 impl Occupant {
     /// The entities after the world that may occupy a leaf, `MarkOccupiedLeafs`'s skips
     /// (QBSP-15.35): not at the origin within `QBSP_EQUAL_EPSILON` and with no nonzero `_nofill`
     /// or `_lightgrid_hint`.
-    pub(crate) fn of<'a>(entities: impl Iterator<Item = (Vec3, &'a Entity)>) -> Vec<Self> {
+    pub(crate) fn of<'a>(entities: impl Iterator<Item = (DVec3, &'a Entity)>) -> Vec<Self> {
         entities
             .enumerate()
             .skip(1)
             .filter(|(_, (origin, source))| {
-                let at_origin = origin.iter().all(|c| c.abs() <= f64::from(ORIGIN_EPSILON));
+                let at_origin = origin.get().iter().all(|c| c.abs() <= f64::from(ORIGIN_EPSILON));
                 let nofill = NOFILL_KEYS
                     .iter()
                     .any(|key| source.value(key).is_some_and(|v| c_atoi(v) != 0));
@@ -91,7 +92,7 @@ pub(crate) enum Fill {
     /// An entity reaches the void: nothing is filled. The portals from the entity to the void.
     Leak {
         entity: EntityNum,
-        origin: Vec3,
+        origin: DVec3,
         line: Vec<PortalId>,
     },
     /// The unreached leaves are solid.
@@ -129,7 +130,7 @@ impl Tree {
 
     /// The leaf `point` is in, `PointInLeaf` (QBSP-15.35): exactly on a node's plane, the front
     /// leaf when it seals as `prefer` wants, else the back.
-    pub(crate) fn point_in_leaf(&self, planes: &Planes, point: Vec3, prefer: Prefer) -> NodeId {
+    pub(crate) fn point_in_leaf(&self, planes: &Planes, point: DVec3, prefer: Prefer) -> NodeId {
         self.point_in_leaf_below(Self::HEAD, planes, point, prefer)
     }
 
@@ -137,7 +138,7 @@ impl Tree {
         &self,
         id: NodeId,
         planes: &Planes,
-        point: Vec3,
+        point: DVec3,
         prefer: Prefer,
     ) -> NodeId {
         let Some((planenum, [front, back], _)) = self.split_of(id) else {
@@ -315,7 +316,7 @@ impl Tree {
 
     /// The leak file's points, `WriteLeakLine` with `-leakdist 0` (QBSP-15.36): from the
     /// occupant's origin to each portal's centre in turn, each segment's two ends.
-    pub(crate) fn leak_points(&self, origin: Vec3, line: &[PortalId]) -> Vec<Vec3> {
+    pub(crate) fn leak_points(&self, origin: DVec3, line: &[PortalId]) -> Vec<DVec3> {
         let mut out = Vec::with_capacity(line.len().saturating_mul(2));
         let mut previous = origin;
         for &id in line {
@@ -413,7 +414,7 @@ impl Filler<'_> {
             occupants
                 .iter()
                 .find(|o| o.entity == entity)
-                .map_or([0.0; AXES], |o| o.origin)
+                .map_or(DVec3::ZERO, |o| o.origin)
         };
         let leak = match fill {
             FillType::Inside => {

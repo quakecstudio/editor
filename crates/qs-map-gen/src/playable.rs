@@ -1080,12 +1080,8 @@ impl Read<'_> {
             .is_some_and(|value| value != 0.0)
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the game holds positions in single precision"
-    )]
     fn origin(&self) -> Vec3 {
-        Vec3::from(self.entity.origin().map(|at| at as f32))
+        self.entity.origin().to_f32()
     }
 }
 

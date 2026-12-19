@@ -109,6 +109,13 @@ impl<V: Corner> Bounds<V> {
         Self::new(a.lesser(b), a.greater(b))
     }
 
+    /// The smallest box that holds every one of `points`; `None` with no point.
+    #[must_use]
+    pub fn around(points: &[V]) -> Option<Self> {
+        let (&first, rest) = points.split_first()?;
+        Some(rest.iter().fold(Self::at(first), |around, &point| around.with(point)))
+    }
+
     /// The least corner.
     #[must_use]
     pub const fn mins(self) -> V {

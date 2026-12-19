@@ -32,8 +32,8 @@ fn overlapping_brushes_are_chopped() {
     ]);
     assert_eq!(out.len(), 2);
     assert!((volume - 48.0 * 32.0 * 32.0).abs() < 1e-6);
-    assert_eq!(out[0].bounds.maxs[0], 16.0, "the earlier brush was bitten");
-    assert_eq!(out[1].bounds.mins[0], 16.0);
+    assert_eq!(out[0].bounds.maxs().x(), 16.0, "the earlier brush was bitten");
+    assert_eq!(out[1].bounds.mins().x(), 16.0);
 
     let (out, volume) = chopped(vec![
         cube([8, 8, 8], [16, 16, 16]),
@@ -56,8 +56,8 @@ fn overlapping_brushes_are_chopped() {
 fn what_may_bite() {
     let water = BrushSpec::cube([16, 0, 0], [48, 32, 32], "*water");
     let (out, _) = chopped(vec![cube([0, 0, 0], [32, 32, 32]), water]);
-    assert_eq!(out[0].bounds.maxs[0], 32.0);
-    assert_eq!(out[1].bounds.mins[0], 16.0);
+    assert_eq!(out[0].bounds.maxs().x(), 32.0);
+    assert_eq!(out[1].bounds.mins().x(), 16.0);
 
     let cross = vec![
         cube([0, 12, 0], [32, 20, 32]),

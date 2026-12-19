@@ -22,6 +22,15 @@ pub(crate) const NORMAL_EPSILON: f64 = 0.000_001;
 /// `DIST_EPSILON`: how far two planes' distances may differ and be one plane (`mathlib.hh`).
 pub(crate) const DIST_EPSILON: f64 = 0.0001;
 
+/// For each axis, the next two, `(a + 1) % 3` and `(a + 2) % 3`.
+pub(crate) const fn next_two(axis: Axis) -> (Axis, Axis) {
+    match axis {
+        Axis::X => (Axis::Y, Axis::Z),
+        Axis::Y => (Axis::Z, Axis::X),
+        Axis::Z => (Axis::X, Axis::Y),
+    }
+}
+
 /// How near a plane a point is on it in the brush checks, qbsp's `-epsilon` option's default.
 pub(crate) const POINT_EPSILON: f64 = 0.0001;
 

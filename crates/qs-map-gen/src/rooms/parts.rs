@@ -8,6 +8,7 @@
 //! Which parts a room may take is its shape's; which it takes is the theme's and the seed's;
 //! and no room takes more brushes than [`ROOM_BUDGET`].
 
+use qs_units::{DBounds, DVec3};
 use qs_map::BrushError;
 
 use qs_map::shapes::CurveSides;
@@ -17,7 +18,7 @@ use super::ways::ARCH_THICK;
 use super::{Block, Built, Room, SPOT_INSET};
 use crate::RoomShape;
 use crate::layout::{HALF_CELL, Heading, Side, WallDoor};
-use crate::mass::{Bounds, Coat, Mass};
+use crate::mass::{Coat, Mass};
 use crate::passage::{HALF_WIDTH as PASSAGE_HALF_WIDTH, HEIGHT as PASSAGE_HEIGHT};
 use crate::theme::{LAMP_SIZE, Paints};
 
@@ -222,7 +223,7 @@ impl Room<'_> {
 
     /// The box `out` beyond the room's middle toward `side` and `across` along its wall,
     /// between the heights `z`, as from the room's middle.
-    fn wall_box(&self, side: Side, out: [f64; 2], across: [f64; 2], z: [f64; 2]) -> Bounds {
+    fn wall_box(&self, side: Side, out: [f64; 2], across: [f64; 2], z: [f64; 2]) -> DBounds {
         let [fx, fy] = side.facing();
         let [o0, o1] = out;
         let [a0, a1] = across;
@@ -327,13 +328,13 @@ impl Room<'_> {
         }
         if self.takes(RoomPart::Columns) {
             let (corners, _) = self.around(COLUMN_INSET);
-            let [px, py, _] = self.stand();
+            let [px, py, _] = self.stand().get();
             for [x, y] in corners {
                 if !room_left(built) {
                     break;
                 }
                 // Not where the player, the key or the exit stands.
-                let [cx, cy, _] = self.at([x, y], floor);
+                let [cx, cy, _] = self.at([x, y], floor).get();
                 if (px - cx).abs() <= COLUMN_CLEAR && (py - cy).abs() <= COLUMN_CLEAR {
                     continue;
                 }
@@ -347,7 +348,8 @@ impl Room<'_> {
                     [floor, top],
                     &paints.support,
                 )?);
-                built.spots.retain(|&[sx, sy, _]| {
+                built.spots.retain(|point| {
+                    let [sx, sy, _] = point.get();
                     (sx - cx).abs() > COLUMN_CLEAR || (sy - cy).abs() > COLUMN_CLEAR
                 });
             }
@@ -365,17 +367,14 @@ impl Room<'_> {
             }
         }
         if self.takes(RoomPart::Fixtures) {
-            for &[x, y, z] in &built.lamps.clone() {
+            for [x, y, z] in built.lamps.clone().iter().map(|at| at.get()) {
                 if !room_left(built) {
                     break;
                 }
                 let half = LAMP_SIZE / 2.0;
-                let panel = Bounds {
-                    min: [x - half, y - half, z - PANEL_THICK],
-                    max: [x + half, y + half, z],
-                };
+                let panel = DBounds::new(DVec3::new(x - half, y - half, z - PANEL_THICK), DVec3::new(x + half, y + half, z));
                 // Its face looks down: x is its texture's s, and -y its t.
-                let surface = paints.fixture.on([panel.min[0], panel.min[1]]);
+                let surface = paints.fixture.on([panel.mins().x(), panel.mins().y()]);
                 built.solids.push(Coat::all(&surface).boxed(panel)?);
             }
         }

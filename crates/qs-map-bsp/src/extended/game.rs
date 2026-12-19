@@ -11,8 +11,7 @@
 //! (QBSP-15.9 to QBSP-15.13). The contents are a superset for every game ericw-tools compiles;
 //! a [`Game`] maps them to its own. Quake and Hexen II are Quake-like games here,
 //! `gamedef_q1_like_t`: their contents are the same, and only their hulls differ (H2-31.2).
-
-use super::vec::{Bounds, Vec3};
+use qs_units::{DBounds, DVec3};
 use super::winding::Side;
 use crate::Hexen2Hulls;
 
@@ -438,42 +437,42 @@ pub(crate) enum Game {
 }
 
 /// A hull of the size `mins` to `maxs`.
-const fn hull(mins: Vec3, maxs: Vec3) -> Bounds {
-    Bounds { mins, maxs }
+const fn hull(mins: DVec3, maxs: DVec3) -> DBounds {
+    DBounds::new(mins, maxs)
 }
 
 /// The point hull, hull 0, which grows no brush.
-const POINT_HULL: Bounds = hull([0.0; 3], [0.0; 3]);
+const POINT_HULL: DBounds = hull(DVec3::splat(0.0), DVec3::splat(0.0));
 
 /// Quake's clipping hulls, `get_hull_sizes`: the point, the player and the shambler.
-const QUAKE_HULLS: [Bounds; 3] = [
+const QUAKE_HULLS: [DBounds; 3] = [
     POINT_HULL,
-    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
-    hull([-32.0, -32.0, -64.0], [32.0, 32.0, 24.0]),
+    hull(DVec3::new(-16.0, -16.0, -32.0), DVec3::new(16.0, 16.0, 24.0)),
+    hull(DVec3::new(-32.0, -32.0, -64.0), DVec3::new(32.0, 32.0, 24.0)),
 ];
 
 /// Hexen II's clipping hulls, `gamedef_h2_t::get_hull_sizes`: the point, the player, the
 /// scorpion, the crouching player, the hydra and the golem, the mission pack's sizes of the
 /// last two (H2-31.2).
-const HEXEN2_HULLS: [Bounds; 6] = [
+const HEXEN2_HULLS: [DBounds; 6] = [
     POINT_HULL,
-    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
-    hull([-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]),
-    hull([-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]),
-    hull([-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]),
-    hull([-28.0, -28.0, -40.0], [28.0, 28.0, 40.0]),
+    hull(DVec3::new(-16.0, -16.0, -32.0), DVec3::new(16.0, 16.0, 24.0)),
+    hull(DVec3::new(-24.0, -24.0, -20.0), DVec3::new(24.0, 24.0, 20.0)),
+    hull(DVec3::new(-16.0, -16.0, -16.0), DVec3::new(16.0, 16.0, 12.0)),
+    hull(DVec3::new(-8.0, -8.0, -8.0), DVec3::new(8.0, 8.0, 8.0)),
+    hull(DVec3::new(-28.0, -28.0, -40.0), DVec3::new(28.0, 28.0, 40.0)),
 ];
 
 /// Hexen II's clipping hulls with the original game's hydra and golem, uHexen2's
 /// `hull_size_h2`, which `-oldhullsize` chooses; ericw-tools keeps its hydra as a comment,
 /// "`{{-40, -40, -42}, {40, 40, 42}} = original game`" (H2-31.2).
-const HEXEN2_ORIGINAL_HULLS: [Bounds; 6] = [
+const HEXEN2_ORIGINAL_HULLS: [DBounds; 6] = [
     POINT_HULL,
-    hull([-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]),
-    hull([-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]),
-    hull([-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]),
-    hull([-40.0, -40.0, -42.0], [40.0, 40.0, 42.0]),
-    hull([-48.0, -48.0, -50.0], [48.0, 48.0, 50.0]),
+    hull(DVec3::new(-16.0, -16.0, -32.0), DVec3::new(16.0, 16.0, 24.0)),
+    hull(DVec3::new(-24.0, -24.0, -20.0), DVec3::new(24.0, 24.0, 20.0)),
+    hull(DVec3::new(-16.0, -16.0, -16.0), DVec3::new(16.0, 16.0, 12.0)),
+    hull(DVec3::new(-40.0, -40.0, -42.0), DVec3::new(40.0, 40.0, 42.0)),
+    hull(DVec3::new(-48.0, -48.0, -50.0), DVec3::new(48.0, 48.0, 50.0)),
 ];
 
 impl Game {
@@ -525,7 +524,7 @@ impl Game {
     }
 
     /// The clipping hulls' sizes, hull 0 first, `get_hull_sizes`.
-    pub(crate) const fn hull_sizes(self) -> &'static [Bounds] {
+    pub(crate) const fn hull_sizes(self) -> &'static [DBounds] {
         match self {
             Self::Quake => &QUAKE_HULLS,
             Self::Hexen2(Hexen2Hulls::MissionPack) => &HEXEN2_HULLS,
@@ -534,7 +533,7 @@ impl Game {
     }
 
     /// The box hull `hull`'s brushes are grown by, `get_hull_sizes()[hullnum]`.
-    pub(crate) fn hull_size(self, hull: crate::Hull) -> Bounds {
+    pub(crate) fn hull_size(self, hull: crate::Hull) -> DBounds {
         self.hull_sizes()
             .get(hull.number())
             .copied()

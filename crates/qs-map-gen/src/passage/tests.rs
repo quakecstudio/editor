@@ -72,7 +72,7 @@ fn built(passage: &Passage) -> (Vec<Brush>, Passed) {
 /// Whether a face's normal is level, upright along an axis or at half a right angle, or at
 /// half a right angle from upright: scaled to its largest part, each part is 0 or 1 either
 /// way, and at most two are not 0.
-fn allowed(normal: [f64; 3]) -> bool {
+fn allowed(normal: DVec3) -> bool {
     let largest = normal
         .iter()
         .fold(0.0_f64, |most, part| most.max(part.abs()));

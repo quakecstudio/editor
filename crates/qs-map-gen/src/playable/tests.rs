@@ -46,7 +46,7 @@ fn rock() -> Surface {
 }
 
 fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
-    Brush::cuboid(min, max, &rock()).unwrap()
+    Brush::cuboid(DBounds::new(min, max), &rock()).unwrap()
 }
 
 /// An entity of `classname` with `pairs` and `brushes`.
@@ -1417,8 +1417,7 @@ fn slimed(north: f64) -> Ground<'static> {
         cuboid([32.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
         cuboid([-32.0, -WIDE, bottom], [32.0, north, -8.0]),
         Brush::cuboid(
-            [-32.0, -WIDE, -8.0],
-            [32.0, north, 0.0],
+            DBounds::new(DVec3::new(-32.0, -WIDE, -8.0), DVec3::new(32.0, north, 0.0)),
             &Surface {
                 texture: b"*slime".to_vec(),
                 ..rock()
@@ -1446,8 +1445,7 @@ fn slimed(north: f64) -> Ground<'static> {
 #[test]
 fn a_swimmer_climbs_out_beside_a_bridge_not_under_it() {
     let water = Brush::cuboid(
-        [-128.0, -WIDE, -96.0],
-        [128.0, WIDE, -24.0],
+        DBounds::new(DVec3::new(-128.0, -WIDE, -96.0), DVec3::new(128.0, WIDE, -24.0)),
         &Surface {
             texture: b"*water1".to_vec(),
             ..rock()
@@ -1518,8 +1516,7 @@ fn a_route_goes_round_slime_it_can() {
 /// tunnel under the wall.
 fn flooded_tunnel(lintel: f64) -> Room {
     let water = Brush::cuboid(
-        [-128.0, -WIDE, -192.0],
-        [128.0, WIDE, -8.0],
+        DBounds::new(DVec3::new(-128.0, -WIDE, -192.0), DVec3::new(128.0, WIDE, -8.0)),
         &Surface {
             texture: b"*water1".to_vec(),
             ..rock()

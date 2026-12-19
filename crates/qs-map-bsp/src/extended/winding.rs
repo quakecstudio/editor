@@ -10,7 +10,8 @@
 //! Convex polygons in double precision, ericw-tools' `winding_t`
 //! (`winding_base_t<winding_storage_heap_t<double>>`, QBSP-15.5 to QBSP-15.8).
 
-use super::vec::{AXES, Bounds, Plane, Vec3, add, cross, dot, length, normalize, scale, sub};
+use qs_units::{Axis, DBounds, DVec3};
+use super::vec::{Plane, NO_BOUNDS};
 
 /// `DEFAULT_ON_EPSILON`: how near a plane a point is on it (`mathlib.hh`).
 pub(crate) const ON_EPSILON: f64 = 0.1;
@@ -47,34 +48,31 @@ pub(crate) enum KeepOn {
 }
 
 /// The faces of a box.
-const BOX_FACES: usize = 6;
+pub(crate) const BOX_FACES: usize = 6;
 
 /// A convex polygon, its points in order.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Winding(Vec<Vec3>);
+pub(crate) struct Winding(Vec<DVec3>);
 
 impl Winding {
     /// The six faces of the box from `mins` to `maxs`, as ericw-tools draws one in a debug
     /// portal file (`aabb_windings`, LIGHT-21.4): each a square on one of the box's planes,
     /// `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, reaching one past the furthest coordinate from
     /// 0, cut by the other five in that order, each cut keeping what is behind the plane.
-    pub(crate) fn box_faces(mins: Vec3, maxs: Vec3) -> [Self; BOX_FACES] {
+    pub(crate) fn box_faces(mins: DVec3, maxs: DVec3) -> [Self; BOX_FACES] {
         let mut extent = 0.0_f64;
-        for (low, high) in mins.iter().zip(&maxs) {
+        for (low, high) in mins.get().iter().zip(maxs.get()) {
             extent = extent.max(high.abs()).max(low.abs());
         }
         extent += 1.0;
         let mut planes = Vec::with_capacity(BOX_FACES);
-        for axis in 0..AXES {
-            let mut normal = [0.0; AXES];
-            if let Some(slot) = normal.get_mut(axis) {
-                *slot = 1.0;
-            }
-            let high = maxs.get(axis).copied().unwrap_or_default();
-            let low = mins.get(axis).copied().unwrap_or_default();
+        for axis in Axis::ALL {
+            let normal = DVec3::along(axis, 1.0);
+            let high = maxs[axis];
+            let low = mins[axis];
             planes.push(Plane { normal, dist: high });
             planes.push(Plane {
-                normal: scale(normal, -1.0),
+                normal: (normal * -1.0),
                 dist: -low,
             });
         }
@@ -98,12 +96,12 @@ impl Winding {
     }
 
     /// The winding of `points`.
-    pub(crate) const fn new(points: Vec<Vec3>) -> Self {
+    pub(crate) const fn new(points: Vec<DVec3>) -> Self {
         Self(points)
     }
 
     /// Its points.
-    pub(crate) fn points(&self) -> &[Vec3] {
+    pub(crate) fn points(&self) -> &[DVec3] {
         &self.0
     }
 
@@ -124,13 +122,13 @@ impl Winding {
     }
 
     /// [`Self::area`] of the polygon of `points`.
-    pub(crate) fn area_of(points: &[Vec3]) -> f64 {
+    pub(crate) fn area_of(points: &[DVec3]) -> f64 {
         let Some((&first, rest)) = points.split_first() else {
             return 0.0;
         };
         rest.windows(2)
             .filter_map(|pair| match pair {
-                [a, b] => Some(HALF * length(cross(sub(*a, first), sub(*b, first)))),
+                [a, b] => Some(HALF * (*a - first).cross(*b - first).length()),
                 _ => None,
             })
             .sum()
@@ -149,7 +147,7 @@ impl Winding {
                 let at = |k: usize| self.0.get(k.checked_rem(n)?).copied();
                 at(i)
                     .zip(at(i.saturating_add(1)))
-                    .is_some_and(|(a, b)| length(sub(b, a)) > size)
+                    .is_some_and(|(a, b)| (b - a).length() > size)
             })
             .take(TINY_EDGES)
             .count();
@@ -157,21 +155,21 @@ impl Winding {
     }
 
     /// The mean of its points, `center`.
-    pub(crate) fn center(&self) -> Vec3 {
-        let sum = self.0.iter().fold([0.0; AXES], |acc, &p| add(acc, p));
+    pub(crate) fn center(&self) -> DVec3 {
+        let sum = self.0.iter().fold(DVec3::ZERO, |acc, &p| acc + p);
         #[expect(
             clippy::cast_precision_loss,
             reason = "a winding's point count is far below 2^52"
         )]
         let count = self.0.len() as f64;
-        scale(sum, 1.0 / count)
+        sum * (1.0 / count)
     }
 
     /// The box around its points, `bounds`.
-    pub(crate) fn bounds(&self) -> Bounds {
-        let mut bounds = Bounds::default();
+    pub(crate) fn bounds(&self) -> DBounds {
+        let mut bounds = NO_BOUNDS;
         for &p in &self.0 {
-            bounds.add(p);
+            bounds = bounds.with(p);
         }
         bounds
     }
@@ -179,10 +177,10 @@ impl Winding {
     /// The plane of its first three points, `plane`: the normal of `(p0 - p1) x (p2 - p1)`.
     pub(crate) fn plane(&self) -> Option<Plane> {
         let [p0, p1, p2] = [self.0.first()?, self.0.get(1)?, self.0.get(2)?].map(|p| *p);
-        let normal = normalize(cross(sub(p0, p1), sub(p2, p1)));
+        let normal = (p0 - p1).cross(p2 - p1).normalize().0;
         Some(Plane {
             normal,
-            dist: dot(p0, normal),
+            dist: p0.dot(normal),
         })
     }
 
@@ -194,26 +192,26 @@ impl Winding {
     pub(crate) fn from_plane(plane: Plane, extent: f64) -> Option<Self> {
         let mut max = f64::MIN;
         let mut axis = None;
-        for (i, c) in plane.normal.iter().enumerate() {
+        for (i, c) in plane.normal.get().iter().enumerate() {
             if c.abs() > max {
                 max = c.abs();
                 axis = Some(i);
             }
         }
         let mut up = match axis? {
-            0 | 1 => [0.0, 0.0, 1.0],
-            _ => [1.0, 0.0, 0.0],
+            0 | 1 => DVec3::new(0.0, 0.0, 1.0),
+            _ => DVec3::new(1.0, 0.0, 0.0),
         };
-        let v = dot(up, plane.normal);
-        up = normalize(add(up, scale(plane.normal, -v)));
-        let org = scale(plane.normal, plane.dist);
-        let right = scale(cross(up, plane.normal), extent);
-        let up = scale(up, extent);
+        let v = up.dot(plane.normal);
+        up = (up + (plane.normal * (-v))).normalize().0;
+        let org = plane.normal * plane.dist;
+        let right = up.cross(plane.normal) * extent;
+        let up = up * extent;
         Some(Self(vec![
-            add(sub(org, right), up),
-            add(add(org, right), up),
-            sub(add(org, right), up),
-            sub(sub(org, right), up),
+            (org - right) + up,
+            (org + right) + up,
+            (org + right) - up,
+            (org - right) - up,
         ]))
     }
 
@@ -250,7 +248,7 @@ impl Winding {
     /// The points of its parts in front of and behind `plane`, into those of `parts` given, as
     /// `clip` cuts it (QBSP-15.8): each point's side within `on_epsilon`, the first point's
     /// after the last.
-    fn cut_into(&self, plane: Plane, on_epsilon: f64, parts: [Option<&mut Vec<Vec3>>; 2]) {
+    fn cut_into(&self, plane: Plane, on_epsilon: f64, parts: [Option<&mut Vec<DVec3>>; 2]) {
         let [mut front, mut back] = parts;
         let n = self.0.len();
         let Some(&first) = self.0.first() else {
@@ -288,14 +286,15 @@ impl Winding {
                 continue;
             }
             let t = d1 / (d1 - d2);
-            let mut mid = [0.0; AXES];
-            for (((m, &a), &b), &c) in mid.iter_mut().zip(&p1).zip(&p2).zip(&plane.normal) {
+            let mut mid = DVec3::ZERO;
+            for axis in Axis::ALL {
+                let (a, b, c) = (p1[axis], p2[axis], plane.normal[axis]);
                 #[expect(
                     clippy::float_cmp,
                     reason = "spec QBSP-15.8: an axial normal's component is exactly 1 or -1"
                 )]
                 let (pos, neg) = (c == 1.0, c == -1.0);
-                *m = if pos {
+                mid[axis] = if pos {
                     plane.dist
                 } else if neg {
                     -plane.dist
@@ -341,8 +340,8 @@ impl Winding {
         plane: Plane,
         on_epsilon: f64,
         keep_on: KeepOn,
-        scratch: &'a mut [Vec<Vec3>; 2],
-    ) -> [Option<&'a [Vec3]>; 2] {
+        scratch: &'a mut [Vec<DVec3>; 2],
+    ) -> [Option<&'a [DVec3]>; 2] {
         match self.lie(plane, on_epsilon, keep_on) {
             Lie::Whole(Side::Back) => [None, Some(&self.0)],
             Lie::Whole(_) => [Some(&self.0), None],
