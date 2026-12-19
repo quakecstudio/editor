@@ -795,43 +795,53 @@ fn a_plat_at_its_bottom_is_stepped_onto_and_ridden() {
     assert_eq!(shaft_plat("296"), ExitReach::Reached);
 }
 
-// spec BOT-2.7, BOT-2.13, BSP-15.4: a plat's bounds as loaded are its brushes' own, so a place at
-// the edge of its top landing has its box half over the plat; the landing's floor bears the player
-// there, so the place is beside the plat and not on it, and a player drops from there onto the plat
-// at its bottom (L-246)
-#[test]
-fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
-    /// The plat's ends along x and its half width.
-    const WEST: f64 = -64.0;
+/// The west end of [`lift_beside_landing`]'s plat.
+const LIFT_WEST: f64 = -64.0;
+
+/// The room with a landing at height 0 west of x -64 and a plat from there to x 160, 112 wide, whose
+/// top is at `top` and which goes down 128, with the room's floor at -128 round and past it.
+fn lift_beside_landing(top: f64) -> Vec<u8> {
     const EAST: f64 = 160.0;
     const SIDE: f64 = 56.0;
     let bottom = -HIGH;
     let floor = vec![
-        cuboid([-LONG, -WIDE, bottom], [WEST, WIDE, 0.0]),
+        cuboid([-LONG, -WIDE, bottom], [LIFT_WEST, WIDE, 0.0]),
         cuboid([EAST, -WIDE, bottom], [LONG, WIDE, -128.0]),
-        cuboid([WEST, -WIDE, bottom], [EAST, -SIDE, -128.0]),
-        cuboid([WEST, SIDE, bottom], [EAST, WIDE, -128.0]),
-        cuboid([WEST, -SIDE, bottom], [EAST, SIDE, -144.0]),
+        cuboid([LIFT_WEST, -WIDE, bottom], [EAST, -SIDE, -128.0]),
+        cuboid([LIFT_WEST, SIDE, bottom], [EAST, WIDE, -128.0]),
+        cuboid([LIFT_WEST, -SIDE, bottom], [EAST, SIDE, top - 144.0]),
     ];
     let plat = entity(
         "func_plat",
         &[("height", "128")],
-        vec![cuboid([WEST, -SIDE, -16.0], [EAST, SIDE, 0.0])],
+        vec![cuboid([LIFT_WEST, -SIDE, top - 16.0], [EAST, SIDE, top])],
     );
-    let map = Room {
+    Room {
         floor,
         entities: vec![plat],
         ..Room::default()
     }
-    .map();
-    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
-    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
-    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    .map()
+}
+
+// spec BOT-2.7, BOT-2.13, BSP-15.4: a plat's bounds as loaded are its brushes' own, so a place at
+// the edge of its top landing has its box half over the plat; the landing's floor bears the player
+// there, so the place is beside the plat and not on it, and a player drops from there onto the plat
+// at its bottom (L-246); a plat whose top is a unit lower than the landing reaches under the
+// landing's edge, and a player at its height there stands on the plat
+#[test]
+fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "test code: whole map units"
     )]
-    let (west, edge) = (WEST as f32, [WEST as f32, 0.0, 24.0]);
+    let west = LIFT_WEST as f32;
+    let edge = [west, 0.0, 24.0];
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&lift_beside_landing(0.0), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     assert!(ground.riding(edge).is_none());
     let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
     let from = graph.nearest(edge).unwrap();
@@ -841,6 +851,12 @@ fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
         .filter_map(|to| graph.point(to))
         .any(|to| to[0] > west && (to[2] - (-104.0)).abs() < FINE);
     assert!(dropped, "{edge:?}");
+    let lower = qs_map_bsp::Compiler::default()
+        .compile(&lift_beside_landing(-1.0), None)
+        .unwrap();
+    let bsp = Bsp::read(&lower.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert!(ground.riding([west, 0.0, 23.0]).is_some());
 }
 
 /// The room with stairs of ten steps of 8 from x -320, each 32 deep, under a ceiling 80 above

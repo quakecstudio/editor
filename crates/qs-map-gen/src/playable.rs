@@ -2723,11 +2723,15 @@ impl<'a> Ground<'a> {
 
     /// Whether the world, or a wall that never moves, is under a player standing at `at`, so
     /// nothing that moves alone bears the player there (BOT-2.7): at a lift's edge, a player whose
-    /// box is partly over the landing beside it stands on the landing.
+    /// box is partly over the landing beside it stands on the landing. A floor the box is already
+    /// in bears nothing: a lift's top a little lower than the landing beside it reaches under the
+    /// landing's edge, and a player there stands on the lift.
     fn floor_bears(&self, at: [f32; 3]) -> bool {
         let under = [at[0], at[1], at[2] - FINE];
-        let solid = |model: &usize| self.solid_in(PLAYER_HULL, *model, under);
-        solid(&0) || self.walls.iter().any(solid)
+        let bears = |model: &usize| {
+            !self.solid_in(PLAYER_HULL, *model, at) && self.solid_in(PLAYER_HULL, *model, under)
+        };
+        bears(&0) || self.walls.iter().any(bears)
     }
 
     /// The places a player at `at` holding `held` moves to in one move.
