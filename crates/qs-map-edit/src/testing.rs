@@ -80,7 +80,7 @@ impl Preconditions for MapContext {
             Precondition::Project => self.project.root.is_some(),
             Precondition::Map => self.store.map().is_some(),
             Precondition::Game => self.game.is_some(),
-            Precondition::PausedGame => false,
+            Precondition::PausedGame | Precondition::ProjectGame => false,
         }
     }
 }

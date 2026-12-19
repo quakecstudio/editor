@@ -48,6 +48,8 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`game.add_bot`](#gameadd_bot) | Brings a bot into the running game, which needs room for another player: a coop or deathmatch game, as preview.play's game or preview.set_game starts one. Answers what the console printed. |
 | [`game.checkpoint`](#gamecheckpoint) | Keeps a copy of the running game under a name, to put back with game.restore. The copy has the world, the player's client and input, the bots and the buttons game.act holds, as they are between frames. Edits made while paused are not kept, and a restore drops them. A copy is kept until the game stops or its progs are reloaded; up to 32 at once. Answers the name, the map and the server's time. |
 | [`game.goto`](#gamegoto) | Walks the player to a point or an edict along the route the bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and waits on lifts, for at most the frames given. It pauses the game first. The walk stops at the first of these: the player died (death), the level's end showed (level_end), a level loaded (level_change), damage taken (damage), a foe the state has not listed coming into sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no route it runs no frame (no_route). The next walks' routes go round the door or wall a walk was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a checkpoint is restored. An edict is taken only once the state has listed it on the level, in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes pass the walk runs on past foes and through damage. Answers as game.act does: the frames run, the end, the server's time and the state digest, and with a route its length, the straight distance to the place and how far from it the walk ended. |
+| [`game.installed`](#gameinstalled) | Lists the games of the Quake and Hexen II installs chosen for Play and of every one the stores' folders hold on this machine, each with its install folder, its release and its game folders, which game.play_installed plays. |
+| [`game.play_installed`](#gameplay_installed) | Starts a game installed on this machine in the preview host, its base game or one of its game folders, with no project and nothing built or written into the install, stopping a game already running. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
 | [`game.state`](#gamestate) | Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
@@ -192,7 +194,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`preview.pick`](#previewpick) | Selects the edict under a point of the game's window. A point with no edict under it answers none and leaves the selection as it was. |
 | [`preview.play`](#previewplay) | Builds the open project and starts the preview host on its program, stopping a game already running. |
 | [`preview.poll`](#previewpoll) | Reads the running game's events: its state changes and console lines. |
-| [`preview.reload`](#previewreload) | Builds the open project and reloads its program in the running game, the map going on; nothing when no game runs. |
+| [`preview.reload`](#previewreload) | Builds the open project and reloads its program in the running game, the map going on. |
 | [`preview.restart`](#previewrestart) | Starts the running game's map again. |
 | [`preview.resume`](#previewresume) | Resumes the paused game. |
 | [`preview.select`](#previewselect) | Selects an edict of the running game and reads its fields for the Properties panel. |
@@ -2078,6 +2080,187 @@ Parameters:
     }
   },
   "title": "GameGotoParams",
+  "type": "object"
+}
+```
+
+## `game.installed`
+
+Lists the games of the Quake and Hexen II installs chosen for Play and of every one the stores' folders hold on this machine, each with its install folder, its release and its game folders, which game.play_installed plays.
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The command takes no parameters: pass the empty object {}.",
+  "title": "No parameters",
+  "type": "object"
+}
+```
+
+## `game.play_installed`
+
+Starts a game installed on this machine in the preview host, its base game or one of its game folders, with no project and nothing built or written into the install, stopping a game already running.
+
+Parameters:
+
+```json
+{
+  "$defs": {
+    "BotSkillParam": {
+      "description": "How well a bot plays (BOT-1.4).",
+      "oneOf": [
+        {
+          "const": "easy",
+          "description": "Skill 0.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "Skill 1.",
+          "type": "string"
+        },
+        {
+          "const": "hard",
+          "description": "Skill 2.",
+          "type": "string"
+        },
+        {
+          "const": "nightmare",
+          "description": "Skill 3.",
+          "type": "string"
+        }
+      ]
+    },
+    "GameMode": {
+      "description": "Which game a Play starts.",
+      "oneOf": [
+        {
+          "const": "single",
+          "description": "One player and no bots, as the game has always played.",
+          "type": "string"
+        },
+        {
+          "const": "coop",
+          "description": "Coop: `coop` 1, the players on the same side against the map's monsters.",
+          "type": "string"
+        },
+        {
+          "const": "deathmatch",
+          "description": "Deathmatch: `deathmatch` 1, every player against every other.",
+          "type": "string"
+        }
+      ]
+    },
+    "GameOptions": {
+      "additionalProperties": false,
+      "description": "What a Play plays: the game, the players on this machine, the bots and how well they play.\nThe default is single player with no bots.",
+      "properties": {
+        "bot_skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotSkillParam"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How well the bots play; the game's `skill` setting when absent."
+        },
+        "bots": {
+          "default": 0,
+          "description": "The bots brought in as the game starts, which play any mod through its own QuakeC\n(ADR-0031); none when absent. Players and bots are 16 at most.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/GameMode",
+          "default": "single",
+          "description": "Single player, coop or deathmatch; single player when absent."
+        },
+        "players": {
+          "default": 1,
+          "description": "The players on this machine, 1 to 4; each after the first plays in a window of its own.\nOne when absent.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Release": {
+      "description": "Which release of the game a file belongs to, and which of an install's games is played\n([`crate::Install::base`]).",
+      "oneOf": [
+        {
+          "const": "original",
+          "description": "The 1996 game, its 1997 mission packs, and the 2016 `dopa` episode.",
+          "type": "string"
+        },
+        {
+          "const": "rerelease",
+          "description": "The 2021 rerelease (FS-5).",
+          "type": "string"
+        },
+        {
+          "const": "hexen2",
+          "description": "Raven's Hexen II, its mission pack and HexenWorld (H2-9.3).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `game.play_installed`.",
+  "properties": {
+    "folder": {
+      "default": null,
+      "description": "The game folder to play, by name: a mission pack, an add-on or a mod. The base game\nalone when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "game": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GameOptions"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The game: single player, coop or deathmatch, the players on this machine and the bots;\nthe one `preview.set_game` chose when absent."
+    },
+    "install": {
+      "description": "The install's folder, as `game.installed` lists it.",
+      "type": "string"
+    },
+    "map": {
+      "default": null,
+      "description": "The map to start on, by its name as the game's `map` command takes it. The host's own\nfirst map when absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "release": {
+      "$ref": "#/$defs/Release",
+      "description": "Which of its games: `original`, `rerelease` or `hexen2`."
+    }
+  },
+  "required": [
+    "install",
+    "release"
+  ],
+  "title": "PlayInstalledParams",
   "type": "object"
 }
 ```
@@ -10223,7 +10406,9 @@ Parameters:
 
 ## `preview.reload`
 
-Builds the open project and reloads its program in the running game, the map going on; nothing when no game runs.
+Builds the open project and reloads its program in the running game, the map going on.
+
+Needs the open project's game running: open the game's project and press Play (preview.play).
 
 Parameters:
 
@@ -10499,6 +10684,8 @@ Parameters:
 Steps the game stopped in a frame by a statement, into a call, over one or out to the caller.
 
 Needs the game running: press Play (preview.play).
+
+Needs the open project's game running: open the game's project and press Play (preview.play).
 
 Parameters:
 

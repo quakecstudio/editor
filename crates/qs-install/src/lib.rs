@@ -317,6 +317,26 @@ pub struct Validation {
 }
 
 impl Install {
+    /// The base directory of the game of `release` it holds: Quake's original game or its
+    /// rerelease, or Hexen II's game; `None` when it holds no such game.
+    #[must_use]
+    pub const fn base(&self, release: Release) -> Option<&GameBase> {
+        match (self.title, release) {
+            (Title::Quake, Release::Original) | (Title::Hexen2, Release::Hexen2) => {
+                self.original.as_ref()
+            }
+            (Title::Quake, Release::Rerelease) => self.rerelease.as_ref(),
+            (Title::Quake, Release::Hexen2) | (Title::Hexen2, _) => None,
+        }
+    }
+
+    /// Each game it holds, with its release, the original game before the rerelease.
+    pub fn bases(&self) -> impl Iterator<Item = (Release, &GameBase)> {
+        [Release::Original, Release::Rerelease, Release::Hexen2]
+            .into_iter()
+            .filter_map(|release| self.base(release).map(|base| (release, base)))
+    }
+
     /// Identifies every `pak0.pak` and `pak1.pak` of the install by its published size and
     /// checksum, and reports the editions present and the files missing.
     ///

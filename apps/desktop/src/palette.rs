@@ -285,10 +285,11 @@ impl Palette {
         self.choose(info)
     }
 
-    /// Runs `info` when it takes no parameters, else opens its prompt.
+    /// Runs `info` when it takes no parameters, else opens its prompt; `game.play_installed`
+    /// is asked with its dialog, which the shell opens (L-247).
     fn choose(&mut self, info: &CommandInfo) -> Option<(CommandId, Value)> {
         let fields = params::fields(info.params());
-        if fields.is_empty() {
+        if fields.is_empty() || info.id().as_str() == qs_workbench::PLAY_INSTALLED {
             return Some((info.id().clone(), Value::Object(serde_json::Map::new())));
         }
         let inputs: Vec<Input> = fields.iter().map(|f| Input::empty(&f.kind)).collect();

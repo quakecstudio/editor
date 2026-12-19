@@ -7,13 +7,14 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Id};
+use qs_commands::{Precondition, Preconditions as _};
 use qs_editor_view::Position;
 use qs_workbench::debug::Location;
 use qs_workbench::git::{GIT_HEAD_TEXT, GitPathParams};
 use qs_workbench::tools::{PROJECT_SEARCH, ProjectSearchParams, SearchFound};
 use qs_workbench::{
-    FileText, OnLoss, OpenFile, PlayState, PreviewStatus, READ_FILE, RELOAD, ReloadParams,
-    SaveFileParams, UPDATE_FILE, UpdateFileParams,
+    FileText, OnLoss, OpenFile, PreviewStatus, READ_FILE, RELOAD, ReloadParams, SaveFileParams,
+    UPDATE_FILE, UpdateFileParams,
 };
 use qs_workbench::{INLAY_HINTS, InlayHint};
 
@@ -202,9 +203,15 @@ impl EditorsFeature {
         self.covered = Some(now);
     }
 
-    /// Reloads the running game after a save, its error shown on the toolbar.
+    /// Reloads the running game after a save, its error shown on the toolbar; nothing when no
+    /// game runs or the game is an install's (L-247), which has no program of the project's.
     pub(crate) fn reload_after_save(&mut self, commands: &mut Commands<'_>) {
-        if commands.session().context().preview.state() == PlayState::Stopped {
+        if !commands
+            .session()
+            .context()
+            .preview
+            .is_met(Precondition::ProjectGame)
+        {
             return;
         }
         // P3-10: a reload that would lose a value waits for the modder (`reset_notice`).

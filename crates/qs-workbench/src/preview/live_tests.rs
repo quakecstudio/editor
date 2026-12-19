@@ -111,7 +111,7 @@ impl Host for Recording {
 }
 
 /// The requests a [`Recording`] host was sent, each its method and parameters.
-type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+pub(super) type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
 
 /// A client of a [`Recording`] host, and what it records.
 fn recording_client() -> (Client, Seen) {
@@ -154,9 +154,9 @@ fn recording_client() -> (Client, Seen) {
 }
 
 /// A workbench and a preview whose game plays the map `test`.
-struct Context {
-    workbench: Workbench<FsLoader>,
-    preview: Preview,
+pub(super) struct Context {
+    pub(super) workbench: Workbench<FsLoader>,
+    pub(super) preview: Preview,
 }
 
 impl qs_commands::Preconditions for Context {
@@ -514,10 +514,10 @@ fn a_full_build_asked_for_while_one_runs_replaces_it() {
 
 /// An embedded host that hands out a [`Recording`] host's client, and counts: the specs it
 /// started, how many times it stopped, and what each host it started was sent.
-struct Window {
-    shows: bool,
-    counts: std::rc::Rc<std::cell::RefCell<(Vec<qs_engine::LaunchSpec>, u32)>>,
-    seen: std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
+pub(super) struct Window {
+    pub(super) shows: bool,
+    pub(super) counts: std::rc::Rc<std::cell::RefCell<(Vec<qs_engine::LaunchSpec>, u32)>>,
+    pub(super) seen: std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
 }
 
 impl qs_engine::EmbeddedHost for Window {

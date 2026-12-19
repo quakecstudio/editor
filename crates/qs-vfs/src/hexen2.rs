@@ -33,7 +33,7 @@ pub const H2_GAMENAME: &str = "data1";
 pub const H2_MISSION_PACK: &str = "portals";
 
 /// HexenWorld's directory, which the `hexen2` build never adds (H2-8.9, H2-8.10).
-const H2_HEXENWORLD: &str = "hw";
+pub const H2_HEXENWORLD: &str = "hw";
 
 /// The paks `FS_AddGameDirectory` tries, `pak0.pak` to `pak9.pak` (H2-8.2).
 const PAK_NUMBERS: core::ops::Range<u8> = 0..10;

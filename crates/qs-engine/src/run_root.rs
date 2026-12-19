@@ -103,7 +103,7 @@ impl RunRoot {
 }
 
 /// uHexen2's option that adds the mission pack (H2-8.8).
-const MISSION_PACK_OPTION: &str = "-portals";
+pub const MISSION_PACK_OPTION: &str = "-portals";
 
 /// Why a run root could not be made.
 #[derive(Debug)]

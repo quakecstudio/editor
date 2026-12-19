@@ -88,3 +88,30 @@ makes a run folder inside your project and starts the game there
 ([ADR-0008](adr/0008-game-directories.md)). The folder holds a link to the install's `id1` and a
 link to your mod's build output. The links are symbolic links on macOS and Linux and junctions on
 Windows. Neither kind needs administrator rights.
+
+## Playing an install without a project
+
+You can play a game you own without making a project first. Choose **File, Play Installed Game**,
+the button of the same name on the Welcome page, or `game.play_installed` in the command palette.
+The dialog lists each install of Quake, the Quake rerelease and Hexen II that QuakeC Studio found.
+Under each install it lists these, in order:
+
+- **The game itself**: the base game, with no mod.
+- **Mission packs and add-ons**: the ones published with the game, such as Scourge of Armagon or
+  Portal of Praevus, by their names.
+- **Mods**: every other folder of game files beside `id1` (or Hexen II's `data1`), by its folder's
+  name. A map pack unpacked into its own folder there is listed here.
+
+Click one to play it. Type a map name under the list to start on that map; with no map, the game
+starts on its own first map. The game runs where Play's game runs: in the Game tab or in its own
+window.
+
+The game is started with your install as its base directory and the folder you chose as its mod
+folder, the same as `-basedir` and `-game` on an engine's command line. Hexen II's mission pack is
+given with `-portals`, as Hexen II takes it. The IDE builds nothing, copies nothing and writes
+nothing into the install. The game itself saves your saved games and recorded demos into the mod's
+folder, as it does when you start it from Steam or GOG.
+
+The console, the entity inspector and Pause work as they do for a project. Reload and stepping in
+the debugger need your project's source, so they stay disabled while an installed game runs. The
+command `game.installed` lists the same installs and folders for the CLI, the agent and MCP.

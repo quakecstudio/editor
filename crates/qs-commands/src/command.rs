@@ -46,6 +46,9 @@ pub enum Precondition {
     Game,
     /// The game running and paused.
     PausedGame,
+    /// The game running on the open project's program, whose source the debugger and a
+    /// reload read: not a game played from its install (L-247).
+    ProjectGame,
 }
 
 impl Precondition {
@@ -57,6 +60,7 @@ impl Precondition {
             Self::Map => "an open map",
             Self::Game => "the game running",
             Self::PausedGame => "the game paused",
+            Self::ProjectGame => "the open project's game running",
         }
     }
 
@@ -69,6 +73,7 @@ impl Precondition {
             Self::Map => "open or create a map (map.open, map.new)",
             Self::Game => "press Play (preview.play)",
             Self::PausedGame => "pause the game (preview.pause)",
+            Self::ProjectGame => "open the game's project and press Play (preview.play)",
         }
     }
 

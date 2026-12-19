@@ -33,6 +33,8 @@ game.act
 game.add_bot
 game.checkpoint
 game.goto
+game.installed
+game.play_installed
 game.remove_bot
 game.restore
 game.state

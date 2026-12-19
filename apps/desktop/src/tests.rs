@@ -52,6 +52,7 @@ use crate::map_editor::MIN_VIEW_HEIGHT;
 use crate::map_tools::{MapTool, Readout};
 use crate::menu::{self, Item, MenuChoice};
 use crate::palette::highlighted;
+use crate::play_installed::PlayInstalled;
 use crate::shell::{
     CentreTab, EDITOR_AREA, PointerHeld, Shell, ZoomStep, commanded_size, dragged_size,
 };
@@ -619,6 +620,42 @@ fn the_palette_greys_the_commands_that_need_a_project() {
         .session()
         .undo_depth();
     assert_eq!(undo, 0);
+}
+
+// No spec statement: L-247, UI-25: with no project open, game.play_installed is in the palette
+// enabled, and Enter on it opens the Play Installed Game dialog, which the File menu names too
+#[test]
+fn the_palette_offers_play_installed_game_with_no_project() {
+    let mut harness = accessible();
+    let id = qs_workbench::PLAY_INSTALLED;
+    {
+        let shell = &harness.state().as_ref().unwrap().shell;
+        assert!(shell.session().context().workbench.root().is_none());
+    }
+    harness.state_mut().as_mut().unwrap().shell.open_palette();
+    harness.run();
+    harness.event(egui::Event::Text(id.to_owned()));
+    harness.run();
+    let named = format!("{id}: ");
+    let row = harness.get(By::new().role(Role::Button).label_contains(&named));
+    assert!(!row.accesskit_node().is_disabled(), "{id} is offered");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let shell = &harness.state().as_ref().unwrap().shell;
+    assert!(!shell.palette.is_open());
+    assert!(
+        matches!(shell.play_installed, PlayInstalled::Shown { .. }),
+        "the dialog is open"
+    );
+    harness.get_by_label(Text::PlayInstalledHeading.get());
+    let in_file_menu = menu::MENUS.iter().any(|menu| {
+        menu.title == Text::File
+            && menu
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Choice(choice) if choice.command() == id))
+    });
+    assert!(in_file_menu, "File, Play Installed Game");
 }
 
 // UI-10: a command with parameters asks for them, and runs with what was entered.
@@ -6091,6 +6128,7 @@ fn the_app_says_each_precondition_as_the_session_does() {
         Precondition::Map,
         Precondition::Game,
         Precondition::PausedGame,
+        Precondition::ProjectGame,
     ] {
         assert_eq!(Text::unmet(precondition).get(), precondition.sentence());
     }
