@@ -4174,6 +4174,7 @@ dependencies = [
  "qs-bsp",
  "qs-client",
  "qs-commands",
+ "qs-game",
  "qs-layout",
  "qs-map",
  "qs-map-bsp",

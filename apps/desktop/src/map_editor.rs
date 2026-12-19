@@ -30,6 +30,7 @@ use qs_map_edit::{
 };
 use qs_map_edit::{FileOrigin, GameFile, GameFileKind};
 use qs_render::Camera;
+use qs_workbench::GameOptions;
 use qs_workbench::map_balance::MapBalance;
 use qs_workbench::map_budget::MapBudget;
 use qs_workbench::map_filter::{GameMode, Skill};
@@ -685,6 +686,17 @@ impl MapEditor {
     #[must_use]
     pub fn shown_game(&self) -> (Skill, GameMode) {
         self.show.game().unwrap_or_default()
+    }
+
+    /// The game Play and Play from here start (L-245): `chosen`, the game `preview.set_game`
+    /// chose, at the skill the view's filter shows; none, the chosen game as it is, when the
+    /// filter shows every entity.
+    #[must_use]
+    pub fn played_game(&self, chosen: GameOptions) -> Option<GameOptions> {
+        self.show.game().map(|(skill, _)| GameOptions {
+            skill: Some(skill),
+            ..chosen
+        })
     }
 
     /// The key an Alt-drag sets: the eyedropper's last, else the shortest the code fires by,

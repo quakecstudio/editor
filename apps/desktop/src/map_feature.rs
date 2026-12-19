@@ -876,7 +876,9 @@ impl MapFeature {
                 ]),
                 region: None,
                 start: qs_workbench::GameStart::Running,
-                game: None,
+                game: self
+                    .map_editor
+                    .played_game(commands.session().context().workbench.game()),
             },
         );
         // As Play from the toolbar: the error on the toolbar, and the guide when no game was

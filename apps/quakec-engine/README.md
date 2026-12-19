@@ -47,7 +47,9 @@ key in a player's window runs its binding as that player's console line, so a co
 forwards goes to that player's slot (NET-7.12); the console and the menus are the first
 player's. Closing a player's window drops that player from the game (NET-7.9). `--bots <n>`
 types `addbot` that many times as the first map starts, with `--bot-skill <0-3>` when given
-(BOT-9.3). The IDE's toolbar chooses all of these with its play options.
+(BOT-9.3). The IDE's toolbar chooses all of these with its play options. `--skill <0-3>` starts
+the new game at that skill, the `skill` setting set before the first map spawns (DIFF-3.2, L-245);
+the IDE's Play gives the skill its map view's filter shows.
 `--definition quakeworld` plays id's QuakeWorld instead (QW-1, QW-14): the server reads
 `qwprogs.dat` before `progs.dat` and runs QuakeWorld's server, each local player is a
 QuakeWorld client that signs on over the frames, bots join as local clients, and the server

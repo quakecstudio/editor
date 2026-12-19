@@ -10,6 +10,7 @@ use super::{GameMode, GameOptions, GameOptionsError, MAX_LOCAL_PLAYERS};
 /// Every client slot, players and bots together, as a count of bots.
 const MAX_CLIENTS: u8 = 16;
 use crate::preview::engine::BotSkillParam;
+use qs_map_gen::playable::Skill;
 
 fn words(options: GameOptions) -> Vec<String> {
     options.host_words().unwrap()
@@ -21,6 +22,7 @@ fn options(mode: GameMode, players: u8, bots: u8) -> GameOptions {
         players,
         bots,
         bot_skill: None,
+        skill: None,
     }
 }
 
@@ -33,6 +35,7 @@ fn the_default_is_single_player_with_no_bots() {
     assert_eq!(default.players, 1);
     assert_eq!(default.bots, 0);
     assert_eq!(default.bot_skill, None);
+    assert_eq!(default.skill, None, "the game's own skill");
     assert!(words(default).is_empty());
     let parsed: GameOptions = serde_json::from_str("{}").unwrap();
     assert_eq!(parsed, default, "every field has its default");
@@ -73,6 +76,24 @@ fn the_bots_skill_goes_with_them() {
         ..options(GameMode::Deathmatch, 1, 0)
     };
     assert_eq!(words(alone), ["-listen", "8"], "no bots, no skill");
+}
+
+// spec DIFF-3.2: a skill given is `--skill` with its number, in single player as in deathmatch,
+// so the host starts the game at it; none leaves the game's own
+#[test]
+fn the_skill_goes_to_the_host() {
+    let at = |skill, mode| GameOptions {
+        skill: Some(skill),
+        ..options(mode, 1, 0)
+    };
+    assert_eq!(words(at(Skill::Easy, GameMode::Single)), ["--skill", "0"]);
+    assert_eq!(
+        words(at(Skill::Nightmare, GameMode::Deathmatch)),
+        ["--skill", "3", "-listen", "8"]
+    );
+    let read: GameOptions = serde_json::from_str(r#"{"skill": "hard"}"#).unwrap();
+    assert_eq!(read.skill, Some(Skill::Hard));
+    assert_eq!(words(read), ["--skill", "2"]);
 }
 
 // spec NET-7.1: options that make no game are refused: others in single player, no player or

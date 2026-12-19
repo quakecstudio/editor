@@ -66,6 +66,7 @@ fn game(mode: GameMode, players: u8, bots: u8) -> GameOptions {
         players,
         bots,
         bot_skill: None,
+        skill: None,
     }
 }
 
