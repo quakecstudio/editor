@@ -598,8 +598,9 @@ pub struct PassageParts {
     pub brushes: Vec<Brush>,
     /// Its door's brush, for a `func_door`, when it has one.
     pub door: Option<Brush>,
-    /// Where its light hangs, and how bright it is.
-    pub light: Option<([f64; 3], f64)>,
+    /// Where its lights hang, each with how bright it is: one in its middle, and more along a
+    /// long one.
+    pub lights: Vec<([f64; 3], f64)>,
     /// How many steps it climbs.
     pub steps: usize,
 }
@@ -663,7 +664,7 @@ impl PassageKit {
         Ok(PassageParts {
             brushes,
             door: passed.door.map(|(door, _)| door),
-            light: passed.light,
+            lights: passed.lights,
             steps,
         })
     }

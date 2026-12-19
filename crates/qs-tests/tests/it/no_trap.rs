@@ -128,15 +128,23 @@ fn level_with(kind: LockKind) -> Level {
         .unwrap_or_else(|| panic!("no seed has a {kind:?}"))
 }
 
-/// Whether `level`, and `level` without its entities of `classname`, are trapped.
+/// The skills a generated level is checked on: its monsters differ by skill (EDICT-8.4).
+const SKILLS: [Skill; 3] = [Skill::Easy, Skill::Normal, Skill::Hard];
+
+/// Whether `level`, and `level` without its entities of `classname`, are trapped: the same on
+/// Easy, Normal and Hard.
 fn with_and_without(level: &Level, classname: &[u8]) -> (Result<(), Trap>, Result<(), Trap>) {
     let start = level.rooms[0].stand.map(|at| at as f32);
     let exit = level.rooms[level.exit].stand.map(|at| at as f32);
     let check = |map: &MapFile| {
         let bsp = compiled(&map.to_bytes());
-        Ground::new(&bsp, Moves::Generator, Skill::Normal)
-            .unwrap()
-            .check(start, exit)
+        let [easy, normal, hard] = SKILLS.map(|skill| {
+            Ground::new(&bsp, Moves::Generator, skill)
+                .unwrap()
+                .check(start, exit)
+        });
+        assert_eq!((&easy, &hard), (&normal, &normal), "skills differ");
+        normal
     };
     let mut without = MapFile::new();
     for entity in &level.map.entities {

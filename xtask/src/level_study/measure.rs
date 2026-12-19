@@ -276,45 +276,10 @@ impl Sight {
             return None;
         }
         let every = leaves.len().div_ceil(SIGHT_LEAVES).max(1);
-        let mut stamp = vec![usize::MAX; bsp.faces.len()];
-        let mut faces = Vec::new();
-        for (n, &leaf) in leaves.iter().enumerate().step_by(every) {
-            let Ok(pvs) = bsp.leaf_pvs(leaf) else {
-                continue;
-            };
-            let mut seen = 0_u32;
-            let mut mark = |leaf: usize| {
-                let Some(found) = bsp.leafs.get(leaf) else {
-                    return;
-                };
-                let marks = bsp
-                    .marksurfaces
-                    .iter()
-                    .skip(found.firstmarksurface)
-                    .take(found.nummarksurfaces);
-                for &face in marks {
-                    if let Some(at) = stamp.get_mut(face)
-                        && *at != n
-                    {
-                        *at = n;
-                        seen = seen.saturating_add(1);
-                    }
-                }
-            };
-            mark(leaf);
-            for (byte_at, byte) in pvs.iter().enumerate() {
-                for bit in 0..u8::BITS {
-                    if byte & (1 << bit) != 0 {
-                        let index = byte_at
-                            .saturating_mul(8)
-                            .saturating_add(usize::try_from(bit).unwrap_or(0));
-                        // Bit `index` of a row is leaf `index + 1`: leaf 0 is the outside.
-                        mark(index.saturating_add(1));
-                    }
-                }
-            }
-            faces.push(f64::from(seen));
-        }
+        let faces = (leaves.iter().step_by(every))
+            .filter_map(|&leaf| bsp.faces_seen(leaf).ok())
+            .map(|seen| u32::try_from(seen).map_or(f64::MAX, f64::from))
+            .collect();
         Some(Self { faces })
     }
 }
@@ -1233,6 +1198,108 @@ impl Entities {
     }
 }
 
+/// The texture names no face is drawn with, and those of the sky and of liquids, which are not
+/// a room's walls and take no light (`SURF_DRAWSKY`, `SURF_DRAWTURB`).
+const UNLIT_TEXTURES: &[&[u8]] = &[b"trigger", b"clip", b"skip", b"hint", b"sky"];
+const LIQUID_MARK: u8 = b'*';
+/// Where among a level's lit faces, by their samples, its dark faces end and its bright faces
+/// start.
+const DARK_SHARE: f64 = 0.1;
+const BRIGHT_SHARE: f64 = 0.9;
+
+/// What a level's surfaces are painted with and how brightly they are lit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Surfaces {
+    /// The textures its world's faces are drawn with.
+    pub(crate) textures: f64,
+    /// The share of its walls' area painted with the texture most of them are painted with.
+    pub(crate) top_wall: f64,
+    /// The mean of its world's light samples of the first style, 0 to 255.
+    pub(crate) light: f64,
+    /// The light of its faces at the 10th centile of their samples: how dark its darkest tenth
+    /// is.
+    pub(crate) dark: f64,
+    /// The light of its faces at the 90th centile of their samples: how bright its brightest
+    /// tenth is.
+    pub(crate) bright: f64,
+}
+
+impl Surfaces {
+    /// The surfaces of the world model of `bsp`; `None` with no lit face.
+    pub(crate) fn of(bsp: &Bsp<'_>) -> Option<Self> {
+        let world = bsp.models.first()?;
+        let mut names: HashSet<Vec<u8>> = HashSet::new();
+        let mut walls: HashMap<Vec<u8>, f64> = HashMap::new();
+        let mut lit: Vec<(f64, f64)> = Vec::new();
+        for face in bsp.faces.iter().skip(world.firstface).take(world.numfaces) {
+            let Some(name) = bsp
+                .texinfo
+                .get(face.texinfo)
+                .and_then(|info| info.texture)
+                .and_then(|n| bsp.textures.get(n))
+                .and_then(Option::as_ref)
+                .map(|texture| texture.name.to_ascii_lowercase())
+            else {
+                continue;
+            };
+            if name.first() == Some(&LIQUID_MARK)
+                || UNLIT_TEXTURES.iter().any(|tool| name.starts_with(tool))
+            {
+                continue;
+            }
+            let points: Vec<[f64; 3]> = bsp
+                .face_vertices(face)
+                .iter()
+                .map(|p| p.map(f64::from))
+                .collect();
+            let normal = polygon_normal(&points);
+            let length = normal.iter().map(|c| c * c).sum::<f64>().sqrt();
+            if length > 0.0 && (normal[2] / length).abs() < LEVEL {
+                *walls.entry(name.clone()).or_default() += length / 2.0;
+            }
+            names.insert(name);
+            let [width, height] = face.lightmap_size;
+            let first = width.saturating_mul(height);
+            if face.styles.first() == Some(&0)
+                && first > 0
+                && let Some(samples) = bsp.face_samples(face).and_then(|s| s.get(..first))
+            {
+                let count = f64::from(u32::try_from(first).ok()?);
+                let sum: f64 = samples.iter().map(|&b| f64::from(b)).sum();
+                lit.push((sum / count, count));
+            }
+        }
+        let all_walls: f64 = walls.values().sum();
+        let top_wall = walls.values().copied().fold(0.0, f64::max);
+        let samples: f64 = lit.iter().map(|&(_, n)| n).sum();
+        if samples <= 0.0 || all_walls <= 0.0 {
+            return None;
+        }
+        let light = lit.iter().map(|&(mean, n)| mean * n).sum::<f64>() / samples;
+        lit.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let at = |share: f64| {
+            let mut seen = 0.0;
+            let mut light = 0.0;
+            for &(mean, n) in &lit {
+                seen += n;
+                light = mean;
+                if seen >= samples * share {
+                    break;
+                }
+            }
+            light
+        };
+        let (dark, bright) = (at(DARK_SHARE), at(BRIGHT_SHARE));
+        Some(Self {
+            textures: f64::from(u32::try_from(names.len()).ok()?),
+            top_wall: top_wall / all_walls,
+            light,
+            dark,
+            bright,
+        })
+    }
+}
+
 /// Everything measured of one level.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Level {
@@ -1244,6 +1311,8 @@ pub(crate) struct Level {
     pub(crate) layout: Option<Layout>,
     /// Its entities; `None` when its lump does not parse.
     pub(crate) entities: Option<Entities>,
+    /// Its surfaces' textures and light; `None` with no lit face.
+    pub(crate) surfaces: Option<Surfaces>,
 }
 
 impl Level {
@@ -1282,6 +1351,7 @@ impl Level {
             sight,
             layout,
             entities,
+            surfaces: Surfaces::of(bsp),
         }
     }
 }

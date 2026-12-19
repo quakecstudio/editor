@@ -12,6 +12,7 @@ use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Command, Outcome, Precondition};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
+use qs_map_vis::{Mode, Vis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -189,10 +190,11 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
     const SUMMARY: &'static str = "Makes a random playable level and opens it. Its rooms are of \
         several shapes on several floors, joined by passages, stairs and doors, from a start to an \
         exit. It has loops, a balcony dropped from, locks (keys, a button, an arena), a secret \
-        room, lights, monsters and weapons. It is textured from the game's own levels, and has no \
-        trap a player cannot leave. Each level is compiled and checked as map.playability checks a \
-        map, with no jump. A seed whose level fails gives way to the seeds after it. One seed \
-        gives one level.";
+        room, lights, monsters split by skill, and weapons. It is textured from the game's own \
+        levels, and has no trap a player cannot leave. Each level is compiled and checked as \
+        map.playability checks a map, with no jump. A seed whose level fails gives way to the \
+        seeds after it, as does one whose level shows more faces at once than the game's own \
+        levels do. One seed gives one level.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Project];
     type Params = GenerateParams;
     type Output = MapGenerated;
@@ -239,7 +241,8 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
                 .map(str::to_owned)
                 .collect::<BTreeSet<String>>(),
         );
-        let (seed, level) = checked_level((seed, folders.maps), |seed| {
+        let budget = FaceBudget::of(folders.maps);
+        let (seed, level) = checked_level((seed, folders.maps, budget), |seed| {
             Request {
                 seed,
                 size: size.into(),
@@ -305,38 +308,113 @@ impl<C: HasMap + 'static> Command<C> for MapGenerate {
 /// How many seeds, from the one asked for, are tried for a level the check finds no trap in.
 const SEEDS_TRIED: u64 = 8;
 
+/// The most faces a player of a generated level may see from the 90th centile of its rooms'
+/// standing places and its passages' middles (`Bsp::faces_seen`), by the game whose maps are
+/// of a format: the 90th
+/// centile over each game's levels of the faces seen from their 90th centile leaf, id1's 1228
+/// and Hexen II's data1's 827 (`docs/level-study.md`, "90th centile leaf").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FaceBudget(usize);
+
+/// id1's and Hexen II's data1's faces seen from the 90th centile leaf, at their 90th centile.
+const ID1_FACES: usize = 1228;
+const DATA1_FACES: usize = 827;
+
+/// The centile of the faces seen from a level's places that its [`FaceBudget`] holds, and what
+/// a centile is out of.
+const CENTILE: usize = 90;
+const HUNDREDTHS: usize = 100;
+
+impl FaceBudget {
+    /// The budget of the game whose maps are of the format `maps`.
+    const fn of(maps: BspFormat) -> Self {
+        match maps {
+            BspFormat::Quake => Self(ID1_FACES),
+            BspFormat::Hexen2 => Self(DATA1_FACES),
+        }
+    }
+
+    /// Whether `level`, compiled to `compiled`, keeps to the budget: `true` when the faces it
+    /// shows cannot be counted, as when its visibility does not build, since the check of its
+    /// traps has passed.
+    fn kept(self, level: &Level, compiled: &qs_map_bsp::Compiled, maps: BspFormat) -> bool {
+        let Some(prt) = (compiled.portal_file.as_ref()).and_then(|prt| str::from_utf8(prt).ok())
+        else {
+            return true;
+        };
+        let Ok(visible) = Vis::new(Mode::default())
+            .for_game(maps)
+            .run(&compiled.bsp, prt)
+        else {
+            return true;
+        };
+        let Ok(bsp) = Bsp::read_format(&visible, BspLoader::default(), maps, &[]) else {
+            return true;
+        };
+        let places = (level.rooms.iter().map(|room| room.stand))
+            .chain(level.passages.iter().map(|passage| passage.bend));
+        let mut seen: Vec<usize> = places
+            .filter_map(|place| bsp.point_in_leaf(place.map(single)))
+            .filter_map(|leaf| bsp.faces_seen(leaf).ok())
+            .collect();
+        seen.sort_unstable();
+        // The 90th centile, as the study measures it.
+        let at = seen
+            .len()
+            .saturating_mul(CENTILE)
+            .checked_div(HUNDREDTHS)
+            .unwrap_or(0);
+        seen.get(at).is_none_or(|&faces| faces <= self.0)
+    }
+}
+
 /// The first level `make` makes from `seed` or a seed after it, at most [`SEEDS_TRIED`], in which
 /// the playability check (L-77) with the generator's moves finds no trap between its first room
 /// and its exit, compiled as `qs-map-bsp` compiles it for the game whose maps are of the format
-/// `maps` (H2-31.4); and its seed.
+/// `maps` (H2-31.4); and its seed. A level that shows more faces than `budget` gives way to the
+/// next seed's, unless no seed tried keeps to it: then the first with no trap is taken, also
+/// when a later seed's level cannot be made or checked.
 fn checked_level(
-    (seed, maps): (u64, BspFormat),
+    (seed, maps, budget): (u64, BspFormat, FaceBudget),
     mut make: impl FnMut(u64) -> Result<Level, MapEditError>,
 ) -> Result<(u64, Level), MapEditError> {
     let mut last = Trap::NoExit;
+    let mut over_budget = None;
     for tried in 0..SEEDS_TRIED {
         let at = seed.wrapping_add(tried);
-        let level = make(at)?;
-        let compiled = qs_map_bsp::Compiler::default()
-            .for_game(maps)
-            .compile(&level.map.to_bytes(), None)
-            .map_err(|error| MapEditError::LevelCompile { error })?;
-        let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), maps, &[])
-            .map_err(|error| MapEditError::LevelBsp { error })?;
-        let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal)
-            .map_err(|error| MapEditError::LevelUnchecked { error })?;
-        let stand = |room: usize| {
-            level
-                .rooms
-                .get(room)
-                .map_or_default(|room| room.stand.map(single))
+        let mut check = || -> Result<(Level, Result<bool, Trap>), MapEditError> {
+            let level = make(at)?;
+            let compiled = qs_map_bsp::Compiler::default()
+                .for_game(maps)
+                .compile(&level.map.to_bytes(), None)
+                .map_err(|error| MapEditError::LevelCompile { error })?;
+            let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), maps, &[])
+                .map_err(|error| MapEditError::LevelBsp { error })?;
+            let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal)
+                .map_err(|error| MapEditError::LevelUnchecked { error })?;
+            let stand = |room: usize| {
+                level
+                    .rooms
+                    .get(room)
+                    .map_or_default(|room| room.stand.map(single))
+            };
+            let checked = ground
+                .check(stand(0), stand(level.exit))
+                .map(|()| budget.kept(&level, &compiled, maps));
+            Ok((level, checked))
         };
-        match ground.check(stand(0), stand(level.exit)) {
-            Ok(()) => return Ok((at, level)),
-            Err(trap) => last = trap,
+        match check() {
+            Ok((level, Ok(true))) => return Ok((at, level)),
+            Ok((level, Ok(false))) => {
+                over_budget.get_or_insert((at, level));
+            }
+            Ok((_, Err(trap))) => last = trap,
+            // A later seed that cannot be made or checked does not lose a level already found
+            // with no trap.
+            Err(error) => return over_budget.ok_or(error),
         }
     }
-    Err(MapEditError::Trapped { seed, trap: last })
+    over_budget.ok_or(MapEditError::Trapped { seed, trap: last })
 }
 
 /// A position of the map, as the game's single precision holds it.

@@ -246,7 +246,7 @@ fn a_bent_passage_bends_to_its_side() {
         let passed = check(&east, "bent");
         let [_, y, _] = passed.bend;
         assert!((y - (176.0 + aside)).abs() < 1e-9, "{form:?}: {y}");
-        let ([_, light_y, _], _) = passed.light.unwrap();
+        let ([_, light_y, _], _) = *passed.lights.first().unwrap();
         assert!((light_y - y).abs() < 1e-9, "{form:?}");
     }
 }

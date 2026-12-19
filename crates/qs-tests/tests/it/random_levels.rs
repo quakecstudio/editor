@@ -41,6 +41,7 @@ const BOTTOM: f32 = -1024.0;
 /// The textures of id's levels a theme may name, and a liquid and a sky.
 const ID_TEXTURES: &[&str] = &[
     "tech04_1",
+    "tech06_1",
     "sfloor4_1",
     "tech01_1",
     "tech03_1",
@@ -204,6 +205,15 @@ fn check(level: &Level, what: &str) {
         );
     }
     let exit = stand(level.exit);
+    // Its monsters differ by skill (EDICT-8.4): none of the three leaves a trap.
+    for skill in [Skill::Easy, Skill::Hard] {
+        let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
+        assert_eq!(
+            ground.check(stand(0), exit),
+            Ok(()),
+            "{what}: a trap on {skill:?}"
+        );
+    }
     let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
     assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
     // A player who walks, swims, rides lifts, picks up keys and presses buttons.
@@ -395,6 +405,45 @@ fn seeds() -> u64 {
         .ok()
         .and_then(|count| count.parse().ok())
         .unwrap_or(SEEDS)
+}
+
+// No spec statement: L-244, no item, weapon, artifact or monster of a generated level of either
+// roster stands in the dark, under the 24 the player's weapon is raised to (REND-4.11)
+#[test]
+fn nothing_a_level_places_stands_in_the_dark() {
+    use qs_map_light::{Light, Sampling};
+    use qs_workbench::map_compile::PlaceLight;
+
+    let placed = |name: &str| {
+        ["item_", "weapon_", "monster_", "wp_", "art_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    };
+    let textures: Vec<String> = ID_TEXTURES.iter().map(|name| (*name).to_owned()).collect();
+    for roster in [Roster::Quake, Roster::Hexen2] {
+        for seed in 0..seeds() {
+            for size in [Size::Small, Size::Medium, Size::Large] {
+                let level = Request {
+                    seed,
+                    size,
+                    textures: &textures,
+                    classes: &Classes::Any,
+                    name: "random",
+                    roster,
+                }
+                .generate()
+                .unwrap();
+                let compiled = qs_map_bsp::Compiler::default()
+                    .compile(&level.map.to_bytes(), None)
+                    .unwrap();
+                let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
+                let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
+                let start = level.rooms[0].stand.map(|at| at as f32);
+                let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
+                assert!(dark.is_empty(), "{roster:?} seed {seed} {size:?}: {dark:?}");
+            }
+        }
+    }
 }
 
 // No spec statement: L-48, a generated level painted from id's textures compiles sealed, and a

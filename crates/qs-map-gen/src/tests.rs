@@ -18,6 +18,7 @@ fn names(list: &[&str]) -> Vec<String> {
 fn id_names() -> Vec<String> {
     names(&[
         "tech04_1",
+        "tech06_1",
         "tech01_1",
         "sfloor4_1",
         "ceiling4",
@@ -177,8 +178,11 @@ fn only_the_classes_there_are_placed() {
         let classname = entity.classname().unwrap();
         let named: &[&[u8]] = &[b"monster_dog", b"item_health", b"func_door"];
         assert!(always.contains(&classname) || named.contains(&classname));
-        // No lock is left on a door, and no door waits for a button or an arena.
-        assert_eq!(entity.value(b"spawnflags"), None);
+        // No lock is left on a door, and no door waits for a button or an arena; a monster's
+        // flags are the skills it is on.
+        if classname != b"monster_dog" {
+            assert_eq!(entity.value(b"spawnflags"), None);
+        }
         assert_eq!(entity.value(b"targetname"), None);
     }
     let doorless = level(&named(&["monster_dog", "item_key1"]));
@@ -600,6 +604,393 @@ fn a_towers_head_is_over_its_upper_doorway() {
     }
     rises.sort_by(f64::total_cmp);
     assert_eq!(rises, [layout::STOREY, layout::STOREY + layout::STOREY]);
+}
+
+// No spec statement: L-244, a stair tower's sill under its upper doorway is walked over, so
+// every face of the tower that looks up below its top is floor, none of it wall
+#[test]
+fn a_towers_sill_is_floor_on_top() {
+    let plan = layout::RoomPlan {
+        middle: [0.0, 0.0],
+        shape: RoomShape::Tower,
+        floor: 0.0,
+        half: [192.0, 192.0],
+        height: layout::STOREY + 192.0,
+        turned: Side::North,
+        depth: 0,
+        role: mission::Role::Way,
+        tower: Some(layout::Tower {
+            foot: Side::South,
+            rise: layout::STOREY,
+        }),
+    };
+    let wall = theme::surface("wall");
+    let paints = theme::Paints::named(
+        wall.clone(),
+        theme::surface("floor"),
+        theme::surface("ceiling"),
+        theme::surface("trim"),
+        wall.clone(),
+        None,
+        None,
+    );
+    let mut mass = mass::Mass::of_blocks(
+        &[mass::Bounds {
+            min: [-384.0, -384.0, -64.0],
+            max: [384.0, 384.0, 640.0],
+        }],
+        &wall,
+    )
+    .unwrap();
+    let built = rooms::Room::new(&plan, rooms::Part::Way)
+        .build(&mut mass, &paints)
+        .unwrap();
+    let mut tops = 0;
+    for brush in &built.solids {
+        for face in &brush.faces {
+            let up = face.plane().unwrap().normal[2];
+            let height = face.points()[0][2];
+            if up > 0.8 && height < plan.height {
+                tops += 1;
+                assert_ne!(face.texture(), wall.texture.as_slice(), "a top at {height}");
+            }
+        }
+    }
+    assert!(tops > 0);
+}
+
+// No spec statement: L-244, a tall room's walls are banded as id's rooms are: another wall up
+// to 64 over its floor, a strip of trim to 80, its own wall above; the rock under its floor
+// keeps its paint
+#[test]
+fn a_rooms_walls_are_banded() {
+    let rock = theme::surface("rock");
+    let wall = theme::surface("wall");
+    let lower = theme::surface("lower");
+    let strip = theme::surface("strip");
+    let floor = theme::surface("floor");
+    let mut mass = mass::Mass::of_blocks(
+        &[mass::Bounds {
+            min: [-384.0, -384.0, -128.0],
+            max: [384.0, 384.0, 384.0],
+        }],
+        &rock,
+    )
+    .unwrap();
+    let space = mass::Coat::space(&floor, &floor, &wall)
+        .boxed(mass::Bounds {
+            min: [-256.0, -256.0, 0.0],
+            max: [256.0, 256.0, 192.0],
+        })
+        .unwrap();
+    mass.carve(&space).unwrap();
+    mass.band([0.0, 0.0], [0.0, 64.0, 80.0], [&lower, &strip])
+        .unwrap();
+    let mut seen = Vec::new();
+    for brush in mass.into_brushes() {
+        let polygons = brush.polygons();
+        for (face, points) in brush.faces.iter().zip(&polygons) {
+            let normal = face.plane().unwrap().normal;
+            let corners = f64::from(u32::try_from(points.len()).unwrap());
+            let middle: Vec<f64> = (0..3)
+                .map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / corners)
+                .collect();
+            // Only the faces that look into the room, on its walls.
+            let into = normal[0] * middle[0] + normal[1] * middle[1] < 0.0;
+            if normal[2].abs() > 0.1 || !into || middle[0].abs() > 257.0 || middle[1].abs() > 257.0
+            {
+                continue;
+            }
+            let top = points.iter().map(|p| p[2]).fold(f64::MIN, f64::max);
+            let bottom = points.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+            let want = if top <= 64.0 {
+                &lower
+            } else if bottom >= 64.0 && top <= 80.0 {
+                &strip
+            } else {
+                &wall
+            };
+            assert_eq!(face.texture(), want.texture.as_slice(), "{bottom} to {top}");
+            seen.push(face.texture().to_vec());
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 3);
+}
+
+// spec WORLD-8.5: an item's drop to the floor that starts inside a monster's box hits nothing
+// and the item is removed, so no generated item stands where a monster stands
+#[test]
+fn no_item_stands_where_a_monster_stands() {
+    const APART: f64 = 32.0;
+    const TALL: f64 = 96.0;
+    let textures = id_names();
+    let mut items = 0_u32;
+    for seed in 0..16 {
+        let level = Request {
+            seed,
+            size: Size::Medium,
+            textures: &textures,
+            classes: &Classes::Any,
+            name: "random",
+            roster: Roster::Quake,
+        }
+        .generate()
+        .unwrap();
+        let origins = |prefix: &[u8]| -> Vec<Point> {
+            level
+                .map
+                .entities
+                .iter()
+                .filter(|entity| {
+                    entity
+                        .classname()
+                        .is_some_and(|name| name.starts_with(prefix))
+                })
+                .map(qs_map::Entity::origin)
+                .collect()
+        };
+        let monsters = origins(b"monster_");
+        for item in origins(b"item_") {
+            items += 1;
+            for monster in &monsters {
+                // A monster on another floor, its box well above or below the item's.
+                if (item[2] - monster[2]).abs() >= TALL {
+                    continue;
+                }
+                let apart = (item[0] - monster[0]).hypot(item[1] - monster[1]);
+                assert!(apart >= APART, "seed {seed}: {item:?} by {monster:?}");
+            }
+        }
+    }
+    assert!(items > 0);
+}
+
+// No spec statement: L-244, a room's spare item stands beside a monster only where its floor
+// says a box is clear and has floor under it: with no box clear, or no floor anywhere, a room
+// holds only as many items as it has free places,
+// and the rock's own checks find a box in rock and one in the space carved out of it, and a
+// line that passes through rock
+#[test]
+fn a_spare_item_stands_only_where_the_floor_is_clear() {
+    let mut rng = rng::Rng::new(1);
+    let spots: Vec<Point> = (0..6).map(|i| [f64::from(i) * 256.0, 0.0, 24.0]).collect();
+    // Nothing clear: every box is in rock. All clear: no floor under any box, as over a pit.
+    let closed: &dyn Fn(&Bounds) -> bool = &|_| false;
+    let open: &dyn Fn(&Bounds) -> bool = &|_| true;
+    let depth = populate::Depth {
+        rooms: 4,
+        deepest: 4,
+    };
+    for clear in [closed, open] {
+        let floor = populate::Floor {
+            spots: &spots,
+            clear,
+        };
+        for _ in 0..32 {
+            let mut muster = populate::Muster::default();
+            let filled =
+                Classes::Any.fill(Roster::Quake, depth, &floor, None, &mut muster, &mut rng);
+            let taken = filled.items.len() + filled.monsters.len();
+            assert!(taken <= spots.len(), "{filled:?}");
+        }
+    }
+    let block = Bounds {
+        min: [0.0, 0.0, 0.0],
+        max: [512.0, 512.0, 256.0],
+    };
+    let wall = theme::surface("wall");
+    let mut mass = mass::Mass::of_blocks(&[block], &wall).unwrap();
+    let space = Bounds {
+        min: [64.0, 64.0, 64.0],
+        max: [448.0, 448.0, 192.0],
+    };
+    mass.carve(&mass::Coat::all(&wall).boxed(space).unwrap())
+        .unwrap();
+    let inside = Bounds {
+        min: [128.0, 128.0, 80.0],
+        max: [160.0, 160.0, 128.0],
+    };
+    let in_rock = Bounds {
+        min: [16.0, 128.0, 80.0],
+        max: [48.0, 160.0, 128.0],
+    };
+    assert!(mass.clear(&inside));
+    assert!(!mass.clear(&in_rock));
+    // A line across the carved space sees; one into the rock, or through it into the space
+    // from outside, does not; one that ends on the space's face does.
+    let rock = mass.piece_bounds();
+    let sees = |from: Point, to: Point| rock.iter().all(|piece| !piece.crosses(from, to));
+    assert!(sees([100.0, 100.0, 100.0], [400.0, 400.0, 150.0]));
+    assert!(!sees([100.0, 100.0, 100.0], [32.0, 100.0, 100.0]));
+    assert!(!sees([-64.0, 100.0, 100.0], [100.0, 100.0, 100.0]));
+    assert!(sees([100.0, 100.0, 100.0], [100.0, 100.0, 64.0]));
+}
+
+// No spec statement: L-244, a secret door is flush with walls of its own texture: the room it is
+// hidden in keeps the level's paints and no band, so every upright face beside the door is
+// painted as the door is
+#[test]
+fn a_secret_door_is_painted_as_the_walls_beside_it() {
+    let textures = id_names();
+    let mut checked = 0_u32;
+    for seed in 0..8 {
+        let level = Request {
+            seed,
+            size: Size::Large,
+            textures: &textures,
+            classes: &Classes::Any,
+            name: "random",
+            roster: Roster::Quake,
+        }
+        .generate()
+        .unwrap();
+        let Some(door) = level
+            .map
+            .entities
+            .iter()
+            .find(|entity| entity.classname() == Some(b"func_door_secret".as_slice()))
+            .and_then(|entity| entity.brushes().next())
+        else {
+            continue;
+        };
+        let texture = door.faces.first().unwrap().texture().to_vec();
+        let corners = door.vertices();
+        let [min, max] = [f64::INFINITY, f64::NEG_INFINITY].map(|start| {
+            [0, 1, 2].map(|axis| {
+                corners
+                    .iter()
+                    .map(|c| c[axis])
+                    .fold(start, |a, b| if start < 0.0 { a.max(b) } else { a.min(b) })
+            })
+        });
+        let sides: Vec<_> = door
+            .faces
+            .iter()
+            .filter_map(|face| face.plane())
+            .filter(|plane| plane.normal[2].abs() < 0.1)
+            .collect();
+        let world = level.map.world().unwrap();
+        for brush in world.brushes() {
+            for (face, points) in brush.faces.iter().zip(&brush.polygons()) {
+                let Some(plane) = face.plane() else {
+                    continue;
+                };
+                // A face in the plane of one of the door's upright faces, touching the door.
+                let flush = sides.iter().any(|side| {
+                    let along: f64 = (0..3)
+                        .map(|axis| side.normal[axis] * plane.normal[axis])
+                        .sum();
+                    along.abs() > 0.999 && (plane.dist - along * side.dist).abs() < 0.5
+                });
+                let touches = (0..3).all(|axis| {
+                    let lo = points.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+                    let hi = points
+                        .iter()
+                        .map(|p| p[axis])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    lo <= max[axis] + 0.5 && hi >= min[axis] - 0.5
+                });
+                if !flush || !touches {
+                    continue;
+                }
+                assert_eq!(
+                    face.texture(),
+                    texture.as_slice(),
+                    "seed {seed} at {points:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+}
+
+// No spec statement: L-244, a level's rooms differ in their walls, floors and ceilings, drawn
+// from its theme, its own wall still painting about half of them, and a room's lower band is
+// never its own wall
+#[test]
+fn rooms_are_painted_from_their_theme() {
+    let names: Vec<String> = [
+        "tech06_1",
+        "tech08_2",
+        "twall2_3",
+        "tech05_1",
+        "sfloor4_1",
+        "sfloor4_2",
+        "ceiling5",
+        "tech01_6",
+        "tech04_1",
+        "comp1_1",
+        "metal1_4",
+        "tech08_4",
+        "adoor01_2",
+        "tlight02",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let mut walls = 0_u32;
+    let mut own = 0_u32;
+    let mut textures = std::collections::BTreeSet::new();
+    for seed in 0..8 {
+        let mut rng = Rng::new(seed);
+        let paints = theme::Paints::choose(&names, &mut rng).unwrap();
+        for _ in 0..64 {
+            let room = paints.for_room(&mut rng);
+            walls += 1;
+            if room.wall.texture == paints.wall.texture {
+                own += 1;
+            }
+            assert_ne!(room.lower.texture, room.wall.texture);
+            for surface in [
+                &room.wall,
+                &room.floor,
+                &room.ceiling,
+                &room.trim,
+                &room.support,
+            ] {
+                textures.insert(surface.texture.clone());
+            }
+        }
+    }
+    let share = f64::from(own) / f64::from(walls);
+    assert!((0.4..0.7).contains(&share), "{share}");
+    assert_eq!(textures.len(), 12);
+}
+
+// No spec statement: L-244, a space's faces that slope up, the ceiling over a stair, paint the
+// rock with its ceiling, and those that slope down, a ramp, with its floor
+#[test]
+fn a_sloping_ceiling_is_ceiling_and_a_ramp_floor() {
+    let wall = theme::surface("wall");
+    let floor = theme::surface("floor");
+    let ceiling = theme::surface("ceiling");
+    let space = mass::Coat::space(&floor, &ceiling, &wall)
+        .hull(&[
+            [0.0, 0.0, -64.0],
+            [0.0, 64.0, -64.0],
+            [0.0, 0.0, 64.0],
+            [0.0, 64.0, 64.0],
+            [64.0, 0.0, 0.0],
+            [64.0, 64.0, 0.0],
+            [64.0, 0.0, 128.0],
+            [64.0, 64.0, 128.0],
+        ])
+        .unwrap();
+    let mut seen = [0, 0];
+    for face in &space.faces {
+        let up = face.plane().unwrap().normal[2];
+        if up > 0.3 && up < 0.8 {
+            assert_eq!(face.texture(), ceiling.texture.as_slice());
+            seen[0] += 1;
+        }
+        if up < -0.3 && up > -0.8 {
+            assert_eq!(face.texture(), floor.texture.as_slice());
+            seen[1] += 1;
+        }
+    }
+    assert_eq!(seen, [1, 1]);
 }
 
 // No spec statement: L-74, every monster faces a way set by the level, not the default east;
@@ -1052,22 +1443,58 @@ fn a_weapon_due_in_a_full_room_waits_for_the_next() {
             .filter(|classname| classname.starts_with("weapon_"))
             .collect()
     };
-    let spots = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]];
-    let junction = Classes::Any.fill(Roster::Quake, at(1), &[], Some(&mut armoury), &mut rng);
+    let open = |_: &Bounds| true;
+    let spots = populate::Floor {
+        spots: &[[0.0, 0.0, 0.0], [64.0, 0.0, 0.0], [128.0, 0.0, 0.0]],
+        clear: &open,
+    };
+    let mut muster = populate::Muster::default();
+    let junction = Classes::Any.fill(
+        Roster::Quake,
+        at(1),
+        &populate::Floor {
+            spots: &[],
+            clear: &open,
+        },
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert!(weapons(&junction).is_empty());
-    let next = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
+    let next = Classes::Any.fill(
+        Roster::Quake,
+        at(2),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert_eq!(weapons(&next), ["weapon_supershotgun"]);
-    let again = Classes::Any.fill(Roster::Quake, at(2), &spots, Some(&mut armoury), &mut rng);
+    let again = Classes::Any.fill(
+        Roster::Quake,
+        at(2),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert!(
         weapons(&again).is_empty(),
         "the nailgun is not due until 3 rooms in"
     );
-    let secret = Classes::Any.fill(Roster::Quake, at(3), &spots, None, &mut rng);
+    let secret = Classes::Any.fill(Roster::Quake, at(3), &spots, None, &mut muster, &mut rng);
     assert!(
         weapons(&secret).is_empty(),
         "a secret room or the exit hands out none"
     );
-    let third = Classes::Any.fill(Roster::Quake, at(3), &spots, Some(&mut armoury), &mut rng);
+    let third = Classes::Any.fill(
+        Roster::Quake,
+        at(3),
+        &spots,
+        Some(&mut armoury),
+        &mut muster,
+        &mut rng,
+    );
     assert_eq!(weapons(&third), ["weapon_nailgun"]);
 }
 
@@ -1464,4 +1891,79 @@ fn the_exit_stands_on_a_slipgate_when_the_game_has_one() {
     assert_eq!(min[2], exit.0[2], "on the exit's floor");
     assert_eq!(plain.map.entities.len(), gated.map.entities.len());
     assert_eq!(plain.brushes + 1, gated.brushes);
+}
+
+// spec EDICT-8.4: a level's monsters are 46% on every skill, 29% on Normal and Hard
+// (SPAWNFLAG_NOT_EASY 256) and 25% on Hard alone (with SPAWNFLAG_NOT_MEDIUM 512), evenly spread
+#[test]
+fn a_rooms_monsters_thin_out_by_skill() {
+    use crate::populate::{Muster, Skills};
+    // Monster i steps 46 hundredths round: 0, 46, 92, 38, 84, 30, 76, 22.
+    let mut muster = Muster::default();
+    let first: Vec<Skills> = (0..8).map(|_| muster.next()).collect();
+    assert_eq!(
+        first,
+        [
+            Skills::Every,
+            Skills::NotEasy,
+            Skills::HardOnly,
+            Skills::Every,
+            Skills::HardOnly,
+            Skills::Every,
+            Skills::HardOnly,
+            Skills::Every,
+        ]
+    );
+    let mut muster = Muster::default();
+    let hundred: Vec<Skills> = (0..100).map(|_| muster.next()).collect();
+    let count = |skills| hundred.iter().filter(|&&each| each == skills).count();
+    assert_eq!(
+        [
+            count(Skills::Every),
+            count(Skills::NotEasy),
+            count(Skills::HardOnly)
+        ],
+        [46, 30, 24]
+    );
+    let flags = |roster| {
+        [Skills::Every, Skills::NotEasy, Skills::HardOnly].map(|skills| skills.flags(roster))
+    };
+    assert_eq!(flags(Roster::Quake), [0, 256, 768]);
+    // spec H2-13.8: Hexen II's SPAWNFLAG_NOT_EASY 0x1000 and SPAWNFLAG_NOT_MEDIUM 0x2000
+    assert_eq!(flags(Roster::Hexen2), [0, 0x1000, 0x3000]);
+}
+
+// spec EDICT-8.4: a level's monsters on Easy and on Normal are about id1's shares of those on
+// Hard, 46% and 75% (docs/level-study.md); one in ambush keeps its flag 1 beside them
+#[test]
+fn a_levels_monsters_are_split_by_skill() {
+    let [mut easy, mut normal, mut hard] = [0_u32; 3];
+    for seed in 0..8 {
+        let level = level(seed, Size::Large);
+        for entity in &level.map.entities {
+            let Some(classname) = entity.classname() else {
+                continue;
+            };
+            if !classname.starts_with(b"monster_") {
+                continue;
+            }
+            let flags: u32 = entity.value(b"spawnflags").map_or(0, |value| {
+                std::str::from_utf8(value).unwrap().parse().unwrap()
+            });
+            assert_eq!(flags & !(1 | 256 | 512), 0, "seed {seed}: {flags}");
+            hard += 1;
+            normal += u32::from(flags & 512 == 0);
+            easy += u32::from(flags & 256 == 0);
+        }
+    }
+    assert!(hard > 0);
+    let share = |count: u32| f64::from(count) / f64::from(hard);
+    assert!(
+        (0.40..=0.60).contains(&share(easy)),
+        "easy {easy} of {hard}"
+    );
+    assert!(
+        (0.65..=0.85).contains(&share(normal)),
+        "normal {normal} of {hard}"
+    );
 }

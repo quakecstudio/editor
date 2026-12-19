@@ -9,12 +9,17 @@
 //! Every space has its corners on whole units and its faces level, upright or at half a
 //! right angle, so no corner the subtraction makes is off the grid (MAP-3.3).
 
+use qs_map::geometry::Plane;
 use qs_map::{Brush, BrushError, Surface};
 
 /// How far up or down a face's normal points before the face is a top or a bottom, which a
 /// face at half a right angle is not, and before it is a slope and no wall.
 const LEVEL: f64 = 0.8;
 const SLOPING: f64 = 0.3;
+
+/// How far inside a box's faces a line has to pass to pass through it, so a line along a face
+/// or ending on one does not.
+const SKIN: f64 = 1.0;
 
 /// A point in map units.
 pub(crate) type Point = [f64; 3];
@@ -45,8 +50,31 @@ impl Bounds {
         Some(bounds)
     }
 
+    /// Whether the line from `from` to `to` passes through the box's inside, more than
+    /// [`SKIN`] in from each face: a line along a face, or to a point on one, does not.
+    pub(crate) fn crosses(&self, from: Point, to: Point) -> bool {
+        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+        for (((start, end), low), high) in from.into_iter().zip(to).zip(self.min).zip(self.max) {
+            let (low, high) = (low + SKIN, high - SKIN);
+            let step = end - start;
+            if step.abs() < f64::EPSILON {
+                if start <= low || start >= high {
+                    return false;
+                }
+                continue;
+            }
+            let [a, b] = [(low - start) / step, (high - start) / step];
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+            if enter >= leave {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether the two boxes share any volume.
-    fn overlaps(&self, other: &Self) -> bool {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
         self.min
             .iter()
             .zip(&other.max)
@@ -64,8 +92,10 @@ pub(crate) struct Coat<'a> {
     pub(crate) bottom: &'a Surface,
     /// The upright faces.
     pub(crate) sides: &'a Surface,
-    /// The faces that slope.
-    pub(crate) slopes: &'a Surface,
+    /// The faces that slope and look up.
+    pub(crate) rising: &'a Surface,
+    /// The faces that slope and look down.
+    pub(crate) falling: &'a Surface,
 }
 
 impl<'a> Coat<'a> {
@@ -75,18 +105,21 @@ impl<'a> Coat<'a> {
             top: surface,
             bottom: surface,
             sides: surface,
-            slopes: surface,
+            rising: surface,
+            falling: surface,
         }
     }
 
     /// The coat of a space in the rock, whose faces paint what is left around it: its bottom
-    /// is the floor, its top the ceiling.
+    /// is the floor, its top the ceiling. A face that slopes up, over a stair or under a vault,
+    /// is ceiling too, and one that slopes down, a ramp, is floor.
     pub(crate) const fn space(floor: &'a Surface, ceiling: &'a Surface, wall: &'a Surface) -> Self {
         Self {
             top: ceiling,
             bottom: floor,
             sides: wall,
-            slopes: wall,
+            rising: ceiling,
+            falling: floor,
         }
     }
 
@@ -97,6 +130,33 @@ impl<'a> Coat<'a> {
     /// The [`BrushError`] of corners that span no volume.
     pub(crate) fn hull(&self, corners: &[Point]) -> Result<Brush, BrushError> {
         let mut brush = Brush::convex_hull(corners, self.sides)?;
+        self.paint(&mut brush)?;
+        Ok(brush)
+    }
+
+    /// Paints the upright faces of `brush` with the coat's sides, the rest as they are.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be set again.
+    pub(crate) fn paint_sides(&self, brush: &mut Brush) -> Result<(), BrushError> {
+        for face in &mut brush.faces {
+            let Some(plane) = face.plane() else { continue };
+            let [_, _, up] = plane.normal;
+            if up.abs() <= SLOPING {
+                let points = *face.points();
+                face.set(points, &self.sides.texture, self.sides.texdef)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Paints each face of `brush` with the coat, by the way the face looks.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be set again.
+    pub(crate) fn paint(&self, brush: &mut Brush) -> Result<(), BrushError> {
         for face in &mut brush.faces {
             let Some(plane) = face.plane() else { continue };
             let [_, _, up] = plane.normal;
@@ -104,15 +164,17 @@ impl<'a> Coat<'a> {
                 self.top
             } else if up < -LEVEL {
                 self.bottom
-            } else if up.abs() > SLOPING {
-                self.slopes
+            } else if up > SLOPING {
+                self.rising
+            } else if up < -SLOPING {
+                self.falling
             } else {
                 self.sides
             };
             let points = *face.points();
             face.set(points, &surface.texture, surface.texdef)?;
         }
-        Ok(brush)
+        Ok(())
     }
 
     /// The box from `min` to `max`, painted with the coat.
@@ -205,6 +267,72 @@ impl Mass {
             block.pieces = left;
         }
         Ok(())
+    }
+
+    /// Paints the walls of the room standing in the block under `[x, y]` in bands, as id's
+    /// rooms are: from the heights `cuts[0]` to `cuts[1]` with `lower`, then to `cuts[2]` with
+    /// `strip`, the rest as they are. The rock is cut at each height; a piece too thin to cut
+    /// stays whole and unbanded.
+    ///
+    /// # Errors
+    ///
+    /// The [`BrushError`] of a face that could not be painted.
+    pub(crate) fn band(
+        &mut self,
+        [x, y]: [f64; 2],
+        cuts: [f64; 3],
+        [lower, strip]: [&Surface; 2],
+    ) -> Result<(), BrushError> {
+        let painted = [None, Some(lower), Some(strip)];
+        for block in &mut self.blocks {
+            let [x0, y0, _] = block.bounds.min;
+            let [x1, y1, _] = block.bounds.max;
+            if !(x0 < x && x < x1 && y0 < y && y < y1) {
+                continue;
+            }
+            let mut banded = Vec::new();
+            for piece in block.pieces.drain(..) {
+                let mut rest = Some(piece);
+                for (&cut, paint) in cuts.iter().zip(painted) {
+                    let Some(whole) = rest.take() else { break };
+                    let plane = Plane {
+                        normal: [0.0, 0.0, 1.0],
+                        dist: cut,
+                    };
+                    let Ok((below, above)) = whole.split(plane, lower) else {
+                        banded.push(whole);
+                        break;
+                    };
+                    if let Some(mut below) = below {
+                        if let Some(surface) = paint {
+                            Coat::all(surface).paint_sides(&mut below)?;
+                        }
+                        banded.push(below);
+                    }
+                    rest = above;
+                }
+                banded.extend(rest);
+            }
+            block.pieces = banded;
+        }
+        Ok(())
+    }
+
+    /// Whether `space` is clear of the rock: of the box around each piece of it, so a box
+    /// beside a slanted piece may be taken for in it.
+    pub(crate) fn clear(&self, space: &Bounds) -> bool {
+        (self.blocks.iter())
+            .filter(|block| block.bounds.overlaps(space))
+            .flat_map(|block| &block.pieces)
+            .all(|piece| Bounds::around(&piece.vertices()).is_none_or(|rock| !rock.overlaps(space)))
+    }
+
+    /// The box around each piece of the rock.
+    pub(crate) fn piece_bounds(&self) -> Vec<Bounds> {
+        (self.blocks.iter())
+            .flat_map(|block| &block.pieces)
+            .filter_map(|piece| Bounds::around(&piece.vertices()))
+            .collect()
     }
 
     /// The rock's brushes.

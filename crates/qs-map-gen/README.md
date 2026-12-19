@@ -46,7 +46,8 @@ check does not follow to fire its target once seen.
   convex pieces taken out of the rock in turn, in one of three forms drawn from the seed:
   straight; a jog, out at half a right angle to one side and back to the middle line; or an
   elbow, an S of square bends. A bent passage keeps its stairs on the run between its bends
-  and its light at its first bend, and it gives way to a straight one where the rooms leave
+  and its light at its first bend, a long straight one has a light every 192 units along it,
+  and a bent one gives way to a straight one where the rooms leave
   too little room for it. A doorway may stand off the middle of its wall (`WallDoor`), as far
   as its room's walls allow; a straight passage between doorways that are not opposite is an
   elbow, and every bend keeps in front of the walls of both its rooms. A step of the path may also go to the cell that touches its own at a
@@ -77,8 +78,20 @@ check does not follow to fire its target once seen.
   id's levels and for LibreQuake's, else any plain textures. Each theme paints a floor or a
   wall only with a texture the game's own levels mostly put on such faces, and a ceiling with
   one they put on ceilings a third of the time or more, by area measured from their BSPs
-  (`scripts/measure-textures.py`, `theme/tests.rs`). **The entities** (`populate`) are
-  id's classnames (`qcc/v101qc`), and only those the game defines are placed.
+  (`scripts/measure-textures.py`, `theme/tests.rs`). A room takes its own wall, floor,
+  ceiling, trim and support from the theme in one room of two, and a room 192 or more high
+  has a lower band of another theme wall and a trim strip along its walls, as id's rooms do.
+  **The entities** (`populate`) are
+  id's classnames (`qcc/v101qc`), and only those the game defines are placed. Their numbers
+  come from the level study (`docs/level-study.md`, `cargo xtask level-study`): each room's
+  monsters are split by skill, about half on every skill, a quarter more on Normal and Hard,
+  and the last on Hard alone (`spawnflags` 256 and 512, EDICT-8.4); id1's mix of monsters;
+  supplies in level passages as well as rooms. **The lights** are each room's own, dimmed by a
+  mood drawn for the room and by how many lamps it has, but each bright enough to reach the
+  floor under it, with a small light inside each doorway; a light in about one room in six
+  flickers (`style` 1, or 10 in a base); and each item, weapon and monster those lights leave
+  in the dark gets a small light over it. A room's spare items stand beside its monsters, on
+  floor clear of its rock, its solids and its triggers, with floor under them.
 
 - **The kit** (`kit`, L-49) builds one room or one passage on its own, for a map built by
   hand or by an agent: `RoomKit::build` gives a room in a block of rock of its own, sealed but

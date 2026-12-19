@@ -3977,6 +3977,7 @@ dependencies = [
  "qs-map",
  "qs-map-bsp",
  "qs-map-gen",
+ "qs-map-vis",
  "qs-vfs",
  "qs-wad",
  "schemars",

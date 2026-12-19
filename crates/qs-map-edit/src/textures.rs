@@ -142,9 +142,16 @@ impl GameTextures {
     /// The textures of the levels of `game`, read in the format of its maps (H2-10.1).
     #[must_use]
     pub fn read(game: &Game<'_>) -> Self {
+        Self::of_levels(&game.levels(), game.maps)
+    }
+
+    /// The textures of `levels`, each a level's name and its BSP's bytes in the format `maps`,
+    /// the first level holding a name keeping it.
+    #[must_use]
+    pub fn of_levels(levels: &[(String, Vec<u8>)], maps: BspFormat) -> Self {
         let mut textures = Self::default();
-        for (map, bytes) in game.levels() {
-            textures.take(&map, &bytes, game.maps);
+        for (map, bytes) in levels {
+            textures.take(map, bytes, maps);
         }
         textures
     }

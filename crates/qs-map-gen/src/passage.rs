@@ -46,6 +46,9 @@ const LIFT_THICK: f64 = 16.0;
 /// How bright a passage's light is, and how far under its ceiling it hangs.
 const LIGHT: f64 = 120.0;
 const LIGHT_DROP: f64 = 24.0;
+/// How far apart a long corridor's lights are, and how near its ends the last may be.
+const LIT_RUN: f64 = 192.0;
+const LIT_END: f64 = 64.0;
 /// The straight run a bent passage keeps at each end, which holds its door.
 const BENT_END: f64 = 32.0;
 const _: () = assert!(
@@ -196,12 +199,15 @@ pub(crate) struct Passed {
     pub(crate) solids: Vec<Brush>,
     /// Its door, with whether it needs the key.
     pub(crate) door: Option<(Brush, Doorway)>,
-    /// Its light.
-    pub(crate) light: Option<(Point, f64)>,
+    /// Its lights: at its bend, or a straight one's middle, then along a long straight one.
+    pub(crate) lights: Vec<(Point, f64)>,
     /// Its lift, drawn at the top, and how far it moves down.
     pub(crate) lift: Option<(Brush, f64)>,
     /// Where a player stands at its bend, or a straight passage's middle, on its middle line.
     pub(crate) bend: Point,
+    /// Where something may lie on its floor, under [`Passed::bend`]: `None` for a passage that
+    /// climbs, whose middle may be a step or a lift.
+    pub(crate) spot: Option<Point>,
 }
 
 impl Passage {
@@ -385,6 +391,27 @@ impl Passage {
         }
     }
 
+    /// A corridor's lights: one at `along` and `over`, under the `ceiling` there, and in a
+    /// straight one longer than [`LIT_RUN`] one more each [`LIT_RUN`] along it each way, under
+    /// its ceiling where each stands. So a long corridor is lit along it by small lights, as id's
+    /// are, not by one in its middle (`docs/level-study.md`, "lights", "light of the darkest
+    /// tenth of the faces").
+    fn lights(&self, along: f64, over: f64, ceiling: f64) -> Vec<(Point, f64)> {
+        let mut lights = vec![(self.point(along, over, ceiling - LIGHT_DROP), LIGHT)];
+        if self.form != Form::Straight {
+            return lights;
+        }
+        let mut step = LIT_RUN;
+        while along - step > LIT_END {
+            for at in [along - step, along + step] {
+                let [_, top] = self.heights_at(at);
+                lights.push((self.point(at, over, top - LIGHT_DROP), LIGHT));
+            }
+            step += LIT_RUN;
+        }
+        lights
+    }
+
     /// The corners of the piece of space from `along[0]` to `along[1]` down the passage,
     /// `over[0]` across it at the first and `over[1]` at the second, between the heights `z`.
     fn quad(&self, along: [f64; 2], over: [[f64; 2]; 2], [z0, z1]: [f64; 2]) -> Vec<Point> {
@@ -411,6 +438,12 @@ impl Passage {
     fn low_high(&self) -> [f64; 2] {
         let [a, b] = self.floors;
         [a.min(b), a.max(b)]
+    }
+
+    /// Whether it neither climbs nor falls.
+    fn level(&self) -> bool {
+        let [low, high] = self.low_high();
+        high <= low
     }
 
     /// Whether its floor rises from its first end to its second.
@@ -566,11 +599,12 @@ impl Passage {
         let mut passed = Passed {
             // A canyon's opening is lit by its courtyards and the sky; a corridor has a light,
             // at its bend.
-            light: match self.span {
-                Span::Corridor => Some((self.point(along, over, ceiling - LIGHT_DROP), LIGHT)),
-                Span::Open => None,
+            lights: match self.span {
+                Span::Corridor => self.lights(along, over, ceiling),
+                Span::Open => Vec::new(),
             },
             bend: self.point(along, over, floor + STAND),
+            spot: self.level().then(|| self.point(along, over, floor)),
             ..Passed::default()
         };
         if self.lifted() {
