@@ -6,8 +6,7 @@
 use qs_map::qbsp::{QbspEntity, QbspFace, QbspMap};
 
 use crate::math::{
-    Axis, CLEAR_MAXS, CLEAR_MINS, Vec3, add, cross, cyclic, dot, length, max, min, normalize, rint,
-    same, sub, within,
+    Axis, CLEAR_MAXS, CLEAR_MINS, Vec3, cyclic, length, normalize, rint, same, within,
 };
 use crate::planes::{ANGLE_EPSILON, Plane, Planes};
 use crate::winding::{KeepOn, ON_EPSILON, clip};
@@ -111,7 +110,7 @@ impl Brush {
             .rev()
             .map(|face| BrushPlane {
                 plane: Plane {
-                    normal: face.plane.normal,
+                    normal: Vec3::from(face.plane.normal),
                     dist: face.plane.dist,
                 },
                 texinfo: if hull == Hull::Draw { face.texinfo } else { 0 },
@@ -190,8 +189,8 @@ impl Planes {
                 })
                 .collect();
             for &point in &points {
-                mins = min(mins, point);
-                maxs = max(maxs, point);
+                mins = mins.min(point);
+                maxs = maxs.max(point);
             }
             let (plane, side) = self.find(face.plane)?;
             let made = Face {
@@ -223,7 +222,7 @@ impl Face {
         let plane = planes.get(self.plane);
         let normal = planes.facing(self.plane, self.side).normal;
         for (i, &p1) in self.points.iter().enumerate() {
-            if let Some(&c) = p1.iter().find(|c| c.abs() > BOGUS_RANGE) {
+            if let Some(c) = p1.get().into_iter().find(|c| c.abs() > BOGUS_RANGE) {
                 return Err(CompileError::BogusRange(c));
             }
             let d = plane.distance(p1);
@@ -231,19 +230,19 @@ impl Face {
                 return Err(CompileError::PointOffPlane);
             }
             let p2 = self.points.get(cyclic(i, 1, count)).copied().unwrap_or(p1);
-            let dir = sub(p2, p1);
+            let dir = p2 - p1;
             if length(dir) < ON_EPSILON {
                 return Err(CompileError::DegenerateEdge);
             }
-            let edge_normal = normalize(cross(normal, dir));
+            let edge_normal = normalize(normal.cross(dir));
             // `edgedist += ON_EPSILON` adds in double and stores the float.
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "spec QBSP-4.5: qbsp stores the double sum in a vec_t"
             )]
-            let edge_dist = (f64::from(dot(p1, edge_normal)) + ON_EPSILON) as f32;
+            let edge_dist = (f64::from(p1.dot(edge_normal)) + ON_EPSILON) as f32;
             for (j, &other) in self.points.iter().enumerate() {
-                if j != i && dot(other, edge_normal) > edge_dist {
+                if j != i && other.dot(edge_normal) > edge_dist {
                     return Err(CompileError::NonConvex);
                 }
             }
@@ -304,10 +303,10 @@ impl Growth<'_> {
             return Err(CompileError::TooManyHullPoints);
         }
         let [low, high] = self.size;
-        for x in [low[0], high[0]] {
-            for y in [low[1], high[1]] {
-                for z in [low[2], high[2]] {
-                    self.corners.push(add(point, [x, y, z]));
+        for x in [low.x(), high.x()] {
+            for y in [low.y(), high.y()] {
+                for z in [low.z(), high.z()] {
+                    self.corners.push(point + Vec3::new(x, y, z));
                 }
             }
         }
@@ -360,22 +359,22 @@ impl Growth<'_> {
             return Err(CompileError::TooManyHullEdges);
         }
         self.edges.push([a, b]);
-        let edge = normalize(sub(p1, p2));
+        let edge = normalize(p1 - p2);
         for axis in Axis::ALL {
             let (b, c) = (axis.next(), axis.next().next());
             for d in self.size {
                 for e in self.size {
                     let mut origin = p1;
-                    *b.of_mut(&mut origin) += b.of(d);
-                    *c.of_mut(&mut origin) += c.of(e);
-                    let normal = cross(axis.along(1.0), edge);
+                    origin[b] += d[b];
+                    origin[c] += e[c];
+                    let normal = Vec3::along(axis, 1.0).cross(edge);
                     let len = f64::from(float_length(normal));
                     if len < 1.0 - ANGLE_EPSILON || len > 1.0 + ANGLE_EPSILON {
                         continue;
                     }
                     let plane = Plane {
                         normal,
-                        dist: dot(origin, normal),
+                        dist: origin.dot(normal),
                     };
                     self.test_add(plane)?;
                 }
@@ -410,25 +409,25 @@ fn expand(
     let [low, high] = size;
     for brush_plane in growth.stored.iter_mut() {
         let normal = brush_plane.plane.normal;
-        let corner = Axis::ALL.map(|axis| {
-            let n = axis.of(normal);
+        let corner = Vec3::from(Axis::ALL.map(|axis| {
+            let n = normal[axis];
             if n > 0.0 {
-                axis.of(high)
+                high[axis]
             } else if n < 0.0 {
-                axis.of(low)
+                low[axis]
             } else {
                 0.0
             }
-        });
-        brush_plane.plane.dist += dot(corner, brush_plane.plane.normal);
+        }));
+        brush_plane.plane.dist += corner.dot(brush_plane.plane.normal);
     }
     for axis in Axis::ALL {
         for sign in [-1.0_f32, 1.0] {
-            let normal = axis.along(sign);
+            let normal = Vec3::along(axis, sign);
             let dist = if sign < 0.0 {
-                -axis.of(*mins) - axis.of(low)
+                -mins[axis] - low[axis]
             } else {
-                axis.of(*maxs) + axis.of(high)
+                maxs[axis] + high[axis]
             };
             growth.add_plane(Plane { normal, dist })?;
         }
@@ -463,8 +462,8 @@ impl BrushSet {
         for faces in entity.brushes.iter().rev() {
             match Brush::load(faces, map, hull, model, planes, limits)? {
                 Loaded::Brush(brush) => {
-                    mins = min(mins, brush.mins);
-                    maxs = max(maxs, brush.maxs);
+                    mins = mins.min(brush.mins);
+                    maxs = maxs.max(brush.maxs);
                     if brush.contents == Contents::Solid {
                         solid.insert(0, brush);
                     } else {

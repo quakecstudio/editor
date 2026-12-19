@@ -151,10 +151,10 @@ fn hexen2_stream_draws_its_beam() {
     );
     let chain = drawn(&c, "models/stchain.mdl");
     assert_eq!(chain.len(), 4);
-    let origins: Vec<f32> = chain.iter().map(|e| e.origin[Axis::X]).collect();
+    let origins: Vec<f32> = chain.iter().map(|e| e.origin.x()).collect();
     // VectorNormalizeFast's unit is a little short of 1.
     let (unit, _) = normalize_fast(Vec3::new(100.0, 0.0, 0.0));
-    assert_eq!(origins[..2], [0.0, unit[Axis::X] * 30.0]);
+    assert_eq!(origins[..2], [0.0, unit.x() * 30.0]);
     assert!(
         chain
             .iter()
@@ -276,7 +276,7 @@ fn hexen2_ice_chunks_start_along_the_beam() {
     let (unit, _) = normalize_fast(Vec3::new(100.0, 0.0, 0.0));
     assert_eq!(
         drawn(&c, "models/stice.mdl")[0].origin[Axis::X],
-        unit[Axis::X] * 10.0
+        unit.x() * 10.0
     );
 }
 

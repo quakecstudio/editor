@@ -597,12 +597,11 @@ impl Hexen2Particle {
             }
             Hexen2ParticleType::Spell => self.run_ramp(frame.time2, &H2_RAMP7),
             Hexen2ParticleType::Test => {
-                self.velocity[Axis::Z] =
-                    double_to_float(f64::from(self.velocity[Axis::Z]) + TEST_LIFT);
+                self.velocity[Axis::Z] = double_to_float(f64::from(self.velocity.z()) + TEST_LIFT);
                 self.ramp += frame.time3;
                 let at = ramp(self);
                 if at >= TEST_RAMP_END
-                    || (at > TEST_SLOW_RAMP && float_to_int(self.velocity[Axis::Z]) < TEST_SLOW)
+                    || (at > TEST_SLOW_RAMP && float_to_int(self.velocity.z()) < TEST_SLOW)
                 {
                     self.die = DEAD;
                 } else {

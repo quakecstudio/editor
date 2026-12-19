@@ -11,6 +11,7 @@ use qs_map::qbsp::{QbspMap, load_map_file};
 
 use crate::brush::BrushSet;
 use crate::fixtures::{BrushSpec, MapSpec, map_text};
+use crate::math::Vec3;
 use crate::planes::Planes;
 use crate::{Contents, Face, Hull, ModelKind, Surface};
 
@@ -48,7 +49,7 @@ fn facing_x<'a>(planes: &Planes, surfaces: &'a [Surface], x: f32) -> Vec<&'a Fac
         .flat_map(|s| &s.faces)
         .filter(|f| {
             let p = planes.facing(f.plane, f.side);
-            p.normal == [1.0, 0.0, 0.0] && p.dist == x
+            p.normal == Vec3::new(1.0, 0.0, 0.0) && p.dist == x
         })
         .collect()
 }
@@ -106,7 +107,7 @@ fn solid_faces_inside_water_are_kept() {
         .iter()
         .flat_map(|s| &s.faces)
         .filter(|f| texture(&map, f) == b"rock")
-        .filter(|f| planes.facing(f.plane, f.side).normal == [0.0, 0.0, 1.0])
+        .filter(|f| planes.facing(f.plane, f.side).normal == Vec3::new(0.0, 0.0, 1.0))
         .collect();
     assert!(!rock_top.is_empty());
     assert!(rock_top.iter().all(|f| f.contents[0] == Contents::Water));

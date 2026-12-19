@@ -14,12 +14,12 @@
 
 use qs_client::DrawLooks;
 use qs_mdl::mdl::MdlRules;
+use qs_units::{Axis, Vec3};
 
 use qs_client::ClassSkin;
 
-use crate::alias::{normalize, rotate_for_entity};
+use crate::alias::rotate_for_entity;
 use crate::mesh::Palette;
-use crate::vector::sub;
 use crate::{AXES, RGBA_BYTES};
 
 /// `MLS_MASKIN`, `MLS_NONE` and `MLS_ABSLIGHT`: the draw flags' model light style.
@@ -187,18 +187,18 @@ impl Turn {
     /// the entity's `angles`.
     pub(crate) fn place(
         self,
-        origin: [f32; AXES],
+        origin: Vec3,
         [pitch, yaw, roll]: [f32; AXES],
-        position: [f32; AXES],
-    ) -> [f32; AXES] {
+        position: Vec3,
+    ) -> Vec3 {
         match self {
             Self::Quake => rotate_for_entity(origin, [-pitch, yaw, roll], position),
             Self::Hexen2 => rotate_for_entity(origin, [-pitch, yaw, -roll], position),
             Self::FacingView { pitch, yaw } => {
                 // GL applies the last `glRotatef` first: the roll, then the yaw, then the
                 // pitch.
-                let rolled = rotate_for_entity([0.0; AXES], [0.0, 0.0, -roll], position);
-                let turned = rotate_for_entity([0.0; AXES], [0.0, yaw, 0.0], rolled);
+                let rolled = rotate_for_entity(Vec3::ZERO, [0.0, 0.0, -roll], position);
+                let turned = rotate_for_entity(Vec3::ZERO, [0.0, yaw, 0.0], rolled);
                 rotate_for_entity(origin, [-pitch, 0.0, 0.0], turned)
             }
         }
@@ -208,8 +208,9 @@ impl Turn {
     /// (H2-22.8): the direction to the eye normalized; straight up or down "`if (angles[1] ==
     /// 0 && angles[0] == 0)`", else "`(int) (atan2(angles[1], angles[0]) * 180 / M_PI)`" and
     /// "`(int) (atan2(angles[2], forward) * 180 / M_PI)`", each below 0 taken round once.
-    pub(crate) fn facing(eye: [f32; AXES], origin: [f32; AXES]) -> Self {
-        let [x, y, z] = normalize(sub(eye, origin));
+    pub(crate) fn facing(eye: Vec3, origin: Vec3) -> Self {
+        let (angles, _) = (eye - origin).normalize();
+        let [x, y, z] = angles.get();
         // "`if (angles[1] == 0 && angles[0] == 0)`", exactly.
         if y == 0.0 && x == 0.0 {
             let pitch = if z > 0.0 { STRAIGHT_UP } else { STRAIGHT_DOWN };
@@ -319,26 +320,16 @@ impl Stretch {
 
     /// `position`, a vertex of a model of `scale` and `scale_origin`, stretched.
     #[must_use]
-    pub fn apply(
-        &self,
-        position: [f32; AXES],
-        scale: [f32; AXES],
-        scale_origin: [f32; AXES],
-    ) -> [f32; AXES] {
-        let mut out = [0.0; AXES];
-        for (axis, o) in out.iter_mut().enumerate() {
-            let (Some(p), Some(s), Some(so), Some(k), Some(f)) = (
-                position.get(axis),
-                scale.get(axis),
-                scale_origin.get(axis),
-                self.factor.get(axis),
-                self.shift.get(axis),
-            ) else {
-                continue;
-            };
-            *o = (p - so) * k + so - s * f;
+    pub fn apply(&self, position: Vec3, scale: Vec3, scale_origin: Vec3) -> Vec3 {
+        let mut out = Vec3::ZERO;
+        for (axis, (k, f)) in Axis::ALL
+            .into_iter()
+            .zip(self.factor.into_iter().zip(self.shift))
+        {
+            let so = scale_origin[axis];
+            out[axis] = (position[axis] - so) * k + so - scale[axis] * f;
         }
-        out[2] += self.lift;
+        out[Axis::Z] += self.lift;
         out
     }
 }
@@ -354,12 +345,12 @@ impl Looks {
     pub(crate) fn light(
         self,
         rotates: Rotates,
-        (origin, time): ([f32; AXES], f32),
+        (origin, time): (Vec3, f32),
         style: impl Fn(u8) -> i32,
     ) -> Option<f32> {
         let mls = self.0.drawflags & MLS_MASKIN;
         if rotates == Rotates::Yes {
-            let phase = f64::from(origin[0] + origin[1]) + f64::from(time) * ROTATE_LIGHT_RATE;
+            let phase = f64::from(origin.x() + origin.y()) + f64::from(time) * ROTATE_LIGHT_RATE;
             return Some(narrow(ROTATE_LIGHT + phase.sin() * ROTATE_SWING));
         }
         match mls {
@@ -377,7 +368,7 @@ impl Looks {
     /// `R_DrawAliasModel`'s `tmatrix` (H2-22.3): a scale other than 0 and 100 stretches the
     /// axes its type names and moves the origin its origin type names; an `EF_ROTATE` model
     /// floats. A type or origin of none of the three keeps the model as it is.
-    pub(crate) fn stretch(self, rotates: Rotates, (origin, time): ([f32; AXES], f32)) -> Stretch {
+    pub(crate) fn stretch(self, rotates: Rotates, (origin, time): (Vec3, f32)) -> Stretch {
         let mut stretch = Stretch::NONE;
         let scale = self.0.scale;
         if scale != 0 && scale != FULL_SCALE {
@@ -398,7 +389,7 @@ impl Looks {
             };
         }
         if rotates == Rotates::Yes {
-            let phase = f64::from(origin[0] + origin[1]) + f64::from(time) * FLOAT_RATE;
+            let phase = f64::from(origin.x() + origin.y()) + f64::from(time) * FLOAT_RATE;
             stretch.lift = narrow(phase.sin() * FLOAT_HEIGHT);
         }
         stretch

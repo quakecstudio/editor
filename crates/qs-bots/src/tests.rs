@@ -17,6 +17,7 @@ use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
+use qs_units::{Axis, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -241,17 +242,20 @@ fn a_brush_that_breaks_takes_up_its_own_shape() {
         flags: 0.0,
         takedamage: 1.0,
         modelindex: 2.0,
-        absmin: [-209.0, -129.0, -1.0],
-        absmax: [-191.0, 129.0, 97.0],
-        ..body(9, [0.0; 3])
+        absmin: Vec3::new(-209.0, -129.0, -1.0),
+        absmax: Vec3::new(-191.0, 129.0, 97.0),
+        ..body(9, Vec3::ZERO)
     };
-    let is_free = |classname: &[u8], at: [f32; 3]| {
+    let is_free = |classname: &[u8], at: Vec3| {
         let away = crate::away(&graph, &[body(classname)], &shapes);
         graph.nearest_free(at, &away) == graph.nearest(at)
     };
-    assert!(is_free(b"breakable_brush", [-200.0, 0.0, 24.0]), "between");
+    assert!(
+        is_free(b"breakable_brush", Vec3::new(-200.0, 0.0, 24.0)),
+        "between"
+    );
     for side in [-80.0, 80.0] {
-        let post = [-200.0, side, 24.0];
+        let post = Vec3::new(-200.0, side, 24.0);
         assert!(!is_free(b"breakable_brush", post), "in a post, {side}");
         for opened in [&b"door"[..], b"door_rotating", b"func_button"] {
             assert!(is_free(opened, post), "{side}");
@@ -273,26 +277,26 @@ fn a_route_goes_round_a_standing_thing() {
     let thing = |half: f32, top: f32| Body {
         solid: 2.0,
         flags: 0.0,
-        absmin: [-300.0 - half, -half, -1.0],
-        absmax: [-300.0 + half, half, top],
-        ..body(9, [-300.0, 0.0, 0.0])
+        absmin: Vec3::new(-300.0 - half, -half, -1.0),
+        absmax: Vec3::new(-300.0 + half, half, top),
+        ..body(9, Vec3::new(-300.0, 0.0, 0.0))
     };
     let nearest = |thing: Body| {
         let away = crate::away(&graph, &[thing], &NO_SHAPES);
-        let place = |x: f32| graph.nearest([x, 0.0, 24.0]).unwrap();
+        let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
         let route = graph
             .route_avoiding(place(-400.0), place(-200.0), &away, Wading::Through)
             .unwrap();
         let points = route.points().iter();
         points.fold(f32::INFINITY, |near, point| {
-            near.min(apart(*point, [-300.0, 0.0, 24.0]).0)
+            near.min(apart(*point, Vec3::new(-300.0, 0.0, 24.0)).0)
         })
     };
     let tombstone = thing(25.0, 61.0);
     assert!(nearest(tombstone.clone()) >= 48.0);
     assert!(nearest(thing(200.0, 61.0)) < 16.0, "wall to wall");
     assert!(nearest(thing(25.0, 19.0)) < 16.0, "a step high");
-    let on_top = [-300.0, 0.0, 60.0 + 24.0];
+    let on_top = Vec3::new(-300.0, 0.0, 60.0 + 24.0);
     let bodies = [tombstone.clone()];
     let away = crate::away(&graph, &bodies, &NO_SHAPES);
     let start = crate::route_start(&graph, &bodies, on_top, &away).unwrap();
@@ -319,7 +323,7 @@ fn a_route_goes_round_a_standing_thing() {
         let other = Body {
             solid,
             flags,
-            velocity: [speed, 0.0, 0.0],
+            velocity: Vec3::new(speed, 0.0, 0.0),
             ..tombstone.clone()
         };
         assert!(nearest(other) < 16.0, "{solid} {flags} {speed}");
@@ -327,12 +331,12 @@ fn a_route_goes_round_a_standing_thing() {
 }
 
 /// Under [`under_a_plat`]'s plat, where the graph's route rides it.
-const UNDER: [f32; 3] = [32.0, 0.0, 16.0];
+const UNDER: Vec3 = Vec3::new(32.0, 0.0, 16.0);
 
 /// Where a walker told to go to `to` stands in [`under_a_plat`]'s room while the plat is raised.
-fn on_the_floor(to: [f32; 3]) -> [f32; 3] {
-    let floor = if to[0].abs() < 64.0 { 16.0 } else { 24.0 };
-    [to[0], to[1], floor]
+fn on_the_floor(to: Vec3) -> Vec3 {
+    let floor = if to.x().abs() < 64.0 { 16.0 } else { 24.0 };
+    to.with_z(floor)
 }
 
 // spec BOT-4.8: a walk that starts under the plat it rides goes back, once it has called it, to a
@@ -341,13 +345,13 @@ fn on_the_floor(to: [f32; 3]) -> [f32; 3] {
 fn a_walk_from_under_a_plat_goes_clear_of_it() {
     let graph = plat_graph();
     let under = body(2, UNDER);
-    let ledge = graph.nearest([300.0, 0.0, 120.0]).unwrap();
+    let ledge = graph.nearest(Vec3::new(300.0, 0.0, 120.0)).unwrap();
     let route = graph.route(graph.nearest(UNDER).unwrap(), ledge).unwrap();
     let points = route.points().to_vec();
     assert!(
         points
             .iter()
-            .all(|&point| apart(point, UNDER).0 < 128.0 || point[2] > 100.0),
+            .all(|&point| apart(point, UNDER).0 < 128.0 || point.z() > 100.0),
         "{points:?}"
     );
     let mut walk = Walk::after(Walk::default(), points.clone(), 0.0);
@@ -370,17 +374,20 @@ fn a_walk_from_under_a_plat_goes_clear_of_it() {
     let back = stride_at(&mut walk, 5.0, &body(2, at)).unwrap();
     assert!(apart(back, UNDER).0 <= away, "back to it: {back:?}");
     // A route clear of the plat before it rides it is as it was, and so is one that rides none.
-    let from = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+    let from = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
     let route = graph.route(from, ledge).unwrap();
     let mut walk = Walk::new(route.points().to_vec());
     walk.start_clear(&graph);
     assert_eq!(walk.route(), route.points());
-    let mut level = Walk::new(vec![UNDER, [-60.0, 0.0, 24.0]]);
+    let mut level = Walk::new(vec![UNDER, Vec3::new(-60.0, 0.0, 24.0)]);
     level.start_clear(&graph);
     assert_eq!(level.route().len(), 2, "no plat");
     // Nor is a jump's height a plat's, however high up it is.
     for up in [48.0, 49.0] {
-        let mut jump = Walk::new(vec![[32.0, 0.0, 16.0], [40.0, 0.0, 16.0 + up]]);
+        let mut jump = Walk::new(vec![
+            Vec3::new(32.0, 0.0, 16.0),
+            Vec3::new(40.0, 0.0, 16.0 + up),
+        ]);
         jump.start_clear(&graph);
         assert_eq!(jump.route().len() > 2, up > 48.0, "{up} up");
     }
@@ -391,19 +398,19 @@ fn a_walk_from_under_a_plat_goes_clear_of_it() {
 fn a_bot_choosing_again_goes_on_with_its_call() {
     let graph = plat_graph();
     let launcher = Body {
-        origin: [300.0, 0.0, 96.0],
+        origin: Vec3::new(300.0, 0.0, 96.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let mut moves = |at: [f32; 3], time: f64| {
+    let mut moves = |at: Vec3, time: f64| {
         let bodies = [body(2, at), launcher.clone()];
         let seen = view(&bodies[0], &bodies, &[], time);
         let cmd = mind.decide(&seen, Some(&graph), &Weapons::id());
         (cmd, mind.route().to_vec())
     };
-    let (_, route) = moves([-400.0, 0.0, 24.0], 0.0);
-    for &place in route.iter().take_while(|place| place[2] < 100.0) {
-        let time = if place[0] < 0.0 { 0.1 } else { 3.8 };
+    let (_, route) = moves(Vec3::new(-400.0, 0.0, 24.0), 0.0);
+    for &place in route.iter().take_while(|place| place.z() < 100.0) {
+        let time = if place.x() < 0.0 { 0.1 } else { 3.8 };
         moves(on_the_floor(place), time);
     }
     // It comes under it at 3.8, and chooses again 4 seconds after it first chose, 0.2 into the
@@ -429,32 +436,32 @@ fn a_bot_choosing_again_goes_on_with_its_call() {
 #[test]
 fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     let graph = plat_graph();
-    let rim = [88.0, 0.0, 152.0];
-    let (drop, across) = ([40.0, 0.0, 8.0], [0.0, 0.0, 8.0]);
+    let rim = Vec3::new(88.0, 0.0, 152.0);
+    let (drop, across) = (Vec3::new(40.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 8.0));
     let plat = |top: f32, speed: f32| Body {
         classname: b"plat".to_vec(),
-        absmin: [-64.0, -64.0, top - 8.0],
-        absmax: [64.0, 64.0, top],
-        velocity: [0.0, 0.0, speed],
+        absmin: Vec3::new(-64.0, -64.0, top - 8.0),
+        absmax: Vec3::new(64.0, 64.0, top),
+        velocity: Vec3::new(0.0, 0.0, speed),
         nextthink: 1.0,
-        ..body(3, [0.0; 3])
+        ..body(3, Vec3::ZERO)
     };
-    let start = [120.0, 0.0, 152.0];
+    let start = Vec3::new(120.0, 0.0, 152.0);
     let mut walk = Walk::new(vec![start, rim, drop, across]);
     walk.advance(&body(2, start));
-    let mut toward = |at: [f32; 3], plat: Body| {
+    let mut toward = |at: Vec3, plat: Body| {
         let me = body(2, at);
         walk.advance(&me);
         walk.watch_lifts(&graph, &[me.clone(), plat], &me);
         stride_at(&mut walk, 0.0, &me)
     };
-    let on_top = [50.0, 0.0, 152.0];
+    let on_top = Vec3::new(50.0, 0.0, 152.0);
     for (held, speed) in [("at its top", 0.0), ("on its way up", 150.0)] {
         assert_eq!(toward(rim, plat(128.0, speed)), None, "{held}");
         assert_eq!(toward(on_top, plat(128.0, speed)), Some(rim), "{held}");
     }
     assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");
-    let aboard = [40.0, 0.0, 144.0];
+    let aboard = Vec3::new(40.0, 0.0, 144.0);
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
 }
 
@@ -495,7 +502,7 @@ fn teleporters(high: f64) -> Graph {
 fn a_walk_goes_on_into_a_teleporter() {
     for (high, leap) in [(0.0_f32, Leap::Run), (40.0, Leap::Jump)] {
         let graph = teleporters(high.into());
-        let place = |x: f32| graph.nearest([x, 0.0, 24.0]).unwrap();
+        let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
         let route = graph.route(place(-400.0), place(300.0)).unwrap();
         let points = route.points();
         let sent: Vec<usize> = (1..points.len())
@@ -505,7 +512,7 @@ fn a_walk_goes_on_into_a_teleporter() {
         let far = sent[0];
         let before = points[far - 1];
         let mut walk = Walk::new(points[far - 2..].to_vec());
-        let mut stride = |at: [f32; 3]| {
+        let mut stride = |at: Vec3| {
             let me = body(2, at);
             walk.advance(&me);
             walk.watch_lifts(&graph, std::slice::from_ref(&me), &me);
@@ -515,12 +522,12 @@ fn a_walk_goes_on_into_a_teleporter() {
             };
             toward.unwrap()
         };
-        let [x, y, z] = before;
+        let [x, y, z] = before.get();
         assert!(x < -224.0 - 16.0 && y.abs() < 48.0, "{before:?}");
         let (into, leapt) = stride(before);
-        assert_eq!(into, stride([x - 1.0, y, z]).0);
-        assert!((-241.0..=-191.0).contains(&into[0]), "{into:?}");
-        assert!((into[2] - high - 24.0).abs() < 1.0, "{into:?}");
+        assert_eq!(into, stride(Vec3::new(x - 1.0, y, z)).0);
+        assert!((-241.0..=-191.0).contains(&into.x()), "{into:?}");
+        assert!((into.z() - high - 24.0).abs() < 1.0, "{into:?}");
         assert_eq!(leapt, leap, "{high} up");
         let (on, _) = stride(points[far]);
         assert!(points[far + 1..].contains(&on), "sent: {on:?}");
@@ -535,24 +542,24 @@ fn a_walk_gives_up_on_a_plat_that_stays_up() {
     let graph = plat_graph();
     let plat = |speed: f32| Body {
         classname: b"plat".to_vec(),
-        absmin: [-64.0, -64.0, 120.0],
-        absmax: [64.0, 64.0, 128.0],
-        velocity: [0.0, 0.0, speed],
+        absmin: Vec3::new(-64.0, -64.0, 120.0),
+        absmax: Vec3::new(64.0, 64.0, 128.0),
+        velocity: Vec3::new(0.0, 0.0, speed),
         nextthink: 1.0,
-        ..body(3, [0.0; 3])
+        ..body(3, Vec3::ZERO)
     };
-    let (rim, on_top) = ([88.0, 0.0, 152.0], [50.0, 0.0, 152.0]);
-    let route = vec![[120.0, 0.0, 152.0], rim, [40.0, 0.0, 8.0]];
+    let (rim, on_top) = (Vec3::new(88.0, 0.0, 152.0), Vec3::new(50.0, 0.0, 152.0));
+    let route = vec![Vec3::new(120.0, 0.0, 152.0), rim, Vec3::new(40.0, 0.0, 8.0)];
     // `chosen` is how many half seconds pass before the route is chosen afresh.
-    let stuck_at = |at: [f32; 3], rises_until: f64, chosen: u32| {
+    let stuck_at = |at: Vec3, rises_until: f64, chosen: u32| {
         let mut walk = Walk::new(route.clone());
         let me = body(2, at);
-        walk.advance(&body(2, [120.0, 0.0, 152.0]));
+        walk.advance(&body(2, Vec3::new(120.0, 0.0, 152.0)));
         walk.advance(&body(2, rim));
         (0_u32..40).find_map(|half| {
             let time = f64::from(half) / 2.0;
             if half % chosen == chosen - 1 {
-                walk.follow(vec![rim, [40.0, 0.0, 8.0]], time);
+                walk.follow(vec![rim, Vec3::new(40.0, 0.0, 8.0)], time);
                 walk.advance(&me);
             }
             let speed = if time < rises_until { 150.0 } else { 0.0 };
@@ -575,8 +582,13 @@ fn a_walk_gives_up_on_a_plat_that_stays_up() {
 // it again, and one asked for before goes on waiting
 #[test]
 fn a_walk_asked_again_long_after_calls_the_plat_again() {
-    let (clear, floor) = ([0.0, 0.0, 24.0], [160.0, 0.0, 24.0]);
-    let route = vec![clear, floor, [160.0, 0.0, 38.0], [160.0, 0.0, 338.0]];
+    let (clear, floor) = (Vec3::new(0.0, 0.0, 24.0), Vec3::new(160.0, 0.0, 24.0));
+    let route = vec![
+        clear,
+        floor,
+        Vec3::new(160.0, 0.0, 38.0),
+        Vec3::new(160.0, 0.0, 338.0),
+    ];
     let under = body(2, floor);
     let mut walk = Walk::new(route.clone());
     walk.advance(&body(2, clear));
@@ -614,21 +626,25 @@ fn a_walk_asked_again_long_after_calls_the_plat_again() {
 #[test]
 fn a_ledge_is_jumped_for_from_the_step_before_it() {
     let next = |climb: f32, at: f32, below: f32, flags: f32, waterlevel: f32| {
-        let step = [0.0, 0.0, 24.0];
-        let mut walk = Walk::new(vec![[-64.0, 0.0, 16.0], step, [0.0, 32.0, 24.0 + climb]]);
-        walk.advance(&body(2, [-64.0, 0.0, 16.0]));
+        let step = Vec3::new(0.0, 0.0, 24.0);
+        let mut walk = Walk::new(vec![
+            Vec3::new(-64.0, 0.0, 16.0),
+            step,
+            Vec3::new(0.0, 32.0, 24.0 + climb),
+        ]);
+        walk.advance(&body(2, Vec3::new(-64.0, 0.0, 16.0)));
         let me = |x: f32, z: f32| Body {
             flags,
             waterlevel,
-            ..body(2, [x, 0.0, z])
+            ..body(2, Vec3::new(x, 0.0, z))
         };
         walk.advance(&me(at, 24.0 - below));
-        let first = walk.next_place().unwrap()[1];
+        let first = walk.next_place().unwrap()[Axis::Y];
         walk.advance(&body(2, step));
         walk.advance(&me(at, 24.0 - below));
-        (first, walk.next_place().unwrap()[1])
+        (first, walk.next_place().unwrap()[Axis::Y])
     };
-    let ground = body(2, [0.0; 3]).flags;
+    let ground = body(2, Vec3::ZERO).flags;
     let (step, ledge) = ((0.0, 0.0), (32.0, 32.0));
     assert_eq!(next(40.0, -16.0, 8.0, ground, 0.0), step);
     assert_eq!(next(48.0, -16.0, 8.0, ground, 0.0), step);
@@ -656,10 +672,14 @@ fn a_ledge_is_jumped_for_from_the_step_before_it() {
 #[test]
 fn a_walker_below_its_jump_runs_at_its_place() {
     let faces = |below: f32| {
-        let step = [0.0, 0.0, 24.0];
-        let mut walk = Walk::new(vec![[-64.0, 0.0, 24.0], step, [32.0, 0.0, 56.0]]);
-        walk.advance(&body(2, [-64.0, 0.0, 24.0]));
-        match walk.stride(&body(2, [0.0, -10.0, 24.0 - below])) {
+        let step = Vec3::new(0.0, 0.0, 24.0);
+        let mut walk = Walk::new(vec![
+            Vec3::new(-64.0, 0.0, 24.0),
+            step,
+            Vec3::new(32.0, 0.0, 56.0),
+        ]);
+        walk.advance(&body(2, Vec3::new(-64.0, 0.0, 24.0)));
+        match walk.stride(&body(2, Vec3::new(0.0, -10.0, 24.0 - below))) {
             Some(Stride::Run { yaw, .. }) => Some(yaw),
             Some(Stride::Wait) | None => None,
         }
@@ -673,9 +693,13 @@ fn a_walker_below_its_jump_runs_at_its_place() {
 // it goes on
 #[test]
 fn a_jump_that_fell_short_is_made_again_from_its_place() {
-    let goes_on = |to: [f32; 3], at: [f32; 3], flags: f32, waterlevel: f32| {
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], to, [0.0, 300.0, 24.0]]);
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+    let goes_on = |to: Vec3, at: Vec3, flags: f32, waterlevel: f32| {
+        let mut walk = Walk::new(vec![
+            Vec3::new(0.0, 0.0, 24.0),
+            to,
+            Vec3::new(0.0, 300.0, 24.0),
+        ]);
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
         assert_eq!(walk.next_place(), Some(to));
         walk.advance(&Body {
             flags,
@@ -684,37 +708,68 @@ fn a_jump_that_fell_short_is_made_again_from_its_place() {
         });
         walk.next_place() == Some(to)
     };
-    let ground = body(2, [0.0; 3]).flags;
-    let ledge = [0.0, 32.0, 56.0];
+    let ground = body(2, Vec3::ZERO).flags;
+    let ledge = Vec3::new(0.0, 32.0, 56.0);
     assert!(
-        !goes_on(ledge, [-30.0, 0.0, 24.0], ground, 0.0),
+        !goes_on(ledge, Vec3::new(-30.0, 0.0, 24.0), ground, 0.0),
         "beside it"
     );
-    assert!(goes_on(ledge, [-24.0, 0.0, 24.0], ground, 0.0), "near it");
-    assert!(goes_on(ledge, [-30.0, 20.0, 38.0], ground, 0.0), "a step");
-    assert!(!goes_on(ledge, [-30.0, 20.0, 37.0], ground, 0.0), "more");
-    assert!(goes_on(ledge, [-30.0, 0.0, 24.0], 0.0, 0.0), "in the air");
-    assert!(goes_on(ledge, [-30.0, 0.0, 24.0], ground, 1.0), "in water");
-    assert!(goes_on([0.0, 32.0, 42.0], [-30.0, 0.0, 18.0], ground, 0.0));
-    assert!(goes_on([0.0, 32.0, 73.0], [-30.0, 0.0, 24.0], ground, 0.0));
-    assert!(goes_on([0.0, 100.0, 56.0], [-30.0, 0.0, 24.0], ground, 0.0));
+    assert!(
+        goes_on(ledge, Vec3::new(-24.0, 0.0, 24.0), ground, 0.0),
+        "near it"
+    );
+    assert!(
+        goes_on(ledge, Vec3::new(-30.0, 20.0, 38.0), ground, 0.0),
+        "a step"
+    );
+    assert!(
+        !goes_on(ledge, Vec3::new(-30.0, 20.0, 37.0), ground, 0.0),
+        "more"
+    );
+    assert!(
+        goes_on(ledge, Vec3::new(-30.0, 0.0, 24.0), 0.0, 0.0),
+        "in the air"
+    );
+    assert!(
+        goes_on(ledge, Vec3::new(-30.0, 0.0, 24.0), ground, 1.0),
+        "in water"
+    );
+    assert!(goes_on(
+        Vec3::new(0.0, 32.0, 42.0),
+        Vec3::new(-30.0, 0.0, 18.0),
+        ground,
+        0.0
+    ));
+    assert!(goes_on(
+        Vec3::new(0.0, 32.0, 73.0),
+        Vec3::new(-30.0, 0.0, 24.0),
+        ground,
+        0.0
+    ));
+    assert!(goes_on(
+        Vec3::new(0.0, 100.0, 56.0),
+        Vec3::new(-30.0, 0.0, 24.0),
+        ground,
+        0.0
+    ));
 }
 
 /// The yaw, from 0 to 360, a walker faces at `at` on its way from the origin to `to`, the whole
 /// scene turned a quarter round to the left `turns` times and moved off the origin.
-fn faces(to: [f32; 3], at: [f32; 3], velocity: [f32; 2], flags: f32, turns: u8) -> f32 {
+fn faces(to: Vec3, at: Vec3, velocity: [f32; 2], flags: f32, turns: u8) -> f32 {
     let turned = |[x, y]: [f32; 2]| (0..turns).fold([x, y], |[x, y], _| [-y, x]);
-    let moved = |[x, y, z]: [f32; 3]| {
+    let moved = |at: Vec3| {
+        let [x, y, z] = at.get();
         let [x, y] = turned([x, y]);
-        [x + 300.0, y - 700.0, z]
+        Vec3::new(x + 300.0, y - 700.0, z)
     };
     let [speed_x, speed_y] = turned(velocity);
     let me = Body {
-        velocity: [speed_x, speed_y, 0.0],
+        velocity: Vec3::new(speed_x, speed_y, 0.0),
         flags,
         ..body(2, moved(at))
     };
-    let start = moved([0.0, 0.0, 24.0]);
+    let start = moved(Vec3::new(0.0, 0.0, 24.0));
     let mut walk = Walk::new(vec![start, moved(to)]);
     walk.advance(&body(2, start));
     let yaw = match walk.stride(&me) {
@@ -737,7 +792,7 @@ fn a_drift_is_taken_off_in_the_air() {
         Ahead,
         Back,
     }
-    let turn = |to: [f32; 3], at: [f32; 3], velocity: [f32; 2], flags: f32| {
+    let turn = |to: Vec3, at: Vec3, velocity: [f32; 2], flags: f32| {
         let turns = [0, 1, 2, 3].map(|turns| match faces(to, at, velocity, flags, turns) {
             yaw if (269.9..270.1).contains(&yaw) => Turn::Right,
             yaw if (89.9..90.1).contains(&yaw) => Turn::Left,
@@ -751,43 +806,52 @@ fn a_drift_is_taken_off_in_the_air() {
         );
         first
     };
-    let (gap, ground) = ([200.0, 0.0, 24.0], body(2, [0.0; 3]).flags);
-    let over = [100.0, 0.0, 60.0];
+    let (gap, ground) = (Vec3::new(200.0, 0.0, 24.0), body(2, Vec3::ZERO).flags);
+    let over = Vec3::new(100.0, 0.0, 60.0);
     // 36 up it falls for 0.3 seconds, in which 28 goes 8.4 across and 25 7.5.
     assert_eq!(turn(gap, over, [200.0, 28.0], 0.0), Turn::Right);
     assert_eq!(turn(gap, over, [200.0, -28.0], 0.0), Turn::Left);
     assert_eq!(turn(gap, over, [200.0, 25.0], 0.0), Turn::Ahead);
     assert_eq!(turn(gap, over, [200.0, -25.0], 0.0), Turn::Ahead);
     // Just past the place, which it can still go back to, it drifts as long.
-    let beyond = [202.0, 0.0, 60.0];
+    let beyond = Vec3::new(202.0, 0.0, 60.0);
     assert_eq!(turn(gap, beyond, [100.0, 28.0], 0.0), Turn::Right);
     assert_eq!(turn(gap, beyond, [100.0, 25.0], 0.0), Turn::Ahead);
     for exactly in [8.0, -8.0] {
-        let yaw = faces(gap, [100.0, exactly, 60.0], [200.0, 0.0], 0.0, 0);
+        let yaw = faces(gap, Vec3::new(100.0, exactly, 60.0), [200.0, 0.0], 0.0, 0);
         assert!(yaw.min(360.0 - yaw) < 45.0, "8 wide is near enough: {yaw}");
     }
     assert_eq!(turn(gap, over, [200.0, 60.0], ground), Turn::Ahead);
     // Wide of the line already, and drifting back to it.
-    let wide = [100.0, 20.0, 60.0];
+    let wide = Vec3::new(100.0, 20.0, 60.0);
     assert_eq!(turn(gap, wide, [200.0, 0.0], 0.0), Turn::Right);
     assert_eq!(turn(gap, wide, [200.0, -60.0], 0.0), Turn::Ahead);
     // Under the place it has 0.675 seconds in the air; at 30 or less toward it, as against a
     // ledge's face, it runs at the place, however it drifts.
-    let under = [100.0, 0.0, 20.0];
+    let under = Vec3::new(100.0, 0.0, 20.0);
     assert_eq!(turn(gap, under, [31.0, 12.1], 0.0), Turn::Right);
     assert_eq!(turn(gap, under, [31.0, 11.5], 0.0), Turn::Ahead);
     assert_eq!(turn(gap, over, [30.0, 60.0], 0.0), Turn::Ahead);
     // Past the far side of a gap, and of a ledge near by or 40 across, whose place it turns back
     // to.
-    let past = |to: [f32; 3], by: f32| turn(to, [to[0] + by, 0.0, 80.0], [200.0, 60.0], 0.0);
+    let past = |to: Vec3, by: f32| turn(to, Vec3::new(to.x() + by, 0.0, 80.0), [200.0, 60.0], 0.0);
     assert_eq!(past(gap, 30.0), Turn::Back, "its floor may end there");
-    assert_eq!(past([32.0, 0.0, 64.0], 30.0), Turn::Back);
-    assert_eq!(past([40.0, 0.0, 64.0], 30.0), Turn::Back);
+    assert_eq!(past(Vec3::new(32.0, 0.0, 64.0), 30.0), Turn::Back);
+    assert_eq!(past(Vec3::new(40.0, 0.0, 64.0), 30.0), Turn::Back);
     // Up a ledge, and not on a move as near that climbs a step or less.
-    let up = [4.0, 0.0, 50.0];
-    assert_eq!(turn([32.0, 0.0, 64.0], up, [50.0, 60.0], 0.0), Turn::Right);
-    assert_eq!(turn([32.0, 0.0, 42.0], up, [50.0, 60.0], 0.0), Turn::Ahead);
-    assert_eq!(turn([40.0, 0.0, 24.0], up, [50.0, 60.0], 0.0), Turn::Ahead);
+    let up = Vec3::new(4.0, 0.0, 50.0);
+    assert_eq!(
+        turn(Vec3::new(32.0, 0.0, 64.0), up, [50.0, 60.0], 0.0),
+        Turn::Right
+    );
+    assert_eq!(
+        turn(Vec3::new(32.0, 0.0, 42.0), up, [50.0, 60.0], 0.0),
+        Turn::Ahead
+    );
+    assert_eq!(
+        turn(Vec3::new(40.0, 0.0, 24.0), up, [50.0, 60.0], 0.0),
+        Turn::Ahead
+    );
 }
 
 // spec BOT-4.8: a walker in the air whose speed carries it past a leap's place, farther than its
@@ -798,24 +862,25 @@ fn a_leap_past_the_floor_there_is_is_braked() {
     /// The place next and the yaw, of a walker of `flags` on its way from the origin to a place 200
     /// on, and then to `places`, the whole scene turned and moved as for [`faces`].
     fn after(
-        places: &[[f32; 3]],
-        at: [f32; 3],
-        velocity: [f32; 3],
+        places: &[Vec3],
+        at: Vec3,
+        velocity: Vec3,
         flags: f32,
         turns: u8,
-    ) -> (Option<[f32; 3]>, f32) {
+    ) -> (Option<Vec3>, f32) {
         let turned = |[x, y]: [f32; 2]| (0..turns).fold([x, y], |[x, y], _| [-y, x]);
-        let moved = |[x, y, z]: [f32; 3]| {
+        let moved = |at: Vec3| {
+            let [x, y, z] = at.get();
             let [x, y] = turned([x, y]);
-            [x + 300.0, y - 700.0, z]
+            Vec3::new(x + 300.0, y - 700.0, z)
         };
-        let start = moved([0.0, 0.0, 24.0]);
+        let start = moved(Vec3::new(0.0, 0.0, 24.0));
         let places = places.iter().copied().map(moved);
         let mut walk = Walk::new([start, moved(PLACE)].into_iter().chain(places).collect());
         walk.advance(&body(2, start));
-        let [speed_x, speed_y] = turned([velocity[0], velocity[1]]);
+        let [speed_x, speed_y] = turned([velocity.x(), velocity.y()]);
         let me = Body {
-            velocity: [speed_x, speed_y, velocity[2]],
+            velocity: Vec3::new(speed_x, speed_y, velocity.z()),
             flags,
             ..body(2, moved(at))
         };
@@ -828,50 +893,69 @@ fn a_leap_past_the_floor_there_is_is_braked() {
         (walk.next_place(), yaw)
     }
     /// The leap's place.
-    const PLACE: [f32; 3] = [200.0, 0.0, 24.0];
+    const PLACE: Vec3 = Vec3::new(200.0, 0.0, 24.0);
     /// 36 up it falls in 0.3 seconds, in which 293 a second goes 88 on, 48 past the place from 40
     /// before it, and 160 a second goes 48.
-    const AT: [f32; 3] = [160.0, 0.0, 60.0];
-    let ground = body(2, [0.0; 3]).flags;
+    const AT: Vec3 = Vec3::new(160.0, 0.0, 60.0);
+    let ground = body(2, Vec3::ZERO).flags;
     for turns in 0..4 {
-        let back = |places: &[[f32; 3]], at: [f32; 3], velocity: [f32; 3], flags: f32| {
+        let back = |places: &[Vec3], at: Vec3, velocity: Vec3, flags: f32| {
             let (_, yaw) = after(places, at, velocity, flags, turns);
             (90.0..270.0).contains(&yaw)
         };
-        let brakes = |places: &[[f32; 3]], speed: f32| back(places, AT, [speed, 0.0, 0.0], 0.0);
+        let brakes =
+            |places: &[Vec3], speed: f32| back(places, AT, Vec3::new(speed, 0.0, 0.0), 0.0);
         assert!(!brakes(&[], 265.0), "{turns}");
         assert!(brakes(&[], 268.0), "{turns}");
-        assert!(!back(&[], AT, [295.0, 0.0, 0.0], ground), "{turns}");
+        assert!(
+            !back(&[], AT, Vec3::new(295.0, 0.0, 0.0), ground),
+            "{turns}"
+        );
         // 48 more of floor straight on, up to 8 aside; none farther aside, past a gap or up a
         // ledge.
         for aside in [0.0, 8.0, -8.0] {
-            let on = [16.0, 32.0, 48.0].map(|x| [200.0 + x, aside, 24.0]);
+            let on = [16.0, 32.0, 48.0].map(|x| Vec3::new(200.0 + x, aside, 24.0));
             assert!(!brakes(&on, 425.0), "{turns}, {aside}");
             assert!(brakes(&on, 428.0), "{turns}, {aside}");
         }
         for aside in [
-            [216.0, 9.0, 24.0],
-            [216.0, -9.0, 24.0],
-            [250.0, 0.0, 24.0],
-            [216.0, 0.0, 50.0],
+            Vec3::new(216.0, 9.0, 24.0),
+            Vec3::new(216.0, -9.0, 24.0),
+            Vec3::new(250.0, 0.0, 24.0),
+            Vec3::new(216.0, 0.0, 50.0),
         ] {
             assert!(brakes(&[aside], 295.0), "{turns}, {aside:?}");
         }
         // Rising it is longer in the air, falling shorter; under the place and falling, it does
         // not come up to it.
         assert!(!brakes(&[], 240.0), "{turns}");
-        assert!(back(&[], AT, [240.0, 0.0, 200.0], 0.0), "{turns}");
-        assert!(!back(&[], AT, [386.0, 0.0, -200.0], 0.0), "{turns}");
-        assert!(back(&[], AT, [390.0, 0.0, -200.0], 0.0), "{turns}");
-        let under = [160.0, 0.0, 20.0];
-        assert!(!back(&[], under, [400.0, 0.0, 0.0], 0.0), "{turns}");
+        assert!(back(&[], AT, Vec3::new(240.0, 0.0, 200.0), 0.0), "{turns}");
+        assert!(
+            !back(&[], AT, Vec3::new(386.0, 0.0, -200.0), 0.0),
+            "{turns}"
+        );
+        assert!(back(&[], AT, Vec3::new(390.0, 0.0, -200.0), 0.0), "{turns}");
+        let under = Vec3::new(160.0, 0.0, 20.0);
+        assert!(
+            !back(&[], under, Vec3::new(400.0, 0.0, 0.0), 0.0),
+            "{turns}"
+        );
     }
 
     // 20 before the place and 36 over it, it has come to it at 60 a second, not at 80.
-    let aside = [200.0, 16.0, 24.0];
-    let next = |speed: f32| after(&[aside], [180.0, 0.0, 60.0], [speed, 0.0, 0.0], 0.0, 0).0;
-    assert_eq!(next(60.0), Some([500.0, -684.0, 24.0]));
-    assert_eq!(next(80.0), Some([500.0, -700.0, 24.0]));
+    let aside = Vec3::new(200.0, 16.0, 24.0);
+    let next = |speed: f32| {
+        after(
+            &[aside],
+            Vec3::new(180.0, 0.0, 60.0),
+            Vec3::new(speed, 0.0, 0.0),
+            0.0,
+            0,
+        )
+        .0
+    };
+    assert_eq!(next(60.0), Some(Vec3::new(500.0, -684.0, 24.0)));
+    assert_eq!(next(80.0), Some(Vec3::new(500.0, -700.0, 24.0)));
 }
 
 // spec BOT-4.8: a walker fast enough at a leap's near side but more than 8 off its line, as one
@@ -883,12 +967,12 @@ fn a_leap_is_made_along_its_line() {
         let turned = |[x, y]: [f32; 2]| (0..turns).fold([x, y], |[x, y], _| [-y, x]);
         let moved = |[x, y]: [f32; 2]| {
             let [x, y] = turned([x, y]);
-            [x + 300.0, y - 700.0, 24.0]
+            Vec3::new(x + 300.0, y - 700.0, 24.0)
         };
         let leap = |aside: f32| {
             let [speed_x, speed_y] = turned([300.0, 0.0]);
             let me = Body {
-                velocity: [speed_x, speed_y, 0.0],
+                velocity: Vec3::new(speed_x, speed_y, 0.0),
                 ..body(2, moved([0.0, aside]))
             };
             let mut walk = Walk::new(vec![moved([0.0, 0.0]), moved([120.0, 0.0])]);
@@ -928,21 +1012,27 @@ fn a_leap_is_made_along_its_line() {
 // move, from its origin to 18 under its feet
 #[test]
 fn the_floor_run_up_on_is_looked_for_along_the_move() {
-    let me = body(2, [10.0, 20.0, 124.0]);
-    let from = [0.0, 0.0, 24.0];
-    let line = |x: f32, y: f32| Some([[x, y, 124.0], [x, y, 81.0]]);
+    let me = body(2, Vec3::new(10.0, 20.0, 124.0));
+    let from = Vec3::new(0.0, 0.0, 24.0);
+    let line = |x: f32, y: f32| Some([Vec3::new(x, y, 124.0), Vec3::new(x, y, 81.0)]);
     assert_eq!(
-        under(from, [90.0, 0.0, 24.0], &me, -24.0),
+        under(from, Vec3::new(90.0, 0.0, 24.0), &me, -24.0),
         line(-14.0, 20.0)
     );
-    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, -24.0), line(10.0, -4.0));
     assert_eq!(
-        under(from, [0.0, -90.0, 24.0], &me, -24.0),
+        under(from, Vec3::new(0.0, 90.0, 24.0), &me, -24.0),
+        line(10.0, -4.0)
+    );
+    assert_eq!(
+        under(from, Vec3::new(0.0, -90.0, 24.0), &me, -24.0),
         line(10.0, 44.0)
     );
-    assert_eq!(under(from, [0.0, 90.0, 24.0], &me, 16.0), line(10.0, 36.0));
     assert_eq!(
-        under(from, [0.0, 0.0, 90.0], &me, 16.0),
+        under(from, Vec3::new(0.0, 90.0, 24.0), &me, 16.0),
+        line(10.0, 36.0)
+    );
+    assert_eq!(
+        under(from, Vec3::new(0.0, 0.0, 90.0), &me, 16.0),
         None,
         "straight up"
     );
@@ -951,7 +1041,7 @@ fn the_floor_run_up_on_is_looked_for_along_the_move() {
 // spec BOT-4.8: a way clear of a plat is walked, over moves at most 40 across and 18 up or down
 #[test]
 fn a_walked_move_is_no_leap_and_no_ledge() {
-    let walked = |x: f32, z: f32| is_walked([0.0, 0.0, 24.0], [x, 0.0, 24.0 + z]);
+    let walked = |x: f32, z: f32| is_walked(Vec3::new(0.0, 0.0, 24.0), Vec3::new(x, 0.0, 24.0 + z));
     assert!(walked(40.0, 18.0) && walked(40.0, -18.0));
     assert!(!walked(41.0, 0.0) && !walked(0.0, 19.0) && !walked(0.0, -19.0));
 }
@@ -961,22 +1051,22 @@ fn a_walked_move_is_no_leap_and_no_ledge() {
 #[test]
 fn a_run_up_given_up_is_not_gone_back_to() {
     let mut walk = Walk::new(vec![
-        [0.0, 0.0, 24.0],
-        [90.0, 0.0, 24.0],
-        [125.0, 0.0, 24.0],
-        [165.0, 0.0, 64.0],
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(90.0, 0.0, 24.0),
+        Vec3::new(125.0, 0.0, 24.0),
+        Vec3::new(165.0, 0.0, 64.0),
     ]);
-    walk.advance(&body(2, [0.0, 0.0, 24.0]));
-    let short = body(2, [-10.0, 0.0, 24.0]);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    let short = body(2, Vec3::new(-10.0, 0.0, 24.0));
     let run = |walk: &mut Walk, me: &Body| match walk.stride(me) {
-        Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+        Some(Stride::Run { toward, leap, .. }) => Some((toward.x(), leap)),
         Some(Stride::Wait) | None => None,
     };
     let strides: Vec<_> = (0..10).map(|_| run(&mut walk, &short)).collect();
     assert_eq!(strides[..4], [Some((-64.0, Leap::Run)); 4], "back");
     assert_eq!(strides[4..], [Some((90.0, Leap::Run)); 6], "then on");
     let mut at = |x: f32| {
-        let me = body(2, [x, 0.0, 24.0]);
+        let me = body(2, Vec3::new(x, 0.0, 24.0));
         walk.advance(&me);
         run(&mut walk, &me)
     };
@@ -989,22 +1079,22 @@ fn a_run_up_given_up_is_not_gone_back_to() {
 // the near side and leaps
 #[test]
 fn a_run_up_is_made_once_for_a_gap() {
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [120.0, 0.0, 24.0]]);
-    walk.advance(&body(2, [0.0, 0.0, 24.0]));
-    let run = |walk: &mut Walk, at: [f32; 3], speed: f32| {
+    let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(120.0, 0.0, 24.0)]);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    let run = |walk: &mut Walk, at: Vec3, speed: f32| {
         let mut me = body(2, at);
-        me.velocity = [speed, 0.0, 0.0];
+        me.velocity = Vec3::new(speed, 0.0, 0.0);
         match walk.stride(&me) {
-            Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+            Some(Stride::Run { toward, leap, .. }) => Some((toward.x(), leap)),
             Some(Stride::Wait) | None => None,
         }
     };
-    let aside = [-10.0, 20.0, 24.0];
+    let aside = Vec3::new(-10.0, 20.0, 24.0);
     assert_eq!(run(&mut walk, aside, 250.0), Some((-64.0, Leap::Run)));
-    let back = [-70.0, 20.0, 24.0];
+    let back = Vec3::new(-70.0, 20.0, 24.0);
     assert_eq!(run(&mut walk, back, 0.0), Some((120.0, Leap::Run)));
     assert_eq!(run(&mut walk, aside, 250.0), Some((0.0, Leap::Run)));
-    let near = [0.0, 0.0, 24.0];
+    let near = Vec3::new(0.0, 0.0, 24.0);
     assert_eq!(run(&mut walk, near, 250.0), Some((120.0, Leap::Jump)));
 }
 
@@ -1030,8 +1120,8 @@ fn a_route_passes_a_door_an_unjudged_entity_opens() {
     )
     .unwrap();
     let (start, beyond) = (
-        graph.nearest([-400.0, 0.0, 24.0]).unwrap(),
-        graph.nearest([100.0, 0.0, 24.0]).unwrap(),
+        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
     );
     assert!(graph.route(start, beyond).is_some());
 }
@@ -1044,24 +1134,27 @@ fn a_route_passes_a_door_and_rides_a_lift() {
     let bsp_bytes = compiled(&lift_and_door());
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-    assert_eq!(ground.spawns(), [[-400.0, 0.0, 24.0], [448.0, 0.0, 152.0]]);
+    assert_eq!(
+        ground.spawns(),
+        [Vec3::new(-400.0, 0.0, 24.0), Vec3::new(448.0, 0.0, 152.0)]
+    );
     let route = ground
-        .path([-400.0, 0.0, 24.0], [448.0, 0.0, 152.0])
+        .path(Vec3::new(-400.0, 0.0, 24.0), Vec3::new(448.0, 0.0, 152.0))
         .unwrap();
     let points = route.points();
     let through_door = points
         .iter()
-        .any(|p| (0.0..=16.0).contains(&p[0]) && p[1].abs() <= 32.0 && p[2] < 64.0);
+        .any(|p| (0.0..=16.0).contains(&p.x()) && p.y().abs() <= 32.0 && p.z() < 64.0);
     assert!(through_door, "{points:?}");
     let rides = points
         .windows(2)
-        .any(|w| (192.0..=320.0).contains(&w[0][0]) && w[1][2] - w[0][2] > 64.0);
+        .any(|w| (192.0..=320.0).contains(&w[0][Axis::X]) && w[1][Axis::Z] - w[0][Axis::Z] > 64.0);
     assert!(rides, "a move up the lift: {points:?}");
     let end = points.last().unwrap();
-    assert!(end[0] > 320.0 && end[2] > 128.0, "{end:?}");
+    assert!(end.x() > 320.0 && end.z() > 128.0, "{end:?}");
     assert!(route.length() > 800.0);
     let graph = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
-    let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+    let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
     let alone = graph.route(start, start).unwrap();
     assert_eq!(alone.points().len(), 1);
     assert_eq!(alone.length(), 0.0);
@@ -1077,13 +1170,13 @@ fn a_points_place_is_the_nearest() {
         quake(Deathmatch::Off),
     )
     .unwrap();
-    let low = graph.nearest([-200.0, 0.0, 24.0]).unwrap();
+    let low = graph.nearest(Vec3::new(-200.0, 0.0, 24.0)).unwrap();
     let point = graph.point(low).unwrap();
     assert!(
-        (point[0] + 200.0).abs() <= 16.0 && point[2] < 40.0,
+        (point.x() + 200.0).abs() <= 16.0 && point.z() < 40.0,
         "{point:?}"
     );
-    let far = graph.nearest([-200.0, 0.0, 5000.0]).unwrap();
+    let far = graph.nearest(Vec3::new(-200.0, 0.0, 5000.0)).unwrap();
     assert!(graph.point(far).is_some(), "off the graph, still a place");
     assert!(graph.place(graph.len()).is_none());
     assert!(!graph.is_empty());
@@ -1097,8 +1190,8 @@ fn the_graph_starts_from_the_spawns() {
     let dm = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::On)).unwrap();
     let sp = Bots::graph_of(&bsp_bytes, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
     assert!(dm.len() >= sp.len());
-    let high = dm.nearest([448.0, 0.0, 152.0]).unwrap();
-    let low = dm.nearest([-400.0, 0.0, 24.0]).unwrap();
+    let high = dm.nearest(Vec3::new(448.0, 0.0, 152.0)).unwrap();
+    let low = dm.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
     assert!(
         dm.route(high, low).is_some(),
         "the high floor falls back down"
@@ -1137,27 +1230,35 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     // The map's first brush model, as the game has it `down` below where it is drawn.
     let bridge = |down: f32| Body {
         modelindex: 2.0,
-        absmin: [-1.0, -65.0, -17.0 - down],
-        absmax: [129.0, 65.0, 1.0 - down],
-        origin: [0.0, 0.0, -down],
-        ..body(9, [0.0; 3])
+        absmin: Vec3::new(-1.0, -65.0, -17.0 - down),
+        absmax: Vec3::new(129.0, 65.0, 1.0 - down),
+        origin: Vec3::new(0.0, 0.0, -down),
+        ..body(9, Vec3::ZERO)
     };
-    let starts = |down: f32, at: [f32; 3]| {
+    let starts = |down: f32, at: Vec3| {
         let bodies = [bridge(down)];
         let away = crate::away(&graph, &bodies, &NO_SHAPES);
         let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
         graph.point(place).unwrap()
     };
-    let lip = [14.0, 0.0, 24.0];
-    assert!(starts(0.0, lip)[0] > 8.0, "in: {:?}", starts(0.0, lip));
+    let lip = Vec3::new(14.0, 0.0, 24.0);
     assert!(
-        starts(200.0, lip)[0] < 8.0,
+        starts(0.0, lip)[Axis::X] > 8.0,
+        "in: {:?}",
+        starts(0.0, lip)
+    );
+    assert!(
+        starts(200.0, lip)[Axis::X] < 8.0,
         "away: {:?}",
         starts(200.0, lip)
     );
-    let borne = [64.0, 0.0, 24.0 - 20.0];
-    for on in [[64.0, 0.0, 4.0], [-15.0, 0.0, 4.0], [64.0, -79.0, 4.0]] {
-        let [x, ..] = starts(20.0, on);
+    let borne = Vec3::new(64.0, 0.0, 24.0 - 20.0);
+    for on in [
+        Vec3::new(64.0, 0.0, 4.0),
+        Vec3::new(-15.0, 0.0, 4.0),
+        Vec3::new(64.0, -79.0, 4.0),
+    ] {
+        let [x, ..] = (starts(20.0, on)).get();
         assert!((8.0..112.0).contains(&x), "on it, moving, {on:?}: {x}");
     }
     let other = Body {
@@ -1166,13 +1267,13 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     };
     let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES);
     let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
-    assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[0]));
+    assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[Axis::X]));
     for (beside, at) in [
-        ("past it", [145.0, 0.0, 4.0]),
-        ("over it", [64.0, 0.0, 8.0]),
-        ("beside it", [64.0, 81.0, 4.0]),
+        ("past it", Vec3::new(145.0, 0.0, 4.0)),
+        ("over it", Vec3::new(64.0, 0.0, 8.0)),
+        ("beside it", Vec3::new(64.0, 81.0, 4.0)),
     ] {
-        let [x, ..] = starts(20.0, at);
+        let [x, ..] = (starts(20.0, at)).get();
         assert!(!(8.0..112.0).contains(&x), "{beside}: {x}");
     }
 }
@@ -1187,17 +1288,17 @@ const fn quake(deathmatch: Deathmatch) -> Inhibit {
 
 /// A living client's edict `n` on the ground at `origin`, looking east, with the shotgun and
 /// the axe.
-fn body(n: usize, origin: [f32; 3]) -> Body {
-    let [x, y, z] = origin;
+fn body(n: usize, origin: Vec3) -> Body {
+    let [x, y, z] = origin.get();
     Body {
         number: n,
         classname: b"player".to_vec(),
         origin,
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         nextthink: 0.0,
-        absmin: [x - 17.0, y - 17.0, z - 25.0],
-        absmax: [x + 17.0, y + 17.0, z + 33.0],
-        view_ofs: [0.0, 0.0, 22.0],
+        absmin: Vec3::new(x - 17.0, y - 17.0, z - 25.0),
+        absmax: Vec3::new(x + 17.0, y + 17.0, z + 33.0),
+        view_ofs: Vec3::new(0.0, 0.0, 22.0),
         v_angle: [0.0; 3],
         health: 100.0,
         armorvalue: 0.0,
@@ -1224,7 +1325,7 @@ fn item(n: usize, classname: &str) -> Body {
         flags: 0.0,
         solid: 1.0,
         takedamage: 0.0,
-        ..body(n, [0.0; 3])
+        ..body(n, Vec3::ZERO)
     }
 }
 
@@ -1251,26 +1352,26 @@ fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> V
 #[test]
 fn each_kind_of_need_is_weighed() {
     let weapons = Weapons::id();
-    let me = body(2, [0.0; 3]);
+    let me = body(2, Vec3::ZERO);
     let need = |classname: &str, me: &Body| weapons.item_need(me, &item(9, classname));
     assert_eq!(need("weapon_rocketlauncher", &me), 100.0);
     assert_eq!(need("weapon_supershotgun", &me), 50.0);
     let armed = Body {
         items: SHOTGUN + SUPER_SHOTGUN,
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(need("weapon_supershotgun", &armed), 5.0);
     assert_eq!(need("item_health", &me), 0.0, "full health");
     let hurt = Body {
         health: 40.0,
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(need("item_health", &hurt), 60.0);
     assert_eq!(need("item_armor1", &me), 30.0);
     assert_eq!(need("item_armorInv", &me), 80.0);
     let armoured = Body {
         armorvalue: 150.0,
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(need("item_armor2", &armoured), 0.0);
     assert_eq!(need("item_armorInv", &armoured), 80.0);
@@ -1278,7 +1379,7 @@ fn each_kind_of_need_is_weighed() {
     assert_eq!(need("item_rockets", &me), 2.0, "no weapon uses them");
     let stocked = Body {
         ammo: [80.0, 0.0, 0.0, 0.0],
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(need("item_shells", &stocked), 2.0);
     assert_eq!(need("item_artifact_super_damage", &me), 60.0);
@@ -1289,7 +1390,7 @@ fn each_kind_of_need_is_weighed() {
     };
     assert_eq!(weapons.item_need(&me, &taken), 0.0, "picked up");
     assert_eq!(Ammo::of_box(b"item_spikes"), Some(Ammo::Nails));
-    assert_eq!(Ammo::Nails.most(&body(2, [0.0; 3])), 200.0);
+    assert_eq!(Ammo::Nails.most(&body(2, Vec3::ZERO)), 200.0);
 }
 
 // spec BOT-4.1: the goal of the greatest need over one plus its route's length over 256, none
@@ -1342,8 +1443,8 @@ fn a_bot_fires_after_its_reaction_time_when_on_target() {
     let reactions: Vec<f32> = BotSkill::ALL.iter().map(|&s| Aim::of(s).reaction).collect();
     assert_eq!(reactions, [0.6, 0.4, 0.25, 0.15]);
     assert_eq!(FIRE_CONE, 15.0);
-    let me = body(2, [0.0, 0.0, 24.0]);
-    let foe = body(3, [512.0, 0.0, 24.0]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
+    let foe = body(3, Vec3::new(512.0, 0.0, 24.0));
     let bodies = [me.clone(), foe];
     let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
     let fires = |mind: &mut Mind, time: f64| {
@@ -1374,7 +1475,7 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
     let dead = Body {
         deadflag: 2.0,
         health: -20.0,
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     let bodies = [dead];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
@@ -1395,20 +1496,20 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
 // monsters that can be hurt, and never the bot itself or the dead
 #[test]
 fn foes_in_each_kind_of_game() {
-    let me = body(2, [0.0; 3]);
-    let other = body(3, [0.0; 3]);
+    let me = body(2, Vec3::ZERO);
+    let other = body(3, Vec3::ZERO);
     let monster = Body {
         flags: MONSTER,
         classname: b"monster_army".to_vec(),
-        ..body(9, [0.0; 3])
+        ..body(9, Vec3::ZERO)
     };
     let dead = Body {
         deadflag: 1.0,
-        ..body(4, [0.0; 3])
+        ..body(4, Vec3::ZERO)
     };
     let unseen = Body {
         modelindex: 0.0,
-        ..body(5, [0.0; 3])
+        ..body(5, Vec3::ZERO)
     };
     let hardy = Body {
         takedamage: 0.0,
@@ -1422,7 +1523,7 @@ fn foes_in_each_kind_of_game() {
     assert!(Mode::Coop.is_foe(&me, &monster));
     let on = |number, team: &Team| Body {
         team: team.clone(),
-        ..body(number, [0.0; 3])
+        ..body(number, Vec3::ZERO)
     };
     let (blue, red) = (Team::Name(b"blue".to_vec()), Team::Name(b"red".to_vec()));
     assert!(!Mode::Teamplay.is_foe(&on(2, &blue), &on(3, &blue)));
@@ -1439,22 +1540,22 @@ fn foes_in_each_kind_of_game() {
 #[test]
 fn a_bot_sees_ahead_and_fights_the_nearest() {
     use crate::mind::in_sight;
-    let me = body(2, [0.0, 0.0, 24.0]);
-    assert!(in_sight(&me, &body(3, [1000.0, 0.0, 24.0])).is_some());
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
+    assert!(in_sight(&me, &body(3, Vec3::new(1000.0, 0.0, 24.0))).is_some());
     assert!(
-        in_sight(&me, &body(3, [0.0, 1000.0, 24.0])).is_some(),
+        in_sight(&me, &body(3, Vec3::new(0.0, 1000.0, 24.0))).is_some(),
         "90 degrees"
     );
     assert!(
-        in_sight(&me, &body(3, [-1000.0, 10.0, 24.0])).is_none(),
+        in_sight(&me, &body(3, Vec3::new(-1000.0, 10.0, 24.0))).is_none(),
         "behind"
     );
     assert!(
-        in_sight(&me, &body(3, [3000.0, 0.0, 24.0])).is_none(),
+        in_sight(&me, &body(3, Vec3::new(3000.0, 0.0, 24.0))).is_none(),
         "too far"
     );
-    let near = body(3, [300.0, 0.0, 24.0]);
-    let far = body(4, [600.0, 0.0, 24.0]);
+    let near = body(3, Vec3::new(300.0, 0.0, 24.0));
+    let far = body(4, Vec3::new(600.0, 0.0, 24.0));
     let bodies = [me, near, far];
     let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
     let aim_at = |mind: &mut Mind, seen: &[usize], time: f64| {
@@ -1484,7 +1585,7 @@ fn a_bot_takes_a_menus_choice() {
         items: SHOTGUN + AXE,
         weapon: AXE,
         ammo: [10.0, 0.0, 0.0, 0.0],
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     }];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let impulse = |mind: &mut Mind, time: f64| {
@@ -1516,7 +1617,7 @@ fn a_bot_holds_its_best_weapon() {
     let armed = Body {
         items: SHOTGUN + ROCKETS + AXE,
         ammo: [10.0, 0.0, 5.0, 0.0],
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(weapons.best(&armed).unwrap().impulse, 7);
     let empty = Body {
@@ -1584,7 +1685,7 @@ fn each_bot_draws_its_own_numbers() {
 // its route at 400 units a second, split between forward and side by where it looks
 #[test]
 fn a_bot_runs_along_its_route() {
-    let me = body(2, [-400.0, 0.0, 24.0]);
+    let me = body(2, Vec3::new(-400.0, 0.0, 24.0));
     let bodies = [me.clone(), item(9, "weapon_rocketlauncher")];
     let still = Mind::new(bot(), BotSkill::Normal, 1).decide(
         &view(&bodies[0], &bodies, &[], 0.0),
@@ -1599,7 +1700,7 @@ fn a_bot_runs_along_its_route() {
     )
     .unwrap();
     let rocket = Body {
-        origin: [-100.0, 0.0, 0.0],
+        origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let bodies = [me, rocket];
@@ -1623,7 +1724,7 @@ fn a_bot_with_a_blade_chases_its_foe() {
     let reach = |weapon| {
         let me = Body {
             weapon,
-            ..body(2, [0.0; 3])
+            ..body(2, Vec3::ZERO)
         };
         weapons.in_hand(&me).map(|held| held.reach)
     };
@@ -1640,14 +1741,14 @@ fn a_bot_with_a_blade_chases_its_foe() {
     let fight = |weapon, foe_at, graph: Option<&Graph>| {
         let me = Body {
             weapon,
-            ..body(2, [-400.0, 0.0, 24.0])
+            ..body(2, Vec3::new(-400.0, 0.0, 24.0))
         };
         let bodies = [me, body(3, foe_at)];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
         let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], 0.0), graph, &weapons);
         (cmd, mind.foe_goal())
     };
-    let near = [-300.0, 0.0, 24.0];
+    let near = Vec3::new(-300.0, 0.0, 24.0);
     let (at_foe, chased) = fight(AXE, near, Some(&graph));
     assert!(
         at_foe.forward > 350.0 && at_foe.side.abs() < 100.0,
@@ -1655,7 +1756,7 @@ fn a_bot_with_a_blade_chases_its_foe() {
     );
     assert_eq!(chased, Some(3));
     // Past the doorway and up the lift: along its route, chasing.
-    let (_, chased) = fight(AXE, [448.0, 0.0, 152.0], Some(&graph));
+    let (_, chased) = fight(AXE, Vec3::new(448.0, 0.0, 152.0), Some(&graph));
     assert_eq!(chased, Some(3));
     let (_, chased) = fight(SHOTGUN, near, Some(&graph));
     assert_eq!(chased, None, "it shoots from where it is");
@@ -1712,9 +1813,9 @@ fn a_foe_out_of_reach_is_not_chased() {
     .unwrap();
     let me = Body {
         weapon: AXE,
-        ..body(2, [-400.0, 0.0, 24.0])
+        ..body(2, Vec3::new(-400.0, 0.0, 24.0))
     };
-    let bodies = [me, body(3, [400.0, 0.0, 24.0])];
+    let bodies = [me, body(3, Vec3::new(400.0, 0.0, 24.0))];
     let weapons = Weapons::id();
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let mut routes = Vec::new();
@@ -1733,7 +1834,7 @@ fn a_foe_out_of_reach_is_not_chased() {
 }
 
 /// The move of a bot at `me` walking `route`, with no graph to choose another.
-fn steered(me: &Body, route: Vec<[f32; 3]>) -> UserCmd {
+fn steered(me: &Body, route: Vec<Vec3>) -> UserCmd {
     let bodies = [me.clone()];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     mind.follow(route, 0.0);
@@ -1743,7 +1844,7 @@ fn steered(me: &Body, route: Vec<[f32; 3]>) -> UserCmd {
 /// `body` running east at `sv_maxspeed`.
 fn running(body: Body) -> Body {
     Body {
-        velocity: [320.0, 0.0, 0.0],
+        velocity: Vec3::new(320.0, 0.0, 0.0),
         ..body
     }
 }
@@ -1754,49 +1855,58 @@ fn running(body: Body) -> Body {
 // up in water toward a place above and down toward one below
 #[test]
 fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
-    let me = body(2, [0.0, 0.0, 24.0]);
-    let walk = steered(&me, vec![[20.0, 0.0, 24.0], [36.0, 0.0, 24.0]]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
+    let walk = steered(
+        &me,
+        vec![Vec3::new(20.0, 0.0, 24.0), Vec3::new(36.0, 0.0, 24.0)],
+    );
     assert_eq!(
         walk.buttons & 2,
         0,
         "the first place is reached, the next walked to"
     );
     assert!(walk.forward > 0.0);
-    let ledge = steered(&me, vec![[30.0, 0.0, 60.0]]);
+    let ledge = steered(&me, vec![Vec3::new(30.0, 0.0, 60.0)]);
     assert_eq!(ledge.buttons & 2, 2, "36 up, 30 across");
-    let step = steered(&me, vec![[30.0, 0.0, 40.0]]);
+    let step = steered(&me, vec![Vec3::new(30.0, 0.0, 40.0)]);
     assert_eq!(step.buttons & 2, 0, "16 up is a step");
     let gap = steered(
         &running(me.clone()),
-        vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]],
+        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(90.0, 0.0, 24.0)],
     );
     assert_eq!(gap.buttons & 2, 2, "a move of 90 across is a leap");
-    let far = steered(&me, vec![[90.0, 0.0, 24.0]]);
+    let far = steered(&me, vec![Vec3::new(90.0, 0.0, 24.0)]);
     assert_eq!(
         far.buttons & 2,
         0,
         "far from the route's start, but no leap"
     );
-    let lift = steered(&me, vec![[4.0, 0.0, 24.0], [4.0, 0.0, 152.0]]);
+    let lift = steered(
+        &me,
+        vec![Vec3::new(4.0, 0.0, 24.0), Vec3::new(4.0, 0.0, 152.0)],
+    );
     assert_eq!((lift.forward, lift.side), (0.0, 0.0), "waits for the lift");
-    let beside = steered(&me, vec![[10.0, 0.0, 24.0], [10.0, 0.0, 152.0]]);
+    let beside = steered(
+        &me,
+        vec![Vec3::new(10.0, 0.0, 24.0), Vec3::new(10.0, 0.0, 152.0)],
+    );
     assert!(beside.forward > 0.0, "comes to its place on the lift");
     let wet = Body {
         waterlevel: 3.0,
         ..me.clone()
     };
-    assert_eq!(steered(&wet, vec![[60.0, 0.0, 40.0]]).up, 200.0);
+    assert_eq!(steered(&wet, vec![Vec3::new(60.0, 0.0, 40.0)]).up, 200.0);
     assert_eq!(
-        steered(&wet, vec![[60.0, 0.0, 8.0]]).up,
+        steered(&wet, vec![Vec3::new(60.0, 0.0, 8.0)]).up,
         -200.0,
         "down to a place below"
     );
     assert_eq!(
-        steered(&me, vec![[60.0, 0.0, 40.0]]).up,
+        steered(&me, vec![Vec3::new(60.0, 0.0, 40.0)]).up,
         0.0,
         "out of water"
     );
-    let south = steered(&me, vec![[0.0, -100.0, 24.0]]);
+    let south = steered(&me, vec![Vec3::new(0.0, -100.0, 24.0)]);
     assert!(
         south.forward.abs() < 40.0 && south.side > 395.0,
         "to the right: {south:?}"
@@ -1807,10 +1917,10 @@ fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
 // does: straight at its place for 4 strides, then 45 degrees aside
 #[test]
 fn a_bot_runs_along_its_strides_heading() {
-    let me = body(2, [0.0, 0.0, 24.0]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let bodies = [me];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    mind.follow(vec![[200.0, 0.0, 24.0]], 0.0);
+    mind.follow(vec![Vec3::new(200.0, 0.0, 24.0)], 0.0);
     let cmds: Vec<UserCmd> = (0..5)
         .map(|_| mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id()))
         .collect();
@@ -1826,12 +1936,16 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
         Some(Stride::Run { leap, .. }) => leap,
         Some(Stride::Wait) | None => Leap::Run,
     };
-    let me = running(body(2, [0.0, 0.0, 24.0]));
+    let me = running(body(2, Vec3::new(0.0, 0.0, 24.0)));
     let aloft = |body: &Body| Body {
         flags: CLIENT,
         ..body.clone()
     };
-    let route = vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0], [180.0, 0.0, 24.0]];
+    let route = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(90.0, 0.0, 24.0),
+        Vec3::new(180.0, 0.0, 24.0),
+    ];
     let mut walk = Walk::new(route);
     walk.advance(&me);
     assert_eq!(
@@ -1848,7 +1962,7 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
     );
     assert_eq!(jumps(walk.stride(&me)), Leap::Run, "let go landing short");
     assert_eq!(jumps(walk.stride(&me)), Leap::Jump, "and jumped again");
-    let landed = running(body(2, [90.0, 0.0, 24.0]));
+    let landed = running(body(2, Vec3::new(90.0, 0.0, 24.0)));
     walk.advance(&landed);
     assert_eq!(
         jumps(walk.stride(&landed)),
@@ -1860,7 +1974,10 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
         Leap::Jump,
         "pressed for it anew"
     );
-    walk.follow(vec![[90.0, 0.0, 24.0], [180.0, 0.0, 24.0]], 0.0);
+    walk.follow(
+        vec![Vec3::new(90.0, 0.0, 24.0), Vec3::new(180.0, 0.0, 24.0)],
+        0.0,
+    );
     walk.advance(&landed);
     assert_eq!(
         jumps(walk.stride(&landed)),
@@ -1869,15 +1986,18 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
     );
     assert_eq!(jumps(walk.stride(&landed)), Leap::Jump);
     let mut level = Walk::new(vec![
-        [0.0, 0.0, 24.0],
-        [90.0, 0.0, 24.0],
-        [130.0, 0.0, 24.0],
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(90.0, 0.0, 24.0),
+        Vec3::new(130.0, 0.0, 24.0),
     ]);
     level.advance(&me);
     assert_eq!(jumps(level.stride(&me)), Leap::Jump);
     level.advance(&landed);
     assert_eq!(jumps(level.stride(&landed)), Leap::Run, "a run lets it go");
-    level.follow(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]], 0.0);
+    level.follow(
+        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(90.0, 0.0, 24.0)],
+        0.0,
+    );
     level.advance(&me);
     assert_eq!(
         jumps(level.stride(&me)),
@@ -1892,9 +2012,9 @@ fn a_bot_lets_go_of_its_jump_between_leaps() {
 fn a_swimmer_dives_to_a_place_below() {
     let wet = Body {
         waterlevel: 2.0,
-        ..body(2, [0.0, 0.0, 24.0])
+        ..body(2, Vec3::new(0.0, 0.0, 24.0))
     };
-    let mut deep = Walk::new(vec![[0.0, 0.0, 5.0]]);
+    let mut deep = Walk::new(vec![Vec3::new(0.0, 0.0, 5.0)]);
     deep.advance(&wet);
     assert!(!deep.is_done(), "19 below is not come to waist deep");
     let swim = match deep.stride(&wet) {
@@ -1902,11 +2022,11 @@ fn a_swimmer_dives_to_a_place_below() {
         Some(Stride::Wait) | None => None,
     };
     assert_eq!(swim, Some(Swim::Down));
-    let mut near = Walk::new(vec![[0.0, 0.0, 6.0]]);
+    let mut near = Walk::new(vec![Vec3::new(0.0, 0.0, 6.0)]);
     near.advance(&wet);
     assert!(near.is_done(), "18 below is come to waist deep");
-    let mut dry = Walk::new(vec![[0.0, 0.0, -24.0]]);
-    dry.advance(&body(2, [0.0, 0.0, 24.0]));
+    let mut dry = Walk::new(vec![Vec3::new(0.0, 0.0, -24.0)]);
+    dry.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
     assert!(dry.is_done(), "48 below is come to out of the water");
 }
 
@@ -1915,36 +2035,40 @@ fn a_swimmer_dives_to_a_place_below() {
 // it, it is; and in the air a place whose move climbs less is come to as on the ground
 #[test]
 fn a_ledge_is_come_to_only_once_landed() {
-    let route = vec![[0.0, 0.0, 24.0], [16.0, 0.0, 62.0], [16.0, -64.0, 70.0]];
+    let route = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(16.0, 0.0, 62.0),
+        Vec3::new(16.0, -64.0, 70.0),
+    ];
     let aloft = |z: f32| Body {
         flags: CLIENT,
-        ..body(2, [4.0, 0.0, z])
+        ..body(2, Vec3::new(4.0, 0.0, z))
     };
     let mut jumping = Walk::new(route.clone());
     for z in [50.0, 62.0, 80.0] {
         jumping.advance(&aloft(z));
         assert_eq!(
             jumping.next_place(),
-            Some([16.0, 0.0, 62.0]),
+            Some(Vec3::new(16.0, 0.0, 62.0)),
             "aloft at {z}"
         );
     }
     let mut landed = Walk::new(route);
-    landed.advance(&body(2, [4.0, 0.0, 50.0]));
+    landed.advance(&body(2, Vec3::new(4.0, 0.0, 50.0)));
     assert_eq!(
         landed.next_place(),
-        Some([16.0, -64.0, 70.0]),
+        Some(Vec3::new(16.0, -64.0, 70.0)),
         "a step under it on the ground"
     );
     let mut level = Walk::new(vec![
-        [0.0, 0.0, 24.0],
-        [16.0, 0.0, 40.0],
-        [16.0, -64.0, 40.0],
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(16.0, 0.0, 40.0),
+        Vec3::new(16.0, -64.0, 40.0),
     ]);
     level.advance(&aloft(30.0));
     assert_eq!(
         level.next_place(),
-        Some([16.0, -64.0, 40.0]),
+        Some(Vec3::new(16.0, -64.0, 40.0)),
         "a climb of less than a step, aloft"
     );
 }
@@ -1954,31 +2078,47 @@ fn a_ledge_is_come_to_only_once_landed() {
 // move no longer than a gap
 #[test]
 fn a_leap_overshot_is_come_to() {
-    let leap = vec![[0.0, 0.0, 24.0], [200.0, 0.0, 24.0], [200.0, 200.0, 24.0]];
-    let taken = |route: &[[f32; 3]], me: &Body| {
+    let leap = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(200.0, 0.0, 24.0),
+        Vec3::new(200.0, 200.0, 24.0),
+    ];
+    let taken = |route: &[Vec3], me: &Body| {
         let mut walk = Walk::new(route.to_vec());
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
         walk.advance(me);
         walk.next_place()
     };
-    let past = body(2, [240.0, 10.0, 24.0]);
-    assert_eq!(taken(&leap, &past), Some([200.0, 200.0, 24.0]), "past it");
-    let aside = body(2, [240.0, 40.0, 24.0]);
+    let past = body(2, Vec3::new(240.0, 10.0, 24.0));
+    assert_eq!(
+        taken(&leap, &past),
+        Some(Vec3::new(200.0, 200.0, 24.0)),
+        "past it"
+    );
+    let aside = body(2, Vec3::new(240.0, 40.0, 24.0));
     assert_eq!(
         taken(&leap, &aside),
-        Some([200.0, 0.0, 24.0]),
+        Some(Vec3::new(200.0, 0.0, 24.0)),
         "beside the line"
     );
     let aloft = Body {
         flags: CLIENT,
         ..past
     };
-    assert_eq!(taken(&leap, &aloft), Some([200.0, 0.0, 24.0]), "in the air");
-    let pace = vec![[0.0, 0.0, 24.0], [32.0, 0.0, 24.0], [32.0, 200.0, 24.0]];
-    let beyond = body(2, [72.0, 0.0, 24.0]);
+    assert_eq!(
+        taken(&leap, &aloft),
+        Some(Vec3::new(200.0, 0.0, 24.0)),
+        "in the air"
+    );
+    let pace = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(32.0, 0.0, 24.0),
+        Vec3::new(32.0, 200.0, 24.0),
+    ];
+    let beyond = body(2, Vec3::new(72.0, 0.0, 24.0));
     assert_eq!(
         taken(&pace, &beyond),
-        Some([32.0, 0.0, 24.0]),
+        Some(Vec3::new(32.0, 0.0, 24.0)),
         "past a short move"
     );
 }
@@ -1989,9 +2129,9 @@ fn a_leap_overshot_is_come_to() {
 fn a_swimmer_climbs_out_facing_the_rim() {
     let wet = Body {
         waterlevel: 2.0,
-        ..body(2, [0.0, 0.0, 24.0])
+        ..body(2, Vec3::new(0.0, 0.0, 24.0))
     };
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
+    let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(4.0, 16.0, 120.0)]);
     walk.advance(&wet);
     let run = match walk.stride(&wet) {
         Some(Stride::Run { yaw, swim, .. }) => Some((yaw, swim)),
@@ -2003,8 +2143,8 @@ fn a_swimmer_climbs_out_facing_the_rim() {
         (yaw - 75.96).abs() < 0.01,
         "along the move, not from the origin: {yaw}"
     );
-    let dry = body(2, [4.0, 16.0, 24.0]);
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [4.0, 16.0, 120.0]]);
+    let dry = body(2, Vec3::new(4.0, 16.0, 24.0));
+    let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(4.0, 16.0, 120.0)]);
     walk.advance(&dry);
     assert_eq!(
         walk.stride(&dry),
@@ -2018,16 +2158,16 @@ fn a_swimmer_climbs_out_facing_the_rim() {
 // on the plat's lowered top, it waits as on any lift
 #[test]
 fn a_walker_under_a_plat_calls_it_down_and_steps_clear() {
-    let top = [160.0, 0.0, 38.0];
-    let floor = [0.0, 40.0, 80.0, 120.0, 160.0].map(|x| [x, 0.0, 24.0]);
+    let top = Vec3::new(160.0, 0.0, 38.0);
+    let floor = [0.0, 40.0, 80.0, 120.0, 160.0].map(|x| Vec3::new(x, 0.0, 24.0));
     let mut route = floor.to_vec();
-    route.extend([top, [160.0, 0.0, 338.0]]);
+    route.extend([top, Vec3::new(160.0, 0.0, 338.0)]);
     let mut walk = Walk::new(route);
     for at in floor {
         walk.advance(&body(2, at));
     }
     let [clear, _, _, _, under] = floor;
-    let mut at = |time: f64, at: [f32; 3]| stride_at(&mut walk, time, &body(2, at));
+    let mut at = |time: f64, at: Vec3| stride_at(&mut walk, time, &body(2, at));
     assert_eq!(at(1.0, under), None, "it calls the plat");
     assert_eq!(at(1.2, under), None, "still under it");
     assert_eq!(at(1.4, under), None, "called");
@@ -2046,7 +2186,7 @@ fn a_walker_under_a_plat_calls_it_down_and_steps_clear() {
 }
 
 /// Where `walk` runs to at `time`, once it has taken the places come to; `None` when it waits.
-fn stride_at(walk: &mut Walk, time: f64, me: &Body) -> Option<[f32; 3]> {
+fn stride_at(walk: &mut Walk, time: f64, me: &Body) -> Option<Vec3> {
     walk.advance(me);
     assert_eq!(walk.progress(time, me), Progress::Moving, "at {time}");
     let stride = walk.stride(me);
@@ -2061,8 +2201,8 @@ fn stride_at(walk: &mut Walk, time: f64, me: &Body) -> Option<[f32; 3]> {
 // walker came though it starts under the plat; one that does not ride the plat drops it
 #[test]
 fn a_walk_asked_again_under_a_called_plat_goes_on() {
-    let (clear, floor) = ([0.0, 0.0, 24.0], [160.0, 0.0, 24.0]);
-    let (top, up) = ([160.0, 0.0, 38.0], [160.0, 0.0, 338.0]);
+    let (clear, floor) = (Vec3::new(0.0, 0.0, 24.0), Vec3::new(160.0, 0.0, 24.0));
+    let (top, up) = (Vec3::new(160.0, 0.0, 38.0), Vec3::new(160.0, 0.0, 338.0));
     let under = body(2, floor);
     let mut walk = Walk::new(vec![clear, floor, top, up]);
     walk.advance(&body(2, clear));
@@ -2071,13 +2211,13 @@ fn a_walk_asked_again_under_a_called_plat_goes_on() {
     assert_eq!(stride_at(&mut walk, 1.2, &under), None, "called since 1.0");
     assert_eq!(stride_at(&mut walk, 1.35, &under), None, "called");
     assert_eq!(stride_at(&mut walk, 1.4, &under), None, "not clear");
-    let elsewhere = Walk::after(walk.clone(), vec![floor, [190.0, 0.0, 24.0]], 1.45);
+    let elsewhere = Walk::after(walk.clone(), vec![floor, Vec3::new(190.0, 0.0, 24.0)], 1.45);
     let mut walk = Walk::after(walk, vec![floor, top, up], 1.45);
     assert_eq!(stride_at(&mut walk, 1.5, &under), Some(clear), "back");
     let mut elsewhere = elsewhere;
     assert_eq!(
         stride_at(&mut elsewhere, 1.5, &under),
-        Some([190.0, 0.0, 24.0])
+        Some(Vec3::new(190.0, 0.0, 24.0))
     );
     // Had time to come down, and not there: a walk asked again calls it again.
     assert_eq!(stride_at(&mut walk, 4.0, &under), None, "called no more");
@@ -2091,8 +2231,12 @@ fn a_walk_asked_again_under_a_called_plat_goes_on() {
 // spec BOT-4.8: a plat that does not come is called once, and then the walker is stuck
 #[test]
 fn a_plat_that_does_not_come_leaves_the_walker_stuck() {
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [0.0, 0.0, 38.0], [0.0, 0.0, 188.0]]);
-    let under = body(2, [0.0, 0.0, 24.0]);
+    let mut walk = Walk::new(vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(0.0, 0.0, 38.0),
+        Vec3::new(0.0, 0.0, 188.0),
+    ]);
+    let under = body(2, Vec3::new(0.0, 0.0, 24.0));
     walk.advance(&under);
     let stuck = (0..100)
         .map(f64::from)
@@ -2113,11 +2257,11 @@ fn a_plat_that_does_not_come_leaves_the_walker_stuck() {
 // above it, and the next place, more than 48 above that top
 #[test]
 fn a_plat_is_called_only_from_under_it() {
-    let back = [0.0, 0.0, 24.0];
-    let called = |top: [f32; 3], up: [f32; 3], flags: f32| {
+    let back = Vec3::new(0.0, 0.0, 24.0);
+    let called = |top: Vec3, up: Vec3, flags: f32| {
         let under = Body {
             flags,
-            ..body(2, [200.0, 0.0, 24.0])
+            ..body(2, Vec3::new(200.0, 0.0, 24.0))
         };
         let mut walk = Walk::new(vec![back, under.origin, top, up]);
         walk.advance(&body(2, back));
@@ -2132,23 +2276,29 @@ fn a_plat_is_called_only_from_under_it() {
             Some(Stride::Run { toward, .. }) if apart(toward, back).0 < 1.0
         )
     };
-    let (top, up) = ([200.0, 0.0, 38.0], [200.0, 0.0, 338.0]);
+    let (top, up) = (Vec3::new(200.0, 0.0, 38.0), Vec3::new(200.0, 0.0, 338.0));
     let ground = body(2, back).flags;
     assert!(called(top, up, ground));
     assert!(!called(top, up, 0.0), "in the air");
-    assert!(!called(top, [200.0, 0.0, 86.0], ground), "48 over its top");
-    assert!(called(top, [200.0, 0.0, 86.5], ground));
-    assert!(!called([200.0, 0.0, 26.0], up, ground), "stood on");
-    assert!(called([200.0, 0.0, 26.5], up, ground));
-    assert!(!called(top, [240.0, 0.0, 338.0], ground), "beside it");
+    assert!(
+        !called(top, Vec3::new(200.0, 0.0, 86.0), ground),
+        "48 over its top"
+    );
+    assert!(called(top, Vec3::new(200.0, 0.0, 86.5), ground));
+    assert!(!called(Vec3::new(200.0, 0.0, 26.0), up, ground), "stood on");
+    assert!(called(Vec3::new(200.0, 0.0, 26.5), up, ground));
+    assert!(
+        !called(top, Vec3::new(240.0, 0.0, 338.0), ground),
+        "beside it"
+    );
 }
 
 // spec BOT-4.8: called 0.3 seconds, the plat is left to come down for exactly the time its way
 // takes and 0.3 more; a walker within reach of a place of the way back goes on to the next
 #[test]
 fn a_called_plat_is_waited_for_to_the_tick() {
-    let (clear, floor) = ([0.0, 0.0, 24.0], [160.0, 0.0, 24.0]);
-    let (top, up) = ([160.0, 0.0, 38.0], [160.0, 0.0, 338.0]);
+    let (clear, floor) = (Vec3::new(0.0, 0.0, 24.0), Vec3::new(160.0, 0.0, 24.0));
+    let (top, up) = (Vec3::new(160.0, 0.0, 38.0), Vec3::new(160.0, 0.0, 338.0));
     let under = body(2, floor);
     let mut walk = Walk::new(vec![clear, floor, top, up]);
     walk.advance(&body(2, clear));
@@ -2156,7 +2306,7 @@ fn a_called_plat_is_waited_for_to_the_tick() {
     assert_eq!(stride_at(&mut walk, 0.3, &under), None, "called");
     assert_eq!(stride_at(&mut walk, 0.3, &under), None, "from under it");
     assert_eq!(stride_at(&mut walk, 0.3, &under), Some(clear), "back");
-    let near = body(2, [REACHED_ACROSS, 0.0, 24.0]);
+    let near = body(2, Vec3::new(REACHED_ACROSS, 0.0, 24.0));
     let until = 0.3 + 2.0 + 0.3;
     assert_eq!(stride_at(&mut walk, 2.0, &near), None, "clear of it");
     assert_eq!(stride_at(&mut walk, until, &near), Some(clear), "down");
@@ -2175,14 +2325,18 @@ fn a_called_plat_is_waited_for_to_the_tick() {
 // its way back to another
 #[test]
 fn a_second_plat_is_called_after_the_first() {
-    let first = [[0.0, 0.0, 24.0], [160.0, 0.0, 24.0], [160.0, 0.0, 38.0]];
-    let up = [160.0, 0.0, 338.0];
-    let second = [
-        [320.0, 0.0, 338.0],
-        [480.0, 0.0, 338.0],
-        [480.0, 0.0, 352.0],
+    let first = [
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(160.0, 0.0, 24.0),
+        Vec3::new(160.0, 0.0, 38.0),
     ];
-    let top = [480.0, 0.0, 652.0];
+    let up = Vec3::new(160.0, 0.0, 338.0);
+    let second = [
+        Vec3::new(320.0, 0.0, 338.0),
+        Vec3::new(480.0, 0.0, 338.0),
+        Vec3::new(480.0, 0.0, 352.0),
+    ];
+    let top = Vec3::new(480.0, 0.0, 652.0);
     let mut route = first.to_vec();
     route.push(up);
     route.extend(second);
@@ -2229,8 +2383,11 @@ fn a_second_plat_is_called_after_the_first() {
 fn a_deep_drop_is_run_off_not_leapt() {
     // Falling 208 takes sqrt(2 * 208 / 800) seconds, in which 200 a second goes 144.2 across.
     let stride = |across: f32| {
-        let standing = body(2, [0.0, 0.0, 24.0]);
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, -184.0]]);
+        let standing = body(2, Vec3::new(0.0, 0.0, 24.0));
+        let mut walk = Walk::new(vec![
+            Vec3::new(0.0, 0.0, 24.0),
+            Vec3::new(across, 0.0, -184.0),
+        ]);
         walk.advance(&standing);
         match walk.stride(&standing) {
             Some(Stride::Run { toward, leap, .. }) => Some((toward, leap)),
@@ -2239,12 +2396,12 @@ fn a_deep_drop_is_run_off_not_leapt() {
     };
     assert_eq!(
         stride(144.0),
-        Some(([144.0, 0.0, -184.0], Leap::Run)),
+        Some((Vec3::new(144.0, 0.0, -184.0), Leap::Run)),
         "run off"
     );
     assert_eq!(
         stride(145.0),
-        Some(([-64.0, 0.0, 24.0], Leap::Run)),
+        Some((Vec3::new(-64.0, 0.0, 24.0), Leap::Run)),
         "a gap: back to run up"
     );
 }
@@ -2260,58 +2417,58 @@ fn a_bot_runs_up_to_a_gap() {
         };
         run.unwrap()
     };
-    let route = vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]];
-    let standing = body(2, [0.0, 0.0, 24.0]);
+    let route = vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(90.0, 0.0, 24.0)];
+    let standing = body(2, Vec3::new(0.0, 0.0, 24.0));
     let mut walk = Walk::new(route.clone());
     walk.advance(&standing);
     assert_eq!(
         stride(&mut walk, &standing),
-        ([-64.0, 0.0, 24.0], Leap::Run),
+        (Vec3::new(-64.0, 0.0, 24.0), Leap::Run),
         "standing at the edge, it goes back"
     );
     let backing = Body {
-        velocity: [-320.0, 0.0, 0.0],
-        ..body(2, [-40.0, 0.0, 24.0])
+        velocity: Vec3::new(-320.0, 0.0, 0.0),
+        ..body(2, Vec3::new(-40.0, 0.0, 24.0))
     };
     assert_eq!(
         stride(&mut walk, &backing).0,
-        [-64.0, 0.0, 24.0],
+        Vec3::new(-64.0, 0.0, 24.0),
         "until 64 back"
     );
-    let back = body(2, [-64.0, 0.0, 24.0]);
+    let back = body(2, Vec3::new(-64.0, 0.0, 24.0));
     assert_eq!(
         stride(&mut walk, &back),
-        ([90.0, 0.0, 24.0], Leap::Run),
+        (Vec3::new(90.0, 0.0, 24.0), Leap::Run),
         "then runs at the gap"
     );
-    let short = running(body(2, [-30.0, 0.0, 24.0]));
+    let short = running(body(2, Vec3::new(-30.0, 0.0, 24.0)));
     assert_eq!(
         stride(&mut walk, &short).1,
         Leap::Run,
         "not jumped 30 short"
     );
-    let near = running(body(2, [-1.0, 0.0, 24.0]));
+    let near = running(body(2, Vec3::new(-1.0, 0.0, 24.0)));
     assert_eq!(
         stride(&mut walk, &near).1,
         Leap::Run,
         "not jumped 1 short of the place before"
     );
-    let edge = running(body(2, [0.0, 0.0, 24.0]));
+    let edge = running(body(2, Vec3::new(0.0, 0.0, 24.0)));
     assert_eq!(
         stride(&mut walk, &edge).1,
         Leap::Jump,
         "jumped at the place before, running"
     );
     let slow = Body {
-        velocity: [199.0, 0.0, 0.0],
-        ..body(2, [0.0, 0.0, 24.0])
+        velocity: Vec3::new(199.0, 0.0, 0.0),
+        ..body(2, Vec3::new(0.0, 0.0, 24.0))
     };
     let mut walk = Walk::new(route.clone());
     walk.advance(&slow);
     assert_eq!(stride(&mut walk, &slow).1, Leap::Run, "199 is too slow");
     let fast = Body {
-        velocity: [200.0, 0.0, 0.0],
-        ..body(2, [0.0, 0.0, 24.0])
+        velocity: Vec3::new(200.0, 0.0, 0.0),
+        ..body(2, Vec3::new(0.0, 0.0, 24.0))
     };
     let mut walk = Walk::new(route);
     walk.advance(&fast);
@@ -2324,12 +2481,12 @@ fn a_bot_runs_up_to_a_gap() {
 #[test]
 fn a_bot_runs_up_to_a_ledge_across_a_gap() {
     for (speed, toward, jumps) in [(51.0, -64.0, Leap::Run), (320.0, 60.0, Leap::Jump)] {
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [60.0, 0.0, 56.0]]);
-        let mut me = body(2, [0.0, 0.0, 24.0]);
-        me.velocity = [speed, 0.0, 0.0];
+        let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(60.0, 0.0, 56.0)]);
+        let mut me = body(2, Vec3::new(0.0, 0.0, 24.0));
+        me.velocity = Vec3::new(speed, 0.0, 0.0);
         walk.advance(&me);
         let run = match walk.stride(&me) {
-            Some(Stride::Run { toward, leap, .. }) => Some((toward[0], leap)),
+            Some(Stride::Run { toward, leap, .. }) => Some((toward.x(), leap)),
             Some(Stride::Wait) | None => None,
         };
         assert_eq!(run, Some((toward, jumps)), "{speed}");
@@ -2340,9 +2497,9 @@ fn a_bot_runs_up_to_a_ledge_across_a_gap() {
 // jumps up it from there however slow it is
 #[test]
 fn a_bot_at_the_foot_of_a_ledge_it_leapt_for_jumps() {
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [120.0, 0.0, 56.0]]);
-    walk.advance(&body(2, [0.0, 0.0, 24.0]));
-    let foot = body(2, [80.0, 0.0, 24.0]);
+    let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(120.0, 0.0, 56.0)]);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    let foot = body(2, Vec3::new(80.0, 0.0, 24.0));
     assert!(matches!(
         walk.stride(&foot),
         Some(Stride::Run {
@@ -2357,13 +2514,13 @@ fn a_bot_at_the_foot_of_a_ledge_it_leapt_for_jumps() {
 #[test]
 fn a_bot_sliding_past_a_ledge_turns_to_it() {
     for (velocity, square) in [
-        ([0.0, 88.0, 0.0], true),
-        ([0.0, 20.0, 0.0], false),
-        ([0.0, -88.0, 0.0], false),
+        (Vec3::new(0.0, 88.0, 0.0), true),
+        (Vec3::new(0.0, 20.0, 0.0), false),
+        (Vec3::new(0.0, -88.0, 0.0), false),
     ] {
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [48.0, 48.0, 56.0]]);
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
-        let mut me = body(2, [26.0, 20.0, 60.0]);
+        let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(48.0, 48.0, 56.0)]);
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+        let mut me = body(2, Vec3::new(26.0, 20.0, 60.0));
         (me.flags, me.velocity) = (0.0, velocity);
         let yaw = match walk.stride(&me) {
             Some(Stride::Run { yaw, .. }) => Some(yaw),
@@ -2379,16 +2536,16 @@ fn a_bot_sliding_past_a_ledge_turns_to_it() {
 // leaps once it is fast enough
 #[test]
 fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [90.0, 0.0, 24.0]]);
-    let standing = body(2, [0.0, 0.0, 24.0]);
+    let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(90.0, 0.0, 24.0)]);
+    let standing = body(2, Vec3::new(0.0, 0.0, 24.0));
     walk.advance(&standing);
     let mut strides = Vec::new();
     let slow = Body {
-        velocity: [199.0, 0.0, 0.0],
+        velocity: Vec3::new(199.0, 0.0, 0.0),
         ..standing.clone()
     };
     let fast = Body {
-        velocity: [200.0, 0.0, 0.0],
+        velocity: Vec3::new(200.0, 0.0, 0.0),
         ..standing.clone()
     };
     for me in [
@@ -2398,13 +2555,13 @@ fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
             strides.push((toward, leap));
         }
     }
-    let back = ([-64.0, 0.0, 24.0], Leap::Run);
+    let back = (Vec3::new(-64.0, 0.0, 24.0), Leap::Run);
     assert_eq!(
         strides[..4],
         [back; 4],
         "back, until still for four strides"
     );
-    let on = |leap: Leap| ([90.0, 0.0, 24.0], leap);
+    let on = |leap: Leap| (Vec3::new(90.0, 0.0, 24.0), leap);
     assert_eq!(
         strides[4..],
         [on(Leap::Run), on(Leap::Run), on(Leap::Jump)],
@@ -2418,11 +2575,11 @@ fn a_run_up_blocked_behind_is_made_from_where_it_stands() {
 #[test]
 fn a_leap_that_came_down_on_the_way_is_run_on() {
     let leaps = |x: f32, z: f32| {
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [180.0, 0.0, 24.0]]);
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
+        let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(180.0, 0.0, 24.0)]);
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
         let me = Body {
-            velocity: [320.0, 0.0, 0.0],
-            ..body(2, [x, 0.0, z])
+            velocity: Vec3::new(320.0, 0.0, 0.0),
+            ..body(2, Vec3::new(x, 0.0, z))
         };
         match walk.stride(&me) {
             Some(Stride::Run { leap, .. }) => Some(leap),
@@ -2440,9 +2597,9 @@ fn a_leap_that_came_down_on_the_way_is_run_on() {
 #[test]
 fn a_place_below_and_behind_is_turned_to() {
     let faces = |x: f32, z: f32| {
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [100.0, 0.0, 24.0]]);
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
-        match walk.stride(&body(2, [x, 0.0, z])) {
+        let mut walk = Walk::new(vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 24.0)]);
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+        match walk.stride(&body(2, Vec3::new(x, 0.0, z))) {
             Some(Stride::Run { yaw, .. }) => Some(yaw.abs()),
             Some(Stride::Wait) | None => None,
         }
@@ -2454,11 +2611,11 @@ fn a_place_below_and_behind_is_turned_to() {
     // A move of 3 across to 4 up the map from a place off its middle, the line square to it
     // through the place it ends in 1 before that place, through it and 1 past it.
     let along = |past: f32| {
-        let (from, to) = ([20.0, 30.0, 24.0], [80.0, 110.0, 24.0]);
+        let (from, to) = (Vec3::new(20.0, 30.0, 24.0), Vec3::new(80.0, 110.0, 24.0));
         let mut walk = Walk::new(vec![from, to]);
         walk.advance(&body(2, from));
-        let (x, y) = (to[0] + past * 0.6 + 8.0, to[1] + past * 0.8 - 6.0);
-        match walk.stride(&body(2, [x, y, 80.0])) {
+        let (x, y) = (to.x() + past * 0.6 + 8.0, to.y() + past * 0.8 - 6.0);
+        match walk.stride(&body(2, Vec3::new(x, y, 80.0))) {
             Some(Stride::Run { yaw, .. }) => (yaw - 53.13).abs() < 0.1,
             Some(Stride::Wait) | None => false,
         }
@@ -2473,10 +2630,13 @@ fn a_place_below_and_behind_is_turned_to() {
 fn a_longer_gap_needs_a_faster_run() {
     let leaps_to = |[across, up]: [f32; 2], speed: f32| {
         let me = Body {
-            velocity: [speed, 0.0, 0.0],
-            ..body(2, [0.0, 0.0, 24.0])
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            ..body(2, Vec3::new(0.0, 0.0, 24.0))
         };
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0 + up]]);
+        let mut walk = Walk::new(vec![
+            Vec3::new(0.0, 0.0, 24.0),
+            Vec3::new(across, 0.0, 24.0 + up),
+        ]);
         walk.advance(&me);
         let leap = match walk.stride(&me) {
             Some(Stride::Run { leap, .. }) => Some(leap),
@@ -2503,11 +2663,14 @@ fn a_longer_gap_needs_a_faster_run() {
 /// away in a game that moves it by `motion`, leaps.
 fn leaps_by(motion: Motion, across: f32, speed: f32) -> Option<Leap> {
     let me = Body {
-        velocity: [speed, 0.0, 0.0],
+        velocity: Vec3::new(speed, 0.0, 0.0),
         motion,
-        ..body(2, [0.0, 0.0, 24.0])
+        ..body(2, Vec3::new(0.0, 0.0, 24.0))
     };
-    let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, 24.0]]);
+    let mut walk = Walk::new(vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(across, 0.0, 24.0),
+    ]);
     walk.advance(&me);
     match walk.stride(&me) {
         Some(Stride::Run { leap, .. }) => Some(leap),
@@ -2551,7 +2714,7 @@ fn a_leap_needs_the_speed_the_games_numbers_ask() {
 // and in the air only a standing jump's time later: 0.675 seconds, or 5.4 at a gravity of 100
 #[test]
 fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
-    let ground = body(2, [0.0; 3]).flags;
+    let ground = body(2, Vec3::ZERO).flags;
     let at = |gravity: f32, flags: f32, waterlevel: f32, time: f64| {
         let me = Body {
             flags,
@@ -2560,9 +2723,9 @@ fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
                 gravity,
                 ..Motion::DECLARED
             },
-            ..body(2, [0.0, 0.0, 24.0])
+            ..body(2, Vec3::new(0.0, 0.0, 24.0))
         };
-        let mut walk = Walk::new(vec![[100.0, 0.0, 24.0]]);
+        let mut walk = Walk::new(vec![Vec3::new(100.0, 0.0, 24.0)]);
         assert_eq!(walk.progress(100.0, &me), Progress::Moving, "noted");
         walk.progress(100.0 + time, &me)
     };
@@ -2584,14 +2747,17 @@ fn a_bot_in_the_air_is_not_stuck_until_it_lands() {
 fn a_slow_bot_leaps_where_a_fast_one_runs_off() {
     let leaps = |max_speed: f32, across: f32| {
         let me = Body {
-            velocity: [max_speed, 0.0, 0.0],
+            velocity: Vec3::new(max_speed, 0.0, 0.0),
             motion: Motion {
                 max_speed,
                 ..Motion::DECLARED
             },
-            ..body(2, [0.0, 0.0, 24.0])
+            ..body(2, Vec3::new(0.0, 0.0, 24.0))
         };
-        let mut walk = Walk::new(vec![[0.0, 0.0, 24.0], [across, 0.0, -76.0]]);
+        let mut walk = Walk::new(vec![
+            Vec3::new(0.0, 0.0, 24.0),
+            Vec3::new(across, 0.0, -76.0),
+        ]);
         walk.advance(&me);
         matches!(
             walk.stride(&me),
@@ -2612,20 +2778,20 @@ fn a_slow_bot_leaps_where_a_fast_one_runs_off() {
 // a drop, nor to any when it stands off the line itself
 #[test]
 fn a_bot_far_past_a_leap_does_not_turn_back() {
-    let next = |after: &[[f32; 3]], at: [f32; 2]| {
-        let mut route = vec![[0.0, 0.0, 24.0], [100.0, 0.0, 24.0]];
+    let next = |after: &[Vec3], at: [f32; 2]| {
+        let mut route = vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 24.0)];
         route.extend_from_slice(after);
         let mut walk = Walk::new(route);
-        walk.advance(&body(2, [0.0, 0.0, 24.0]));
-        walk.advance(&body(2, [at[0], at[1], 24.0]));
+        walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+        walk.advance(&body(2, Vec3::new(at[0], at[1], 24.0)));
         walk.next_place()
     };
-    let places = [132.0, 164.0, 196.0, 228.0].map(|x| [x, 0.0, 24.0]);
+    let places = [132.0, 164.0, 196.0, 228.0].map(|x| Vec3::new(x, 0.0, 24.0));
     assert_eq!(next(&places, [171.0, 0.0]), Some(places[2]), "past two");
     assert_eq!(next(&places, [171.0, 9.0]), Some(places[0]), "it is off");
-    let aside = [[132.0, 0.0, 24.0], [132.0, 32.0, 24.0]];
+    let aside = [Vec3::new(132.0, 0.0, 24.0), Vec3::new(132.0, 32.0, 24.0)];
     assert_eq!(next(&aside, [180.0, 0.0]), Some(aside[1]), "a corner");
-    let drop = [[132.0, 0.0, 5.0]];
+    let drop = [Vec3::new(132.0, 0.0, 5.0)];
     assert_eq!(next(&drop, [180.0, 0.0]), Some(drop[0]), "a drop");
 }
 
@@ -2639,12 +2805,12 @@ fn an_item_reached_is_passed_over() {
     )
     .unwrap();
     let rocket = Body {
-        origin: [-200.0, 0.0, 0.0],
+        origin: Vec3::new(-200.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let at = |mind: &mut Mind, x: f32, time: f64| {
-        let bodies = [body(2, [x, 0.0, 24.0]), rocket.clone()];
+        let bodies = [body(2, Vec3::new(x, 0.0, 24.0)), rocket.clone()];
         mind.decide(
             &view(&bodies[0], &bodies, &[], time),
             Some(&graph),
@@ -2689,11 +2855,11 @@ fn an_item_stuck_short_of_is_passed_over() {
     )
     .unwrap();
     let rocket = Body {
-        origin: [-100.0, 0.0, 0.0],
+        origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     // It stands where it is, as against a wall it cannot pass.
-    let bodies = [body(2, [-400.0, 0.0, 24.0]), rocket];
+    let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let mut goal_at = |time: f64| {
         mind.decide(
@@ -2763,9 +2929,9 @@ fn the_angles_and_turns_of_the_aim() {
     assert_eq!(angle_between(350.0, 10.0), 20.0);
     assert_eq!(angle_between(10.0, 350.0), -20.0);
     assert_eq!(angle_between(0.0, 180.0), -180.0);
-    let [pitch, yaw] = angles_to([0.0, 0.0, 0.0], [0.0, 100.0, 0.0]);
+    let [pitch, yaw] = angles_to(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 100.0, 0.0));
     assert!((yaw - 90.0).abs() < 1e-4 && pitch.abs() < 1e-4);
-    let [pitch, yaw] = angles_to([10.0, 10.0, 10.0], [10.0, -90.0, 110.0]);
+    let [pitch, yaw] = angles_to(Vec3::new(10.0, 10.0, 10.0), Vec3::new(10.0, -90.0, 110.0));
     assert!(
         (yaw + 90.0).abs() < 1e-4 && (pitch + 45.0).abs() < 1e-4,
         "{pitch} {yaw}"
@@ -2780,19 +2946,25 @@ fn the_angles_and_turns_of_the_aim() {
 fn a_bot_aims_at_its_foes_middle() {
     use crate::mind::{apart, eye, middle};
     let leaning = Body {
-        view_ofs: [2.0, 3.0, 22.0],
-        ..body(2, [5.0, 7.0, 24.0])
+        view_ofs: Vec3::new(2.0, 3.0, 22.0),
+        ..body(2, Vec3::new(5.0, 7.0, 24.0))
     };
-    assert_eq!(eye(&leaning), [7.0, 10.0, 46.0]);
-    let me = body(2, [0.0, 0.0, 24.0]);
+    assert_eq!(eye(&leaning), Vec3::new(7.0, 10.0, 46.0));
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let foe = Body {
-        absmin: [90.0, -10.0, 0.0],
-        absmax: [110.0, 30.0, 92.0],
-        ..body(3, [100.0, 0.0, 24.0])
+        absmin: Vec3::new(90.0, -10.0, 0.0),
+        absmax: Vec3::new(110.0, 30.0, 92.0),
+        ..body(3, Vec3::new(100.0, 0.0, 24.0))
     };
-    assert_eq!(middle(&foe), [100.0, 10.0, 46.0]);
-    assert_eq!(apart([0.0, 0.0, 0.0], [3.0, 4.0, -5.0]), (5.0, -5.0));
-    assert_eq!(apart([1.0, 2.0, 3.0], [4.0, 6.0, 1.0]), (5.0, -2.0));
+    assert_eq!(middle(&foe), Vec3::new(100.0, 10.0, 46.0));
+    assert_eq!(
+        apart(Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.0, 4.0, -5.0)),
+        (5.0, -5.0)
+    );
+    assert_eq!(
+        apart(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 6.0, 1.0)),
+        (5.0, -2.0)
+    );
     let bodies = [me, foe];
     let mut mind = Mind::new(bot(), BotSkill::Easy, 1);
     let mut aims = Vec::new();
@@ -2824,7 +2996,7 @@ fn a_dead_bot_keeps_its_view() {
     let dead = Body {
         deadflag: 2.0,
         v_angle: [10.0, 45.0, 0.0],
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     let bodies = [dead];
     let cmd = Mind::new(bot(), BotSkill::Normal, 1).decide(
@@ -2839,34 +3011,41 @@ fn a_dead_bot_keeps_its_view() {
 // waited under; a move of 40 is walked; a swimmer level with the next place does not swim up
 #[test]
 fn the_route_bounds_are_exact() {
-    let me = body(2, [0.0, 0.0, 24.0]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     assert_eq!(
-        steered(&me, vec![[30.0, 0.0, 42.0]]).buttons & 2,
+        steered(&me, vec![Vec3::new(30.0, 0.0, 42.0)]).buttons & 2,
         0,
         "18 up"
     );
-    let ledge = steered(&me, vec![[20.0, 0.0, 72.0]]);
+    let ledge = steered(&me, vec![Vec3::new(20.0, 0.0, 72.0)]);
     assert_eq!(ledge.buttons & 2, 2, "48 up, 20 across");
     assert!(ledge.forward > 0.0, "jumps, does not wait");
     assert_eq!(
-        steered(&me, vec![[64.0, 0.0, 60.0]]).buttons & 2,
+        steered(&me, vec![Vec3::new(64.0, 0.0, 60.0)]).buttons & 2,
         2,
         "64 across"
     );
     assert_eq!(
-        steered(&me, vec![[65.0, 0.0, 60.0]]).buttons & 2,
+        steered(&me, vec![Vec3::new(65.0, 0.0, 60.0)]).buttons & 2,
         0,
         "past 64 across"
     );
-    let walk = steered(&me, vec![[0.0, 0.0, 24.0], [40.0, 0.0, 24.0]]);
+    let walk = steered(
+        &me,
+        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(40.0, 0.0, 24.0)],
+    );
     assert_eq!(walk.buttons & 2, 0, "a move of 40");
     let wet = Body {
         waterlevel: 2.0,
         ..me
     };
-    assert_eq!(steered(&wet, vec![[60.0, 0.0, 24.0]]).up, 0.0, "level");
     assert_eq!(
-        steered(&wet, vec![[60.0, 0.0, 25.0]]).up,
+        steered(&wet, vec![Vec3::new(60.0, 0.0, 24.0)]).up,
+        0.0,
+        "level"
+    );
+    assert_eq!(
+        steered(&wet, vec![Vec3::new(60.0, 0.0, 25.0)]).up,
         200.0,
         "waist deep, above"
     );
@@ -2876,16 +3055,16 @@ fn the_route_bounds_are_exact() {
 #[test]
 fn the_sight_bounds_are_exact() {
     use crate::mind::in_sight;
-    let me = body(2, [0.0, 0.0, 24.0]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let none = Body {
         health: 0.0,
-        ..body(3, [0.0; 3])
+        ..body(3, Vec3::ZERO)
     };
     assert!(!Mode::Deathmatch.is_foe(&me, &none));
     let edge = Body {
-        absmin: [2048.0, 0.0, 46.0],
-        absmax: [2048.0, 0.0, 46.0],
-        ..body(3, [2048.0, 0.0, 46.0])
+        absmin: Vec3::new(2048.0, 0.0, 46.0),
+        absmax: Vec3::new(2048.0, 0.0, 46.0),
+        ..body(3, Vec3::new(2048.0, 0.0, 46.0))
     };
     assert!(in_sight(&me, &edge).is_some());
 }
@@ -2897,11 +3076,11 @@ fn the_need_bounds_are_exact() {
     let weapons = Weapons::id();
     let half = Body {
         ammo: [50.0, 0.0, 0.0, 0.0],
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(weapons.item_need(&half, &item(9, "item_shells")), 2.0);
     assert_eq!(Ammo::of_box(b"item_cells"), Some(Ammo::Cells));
-    assert_eq!(Ammo::Cells.most(&body(2, [0.0; 3])), 100.0);
+    assert_eq!(Ammo::Cells.most(&body(2, Vec3::ZERO)), 100.0);
     assert_eq!(choose(&[(10.0, Some(0.0)), (10.0, Some(0.0))]), Some(0));
 }
 
@@ -2915,7 +3094,7 @@ fn a_bot_in_coop_goes_to_its_friend() {
     )
     .unwrap();
     let goal = |friend: Body| {
-        let bodies = [body(2, [-400.0, 0.0, 24.0]), friend];
+        let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), friend];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
         let coop = View {
             mode: Mode::Coop,
@@ -2924,16 +3103,20 @@ fn a_bot_in_coop_goes_to_its_friend() {
         mind.decide(&coop, Some(&graph), &Weapons::id());
         mind.friend_goal()
     };
-    assert_eq!(goal(body(1, [-100.0, 0.0, 24.0])), Some(1));
-    assert_eq!(goal(body(1, [-200.0, 0.0, 24.0])), None, "200 away");
+    assert_eq!(goal(body(1, Vec3::new(-100.0, 0.0, 24.0))), Some(1));
+    assert_eq!(
+        goal(body(1, Vec3::new(-200.0, 0.0, 24.0))),
+        None,
+        "200 away"
+    );
     let dead = Body {
         deadflag: 2.0,
-        ..body(1, [-100.0, 0.0, 24.0])
+        ..body(1, Vec3::new(-100.0, 0.0, 24.0))
     };
     assert_eq!(goal(dead), None);
     let monster = Body {
         flags: MONSTER,
-        ..body(1, [-100.0, 0.0, 24.0])
+        ..body(1, Vec3::new(-100.0, 0.0, 24.0))
     };
     assert_eq!(goal(monster), None, "no client");
 }
@@ -2949,12 +3132,12 @@ fn a_stuck_bot_jumps() {
     )
     .unwrap();
     let rocket = Body {
-        origin: [-100.0, 0.0, 0.0],
+        origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let jumps = |mind: &mut Mind, x: f32, time: f64| {
-        let bodies = [body(2, [x, 0.0, 24.0]), rocket.clone()];
+        let bodies = [body(2, Vec3::new(x, 0.0, 24.0)), rocket.clone()];
         mind.decide(
             &view(&bodies[0], &bodies, &[], time),
             Some(&graph),
@@ -2984,16 +3167,16 @@ fn a_bot_chooses_again_every_four_seconds() {
     )
     .unwrap();
     let far = Body {
-        origin: [-100.0, 0.0, 0.0],
+        origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_supershotgun")
     };
     let near = Body {
-        origin: [-300.0, 0.0, 0.0],
+        origin: Vec3::new(-300.0, 0.0, 0.0),
         ..item(10, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let goal = |mind: &mut Mind, items: &[Body], time: f64, x: f32| {
-        let mut bodies = vec![body(2, [x, 0.0, 24.0])];
+        let mut bodies = vec![body(2, Vec3::new(x, 0.0, 24.0))];
         bodies.extend_from_slice(items);
         mind.decide(
             &view(&bodies[0], &bodies, &[], time),
@@ -3061,7 +3244,7 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
         items: SHOTGUN + LIGHTNING + AXE,
         ammo: [10.0, 0.0, 0.0, 50.0],
         waterlevel,
-        ..body(2, [0.0; 3])
+        ..body(2, Vec3::ZERO)
     };
     assert_eq!(weapons.best(&armed(1.0)).unwrap().impulse, 8);
     assert_eq!(weapons.best(&armed(2.0)).unwrap().impulse, 2);
@@ -3085,7 +3268,7 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     )
     .unwrap();
     let rocket = Body {
-        origin: [-100.0, 0.0, 0.0],
+        origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
@@ -3097,7 +3280,7 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
         );
         mind.item_goal()
     };
-    let alone = [body(2, [-400.0, 0.0, 24.0])];
+    let alone = [body(2, Vec3::new(-400.0, 0.0, 24.0))];
     let with_rocket = [alone[0].clone(), rocket];
     assert_eq!(goal(&mut mind, &alone, 0.0), None, "nothing it needs");
     mind.follow(Vec::new(), 0.0);
@@ -3113,8 +3296,8 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
 // map's origin; it is stuck at the next, two seconds on, having not moved
 #[test]
 fn a_walks_first_check_measures_nothing() {
-    let mut walk = Walk::new(vec![[512.0, 0.0, 24.0]]);
-    let me = body(2, [0.0, 0.0, 24.0]);
+    let mut walk = Walk::new(vec![Vec3::new(512.0, 0.0, 24.0)]);
+    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     assert_eq!(walk.progress(1.0, &me), Progress::Moving);
     assert_eq!(walk.progress(2.0, &me), Progress::Moving, "its first check");
     assert_eq!(walk.progress(3.9, &me), Progress::Moving);
@@ -3127,7 +3310,7 @@ fn a_walks_first_check_measures_nothing() {
 #[test]
 fn a_bot_caught_on_a_corner_runs_aside() {
     let yaws = |me: &Body| {
-        let mut walk = Walk::new(vec![[200.0, 0.0, 24.0]]);
+        let mut walk = Walk::new(vec![Vec3::new(200.0, 0.0, 24.0)]);
         (0..16)
             .map(|_| match walk.stride(me) {
                 Some(Stride::Run { yaw, .. }) => yaw.round(),
@@ -3135,7 +3318,7 @@ fn a_bot_caught_on_a_corner_runs_aside() {
             })
             .collect::<Vec<f32>>()
     };
-    let caught = body(2, [0.0, 0.0, 24.0]);
+    let caught = body(2, Vec3::new(0.0, 0.0, 24.0));
     let straight = [0.0; 4];
     let left = [45.0; 4];
     let right = [-45.0; 4];
@@ -3145,7 +3328,7 @@ fn a_bot_caught_on_a_corner_runs_aside() {
         "aside after 4 still strides"
     );
     let moving = Body {
-        velocity: [10.0, 0.0, 0.0],
+        velocity: Vec3::new(10.0, 0.0, 0.0),
         ..caught
     };
     assert_eq!(yaws(&moving), [0.0; 16], "10 a second is moving");

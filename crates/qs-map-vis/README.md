@@ -4,7 +4,9 @@ The visibility compiler: from the portal file `qs-map-bsp` writes, each leaf's p
 visible set, compressed into the BSP's visibility lump, and each leaf's ambient sound levels, as
 id's `vis` finds them.
 
-- **Layer:** L4 bridges (`layers.toml`).
+- **Layer:** L4 bridges (`layers.toml`). A portal's winding is a list of `qs_units::Vec3`, and
+  `portal_windings` gives each portal of a portal file as a `PortalOutline`, its points in
+  order round it.
 - **Spec:** [`docs/spec/vis.md`](../../docs/spec/vis.md), VIS-1 to VIS-7.
 - **Portal files:** id's `PRT1`, numbered by leaf, and ericw-tools' `PRT2`, numbered by cluster
   of leaves, which `qs-map-bsp`'s extended dialect writes for a map with detail (VIS-7).

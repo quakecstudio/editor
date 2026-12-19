@@ -7,6 +7,7 @@
 use eframe::egui::{Painter, Pos2, Rect, Stroke, Vec2};
 use qs_layout::MapPanes;
 use qs_render::Camera;
+use qs_units::{Axis, Vec3};
 
 use crate::map_scene::Line;
 use crate::map_tools::Ray;
@@ -102,28 +103,28 @@ pub(crate) enum Plan {
 }
 
 impl Plan {
-    /// The map axis the view looks along: 2 for z in the top view, 1 for y in the front, 0 for
-    /// x in the side.
-    pub(crate) const fn axis(self) -> usize {
+    /// The map axis the view looks along: z in the top view, y in the front, x in the side.
+    pub(crate) const fn axis(self) -> Axis {
         match self {
-            Self::Top => 2,
-            Self::Front => 1,
-            Self::Side => 0,
+            Self::Top => Axis::Z,
+            Self::Front => Axis::Y,
+            Self::Side => Axis::X,
         }
     }
 
     /// The map axes across and up the view: x and y for the top view, x and z for the front,
     /// y and z for the side.
-    const fn axes(self) -> [usize; 2] {
+    const fn axes(self) -> [Axis; 2] {
         match self {
-            Self::Top => [0, 1],
-            Self::Front => [0, 2],
-            Self::Side => [1, 2],
+            Self::Top => [Axis::X, Axis::Y],
+            Self::Front => [Axis::X, Axis::Z],
+            Self::Side => [Axis::Y, Axis::Z],
         }
     }
 
     /// `p` in the view's plane: across and up the screen.
-    const fn flat(self, [x, y, z]: [f32; 3]) -> [f32; 2] {
+    const fn flat(self, point: Vec3) -> [f32; 2] {
+        let [x, y, z] = point.get();
         match self {
             Self::Top => [x, y],
             Self::Front => [x, z],
@@ -134,9 +135,9 @@ impl Plan {
     /// The ray into the map through the point `[across, up]` of the view's plane.
     const fn ray(self, [a, u]: [f32; 2]) -> Ray {
         match self {
-            Self::Top => ([a, u, FAR], [0.0, 0.0, -1.0]),
-            Self::Front => ([a, -FAR, u], [0.0, 1.0, 0.0]),
-            Self::Side => ([FAR, a, u], [-1.0, 0.0, 0.0]),
+            Self::Top => (Vec3::new(a, u, FAR), Vec3::new(0.0, 0.0, -1.0)),
+            Self::Front => (Vec3::new(a, -FAR, u), Vec3::new(0.0, 1.0, 0.0)),
+            Self::Side => (Vec3::new(FAR, a, u), Vec3::new(-1.0, 0.0, 0.0)),
         }
     }
 }
@@ -152,7 +153,7 @@ pub(crate) struct PlanCamera {
 
 impl PlanCamera {
     /// A view of `plan` centred on `at`.
-    pub(crate) const fn new(plan: Plan, at: [f32; 3]) -> Self {
+    pub(crate) const fn new(plan: Plan, at: Vec3) -> Self {
         Self {
             centre: plan.flat(at),
             scale: PLAN_SCALE,
@@ -249,38 +250,36 @@ impl Projection {
     }
 
     /// `p` in view space: across, up and forward; a 2D view has everything ahead.
-    fn view(&self, p: [f32; 3]) -> [f32; 3] {
+    fn view(&self, p: Vec3) -> Vec3 {
         match self.lens {
             Lens::Perspective(camera) => {
-                let o = camera.origin;
-                let v = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-                let dot = |a: [f32; 3]| a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+                let v = p - camera.origin;
                 let [forward, right, up] = camera.axes();
-                [dot(right), dot(up), dot(forward)]
+                Vec3::new(right.dot(v), up.dot(v), forward.dot(v))
             }
             Lens::Plan(plan, view) => {
                 let [a, u] = plan.flat(p);
-                [a - view.centre[0], u - view.centre[1], FAR]
+                Vec3::new(a - view.centre[0], u - view.centre[1], FAR)
             }
         }
     }
 
     /// Where the view-space point `v`, ahead of the near plane, is in the pane.
-    fn screen(&self, v: [f32; 3]) -> Pos2 {
+    fn screen(&self, v: Vec3) -> Pos2 {
         let middle = self.rect.center();
         match self.lens {
             Lens::Perspective(camera) => {
                 let half_x = (camera.fov_x.to_radians() / 2.0).tan();
                 let half_y = half_x / self.aspect().max(f32::EPSILON);
-                let x = v[0] / (v[2] * half_x);
-                let y = v[1] / (v[2] * half_y);
+                let x = v.x() / (v.z() * half_x);
+                let y = v.y() / (v.z() * half_y);
                 Pos2::new(
                     middle.x + x * self.rect.width() / 2.0,
                     middle.y - y * self.rect.height() / 2.0,
                 )
             }
             Lens::Plan(_, view) => {
-                Pos2::new(middle.x + v[0] / view.scale, middle.y - v[1] / view.scale)
+                Pos2::new(middle.x + v.x() / view.scale, middle.y - v.y() / view.scale)
             }
         }
     }
@@ -288,11 +287,11 @@ impl Projection {
     /// The way the map axis `axis` runs across the pane, in points per map unit along the
     /// pane's right and down, for its compass (P7-08): the camera's turn alone, whatever its
     /// place.
-    pub(crate) fn compass(&self, axis: [f32; 3]) -> Vec2 {
+    pub(crate) fn compass(&self, axis: Vec3) -> Vec2 {
         match self.lens {
             Lens::Perspective(camera) => {
                 let [_, right, up] = camera.axes();
-                let dot = |a: [f32; 3]| a[0] * axis[0] + a[1] * axis[1] + a[2] * axis[2];
+                let dot = |a: Vec3| a.x() * axis.x() + a.y() * axis.y() + a.z() * axis.z();
                 Vec2::new(dot(right), -dot(up))
             }
             Lens::Plan(plan, _) => {
@@ -303,29 +302,29 @@ impl Projection {
     }
 
     /// Where `p` is in the pane, when it is in front of the near plane.
-    pub(crate) fn point(&self, p: [f32; 3]) -> Option<Pos2> {
+    pub(crate) fn point(&self, p: Vec3) -> Option<Pos2> {
         let v = self.view(p);
-        (v[2] >= NEAR).then(|| self.screen(v))
+        (v.z() >= NEAR).then(|| self.screen(v))
     }
 
     /// Draws `line`, cut at the near plane.
     pub(crate) fn line(&self, painter: &Painter, [a, b]: Line, stroke: Stroke) {
         let (mut a, mut b) = (self.view(a), self.view(b));
-        if a[2] < NEAR && b[2] < NEAR {
+        if a.z() < NEAR && b.z() < NEAR {
             return;
         }
-        let cut = |front: [f32; 3], back: [f32; 3]| {
-            let t = (NEAR - back[2]) / (front[2] - back[2]);
+        let cut = |front: Vec3, back: Vec3| {
+            let t = (NEAR - back.z()) / (front.z() - back.z());
             [
-                back[0] + (front[0] - back[0]) * t,
-                back[1] + (front[1] - back[1]) * t,
+                back.x() + (front.x() - back.x()) * t,
+                back.y() + (front.y() - back.y()) * t,
                 NEAR,
             ]
         };
-        if a[2] < NEAR {
-            a = cut(b, a);
-        } else if b[2] < NEAR {
-            b = cut(a, b);
+        if a.z() < NEAR {
+            a = Vec3::from(cut(b, a));
+        } else if b.z() < NEAR {
+            b = Vec3::from(cut(a, b));
         }
         painter.line_segment([self.screen(a), self.screen(b)], stroke);
     }
@@ -334,8 +333,8 @@ impl Projection {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect, Vec2};
-
     use qs_layout::MapPanes;
+    use qs_units::Vec3;
 
     use super::{Pane, Plan, PlanCamera, Projection, panes};
 
@@ -346,11 +345,11 @@ mod tests {
     #[test]
     fn a_plan_view_projects_and_picks_along_its_axis() {
         for (plan, p, across) in [
-            (Plan::Top, [32.0, 16.0, 999.0], [32.0, 16.0]),
-            (Plan::Front, [32.0, 999.0, 16.0], [32.0, 16.0]),
-            (Plan::Side, [999.0, 32.0, 16.0], [32.0, 16.0]),
+            (Plan::Top, Vec3::new(32.0, 16.0, 999.0), [32.0, 16.0]),
+            (Plan::Front, Vec3::new(32.0, 999.0, 16.0), [32.0, 16.0]),
+            (Plan::Side, Vec3::new(999.0, 32.0, 16.0), [32.0, 16.0]),
         ] {
-            let projection = Projection::plan(plan, PlanCamera::new(plan, [0.0; 3]), RECT);
+            let projection = Projection::plan(plan, PlanCamera::new(plan, Vec3::ZERO), RECT);
             let at = projection.point(p).unwrap_or(Pos2::ZERO);
             // 2 map units a point, from the pane's middle; up the map is up the screen.
             assert_eq!(
@@ -360,7 +359,7 @@ mod tests {
             let (start, direction) = projection.ray(at);
             let back = super::Plan::flat(plan, start);
             assert_eq!(back, across, "{plan:?}");
-            assert_eq!(direction.iter().map(|c| c.abs()).sum::<f32>(), 1.0);
+            assert_eq!(direction.get().iter().map(|c| c.abs()).sum::<f32>(), 1.0);
         }
     }
 
@@ -370,23 +369,32 @@ mod tests {
     fn the_compass_turns_with_the_view() {
         use qs_render::{Camera, Degrees};
 
-        let top = Projection::plan(Plan::Top, PlanCamera::new(Plan::Top, [0.0; 3]), RECT);
-        assert_eq!(top.compass([1.0, 0.0, 0.0]), Vec2::new(1.0, 0.0));
-        assert_eq!(top.compass([0.0, 1.0, 0.0]), Vec2::new(0.0, -1.0));
-        assert_eq!(top.compass([0.0, 0.0, 1.0]), Vec2::new(0.0, 0.0));
-        let side = Projection::plan(Plan::Side, PlanCamera::new(Plan::Side, [0.0; 3]), RECT);
-        assert_eq!(side.compass([0.0, 1.0, 0.0]), Vec2::new(1.0, 0.0));
-        let ahead = Projection::perspective(Camera::new([0.0; 3], Degrees::new(0.0)), RECT);
+        let top = Projection::plan(Plan::Top, PlanCamera::new(Plan::Top, Vec3::ZERO), RECT);
+        assert_eq!(top.compass(Vec3::new(1.0, 0.0, 0.0)), Vec2::new(1.0, 0.0));
+        assert_eq!(top.compass(Vec3::new(0.0, 1.0, 0.0)), Vec2::new(0.0, -1.0));
+        assert_eq!(top.compass(Vec3::new(0.0, 0.0, 1.0)), Vec2::new(0.0, 0.0));
+        let side = Projection::plan(Plan::Side, PlanCamera::new(Plan::Side, Vec3::ZERO), RECT);
+        assert_eq!(side.compass(Vec3::new(0.0, 1.0, 0.0)), Vec2::new(1.0, 0.0));
+        let ahead = Projection::perspective(Camera::new(Vec3::ZERO, Degrees::new(0.0)), RECT);
         let near = |v: Vec2, w: Vec2| (v - w).length() < 1e-5;
-        assert!(near(ahead.compass([1.0, 0.0, 0.0]), Vec2::new(0.0, 0.0)));
-        assert!(near(ahead.compass([0.0, 1.0, 0.0]), Vec2::new(-1.0, 0.0)));
-        assert!(near(ahead.compass([0.0, 0.0, 1.0]), Vec2::new(0.0, -1.0)));
+        assert!(near(
+            ahead.compass(Vec3::new(1.0, 0.0, 0.0)),
+            Vec2::new(0.0, 0.0)
+        ));
+        assert!(near(
+            ahead.compass(Vec3::new(0.0, 1.0, 0.0)),
+            Vec2::new(-1.0, 0.0)
+        ));
+        assert!(near(
+            ahead.compass(Vec3::new(0.0, 0.0, 1.0)),
+            Vec2::new(0.0, -1.0)
+        ));
     }
 
     // No spec statement: P6-09: panning follows the pointer and zooming stays in its range
     #[test]
     fn a_plan_view_pans_and_zooms() {
-        let mut view = PlanCamera::new(Plan::Top, [0.0; 3]);
+        let mut view = PlanCamera::new(Plan::Top, Vec3::ZERO);
         view.pan(Vec2::new(10.0, 10.0));
         assert_eq!(view.centre, [-20.0, 20.0]);
         view.zoom(1e6);
@@ -443,17 +451,17 @@ mod tests {
     // following another takes its zoom and the place of each map axis they share
     #[test]
     fn linked_views_share_their_zoom_and_common_axes() {
-        let mut top = PlanCamera::new(Plan::Top, [0.0; 3]);
+        let mut top = PlanCamera::new(Plan::Top, Vec3::ZERO);
         top.pan(Vec2::new(-10.0, 20.0));
         top.zoom(100.0);
-        let mut front = PlanCamera::new(Plan::Front, [0.0, 0.0, 64.0]);
+        let mut front = PlanCamera::new(Plan::Front, Vec3::new(0.0, 0.0, 64.0));
         front.follow(Plan::Front, top, Plan::Top);
         assert_eq!(front.scale, top.scale);
         assert_eq!(front.centre, [top.centre[0], 64.0], "x shared, z kept");
-        let mut side = PlanCamera::new(Plan::Side, [0.0, 0.0, 32.0]);
+        let mut side = PlanCamera::new(Plan::Side, Vec3::new(0.0, 0.0, 32.0));
         side.follow(Plan::Side, top, Plan::Top);
         assert_eq!(side.centre, [top.centre[1], 32.0], "y shared, z kept");
-        let mut again = PlanCamera::new(Plan::Top, [5.0, 5.0, 0.0]);
+        let mut again = PlanCamera::new(Plan::Top, Vec3::new(5.0, 5.0, 0.0));
         again.follow(Plan::Top, side, Plan::Side);
         assert_eq!(again.centre, [5.0, side.centre[0]], "y from the side view");
     }

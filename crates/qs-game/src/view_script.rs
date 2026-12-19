@@ -6,6 +6,7 @@
 
 use crate::Error;
 use qs_client::MenuKey;
+use qs_units::Vec3;
 use std::path::PathBuf;
 
 /// One step of a view script after its map (VIEWDIFF-1.4).
@@ -16,7 +17,7 @@ pub(crate) enum Step {
     /// `place <x> <y> <z> <pitch> <yaw>`: the player moved there, looking that way, at rest.
     Place {
         /// Where.
-        origin: [f32; 3],
+        origin: Vec3,
         /// Pitch and yaw, in degrees.
         angles: [f32; 2],
     },
@@ -107,7 +108,7 @@ fn step(line: &str) -> Option<Step> {
                 .iter()
                 .all(|n| n.is_finite())
                 .then_some(Step::Place {
-                    origin: [x, y, z],
+                    origin: Vec3::new(x, y, z),
                     angles: [pitch, yaw],
                 })
         }

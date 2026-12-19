@@ -6,6 +6,8 @@
 //! vertex, and an edge chamfered into one or more bevel faces. Each gives only valid brushes,
 //! and each keeps every face's texture fixed in the world under texture lock.
 
+use qs_units::Axis;
+
 use super::{BrushError, Surface, TextureLock, round, same_point};
 use crate::geometry::{
     MAP_ON_EPSILON, MIN_CORNERS, ON_PLANE, Plane, Turn, centroid, cross, dot, normalize,
@@ -49,28 +51,6 @@ impl BrushFace {
     }
 }
 
-/// An axis of the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorldAxis {
-    /// x.
-    X,
-    /// y.
-    Y,
-    /// z.
-    Z,
-}
-
-impl WorldAxis {
-    /// Its place in a point's coordinates.
-    const fn index(self) -> usize {
-        match self {
-            Self::X => 0,
-            Self::Y => 1,
-            Self::Z => 2,
-        }
-    }
-}
-
 /// Right angles in a whole turn.
 const QUARTERS_IN_TURN: f64 = 4.0;
 
@@ -99,7 +79,7 @@ impl Affine {
     /// The shear that moves each point along `along` by `factor` times its distance from
     /// `about` along `by`, the two axes different (MAP-15.2); none when they are one.
     #[must_use]
-    pub fn shear(about: [f64; 3], along: WorldAxis, by: WorldAxis, factor: f64) -> Option<Self> {
+    pub fn shear(about: [f64; 3], along: Axis, by: Axis, factor: f64) -> Option<Self> {
         if along == by {
             return None;
         }

@@ -9,10 +9,10 @@
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
 //! first size; with none, the host does not offer it (BRIDGE-2.20).
 
-use qs_units::Vec3;
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::wgpu;
+use qs_units::Vec3;
 use std::path::Path;
 
 use qs_client::GameState;
@@ -201,11 +201,7 @@ impl Loaded {
     /// Why the GPU device or a frame failed, or that the map asked the host to change level, start
     /// a game or quit in its first second, which would leave the frames measured on a server the
     /// host would not have kept.
-    pub(crate) fn timerefresh(
-        self,
-        load: std::time::Duration,
-        eye: [f32; 3],
-    ) -> Result<String, Error> {
+    pub(crate) fn timerefresh(self, load: std::time::Duration, eye: Vec3) -> Result<String, Error> {
         let offscreen = Offscreen::new(DEPTH).map_err(|error| Error::Draw(error.to_string()))?;
         let mut drawer = Drawer::new(offscreen);
         let mut world = Headless::new(self, Some(&drawer));
@@ -1016,18 +1012,18 @@ impl Headless {
 
     /// The paint callback of the client's view, from `eye` at its yaw when one is given, as
     /// `timerefresh` turns the view, else from the client's own eye.
-    fn callback(&mut self, eye: Option<([f32; 3], f32)>) -> qs_render::MapCallback {
+    fn callback(&mut self, eye: Option<(Vec3, f32)>) -> qs_render::MapCallback {
         // The view size and gamma first: the scene places the weapon and blends by them.
         self.apply_settings();
         let mut scene = self.client.scene();
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
         self.bsp.measure_light_level(&mut self.client, &scene);
         if let Some((origin, yaw)) = eye {
-            scene.view.origin = Vec3::from(origin);
+            scene.view.origin = origin;
             scene.view.angles = [0.0, yaw, 0.0];
         }
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        let contents = contents_at(self.bsp.bsp(), scene.view.origin.get());
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
         self.client.tint(&mut scene, contents);
         self.play.screen = Look::GlQuake.layer([0; 2], ASPECT);
         // No console or menu is open over a headless frame: the keys are the game's.
@@ -1167,7 +1163,7 @@ impl Headless {
         // H2-17.8: a drawn frame measures Hexen II's light at the view model.
         self.bsp.measure_light_level(&mut self.client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        let contents = contents_at(self.bsp.bsp(), scene.view.origin.get());
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
         self.client.tint(&mut scene, contents);
         if view == ScriptView::Alone {
             scene.view.weapon.model = qs_client::ModelIndex::NONE;
@@ -1257,10 +1253,10 @@ impl Headless {
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         if self.audio.captures() {
             self.audio
-                .update(self.bsp.bsp(), view.origin.get(), view.angles, frametime);
+                .update(self.bsp.bsp(), view.origin, view.angles, frametime);
         }
         self.game.set_eye(Eye {
-            origin: view.origin.get(),
+            origin: view.origin,
             angles: view.angles,
             // The view's width as it is drawn, widened by the look (REND-13.6).
             fov_x: self

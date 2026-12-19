@@ -19,12 +19,12 @@ use qs_map_bsp::{LeafKind, SurfaceFlags};
 
 use crate::extended::keys::CHANNEL_DEFAULT;
 use crate::extended::keys::{Dict, ModelKeys, Source, World};
-use crate::extended::math::{Plane, add, sub};
+use crate::extended::math::Plane;
 use crate::extended::options::VisApprox;
 use crate::extended::rays::{Caster, Corners, ModelId, Surface, Texel, Texels};
 use crate::extended::vis::Visibility;
 use crate::face::FaceId;
-use crate::{AXES, Vec3};
+use crate::{AXES, Axis, Vec3};
 
 /// The leaf contents light cares for (BSP-12).
 const CONTENTS_SOLID: i32 = -2;
@@ -142,7 +142,7 @@ impl<'a> Map<'a> {
         }
         models.push(Model {
             keys: world_keys,
-            offset: [0.0; AXES],
+            offset: Vec3::ZERO,
             targetname: Vec::new(),
         });
         for index in 1..bsp.models.len() {
@@ -248,6 +248,7 @@ impl<'a> Map<'a> {
         self.vertices(face)
             .into_iter()
             .filter_map(|vertex| self.bsp.vertexes.get(vertex).copied())
+            .map(Vec3::from)
             .collect()
     }
 
@@ -262,7 +263,7 @@ impl<'a> Map<'a> {
             });
         let [x, y, z, dist] = plane;
         let plane = Plane {
-            normal: [x, y, z],
+            normal: Vec3::new(x, y, z),
             dist,
         };
         if face.side == 0 {
@@ -348,9 +349,9 @@ impl<'a> Map<'a> {
             let [front, back] = node.children;
             let dist = self.bsp.planes.get(node.planenum).map_or(0.0, |plane| {
                 let n = plane.normal;
-                f64::from(n[0]) * f64::from(point[0])
-                    + f64::from(n[1]) * f64::from(point[1])
-                    + f64::from(n[2]) * f64::from(point[2])
+                f64::from(n[0]) * f64::from(point.x())
+                    + f64::from(n[1]) * f64::from(point.y())
+                    + f64::from(n[2]) * f64::from(point.z())
                     - f64::from(plane.dist)
             });
             if dist > ON_PLANE {
@@ -378,13 +379,12 @@ impl<'a> Map<'a> {
         if !self.in_solid(0, point) {
             return Some(point);
         }
-        (0..AXES)
+        Axis::ALL
+            .into_iter()
             .flat_map(|axis| [(axis, -by), (axis, by)])
             .map(|(axis, by)| {
                 let mut moved = point;
-                if let Some(coordinate) = moved.get_mut(axis) {
-                    *coordinate += by;
-                }
+                moved[axis] += by;
                 moved
             })
             .find(|moved| !self.in_solid(0, *moved))
@@ -419,7 +419,7 @@ impl<'a> Map<'a> {
         self.shadow_models().any(|(index, caster)| {
             caster.keys.object_channel_mask.get() == channels
                 && caster.keys.alpha.get() == 1.0
-                && self.in_solid(index, sub(point, caster.offset))
+                && self.in_solid(index, point - caster.offset)
         })
     }
 
@@ -523,7 +523,7 @@ impl<'a> Map<'a> {
                 let points: Vec<Vec3> = self
                     .points(face)
                     .into_iter()
-                    .map(|point| add(point, about.offset))
+                    .map(|point| point + about.offset)
                     .collect();
                 let Some(&first) = points.first() else {
                     continue;
@@ -572,10 +572,10 @@ impl<'a> Map<'a> {
                 let offset = self
                     .model_of(index)
                     .and_then(|model| self.models.get(model))
-                    .map_or([0.0; AXES], |model| model.offset);
+                    .map_or(Vec3::ZERO, |model| model.offset);
                 self.points(face)
                     .into_iter()
-                    .map(|point| add(point, offset))
+                    .map(|point| point + offset)
                     .collect()
             })
             .collect()
@@ -592,7 +592,7 @@ impl<'a> Map<'a> {
             .iter()
             .map(|face| {
                 if self.texture_name(face).is_empty() {
-                    return [HALF_GREY; AXES];
+                    return Vec3::splat(HALF_GREY);
                 }
                 let slot = self
                     .bsp
@@ -613,10 +613,10 @@ impl<'a> Map<'a> {
     /// texels, and grey with no palette to colour them (LIGHT-20.6).
     pub(crate) fn average_colour(&self, face: &Face) -> Vec3 {
         let Some(palette) = self.palette else {
-            return [GREY; AXES];
+            return Vec3::splat(GREY);
         };
         let Some(texture) = self.texture(face) else {
-            return [0.0; AXES];
+            return Vec3::ZERO;
         };
         let fence = texture.name.first() == Some(&b'{');
         let texels = usize::try_from(texture.width.saturating_mul(texture.height)).unwrap_or(0);
@@ -642,9 +642,9 @@ impl<'a> Map<'a> {
             }
         }
         if count == 0 {
-            return [0.0; AXES];
+            return Vec3::ZERO;
         }
-        sum.map(|channel| crate::to_f32((channel / f64::from(count)).floor()))
+        Vec3::from(sum.map(|channel| crate::to_f32((channel / f64::from(count)).floor())))
     }
 
     /// `img::find`: the number of the texture named `name`, in any case; none for no name
@@ -740,9 +740,9 @@ impl Texels for Map<'_> {
         let [s, t] = texinfo.vecs.map(|axis| {
             let [x, y, z, offset] = axis.map(f64::from);
             crate::to_f32(
-                x * f64::from(point[0])
-                    + y * f64::from(point[1])
-                    + z * f64::from(point[2])
+                x * f64::from(point.x())
+                    + y * f64::from(point.y())
+                    + z * f64::from(point.z())
                     + offset,
             )
         });

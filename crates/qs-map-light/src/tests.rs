@@ -19,7 +19,7 @@ use crate::entities::Entities;
 use crate::face::{FaceId, Lit};
 use crate::lump::{Colour, written};
 use crate::trace::Tree;
-use crate::{Dialect, Light, LightError, LightWarning, Lighted, Sampling, Scale};
+use crate::{Dialect, Light, LightError, LightWarning, Lighted, Sampling, Scale, Vec3};
 
 /// The compiler in the id dialect, which the statements of id's light are pinned in.
 fn id() -> Light {
@@ -188,7 +188,7 @@ fn entity_text_is_read_as_com_parse_reads_it() {
     )
     .unwrap();
     assert_eq!(read.all.len(), 3);
-    assert_eq!(read.all[0].origin, [1.0, 2.0, 3.0]);
+    assert_eq!(read.all[0].origin, Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(read.all[0].light, 300);
     let written = read.written(Dialect::Id).unwrap();
     assert_eq!(
@@ -365,14 +365,14 @@ fn colours_are_read_as_ericw_tools_reads_them() {
           { \"_color\" \"1 1 1\" }{ \"_color\" \"1 1\" }{ \"k\" \"v\" }",
     )
     .unwrap();
-    let colours: Vec<Option<[f32; 3]>> = read.all.iter().map(|e| e.colour).collect();
+    let colours: Vec<Option<Vec3>> = read.all.iter().map(|e| e.colour).collect();
     assert_eq!(
         colours,
         [
-            Some([255.0, 127.5, 0.0]),
-            Some([2.0, 1.0, 1.0]),
-            Some([255.0; 3]),
-            Some([255.0; 3]),
+            Some(Vec3::new(255.0, 127.5, 0.0)),
+            Some(Vec3::new(2.0, 1.0, 1.0)),
+            Some(Vec3::splat(255.0)),
+            Some(Vec3::splat(255.0)),
             None,
             None
         ]
@@ -389,21 +389,21 @@ fn colours_are_read_as_ericw_tools_reads_them() {
 fn lines_are_traced_through_the_tree() {
     let dists: Vec<f32> = (0..100_u16).map(|i| f32::from(i) * 10.0).collect();
     let open = Tree::chain(&dists, BSP_CONTENTS_EMPTY);
-    assert!(open.test_line([1005.0, 0.0, 0.0], [-5.0, 0.0, 0.0]));
+    assert!(open.test_line(Vec3::new(1005.0, 0.0, 0.0), Vec3::new(-5.0, 0.0, 0.0)));
     let walled = Tree::chain(&dists, BSP_CONTENTS_SOLID);
-    assert!(!walled.test_line([1005.0, 0.0, 0.0], [-5.0, 0.0, 0.0]));
-    assert!(walled.test_line([1005.0, 0.0, 0.0], [5.0, 0.0, 0.0]));
+    assert!(!walled.test_line(Vec3::new(1005.0, 0.0, 0.0), Vec3::new(-5.0, 0.0, 0.0)));
+    assert!(walled.test_line(Vec3::new(1005.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0)));
     let wall = Tree::chain(&[0.0], BSP_CONTENTS_SOLID);
     let near = (-0.1_f32).next_up();
     assert!(
-        wall.test_line([0.0, 0.0, 0.0], [near, 0.0, 0.0]),
+        wall.test_line(Vec3::new(0.0, 0.0, 0.0), Vec3::new(near, 0.0, 0.0)),
         "on the plane"
     );
     assert!(
-        !wall.test_line([5.0, 0.0, 0.0], [-0.1, 0.0, 0.0]),
+        !wall.test_line(Vec3::new(5.0, 0.0, 0.0), Vec3::new(-0.1, 0.0, 0.0)),
         "0.1f behind"
     );
-    assert!(!wall.test_line([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0]));
+    assert!(!wall.test_line(Vec3::new(-5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0)));
 }
 
 /// The BSP `bytes` with every texinfo's axes made `axes`.
@@ -909,7 +909,7 @@ fn the_preview_radius_is_where_the_light_ends() {
             } else {
                 -plane.dist
             };
-            let [x, y, z] = preview.origin;
+            let [x, y, z] = preview.origin.get();
             let away = x * normal[0] + y * normal[1] + z * normal[2] - dist;
             let size = face.lightmap_size[0] * face.lightmap_size[1];
             let light = usize::try_from(face.lightofs)
@@ -952,7 +952,7 @@ fn a_preview_has_the_colour_and_the_cone() {
     assert_eq!(previews.len(), 3, "the info_null is no light");
     assert_eq!(previews[0].colour, [1.0, 0.5, 0.0]);
     let cone = previews[0].cone.unwrap();
-    assert_eq!(cone.aim, [0.0, 0.0, -1.0]);
+    assert_eq!(cone.aim, Vec3::new(0.0, 0.0, -1.0));
     assert_eq!(cone.degrees, 30.0);
     assert_eq!(previews[1].colour, [1.0; 3], "white for none");
     assert_eq!(previews[1].cone.unwrap().degrees, 40.0);
@@ -982,7 +982,7 @@ fn every_vector_is_lit_only_within_its_previews() {
             let plane = &read.planes[face.planenum];
             let sign = if face.side == 0 { 1.0 } else { -1.0 };
             let reached = previews.iter().any(|preview| {
-                let [x, y, z] = preview.origin;
+                let [x, y, z] = preview.origin.get();
                 let [nx, ny, nz] = plane.normal;
                 let away = sign * (x * nx + y * ny + z * nz - plane.dist);
                 away > 0.0 && away < preview.radius

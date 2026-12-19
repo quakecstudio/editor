@@ -8,7 +8,7 @@ use qs_bsp::{
 };
 
 use crate::CompileError;
-use crate::math::{Axis, ORIGIN, Vec3, dot, length, negate};
+use crate::math::{Axis, Vec3, length, negate};
 
 /// How near 1 two canonical normals' dot product must be for one plane (QBSP-2.3).
 pub(crate) const ANGLE_EPSILON: f64 = 0.000_01;
@@ -59,16 +59,16 @@ impl PlaneType {
         reason = "spec QBSP-2.2: qbsp compares a component with exactly 1"
     )]
     pub(crate) fn of(normal: Vec3) -> Self {
-        if normal[0] == 1.0 {
+        if normal.x() == 1.0 {
             return Self::X;
         }
-        if normal[1] == 1.0 {
+        if normal.y() == 1.0 {
             return Self::Y;
         }
-        if normal[2] == 1.0 {
+        if normal.z() == 1.0 {
             return Self::Z;
         }
-        let [ax, ay, az] = normal.map(f32::abs);
+        let [ax, ay, az] = normal.map(f32::abs).get();
         if ax >= ay && ax >= az {
             Self::AnyX
         } else if ay >= ax && ay >= az {
@@ -79,7 +79,7 @@ impl PlaneType {
     }
 }
 
-/// A plane: the points `p` with `dot(normal, p) == dist`.
+/// A plane: the points `p` with `normal.dot(p) == dist`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Plane {
     pub(crate) normal: Vec3,
@@ -99,7 +99,7 @@ impl Plane {
 
     /// How far `point` is in front of it.
     pub(crate) fn distance(self, point: Vec3) -> f32 {
-        dot(point, self.normal) - self.dist
+        point.dot(self.normal) - self.dist
     }
 
     /// The plane made canonical, `NormalizePlane` (QBSP-2.2).
@@ -110,14 +110,14 @@ impl Plane {
     fn canonical(self) -> (Self, PlaneType) {
         let mut plane = self;
         for axis in Axis::ALL {
-            let n = axis.of_mut(&mut plane.normal);
+            let n = &mut plane.normal[axis];
             if *n == -1.0 {
                 *n = 1.0;
                 plane.dist = -plane.dist;
             }
         }
         let kind = PlaneType::of(plane.normal);
-        if !kind.is_axial() && kind.axis().of(plane.normal) < 0.0 {
+        if !kind.is_axial() && plane.normal[kind.axis()] < 0.0 {
             plane = plane.flipped();
         }
         (plane, kind)
@@ -175,7 +175,7 @@ impl Planes {
     pub(crate) fn get(&self, id: PlaneId) -> Plane {
         self.list.get(id.0).map_or(
             Plane {
-                normal: ORIGIN,
+                normal: Vec3::ZERO,
                 dist: 0.0,
             },
             |(plane, _)| *plane,
@@ -212,13 +212,13 @@ impl Planes {
             return Err(CompileError::Normalization);
         }
         let (canonical, kind) = plane.canonical();
-        let side = if dot(canonical.normal, plane.normal) > 0.0 {
+        let side = if canonical.normal.dot(plane.normal) > 0.0 {
             Side::Front
         } else {
             Side::Back
         };
         for (index, (stored, _)) in self.list.iter().enumerate() {
-            if f64::from(dot(stored.normal, canonical.normal)) > 1.0 - ANGLE_EPSILON
+            if f64::from(stored.normal.dot(canonical.normal)) > 1.0 - ANGLE_EPSILON
                 && f64::from((stored.dist - canonical.dist).abs()) < DIST_EPSILON
             {
                 return Ok((PlaneId(index), side));

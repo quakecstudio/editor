@@ -14,7 +14,7 @@ use qs_bsp::{
     BSP_H2_HULL2_MINS, BSP_H2_HULL3_MINS, BSP_H2_HULL4_MINS, BSP_H2_HULL5_MINS, BSP_HULL1_MINS,
     BspFormat,
 };
-use qs_units::{Axis, Vec3};
+use qs_units::Vec3;
 
 use super::super::{HULL2, HullSet, Plane};
 use super::{
@@ -299,12 +299,10 @@ fn hexen2_negates_an_impact_plane() {
     };
     let negated = up(BspFormat::Hexen2);
     assert_eq!(negated.normal, Vec3::new(0.0, 0.0, -1.0));
-    assert!(
-        negated.normal[Axis::X].is_sign_negative() && negated.normal[Axis::Y].is_sign_negative()
-    );
+    assert!(negated.normal.x().is_sign_negative() && negated.normal.y().is_sign_negative());
     assert_eq!(negated.dist, -0.0);
     let quake = up(BspFormat::Quake);
-    assert!(quake.normal[Axis::X].is_sign_positive() && quake.normal[Axis::Y].is_sign_positive());
+    assert!(quake.normal.x().is_sign_positive() && quake.normal.y().is_sign_positive());
     // A box hull in a Hexen II world is walked as Hexen II walks one.
     let mut host = linked(&spec(BspFormat::Hexen2), vec![body()]);
     host.bodies[1].origin = Vec3::new(0.0, 0.0, 100.0);
@@ -319,7 +317,7 @@ fn hexen2_negates_an_impact_plane() {
         None,
     );
     assert_eq!(trace.ent, Some(1));
-    assert!(trace.plane.normal[Axis::X].is_sign_negative());
+    assert!(trace.plane.normal.x().is_sign_negative());
     let quake_world = linked(&MapSpec::default(), vec![host.bodies[1]]);
     let trace = boxed(
         &quake_world,
@@ -328,7 +326,7 @@ fn hexen2_negates_an_impact_plane() {
         MoveKind::Normal,
         None,
     );
-    assert!(trace.plane.normal[Axis::X].is_sign_positive());
+    assert!(trace.plane.normal.x().is_sign_positive());
 }
 
 /// A brush model on `*1`, which shares the world's floor, raised to z = 200.
@@ -528,12 +526,12 @@ fn hexen2_clips_a_turned_brush_model_in_its_frame() {
     assert!(!rolled.startsolid);
     assert!(rolled.fraction < 1.0);
     assert!(
-        (rolled.endpos[Axis::Z] + 0.031_25).abs() < 1e-4,
+        (rolled.endpos.z() + 0.031_25).abs() < 1e-4,
         "{:?}",
         rolled.endpos
     );
     assert!(
-        (rolled.plane.normal[Axis::Z] + 1.0).abs() < 1e-4,
+        (rolled.plane.normal.z() + 1.0).abs() < 1e-4,
         "{:?}",
         rolled.plane
     );
@@ -565,14 +563,10 @@ fn hexen2_clips_a_turned_brush_model_in_its_frame() {
         (Vec3::new(10.0, 0.0, 10.0), Vec3::new(10.0, 0.0, -10.0)),
     );
     assert!(down.fraction < 1.0);
+    assert!((down.endpos.x() - 10.0).abs() < 1e-4, "{:?}", down.endpos);
+    assert!(down.endpos.y().abs() < 1e-4, "{:?}", down.endpos);
     assert!(
-        (down.endpos[Axis::X] - 10.0).abs() < 1e-4,
-        "{:?}",
-        down.endpos
-    );
-    assert!(down.endpos[Axis::Y].abs() < 1e-4, "{:?}", down.endpos);
-    assert!(
-        (down.plane.normal[Axis::Z] - 1.0).abs() < 1e-6,
+        (down.plane.normal.z() - 1.0).abs() < 1e-6,
         "{:?}",
         down.plane
     );

@@ -7,8 +7,7 @@
 //! A face's polygon cut into pieces no wider than a subdivision, as `-emissivequality HIGH`
 //! places a surface light's and a bounce's points (LIGHT-20.9).
 
-use crate::extended::math::{add, scale};
-use crate::{AXES, Vec3, to_f32};
+use crate::{Axis, Vec3, to_f32};
 
 /// `DEFAULT_ON_EPSILON`: how near a plane a corner is taken to be on it.
 const ON_EPSILON: f32 = 0.1;
@@ -28,12 +27,12 @@ pub(crate) struct Winding(pub(crate) Vec<Vec3>);
 impl Winding {
     /// `center`: the mean of the corners.
     pub(crate) fn center(&self) -> Vec3 {
-        let mut total = [0.0; AXES];
+        let mut total = Vec3::ZERO;
         for &corner in &self.0 {
-            total = add(total, corner);
+            total += corner;
         }
         let count = u16::try_from(self.0.len()).map_or(1.0, f32::from);
-        scale(total, 1.0 / count)
+        total * (1.0 / count)
     }
 
     /// `dice`: the polygon, cut at each multiple of `subdivision` along x, y, then z where its
@@ -43,17 +42,17 @@ impl Winding {
         let Some(&first) = self.0.first() else {
             return;
         };
-        let (mut mins, mut maxs) = (first.map(f64::from), first.map(f64::from));
+        let (mut mins, mut maxs) = (first.get().map(f64::from), first.get().map(f64::from));
         for corner in &self.0 {
-            for ((low, high), c) in mins.iter_mut().zip(&mut maxs).zip(corner) {
-                *low = low.min(f64::from(*c));
-                *high = high.max(f64::from(*c));
+            for ((low, high), c) in mins.iter_mut().zip(&mut maxs).zip(corner.get()) {
+                *low = low.min(f64::from(c));
+                *high = high.max(f64::from(c));
             }
         }
         let step = f64::from(subdivision);
-        let cut = (0..AXES).find_map(|axis| {
-            let low = ((mins.get(axis)? + 1.0) / step).floor();
-            let high = ((maxs.get(axis)? - 1.0) / step).floor();
+        let cut = Axis::ALL.into_iter().find_map(|axis| {
+            let low = ((mins.get(axis.index())? + 1.0) / step).floor();
+            let high = ((maxs.get(axis.index())? - 1.0) / step).floor();
             (low < high).then_some((axis, step * (1.0 + low)))
         });
         let Some((axis, dist)) = cut else {
@@ -68,11 +67,11 @@ impl Winding {
 
     /// `clip` by the plane along `axis` at `dist`: the part in front and the part behind,
     /// none for a side no corner is on; a corner within 0.1 of the plane goes to both.
-    fn clip(&self, axis: usize, dist: f64) -> (Option<Self>, Option<Self>) {
+    fn clip(&self, axis: Axis, dist: f64) -> (Option<Self>, Option<Self>) {
         let dists: Vec<f32> = self
             .0
             .iter()
-            .map(|corner| to_f32(f64::from(corner.get(axis).copied().unwrap_or(0.0)) - dist))
+            .map(|corner| to_f32(f64::from(corner[axis]) - dist))
             .collect();
         let sides: Vec<Side> = dists
             .iter()
@@ -118,13 +117,13 @@ impl Winding {
                 continue;
             }
             let along = d / (d - next_d);
-            let mut mid = [0.0; AXES];
-            for (j, ((m, a), b)) in mid.iter_mut().zip(here).zip(there).enumerate() {
+            let mut mid = Vec3::ZERO;
+            for j in Axis::ALL {
                 // The cut's own axis is the plane's distance exactly.
-                *m = if j == axis {
+                mid[j] = if j == axis {
                     to_f32(dist)
                 } else {
-                    a + along * (b - a)
+                    here[j] + along * (there[j] - here[j])
                 };
             }
             front.push(mid);
@@ -141,10 +140,10 @@ mod tests {
     /// A square on z 0 from `(0, 0)` to `(size, size)`.
     fn square(size: f32) -> Winding {
         Winding(vec![
-            [0.0, 0.0, 0.0],
-            [0.0, size, 0.0],
-            [size, size, 0.0],
-            [size, 0.0, 0.0],
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, size, 0.0),
+            Vec3::new(size, size, 0.0),
+            Vec3::new(size, 0.0, 0.0),
         ])
     }
 
@@ -164,7 +163,7 @@ mod tests {
             square(17.8)
                 .0
                 .iter()
-                .map(|c| [c[0] - 0.9, c[1] - 0.9, 0.0])
+                .map(|c| Vec3::new(c.x() - 0.9, c.y() - 0.9, 0.0))
                 .collect(),
         );
         assert_eq!(
@@ -179,10 +178,10 @@ mod tests {
         assert_eq!(
             centers,
             [
-                [24.0, 24.0, 0.0],
-                [24.0, 8.0, 0.0],
-                [8.0, 24.0, 0.0],
-                [8.0, 8.0, 0.0]
+                Vec3::new(24.0, 24.0, 0.0),
+                Vec3::new(24.0, 8.0, 0.0),
+                Vec3::new(8.0, 24.0, 0.0),
+                Vec3::new(8.0, 8.0, 0.0)
             ]
         );
         assert!(pieces(&Winding::default(), 16.0).is_empty());
@@ -192,15 +191,19 @@ mod tests {
     // corner in front of or behind it keeps the polygon whole on the other side.
     #[test]
     fn clip_shares_corners_on_the_cut() {
-        let triangle = Winding(vec![[0.0, 0.0, 0.0], [16.05, 8.0, 0.0], [0.0, 16.0, 0.0]]);
-        let (front, back) = triangle.clip(0, 16.0);
+        let triangle = Winding(vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(16.05, 8.0, 0.0),
+            Vec3::new(0.0, 16.0, 0.0),
+        ]);
+        let (front, back) = triangle.clip(Axis::X, 16.0);
         assert_eq!(front, None);
         assert_eq!(back, Some(triangle));
-        let (front, back) = square(32.0).clip(1, 16.0);
+        let (front, back) = square(32.0).clip(Axis::Y, 16.0);
         let (front, back) = (front.unwrap_or_default(), back.unwrap_or_default());
         assert_eq!(front.0.len(), 4);
         assert_eq!(back.0.len(), 4);
-        assert!(front.0.iter().all(|c| c[1] >= 16.0));
-        assert!(back.0.iter().all(|c| c[1] <= 16.0));
+        assert!(front.0.iter().all(|c| c.y() >= 16.0));
+        assert!(back.0.iter().all(|c| c.y() <= 16.0));
     }
 }

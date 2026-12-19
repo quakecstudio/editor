@@ -1412,7 +1412,7 @@ impl ViewState {
     /// `steptime * 80`, no higher than the origin nor more than 12 below it, and the eye and
     /// the weapon drop to it; otherwise `oldz` is the origin's z.
     fn smooth_step(&mut self, input: &ViewInput, steptime: f32, [eye, weapon]: [&mut Vec3; 2]) {
-        let oz = input.origin[Axis::Z];
+        let oz = input.origin.z();
         if input.onground == Footing::OnGround && oz - self.oldz > 0.0 {
             self.oldz += steptime * STEP_SPEED;
             if self.oldz > oz {

@@ -4,7 +4,7 @@
 
 use crate::Face;
 use crate::MAXEDGES;
-use crate::math::{cross, cyclic, dot, normalize, same, sub};
+use crate::math::{cyclic, normalize, same};
 use crate::planes::Planes;
 
 /// How far an end of the shared edge may turn and still be straight (QBSP-10.1).
@@ -36,17 +36,15 @@ impl Face {
         let p1 = *self.points.get(i)?;
         let p2 = *self.points.get(cyclic(i, 1, n1))?;
         let back = *self.points.get(cyclic(i, n1.saturating_sub(1), n1))?;
-        let edge_normal = normalize(cross(normal, sub(p1, back)));
-        let along = f64::from(dot(sub(*f2.points.get(cyclic(j, 2, n2))?, p1), edge_normal));
+        let edge_normal = normalize(normal.cross(p1 - back));
+        let along = f64::from((*f2.points.get(cyclic(j, 2, n2))? - p1).dot(edge_normal));
         if along > CONTINUOUS_EPSILON {
             return None;
         }
         let keep1 = along < -CONTINUOUS_EPSILON;
-        let edge_normal = normalize(cross(normal, sub(*self.points.get(cyclic(i, 2, n1))?, p2)));
-        let along = f64::from(dot(
-            sub(*f2.points.get(cyclic(j, n2.saturating_sub(1), n2))?, p2),
-            edge_normal,
-        ));
+        let edge_normal = normalize(normal.cross(*self.points.get(cyclic(i, 2, n1))? - p2));
+        let along =
+            f64::from((*f2.points.get(cyclic(j, n2.saturating_sub(1), n2))? - p2).dot(edge_normal));
         if along > CONTINUOUS_EPSILON {
             return None;
         }

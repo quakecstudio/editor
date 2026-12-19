@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::math::{ORIGIN, Vec3, dot, same};
+use crate::math::{Vec3, same};
 use crate::planes::{PlaneId, Planes};
 use crate::portals::Portals;
 use crate::tree::{NodeKind, Tree};
@@ -39,7 +39,7 @@ impl Tree {
         }) = self.nodes.get(node).map(|n| &n.kind)
         {
             let p = planes.get(*plane);
-            node = if dot(p.normal, point) - p.dist > 0.0 {
+            node = if p.normal.dot(point) - p.dist > 0.0 {
                 children[0]
             } else {
                 children[1]
@@ -114,7 +114,7 @@ impl Tree {
         let occupant = origins
             .iter()
             .copied()
-            .filter(|&origin| !same(origin, ORIGIN))
+            .filter(|&origin| !same(origin, Vec3::ZERO))
             .find(|&origin| self.point_in_leaf(planes, origin) == leaf);
         occupant
             .into_iter()
@@ -184,7 +184,7 @@ impl Tree {
     ) -> Fill {
         let mut inside = false;
         for &origin in origins {
-            if same(origin, ORIGIN) {
+            if same(origin, Vec3::ZERO) {
                 continue;
             }
             let leaf = self.point_in_leaf(planes, origin);
@@ -263,11 +263,9 @@ impl Tree {
 
 /// The mean of `points`, the middle of a portal's winding.
 fn centroid(points: &[Vec3]) -> Vec3 {
-    let mut sum = ORIGIN;
-    for point in points {
-        for (total, c) in sum.iter_mut().zip(point) {
-            *total += c;
-        }
+    let mut sum = Vec3::ZERO;
+    for &point in points {
+        sum += point;
     }
     let count = u16::try_from(points.len()).map_or_else(|_| f32::from(u16::MAX), f32::from);
     sum.map(|total| total / count.max(1.0))

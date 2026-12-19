@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo};
+use qs_units::Vec3;
 
 use crate::map_editor::{box_lines, rgb};
 use crate::map_scene::{ClassLook, Line};
@@ -29,7 +30,7 @@ pub(crate) fn filter_shows(filter: &str, name: &str) -> bool {
     name.to_lowercase().contains(&filter.trim().to_lowercase())
 }
 /// The box drawn for a class whose comment and code give none, id's `info_null`'s.
-const NO_SIZE: [[f32; 3]; 2] = [[-8.0; 3], [8.0; 3]];
+const NO_SIZE: [Vec3; 2] = [Vec3::splat(-8.0), Vec3::splat(8.0)];
 /// The previews' view: turned 45 degrees about the vertical and looked down on at 30, so the
 /// three axes show.
 const VIEW_TURN: f32 = core::f32::consts::FRAC_PI_4;
@@ -153,7 +154,8 @@ impl ClassLook {
 fn preview(painter: &egui::Painter, rect: Rect, lines: &[Line], stroke: Stroke) {
     let (turn_sin, turn_cos) = VIEW_TURN.sin_cos();
     let (tilt_sin, tilt_cos) = VIEW_TILT.sin_cos();
-    let flat = |[x, y, z]: [f32; 3]| {
+    let flat = |point: Vec3| {
+        let [x, y, z] = point.get();
         let across = x * turn_cos - y * turn_sin;
         let depth = x * turn_sin + y * turn_cos;
         [across, depth * tilt_sin - z * tilt_cos]

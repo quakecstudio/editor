@@ -8,6 +8,7 @@ use qc_edict::EdictNumber;
 use qc_progs::Progs;
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::ServerState;
+use qs_units::{Axis, Vec3};
 
 use super::{CLIENT, SpawnWatch, Spawner, World};
 use crate::builtins::SimCall;
@@ -15,7 +16,6 @@ use crate::clients::ClientId;
 use crate::collision::{MoveKind, test_entity_position};
 use crate::spawn::{EdictPlace, SpawnHost, apply_key};
 use crate::world::QcValue;
-use qs_units::Vec3;
 
 use crate::POINT;
 
@@ -302,14 +302,14 @@ impl World {
     pub fn move_player(
         &mut self,
         progs: &Progs<'_>,
-        origin: [f32; 3],
+        origin: Vec3,
         angles: [f32; 3],
     ) -> Result<(), EditError> {
         if !self.is_spawned(ClientId::FIRST) || !self.in_use(CLIENT) {
             return Err(EditError::NoSuchEdict(CLIENT));
         }
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        call.set_vector(CLIENT, "origin", Vec3::from(origin));
+        call.set_vector(CLIENT, "origin", origin);
         call.set_angles(CLIENT, "angles", angles);
         call.set_vector(CLIENT, "velocity", Vec3::ZERO);
         call.set_float(CLIENT, "fixangle", 1.0);
@@ -331,19 +331,19 @@ impl World {
     pub fn place_player(
         &mut self,
         progs: &Progs<'_>,
-        origin: [f32; 3],
+        origin: Vec3,
         angles: [f32; 3],
-    ) -> Result<[f32; 3], EditError> {
+    ) -> Result<Vec3, EditError> {
         if !self.is_spawned(ClientId::FIRST) || !self.in_use(CLIENT) {
             return Err(EditError::NoSuchEdict(CLIENT));
         }
-        let [x, y, z] = origin;
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let was = call.vector(CLIENT, "origin");
         let mut found = Ok(None);
         for lift in (0..=ROOM_SEARCH).flat_map(|step| [f32::from(step), -f32::from(step)]) {
-            let at = [x, y, z + lift];
-            call.set_vector(CLIENT, "origin", Vec3::from(at));
+            let mut at = origin;
+            at[Axis::Z] += lift;
+            call.set_vector(CLIENT, "origin", at);
             match test_entity_position(&call, CLIENT) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -372,8 +372,8 @@ impl World {
     pub fn trace_line(
         &mut self,
         progs: &Progs<'_>,
-        start: [f32; 3],
-        end: [f32; 3],
+        start: Vec3,
+        end: Vec3,
     ) -> Result<LineHit, super::WorldError> {
         self.trace_line_past(progs, start, end, CLIENT)
     }
@@ -387,8 +387,8 @@ impl World {
     pub fn trace_line_past(
         &mut self,
         progs: &Progs<'_>,
-        start: [f32; 3],
-        end: [f32; 3],
+        start: Vec3,
+        end: Vec3,
         pass: usize,
     ) -> Result<LineHit, super::WorldError> {
         self.line(progs, (start, end), MoveKind::Normal, pass)
@@ -406,8 +406,8 @@ impl World {
     pub fn sight_line(
         &mut self,
         progs: &Progs<'_>,
-        start: [f32; 3],
-        end: [f32; 3],
+        start: Vec3,
+        end: Vec3,
     ) -> Result<LineHit, super::WorldError> {
         let mut from = start;
         let mut pass = CLIENT;
@@ -431,23 +431,19 @@ impl World {
     fn line(
         &mut self,
         progs: &Progs<'_>,
-        (start, end): ([f32; 3], [f32; 3]),
+        (start, end): (Vec3, Vec3),
         kind: MoveKind,
         pass: usize,
     ) -> Result<LineHit, super::WorldError> {
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let trace = call
             .hull_cleared(pass, |call| {
-                call.trace(
-                    (Vec3::from(start), POINT, POINT, Vec3::from(end)),
-                    kind,
-                    pass,
-                )
+                call.trace((start, POINT, POINT, end), kind, pass)
             })
             .map_err(super::WorldError::Frame)?;
         Ok(LineHit {
             edict: trace.ent.filter(|&n| n != 0).map(EdictNumber::new),
-            point: (trace.fraction < 1.0).then_some(trace.endpos.get()),
+            point: (trace.fraction < 1.0).then_some(trace.endpos),
         })
     }
 }
@@ -477,7 +473,7 @@ pub struct LineHit {
     /// The edict hit, `None` for the world or nothing.
     pub edict: Option<EdictNumber>,
     /// Where the line stopped, `None` when it met nothing.
-    pub point: Option<[f32; 3]>,
+    pub point: Option<Vec3>,
 }
 
 impl QcValue {

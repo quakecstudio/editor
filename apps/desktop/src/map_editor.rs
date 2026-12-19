@@ -9,6 +9,7 @@
 //! `docs/map-editor.md` maps TrenchBroom's bindings to these.
 
 use qs_render::Degrees;
+use qs_units::{Axis, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo};
@@ -23,7 +24,7 @@ use qs_map_edit::MapReport;
 use qs_map_edit::texture_import::DitherChoice;
 use qs_map_edit::textures::TextureSources;
 use qs_map_edit::uv::FaceRef;
-use qs_map_edit::{Axis, BrushIndex, ClassInfo, LayerId, MAP_SAVE, MAP_SELECT};
+use qs_map_edit::{BrushIndex, ClassInfo, LayerId, MAP_SAVE, MAP_SELECT};
 use qs_map_edit::{
     EntityIndex, EntityKeys, FlagChange, Keep, LayerInfo, MapDocument, MapFound, MapIssue,
     MapRevision, MapSearchParams, OutlineRow, Prefab, QuickFix,
@@ -376,7 +377,7 @@ pub struct MapEditor {
     /// selection (Cmd+U).
     frame: Option<Framing>,
     /// The point an Alt+right-drag orbits the camera about, while it lasts (P7-08).
-    orbit: Option<[f32; 3]>,
+    orbit: Option<Vec3>,
     /// Whether a pane of the view had the keyboard in the last frame (UI-23).
     keyboard: Keyboard,
     /// Whether the view was asked to take the keyboard: the first pane drawn takes it.
@@ -1213,8 +1214,8 @@ impl MapEditor {
             Some(Framing::Place(point)) => {
                 let [x, y, z] = point.map(single);
                 Some([
-                    [x - PLACE_REACH, y - PLACE_REACH, z - PLACE_REACH],
-                    [x + PLACE_REACH, y + PLACE_REACH, z + PLACE_REACH],
+                    Vec3::new(x - PLACE_REACH, y - PLACE_REACH, z - PLACE_REACH),
+                    Vec3::new(x + PLACE_REACH, y + PLACE_REACH, z + PLACE_REACH),
                 ])
             }
             None => None,
@@ -1304,10 +1305,7 @@ impl MapEditor {
                             .scene
                             .hit_distance(from, way, hidden)
                             .unwrap_or(ORBIT_DISTANCE);
-                        [0, 1, 2].map(|i| {
-                            from.get(i).copied().unwrap_or_default()
-                                + way.get(i).copied().unwrap_or_default() * t
-                        })
+                        from + way * t
                     });
                 }
                 if response.dragged_by(egui::PointerButton::Secondary) {
@@ -1540,13 +1538,9 @@ impl MapEditor {
                 Pane::Perspective => PLACE_DISTANCE,
                 // On the ground in the top view; on the line through the map's middle in the
                 // others.
-                Pane::Plan(_) => start.iter().map(|c| c.abs()).fold(0.0, f32::max),
+                Pane::Plan(_) => start.get().iter().map(|c| c.abs()).fold(0.0, f32::max),
             };
-            [0, 1, 2].map(|axis| {
-                let s = start.get(axis).copied().unwrap_or_default();
-                let d = direction.get(axis).copied().unwrap_or_default();
-                snap(s + d * distance)
-            })
+            (start + direction * distance).get().map(snap)
         };
         if self.asked.is_some() && response.hovered() {
             // The view shows that a click is the command line's answer.
@@ -1713,12 +1707,12 @@ impl MapEditor {
                 .and_then(|m| self.models.get(m))
             {
                 let (sin, cos) = shape.yaw.to_radians().sin_cos();
-                let place = |p: [f32; 3]| {
-                    [
-                        shape.origin[0] + p[0] * cos - p[1] * sin,
-                        shape.origin[1] + p[0] * sin + p[1] * cos,
-                        shape.origin[2] + p[2],
-                    ]
+                let place = |p: Vec3| {
+                    Vec3::new(
+                        shape.origin.x() + p.x() * cos - p.y() * sin,
+                        shape.origin.y() + p.x() * sin + p.y() * cos,
+                        shape.origin.z() + p.z(),
+                    )
                 };
                 for line in lines {
                     projection.line(&painter, [place(line[0]), place(line[1])], stroke);
@@ -1832,9 +1826,9 @@ impl MapEditor {
             ui.horizontal_wrapped(|ui| {
                 ui.label(Text::MapCamera.get());
                 for ((axis, name), letter) in
-                    camera.origin.iter_mut().zip(CAMERA_AXES).zip(AXIS_LETTERS)
+                    Axis::ALL.into_iter().zip(CAMERA_AXES).zip(AXIS_LETTERS)
                 {
-                    let field = egui::DragValue::new(axis)
+                    let field = egui::DragValue::new(&mut camera.origin[axis])
                         .speed(1.0)
                         .max_decimals(1)
                         .prefix(letter.prefix());
@@ -2162,7 +2156,7 @@ impl MapEditor {
 
     /// The box around the map's first `entities` entities, as the standard views frame it.
     #[cfg(test)]
-    pub(crate) fn bounds(&self, entities: usize) -> Option<[[f32; 3]; 2]> {
+    pub(crate) fn bounds(&self, entities: usize) -> Option<[Vec3; 2]> {
         self.scene
             .bounds_of((0..entities).map(EntityIndex::new), None)
     }
@@ -2203,19 +2197,9 @@ impl MapEditor {
                     .map_or_else(
                         || {
                             let [forward, _, _] = camera.axes();
-                            let mut ahead = camera.origin;
-                            for (at, way) in ahead.iter_mut().zip(forward) {
-                                *at += way * ORBIT_DISTANCE;
-                            }
-                            ahead
+                            camera.origin + forward * ORBIT_DISTANCE
                         },
-                        |[min, max]| {
-                            let mut middle = min;
-                            for (at, far) in middle.iter_mut().zip(max) {
-                                *at = (*at + far) / 2.0;
-                            }
-                            middle
-                        },
+                        |[min, max]| min.midpoint(max),
                     );
                 camera.orbit(centre, Degrees::new(yaw), Degrees::new(pitch));
             }
@@ -2439,7 +2423,8 @@ impl MapEditor {
     ) -> Vec<MapAction> {
         let tall = match pane {
             Pane::Plan(plan) => plan.axis(),
-            Pane::Perspective => Z_AXIS,
+            // Select Tall stretches along the vertical in the 3D view, as the top view sees it.
+            Pane::Perspective => Axis::Z,
         };
         let asked = ui.input_mut(|i| {
             if keymap::pressed(i, ViewKey::InvertSelection) {
@@ -2522,7 +2507,7 @@ fn fly(ui: &Ui, camera: &mut Camera, speed: f32) {
 /// The soft map bounds drawn as a guide in the 2D views (P7-08): TrenchBroom's for Quake, its
 /// `games/Quake/GameConfig.cfg`'s `"softMapBounds":"-4096 -4096 -4096 4096 4096 4096"`, where
 /// players, items and other entities can be.
-const SOFT_BOUNDS: [[f32; 3]; 2] = [[-4096.0; 3], [4096.0; 3]];
+const SOFT_BOUNDS: [Vec3; 2] = [Vec3::splat(-4096.0), Vec3::splat(4096.0)];
 
 /// The width of the outline around the pane with the keyboard, in points.
 const FOCUS_WIDTH: f32 = 2.0;
@@ -2533,10 +2518,10 @@ const ORBIT_DISTANCE: f32 = 256.0;
 
 /// The compass's axes: the map's x, y and z, in red, green and blue as TrenchBroom draws them,
 /// from the theme's error, ok and focus colours, each with its letter.
-const COMPASS: [([f32; 3], Token, Text); 3] = [
-    ([1.0, 0.0, 0.0], Token::StatusError, Text::CompassX),
-    ([0.0, 1.0, 0.0], Token::StatusOk, Text::CompassY),
-    ([0.0, 0.0, 1.0], Token::Focus, Text::CompassZ),
+const COMPASS: [(Vec3, Token, Text); 3] = [
+    (Vec3::new(1.0, 0.0, 0.0), Token::StatusError, Text::CompassX),
+    (Vec3::new(0.0, 1.0, 0.0), Token::StatusOk, Text::CompassY),
+    (Vec3::new(0.0, 0.0, 1.0), Token::Focus, Text::CompassZ),
 ];
 /// How far the compass's centre is from the pane's lower left corner, in points.
 const COMPASS_INSET: f32 = 36.0;
@@ -2687,9 +2672,6 @@ enum SelectKey {
     By(Region),
 }
 
-/// The vertical, 2: what Select Tall stretches along in the 3D view, as the top view sees it.
-const Z_AXIS: usize = 2;
-
 /// A flip or turn of the selection: its whole entities and its brushes (P7-08).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arrange {
@@ -2713,7 +2695,7 @@ fn arrange_keys(
     }
     let across = camera.map_or(Axis::X, |camera| {
         let [_, right, _] = camera.axes();
-        if right[0].abs() >= right[1].abs() {
+        if right.x().abs() >= right.y().abs() {
             Axis::X
         } else {
             Axis::Y
@@ -2781,11 +2763,11 @@ fn grid_key(ui: &Ui, grid: MapGrid) -> Option<MapGrid> {
 fn selection_keys(ui: &Ui, camera: &Camera, entity: EntityIndex, grid: MapGrid) -> Vec<MapAction> {
     let step = grid.units();
     let [forward, right, _] = camera.axes();
-    let snap = |v: [f32; 3]| -> [f64; 3] {
-        if v[0].abs() >= v[1].abs() {
-            [f64::from(v[0].signum()) * step, 0.0, 0.0]
+    let snap = |v: Vec3| -> [f64; 3] {
+        if v.x().abs() >= v.y().abs() {
+            [f64::from(v.x().signum()) * step, 0.0, 0.0]
         } else {
-            [0.0, f64::from(v[1].signum()) * step, 0.0]
+            [0.0, f64::from(v.y().signum()) * step, 0.0]
         }
     };
     let negate = |v: [f64; 3]| v.map(|c| -c);
@@ -2815,13 +2797,13 @@ fn selection_keys(ui: &Ui, camera: &Camera, entity: EntityIndex, grid: MapGrid) 
 }
 
 /// The twelve edges of a box.
-pub(crate) fn box_lines([min, max]: [[f32; 3]; 2]) -> [Line; 12] {
+pub(crate) fn box_lines([min, max]: [Vec3; 2]) -> [Line; 12] {
     let corner = |x: bool, y: bool, z: bool| {
-        [
-            if x { max[0] } else { min[0] },
-            if y { max[1] } else { min[1] },
-            if z { max[2] } else { min[2] },
-        ]
+        Vec3::new(
+            if x { max.x() } else { min.x() },
+            if y { max.y() } else { min.y() },
+            if z { max.z() } else { min.z() },
+        )
     };
     let edge = |a: (bool, bool, bool), b: (bool, bool, bool)| {
         [corner(a.0, a.1, a.2), corner(b.0, b.1, b.2)]

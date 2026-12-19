@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use qs_bsp::Face;
 
 use crate::extended::phong::Smoothing;
-use crate::{AXES, Vec3};
+use crate::{Axis, Vec3};
 
 /// `NORMAL_EPSILON`: how near 1 or -1 a component is for `qv::Snap` to make the vector that
 /// axis.
@@ -28,14 +28,11 @@ impl Ordered {
     /// `qv::Snap`: a vector with a component within [`NORMAL_EPSILON`] of 1 or -1, the first
     /// such, as that axis exactly.
     fn snapped(normal: Vec3) -> Self {
-        for (axis, &v) in normal.iter().enumerate() {
+        for axis in Axis::ALL {
+            let v = normal[axis];
             for unit in [1.0_f32, -1.0] {
                 if (f64::from(v) - f64::from(unit)).abs() < NORMAL_EPSILON {
-                    let mut out = [0.0; AXES];
-                    if let Some(slot) = out.get_mut(axis) {
-                        *slot = unit;
-                    }
-                    return Self(out);
+                    return Self(Vec3::along(axis, unit));
                 }
             }
         }
@@ -61,7 +58,7 @@ impl Ord for Ordered {
     /// `qvec`'s defaulted `<=>`: the first component that differs decides; two floats neither
     /// less than the other, 0 and -0, are the same.
     fn cmp(&self, other: &Self) -> Ordering {
-        for (a, b) in self.0.iter().zip(&other.0) {
+        for (a, b) in self.0.get().iter().zip(&other.0.get()) {
             match a.partial_cmp(b) {
                 Some(Ordering::Equal) | None => {}
                 Some(order) => return order,
@@ -101,7 +98,7 @@ impl Smoothing {
         let mut lump = count.to_le_bytes().to_vec();
         let mut places = BTreeMap::new();
         for (place, (key, vector)) in unique.iter().enumerate() {
-            for component in vector {
+            for component in vector.get() {
                 lump.extend_from_slice(&component.to_le_bytes());
             }
             places.insert(*key, u32::try_from(place).unwrap_or(u32::MAX));

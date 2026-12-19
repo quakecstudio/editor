@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 qs-bytes = { workspace = true }
+# A shear's axes.
+qs-units = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

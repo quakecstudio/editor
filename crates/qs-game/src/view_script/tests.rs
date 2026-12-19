@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use qs_client::MenuKey;
+use qs_units::Vec3;
 
 use super::{Step, ViewScript};
 
@@ -25,7 +26,7 @@ fn a_script_reads_its_map_and_steps() {
         [
             Step::Frames(72),
             Step::Place {
-                origin: [480.0, -352.0, 88.0],
+                origin: Vec3::new(480.0, -352.0, 88.0),
                 angles: [0.0, 90.0],
             },
             Step::Fog(0.0),

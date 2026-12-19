@@ -10,8 +10,9 @@
 )]
 
 use qs_map::geometry::plane;
-use qs_map::{Affine, Brush, BrushFace, Item, MapFile, Surface, TexDef, TextureLock, WorldAxis};
+use qs_map::{Affine, Brush, BrushFace, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_map_bsp::{Compiler, Dialect, Warning};
+use qs_units::Axis;
 
 fn standard() -> Surface {
     Surface {
@@ -108,7 +109,7 @@ fn every_tool_s_brushes_compile() {
         .position(|f| f.plane().unwrap().normal[2] > 0.5)
         .unwrap();
     let scale = Affine::scale([64.0, 48.0, 32.0], [1.5, -0.75, 2.0]);
-    let shear = Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Z, 0.5).unwrap();
+    let shear = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.5).unwrap();
     let (a, b) = ([0.0, 0.0, 64.0], [128.0, 0.0, 64.0]);
     let made: Vec<(&str, Vec<Brush>)> = vec![
         (

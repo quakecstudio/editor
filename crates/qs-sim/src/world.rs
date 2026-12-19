@@ -127,7 +127,7 @@ pub struct Entity {
     /// submodel, or a file such as `progs/soldier.mdl`.
     pub model: String,
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `angles`: pitch, yaw and roll in degrees.
     pub angles: [f32; 3],
     /// `frame`.
@@ -2010,7 +2010,7 @@ impl World {
     /// Client `id`'s eye: its edict's `origin + view_ofs`, and its `v_angle`; `None` before it
     /// has entered the game.
     #[must_use]
-    pub fn player_view(&self, id: ClientId) -> Option<([f32; 3], [f32; 3])> {
+    pub fn player_view(&self, id: ClientId) -> Option<(Vec3, [f32; 3])> {
         if !self.is_spawned(id) {
             return None;
         }
@@ -2025,9 +2025,8 @@ impl World {
                     .map_or(0.0, Slot::as_f32)
             })
         };
-        let [x, y, z] = vector("origin");
-        let [a, b, c] = vector("view_ofs");
-        Some(([x + a, y + b, z + c], vector("v_angle")))
+        let eye = Vec3::from(vector("origin")) + Vec3::from(vector("view_ofs"));
+        Some((eye, vector("v_angle")))
     }
 
     /// The wall time the frames' runs of QuakeC have taken since the world loaded, the
@@ -2125,7 +2124,7 @@ impl World {
                 Some(Entity {
                     number: EdictNumber::new(n),
                     model,
-                    origin: vector(n, "origin"),
+                    origin: Vec3::from(vector(n, "origin")),
                     angles: vector(n, "angles"),
                     frame: float(n, "frame"),
                     skin: float(n, "skin"),

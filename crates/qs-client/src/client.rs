@@ -830,7 +830,7 @@ impl Sounds {
         let view = SoundEntity::new(i32::try_from(viewentity).unwrap_or(i32::MAX));
         let volumes = self.listener.hears(
             view,
-            (start.entity, start.origin.get()),
+            (start.entity, start.origin),
             (start.volume, start.attenuation),
         );
         if volumes != Volumes::SILENT {
@@ -2403,7 +2403,7 @@ impl Client {
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
         // `S_Update (r_origin, vpn, vright, vup)`: what the next frame's sounds are heard by.
-        self.sounds.listener = Listener::looking(refdef.origin.get(), refdef.angles);
+        self.sounds.listener = Listener::looking(refdef.origin, refdef.angles);
         // H2-17.8: `R_DrawViewModel` lights the view model before it decides not to draw it.
         self.view_model_origin =
             (refdef.weapon.model != ModelIndex::NONE).then_some(refdef.weapon.origin);
@@ -3824,7 +3824,7 @@ impl Client {
                 ent.angles[1] = match self.state {
                     // H2-20.5: `R_RotateForEntity2`'s yaw, which starts from the origin.
                     GameState::Hexen2(_) => anglemod(
-                        (ent.origin[Axis::X] + ent.origin[Axis::Y]) * H2_ROTATE_PHASE
+                        (ent.origin.x() + ent.origin.y()) * H2_ROTATE_PHASE
                             + H2_ROTATE_SPEED * time,
                     ),
                     GameState::Quake | GameState::QuakeWorld(_) => bobjrotate,

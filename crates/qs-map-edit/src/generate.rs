@@ -13,6 +13,7 @@ use qs_commands::{Command, Outcome, Precondition};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
 use qs_map_vis::{Mode, Vis};
+use qs_units::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -396,7 +397,7 @@ fn checked_level(
                 level
                     .rooms
                     .get(room)
-                    .map_or_default(|room| room.stand.map(single))
+                    .map_or_default(|room| Vec3::from(room.stand.map(single)))
             };
             let checked = ground
                 .check(stand(0), stand(level.exit))

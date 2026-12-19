@@ -9,6 +9,7 @@
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use qs_map_edit::uv::{Axis, FaceRef, JustifyTo, UvChoice};
+use qs_units::Vec3;
 
 use crate::icons::Icon;
 use crate::map_panes::Projection;
@@ -69,9 +70,9 @@ pub(crate) enum PickMode {
 #[derive(Debug, Default)]
 pub(crate) struct UvEditor {
     /// The faces, the first picked first, each with the plane it had when picked.
-    faces: Vec<(FaceRef, ([f32; 3], f32))>,
+    faces: Vec<(FaceRef, (Vec3, f32))>,
     /// The face whose alignment Paste carries, with the plane it had when copied.
-    copied: Option<(FaceRef, ([f32; 3], f32))>,
+    copied: Option<(FaceRef, (Vec3, f32))>,
     drag: Option<UvDrag>,
 }
 
@@ -134,7 +135,11 @@ impl UvEditor {
             let Some(face) = scene.face(at) else {
                 continue;
             };
-            let corners: Vec<[f32; 3]> = face.polygon.iter().map(|p| p.map(single)).collect();
+            let corners: Vec<Vec3> = face
+                .polygon
+                .iter()
+                .map(|p| Vec3::from(p.map(single)))
+                .collect();
             let next = corners.iter().cycle().skip(1);
             for (&a, &b) in corners.iter().zip(next) {
                 projection.line(painter, [a, b], stroke);

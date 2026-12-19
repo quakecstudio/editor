@@ -286,7 +286,7 @@ impl Collision {
         self.sets.get(model.set).is_none_or(|set| {
             let hull = set.hull(PLAYER_HULL, &model.heads);
             let local = feet - origin;
-            let point = Vec3::new(local.x(), local.y(), local.z() - hull.clip_mins.z());
+            let point = local.with_z(local.z() - hull.clip_mins.z());
             hull.point_contents(hull.first, point)
                 .map_or(true, |contents| contents == CONTENTS_SOLID)
         })

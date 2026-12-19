@@ -12,7 +12,7 @@
 
 use core::fmt::{self, Write as _};
 
-use crate::extended::math::{length, polygon_centroid, sub};
+use crate::extended::math::polygon_centroid;
 use crate::extended::phong::Smoothing;
 use crate::extended::points::Patch;
 use crate::extended::scene::Map;
@@ -73,7 +73,7 @@ impl Shortest {
 
     /// A vector as `{fmt}` writes a `qvec`: each number, a space between.
     pub(crate) fn vector(vector: Vec3) -> String {
-        let [x, y, z] = vector.map(Self);
+        let [x, y, z] = vector.get().map(Self);
         format!("{x} {y} {z}")
     }
 }
@@ -140,11 +140,11 @@ const DEGREES_PER_RADIAN: f64 = 180.0 / core::f64::consts::PI;
 
 /// `qv::mangle_from_vec`: the yaw, pitch and roll, in degrees, that point along `v`.
 pub(crate) fn mangle_of(v: Vec3) -> Vec3 {
-    let theta = v[1].atan2(v[0]);
-    let from_up = v[2].clamp(-1.0, 1.0).acos();
+    let theta = v.y().atan2(v.x());
+    let from_up = v.z().clamp(-1.0, 1.0).acos();
     let pitch = to_f32(-(f64::from(from_up) - core::f64::consts::FRAC_PI_2));
     let degrees = to_f32(DEGREES_PER_RADIAN);
-    [theta * degrees, pitch * degrees, 0.0]
+    Vec3::new(theta * degrees, pitch * degrees, 0.0)
 }
 
 impl Patch {
@@ -185,7 +185,7 @@ impl Map<'_> {
     pub(crate) fn nearest_centroid(&self, point: Vec3) -> Option<FaceId> {
         let mut nearest: Option<(usize, f32)> = None;
         for (index, face) in self.bsp.faces.iter().enumerate() {
-            let dist = length(sub(polygon_centroid(&self.points(face)), point));
+            let dist = (polygon_centroid(&self.points(face)) - point).length();
             if dist < nearest.map_or(f32::MAX, |(_, least)| least) {
                 nearest = Some((index, dist));
             }
@@ -198,7 +198,7 @@ impl Map<'_> {
     pub(crate) fn nearest_vertex(&self, point: Vec3) -> Option<usize> {
         let mut nearest: Option<(usize, f32)> = None;
         for (index, &vertex) in self.bsp.vertexes.iter().enumerate() {
-            let dist = length(sub(vertex, point));
+            let dist = (Vec3::from(vertex) - point).length();
             if dist < nearest.map_or(f32::INFINITY, |(_, least)| least) {
                 nearest = Some((index, dist));
             }
@@ -252,7 +252,7 @@ impl Map<'_> {
                 precision: FACE_INFO_WIDTH,
             };
             let [px, py, pz] = point.map(general);
-            let [nx, ny, nz] = normal.map(general);
+            let [nx, ny, nz] = normal.get().map(general);
             let lead = if corner == 0 {
                 "    verts "
             } else {
@@ -309,7 +309,7 @@ impl Map<'_> {
                     .copied()
                     .unwrap_or_default();
                 let [x, y, z] = point.map(number);
-                let [nx, ny, nz] = normal.map(number);
+                let [nx, ny, nz] = normal.get().map(number);
                 _ = writeln!(out, "v {x} {y} {z}\nvn {nx} {ny} {nz}");
             }
             out.push('f');
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(text(123_456.0), "123456");
         assert_eq!(text(f32::NAN), "nan");
         assert_eq!(text(f32::NEG_INFINITY), "-inf");
-        assert_eq!(Shortest::vector([1.5, -2.0, 0.0]), "1.5 -2 0");
+        assert_eq!(Shortest::vector(Vec3::new(1.5, -2.0, 0.0)), "1.5 -2 0");
     }
 
     // spec LIGHT-22.6: {:w.p} is %g: p significant digits, an exponent below -4 or from p,
@@ -373,10 +373,16 @@ mod tests {
     // spec LIGHT-22.3: a normal's mangle is its yaw and its pitch up from level, in degrees.
     #[test]
     fn a_mangle_points_along_the_normal() {
-        assert_eq!(mangle_of([0.0, 0.0, 1.0]), [0.0, 90.0, 0.0]);
+        assert_eq!(
+            mangle_of(Vec3::new(0.0, 0.0, 1.0)),
+            Vec3::new(0.0, 90.0, 0.0)
+        );
         // acosf(0) is the float a little past pi/2, taken from the double pi/2: level is a
         // hair below 0, as ericw-tools writes it.
-        assert_eq!(mangle_of([0.0, 1.0, 0.0]), [90.0, -2.504_478e-6, 0.0]);
-        assert_eq!(mangle_of([-1.0, 0.0, 0.0])[0], 180.0);
+        assert_eq!(
+            mangle_of(Vec3::new(0.0, 1.0, 0.0)),
+            Vec3::new(90.0, -2.504_478e-6, 0.0)
+        );
+        assert_eq!(mangle_of(Vec3::new(-1.0, 0.0, 0.0)).x(), 180.0);
     }
 }

@@ -23,9 +23,8 @@ use qs_map::shapes::{
 };
 use qs_map_edit::ExtrudeMode;
 use qs_map_edit::uv::{FaceRef, UvChoice};
-use qs_map_edit::{
-    ArchWall, Axis, BrushIndex, Circle, Climb, EntityIndex, KeepPart, Lock, ShapeSpec,
-};
+use qs_map_edit::{ArchWall, BrushIndex, Circle, Climb, EntityIndex, KeepPart, Lock, ShapeSpec};
+use qs_units::{Axis, Vec3};
 
 use crate::icons::{Icon, Toggled};
 use crate::keymap;
@@ -79,8 +78,6 @@ const READOUT_SIZE: f32 = 13.0;
 const ALIGN_STEP: f64 = 1.0;
 /// The step a texture scale field moves by per point dragged.
 const SCALE_STEP: f64 = 0.05;
-/// A point with every coordinate 0.
-const ORIGIN: [f32; 3] = [0.0; 3];
 /// How far ahead along the pointer's ray a measure's first point is, in map units: on the
 /// plane facing the view there, in front of the camera.
 const MEASURE_AHEAD: f32 = 256.0;
@@ -548,35 +545,29 @@ impl ShapeOptions {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     /// A box or a cut line, from this point on the ground.
-    Ground([f32; 3]),
+    Ground(Vec3),
     /// A corner of a brush, from where it is.
     Corner(BrushRef, [f64; 3]),
     /// The selected brushes, from this point, on the plane across this axis through it.
-    Selection([f32; 3], MapAxis),
+    Selection(Vec3, Axis),
     /// A measure, from this point, on the plane across this axis through it.
-    Measure([f32; 3], MapAxis),
+    Measure(Vec3, Axis),
     /// A face of a selected brush, from where it was grabbed, along its outward normal, in a
     /// mode of TrenchBroom's extrude tool (P7-08).
-    Face(FaceRef, [f32; 3], [f32; 3], ExtrudeMode),
+    Face(FaceRef, Vec3, Vec3, ExtrudeMode),
 }
 
 impl Drag {
     /// How far along a face drag's normal the pointer's `ray` is, from where the face was
     /// grabbed: the nearest point of the normal's line to the ray, on `grid`.
-    fn face_distance(
-        from: [f32; 3],
-        normal: [f32; 3],
-        (start, direction): Ray,
-        grid: MapGrid,
-    ) -> f64 {
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let to_start = [start[0] - from[0], start[1] - from[1], start[2] - from[2]];
-        let along = dot(direction, normal);
+    fn face_distance(from: Vec3, normal: Vec3, (start, direction): Ray, grid: MapGrid) -> f64 {
+        let to_start = start - from;
+        let along = direction.dot(normal);
         let across = 1.0 - along * along;
         if across < ALONG_PLANE {
             return 0.0;
         }
-        let s = (dot(to_start, normal) - dot(to_start, direction) * along) / across;
+        let s = (to_start.dot(normal) - to_start.dot(direction) * along) / across;
         grid.snap(f64::from(s))
     }
 }
@@ -586,8 +577,6 @@ const CLIP_POINTS: usize = 3;
 
 /// How far from the second of two clip points the guessed third is, in map units.
 const CLIP_UP: f64 = 1.0;
-/// The map's up axis, z.
-const UP_AXIS: usize = 2;
 /// How much of two clip points' squared distance must lie off an axis for a third point along
 /// it to make a plane: two points nearly along the axis would make a degenerate one.
 const ALONG_AXIS: f64 = 0.01;
@@ -595,22 +584,22 @@ const ALONG_AXIS: f64 = 0.01;
 /// The third point of a clip plane through `a` and `b`: one along the axis `first`, the view's
 /// in a 2D view or up in the 3D view, as TrenchBroom's two-point clip makes a plane along the
 /// view, or along the first axis the two do not lie along, so the plane is never degenerate.
-fn third_clip_point(a: [f64; 3], b: [f64; 3], first: usize) -> [f64; 3] {
-    let squared = |axis: Option<usize>| -> f64 {
+fn third_clip_point(a: [f64; 3], b: [f64; 3], first: Axis) -> [f64; 3] {
+    let squared = |axis: Option<Axis>| -> f64 {
         a.iter()
             .zip(b)
-            .enumerate()
-            .filter(|&(i, _)| Some(i) != axis)
-            .map(|(_, (x, y))| (y - x) * (y - x))
+            .zip(Axis::ALL)
+            .filter(|&(_, i)| Some(i) != axis)
+            .map(|((x, y), _)| (y - x) * (y - x))
             .sum()
     };
     let span = squared(None);
     let axis = core::iter::once(first)
-        .chain(0..=UP_AXIS)
+        .chain(Axis::ALL)
         .find(|&axis| squared(Some(axis)) > span * ALONG_AXIS)
         .unwrap_or(first);
     let mut c = b;
-    if let Some(v) = c.get_mut(axis) {
+    if let Some(v) = c.get_mut(axis.index()) {
         *v += CLIP_UP;
     }
     c
@@ -683,15 +672,15 @@ pub(crate) struct BrushTools {
 }
 
 /// A ray in map space: where it starts and its direction.
-pub(crate) type Ray = ([f32; 3], [f32; 3]);
+pub(crate) type Ray = (Vec3, Vec3);
 
 /// Where `ray` meets the horizontal plane at height `z`, ahead of its start.
-fn at_height((start, direction): Ray, z: f32) -> Option<[f32; 3]> {
-    if direction[2].abs() < ALONG_PLANE {
+fn at_height((start, direction): Ray, z: f32) -> Option<Vec3> {
+    if direction.z().abs() < ALONG_PLANE {
         return None;
     }
-    let t = (z - start[2]) / direction[2];
-    (t > 0.0).then(|| [start[0] + direction[0] * t, start[1] + direction[1] * t, z])
+    let t = (z - start.z()) / direction.z();
+    (t > 0.0).then(|| (start + direction * t).with_z(z))
 }
 
 /// How a Move drag is held to an axis, by the keys held (TrenchBroom's axis restriction).
@@ -710,68 +699,43 @@ enum Restrict {
     clippy::cast_possible_truncation,
     reason = "a grid point of a map is well inside f32's range"
 )]
-fn single_point(point: [f64; 3]) -> [f32; 3] {
-    point.map(|c| c as f32)
+fn single_point(point: [f64; 3]) -> Vec3 {
+    Vec3::from(point.map(|c| c as f32))
 }
 
-/// One of the map's axes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MapAxis {
-    X,
-    Y,
-    Z,
+/// The axis `ray` runs most along: the one the plane facing it most squarely is across.
+/// From above that is z, the ground; in a 2D view it is the view's own axis.
+fn facing((_, direction): Ray) -> Axis {
+    let [x, y, z] = direction.map(f32::abs).get();
+    if z >= x && z >= y {
+        Axis::Z
+    } else if y >= x {
+        Axis::Y
+    } else {
+        Axis::X
+    }
 }
 
-impl MapAxis {
-    /// Its place in a point's coordinates.
-    const fn index(self) -> usize {
-        match self {
-            Self::X => 0,
-            Self::Y => 1,
-            Self::Z => 2,
-        }
-    }
+/// The upright axis, x or y, `ray` runs most along: the upright plane across it faces the
+/// camera most squarely.
+fn upright_facing((_, direction): Ray) -> Axis {
+    let [x, y, _] = direction.map(f32::abs).get();
+    if x >= y { Axis::X } else { Axis::Y }
+}
 
-    /// The axis `ray` runs most along: the one the plane facing it most squarely is across.
-    /// From above that is z, the ground; in a 2D view it is the view's own axis.
-    fn facing((_, direction): Ray) -> Self {
-        let [x, y, z] = direction.map(f32::abs);
-        if z >= x && z >= y {
-            Self::Z
-        } else if y >= x {
-            Self::Y
-        } else {
-            Self::X
-        }
+/// Where `ray` meets the plane across `axis` through `through`, ahead of its start.
+fn meets(axis: Axis, (start, direction): Ray, through: Vec3) -> Option<Vec3> {
+    let d = direction[axis];
+    if d.abs() < ALONG_PLANE {
+        return None;
     }
-
-    /// The upright axis, x or y, `ray` runs most along: the upright plane across it faces the
-    /// camera most squarely.
-    fn upright_facing((_, direction): Ray) -> Self {
-        let [x, y, _] = direction.map(f32::abs);
-        if x >= y { Self::X } else { Self::Y }
-    }
-
-    /// Where `ray` meets the plane across this axis through `through`, ahead of its start.
-    fn meets(self, (start, direction): Ray, through: [f32; 3]) -> Option<[f32; 3]> {
-        let i = self.index();
-        let d = direction.get(i).copied()?;
-        if d.abs() < ALONG_PLANE {
-            return None;
-        }
-        let t = (through.get(i).copied()? - start.get(i).copied()?) / d;
-        (t > 0.0).then(|| {
-            [0, 1, 2].map(|i| {
-                let (s, d) = (start.get(i), direction.get(i));
-                s.copied().unwrap_or_default() + d.copied().unwrap_or_default() * t
-            })
-        })
-    }
+    let t = (through[axis] - start[axis]) / d;
+    (t > 0.0).then(|| start + direction * t)
 }
 
 /// `point` on `grid`, as the commands snap it.
-fn snapped(point: [f32; 3], grid: MapGrid) -> [f64; 3] {
-    point.map(|c| grid.snap(f64::from(c)))
+fn snapped(point: Vec3, grid: MapGrid) -> [f64; 3] {
+    point.get().map(|c| grid.snap(f64::from(c)))
 }
 
 /// `point` on the grid, for drawing.
@@ -779,16 +743,13 @@ fn snapped(point: [f32; 3], grid: MapGrid) -> [f64; 3] {
     clippy::cast_possible_truncation,
     reason = "a grid point of a map is well inside f32's range"
 )]
-fn snapped_f32(point: [f32; 3], grid: MapGrid) -> [f32; 3] {
-    snapped(point, grid).map(|c| c as f32)
+fn snapped_f32(point: Vec3, grid: MapGrid) -> Vec3 {
+    Vec3::from(snapped(point, grid).map(|c| c as f32))
 }
 
 /// The box from `a` to `b` on the ground, `height` tall.
-fn ground_box(a: [f32; 3], b: [f32; 3], height: f32) -> [[f32; 3]; 2] {
-    [
-        [a[0].min(b[0]), a[1].min(b[1]), a[2]],
-        [a[0].max(b[0]), a[1].max(b[1]), a[2] + height],
-    ]
+fn ground_box(a: Vec3, b: Vec3, height: f32) -> [Vec3; 2] {
+    [a.min(b).with_z(a.z()), a.max(b).with_z(a.z() + height)]
 }
 
 impl BrushTools {
@@ -937,11 +898,11 @@ impl BrushTools {
                 // TrenchBroom's axis restriction: Alt moves up and down, across the upright
                 // plane facing the camera most; Shift keeps the farthest axis of the move.
                 let plane = match restrict {
-                    Restrict::Vertical => MapAxis::upright_facing(ray),
+                    Restrict::Vertical => upright_facing(ray),
                     Restrict::Free | Restrict::OneAxis => axis,
                 };
                 let from = snapped(from, grid);
-                let mut to = snapped(plane.meets(ray, single_point(from))?, grid);
+                let mut to = snapped(meets(plane, ray, single_point(from))?, grid);
                 match restrict {
                     Restrict::Vertical => {
                         let [fx, fy, _] = from;
@@ -968,7 +929,7 @@ impl BrushTools {
             }
             Drag::Measure(from, axis) => Some(Readout::Measure {
                 from: snapped(from, grid),
-                to: snapped(axis.meets(ray, from)?, grid),
+                to: snapped(meets(axis, ray, from)?, grid),
             }),
             Drag::Corner(_, from) => {
                 let [x, y, _] = snapped(at_height(ray, single(from[2]))?, grid);
@@ -1085,28 +1046,24 @@ impl BrushTools {
                         .corner_near(scene, projection, at)
                         .map(|(b, v)| Drag::Corner(b, v)),
                     MapTool::Move => self.bounds(scene).and_then(|[min, max]| {
-                        let mut middle = ORIGIN;
-                        for ((m, low), high) in middle.iter_mut().zip(min).zip(max) {
-                            *m = single((low + high) / 2.0);
+                        let mut middle = min;
+                        for (m, high) in middle.iter_mut().zip(max) {
+                            *m = (*m + high) / 2.0;
                         }
+                        let middle = single_point(middle);
                         // In the 3D view a move is across the ground, as TrenchBroom's; a 2D view
                         // moves across its own plane.
                         let axis = match pane {
-                            Pane::Perspective => MapAxis::Z,
-                            Pane::Plan(_) => MapAxis::facing(ray(at)),
+                            Pane::Perspective => Axis::Z,
+                            Pane::Plan(_) => facing(ray(at)),
                         };
-                        axis.meets(ray(at), middle)
-                            .map(|from| Drag::Selection(from, axis))
+                        meets(axis, ray(at), middle).map(|from| Drag::Selection(from, axis))
                     }),
                     MapTool::Measure => {
                         let (start, direction) = ray(at);
-                        let mut ahead = start;
-                        for (a, d) in ahead.iter_mut().zip(direction) {
-                            *a += d * MEASURE_AHEAD;
-                        }
-                        let axis = MapAxis::facing(ray(at));
-                        axis.meets(ray(at), ahead)
-                            .map(|from| Drag::Measure(from, axis))
+                        let ahead = start + direction * MEASURE_AHEAD;
+                        let axis = facing(ray(at));
+                        meets(axis, ray(at), ahead).map(|from| Drag::Measure(from, axis))
                     }
                 }
             });
@@ -1309,12 +1266,7 @@ impl BrushTools {
             let (start, direction) = ray(at);
             let met = scene
                 .hit_distance(start, direction, hidden)
-                .map(|t| {
-                    [0, 1, 2].map(|i| {
-                        start.get(i).copied().unwrap_or_default()
-                            + direction.get(i).copied().unwrap_or_default() * t
-                    })
-                })
+                .map(|t| start + direction * t)
                 .or_else(|| at_height(ray(at), 0.0));
             if let Some(point) = met {
                 self.hull.push(snapped(point, self.grid));
@@ -1348,12 +1300,8 @@ impl BrushTools {
             return None;
         }
         let (normal, distance) = scene.face(face)?.plane;
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let t = (distance - dot(normal, start)) / dot(normal, direction);
-        let hit = [0, 1, 2].map(|i| {
-            start.get(i).copied().unwrap_or_default()
-                + direction.get(i).copied().unwrap_or_default() * t
-        });
+        let t = (distance - normal.dot(start)) / normal.dot(direction);
+        let hit = start + direction * t;
         let mode = match (held.command, held.alt) {
             (true, true) => ExtrudeMode::Stamp,
             (true, false) => ExtrudeMode::Split,
@@ -1405,7 +1353,7 @@ impl BrushTools {
             let [a, b] = [points.first()?, points.get(1)?].map(|p| *p);
             let first = match pane {
                 Pane::Plan(plan) => plan.axis(),
-                Pane::Perspective => UP_AXIS,
+                Pane::Perspective => Axis::Z,
             };
             let c = points
                 .get(2)
@@ -1439,15 +1387,10 @@ impl BrushTools {
                     return None;
                 }
                 let (normal, distance) = scene.face(face)?.plane;
-                let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-                let t = (distance - dot(normal, start)) / dot(normal, direction);
-                let hit = [0, 1, 2].map(|i| {
-                    start.get(i).copied().unwrap_or_default()
-                        + direction.get(i).copied().unwrap_or_default() * t
-                });
+                let t = (distance - normal.dot(start)) / normal.dot(direction);
                 // On the grid, then back onto the face along its normal: glued to it.
-                let snapped = snapped(hit, self.grid);
-                let normal = normal.map(f64::from);
+                let snapped = snapped(start + direction * t, self.grid);
+                let normal = normal.get().map(f64::from);
                 let off = snapped[0] * normal[0] + snapped[1] * normal[1] + snapped[2] * normal[2]
                     - f64::from(distance);
                 [0, 1, 2].map(|i| {
@@ -1458,9 +1401,9 @@ impl BrushTools {
             Pane::Plan(plan) => {
                 let [min, max] = self.bounds(scene)?;
                 let axis = plan.axis();
-                let depth = (min.get(axis)? + max.get(axis)?) / 2.0;
+                let depth = (min.get(axis.index())? + max.get(axis.index())?) / 2.0;
                 let mut point = snapped(start, self.grid);
-                if let Some(c) = point.get_mut(axis) {
+                if let Some(c) = point.get_mut(axis.index()) {
                     *c = depth;
                 }
                 point
@@ -1492,7 +1435,7 @@ impl BrushTools {
                 continue;
             };
             for &corner in &shape.vertices {
-                let Some(drawn) = projection.point(corner.map(single)) else {
+                let Some(drawn) = projection.point(Vec3::from(corner.map(single))) else {
                     continue;
                 };
                 let distance = drawn.distance(at);
@@ -1516,7 +1459,7 @@ impl BrushTools {
                 (by.abs() > 0.0).then_some(BrushAction::Extrude(face, by, self.lock, mode))
             }
             (MapTool::Brush, Drag::Ground(from)) => {
-                let to = at_height(ray, from[2])?;
+                let to = at_height(ray, from.z())?;
                 let [min, max] = ground_box(from, to, BRUSH_HEIGHT);
                 Some(BrushAction::Create(
                     snapped(min, self.grid),
@@ -1524,7 +1467,7 @@ impl BrushTools {
                 ))
             }
             (MapTool::Shape, Drag::Ground(from)) => {
-                let to = at_height(ray, from[2])?;
+                let to = at_height(ray, from.z())?;
                 let [min, max] = ground_box(from, to, SHAPE_HEIGHT);
                 Some(BrushAction::Shape(
                     snapped(min, self.grid),
@@ -1536,7 +1479,7 @@ impl BrushTools {
                 let &(entity, brush) = self.chosen.first()?;
                 let (a, b) = (
                     snapped(from, self.grid),
-                    snapped(at_height(ray, from[2])?, self.grid),
+                    snapped(at_height(ray, from.z())?, self.grid),
                 );
                 (a != b).then(|| {
                     let above = [b[0], b[1], b[2] + 1.0];
@@ -1598,7 +1541,7 @@ impl BrushTools {
             if self.tool == MapTool::Vertex {
                 let picked = theme.color(Token::Focus);
                 for &corner in &shape.vertices {
-                    if let Some(at) = projection.point(corner.map(single)) {
+                    if let Some(at) = projection.point(Vec3::from(corner.map(single))) {
                         if self.corners.contains(&corner) {
                             painter.circle_filled(at, VERTEX_DOT * 2.0, picked);
                         } else {
@@ -1624,17 +1567,14 @@ impl BrushTools {
         };
         let from = match drag {
             Drag::Ground(from) => snapped_f32(from, self.grid),
-            Drag::Corner(_, from) => from.map(single),
+            Drag::Corner(_, from) => Vec3::from(from.map(single)),
             Drag::Selection(..) | Drag::Measure(..) | Drag::Face(..) => return,
         };
-        let Some(to) = pointer.and_then(|ray| at_height(ray, from[2])) else {
+        let Some(to) = pointer.and_then(|ray| at_height(ray, from.z())) else {
             return;
         };
         let to = match drag {
-            Drag::Corner(..) => {
-                let [x, y, _] = snapped_f32(to, self.grid);
-                [x, y, from[2]]
-            }
+            Drag::Corner(..) => snapped_f32(to, self.grid).with_z(from.z()),
             Drag::Ground(_) | Drag::Selection(..) | Drag::Measure(..) | Drag::Face(..) => {
                 snapped_f32(to, self.grid)
             }
@@ -1651,7 +1591,7 @@ impl BrushTools {
                 }
             }
             MapTool::Clip => {
-                let up = |p: [f32; 3]| [p[0], p[1], p[2] + CLIP_HEIGHT];
+                let up = |p: Vec3| p.with_z(p.z() + CLIP_HEIGHT);
                 for line in [
                     [from, to],
                     [to, up(to)],
@@ -1684,23 +1624,22 @@ impl BrushTools {
         let focus = Stroke::new(2.0, theme.color(Token::Focus));
         match readout {
             Readout::Move { by, .. } if matches!(self.drag, Some(Drag::Selection(..))) => {
-                let by = by.map(single);
+                let by = Vec3::from(by.map(single));
                 for &(entity, brush) in &self.chosen {
                     let Some(shape) = scene.brush(entity, brush) else {
                         continue;
                     };
                     for [a, b] in &shape.lines {
-                        let shift = |p: [f32; 3]| [p[0] + by[0], p[1] + by[1], p[2] + by[2]];
-                        projection.line(painter, [shift(*a), shift(*b)], focus);
+                        projection.line(painter, [*a + by, *b + by], focus);
                     }
                 }
             }
             Readout::Move { .. } => {}
             Readout::Measure { from, to } => {
                 let (from, to) = (from.map(single), to.map(single));
-                projection.line(painter, [from, to], focus);
+                projection.line(painter, [Vec3::from(from), Vec3::from(to)], focus);
                 for end in [from, to] {
-                    if let Some(at) = projection.point(end) {
+                    if let Some(at) = projection.point(Vec3::from(end)) {
                         painter.circle_filled(at, VERTEX_DOT, focus.color);
                     }
                 }
@@ -1933,13 +1872,15 @@ mod tests {
         reason = "test code: a failed unwrap or a wrong variant is a failed test"
     )]
 
-    use super::{
-        AlignFields, AlignPart, BrushAction, BrushTools, Drag, MapAxis, MapTool, Readout, Restrict,
-        TextureChange, at_height, third_clip_point,
-    };
-    use crate::map_scene::{BrushShape, Scene};
     use qs_layout::MapGrid;
     use qs_map_edit::{BrushIndex, EntityIndex, KeepPart};
+    use qs_units::{Axis, Vec3};
+
+    use super::{
+        AlignFields, AlignPart, BrushAction, BrushTools, Drag, MapTool, Readout, Restrict,
+        TextureChange, at_height, facing, meets, third_clip_point,
+    };
+    use crate::map_scene::{BrushShape, Scene};
 
     // No spec statement: P7-08: Escape cancels as TrenchBroom's manual's table says: a drag
     // first, then the Vertex tool's picked corners, then the tool, then the brushes chosen;
@@ -1948,7 +1889,7 @@ mod tests {
     fn escape_cancels_the_drag_then_the_corners_then_the_tool() {
         let mut tools = BrushTools {
             tool: MapTool::Vertex,
-            drag: Some(Drag::Ground([0.0; 3])),
+            drag: Some(Drag::Ground(Vec3::ZERO)),
             corners: vec![[0.0; 3]],
             chosen: vec![(EntityIndex::new(0), BrushIndex::new(0))],
             ..BrushTools::default()
@@ -1973,7 +1914,7 @@ mod tests {
     #[test]
     fn a_move_is_held_to_an_axis_by_the_keys() {
         let by = |ray: super::Ray, restrict: Restrict| match BrushTools::readout(
-            Drag::Selection([0.0; 3], MapAxis::Z),
+            Drag::Selection(Vec3::ZERO, Axis::Z),
             ray,
             MapGrid::DEFAULT,
             restrict,
@@ -1992,20 +1933,32 @@ mod tests {
         );
         // From the east, looking west and a little down: the upright plane across x.
         let length = (1.0_f32 + 0.04).sqrt();
-        let slanted = ([100.0, 0.0, 50.0], [-1.0 / length, 0.0, -0.2 / length]);
+        let slanted = (
+            Vec3::new(100.0, 0.0, 50.0),
+            Vec3::new(-1.0 / length, 0.0, -0.2 / length),
+        );
         assert_eq!(by(slanted, Restrict::Vertical), [0.0, 0.0, 32.0]);
     }
 
     fn down_from(x: f32, y: f32) -> super::Ray {
-        ([x, y, 100.0], [0.0, 0.0, -1.0])
+        (Vec3::new(x, y, 100.0), Vec3::new(0.0, 0.0, -1.0))
     }
 
     // No spec statement: P6-08: a ray meets the ground ahead of it, not behind or along it
     #[test]
     fn a_ray_meets_the_ground_ahead() {
-        assert_eq!(at_height(down_from(3.0, 4.0), 0.0), Some([3.0, 4.0, 0.0]));
-        assert_eq!(at_height(([0.0, 0.0, 100.0], [0.0, 0.0, 1.0]), 0.0), None);
-        assert_eq!(at_height(([0.0, 0.0, 100.0], [1.0, 0.0, 0.0]), 0.0), None);
+        assert_eq!(
+            at_height(down_from(3.0, 4.0), 0.0),
+            Some(Vec3::new(3.0, 4.0, 0.0))
+        );
+        assert_eq!(
+            at_height((Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, 1.0)), 0.0),
+            None
+        );
+        assert_eq!(
+            at_height((Vec3::new(0.0, 0.0, 100.0), Vec3::new(1.0, 0.0, 0.0)), 0.0),
+            None
+        );
     }
 
     // No spec statement: P6-08: a box drawn on the ground snaps to the grid and is 64 tall
@@ -2015,7 +1968,10 @@ mod tests {
             tool: MapTool::Brush,
             ..BrushTools::default()
         };
-        let made = tools.finish(Drag::Ground([70.0, 3.0, 0.0]), down_from(-20.0, 60.0));
+        let made = tools.finish(
+            Drag::Ground(Vec3::new(70.0, 3.0, 0.0)),
+            down_from(-20.0, 60.0),
+        );
         assert_eq!(
             made,
             Some(BrushAction::Create([-16.0, 0.0, 0.0], [64.0, 64.0, 64.0]))
@@ -2032,7 +1988,8 @@ mod tests {
             keep: KeepPart::Both,
             ..BrushTools::default()
         };
-        let line = |tools: &BrushTools, to| tools.finish(Drag::Ground([0.0, 0.0, 0.0]), to);
+        let line =
+            |tools: &BrushTools, to| tools.finish(Drag::Ground(Vec3::new(0.0, 0.0, 0.0)), to);
         assert_eq!(line(&tools, down_from(64.0, 0.0)), None, "nothing selected");
         tools.chosen.push(brush);
         assert_eq!(
@@ -2156,13 +2113,13 @@ mod tests {
     // the ray turns after
     #[test]
     fn a_drag_keeps_its_plane() {
-        assert_eq!(MapAxis::facing(down_from(0.0, 0.0)), MapAxis::Z);
-        assert_eq!(MapAxis::facing(([0.0; 3], [0.2, -0.9, 0.1])), MapAxis::Y);
-        assert_eq!(MapAxis::facing(([0.0; 3], [-0.9, 0.2, 0.1])), MapAxis::X);
+        assert_eq!(facing(down_from(0.0, 0.0)), Axis::Z);
+        assert_eq!(facing((Vec3::ZERO, Vec3::new(0.2, -0.9, 0.1))), Axis::Y);
+        assert_eq!(facing((Vec3::ZERO, Vec3::new(-0.9, 0.2, 0.1))), Axis::X);
         // Started looking down; the pointer now runs nearly level, but the ground is kept.
-        let level = ([0.0, 0.0, 100.0], [0.9, 0.0, -0.1]);
+        let level = (Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.9, 0.0, -0.1));
         let readout = BrushTools::readout(
-            Drag::Selection([0.0; 3], MapAxis::Z),
+            Drag::Selection(Vec3::ZERO, Axis::Z),
             level,
             MapGrid::DEFAULT,
             Restrict::Free,
@@ -2175,7 +2132,11 @@ mod tests {
             })
         );
         assert_eq!(
-            MapAxis::Z.meets(([0.0, 0.0, 100.0], [0.0, 0.0, 1.0]), [0.0; 3]),
+            meets(
+                Axis::Z,
+                (Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, 1.0)),
+                Vec3::ZERO
+            ),
             None
         );
     }
@@ -2199,7 +2160,7 @@ mod tests {
         );
         assert_eq!(
             BrushTools::readout(
-                Drag::Ground([0.0; 3]),
+                Drag::Ground(Vec3::ZERO),
                 down_from(1.0, 1.0),
                 MapGrid::DEFAULT,
                 Restrict::Free
@@ -2238,21 +2199,27 @@ mod tests {
     #[test]
     fn two_clip_points_never_make_a_degenerate_plane() {
         let flat = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0]];
-        assert_eq!(third_clip_point(flat[0], flat[1], 2), [64.0, 0.0, 1.0]);
-        assert_eq!(third_clip_point(flat[0], flat[1], 1), [64.0, 1.0, 0.0]);
+        assert_eq!(
+            third_clip_point(flat[0], flat[1], Axis::Z),
+            [64.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            third_clip_point(flat[0], flat[1], Axis::Y),
+            [64.0, 1.0, 0.0]
+        );
         let stacked = [[0.0, 0.0, 0.0], [0.0, 0.0, 64.0]];
         assert_eq!(
-            third_clip_point(stacked[0], stacked[1], 2),
+            third_clip_point(stacked[0], stacked[1], Axis::Z),
             [1.0, 0.0, 64.0],
             "x, the first axis they do not lie along"
         );
         let along_x = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0]];
         assert_eq!(
-            third_clip_point(along_x[0], along_x[1], 0),
+            third_clip_point(along_x[0], along_x[1], Axis::X),
             [64.0, 1.0, 0.0]
         );
         let same = [[8.0; 3], [8.0; 3]];
-        assert_eq!(third_clip_point(same[0], same[1], 2), [8.0, 8.0, 9.0]);
+        assert_eq!(third_clip_point(same[0], same[1], Axis::Z), [8.0, 8.0, 9.0]);
     }
 
     // No spec statement: P7-08: choosing other brushes drops the clip points placed on the

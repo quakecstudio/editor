@@ -11,6 +11,7 @@ use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
 };
+use qs_units::{Axis, Vec3};
 
 use crate::aim::angles_to;
 use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, standing};
@@ -126,7 +127,8 @@ enum HeldPlat {
 
 impl Hold {
     /// Whether the point is at or past one of its sides.
-    fn is_out(&self, [x, y, _]: [f32; 3]) -> bool {
+    fn is_out(&self, at: Vec3) -> bool {
+        let [x, y, _] = at.get();
         let [[west, east], [south, north]] = self.sides;
         x <= west || x >= east || y <= south || y >= north
     }
@@ -160,7 +162,7 @@ pub enum Stride {
     /// It runs toward a point, jumping or swimming up as the way there asks.
     Run {
         /// The next place of the route.
-        toward: [f32; 3],
+        toward: Vec3,
         /// The yaw, in degrees, from the walker's origin to it, which a player faces to run
         /// at it straight ahead.
         yaw: f32,
@@ -246,9 +248,9 @@ impl Side {
 #[derive(Clone, Debug)]
 struct Call {
     /// The place of the route the plat carries it to.
-    to: [f32; 3],
+    to: Vec3,
     /// The places the walker goes back through, from under the plat to one clear of it.
-    trail: Vec<[f32; 3]>,
+    trail: Vec<Vec3>,
     stage: CallStage,
 }
 
@@ -269,11 +271,11 @@ enum CallStage {
 /// for moving (BOT-4.8, BOT-4.6), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
 pub struct Walk {
-    route: Vec<[f32; 3]>,
+    route: Vec<Vec3>,
     next: usize,
     /// When and where it was last checked; `None` before its first check, which only notes
     /// them.
-    moved: Option<(f64, [f32; 3])>,
+    moved: Option<(f64, Vec3)>,
     held: Held,
     stall: Stall,
     /// The side it turns to when it is next caught on a corner.
@@ -284,9 +286,9 @@ pub struct Walk {
     now: Option<f64>,
     /// The places of its route close ahead that a plat on its way back down will bear it at
     /// (BOT-4.9).
-    coming: Vec<[f32; 3]>,
+    coming: Vec<Vec3>,
     /// Where it comes to the teleporter that its next place is the far end of (BOT-4.12).
-    entering: Option<[f32; 3]>,
+    entering: Option<Vec3>,
     /// Where it may not stand, for a plat that is up under its next place to go down (BOT-4.10).
     hold: Option<Hold>,
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
@@ -303,7 +305,7 @@ impl Default for Walk {
 impl Walk {
     /// A walk of `route` from its first place.
     #[must_use]
-    pub const fn new(route: Vec<[f32; 3]>) -> Self {
+    pub const fn new(route: Vec<Vec3>) -> Self {
         Self {
             route,
             next: 0,
@@ -323,7 +325,7 @@ impl Walk {
     /// A walk of `route` from its first place, started at `time` by a walker that walked `before`:
     /// a plat it called there and goes on to ride is still called (BOT-4.8).
     #[must_use]
-    pub fn after(before: Self, route: Vec<[f32; 3]>, time: f64) -> Self {
+    pub fn after(before: Self, route: Vec<Vec3>, time: f64) -> Self {
         let mut walk = Self::new(route);
         walk.call = before.call;
         walk.keep_call(time);
@@ -331,7 +333,7 @@ impl Walk {
     }
 
     /// The route walked from its first place from `time` on, as a walk chosen afresh.
-    pub fn follow(&mut self, route: Vec<[f32; 3]>, time: f64) {
+    pub fn follow(&mut self, route: Vec<Vec3>, time: f64) {
         self.route = route;
         self.next = 0;
         self.keep_call(time);
@@ -368,7 +370,7 @@ impl Walk {
     /// Looks for the teleporter that makes the move to the next place, for a walker that stands at
     /// `at` (BOT-4.12). One nearer its far end than the teleporter was sent there, and has come to
     /// that place though it flies on past it.
-    fn watch_teleporter(&mut self, graph: &Graph, at: [f32; 3]) {
+    fn watch_teleporter(&mut self, graph: &Graph, at: Vec3) {
         self.entering = None;
         let Some((from, to)) = self.move_made() else {
             return;
@@ -394,12 +396,12 @@ impl Walk {
         let sunk = |body: &Body| {
             let named = body.classname.as_slice();
             (named == b"plat" || named == b"func_plat")
-                && body.velocity[2] <= 0.0
+                && body.velocity.z() <= 0.0
                 && body.is_across(place, 0.0)
-                && place[2] - PLAYER_FEET - body.top() > STEP_HEIGHT
+                && place.z() - PLAYER_FEET - body.top() > STEP_HEIGHT
         };
-        if (before[2] - place[2]).abs() <= STEP_HEIGHT
-            && place[2] - standing(me)[2] > STEP_HEIGHT
+        if (before.z() - place.z()).abs() <= STEP_HEIGHT
+            && place.z() - standing(me)[Axis::Z] > STEP_HEIGHT
             && bodies.iter().any(sunk)
         {
             self.next = self.next.saturating_add(1);
@@ -414,13 +416,13 @@ impl Walk {
         self.waiting = self.waiting.filter(|wait| {
             bodies
                 .iter()
-                .any(|body| body.number == wait.number && body.velocity[2] == 0.0)
+                .any(|body| body.number == wait.number && body.velocity.z() == 0.0)
         });
         let at = standing(me);
         let Some(place) = self.next_place() else {
             return;
         };
-        if at[2] - place[2] <= REACHED_HEIGHT {
+        if at.z() - place.z() <= REACHED_HEIGHT {
             return;
         }
         let Some((plat, rise)) = bodies
@@ -431,14 +433,14 @@ impl Walk {
                     && body.nextthink > 0.0
                     && body.is_across(place, PLAYER_HALF_WIDTH)
             })
-            .map(|body| (body, at[2] - PLAYER_FEET - body.top()))
+            .map(|body| (body, at.z() - PLAYER_FEET - body.top()))
             .find(|&(body, rise)| {
-                rise >= -STEP_HEIGHT && body.top() + PLAYER_FEET - place[2] > STEP_HEIGHT
+                rise >= -STEP_HEIGHT && body.top() + PLAYER_FEET - place.z() > STEP_HEIGHT
             })
         else {
             return;
         };
-        if plat.velocity[2] < 0.0 {
+        if plat.velocity.z() < 0.0 {
             if rise <= STEP_HEIGHT && apart(at, place).0 <= ABOARD {
                 self.next = self.next.saturating_add(1);
             } else if let Some(back) = held.and_then(|hold| self.off_trigger(&hold)) {
@@ -446,14 +448,14 @@ impl Walk {
             }
             return;
         }
-        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.absmin, plat.absmax);
+        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.absmin.get(), plat.absmax.get());
         self.hold = Some(Hold {
             sides: [
                 [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
                 [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
             ],
             number: plat.number,
-            plat: if plat.velocity[2] > 0.0 {
+            plat: if plat.velocity.z() > 0.0 {
                 HeldPlat::Rising
             } else {
                 HeldPlat::AtTop
@@ -489,7 +491,7 @@ impl Walk {
     /// place of its route before it that is clear, then a wait; `None` when none comes, or when
     /// no place of the route is clear of it.
     fn stand_clear(&self, me: &Body) -> Option<Stride> {
-        let clear = |at: [f32; 3]| {
+        let clear = |at: Vec3| {
             self.coming
                 .iter()
                 .all(|&place| apart(at, place).0 >= CLEAR_OF_LIFT)
@@ -522,7 +524,7 @@ impl Walk {
     pub fn start_clear(&mut self, graph: &Graph) {
         let ridden = self.route.windows(2).position(|pair| {
             let [top, to] = pair else { return false };
-            to[2] - top[2] > JUMP_HEIGHT && apart(*top, *to).0 <= REACHED_ACROSS
+            to.z() - top.z() > JUMP_HEIGHT && apart(*top, *to).0 <= REACHED_ACROSS
         });
         let (Some(ridden), Some(&first)) = (ridden, self.route.first()) else {
             return;
@@ -530,7 +532,7 @@ impl Walk {
         let Some(&top) = self.route.get(ridden) else {
             return;
         };
-        let clear = |at: [f32; 3]| apart(at, top).0 >= CLEAR_OF_PLAT;
+        let clear = |at: Vec3| apart(at, top).0 >= CLEAR_OF_PLAT;
         if self.route.iter().take(ridden).any(|&place| clear(place)) {
             return;
         }
@@ -568,20 +570,20 @@ impl Walk {
 
     /// The route, every place of it.
     #[must_use]
-    pub fn route(&self) -> &[[f32; 3]] {
+    pub fn route(&self) -> &[Vec3] {
         &self.route
     }
 
     /// The place walked to next, `None` once every place was come to.
     #[must_use]
-    pub fn next_place(&self) -> Option<[f32; 3]> {
+    pub fn next_place(&self) -> Option<Vec3> {
         self.route.get(self.next).copied()
     }
 
     /// The move of the route being made: the place come to last and the place walked to next;
     /// `None` before the first place is come to and after the last.
     #[must_use]
-    pub fn move_made(&self) -> Option<([f32; 3], [f32; 3])> {
+    pub fn move_made(&self) -> Option<(Vec3, Vec3)> {
         let before = self.route.get(self.next.checked_sub(1)?)?;
         Some((*before, self.next_place()?))
     }
@@ -628,7 +630,7 @@ impl Walk {
                 .checked_sub(1)
                 .and_then(|before| self.route.get(before))
                 .copied();
-            let ledge = before.is_some_and(|from| point[2] - from[2] > STEP_HEIGHT);
+            let ledge = before.is_some_and(|from| point.z() - from.z() > STEP_HEIGHT);
             let over = before.is_some_and(|from| {
                 apart(from, point).0 > GAP
                     && Fall::of(from, point, self.floor_past(from, point), me)
@@ -661,7 +663,7 @@ impl Walk {
 
     /// Whether a walker at `at` stands too low at the next place to jump from it for the ledge
     /// after it (BOT-4.8).
-    fn below_its_jump(&self, at: [f32; 3]) -> bool {
+    fn below_its_jump(&self, at: Vec3) -> bool {
         let ledge = self.route.get(self.next.saturating_add(1));
         self.next_place()
             .zip(ledge)
@@ -768,7 +770,7 @@ impl Walk {
             .copied();
         // A ledge is a move of the graph that climbs more than a step: up a slope, where each
         // move climbs less, a place ahead is more than a step above the walker and no ledge.
-        let ledge = before.is_none_or(|from| point[2] - from[2] > STEP_HEIGHT)
+        let ledge = before.is_none_or(|from| point.z() - from.z() > STEP_HEIGHT)
             && up > STEP_HEIGHT
             && up <= JUMP_HEIGHT
             && across <= JUMP_NEAR;
@@ -838,7 +840,7 @@ impl Walk {
         };
         let across_the_line = before
             .filter(|&from| {
-                !swimming && (apart(from, point).0 > GAP || point[2] - from[2] > STEP_HEIGHT)
+                !swimming && (apart(from, point).0 > GAP || point.z() - from.z() > STEP_HEIGHT)
             })
             .and_then(|from| {
                 Fall::of(from, point, self.floor_past(from, point), me)
@@ -855,7 +857,7 @@ impl Walk {
 
     /// How far past the next place, `to`, its route walks on along the line of the move there from
     /// `from` (BOT-4.8): floor a leap may come down on.
-    fn floor_past(&self, from: [f32; 3], to: [f32; 3]) -> f32 {
+    fn floor_past(&self, from: Vec3, to: Vec3) -> f32 {
         let (mut before, mut past) = (to, 0.0_f32);
         for &place in self.route.iter().skip(self.next.saturating_add(1)) {
             let Some(along) = straight_on(from, to, place).filter(|_| is_walked(before, place))
@@ -947,7 +949,7 @@ impl Walk {
                         return Some(Stride::Wait);
                     }
                     Some(CallStage::Under(_)) => {
-                        let down = f64::from((to[2] - top[2]) / PLAT_SPEED);
+                        let down = f64::from((to.z() - top.z()) / PLAT_SPEED);
                         CallStage::Clear {
                             back: 0,
                             until: now + down + CALL_TIME,
@@ -998,24 +1000,20 @@ impl Walk {
 
     /// The place of the route under the plat `me` stands under, to be carried up to the next
     /// place, with the plat's lowered top and that next place (BOT-4.8).
-    fn under_plat(&self, me: &Body) -> Option<(usize, [f32; 3], [f32; 3])> {
+    fn under_plat(&self, me: &Body) -> Option<(usize, Vec3, Vec3)> {
         let at = standing(me);
         let to = self.next_place()?;
         let under = self.next.checked_sub(1)?;
         let top = *self.route.get(under)?;
-        let carried = to[2] - top[2] > JUMP_HEIGHT;
+        let carried = to.z() - top.z() > JUMP_HEIGHT;
         let overhead = apart(at, to).0 <= REACHED_ACROSS;
-        let below = top[2] - at[2] > UNDER_PLAT && apart(top, to).0 <= REACHED_ACROSS;
+        let below = top.z() - at.z() > UNDER_PLAT && apart(top, to).0 <= REACHED_ACROSS;
         (carried && overhead && below && has_flag(me, FL_ONGROUND)).then_some((under, top, to))
     }
 
     /// The places back along the route from `under`, to the first [`CLEAR_OF_PLAT`] across from
     /// `top`; those of the plat's last call when the route starts nearer, as one chosen under it.
-    #[expect(
-        clippy::float_cmp,
-        reason = "the same place of the graph, its coordinates copied and not computed"
-    )]
-    fn trail(&self, under: usize, top: [f32; 3], to: [f32; 3]) -> Vec<[f32; 3]> {
+    fn trail(&self, under: usize, top: Vec3, to: Vec3) -> Vec<Vec3> {
         let mut trail = Vec::new();
         for &place in self.route.iter().take(under).rev() {
             trail.push(place);
@@ -1024,6 +1022,8 @@ impl Walk {
             }
         }
         match &self.call {
+            // The same place of the graph: its coordinates are copied, not computed, so they
+            // compare exactly.
             Some(call) if call.to == to && !call.trail.is_empty() => call.trail.clone(),
             Some(_) | None => trail,
         }
@@ -1068,7 +1068,7 @@ impl Walk {
     fn still(me: &Body) -> bool {
         has_flag(me, FL_ONGROUND)
             && me.waterlevel < WAIST_DEEP
-            && me.velocity[0].hypot(me.velocity[1]) < STALL_SPEED
+            && me.velocity.x().hypot(me.velocity.y()) < STALL_SPEED
     }
 
     /// Where a walker short of speed at `gap` goes back to, to run up to it (BOT-4.8): on its
@@ -1076,7 +1076,7 @@ impl Walk {
     /// [`RUN_UP`], then runs at it; once for each gap, so one slow or off its line again leaps from
     /// where it stands. Still for [`STALL_STRIDES`] strides on the way back, as
     /// against a wall behind it, it gives the run-up up and leaps from where it stands.
-    fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<[f32; 3]> {
+    fn run_up(&mut self, me: &Body, gap: &Gap) -> Option<Vec3> {
         match self.held {
             Held::RunUp(place)
                 if place == self.next && gap.along > -RUN_UP && gap.rise.abs() <= STEP_HEIGHT =>
@@ -1179,7 +1179,7 @@ impl Walk {
 
 /// Whether the move from `from` to `to` is walked: no leap across a gap, and no ledge or drop
 /// higher than a step (BOT-4.8).
-pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
+pub(crate) fn is_walked(from: Vec3, to: Vec3) -> bool {
     let (across, up) = apart(from, to);
     across <= GAP && up.abs() <= STEP_HEIGHT
 }
@@ -1187,56 +1187,59 @@ pub(crate) fn is_walked(from: [f32; 3], to: [f32; 3]) -> bool {
 /// Whether a walker at `at` stands too low to jump for the ledge `to` as the graph jumps it
 /// from `from` (BOT-4.8): below `from`, where the ledge may be out of a jump's reach, but for a
 /// little below it, as beside it on a slope, where it is not.
-fn too_low_to_jump(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
-    let climb = to[2] - from[2];
-    let below = from[2] - at[2];
-    let reached = below <= SLOPED_BELOW && to[2] - at[2] <= QW_JUMP;
+fn too_low_to_jump(from: Vec3, to: Vec3, at: Vec3) -> bool {
+    let climb = to.z() - from.z();
+    let below = from.z() - at.z();
+    let reached = below <= SLOPED_BELOW && to.z() - at.z() <= QW_JUMP;
     climb > STEP_HEIGHT && climb <= JUMP_HEIGHT && below > JUMPED_BELOW && !reached
 }
 
 /// Whether a walker on the ground at `at`, still below the ledge `to`, is out of reach of the
 /// place `from` the graph jumps it from (BOT-4.8): a ledge's edge may be higher there.
-fn strayed(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+fn strayed(from: Vec3, to: Vec3, at: Vec3) -> bool {
     let (across, climb) = apart(from, to);
     across <= GAP
         && climb > STEP_HEIGHT
         && climb <= JUMP_HEIGHT
-        && to[2] - at[2] > STEP_HEIGHT
+        && to.z() - at.z() > STEP_HEIGHT
         && apart(from, at).0 > REACHED_ACROSS
 }
 
 /// The way across from `from` to `to`, a unit long; `None` straight up or down.
-fn way_to(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
+fn way_to(from: Vec3, to: Vec3) -> Option<[f32; 2]> {
     let (length, _) = apart(from, to);
-    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+    let way = [(to.x() - from.x()) / length, (to.y() - from.y()) / length];
     way.iter().all(|part| part.is_finite()).then_some(way)
 }
 
 /// How far past `to` along the move there from `from` the point `at` is, `None` when it is more than
 /// [`WIDE`] off the move's line.
-fn straight_on(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> Option<f32> {
+fn straight_on(from: Vec3, to: Vec3, at: Vec3) -> Option<f32> {
     let [way_x, way_y] = way_to(from, to)?;
-    let (x, y) = (at[0] - to[0], at[1] - to[1]);
+    let (x, y) = (at.x() - to.x(), at.y() - to.y());
     ((x * way_y - y * way_x).abs() <= WIDE).then_some(x * way_x + y * way_y)
 }
 
 /// The line down `along` from `me` the way of a move from `from` to `to`, behind it when below 0,
 /// in which there is floor to run on: from its origin's height to a step under its feet
 /// (BOT-4.8).
-pub(crate) fn under(from: [f32; 3], to: [f32; 3], me: &Body, along: f32) -> Option<[[f32; 3]; 2]> {
+pub(crate) fn under(from: Vec3, to: Vec3, me: &Body, along: f32) -> Option<[Vec3; 2]> {
     let [way_x, way_y] = way_to(from, to)?;
-    let [x, y, z] = me.origin;
+    let [x, y, z] = me.origin.get();
     let (x, y) = (x + way_x * along, y + way_y * along);
-    Some([[x, y, z], [x, y, me.absmin[2] - STEP_HEIGHT]])
+    Some([
+        Vec3::new(x, y, z),
+        Vec3::new(x, y, me.absmin.z() - STEP_HEIGHT),
+    ])
 }
 
 /// How far along the move from `from` to `to` a walker that turns back comes before it stops
 /// (BOT-4.14), `None` when it does not run toward `to`: running back takes
 /// [`Motion::braking`] a second off its speed, and friction its share of the speed, which halves on
 /// average.
-fn stops_at(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
+fn stops_at(from: Vec3, to: Vec3, me: &Body) -> Option<f32> {
     let [way_x, way_y] = way_to(from, to)?;
-    let speed = me.velocity[0] * way_x + me.velocity[1] * way_y;
+    let speed = me.velocity.x() * way_x + me.velocity.y() * way_y;
     (speed > 0.0)
         .then(|| speed * speed / (2.0 * me.motion.braking(RUN) + me.motion.friction * speed))
 }
@@ -1258,16 +1261,17 @@ impl Fall {
     /// The fall of `me` on its way from `from` to `to`, whose floor goes on `floor` past it;
     /// `None` on the ground, when it does not come up to the place, or on a move straight up or
     /// down.
-    fn of(from: [f32; 3], to: [f32; 3], floor: f32, me: &Body) -> Option<Self> {
+    fn of(from: Vec3, to: Vec3, floor: f32, me: &Body) -> Option<Self> {
         let [way_x, way_y] = way_to(from, to)?;
         let at = standing(me);
-        let [speed_x, speed_y, rising] = me.velocity;
+        let [speed_x, speed_y, rising] = me.velocity.get();
         let gravity = me.motion.gravity;
-        let time = (rising + (rising * rising + 2.0 * gravity * (at[2] - to[2])).sqrt()) / gravity;
+        let time =
+            (rising + (rising * rising + 2.0 * gravity * (at.z() - to.z())).sqrt()) / gravity;
         if has_flag(me, FL_ONGROUND) || !time.is_finite() {
             return None;
         }
-        let past = (at[0] - to[0]) * way_x + (at[1] - to[1]) * way_y;
+        let past = (at.x() - to.x()) * way_x + (at.y() - to.y()) * way_y;
         let speed = speed_x * way_x + speed_y * way_y;
         Some(Self {
             time,
@@ -1298,14 +1302,14 @@ impl Fall {
 ///   side, as while it slides along the side of a ledge it struck (BOT-4.15).
 ///
 /// `None` on the ground or near enough the line.
-fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
+fn steered_across(from: Vec3, to: Vec3, me: &Body) -> Option<f32> {
     let [way_x, way_y] = way_to(from, to)?;
     if has_flag(me, FL_ONGROUND) {
         return None;
     }
     let at = standing(me);
-    let (x, y) = (at[0] - from[0], at[1] - from[1]);
-    let [speed_x, speed_y, _] = me.velocity;
+    let (x, y) = (at.x() - from.x(), at.y() - from.y());
+    let [speed_x, speed_y, _] = me.velocity.get();
     let (length, _) = apart(from, to);
     let leapt = length > GAP;
     let ahead = length - (x * way_x + y * way_y);
@@ -1323,7 +1327,7 @@ fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
         return (fast && leapt).then_some(line);
     }
     // How far to the left of the place its course goes by, as it comes nearer the place.
-    let (to_x, to_y) = (to[0] - at[0], to[1] - at[1]);
+    let (to_x, to_y) = (to.x() - at.x(), to.y() - at.y());
     let speed = speed_x.hypot(speed_y);
     let nearer = speed > AIR_SPEED && speed_x * to_x + speed_y * to_y > 0.0;
     let passes = (speed_y * to_x - speed_x * to_y) / speed;
@@ -1333,23 +1337,23 @@ fn steered_across(from: [f32; 3], to: [f32; 3], me: &Body) -> Option<f32> {
 
 /// The point [`LOOK_AHEAD`] along the move from `from` to `to` past the point of it beside
 /// `at`, across, and no farther than `to` (BOT-4.8).
-fn on_line(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> [f32; 3] {
+fn on_line(from: Vec3, to: Vec3, at: Vec3) -> Vec3 {
     let (length, _) = apart(from, to);
-    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
-    let beside = (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
+    let way = [(to.x() - from.x()) / length, (to.y() - from.y()) / length];
+    let beside = (at.x() - from.x()) * way[0] + (at.y() - from.y()) * way[1];
     let along = (beside + LOOK_AHEAD).clamp(0.0, length);
-    [from[0] + way[0] * along, from[1] + way[1] * along, to[2]]
+    Vec3::new(from.x() + way[0] * along, from.y() + way[1] * along, to.z())
 }
 
 /// Whether `me` is past `to` along the move there from `from`, across (BOT-4.8).
-fn is_past(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
-    let [x, y, _] = me.origin;
-    way_to(from, to).is_some_and(|[way_x, way_y]| (x - to[0]) * way_x + (y - to[1]) * way_y > 0.0)
+fn is_past(from: Vec3, to: Vec3, me: &Body) -> bool {
+    let [x, y, _] = me.origin.get();
+    way_to(from, to).is_some_and(|[way_x, way_y]| (x - to.x()) * way_x + (y - to.y()) * way_y > 0.0)
 }
 
 /// Whether `me` running off the edge at `from` at [`LEAP_SPEED`], or as fast as it runs, comes across to `to`'s place in the
 /// time it falls to `to`'s height (BOT-4.8): a drop, not a gap to jump.
-fn run_off(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
+fn run_off(from: Vec3, to: Vec3, me: &Body) -> bool {
     let (across, up) = apart(from, to);
     let fall = (-up).max(0.0);
     across <= LEAP_SPEED.min(me.motion.run_speed(RUN)) * (fall * 2.0 / me.motion.gravity).sqrt()
@@ -1357,13 +1361,13 @@ fn run_off(from: [f32; 3], to: [f32; 3], me: &Body) -> bool {
 
 /// Whether `at` is past `to` along a leap from `from` across a gap, more than [`GAP`] long, and
 /// within [`REACHED_ACROSS`] of the leap's line (BOT-4.8).
-fn past_a_leap(from: [f32; 3], to: [f32; 3], at: [f32; 3]) -> bool {
+fn past_a_leap(from: Vec3, to: Vec3, at: Vec3) -> bool {
     let (length, _) = apart(from, to);
     if length <= GAP {
         return false;
     }
-    let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
-    let [dx, dy] = [at[0] - from[0], at[1] - from[1]];
+    let way = [(to.x() - from.x()) / length, (to.y() - from.y()) / length];
+    let [dx, dy] = [at.x() - from.x(), at.y() - from.y()];
     let along = dx * way[0] + dy * way[1];
     let aside = (dx * way[1] - dy * way[0]).abs();
     along >= length && aside <= REACHED_ACROSS
@@ -1381,21 +1385,24 @@ struct Gap {
     /// How far above the walker's feet the near side is: about 0 while it stands on that side.
     rise: f32,
     /// The place it is leapt from.
-    near: [f32; 3],
+    near: Vec3,
     /// Where it runs up from: [`RUN_UP`] back from `from`.
-    back: [f32; 3],
+    back: Vec3,
 }
 
 impl Gap {
     /// Where a walker that cannot go back to run up comes on to the leap's line (BOT-4.8): the
     /// place it is leapt from, while it is farther than [`WIDE`] off the line on that side.
-    fn onto_line(&self) -> Option<[f32; 3]> {
+    fn onto_line(&self) -> Option<Vec3> {
         (self.aside > WIDE && self.along <= GAP).then_some(self.near)
     }
 
-    fn of(from: [f32; 3], point: [f32; 3], me: &Body) -> Self {
+    fn of(from: Vec3, point: Vec3, me: &Body) -> Self {
         let (across, up) = apart(from, point);
-        let way = [(point[0] - from[0]) / across, (point[1] - from[1]) / across];
+        let way = [
+            (point.x() - from.x()) / across,
+            (point.y() - from.y()) / across,
+        ];
         let at = standing(me);
         let gravity = me.motion.gravity;
         // How many times as long as over a level gap it flies, landing lower or higher.
@@ -1405,20 +1412,20 @@ impl Gap {
                 .sqrt(),
         );
         Self {
-            rise: from[2] - at[2],
-            along: (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1],
-            aside: ((at[1] - from[1]) * way[0] - (at[0] - from[0]) * way[1]).abs(),
-            speed: me.velocity[0] * way[0] + me.velocity[1] * way[1],
+            rise: from.z() - at.z(),
+            along: (at.x() - from.x()) * way[0] + (at.y() - from.y()) * way[1],
+            aside: ((at.y() - from.y()) * way[0] - (at.x() - from.x()) * way[1]).abs(),
+            speed: me.velocity.x() * way[0] + me.velocity.y() * way[1],
             needs: (across / LEAP * Motion::DECLARED.max_speed / flies * gravity
                 / Motion::DECLARED.gravity)
                 .max(LEAP_SPEED)
                 .min(MOST_LEAP_SHARE * me.motion.run_speed(RUN)),
             near: from,
-            back: [
-                from[0] - way[0] * RUN_UP,
-                from[1] - way[1] * RUN_UP,
-                from[2],
-            ],
+            back: Vec3::new(
+                from.x() - way[0] * RUN_UP,
+                from.y() - way[1] * RUN_UP,
+                from.z(),
+            ),
         }
     }
 }

@@ -19,6 +19,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LockKind, Request, Roster, Size};
+use qs_units::Vec3;
 
 use crate::water_escape::{DEPTH, POOL, pool};
 
@@ -36,7 +37,7 @@ fn checked(map: &[u8], start: [f32; 3]) -> Result<(), Trap> {
     let bsp = compiled(map);
     Ground::new(&bsp, Moves::Generator, Skill::Normal)
         .unwrap()
-        .check(start, EXIT)
+        .check(Vec3::from(start), Vec3::from(EXIT))
 }
 
 /// A player in the middle of the pool, on its bottom.
@@ -141,7 +142,7 @@ fn with_and_without(level: &Level, classname: &[u8]) -> (Result<(), Trap>, Resul
         let [easy, normal, hard] = SKILLS.map(|skill| {
             Ground::new(&bsp, Moves::Generator, skill)
                 .unwrap()
-                .check(start, exit)
+                .check(Vec3::from(start), Vec3::from(exit))
         });
         assert_eq!((&easy, &hard), (&normal, &normal), "skills differ");
         normal

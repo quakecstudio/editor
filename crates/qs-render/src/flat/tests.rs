@@ -5,6 +5,8 @@
     reason = "test code: a missing index is a failed test"
 )]
 
+use qs_units::Vec3;
+
 use super::{FlatFace, Shade};
 use crate::look::Look;
 use crate::mesh::{Image, MapMesh, ModelIndex, Surface, TextureIndex};
@@ -22,10 +24,10 @@ fn image(value: u8) -> Image {
 fn square(z: f32, texture: usize, shade: Shade) -> FlatFace {
     FlatFace {
         corners: vec![
-            ([0.0, 0.0, z], [0.0, 0.0]),
-            ([64.0, 0.0, z], [1.0, 0.0]),
-            ([64.0, 64.0, z], [1.0, 1.0]),
-            ([0.0, 64.0, z], [0.0, 1.0]),
+            (Vec3::new(0.0, 0.0, z), [0.0, 0.0]),
+            (Vec3::new(64.0, 0.0, z), [1.0, 0.0]),
+            (Vec3::new(64.0, 64.0, z), [1.0, 1.0]),
+            (Vec3::new(0.0, 64.0, z), [0.0, 1.0]),
         ],
         texture: TextureIndex::new(texture),
         shade,
@@ -41,7 +43,7 @@ fn faces_become_batches_of_triangles_by_texture() {
         square(32.0, 0, Shade::new(128)),
         square(64.0, 1, Shade::new(128)),
         FlatFace {
-            corners: vec![([0.0; 3], [0.0; 2]); 2],
+            corners: vec![(Vec3::ZERO, [0.0; 2]); 2],
             texture: TextureIndex::new(0),
             shade: Shade::FULL,
         },
@@ -60,8 +62,8 @@ fn faces_become_batches_of_triangles_by_texture() {
     );
     assert_eq!(mesh.indices.len(), 18);
     assert_eq!(mesh.vertices.len(), 12);
-    assert_eq!(mesh.mins, [0.0, 0.0, 0.0]);
-    assert_eq!(mesh.maxs, [64.0, 64.0, 64.0]);
+    assert_eq!(mesh.mins, Vec3::new(0.0, 0.0, 0.0));
+    assert_eq!(mesh.maxs, Vec3::new(64.0, 64.0, 64.0));
     assert_eq!(mesh.textures.len(), 2);
     assert_eq!(mesh.splits.len(), 2);
 }

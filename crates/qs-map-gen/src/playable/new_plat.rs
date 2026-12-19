@@ -11,6 +11,7 @@
 //! and never in a state of the search.
 
 use qs_bsp::Bsp;
+use qs_units::{Axis, Vec3};
 
 use super::{
     CLIMB, Chains, Event, FEET, FINE, FOOTING, Ground, HALF, Held, Landing, MOST_STOPS, PLAT_LIP,
@@ -68,7 +69,7 @@ impl NewPlat {
         let volume = Volume::of_model(bsp, model)?;
         let given = r.float(b"height").unwrap_or(0.0);
         let height = if given == 0.0 {
-            volume.max[2] - volume.min[2] - PLAT_LIP
+            volume.max.z() - volume.min.z() - PLAT_LIP
         } else {
             given.abs()
         };
@@ -140,11 +141,11 @@ impl NewPlat {
 
     /// Where a player standing on it at the stop `up` from where it is drawn has its origin.
     fn on(&self, up: f32) -> f32 {
-        self.volume.max[2] + up + FEET
+        self.volume.max.z() + up + FEET
     }
 
     /// Whether a player's middle at `at` is over it.
-    fn under(&self, at: [f32; 3]) -> bool {
+    fn under(&self, at: Vec3) -> bool {
         self.volume.reaches_across(at, 0.0)
     }
 
@@ -160,35 +161,37 @@ impl NewPlat {
 
     /// Whether the plat, wherever `held` lets it be, holds the point `at` of the player's hull:
     /// at every stop it may be at, since a player waits for the one that leaves room.
-    pub(super) fn blocks(&self, ground: &Ground<'_>, held: Held, [x, y, z]: [f32; 3]) -> bool {
-        self.stops(held)
-            .iter()
-            .all(|up| ground.solid_in(PLAYER_HULL, self.model, [x, y, z - up]))
+    pub(super) fn blocks(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> bool {
+        self.stops(held).iter().all(|up| {
+            let mut at = at;
+            at[Axis::Z] -= up;
+            ground.solid_in(PLAYER_HULL, self.model, at)
+        })
     }
 
     /// Where a player falling from `at` lands on it, if it is under it: the highest stop it may
     /// be at.
-    pub(super) fn catches(&self, held: Held, at: [f32; 3]) -> Option<f32> {
+    pub(super) fn catches(&self, held: Held, at: Vec3) -> Option<f32> {
         self.stops(held)
             .iter()
             .map(|&up| self.on(up))
-            .filter(|&on| self.under(at) && on <= at[2] + FINE)
+            .filter(|&on| self.under(at) && on <= at.z() + FINE)
             .max_by(f32::total_cmp)
     }
 
     /// Whether a player at `at` stands on it.
-    pub(super) fn bears(&self, held: Held, at: [f32; 3]) -> bool {
+    pub(super) fn bears(&self, held: Held, at: Vec3) -> bool {
         self.under(at)
             && self
                 .stops(held)
                 .iter()
-                .any(|&up| (at[2] - self.on(up)).abs() < FINE)
+                .any(|&up| (at.z() - self.on(up)).abs() < FINE)
     }
 
     /// What a player at `at` holding `held` holds while it moves from there: a `PLAT2` is away
     /// from where it spawns when the player stands on it at its other stop, or where it would be
     /// in it.
-    pub(super) fn while_at(&self, ground: &Ground<'_>, held: Held, at: [f32; 3]) -> Held {
+    pub(super) fn while_at(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> Held {
         match self.moved {
             Moved::Touched { away, .. }
                 if self.bears(held.with(away), at) || self.blocks(ground, held, at) =>
@@ -203,17 +206,17 @@ impl NewPlat {
     /// [`Self::while_at`] says: from the stop it is on to each of its others where the player's
     /// box fits, or, under a `PLAT2` that spawns at its top, onto it at its bottom, where it
     /// comes when the player calls it (`plat2Called`).
-    pub(super) fn rides(&self, ground: &Ground<'_>, held: Held, at: [f32; 3]) -> Vec<Landing> {
+    pub(super) fn rides(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> Vec<Landing> {
         // The plat's top is known to a unit (BSP-15.4): the player is let down onto it.
         let arrive = |held: Held, up: f32| {
-            let over = [at[0], at[1], self.on(up) + FINE];
+            let over = at.with_z(self.on(up) + FINE);
             (!ground.blocked(held, over)).then(|| Landing::still(ground.rest(held, over)))
         };
         let mut to = Vec::new();
         match self.moved {
             Moved::Fired(bit) if held.has(bit) && self.bears(held, at) => {
                 for &up in &self.stops {
-                    if (self.on(up) - at[2]).abs() > FINE {
+                    if (self.on(up) - at.z()).abs() > FINE {
                         to.extend(arrive(held, up));
                     }
                 }
@@ -224,7 +227,7 @@ impl NewPlat {
                 let (Some(&rest), Some(&other)) = (self.stops.first(), self.stops.get(1)) else {
                     return to;
                 };
-                let called = other < rest && (0.0..=CLIMB).contains(&(self.on(other) - at[2]));
+                let called = other < rest && (0.0..=CLIMB).contains(&(self.on(other) - at.z()));
                 if held.has(away) {
                     if self.bears(held, at) {
                         to.extend(arrive(Held(held.0 & !away.0), rest));
@@ -240,17 +243,16 @@ impl NewPlat {
 
     /// Whether a player at `at` is in a `PLAT2`'s trigger across (`plat2_spawn_inside_trigger`),
     /// by enough that a walker that comes near the place is too.
-    fn triggered(&self, at: [f32; 3]) -> bool {
-        [0, 1].into_iter().all(|axis| {
-            let side = |of: &[f32; 3]| of.get(axis).copied().unwrap_or(0.0);
-            let (min, max) = (side(&self.volume.min), side(&self.volume.max));
+    fn triggered(&self, at: Vec3) -> bool {
+        [Axis::X, Axis::Y].into_iter().all(|axis| {
+            let (min, max) = (self.volume.min[axis], self.volume.max[axis]);
             let (low, high) = if max - min <= TRIGGER_LEAST {
                 let middle = f32::midpoint(min, max);
                 (middle, middle + 1.0)
             } else {
                 (min + TRIGGER_INSET, max - TRIGGER_INSET)
             };
-            (low - HALF + FOOTING..=high + HALF - FOOTING).contains(&side(&at))
+            (low - HALF + FOOTING..=high + HALF - FOOTING).contains(&at[axis])
         })
     }
 }

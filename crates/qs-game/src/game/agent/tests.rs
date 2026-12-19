@@ -17,6 +17,7 @@ use qs_bridge::{
 use qs_client::{Client, MissionPacks};
 use qs_sim::input::Button;
 use qs_sim::{Body, ClientCommand};
+use qs_units::Vec3;
 use serde_json::{Value, json};
 
 use super::goto::{Goal, WalkEnd, Walking};
@@ -797,9 +798,9 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         checked: 0,
         until: Vec::new(),
         walk: Some(Walking::new(
-            [0.0; 3],
-            &[[512.0, 0.0, 24.0]],
-            Goal::Point([512.0, 0.0, 24.0]),
+            Vec3::ZERO,
+            &[Vec3::new(512.0, 0.0, 24.0)],
+            Goal::Point(Vec3::new(512.0, 0.0, 24.0)),
             Walk::default(),
         )),
     });
@@ -844,18 +845,18 @@ fn a_level_loaded_forgets_the_plat_called() {
         .unwrap()
         .remove(0);
     let at = |origin: [f32; 3]| Body {
-        origin,
-        absmin: [origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0],
+        origin: Vec3::from(origin),
+        absmin: Vec3::new(origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0),
         flags: 512.0,
         waterlevel: 0.0,
-        velocity: [0.0; 3],
+        velocity: Vec3::ZERO,
         ..body.clone()
     };
     let route = vec![
-        [0.0, 0.0, 24.0],
-        [160.0, 0.0, 24.0],
-        [160.0, 0.0, 38.0],
-        [160.0, 0.0, 338.0],
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(160.0, 0.0, 24.0),
+        Vec3::new(160.0, 0.0, 38.0),
+        Vec3::new(160.0, 0.0, 338.0),
     ];
     let under = at([160.0, 0.0, 24.0]);
     let strides = |walk: &mut Walk, times: &[f64]| {
@@ -878,7 +879,7 @@ fn a_level_loaded_forgets_the_plat_called() {
         checked: 0,
         until: Vec::new(),
         walk: Some(Walking::new(
-            [0.0; 3],
+            Vec3::ZERO,
             &route,
             Goal::Point(route[3]),
             called,

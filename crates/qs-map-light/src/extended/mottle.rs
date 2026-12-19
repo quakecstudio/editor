@@ -82,11 +82,9 @@ fn floored(value: f32) -> i32 {
 )]
 pub(crate) fn mottle(point: Vec3) -> f32 {
     let scaled = point.map(|c| c * to_f32(f64::from(1.0 / CELL)));
-    let floor = scaled.map(floored);
-    let [fx, fy, fz] = [0, 1, 2].map(|axis: usize| {
-        let (at, whole) = (scaled.get(axis), floor.get(axis));
-        at.zip(whole).map_or(0.0, |(at, whole)| at - *whole as f32)
-    });
+    let floor = scaled.get().map(floored);
+    let ([sx, sy, sz], [wx, wy, wz]) = (scaled.get(), floor);
+    let [fx, fy, fz] = [sx - wx as f32, sy - wy as f32, sz - wz as f32];
     let [x, y, z] = floor.map(wrapped);
     let next = |v: i32| v.saturating_add(1);
     let along_x = |y: i32, z: i32| mix(cell(x, y, z), cell(next(x), y, z), fx);
@@ -114,11 +112,14 @@ mod tests {
             cell(0, 0, 0),
             f32::from(PERMUTATION[usize::from(PERMUTATION[11])])
         );
-        let at_origin = mottle([0.0; 3]);
+        let at_origin = mottle(Vec3::ZERO);
         assert_eq!(at_origin, cell(0, 0, 0) / 255.0 * 48.0);
-        assert_eq!(mottle([4096.0, 0.0, 0.0]), at_origin);
-        assert_eq!(mottle([0.0, -4096.0, 4096.0]), at_origin);
-        assert_eq!(mottle([-16.0, 0.0, 0.0]), cell(255, 0, 0) / 255.0 * 48.0);
+        assert_eq!(mottle(Vec3::new(4096.0, 0.0, 0.0)), at_origin);
+        assert_eq!(mottle(Vec3::new(0.0, -4096.0, 4096.0)), at_origin);
+        assert_eq!(
+            mottle(Vec3::new(-16.0, 0.0, 0.0)),
+            cell(255, 0, 0) / 255.0 * 48.0
+        );
         assert_eq!(wrapped(-1), 255);
         assert_eq!(wrapped(-256), 0);
         assert_eq!(wrapped(256), 0);
@@ -129,19 +130,22 @@ mod tests {
     #[test]
     fn the_mottle_is_mixed_between_corners() {
         let (a, b) = (cell(0, 0, 0), cell(1, 0, 0));
-        assert_eq!(mottle([8.0, 0.0, 0.0]), (a * 0.5 + b * 0.5) / 255.0 * 48.0);
+        assert_eq!(
+            mottle(Vec3::new(8.0, 0.0, 0.0)),
+            (a * 0.5 + b * 0.5) / 255.0 * 48.0
+        );
         let (c, d) = (cell(0, 1, 0), cell(0, 0, 1));
         assert_eq!(
-            mottle([0.0, 4.0, 0.0]),
+            mottle(Vec3::new(0.0, 4.0, 0.0)),
             (a * 0.75 + c * 0.25) / 255.0 * 48.0
         );
         assert_eq!(
-            mottle([0.0, 0.0, 12.0]),
+            mottle(Vec3::new(0.0, 0.0, 12.0)),
             (a * 0.25 + d * 0.75) / 255.0 * 48.0
         );
         for step in 0..400_u16 {
             let at = f32::from(step) * 3.7 - 700.0;
-            let value = mottle([at, at * 0.5, -at]);
+            let value = mottle(Vec3::new(at, at * 0.5, -at));
             assert!((0.0..48.0).contains(&value), "{value} at {at}");
         }
     }

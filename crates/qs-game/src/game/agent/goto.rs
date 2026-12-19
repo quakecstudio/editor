@@ -16,6 +16,7 @@ use qs_bridge::{
 };
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
+use qs_units::{Axis, Vec3};
 use serde_json::{Value, json};
 
 use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
@@ -123,13 +124,13 @@ pub(super) struct Routing {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Goal {
     /// A point.
-    Point([f32; 3]),
+    Point(Vec3),
     /// An edict: its number, where a player stands on it, and its box, `absmin` to `absmax`.
     Edict {
         number: usize,
-        at: [f32; 3],
-        min: [f32; 3],
-        max: [f32; 3],
+        at: Vec3,
+        min: Vec3,
+        max: Vec3,
     },
 }
 
@@ -151,19 +152,13 @@ impl Goal {
         self,
         world: &mut qs_sim::World,
         progs: &Progs<'_>,
-        from: [f32; 3],
+        from: Vec3,
     ) -> Result<bool, qs_sim::WorldError> {
         let (to, edict) = match self {
             Self::Point(at) => (at, None),
             Self::Edict {
                 number, min, max, ..
-            } => (
-                std::array::from_fn(|axis| {
-                    let (low, high) = (min.get(axis).copied(), max.get(axis).copied());
-                    low.zip(high).map_or(0.0, |(low, high)| (low + high) / 2.0)
-                }),
-                Some(number),
-            ),
+            } => (min.midpoint(max), Some(number)),
         };
         let hit = world.sight_line(progs, from, to)?;
         Ok(match (hit.point, edict) {
@@ -174,14 +169,14 @@ impl Goal {
     }
 
     /// Where the walk aims: the point, or where a player stands on the edict.
-    const fn at(self) -> [f32; 3] {
+    const fn at(self) -> Vec3 {
         match self {
             Self::Point(at) | Self::Edict { at, .. } => at,
         }
     }
 
     /// How far `point` is from it: from the point, or from the edict's box.
-    fn distance(self, point: [f32; 3]) -> f32 {
+    fn distance(self, point: Vec3) -> f32 {
         match self {
             Self::Point(at) => box_distance(point, at, at),
             Self::Edict { min, max, .. } => box_distance(point, min, max),
@@ -192,14 +187,9 @@ impl Goal {
     fn touched_by(self, me: &Body) -> bool {
         match self {
             Self::Point(_) => false,
-            Self::Edict { min, max, .. } => me
-                .absmin
-                .iter()
-                .zip(&me.absmax)
-                .zip(min.iter().zip(&max))
-                .all(|((low, high), (their_low, their_high))| {
-                    low <= their_high && their_low <= high
-                }),
+            Self::Edict { min, max, .. } => Axis::ALL
+                .into_iter()
+                .all(|axis| me.absmin[axis] <= max[axis] && min[axis] <= me.absmax[axis]),
         }
     }
 }
@@ -231,26 +221,26 @@ pub(super) struct Walking {
 #[derive(Clone, Copy, Debug)]
 struct Press {
     since: f64,
-    absmin: [f32; 3],
+    absmin: Vec3,
 }
 
 /// The nearest point of `body`'s box across from `me`, at `me`'s height, and how far it is; `None`
 /// when `me` is over or under the box.
-fn nearest_across(me: &Body, body: &Body) -> Option<([f32; 3], f32)> {
-    let [x, y, z] = me.origin;
-    let ([low_x, low_y, _], [high_x, high_y, _]) = (body.absmin, body.absmax);
-    let at = [
+fn nearest_across(me: &Body, body: &Body) -> Option<(Vec3, f32)> {
+    let [x, y, z] = me.origin.get();
+    let ([low_x, low_y, _], [high_x, high_y, _]) = (body.absmin.get(), body.absmax.get());
+    let at = Vec3::new(
         x.clamp(low_x + GROWN, (high_x - GROWN).max(low_x + GROWN)),
         y.clamp(low_y + GROWN, (high_y - GROWN).max(low_y + GROWN)),
         z,
-    ];
+    );
     let away = box_distance(me.origin, at, at);
     (away > 0.0).then_some((at, away))
 }
 
 impl Walking {
     /// A walk from `from` along the places `points` to `to`, as `route` walks them.
-    pub(super) fn new(from: [f32; 3], points: &[[f32; 3]], to: Goal, route: Walk) -> Self {
+    pub(super) fn new(from: Vec3, points: &[Vec3], to: Goal, route: Walk) -> Self {
         let length = std::iter::once(from)
             .chain(points.iter().copied())
             .zip(points.iter().copied())
@@ -278,14 +268,14 @@ impl Walking {
     /// Whether the walk, come to an end, goes on while `me`, on the ground, stops at `time`
     /// (AGPLAY-4.23): until it is slower than [`STOPPED`], no longer than [`STOP_MOST`].
     fn stops(&mut self, time: f64, me: &Body) -> bool {
-        let [x, y, _] = me.velocity;
+        let [x, y, _] = me.velocity.get();
         let since = *self.stopping.get_or_insert(time);
         x.hypot(y) >= STOPPED && time - since < STOP_MOST
     }
 
     /// The edict of `bodies` the walk goes to, when it stops a player and is not over or under
     /// `me`, with the point of its box nearest across and how far that is (AGPLAY-4.10).
-    fn ahead<'a>(&self, me: &Body, bodies: &'a [Body]) -> Option<(&'a Body, [f32; 3], f32)> {
+    fn ahead<'a>(&self, me: &Body, bodies: &'a [Body]) -> Option<(&'a Body, Vec3, f32)> {
         let Goal::Edict { number, .. } = self.to else {
             return None;
         };
@@ -310,11 +300,9 @@ impl Walking {
             return true;
         };
         let ran = time - press.since;
-        let toward: f32 = me
-            .velocity
-            .iter()
-            .zip(at.iter().zip(&me.origin))
-            .map(|(speed, (to, from))| speed * (to - from) / away)
+        let toward: f32 = Axis::ALL
+            .into_iter()
+            .map(|axis| me.velocity[axis] * (at[axis] - me.origin[axis]) / away)
             .sum();
         let stopped = ran >= PRESS_LEAST && toward < PRESS_STOPPED;
         let moved = box_distance(body.absmin, press.absmin, press.absmin) > 0.0;
@@ -356,33 +344,32 @@ impl Walking {
 /// The line down [`FLOOR_AHEAD`] toward `at`, `away` across from `me`, or just short of it when it
 /// is nearer, in which there is floor to run on: from `me`'s origin's height to a step under its
 /// feet (AGPLAY-4.10).
-fn floor_ahead(me: &Body, at: [f32; 3], away: f32) -> [[f32; 3]; 2] {
+fn floor_ahead(me: &Body, at: Vec3, away: f32) -> [Vec3; 2] {
     let part = (FLOOR_AHEAD.min(away - GROWN) / away).max(0.0);
-    let [x, y, z] = me.origin;
-    let (x, y) = (x + (at[0] - x) * part, y + (at[1] - y) * part);
-    [[x, y, z], [x, y, me.absmin[2] - STEP_HEIGHT]]
+    let [x, y, z] = me.origin.get();
+    let (x, y) = (x + (at.x() - x) * part, y + (at.y() - y) * part);
+    [
+        Vec3::new(x, y, z),
+        Vec3::new(x, y, me.absmin.z() - STEP_HEIGHT),
+    ]
 }
 
 /// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
 /// a bot stands at on its feet (BOT-10.7), so a brush entity, whose origin is not where it is,
 /// is walked to where it is.
-fn standing_on(body: &Body) -> [f32; 3] {
-    let middle = |axis: usize| {
-        let low = body.absmin.get(axis).copied().unwrap_or_default();
-        let high = body.absmax.get(axis).copied().unwrap_or_default();
-        (low + high) / 2.0
-    };
-    let [_, _, height] = standing(body);
-    [middle(0), middle(1), height]
+fn standing_on(body: &Body) -> Vec3 {
+    body.absmin
+        .midpoint(body.absmax)
+        .with_z(standing(body)[Axis::Z])
 }
 
 /// Where a walk was stuck (AGPLAY-4.21): a box of places a player's origin may be at, and the
 /// way the move it was making goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stuck {
-    min: [f32; 3],
-    max: [f32; 3],
-    heading: [f32; 3],
+    min: Vec3,
+    max: Vec3,
+    heading: Vec3,
     /// The edict it was stuck on, if any.
     on: Option<Blocker>,
 }
@@ -391,8 +378,8 @@ pub(super) struct Stuck {
 #[derive(Clone, Copy, Debug)]
 struct Blocker {
     number: usize,
-    absmin: [f32; 3],
-    absmax: [f32; 3],
+    absmin: Vec3,
+    absmax: Vec3,
 }
 
 impl Stuck {
@@ -415,24 +402,11 @@ impl Stuck {
 /// ahead of it, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
 /// and the point of the move nearest it, so it holds that move though `me` is in the air, at a jump
 /// that cannot be made.
-fn stuck_at(me: &Body, bodies: &[Body], (from, to): ([f32; 3], [f32; 3])) -> Stuck {
-    let heading = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    let middle = |body: &Body| {
-        [0, 1, 2].map(|axis| {
-            let low = body.absmin.get(axis).copied().unwrap_or_default();
-            let high = body.absmax.get(axis).copied().unwrap_or_default();
-            (low + high) / 2.0
-        })
-    };
+fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
+    let heading = to - from;
+    let middle = |body: &Body| body.absmin.midpoint(body.absmax);
     let here = middle(me);
-    let ahead = |body: &Body| {
-        let there = middle(body);
-        let way = [0, 1, 2].map(|axis| {
-            there.get(axis).copied().unwrap_or_default()
-                - here.get(axis).copied().unwrap_or_default()
-        });
-        way.iter().zip(heading).map(|(w, h)| w * h).sum::<f32>()
-    };
+    let ahead = |body: &Body| (middle(body) - here).dot(heading);
     let blocker = bodies
         .iter()
         .filter(|body| body.number != CLIENT_EDICT && body.number != WORLD)
@@ -448,30 +422,18 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): ([f32; 3], [f32; 3])) -> Stu
     let (min, max) = match blocker {
         // A player's origin is in the edict's box widened by the player's own box about it.
         Some(body) => (
-            [0, 1, 2].map(|axis| {
-                let at = |v: [f32; 3]| v.get(axis).copied().unwrap_or_default();
-                at(body.absmin) - (at(me.absmax) - at(me.origin))
-            }),
-            [0, 1, 2].map(|axis| {
-                let at = |v: [f32; 3]| v.get(axis).copied().unwrap_or_default();
-                at(body.absmax) - (at(me.absmin) - at(me.origin))
-            }),
+            body.absmin - (me.absmax - me.origin),
+            body.absmax - (me.absmin - me.origin),
         ),
         None => {
-            let [x, y, z] = standing(me);
-            let [way_x, way_y, way_z] = heading;
-            let along = (x - from[0]) * way_x + (y - from[1]) * way_y + (z - from[2]) * way_z;
-            let length = way_x * way_x + way_y * way_y + way_z * way_z;
+            let at = standing(me);
+            let along = (at - from).dot(heading);
+            let length = heading.dot(heading);
             // A move of no length is at its start.
             let share = (along / length.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
-            let near = [
-                from[0] + way_x * share,
-                from[1] + way_y * share,
-                from[2] + way_z * share,
-            ];
-            let low = [x.min(near[0]), y.min(near[1]), z.min(near[2])];
-            let high = [x.max(near[0]), y.max(near[1]), z.max(near[2])];
-            (low.map(|c| c - STUCK_REACH), high.map(|c| c + STUCK_REACH))
+            let near = from + heading * share;
+            let reach = Vec3::splat(STUCK_REACH);
+            (at.min(near) - reach, at.max(near) + reach)
         }
     };
     Stuck {
@@ -573,7 +535,7 @@ impl Game {
                 });
                 let at = <[f32; 3]>::try_from(axes)
                     .map_err(|_| refused("point is three finite numbers"))?;
-                Ok(Goal::Point(at))
+                Ok(Goal::Point(Vec3::from(at)))
             }
             (None, Some(edict)) => {
                 let edict = edict
@@ -653,7 +615,7 @@ impl Game {
         let goal = routing.to;
         // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
         // in line with it, so a place behind a wall is not gone to.
-        let near: Vec<(Place, [f32; 3])> = self.bots.graph().map_or_else(Vec::new, |graph| {
+        let near: Vec<(Place, Vec3)> = self.bots.graph().map_or_else(Vec::new, |graph| {
             graph
                 .nearest_kept(goal.at(), |point| goal.distance(point) <= PLACE_REACH)
                 .into_iter()
@@ -769,24 +731,23 @@ impl Game {
     /// Where `me` stands in the graph's heights once it lands (AGPLAY-4.15): where it stands, on
     /// the ground or in water; in the air, that height moved down to where a line straight down
     /// from its origin meets the world, a brush model or a body.
-    fn landing(&mut self, progs: &Progs<'_>, me: &Body) -> [f32; 3] {
-        let [x, y, z] = standing(me);
+    fn landing(&mut self, progs: &Progs<'_>, me: &Body) -> Vec3 {
+        let at = standing(me);
         if !self.in_air(progs, me.number) {
-            return [x, y, z];
+            return at;
         }
-        let [ox, oy, oz] = me.origin;
-        let [_, _, bottom] = me.absmin;
-        let below = [ox, oy, oz - LANDING_DEPTH];
+        let bottom = me.absmin.z();
+        let below = me.origin.with_z(me.origin.z() - LANDING_DEPTH);
         match self
             .world
             .trace_line_past(progs, me.origin, below, me.number)
         {
             Ok(hit) => hit
                 .point
-                .map_or([x, y, z], |[_, _, floor]| [x, y, z - (bottom - floor)]),
+                .map_or(at, |floor| at.with_z(at.z() - (bottom - floor.z()))),
             Err(error) => {
                 tracing::warn!(%error, "the player's landing was not traced");
-                [x, y, z]
+                at
             }
         }
     }
@@ -808,7 +769,7 @@ impl Game {
     /// Where the player stands when no place of the graph, nor one the graph was made from, is
     /// within `AGPLAY_PLACE_REACH` (AGPLAY-4.22); `None` in the air, and on an
     /// entity, which may not stay where it is.
-    fn off_graph(&self, progs: &Progs<'_>) -> Option<[f32; 3]> {
+    fn off_graph(&self, progs: &Progs<'_>) -> Option<Vec3> {
         let graph = self.bots.graph().filter(|graph| !graph.is_empty())?;
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
@@ -821,7 +782,7 @@ impl Game {
             Some(_) | None => WORLD,
         };
         let at = standing(me);
-        let known = |point: [f32; 3]| box_distance(at, point, point) <= PLACE_REACH;
+        let known = |point: Vec3| box_distance(at, point, point) <= PLACE_REACH;
         let off = under == WORLD
             && !self
                 .stood
@@ -1001,7 +962,7 @@ impl Game {
         };
         // AGPLAY-4.23: at the walk's end the player runs back against its speed.
         if walking.stopping.is_some() {
-            let [x, y, _] = me.velocity;
+            let [x, y, _] = me.velocity.get();
             self.agent.turn = Some(ViewTurn::To([0.0, y.atan2(x).to_degrees()]));
             held.insert(PlayerButton::Back);
             held.insert(PlayerButton::Speed);
@@ -1010,7 +971,7 @@ impl Game {
         // AGPLAY-4.10: come to an edict that stops it, the player runs at it.
         if walking.press.is_some() {
             if let Some((_, at, _)) = walking.ahead(me, &bodies) {
-                let yaw = (at[1] - me.origin[1]).atan2(at[0] - me.origin[0]);
+                let yaw = (at.y() - me.origin.y()).atan2(at.x() - me.origin.x());
                 self.agent.turn = Some(ViewTurn::To([0.0, yaw.to_degrees()]));
                 held.insert(PlayerButton::Forward);
                 held.insert(PlayerButton::Speed);
@@ -1068,6 +1029,7 @@ impl Game {
 mod tests {
     use qs_bots::Walk;
     use qs_sim::{Body, GameBody, Motion, Team};
+    use qs_units::{Axis, Vec3};
 
     use super::{Goal, Walking};
 
@@ -1076,12 +1038,12 @@ mod tests {
         Body {
             number: 5,
             classname: b"func_button".to_vec(),
-            origin: [0.0; 3],
-            velocity: [0.0; 3],
+            origin: Vec3::ZERO,
+            velocity: Vec3::ZERO,
             nextthink: 0.0,
-            absmin: [7.0, -33.0, -1.0],
-            absmax: [25.0, 33.0, 65.0],
-            view_ofs: [0.0; 3],
+            absmin: Vec3::new(7.0, -33.0, -1.0),
+            absmax: Vec3::new(25.0, 33.0, 65.0),
+            view_ofs: Vec3::ZERO,
             v_angle: [0.0; 3],
             health: 0.0,
             armorvalue: 0.0,
@@ -1103,11 +1065,11 @@ mod tests {
 
     /// Whether a walk come to the button at time 1 runs at it still `ran` seconds later, the
     /// player moving at `velocity` and the button moved by `moved`.
-    fn presses(ran: f64, velocity: [f32; 3], moved: f32) -> bool {
+    fn presses(ran: f64, velocity: Vec3, moved: f32) -> bool {
         let (me, button) = (
             Body {
                 number: 1,
-                origin: [-32.0, 0.0, 24.0],
+                origin: Vec3::new(-32.0, 0.0, 24.0),
                 velocity,
                 ..button()
             },
@@ -1117,7 +1079,7 @@ mod tests {
         let mut walking = Walking::new(me.origin, &[], goal, Walk::new(Vec::new()));
         assert!(walking.presses(1.0, &me, std::slice::from_ref(&button)));
         let mut later = button;
-        later.absmin[0] += moved;
+        later.absmin[Axis::X] += moved;
         walking.presses(1.0 + ran, &me, &[later])
     }
 
@@ -1127,13 +1089,16 @@ mod tests {
     #[test]
     fn an_edict_is_run_at_until_it_stops_the_player() {
         let runs = [320.0, 0.0, 0.0];
-        assert!(presses(0.5, runs, 0.0));
-        assert!(!presses(0.5, runs, 1.0), "it moved");
-        assert!(presses(0.0625, [0.0; 3], 0.0), "not begun to run");
-        assert!(!presses(0.125, [0.0; 3], 0.0), "stopped");
-        assert!(!presses(0.125, [9.0, 300.0, 0.0], 0.0), "slides along it");
-        assert!(presses(0.125, [10.0, 0.0, 0.0], 0.0));
-        assert!(presses(0.9375, runs, 0.0));
-        assert!(!presses(1.0, runs, 0.0), "held off");
+        assert!(presses(0.5, Vec3::from(runs), 0.0));
+        assert!(!presses(0.5, Vec3::from(runs), 1.0), "it moved");
+        assert!(presses(0.0625, Vec3::ZERO, 0.0), "not begun to run");
+        assert!(!presses(0.125, Vec3::ZERO, 0.0), "stopped");
+        assert!(
+            !presses(0.125, Vec3::new(9.0, 300.0, 0.0), 0.0),
+            "slides along it"
+        );
+        assert!(presses(0.125, Vec3::new(10.0, 0.0, 0.0), 0.0));
+        assert!(presses(0.9375, Vec3::from(runs), 0.0));
+        assert!(!presses(1.0, Vec3::from(runs), 0.0), "held off");
     }
 }

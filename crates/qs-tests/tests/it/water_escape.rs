@@ -242,7 +242,7 @@ fn climbs_out(liquid: &str, rim: f64) -> bool {
     for _ in 0..FRAMES {
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if eye[0] < -16.0 && eye[2] > standing {
+        if eye.x() < -16.0 && eye.z() > standing {
             return true;
         }
     }

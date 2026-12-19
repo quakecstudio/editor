@@ -171,7 +171,7 @@ impl Light {
                 at: read
                     .vertexes
                     .get(vertex)
-                    .map_or_else(String::new, |&at| Shortest::vector(at)),
+                    .map_or_else(String::new, |&at| Shortest::vector(crate::Vec3::from(at))),
             });
         }
         let smoothing = Smoothing::new(&map);

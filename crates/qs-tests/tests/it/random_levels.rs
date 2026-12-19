@@ -13,7 +13,6 @@
     reason = "test code: a failed unwrap, panic or index is a failed test, and map units fit"
 )]
 
-use qs_units::Vec3;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use qs_bots::Bots;
@@ -22,6 +21,7 @@ use qs_map::{Diagnostic, DiagnosticKind};
 use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
 use qs_sim::collision::{Hull, HullSet};
 use qs_sim::spawn::{Deathmatch, Inhibit};
+use qs_units::Vec3;
 
 use qs_map_gen::playable::{Ground, Moves, Skill};
 
@@ -210,18 +210,22 @@ fn check(level: &Level, what: &str) {
     for skill in [Skill::Easy, Skill::Hard] {
         let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
         assert_eq!(
-            ground.check(stand(0), exit),
+            ground.check(Vec3::from(stand(0)), Vec3::from(exit)),
             Ok(()),
             "{what}: a trap on {skill:?}"
         );
     }
     let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
-    assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
+    assert_eq!(
+        ground.check(Vec3::from(stand(0)), Vec3::from(exit)),
+        Ok(()),
+        "{what}: a trap"
+    );
     // A player who walks, swims, rides lifts, picks up keys and presses buttons.
-    let reached = ground.reached(stand(0)).unwrap();
+    let reached = ground.reached(Vec3::from(stand(0))).unwrap();
     let near = |[x, y, z]: [f32; 3]| {
         reached.iter().any(|at| {
-            (at[0] - x).abs() <= NEAR && (at[1] - y).abs() <= NEAR && (at[2] - z).abs() <= NEAR
+            (at.x() - x).abs() <= NEAR && (at.y() - y).abs() <= NEAR && (at.z() - z).abs() <= NEAR
         })
     };
     for (place, room) in level.rooms.iter().enumerate() {
@@ -308,12 +312,12 @@ fn the_bots_climb_a_stair_tower() {
         for tower in towers {
             let foot = tower.stand.map(|at| at as f32);
             let landing = tower.landing.unwrap().map(|at| at as f32);
-            let from = graph.nearest(foot).unwrap();
-            let to = graph.nearest(landing).unwrap();
+            let from = graph.nearest(Vec3::from(foot)).unwrap();
+            let to = graph.nearest(Vec3::from(landing)).unwrap();
             let route = graph
                 .route(from, to)
                 .unwrap_or_else(|| panic!("seed {seed}: no route up the tower"));
-            let [x, y, z] = *route.points().last().unwrap();
+            let [x, y, z] = (*route.points().last().unwrap()).get();
             assert!(
                 (x - landing[0]).abs() <= NEAR
                     && (y - landing[1]).abs() <= NEAR
@@ -349,18 +353,18 @@ fn the_bots_route_through_every_bend() {
     let (seed, level) = bent_level(Size::Large);
     let graph = graph(&level);
     let start = graph
-        .nearest(level.rooms[0].stand.map(|at| at as f32))
+        .nearest(Vec3::from(level.rooms[0].stand.map(|at| at as f32)))
         .unwrap();
     for passage in &level.passages {
         if passage.form == PassageForm::Straight {
             continue;
         }
         let bend = passage.bend.map(|at| at as f32);
-        let end = graph.nearest(bend).unwrap();
+        let end = graph.nearest(Vec3::from(bend)).unwrap();
         let route = graph
             .route(start, end)
             .unwrap_or_else(|| panic!("seed {seed}: no route to a {}", passage.form.name()));
-        let [x, y, z] = *route.points().last().unwrap();
+        let [x, y, z] = (*route.points().last().unwrap()).get();
         assert!(
             (x - bend[0]).abs() <= NEAR
                 && (y - bend[1]).abs() <= NEAR
@@ -440,7 +444,7 @@ fn nothing_a_level_places_stands_in_the_dark() {
                 let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
                 let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
                 let start = level.rooms[0].stand.map(|at| at as f32);
-                let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
+                let (_, dark) = PlaceLight::around(&bsp, Vec3::from(start), &placed).unwrap();
                 assert!(dark.is_empty(), "{roster:?} seed {seed} {size:?}: {dark:?}");
             }
         }

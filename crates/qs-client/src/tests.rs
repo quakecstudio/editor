@@ -1036,7 +1036,7 @@ fn the_client_data_is_read() {
     assert_eq!(s[stat::ACTIVEWEAPON], 3);
     let view = client.scene().view;
     assert_eq!(
-        view.origin[Axis::Z],
+        view.origin.z(),
         30.0,
         "the view height, no bob at rest, the nudge bounded at 30 above the origin"
     );
@@ -1278,7 +1278,7 @@ fn relinking_interpolates_and_drops() {
     );
     assert_eq!(client.time(), 1.05);
     let thing = client.entities()[2];
-    assert!((thing.origin[Axis::Y] - 5.0).abs() < 1e-3);
+    assert!((thing.origin.y() - 5.0).abs() < 1e-3);
     assert!(
         (thing.angles[1] + 0.703).abs() < 0.01,
         "halfway from -11.25 to 9.84 the short way: {}",
@@ -1969,17 +1969,13 @@ fn move_lerps() {
         "relinked at the latest spot"
     );
     assert!(
-        (drawn.origin[Axis::X] - 0.0).abs() < 1e-3,
+        (drawn.origin.x() - 0.0).abs() < 1e-3,
         "the move lerp just started: {:?}",
         drawn.origin
     );
     frame(&mut client, 0.05, &[]);
     let drawn = client.scene().entities[0];
-    assert!(
-        (drawn.origin[Axis::X] - 5.0).abs() < 1e-3,
-        "{:?}",
-        drawn.origin
-    );
+    assert!((drawn.origin.x() - 5.0).abs() < 1e-3, "{:?}", drawn.origin);
     // 350 and 10 degrees arrive as -11.25 and 9.84375: halfway is -0.703.
     assert!((drawn.angles[1] + 0.703).abs() < 0.01, "{:?}", drawn.angles);
     frame(&mut client, 0.1, &[]);
@@ -2178,8 +2174,7 @@ fn every_effect_fills_the_pool_its_way() {
     let last = p[1023];
     assert_eq!(last.origin, Vec3::new(-128.0, -128.0, 0.0));
     assert!(
-        (last.velocity[Axis::Z] - 50.0 * 256.0 / (128.0_f32 * 128.0 * 2.0 + 256.0 * 256.0).sqrt())
-            .abs()
+        (last.velocity.z() - 50.0 * 256.0 / (128.0_f32 * 128.0 * 2.0 + 256.0 * 256.0).sqrt()).abs()
             < 0.01
     );
     let mut pool = Particles::default();
@@ -2299,7 +2294,7 @@ fn every_effect_fills_the_pool_its_way() {
     );
     let first = p[161];
     assert!(
-        (first.origin[Axis::X] - (1.0 + 16.0 + (-0.525731 * 64.0))).abs() < 0.01,
+        (first.origin.x() - (1.0 + 16.0 + (-0.525731 * 64.0))).abs() < 0.01,
         "{:?}",
         first.origin
     );
@@ -2362,22 +2357,22 @@ fn particles_move_by_their_type() {
             ParticleType::Fire => {
                 assert_eq!(p.ramp, 0.5);
                 assert_eq!(p.color, PART_RAMP3[0]);
-                assert_eq!(p.velocity[Axis::Z], grav);
+                assert_eq!(p.velocity.z(), grav);
             }
             ParticleType::Explode => {
                 assert_eq!(p.ramp, 1.0);
                 assert_eq!(p.color, PART_RAMP1[1]);
-                assert!((p.velocity[Axis::X] - (-256.0 * 1.4)).abs() < 1e-3);
-                assert!((p.velocity[Axis::Z] - (-256.0 * 1.4 - grav)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 1.4)).abs() < 1e-3);
+                assert!((p.velocity.z() - (-256.0 * 1.4 - grav)).abs() < 1e-3);
             }
             ParticleType::Explode2 => {
                 assert_eq!(p.ramp, 1.5);
-                assert!((p.velocity[Axis::X] - (-256.0 * 0.9)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 0.9)).abs() < 1e-3);
             }
-            ParticleType::Blob => assert!((p.velocity[Axis::X] - (-256.0 * 1.4)).abs() < 1e-3),
+            ParticleType::Blob => assert!((p.velocity.x() - (-256.0 * 1.4)).abs() < 1e-3),
             ParticleType::Blob2 => {
-                assert!((p.velocity[Axis::X] - (-256.0 * 0.6)).abs() < 1e-3);
-                assert!((p.velocity[Axis::Z] - (-256.0 - grav)).abs() < 1e-3);
+                assert!((p.velocity.x() - (-256.0 * 0.6)).abs() < 1e-3);
+                assert!((p.velocity.z() - (-256.0 - grav)).abs() < 1e-3);
             }
             ParticleType::SlowGrav | ParticleType::Grav | ParticleType::Static => {}
         }
@@ -2388,7 +2383,7 @@ fn particles_move_by_their_type() {
         .find(|p| p.kind == ParticleType::SlowGrav)
         .unwrap();
     assert!(
-        slow.velocity[Axis::Z] < 0.0 || slow.origin[Axis::Z] != -24.0,
+        slow.velocity.z() < 0.0 || slow.origin.z() != -24.0,
         "moved and pulled down"
     );
     for _ in 0..20 {
@@ -2744,7 +2739,7 @@ fn the_eye_and_the_weapon() {
     };
     let r = fresh.render(&still, &offset);
     assert_eq!(
-        r.origin[Axis::Y],
+        r.origin.y(),
         20.0 + 14.0,
         "bounded at 14 along the yaw's forward"
     );
@@ -2767,9 +2762,9 @@ fn the_eye_and_the_weapon() {
     };
     let r = stepping.render(&up, &settings);
     assert!(
-        (r.origin[Axis::Z] - (62.0 + 1.0 / 32.0 - 2.0)).abs() < 1e-3,
+        (r.origin.z() - (62.0 + 1.0 / 32.0 - 2.0)).abs() < 1e-3,
         "8 of the 10 caught up: {}",
-        r.origin[Axis::Z]
+        r.origin.z()
     );
     let high = ViewInput {
         origin: Vec3::new(10.0, 20.0, 100.0),
@@ -2777,9 +2772,9 @@ fn the_eye_and_the_weapon() {
     };
     let r = stepping.render(&high, &settings);
     assert!(
-        (r.origin[Axis::Z] - (122.0 + 1.0 / 32.0 - 12.0)).abs() < 1e-3,
+        (r.origin.z() - (122.0 + 1.0 / 32.0 - 12.0)).abs() < 1e-3,
         "at most 12 behind: {}",
-        r.origin[Axis::Z]
+        r.origin.z()
     );
     let inter = ViewInput {
         intermission: true,
@@ -4045,7 +4040,7 @@ fn quakeworlds_eye_and_weapon() {
     for (body, height) in [(Body::Dead, -16.0), (Body::Gibbed, 8.0)] {
         let input = with_quakeworld(still, body, Role::Player, Footing::OnGround);
         let r = view.render(&input, &settings);
-        assert_eq!(r.origin[Axis::Z], 30.0 + height + nudge, "{body:?}");
+        assert_eq!(r.origin.z(), 30.0 + height + nudge, "{body:?}");
         assert_eq!(r.angles[2], 80.0, "{body:?}");
         assert_eq!(r.weapon.model.get(), 0, "{body:?}");
     }

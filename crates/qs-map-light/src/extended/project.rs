@@ -83,7 +83,8 @@ fn multiplied(a: &Matrix, b: &Matrix) -> Matrix {
 }
 
 /// `Matrix4x4_CM_NewRotation`: a turn of `degrees` about the axis `x`, `y`, `z`.
-fn rotation(degrees: f32, [x, y, z]: Vec3) -> Matrix {
+fn rotation(degrees: f32, axis: Vec3) -> Matrix {
+    let [x, y, z] = axis.get();
     let radians = f64::from(degrees) * core::f64::consts::PI / HALF_TURN;
     let (c, s) = (to_f32(radians.cos()), to_f32(radians.sin()));
     [
@@ -176,11 +177,11 @@ impl Projection {
         let view: Matrix = [
             0.0, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
-        let [yaw, pitch, roll] = angles;
-        let view = multiplied(&view, &rotation(-roll, [1.0, 0.0, 0.0]));
-        let view = multiplied(&view, &rotation(pitch, [0.0, 1.0, 0.0]));
-        let view = multiplied(&view, &rotation(-yaw, [0.0, 0.0, 1.0]));
-        let [x, y, z] = origin;
+        let [yaw, pitch, roll] = angles.get();
+        let view = multiplied(&view, &rotation(-roll, Vec3::new(1.0, 0.0, 0.0)));
+        let view = multiplied(&view, &rotation(pitch, Vec3::new(0.0, 1.0, 0.0)));
+        let view = multiplied(&view, &rotation(-yaw, Vec3::new(0.0, 0.0, 1.0)));
+        let [x, y, z] = origin.get();
         let moved: Matrix = [
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x, -y, -z, 1.0,
         ];
@@ -196,7 +197,7 @@ impl Projection {
     /// none for a point behind the projector or outside its picture.
     fn picture_at(&self, point: Vec3) -> Option<(f32, f32)> {
         // `Matrix4x4_CM_Transform4` of the point and 1: each column by its part.
-        let [px, py, pz] = point;
+        let [px, py, pz] = point.get();
         let mut out = [0.0_f32; SIDE];
         for (column, part) in self
             .matrix
@@ -254,7 +255,7 @@ impl Map<'_> {
                 *slot += f32::from(channel) * weight;
             }
         }
-        Some(out.map(|c| c * GAIN))
+        Some(Vec3::from(out.map(|c| c * GAIN)))
     }
 }
 
@@ -279,14 +280,14 @@ mod tests {
         let narrow = other_fov(90.0, 128.0, 64.0);
         assert!(near(narrow, 2.0 * 0.5_f32.atan().to_degrees()));
         assert_eq!(
-            Projection::new([0.0; 3], [0.0; 3], 0.5, (0, (64, 64))),
+            Projection::new(Vec3::ZERO, Vec3::ZERO, 0.5, (0, (64, 64))),
             None
         );
         assert_eq!(
-            Projection::new([0.0; 3], [0.0; 3], 180.0, (0, (64, 64))),
+            Projection::new(Vec3::ZERO, Vec3::ZERO, 180.0, (0, (64, 64))),
             None
         );
-        assert!(Projection::new([0.0; 3], [0.0; 3], 179.0, (0, (64, 64))).is_some());
+        assert!(Projection::new(Vec3::ZERO, Vec3::ZERO, 179.0, (0, (64, 64))).is_some());
     }
 
     // spec LIGHT-10.11: a projector looking along x from the origin sees a point ahead in
@@ -294,24 +295,30 @@ mod tests {
     // field of view.
     #[test]
     fn a_projector_sees_what_is_in_its_picture() {
-        let looking = Projection::new([0.0; 3], [0.0; 3], 90.0, (0, (64, 64))).unwrap();
-        let (s, t) = looking.picture_at([100.0, 0.0, 0.0]).unwrap();
+        let looking = Projection::new(Vec3::ZERO, Vec3::ZERO, 90.0, (0, (64, 64))).unwrap();
+        let (s, t) = looking.picture_at(Vec3::new(100.0, 0.0, 0.0)).unwrap();
         assert!(near(s, 0.5) && near(t, 0.5), "{s} {t}");
         // 90 degrees across: a point as far to the side as ahead is at the picture's edge.
-        let (s, t) = looking.picture_at([100.0, 50.0, 25.0]).unwrap();
+        let (s, t) = looking.picture_at(Vec3::new(100.0, 50.0, 25.0)).unwrap();
         assert!(near(s, 0.25) && near(t, 0.625), "{s} {t}");
-        assert_eq!(looking.picture_at([-100.0, 0.0, 0.0]), None);
-        assert_eq!(looking.picture_at([100.0, 101.0, 0.0]), None);
-        assert_eq!(looking.picture_at([100.0, 0.0, -101.0]), None);
+        assert_eq!(looking.picture_at(Vec3::new(-100.0, 0.0, 0.0)), None);
+        assert_eq!(looking.picture_at(Vec3::new(100.0, 101.0, 0.0)), None);
+        assert_eq!(looking.picture_at(Vec3::new(100.0, 0.0, -101.0)), None);
         // Turned a quarter turn of yaw, it looks along y; moved, it sees from where it is.
-        let turned =
-            Projection::new([90.0, 0.0, 0.0], [10.0, 0.0, 0.0], 90.0, (0, (64, 64))).unwrap();
-        let (s, t) = turned.picture_at([10.0, 100.0, 0.0]).unwrap();
+        let turned = Projection::new(
+            Vec3::new(90.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            90.0,
+            (0, (64, 64)),
+        )
+        .unwrap();
+        let (s, t) = turned.picture_at(Vec3::new(10.0, 100.0, 0.0)).unwrap();
         assert!(near(s, 0.5) && near(t, 0.5), "{s} {t}");
-        assert_eq!(turned.picture_at([100.0, 0.0, 0.0]), None);
+        assert_eq!(turned.picture_at(Vec3::new(100.0, 0.0, 0.0)), None);
         // Pitched up 90, it looks along z.
-        let up = Projection::new([0.0, 90.0, 0.0], [0.0; 3], 90.0, (0, (64, 64))).unwrap();
-        assert!(up.picture_at([0.0, 0.0, 100.0]).is_some());
-        assert_eq!(up.picture_at([100.0, 0.0, 0.0]), None);
+        let up =
+            Projection::new(Vec3::new(0.0, 90.0, 0.0), Vec3::ZERO, 90.0, (0, (64, 64))).unwrap();
+        assert!(up.picture_at(Vec3::new(0.0, 0.0, 100.0)).is_some());
+        assert_eq!(up.picture_at(Vec3::new(100.0, 0.0, 0.0)), None);
     }
 }

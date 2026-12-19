@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use qs_units::Vec3;
+
 use crate::{
     Ambient, Listener, ListenerLeaf, Loaded, LoopPaint, Mixer, MixerSpec, Random, Reader,
     SND_FIRST_STATIC, SND_MAX_CHANNELS, SND_MAX_DYNAMIC_CHANNELS, SND_MAX_NAME, SND_MAX_SFX,
@@ -106,7 +108,7 @@ fn start(entnum: i32, entchannel: i32, sfx: SfxId, origin: [f32; 3]) -> Start {
         entnum: SoundEntity::new(entnum),
         entchannel,
         sfx,
-        origin,
+        origin: Vec3::from(origin),
         fvol: 1.0,
         attenuation: 1.0,
     }
@@ -170,7 +172,7 @@ fn the_channel_array_and_stop_all() {
     );
     assert_eq!(mixer.total_channels(), SND_FIRST_STATIC);
     assert_eq!(Ambient::Lava.index(), 3);
-    mixer.static_sound(&mut table, looped, [0.0; 3], 255.0, 1.0);
+    mixer.static_sound(&mut table, looped, Vec3::ZERO, 255.0, 1.0);
     mixer.start_sound(&mut table, &mut Fixed(vec![]), start(1, 1, beep, [0.0; 3]));
     assert_eq!(mixer.total_channels(), SND_FIRST_STATIC + 1);
     assert!(mixer.channels()[4].sfx.is_some());
@@ -202,7 +204,7 @@ fn a_started_channel_s_fields() {
     assert_eq!(channel.end, 8);
     assert_eq!(channel.pos, 0);
     assert_eq!((channel.entnum.get(), channel.entchannel), (1, 2));
-    assert_eq!(channel.origin, [1.0, 2.0, 3.0]);
+    assert_eq!(channel.origin, Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(channel.dist_mult, 1.0 / 1000.0);
     assert_eq!(channel.master_vol, 255);
 }
@@ -466,13 +468,13 @@ fn hexen2_moves_a_playing_sound() {
             .unwrap();
     }
     let ambient = mixer.channels()[0];
-    mixer.update_sound_pos(SoundEntity::new(9), 1, [8.0, 16.0, 24.0]);
-    assert_eq!(mixer.channels()[11].origin, [8.0, 16.0, 24.0]);
-    mixer.update_sound_pos(SoundEntity::new(2), 2, [1.0; 3]);
-    mixer.update_sound_pos(ambient.entnum, ambient.entchannel, [1.0; 3]);
+    mixer.update_sound_pos(SoundEntity::new(9), 1, Vec3::new(8.0, 16.0, 24.0));
+    assert_eq!(mixer.channels()[11].origin, Vec3::new(8.0, 16.0, 24.0));
+    mixer.update_sound_pos(SoundEntity::new(2), 2, Vec3::splat(1.0));
+    mixer.update_sound_pos(ambient.entnum, ambient.entchannel, Vec3::splat(1.0));
     assert_eq!(mixer.channels()[0], ambient, "the ambients are not scanned");
     for channel in &mixer.channels()[..11] {
-        assert_eq!(channel.origin, [0.0; 3], "no other channel moves");
+        assert_eq!(channel.origin, Vec3::ZERO, "no other channel moves");
     }
 }
 
@@ -501,12 +503,12 @@ fn a_local_sound_is_the_view_entity_s() {
 // view entity's at its volume, another's by its distance and side, none past the clip distance
 #[test]
 fn a_listener_hears_a_sound_as_it_starts() {
-    let listener = Listener::looking([100.0, 100.0, 0.0], [0.0, 90.0, 0.0]);
+    let listener = Listener::looking(Vec3::new(100.0, 100.0, 0.0), [0.0, 90.0, 0.0]);
     let view = SoundEntity::new(1);
     let hears = |entity: i32, origin: [f32; 3], volume: f32, attenuation: f32| {
         let heard = listener.hears(
             view,
-            (SoundEntity::new(entity), origin),
+            (SoundEntity::new(entity), Vec3::from(origin)),
             (volume, attenuation),
         );
         (heard.left, heard.right)
@@ -528,7 +530,7 @@ fn spatialization() {
     let (mut mixer, mut table, beep, _, _) = fixture();
     let mut rand = Fixed(vec![]);
     let listener = Listener {
-        origin: [100.0, 100.0, 0.0],
+        origin: Vec3::new(100.0, 100.0, 0.0),
         ..Listener::default()
     };
     mixer.update(&mut table, listener, OUT, 0.0, &mut out);
@@ -607,16 +609,16 @@ fn spatialization() {
 fn static_sounds() {
     let (mut mixer, mut table, beep, looped, missing) = fixture();
     assert_eq!(
-        mixer.static_sound(&mut table, beep, [0.0; 3], 255.0, 1.0),
+        mixer.static_sound(&mut table, beep, Vec3::ZERO, 255.0, 1.0),
         Some(SND_FIRST_STATIC)
     );
     assert_eq!(mixer.take_messages(), ["Sound beep.wav not looped"]);
     assert_eq!(
-        mixer.static_sound(&mut table, missing, [0.0; 3], 255.0, 1.0),
+        mixer.static_sound(&mut table, missing, Vec3::ZERO, 255.0, 1.0),
         Some(SND_FIRST_STATIC + 1)
     );
     let index = mixer
-        .static_sound(&mut table, looped, [10.0, 0.0, 0.0], 100.5, 2.0)
+        .static_sound(&mut table, looped, Vec3::new(10.0, 0.0, 0.0), 100.5, 2.0)
         .unwrap();
     assert_eq!(index, SND_FIRST_STATIC + 2);
     assert_eq!(mixer.total_channels(), SND_FIRST_STATIC + 3);
@@ -626,10 +628,10 @@ fn static_sounds() {
     assert_eq!(channel.dist_mult, (2.0 / 64.0) / 1000.0);
     assert_eq!(channel.end, 8);
     while mixer.total_channels() < SND_MAX_CHANNELS {
-        mixer.static_sound(&mut table, looped, [0.0; 3], 1.0, 1.0);
+        mixer.static_sound(&mut table, looped, Vec3::ZERO, 1.0, 1.0);
     }
     assert_eq!(
-        mixer.static_sound(&mut table, looped, [0.0; 3], 1.0, 1.0),
+        mixer.static_sound(&mut table, looped, Vec3::ZERO, 1.0, 1.0),
         None
     );
     assert!(
@@ -724,13 +726,13 @@ fn static_sounds_of_one_sound_combine() {
     let mut out = Vec::new();
     let (mut mixer, mut table, _, looped, _) = fixture();
     let a = mixer
-        .static_sound(&mut table, looped, [100.0, 0.0, 0.0], 50.0, 1.0)
+        .static_sound(&mut table, looped, Vec3::new(100.0, 0.0, 0.0), 50.0, 1.0)
         .unwrap();
     let b = mixer
-        .static_sound(&mut table, looped, [100.0, 0.0, 0.0], 50.0, 1.0)
+        .static_sound(&mut table, looped, Vec3::new(100.0, 0.0, 0.0), 50.0, 1.0)
         .unwrap();
     let c = mixer
-        .static_sound(&mut table, looped, [100.0, 0.0, 0.0], 50.0, 1.0)
+        .static_sound(&mut table, looped, Vec3::new(100.0, 0.0, 0.0), 50.0, 1.0)
         .unwrap();
     mixer.update(&mut table, Listener::default(), OUT, 0.0, &mut out);
     let channels = mixer.channels();
@@ -782,7 +784,7 @@ fn painting_mixes_and_loops() {
     assert_eq!(&taken[16..], [0, 0, 0, 0], "silence after the sound ends");
     assert_eq!(mixer.channels()[4].sfx, None, "the channel stopped");
     let index = mixer
-        .static_sound(&mut table, looped, [0.0; 3], 255.0, 1.0)
+        .static_sound(&mut table, looped, Vec3::ZERO, 255.0, 1.0)
         .unwrap();
     mixer.paint_channels(&mut table, 22, &mut out);
     let taken = std::mem::take(&mut out);
@@ -855,7 +857,7 @@ fn spatialization_at_an_angle() {
     let (mut mixer, mut table, beep, _, _) = fixture();
     let mut rand = Fixed(vec![]);
     let listener = Listener {
-        origin: [100.0, 100.0, 0.0],
+        origin: Vec3::new(100.0, 100.0, 0.0),
         ..Listener::default()
     };
     mixer.update(&mut table, listener, OUT, 0.0, &mut out);
@@ -1015,16 +1017,16 @@ fn combining_edges() {
     assert_eq!(mixer.channels()[5].leftvol, 255);
     // Two static sounds 500 units to the listener's right: left 0, right 255; they combine.
     let a = mixer
-        .static_sound(&mut table, looped, [0.0, -500.0, 0.0], 255.0, 64.0)
+        .static_sound(&mut table, looped, Vec3::new(0.0, -500.0, 0.0), 255.0, 64.0)
         .unwrap();
     let b = mixer
-        .static_sound(&mut table, looped, [0.0, -500.0, 0.0], 255.0, 64.0)
+        .static_sound(&mut table, looped, Vec3::new(0.0, -500.0, 0.0), 255.0, 64.0)
         .unwrap();
     let c = mixer
-        .static_sound(&mut table, other, [0.0; 3], 100.0, 64.0)
+        .static_sound(&mut table, other, Vec3::ZERO, 100.0, 64.0)
         .unwrap();
     let d = mixer
-        .static_sound(&mut table, looped, [0.0, -500.0, 0.0], 255.0, 64.0)
+        .static_sound(&mut table, looped, Vec3::new(0.0, -500.0, 0.0), 255.0, 64.0)
         .unwrap();
     mixer.update(&mut table, Listener::default(), OUT, 0.0, &mut out);
     let channels = mixer.channels();
@@ -1044,7 +1046,7 @@ fn each_side_has_its_own_volume() {
     mixer.update(&mut table, listener, OUT, 0.0, &mut out);
     // 500 units to the right at attenuation 64: dist 0.5, right 255, left 0.
     let index = mixer
-        .static_sound(&mut table, looped, [0.0, -500.0, 0.0], 255.0, 64.0)
+        .static_sound(&mut table, looped, Vec3::new(0.0, -500.0, 0.0), 255.0, 64.0)
         .unwrap();
     assert_eq!(
         (
@@ -1089,7 +1091,7 @@ fn every_axis_pans() {
     let mut rand = Fixed(vec![]);
     // The listener turned 36.87 degrees: right is (0.6, -0.8, 0).
     let turned = Listener {
-        right: [0.6, -0.8, 0.0],
+        right: Vec3::new(0.6, -0.8, 0.0),
         ..Listener::default()
     };
     mixer.update(&mut table, turned, OUT, 0.0, &mut out);
@@ -1105,7 +1107,7 @@ fn every_axis_pans() {
     // The listener looking straight down: right is (0, 0, -1); an offset (0, 0, -500) is to
     // the right, dist 0.5, dot 1.
     let down = Listener {
-        right: [0.0, 0.0, -1.0],
+        right: Vec3::new(0.0, 0.0, -1.0),
         ..Listener::default()
     };
     mixer.update(&mut table, down, OUT, 0.0, &mut out);
@@ -1175,7 +1177,7 @@ fn a_loop_restart_inside_a_block_is_placed_by_the_setting() {
         mixer.set_settings(settings);
         let mut out = Vec::new();
         mixer
-            .static_sound(&mut table, looped, [0.0; 3], 255.0, 1.0)
+            .static_sound(&mut table, looped, Vec3::ZERO, 255.0, 1.0)
             .unwrap();
         mixer.paint_channels(&mut table, 10, &mut out);
         assert_eq!(out.len(), 20);
@@ -1196,7 +1198,7 @@ fn a_loop_that_would_never_end_stops() {
     assert_eq!(table.data(tight).unwrap().loopstart(), Some(1));
     let mut out = Vec::new();
     let index = mixer
-        .static_sound(&mut table, tight, [0.0; 3], 255.0, 1.0)
+        .static_sound(&mut table, tight, Vec3::ZERO, 255.0, 1.0)
         .unwrap();
     mixer.paint_channels(&mut table, 4, &mut out);
     assert_eq!(mixer.channels()[index].sfx, None);
@@ -1229,7 +1231,7 @@ fn a_mono_output_takes_the_left_sum() {
         ..MixerSpec::default()
     });
     let mut out = Vec::new();
-    mono.static_sound(&mut table, looped, [0.0; 3], 255.0, 1.0)
+    mono.static_sound(&mut table, looped, Vec3::ZERO, 255.0, 1.0)
         .unwrap();
     mono.paint_channels(&mut table, 2, &mut out);
     assert_eq!(out, [12485, 0]);
@@ -1250,7 +1252,7 @@ fn a_sound_is_loaded_when_first_played() {
     assert_eq!(table.loaded(late), Some(&Loaded::Data));
     let looped = table.find("loop.wav").unwrap();
     assert_eq!(
-        mixer.static_sound(&mut table, looped, [0.0; 3], 255.0, 1.0),
+        mixer.static_sound(&mut table, looped, Vec3::ZERO, 255.0, 1.0),
         Some(SND_FIRST_STATIC)
     );
     assert_eq!(table.loaded(looped), Some(&Loaded::Missing));
@@ -1307,8 +1309,8 @@ fn the_offset_is_from_the_listener_on_z() {
     // Looking straight down from z 100: right is (0, 0, -1); a sound 500 below is to the
     // right at dist 0.5 (its offset's z is -500, not -400).
     let down = Listener {
-        origin: [0.0, 0.0, 100.0],
-        right: [0.0, 0.0, -1.0],
+        origin: Vec3::new(0.0, 0.0, 100.0),
+        right: Vec3::new(0.0, 0.0, -1.0),
         ..Listener::default()
     };
     mixer.update(&mut table, down, OUT, 0.0, &mut out);
@@ -1329,7 +1331,7 @@ fn a_channel_silent_on_the_right_is_painted() {
     mixer.update(&mut table, Listener::default(), OUT, 0.0, &mut out);
     // 500 units to the left at attenuation 64: left 255, right 0.
     let index = mixer
-        .static_sound(&mut table, looped, [0.0, 500.0, 0.0], 255.0, 64.0)
+        .static_sound(&mut table, looped, Vec3::new(0.0, 500.0, 0.0), 255.0, 64.0)
         .unwrap();
     assert_eq!(
         (

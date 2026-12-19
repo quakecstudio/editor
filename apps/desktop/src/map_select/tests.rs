@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_edit::{BrushIndex, EntityIndex};
+use qs_units::{Axis, Vec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{Picked, Region};
@@ -103,13 +104,13 @@ fn a_brush_selects_what_it_touches_holds_or_stands_over() {
     let inside = scene.picked_by(&by, Region::Inside, &none);
     assert_eq!(inside.brushes, [world(2)]);
     assert_eq!(inside.entities, [EntityIndex::new(1)]);
-    let tall = scene.picked_by(&by, Region::Tall(2), &none);
+    let tall = scene.picked_by(&by, Region::Tall(Axis::Z), &none);
     assert_eq!(
         tall.brushes,
         [world(2), world(4)],
         "the high one, stretched along z"
     );
-    let along_x = scene.picked_by(&by, Region::Tall(0), &none);
+    let along_x = scene.picked_by(&by, Region::Tall(Axis::X), &none);
     assert_eq!(along_x.brushes, [world(2)], "not the high one along x");
     let hidden = BTreeSet::from([EntityIndex::new(1)]);
     assert!(
@@ -157,13 +158,13 @@ fn all_inverted_and_siblings() {
 fn a_ray_orders_drills_and_picks_the_smallest_across() {
     let scene = scene("drill");
     let none = BTreeSet::new();
-    let down = ([40.0, 40.0, 1000.0], [0.0, 0.0, -1.0]);
+    let down = (Vec3::new(40.0, 40.0, 1000.0), Vec3::new(0.0, 0.0, -1.0));
     assert_eq!(
         scene.brushes_along(down.0, down.1, &none),
         [world(4), world(1), world(0), world(2)]
     );
     assert_eq!(
-        scene.pick_across(down.0, down.1, 2, &none),
+        scene.pick_across(down.0, down.1, Axis::Z, &none),
         Some(world(4)),
         "of the two 32 across, the nearer"
     );

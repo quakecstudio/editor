@@ -419,7 +419,7 @@ impl SeatView {
         let mut scene = client.scene();
         shared.bsp.measure_light_level(client, &scene);
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
-        let contents = contents_at(shared.bsp.bsp(), scene.view.origin.get());
+        let contents = contents_at(shared.bsp.bsp(), scene.view.origin);
         client.tint(&mut scene, contents);
         let screen = layer_size(shared.mesh.look, rect);
         // The 2D layer and the drawing settings are this window's while it draws, and the first

@@ -6,7 +6,8 @@ own player QuakeC plays it: bots work with any mod, id1 and LibreQuake included,
 server stays id-exact.
 
 - **Layer:** L4 bridges (`layers.toml`). It depends on `qs-sim` and `qs-map-gen` (L4), and
-  `qc-progs`, `qc-vm` and `qs-bsp` (L0 and L1); its tests compile maps with `qs-map` and
+  `qc-progs`, `qc-vm`, `qs-bsp` and `qs-units` (L0 and L1, `Vec3` for where a bot is and
+  aims); its tests compile maps with `qs-map` and
   `qs-map-bsp`.
 - **Spec:** [`docs/spec/bots.md`](../../docs/spec/bots.md), BOT-2 to BOT-9 and BOT-10.3 to
   BOT-10.7, Hexen II's bots, this project's design; BOT-1, BOT-10.1 and BOT-10.2 are `qs-sim`'s.

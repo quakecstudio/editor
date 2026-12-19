@@ -10,34 +10,15 @@
 
 use std::borrow::Cow;
 
+use qs_units::{Axis, Vec3};
+
 /// `ON_EPSILON`, a `double`: each `float` distance is widened to be compared with it (VIS-2.7).
 pub(crate) const VIS_ON_EPSILON: f64 = 0.1;
-/// The origin, a normal of no length.
-const ORIGIN: Vec3 = [0.0, 0.0, 0.0];
 /// Room for the points a clip adds, as vis allows (`maxpts = numpoints + 4`).
 const SPLIT_SPARE: usize = 4;
 /// `EQUAL_EPSILON`, by which `VectorCompare` takes two normals as one, a `double` (VIS-4.3,
 /// VIS-2.7).
 const EQUAL_EPSILON: f64 = 0.001;
-
-/// A point or direction.
-pub(crate) type Vec3 = [f32; 3];
-
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
 
 /// A plane: its unit normal and its distance from the origin along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,23 +31,22 @@ impl Plane {
     /// The plane facing the other way.
     pub(crate) fn flipped(self) -> Self {
         Self {
-            normal: self.normal.map(|c| -c),
+            normal: -self.normal,
             dist: -self.dist,
         }
     }
 
     /// How far `point` is in front of the plane, as a `float`, widened to be compared with
     /// `ON_EPSILON` (VIS-2.7).
-    fn side(self, point: Vec3) -> f64 {
-        f64::from(dot(point, self.normal) - self.dist)
+    pub(crate) fn side(self, point: Vec3) -> f64 {
+        f64::from(point.dot(self.normal) - self.dist)
     }
 
     /// Whether the two normals are one, each component within `EQUAL_EPSILON` (VIS-4.3).
     pub(crate) fn same_normal(self, other: Self) -> bool {
-        self.normal
-            .iter()
-            .zip(other.normal)
-            .all(|(a, b)| f64::from(a - b).abs() <= EQUAL_EPSILON)
+        Axis::ALL
+            .into_iter()
+            .all(|axis| f64::from(self.normal[axis] - other.normal[axis]).abs() <= EQUAL_EPSILON)
     }
 }
 
@@ -97,15 +77,14 @@ impl Winding {
         let (Some(&p0), Some(&p1), Some(&p2)) = (self.0.first(), self.0.get(1), self.0.get(2))
         else {
             return Plane {
-                normal: ORIGIN,
+                normal: Vec3::ZERO,
                 dist: 0.0,
             };
         };
-        let normal = cross(sub(p0, p1), sub(p2, p1));
-        let normal = normalized(normal);
+        let normal = normalized((p0 - p1).cross(p2 - p1));
         Plane {
             normal,
-            dist: dot(p0, normal),
+            dist: p0.dot(normal),
         }
     }
 
@@ -172,20 +151,17 @@ impl Winding {
             // The distances are floats; widening them kept their values.
             let (d1, d2) = (split.side(p1), split.side(p2));
             let t = crate::to_f32(d1) / (crate::to_f32(d1) - crate::to_f32(d2));
-            let mid = [0, 1, 2].map(|j| {
-                let n = split.normal.get(j).copied().unwrap_or_default();
-                if n == 1.0 {
+            let mut mid = Vec3::ZERO;
+            for axis in Axis::ALL {
+                let n = split.normal[axis];
+                mid[axis] = if n == 1.0 {
                     split.dist
                 } else if n == -1.0 {
                     -split.dist
                 } else {
-                    let (a, b) = (
-                        p1.get(j).copied().unwrap_or_default(),
-                        p2.get(j).copied().unwrap_or_default(),
-                    );
-                    a + t * (b - a)
-                }
-            });
+                    p1[axis] + t * (p2[axis] - p1[axis])
+                };
+            }
             out.push(mid);
         }
         Some(Clip::Cut(Self(out)))
@@ -227,21 +203,20 @@ impl Winding {
             let Some(&sl) = source.get(l) else {
                 continue;
             };
-            let v1 = sub(sl, si);
+            let v1 = sl - si;
             for (j, &pj) in pass.0.iter().enumerate() {
-                let v2 = sub(pj, si);
-                let normal = cross(v1, v2);
-                let length = dot(normal, normal);
+                let normal = v1.cross(pj - si);
+                let length = normal.dot(normal);
                 if f64::from(length) < VIS_ON_EPSILON {
                     continue;
                 }
                 // `length = 1/sqrt(length)`: the root and the quotient in `double`, stored as a
                 // `float` (VIS-4.4).
                 let scale = crate::to_f32(1.0 / f64::from(length).sqrt());
-                let normal = normal.map(|c| c * scale);
+                let normal = normal * scale;
                 let mut plane = Plane {
                     normal,
-                    dist: dot(pj, normal),
+                    dist: pj.dot(normal),
                 };
                 // Which side the source is on, by its first point off the plane.
                 let off = source
@@ -294,13 +269,11 @@ impl Winding {
         let round = rest
             .windows(2)
             .filter_map(|pair| match pair {
-                [a, b] => Some(cross(sub(*a, first), sub(*b, first))),
+                [a, b] => Some((*a - first).cross(*b - first)),
                 _ => None,
             })
-            .fold(ORIGIN, |sum, c| {
-                [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]]
-            });
-        dot(round, plane.normal) < 0.0
+            .fold(Vec3::ZERO, |sum, c| sum + c);
+        round.dot(plane.normal) < 0.0
     }
 
     /// ericw-tools' `ClipToSeparators`, which a `PRT2` flow clips by (VIS-7.6): for each edge
@@ -325,7 +298,7 @@ impl Winding {
             let Some(&sl) = source.get(l) else {
                 continue;
             };
-            let v1 = sub(sl, si);
+            let v1 = sl - si;
             for (j, &pj) in pass.0.iter().enumerate() {
                 // Which side of the source's plane the point is on is the side of the
                 // separating plane the source is on.
@@ -337,16 +310,16 @@ impl Winding {
                 if d.abs() <= VIS_ON_EPSILON {
                     continue;
                 }
-                let normal = cross(v1, sub(pj, si));
-                let length = dot(normal, normal);
+                let normal = v1.cross(pj - si);
+                let length = normal.dot(normal);
                 if f64::from(length) < VIS_ON_EPSILON {
                     continue;
                 }
                 let scale = crate::to_f32(1.0 / f64::from(length).sqrt());
-                let normal = normal.map(|c| c * scale);
+                let normal = normal * scale;
                 let mut separator = Plane {
                     normal,
-                    dist: dot(pj, normal),
+                    dist: pj.dot(normal),
                 };
                 if d < -VIS_ON_EPSILON {
                     separator = separator.flipped();
@@ -400,6 +373,7 @@ pub(crate) enum Flip {
 /// `VectorNormalize` sums the squares in `double`.
 fn normalized(normal: Vec3) -> Vec3 {
     let length = normal
+        .get()
         .iter()
         .fold(0.0_f64, |sum, &c| sum + f64::from(c * c))
         .sqrt();

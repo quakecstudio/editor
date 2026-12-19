@@ -15,6 +15,8 @@
 
 use core::fmt;
 
+use qs_units::Vec3;
+
 use super::make::{Grabbed, GrabbedEntry, Parts, nearest_normal, normalize, single};
 use super::write::{MdlWriteError, Model, ModelSkin};
 use super::{MDL_ALIAS_ONSEAM, MDL_MAX_VERTS, StVert, Triangle};
@@ -172,14 +174,9 @@ fn same(a: [f32; 3], b: [f32; 3]) -> bool {
 
 /// The two edges `GrabFrame` and `SetSkinValues` take a triangle's normal from, `v0 - v1`
 /// and `v2 - v1`.
-fn edges([a, b, c]: Corners) -> [[f32; 3]; 2] {
-    let ([a0, a1, a2], [b0, b1, b2], [c0, c1, c2]) = (a, b, c);
-    [[a0 - b0, a1 - b1, a2 - b2], [c0 - b0, c1 - b1, c2 - b2]]
-}
-
-/// `CrossProduct`, in single precision.
-fn cross([[ax, ay, az], [cx, cy, cz]]: [[f32; 3]; 2]) -> [f32; 3] {
-    [ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx]
+fn edges(corners: Corners) -> [Vec3; 2] {
+    let [a, b, c] = corners.map(Vec3::from);
+    [a - b, c - b]
 }
 
 /// `Q_rint` of a float, stored in an `int`: "`return floor (in + 0.5);`", the sum in double,
@@ -284,7 +281,8 @@ impl Base {
             // The triangle as its vertices are in the base, which a corner within the
             // epsilon of an earlier one is not quite.
             let at = corners.map(|vertex| verts.get(vertex).copied().unwrap_or(triangle[0]));
-            let [_, normal_y, _] = cross(edges(at));
+            let [first, second] = edges(at);
+            let normal_y = first.cross(second).y();
             // "if (normal[1] > 0)" it is on the back.
             let back = normal_y > 0.0;
             let faces_front = !back;
@@ -442,13 +440,13 @@ impl Grab {
             .zip(&base.degenerate)
             .filter(|(_, degenerate)| !**degenerate)
         {
-            let both = edges(*triangle);
+            let [first, second] = edges(*triangle);
             if let Some(area) = area.as_deref_mut() {
-                let [nx, ny, nz] = cross(both.map(|edge| edge.map(|part| part * self.scale)));
-                let length = f64::from(nx * nx + ny * ny + nz * nz).sqrt();
+                let scaled = (first * self.scale).cross(second * self.scale);
+                let length = f64::from(scaled.dot(scaled)).sqrt();
                 *area = single(f64::from(*area) + length / 2.0);
             }
-            let mut normal = cross(both);
+            let mut normal = first.cross(second).get();
             normalize(&mut normal);
             let [nx, ny, nz] = normal;
             let normal = [-ny, nx, nz];

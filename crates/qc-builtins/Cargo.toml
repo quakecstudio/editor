@@ -14,6 +14,8 @@ qc-edict = { workspace = true }
 qc-progs = { workspace = true }
 qc-types = { workspace = true }
 qc-vm = { workspace = true }
+# The vector maths the builtins compute with.
+qs-units = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

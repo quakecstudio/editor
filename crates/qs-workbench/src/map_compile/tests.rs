@@ -12,6 +12,7 @@ use qc_project::FsLoader;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_commands::{Registry, Session as Commands};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
+use qs_units::Vec3;
 use qs_wad::texture::Palette;
 use serde_json::json;
 
@@ -114,11 +115,15 @@ fn map_leaks_reports_the_trail_out() {
     let mut session = open(&open_room);
     let leaky = report(&mut session, MAP_LEAKS);
     assert_eq!(leaky.seal, Seal::Leaks);
-    assert_eq!(leaky.leak.first(), Some(&[0.0, 0.0, 24.0]));
-    assert!(leaky.leak.iter().any(|p| p[1] > 128.0), "{:?}", leaky.leak);
+    assert_eq!(leaky.leak.first(), Some(&Vec3::new(0.0, 0.0, 24.0)));
+    assert!(leaky.leak.iter().any(|p| p.y() > 128.0), "{:?}", leaky.leak);
     // The trail ends where the fill began, in the void beyond the room's walls.
     let end = leaky.leak.last().unwrap();
-    assert!(end.iter().any(|c| c.abs() > 144.0), "{:?}", leaky.leak);
+    assert!(
+        end.get().iter().any(|c| c.abs() > 144.0),
+        "{:?}",
+        leaky.leak
+    );
     assert!(
         leaky.missing_textures.is_empty(),
         "{:?}",
@@ -403,7 +408,7 @@ fn map_portals_reads_the_last_compiles_portals() {
     let text = std::fs::read_to_string(&read.path).unwrap();
     let count: usize = text.lines().nth(2).unwrap().trim().parse().unwrap();
     assert_eq!(read.portals.len(), count);
-    assert!(read.portals.iter().all(|portal| portal.len() >= 3));
+    assert!(read.portals.iter().all(|portal| portal.points().len() >= 3));
     std::fs::write(&read.path, "PRT3\n1\n0\n").unwrap();
     let error = session.execute(MAP_PORTALS, json!({})).unwrap_err();
     assert!(error.to_string().contains("not a portal file"), "{error}");
@@ -863,7 +868,7 @@ fn the_played_status_says_all_it_found() {
 
     let dark = |classname: &str| PlaceLight {
         classname: classname.to_owned(),
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         light: 3,
     };
     assert_eq!(played_status("room", GameStart::Running, &[], &[]), None);

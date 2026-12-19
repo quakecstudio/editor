@@ -29,6 +29,7 @@ use qs_render::{
 use qs_sim::ClientCommand;
 use qs_sim::input::{Button, Input, MoveSettings};
 use qs_sim::keys::{Bindings, K_ESCAPE, key_name};
+use qs_units::Vec3;
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
 
 use crate::Error;
@@ -630,7 +631,7 @@ impl Viewer {
                 [self.camera.pitch.get(), self.camera.yaw.get(), 0.0],
             )
         } else {
-            (scene.view.origin.get(), scene.view.angles)
+            (scene.view.origin, scene.view.angles)
         };
         self.eye = origin;
         // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
@@ -653,7 +654,7 @@ impl Viewer {
         // `S_Update (r_origin, vpn, vright, vup)`, once a host frame.
         self.audio.update(
             self.bsp.bsp(),
-            scene.view.origin.get(),
+            scene.view.origin,
             scene.view.angles,
             f64::from(seconds),
         );
@@ -1926,7 +1927,7 @@ struct Viewer {
     /// The placement applied last frame, whose result is logged this one.
     placed: Option<Placement>,
     /// Where the eye was last frame, for the contents shift.
-    eye: [f32; 3],
+    eye: Vec3,
     /// The view angles last given to the client, to tell a `svc_setangle` from them.
     last_set: [f32; 2],
     /// The host's clock (CLIENT-11).

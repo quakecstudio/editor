@@ -11,7 +11,7 @@ use qs_bsp::{BSP_MAXLIGHTMAPS, BSP_TEX_SPECIAL, Bsp};
 use crate::entities::{Entities, Entity, FULL};
 use crate::lump::Colour;
 use crate::trace::Tree;
-use crate::{AXES, LightError, LightWarning, NO_STYLE, Rgb, Sampling, Scale, Vec3, to_f32};
+use crate::{Axis, LightError, LightWarning, NO_STYLE, Rgb, Sampling, Scale, Vec3, to_f32};
 
 /// Texels to a luxel (LIGHT-3.2).
 const LUXEL: f32 = 16.0;
@@ -46,29 +46,16 @@ const FAR_MAX: f32 = -99_999.0;
 /// A sample point's distance in front of the face's plane (LIGHT-3.5).
 const IN_FRONT: f32 = 1.0;
 
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
 /// `VectorMA`: `a + scale * b`, worked in `double` as its `double` scale makes it.
 fn ma(a: Vec3, scale: f64, b: Vec3) -> Vec3 {
-    [0, 1, 2].map(|i| {
-        let (x, y) = (
-            a.get(i).copied().unwrap_or_default(),
-            b.get(i).copied().unwrap_or_default(),
-        );
-        to_f32(f64::from(x) + scale * f64::from(y))
-    })
+    Vec3::from(Axis::ALL.map(|axis| to_f32(f64::from(a[axis]) + scale * f64::from(b[axis]))))
 }
 
 /// `VectorNormalize`: `v` divided by its length, summed and divided in `double`; as it is when
 /// it has none.
 fn normalized(v: Vec3) -> Vec3 {
     let length = v
+        .get()
         .iter()
         .fold(0.0_f64, |sum, &c| sum + f64::from(c * c))
         .sqrt();
@@ -81,7 +68,8 @@ fn normalized(v: Vec3) -> Vec3 {
 /// `VectorLength`, summed in `double` and stored in a `float`.
 fn length(v: Vec3) -> f32 {
     to_f32(
-        v.iter()
+        v.get()
+            .iter()
             .fold(0.0_f64, |sum, &c| sum + f64::from(c * c))
             .sqrt(),
     )
@@ -252,7 +240,7 @@ impl Scene<'_> {
         } else {
             (plane.normal.map(|c| 0.0 - c), -plane.dist)
         };
-        let mut info = Info::new(normal, dist, texinfo.vecs, index)?;
+        let mut info = Info::new(Vec3::from(normal), dist, texinfo.vecs, index)?;
         info.extents(self.bsp, index, texinfo.vecs)?;
         info.points(self.tree, self.sampling, self.colour);
         for light in self.entities.all.iter().filter(|e| e.is_light()) {
@@ -272,13 +260,10 @@ impl Info {
     /// the texture origin one unit in front of the face (LIGHT-3.5).
     fn new(normal: Vec3, dist: f32, vecs: [[f32; 4]; 2], face: usize) -> Result<Self, LightError> {
         let [s, t] = vecs;
-        let to_tex = [[s[0], s[1], s[2]], [t[0], t[1], t[2]]];
-        let texnormal = normalized([
-            t[1] * s[2] - t[2] * s[1],
-            t[2] * s[0] - t[0] * s[2],
-            t[0] * s[1] - t[1] * s[0],
-        ]);
-        let mut distscale = dot(texnormal, normal);
+        let to_tex = [Vec3::new(s[0], s[1], s[2]), Vec3::new(t[0], t[1], t[2])];
+        let [s_axis, t_axis] = to_tex;
+        let texnormal = normalized(t_axis.cross(s_axis));
+        let mut distscale = texnormal.dot(normal);
         if distscale == 0.0 {
             return Err(LightError::TextureAxis { face: FaceId(face) });
         }
@@ -290,20 +275,14 @@ impl Info {
         let distscale = 1.0 / distscale;
         let to_world = to_tex.map(|axis| {
             let len = length(axis);
-            let along = dot(axis, normal) * distscale;
+            let along = axis.dot(normal) * distscale;
             let back = ma(axis, f64::from(-along), texnormal);
             let scale = (1.0 / len) * (1.0 / len);
             back.map(|c| c * scale)
         });
         let [w0, w1] = to_world;
-        let texorg = [0, 1, 2].map(|i| {
-            let (a, b) = (
-                w0.get(i).copied().unwrap_or_default(),
-                w1.get(i).copied().unwrap_or_default(),
-            );
-            -s[OFFSET] * a - t[OFFSET] * b
-        });
-        let off = (dot(texorg, normal) - dist - IN_FRONT) * distscale;
+        let texorg = Vec3::from(Axis::ALL.map(|axis| -s[OFFSET] * w0[axis] - t[OFFSET] * w1[axis]));
+        let off = (texorg.dot(normal) - dist - IN_FRONT) * distscale;
         let texorg = ma(texorg, f64::from(-off), texnormal);
         Ok(Self {
             normal,
@@ -391,14 +370,7 @@ impl Info {
     /// The point of the face's plane at texture coordinates `us`, `ut`.
     fn at(&self, us: f32, ut: f32) -> Vec3 {
         let [a, b] = self.to_world;
-        [0, 1, 2].map(|j| {
-            let (o, x, y) = (
-                self.texorg.get(j).copied().unwrap_or_default(),
-                a.get(j).copied().unwrap_or_default(),
-                b.get(j).copied().unwrap_or_default(),
-            );
-            o + x * us + y * ut
-        })
+        Vec3::from(Axis::ALL.map(|axis| self.texorg[axis] + a[axis] * us + b[axis] * ut))
     }
 
     /// `CalcPoints`: each sample's point, moved toward the face's middle until a line reaches
@@ -442,7 +414,7 @@ impl Info {
                     } else {
                         ut = toward(ut, midt);
                     }
-                    let move_ = normalized(sub(middle, point));
+                    let move_ = normalized(middle - point);
                     point = ma(point, f64::from(HALF_LUXEL), move_);
                 }
                 points.push(point);
@@ -456,7 +428,7 @@ impl Info {
         for (grey, colour) in self.grey.iter_mut().zip(&mut self.colour) {
             *grey = vec![0.0; count];
             if colour_kept == Colour::Coloured {
-                *colour = vec![[0.0; AXES]; count];
+                *colour = vec![Vec3::ZERO; count];
             }
         }
     }
@@ -465,7 +437,7 @@ impl Info {
     /// (LIGHT-4).
     fn single_light(&mut self, scene: &Scene<'_>, light: &Entity) -> Option<LightWarning> {
         let scale = scene.scale;
-        let dist = scale.dist * (dot(light.origin, self.normal) - self.dist);
+        let dist = scale.dist * (light.origin.dot(self.normal) - self.dist);
         if dist <= 0.0 || dist > float_of(light.light) {
             return None;
         }
@@ -473,7 +445,7 @@ impl Info {
             .target_entity
             .and_then(|t| scene.entities.all.get(t.index()))
             .map(|target| {
-                let aim = normalized(sub(target.origin, light.origin));
+                let aim = normalized(target.origin - light.origin);
                 let cone = if light.angle == 0.0 {
                     DEFAULT_CONE
                 } else {
@@ -498,10 +470,10 @@ impl Info {
             if let (Some(grey), Some(colour)) = (self.grey.get_mut(slot), self.colour.get_mut(slot))
             {
                 grey.iter_mut().take(size).for_each(|g| *g = 0.0);
-                colour.iter_mut().take(size).for_each(|c| *c = [0.0; AXES]);
+                colour.iter_mut().take(size).for_each(|c| *c = Vec3::ZERO);
             }
         }
-        let tint = light.colour.unwrap_or([FULL; AXES]);
+        let tint = light.colour.unwrap_or(Vec3::splat(FULL));
         let mut hit = false;
         let (Some(grey), Some(colour)) = (self.grey.get_mut(slot), self.colour.get_mut(slot))
         else {
@@ -516,13 +488,13 @@ impl Info {
             if dist < 0.0 {
                 continue;
             }
-            let incoming = normalized(sub(light.origin, *point));
+            let incoming = normalized(light.origin - *point);
             if let Some((aim, falloff)) = spot
-                && dot(aim, incoming) > falloff
+                && aim.dot(incoming) > falloff
             {
                 continue;
             }
-            let cos = dot(incoming, self.normal);
+            let cos = incoming.dot(self.normal);
             let angle = to_f32((1.0 - f64::from(scale.cos)) + f64::from(scale.cos * cos));
             let add = (float_of(light.light) - dist) * angle;
             if add < 0.0 {
@@ -530,9 +502,7 @@ impl Info {
             }
             *sample += add;
             if let Some(rgb) = colour.get_mut(i) {
-                for (channel, &c) in rgb.iter_mut().zip(&tint) {
-                    *channel += c * (add / FULL);
-                }
+                *rgb += tint * (add / FULL);
             }
             if *sample > REAL_LIGHT {
                 hit = true;
@@ -580,9 +550,7 @@ impl Info {
                             let c = four
                                 .iter()
                                 .map(|&i| colour.get(i).copied().unwrap_or_default())
-                                .fold([0.0_f32; AXES], |sum, v| {
-                                    [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]]
-                                });
+                                .fold(Vec3::ZERO, |sum, v| sum + v);
                             (
                                 to_f32(f64::from(g) * QUARTER),
                                 c.map(|v| to_f32(f64::from(v) * QUARTER)),
@@ -605,13 +573,13 @@ impl Info {
 /// brightest channel is at most 255 (LIGHT-6.3).
 fn clamped_colour(rgb: Vec3, range: f32) -> Rgb {
     let rgb = rgb.map(|c| c.max(0.0) * range);
-    let brightest = rgb.iter().copied().fold(0.0_f32, f32::max);
+    let brightest = rgb.get().iter().copied().fold(0.0_f32, f32::max);
     let rgb = if brightest > BRIGHTEST {
         rgb.map(|c| c * (BRIGHTEST / brightest))
     } else {
         rgb
     };
-    rgb.map(|c| byte_of(c.min(BRIGHTEST)))
+    rgb.get().map(|c| byte_of(c.min(BRIGHTEST)))
 }
 
 /// `(texmin - 0.5) * 16`: the full mode's first sample, half a luxel before the lightmap

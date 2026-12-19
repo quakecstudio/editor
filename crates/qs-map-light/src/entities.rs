@@ -142,7 +142,7 @@ fn three(value: &[u8]) -> Option<Vec3> {
         *slot = crate::to_f32(number);
         rest = rest.get(used..).unwrap_or_default();
     }
-    Some(out)
+    Some(Vec3::from(out))
 }
 
 impl Entity {
@@ -152,7 +152,7 @@ impl Entity {
             classname: Vec::new(),
             target: Vec::new(),
             targetname: Vec::new(),
-            origin: [0.0; AXES],
+            origin: Vec3::ZERO,
             angle: 0.0,
             light: 0,
             style: 0,
@@ -200,19 +200,20 @@ impl Entity {
     }
 
     /// Whether its colour is other than white (LIGHT-6.5).
-    #[expect(
-        clippy::float_cmp_const,
-        reason = "spec LIGHT-6.5: white is exactly 255 on every channel"
-    )]
+    /// White is exactly 255 on every channel (LIGHT-6.5).
     pub(crate) fn is_coloured(&self) -> bool {
-        self.colour.is_some_and(|c| c != [FULL; AXES])
+        self.colour.is_some_and(|c| c != Vec3::splat(FULL))
     }
 }
 
 /// A `_color` as light uses it: scaled by 255 when every component is 0 to 1; white is none
 /// (LIGHT-6.1).
 fn colour_of(colour: Vec3) -> Vec3 {
-    if colour.iter().all(|&c| (0.0..=FRACTION_MAX).contains(&c)) {
+    if colour
+        .get()
+        .iter()
+        .all(|&c| (0.0..=FRACTION_MAX).contains(&c))
+    {
         colour.map(|c| c * FULL)
     } else {
         colour
@@ -292,7 +293,7 @@ impl Entities {
             let found = named.get(&entity.target).copied();
             let Some(j) = found else {
                 warnings.push(LightWarning::UnmatchedTarget {
-                    origin: entity.origin.map(truncated),
+                    origin: entity.origin.get().map(truncated),
                     classname: String::from_utf8_lossy(&entity.classname).into_owned(),
                 });
                 continue;

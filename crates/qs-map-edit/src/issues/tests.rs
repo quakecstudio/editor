@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
 use qs_map::MapFile;
+use qs_units::Vec3;
 use serde_json::json;
 
 use super::{
@@ -329,7 +330,7 @@ fn search_session(text: &str) -> Session<MapContext> {
                 found: "documented".to_owned(),
                 shape: "point".to_owned(),
                 color: None,
-                size: Some([[-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]]),
+                size: Some([Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0)]),
                 model: None,
                 shift: None,
                 placement: crate::Placement::Live,

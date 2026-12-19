@@ -3,6 +3,7 @@
 //! Doors and triggers that need a key or a puzzle piece, as each game reads them (BOT-2.17).
 
 use qs_bsp::BspFormat;
+use qs_units::Vec3;
 
 use super::super::locks::Rules;
 use super::super::{ExitReach, MOST_DOORS, Moves, Playability, Read, Sought, Volume};
@@ -183,8 +184,8 @@ fn a_hexen_ii_door_opens_as_far_as_its_level() {
 #[test]
 fn a_door_opens_its_own_way() {
     let volume = Volume {
-        min: [0.0, -32.0, 0.0],
-        max: [16.0, 32.0, 128.0],
+        min: Vec3::new(0.0, -32.0, 0.0),
+        max: Vec3::new(16.0, 32.0, 128.0),
     };
     let by = |rules: Rules, pairs: &[(&str, &str)]| {
         let door = entity("func_door", pairs, Vec::new());
@@ -200,14 +201,18 @@ fn a_door_opens_its_own_way() {
     let reversed = [up, ("spawnflags", "2")];
     let levelled = [up, ("level", "40"), ("lip", "10")];
     for (rules, pairs, opens) in [
-        (Rules::Quake, &reversed[..], Some([0.0, 0.0, 120.0])),
-        (Rules::Hexen2, &reversed, Some([0.0, 0.0, -120.0])),
-        (Rules::Quake, &levelled, Some([0.0, 0.0, 118.0])),
-        (Rules::Hexen2, &levelled, Some([0.0, 0.0, 30.0])),
+        (
+            Rules::Quake,
+            &reversed[..],
+            Some(Vec3::new(0.0, 0.0, 120.0)),
+        ),
+        (Rules::Hexen2, &reversed, Some(Vec3::new(0.0, 0.0, -120.0))),
+        (Rules::Quake, &levelled, Some(Vec3::new(0.0, 0.0, 118.0))),
+        (Rules::Hexen2, &levelled, Some(Vec3::new(0.0, 0.0, 30.0))),
         (
             Rules::Quake,
             &[up, ("v_angle", "0 90 0")],
-            Some([0.0, 0.0, 120.0]),
+            Some(Vec3::new(0.0, 0.0, 120.0)),
         ),
         (Rules::Hexen2, &[up, ("v_angle", "0 90 0")], None),
     ] {

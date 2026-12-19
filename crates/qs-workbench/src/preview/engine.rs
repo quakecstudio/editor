@@ -16,6 +16,7 @@ use qs_engine::{
     MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
+use qs_units::Vec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -182,7 +183,7 @@ pub(crate) struct GameGotoParams {
     /// The point to walk to, `[x, y, z]` in map units; give this or `edict`, which is walked
     /// to when absent.
     #[serde(default)]
-    pub point: Option<[f32; 3]>,
+    pub point: Option<Vec3>,
     /// The edict to walk to, where a player stands on it, one `game.state` has listed on the
     /// level; give this or `point`, which is walked to when absent.
     #[serde(default)]
@@ -214,8 +215,8 @@ impl GameGotoParams {
             kind: "list of three finite numbers, or an edict in its place".to_owned(),
         };
         match (self.point, self.edict) {
-            (Some(point), None) if point.iter().all(|axis| axis.is_finite()) => {
-                Ok(Place::Point { point })
+            (Some(point), None) if point.get().iter().all(|axis| axis.is_finite()) => {
+                Ok(Place::Point { point: point.get() })
             }
             (None, Some(edict)) => Ok(Place::Edict {
                 edict: qc_edict::EdictNumber::from(edict).index(),

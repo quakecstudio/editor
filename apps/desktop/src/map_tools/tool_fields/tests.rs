@@ -11,7 +11,8 @@ use std::path::Path;
 use crate::theme::{Mode, Theme};
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::uv::{FaceIndex, FaceRef};
-use qs_map_edit::{Axis, BrushIndex, EntityIndex, Lock};
+use qs_map_edit::{BrushIndex, EntityIndex, Lock};
+use qs_units::Axis;
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use crate::map_scene::Scene;

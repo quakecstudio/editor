@@ -1971,7 +1971,7 @@ impl Client {
         ent.colormap = state.colormap;
         ent.skin = state.skin;
         ent.effects = state.effects;
-        ent.msg_origins = [Vec3::from(state.origin.get()); 2];
+        ent.msg_origins = [state.origin; 2];
         ent.msg_angles = [state.angles; 2];
         ent.forcelink = true;
     }

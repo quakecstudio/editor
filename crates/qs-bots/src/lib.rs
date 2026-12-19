@@ -29,6 +29,7 @@ use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
 use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
+use qs_units::Vec3;
 
 pub use aim::Aim;
 #[cfg(test)]
@@ -47,7 +48,7 @@ pub(crate) const DEFAULT_SEED: u64 = 1996;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InPlay {
     /// Where a player has stood that the spawns do not lead to (AGPLAY-4.22).
-    pub stood: Vec<[f32; 3]>,
+    pub stood: Vec<Vec3>,
     /// Where the mod's QuakeC moves each lift, and from where it sends it up (BOT-2.11, BOT-2.13).
     pub lifts: Vec<LiftTravel>,
     /// The numbers the level moves a player by (BOT-4.16).
@@ -57,14 +58,14 @@ pub struct InPlay {
 impl InPlay {
     /// `world`'s level, where a player has stood at `stood`.
     #[must_use]
-    pub fn of(world: &World, progs: &Progs<'_>, stood: Vec<[f32; 3]>) -> Self {
+    pub fn of(world: &World, progs: &Progs<'_>, stood: Vec<Vec3>) -> Self {
         let mut triggers = BTreeMap::new();
         for body in world.bodies(progs) {
             if body.solid.to_bits() == goals::SOLID_TRIGGER.to_bits()
                 && let Some(QcValue::Entity(plat)) = world.edict_field(progs, body.number, "enemy")
                 && plat != 0
             {
-                let ([min_x, min_y, _], [max_x, max_y, _]) = (body.absmin, body.absmax);
+                let ([min_x, min_y, _], [max_x, max_y, _]) = (body.absmin.get(), body.absmax.get());
                 triggers.insert(
                     plat,
                     LiftTrigger {

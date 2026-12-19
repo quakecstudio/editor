@@ -11,14 +11,13 @@
 //! over the frame, fading in with its distance and flickering with a light style.
 
 use core::f64::consts::PI;
-use qs_units::Vec3;
 
 use qs_client::normalize_fast;
+use qs_units::{Axis, Vec3};
 
 use super::{FLOAT_HEIGHT, FLOAT_RATE, Rotates, narrow, widen};
 use crate::alias::whole;
 use crate::sprite::Eye;
-use crate::vector::sub;
 use crate::{AXES, RGB};
 
 /// "`radius = 20.0f`", and "`radius += 5.0f`" "`for mana, make it bit bigger`".
@@ -246,7 +245,7 @@ pub(crate) struct Glow {
 /// time (H2-22.11).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlowAt {
-    pub(crate) origin: [f32; AXES],
+    pub(crate) origin: Vec3,
     pub(crate) yaw: f32,
     pub(crate) rotates: Rotates,
     pub(crate) time: f32,
@@ -298,36 +297,31 @@ impl Glow {
         if shown == GlowSetting::Off {
             return;
         }
-        let vp2 = sub(at.origin, eye.origin);
-        let (toward, distance) = normalize_fast(Vec3::from(vp2));
+        let (toward, distance) = normalize_fast(at.origin - eye.origin);
         if distance <= self.radius || distance.is_nan() {
             return;
         }
-        let mut shift = [0.0; AXES];
+        let mut shift = Vec3::ZERO;
         match self.kind {
-            GlowKind::Torch => shift[2] = TORCH_LIFT,
+            GlowKind::Torch => shift[Axis::Z] = TORCH_LIFT,
             GlowKind::EgyptTorch => {
                 let yaw = f64::from(at.yaw / HALF_TURN_DEGREES) * PI;
-                shift = [
+                shift = Vec3::new(
                     narrow(yaw.cos() * EGYPT_REACH),
                     narrow(yaw.sin() * EGYPT_REACH),
                     EGYPT_LIFT,
-                ];
+                );
             }
             GlowKind::Other | GlowKind::Missile => {}
         }
         if at.rotates == Rotates::Yes {
-            let phase = f64::from(at.origin[0] + at.origin[1]) + f64::from(at.time) * FLOAT_RATE;
-            shift[2] += narrow(phase.sin() * FLOAT_HEIGHT);
+            let phase = f64::from(at.origin.x() + at.origin.y()) + f64::from(at.time) * FLOAT_RATE;
+            shift[Axis::Z] += narrow(phase.sin() * FLOAT_HEIGHT);
         }
         let intensity = (1.0 - (FULL_DISTANCE - distance) / FULL_DISTANCE).clamp(0.0, 1.0);
         let intensity = intensity * widen(flicker_of(style(flicker), at.time)) / STYLE_FULL;
-        let mut position = at.origin;
-        for ((p, t), s) in position.iter_mut().zip(toward.get()).zip(shift) {
-            *p = *p - t * self.radius + s;
-        }
         let centre = GlowVertex {
-            position,
+            position: (at.origin - toward * self.radius + shift).get(),
             color: self.color.map(|c| c * intensity),
         };
         let radius = f64::from(self.radius);
@@ -336,15 +330,14 @@ impl Glow {
             .map(|i| {
                 let a = f64::from(narrow(f64::from(f32::from(i) / SEGMENTS) * PI * 2.0));
                 let mut position = at.origin;
-                let across = eye.right.iter().zip(eye.up).zip(shift);
-                for (p, ((r, u), s)) in position.iter_mut().zip(across) {
-                    let on = f64::from(*p)
-                        + f64::from(*r) * a.cos() * radius
-                        + f64::from(u) * a.sin() * radius;
-                    *p = narrow(on) + s;
+                for axis in Axis::ALL {
+                    let on = f64::from(position[axis])
+                        + f64::from(eye.right[axis]) * a.cos() * radius
+                        + f64::from(eye.up[axis]) * a.sin() * radius;
+                    position[axis] = narrow(on) + shift[axis];
                 }
                 GlowVertex {
-                    position,
+                    position: position.get(),
                     color: [0.0; RGB],
                 }
             })

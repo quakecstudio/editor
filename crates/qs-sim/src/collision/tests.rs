@@ -449,7 +449,7 @@ fn a_line_stops_an_epsilon_short_of_the_plane() {
         Vec3::new(0.0, 0.0, 23.03125),
     );
     assert_eq!(player.fraction, 0.5);
-    assert_eq!(player.endpos[Axis::Z], 24.03125);
+    assert_eq!(player.endpos.z(), 24.03125);
 }
 
 // spec WORLD-3.6: hitting the underside of a ceiling gives the plane's negation
@@ -525,7 +525,7 @@ fn a_line_passes_planes_with_open_space_beyond() {
         Vec3::new(0.0, 0.0, -20.0),
     );
     assert!(to_floor.fraction < 1.0);
-    assert!((to_floor.endpos[Axis::Z] - 0.031_25).abs() < 1e-4);
+    assert!((to_floor.endpos.z() - 0.031_25).abs() < 1e-4);
     let in_solid = MapSpec {
         nodes: vec![node(0, [-1, -1])],
         ..spec
@@ -584,7 +584,7 @@ fn a_move_clipped_to_a_box_entity() {
     let hit = clip(Vec3::ZERO, Vec3::new(200.0, 0.0, 0.0));
     assert_eq!(hit.ent, Some(3));
     assert!(
-        (hit.endpos[Axis::X] - 83.968_75).abs() < 1e-3,
+        (hit.endpos.x() - 83.968_75).abs() < 1e-3,
         "{:?}",
         hit.endpos
     );
@@ -1102,7 +1102,7 @@ fn a_move_hits_the_world() {
         None,
     )
     .unwrap();
-    assert!((player.endpos[Axis::Z] - 24.031_25).abs() < 1e-3);
+    assert!((player.endpos.z() - 24.031_25).abs() < 1e-3);
 }
 
 // spec WORLD-7.1: a missile is clipped against monsters with a ±15 box and its bounds grow by
@@ -1286,7 +1286,7 @@ fn the_nearest_hit_wins() {
     let host = host_with(vec![near, far]);
     let trace = moved(&host, ACROSS, MoveKind::Normal, None);
     assert_eq!(trace.ent, Some(1));
-    assert!((trace.endpos[Axis::X] - 83.968_75).abs() < 1e-3);
+    assert!((trace.endpos.x() - 83.968_75).abs() < 1e-3);
     // Starting inside one box and hitting another: startsolid is kept from the first.
     let around = Body {
         origin: Vec3::new(0.0, 0.0, 50.0),
@@ -1453,7 +1453,7 @@ fn crossings_keep_the_whole_line() {
         "{}",
         to_floor.fraction
     );
-    assert!((to_floor.endpos[Axis::Z] - 0.031_25).abs() < 1e-4);
+    assert!((to_floor.endpos.z() - 0.031_25).abs() < 1e-4);
 }
 
 // spec WORLD-3.6: the plane is negated on every axis when it is hit from behind

@@ -14,7 +14,6 @@
 //! client asks for each
 //! frame, and how the server moves the player for it.
 
-use qc_builtins::math::vector_normalize;
 use qc_progs::{Game, H2_PROGS_V112_CRC};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -256,10 +255,10 @@ impl SimCall<'_, '_, '_> {
             Ground::Off
         };
         // DropPunchAngle
-        let (punch, len) = vector_normalize(self.angles(ent, "punchangle"));
+        let (punch, len) = Vec3::from(self.angles(ent, "punchangle")).normalize();
         // PHYS-9.7: `len -= 10*host_frametime`, in double.
         let len = double_to_float(f64::from(len) - f64::from(PUNCH_FADE) * frametime).max(0.0);
-        self.set_angles(ent, "punchangle", punch.map(|c| c * len));
+        self.set_angles(ent, "punchangle", (punch * len).get());
         if self.float(ent, "health") <= 0.0 {
             return Ok(());
         }
@@ -335,7 +334,7 @@ impl SimCall<'_, '_, '_> {
         }
         let movedir = self.vector(ent, "movedir");
         let z = self.vector(ent, "velocity").z();
-        self.set_vector(ent, "velocity", Vec3::new(movedir.x(), movedir.y(), z));
+        self.set_vector(ent, "velocity", movedir.with_z(z));
     }
 
     /// `SV_AirMove` (PHYS-9.2).
@@ -683,11 +682,7 @@ impl SimCall<'_, '_, '_> {
         for z in 0..18_u8 {
             for i in [-1.0, 0.0, 1.0] {
                 for j in [-1.0, 0.0, 1.0] {
-                    self.set_vector(
-                        ent,
-                        "origin",
-                        Vec3::new(org.x() + i, org.y() + j, org.z() + f32::from(z)),
-                    );
+                    self.set_vector(ent, "origin", org + Vec3::new(i, j, f32::from(z)));
                     if !stuck(self)? {
                         return self.link(ent, true);
                     }
@@ -709,11 +704,7 @@ impl SimCall<'_, '_, '_> {
         let velocity = self.vector(ent, "velocity");
         let i = trace.plane.normal.dot(velocity);
         let side = velocity - trace.plane.normal * i;
-        self.set_vector(
-            ent,
-            "velocity",
-            Vec3::new(side.x() * (1.0 + d), side.y() * (1.0 + d), velocity.z()),
-        );
+        self.set_vector(ent, "velocity", (side * (1.0 + d)).with_z(velocity.z()));
     }
 
     /// `SV_TryUnstick` (PHYS-8.6).
@@ -731,7 +722,7 @@ impl SimCall<'_, '_, '_> {
         ];
         for [x, y] in pushes {
             self.push_entity(ent, Vec3::new(x, y, 0.0))?;
-            self.set_vector(ent, "velocity", Vec3::new(oldvel.x(), oldvel.y(), 0.0));
+            self.set_vector(ent, "velocity", oldvel.with_z(0.0));
             let mut steptrace = None;
             let clip = self.fly_move(ent, 0.1, &mut steptrace)?;
             let origin = self.vector(ent, "origin");
@@ -793,7 +784,7 @@ impl SimCall<'_, '_, '_> {
             double_to_float(f64::from(-STEP_HEIGHT) + f64::from(oldvel.z()) * host_frametime),
         );
         self.push_entity(ent, upmove)?;
-        self.set_vector(ent, "velocity", Vec3::new(oldvel.x(), oldvel.y(), 0.0));
+        self.set_vector(ent, "velocity", oldvel.with_z(0.0));
         let mut clip = self.fly_move(ent, frametime, &mut steptrace)?;
         if clip != 0 {
             let origin = self.vector(ent, "origin");

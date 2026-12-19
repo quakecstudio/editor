@@ -27,7 +27,7 @@ use qs_bsp::{
     Texinfo,
 };
 use qs_client::{DynamicLight, LightKind};
-use qs_units::Axis;
+use qs_units::Vec3;
 use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
 use crate::alias::rotate_for_entity;
@@ -35,8 +35,7 @@ use crate::look::Look;
 use crate::replace::{Replacement, TextureFiles};
 use crate::styles::LightStyles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
-use crate::vector;
-use crate::{AXES, CHANNEL_MAX, RGB, RGBA_BYTES};
+use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
 
 /// A face with no texinfo's `vecs`.
 const NO_VECS: [[f32; 4]; 2] = [[0.0; 4]; 2];
@@ -792,9 +791,9 @@ pub struct MapMesh {
     /// What [`MapMesh::lightmap`] is made from, to make it again as the styles change.
     pub lightmaps: Lightmaps,
     /// The world model's bounds.
-    pub mins: [f32; 3],
+    pub mins: Vec3,
     /// The world model's bounds.
-    pub maxs: [f32; 3],
+    pub maxs: Vec3,
     /// Each model's placement when the mesh was built, the world first; a model's vertices
     /// are its own, drawn moved by its placement's matrix (REND-1.9).
     pub models: Vec<Placement>,
@@ -897,7 +896,7 @@ pub struct Placement {
     pub model: usize,
     /// Where it is moved to; its texture coordinates stay its own, so its textures move
     /// with it.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// How it is turned: pitch, yaw and roll in degrees.
     pub angles: [f32; 3],
 }
@@ -906,23 +905,24 @@ impl Placement {
     /// The world: model 0, not moved.
     pub const WORLD: Self = Self {
         model: 0,
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         angles: [0.0; 3],
     };
 
     /// The column-major matrix that moves a model's vertex to where [`Self::position`] puts it.
     #[must_use]
     pub fn matrix(&self) -> [[f32; 4]; 4] {
-        let o = self.position([0.0; 3]);
-        let column = |axis: [f32; 3]| {
-            let p = self.position(axis);
-            [p[0] - o[0], p[1] - o[1], p[2] - o[2], 0.0]
+        let o = self.position(Vec3::ZERO);
+        let column = |axis: Vec3| {
+            let [x, y, z] = (self.position(axis) - o).get();
+            [x, y, z, 0.0]
         };
+        let [ox, oy, oz] = o.get();
         [
-            column([1.0, 0.0, 0.0]),
-            column([0.0, 1.0, 0.0]),
-            column([0.0, 0.0, 1.0]),
-            [o[0], o[1], o[2], 1.0],
+            column(Vec3::new(1.0, 0.0, 0.0)),
+            column(Vec3::new(0.0, 1.0, 0.0)),
+            column(Vec3::new(0.0, 0.0, 1.0)),
+            [ox, oy, oz, 1.0],
         ]
     }
 
@@ -930,7 +930,7 @@ impl Placement {
     /// yaw about z, then moved to the origin, as `R_RotateForEntity` turns it with the pitch
     /// `R_DrawBrushModel` negates twice (REND-1.9).
     #[must_use]
-    pub fn position(&self, corner: [f32; 3]) -> [f32; 3] {
+    pub fn position(&self, corner: Vec3) -> Vec3 {
         // The pitch, negated twice, turns about y as it is.
         rotate_for_entity(self.origin, self.angles, corner)
     }
@@ -958,7 +958,7 @@ pub struct MeshBuilder<'p> {
     animations: Vec<Option<Animation>>,
     surfaces: Vec<Surface>,
     by_texture: Vec<Vec<Polygon>>,
-    bounds: Option<([f32; 3], [f32; 3])>,
+    bounds: Option<(Vec3, Vec3)>,
     models: Vec<Placement>,
     /// Whether the world, the first BSP added, has lit water, `haslitwater` (REND-2.7).
     world_water: Option<LitWater>,
@@ -1052,7 +1052,7 @@ impl<'p> MeshBuilder<'p> {
             }
             // The first model added is the world, drawn before every entity (REND-1.11).
             if self.bounds.is_none() {
-                self.bounds = Some((model.mins, model.maxs));
+                self.bounds = Some((Vec3::from(model.mins), Vec3::from(model.maxs)));
             }
             let index = self.models.len();
             self.models.push(*placement);
@@ -1266,8 +1266,8 @@ impl Polygon {
     fn emit(&self, mesh: &mut MapMesh, (width, height): (f32, f32), water: LitWater) {
         let base = u32_of(mesh.vertices.len());
         for corner in &self.corners {
-            let s = dot(corner, self.texinfo.vecs[0]);
-            let t = dot(corner, self.texinfo.vecs[1]);
+            let s = texture_coordinate(Vec3::from(*corner), self.texinfo.vecs[0]);
+            let t = texture_coordinate(Vec3::from(*corner), self.texinfo.vecs[1]);
             let texture = match self.surface {
                 Surface::Lit => self.shifted([s / self.size[0], t / self.size[1]]),
                 // REND-2.2: the raw dot products, without the offset; REND-1.17: a liquid
@@ -1347,8 +1347,8 @@ fn corners(face: &Face, bsp: &Bsp<'_>) -> Vec<[f32; 3]> {
 }
 
 /// `DotProduct (vec, vecs[n]) + vecs[n][3]` (REND-1.2).
-fn dot(v: &[f32; 3], axis: [f32; 4]) -> f32 {
-    v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2] + axis[3]
+fn texture_coordinate(v: Vec3, [x, y, z, offset]: [f32; 4]) -> f32 {
+    v.dot(Vec3::new(x, y, z)) + offset
 }
 
 /// Where one face's light comes from.
@@ -1449,7 +1449,7 @@ struct PlacedLight {
     size: [usize; 2],
     light: FaceLight,
     /// The face's plane, for the lights' distance (REND-7.2).
-    plane: ([f32; 3], f32),
+    plane: (Vec3, f32),
     /// The texinfo's vectors, for a light's impact in texture coordinates (REND-7.2).
     vecs: [[f32; 4]; 2],
     texturemins: [i16; 2],
@@ -1459,7 +1459,7 @@ struct PlacedLight {
 /// when negative) and the atlas slots of its faces (REND-7.1).
 #[derive(Clone, Debug, PartialEq)]
 struct LightNode {
-    plane: ([f32; 3], f32),
+    plane: (Vec3, f32),
     children: [i32; 2],
     faces: Vec<usize>,
 }
@@ -1551,7 +1551,7 @@ impl Tree {
                 let plane = bsp
                     .planes
                     .get(node.planenum)
-                    .map_or(([0.0; AXES], 0.0), |p| (p.normal, p.dist));
+                    .map_or((Vec3::ZERO, 0.0), |p| (Vec3::from(p.normal), p.dist));
                 let faces = (node.firstface..node.firstface.saturating_add(node.numfaces))
                     .filter_map(|n| slots.get(n).copied().flatten())
                     .collect();
@@ -1584,7 +1584,7 @@ impl Tree {
             return;
         };
         let (normal, dist) = node.plane;
-        let dist = vector::dot(light.origin.get(), normal) - dist;
+        let dist = light.origin.dot(normal) - dist;
         let [front, back] = node.children;
         if dist > light.radius {
             self.mark(light, bit, front, (faces, marks), depth);
@@ -1708,7 +1708,7 @@ impl Lightmaps {
         let plane = bsp
             .planes
             .get(face.planenum)
-            .map_or(([0.0; AXES], 0.0), |p| (p.normal, p.dist));
+            .map_or((Vec3::ZERO, 0.0), |p| (Vec3::from(p.normal), p.dist));
         let vecs = bsp.texinfo.get(face.texinfo).map_or(NO_VECS, |t| t.vecs);
         self.faces.push(PlacedLight {
             at: [column, top],
@@ -1815,18 +1815,14 @@ impl PlacedLight {
     /// clamped to the face's extents in texture space, within the radius of the light.
     fn reaches(&self, light: &DynamicLight) -> bool {
         let (normal, plane_dist) = self.plane;
-        let dist = vector::dot(light.origin.get(), normal) - plane_dist;
-        let impact = [
-            light.origin[Axis::X] - normal[0] * dist,
-            light.origin[Axis::Y] - normal[1] * dist,
-            light.origin[Axis::Z] - normal[2] * dist,
-        ];
+        let dist = light.origin.dot(normal) - plane_dist;
+        let impact = light.origin - normal * dist;
         // "s = l+0.5;if (s < 0) s = 0;else if (s > surf->extents[0]) s = surf->extents[0];
         // s = l - s;": each float assigned to the int `s`, toward zero.
         let off = |vec: [f32; 4], size: usize, min: i16| -> f64 {
             let extent = truncate_i32(f32_of_usize(size.saturating_sub(1)) * TEXEL_UNITS);
             let [x, y, z, offset] = vec;
-            let l = vector::dot(impact, [x, y, z]) + offset - f32::from(min);
+            let l = impact.dot(Vec3::new(x, y, z)) + offset - f32::from(min);
             let nearest = truncate_i32(l + HALF).clamp(0, extent.max(0));
             f64::from(truncate_i32(l - f32_of_i32(nearest)))
         };
@@ -1843,21 +1839,17 @@ impl PlacedLight {
     /// `R_AddDynamicLights` for one light (REND-7.2).
     fn add_dynamic_light(&self, light: &DynamicLight, sums: &mut [[u32; 3]]) {
         let (normal, plane_dist) = self.plane;
-        let dist = vector::dot(light.origin.get(), normal) - plane_dist;
+        let dist = light.origin.dot(normal) - plane_dist;
         let rad = light.radius - dist.abs();
         if rad < light.minlight {
             return;
         }
         let minlight = rad - light.minlight;
-        let impact = [
-            light.origin[Axis::X] - normal[0] * dist,
-            light.origin[Axis::Y] - normal[1] * dist,
-            light.origin[Axis::Z] - normal[2] * dist,
-        ];
+        let impact = light.origin - normal * dist;
         let [[sx, sy, sz, s_offset], [tx, ty, tz, t_offset]] = self.vecs;
         let local = [
-            vector::dot(impact, [sx, sy, sz]) + s_offset - f32::from(self.texturemins[0]),
-            vector::dot(impact, [tx, ty, tz]) + t_offset - f32::from(self.texturemins[1]),
+            impact.dot(Vec3::new(sx, sy, sz)) + s_offset - f32::from(self.texturemins[0]),
+            impact.dot(Vec3::new(tx, ty, tz)) + t_offset - f32::from(self.texturemins[1]),
         ];
         let [smax, tmax] = self.size;
         for t in 0..tmax {

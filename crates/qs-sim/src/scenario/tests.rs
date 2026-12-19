@@ -9,6 +9,7 @@
 )]
 
 use qc_progs::Progs;
+use qs_units::Vec3;
 
 use super::{Edict, Expected, Op, Report, SCN_FRAMETIME, Scenario, SignonSchedule, Step, Target};
 use crate::LoadOptions;
@@ -108,7 +109,7 @@ fn seed_start_and_screenshot_lines() {
     let start = scenario.start.unwrap();
     assert_eq!(
         (start.origin, start.yaw),
-        ([1.0, 2.0, 3.5], super::Degrees::new(90.0))
+        (Vec3::new(1.0, 2.0, 3.5), super::Degrees::new(90.0))
     );
     assert_eq!(scenario.steps, [Step::Screenshot("hall-2_b".to_owned())]);
     for bad in [
@@ -313,7 +314,7 @@ fn a_screenshot_keeps_the_players_eye() {
         .split(' ')
         .map(|n| n.parse().unwrap())
         .collect();
-    assert_eq!(shot.eye, [origin[0], origin[1], origin[2] + 22.0]);
+    assert_eq!(shot.eye, Vec3::new(origin[0], origin[1], origin[2] + 22.0));
 }
 
 // spec SCN-1.2: `frametime <seconds>` is the server frame's length

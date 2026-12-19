@@ -9,7 +9,7 @@
 )]
 
 use qs_bsp::ClipNode;
-use qs_units::{Axis, Vec3};
+use qs_units::Vec3;
 
 use super::{
     BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, PmoveGlobals, Shape,
@@ -158,8 +158,8 @@ fn a_move_lasts_the_commands_milliseconds() {
     assert_eq!(walk(0), STANDING);
     // friction takes 100 * 4 * 0.1 = 40 off and the command adds 40 back: 100 a second
     let moved = walk(100);
-    assert!(close(moved[Axis::X], 10.0), "{moved:?}");
-    assert_eq!(moved[Axis::Z], 24.0);
+    assert!(close(moved.x(), 10.0), "{moved:?}");
+    assert_eq!(moved.z(), 24.0);
 }
 
 // spec QW-10.1: a spectator keeps the angles it had and moves by SpectatorMove alone, through
@@ -184,8 +184,8 @@ fn a_spectator_keeps_its_angles() {
         },
     );
     assert_eq!(angles, [0.0; 3]);
-    assert!(close(origin[Axis::X], 10.0), "{origin:?}");
-    assert_eq!(origin[Axis::Z], -100.0);
+    assert!(close(origin.x(), 10.0), "{origin:?}");
+    assert_eq!(origin.z(), -100.0);
 }
 
 // spec QW-10.2: a trace keeps the physent that stopped it first, a box grown by the player's
@@ -213,7 +213,7 @@ fn a_trace_keeps_the_nearest_physent() {
         trace.fraction
     );
     assert!(
-        close(trace.endpos[Axis::X], 40.0 - 0.03125),
+        close(trace.endpos.x(), 40.0 - 0.03125),
         "{:?}",
         trace.endpos
     );
@@ -361,7 +361,7 @@ fn a_fly_move_slides_along_the_floor() {
     );
     assert_eq!(velocity, Vec3::new(100.0, 0.0, 0.0));
     assert!(
-        close(origin[Axis::X], 10.0) && (origin[Axis::Z] - 24.0).abs() < 0.1,
+        close(origin.x(), 10.0) && (origin.z() - 24.0).abs() < 0.1,
         "{origin:?}"
     );
     assert_eq!(touches, [0]);
@@ -463,7 +463,7 @@ fn a_ground_move_steps_up_a_stair() {
         },
     );
     assert!(
-        close(origin[Axis::X], 32.0) && close(origin[Axis::Z], 34.0 + 0.03125),
+        close(origin.x(), 32.0) && close(origin.z(), 34.0 + 0.03125),
         "{origin:?}"
     );
     assert_eq!(velocity, Vec3::new(320.0, 0.0, 0.0));
@@ -491,7 +491,7 @@ fn a_ground_move_stops_at_a_wall() {
         },
     );
     assert!(
-        (origin[Axis::X] - 24.0).abs() < 0.1 && origin[Axis::Z] == 24.0,
+        (origin.x() - 24.0).abs() < 0.1 && origin.z() == 24.0,
         "{origin:?}"
     );
 }
@@ -572,7 +572,7 @@ fn a_jump_is_once_a_press() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.velocity[Axis::Z], pm.oldbuttons, pm.onground)
+                (pm.velocity.z(), pm.oldbuttons, pm.onground)
             },
         )
     };
@@ -598,7 +598,7 @@ fn the_jump_button_swims_up() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.velocity[Axis::Z], pm.onground)
+                (pm.velocity.z(), pm.onground)
             },
         )
     };
@@ -620,7 +620,7 @@ fn the_jump_button_counts_a_water_jump_down() {
             },
             |pm| {
                 pm.jump_button();
-                (pm.waterjumptime, pm.velocity[Axis::Z])
+                (pm.waterjumptime, pm.velocity.z())
             },
         )
     };
@@ -661,7 +661,7 @@ fn acceleration_reaches_the_wished_speed() {
             },
             |pm| {
                 pm.accelerate(Vec3::new(1.0, 0.0, 0.0), 320.0, 10.0);
-                pm.velocity[Axis::X]
+                pm.velocity.x()
             },
         )
     };
@@ -684,7 +684,7 @@ fn air_acceleration_aims_at_30() {
             },
             |pm| {
                 pm.air_accelerate(Vec3::new(1.0, 0.0, 0.0), wishspeed, 10.0);
-                pm.velocity[Axis::X]
+                pm.velocity.x()
             },
         )
     };
@@ -707,7 +707,7 @@ fn off_the_ground_the_player_falls() {
             },
             |pm| {
                 pm.air_move().unwrap();
-                (pm.origin[Axis::Z], pm.velocity[Axis::Z])
+                (pm.origin.z(), pm.velocity.z())
             },
         )
     };
@@ -755,8 +755,8 @@ fn a_still_swimmer_drifts_down() {
             (pm.origin, pm.velocity)
         },
     );
-    assert!(close(velocity[Axis::Z], -42.0), "{velocity:?}");
-    assert!(close(origin[Axis::Z], 95.8), "{origin:?}");
+    assert!(close(velocity.z(), -42.0), "{velocity:?}");
+    assert!(close(origin.z(), 95.8), "{origin:?}");
 }
 
 // spec QW-10.9: a swim is cut to the top speed, then to seven tenths, and accelerates by
@@ -779,7 +779,7 @@ fn a_swim_is_cut_to_seven_tenths() {
         },
     );
     assert!(
-        close(velocity[Axis::X], 224.0) && velocity[Axis::Z] == 0.0,
+        close(velocity.x(), 224.0) && velocity.z() == 0.0,
         "{velocity:?}"
     );
 }
@@ -824,7 +824,7 @@ fn friction_doubles_at_a_drop_off() {
             },
             |pm| {
                 pm.friction().unwrap();
-                pm.velocity[Axis::X]
+                pm.velocity.x()
             },
         )
     };
@@ -848,7 +848,7 @@ fn water_friction_is_by_the_level() {
             },
             |pm| {
                 pm.friction().unwrap();
-                pm.velocity[Axis::X]
+                pm.velocity.x()
             },
         )
     };
@@ -906,7 +906,7 @@ fn a_spectator_coasts_to_a_stop_in_place() {
         },
     );
     assert_eq!(origin, Vec3::ZERO);
-    assert!(close(velocity[Axis::X], 400.0), "{velocity:?}");
+    assert!(close(velocity.x(), 400.0), "{velocity:?}");
 }
 
 // spec QW-10.12: a spectator flies along its view and the up move, cut to
@@ -931,7 +931,7 @@ fn a_spectator_flies_up_to_its_top_speed() {
     );
     let speed = velocity.get().iter().map(|c| c * c).sum::<f32>().sqrt();
     assert!(
-        close(speed, 500.0) && close(velocity[Axis::X], velocity[Axis::Z]),
+        close(speed, 500.0) && close(velocity.x(), velocity.z()),
         "{velocity:?}"
     );
 }
@@ -959,7 +959,7 @@ fn a_spectator_keeps_the_last_moves_ground_and_water() {
     pm.cmd.msec = 13;
     pm.cmd.moves = [200, 0, 0];
     pm.player_move().unwrap();
-    assert!(pm.velocity[Axis::X] > 0.0, "the spectator moved");
+    assert!(pm.velocity.x() > 0.0, "the spectator moved");
     let after = left.after(&pm);
     assert_eq!(
         (after.onground, after.waterlevel, after.watertype),

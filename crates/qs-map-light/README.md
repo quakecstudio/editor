@@ -4,7 +4,9 @@ The light compiler: each face's lightmaps from the map's lights, written into th
 lighting lump with each face's styles and offset, and coloured light in a `.lit` file beside
 the BSP.
 
-- **Layer:** L4 bridges (`layers.toml`).
+- **Layer:** L4 bridges (`layers.toml`). Points, directions and colours are `qs_units::Vec3`,
+  as ericw-tools' `qvec3f` holds both. id's `light` `VectorNormalize`, which works in double
+  precision, and ericw-tools' `qv::normalize`, which divides, stay as functions of their own.
 - **Spec:** [`docs/spec/light.md`](../../docs/spec/light.md), LIGHT-1 to LIGHT-20, and
   [`docs/spec/bsp.md`](../../docs/spec/bsp.md), BSP-18 for the `.lit` file.
 - **Dialects** (LIGHT-1.11), `qs-map-bsp`'s two:

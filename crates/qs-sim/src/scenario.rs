@@ -9,6 +9,7 @@
 use std::fmt;
 
 use qc_progs::{Game, Progs};
+use qs_units::Vec3;
 use serde::Serialize;
 
 pub use qs_units::{Degrees, Seconds};
@@ -111,7 +112,7 @@ impl SignonSchedule {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Start {
     /// Where the player stands.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// Which way it faces.
     pub yaw: Degrees,
 }
@@ -348,7 +349,7 @@ impl Scenario {
                         return Err(error("start is x y z yaw"));
                     };
                     scenario.start = Some(Start {
-                        origin: [x, y, z],
+                        origin: Vec3::new(x, y, z),
                         yaw: Degrees::new(yaw),
                     });
                 }
@@ -913,9 +914,9 @@ pub struct Shot {
     /// The frame it was asked for after.
     pub frame: usize,
     /// The player's origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The player's origin plus its `view_ofs`.
-    pub eye: [f32; 3],
+    pub eye: Vec3,
     /// The player's `v_angle`.
     pub angles: [f32; 3],
 }
@@ -1073,13 +1074,12 @@ impl Shot {
                 })
                 .unwrap_or_default()
         };
-        let [x, y, z] = vector("origin");
-        let [dx, dy, dz] = vector("view_ofs");
+        let origin = Vec3::from(vector("origin"));
         Self {
             name: name.to_owned(),
             frame,
-            origin: [x, y, z],
-            eye: [x + dx, y + dy, z + dz],
+            origin,
+            eye: origin + Vec3::from(vector("view_ofs")),
             angles: vector("v_angle"),
         }
     }

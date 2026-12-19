@@ -20,6 +20,7 @@ use qs_sound::{
     NullOutput, OggStream, Output, RRE_MUSIC_DIR, Random, Read, Repeat, SND_CD_RATE, SfxId,
     SoundTable, Start, track_files,
 };
+use qs_units::Vec3;
 
 /// A 16-bit sample's scale to a float from -1 to 1.
 const SAMPLE_SCALE: f32 = 32768.0;
@@ -483,7 +484,7 @@ impl Audio {
                     entity,
                     channel,
                     origin,
-                } => self.mixer.update_sound_pos(*entity, *channel, origin.get()),
+                } => self.mixer.update_sound_pos(*entity, *channel, *origin),
                 // H2-26.10: "`if (q_strcasecmp(bgmtype.string,"midi") != 0) BGM_Stop();`".
                 Event::Music(name) => match self.bgmtype {
                     BgmType::Midi => self.play_music(name),
@@ -510,7 +511,7 @@ impl Audio {
                         self.mixer.static_sound(
                             &mut self.table,
                             id,
-                            origin.get(),
+                            *origin,
                             int_to_f32(*volume),
                             int_to_f32(*attenuation),
                         );
@@ -523,18 +524,12 @@ impl Audio {
 
     /// `S_Update` for a host frame of `frametime` seconds, the listener at `origin` looking
     /// along `angles` in the map `bsp` (SND-4.3, SND-4.4, SND-5.6).
-    pub(crate) fn update(
-        &mut self,
-        bsp: &Bsp<'_>,
-        origin: [f32; 3],
-        angles: [f32; 3],
-        frametime: f64,
-    ) {
+    pub(crate) fn update(&mut self, bsp: &Bsp<'_>, origin: Vec3, angles: [f32; 3], frametime: f64) {
         let listener = Listener::looking(origin, angles);
         // `S_UpdateAmbientSounds`: `Mod_PointInLeaf (listener_origin, cl.worldmodel)`
         // (BSP-21.1).
         let leaf = bsp
-            .point_in_leaf(origin)
+            .point_in_leaf(origin.get())
             .and_then(|leaf| bsp.leafs.get(leaf))
             .map_or(ListenerLeaf::Outside, |leaf| {
                 ListenerLeaf::In(leaf.ambient_level)
@@ -784,7 +779,7 @@ impl Audio {
                 entnum: start.entity,
                 entchannel: start.channel,
                 sfx,
-                origin: start.origin.get(),
+                origin: start.origin,
                 fvol: start.volume,
                 attenuation: start.attenuation,
             },

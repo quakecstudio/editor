@@ -12,6 +12,7 @@
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map_bsp::Compiler;
+use qs_units::{Axis, Vec3};
 use qs_wad::write::WadBuilder;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -20,7 +21,9 @@ use crate::flow::{Flow, Leaves};
 use crate::lump::{compress, written};
 use crate::portals::PortalFile;
 use crate::winding::{Flip, Plane, Winding};
-use crate::{Level, Mode, Tool, VIS_MAX_MAP_VISIBILITY, Vis, VisError, portal_windings};
+use crate::{
+    Level, Mode, PortalOutline, Tool, VIS_MAX_MAP_VISIBILITY, Vis, VisError, portal_windings,
+};
 
 /// The side of one cell of the snake, in map units.
 const CELL: i32 = 128;
@@ -45,8 +48,8 @@ const OPEN: [[i32; 2]; 13] = [
     [2, 6],
 ];
 /// A point in the first row and one in the last, where the water is.
-const START: [f32; 3] = [64.0, 64.0, 48.0];
-const END: [f32; 3] = [64.0, 832.0, 48.0];
+const START: Vec3 = Vec3::new(64.0, 64.0, 48.0);
+const END: Vec3 = Vec3::new(64.0, 832.0, 48.0);
 
 /// A brush, a box from `min` to `max`, faced with `texture`.
 fn cuboid(min: [i32; 3], max: [i32; 3], texture: &str) -> String {
@@ -128,14 +131,12 @@ fn snake_in(floor: &str, dialect: qs_map_bsp::Dialect) -> (Vec<u8>, String) {
 }
 
 /// The vis leaf `point` is in, walking the BSP's nodes; none for the solid leaf.
-fn leaf_of(bsp: &Bsp<'_>, point: [f32; 3]) -> Option<usize> {
+fn leaf_of(bsp: &Bsp<'_>, point: Vec3) -> Option<usize> {
     let mut node = 0_i32;
     while node >= 0 {
         let n = &bsp.nodes[usize::try_from(node).unwrap()];
         let plane = &bsp.planes[n.planenum];
-        let d =
-            point[0] * plane.normal[0] + point[1] * plane.normal[1] + point[2] * plane.normal[2]
-                - plane.dist;
+        let d = point.dot(Vec3::from(plane.normal)) - plane.dist;
         node = n.children[usize::from(d < 0.0)];
     }
     let leaf = usize::try_from(-1 - node).unwrap();
@@ -143,25 +144,31 @@ fn leaf_of(bsp: &Bsp<'_>, point: [f32; 3]) -> Option<usize> {
 }
 
 /// Whether the segment from `a` to `b` passes through no solid box.
-fn clear(a: [f32; 3], b: [f32; 3]) -> bool {
+fn clear(a: Vec3, b: Vec3) -> bool {
     const STEPS: u16 = 256;
     let boxes = solids();
     (0..=STEPS).all(|i| {
         let t = f32::from(i) / f32::from(STEPS);
-        let p = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
-        !boxes
-            .iter()
-            .any(|(min, max)| (0..3).all(|k| (min[k] as f32) < p[k] && p[k] < (max[k] as f32)))
+        let p = a + (b - a) * t;
+        !boxes.iter().any(|(min, max)| {
+            Axis::ALL
+                .into_iter()
+                .all(|k| (min[k.index()] as f32) < p[k] && p[k] < (max[k.index()] as f32))
+        })
     })
 }
 
 /// Points in the snake's open cells, on a grid.
-fn samples() -> Vec<[f32; 3]> {
+fn samples() -> Vec<Vec3> {
     let mut out = Vec::new();
     for &[x, y] in &OPEN {
         for i in [24, 64, 104] {
             for j in [24, 64, 104] {
-                out.push([(x * CELL + i) as f32, (y * CELL + j) as f32, 48.0]);
+                out.push(Vec3::new(
+                    (x * CELL + i) as f32,
+                    (y * CELL + j) as f32,
+                    48.0,
+                ));
             }
         }
     }
@@ -284,34 +291,37 @@ fn rows_compress_as_vis_does() {
 }
 
 /// A portal file of `leafs` leaves and these portals, each its points and two leaves.
-fn prt(leafs: usize, portals: &[(&[[f32; 3]], i64, i64)]) -> String {
+fn prt(leafs: usize, portals: &[(&[Vec3], i64, i64)]) -> String {
     let mut text = format!("PRT1\n{leafs}\n{}\n", portals.len());
     for (points, a, b) in portals {
         _ = write!(text, "{} {a} {b} ", points.len());
         for p in *points {
-            _ = write!(text, "({} {} {} ) ", p[0], p[1], p[2]);
+            _ = write!(text, "({} {} {} ) ", p.x(), p.y(), p.z());
         }
         text.push('\n');
     }
     text
 }
 
-const SQUARE: [[f32; 3]; 4] = [
-    [0.0, 0.0, 0.0],
-    [0.0, 64.0, 0.0],
-    [0.0, 64.0, 64.0],
-    [0.0, 0.0, 64.0],
+const SQUARE: [Vec3; 4] = [
+    Vec3::new(0.0, 0.0, 0.0),
+    Vec3::new(0.0, 64.0, 0.0),
+    Vec3::new(0.0, 64.0, 64.0),
+    Vec3::new(0.0, 0.0, 64.0),
 ];
 
 // spec VIS-2.2: each portal of the file is drawn once, its points in order, though vis reads it
 // as two one-way portals; a file vis refuses is refused
 #[test]
 fn portal_windings_are_each_portal_once() {
-    let moved = SQUARE.map(|[x, y, z]| [x + 64.0, y, z]);
+    let moved = SQUARE.map(|p| p + Vec3::new(64.0, 0.0, 0.0));
     let text = prt(3, &[(&SQUARE, 0, 1), (&moved, 1, 2)]);
     assert_eq!(
         portal_windings(&text),
-        Ok(vec![SQUARE.to_vec(), moved.to_vec()])
+        Ok(vec![
+            PortalOutline(SQUARE.to_vec()),
+            PortalOutline(moved.to_vec())
+        ])
     );
     assert_eq!(portal_windings(&prt(1, &[])), Ok(Vec::new()));
     assert_eq!(
@@ -339,22 +349,22 @@ fn bad_portal_files_stop_the_run() {
         read(&prt(2, &[(&SQUARE, -1, 1)])),
         Err(VisError::Portal { number: 0 })
     );
-    let most = [[0.0_f32; 3]; 64];
+    let most = [Vec3::ZERO; 64];
     assert_eq!(read(&prt(2, &[(&most, 0, 1)])), Ok(()));
-    let many = [[0.0_f32; 3]; 65];
+    let many = [Vec3::ZERO; 65];
     assert_eq!(
         read(&prt(2, &[(&many, 0, 1)])),
         Err(VisError::TooManyPoints { number: 0 })
     );
     let bad_point = "PRT1\n2\n1\n4 0 1 (0 0 0 ) (0 64 0 ) (0 64 64 ) 0 0 64 )\n";
     assert_eq!(read(bad_point), Err(VisError::Portal { number: 0 }));
-    let crowded: Vec<(&[[f32; 3]], i64, i64)> = (0..129).map(|_| (&SQUARE[..], 0, 1)).collect();
+    let crowded: Vec<(&[Vec3], i64, i64)> = (0..129).map(|_| (&SQUARE[..], 0, 1)).collect();
     assert_eq!(read(&prt(2, &crowded)), Err(VisError::TooManyLeafPortals));
 }
 
 /// A `PRT2` file: `real` vis leaves, the portals between `clusters` clusters, and each cluster's
 /// leaves.
-fn prt2(real: usize, clusters: &[&[usize]], portals: &[(&[[f32; 3]], i64, i64)]) -> String {
+fn prt2(real: usize, clusters: &[&[usize]], portals: &[(&[Vec3], i64, i64)]) -> String {
     let leaves = prt(clusters.len(), portals);
     let mut text = format!("PRT2\n{real}\n{}", leaves.strip_prefix("PRT1\n").unwrap());
     for leaves in clusters {
@@ -375,7 +385,7 @@ fn a_prt2_file_maps_leaves_to_clusters() {
     assert_eq!(file.leafs, 2);
     assert_eq!(file.clusters, [1, 0, 0, 1]);
     assert_eq!(file.leaf_portals, [vec![0], vec![1]]);
-    let crowded: Vec<(&[[f32; 3]], i64, i64)> = (0..129).map(|_| (&SQUARE[..], 0, 1)).collect();
+    let crowded: Vec<(&[Vec3], i64, i64)> = (0..129).map(|_| (&SQUARE[..], 0, 1)).collect();
     assert!(PortalFile::read(&prt2(2, &[&[0], &[1]], &crowded)).is_ok());
 }
 
@@ -412,7 +422,7 @@ fn a_bad_cluster_map_stops_the_run() {
 // whose portals see it is only warned of
 #[test]
 fn leaves_see_what_their_cluster_sees() {
-    let moved = SQUARE.map(|[x, y, z]| [x + 64.0, y, z]);
+    let moved = SQUARE.map(|p| p + Vec3::new(64.0, 0.0, 0.0));
     // Clusters 0, 1 and 2 in a row; leaves 0 and 3 in cluster 0, 1 in 1, 2 in 2.
     let text = prt2(
         4,
@@ -445,8 +455,8 @@ fn a_portal_is_two_one_way_portals() {
     assert_eq!((forward.leaf, backward.leaf), (1, 0));
     assert_eq!(file.leaf_portals, [vec![0], vec![1]]);
     // cross(p0 - p1, p2 - p1) for the square in the x = 0 plane points along -x.
-    assert_eq!(backward.plane.normal, [-1.0, 0.0, 0.0]);
-    assert_eq!(forward.plane.normal, [1.0, 0.0, 0.0]);
+    assert_eq!(backward.plane.normal, Vec3::new(-1.0, 0.0, 0.0));
+    assert_eq!(forward.plane.normal, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(forward.plane.dist, 0.0);
 }
 
@@ -466,26 +476,26 @@ fn a_leaf_seeing_itself_through_its_portals_stops_the_run() {
 fn windings_clip_to_the_front() {
     let square = Winding::new(SQUARE.to_vec());
     let across = Plane {
-        normal: [0.0, 1.0, 0.0],
+        normal: Vec3::new(0.0, 1.0, 0.0),
         dist: 32.0,
     };
     let half = square.clipped(across).unwrap();
     assert_eq!(
         half.points(),
         [
-            [0.0, 32.0, 0.0],
-            [0.0, 64.0, 0.0],
-            [0.0, 64.0, 64.0],
-            [0.0, 32.0, 64.0]
+            Vec3::new(0.0, 32.0, 0.0),
+            Vec3::new(0.0, 64.0, 0.0),
+            Vec3::new(0.0, 64.0, 64.0),
+            Vec3::new(0.0, 32.0, 64.0)
         ]
     );
     let behind = Plane {
-        normal: [0.0, 1.0, 0.0],
+        normal: Vec3::new(0.0, 1.0, 0.0),
         dist: 100.0,
     };
     assert_eq!(square.clipped(behind), None);
     let on = Plane {
-        normal: [1.0, 0.0, 0.0],
+        normal: Vec3::new(1.0, 0.0, 0.0),
         dist: 0.0,
     };
     assert_eq!(
@@ -494,7 +504,7 @@ fn windings_clip_to_the_front() {
         "a winding on the plane is clipped away"
     );
     let all = Plane {
-        normal: [0.0, 1.0, 0.0],
+        normal: Vec3::new(0.0, 1.0, 0.0),
         dist: -10.0,
     };
     assert_eq!(square.clipped(all), Some(square));
@@ -504,7 +514,7 @@ fn windings_clip_to_the_front() {
 // through facing portals reaches; the flow goes fewest first, the earlier of equal ones
 #[test]
 fn might_see_floods_through_facing_portals() {
-    let at = |x: f32| -> Vec<[f32; 3]> { SQUARE.iter().map(|p| [x, p[1], p[2]]).collect() };
+    let at = |x: f32| -> Vec<Vec3> { SQUARE.iter().map(|p| Vec3::new(x, p.y(), p.z())).collect() };
     let (a, b) = (at(0.0), at(64.0));
     let text = prt(3, &[(&a, 0, 1), (&b, 1, 2)]);
     let file = PortalFile::read(&text).unwrap();
@@ -662,12 +672,12 @@ fn errors_read_as_vis_writes_them() {
 
 /// A winding of these points in the z = 0 plane.
 fn flat(points: &[[f32; 2]]) -> Winding {
-    Winding::new(points.iter().map(|&[x, y]| [x, y, 0.0]).collect())
+    Winding::new(points.iter().map(|&[x, y]| Vec3::new(x, y, 0.0)).collect())
 }
 
 /// The plane x = 0, facing +x.
 const X0: Plane = Plane {
-    normal: [1.0, 0.0, 0.0],
+    normal: Vec3::new(1.0, 0.0, 0.0),
     dist: 0.0,
 };
 
@@ -693,7 +703,7 @@ fn clip_epsilon_is_a_double() {
     assert_eq!(near.clipped(X0), Some(near));
     let wide = flat(&[[0.0, 0.0], [64.0, 0.0], [64.0, 64.0], [0.0, 64.0]]);
     let below_32 = Plane {
-        normal: [-1.0, 0.0, 0.0],
+        normal: Vec3::new(-1.0, 0.0, 0.0),
         dist: -32.0,
     };
     assert_eq!(
@@ -704,15 +714,15 @@ fn clip_epsilon_is_a_double() {
 
 /// A straight tube of `cells` leaves along x, each joined to the next by a 64-unit square.
 fn tube(cells: usize) -> String {
-    let squares: Vec<Vec<[f32; 3]>> = (1..cells)
+    let squares: Vec<Vec<Vec3>> = (1..cells)
         .map(|i| {
             SQUARE
                 .iter()
-                .map(|p| [64.0 * i as f32, p[1], p[2]])
+                .map(|p| Vec3::new(64.0 * i as f32, p.y(), p.z()))
                 .collect()
         })
         .collect();
-    let portals: Vec<(&[[f32; 3]], i64, i64)> = squares
+    let portals: Vec<(&[Vec3], i64, i64)> = squares
         .iter()
         .enumerate()
         .map(|(i, s)| {
@@ -844,11 +854,11 @@ fn the_file_is_laid_out_as_write_bsp_file() {
 #[test]
 fn normals_compare_within_equal_epsilon() {
     let plane = |normal| Plane { normal, dist: 0.0 };
-    let tilted = plane([0.6, 0.8, 0.0]);
+    let tilted = plane(Vec3::new(0.6, 0.8, 0.0));
     assert!(tilted.same_normal(tilted));
-    assert!(tilted.same_normal(plane([0.6005, 0.8, 0.0])));
-    assert!(!tilted.same_normal(plane([0.602, 0.8, 0.0])));
-    assert!(!plane([1.0, 0.0, 0.0]).same_normal(plane([0.0, 1.0, 0.0])));
+    assert!(tilted.same_normal(plane(Vec3::new(0.6005, 0.8, 0.0))));
+    assert!(!tilted.same_normal(plane(Vec3::new(0.602, 0.8, 0.0))));
+    assert!(!plane(Vec3::new(1.0, 0.0, 0.0)).same_normal(plane(Vec3::new(0.0, 1.0, 0.0))));
 }
 
 // spec VIS-4.3: a split on a plane facing -x is put at minus its distance exactly, where the
@@ -857,11 +867,11 @@ fn normals_compare_within_equal_epsilon() {
 fn a_split_on_a_negative_axial_plane_is_exact() {
     let edge = flat(&[[0.1, 0.0], [10.0, 0.0], [10.0, 64.0], [0.1, 64.0]]);
     let below = Plane {
-        normal: [-1.0, 0.0, 0.0],
+        normal: Vec3::new(-1.0, 0.0, 0.0),
         dist: -3.3,
     };
     let kept = edge.clipped(below).unwrap();
-    let xs: Vec<f32> = kept.points().iter().map(|p| p[0]).collect();
+    let xs: Vec<f32> = kept.points().iter().map(|p| p.x()).collect();
     assert_eq!(xs, [0.1, 3.3, 3.3, 0.1]);
 }
 
@@ -949,22 +959,26 @@ fn a_prt2_flow_is_the_same_on_any_number_of_threads() {
 /// as a `PRT1` file.
 fn hall(side: usize) -> String {
     let at = |i: usize| 64.0 * i as f32;
-    let mut squares: Vec<(Vec<[f32; 3]>, usize, usize)> = Vec::new();
+    let mut squares: Vec<(Vec<Vec3>, usize, usize)> = Vec::new();
     for j in 0..side {
         for i in 0..side {
             let leaf = j * side + i;
             if i + 1 < side {
-                let points = SQUARE.iter().map(|p| [at(i + 1), at(j) + p[1], p[2]]);
+                let points = SQUARE
+                    .iter()
+                    .map(|p| Vec3::new(at(i + 1), at(j) + p.y(), p.z()));
                 squares.push((points.collect(), leaf, leaf + 1));
             }
             if j + 1 < side {
                 // The same square turned a quarter round z, to face along y.
-                let points = SQUARE.iter().map(|p| [at(i + 1) - p[1], at(j + 1), p[2]]);
+                let points = SQUARE
+                    .iter()
+                    .map(|p| Vec3::new(at(i + 1) - p.y(), at(j + 1), p.z()));
                 squares.push((points.collect(), leaf, leaf + side));
             }
         }
     }
-    let portals: Vec<(&[[f32; 3]], i64, i64)> = squares
+    let portals: Vec<(&[Vec3], i64, i64)> = squares
         .iter()
         .map(|(points, a, b)| {
             (
@@ -1032,11 +1046,11 @@ fn ericw_separating_planes_are_one_an_edge() {
     let pass = Winding::new(
         SQUARE
             .iter()
-            .map(|p| [64.0, p[1] + 16.0, p[2] + 16.0])
+            .map(|p| Vec3::new(64.0, p.y() + 16.0, p.z() + 16.0))
             .collect(),
     );
     let toward = Plane {
-        normal: [1.0, 0.0, 0.0],
+        normal: Vec3::new(1.0, 0.0, 0.0),
         dist: 0.0,
     };
     let planes_of = |source: &Winding| {
@@ -1049,9 +1063,7 @@ fn ericw_separating_planes_are_one_an_edge() {
     };
     let planes = planes_of(&source);
     assert_eq!(planes.len(), 4);
-    let side = |plane: &Plane, p: &[f32; 3]| {
-        p[0] * plane.normal[0] + p[1] * plane.normal[1] + p[2] * plane.normal[2] - plane.dist
-    };
+    let side = |plane: &Plane, p: &Vec3| p.dot(plane.normal) - plane.dist;
     for plane in &planes {
         assert!(
             source.points().iter().all(|p| side(plane, p) < 0.2),

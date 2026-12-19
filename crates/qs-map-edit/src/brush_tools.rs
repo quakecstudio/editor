@@ -10,7 +10,8 @@
 
 use qs_commands::params::ValueSource;
 use qs_commands::{Command, Outcome, Precondition};
-use qs_map::{Affine, Brush, BrushError, BrushFace, WorldAxis};
+use qs_map::{Affine, Brush, BrushError, BrushFace};
+use qs_units::Axis;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -110,36 +111,12 @@ pub struct TurnParams {
     pub lock: Lock,
 }
 
-/// An axis of the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Axis {
-    /// x.
-    X,
-    /// y.
-    Y,
-    /// z.
-    Z,
-}
-
-impl Axis {
-    /// The scale factors that mirror along this axis.
-    const fn mirror(self) -> [f64; 3] {
-        match self {
-            Self::X => [-1.0, 1.0, 1.0],
-            Self::Y => [1.0, -1.0, 1.0],
-            Self::Z => [1.0, 1.0, -1.0],
-        }
-    }
-}
-
-impl From<Axis> for WorldAxis {
-    fn from(axis: Axis) -> Self {
-        match axis {
-            Axis::X => Self::X,
-            Axis::Y => Self::Y,
-            Axis::Z => Self::Z,
-        }
+/// The scale factors that mirror along `axis`.
+const fn mirror(axis: Axis) -> [f64; 3] {
+    match axis {
+        Axis::X => [-1.0, 1.0, 1.0],
+        Axis::Y => [1.0, -1.0, 1.0],
+        Axis::Z => [1.0, 1.0, -1.0],
     }
 }
 
@@ -557,7 +534,7 @@ impl<C: HasMap + 'static> Command<C> for BrushShear {
                 Some(about) => about,
                 None => document.middle(params.entity, &params.brushes)?,
             };
-            let map = Affine::shear(about, params.along.into(), params.by.into(), params.factor)
+            let map = Affine::shear(about, params.along, params.by, params.factor)
                 .ok_or(BrushError::Degenerate)?;
             document.transform(params.entity, &params.brushes, &map, params.lock)
         })
@@ -945,7 +922,7 @@ impl<C: HasMap + 'static> Command<C> for Flip {
     ) -> Result<Outcome<MapEdited, C>, MapEditError> {
         let ((), step) = edit_map(context, |document| {
             let about = document.selection_middle(&params.selection)?;
-            let map = Affine::scale(about, params.axis.mirror());
+            let map = Affine::scale(about, mirror(params.axis));
             document.arrange(
                 &params.selection,
                 &map,

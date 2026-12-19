@@ -6,7 +6,8 @@ Sans, JetBrains Mono and Lucide's icons (ADR-0010), and the macOS menu bar throu
 
 - **Layer:** apps. It depends on `qs-layout`, `qs-workbench` and `qs-commands` (L5),
   `qs-editor-view` and `qs-render` (L7), `qs-log`, `qs-paths`, and for the map editor
-  `qs-map`, `qs-bsp`, `qs-mdl` and `qs-vfs` (L0), `eframe`, `skrifa` for the system font
+  `qs-map`, `qs-bsp`, `qs-mdl`, `qs-vfs` and `qs-units` (L0, the `Vec3` and `Axis` its views
+  and tools work in), `eframe`, `skrifa` for the system font
   fallback, and on macOS `muda`.
 - **Spec sections:** none; it implements plan requirements, not engine behaviour.
 - **Requirements:** UI-2, UI-14, UI-15 and CONV-16.

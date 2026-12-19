@@ -27,6 +27,7 @@ use qs_render::{
     Batch, Camera, Degrees, Image, Look, MeshBuilder, ModelIndex, Offscreen, Palette, Placement,
     Surface, TextureIndex, Vertex,
 };
+use qs_units::Vec3;
 
 use super::DEPTH_FORMAT;
 use crate::App;
@@ -115,8 +116,8 @@ fn checker_floor() -> qs_render::MapMesh {
     mesh.skies = vec![None];
     mesh.animations = vec![None];
     mesh.models = vec![Placement::WORLD];
-    mesh.mins = [-128.0, -128.0, 0.0];
-    mesh.maxs = [128.0, 128.0, 0.0];
+    mesh.mins = Vec3::new(-128.0, -128.0, 0.0);
+    mesh.maxs = Vec3::new(128.0, 128.0, 0.0);
     mesh
 }
 
@@ -151,7 +152,7 @@ fn the_map_view_draws_in_the_window() {
         );
     let mut app = App::checked_on_the_frame(&harness.ctx, None).unwrap();
     let mesh = checker_floor();
-    let mut camera = Camera::new([-300.0, 0.0, 200.0], Degrees::new(0.0));
+    let mut camera = Camera::new(Vec3::new(-300.0, 0.0, 200.0), Degrees::new(0.0));
     camera.turn(Degrees::new(0.0), Degrees::new(30.0));
     assert!(
         !app.shell_mut().show_map(&mesh, camera),
@@ -175,7 +176,7 @@ fn the_map_view_draws_in_the_window() {
         .shell()
         .map_view()
         .unwrap();
-    assert_eq!(shown.camera().origin, [-300.0, 0.0, 200.0]);
+    assert_eq!(shown.camera().origin, Vec3::new(-300.0, 0.0, 200.0));
 }
 
 /// One headless frame of `view` in an 800 by 600 window with `events`, at `time` seconds.
@@ -200,7 +201,7 @@ fn frame(view: &mut super::MapView, ctx: &egui::Context, time: f64, events: Vec<
 #[test]
 fn dragging_turns_and_the_wheel_moves_the_view() {
     let ctx = egui::Context::default();
-    let mut view = super::MapView::new(Camera::new([0.0; 3], Degrees::new(90.0)));
+    let mut view = super::MapView::new(Camera::new(Vec3::ZERO, Degrees::new(90.0)));
     let at = egui::pos2(400.0, 300.0);
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
@@ -257,15 +258,12 @@ fn dragging_turns_and_the_wheel_moves_the_view() {
         frame(&mut view, &ctx, 1.4 + f64::from(t) * 0.1, Vec::new());
     }
     let after = view.camera().origin;
-    let travelled = (0..3)
-        .map(|i| (after[i] - before[i]).powi(2))
-        .sum::<f32>()
-        .sqrt();
+    let travelled = (after - before).length();
     assert!(
         (travelled - 20.0).abs() < 0.5,
         "10 points of wheel, 2 units each: {travelled}"
     );
-    assert!(after[1] != before[1], "forward, along the turned yaw");
+    assert!(after.y() != before.y(), "forward, along the turned yaw");
     assert_eq!(
         view.view(1.0, 3.5).time,
         2.5,

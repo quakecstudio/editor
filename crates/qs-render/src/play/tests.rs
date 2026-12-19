@@ -585,10 +585,10 @@ fn the_id_look_draws_two_views() {
     let mut play = play();
     let callback = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert_eq!(callback.view.rows, Rows::Even);
-    assert_eq!(callback.view.eye, [0.0, 0.0, 10.0]);
+    assert_eq!(callback.view.eye, Vec3::new(0.0, 0.0, 10.0));
     let second = callback.second.as_ref().unwrap();
     assert_eq!(second.view.rows, Rows::Odd);
-    assert_eq!(second.view.eye, [4.0, 0.0, 10.0]);
+    assert_eq!(second.view.eye, Vec3::new(4.0, 0.0, 10.0));
     assert_ne!(second.view.clip_from_world, callback.view.clip_from_world);
     assert_eq!(second.particles.len(), 3);
     let corners = |particles: &[ParticleVertex]| -> Vec<[f32; 3]> {
@@ -604,7 +604,7 @@ fn the_id_look_draws_two_views() {
     let one = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(one.second.is_none());
     assert_eq!(one.view.rows, Rows::All);
-    assert_eq!(one.view.eye, [2.0, 0.0, 10.0]);
+    assert_eq!(one.view.eye, Vec3::new(2.0, 0.0, 10.0));
 }
 
 // spec REND-10.1: no fog without the key; `fog` read as density then red, green, blue, a
@@ -1259,7 +1259,7 @@ fn a_brush_entity_is_placed_behind_by_default() {
     let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
     let lift = Placement {
         model: 0,
-        origin: [0.0, 0.0, 5.0],
+        origin: Vec3::new(0.0, 0.0, 5.0),
         angles: [0.0; 3],
     };
     builder.add(&world, &[Placement::WORLD, lift]).unwrap();
@@ -1657,7 +1657,7 @@ fn a_frame_is_drawn_in_its_view_rectangle() {
     assert_ne!(callback.view.clip_from_world, full.view.clip_from_world);
     let refdef = Scene::default().view;
     let window = Camera::clip_from_view(
-        refdef.origin.get(),
+        refdef.origin,
         refdef.angles,
         Look::GlQuake.fov_x(refdef.fov_x, 4.0 / 3.0, FovAdapt::Adapted),
         4.0 / 3.0,

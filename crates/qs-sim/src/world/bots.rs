@@ -128,17 +128,17 @@ pub struct Body {
     /// Its `classname`, empty when it has none.
     pub classname: Vec<u8>,
     /// `origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `velocity`.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// `nextthink`, 0 when none is due.
     pub nextthink: f32,
     /// `absmin` and `absmax`: its box in the world.
-    pub absmin: [f32; 3],
+    pub absmin: Vec3,
     /// `absmax`.
-    pub absmax: [f32; 3],
+    pub absmax: Vec3,
     /// `view_ofs`: its eye above its origin.
-    pub view_ofs: [f32; 3],
+    pub view_ofs: Vec3,
     /// `v_angle`: where a client looks.
     pub v_angle: [f32; 3],
     /// `health`.
@@ -189,7 +189,7 @@ impl Body {
         };
         stands
             && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
-            && self.velocity.iter().all(|&speed| speed == 0.0)
+            && self.velocity.is_zero()
     }
 
     /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
@@ -202,8 +202,8 @@ impl Body {
     /// could not step over it (BOT-2.15). A brush model is met as `collision` has its shape, which
     /// may leave room inside its box.
     #[must_use]
-    pub fn blocks_at(&self, collision: &Collision, feet: [f32; 3], clear: f32) -> bool {
-        if !self.meets(feet, clear) || self.top() - feet[2] <= STEP_HEIGHT {
+    pub fn blocks_at(&self, collision: &Collision, feet: Vec3, clear: f32) -> bool {
+        if !self.meets(feet, clear) || self.top() - feet.z() <= STEP_HEIGHT {
             return false;
         }
         let model = match Solid::from_float(self.solid) {
@@ -211,13 +211,12 @@ impl Body {
             Solid::Not | Solid::Trigger | Solid::BBox | Solid::SlideBox | Solid::Other(_) => None,
         };
         let Some(model) = model else { return true };
-        let [x, y, z] = feet;
         let sides = [-clear, 0.0, clear];
-        sides.iter().any(|dx| {
-            sides.iter().any(|dy| {
-                [0.0, STEP_HEIGHT].iter().all(|up| {
-                    let at = Vec3::new(x + dx, y + dy, z + up);
-                    collision.holds_player(model, Vec3::from(self.origin), at)
+        sides.iter().any(|&dx| {
+            sides.iter().any(|&dy| {
+                [0.0, STEP_HEIGHT].iter().all(|&up| {
+                    let at = feet + Vec3::new(dx, dy, up);
+                    collision.holds_player(model, self.origin, at)
                 })
             })
         })
@@ -225,26 +224,26 @@ impl Body {
 
     /// Whether the box of a player with its feet at `feet`, `clear` wider on each side, meets its own.
     #[must_use]
-    pub fn meets(&self, feet: [f32; 3], clear: f32) -> bool {
-        let [_, _, floor] = feet;
+    pub fn meets(&self, feet: Vec3, clear: f32) -> bool {
+        let floor = feet.z();
         self.is_across(feet, PLAYER_HALF_WIDTH + clear)
             && self.top() > floor
-            && self.absmin[2] + Self::LINK_MARGIN < floor + PLAYER_HEIGHT
+            && self.absmin.z() + Self::LINK_MARGIN < floor + PLAYER_HEIGHT
     }
 
     /// The height of its box's top.
     #[must_use]
     pub fn top(&self) -> f32 {
-        self.absmax[2] - Self::LINK_MARGIN
+        self.absmax.z() - Self::LINK_MARGIN
     }
 
     /// Whether a box reaching `half` each way across from `at` is over or under its box, or
     /// meets it.
     #[must_use]
-    pub fn is_across(&self, [x, y, _]: [f32; 3], half: f32) -> bool {
-        let [min_x, min_y, _] = self.absmin.map(|side| side + Self::LINK_MARGIN - half);
-        let [max_x, max_y, _] = self.absmax.map(|side| side - Self::LINK_MARGIN + half);
-        (min_x..=max_x).contains(&x) && (min_y..=max_y).contains(&y)
+    pub fn is_across(&self, at: Vec3, half: f32) -> bool {
+        let min = self.absmin.map(|side| side + Self::LINK_MARGIN - half);
+        let max = self.absmax.map(|side| side - Self::LINK_MARGIN + half);
+        (min.x()..=max.x()).contains(&at.x()) && (min.y()..=max.y()).contains(&at.y())
     }
 }
 
@@ -584,12 +583,12 @@ impl World {
                 classname: self
                     .string_value(progs, self.field(n, "classname"))
                     .unwrap_or_default(),
-                origin: vector(n, "origin"),
-                velocity: vector(n, "velocity"),
+                origin: Vec3::from(vector(n, "origin")),
+                velocity: Vec3::from(vector(n, "velocity")),
                 nextthink: float(n, "nextthink"),
-                absmin: vector(n, "absmin"),
-                absmax: vector(n, "absmax"),
-                view_ofs: vector(n, "view_ofs"),
+                absmin: Vec3::from(vector(n, "absmin")),
+                absmax: Vec3::from(vector(n, "absmax")),
+                view_ofs: Vec3::from(vector(n, "view_ofs")),
                 v_angle: vector(n, "v_angle"),
                 health: float(n, "health"),
                 armorvalue: float(n, "armorvalue"),

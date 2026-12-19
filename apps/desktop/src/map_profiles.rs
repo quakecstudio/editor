@@ -5,6 +5,7 @@
 //! its time, the last compile's portals drawn in every pane, and the newest backup restored.
 
 use eframe::egui::{self, Painter, RichText, Stroke, Ui};
+use qs_workbench::map_compile::PortalOutline;
 use qs_workbench::map_profile::{ProfileRun, TaskResult};
 
 use crate::icons::Icon;
@@ -42,7 +43,7 @@ pub(crate) struct ProfileView {
     /// How the last run ended.
     last: Option<ProfileRun>,
     /// The last compile's portals, while they are shown.
-    portals: Option<Vec<Vec<[f32; 3]>>>,
+    portals: Option<Vec<PortalOutline>>,
 }
 
 impl ProfileView {
@@ -68,7 +69,7 @@ impl ProfileView {
     }
 
     /// Takes the portals to draw, or none to stop drawing them.
-    pub(crate) fn set_portals(&mut self, portals: Option<Vec<Vec<[f32; 3]>>>) {
+    pub(crate) fn set_portals(&mut self, portals: Option<Vec<PortalOutline>>) {
         self.portals = portals;
     }
 
@@ -151,8 +152,9 @@ impl ProfileView {
         };
         let stroke = Stroke::new(PORTAL_WIDTH, theme.color(Token::StatusWarn));
         for portal in portals {
-            let next = portal.iter().cycle().skip(1);
-            for (&from, &to) in portal.iter().zip(next) {
+            let points = portal.points();
+            let next = points.iter().cycle().skip(1);
+            for (&from, &to) in points.iter().zip(next) {
                 projection.line(painter, [from, to], stroke);
             }
         }

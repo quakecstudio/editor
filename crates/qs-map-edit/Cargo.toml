@@ -19,6 +19,8 @@ qs-map-gen = { workspace = true }
 qs-map-bsp = { workspace = true }
 # map.generate: a level's visibility, for the faces it shows.
 qs-map-vis = { workspace = true }
+# map.generate: the points a level is checked between.
+qs-units = { workspace = true }
 # A BSP's entities, which map.open edits when the map has no source.
 qs-bsp = { workspace = true }
 # The game's files, where textures and the palette are found.

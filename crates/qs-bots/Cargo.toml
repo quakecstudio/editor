@@ -19,6 +19,7 @@ qs-bsp = { workspace = true }
 qs-map-gen = { workspace = true }
 # The server: the bots' slots, the edicts they read and the moves they send (BOT-1).
 qs-sim = { workspace = true }
+qs-units = { workspace = true }
 
 [dev-dependencies]
 # The tests compile the maps they route through.

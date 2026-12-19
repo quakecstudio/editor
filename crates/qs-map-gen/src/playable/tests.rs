@@ -12,8 +12,9 @@
 )]
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
-use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock, WorldAxis};
+use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_sim::Motion;
+use qs_units::{Axis, Vec3};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
@@ -375,17 +376,17 @@ fn bars_rising_into_open_space_are_walked_through() {
     let route = graph
         .route(
             graph.nearest(start).unwrap(),
-            graph.nearest([300.0, 0.0, 24.0]).unwrap(),
+            graph.nearest(Vec3::new(300.0, 0.0, 24.0)).unwrap(),
         )
         .unwrap();
     let highest = route
         .points()
         .iter()
-        .map(|point| point[2])
+        .map(|point| point.z())
         .fold(f32::MIN, f32::max);
     let points = route.points();
     assert!(highest < 64.0, "{points:?}");
-    assert!(points.last().unwrap()[0] >= 288.0, "{points:?}");
+    assert!(points.last().unwrap()[Axis::X] >= 288.0, "{points:?}");
 }
 
 // No spec statement: L-77, a door with a targetname opens once something fires it: a
@@ -506,7 +507,7 @@ fn a_pit_deeper_than_the_jump_is_a_trap() {
     let deep = pit(f64::from(JUMP) + 1.0, Moves::Player);
     assert_eq!(deep.exit, ExitReach::Reached);
     assert_eq!(deep.traps.len(), 1, "{:?}", deep.traps);
-    let [x, y, z] = deep.traps[0].at;
+    let [x, y, z] = deep.traps[0].at.get();
     assert!(
         (-64.0..=64.0).contains(&x) && (-WIDE as f32..=-32.0).contains(&y),
         "{x} {y}"
@@ -661,7 +662,7 @@ fn an_item_is_touched_where_its_box_is() {
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let touched = |wanted: usize, x: f32| {
         let at = ground.wanted[wanted].at;
-        ground.reaches([x, 0.0, 24.0], at)
+        ground.reaches(Vec3::new(x, 0.0, 24.0), at)
     };
     // The health's box is 0 to 32; grown, 15 more; and the player's half and a unit.
     assert!(touched(0, 32.0 + 15.0 + 17.0));
@@ -735,7 +736,7 @@ fn shaft_plat(height: &str) -> ExitReach {
 #[test]
 fn a_plat_is_sent_up_from_within_its_trigger() {
     let touched = |width: f32, x: f32| {
-        LiftTrigger::of_plat([0.0, 0.0], [width, 200.0]).touched_near([x, 100.0, 24.0])
+        LiftTrigger::of_plat([0.0, 0.0], [width, 200.0]).touched_near(Vec3::new(x, 100.0, 24.0))
     };
     for (x, sent) in [(12.0, false), (13.0, true), (187.0, true), (188.0, false)] {
         assert_eq!(touched(200.0, x), sent, "{x}");
@@ -743,8 +744,9 @@ fn a_plat_is_sent_up_from_within_its_trigger() {
     for (x, sent) in [(12.0, false), (13.0, true), (38.0, true), (39.0, false)] {
         assert_eq!(touched(50.0, x), sent, "narrow, {x}");
     }
-    let aside =
-        |y: f32| LiftTrigger::of_plat([0.0, 0.0], [200.0, 200.0]).touched_near([100.0, y, 24.0]);
+    let aside = |y: f32| {
+        LiftTrigger::of_plat([0.0, 0.0], [200.0, 200.0]).touched_near(Vec3::new(100.0, y, 24.0))
+    };
     assert_eq!(
         [12.0, 13.0, 187.0, 188.0].map(aside),
         [false, true, true, false]
@@ -775,7 +777,8 @@ fn a_plat_stands_where_the_game_has_it() {
     };
     assert_eq!(ground.lifts[0].trigger, Some(trigger));
     let model = ground.lifts[0].plat.unwrap();
-    let holds = |ground: &Ground<'_>, z: f32| ground.blocked(Held::default(), [0.0, 0.0, z]);
+    let holds =
+        |ground: &Ground<'_>, z: f32| ground.blocked(Held::default(), Vec3::new(0.0, 0.0, z));
     assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [true, false]);
     ground.lifts_travel(&[LiftTravel {
         model,
@@ -842,21 +845,21 @@ fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
         .unwrap();
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-    assert!(ground.riding(edge).is_none());
-    let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
-    let from = graph.nearest(edge).unwrap();
-    assert_eq!(graph.point(from), Some(edge));
+    assert!(ground.riding(Vec3::from(edge)).is_none());
+    let graph = ground.graph(&[Vec3::new(-400.0, 0.0, 24.0)]).unwrap();
+    let from = graph.nearest(Vec3::from(edge)).unwrap();
+    assert_eq!(graph.point(from), Some(Vec3::from(edge)));
     let dropped = graph
         .moves_from(from)
         .filter_map(|to| graph.point(to))
-        .any(|to| to[0] > west && (to[2] - (-104.0)).abs() < FINE);
+        .any(|to| to.x() > west && (to.z() - (-104.0)).abs() < FINE);
     assert!(dropped, "{edge:?}");
     let lower = qs_map_bsp::Compiler::default()
         .compile(&lift_beside_landing(-1.0), None)
         .unwrap();
     let bsp = Bsp::read(&lower.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-    assert!(ground.riding([west, 0.0, 23.0]).is_some());
+    assert!(ground.riding(Vec3::new(west, 0.0, 23.0)).is_some());
 }
 
 /// The room with stairs of ten steps of 8 from x -320, each 32 deep, under a ceiling 80 above
@@ -974,7 +977,11 @@ fn a_spawn_already_reached_adds_nothing_to_the_graph() {
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     assert_eq!(
         ground.spawns(),
-        [[-400.0, 0.0, 24.0], [200.0, 0.0, 24.0], [-392.0, 8.0, 24.0]]
+        [
+            Vec3::new(-400.0, 0.0, 24.0),
+            Vec3::new(200.0, 0.0, 24.0),
+            Vec3::new(-392.0, 8.0, 24.0)
+        ]
     );
     let [start, far, close] = [ground.spawns()[0], ground.spawns()[1], ground.spawns()[2]];
     let alone = ground.graph(&[start]).unwrap().len();
@@ -989,7 +996,10 @@ fn a_spawn_already_reached_adds_nothing_to_the_graph() {
     assert!(both.route(a, b).is_none(), "no way through the wall");
     let short = ground.path(start, far).unwrap();
     let end = short.points().last().unwrap();
-    assert!(end[0] < 0.0, "as near as the start's side reaches: {end:?}");
+    assert!(
+        end.x() < 0.0,
+        "as near as the start's side reaches: {end:?}"
+    );
 }
 
 // spec BOT-2.4: a door fired, through a relay, only by an entity of a class the check does not
@@ -1029,7 +1039,7 @@ fn a_door_only_an_unjudged_entity_fires_opens_for_the_graph() {
         let graph = ground.graph(&[start]).unwrap();
         (0..graph.len())
             .filter_map(|n| graph.point(graph.place(n)?))
-            .any(|[x, _, _]| x > 16.0)
+            .any(|at| at.x() > 16.0)
     };
     assert!(!past(&ground), "the door is shut");
     let mut ground = ground;
@@ -1086,7 +1096,7 @@ fn a_wall_only_an_unjudged_entity_removes_is_passed_in_the_graph() {
     let start = ground.spawns()[0];
     let past = |ground: &Ground<'_>| {
         let reached = ground.reached(start).unwrap();
-        reached.iter().any(|[x, _, _]| *x > 16.0)
+        reached.iter().any(|at| at.x() > 16.0)
     };
     assert!(!past(&ground), "the check");
     ground.fire_unjudged();
@@ -1178,30 +1188,47 @@ fn a_teleporter_lands_on_the_lattice_of_every_place() {
     let on_lattice = |[x, y, _]: [f32; 3]| (x / pace).fract() == 0.0 && (y / pace).fract() == 0.0;
     // Where the graph has the player come to the teleporter, and no other move.
     let (before, sent) = ([-320.0, 0.0, 24.0], [304.0, 0.0, 24.0]);
-    let entry = graph.sent(before, sent).unwrap();
-    assert!((-316.0..=-264.0).contains(&entry[0]), "{entry:?}");
-    assert_eq!(entry[1], 0.0);
-    assert_eq!(graph.sent([-352.0, 0.0, 24.0], before), None);
+    let entry = graph.sent(Vec3::from(before), Vec3::from(sent)).unwrap();
+    assert!((-316.0..=-264.0).contains(&entry.x()), "{entry:?}");
+    assert_eq!(entry.y(), 0.0);
+    assert_eq!(
+        graph.sent(Vec3::new(-352.0, 0.0, 24.0), Vec3::from(before)),
+        None
+    );
     let places = (0..graph.len()).filter_map(|n| graph.point(graph.place(n)?));
     for point in places {
-        assert!(on_lattice(point), "a place off the lattice at {point:?}");
+        assert!(
+            on_lattice(point.get()),
+            "a place off the lattice at {point:?}"
+        );
     }
-    let spawned = ground.explore([-396.0, 4.0, 24.0], Search::Merged).unwrap();
+    let spawned = ground
+        .explore(Vec3::new(-396.0, 4.0, 24.0), Search::Merged)
+        .unwrap();
     for &(_, point) in &spawned.nodes {
-        assert!(on_lattice(point), "a place off the lattice at {point:?}");
+        assert!(
+            on_lattice(point.get()),
+            "a place off the lattice at {point:?}"
+        );
     }
     let (from, to) = ([64.0, 0.0, 24.0], [448.0, 0.0, 24.0]);
     let route = graph
-        .route(graph.nearest(from).unwrap(), graph.nearest(to).unwrap())
+        .route(
+            graph.nearest(Vec3::from(from)).unwrap(),
+            graph.nearest(Vec3::from(to)).unwrap(),
+        )
         .unwrap();
     let points = route.points();
     let (first, last) = (points.first().unwrap(), points.last().unwrap());
-    assert!((first[0] - from[0]).abs() <= pace, "it starts at {first:?}");
-    assert!((last[0] - to[0]).abs() <= pace, "it ends at {last:?}");
+    assert!(
+        (first.x() - from[0]).abs() <= pace,
+        "it starts at {first:?}"
+    );
+    assert!((last.x() - to[0]).abs() <= pace, "it ends at {last:?}");
     let length: f32 = points
         .windows(2)
         .map(|pair| {
-            let ([ax, ay, az], [bx, by, bz]) = (pair[0], pair[1]);
+            let ([ax, ay, az], [bx, by, bz]) = (pair[0].get(), pair[1].get());
             ((bx - ax).powi(2) + (by - ay).powi(2) + (bz - az).powi(2)).sqrt()
         })
         .sum();
@@ -1213,7 +1240,7 @@ fn a_teleporter_lands_on_the_lattice_of_every_place() {
 
 /// The room's ground with its floor ending at x `edge` and a pit 128 deep east of it, and the
 /// graph of every place reached from its start.
-fn edged(edge: f64) -> (Graph, Vec<[f32; 3]>) {
+fn edged(edge: f64) -> (Graph, Vec<Vec3>) {
     let bottom = -HIGH;
     let map = Room {
         floor: vec![
@@ -1238,10 +1265,11 @@ fn edged(edge: f64) -> (Graph, Vec<[f32; 3]>) {
 // the floor, is not, while one at x 16 by a floor ending at x 12, 12 over it, is
 #[test]
 fn a_place_on_the_very_edge_of_a_ledge_is_none() {
-    let on_top = |places: &[[f32; 3]], x: f32| {
+    let on_top = |places: &[Vec3], x: f32| {
         places
             .iter()
-            .any(|&[px, py, pz]| (px - x).abs() < FINE && py.abs() < FINE && pz > 0.0)
+            .map(|place| place.get())
+            .any(|[px, py, pz]| (px - x).abs() < FINE && py.abs() < FINE && pz > 0.0)
     };
     let (_, places) = edged(4.0);
     assert!(on_top(&places, 0.0));
@@ -1255,7 +1283,7 @@ fn a_place_on_the_very_edge_of_a_ledge_is_none() {
 fn sloped(rise: f64) -> Graph {
     let (bottom, far) = (-HIGH, 128.0);
     let top = far * rise;
-    let shear = Affine::shear([0.0; 3], WorldAxis::Z, WorldAxis::X, rise).unwrap();
+    let shear = Affine::shear([0.0; 3], Axis::Z, Axis::X, rise).unwrap();
     let slope = cuboid([0.0, -WIDE, bottom], [far, WIDE, 0.0]);
     let spawn = format!("300 0 {}", top + 32.0);
     let map = Room {
@@ -1285,13 +1313,13 @@ fn a_slope_too_steep_to_stand_on_is_only_slid_down() {
     for (rise, climbed) in [(0.9, true), (1.2, false)] {
         let graph = sloped(rise);
         let top = 128.0 * rise as f32 + FEET;
-        let low = graph.nearest([-64.0, 0.0, FEET]).unwrap();
-        let high = graph.nearest([200.0, 0.0, top]).unwrap();
+        let low = graph.nearest(Vec3::new(-64.0, 0.0, FEET)).unwrap();
+        let high = graph.nearest(Vec3::new(200.0, 0.0, top)).unwrap();
         assert_eq!(graph.route(low, high).is_some(), climbed, "up at {rise}");
         assert!(graph.route(high, low).is_some(), "down at {rise}");
         let on_the_slope = (0..graph.len())
             .filter_map(|n| graph.point(graph.place(n)?))
-            .any(|[x, _, _]| (48.0..=80.0).contains(&x));
+            .any(|at| (48.0..=80.0).contains(&at.x()));
         assert_eq!(on_the_slope, climbed, "a place on the slope at {rise}");
     }
 }
@@ -1301,12 +1329,11 @@ fn a_slope_too_steep_to_stand_on_is_only_slid_down() {
 fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
     let (bottom, east, foot) = (-HIGH, 96.0, -64.0);
     let (across, along) = (1.2, 0.3);
-    let shear =
-        |from: WorldAxis, by: f64| Affine::shear([0.0, foot, 0.0], WorldAxis::Z, from, by).unwrap();
+    let shear = |from: Axis, by: f64| Affine::shear([0.0, foot, 0.0], Axis::Z, from, by).unwrap();
     let chute = cuboid([0.0, foot, bottom], [east, WIDE, 0.0])
-        .transformed(&shear(WorldAxis::X, across), TextureLock::Locked)
+        .transformed(&shear(Axis::X, across), TextureLock::Locked)
         .unwrap()
-        .transformed(&shear(WorldAxis::Y, along), TextureLock::Locked)
+        .transformed(&shear(Axis::Y, along), TextureLock::Locked)
         .unwrap();
     let top = east * across + (WIDE - foot) * along;
     let spawn = format!("300 0 {}", top + 32.0);
@@ -1333,10 +1360,12 @@ fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
     let graph = ground.graph(ground.spawns()).unwrap();
-    let high = graph.nearest([200.0, 64.0, top as f32 + FEET]).unwrap();
-    let low = graph.nearest([32.0, -96.0, FEET]).unwrap();
+    let high = graph
+        .nearest(Vec3::new(200.0, 64.0, top as f32 + FEET))
+        .unwrap();
+    let low = graph.nearest(Vec3::new(32.0, -96.0, FEET)).unwrap();
     assert!(
-        graph.point(low).unwrap()[2] < FEET + 1.0,
+        graph.point(low).unwrap()[Axis::Z] < FEET + 1.0,
         "its foot is a place"
     );
     assert!(graph.route(high, low).is_some());
@@ -1345,7 +1374,7 @@ fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
 // spec BOT-2.16: a low curb whose side is too steep to stand on is leapt over
 #[test]
 fn a_steep_curb_is_leapt_over() {
-    let shear = Affine::shear([12.0, 0.0, 0.0], WorldAxis::Z, WorldAxis::X, 1.2).unwrap();
+    let shear = Affine::shear([12.0, 0.0, 0.0], Axis::Z, Axis::X, 1.2).unwrap();
     let curb = cuboid([12.0, -WIDE, -32.0], [20.0, WIDE, 0.0])
         .transformed(&shear, TextureLock::Locked)
         .unwrap();
@@ -1366,12 +1395,15 @@ fn a_route_keeps_back_from_the_edge_of_a_drop() {
     let (graph, _) = edged(12.0);
     let (from, to) = ([16.0, -96.0, 24.0], [16.0, 96.0, 24.0]);
     let route = graph
-        .route(graph.nearest(from).unwrap(), graph.nearest(to).unwrap())
+        .route(
+            graph.nearest(Vec3::from(from)).unwrap(),
+            graph.nearest(Vec3::from(to)).unwrap(),
+        )
         .unwrap();
     let points = route.points();
     let inner = &points[2..points.len() - 2];
     assert!(
-        inner.iter().all(|&[x, _, _]| x <= 0.0),
+        inner.iter().all(|at| at.x() <= 0.0),
         "the route runs along the edge: {points:?}"
     );
 }
@@ -1436,12 +1468,15 @@ fn a_swimmer_climbs_out_beside_a_bridge_not_under_it() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let route = ground
-        .path([-112.0, 0.0, -48.0], [-200.0, 0.0, 24.0])
+        .path(Vec3::new(-112.0, 0.0, -48.0), Vec3::new(-200.0, 0.0, 24.0))
         .unwrap();
     let points = route.points();
-    let out = points.iter().position(|at| at[2] > 0.0).unwrap();
+    let out = points.iter().position(|at| at.z() > 0.0).unwrap();
     assert!(out > 0, "it starts in the water: {points:?}");
-    assert!(points[out - 1][1].abs() >= 64.0, "under it: {points:?}");
+    assert!(
+        points[out - 1][Axis::Y].abs() >= 64.0,
+        "under it: {points:?}"
+    );
 }
 
 /// How many of the places a route from the start to the room's east end passes hurt.
@@ -1450,7 +1485,7 @@ fn hurt_on_the_way(ground: &Ground<'_>) -> usize {
     let graph = ground.graph(&[start]).unwrap();
     let (from, to) = (
         graph.nearest(start).unwrap(),
-        graph.nearest([300.0, 0.0, 24.0]).unwrap(),
+        graph.nearest(Vec3::new(300.0, 0.0, 24.0)).unwrap(),
     );
     let route = graph.route(from, to).unwrap();
     route
@@ -1470,9 +1505,12 @@ fn a_route_goes_round_slime_it_can() {
         "through, with no way round"
     );
     let ground = slimed(WIDE);
-    assert!(ground.hurts([0.0, 0.0, 16.0]), "feet in the slime");
-    assert!(!ground.hurts([0.0, 0.0, 32.0]), "feet a unit over it");
-    assert!(!ground.hurts([-200.0, 0.0, 24.0]), "on the floor");
+    assert!(ground.hurts(Vec3::new(0.0, 0.0, 16.0)), "feet in the slime");
+    assert!(
+        !ground.hurts(Vec3::new(0.0, 0.0, 32.0)),
+        "feet a unit over it"
+    );
+    assert!(!ground.hurts(Vec3::new(-200.0, 0.0, 24.0)), "on the floor");
 }
 
 /// The room with a flooded pit across it, x -128 to 128 and its floor at -192, its water up to
@@ -1541,10 +1579,10 @@ fn a_gap_is_leapt_from_either_side() {
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
         let (west, east) = ([-200.0, 0.0, 24.0], [200.0, 0.0, 24.0]);
         for (from, to) in [(west, east), (east, west)] {
-            let route = ground.path(from, to).unwrap();
-            let on_the_floors = route.points().iter().all(|point| point[2] > 0.0);
+            let route = ground.path(Vec3::from(from), Vec3::from(to)).unwrap();
+            let on_the_floors = route.points().iter().all(|point| point.z() > 0.0);
             assert!(on_the_floors, "{edge}: {:?}", route.points());
-            let (end, to) = (route.points().last().unwrap()[0], to[0]);
+            let (end, to) = (route.points().last().unwrap()[Axis::X], to[0]);
             assert!((end - to).abs() <= 16.0, "{edge}: to {end}, not {to}");
         }
     }
@@ -1567,12 +1605,12 @@ fn a_corner_is_walked_round_not_leapt() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let route = ground
-        .path([-32.0, -96.0, 24.0], [96.0, 32.0, 24.0])
+        .path(Vec3::new(-32.0, -96.0, 24.0), Vec3::new(96.0, 32.0, 24.0))
         .unwrap();
     let points = route.points();
     let paces = points.windows(2).map(|pair| {
         let (from, to) = (pair[0], pair[1]);
-        (to[0] - from[0]).hypot(to[1] - from[1])
+        (to.x() - from.x()).hypot(to.y() - from.y())
     });
     assert!(paces.into_iter().all(|pace| pace <= 24.0), "{points:?}");
 }
@@ -1601,12 +1639,12 @@ fn a_gap_is_leapt_clear_of_a_corner() {
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
         let route = ground
-            .path([-200.0, 0.0, 24.0], [200.0, 0.0, 24.0])
+            .path(Vec3::new(-200.0, 0.0, 24.0), Vec3::new(200.0, 0.0, 24.0))
             .unwrap();
         let points = route.points();
-        assert!(points.iter().all(|at| at[2] > 0.0), "{points:?}");
-        let over = points.iter().position(|at| at[0] > 0.0).unwrap();
-        (points[over - 1][1], points[over][1])
+        assert!(points.iter().all(|at| at.z() > 0.0), "{points:?}");
+        let over = points.iter().position(|at| at.x() > 0.0).unwrap();
+        (points[over - 1][Axis::Y], points[over][Axis::Y])
     };
     assert_eq!(leapt_at(25.0, 300.0), (0.0, 0.0), "9 clear of it");
     assert_eq!(leapt_at(20.0, 300.0), (-16.0, -16.0), "4 clear of it");
@@ -1631,7 +1669,11 @@ fn a_leap_scrapes_by_what_it_passes_closely() {
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let scrapes = |from: [f32; 2], to: [f32; 2]| {
         let standing = |[x, y]: [f32; 2]| [x, y, 24.0];
-        ground.scrapes(Held::default(), standing(from), standing(to))
+        ground.scrapes(
+            Held::default(),
+            Vec3::from(standing(from)),
+            Vec3::from(standing(to)),
+        )
     };
     // The pillar's side is 10 from the middle and the player's 16 from its own: 26.
     for (beside, met) in [(30.0, true), (36.0, false)] {
@@ -1672,9 +1714,9 @@ fn a_gap_is_leapt_onto_higher_ground_when_narrower() {
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
         let route = ground
-            .path([-200.0, 0.0, 24.0], [300.0, 0.0, 64.0])
+            .path(Vec3::new(-200.0, 0.0, 24.0), Vec3::new(300.0, 0.0, 64.0))
             .unwrap();
-        f64::from(route.points().last().unwrap()[0]) > half
+        f64::from(route.points().last().unwrap()[Axis::X]) > half
     };
     assert!(leapt(120.0, 32.0), "a narrow one");
     assert!(leapt(180.0, 0.0), "a wide one, level");
@@ -1824,13 +1866,13 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
         let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-        let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
-        let place = |at: [f32; 3]| graph.nearest(at).unwrap();
+        let graph = ground.graph(&[Vec3::new(-400.0, 0.0, 24.0)]).unwrap();
+        let place = |at: [f32; 3]| graph.nearest(Vec3::from(at)).unwrap();
         // The exit's trigger is the first brush model, the bridge the second.
         let goes = |at: Option<[f32; 3]>| {
             let away = graph.away(|model| {
                 at.filter(|_| model == 2).map(|origin| Mover {
-                    origin,
+                    origin: Vec3::from(origin),
                     nextthink: 0.0,
                 })
             });
@@ -1911,13 +1953,13 @@ fn a_pit_is_crossed_over_a_button_in_it() {
         let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-        let graph = ground.graph(&[[-400.0, 0.0, 24.0]]).unwrap();
-        let on = |height: f32| graph.nearest([0.0, 0.0, height + 24.0]).unwrap();
-        let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
+        let graph = ground.graph(&[Vec3::new(-400.0, 0.0, 24.0)]).unwrap();
+        let on = |height: f32| graph.nearest(Vec3::new(0.0, 0.0, height + 24.0)).unwrap();
+        let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
         for (sunk, goal, reached) in [(0.0, 0.0, true), (0.0, -36.0, false), (-36.0, 0.0, false)] {
             let away = graph.away(|_| {
                 Some(Mover {
-                    origin: [0.0, 0.0, sunk],
+                    origin: Vec3::new(0.0, 0.0, sunk),
                     nextthink: 1.0,
                 })
             });
@@ -1931,7 +1973,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
 // leaves empty, as the turned block in the slime of LibreQuake's lq_e0m1 does
 #[test]
 fn a_button_bears_a_player_by_its_shape() {
-    let slant = Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Y, 1.0).unwrap();
+    let slant = Affine::shear([0.0; 3], Axis::X, Axis::Y, 1.0).unwrap();
     let block = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 100.0])
         .transformed(&slant, TextureLock::Locked)
         .unwrap();
@@ -1944,7 +1986,7 @@ fn a_button_bears_a_player_by_its_shape() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     for (x, y, top) in [(0.0, 0.0, 100.0), (32.0, 32.0, 100.0), (48.0, -32.0, 0.0)] {
-        let [_, _, z] = ground.rest(Held::default(), [x, y, 200.0]);
+        let [_, _, z] = (ground.rest(Held::default(), Vec3::new(x, y, 200.0))).get();
         assert!((z - FEET - top).abs() < FINE, "{x} {y}: {z}");
     }
 }
@@ -1970,7 +2012,7 @@ fn a_key_lies_on_a_button() {
             .wanted
             .iter()
             .find(|wanted| wanted.kind == Sought::Key);
-        let [_, _, z] = key.unwrap().point;
+        let [_, _, z] = key.unwrap().point.get();
         assert!(z > 99.0, "{z}");
     }
 }
@@ -2130,8 +2172,8 @@ fn a_push_is_not_gone_against() {
         let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
         let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
         let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-        let reached = ground.reached([from, 0.0, 24.0]).unwrap();
-        reached.iter().any(|at| (at[0] - to).abs() < 16.0)
+        let reached = ground.reached(Vec3::new(from, 0.0, 24.0)).unwrap();
+        reached.iter().any(|at| (at.x() - to).abs() < 16.0)
     };
     let (east, west) = ([-200.0, 200.0], [200.0, -200.0]);
     let against = ("angle", "180");
@@ -2189,7 +2231,7 @@ fn a_teleporter_passes_what_is_between() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let route = ground
-        .path([-400.0, 0.0, 24.0], [320.0, 0.0, 24.0])
+        .path(Vec3::new(-400.0, 0.0, 24.0), Vec3::new(320.0, 0.0, 24.0))
         .unwrap();
     assert!(
         (700.0..800.0).contains(&route.length()),
@@ -2204,10 +2246,14 @@ fn a_teleporter_passes_what_is_between() {
 fn a_move_is_stopped_by_a_push_anywhere_on_it() {
     let stops = |way: [f32; 3], from: [f32; 3], to: [f32; 3]| {
         let volume = Volume {
-            min: [100.0, 200.0, 300.0],
-            max: [104.0, 204.0, 304.0],
+            min: Vec3::new(100.0, 200.0, 300.0),
+            max: Vec3::new(104.0, 204.0, 304.0),
         };
-        Push { volume, way }.stops(from, to)
+        Push {
+            volume,
+            way: Vec3::from(way),
+        }
+        .stops(Vec3::from(from), Vec3::from(to))
     };
     let west = [-1.0, 0.0, 0.0];
     let at = |x: f32, y: f32, z: f32| [100.0 + x, 200.0 + y, 300.0 + z];
@@ -2243,13 +2289,13 @@ fn a_door_stands_where_it_starts_and_where_it_goes() {
     let fired = Held::door(3);
     let door = Door {
         model: 1,
-        from: [1.0, 2.0, 3.0],
+        from: Vec3::new(1.0, 2.0, 3.0),
         opener: Some(fired),
-        open: Open::By([10.0, 20.0, 30.0]),
+        open: Open::By(Vec3::new(10.0, 20.0, 30.0)),
         stays: Stays::Open,
         starts: Starts::Shut,
     };
-    let (drawn, moved) = ([1.0, 2.0, 3.0], [11.0, 22.0, 33.0]);
+    let (drawn, moved) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(11.0, 22.0, 33.0));
     let shut = Held::default();
     assert_eq!(door.stands(shut), Some(vec![drawn]));
     assert_eq!(door.stands(fired), Some(vec![drawn, moved]));
@@ -2272,13 +2318,17 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
     let train = Train {
         model: 1,
         volume: Volume {
-            min: [100.0, 200.0, 0.0],
-            max: [200.0, 400.0, 64.0],
+            min: Vec3::new(100.0, 200.0, 0.0),
+            max: Vec3::new(200.0, 400.0, 64.0),
         },
-        stops: vec![[10.0, 20.0, 30.0], [50.0, 60.0, 30.0], [10.0, 20.0, 300.0]],
+        stops: vec![
+            Vec3::new(10.0, 20.0, 30.0),
+            Vec3::new(50.0, 60.0, 30.0),
+            Vec3::new(10.0, 20.0, 300.0),
+        ],
         opener: Some(fired),
     };
-    let on = |at: [f32; 3], held: Held| train.boarded(at, held).collect::<Vec<usize>>();
+    let on = |at: [f32; 3], held: Held| train.boarded(Vec3::from(at), held).collect::<Vec<usize>>();
     let top = 64.0 + 30.0 + FEET;
     assert_eq!(on([180.0, 300.0, top], fired), vec![0, 1]);
     assert_eq!(on([180.0, 300.0, top], Held::default()), vec![0]);

@@ -8,8 +8,10 @@ use core::ops::{Add, AddAssign, Index, IndexMut, Mul, Neg, Sub, SubAssign};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// One axis of a [`Vec3`]: id's index 0, 1 or 2 into a `vec3_t`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// One axis of a [`Vec3`]: id's index 0, 1 or 2 into a `vec3_t`. It is `"x"`, `"y"` or `"z"` in
+/// JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Axis {
     /// Index 0.
     X,
@@ -22,6 +24,26 @@ pub enum Axis {
 impl Axis {
     /// The three axes, in id's index order, for a C loop `for (i = 0; i < 3; i++)`.
     pub const ALL: [Self; 3] = [Self::X, Self::Y, Self::Z];
+
+    /// Its index into three coordinates: 0, 1 or 2.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::X => 0,
+            Self::Y => 1,
+            Self::Z => 2,
+        }
+    }
+
+    /// The axis after it, wrapping from Z to X: C's `(axis + 1) % 3`.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::X => Self::Y,
+            Self::Y => Self::Z,
+            Self::Z => Self::X,
+        }
+    }
 }
 
 /// A vector of three `float`s: a position, a direction, a velocity, a normal or a size.
@@ -47,6 +69,17 @@ impl Vec3 {
     #[must_use]
     pub const fn splat(v: f32) -> Self {
         Self([v, v, v])
+    }
+
+    /// The vector `value` along `axis` and 0 along the other two, as C clears a vector and
+    /// sets one component.
+    #[must_use]
+    pub const fn along(axis: Axis, value: f32) -> Self {
+        match axis {
+            Axis::X => Self::new(value, 0.0, 0.0),
+            Axis::Y => Self::new(0.0, value, 0.0),
+            Axis::Z => Self::new(0.0, 0.0, value),
+        }
     }
 
     /// The vector of a `vec3_t`'s three floats, in index order.
@@ -83,6 +116,66 @@ impl Vec3 {
     #[must_use]
     pub fn is_zero(self) -> bool {
         self.0.iter().all(|&c| c == 0.0)
+    }
+
+    /// The same vector with its third component `z`: the point at another height.
+    #[must_use]
+    pub const fn with_z(self, z: f32) -> Self {
+        let [x, y, _] = self.0;
+        Self([x, y, z])
+    }
+
+    /// The point halfway to `other`: `(self[i] + other[i]) / 2` for each component, the sum
+    /// rounded to float before the halving, as a box's middle is found.
+    #[must_use]
+    pub fn midpoint(self, other: Self) -> Self {
+        let [a, b, c] = self.0;
+        let [x, y, z] = other.0;
+        Self([(a + x) / 2.0, (b + y) / 2.0, (c + z) / 2.0])
+    }
+
+    /// The lesser of each pair of components, as [`f32::min`] takes it: a box's low corner
+    /// grown to hold `other`.
+    #[must_use]
+    pub fn min(self, other: Self) -> Self {
+        let [a, b, c] = self.0;
+        let [x, y, z] = other.0;
+        Self([a.min(x), b.min(y), c.min(z)])
+    }
+
+    /// The greater of each pair of components, as [`f32::max`] takes it: a box's high corner
+    /// grown to hold `other`.
+    #[must_use]
+    pub fn max(self, other: Self) -> Self {
+        let [a, b, c] = self.0;
+        let [x, y, z] = other.0;
+        Self([a.max(x), b.max(y), c.max(z)])
+    }
+
+    /// The first axis whose component is largest in magnitude, X when none is above 0: each
+    /// axis in order taken when its magnitude is greater than the largest so far, which starts
+    /// at 0.
+    #[must_use]
+    pub fn largest_axis(self) -> Axis {
+        let mut axis = Axis::X;
+        let mut largest = 0.0_f32;
+        for at in Axis::ALL {
+            let magnitude = self[at].abs();
+            if magnitude > largest {
+                largest = magnitude;
+                axis = at;
+            }
+        }
+        axis
+    }
+
+    /// Each component times the same component of `other`: `self[i] * other[i]`, as a colour
+    /// is tinted by another.
+    #[must_use]
+    pub fn mul_each(self, other: Self) -> Self {
+        let [a, b, c] = self.0;
+        let [x, y, z] = other.0;
+        Self([a * x, b * y, c * z])
     }
 
     /// The vector with `f` applied to each component, in index order.

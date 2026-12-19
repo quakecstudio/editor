@@ -18,9 +18,10 @@
 //! on a channel, is placed in stereo by the listener, and the channels are painted into
 //! 16-bit stereo frames.
 
-use qc_builtins::math::{makevectors, vector_normalize};
+use qc_builtins::math::makevectors;
 use qc_edict::SoundEntity;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_units::Vec3;
 
 use crate::output::Output;
 use crate::sfx::{SamplePos, SfxId, SoundData, SoundTable, Width};
@@ -79,8 +80,6 @@ const SCALE_STEP_BITS: u32 = 3;
 const SCALE_STEP: i32 = 1 << SCALE_STEP_BITS;
 /// SND-2.5: an identical sound started in the frame is offset by up to a tenth of a second.
 const IDENTICAL_SKIP_SECONDS: f64 = 0.1;
-/// A position's axes.
-const AXES: usize = 3;
 
 /// The ambient channels, by index (SND-1.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +130,7 @@ pub struct Start {
     /// The sound.
     pub sfx: SfxId,
     /// Where the sound is.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The volume, 0 to 1.
     pub fvol: f32,
     /// The attenuation, 1 by default (SND-2.3).
@@ -148,19 +147,19 @@ pub trait Random {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Listener {
     /// `listener_origin`.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `listener_forward`.
-    pub forward: [f32; 3],
+    pub forward: Vec3,
     /// `listener_right`.
-    pub right: [f32; 3],
+    pub right: Vec3,
     /// `listener_up`.
-    pub up: [f32; 3],
+    pub up: Vec3,
 }
 
 /// Where a sound plays and how loud it starts, for [`Listener::volumes`] (SND-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placed {
-    origin: [f32; 3],
+    origin: Vec3,
     /// `master_vol`.
     master_vol: i32,
     /// `dist_mult`.
@@ -201,27 +200,21 @@ impl Volumes {
 impl Listener {
     /// A listener at `origin` looking along `angles`, as `S_Update` is given the view's.
     #[must_use]
-    pub fn looking(origin: [f32; 3], angles: [f32; 3]) -> Self {
+    pub fn looking(origin: Vec3, angles: [f32; 3]) -> Self {
         let (forward, right, up) = makevectors(angles);
         Self {
             origin,
-            forward,
-            right,
-            up,
+            forward: Vec3::from(forward),
+            right: Vec3::from(right),
+            up: Vec3::from(up),
         }
     }
 
     /// `SND_Spatialize`'s volumes of a sound that is not the view entity's (SND-3.2).
     fn volumes(&self, sound: Placed, speakers: Speakers) -> Volumes {
-        let source = [
-            sound.origin[0] - self.origin[0],
-            sound.origin[1] - self.origin[1],
-            sound.origin[2] - self.origin[2],
-        ];
-        let (source, length) = vector_normalize(source);
+        let (source, length) = (sound.origin - self.origin).normalize();
         let dist = length * sound.dist_mult;
-        let right = self.right;
-        let dot = right[0] * source[0] + right[1] * source[1] + right[2] * source[2];
+        let dot = self.right.dot(source);
         let (rscale, lscale) = match speakers {
             // `rscale = 1.0 + dot`: a double expression stored in a float.
             Speakers::Two => (
@@ -248,7 +241,7 @@ impl Listener {
     pub fn hears(
         &self,
         view_entity: SoundEntity,
-        (entnum, origin): (SoundEntity, [f32; 3]),
+        (entnum, origin): (SoundEntity, Vec3),
         (fvol, attenuation): (f32, f32),
     ) -> Volumes {
         let master_vol = float_to_int(fvol * CHANNEL_VOLUME_SCALE);
@@ -267,10 +260,10 @@ impl Listener {
 impl Default for Listener {
     fn default() -> Self {
         Self {
-            origin: [0.0; AXES],
-            forward: [1.0, 0.0, 0.0],
-            right: [0.0, -1.0, 0.0],
-            up: [0.0, 0.0, 1.0],
+            origin: Vec3::ZERO,
+            forward: Vec3::new(1.0, 0.0, 0.0),
+            right: Vec3::new(0.0, -1.0, 0.0),
+            up: Vec3::new(0.0, 0.0, 1.0),
         }
     }
 }
@@ -315,7 +308,7 @@ pub struct Channel {
     /// The entity channel it was started on.
     pub entchannel: i32,
     /// Where the sound is.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// `attenuation / SND_NOMINAL_CLIP_DIST`.
     pub dist_mult: f32,
     /// The volume before spatialization.
@@ -711,7 +704,7 @@ impl Mixer {
 
     /// Hexen II's `S_UpdateSoundPos (entnum, entchannel, origin)`: the first dynamic channel,
     /// from `NUM_AMBIENTS`, started on that entity and channel moves to `origin` (H2-18.14).
-    pub fn update_sound_pos(&mut self, entnum: SoundEntity, entchannel: i32, origin: [f32; 3]) {
+    pub fn update_sound_pos(&mut self, entnum: SoundEntity, entchannel: i32, origin: Vec3) {
         let dynamic = self
             .channels
             .iter_mut()
@@ -745,7 +738,7 @@ impl Mixer {
             entnum: self.view_entity,
             entchannel: -1,
             sfx: id,
-            origin: [0.0; AXES],
+            origin: Vec3::ZERO,
             fvol: 1.0,
             attenuation: 1.0,
         };
@@ -759,7 +752,7 @@ impl Mixer {
         &mut self,
         table: &mut SoundTable,
         sfx: SfxId,
-        origin: [f32; 3],
+        origin: Vec3,
         vol: f32,
         attenuation: f32,
     ) -> Option<usize> {

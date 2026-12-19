@@ -1495,7 +1495,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     fn droptofloor(&mut self) -> Result<(), RunError> {
         let ent = self.self_edict();
         let origin = self.vector(ent, "origin");
-        let end = Vec3::new(origin.x(), origin.y(), origin.z() - DROP_DEPTH);
+        let end = origin.with_z(origin.z() - DROP_DEPTH);
         let line = (
             origin,
             self.vector(ent, "mins"),

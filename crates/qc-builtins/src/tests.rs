@@ -16,6 +16,7 @@ mod hexen2;
 use crate::math;
 use crate::table::{self, BUILTIN_MAX_NUMBER, Class};
 use qc_vm::convert::float_to_int;
+use qs_units::Vec3;
 
 /// Compares two f32 by bits, so NaNs and signed zeros are distinguished (DIFF-9.4).
 fn same_bits(a: f32, b: f32) -> bool {
@@ -162,22 +163,22 @@ fn normalize_values() {
 #[test]
 fn vector_normalize_values() {
     assert_eq!(
-        math::vector_normalize([3.0, 4.0, 0.0]),
-        ([0.6, 0.8, 0.0], 5.0)
+        Vec3::new(3.0, 4.0, 0.0).normalize(),
+        (Vec3::new(0.6, 0.8, 0.0), 5.0)
     );
     assert_eq!(
-        math::vector_normalize([0.0, 0.0, -2.0]),
-        ([0.0, 0.0, -1.0], 2.0)
+        Vec3::new(0.0, 0.0, -2.0).normalize(),
+        (Vec3::new(0.0, 0.0, -1.0), 2.0)
     );
-    assert_eq!(math::vector_normalize([0.0; 3]), ([0.0; 3], 0.0));
+    assert_eq!(Vec3::ZERO.normalize(), (Vec3::ZERO, 0.0));
     // The squares of 1e-30 underflow to 0, so the length is 0 and the vector is kept.
-    let tiny = [1e-30, -1e-30, 1e-30];
-    assert_eq!(math::vector_normalize(tiny), (tiny, 0.0));
-    assert_eq!(math::normalize(tiny), [0.0; 3]);
+    let tiny = Vec3::new(1e-30, -1e-30, 1e-30);
+    assert_eq!(tiny.normalize(), (tiny, 0.0));
+    assert_eq!(math::normalize(tiny.get()), [0.0; 3]);
     // 1/length is a float: (1, 2, 2) has length 3 and 1/3 rounds to 0.333_333_34.
-    let (unit, length) = math::vector_normalize([1.0, 2.0, 2.0]);
+    let (unit, length) = Vec3::new(1.0, 2.0, 2.0).normalize();
     assert_eq!(length, 3.0);
-    assert_eq!(unit, [0.333_333_34, 0.666_666_7, 0.666_666_7]);
+    assert_eq!(unit, Vec3::new(0.333_333_34, 0.666_666_7, 0.666_666_7));
 }
 
 // spec BUILTIN-6.4: vectoyaw is a whole yaw from 0 to 359.

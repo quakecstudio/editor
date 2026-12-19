@@ -4,6 +4,7 @@
 //! player's or an entity's box is in solid, and the nearest place out of it.
 
 use qs_map::{Brush, Entity, MapFile};
+use qs_units::Vec3;
 
 use crate::Placement;
 use schemars::JsonSchema;
@@ -151,18 +152,14 @@ impl BoxSize {
     /// origin (START-4.1), as id's `info_teleport_destination` is raised 27 units. A static
     /// class's is its origin alone, as nothing of it stays in the world to be stuck (START-4.4).
     #[must_use]
-    pub fn of_class(
-        [min, max]: [[f32; 3]; 2],
-        shift: Option<[f32; 3]>,
-        placement: Placement,
-    ) -> Self {
+    pub fn of_class([min, max]: [Vec3; 2], shift: Option<Vec3>, placement: Placement) -> Self {
         let [min, max] = match placement {
             Placement::Live => [min, max],
-            Placement::Static => [[0.0; _]; _],
+            Placement::Static => [Vec3::ZERO; 2],
         };
-        let [dx, dy, dz] = shift.unwrap_or_default().map(f64::from);
-        let moved = |corner: [f32; 3]| {
-            let [x, y, z] = corner.map(f64::from);
+        let [dx, dy, dz] = shift.unwrap_or_default().get().map(f64::from);
+        let moved = |corner: Vec3| {
+            let [x, y, z] = corner.get().map(f64::from);
             [x + dx, y + dy, z + dz]
         };
         Self([moved(min), moved(max)])

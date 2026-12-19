@@ -12,9 +12,9 @@
 
 use qs_bsp::BSP_CONTENTS_SOLID;
 
-use super::math::{Plane, add, cross, dot, normalize, scale, sub};
+use super::math::{Plane, normalize};
 use super::scene::Map;
-use crate::{AXES, Vec3};
+use crate::{Axis, Vec3};
 
 /// How far a side's first square reaches each way, `from_plane(faceplane, 10e6)`.
 const EXTENT: f32 = 10e6;
@@ -40,29 +40,30 @@ impl Winding {
     /// the origin, its up the world's up, or x for a plane that faces up or down, laid on the
     /// plane.
     fn from_plane(plane: Plane) -> Self {
-        let mut major = 0;
+        let mut major = Axis::X;
         let mut most = f32::MIN;
-        for (axis, part) in plane.normal.iter().enumerate() {
+        for axis in Axis::ALL {
+            let part = plane.normal[axis];
             if part.abs() > most {
                 major = axis;
                 most = part.abs();
             }
         }
-        let mut up = if major == 2 {
-            [1.0, 0.0, 0.0]
+        let mut up = if major == Axis::Z {
+            Vec3::new(1.0, 0.0, 0.0)
         } else {
-            [0.0, 0.0, 1.0]
+            Vec3::new(0.0, 0.0, 1.0)
         };
-        let along = dot(up, plane.normal);
-        up = normalize(add(up, scale(plane.normal, -along)));
-        let origin = scale(plane.normal, plane.dist);
-        let right = scale(cross(up, plane.normal), EXTENT);
-        let up = scale(up, EXTENT);
+        let along = up.dot(plane.normal);
+        up = normalize(up + (plane.normal * -along));
+        let origin = plane.normal * plane.dist;
+        let right = up.cross(plane.normal) * EXTENT;
+        let up = up * EXTENT;
         Self(vec![
-            add(sub(origin, right), up),
-            add(add(origin, right), up),
-            sub(add(origin, right), up),
-            sub(sub(origin, right), up),
+            ((origin - right) + up),
+            ((origin + right) + up),
+            ((origin + right) - up),
+            ((origin - right) - up),
         ])
     }
 
@@ -76,7 +77,7 @@ impl Winding {
         let dists: Vec<f32> = self
             .0
             .iter()
-            .map(|point| dot(*point, plane.normal) - plane.dist)
+            .map(|point| (*point).dot(plane.normal) - plane.dist)
             .collect();
         let sides: Vec<Side> = dists
             .iter()
@@ -116,14 +117,10 @@ impl Winding {
             }
             // The cut between the two corners, an axial plane's at its own distance.
             let by = dist / (dist - next_dist);
-            let mut mid = [0.0; AXES];
-            for (((slot, &normal), &from), &to) in mid
-                .iter_mut()
-                .zip(&plane.normal)
-                .zip(&point)
-                .zip(&next_point)
-            {
-                *slot = if normal == 1.0 {
+            let mut mid = Vec3::ZERO;
+            for axis in Axis::ALL {
+                let (normal, from, to) = (plane.normal[axis], point[axis], next_point[axis]);
+                mid[axis] = if normal == 1.0 {
                     plane.dist
                 } else if normal == -1.0 {
                     -plane.dist
@@ -143,7 +140,7 @@ impl Winding {
         let mut out = Vec::new();
         for (at, plane) in planes.iter().enumerate() {
             let outward = Plane {
-                normal: scale(plane.normal, -1.0),
+                normal: (plane.normal * -1.0),
                 dist: -plane.dist,
             };
             let mut side = Some(Self::from_plane(outward));
@@ -178,7 +175,7 @@ impl Map<'_> {
         let offset = self
             .models
             .get(model)
-            .map_or([0.0; AXES], |about| about.offset);
+            .map_or(Vec3::ZERO, |about| about.offset);
         // `MakeFaces_r`, front child first: each node to visit with the planes above it. A
         // tree deeper than it has nodes is not a tree, and is left.
         let mut pending: Vec<(i32, Vec<Plane>)> = vec![(head, Vec::new())];
@@ -194,9 +191,9 @@ impl Map<'_> {
                     .is_some_and(|leaf| leaf.contents == BSP_CONTENTS_SOLID);
                 if solid {
                     out.extend(
-                        Winding::sides_of(&planes).into_iter().map(|side| {
-                            Winding(side.0.into_iter().map(|p| add(p, offset)).collect())
-                        }),
+                        Winding::sides_of(&planes)
+                            .into_iter()
+                            .map(|side| Winding(side.0.into_iter().map(|p| p + offset).collect())),
                     );
                 }
                 continue;
@@ -208,11 +205,11 @@ impl Map<'_> {
                 continue;
             };
             let front = Plane {
-                normal: plane.normal,
+                normal: Vec3::from(plane.normal),
                 dist: plane.dist,
             };
             let back = Plane {
-                normal: scale(plane.normal, -1.0),
+                normal: (Vec3::from(plane.normal) * -1.0),
                 dist: -plane.dist,
             };
             // The back child is pushed first, so the front one is visited first.
@@ -244,29 +241,29 @@ mod tests {
     /// The six planes of the box from `min` to `max`, facing in.
     fn box_planes(min: Vec3, max: Vec3) -> Vec<Plane> {
         vec![
-            inward([1.0, 0.0, 0.0], min[0]),
-            inward([-1.0, 0.0, 0.0], -max[0]),
-            inward([0.0, 1.0, 0.0], min[1]),
-            inward([0.0, -1.0, 0.0], -max[1]),
-            inward([0.0, 0.0, 1.0], min[2]),
-            inward([0.0, 0.0, -1.0], -max[2]),
+            inward(Vec3::new(1.0, 0.0, 0.0), min.x()),
+            inward(Vec3::new(-1.0, 0.0, 0.0), -max.x()),
+            inward(Vec3::new(0.0, 1.0, 0.0), min.y()),
+            inward(Vec3::new(0.0, -1.0, 0.0), -max.y()),
+            inward(Vec3::new(0.0, 0.0, 1.0), min.z()),
+            inward(Vec3::new(0.0, 0.0, -1.0), -max.z()),
         ]
     }
 
     // spec LIGHT-11.10: a side's first square lies on its plane, ten million units each way.
     #[test]
     fn a_planes_square_lies_on_it() {
-        let up = Winding::from_plane(inward([0.0, 0.0, 1.0], 64.0));
+        let up = Winding::from_plane(inward(Vec3::new(0.0, 0.0, 1.0), 64.0));
         assert_eq!(up.0.len(), 4);
-        assert!(up.0.iter().all(|p| p[2] == 64.0));
+        assert!(up.0.iter().all(|p| p.z() == 64.0));
         assert!(
             up.0.iter()
-                .all(|p| p[0].abs() == 10e6 && p[1].abs() == 10e6)
+                .all(|p| p.x().abs() == 10e6 && p.y().abs() == 10e6)
         );
-        let side = Winding::from_plane(inward([1.0, 0.0, 0.0], -8.0));
-        assert!(side.0.iter().all(|p| p[0] == -8.0));
+        let side = Winding::from_plane(inward(Vec3::new(1.0, 0.0, 0.0), -8.0));
+        assert!(side.0.iter().all(|p| p.x() == -8.0));
         // The first corner is its place less its right, the world's y, plus its up.
-        assert_eq!(side.0[0], [-8.0, -10e6, 10e6]);
+        assert_eq!(side.0[0], Vec3::new(-8.0, -10e6, 10e6));
     }
 
     // spec LIGHT-11.10: a polygon is cut to what is in front of a plane; one wholly behind is
@@ -276,60 +273,71 @@ mod tests {
     fn a_polygon_is_cut_to_the_front_of_a_plane() {
         let square = || {
             Winding(vec![
-                [0.0, 0.0, 0.0],
-                [8.0, 0.0, 0.0],
-                [8.0, 8.0, 0.0],
-                [0.0, 8.0, 0.0],
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(8.0, 0.0, 0.0),
+                Vec3::new(8.0, 8.0, 0.0),
+                Vec3::new(0.0, 8.0, 0.0),
             ])
         };
-        let cut = square().clip_front(inward([1.0, 0.0, 0.0], 2.0)).unwrap();
+        let cut = square()
+            .clip_front(inward(Vec3::new(1.0, 0.0, 0.0), 2.0))
+            .unwrap();
         assert_eq!(
             cut.0,
             [
-                [2.0, 0.0, 0.0],
-                [8.0, 0.0, 0.0],
-                [8.0, 8.0, 0.0],
-                [2.0, 8.0, 0.0]
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(8.0, 0.0, 0.0),
+                Vec3::new(8.0, 8.0, 0.0),
+                Vec3::new(2.0, 8.0, 0.0)
             ]
         );
-        assert_eq!(square().clip_front(inward([1.0, 0.0, 0.0], 9.0)), None);
         assert_eq!(
-            square().clip_front(inward([1.0, 0.0, 0.0], -1.0)),
+            square().clip_front(inward(Vec3::new(1.0, 0.0, 0.0), 9.0)),
+            None
+        );
+        assert_eq!(
+            square().clip_front(inward(Vec3::new(1.0, 0.0, 0.0), -1.0)),
             Some(square())
         );
         // Within a tenth of the plane is on it.
         assert_eq!(
-            square().clip_front(inward([1.0, 0.0, 0.0], 0.05)),
+            square().clip_front(inward(Vec3::new(1.0, 0.0, 0.0), 0.05)),
             Some(square())
         );
-        assert_eq!(square().clip_front(inward([1.0, 0.0, 0.0], 7.95)), None);
-        let slant = normalize([1.0, 1.0, 0.0]);
+        assert_eq!(
+            square().clip_front(inward(Vec3::new(1.0, 0.0, 0.0), 7.95)),
+            None
+        );
+        let slant = normalize(Vec3::new(1.0, 1.0, 0.0));
         let corner = square()
-            .clip_front(inward(slant, dot([6.0, 6.0, 0.0], slant)))
+            .clip_front(inward(slant, Vec3::new(6.0, 6.0, 0.0).dot(slant)))
             .unwrap();
         assert_eq!(corner.0.len(), 3);
-        assert_eq!(corner.0[1], [8.0, 8.0, 0.0]);
+        assert_eq!(corner.0[1], Vec3::new(8.0, 8.0, 0.0));
     }
 
     // spec LIGHT-11.10: a leaf's sides are its planes' squares cut by the others: a box has
     // six, each a rectangle of the box, facing out.
     #[test]
     fn a_box_leaf_has_six_sides() {
-        let sides = Winding::sides_of(&box_planes([0.0, 0.0, 0.0], [16.0, 32.0, 64.0]));
+        let sides = Winding::sides_of(&box_planes(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(16.0, 32.0, 64.0),
+        ));
         assert_eq!(sides.len(), 6);
         for side in &sides {
             assert_eq!(side.0.len(), 4);
             for point in &side.0 {
-                assert!([0.0, 16.0].contains(&point[0]), "{point:?}");
-                assert!([0.0, 32.0].contains(&point[1]), "{point:?}");
-                assert!([0.0, 64.0].contains(&point[2]), "{point:?}");
+                assert!([0.0, 16.0].contains(&point.x()), "{point:?}");
+                assert!([0.0, 32.0].contains(&point.y()), "{point:?}");
+                assert!([0.0, 64.0].contains(&point.z()), "{point:?}");
             }
         }
         // The first side is the plane x >= 0 turned out: it lies at x = 0.
-        assert!(sides[0].0.iter().all(|p| p[0] == 0.0));
+        assert!(sides[0].0.iter().all(|p| p.x() == 0.0));
         // Planes that leave nothing give no side.
-        let mut none = box_planes([0.0; 3], [16.0; 3]);
-        none.push(inward([1.0, 0.0, 0.0], 100.0));
+        let mut none = box_planes(Vec3::ZERO, Vec3::splat(16.0));
+        none.push(inward(Vec3::new(1.0, 0.0, 0.0), 100.0));
         assert!(Winding::sides_of(&none).is_empty());
     }
 }

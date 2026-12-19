@@ -101,6 +101,34 @@ fn scaled_add_rounds_the_product_first() {
 }
 
 #[test]
+fn with_z_keeps_x_and_y() {
+    let at = Vec3::new(-0.0, 2.0, 3.0);
+    assert_eq!(at.with_z(7.0).get(), [-0.0, 2.0, 7.0]);
+    assert!(at.with_z(7.0).x().is_sign_negative(), "x keeps its sign");
+}
+
+#[test]
+fn midpoint_halves_each_sum() {
+    let middle = Vec3::new(1.0, -4.0, 10.0).midpoint(Vec3::new(3.0, 8.0, -2.0));
+    assert_eq!(middle.get(), [2.0, 2.0, 4.0]);
+    // The sum is rounded to float first: f32::MAX doubled is infinite, halved still infinite.
+    let big = Vec3::splat(f32::MAX);
+    assert_eq!(big.midpoint(big).x(), f32::INFINITY);
+}
+
+#[test]
+fn min_and_max_take_each_component_alone() {
+    let a = Vec3::new(1.0, 5.0, -3.0);
+    let b = Vec3::new(2.0, -5.0, -4.0);
+    assert_eq!(a.min(b).get(), [1.0, -5.0, -4.0]);
+    assert_eq!(a.max(b).get(), [2.0, 5.0, -3.0]);
+    // f32::min ignores a NaN.
+    let nan = Vec3::new(f32::NAN, 0.0, 0.0);
+    assert_eq!(nan.min(a).x(), 1.0);
+    assert_eq!(nan.max(a).x(), 1.0);
+}
+
+#[test]
 fn splat_fills_every_component() {
     assert_eq!(Vec3::splat(-2.5), Vec3::new(-2.5, -2.5, -2.5));
     assert_eq!(Vec3::splat(0.0), Vec3::ZERO);
@@ -132,7 +160,7 @@ fn each_axis_reads_and_writes_its_component() {
     v[Axis::Z] = -1.0;
     assert_eq!(v.get(), [4.0, 3.0, -1.0]);
     assert_eq!(<[f32; 3]>::from(v), [4.0, 3.0, -1.0]);
-    assert_eq!(Vec3::from([4.0, 3.0, -1.0]), v);
+    assert_eq!(Vec3::new(4.0, 3.0, -1.0), v);
     assert_eq!(Vec3::from_array([4.0, 3.0, -1.0]), v);
     assert_eq!(Vec3::default(), Vec3::ZERO);
     assert!(Vec3::new(0.0, -0.0, 0.0).is_zero());
@@ -146,4 +174,41 @@ fn a_vector_is_a_bare_array_in_json() {
     assert_eq!(serde_json::to_string(&v).unwrap(), "[1.0,-2.5,0.0]");
     assert_eq!(serde_json::from_str::<Vec3>("[1,-2.5,0]").unwrap(), v);
     assert!(serde_json::from_str::<Vec3>("[1,2]").is_err());
+}
+
+#[test]
+fn next_axis_wraps_from_z_to_x() {
+    assert_eq!(Axis::X.next(), Axis::Y);
+    assert_eq!(Axis::Y.next(), Axis::Z);
+    assert_eq!(Axis::Z.next(), Axis::X);
+}
+
+#[test]
+fn along_sets_one_component() {
+    assert_eq!(Vec3::along(Axis::X, 3.0).get(), [3.0, 0.0, 0.0]);
+    assert_eq!(Vec3::along(Axis::Y, -2.0).get(), [0.0, -2.0, 0.0]);
+    assert_eq!(Vec3::along(Axis::Z, 5.0).get(), [0.0, 0.0, 5.0]);
+}
+
+#[test]
+fn mul_each_multiplies_matching_components() {
+    let colour = Vec3::new(2.0, -3.0, 0.5);
+    assert_eq!(
+        colour.mul_each(Vec3::new(4.0, 5.0, -6.0)).get(),
+        [8.0, -15.0, -3.0]
+    );
+}
+
+#[test]
+fn largest_axis_takes_the_first_of_the_greatest_magnitude() {
+    assert_eq!(Vec3::new(1.0, -3.0, 2.0).largest_axis(), Axis::Y);
+    assert_eq!(
+        Vec3::new(0.5, 0.5, -0.5).largest_axis(),
+        Axis::X,
+        "the first of equals"
+    );
+    assert_eq!(Vec3::new(0.0, 1.0, -1.0).largest_axis(), Axis::Y);
+    assert_eq!(Vec3::new(0.0, 0.0, -4.0).largest_axis(), Axis::Z);
+    assert_eq!(Vec3::ZERO.largest_axis(), Axis::X);
+    assert_eq!(Vec3::new(f32::NAN, 0.0, 2.0).largest_axis(), Axis::Z);
 }

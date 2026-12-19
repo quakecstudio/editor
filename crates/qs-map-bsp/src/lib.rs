@@ -52,18 +52,20 @@ const MAX_HULL_EDGES: usize = 64;
 /// The plane table's size, `BSPFILE.H`'s `MAX_MAP_PLANES` (QBSP-2.5).
 const MAX_MAP_PLANES: usize = 8192;
 /// Hull 1's box (QBSP-5.1).
-const PLAYER_HULL: [Vec3; 2] = [[-16.0, -16.0, -32.0], [16.0, 16.0, 24.0]];
+const PLAYER_HULL: [Vec3; 2] = [Vec3::new(-16.0, -16.0, -32.0), Vec3::new(16.0, 16.0, 24.0)];
 /// Hull 2's box (QBSP-5.1).
-const LARGE_HULL: [Vec3; 2] = [[-32.0, -32.0, -64.0], [32.0, 32.0, 24.0]];
+const LARGE_HULL: [Vec3; 2] = [Vec3::new(-32.0, -32.0, -64.0), Vec3::new(32.0, 32.0, 24.0)];
 /// Hexen II's hulls 2 to 5, `hull_size_mp` of uHexen2's qbsp (H2-31.2): the scorpion's, the
 /// crouching player's, the hydra's and the golem's.
-const H2_SCORPION_HULL: [Vec3; 2] = [[-24.0, -24.0, -20.0], [24.0, 24.0, 20.0]];
-const H2_CROUCH_HULL: [Vec3; 2] = [[-16.0, -16.0, -16.0], [16.0, 16.0, 12.0]];
-const H2_HYDRA_HULL: [Vec3; 2] = [[-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]];
-const H2_GOLEM_HULL: [Vec3; 2] = [[-28.0, -28.0, -40.0], [28.0, 28.0, 40.0]];
+const H2_SCORPION_HULL: [Vec3; 2] = [Vec3::new(-24.0, -24.0, -20.0), Vec3::new(24.0, 24.0, 20.0)];
+const H2_CROUCH_HULL: [Vec3; 2] = [Vec3::new(-16.0, -16.0, -16.0), Vec3::new(16.0, 16.0, 12.0)];
+const H2_HYDRA_HULL: [Vec3; 2] = [Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)];
+const H2_GOLEM_HULL: [Vec3; 2] = [Vec3::new(-28.0, -28.0, -40.0), Vec3::new(28.0, 28.0, 40.0)];
 /// Hexen II's hulls 4 and 5 as `-oldhullsize` sizes them, `hull_size_h2` (H2-31.2).
-const H2_ORIGINAL_HYDRA_HULL: [Vec3; 2] = [[-40.0, -40.0, -42.0], [40.0, 40.0, 42.0]];
-const H2_ORIGINAL_GOLEM_HULL: [Vec3; 2] = [[-48.0, -48.0, -50.0], [48.0, 48.0, 50.0]];
+const H2_ORIGINAL_HYDRA_HULL: [Vec3; 2] =
+    [Vec3::new(-40.0, -40.0, -42.0), Vec3::new(40.0, 40.0, 42.0)];
+const H2_ORIGINAL_GOLEM_HULL: [Vec3; 2] =
+    [Vec3::new(-48.0, -48.0, -50.0), Vec3::new(48.0, 48.0, 50.0)];
 
 /// The head node slots of Hexen II's hulls 3 to 5, `Mod_MakeHulls`'s `//crouch`, `//hydra` and
 /// `//golem` (H2-10.3).
@@ -237,8 +239,8 @@ impl Surface {
         self.mins = math::CLEAR_MINS;
         self.maxs = math::CLEAR_MAXS;
         for &point in self.faces.iter().flat_map(|face| &face.points) {
-            self.mins = math::min(self.mins, point);
-            self.maxs = math::max(self.maxs, point);
+            self.mins = self.mins.min(point);
+            self.maxs = self.maxs.max(point);
         }
     }
 }

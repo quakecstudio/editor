@@ -20,7 +20,6 @@
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
 //! VIEW-4.6, HUD-1 to HUD-3).
 
-use qs_units::Vec3;
 use std::sync::Arc;
 
 use qc_builtins::math::q_atof;
@@ -30,6 +29,7 @@ use qs_client::{
     EntitySlot, Fade, HUD_SBAR_HEIGHT, Hud, HudItem, LightColor, LmpX, NET_GRAPH_SIZE,
     PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize, Wearing,
 };
+use qs_units::{Axis, Vec3};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{
@@ -53,7 +53,6 @@ use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
 use crate::surfaces::Overbright;
-use crate::vector::{dot, sub};
 use crate::{AXES, CHANNEL_MAX};
 
 /// The bar's width, which the bar is centred by on a wider screen: `(vid.width - 320)>>1`
@@ -915,7 +914,7 @@ impl Play {
                 up,
             }
         };
-        let eye = eye_at(origin.get(), angles);
+        let eye = eye_at(origin, angles);
         let mut models = ModelFrame::default();
         let mut sprite_list = Vec::new();
         let mut glow_list = Vec::new();
@@ -930,26 +929,24 @@ impl Play {
         // REND-4.11), QuakeSpasm's (REND-13.20, REND-13.21) or uHexen2's RGBA build's (H2-28.6),
         // found at the model's middle, "`adjust_origin[2] += (e->model->mins[2] +
         // e->model->maxs[2]) / 2;`", or at the view model's origin.
-        let light = |drawn: &Model, origin: [f32; 3], kind| match look {
+        let light = |drawn: &Model, origin: Vec3, kind| match look {
             Look::GlQuake => AliasLight::Ambient(entity_light(
-                qs_client::light_point(bsp, &scale, refdef.weapon.origin),
+                qs_client::light_point(bsp, &scale, origin),
                 kind,
                 origin,
                 &scene.lights,
             )),
             Look::QuakeSpasm => {
                 let (top, shading) = drawn.lit_as();
-                let color =
-                    LightColor::for_model((bsp, &mesh.lightdata), &scale, Vec3::from(origin), top);
+                let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
             Look::Hexen2 => {
-                let [x, y, z] = origin;
-                let point = match kind {
-                    AliasKind::ViewModel => origin,
-                    AliasKind::Player | AliasKind::Other => [x, y, z + drawn.middle()],
-                };
-                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, Vec3::from(point));
+                let mut point = origin;
+                if kind != AliasKind::ViewModel {
+                    point[Axis::Z] += drawn.middle();
+                }
+                let color = LightColor::uhexen2_at(bsp, &mesh.lightdata, &scale, point);
                 AliasLight::uhexen2(color, kind, origin, &scene.lights)
             }
         };
@@ -982,15 +979,15 @@ impl Play {
                         AliasKind::Other
                     };
                     let rotates = drawn.rotation();
-                    let at = (entity.origin.get(), scene.time);
+                    let at = (entity.origin, scene.time);
                     let alias = AliasEntity {
-                        origin: entity.origin.get(),
+                        origin: entity.origin,
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
                         light: looks
                             .and_then(|l| l.light(rotates, at, style))
-                            .map_or_else(|| light(drawn, entity.origin.get(), kind), given),
+                            .map_or_else(|| light(drawn, entity.origin, kind), given),
                         blend: entity.poses,
                         kind,
                         alpha: alpha * looks.map_or(1.0, |l| l.alpha(water_alpha)),
@@ -1001,9 +998,7 @@ impl Play {
                         turn: match (looks, drawn.facing()) {
                             (None, _) => Turn::Quake,
                             (Some(_), Facing::Entity) => Turn::Hexen2,
-                            (Some(_), Facing::View) => {
-                                Turn::facing(eye.origin, entity.origin.get())
-                            }
+                            (Some(_), Facing::View) => Turn::facing(eye.origin, entity.origin),
                         },
                     };
                     drawn.draw_alias(&alias, scene.time, &mut models);
@@ -1021,7 +1016,7 @@ impl Play {
                     // H2-22.11: `R_DrawAllGlows` over the alias entities on the list.
                     if let Some(glow) = model.glow() {
                         let at = GlowAt {
-                            origin: entity.origin.get(),
+                            origin: entity.origin,
                             yaw: entity.angles[1],
                             rotates,
                             time: scene.time,
@@ -1105,7 +1100,7 @@ impl Play {
                 }
                 Some(Model::Sprite(model, first)) => {
                     let sprite = SpriteEntity {
-                        origin: entity.origin.get(),
+                        origin: entity.origin,
                         angles: entity.angles,
                         frame: entity.frame,
                         syncbase: entity.syncbase,
@@ -1132,8 +1127,8 @@ impl Play {
             let mut ordered: Vec<_> = sprite_list.iter().collect();
             // Quake's sprites first, in their order; then Hexen II's, the farthest first.
             let far = |(.., s, looks): &&(_, _, SpriteEntity, Option<Looks>)| {
-                let away = sub(s.origin, eye.origin);
-                looks.map(|_| -dot(away, away))
+                let away = s.origin - eye.origin;
+                looks.map(|_| -away.dot(away))
             };
             ordered.sort_by(|a, b| match (far(a), far(b)) {
                 (Some(a), Some(b)) => a.total_cmp(&b),
@@ -1172,7 +1167,7 @@ impl Play {
         {
             let looks = scene.weapon_looks.map(Looks);
             let rotates = drawn.rotation();
-            let origin = refdef.weapon.origin.get();
+            let origin = refdef.weapon.origin;
             let at = (origin, scene.time);
             // H2-22.5: Hexen II's view model takes the light at it, at least 24, and the
             // dynamic lights, uncapped, unless its draw flags give one.
@@ -1274,9 +1269,9 @@ impl Play {
             None => Rows::All,
         };
         let second = stereo.map(|both| {
-            let eye = eye_at(both.odd.origin.get(), both.odd.angles);
+            let eye = eye_at(both.odd.origin, both.odd.angles);
             SecondView {
-                view: view_from(both.odd.origin.get(), both.odd.angles, Rows::Odd),
+                view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
                 sprites: sprites_for(&eye),
                 particles: self.palette.particle_triangles(
                     &scene.particles,
@@ -1286,7 +1281,7 @@ impl Play {
             }
         });
         MapCallback {
-            view: view_from(origin.get(), angles, first_rows),
+            view: view_from(origin, angles, first_rows),
             models,
             weapon,
             sprites: sprites_for(&eye),
@@ -1313,7 +1308,7 @@ impl Play {
         };
         let placed = Placement {
             model: n,
-            origin: entity.origin.get(),
+            origin: entity.origin,
             angles: entity.angles,
         };
         // REND-14.3: `R_RotateForEntity`'s scale, after the turn: the matrix's axes.

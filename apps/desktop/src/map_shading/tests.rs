@@ -7,6 +7,7 @@
 )]
 
 use qs_layout::MapShading;
+use qs_units::Vec3;
 
 use super::{LitState, ShadedView, shade_of};
 use crate::strings::Text;
@@ -15,10 +16,10 @@ use crate::strings::Text;
 // walls facing y darker again, so neighbouring faces read apart without a light
 #[test]
 fn faces_are_shaded_by_the_way_they_face() {
-    let up = shade_of([0.0, 0.0, 1.0]).get();
-    let down = shade_of([0.0, 0.0, -1.0]).get();
-    let x = shade_of([1.0, 0.0, 0.0]).get();
-    let y = shade_of([0.0, -1.0, 0.0]).get();
+    let up = shade_of(Vec3::new(0.0, 0.0, 1.0)).get();
+    let down = shade_of(Vec3::new(0.0, 0.0, -1.0)).get();
+    let x = shade_of(Vec3::new(1.0, 0.0, 0.0)).get();
+    let y = shade_of(Vec3::new(0.0, -1.0, 0.0)).get();
     assert_eq!((up, down), (255, 255));
     assert!(up > x && x > y, "{up} {x} {y}");
     assert_eq!(y, 209);
@@ -57,7 +58,7 @@ fn floor_brush(entity: usize, z: f64) -> crate::map_scene::BrushShape {
         textures: vec!["floor".to_owned()],
         faces: vec![crate::map_scene::FaceShape {
             index: FaceIndex::new(0),
-            plane: ([0.0, 0.0, 1.0], 0.0),
+            plane: (Vec3::new(0.0, 0.0, 1.0), 0.0),
             polygon: vec![
                 [0.0, 0.0, z],
                 [64.0, 0.0, z],
@@ -130,7 +131,7 @@ fn the_lit_view_places_brush_models_and_leaves_out_triggers() {
     assert_eq!(placements.len(), 2, "{placements:?}");
     assert_eq!(placements[0], qs_render::Placement::WORLD);
     assert_eq!(placements[1].model, 2);
-    assert_eq!(placements[1].origin, [8.0, 0.0, 0.0]);
+    assert_eq!(placements[1].origin, Vec3::new(8.0, 0.0, 0.0));
 }
 
 // spec QBSP-15.16: the textured view leaves out the faces the game never draws, by the name
@@ -196,7 +197,7 @@ fn the_textured_view_leaves_out_unseen_textures() {
     assert_eq!(scene.outlined(&BTreeSet::new()), [0]);
     let mut scene = scene;
     for brush in &mut scene.brushes {
-        brush.lines = vec![[[0.0; 3], [1.0, 0.0, 0.0]]];
+        brush.lines = vec![[Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)]];
     }
     let outlined = [0, 2];
     let drawn = |hidden: &BTreeSet<EntityIndex>| scene.outlined_lines(&outlined, hidden).count();
@@ -257,30 +258,29 @@ fn point_entities_show_their_models_skinned() {
     use qs_render::Degrees;
     use qs_wad::texture::Palette;
 
-    let shape =
-        |index: usize, model: &str, origin: [f32; 3], yaw: f32| crate::map_scene::EntityShape {
-            index: EntityIndex::new(index),
-            bounds: [origin, origin],
-            origin,
-            yaw: Degrees::new(yaw),
-            color: None,
-            model: Some(model.to_owned()),
-            brush: false,
-            classname: None,
-            targetname: None,
-            targets: Vec::new(),
-        };
+    let shape = |index: usize, model: &str, origin: Vec3, yaw: f32| crate::map_scene::EntityShape {
+        index: EntityIndex::new(index),
+        bounds: [origin, origin],
+        origin,
+        yaw: Degrees::new(yaw),
+        color: None,
+        model: Some(model.to_owned()),
+        brush: false,
+        classname: None,
+        targetname: None,
+        targets: Vec::new(),
+    };
     let door = crate::map_scene::EntityShape {
         brush: true,
-        ..shape(5, "progs/a.mdl", [0.0; 3], 0.0)
+        ..shape(5, "progs/a.mdl", Vec3::ZERO, 0.0)
     };
     let scene = crate::map_scene::Scene {
         entities: vec![
-            shape(1, "progs/a.mdl", [100.0, 0.0, 0.0], 0.0),
-            shape(2, "progs/a.mdl", [0.0, 0.0, 0.0], 90.0),
-            shape(3, "progs/a.mdl", [0.0; 3], 0.0),
-            shape(4, "progs/gone.mdl", [0.0; 3], 0.0),
-            shape(6, "progs/bad.mdl", [0.0; 3], 0.0),
+            shape(1, "progs/a.mdl", Vec3::new(100.0, 0.0, 0.0), 0.0),
+            shape(2, "progs/a.mdl", Vec3::new(0.0, 0.0, 0.0), 90.0),
+            shape(3, "progs/a.mdl", Vec3::ZERO, 0.0),
+            shape(4, "progs/gone.mdl", Vec3::ZERO, 0.0),
+            shape(6, "progs/bad.mdl", Vec3::ZERO, 0.0),
             door,
         ],
         ..crate::map_scene::Scene::default()

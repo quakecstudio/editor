@@ -5,7 +5,6 @@
     reason = "test code: the numbers are the spec's, exact in binary"
 )]
 
-use qc_builtins::math::vector_normalize;
 use qs_units::{Axis, Vec3};
 
 use super::super::{
@@ -172,12 +171,12 @@ fn no_bob_while_flying() {
         ..still(hexen2(motion))
     };
     let flying = ViewState::default().render(&running(Motion::Flying), &settings);
-    assert_eq!(flying.origin[Axis::Z], VIEWHEIGHT + 1.0 + 1.0 / 32.0);
-    assert_eq!(flying.weapon.origin[Axis::Z], VIEWHEIGHT + 1.0 + 2.0);
+    assert_eq!(flying.origin.z(), VIEWHEIGHT + 1.0 + 1.0 / 32.0);
+    assert_eq!(flying.weapon.origin.z(), VIEWHEIGHT + 1.0 + 2.0);
     let walking = ViewState::default().render(&running(Motion::Other), &settings);
     let bob = settings.calc_bob(0.2, Vec3::new(300.0, 0.0, 0.0));
     assert_ne!(bob, 1.0);
-    assert_eq!(walking.origin[Axis::Z], VIEWHEIGHT + bob + 1.0 / 32.0);
+    assert_eq!(walking.origin.z(), VIEWHEIGHT + bob + 1.0 / 32.0);
 }
 
 // spec H2-25.6: the intermission's eye is at the view height; Quake's is at the entity
@@ -321,7 +320,7 @@ fn damage_normalizes_fast() {
         view.dmg_pitch
     };
     let fast = normalize_fast(Vec3::new(3.0, 4.0, 0.0)).0[Axis::X];
-    let exact = vector_normalize([3.0, 4.0, 0.0]).0[0];
+    let exact = Vec3::new(3.0, 4.0, 0.0).normalize().0[Axis::X];
     assert_ne!(fast, exact);
     assert_eq!(kick(Dialect::Hexen2), 10.0 * fast * settings.kickpitch);
     assert_eq!(kick(Dialect::Quake), 10.0 * exact * settings.kickpitch);

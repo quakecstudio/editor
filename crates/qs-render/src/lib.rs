@@ -45,7 +45,6 @@ mod skybox;
 mod sprite;
 mod styles;
 mod surfaces;
-mod vector;
 
 pub use alias::{AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, AliasVertex, Shading};
 pub use camera::{Camera, Degrees};

@@ -374,7 +374,7 @@ fn hexen2_snow() {
     .unwrap();
     assert_eq!(dark.color, 30.0);
     // The first place is in a wall, the second open.
-    let wall = |p: Vec3| if p[Axis::X] < 50.0 { 0 } else { -1 };
+    let wall = |p: Vec3| if p.x() < 50.0 { 0 } else { -1 };
     let moved = snow(&[0, 2, 0, 0, 10, 0, 60, 7], SnowFlags::default(), &wall).unwrap();
     assert_eq!(moved.origin, Vec3::new(60.0, 7.0, 80.0));
     assert_eq!(
@@ -708,7 +708,7 @@ fn hexen2_snow_falls() {
     };
     assert_eq!(stepped(bounded, 0.1).die, -1.0);
     assert_eq!(stepped(bounded, 0.01).die, 10.0);
-    let floor = |p: Vec3| if p[Axis::Z] < 42.0 { 0 } else { -1 };
+    let floor = |p: Vec3| if p.z() < 42.0 { 0 } else { -1 };
     let mut pool = holding(Hexen2Particle {
         flags: SnowFlags::NO_MELT,
         ..moving
@@ -786,7 +786,7 @@ fn hexen2_update_explosions() {
     };
     let p = stepped(at(Hexen2ParticleType::Fire, 0.0), 0.2);
     assert_eq!((p.ramp, p.color), (1.0, 107.0));
-    assert_eq!(p.velocity[Axis::Z], 8.0);
+    assert_eq!(p.velocity.z(), 8.0);
     assert_eq!(stepped(at(Hexen2ParticleType::Fire, 5.5), 0.2).die, -1.0);
     let p = stepped(at(Hexen2ParticleType::Explode, 0.0), 0.1);
     assert_eq!((p.ramp, p.color), (1.0, 418.0));
@@ -850,14 +850,14 @@ fn hexen2_update_ramps() {
     assert_eq!(stepped(at(Hexen2ParticleType::Spit, 0.0), 0.1).color, 257.0);
     assert_eq!(stepped(at(Hexen2ParticleType::Spit, 15.0), 0.1).die, -1.0);
     let p = stepped(at(Hexen2ParticleType::Ice, 0.0), 0.1);
-    assert_eq!((p.ramp, p.color, p.velocity[Axis::Z]), (2.0, 402.0, -4.0));
+    assert_eq!((p.ramp, p.color, p.velocity.z()), (2.0, 402.0, -4.0));
     assert_eq!(stepped(at(Hexen2ParticleType::Ice, 14.0), 0.1).die, -1.0);
     let p = stepped(at(Hexen2ParticleType::Spell, 0.0), 0.1);
     assert_eq!((p.ramp, p.color), (1.0, 385.0));
     assert_eq!(stepped(at(Hexen2ParticleType::Spell, 15.0), 0.1).die, -1.0);
     let p = stepped(at(Hexen2ParticleType::AcidBall, 0.0), 0.1);
     assert!((p.ramp - 2.8).abs() < 1e-6, "{}", p.ramp);
-    assert_eq!((p.color, p.velocity[Axis::Z]), (434.0, -4.0));
+    assert_eq!((p.color, p.velocity.z()), (434.0, -4.0));
     let p = stepped(at(Hexen2ParticleType::AcidBall, 13.0), 0.1);
     assert_eq!(p.color, 424.0, "ramp 15.8 is ramp11's first");
     assert_eq!(
@@ -871,7 +871,7 @@ fn hexen2_update_ramps() {
         -1.0
     );
     let p = stepped(at(Hexen2ParticleType::RedFire, 0.0), 0.5);
-    assert_eq!((p.ramp, p.color, p.velocity[Axis::Z]), (1.5, 393.0, 10.0));
+    assert_eq!((p.ramp, p.color, p.velocity.z()), (1.5, 393.0, 10.0));
     assert_eq!(stepped(at(Hexen2ParticleType::RedFire, 7.0), 0.5).die, -1.0);
 }
 
@@ -882,7 +882,7 @@ fn hexen2_update_ramps() {
 fn hexen2_update_speeds() {
     let p = stepped(particle(Hexen2ParticleType::Test), 0.1);
     assert_eq!((p.ramp, p.color), (1.5, 174.0));
-    assert_eq!(p.velocity[Axis::Z], 1.3_f64 as f32);
+    assert_eq!(p.velocity.z(), 1.3_f64 as f32);
     let slow = Hexen2Particle {
         ramp: 10.0,
         ..particle(Hexen2ParticleType::Test)
@@ -1012,6 +1012,6 @@ fn hexen2_update_colors() {
     ] {
         let p = stepped(colored(Hexen2ParticleType::Darken, from), 0.1);
         assert_eq!(p.die == -1.0, dies, "from {from}");
-        assert_eq!(p.velocity[Axis::Z], -4.0);
+        assert_eq!(p.velocity.z(), -4.0);
     }
 }

@@ -1584,9 +1584,9 @@ fn circle(origin: Vec3, time_amount: f32) -> [f32; AXES] {
         f64::from(time_amount * 2.0) * core::f64::consts::PI,
     ));
     [
-        origin[Axis::X] + sin * RIDER_RADIUS,
-        origin[Axis::Y] + cos * RIDER_RADIUS,
-        origin[Axis::Z],
+        origin.x() + sin * RIDER_RADIUS,
+        origin.y() + cos * RIDER_RADIUS,
+        origin.z(),
     ]
 }
 

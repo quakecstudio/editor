@@ -342,7 +342,7 @@ impl Client {
                 self.particles.rocket_trail(
                     rand,
                     time,
-                    (old_origin, Vec3::from(s1.origin.get())),
+                    (old_origin, s1.origin),
                     trail,
                     TrailSpacing::Normal,
                 );
@@ -376,7 +376,7 @@ impl Client {
         };
         let time = self.time;
         let dl = self.alloc_dlight(key);
-        dl.origin = Vec3::from([origin[Axis::X], origin[Axis::Y], origin[Axis::Z] + up]);
+        dl.origin = origin.with_z(origin.z() + up);
         dl.radius = radius + jitter;
         dl.die = time + EFFECT_LIGHT_TIME;
     }

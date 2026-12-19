@@ -17,6 +17,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_light::{Light, Sampling};
 use qs_sim::{LoadOptions, UserCmd, World};
+use qs_units::Vec3;
 use qs_wad::write::WadBuilder;
 use qs_workbench::map_compile::PlayFromHereParams;
 
@@ -89,14 +90,16 @@ fn a_new_map_plays_from_the_camera() {
     world.frame(&progs, FRAME).unwrap();
     // The camera: in the west room, away from the player start, facing east.
     let camera = [-96.0, 40.0, 24.0];
-    world.move_player(&progs, camera, [0.0; 3]).unwrap();
+    world
+        .move_player(&progs, Vec3::from(camera), [0.0; 3])
+        .unwrap();
     world.frame(&progs, FRAME).unwrap();
     let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
     assert!(
-        (eye[0] - camera[0]).abs() < 1.0 && (eye[1] - camera[1]).abs() < 1.0,
+        (eye.x() - camera[0]).abs() < 1.0 && (eye.y() - camera[1]).abs() < 1.0,
         "the player stands at the camera: {eye:?}"
     );
-    assert!(eye[2] > EYE, "on the floor or above: {eye:?}");
+    assert!(eye.z() > EYE, "on the floor or above: {eye:?}");
     // East and a little south, through the doorway at y from -32 to 32.
     world.set_command(
         qs_sim::ClientId::FIRST,
@@ -110,7 +113,7 @@ fn a_new_map_plays_from_the_camera() {
     for _ in 0..216 {
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if eye[0] > 64.0 {
+        if eye.x() > 64.0 {
             through = Some(eye);
             break;
         }
@@ -139,17 +142,18 @@ fn what_stands_in_an_unlit_room_is_reported_dark() {
     let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
     let start = [-200.0, 0.0, 24.0];
     // The soldier is drawn; nothing is known of the item, which is then passed over.
-    let (light, dark) = PlaceLight::around(&bsp, start, &|name| name == "monster_army").unwrap();
+    let (light, dark) =
+        PlaceLight::around(&bsp, Vec3::from(start), &|name| name == "monster_army").unwrap();
     assert!(light >= 24, "the player start is lit: {light}");
     assert_eq!(dark.len(), 1, "{dark:?}");
     assert_eq!(dark[0].classname, "monster_army");
-    assert_eq!(dark[0].origin, [200.0, 100.0, 24.0]);
+    assert_eq!(dark[0].origin, Vec3::new(200.0, 100.0, 24.0));
     assert!(dark[0].light < 24, "{dark:?}");
     // The west room is lit where the item stands, and the east room is as dark for the
     // player as for the soldier.
-    assert!(PlaceLight::at(&bsp, &[], [-96.0, 40.0, 24.0]) >= 24);
+    assert!(PlaceLight::at(&bsp, &[], Vec3::new(-96.0, 40.0, 24.0)) >= 24);
     assert_eq!(
-        PlaceLight::at(&bsp, &[], [200.0, 100.0, 24.0]),
+        PlaceLight::at(&bsp, &[], Vec3::new(200.0, 100.0, 24.0)),
         dark[0].light
     );
     // With the map's one light a switchable one that starts off, both rooms are dark, and
@@ -169,12 +173,12 @@ fn what_stands_in_an_unlit_room_is_reported_dark() {
     let compiled = qs_map_bsp::Compiler::default().compile(&off, None).unwrap();
     let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
     let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
-    let (light, dark) = PlaceLight::around(&bsp, start, &|_| false).unwrap();
+    let (light, dark) = PlaceLight::around(&bsp, Vec3::from(start), &|_| false).unwrap();
     assert!(light < 24, "the lamp starts off: {light}");
     assert_eq!(dark.len(), 1, "{dark:?}");
     assert_eq!(dark[0].classname, "info_player_start");
     assert!(
-        PlaceLight::at(&bsp, &[], start) >= 24,
+        PlaceLight::at(&bsp, &[], Vec3::from(start)) >= 24,
         "as lit, it is bright"
     );
 }
@@ -225,11 +229,14 @@ fn the_player_is_put_where_its_box_fits() {
         .unwrap();
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let at = |eye: [f64; 3]| PlayFromHereParams::origin_in(eye, &bsp);
-    assert_eq!(at([-96.0, 40.0, 80.0]).unwrap(), [-96.0, 40.0, 58.0]);
+    assert_eq!(
+        at([-96.0, 40.0, 80.0]).unwrap(),
+        Vec3::new(-96.0, 40.0, 58.0)
+    );
     let low = at([-96.0, 40.0, 30.0]).unwrap();
-    assert_eq!([low[0], low[1]], [-96.0, 40.0]);
+    assert_eq!([low.x(), low.y()], [-96.0, 40.0]);
     assert!(
-        (24.0..=25.0).contains(&low[2]),
+        (24.0..=25.0).contains(&low.z()),
         "lifted onto the floor: {low:?}"
     );
     assert!(

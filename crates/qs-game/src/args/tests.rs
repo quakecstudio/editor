@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use super::{Args, engine_style};
 use qs_sim::protocol::ProtocolVersion;
+use qs_units::Vec3;
 
 fn parse(words: &[&str]) -> Result<Args, clap::Error> {
     let line = core::iter::once("quakec-engine")
@@ -291,7 +292,7 @@ fn the_title_names_the_map_and_the_figures_only_when_asked() {
     let figures = FrameFigures {
         triangles: 15818,
         entities: 45,
-        eye: [544.0, 288.0, 50.0],
+        eye: Vec3::new(544.0, 288.0, 50.0),
         fps: 465.0,
     };
     assert_eq!(

@@ -866,10 +866,8 @@ magic-number	crates/qs-render/src/mesh.rs	Palette::rgba:255
 magic-number	crates/qs-render/src/mesh.rs	Palette::with_gamma:0.5
 magic-number	crates/qs-render/src/mesh.rs	Palette::with_gamma:255.0
 magic-number	crates/qs-render/src/mesh.rs	Palette::with_gamma:256.0
-magic-number	crates/qs-render/src/mesh.rs	Placement::matrix:3
 magic-number	crates/qs-render/src/mesh.rs	Polygon::emit:0.5
 magic-number	crates/qs-render/src/mesh.rs	Polygon::emit:3
-magic-number	crates/qs-render/src/mesh.rs	dot:3
 magic-number	crates/qs-render/src/mesh.rs	frame:10.0
 magic-number	crates/qs-render/src/mesh.rs	frame:100
 magic-number	crates/qs-render/src/mesh.rs	mip_levels:4

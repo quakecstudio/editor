@@ -11,11 +11,11 @@
 
 use crate::extended::keys::World;
 use crate::extended::lights::Lamp;
-use crate::extended::math::{add, cross, dot, normalize, scale};
+use crate::extended::math::normalize;
 use crate::extended::points::Patch;
 use crate::extended::rays::{Asker, Rays, Stack, Surface, Texels};
 use crate::extended::sun::Random;
-use crate::{AXES, Jitter, Vec3, to_f32};
+use crate::{Jitter, Vec3, to_f32};
 
 /// `DIRT_NUM_ANGLE_STEPS` and `DIRT_NUM_ELEVATION_STEPS`: the rays about the normal, and at
 /// each the rays from it outward (LIGHT-19.2).
@@ -40,24 +40,10 @@ pub(crate) struct Dirt {
 /// `MakeTangentAndBitangentUnnormalized`: two unit directions across `normal`, in the order
 /// that turns to it.
 fn frame(normal: Vec3) -> (Vec3, Vec3) {
-    let mut axis = 0;
-    let mut most = 0.0_f32;
-    for (index, component) in normal.iter().enumerate() {
-        if component.abs() > most {
-            most = component.abs();
-            axis = index;
-        }
-    }
-    let unit = |at: usize| {
-        let mut out = [0.0; AXES];
-        if let Some(slot) = out.get_mut(at.checked_rem(AXES).unwrap_or(0)) {
-            *slot = 1.0;
-        }
-        out
-    };
-    let tangent = cross(normal, unit(axis.saturating_add(1)));
-    let bitangent = cross(normal, unit(axis.saturating_add(2)));
-    if dot(cross(tangent, bitangent), normal) < 0.0 {
+    let axis = normal.largest_axis();
+    let tangent = normal.cross(Vec3::along(axis.next(), 1.0));
+    let bitangent = normal.cross(Vec3::along(axis.next().next(), 1.0));
+    if tangent.cross(bitangent).dot(normal) < 0.0 {
         (normalize(bitangent), normalize(tangent))
     } else {
         (normalize(tangent), normalize(bitangent))
@@ -72,7 +58,7 @@ impl Random {
         let radians = |degrees: f32| f64::from(degrees) * core::f64::consts::PI / HALF_TURN;
         let turn = to_f32(self.unit() * radians(WHOLE_TURN));
         let tilt = to_f32(self.unit() * radians(angle));
-        [turn.cos() * tilt.sin(), turn.sin() * tilt.sin(), tilt.cos()]
+        Vec3::new(turn.cos() * tilt.sin(), turn.sin() * tilt.sin(), tilt.cos())
     }
 }
 
@@ -97,11 +83,11 @@ impl Dirt {
             let mut elevation = elevation_step * HALF;
             for _ in 0..ELEVATION_STEPS {
                 // In single precision, as C++ works a float's sine and cosine.
-                vectors.push([
+                vectors.push(Vec3::new(
                     elevation.sin() * angle.cos(),
                     elevation.sin() * angle.sin(),
                     elevation.cos(),
-                ]);
+                ));
                 elevation += elevation_step;
             }
             angle += angle_step;
@@ -151,10 +137,8 @@ impl Dirt {
                     Some((random, angle)) => random.direction_within(*angle),
                     None => *vector,
                 };
-                let dir = add(
-                    add(scale(*right, vector[0]), scale(*up, vector[1])),
-                    scale(sample.normal, vector[2]),
-                );
+                let dir =
+                    ((*right * vector.x()) + (*up * vector.y())) + (sample.normal * vector.z());
                 let struck = rays.struck((sample.point, dir, self.depth), asker, texels, stack);
                 *total += match struck.hit {
                     Some((surface, dist)) if surface != Surface::Sky => self.depth.min(dist),
@@ -178,7 +162,6 @@ mod tests {
 
     use super::*;
     use crate::extended::keys::Source;
-    use crate::extended::math::length;
 
     // spec LIGHT-19.2: the dome is 16 directions about the normal at each of three
     // elevations, the middles of three equal parts of _dirtangle.
@@ -190,18 +173,18 @@ mod tests {
         assert_eq!(dirt.vectors.len(), 48);
         assert_eq!(dirt.depth, 128.0);
         for vector in &dirt.vectors {
-            assert!((length(*vector) - 1.0).abs() < 1e-6);
+            assert!(((*vector).length() - 1.0).abs() < 1e-6);
         }
         // The first is 88 / 6 degrees from the normal, toward x.
         let first = dirt.vectors.first().copied().unwrap_or_default();
         let from_normal = (88.0_f32 / 6.0).to_radians();
-        assert!((first[2] - from_normal.cos()).abs() < 1e-6);
-        assert!((first[0] - from_normal.sin()).abs() < 1e-6);
-        assert_eq!(first[1], 0.0);
+        assert!((first.z() - from_normal.cos()).abs() < 1e-6);
+        assert!((first.x() - from_normal.sin()).abs() < 1e-6);
+        assert_eq!(first.y(), 0.0);
         let lowest = dirt
             .vectors
             .iter()
-            .fold(1.0_f32, |least, v| least.min(v[2]));
+            .fold(1.0_f32, |least, v| least.min(v.z()));
         assert!((lowest - (88.0_f32 * 5.0 / 6.0).to_radians().cos()).abs() < 1e-6);
     }
 
@@ -217,10 +200,10 @@ mod tests {
         let tilt = to_f32(tilt * 60.0_f64.to_radians());
         assert_eq!(
             direction,
-            [turn.cos() * tilt.sin(), turn.sin() * tilt.sin(), tilt.cos()]
+            Vec3::new(turn.cos() * tilt.sin(), turn.sin() * tilt.sin(), tilt.cos())
         );
         for _ in 0..200 {
-            let [x, y, z] = random.direction_within(60.0);
+            let [x, y, z] = random.direction_within(60.0).get();
             assert!(z >= 0.5 - 1e-6, "{z}");
             assert!(((x * x + y * y + z * z) - 1.0).abs() < 1e-5);
         }
@@ -263,12 +246,16 @@ mod tests {
 
     #[test]
     fn a_frame_is_two_unit_directions_across_the_normal() {
-        for normal in [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [0.6, 0.0, 0.8]] {
+        for normal in [
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.6, 0.0, 0.8),
+        ] {
             let (up, right) = frame(normal);
-            assert!(dot(up, normal).abs() < 1e-6);
-            assert!(dot(right, normal).abs() < 1e-6);
-            assert!((length(up) - 1.0).abs() < 1e-6);
-            assert!(dot(cross(up, right), normal) > 0.0);
+            assert!(up.dot(normal).abs() < 1e-6);
+            assert!(right.dot(normal).abs() < 1e-6);
+            assert!((up.length() - 1.0).abs() < 1e-6);
+            assert!(up.cross(right).dot(normal) > 0.0);
         }
     }
 }

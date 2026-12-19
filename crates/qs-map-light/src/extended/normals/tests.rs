@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::Vec3;
 use crate::extended::phong::Shape;
 
 // spec LIGHT-18.17: qv::Snap makes a vector within 0.000001 of an axis, the first component
@@ -13,17 +14,20 @@ use crate::extended::phong::Shape;
 #[test]
 fn a_vector_near_an_axis_is_snapped_to_it() {
     assert_eq!(
-        Ordered::snapped([0.0, 0.999_999_9, 0.001]).0,
-        [0.0, 1.0, 0.0]
+        Ordered::snapped(Vec3::new(0.0, 0.999_999_9, 0.001)).0,
+        Vec3::new(0.0, 1.0, 0.0)
     );
     assert_eq!(
-        Ordered::snapped([-0.999_999_9, 1.0, 0.0]).0,
-        [-1.0, 0.0, 0.0]
+        Ordered::snapped(Vec3::new(-0.999_999_9, 1.0, 0.0)).0,
+        Vec3::new(-1.0, 0.0, 0.0)
     );
-    assert_eq!(Ordered::snapped([0.6, 0.8, 0.0]).0, [0.6, 0.8, 0.0]);
     assert_eq!(
-        Ordered::snapped([0.999_99, 0.0, 0.0]).0,
-        [0.999_99, 0.0, 0.0]
+        Ordered::snapped(Vec3::new(0.6, 0.8, 0.0)).0,
+        Vec3::new(0.6, 0.8, 0.0)
+    );
+    assert_eq!(
+        Ordered::snapped(Vec3::new(0.999_99, 0.0, 0.0)).0,
+        Vec3::new(0.999_99, 0.0, 0.0)
     );
 }
 
@@ -31,9 +35,18 @@ fn a_vector_near_an_axis_is_snapped_to_it() {
 #[test]
 fn vectors_are_ordered_component_by_component() {
     let order = |a: Vec3, b: Vec3| Ordered(a).cmp(&Ordered(b));
-    assert_eq!(order([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]), Ordering::Less);
-    assert_eq!(order([1.0, 0.0, -1.0], [1.0, 0.0, 0.0]), Ordering::Less);
-    assert_eq!(order([-0.0, 0.0, 1.0], [0.0, -0.0, 1.0]), Ordering::Equal);
+    assert_eq!(
+        order(Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+        Ordering::Less
+    );
+    assert_eq!(
+        order(Vec3::new(1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, 0.0)),
+        Ordering::Less
+    );
+    assert_eq!(
+        order(Vec3::new(-0.0, 0.0, 1.0), Vec3::new(0.0, -0.0, 1.0)),
+        Ordering::Equal
+    );
 }
 
 /// A face of `corners` corners.
@@ -58,8 +71,8 @@ fn face(corners: usize) -> Face {
 // each corner nothing, (0, 0, 0).
 #[test]
 fn face_normals_index_a_table_of_distinct_vectors() {
-    let up = [0.0, 0.0, 1.0];
-    let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
     let mut smoothing = Smoothing::default();
     smoothing.shapes = vec![
         Shape {

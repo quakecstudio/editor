@@ -156,7 +156,7 @@ fn read(spec: &MdlSpec, name: &str) -> AliasModel {
 }
 
 fn entity() -> AliasEntity {
-    AliasEntity::new([0.0; 3], [0.0; 3], 0, 0, 100.0)
+    AliasEntity::new(Vec3::ZERO, [0.0; 3], 0, 0, 100.0)
 }
 
 fn draw(model: &AliasModel, entity: &AliasEntity, time: f64) -> (Vec<AliasVertex>, usize) {
@@ -369,7 +369,7 @@ fn vertices_are_scaled_turned_and_moved() {
     let model = read(&MdlSpec::default(), "progs/x.mdl");
     let at = |angles: [f32; 3]| {
         let e = AliasEntity {
-            origin: [100.0, 0.0, 0.0],
+            origin: Vec3::new(100.0, 0.0, 0.0),
             angles,
             ..entity()
         };
@@ -381,16 +381,16 @@ fn vertices_are_scaled_turned_and_moved() {
     // (12, 24, 36) turned -90 about y is (-36, 24, 12).
     assert_eq!(at([90.0, 0.0, 0.0]), [64.0, 24.0, 12.0]);
     assert_eq!(
-        rotate_for_entity([0.0; 3], [-90.0, 0.0, 0.0], [1.0, 0.0, 0.0]).map(f32::round),
-        [0.0, 0.0, 1.0]
+        rotate_for_entity(Vec3::ZERO, [-90.0, 0.0, 0.0], Vec3::new(1.0, 0.0, 0.0)).map(f32::round),
+        Vec3::new(0.0, 0.0, 1.0)
     );
     // Roll 90 about x takes z to -y and y to z.
-    let rolled = |p| rotate_for_entity([0.0; 3], [0.0, 0.0, 90.0], p).map(f32::round);
-    assert_eq!(rolled([0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]);
-    assert_eq!(rolled([0.0, 2.0, 1.0]), [0.0, -1.0, 2.0]);
+    let rolled = |p| rotate_for_entity(Vec3::ZERO, [0.0, 0.0, 90.0], p).map(f32::round);
+    assert_eq!(rolled(Vec3::new(0.0, 0.0, 1.0)), Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(rolled(Vec3::new(0.0, 2.0, 1.0)), Vec3::new(0.0, -1.0, 2.0));
     // Pitch 90 about y takes z to x.
-    let pitched = rotate_for_entity([0.0; 3], [90.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
-    assert_eq!(pitched.map(f32::round), [1.0, 0.0, 0.0]);
+    let pitched = rotate_for_entity(Vec3::ZERO, [90.0, 0.0, 0.0], Vec3::new(0.0, 0.0, 1.0));
+    assert_eq!(pitched.map(f32::round), Vec3::new(1.0, 0.0, 0.0));
 }
 
 // spec REND-4.7: ambient is capped at 128, ambient plus shade at 192, torches are 256, and
@@ -527,24 +527,36 @@ fn entity_light_adds_the_floors_and_the_lights() {
         minlight: 0.0,
         ..DynamicLight::default()
     };
-    assert_eq!(entity_light(10, AliasKind::ViewModel, [0.0; 3], &[]), 24.0);
-    assert_eq!(entity_light(30, AliasKind::ViewModel, [0.0; 3], &[]), 30.0);
-    assert_eq!(entity_light(0, AliasKind::Player, [0.0; 3], &[]), 8.0);
-    assert_eq!(entity_light(0, AliasKind::Other, [0.0; 3], &[]), 0.0);
+    assert_eq!(
+        entity_light(10, AliasKind::ViewModel, Vec3::ZERO, &[]),
+        24.0
+    );
+    assert_eq!(
+        entity_light(30, AliasKind::ViewModel, Vec3::ZERO, &[]),
+        30.0
+    );
+    assert_eq!(entity_light(0, AliasKind::Player, Vec3::ZERO, &[]), 8.0);
+    assert_eq!(entity_light(0, AliasKind::Other, Vec3::ZERO, &[]), 0.0);
     // 100 away from a light of radius 150.5: 50.5 added, kept as a float.
     let lights = [
         light(Vec3::new(100.0, 0.0, 0.0), 150.5),
         light(Vec3::new(0.0, 300.0, 0.0), 100.0),
     ];
-    assert_eq!(entity_light(10, AliasKind::Other, [0.0; 3], &lights), 60.5);
+    assert_eq!(
+        entity_light(10, AliasKind::Other, Vec3::ZERO, &lights),
+        60.5
+    );
     // The floors come in order: the view model's before the lights, the player's after.
     assert_eq!(
-        entity_light(10, AliasKind::ViewModel, [0.0; 3], &lights),
+        entity_light(10, AliasKind::ViewModel, Vec3::ZERO, &lights),
         74.5
     );
-    assert_eq!(entity_light(0, AliasKind::Player, [0.0; 3], &lights), 50.5);
     assert_eq!(
-        entity_light(-100, AliasKind::Player, [0.0; 3], &lights),
+        entity_light(0, AliasKind::Player, Vec3::ZERO, &lights),
+        50.5
+    );
+    assert_eq!(
+        entity_light(-100, AliasKind::Player, Vec3::ZERO, &lights),
         8.0
     );
 }
@@ -713,7 +725,7 @@ fn colored(
     lights: &[DynamicLight],
     surfaces: Surfaces,
 ) -> ([f32; 3], Overbright) {
-    let light = shading.color(LightColor::new(rgb), kind, [0.0; 3], lights, surfaces);
+    let light = shading.color(LightColor::new(rgb), kind, Vec3::ZERO, lights, surfaces);
     let AliasLight::Color { rgb, overbright } = light else {
         unreachable!("QuakeSpasm's light is a colour: {light:?}");
     };
@@ -771,7 +783,7 @@ fn quakespasm_floors_the_sum_after_the_lights() {
     let raw = Shading::Lit.color(
         LightColor::new([200.0; 3]),
         AliasKind::Other,
-        [0.0; 3],
+        Vec3::ZERO,
         &[],
         qs,
     );
@@ -1031,11 +1043,11 @@ fn uhexen2s_light_is_its_colour_over_200() {
         overbright: Overbright::Plain,
     };
     assert_eq!(
-        AliasLight::uhexen2(dark, AliasKind::ViewModel, [0.0; 3], &[]),
+        AliasLight::uhexen2(dark, AliasKind::ViewModel, Vec3::ZERO, &[]),
         over([24.0, 30.0, 300.0])
     );
     assert_eq!(
-        AliasLight::uhexen2(dark, AliasKind::Player, [0.0; 3], &[]),
+        AliasLight::uhexen2(dark, AliasKind::Player, Vec3::ZERO, &[]),
         over([10.0, 30.0, 300.0])
     );
     let red = DynamicLight {
@@ -1045,7 +1057,7 @@ fn uhexen2s_light_is_its_colour_over_200() {
         ..DynamicLight::default()
     };
     // Q_sqrt (256) is 16 exactly: 84 is added.
-    let lit = AliasLight::uhexen2(dark, AliasKind::Other, [0.0; 3], &[red]);
+    let lit = AliasLight::uhexen2(dark, AliasKind::Other, Vec3::ZERO, &[red]);
     assert_eq!(lit, over([94.0, 72.0, 300.0]));
     let far = DynamicLight {
         radius: 10.0,
@@ -1053,7 +1065,7 @@ fn uhexen2s_light_is_its_colour_over_200() {
     };
     let none = DynamicLight { radius: 0.0, ..red };
     assert_eq!(
-        AliasLight::uhexen2(dark, AliasKind::Other, [0.0; 3], &[far, none]),
+        AliasLight::uhexen2(dark, AliasKind::Other, Vec3::ZERO, &[far, none]),
         over([10.0, 30.0, 300.0])
     );
 }

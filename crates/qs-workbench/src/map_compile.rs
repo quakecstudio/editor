@@ -8,7 +8,6 @@
 //! exports (MAP-9), and its WADs from the project, the map's folder or the game, as the
 //! texture browser finds them. The last report is kept with the map, for the map view.
 
-use qs_units::Vec3;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -18,8 +17,10 @@ use qs_engine::{ClientError, ErrorCode};
 use qs_map::qbsp::QbspWarning;
 use qs_map_bsp::{Compiled, Compiler, Warning};
 use qs_map_light::{Extras, Finish, Light, Sampling, Sidecars};
+pub use qs_map_vis::PortalOutline;
 use qs_sim::DEFAULT_VIEWHEIGHT;
 use qs_sim::collision::{CONTENTS_SOLID, HullSet};
+use qs_units::Vec3;
 use qs_wad::Wad;
 use qs_wad::write::WadBuilder;
 use schemars::JsonSchema;
@@ -369,8 +370,8 @@ impl<C: HasPreview + 'static> Command<C> for MapCompile {
 pub struct MapPortals {
     /// The portal file read.
     pub path: PathBuf,
-    /// Each portal's points, in order.
-    pub portals: Vec<Vec<[f32; 3]>>,
+    /// Each portal's outline.
+    pub portals: Vec<PortalOutline>,
 }
 
 /// `map.portals`.
@@ -478,7 +479,7 @@ impl PlayFromHereParams {
     ///
     /// [`PreviewError::NoRoom`] when the box fits nowhere along that line, or the eye is not a
     /// point the game can hold.
-    pub fn origin_in(eye: [f64; 3], bsp: &Bsp<'_>) -> Result<[f32; 3], PreviewError> {
+    pub fn origin_in(eye: [f64; 3], bsp: &Bsp<'_>) -> Result<Vec3, PreviewError> {
         let no_room = || PreviewError::NoRoom(eye);
         let [x, y, eye] = eye.map(single);
         let z = eye - DEFAULT_VIEWHEIGHT;
@@ -488,13 +489,13 @@ impl PlayFromHereParams {
         let heads = bsp.models.first().map_or_default(|model| model.headnode);
         let hulls = HullSet::new(bsp);
         let hull = hulls.hull(PLAYER_HULL, &heads);
-        let fits = |p: [f32; 3]| {
-            hull.point_contents(hull.first, Vec3::from(p))
+        let fits = |p: Vec3| {
+            hull.point_contents(hull.first, p)
                 .is_ok_and(|contents| contents != CONTENTS_SOLID)
         };
         (0..=PLAYER_ROOM_SEARCH)
             .flat_map(|step| [f32::from(step), -f32::from(step)])
-            .map(|lift| [x, y, z + lift])
+            .map(|lift| Vec3::new(x, y, z + lift))
             .find(|&p| fits(p))
             .ok_or_else(no_room)
     }
@@ -513,7 +514,7 @@ pub struct PlaceLight {
     /// The classname of the entity that stands there.
     pub classname: String,
     /// Its origin.
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// The light of the floor below it, as the game shades a model standing there
     /// (REND-4.10): 0 is black, about 100 a lit room, 255 the most a lightmap holds.
     pub light: i32,
@@ -541,7 +542,7 @@ impl PlaceLight {
     /// The light at `origin` of the lit map `bsp` as a game just started lights it: every
     /// style as the map was lit, but those of `off`, the switchable lights that start off.
     #[must_use]
-    pub fn at(bsp: &Bsp<'_>, off: &[u8], origin: [f32; 3]) -> i32 {
+    pub fn at(bsp: &Bsp<'_>, off: &[u8], origin: Vec3) -> i32 {
         let scale = |style: u8| {
             if off.contains(&style) {
                 0
@@ -549,7 +550,7 @@ impl PlaceLight {
                 qs_client::UNSET_STYLE_SCALE
             }
         };
-        qs_client::light_point(bsp, &scale, Vec3::from(origin))
+        qs_client::light_point(bsp, &scale, origin)
     }
 
     /// The light styles of `lump`'s lights that start off: each light with a switchable
@@ -582,7 +583,7 @@ impl PlaceLight {
     /// The lump's error when it does not parse, so that no list is not read as no dark.
     pub fn around(
         bsp: &Bsp<'_>,
-        origin: [f32; 3],
+        origin: Vec3,
         drawn: &dyn Fn(&str) -> bool,
     ) -> Result<(i32, Vec<Self>), qs_map::MapError> {
         let lump = qs_map::MapFile::parse(bsp.entity_lump)?;
@@ -597,7 +598,7 @@ impl PlaceLight {
             if !seen || entity.value(b"origin").is_none() || entity.submodel().is_some() {
                 continue;
             }
-            let origin = entity.origin().map(single);
+            let origin = Vec3::from(entity.origin().map(single));
             let light = Self::at(bsp, &off, origin);
             if light < DARK_BELOW {
                 dark.push(Self {
@@ -619,7 +620,7 @@ pub(crate) struct PlayedHere {
     /// Where the game put the player: its origin, in the map's units. It is the eye less
     /// the view height when the player's box is free there, else the nearest height above
     /// or below where it is free of the world and of every entity (BRIDGE-4.19).
-    pub origin: [f32; 3],
+    pub origin: Vec3,
     /// What compiling it found.
     pub report: MapReport,
     /// What lighting it warned of, as `light` prints each.
@@ -813,8 +814,8 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         let angles = angles.unwrap_or_default().map(single);
         // BRIDGE-4.19: the game puts the player where its box is free of the map's entities
         // too, which the BSP's hull does not hold, and says where.
-        let origin = match client.place_player_near(origin, angles) {
-            Ok(placed) => placed,
+        let origin = match client.place_player_near(origin.get(), angles) {
+            Ok(placed) => Vec3::from(placed),
             // An entity fills the place and every height near it: as with a camera in a
             // wall, nothing plays.
             Err(ClientError::Rpc {

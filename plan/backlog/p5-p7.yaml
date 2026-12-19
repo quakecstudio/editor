@@ -7500,7 +7500,7 @@ groups:
     - 'cargo nextest run -p qs-workbench -p qs-tests and the desktop app''s tests'
     - 'One recorded run each on the Quake and Hexen II installs under ~/Games, in the PR'
   - key: L-248
-    title: Add a Vec3 type to qs-units and move qs-sim and qs-client to it
+    title: Add a Vec3 type to qs-units and move every crate's float vector maths to it
     labels:
     - L0-formats
     - area:preview
@@ -7520,15 +7520,20 @@ groups:
 
       The simulation must match id's frame for frame, and float results depend on the order of operations. So each method computes as the C it stands for does, in the same order, for example `DotProduct` as `a[0]*b[0] + a[1]*b[1] + a[2]*b[2]`. A helper whose arithmetic differs from the shared method (a `length` that sums in another order or another precision) becomes its own named method, not a call to the shared one.
 
-      Angles (pitch, yaw, roll) are not vectors and do not get vector maths. They stay `[f32; 3]` here; an `Angles` type is a follow-up, as are the other crates.
+      Angles (pitch, yaw, roll) are not vectors and do not get vector maths. They stay `[f32; 3]` here; an `Angles` type is a follow-up.
+
+      Justin, 2026-12-19, widened the issue: the scope of the first two crates "should not be a reason not to have consistency everywhere". So every crate that computes with single-precision points, directions, sizes or colours moves to `Vec3`, and maths that several crates repeat becomes a method on it. A tool's own arithmetic in another precision stays a named function beside it: qbsp's double-precision `VectorLength`, `VectorNormalize` and `VectorMA`, light's `VectorNormalize`, which divides, and the `f64` code named above.
     deliverable:
     - 'crates/qs-units: `Vec3`, a newtype over `[f32; 3]` with a private field, `new`, `get` and per-axis access, the operators `+`, `-`, unary `-` and `*` by a scalar, and the methods `dot`, `dot_f64`, `cross`, `length` and `scaled_add` (`VectorMA`). Each method''s rustdoc names the C macro or function it stands for. It is written to JSON as the bare array, as `Degrees` is'
     - 'crates/qs-sim and crates/qs-client: every helper listed in the summary deleted, and the positions, velocities, normals and sizes those crates compute with held as `Vec3`. Arrays stay only where a format or a wire message, the VM''s globals and fields, or the GPU fixes them, converted at that edge'
-    - 'The crate READMEs of qs-units, qs-sim and qs-client say what they hold or use'
+    - 'Every other crate and app that computes with `f32` vectors (qc-builtins, qs-sound, qs-game, qs-bots, qs-render, qs-layout, qs-map, qs-map-gen, qs-map-edit, qs-map-bsp, qs-map-light, qs-map-vis, qs-mdl, qs-workbench, the desktop app, xtask and qs-tests): its private `dot`, `cross`, `add`, `sub`, `scale`, `min`, `max` and same-precision `length` helpers deleted for `Vec3`''s, and its private axis enums that name the same three axes replaced by `qs_units::Axis`'
+    - 'The crate READMEs of qs-units and of each crate moved say what they hold or use'
     acceptance:
     - 'Unit tests pin each `Vec3` method against the C expression it stands for, on values where the order of operations changes the `f32` result'
     - '`rg -n "fn (dot|cross|add|sub|subtract|scale|ma|length|dot_double)\(" crates/qs-sim/src crates/qs-client/src` finds none on `[f32; 3]`'
     - 'Every sim-diff and view-diff result for Quake, QuakeWorld and Hexen II, and every qs-sim, qs-client and qs-game test, is what it was before'
+    - 'Every map-diff and light-diff result is what it was before'
     verify:
     - cargo xtask ci
     - cargo xtask sim-diff <route>, with --game quakeworld and --game hexen2, before and after, in the PR
+    - cargo run --release -p xtask -- map-diff and light-diff, before and after, in the PR

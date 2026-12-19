@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use qs_bsp::{BSP_MAXLIGHTMAPS, Bspx};
 
 use crate::extended::keys::World;
-use crate::extended::math::{dot, is_zero, normalize};
+use crate::extended::math::normalize;
 use crate::extended::options::{LitOutput, LuxOutput, Switch};
 use crate::extended::output::{Dim, Finished, Keep, Styled, bytes_of};
 use crate::lump::{LIT_IDENT, LIT_VERSION, Placed};
@@ -60,7 +60,7 @@ const ROUND: f64 = 0.5;
 /// A direction's component of -1 to 1 is written as a byte of `(c + 1) * 128` (LIGHT-18.14).
 const LUX_HALF: f32 = 128.0;
 /// The direction of a luxel no light reached: straight out of the face.
-const LUX_NONE: Vec3 = [0.0, 0.0, 1.0];
+const LUX_NONE: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 /// The lump of each face's lightmap over the world (LIGHT-18.18).
 const DECOUPLED_LM: &[u8] = b"DECOUPLED_LM";
 /// The bytes of a face's record in `DECOUPLED_LM`.
@@ -705,7 +705,7 @@ impl Buffers {
                 let from = Self::nearest(t, height, face.height)
                     .saturating_mul(face.width)
                     .saturating_add(Self::nearest(s, width, face.width));
-                let colour = styled.luxels.get(from).copied().unwrap_or([0.0; AXES]);
+                let colour = styled.luxels.get(from).copied().unwrap_or(Vec3::ZERO);
                 let place = start.saturating_add(t.saturating_mul(width).saturating_add(s));
                 self.put(place, colour);
                 if let Some(lux) = &mut self.lux {
@@ -764,13 +764,13 @@ impl Buffers {
                   low byte"
     )]
     fn lux_bytes(direction: Vec3, axes: [Vec3; AXES]) -> Rgb {
-        let along = axes.map(|axis| dot(direction, axis));
-        let unit = if is_zero(along) {
+        let along = Vec3::from(axes.map(|axis| direction.dot(axis)));
+        let unit = if along.is_zero() {
             LUX_NONE
         } else {
             normalize(along)
         };
-        unit.map(|c| {
+        unit.get().map(|c| {
             let v = ((c + 1.0) * LUX_HALF) as i32;
             if v > i32::from(u8::MAX) {
                 u8::MAX
@@ -815,7 +815,7 @@ fn e5bgr9(rgb: Vec3) -> u32 {
     let one = f32::from(1_u16 << E5_BITS);
     let max_representable = (one - 1.0) / one * power(E5_MAX_EXPONENT.saturating_sub(E5_BIAS));
     // `std::max(0.0f, std::min(c, max))`, which makes a NaN 0.
-    let [r, g, b] = rgb.map(|c| {
+    let [r, g, b] = rgb.get().map(|c| {
         let c = if max_representable < c {
             max_representable
         } else {

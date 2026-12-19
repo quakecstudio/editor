@@ -531,7 +531,7 @@ fn compile_in_pool(
                 .iter()
                 .step_by(2)
                 .chain(points.last())
-                .map(|p| p.map(|c| c as f32))
+                .map(|p| qs_units::Vec3::from(p.map(|c| c as f32)))
                 .collect();
             (Some(text.into_bytes()), trail)
         }

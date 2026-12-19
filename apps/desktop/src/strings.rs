@@ -11,6 +11,7 @@ use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
 use qs_templates::Template;
+use qs_units::Vec3;
 use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions, Severity};
 
@@ -3711,7 +3712,8 @@ pub fn profile_failed(profile: &str, task: &str, seconds: f64, why: &str) -> Str
 /// What the leak check says of a map that leaks: where the entity the outside reached stands
 /// (P6-11, QBSP-9.8).
 #[must_use]
-pub fn leak_found([x, y, z]: [f32; 3]) -> String {
+pub fn leak_found(at: Vec3) -> String {
+    let [x, y, z] = at.get();
     format!("The map leaks: the void reaches the entity at {x} {y} {z}.")
 }
 

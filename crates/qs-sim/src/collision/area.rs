@@ -322,35 +322,35 @@ impl LeafTree {
 /// crosses it (WORLD-6.4).
 #[must_use]
 pub fn box_on_plane_side((emins, emaxs): (Vec3, Vec3), p: &Plane) -> u8 {
-    let (emins, emaxs) = (emins.get(), emaxs.get());
-    if let Some(axis) = usize::try_from(p.plane_type).ok().filter(|&k| k < 3) {
-        let (lo, hi) = (emins.get(axis).copied(), emaxs.get(axis).copied());
-        if lo.is_some_and(|lo| p.dist <= lo) {
+    let axial = match p.plane_type {
+        0 => Some(qs_units::Axis::X),
+        1 => Some(qs_units::Axis::Y),
+        2 => Some(qs_units::Axis::Z),
+        _ => None,
+    };
+    if let Some(axis) = axial {
+        if p.dist <= emins[axis] {
             return 1;
         }
-        if hi.is_some_and(|hi| p.dist >= hi) {
+        if p.dist >= emaxs[axis] {
             return 2;
         }
         return 3;
     }
     // BoxOnPlaneSide: the corner furthest along the normal, and the opposite one.
-    let mut near = [0.0_f32; 3];
-    let mut far = [0.0_f32; 3];
-    for (axis, (n, f)) in near.iter_mut().zip(&mut far).enumerate() {
-        let negative = p.signbits & (1 << axis) != 0;
-        let (lo, hi) = (
-            emins.get(axis).copied().unwrap_or(0.0),
-            emaxs.get(axis).copied().unwrap_or(0.0),
-        );
-        (*f, *n) = if negative { (lo, hi) } else { (hi, lo) };
+    let mut near = Vec3::ZERO;
+    let mut far = Vec3::ZERO;
+    for (bit, axis) in qs_units::Axis::ALL.into_iter().enumerate() {
+        let negative = p.signbits & (1 << bit) != 0;
+        let (lo, hi) = (emins[axis], emaxs[axis]);
+        (far[axis], near[axis]) = if negative { (lo, hi) } else { (hi, lo) };
     }
     let normal = Vec3::from(p.normal);
-    let dot = |c: [f32; 3]| normal.dot(Vec3::from(c));
     let mut sides = 0;
-    if dot(far) >= p.dist {
+    if normal.dot(far) >= p.dist {
         sides = 1;
     }
-    if dot(near) < p.dist {
+    if normal.dot(near) < p.dist {
         sides |= 2;
     }
     sides

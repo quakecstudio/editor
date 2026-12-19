@@ -168,7 +168,7 @@ fn a_player_walks_up_the_default_stairs() {
     world.frame(&progs, FRAME).unwrap();
     let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
     assert!(
-        (eye[2] - (STANDING + EYE)).abs() < 1.0,
+        (eye.z() - (STANDING + EYE)).abs() < 1.0,
         "starts on the floor: {eye:?}"
     );
     world.set_command(
@@ -186,11 +186,14 @@ fn a_player_walks_up_the_default_stairs() {
     for _ in 0..144 {
         world.frame(&progs, FRAME).unwrap();
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        if eye[0] > 240.0 && eye[0] < 600.0 {
+        if eye.x() > 240.0 && eye.x() < 600.0 {
             landed = Some(eye);
             break;
         }
     }
     let eye = landed.unwrap_or_else(|| panic!("never reached the landing"));
-    assert!((eye[2] - top).abs() < 1.0, "stands on the landing: {eye:?}");
+    assert!(
+        (eye.z() - top).abs() < 1.0,
+        "stands on the landing: {eye:?}"
+    );
 }

@@ -16,6 +16,7 @@ use qs_bsp::BspFormat;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit};
 use qs_sim::{Body, BotSkill, GameBody, Hexen2Body};
+use qs_units::Vec3;
 
 use super::{bot, item, view};
 use crate::{Bots, Mind, Reach, Weapons};
@@ -47,7 +48,7 @@ fn player(class: PlayerClass, blue: f32, green: f32) -> Body {
             max_health: 100.0,
             ..Hexen2Body::default()
         })),
-        ..super::body(2, [0.0; 3])
+        ..super::body(2, Vec3::ZERO)
     }
 }
 
@@ -289,12 +290,12 @@ fn a_hexen2_bot_fights() {
     let me = Body {
         items: WEAPON1 + WEAPON2,
         weapon: WEAPON2,
-        origin: [0.0, 0.0, 24.0],
+        origin: Vec3::new(0.0, 0.0, 24.0),
         ..player(PlayerClass::ASSASSIN, 50.0, 0.0)
     };
     let foe = Body {
-        origin: [512.0, 0.0, 24.0],
-        ..super::body(3, [512.0, 0.0, 24.0])
+        origin: Vec3::new(512.0, 0.0, 24.0),
+        ..super::body(3, Vec3::new(512.0, 0.0, 24.0))
     };
     let bodies = [me, foe];
     let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
@@ -348,8 +349,8 @@ fn a_hexen2_maps_graph_reads_in_its_format() {
     let of = |bsp: &[u8], format| Bots::graph_of(bsp, format, super::quake(Deathmatch::Off));
     let graph = of(&hexen2, BspFormat::Hexen2).unwrap();
     assert_eq!(graph.len(), of(&quake, BspFormat::Quake).unwrap().len());
-    let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
-    let high = graph.nearest([448.0, 0.0, 152.0]).unwrap();
+    let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
+    let high = graph.nearest(Vec3::new(448.0, 0.0, 152.0)).unwrap();
     assert!(
         graph.route(start, high).is_some(),
         "through the door and up the lift"
@@ -373,8 +374,8 @@ fn a_hexen2_graph_keeps_what_the_game_keeps() {
     let hexen2 = as_hexen2(&super::compiled(flagged.as_bytes()));
     let up = |inhibit| {
         let graph = Bots::graph_of(&hexen2, BspFormat::Hexen2, inhibit).unwrap();
-        let start = graph.nearest([-400.0, 0.0, 24.0]).unwrap();
-        let high = graph.nearest([448.0, 0.0, 152.0]).unwrap();
+        let start = graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
+        let high = graph.nearest(Vec3::new(448.0, 0.0, 152.0)).unwrap();
         graph.route(start, high).is_some()
     };
     let coop = |play| Inhibit::Hexen2 { play, skill: 1 };
@@ -389,18 +390,21 @@ fn a_hexen2_graph_keeps_what_the_game_keeps() {
 fn a_hexen2_bot_walks_its_route_from_its_feet() {
     // `setsize (self, '-16 -16 0', '16 16 56')`, and SV_LinkEdict's margin of 1.
     let me = Body {
-        absmin: [-17.0, -17.0, -1.0],
-        absmax: [17.0, 17.0, 57.0],
+        absmin: Vec3::new(-17.0, -17.0, -1.0),
+        absmax: Vec3::new(17.0, 17.0, 57.0),
         ..player(PlayerClass::PALADIN, 0.0, 0.0)
     };
     let me = Body {
-        origin: [0.0; 3],
+        origin: Vec3::ZERO,
         ..me
     };
     let bodies = [me];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     // The graph's places are at a Quake player's origin, 24 above the floor.
-    mind.follow(vec![[0.0, 0.0, 24.0], [0.0, 200.0, 24.0]], 0.0);
+    mind.follow(
+        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(0.0, 200.0, 24.0)],
+        0.0,
+    );
     let cmd = mind.decide(
         &view(&bodies[0], &bodies, &[], 0.0),
         None,

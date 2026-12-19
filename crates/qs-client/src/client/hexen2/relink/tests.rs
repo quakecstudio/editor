@@ -11,7 +11,7 @@
 )]
 
 use qc_builtins::math::anglemod;
-use qs_units::{Axis, Vec3};
+use qs_units::Vec3;
 use qs_vfs::{Hexen2Edition, MissionPack};
 
 use super::{
@@ -86,12 +86,8 @@ const COLORED: DynamicLightSettings = DynamicLightSettings {
 fn hexen2_effects_light() {
     let lit = |effects: i32| light(&mut client(effects, 0, WHITE), 37).unwrap();
     let flash = lit(EF_MUZZLEFLASH);
-    assert!(
-        (flash.origin[Axis::X] - 10.0).abs() < 1e-5,
-        "{:?}",
-        flash.origin
-    );
-    assert_eq!((flash.origin[Axis::Y], flash.origin[Axis::Z]), (38.0, 46.0));
+    assert!((flash.origin.x() - 10.0).abs() < 1e-5, "{:?}", flash.origin);
+    assert_eq!((flash.origin.y(), flash.origin.z()), (38.0, 46.0));
     assert_eq!((flash.radius, flash.minlight), (205.0, 32.0));
     assert_eq!(flash.die, (f64::from(TIME) + 0.1) as f32);
     let bright = lit(EF_BRIGHTLIGHT);

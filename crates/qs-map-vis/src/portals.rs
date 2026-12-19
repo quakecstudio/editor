@@ -9,6 +9,8 @@
 //! by cluster of leaves and ends with the leaves of each cluster.
 
 use crate::VisError;
+use qs_units::Vec3;
+
 use crate::winding::{Plane, Winding};
 
 /// The portal file's first word (VIS-2.8).
@@ -139,7 +141,7 @@ impl PortalFile {
                 if open != Some("(") || words.next() != Some(")") {
                     return Err(VisError::Portal { number });
                 }
-                winding.push([x, y, z]);
+                winding.push(Vec3::new(x, y, z));
             }
             let winding = Winding::new(winding);
             let plane = winding.plane();

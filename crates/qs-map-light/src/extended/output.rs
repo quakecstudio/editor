@@ -10,7 +10,7 @@
 
 use super::math::{brightness, count_of};
 use crate::extended::keys::World;
-use crate::extended::math::{add, scale};
+
 use crate::extended::options::Switch;
 use crate::extended::points::Patch;
 use crate::extended::shade::{Lightmap, Lightmaps};
@@ -28,7 +28,7 @@ const HIGHEST_KEPT: i32 = 255;
 /// The brightest a channel is written.
 const BRIGHTEST: f32 = 255.0;
 /// `-highlightseams`' red.
-const SEAM: Vec3 = [BRIGHTEST, 0.0, 0.0];
+const SEAM: Vec3 = Vec3::new(BRIGHTEST, 0.0, 0.0);
 
 /// A sample's colour and whether it was seen: a hidden one takes no part in an average
 /// until it is filled.
@@ -72,8 +72,8 @@ fn box_blur(texels: &[Texel], width: usize, height: usize, radius: usize) -> Vec
     let span = radius.saturating_mul(2);
     for y in 0..height {
         for x in 0..width {
-            let (mut seen_sum, mut seen_weight) = ([0.0_f32; AXES], 0.0_f32);
-            let (mut all_sum, mut all_weight) = ([0.0_f32; AXES], 0.0_f32);
+            let (mut seen_sum, mut seen_weight) = (Vec3::ZERO, 0.0_f32);
+            let (mut all_sum, mut all_weight) = (Vec3::ZERO, 0.0_f32);
             for dy in 0..=span {
                 for dx in 0..=span {
                     let (sx, sy) = (clamp(x, dx, width), clamp(y, dy, height));
@@ -81,10 +81,10 @@ fn box_blur(texels: &[Texel], width: usize, height: usize, radius: usize) -> Vec
                     else {
                         continue;
                     };
-                    all_sum = add(all_sum, texel.colour);
+                    all_sum += texel.colour;
                     all_weight += 1.0;
                     if texel.seen {
-                        seen_sum = add(seen_sum, texel.colour);
+                        seen_sum += texel.colour;
                         seen_weight += 1.0;
                     }
                 }
@@ -116,14 +116,14 @@ fn flood_fill(texels: &mut [Texel], width: usize, height: usize) {
                 if texels.get(at).is_none_or(|texel| texel.seen) {
                     continue;
                 }
-                let mut sum = [0.0; AXES];
+                let mut sum = Vec3::ZERO;
                 let mut seen = 0_usize;
                 for ny in y.saturating_sub(1)..=y.saturating_add(1).min(height.saturating_sub(1)) {
                     for nx in x.saturating_sub(1)..=x.saturating_add(1).min(width.saturating_sub(1))
                     {
                         let beside = texels.get(ny.saturating_mul(width).saturating_add(nx));
                         if let Some(beside) = beside.filter(|texel| texel.seen) {
-                            sum = add(sum, beside.colour);
+                            sum += beside.colour;
                             seen = seen.saturating_add(1);
                         }
                     }
@@ -132,7 +132,7 @@ fn flood_fill(texels: &mut [Texel], width: usize, height: usize) {
                     hidden = hidden.saturating_add(1);
                 } else if let Some(texel) = texels.get_mut(at) {
                     *texel = Texel {
-                        colour: scale(sum, 1.0 / count_of(seen)),
+                        colour: (sum * (1.0 / count_of(seen))),
                         seen: true,
                     };
                 }
@@ -157,8 +157,8 @@ fn downsample(texels: &[Texel], width: usize, height: usize, factor: usize) -> V
     let mut out = Vec::with_capacity(out_width.saturating_mul(out_height));
     for y in 0..out_height {
         for x in 0..out_width {
-            let (mut seen_sum, mut seen) = ([0.0; AXES], 0_usize);
-            let (mut all_sum, mut all) = ([0.0; AXES], 0_usize);
+            let (mut seen_sum, mut seen) = (Vec3::ZERO, 0_usize);
+            let (mut all_sum, mut all) = (Vec3::ZERO, 0_usize);
             for dy in 0..factor {
                 for dx in 0..factor {
                     let (sx, sy) = (
@@ -172,18 +172,18 @@ fn downsample(texels: &[Texel], width: usize, height: usize, factor: usize) -> V
                     else {
                         continue;
                     };
-                    all_sum = add(all_sum, texel.colour);
+                    all_sum += texel.colour;
                     all = all.saturating_add(1);
                     if texel.seen {
-                        seen_sum = add(seen_sum, texel.colour);
+                        seen_sum += texel.colour;
                         seen = seen.saturating_add(1);
                     }
                 }
             }
             out.push(if seen > 0 {
-                scale(seen_sum, 1.0 / count_of(seen))
+                seen_sum * (1.0 / count_of(seen))
             } else {
-                scale(all_sum, 1.0 / count_of(all))
+                all_sum * (1.0 / count_of(all))
             });
         }
     }
@@ -263,8 +263,8 @@ impl Lightmaps {
         for lightmap in &mut lightmaps.all {
             for colour in &mut lightmap.samples {
                 *colour = world.scaled_and_clamped(*colour, patch.maxlight, patch.lightcolorscale);
-                coloured |= (colour[0] - colour[1]).abs() > EQUAL_EPSILON
-                    || (colour[0] - colour[2]).abs() > EQUAL_EPSILON;
+                coloured |= (colour.x() - colour.y()).abs() > EQUAL_EPSILON
+                    || (colour.x() - colour.z()).abs() > EQUAL_EPSILON;
             }
         }
         // The styles kept: those a light reached up to 255, with a sample of brightness 1 or
@@ -381,7 +381,7 @@ impl Patch {
                 .copied()
                 .unwrap_or_default()
         };
-        let mix = |a: Vec3, b: Vec3, by: f32| add(scale(a, 1.0 - by), scale(b, by));
+        let mix = |a: Vec3, b: Vec3, by: f32| (a * (1.0 - by)) + (b * by);
         let next = |n: i32| n.saturating_add(1);
         mix(
             mix(tex(whole_x, whole_y), tex(next(whole_x), whole_y), frac_x),
@@ -407,14 +407,14 @@ const fn truncated(value: f32) -> i32 {
 /// A luxel's colour as bytes, scaled down when a channel is past 255, and its grey byte, the
 /// brightest channel (LIGHT-18.5).
 pub(crate) fn bytes_of(colour: Vec3) -> (Rgb, u8) {
-    let most = |c: Vec3| c[0].max(c[1]).max(c[2]);
+    let most = |c: Vec3| c.x().max(c.y()).max(c.z());
     let mut colour = colour;
     let brightest = most(colour);
     if brightest > BRIGHTEST {
-        colour = scale(colour, BRIGHTEST / brightest);
+        colour = colour * (BRIGHTEST / brightest);
     }
     (
-        colour.map(byte_of),
+        colour.get().map(byte_of),
         byte_of(most(colour).clamp(0.0, BRIGHTEST)),
     )
 }
@@ -430,7 +430,7 @@ mod tests {
 
     const fn texel(value: f32, seen: bool) -> Texel {
         Texel {
-            colour: [value; 3],
+            colour: Vec3::splat(value),
             seen,
         }
     }
@@ -440,8 +440,8 @@ mod tests {
     fn seams_are_drawn_red() {
         let mut texels = [texel(10.0, true), texel(0.0, false)];
         highlight_seams(&mut texels);
-        assert_eq!(texels[0].colour, [10.0; 3]);
-        assert_eq!(texels[1].colour, [255.0, 0.0, 0.0]);
+        assert_eq!(texels[0].colour, Vec3::splat(10.0));
+        assert_eq!(texels[1].colour, Vec3::new(255.0, 0.0, 0.0));
         assert!(texels[1].seen);
     }
 
@@ -451,19 +451,19 @@ mod tests {
     fn soft_blurs_by_the_seen_samples_within_the_radius() {
         let row = [texel(0.0, true), texel(30.0, true), texel(90.0, false)];
         let blurred = box_blur(&row, 3, 1, 1);
-        let values: Vec<(f32, bool)> = blurred.iter().map(|t| (t.colour[0], t.seen)).collect();
+        let values: Vec<(f32, bool)> = blurred.iter().map(|t| (t.colour.x(), t.seen)).collect();
         // The first: itself twice (the edge) and 30, seen; the last: 30 and the edge twice,
         // its own two hidden, so 30.
         assert_eq!(values, [(10.0, true), (15.0, true), (30.0, true)]);
         let hidden = [texel(6.0, false), texel(12.0, false)];
         let blurred: Vec<(f32, bool)> = box_blur(&hidden, 2, 1, 1)
             .iter()
-            .map(|t| (t.colour[0], t.seen))
+            .map(|t| (t.colour.x(), t.seen))
             .collect();
         assert_eq!(blurred, [(8.0, false), (10.0, false)]);
         let unblurred: Vec<f32> = box_blur(&row, 3, 1, 0)
             .iter()
-            .map(|t| t.colour[0])
+            .map(|t| t.colour.x())
             .collect();
         assert_eq!(unblurred, [0.0, 30.0, 90.0]);
     }
@@ -479,7 +479,7 @@ mod tests {
             texel(30.0, true),
         ];
         flood_fill(&mut row, 4, 1);
-        let values: Vec<f32> = row.iter().map(|t| t.colour[0]).collect();
+        let values: Vec<f32> = row.iter().map(|t| t.colour.x()).collect();
         // The second is the first's 90; the third is the mean of that 90 and the last's 30.
         assert_eq!(values, [90.0, 90.0, 60.0, 30.0]);
         assert!(row.iter().all(|t| t.seen));
@@ -493,7 +493,7 @@ mod tests {
             texel(8.0, true),
         ];
         flood_fill(&mut far, 4, 1);
-        assert!(far.iter().all(|t| t.seen && t.colour[0] == 8.0));
+        assert!(far.iter().all(|t| t.seen && t.colour.x() == 8.0));
     }
 
     // spec LIGHT-18.4: a luxel is the mean of its samples that were seen, or of all of them
@@ -511,7 +511,7 @@ mod tests {
             texel(40.0, false),
         ];
         let out = downsample(&texels, 4, 2, 2);
-        assert_eq!(out, [[20.0; 3], [50.0; 3]]);
+        assert_eq!(out, [Vec3::splat(20.0), Vec3::splat(50.0)]);
         assert_eq!(downsample(&texels, 4, 2, 1).len(), 8);
     }
 
@@ -519,8 +519,8 @@ mod tests {
     // to a byte, and the grey byte is the brightest.
     #[test]
     fn a_luxels_bytes_are_cut_and_the_grey_is_the_brightest() {
-        assert_eq!(bytes_of([10.9, 20.2, 5.0]), ([10, 20, 5], 20));
-        assert_eq!(bytes_of([510.0, 255.0, 0.0]), ([255, 127, 0], 255));
-        assert_eq!(bytes_of([0.0; 3]), ([0; 3], 0));
+        assert_eq!(bytes_of(Vec3::new(10.9, 20.2, 5.0)), ([10, 20, 5], 20));
+        assert_eq!(bytes_of(Vec3::new(510.0, 255.0, 0.0)), ([255, 127, 0], 255));
+        assert_eq!(bytes_of(Vec3::ZERO), ([0; 3], 0));
     }
 }

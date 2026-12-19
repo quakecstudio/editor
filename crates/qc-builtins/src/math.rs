@@ -17,6 +17,7 @@
 use core::f64::consts::PI;
 
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_units::Vec3;
 
 /// The mask id's `PF_random` applies to `rand()` (BUILTIN-6.6).
 ///
@@ -120,33 +121,19 @@ impl AngleTrig {
 /// `vlen(v)` = `(f32)sqrt(x*x + y*y + z*z)`, the sum in f32 and the root in double (BUILTIN-6.2).
 #[must_use]
 pub fn vlen(v: [f32; 3]) -> f32 {
-    let sum = (v[0] * v[0]) + (v[1] * v[1]) + (v[2] * v[2]);
-    double_to_float(f64::from(sum).sqrt())
-}
-
-/// `VectorNormalize` (`mathlib.c`): the vector scaled to length 1 and its length, with the
-/// sum of squares and the reciprocal in single precision; a vector of length 0 is returned as
-/// it is. The engine's own normalisation, as `SND_Spatialize` (SND-3.2) and the client's
-/// movement use it; `normalize` is the builtin, which differs at length 0.
-#[must_use]
-pub fn vector_normalize(v: [f32; 3]) -> ([f32; 3], f32) {
-    let length = vlen(v);
-    if is_zero_f32(length) {
-        return (v, length);
-    }
-    let ilength = 1.0 / length;
-    ([v[0] * ilength, v[1] * ilength, v[2] * ilength], length)
+    Vec3::from(v).length()
 }
 
 /// `normalize(v)` (BUILTIN-6.3): `'0 0 0'` at length 0, else `(x,y,z) * (f32)(1/len)`.
 #[must_use]
 pub fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let len = vlen(v);
+    let v = Vec3::from(v);
+    let len = v.length();
     if is_zero_f32(len) {
-        return [0.0, 0.0, 0.0];
+        return Vec3::ZERO.get();
     }
     let inv = double_to_float(1.0 / f64::from(len));
-    [v[0] * inv, v[1] * inv, v[2] * inv]
+    (v * inv).get()
 }
 
 /// `vectoyaw(v)` (BUILTIN-6.4): a whole yaw from 0 to 359.

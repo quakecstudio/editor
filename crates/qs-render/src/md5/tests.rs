@@ -7,6 +7,7 @@
 )]
 
 use qs_client::PoseBlend;
+use qs_units::Vec3;
 use std::fmt::Write as _;
 
 use super::{Md5Model, normal_dot, shade_vector};
@@ -107,7 +108,7 @@ fn draw(model: &Md5Model, entity: &AliasEntity) -> (Vec<AliasVertex>, Vec<(usize
 }
 
 fn entity(frame: usize) -> AliasEntity {
-    AliasEntity::new([0.0; 3], [0.0; 3], frame, 0, 100.0)
+    AliasEntity::new(Vec3::ZERO, [0.0; 3], frame, 0, 100.0)
 }
 
 fn positions(vertices: &[AliasVertex]) -> Vec<[f32; 3]> {
@@ -221,20 +222,29 @@ fn frames_blend_by_the_fraction() {
 #[test]
 fn vertices_are_shaded_by_their_normals() {
     let s = core::f32::consts::FRAC_1_SQRT_2;
-    assert!(near(shade_vector(0.0), [s, 0.0, s]));
-    assert!(near(shade_vector(22.4), [s, 0.0, s]), "below one step");
+    assert!(near(shade_vector(0.0).get(), [s, 0.0, s]));
     assert!(
-        near(shade_vector(-1.0), [s, 0.0, s]),
+        near(shade_vector(22.4).get(), [s, 0.0, s]),
+        "below one step"
+    );
+    assert!(
+        near((shade_vector(-1.0)).get(), [s, 0.0, s]),
         "(int) truncates -0.04 to step 0"
     );
     // -30 degrees is -1.33 steps, (int) -1, & 15 step 15: 337.5 degrees.
-    let [x, y, z] = shade_vector(-30.0);
+    let [x, y, z] = shade_vector(-30.0).get();
     assert!(
         near([x, y, z], [0.653_281_5, 0.270_598_05, s]),
         "{x} {y} {z}"
     );
-    assert_eq!(normal_dot([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]), 2.0);
-    assert!((normal_dot([0.0, 0.0, -1.0], [0.0, 0.0, 1.0]) - 31.0 / 44.0).abs() < 1e-6);
+    assert_eq!(
+        normal_dot(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0)),
+        2.0
+    );
+    assert!(
+        (normal_dot(Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0)) - 31.0 / 44.0).abs()
+            < 1e-6
+    );
     // The triangle's normal points out of its clockwise side, (-1, 0, 1) normalised: across
     // yaw 0's light, shade 1, and straight into yaw 180's, 2; times light 100's
     // shadelight, capped at 192 - 100 over 200 (REND-4.7).
@@ -243,7 +253,7 @@ fn vertices_are_shaded_by_their_normals() {
     assert!((lit[0].shade[0] - 0.46).abs() < 1e-4, "{:?}", lit[0].shade);
     let (away, _) = draw(
         &model,
-        &AliasEntity::new([0.0; 3], [0.0, 180.0, 0.0], 0, 0, 100.0),
+        &AliasEntity::new(Vec3::ZERO, [0.0, 180.0, 0.0], 0, 0, 100.0),
     );
     assert!(
         (away[0].shade[0] - 0.92).abs() < 1e-4,
@@ -281,7 +291,7 @@ fn skins_come_from_the_shader_name() {
     );
     let image_at = |skin: usize, time: f64| {
         let mut out = Vec::new();
-        let entity = AliasEntity::new([0.0; 3], [0.0; 3], 0, skin, 100.0);
+        let entity = AliasEntity::new(Vec3::ZERO, [0.0; 3], 0, skin, 100.0);
         model.draw(&entity, time, &mut out)[0].1
     };
     let slots: Vec<usize> = [0.0, 0.1, 0.2, 0.3]

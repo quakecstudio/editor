@@ -4,7 +4,8 @@ The wgpu renderer (P5-05, MAP-17): a BSP's world surfaces with their textures an
 drawn as GLQuake draws them, inside egui's render pass through a paint callback (ADR-0003), so
 the map view and the preview host share one renderer.
 
-- **Layer:** L7 UI. It depends on `qs-bsp`, `qs-mdl`, `qs-wad` and `qc-progs` (L0), `qs-client` (L4),
+- **Layer:** L7 UI. It depends on `qs-bsp`, `qs-mdl`, `qs-wad`, `qc-progs` and `qs-units` (L0,
+  for the eye and the corners it draws as `Vec3`), `qs-client` (L4),
   `egui-wgpu`, `epaint` and `image` (its TGA reader); its examples also on `qs-vfs` and
   `qs-sim`. It reads `qc_progs::Game` and turns it into its own game types, `GlowingColours`,
   `Liquids` and `ModelGame`, and `Look::default_for` (ADR-0033).

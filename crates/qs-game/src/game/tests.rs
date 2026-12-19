@@ -29,6 +29,7 @@ use qs_bsp::{
 };
 use qs_sim::debug::{BreakpointEdit, Debugger, resolve};
 use qs_sim::{LoadOptions, World};
+use qs_units::Vec3;
 use serde_json::{Value, json};
 
 use super::{Eye, Game, HeldSpawn, HostAction, NextLevel, Placement, Reporting, Screen, Server};
@@ -825,7 +826,7 @@ fn shutdown_stops_the_game() {
 /// The eye at `origin` looking along `angles`, a square view with GLQuake's `fov 90`.
 fn eye(origin: [f32; 3], angles: [f32; 3]) -> Eye {
     Eye {
-        origin,
+        origin: Vec3::from(origin),
         angles,
         fov_x: 90.0,
         aspect: 1.0,
@@ -1750,7 +1751,11 @@ fn a_build_that_does_not_draw_is_refused() {
     // Where a line down meets the floor, which the new build puts 30 lower.
     let floor = |game: &mut Game| {
         game.world_mut()
-            .trace_line(&progs, [0.0, 0.0, 100.0], [0.0, 0.0, -100.0])
+            .trace_line(
+                &progs,
+                Vec3::new(0.0, 0.0, 100.0),
+                Vec3::new(0.0, 0.0, -100.0),
+            )
             .unwrap()
             .point
     };
@@ -2395,7 +2400,7 @@ fn a_place_with_no_graph_is_not_made_from_again() {
         game.bot_graph = Some(receive);
         game.take_bot_graph()
     };
-    let (walked, failed) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+    let (walked, failed) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
     taken(&mut game, made(&floor));
     let before = game.bots.graph().map(qs_bots::Graph::len);
     assert!(before.is_some());

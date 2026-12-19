@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
+use qs_units::Vec3;
 use serde_json::{Value, json};
 
 use super::testing::{MapContext, TestProject};
@@ -35,7 +36,7 @@ fn thing_project() -> TestProject {
             found: "documented".to_owned(),
             shape: "point".to_owned(),
             color: Some([1.0, 0.0, 0.0]),
-            size: Some([[-16.0, -16.0, -24.0], [16.0, 16.0, 40.0]]),
+            size: Some([Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 40.0)]),
             model: None,
             shift: None,
             placement: crate::Placement::Live,

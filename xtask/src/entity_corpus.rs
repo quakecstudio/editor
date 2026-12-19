@@ -691,15 +691,15 @@ fn check_playable(maps: &[(String, Vec<u8>)]) -> Result<(), String> {
             found.not_judged.len()
         );
         for unreached in &found.unreached {
-            let [x, y, z] = unreached.at;
+            let [x, y, z] = unreached.at.get();
             println!(
                 "        unreached {:?} {} (entity {}) at {x} {y} {z}",
                 unreached.kind, unreached.classname, unreached.entity
             );
         }
         for trap in &found.traps {
-            let [x, y, z] = trap.at;
-            let ([x0, y0, z0], [x1, y1, z1]) = (trap.min, trap.max);
+            let [x, y, z] = trap.at.get();
+            let ([x0, y0, z0], [x1, y1, z1]) = (trap.min.get(), trap.max.get());
             println!("        trap at {x} {y} {z}, over {x0} {y0} {z0} to {x1} {y1} {z1}");
         }
         let unjudged: BTreeSet<&str> = found

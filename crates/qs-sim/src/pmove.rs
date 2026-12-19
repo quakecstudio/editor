@@ -44,11 +44,11 @@ const CONTENTS_SLIME: i32 = -4;
 const SWIM_UP: [f32; 3] = [100.0, 80.0, 50.0];
 /// `if (wishspd > 30)`, the most an air move accelerates toward (QW-10.8).
 const AIR_WISH: f32 = 30.0;
-/// `wishvel[Axis::Z] -= 60;`, the drift down of a swimmer giving no move (QW-10.9).
+/// `wishvel[2] -= 60;`, the drift down of a swimmer giving no move (QW-10.9).
 const WATER_DRIFT: f32 = 60.0;
 /// `wishspeed *= 0.7;`, a swimmer's share of the wished speed (QW-10.9).
 const WATER_SPEED: f64 = 0.7;
-/// `stop[2] = start[Axis::Z] - 34;`, how far below the leading edge friction looks for ground
+/// `stop[2] = start[2] - 34;`, how far below the leading edge friction looks for ground
 /// (QW-10.10).
 const EDGE_DROP: f32 = 34.0;
 /// `vel[0]/speed*16`, how far ahead friction looks for an edge (QW-10.10).
@@ -324,7 +324,7 @@ impl<'a> PlayerMove<'a> {
         if self.waterlevel == WATERLEVEL_WAIST {
             self.check_water_jump()?;
         }
-        if self.velocity[Axis::Z] < 0.0 {
+        if self.velocity.z() < 0.0 {
             self.waterjumptime = 0.0;
         }
         if self.cmd.buttons & BUTTON_JUMP == 0 {
@@ -457,10 +457,7 @@ impl<'a> PlayerMove<'a> {
         }
         let up = self.origin;
         let flat = |p: Vec3| {
-            let (dx, dy) = (
-                p[Axis::X] - original[Axis::X],
-                p[Axis::Y] - original[Axis::Y],
-            );
+            let (dx, dy) = (p.x() - original.x(), p.y() - original.y());
             dx * dx + dy * dy
         };
         if flat(down) > flat(up) {
@@ -468,7 +465,7 @@ impl<'a> PlayerMove<'a> {
             self.velocity = downvel;
         } else {
             // "copy z value from slide move"
-            self.velocity[Axis::Z] = downvel[Axis::Z];
+            self.velocity[Axis::Z] = downvel.z();
         }
         Ok(())
     }
@@ -488,8 +485,8 @@ impl<'a> PlayerMove<'a> {
         let mut friction = self.vars.friction;
         if self.onground.is_some() {
             // "if the leading edge is over a dropoff, increase friction"
-            let x = self.origin[Axis::X] + self.velocity[Axis::X] / speed * EDGE_AHEAD;
-            let y = self.origin[Axis::Y] + self.velocity[Axis::Y] / speed * EDGE_AHEAD;
+            let x = self.origin.x() + self.velocity.x() / speed * EDGE_AHEAD;
+            let y = self.origin.y() + self.velocity.y() / speed * EDGE_AHEAD;
             let start = Vec3::new(x, y, self.origin.z() + PLAYER_MINS.z());
             let stop = Vec3::new(x, y, start.z() - EDGE_DROP);
             let trace = self.player_trace(start, stop)?;
@@ -646,18 +643,17 @@ impl<'a> PlayerMove<'a> {
         }
         self.waterlevel = 0;
         self.watertype = CONTENTS_EMPTY;
-        let feet = self.origin[Axis::Z] + PLAYER_MINS[Axis::Z] + 1.0;
+        let feet = self.origin.z() + PLAYER_MINS.z() + 1.0;
         let cont = self.point_contents(Vec3::new(x, y, feet))?;
         if cont <= CONTENTS_WATER {
             self.watertype = cont;
             self.waterlevel = 1;
             let waist = double_to_float(
-                f64::from(self.origin[Axis::Z])
-                    + f64::from(PLAYER_MINS[Axis::Z] + PLAYER_MAXS[Axis::Z]) * HALF,
+                f64::from(self.origin.z()) + f64::from(PLAYER_MINS.z() + PLAYER_MAXS.z()) * HALF,
             );
             if self.point_contents(Vec3::new(x, y, waist))? <= CONTENTS_WATER {
                 self.waterlevel = WATERLEVEL_WAIST;
-                let eyes = self.origin[Axis::Z] + EYE_DEPTH;
+                let eyes = self.origin.z() + EYE_DEPTH;
                 if self.point_contents(Vec3::new(x, y, eyes))? <= CONTENTS_WATER {
                     self.waterlevel = WATERLEVEL_EYES;
                 }
@@ -704,13 +700,11 @@ impl<'a> PlayerMove<'a> {
     /// `CheckWaterJump` (QW-10.11): out of the water onto a ledge, a wall ahead at the waist
     /// and air above it.
     fn check_water_jump(&mut self) -> Result<(), CollisionError> {
-        if self.waterjumptime != 0.0 || self.velocity[Axis::Z] < WATER_JUMP_FALL {
+        if self.waterjumptime != 0.0 || self.velocity.z() < WATER_JUMP_FALL {
             // "don't hop out if we just jumped in"
             return Ok(());
         }
-        let flatforward = Vec3::new(self.forward.x(), self.forward.y(), 0.0)
-            .normalize()
-            .0;
+        let flatforward = self.forward.with_z(0.0).normalize().0;
         let mut spot = self.origin.scaled_add(WATER_JUMP_AHEAD, flatforward);
         let [wall, air] = WATER_JUMP_RISE;
         spot[Axis::Z] += wall;

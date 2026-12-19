@@ -17,7 +17,7 @@ use crate::extended::keys::{Dict, Value};
 use crate::extended::options::LightgridFormat;
 use crate::extended::scene::Map;
 use crate::extended::shade::PointLight;
-use crate::{AXES, Rgb, Vec3};
+use crate::{AXES, Axis, Rgb, Vec3};
 
 /// `lightgrid::FLAG_LEAF`: a child that is a leaf, its number in the low bits.
 const FLAG_LEAF: u32 = 1 << 31;
@@ -76,7 +76,12 @@ impl Grid {
     pub(crate) fn points(map: &Map<'_>, dicts: &[Dict], dist: Vec3) -> (Vec3, [i32; AXES]) {
         let (mins, maxs) = Self::bounds(map, dicts);
         let mut size = [0; AXES];
-        for (((count, low), high), step) in size.iter_mut().zip(mins).zip(maxs).zip(dist) {
+        for (((count, low), high), step) in size
+            .iter_mut()
+            .zip(mins.get())
+            .zip(maxs.get())
+            .zip(dist.get())
+        {
             *count = WholeCount((high - low) / step).ceil();
         }
         (mins, size)
@@ -85,24 +90,24 @@ impl Grid {
     /// `LightGridBounds`: the box of the entities with a `_lightgrid_hint` that is not 0, when
     /// it has some size on every axis; else the box of the world's faces' corners.
     fn bounds(map: &Map<'_>, dicts: &[Dict]) -> (Vec3, Vec3) {
-        let mut mins = [f32::INFINITY; AXES];
-        let mut maxs = [f32::NEG_INFINITY; AXES];
+        let mut mins = Vec3::splat(f32::INFINITY);
+        let mut maxs = Vec3::splat(f32::NEG_INFINITY);
         let add = |point: Vec3, mins: &mut Vec3, maxs: &mut Vec3| {
-            for ((low, high), c) in mins.iter_mut().zip(maxs.iter_mut()).zip(point) {
-                *low = low.min(c);
-                *high = high.max(c);
-            }
+            *mins = mins.min(point);
+            *maxs = maxs.max(point);
         };
         for dict in dicts {
             if Value(dict.get(b"_lightgrid_hint")).atoi() != 0 {
                 add(dict.vector(b"origin"), &mut mins, &mut maxs);
             }
         }
-        let sized = mins.iter().zip(&maxs).all(|(low, high)| high - low > 0.0);
+        let sized = Axis::ALL
+            .into_iter()
+            .all(|axis| maxs[axis] - mins[axis] > 0.0);
         if sized {
             return (mins, maxs);
         }
-        let (mut mins, mut maxs) = ([f32::INFINITY; AXES], [f32::NEG_INFINITY; AXES]);
+        let (mut mins, mut maxs) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         if let Some(world) = map.bsp.models.first() {
             let faces = map
                 .bsp
@@ -116,7 +121,7 @@ impl Grid {
                         .vertex_at(face, at)
                         .and_then(|vertex| map.bsp.vertexes.get(vertex))
                     {
-                        add(point, &mut mins, &mut maxs);
+                        add(Vec3::from(point), &mut mins, &mut maxs);
                     }
                 }
             }
@@ -263,8 +268,11 @@ impl Grid {
         for leaf in &octree.leaves {
             let corner = |place: [i32; AXES]| {
                 let mut point = [0.0; AXES];
-                for (((c, low), step), n) in
-                    point.iter_mut().zip(self.mins).zip(self.dist).zip(place)
+                for (((c, low), step), n) in point
+                    .iter_mut()
+                    .zip(self.mins.get())
+                    .zip(self.dist.get())
+                    .zip(place)
                 {
                     *c = f64::from(low + Self::int_float(n) * step);
                 }
@@ -334,13 +342,13 @@ impl Grid {
     /// root, little-endian.
     fn header(&self, root: u32) -> Vec<u8> {
         let mut out = Vec::new();
-        for step in self.dist {
+        for step in self.dist.get() {
             out.extend_from_slice(&step.to_le_bytes());
         }
         for count in self.size {
             out.extend_from_slice(&count.to_le_bytes());
         }
-        for c in self.mins {
+        for c in self.mins.get() {
             out.extend_from_slice(&c.to_le_bytes());
         }
         out.push(self.styles);
@@ -418,7 +426,7 @@ impl Grid {
                   it to a byte"
     )]
     fn bytes(colour: Vec3) -> Rgb {
-        colour.map(|c| {
+        colour.get().map(|c| {
             let rounded = c.round();
             let int = if rounded >= i32::MIN as f32 && rounded < -(i32::MIN as f32) {
                 rounded as i32
@@ -453,8 +461,8 @@ impl GridPoint {
             .unwrap_or(0);
         let x = self.0.checked_rem(sx).unwrap_or(0);
         let mut point = mins;
-        for ((c, step), n) in point.iter_mut().zip(dist).zip([x, y, z]) {
-            *c += Grid::float(n) * step;
+        for (axis, n) in Axis::ALL.into_iter().zip([x, y, z]) {
+            point[axis] += Grid::float(n) * dist[axis];
         }
         point
     }

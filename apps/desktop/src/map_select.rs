@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use qs_map_edit::{BrushIndex, EntityIndex};
+use qs_units::{Axis, Vec3};
 
 use crate::map_scene::{BrushShape, Line, Scene};
 
@@ -31,12 +32,9 @@ pub(crate) enum Region {
     /// Those wholly inside it (Select Inside).
     Inside,
     /// Those inside it stretched without end along an axis, as a 2D view sees it (Select
-    /// Tall): 0 for x, 1 for y, 2 for z.
-    Tall(usize),
+    /// Tall).
+    Tall(Axis),
 }
-
-/// The map's axes, x, y and z.
-const AXES: usize = 3;
 
 /// How far a point may be past a plane and still be on it, in map units.
 const ON_PLANE: f32 = 0.01;
@@ -91,8 +89,8 @@ impl Scene {
     /// what selection drilling steps through (P7-08).
     pub(crate) fn brushes_along(
         &self,
-        start: [f32; 3],
-        direction: [f32; 3],
+        start: Vec3,
+        direction: Vec3,
         hidden: &BTreeSet<EntityIndex>,
     ) -> Vec<BrushRef> {
         let mut entered: Vec<(f32, BrushRef)> = self
@@ -113,21 +111,22 @@ impl Scene {
     /// area there (its manual's "Selecting Objects"), here by each brush's box.
     pub(crate) fn pick_across(
         &self,
-        start: [f32; 3],
-        direction: [f32; 3],
-        axis: usize,
+        start: Vec3,
+        direction: Vec3,
+        axis: Axis,
         hidden: &BTreeSet<EntityIndex>,
     ) -> Option<BrushRef> {
         let across = |shape: &BrushShape| {
             let corners = shape.corners();
-            let extent = |i: usize| {
-                let values = corners.iter().filter_map(|c| c.get(i).copied());
+            let extent = |i: Axis| {
+                let values = corners.iter().map(|c| c[i]);
                 let (low, high) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), v| {
                     (l.min(v), h.max(v))
                 });
                 high - low
             };
-            (0..AXES)
+            Axis::ALL
+                .into_iter()
                 .filter(|&i| i != axis)
                 .map(extent)
                 .product::<f32>()
@@ -150,12 +149,12 @@ impl Scene {
             .iter()
             .filter_map(|&(entity, brush)| self.brush(entity, brush))
             .collect();
-        let planes_of = |shape: &BrushShape| -> Vec<([f32; 3], f32)> {
+        let planes_of = |shape: &BrushShape| -> Vec<(Vec3, f32)> {
             match region {
                 Region::Tall(axis) => shape
                     .planes
                     .iter()
-                    .filter(|(normal, _)| normal.get(axis).is_none_or(|n| n.abs() < f32::EPSILON))
+                    .filter(|(normal, _)| normal[axis].abs() < f32::EPSILON)
                     .copied()
                     .collect(),
                 Region::Touching | Region::Inside => shape.planes.clone(),
@@ -163,7 +162,7 @@ impl Scene {
         };
         // Two convex solids touch unless a face plane of one has all of the other past it, or the
         // cross of an edge of each parts them (the separating axis test).
-        let takes = |points: &[[f32; 3]], own: &[([f32; 3], f32)], edges: &[[f32; 3]]| {
+        let takes = |points: &[Vec3], own: &[(Vec3, f32)], edges: &[Vec3]| {
             selectors.iter().any(|selector| {
                 let planes = planes_of(selector);
                 match region {
@@ -223,21 +222,21 @@ impl BrushShape {
         clippy::cast_possible_truncation,
         reason = "a brush corner of a map is well inside f32's range"
     )]
-    fn corners(&self) -> Vec<[f32; 3]> {
+    fn corners(&self) -> Vec<Vec3> {
         self.vertices
             .iter()
-            .map(|corner| corner.map(|c| c as f32))
+            .map(|corner| Vec3::from(corner.map(|c| c as f32)))
             .collect()
     }
 }
 
 /// The eight corners of the box `[min, max]`.
-fn box_corners([min, max]: [[f32; 3]; 2]) -> Vec<[f32; 3]> {
+fn box_corners([min, max]: [Vec3; 2]) -> Vec<Vec3> {
     let mut corners = Vec::new();
-    for x in [min[0], max[0]] {
-        for y in [min[1], max[1]] {
-            for z in [min[2], max[2]] {
-                corners.push([x, y, z]);
+    for x in [min.x(), max.x()] {
+        for y in [min.y(), max.y()] {
+            for z in [min.z(), max.z()] {
+                corners.push(Vec3::new(x, y, z));
             }
         }
     }
@@ -245,55 +244,53 @@ fn box_corners([min, max]: [[f32; 3]; 2]) -> Vec<[f32; 3]> {
 }
 
 /// The six face planes of the box `[min, max]`, each a normal pointing out and a distance.
-fn box_planes([min, max]: [[f32; 3]; 2]) -> Vec<([f32; 3], f32)> {
+fn box_planes([min, max]: [Vec3; 2]) -> Vec<(Vec3, f32)> {
     vec![
-        ([1.0, 0.0, 0.0], max[0]),
-        ([-1.0, 0.0, 0.0], -min[0]),
-        ([0.0, 1.0, 0.0], max[1]),
-        ([0.0, -1.0, 0.0], -min[1]),
-        ([0.0, 0.0, 1.0], max[2]),
-        ([0.0, 0.0, -1.0], -min[2]),
+        (Vec3::new(1.0, 0.0, 0.0), max.x()),
+        (Vec3::new(-1.0, 0.0, 0.0), -min.x()),
+        (Vec3::new(0.0, 1.0, 0.0), max.y()),
+        (Vec3::new(0.0, -1.0, 0.0), -min.y()),
+        (Vec3::new(0.0, 0.0, 1.0), max.z()),
+        (Vec3::new(0.0, 0.0, -1.0), -min.z()),
     ]
 }
 
 /// Whether `point` is past the plane `(normal, distance)`, on the side its normal points to.
-fn outside(point: [f32; 3], (normal, distance): ([f32; 3], f32)) -> bool {
-    let [nx, ny, nz] = normal;
-    let [x, y, z] = point;
-    nx * x + ny * y + nz * z - distance > ON_PLANE
+fn outside(point: Vec3, (normal, distance): (Vec3, f32)) -> bool {
+    normal.dot(point) - distance > ON_PLANE
 }
 
 /// The directions of a box's edges: the map's axes.
-const BOX_EDGES: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+const BOX_EDGES: [Vec3; 3] = [
+    Vec3::new(1.0, 0.0, 0.0),
+    Vec3::new(0.0, 1.0, 0.0),
+    Vec3::new(0.0, 0.0, 1.0),
+];
 
 /// Each of `lines`' directions, unnormalized.
-fn edge_directions(lines: &[Line]) -> Vec<[f32; 3]> {
-    lines
-        .iter()
-        .map(|&[[ax, ay, az], [bx, by, bz]]| [bx - ax, by - ay, bz - az])
-        .collect()
+fn edge_directions(lines: &[Line]) -> Vec<Vec3> {
+    lines.iter().map(|&[a, b]| b - a).collect()
 }
 
 /// Whether the cross of an edge direction of each of two convex solids is an axis along which
 /// their corners `a` and `b` lie apart, by more than [`ON_PLANE`].
-fn edges_part(a: &[[f32; 3]], a_edges: &[[f32; 3]], b: &[[f32; 3]], b_edges: &[[f32; 3]]) -> bool {
-    let dot = |[x, y, z]: [f32; 3], [u, v, w]: [f32; 3]| x * u + y * v + z * w;
-    let span = |points: &[[f32; 3]], axis: [f32; 3]| {
+fn edges_part(a: &[Vec3], a_edges: &[Vec3], b: &[Vec3], b_edges: &[Vec3]) -> bool {
+    let span = |points: &[Vec3], across: Vec3| {
         points
             .iter()
-            .map(|&p| dot(p, axis))
+            .map(|&p| p.dot(across))
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| {
                 (lo.min(d), hi.max(d))
             })
     };
-    a_edges.iter().any(|&[ax, ay, az]| {
-        b_edges.iter().any(|&[bx, by, bz]| {
-            let axis = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
-            let length = dot(axis, axis).sqrt();
+    a_edges.iter().any(|&a_edge| {
+        b_edges.iter().any(|&b_edge| {
+            let across = a_edge.cross(b_edge);
+            let length = across.dot(across).sqrt();
             if length < f32::EPSILON {
                 return false;
             }
-            let ((a_lo, a_hi), (b_lo, b_hi)) = (span(a, axis), span(b, axis));
+            let ((a_lo, a_hi), (b_lo, b_hi)) = (span(a, across), span(b, across));
             let gap = ON_PLANE * length;
             a_hi + gap < b_lo || b_hi + gap < a_lo
         })
@@ -301,7 +298,7 @@ fn edges_part(a: &[[f32; 3]], a_edges: &[[f32; 3]], b: &[[f32; 3]], b_edges: &[[
 }
 
 /// Whether every one of `points` is past the plane: the plane parts them from the brush.
-fn all_outside(points: &[[f32; 3]], plane: ([f32; 3], f32)) -> bool {
+fn all_outside(points: &[Vec3], plane: (Vec3, f32)) -> bool {
     !points.is_empty() && points.iter().all(|&p| outside(p, plane))
 }
 

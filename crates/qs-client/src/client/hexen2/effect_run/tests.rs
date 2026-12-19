@@ -376,7 +376,7 @@ fn hexen2_teleporter_puffs_spread() {
     tick(&mut c, 0.0625, 0.0625, |_| {});
     let ent = *h2(&c).effect_entity(entities[2]).unwrap();
     assert_eq!(ent.frame, 1);
-    assert_eq!(ent.origin[Axis::Y], (0.0625 / 0.05_f32) * 10.0);
+    assert_eq!(ent.origin.y(), (0.0625 / 0.05_f32) * 10.0);
     assert_eq!(drawn(&c, "models/telesmk2.spr"), 8);
 }
 

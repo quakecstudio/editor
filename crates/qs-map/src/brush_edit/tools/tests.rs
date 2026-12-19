@@ -11,8 +11,9 @@
 )]
 
 use proptest::prelude::*;
+use qs_units::Axis;
 
-use super::{Affine, BrushFace, MAP_MAX_CHAMFER_FACES, WorldAxis};
+use super::{Affine, BrushFace, MAP_MAX_CHAMFER_FACES};
 use crate::brush_edit::{BrushError, Surface, TextureLock};
 use crate::geometry::{MAP_ON_EPSILON, Turn, normalize, plane};
 use crate::{Brush, TexDef};
@@ -129,15 +130,12 @@ fn a_scaled_brush_keeps_its_textures_in_the_world() {
 #[test]
 fn shears_mirrors_and_flattening() {
     let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &valve());
-    let map = Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Z, 0.75).unwrap();
+    let map = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.75).unwrap();
     let sheared = brush.transformed(&map, TextureLock::Locked).unwrap();
     assert!(sheared.is_valid());
     assert!(near(volume(&sheared), volume(&brush)));
     assert!(texture_fixed(&brush, &sheared, &map));
-    assert_eq!(
-        Affine::shear([0.0; 3], WorldAxis::Y, WorldAxis::Y, 1.0),
-        None
-    );
+    assert_eq!(Affine::shear([0.0; 3], Axis::Y, Axis::Y, 1.0), None);
     let standard = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
     assert!(
         standard
@@ -452,7 +450,7 @@ proptest! {
         let scaled = brush.transformed(&scale, TextureLock::Locked).unwrap();
         prop_assert!(scaled.is_valid());
         prop_assert!(texture_fixed(&brush, &scaled, &scale));
-        let sheared_map = Affine::shear([0.0; 3], WorldAxis::Y, WorldAxis::X, shear).unwrap();
+        let sheared_map = Affine::shear([0.0; 3], Axis::Y, Axis::X, shear).unwrap();
         let sheared = brush.transformed(&sheared_map, TextureLock::Locked).unwrap();
         prop_assert!(sheared.is_valid());
         prop_assert!(texture_fixed(&brush, &sheared, &sheared_map));
@@ -646,7 +644,7 @@ fn an_intersection_that_reaches_out_is_refused() {
 #[test]
 fn a_shear_keeps_standard_textures_it_does_not_shear() {
     let brush = cuboid([0.0, 0.0, 0.0], [64.0, 32.0, 16.0], &standard());
-    let map = Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Z, 0.75).unwrap();
+    let map = Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.75).unwrap();
     let sheared = brush.transformed(&map, TextureLock::Locked).unwrap();
     let polygons = brush.face_polygons();
     let mut exact = 0;
@@ -797,8 +795,8 @@ fn a_slanted_standard_face_keeps_its_texture() {
     for map in [
         Affine::translation([5.0, 7.0, 11.0]),
         Affine::scale([3.0, 4.0, 5.0], [2.0, 2.0, 2.0]),
-        Affine::shear([0.0; 3], WorldAxis::Z, WorldAxis::X, 0.5).unwrap(),
-        Affine::shear([0.0; 3], WorldAxis::X, WorldAxis::Z, 0.5).unwrap(),
+        Affine::shear([0.0; 3], Axis::Z, Axis::X, 0.5).unwrap(),
+        Affine::shear([0.0; 3], Axis::X, Axis::Z, 0.5).unwrap(),
     ] {
         let out = wedge.transformed(&map, TextureLock::Locked).unwrap();
         let slanted = wedge
