@@ -93,6 +93,9 @@ pub struct Avoid {
     fires_at: HashMap<u32, u64>,
     /// The moves on which a route opens some of those doors, with their bits.
     fires_on: HashMap<(u32, u32), u64>,
+    /// The moves that come up against a trigger of some of those doors, with their bits: a
+    /// route opens them as it starts the move, so the move may go into them.
+    fires_into: HashMap<(u32, u32), u64>,
     /// The places at which a route keeps those doors opened, with their bits: within
     /// [`FIRED_NEAR`] of each.
     kept: HashMap<u32, u64>,
@@ -105,6 +108,7 @@ struct ShutDoor {
     moves: HashSet<(Place, Place)>,
     fired_at: HashSet<u32>,
     fired_on: HashSet<(u32, u32)>,
+    fired_into: HashSet<(u32, u32)>,
     kept: Vec<u32>,
 }
 
@@ -173,6 +177,9 @@ struct GateTrigger {
     at: HashSet<u32>,
     /// The moves on which a player's box passes through it.
     on: HashSet<(u32, u32)>,
+    /// The moves from a place that walks up to it that come within the touch gap of it on their
+    /// way: a walker making one comes up against it before it goes on.
+    into: HashSet<(u32, u32)>,
 }
 
 /// The points of the places that hurt (BOT-2.4) by the square of [`BUCKET`] they are over, as
@@ -413,6 +420,9 @@ impl Avoid {
             for way in door.fired_on {
                 *self.fires_on.entry(way).or_default() |= bit;
             }
+            for way in door.fired_into {
+                *self.fires_into.entry(way).or_default() |= bit;
+            }
             for at in door.kept {
                 *self.kept.entry(at).or_default() |= bit;
             }
@@ -428,9 +438,11 @@ impl Avoid {
         if self.gated.is_empty() {
             return opened;
         }
-        let on = from.and_then(|from| self.fires_on.get(&(from, at)));
-        let fired =
-            opened | self.fires_at.get(&at).copied().unwrap_or(0) | on.copied().unwrap_or(0);
+        let on = from.map_or(0, |from| {
+            self.fires_on.get(&(from, at)).copied().unwrap_or(0)
+                | self.fires_into.get(&(from, at)).copied().unwrap_or(0)
+        });
+        let fired = opened | self.fires_at.get(&at).copied().unwrap_or(0) | on;
         fired & self.kept.get(&at).copied().unwrap_or(0)
     }
 
@@ -440,11 +452,13 @@ impl Avoid {
     }
 
     /// Whether a route that has opened the shut doors of `opened` on its way makes the move from
-    /// `from` to `to` (BOT-2.21): none into a door it has not opened.
+    /// `from` to `to` (BOT-2.21): none into a door it has not opened, or that the move does not
+    /// open as it comes up against the door's trigger.
     fn opens_way(&self, from: Place, to: Place, opened: u64) -> bool {
+        let into = self.fires_into.get(&(from.0, to.0)).copied().unwrap_or(0);
         self.gated
             .get(&(from, to))
-            .is_none_or(|&doors| opened & doors == doors)
+            .is_none_or(|&doors| (opened | into) & doors == doors)
     }
 }
 
@@ -763,6 +777,7 @@ impl Graph {
             for trigger in gate.triggers.iter().filter(|t| stands(t.bounds)) {
                 door.fired_at.extend(&trigger.at);
                 door.fired_on.extend(&trigger.on);
+                door.fired_into.extend(&trigger.into);
             }
             doors.push(door);
         }
@@ -1024,7 +1039,7 @@ impl Ground<'_> {
         let mut cells: HashMap<Cell, u32> = HashMap::new();
         let mut drops: HashSet<u32> = HashSet::new();
         let mut floored: HashSet<u32> = HashSet::new();
-        let mut crossed: HashMap<(u32, u32), super::Crossing> = HashMap::new();
+        let mut crossed = super::Crossings::default();
         let mut hurt = HurtIndex::default();
         let mut fell: HashMap<(super::Held, [u32; 3]), bool> = HashMap::new();
         let mut leaps = Leaps::default();
@@ -1070,7 +1085,11 @@ impl Ground<'_> {
             for &(to, from) in &explored.moves {
                 let leapt = explored.leapt.contains(&(to, from));
                 let sent = explored.sent.get(&(to, from));
-                let passed = explored.crossed.get(&(to, from));
+                let passed = explored
+                    .crossed
+                    .get((to, from))
+                    .cloned()
+                    .unwrap_or_default();
                 let held = usize::try_from(from)
                     .ok()
                     .and_then(|from| explored.nodes.get(from))
@@ -1084,10 +1103,7 @@ impl Ground<'_> {
                 if to == from {
                     continue;
                 }
-                if let Some(passed) = passed {
-                    let all = crossed.entry((from, to)).or_default();
-                    *all = all.with(passed);
-                }
+                crossed.add((from, to), &passed);
                 let (Some(a), Some(b)) = (
                     graph.places.get(usize::try_from(from).ok()?),
                     graph.places.get(usize::try_from(to).ok()?),
@@ -1146,7 +1162,7 @@ impl Ground<'_> {
     /// The doors of `graph` that a player does not walk through (BOT-2.21), with the moves that
     /// pass where each may stand, where it is drawn and where it opens to, and the places and
     /// moves near it, `crossed` among them, at which a player opens it.
-    fn gates(&self, graph: &Graph, crossed: &HashMap<(u32, u32), super::Crossing>) -> Vec<Gate> {
+    fn gates(&self, graph: &Graph, crossed: &super::Crossings) -> Vec<Gate> {
         let across = |a: Vec3, b: Vec3| (b - a).with_z(0.0).length();
         let point = |n: u32| graph.point(Place(n));
         // A teleporter's move goes through no space between its places.
@@ -1235,7 +1251,7 @@ impl Ground<'_> {
                 let Where::Inside(volume) = firing.at else {
                     continue;
                 };
-                if !firing.opens.has(opener) || !volume.bounds.touches(near) {
+                if !firing.now.has(opener) || !volume.bounds.touches(near) {
                     continue;
                 }
                 // A door entered twice adds to the triggers the first entry found.
@@ -1246,6 +1262,7 @@ impl Ground<'_> {
                             bounds: volume.bounds,
                             at: HashSet::new(),
                             on: HashSet::new(),
+                            into: HashSet::new(),
                         });
                         gate.triggers.len().saturating_sub(1)
                     }
@@ -1253,17 +1270,37 @@ impl Ground<'_> {
                 let Some(trigger) = gate.triggers.get_mut(index) else {
                     continue;
                 };
-                let inside = graph
-                    .places_over(
-                        volume
-                            .bounds
-                            .grown(Vec3::new(HALF + PACE, HALF + PACE, 0.0)),
-                    )
-                    .filter(|&at| {
-                        point(at).is_some_and(|p| near.holds(p) && self.walks_into(volume, p))
-                    });
-                trigger.at.extend(inside);
-                for (&(from, to), passed) in crossed {
+                // A place counts the trigger only where its box touches it. A place that walks up
+                // to it counts it on its moves that come within the touch gap of it on their way,
+                // as a walker making one comes up against it; one that goes alongside or away
+                // never touches it.
+                let around = graph.places_over(volume.bounds.grown(Vec3::new(
+                    HALF + PACE,
+                    HALF + PACE,
+                    0.0,
+                )));
+                for at in around {
+                    let Some(p) = point(at).filter(|&p| near.holds(p)) else {
+                        continue;
+                    };
+                    match self.approach(volume, p) {
+                        None => {}
+                        Some(super::Approach::Inside) => {
+                            trigger.at.insert(at);
+                        }
+                        Some(super::Approach::WalkUp) => {
+                            let moves = graph.moves.get(usize::try_from(at).unwrap_or(usize::MAX));
+                            for &(to, _) in moves.into_iter().flatten() {
+                                let comes = line(at, to)
+                                    .is_some_and(|(a, b)| volume.swept(a, b, super::TOUCH_GAP));
+                                if comes {
+                                    trigger.into.insert((at, to));
+                                }
+                            }
+                        }
+                    }
+                }
+                for (&(from, to), passed) in &crossed.every {
                     let close = [from, to]
                         .into_iter()
                         .any(|n| point(n).is_some_and(|p| near.holds(p)));
@@ -1780,6 +1817,7 @@ mod tests {
                 moves: HashSet::from([(Place(2), Place(3))]),
                 fired_at: HashSet::from([1]),
                 fired_on: HashSet::new(),
+                fired_into: HashSet::new(),
                 kept,
             };
             let avoid = Avoid::default().and_shut(Shut { doors: vec![door] });
@@ -1805,6 +1843,7 @@ mod tests {
             moves: HashSet::from([(Place(2), Place(3))]),
             fired_at: HashSet::from([1]),
             fired_on: HashSet::new(),
+            fired_into: HashSet::new(),
             kept: vec![0, 1, 2, 3],
         };
         let avoid = Avoid::default().and_shut(Shut { doors: vec![door] });

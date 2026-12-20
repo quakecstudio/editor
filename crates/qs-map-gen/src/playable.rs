@@ -425,12 +425,12 @@ impl Volume {
         player.grown(Vec3::splat(margin)).touches(self.bounds)
     }
 
-    /// Whether a player's box touches the box anywhere on its way as its origin goes straight
-    /// from `from` to `to` (BOT-2.20).
-    fn swept(&self, from: Vec3, to: Vec3) -> bool {
+    /// Whether a player's box, grown by `margin` on every side, touches the box anywhere on its
+    /// way as its origin goes straight from `from` to `to` (BOT-2.20).
+    fn swept(&self, from: Vec3, to: Vec3, margin: f32) -> bool {
         let reach = Bounds::new(
-            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
-            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
+            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD) - Vec3::splat(margin),
+            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET) + Vec3::splat(margin),
         );
         graph::line_meets_box(from, to, reach)
     }
@@ -461,6 +461,11 @@ impl Held {
 
     fn covers(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// The doors both hold.
+    fn shared(self, other: Self) -> Self {
+        Self(self.0 & other.0)
     }
 }
 
@@ -503,6 +508,10 @@ enum Where {
 struct Firing {
     at: Where,
     opens: Held,
+    /// Those of `opens` it opens as it is reached (BOT-2.21): none through a `trigger_counter`,
+    /// which fires only once its count runs out (`counter_use`), or through anything with a
+    /// `delay`, which fires that long after (`SUB_UseTargets`).
+    now: Held,
 }
 
 /// A door that something opens: its brush model and its bit.
@@ -789,9 +798,70 @@ impl Crossing {
         }
     }
 
+    /// What it and `other` both set off: the triggers both pass, and the doors both open.
+    fn shared(&self, other: &Self) -> Self {
+        Self {
+            opens: self.opens.shared(other.opens),
+            triggers: self
+                .triggers
+                .iter()
+                .copied()
+                .filter(|&n| other.passes(n))
+                .collect(),
+        }
+    }
+
     /// Whether it passes the trigger of the ground's firing `firing`.
     fn passes(&self, firing: usize) -> bool {
         self.triggers.binary_search(&firing).is_ok()
+    }
+}
+
+/// How a player at a place comes to touch a trigger (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Approach {
+    /// Its box touches the trigger there.
+    Inside,
+    /// It walks a pace or less across, through nothing solid, and touches the trigger.
+    WalkUp,
+}
+
+/// What every way of making each move sets off (BOT-2.20). A move made several ways, as a step and
+/// a leap or from several states, passes only the triggers that each way passes: so a route counts
+/// only on what any walker making the move sets off.
+#[derive(Debug, Default)]
+struct Crossings {
+    /// The moves each way of which passes a trigger, with what all their ways share.
+    every: HashMap<(u32, u32), Crossing>,
+    /// The moves one way of which passes no trigger.
+    plain: HashSet<(u32, u32)>,
+}
+
+impl Crossings {
+    /// Counts one way of making the move `pair`, which sets off `crossed`.
+    fn add(&mut self, pair: (u32, u32), crossed: &Crossing) {
+        if self.plain.contains(&pair) {
+            return;
+        }
+        if *crossed == Crossing::default() {
+            self.every.remove(&pair);
+            self.plain.insert(pair);
+            return;
+        }
+        match self.every.entry(pair) {
+            std::collections::hash_map::Entry::Occupied(mut all) => {
+                let shared = all.get().shared(crossed);
+                *all.get_mut() = shared;
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(crossed.clone());
+            }
+        }
+    }
+
+    /// What every way of making the move `pair` sets off; `None` when one way sets off nothing.
+    fn get(&self, pair: (u32, u32)) -> Option<&Crossing> {
+        self.every.get(&pair)
     }
 }
 
@@ -821,10 +891,20 @@ struct Train {
     model: usize,
     volume: Volume,
     stops: Vec<Vec3>,
-    /// The stop it goes to from its last, the corner its last corner targets (`train_next`): its
-    /// first, or a later one where its corners loop back partway.
-    back_to: usize,
+    /// Where it goes from its last stop.
+    after: After,
     opener: Option<Held>,
+}
+
+/// Where a train goes from its last stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum After {
+    /// To this one, the corner its last corner targets (`train_next`): its first, or a later one
+    /// where its corners loop back partway. A corner is known by its `targetname`, so two corners
+    /// at one point are two stops.
+    Back(usize),
+    /// Nowhere the check follows: its corners end, or there are more than [`MOST_STOPS`].
+    Ends,
 }
 
 impl Train {
@@ -845,18 +925,20 @@ impl Train {
         let next = |stop: usize| {
             let after = stop.saturating_add(1);
             if after < count {
-                after
-            } else if self.back_to < count {
-                self.back_to
+                Some(after)
             } else {
-                0
+                match self.after {
+                    After::Back(back) if back < count => Some(back),
+                    After::Back(_) => Some(0),
+                    After::Ends => None,
+                }
             }
         };
         let mut ahead = Vec::new();
         let mut stop = next(on);
-        while stop != on && !ahead.contains(&stop) {
-            ahead.push(stop);
-            stop = next(stop);
+        while let Some(at) = stop.filter(|&at| at != on && !ahead.contains(&at)) {
+            ahead.push(at);
+            stop = next(at);
         }
         ahead
     }
@@ -1081,9 +1163,9 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
-    /// What the triggers the player's box passes on the way set off, for each move that passes
-    /// one (BOT-2.20).
-    crossed: HashMap<(u32, u32), Crossing>,
+    /// What the triggers the player's box passes on the way set off, for each move every way of
+    /// which passes one (BOT-2.20).
+    crossed: Crossings,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1129,6 +1211,16 @@ impl Read<'_> {
         }
         fired.extend(self.text(b"killtarget").map(Event::Kill));
         fired
+    }
+
+    /// When it fires what it targets once it is set off.
+    fn pace(&self) -> Pace {
+        let delayed = self.float(b"delay").is_some_and(|delay| delay != 0.0);
+        if self.classname == "trigger_counter" || delayed {
+            Pace::Later
+        } else {
+            Pace::Now
+        }
     }
 
     /// The number a key holds, if it holds one.
@@ -1264,17 +1356,40 @@ enum Event {
     Door(usize),
 }
 
-/// What firing each name or opening each door fires in turn.
+/// What firing each name or opening each door fires in turn: in `all`, every link; in `now`, the
+/// links that fire at once.
 #[derive(Default)]
-struct Chains(BTreeMap<Event, BTreeSet<Event>>);
+struct Chains {
+    all: BTreeMap<Event, BTreeSet<Event>>,
+    now: BTreeMap<Event, BTreeSet<Event>>,
+}
 
 impl Chains {
-    fn link(&mut self, from: Event, to: Event) {
-        self.0.entry(from).or_default().insert(to);
+    /// `from` fires `to`, as `pace` says.
+    fn link(&mut self, from: Event, to: Event, pace: Pace) {
+        match pace {
+            Pace::Now => {
+                self.now.entry(from.clone()).or_default().insert(to.clone());
+            }
+            Pace::Later => {}
+        }
+        self.all.entry(from).or_default().insert(to);
     }
 
     /// The doors `events` open, through every chain.
     fn opens(&self, events: impl IntoIterator<Item = Event>) -> Held {
+        Self::follow(&self.all, events)
+    }
+
+    /// The doors `events` open at once, through the chains that fire at once.
+    fn opens_now(&self, events: impl IntoIterator<Item = Event>) -> Held {
+        Self::follow(&self.now, events)
+    }
+
+    fn follow(
+        links: &BTreeMap<Event, BTreeSet<Event>>,
+        events: impl IntoIterator<Item = Event>,
+    ) -> Held {
         let mut seen = BTreeSet::new();
         let mut queue: Vec<Event> = events.into_iter().collect();
         let mut held = Held::default();
@@ -1285,10 +1400,20 @@ impl Chains {
             if let Event::Door(n) = event {
                 held = held.with(Held::door(n));
             }
-            queue.extend(self.0.get(&event).into_iter().flatten().cloned());
+            queue.extend(links.get(&event).into_iter().flatten().cloned());
         }
         held
     }
+}
+
+/// When an entity fires what it targets once it is set off (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    /// At once.
+    Now,
+    /// Later: a `trigger_counter` once its count runs out (`counter_use`), or anything with a
+    /// `delay` that long after (`SUB_UseTargets`: "`t.nextthink = time + self.delay;`").
+    Later,
 }
 
 /// Each `func_door`'s group of linked doors (`LinkDoors`): those that touch, unless one is
@@ -1561,8 +1686,8 @@ impl<'a> Ground<'a> {
                 keyed.insert(group);
             }
             if let Some(name) = targetname {
-                chains.link(Event::Kill(name.clone()), Event::Door(bit));
-                chains.link(Event::Name(name), Event::Door(bit));
+                chains.link(Event::Kill(name.clone()), Event::Door(bit), Pace::Now);
+                chains.link(Event::Name(name), Event::Door(bit), Pace::Now);
             }
             if health {
                 shot.entry(bit)
@@ -1657,7 +1782,7 @@ impl<'a> Ground<'a> {
                 continue;
             };
             for event in r.fired() {
-                chains.link(Event::Door(bit), event);
+                chains.link(Event::Door(bit), event, r.pace());
             }
         }
         let mut next_bit = pieces.len().saturating_add(bits.len());
@@ -1674,8 +1799,8 @@ impl<'a> Ground<'a> {
             }
             let targetname = r.text(b"targetname");
             if let Some(name) = &targetname {
-                chains.link(Event::Kill(name.clone()), Event::Door(bit));
-                chains.link(Event::Name(name.clone()), Event::Door(bit));
+                chains.link(Event::Kill(name.clone()), Event::Door(bit), Pace::Now);
+                chains.link(Event::Name(name.clone()), Event::Door(bit), Pace::Now);
             }
             if (targetname.is_none() || r.number(b"spawnflags") & SECRET_YES_SHOOT != 0)
                 && let Some(volume) = ground.volume(model)
@@ -1683,7 +1808,7 @@ impl<'a> Ground<'a> {
                 shot.insert(bit, volume);
             }
             for event in r.fired() {
-                chains.link(Event::Door(bit), event);
+                chains.link(Event::Door(bit), event, r.pace());
             }
             ground.doors.push(Door {
                 model,
@@ -1742,7 +1867,7 @@ impl<'a> Ground<'a> {
                 && let Some(name) = r.text(b"targetname")
             {
                 for event in r.fired() {
-                    chains.link(Event::Name(name.clone()), event);
+                    chains.link(Event::Name(name.clone()), event, r.pace());
                 }
             }
         }
@@ -1763,7 +1888,7 @@ impl<'a> Ground<'a> {
                 continue;
             }
             let bit = Held::door(next_bit);
-            chains.link(Event::Kill(name), Event::Door(next_bit));
+            chains.link(Event::Kill(name), Event::Door(next_bit), Pace::Now);
             next_bit = next_bit.saturating_add(1);
             if is_button {
                 removed.insert(model, bit);
@@ -1806,7 +1931,7 @@ impl<'a> Ground<'a> {
             if r.classname == "trigger_secret"
                 && let Some(name) = r.text(b"targetname").filter(|_| next_bit < MOST_DOORS)
             {
-                chains.link(Event::Name(name), Event::Door(next_bit));
+                chains.link(Event::Name(name), Event::Door(next_bit), Pace::Now);
                 secret_bits.insert(r.place, Held::door(next_bit));
                 next_bit = next_bit.saturating_add(1);
             }
@@ -1832,7 +1957,7 @@ impl<'a> Ground<'a> {
                 "func_plat" => {
                     // It waits at its top, solid there as it is drawn, until fired.
                     if let Some(name) = fired {
-                        chains.link(Event::Name(name), Event::Door(next_bit));
+                        chains.link(Event::Name(name), Event::Door(next_bit), Pace::Now);
                         let bit = Held::door(next_bit);
                         plat_bits.insert(model, bit);
                         ground.doors.push(Door {
@@ -1856,7 +1981,7 @@ impl<'a> Ground<'a> {
                         Starts::Open
                     };
                     let opener = fired.map(|name| {
-                        chains.link(Event::Name(name), Event::Door(next_bit));
+                        chains.link(Event::Name(name), Event::Door(next_bit), Pace::Now);
                         let bit = Held::door(next_bit);
                         next_bit = next_bit.saturating_add(1);
                         bit
@@ -1890,7 +2015,7 @@ impl<'a> Ground<'a> {
                 }
                 "trigger_teleport" => {
                     if let Some(name) = fired {
-                        chains.link(Event::Name(name), Event::Door(next_bit));
+                        chains.link(Event::Name(name), Event::Door(next_bit), Pace::Now);
                         fired_bits.insert(r.place, Held::door(next_bit));
                         next_bit = next_bit.saturating_add(1);
                     }
@@ -1930,25 +2055,29 @@ impl<'a> Ground<'a> {
                         continue;
                     };
                     let mut stops: Vec<Vec3> = Vec::new();
-                    let mut back_to = 0;
+                    let mut names: Vec<String> = Vec::new();
+                    let mut after = After::Ends;
                     let mut name = r.text(b"target");
-                    while let Some((corner, next)) = name.as_ref().and_then(|n| corners.get(n)) {
-                        let stop = *corner - volume.bounds.mins();
-                        if let Some(again) = stops.iter().position(|&made| made == stop) {
-                            back_to = again;
+                    while let Some((at, (corner, next))) = name
+                        .as_ref()
+                        .and_then(|n| Some((n.clone(), corners.get(n)?)))
+                    {
+                        if let Some(again) = names.iter().position(|made| *made == at) {
+                            after = After::Back(again);
                             break;
                         }
                         if stops.len() >= MOST_STOPS {
                             break;
                         }
-                        stops.push(stop);
+                        stops.push(*corner - volume.bounds.mins());
+                        names.push(at);
                         name.clone_from(next);
                     }
                     let Some(&first) = stops.first() else {
                         continue;
                     };
                     let opener = fired.map(|name| {
-                        chains.link(Event::Name(name), Event::Door(next_bit));
+                        chains.link(Event::Name(name), Event::Door(next_bit), Pace::Now);
                         let bit = Held::door(next_bit);
                         next_bit = next_bit.saturating_add(1);
                         bit
@@ -1966,7 +2095,7 @@ impl<'a> Ground<'a> {
                         model,
                         volume,
                         stops,
-                        back_to,
+                        after,
                         opener,
                     });
                 }
@@ -1985,6 +2114,13 @@ impl<'a> Ground<'a> {
                 .get(&r.place)
                 .copied()
                 .unwrap_or_else(|| chains.opens(r.fired()))
+        };
+        let fires_now = |r: &Read<'_>| match r.pace() {
+            Pace::Now => tried
+                .get(&r.place)
+                .copied()
+                .unwrap_or_else(|| chains.opens_now(r.fired())),
+            Pace::Later => Held::default(),
         };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, Vec3> = read
@@ -2067,6 +2203,7 @@ impl<'a> Ground<'a> {
                     ground.firings.push(Firing {
                         at,
                         opens: fires(r),
+                        now: fires_now(r),
                     });
                 }
                 // "`SUB_UseTargets();`" as it opens (`door_go_up`).
@@ -2076,6 +2213,7 @@ impl<'a> Ground<'a> {
                     ground.firings.push(Firing {
                         at: Where::Beside(volume),
                         opens: fires(r),
+                        now: fires_now(r),
                     });
                 }
                 (
@@ -2095,9 +2233,14 @@ impl<'a> Ground<'a> {
                     };
                     if let Some(at) = at {
                         let gone = fired_bits.get(&place).copied().unwrap_or_default();
+                        let now = match r.pace() {
+                            Pace::Now => fires_now(r).with(gone),
+                            Pace::Later => Held::default(),
+                        };
                         ground.firings.push(Firing {
                             at,
                             opens: fires(r).with(gone),
+                            now,
                         });
                     }
                     if class == "trigger_secret" {
@@ -2126,7 +2269,9 @@ impl<'a> Ground<'a> {
                     };
                     // A key or a piece nothing needs has no bit.
                     let piece = rules.gives(r).and_then(|name| pieces.get(&name).copied());
-                    let opens = fires(r).with(piece.map_or_default(Held::door));
+                    let piece = piece.map_or_default(Held::door);
+                    let opens = fires(r).with(piece);
+                    let now = fires_now(r).with(piece);
                     // A key, a sigil or an artifact's box reaches 24 below its origin, as the
                     // player's does; any other item's sits on its origin (`items.qc`).
                     let below = if class.starts_with("item_key")
@@ -2164,7 +2309,7 @@ impl<'a> Ground<'a> {
                         at: [middle, ground.carried(middle)],
                         below,
                     };
-                    ground.firings.push(Firing { at, opens });
+                    ground.firings.push(Firing { at, opens, now });
                     let [mx, my, mz] = middle.get();
                     ground.wanted.push(Wanted {
                         entity: place,
@@ -2187,6 +2332,7 @@ impl<'a> Ground<'a> {
                     ground.firings.push(Firing {
                         at: Where::Seen(r.origin()),
                         opens: fires(r),
+                        now: fires_now(r),
                     });
                 }
                 _ => {}
@@ -2197,6 +2343,7 @@ impl<'a> Ground<'a> {
                     ground.unjudged_firings.push(Firing {
                         at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
                         opens: fires(r),
+                        now: fires_now(r),
                     });
                 }
             }
@@ -2205,6 +2352,7 @@ impl<'a> Ground<'a> {
             ground.firings.push(Firing {
                 at: Where::Seen(volume.bounds.centre()),
                 opens: chains.opens([Event::Door(bit)]),
+                now: chains.opens_now([Event::Door(bit)]),
             });
         }
         ground.unjudged.sort_unstable();
@@ -2682,7 +2830,7 @@ impl<'a> Ground<'a> {
             .teleports
             .iter()
             .filter(|teleport| {
-                teleport.works(held) && teleport.volume.swept(top, Vec3::new(x, y, z))
+                teleport.works(held) && teleport.volume.swept(top, Vec3::new(x, y, z), 0.0)
             })
             .max_by(|a, b| {
                 a.volume
@@ -2941,7 +3089,7 @@ impl<'a> Ground<'a> {
             };
             let passed = volume.bounds.touches(span)
                 && path.windows(2).any(|leg| match leg {
-                    [from, to] => volume.swept(*from, *to),
+                    [from, to] => volume.swept(*from, *to, 0.0),
                     _ => false,
                 });
             if passed {
@@ -3221,19 +3369,20 @@ impl<'a> Ground<'a> {
             Where::Item { at: points, below } => {
                 points.iter().any(|&point| item_touched(at, point, below))
             }
-            Where::Inside(volume) => self.walks_into(volume, at),
+            Where::Inside(volume) => self.approach(volume, at).is_some(),
             Where::Beside(volume) => volume.touched(at, PACE),
             Where::Seen(point) => self.sees(at, point),
         }
     }
 
-    /// Whether a player at `at` touches the trigger of `volume`, or walks straight up to it within
-    /// a [`PACE`] across, through nothing solid as the level starts (BOT-2.21). Places stand a pace
-    /// apart, so a trigger over a door or flush with it is touched by a walker that comes up
-    /// against the door from the place before it, as no place stands touching it.
-    fn walks_into(&self, volume: Volume, at: Vec3) -> bool {
+    /// How a player at `at` comes to touch the trigger of `volume` (BOT-2.21): it touches it there,
+    /// or walks straight up to it within a [`PACE`] across, through nothing solid as the level
+    /// starts. Places stand a pace apart, so a trigger over a door or flush with it is touched by a
+    /// walker that comes up against the door from the place before it, as no place stands touching
+    /// it. `None` when it does neither.
+    fn approach(&self, volume: Volume, at: Vec3) -> Option<Approach> {
         if volume.touched(at, 0.0) {
-            return true;
+            return Some(Approach::Inside);
         }
         let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
         let up_to = |side: f32, low: f32, high: f32| {
@@ -3253,10 +3402,11 @@ impl<'a> Ground<'a> {
         let to = at + step;
         // Whatever stands in the way as the level starts stops the walk: the world, a wall, or a
         // door, plat or button with nothing fired, so no trigger behind a closed door is touched.
-        step.x().abs() <= PACE
+        (step.x().abs() <= PACE
             && step.y().abs() <= PACE
             && volume.touched(to, TOUCH_GAP)
-            && !self.blocked(Held::default(), to)
+            && !self.blocked(Held::default(), to))
+        .then_some(Approach::WalkUp)
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from
@@ -3280,7 +3430,7 @@ impl<'a> Ground<'a> {
             moves: Vec::new(),
             leapt: HashSet::new(),
             sent: HashMap::new(),
-            crossed: HashMap::new(),
+            crossed: Crossings::default(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -3345,10 +3495,7 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
-                if crossed != Crossing::default() {
-                    let all = explored.crossed.entry((next_id, id)).or_default();
-                    *all = all.with(&crossed);
-                }
+                explored.crossed.add((next_id, id), &crossed);
                 match way {
                     Way::Gone => {}
                     Way::Leapt => {

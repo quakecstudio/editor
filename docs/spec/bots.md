@@ -349,9 +349,15 @@ opens them.
 
   Each corner goes on to the one its `target` names (`train_next`, "`self.target =
   targ.target;`", `plats.qc`, `qcc/v101qc`). So from its last corner a train goes to the corner
-  that one names, which may be partway along, and never comes back to the corners before it. A
-  door that only a trigger in a lift's shaft opens is passed after a ride up through it. id's
-  e1m1 has one beside its first lift.
+  that one names, which may be partway along, and never comes back to the corners before it.
+  Corners are known by their names, not their points: a corner that stands where another does is
+  a stop of its own. A train with more corners than the check follows (`MOST_STOPS`) is taken to
+  stop at the last one it follows. A door that only a trigger in a lift's shaft opens is passed
+  after a ride up through it. id's e1m1 has one beside its first lift.
+
+  A move made more than one way, as a step and a leap, or from more than one state, passes only
+  the triggers that every way of it passes. So when one way passes no trigger, the move passes
+  none, and a route counts only on what any walker making the move sets off.
 - **BOT-2.21** A door that the player's touch does not open is kept out of while the game has it
   closed. The graph opens it once anything reached in some state fires it (BOT-2.4). A walker that
   goes to it before then walks into it and is stuck. These doors open by no touch:
@@ -373,12 +379,23 @@ opens them.
     its brush model's bounds. `multi_trigger` does nothing while a think is due ("`if
     (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
     or the removal of a trigger that fires once.
+  - The trigger opens the door at once. Nothing on the way from the trigger to the door has a
+    `delay`, which `SUB_UseTargets` waits out before it fires ("`t.nextthink = time +
+    self.delay;`", `subs.qc`, `qcc/v101qc`). No `trigger_counter` is on that way either: `counter_use` fires
+    only once its `count` runs out ("`if (self.count != 0)`", `triggers.qc`, `qcc/v101qc`). The check still
+    counts such a door opened.
 
-  A place passes a trigger in two cases, in the graph and in a route alike:
+  In the graph, a place passes a trigger in two cases:
   - The player's box there touches the trigger.
   - The player walks straight across to it from there, a pace at most, and its box meets no solid
     of the world or a wall where it touches the trigger. Places stand a pace apart, so a trigger
     over a door or flush with it is touched only by a walker that comes up against the door.
+
+  A route passes a trigger at a place only in the first case. From a place of the second case, a
+  route passes the trigger on each move whose player's box comes within 2 units of the trigger on
+  its way (`TOUCH_GAP`). Such a move may go into the door the trigger opens: the walker comes up
+  against the door, touches the trigger and waits for the door. A move along the trigger, or away
+  from it, passes nothing.
 
   A ride counts only for the triggers that the player's box passes on its way. So a trigger just
   before a door opens it as the walker comes to it. These are not counted on:

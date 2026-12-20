@@ -14,7 +14,7 @@ use qs_units::{Axis, Vec3};
 
 use super::{
     CLIMB, Chains, Event, FEET, FINE, FOOTING, Ground, HALF, Held, Landing, MOST_STOPS, PLAT_LIP,
-    PLAYER_HULL, Read, Volume,
+    PLAYER_HULL, Pace, Read, Volume,
 };
 
 /// `spawnflags` of a `func_new_plat`, its kinds in the order it tests them.
@@ -89,7 +89,11 @@ impl NewPlat {
         let mut fired = |event: Option<Event>| {
             let event = event?;
             let bit = next_bit()?;
-            chains.link(event, Event::Door(bit.0.trailing_zeros().try_into().ok()?));
+            chains.link(
+                event,
+                Event::Door(bit.0.trailing_zeros().try_into().ok()?),
+                Pace::Now,
+            );
             Some(bit)
         };
         let plat = if flags & (DN_N_WAIT | PLT_TOGGLE) != 0 {

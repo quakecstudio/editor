@@ -17,9 +17,9 @@ use qs_sim::Motion;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
-    Avoid, CLIMB, Crossing, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP,
-    Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves, Open, PlayError, Playability, Push,
-    Search, Skill, Sought, Starts, Stays, Through, Train, Volume, Wading,
+    After, Avoid, CLIMB, Crossing, Crossings, Door, ExitReach, Explored, FEET, FINE, Graph, Ground,
+    Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves, Open, PlayError,
+    Playability, Push, Search, Skill, Sought, Starts, Stays, Through, Train, Volume, Wading,
 };
 
 mod locks;
@@ -2815,7 +2815,7 @@ fn a_train_rides_its_corners_in_their_order() {
             Vec3::splat(200.0),
             Vec3::splat(300.0),
         ],
-        back_to: 0,
+        after: After::Back(0),
         opener: Some(Held::door(2)),
     };
     let fired = Held::door(2);
@@ -2824,12 +2824,19 @@ fn a_train_rides_its_corners_in_their_order() {
     assert_eq!(train.ahead(0, Held::default()), Vec::<usize>::new());
     // Its last corner targets its second, so it never comes back to its first.
     let looped = Train {
-        back_to: 1,
+        after: After::Back(1),
         ..train
     };
     assert_eq!(looped.ahead(3, fired), [1, 2]);
     assert_eq!(looped.ahead(1, fired), [2, 3]);
     assert_eq!(looped.ahead(0, fired), [1, 2, 3]);
+    // Its corners end, or are more than the check follows: it goes on from none of its last.
+    let ends = Train {
+        after: After::Ends,
+        ..looped
+    };
+    assert_eq!(ends.ahead(3, fired), Vec::<usize>::new());
+    assert_eq!(ends.ahead(1, fired), [2, 3]);
 }
 
 // spec BOT-2.20: a train whose last corner targets one partway along goes back to that one
@@ -2856,8 +2863,38 @@ fn a_train_loops_back_to_the_corner_its_last_targets() {
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let train = &ground.trains[0];
     assert_eq!(train.stops.len(), 3);
-    assert_eq!(train.back_to, 1);
+    assert_eq!(train.after, After::Back(1));
     assert_eq!(train.ahead(2, Held::default()), [1]);
+}
+
+// spec BOT-2.20: a train's corners are known by name, so one at another's point is a stop of its
+// own, and a chain through it comes back to the first corner
+#[test]
+fn a_trains_corners_are_known_by_name() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let deck = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 16.0]);
+    let map = Room {
+        world: Vec::new(),
+        floor: Vec::new(),
+        entities: vec![
+            entity("func_train", &[("target", "a")], vec![deck]),
+            corner("a", "b", "-32 -32 0"),
+            corner("b", "c", "64 -32 0"),
+            corner("c", "b2", "160 -32 0"),
+            corner("b2", "a", "64 -32 0"),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let train = &ground.trains[0];
+    assert_eq!(train.stops.len(), 4);
+    assert_eq!(train.after, After::Back(0));
+    assert_eq!(train.ahead(2, Held::default()), [3, 0, 1]);
 }
 
 // spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
@@ -2876,7 +2913,7 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
             Vec3::new(50.0, 60.0, 30.0),
             Vec3::new(10.0, 20.0, 300.0),
         ],
-        back_to: 0,
+        after: After::Back(0),
         opener: Some(fired),
     };
     let on = |at: [f32; 3], held: Held| train.boarded(Vec3::from(at), held).collect::<Vec<usize>>();
@@ -3099,4 +3136,119 @@ fn a_search_past_its_cap_gives_up() {
     let ground = ground.with_most_places(places - 1);
     assert!(ground.reached(start).is_none());
     assert!(ground.graph(&[start]).is_none());
+}
+
+// spec BOT-2.20: a move made several ways passes only the triggers every way of it passes, and
+// none once one way passes nothing.
+#[test]
+fn a_move_passes_only_what_every_way_of_it_passes() {
+    let crossing = |triggers: &[usize]| Crossing {
+        opens: triggers
+            .iter()
+            .fold(Held::default(), |held, &n| held.with(Held::door(n))),
+        triggers: triggers.to_vec(),
+    };
+    let mut crossings = Crossings::default();
+    crossings.add((1, 2), &crossing(&[3, 5]));
+    crossings.add((1, 2), &crossing(&[5, 7]));
+    assert_eq!(crossings.get((1, 2)), Some(&crossing(&[5])));
+    crossings.add((1, 2), &Crossing::default());
+    assert_eq!(crossings.get((1, 2)), None);
+    crossings.add((1, 2), &crossing(&[5]));
+    assert_eq!(crossings.get((1, 2)), None);
+    crossings.add((2, 1), &Crossing::default());
+    crossings.add((2, 1), &crossing(&[3]));
+    assert_eq!(crossings.get((2, 1)), None);
+}
+
+// spec BOT-2.21: a place counts a trigger it only walks up to on the moves that come up against it,
+// so a trigger set into a pillar beside the way, which every move passes a few units off, opens no
+// door for a route
+#[test]
+fn a_trigger_passed_alongside_opens_nothing() {
+    let routed = |face: f64| {
+        let (mut world, door) = walled(&[("targetname", "gate")]);
+        world.push(cuboid([-24.0, 48.0, 0.0], [0.0, 80.0, 128.0]));
+        let map = Room {
+            world,
+            entities: vec![
+                door,
+                entity(
+                    "trigger_multiple",
+                    &[("target", "gate")],
+                    vec![cuboid([face, 56.0, 0.0], [-16.0, 72.0, 128.0])],
+                ),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
+        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    // The trigger standing out of the pillar to the nearest place's box: touched there.
+    assert!(routed(-32.0));
+    // The trigger flush with the pillar, 8 units off that box: walked up to, never come up
+    // against.
+    assert!(!routed(-24.0));
+}
+
+// spec BOT-2.21: a route opens a door at a trigger only when the trigger opens it at once: one
+// that fires the door through a `trigger_counter`, or through a relay with a `delay`, opens it for
+// no route, though the check counts the door opened
+#[test]
+fn a_counter_or_a_delay_opens_no_door_for_a_route() {
+    let routed = |class: &str, delay: Option<&str>, waits: Option<&str>| {
+        let (world, door) = walled(&[("targetname", "gate")]);
+        let mut trigger = vec![("target", "pass")];
+        trigger.extend(waits.map(|delay| ("delay", delay)));
+        let mut relay = vec![
+            ("origin", "-300 0 300"),
+            ("targetname", "pass"),
+            ("target", "gate"),
+        ];
+        relay.extend(delay.map(|delay| ("delay", delay)));
+        let map = Room {
+            world,
+            entities: vec![
+                door,
+                entity(class, &relay, Vec::new()),
+                entity(
+                    "trigger_multiple",
+                    &trigger,
+                    vec![cuboid([-128.0, -32.0, 0.0], [-64.0, 32.0, 128.0])],
+                ),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
+        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(routed("trigger_relay", None, None));
+    assert!(routed("trigger_relay", Some("0"), None));
+    assert!(!routed("trigger_relay", Some("2"), None));
+    assert!(!routed("trigger_counter", None, None));
+    assert!(!routed("trigger_relay", None, Some("2")));
 }
