@@ -366,11 +366,13 @@ const AWAY: Held = Held(2);
 /// read at its brushes' own bounds, which qbsp writes a unit within them (QBSP-13.5) and the
 /// engine spreads back out (BSP-15.4).
 fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
+    let volume = Volume {
+        bounds: Bounds::new(Vec3::new(-half, -half, -10.0), Vec3::new(half, half, 0.0)),
+    };
     NewPlat {
         model: 0,
-        volume: Volume {
-            bounds: Bounds::new(Vec3::new(-half, -half, -10.0), Vec3::new(half, half, 0.0)),
-        },
+        volume,
+        drawn: volume,
         stops: stops.to_vec(),
         moved,
     }
@@ -425,6 +427,7 @@ fn a_plat2_is_called_from_its_trigger() {
             maxs[Axis::X] -= 300.0;
             maxs[Axis::Z] += 14.0;
             plat.volume.bounds = Bounds::new(mins, maxs);
+            plat.drawn = plat.volume;
             !plat
                 .rides(ground, Held(0), Vec3::new(x - 300.0, y, 24.0))
                 .is_empty()
@@ -455,6 +458,7 @@ fn a_plat_rides_from_where_the_player_stands() {
             maxs[Axis::X] -= 300.0;
             maxs[Axis::Z] += 14.0;
             plat.volume.bounds = Bounds::new(mins, maxs);
+            plat.drawn = plat.volume;
             plat.rides(ground, held, Vec3::new(-300.0, 0.0, z)).len()
         };
         // Its top is 14 over the floor at its lower stop: a player on it has its origin at 38.
@@ -498,4 +502,36 @@ fn a_box_reaches_across_by_its_margin() {
             );
         }
     }
+}
+
+// spec BOT-2.21: a PLAT2's trigger is spawned at origin 0 from its model's own bounds
+// (`plat2_spawn_inside_trigger`), so a plat moved by its origin key leaves its trigger where its
+// model's coordinates put it
+#[test]
+fn a_plat2s_trigger_stays_at_its_models_coordinates() {
+    let plat = entity(
+        "func_new_plat",
+        &[
+            ("spawnflags", "16"),
+            ("height", "-96"),
+            ("origin", "-1000 0 0"),
+        ],
+        vec![cuboid([936.0, -WIDE, -8.0], [1064.0, WIDE, 0.0])],
+    );
+    let map = Room {
+        entities: vec![plat],
+        ..Room::default()
+    }
+    .map();
+    with_ground(&map, |ground| {
+        let plat = ground.new_plats.first().unwrap();
+        assert!(
+            plat.triggered(Vec3::new(1000.0, 0.0, 24.0)),
+            "its model's place"
+        );
+        assert!(
+            !plat.triggered(Vec3::new(0.0, 0.0, 24.0)),
+            "where the plat is"
+        );
+    });
 }

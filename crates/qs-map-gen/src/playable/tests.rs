@@ -17,9 +17,10 @@ use qs_sim::Motion;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
-    After, Avoid, CLIMB, Crossing, Crossings, Door, ExitReach, Explored, FEET, FINE, Graph, Ground,
-    Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves, Open, PlayError,
-    Playability, Push, Search, Skill, Sought, Starts, Stays, Through, Train, Volume, Wading,
+    After, Approach, Avoid, CLIMB, Crossing, Crossings, Door, ExitReach, Explored, FEET, FINE,
+    Graph, Ground, Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves, Open,
+    PlayError, Playability, Push, Search, Skill, Sought, Starts, Stays, Through, Train, Volume,
+    Wading, Where,
 };
 
 mod locks;
@@ -672,7 +673,7 @@ fn an_item_is_touched_where_its_box_is() {
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let touched = |wanted: usize, x: f32| {
         let at = ground.wanted[wanted].at;
-        ground.reaches(Vec3::new(x, 0.0, 24.0), at)
+        ground.reaches(Held::default(), Vec3::new(x, 0.0, 24.0), at)
     };
     // The health's box is 0 to 32; grown, 15 more; and the player's half and a unit.
     assert!(touched(0, 32.0 + 15.0 + 17.0));
@@ -2605,6 +2606,45 @@ fn a_trigger_behind_its_door_is_not_walked_up_to() {
     assert!(graph.point(to).is_some_and(|at| at.x() < 0.0));
 }
 
+// spec BOT-2.21: a walk up to a trigger stops at what is solid in the player's own state: a trigger
+// just behind a door is walked up to once the door is open, and not while it is shut
+#[test]
+fn a_walk_up_to_a_trigger_reads_the_state_it_is_in() {
+    let (world, _) = walled(&[]);
+    let map = Room {
+        world,
+        entities: vec![
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([4.0, -32.0, 0.0], [12.0, 32.0, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![cuboid([12.0, -32.0, 0.0], [20.0, 32.0, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let opened = ground.doors.iter().find_map(|door| door.opener).unwrap();
+    let trigger = ground
+        .firings
+        .iter()
+        .find_map(|firing| match firing.at {
+            Where::Inside(volume) => Some(volume),
+            _ => None,
+        })
+        .unwrap();
+    let at = Vec3::new(-16.0, 0.0, 24.0);
+    assert_eq!(ground.approach(Held::default(), trigger, at), None);
+    assert_eq!(ground.approach(opened, trigger, at), Some(Approach::WalkUp));
+}
+
 // spec BOT-2.21: a plat stands where its origin key puts its brush model: one built above the room
 // and moved down by its origin key bridges the pit, and one left above it does not
 #[test]
@@ -3040,6 +3080,40 @@ fn a_leap_fires_the_triggers_on_its_arc() {
     assert!(!past_the_door(route(160.0)), "above it");
 }
 
+// spec BOT-2.20: a leap goes on as it rises, to the top of its jump halfway along its run: a
+// trigger hung high over the place it leaves from is on no part of its arc, and one as high over
+// the middle of the gap is on it
+#[test]
+fn a_leap_rises_as_it_goes_on() {
+    let passes = |trigger_x: f64| {
+        let bottom = -HIGH;
+        let floor = vec![
+            cuboid([-LONG, -WIDE, bottom], [-104.0, WIDE, 0.0]),
+            cuboid([-104.0, -WIDE, bottom], [104.0, WIDE, -200.0]),
+            cuboid([104.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        ];
+        // Above a standing player's head, within a jump's reach.
+        let trigger = cuboid([trigger_x, -WIDE, 86.0], [trigger_x + 16.0, WIDE, 96.0]);
+        let map = Room {
+            floor,
+            entities: vec![entity("trigger_once", &[("target", "gate")], vec![trigger])],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let across = ground
+            .leaps(Held::default(), Vec3::new(-112.0, 0.0, 24.0), [16.0, 0.0])
+            .into_iter()
+            .find(|landing| landing.at.x() > 80.0 && landing.at.z() > 0.0)
+            .unwrap();
+        !across.crossed.triggers.is_empty()
+    };
+    assert!(passes(-8.0), "over the middle of the gap");
+    assert!(!passes(-120.0), "over where it leaves");
+}
+
 // spec BOT-2.20, BOT-2.21: a ride opens a door only by the triggers it passes. A train ride from
 // the west ledge to the east one goes by a corner off the straight line between them, through the
 // one trigger there, near the door. A second trigger of the door, hung out of reach, opens nothing
@@ -3251,4 +3325,45 @@ fn a_counter_or_a_delay_opens_no_door_for_a_route() {
     assert!(!routed("trigger_relay", Some("2"), None));
     assert!(!routed("trigger_counter", None, None));
     assert!(!routed("trigger_relay", None, Some("2")));
+}
+
+// spec BOT-2.22: a move a landing makes on foot is walked, though another landing in the same
+// place leaps it: off a ledge, the walk off its edge and a leap from it land alike, and the route
+// down counts the drop at its own length, not as a leap
+#[test]
+fn a_move_walked_and_leapt_is_walked() {
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [0.0, WIDE, 0.0]),
+        cuboid([0.0, -WIDE, bottom], [LONG, WIDE, -64.0]),
+    ];
+    let map = Room {
+        floor,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, -40.0)).unwrap();
+    assert!(graph.point(to).is_some_and(|at| at.z() < -30.0));
+    let route = graph
+        .route_avoiding(from, to, &Avoid::default(), Wading::Dry)
+        .unwrap();
+    let walked: f32 = route
+        .points()
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).length())
+        .sum();
+    // The pace onto the ledge's edge counts four times (`BRINK_WEIGHT`): 48 more. A leap would
+    // count the drop twice.
+    let brink = 16.0 * 3.0;
+    assert!(
+        (route.length() - walked - brink).abs() < 0.01,
+        "{} against {walked}",
+        route.length()
+    );
 }

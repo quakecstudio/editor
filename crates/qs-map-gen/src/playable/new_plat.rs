@@ -50,6 +50,9 @@ pub(super) struct NewPlat {
     pub(super) model: usize,
     /// Its sides, as `setmodel` gives them.
     pub(super) volume: Volume,
+    /// Its model's own sides, at origin 0. `plat2_spawn_inside_trigger` spawns its trigger there
+    /// (BOT-2.21): "`trigger = spawn();`", "`tmin = self.mins + '25 25 0';`".
+    pub(super) drawn: Volume,
     /// How far above where it is drawn it stops, where it spawns first.
     pub(super) stops: Vec<f32>,
     pub(super) moved: Moved,
@@ -66,6 +69,7 @@ impl NewPlat {
     ) -> Option<Self> {
         let model = r.model?;
         let volume = ground.volume(model)?;
+        let drawn = Volume::of_model(ground.bsp, model)?;
         let given = r.float(b"height").unwrap_or(0.0);
         let height = if given == 0.0 {
             volume.bounds.maxs().z() - volume.bounds.mins().z() - PLAT_LIP
@@ -83,6 +87,7 @@ impl NewPlat {
         let still = |stops| Self {
             model,
             volume,
+            drawn,
             stops,
             moved: Moved::Never,
         };
@@ -249,11 +254,11 @@ impl NewPlat {
 
     /// Whether a player at `at` is in a `PLAT2`'s trigger across (`plat2_spawn_inside_trigger`),
     /// by enough that a walker that comes near the place is too.
-    fn triggered(&self, at: Vec3) -> bool {
+    pub(super) fn triggered(&self, at: Vec3) -> bool {
         [Axis::X, Axis::Y].into_iter().all(|axis| {
             let (min, max) = (
-                self.volume.bounds.mins()[axis],
-                self.volume.bounds.maxs()[axis],
+                self.drawn.bounds.mins()[axis],
+                self.drawn.bounds.maxs()[axis],
             );
             let (low, high) = if max - min <= TRIGGER_LEAST {
                 let middle = f32::midpoint(min, max);

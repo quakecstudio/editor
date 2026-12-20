@@ -341,8 +341,10 @@ opens them.
   opens what it fires (BOT-2.7) from the place the move ends at. The box goes straight from each
   point of the move to the next:
   - A fall goes from where it leaves the ground to where it lands.
-  - A leap goes up from where it leaves the ground to the top of its jump, across at that height
-    to over where it comes down, then down to where it lands.
+  - A leap goes on as it rises. It goes from where it leaves the ground to the top of its jump,
+    reached halfway along the run that a jump clears on the level, or over where it comes down if
+    that is nearer. From there it goes across at that height to over where it comes down, then
+    down to where it lands.
   - A ride up on a lift or a door goes from where the player boards it to its top.
   - A ride on a train goes from where the player boards it through each of its corners in turn to
     the stop it gets off at.
@@ -387,8 +389,9 @@ opens them.
 
   In the graph, a place passes a trigger in two cases:
   - The player's box there touches the trigger.
-  - The player walks straight across to it from there, a pace at most, and its box meets no solid
-    of the world or a wall where it touches the trigger. Places stand a pace apart, so a trigger
+  - The player walks straight across to it from there, a pace at most, and its box meets nothing
+    solid where it touches the trigger: the world, a wall, or a door, plat or button where the
+    player's state has it. Places stand a pace apart, so a trigger
     over a door or flush with it is touched only by a walker that comes up against the door.
 
   A route passes a trigger at a place only in the first case. From a place of the second case, a
@@ -422,6 +425,8 @@ opens them.
     by its first corner instead (`func_train_find`). A plat's trigger is spawned at origin 0
     from its model's own bounds ("`trigger = spawn();`", "`tmin = self.mins + '25 25 0';`",
     `plat_spawn_inside_trigger`, `plats.qc`), so it stays where the model's coordinates put it.
+    A `func_new_plat`'s `PLAT2` trigger is spawned the same way (`plat2_spawn_inside_trigger`,
+    `newplats.qc`, the rerelease's `quakec_rogue`), so it stays there too.
     That origin is where a door is drawn. A
     door that starts open (`DOOR_START_OPEN`) is fired into that place too. A door that moves back, or stands, keeps out the moves into where it is now. So
     does a `func_door_secret` between its moves, as what it does next does not show.
@@ -436,7 +441,9 @@ opens them.
   keeps one move for each pair of places, whatever is open. So a dry route keeps out of such a move
   only when both of these hold:
   - It comes down in a place that hurts in every state it is leapt in.
-  - It is made on foot in no state.
+  - It is made on foot in no state. A move that one landing leaps and another makes on foot in
+    the same state, as a walk off a ledge and a leap from it that land alike, is made on foot, and
+    a route counts it at its own length.
 
   It is judged once the whole graph is made, so every place that hurts is known.
 

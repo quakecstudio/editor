@@ -1084,6 +1084,7 @@ impl Ground<'_> {
             }
             for &(to, from) in &explored.moves {
                 let leapt = explored.leapt.contains(&(to, from));
+                let walked = explored.walked.contains(&(to, from));
                 let sent = explored.sent.get(&(to, from));
                 let passed = explored
                     .crossed
@@ -1110,7 +1111,8 @@ impl Ground<'_> {
                 ) else {
                     continue;
                 };
-                let made = if leapt { Made::Leapt } else { Made::OnFoot };
+                // A move some landing makes on foot is walked whatever another leaps.
+                let made = if walked { Made::OnFoot } else { Made::Leapt };
                 leaps.add((from, to), (*a, *b), held, made);
                 let Some(out) = graph.moves.get_mut(usize::try_from(from).ok()?) else {
                     continue;
@@ -1122,7 +1124,7 @@ impl Ground<'_> {
                 if graph.hurting.contains(&to) {
                     length *= HURT_WEIGHT;
                 }
-                if leapt {
+                if leapt && !walked {
                     length *= if self.scrapes(held, *a, *b) {
                         SCRAPE_WEIGHT
                     } else {
@@ -1283,7 +1285,7 @@ impl Ground<'_> {
                     let Some(p) = point(at).filter(|&p| near.holds(p)) else {
                         continue;
                     };
-                    match self.approach(volume, p) {
+                    match self.approach(super::Held::default(), volume, p) {
                         None => {}
                         Some(super::Approach::Inside) => {
                             trigger.at.insert(at);

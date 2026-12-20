@@ -208,6 +208,9 @@ const LAVA: i32 = -5;
 const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 /// How far apart a walk's paces are, and how finely heights are tried.
 const PACE: f32 = 16.0;
+/// How far along the gap a running jump clears on the level it is at the top of its jump: a
+/// fall's arc is the same either side of its top (BOT-2.20).
+const APEX_ALONG: f32 = 0.5;
 const FINE: f32 = 2.0;
 
 /// How far apart two boxes touch at most (EDICT-12.2): the engine links each widened by 1 on every
@@ -826,6 +829,35 @@ enum Approach {
     WalkUp,
 }
 
+/// Where a player at a place touches a trigger, whatever stands in the way (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Toward {
+    /// Its box touches the trigger there.
+    Inside,
+    /// It touches the trigger at this point, a pace or less across.
+    To(Vec3),
+}
+
+/// What a player at a place opens there (BOT-2.21), as [`Ground::openings_at`] gives it.
+#[derive(Clone, Debug, Default)]
+struct Openings {
+    /// What it opens whatever it holds.
+    now: Held,
+    /// What it opens by walking up to a trigger, each with the point it walks to.
+    up: Vec<(Vec3, Held)>,
+}
+
+impl Openings {
+    /// What a player that holds `held` opens there: a walk up to a trigger is stopped by what
+    /// stands in the way in `held`.
+    fn opened(&self, ground: &Ground<'_>, held: Held) -> Held {
+        self.up
+            .iter()
+            .filter(|&&(to, _)| !ground.blocked(held, to))
+            .fold(self.now, |all, &(_, opens)| all.with(opens))
+    }
+}
+
 /// What every way of making each move sets off (BOT-2.20). A move made several ways, as a step and
 /// a leap or from several states, passes only the triggers that each way passes: so a route counts
 /// only on what any walker making the move sets off.
@@ -1161,6 +1193,9 @@ struct Explored {
     moves: Vec<(u32, u32)>,
     /// Those of them that are leaps (`Ground::leaps`).
     leapt: HashSet<(u32, u32)>,
+    /// Those of them that some landing makes on foot: walked, stepped, fallen or sent. One move
+    /// may be made both ways, by two landings in the same place.
+    walked: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
     /// What the triggers the player's box passes on the way set off, for each move every way of
@@ -2915,9 +2950,12 @@ impl<'a> Ground<'a> {
                 if landing.way == Way::Gone {
                     landing.way = Way::Leapt;
                 }
-                // The leap's arc, up from where it leaves the ground and across at the top of its
-                // jump, passes what the fall does not (BOT-2.20).
-                let arc = self.crossed(&[at, at.with_z(top), Vec3::from(over)]);
+                // The leap's arc passes what the fall does not (BOT-2.20). A running jump goes on
+                // as it rises: it is at the top of its jump halfway along the run it clears on the
+                // level, and goes across at that height from there to over where it comes down.
+                let rise = across.min(jump.width * APEX_ALONG - HALF) / pace;
+                let apex = Vec3::new(at.x() + dx * rise, at.y() + dy * rise, top);
+                let arc = self.crossed(&[at, apex, Vec3::from(over)]);
                 landing.crossed = landing.crossed.with(&arc);
                 let across_the_gap = landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
@@ -3355,34 +3393,58 @@ impl<'a> Ground<'a> {
         })
     }
 
-    /// What a player at `at` opens there, whatever it holds.
-    fn opened_at(&self, at: Vec3) -> Held {
-        self.firings
-            .iter()
-            .filter(|firing| self.reaches(at, firing.at))
-            .fold(Held::default(), |held, firing| held.with(firing.opens))
+    /// What a player at `at` opens there: what it opens whatever it holds, and the triggers it
+    /// walks up to, each with the point it walks to, which what it holds may block.
+    fn openings_at(&self, at: Vec3) -> Openings {
+        let mut openings = Openings::default();
+        for firing in &self.firings {
+            match firing.at {
+                Where::Inside(volume) => match self.toward(volume, at) {
+                    None => {}
+                    Some(Toward::Inside) => openings.now = openings.now.with(firing.opens),
+                    Some(Toward::To(to)) => openings.up.push((to, firing.opens)),
+                },
+                place => {
+                    if self.reaches(Held::default(), at, place) {
+                        openings.now = openings.now.with(firing.opens);
+                    }
+                }
+            }
+        }
+        openings
     }
 
-    /// Whether a player at `at` reaches `place`.
-    fn reaches(&self, at: Vec3, place: Where) -> bool {
+    /// Whether a player at `at` that holds `held` reaches `place`.
+    fn reaches(&self, held: Held, at: Vec3, place: Where) -> bool {
         match place {
             Where::Item { at: points, below } => {
                 points.iter().any(|&point| item_touched(at, point, below))
             }
-            Where::Inside(volume) => self.approach(volume, at).is_some(),
+            Where::Inside(volume) => self.approach(held, volume, at).is_some(),
             Where::Beside(volume) => volume.touched(at, PACE),
             Where::Seen(point) => self.sees(at, point),
         }
     }
 
-    /// How a player at `at` comes to touch the trigger of `volume` (BOT-2.21): it touches it there,
-    /// or walks straight up to it within a [`PACE`] across, through nothing solid as the level
-    /// starts. Places stand a pace apart, so a trigger over a door or flush with it is touched by a
+    /// How a player at `at` that holds `held` comes to touch the trigger of `volume` (BOT-2.21): it
+    /// touches it there, or walks straight up to it within a [`PACE`] across, through nothing solid
+    /// in `held`. Places stand a pace apart, so a trigger over a door or flush with it is touched by a
     /// walker that comes up against the door from the place before it, as no place stands touching
     /// it. `None` when it does neither.
-    fn approach(&self, volume: Volume, at: Vec3) -> Option<Approach> {
+    fn approach(&self, held: Held, volume: Volume, at: Vec3) -> Option<Approach> {
+        match self.toward(volume, at)? {
+            Toward::Inside => Some(Approach::Inside),
+            // Whatever stands in the way in `held` stops the walk: the world, a wall, or a door,
+            // plat or button, so no trigger behind a closed door is touched.
+            Toward::To(to) => (!self.blocked(held, to)).then_some(Approach::WalkUp),
+        }
+    }
+
+    /// Where a player at `at` touches the trigger of `volume`, whatever stands in the way: there,
+    /// or at the point a straight walk of a [`PACE`] across at most comes to; `None` when neither.
+    fn toward(&self, volume: Volume, at: Vec3) -> Option<Toward> {
         if volume.touched(at, 0.0) {
-            return Some(Approach::Inside);
+            return Some(Toward::Inside);
         }
         let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
         let up_to = |side: f32, low: f32, high: f32| {
@@ -3400,35 +3462,44 @@ impl<'a> Ground<'a> {
             0.0,
         );
         let to = at + step;
-        // Whatever stands in the way as the level starts stops the walk: the world, a wall, or a
-        // door, plat or button with nothing fired, so no trigger behind a closed door is touched.
-        (step.x().abs() <= PACE
-            && step.y().abs() <= PACE
-            && volume.touched(to, TOUCH_GAP)
-            && !self.blocked(Held::default(), to))
-        .then_some(Approach::WalkUp)
+        (step.x().abs() <= PACE && step.y().abs() <= PACE && volume.touched(to, TOUCH_GAP))
+            .then_some(Toward::To(to))
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from
     /// in one move. Lava stops the search where it is reached: a player there is dead.
     fn explore(&self, start: Vec3, search: Search) -> Option<Explored> {
         let mut held_at: HashMap<Cell, Vec<Held>> = HashMap::new();
-        let mut opened: HashMap<Cell, Held> = HashMap::new();
-        let mut opened_at =
-            |at: Vec3| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
+        let mut openings: HashMap<Cell, Openings> = HashMap::new();
+        // What a walk up to a trigger opens in each state, at the places that have one.
+        let mut walked_up: HashMap<(Cell, Held), Held> = HashMap::new();
+        let mut opened_at = |held: Held, at: Vec3| {
+            let here = cell(at);
+            let found = openings.entry(here).or_insert_with(|| self.openings_at(at));
+            if found.up.is_empty() {
+                found.now
+            } else {
+                *walked_up
+                    .entry((here, held))
+                    .or_insert_with(|| found.opened(self, held))
+            }
+        };
         let landed = self.fall(Held::default(), self.on_lattice(Held::default(), start));
         let Landing {
             at: first, crossed, ..
         } = landed;
         let start: Node = (
             cell(first),
-            opened_at(first).with(crossed.opens).unlocked(&self.locks),
+            opened_at(Held::default(), first)
+                .with(crossed.opens)
+                .unlocked(&self.locks),
         );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
             nodes: vec![(start, first)],
             moves: Vec::new(),
             leapt: HashSet::new(),
+            walked: HashSet::new(),
             sent: HashMap::new(),
             crossed: Crossings::default(),
             dead: vec![false],
@@ -3458,7 +3529,7 @@ impl<'a> Ground<'a> {
                     way,
                     crossed,
                 } = landing;
-                let opened = held.with(opened_at(to)).with(crossed.opens);
+                let opened = held.with(opened_at(held, to)).with(crossed.opens);
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}
@@ -3497,11 +3568,14 @@ impl<'a> Ground<'a> {
                 explored.moves.push((next_id, id));
                 explored.crossed.add((next_id, id), &crossed);
                 match way {
-                    Way::Gone => {}
+                    Way::Gone => {
+                        explored.walked.insert((next_id, id));
+                    }
                     Way::Leapt => {
                         explored.leapt.insert((next_id, id));
                     }
                     Way::Sent(from) => {
+                        explored.walked.insert((next_id, id));
                         explored.sent.entry((next_id, id)).or_insert(from);
                     }
                 }
@@ -3585,7 +3659,12 @@ impl<'a> Ground<'a> {
             .wanted
             .iter()
             .filter(|wanted| !wanted.fired.is_some_and(|bit| held_ever.has(bit)))
-            .filter(|wanted| !reached.iter().any(|&at| self.reaches(at, wanted.at)))
+            .filter(|wanted| {
+                !explored
+                    .nodes
+                    .iter()
+                    .any(|&((_, held), at)| self.reaches(held, at, wanted.at))
+            })
             .filter_map(|wanted| {
                 Some(Unreached {
                     entity: place(wanted.entity)?,
