@@ -109,8 +109,10 @@ pub struct Shut {
 #[derive(Clone, Debug)]
 struct Gate {
     model: usize,
-    /// Its bounds where the map draws it.
+    /// Its brush model's bounds, at origin 0.
     drawn: Bounds,
+    /// Its origin where the map draws it.
+    rest: Vec3,
     /// The moves that pass where it may stand.
     moves: Vec<(u32, u32)>,
     /// The triggers near it that open it.
@@ -676,7 +678,7 @@ impl Graph {
             let Some(mover) = now(gate.model) else {
                 continue;
             };
-            if mover.clears() {
+            if mover.clears(gate.rest) {
                 continue;
             }
             let door = gate.drawn.moved(mover.origin);
@@ -1130,6 +1132,7 @@ impl Ground<'_> {
                     gates.push(Gate {
                         model: door.model,
                         drawn: drawn.bounds,
+                        rest: door.from,
                         moves: Vec::new(),
                         triggers: Vec::new(),
                     });

@@ -498,8 +498,9 @@ struct Firing {
 #[derive(Clone, Copy, Debug)]
 struct Door {
     model: usize,
-    /// How far it is from where it is drawn before it opens: a train spawns at its first
-    /// corner (`func_train_find`).
+    /// Its origin before it opens, how far it is from where its brush model's coordinates put it:
+    /// where its entity spawns, its `origin` key or 0, or for a train its first corner
+    /// (`func_train_find`).
     from: Vec3,
     /// What opens it; `None` for one taken as open from the start.
     opener: Option<Held>,
@@ -892,12 +893,13 @@ pub struct Mover {
 
 impl Mover {
     /// Whether, as a door that a player does not walk through, it is moving out of the way
-    /// (BOT-2.21): away from where it is drawn, where it stands in the way. A door that starts
-    /// open (`DOOR_START_OPEN`) is fired into that place too. One that stands, as a
-    /// `func_door_secret` between its moves, does not: what it does next does not show.
+    /// (BOT-2.21): away from `rest`, the origin it has where it is drawn, where it stands in the
+    /// way. A door that starts open (`DOOR_START_OPEN`) is fired into that place too. One that
+    /// stands, as a `func_door_secret` between its moves, does not: what it does next does not
+    /// show.
     #[must_use]
-    pub fn clears(self) -> bool {
-        !self.velocity.is_zero() && self.velocity.dot(self.origin) >= 0.0
+    pub fn clears(self, rest: Vec3) -> bool {
+        !self.velocity.is_zero() && self.velocity.dot(self.origin - rest) >= 0.0
     }
 }
 
@@ -1606,7 +1608,7 @@ impl<'a> Ground<'a> {
                 };
                 ground.doors.push(Door {
                     model,
-                    from: NOT_MOVED,
+                    from: r.origin(),
                     opener,
                     open,
                     stays,
@@ -1651,7 +1653,7 @@ impl<'a> Ground<'a> {
             }
             ground.doors.push(Door {
                 model,
-                from: NOT_MOVED,
+                from: r.origin(),
                 opener: Some(Held::door(bit)),
                 open: Open::Gone,
                 stays: Stays::Open,
@@ -1735,7 +1737,7 @@ impl<'a> Ground<'a> {
             }
             ground.doors.push(Door {
                 model,
-                from: NOT_MOVED,
+                from: r.origin(),
                 opener: Some(bit),
                 open: Open::Gone,
                 stays: Stays::Open,
@@ -1801,7 +1803,7 @@ impl<'a> Ground<'a> {
                         plat_bits.insert(model, bit);
                         ground.doors.push(Door {
                             model,
-                            from: NOT_MOVED,
+                            from: r.origin(),
                             opener: Some(bit),
                             open: Open::Gone,
                             stays: Stays::Open,
@@ -1830,7 +1832,7 @@ impl<'a> Ground<'a> {
                         (None, Starts::Shut) => ground.walls.push(model),
                         (Some(opener), starts) => ground.doors.push(Door {
                             model,
-                            from: NOT_MOVED,
+                            from: r.origin(),
                             opener: Some(opener),
                             open: Open::Gone,
                             stays: Stays::Returns,
@@ -1871,7 +1873,7 @@ impl<'a> Ground<'a> {
                     fired_bits.insert(r.place, bit);
                     ground.doors.push(Door {
                         model,
-                        from: NOT_MOVED,
+                        from: r.origin(),
                         opener: Some(bit),
                         open: Open::Gone,
                         stays: Stays::Open,
