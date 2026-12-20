@@ -3377,16 +3377,16 @@ impl<'a> Ground<'a> {
                 .filter(|&n| n != on && stops.get(n) == Some(&stopped))
             {
                 let theirs = ride_from(other);
-                shared.retain_mut(|landing| {
-                    let Some(same) = theirs
+                // A ride the train makes from one corner only is still made, setting off nothing
+                // the route can count on.
+                for landing in &mut shared {
+                    landing.crossed = theirs
                         .iter()
                         .find(|t| t.at == landing.at && t.way == landing.way)
-                    else {
-                        return false;
-                    };
-                    landing.crossed = landing.crossed.shared(&same.crossed);
-                    true
-                });
+                        .map_or_else(Crossing::default, |same| {
+                            landing.crossed.shared(&same.crossed)
+                        });
+                }
             }
             rides.extend(shared);
         }

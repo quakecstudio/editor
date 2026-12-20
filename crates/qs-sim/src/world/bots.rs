@@ -193,7 +193,7 @@ impl Body {
     /// How far each side of a trigger's box in the world may be from its brush model's bounds for
     /// [`Body::fires_at`]: `SV_LinkEdict` takes [`Body::LINK_MARGIN`] off each side, and
     /// `Mod_LoadSubmodels` spreads a brush model by 1 more.
-    const TRIGGER_SLACK: f32 = 4.0;
+    pub const TRIGGER_SLACK: f32 = 4.0;
 
     /// Whether it is a trigger whose brush model has the bounds `bounds`, which a touch sets off at
     /// `time` (BOT-2.21). `InitTrigger` makes it `solid` 1 (`SOLID_TRIGGER`) and sets its

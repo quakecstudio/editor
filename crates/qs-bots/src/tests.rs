@@ -2049,8 +2049,9 @@ fn a_swimmer_dives_to_a_place_below() {
     assert!(dry.is_done(), "48 below is come to out of the water");
 }
 
-// spec BOT-4.19: in the air the route's last place is not come to, though a place before it is;
-// landed out of its reach, as below a lip run over, the walk is not done; landed at it, it is
+// spec BOT-4.19: falling the route's last place is not come to, though a place before it is;
+// landed out of its reach, as below a lip run over, the walk is not done; landed at it, or standing
+// on a monster there, it is
 #[test]
 fn the_last_place_is_come_to_only_once_landed() {
     let route = vec![
@@ -2060,8 +2061,18 @@ fn the_last_place_is_come_to_only_once_landed() {
     ];
     let aloft = |x: f32, z: f32| Body {
         flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, -10.0),
         ..body(2, Vec3::new(x, 0.0, z))
     };
+    // Standing still on a monster or a player, off any brush, it has no FL_ONGROUND.
+    let mut on_a_monster = Walk::new(route.clone());
+    on_a_monster.advance(&aloft(0.0, 24.0));
+    on_a_monster.advance(&aloft(100.0, 24.0));
+    on_a_monster.advance(&Body {
+        flags: CLIENT,
+        ..body(2, Vec3::new(196.0, 0.0, 24.0))
+    });
+    assert!(on_a_monster.is_done(), "standing on a monster at it");
     let mut walk = Walk::new(route);
     walk.advance(&aloft(0.0, 24.0));
     walk.advance(&aloft(100.0, 24.0));
@@ -2425,6 +2436,19 @@ fn a_walker_comes_right_to_where_its_route_fires_a_trigger() {
         Some(Stride::Wait) | None => None,
     };
     assert_eq!(ran, Some((b, angles_to(aside.origin, b)[1])));
+    // Landed past a ledge it jumped up to, it runs back at the place, not along the jump.
+    let ledge = Vec3::new(64.0, 0.0, 60.0);
+    let landed = body(2, Vec3::new(74.0, 6.0, 60.0));
+    let mut jumped = Walk::new(vec![a, ledge, c]);
+    jumped.touching(&[ledge]);
+    jumped.advance(&body(2, a));
+    jumped.advance(&landed);
+    assert_eq!(jumped.next_place(), Some(ledge));
+    let ran = match jumped.stride(&landed) {
+        Some(Stride::Run { toward, yaw, .. }) => Some((toward, yaw)),
+        Some(Stride::Wait) | None => None,
+    };
+    assert_eq!(ran, Some((ledge, angles_to(landed.origin, ledge)[1])));
     fired.follow(vec![a, b, c], 0.0);
     fired.advance(&body(2, a));
     fired.advance(&short);

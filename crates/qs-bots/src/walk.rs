@@ -658,18 +658,19 @@ impl Walk {
                         .zip(straight_on(from, to, at))
                         .is_some_and(|(place, me)| me >= place)
             });
-            let past = leap.is_some() || flown_past;
+            // A place where its route sets a trigger off is come to only right at it, even past a
+            // leap: the walker goes back to it on the ground (BOT-2.21).
+            let fires = self.fires.contains(&point);
+            let past = (leap.is_some() || flown_past) && !fires;
             let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
             // BOT-4.19: the walk's end is where the walker lands, not where it falls past in the
             // air; one a push throws up there does not land there.
             let last = self.next.saturating_add(1) >= self.route.len();
-            let falling = aloft && me.velocity.z() <= 0.0;
-            let reach = if self.fires.contains(&point) {
-                FIRED_ACROSS
-            } else {
-                REACHED_ACROSS
-            };
+            // A walker that stands on a monster or a player has no `FL_ONGROUND`, as `SV_FlyMove`
+            // sets it only on a brush, but its velocity is clipped to 0 there: it is not falling.
+            let falling = aloft && me.velocity.z() < 0.0;
+            let reach = if fires { FIRED_ACROSS } else { REACHED_ACROSS };
             if (across <= reach || past)
                 && !too_low
                 && (-below..=STEP_HEIGHT).contains(&up)

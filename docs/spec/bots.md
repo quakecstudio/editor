@@ -356,7 +356,8 @@ opens them.
   that one names, which may be partway along, and never comes back to the corners before it.
   Corners are known by their names, not their points: a corner that stands where another does is
   a stop of its own. A train stopped there may be at either corner. So a ride from there passes
-  only the triggers that the ride from each corner passes. A train with more corners than the
+  only the triggers that the ride from each corner passes. A ride that only one of the corners
+  makes is still made, and passes no trigger. A train with more corners than the
   check follows (`MOST_STOPS`) is taken to stop at the last one it follows. A door that only a
   trigger in a lift's shaft opens is passed after a ride up through it. id's e1m1 has one beside
   its first lift.
@@ -385,8 +386,8 @@ opens them.
     its brush model's bounds. `multi_trigger` does nothing while a think is due ("`if
     (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
     or the removal of a trigger that fires once. When other triggers of the map with no `health`
-    share its box, the box cannot tell them apart. So the trigger stands only while every one of
-    them does.
+    have a box within those 4 units of its own, the box cannot tell them apart. So the trigger
+    stands only while every one of them does.
   - The trigger opens the door at once. Nothing on the way from the trigger to the door has a
     `delay`, which `SUB_UseTargets` waits out before it fires ("`t.nextthink = time +
     self.delay;`", `subs.qc`, `qcc/v101qc`). No `trigger_counter` is on that way either:
@@ -404,8 +405,9 @@ opens them.
     touched only by a walker that comes up against the door.
 
   A walker comes within 4 units across of each place at which its route sets a trigger off, and
-  of the place before it (`FIRED_ACROSS`, BOT-4.8). A route whose first place already opens doors
-  sets their triggers off there. So a route counts a trigger touched only where a walker so near
+  of the place before it (`FIRED_ACROSS`, BOT-4.8). It does so even past a leap (BOT-4.17): there
+  it goes back to the place on the ground. A route whose first place already opens doors sets their
+  triggers off there. So a route counts a trigger touched only where a walker so near
   surely touches it:
   - A route passes the trigger at a place of the first case whose every point within 4 units
     across touches the trigger.
@@ -754,10 +756,12 @@ opens them.
 - **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
-- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or
-  rising. A walker that runs over a lip toward it passes it in the air. It may then land far below
-  it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
+- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or not
+  going down. A walker that runs over a lip toward it passes it in the air. It may then land far
+  below it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
   walker rising there, as a `trigger_push` throws it up, is done there, as it does not land there.
+  So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
+  brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
 
 ## BOT-5 Aim
 

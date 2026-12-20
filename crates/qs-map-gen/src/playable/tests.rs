@@ -3509,6 +3509,111 @@ fn a_ride_from_corners_at_one_point_passes_what_each_passes() {
     assert!(!opens_at(0), "the ride from b2 comes to a first");
 }
 
+// spec BOT-2.20: a ride from corners at one point that only one of them makes is still made, and
+// passes no trigger the route can count on: from b, where the path ends at b2, the train still
+// goes on to c
+#[test]
+fn a_ride_only_one_corner_makes_is_still_made() {
+    let corner = |pairs: &[(&str, &str)]| entity("path_corner", pairs, Vec::new());
+    let deck = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 16.0]);
+    let map = Room {
+        world: Vec::new(),
+        floor: Vec::new(),
+        entities: vec![
+            entity("func_train", &[("target", "a")], vec![deck]),
+            corner(&[
+                ("targetname", "a"),
+                ("target", "b"),
+                ("origin", "-32 -32 0"),
+            ]),
+            corner(&[
+                ("targetname", "b"),
+                ("target", "c"),
+                ("origin", "128 -32 0"),
+            ]),
+            corner(&[
+                ("targetname", "c"),
+                ("target", "b2"),
+                ("origin", "288 -32 0"),
+            ]),
+            corner(&[("targetname", "b2"), ("origin", "128 -32 0")]),
+            entity(
+                "func_door",
+                &[("targetname", "g"), ("angle", "-1")],
+                vec![cuboid([0.0, 400.0, 0.0], [16.0, 464.0, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "g")],
+                vec![cuboid([248.0, -WIDE, 0.0], [264.0, WIDE, 128.0])],
+            ),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let train = &ground.trains[0];
+    let (mins, maxs) = (train.volume.bounds.mins(), train.volume.bounds.maxs());
+    let over = |stop: usize| {
+        let by = train.stops[stop];
+        Vec3::new(
+            (mins.x() + maxs.x()) / 2.0 + by.x(),
+            (mins.y() + maxs.y()) / 2.0 + by.y(),
+            maxs.z() + by.z() + FEET,
+        )
+    };
+    let rides = ground.on_trains(Held::default(), over(1));
+    let to = over(2);
+    let landed: Vec<&super::Landing> = rides
+        .iter()
+        .filter(|landing| (landing.at - to).with_z(0.0).length() < PACE)
+        .collect();
+    assert!(!landed.is_empty(), "a ride to c: {rides:?}");
+    assert!(
+        landed
+            .iter()
+            .all(|landing| landing.crossed.opens == Held::default())
+    );
+}
+
+// spec BOT-2.21: a running game finds a trigger within TRIGGER_SLACK of its box, so a trigger whose
+// box is that near another's stands in for it as a twin; one farther off does not
+#[test]
+fn a_trigger_within_the_games_slack_is_a_twin() {
+    let twins = |off: f64| {
+        let map = Room {
+            entities: vec![
+                entity(
+                    "trigger_once",
+                    &[("target", "gate")],
+                    vec![cuboid([-112.0, -64.0, 0.0], [-96.0, 64.0, 64.0])],
+                ),
+                entity(
+                    "trigger_multiple",
+                    &[("message", "hello")],
+                    vec![cuboid([-112.0 - off, -64.0, 0.0], [-96.0, 64.0, 64.0])],
+                ),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        // The room's exit is a trigger too: the trigger_once is the one whose box ends at -96.
+        let once = ground
+            .trigger_boxes
+            .iter()
+            .find(|b| (b.maxs().x() + 96.0).abs() < 2.0 && b.mins().x() > -114.0)
+            .unwrap();
+        ground.twins(*once)
+    };
+    assert_eq!(twins(0.0), 2);
+    assert_eq!(twins(2.0), 2, "2 units off");
+    assert_eq!(twins(16.0), 1, "16 units off");
+}
+
 // spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
 // the model's bounds as the engine loads them, its brushes' own (QBSP-13.5, BSP-15.4), from a step
 // below its top up; one that waits to be fired, only at its first

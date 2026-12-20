@@ -1020,11 +1020,18 @@ impl Graph {
                 let mut length = 0.0;
                 let mut points = vec![*self.places.get(place.index())?];
                 let mut fires = Vec::new();
+                // The doors the moves after, back to the end, go into.
+                let mut needed = 0;
                 while let Some(before) = labels.came(state) {
                     let at = *points.last()?;
                     points.push(*self.places.get(usize::try_from(before.0).ok()?)?);
-                    // The move opened a door it had not.
-                    if state.1 & !before.1 != 0 {
+                    needed |= avoid
+                        .gated
+                        .get(&(Place(before.0), Place(state.0)))
+                        .copied()
+                        .unwrap_or(0);
+                    // The move opened a door that the route goes into later.
+                    if state.1 & !before.1 & needed != 0 {
                         fires.push(at);
                         fires.extend(points.last());
                     }
@@ -1033,7 +1040,7 @@ impl Graph {
                     state = before;
                 }
                 // The start opened doors of its own: the walker comes right to it too.
-                if state.1 != 0 {
+                if state.1 & needed != 0 {
                     fires.extend(points.last());
                 }
                 points.reverse();
@@ -1283,6 +1290,21 @@ impl Ground<'_> {
         Some(graph)
     }
 
+    /// How many triggers stand in for the one with the box `bounds` (BOT-2.21): a running game
+    /// finds a trigger within `TRIGGER_SLACK` of its box, so each that near is one.
+    pub(super) fn twins(&self, bounds: Bounds) -> usize {
+        let near = |a: Vec3, b: Vec3| {
+            (a - b)
+                .get()
+                .iter()
+                .all(|side| side.abs() <= qs_sim::Body::TRIGGER_SLACK)
+        };
+        self.trigger_boxes
+            .iter()
+            .filter(|b| near(b.mins(), bounds.mins()) && near(b.maxs(), bounds.maxs()))
+            .count()
+    }
+
     /// The doors of `graph` that a player does not walk through (BOT-2.21), with the moves that
     /// pass where each may stand, where it is drawn and where it opens to, and the places and
     /// moves near it, `crossed` among them, at which a player opens it.
@@ -1401,11 +1423,7 @@ impl Ground<'_> {
                 let index = match gate.triggers.iter().position(|t| t.bounds == volume.bounds) {
                     Some(index) => index,
                     None => {
-                        let twins = self
-                            .trigger_boxes
-                            .iter()
-                            .filter(|&&b| b == volume.bounds)
-                            .count();
+                        let twins = self.twins(volume.bounds);
                         gate.triggers.push(GateTrigger {
                             bounds: volume.bounds,
                             at: HashSet::new(),
@@ -2161,6 +2179,18 @@ mod tests {
             .route_avoiding(Place(1), Place(3), &avoid, Wading::Through)
             .unwrap();
         assert_eq!(inside.fires(), [points[1]], "a start inside the trigger");
+        let elsewhere = g
+            .route_avoiding(Place(1), Place(2), &avoid, Wading::Through)
+            .unwrap();
+        assert_eq!(
+            elsewhere.fires(),
+            [],
+            "a start that does not go through the door"
+        );
+        let passed = g
+            .route_avoiding(Place(0), Place(1), &avoid, Wading::Through)
+            .unwrap();
+        assert_eq!(passed.fires(), [], "a trigger passed on the way elsewhere");
         let unfired = ShutDoor {
             moves: HashSet::from([(Place(2), Place(3))]),
             ..ShutDoor::default()
