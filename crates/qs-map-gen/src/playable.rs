@@ -212,6 +212,8 @@ const PACE: f32 = 16.0;
 /// fall's arc is the same either side of its top (BOT-2.20).
 const APEX_ALONG: f32 = 0.5;
 const FINE: f32 = 2.0;
+/// How finely a walk up to a trigger is tried for what stands in its way (BOT-2.21).
+const WALK_STEP: f32 = 1.0;
 
 /// How far apart two boxes touch at most (EDICT-12.2): the engine links each widened by 1 on every
 /// axis, so a walker against a door touches a trigger that starts at the door's face.
@@ -820,8 +822,8 @@ impl Crossing {
     }
 }
 
-/// How a player at a place comes to touch a trigger (BOT-2.21).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// How a player at a place comes to touch a trigger (BOT-2.21), the nearer way first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Approach {
     /// Its box touches the trigger there.
     Inside,
@@ -834,8 +836,15 @@ enum Approach {
 enum Toward {
     /// Its box touches the trigger there.
     Inside,
-    /// It touches the trigger at this point, a pace or less across.
-    To(Vec3),
+    /// It walks this way, a pace or less across, and touches the trigger at its end.
+    To(Walk),
+}
+
+/// A straight walk up to a trigger (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Walk {
+    from: Vec3,
+    to: Vec3,
 }
 
 /// What a player at a place opens there (BOT-2.21), as [`Ground::openings_at`] gives it.
@@ -843,8 +852,8 @@ enum Toward {
 struct Openings {
     /// What it opens whatever it holds.
     now: Held,
-    /// What it opens by walking up to a trigger, each with the point it walks to.
-    up: Vec<(Vec3, Held)>,
+    /// What it opens by walking up to a trigger, each with the walk there.
+    up: Vec<(Walk, Held)>,
 }
 
 impl Openings {
@@ -853,7 +862,7 @@ impl Openings {
     fn opened(&self, ground: &Ground<'_>, held: Held) -> Held {
         self.up
             .iter()
-            .filter(|&&(to, _)| !ground.blocked(held, to))
+            .filter(|&&(walk, _)| ground.walks(held, walk))
             .fold(self.now, |all, &(_, opens)| all.with(opens))
     }
 }
@@ -2251,15 +2260,18 @@ impl<'a> Ground<'a> {
                         now: fires_now(r),
                     });
                 }
-                // "`SUB_UseTargets();`" as it opens (`door_go_up`).
-                ("func_door", Some(volume))
-                    if touched.contains(&place) && !r.fired().is_empty() =>
-                {
-                    ground.firings.push(Firing {
-                        at: Where::Beside(volume),
-                        opens: fires(r),
-                        now: fires_now(r),
-                    });
+                // "`SUB_UseTargets();`" as it opens (`door_go_up`). Its trigger field is spawned
+                // at origin 0 from the door's own bounds (`spawn_field`: "`trigger = spawn();`",
+                // "`setsize (trigger, t1 - '60 60 8', t2 + '60 60 8');`"), so it stays where the
+                // model's coordinates put it, whatever the door's `origin` key (BOT-2.21).
+                ("func_door", Some(_)) if touched.contains(&place) && !r.fired().is_empty() => {
+                    if let Some(field) = r.model.and_then(|model| Volume::of_model(bsp, model)) {
+                        ground.firings.push(Firing {
+                            at: Where::Beside(field),
+                            opens: fires(r),
+                            now: fires_now(r),
+                        });
+                    }
                 }
                 (
                     "trigger_once"
@@ -3412,7 +3424,7 @@ impl<'a> Ground<'a> {
                 Where::Inside(volume) => match self.toward(volume, at) {
                     None => {}
                     Some(Toward::Inside) => openings.now = openings.now.with(firing.opens),
-                    Some(Toward::To(to)) => openings.up.push((to, firing.opens)),
+                    Some(Toward::To(walk)) => openings.up.push((walk, firing.opens)),
                 },
                 place => {
                     if self.reaches(Held::default(), at, place) {
@@ -3444,10 +3456,28 @@ impl<'a> Ground<'a> {
     fn approach(&self, held: Held, volume: Volume, at: Vec3) -> Option<Approach> {
         match self.toward(volume, at)? {
             Toward::Inside => Some(Approach::Inside),
-            // Whatever stands in the way in `held` stops the walk: the world, a wall, or a door,
-            // plat or button, so no trigger behind a closed door is touched.
-            Toward::To(to) => (!self.blocked(held, to)).then_some(Approach::WalkUp),
+            Toward::To(walk) => self.walks(held, walk).then_some(Approach::WalkUp),
         }
+    }
+
+    /// Whether a player that holds `held` makes `walk`: whatever stands in the way anywhere along
+    /// it in `held` stops it, the world, a wall, or a door, plat or button, so no trigger behind a
+    /// closed door or past a corner is touched. It is tried every [`WALK_STEP`] along the way.
+    fn walks(&self, held: Held, walk: Walk) -> bool {
+        // The end first: what stops a walk mostly stands where it ends.
+        if self.blocked(held, walk.to) {
+            return false;
+        }
+        let way = walk.to - walk.from;
+        let length = way.length();
+        let mut along = WALK_STEP;
+        while along < length {
+            if self.blocked(held, walk.from + way * (along / length)) {
+                return false;
+            }
+            along += WALK_STEP;
+        }
+        true
     }
 
     /// Where a player at `at` touches the trigger of `volume`, whatever stands in the way: there,
@@ -3473,7 +3503,7 @@ impl<'a> Ground<'a> {
         );
         let to = at + step;
         (step.x().abs() <= PACE && step.y().abs() <= PACE && volume.touched(to, TOUCH_GAP))
-            .then_some(Toward::To(to))
+            .then_some(Toward::To(Walk { from: at, to }))
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from

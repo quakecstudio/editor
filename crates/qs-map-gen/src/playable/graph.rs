@@ -1068,6 +1068,9 @@ impl Ground<'_> {
         let mut drops: HashSet<u32> = HashSet::new();
         let mut floored: HashSet<u32> = HashSet::new();
         let mut crossed = super::Crossings::default();
+        // The states each place is reached in, which say what stands in the way of a walk up to
+        // a trigger there.
+        let mut states: HashMap<u32, Vec<super::Held>> = HashMap::new();
         let mut hurt = HurtIndex::default();
         let mut fell: HashMap<(super::Held, [u32; 3]), bool> = HashMap::new();
         let mut leaps = Leaps::default();
@@ -1088,6 +1091,10 @@ impl Ground<'_> {
             let mut ids = Vec::with_capacity(explored.nodes.len());
             for &((_, held), at) in &explored.nodes {
                 let n = graph.place_of(&mut cells, at)?;
+                let held_here = states.entry(n).or_default();
+                if !held_here.contains(&held) {
+                    held_here.push(held);
+                }
                 if self.hurts(at) && graph.hurting.insert(n) {
                     hurt.add(at);
                 }
@@ -1185,14 +1192,19 @@ impl Ground<'_> {
                 }
             }
         }
-        graph.gates = self.gates(&graph, &crossed);
+        graph.gates = self.gates(&graph, &crossed, &states);
         Some(graph)
     }
 
     /// The doors of `graph` that a player does not walk through (BOT-2.21), with the moves that
     /// pass where each may stand, where it is drawn and where it opens to, and the places and
     /// moves near it, `crossed` among them, at which a player opens it.
-    fn gates(&self, graph: &Graph, crossed: &super::Crossings) -> Vec<Gate> {
+    fn gates(
+        &self,
+        graph: &Graph,
+        crossed: &super::Crossings,
+        states: &HashMap<u32, Vec<super::Held>>,
+    ) -> Vec<Gate> {
         let across = |a: Vec3, b: Vec3| (b - a).with_z(0.0).length();
         let point = |n: u32| graph.point(Place(n));
         // A teleporter's move goes through no space between its places.
@@ -1300,36 +1312,7 @@ impl Ground<'_> {
                 let Some(trigger) = gate.triggers.get_mut(index) else {
                     continue;
                 };
-                // A place counts the trigger only where its box touches it. A place that walks up
-                // to it counts it on its moves that come within the touch gap of it on their way,
-                // as a walker making one comes up against it; one that goes alongside or away
-                // never touches it.
-                let around = graph.places_over(volume.bounds.grown(Vec3::new(
-                    HALF + PACE,
-                    HALF + PACE,
-                    0.0,
-                )));
-                for at in around {
-                    let Some(p) = point(at).filter(|&p| near.holds(p)) else {
-                        continue;
-                    };
-                    match self.approach(super::Held::default(), volume, p) {
-                        None => {}
-                        Some(super::Approach::Inside) => {
-                            trigger.at.insert(at);
-                        }
-                        Some(super::Approach::WalkUp) => {
-                            let moves = graph.moves.get(usize::try_from(at).unwrap_or(usize::MAX));
-                            for &(to, _) in moves.into_iter().flatten() {
-                                let comes = line(at, to)
-                                    .is_some_and(|(a, b)| volume.swept(a, b, super::TOUCH_GAP));
-                                if comes {
-                                    trigger.into.insert((at, to));
-                                }
-                            }
-                        }
-                    }
-                }
+                self.touches_into(graph, volume, near, states, trigger);
                 for (&(from, to), passed) in &crossed.every {
                     let close = [from, to]
                         .into_iter()
@@ -1347,6 +1330,56 @@ impl Ground<'_> {
             gate.kept.dedup();
         }
         gates
+    }
+
+    /// The places near a door, within `near`, where a player touches the trigger of `volume`,
+    /// added to `trigger` (BOT-2.21). A place counts the trigger only where its box touches it. A
+    /// place that walks up to it, in any state it is reached in, counts it on its moves that come
+    /// within the touch gap of it on their way, as a walker making one comes up against it. One
+    /// that goes alongside or away never touches it.
+    fn touches_into(
+        &self,
+        graph: &Graph,
+        volume: Volume,
+        near: Bounds,
+        states: &HashMap<u32, Vec<super::Held>>,
+        trigger: &mut GateTrigger,
+    ) {
+        let around = graph.places_over(volume.bounds.grown(Vec3::new(
+            HALF + PACE,
+            HALF + PACE,
+            0.0,
+        )));
+        for at in around {
+            let Some(p) = graph.point(Place(at)).filter(|&p| near.holds(p)) else {
+                continue;
+            };
+            let approach = states
+                .get(&at)
+                .into_iter()
+                .flatten()
+                .filter_map(|&held| self.approach(held, volume, p))
+                .min();
+            match approach {
+                None => {}
+                Some(super::Approach::Inside) => {
+                    trigger.at.insert(at);
+                }
+                Some(super::Approach::WalkUp) => {
+                    let moves = graph.moves.get(Place(at).index());
+                    for &(to, _) in moves.into_iter().flatten() {
+                        // A teleporter's move goes through no space between its places.
+                        let comes = !graph.sent.contains_key(&(at, to))
+                            && graph
+                                .point(Place(to))
+                                .is_some_and(|b| volume.swept(p, b, super::TOUCH_GAP));
+                        if comes {
+                            trigger.into.insert((at, to));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The shortest way a player at `from` goes to `to` (BOT-2.3): the route along the graph

@@ -391,13 +391,13 @@ opens them.
   In the graph, a place passes a trigger in two cases:
   - The player's box there touches the trigger.
   - The player walks straight across to it from there, a pace at most, and its box meets nothing
-    solid where it touches the trigger: the world, a wall, or a door, plat or button where the
-    player's state has it. That state is the one after the move that brings the player there, with
+    solid anywhere on the way: the world, a wall, or a door, plat or button where the player's
+    state has it. The way is tried every unit (`WALK_STEP`), so a corner it passes stops it. That state is the one after the move that brings the player there, with
     the doors that move opened on its way. Places stand a pace apart, so a trigger
     over a door or flush with it is touched only by a walker that comes up against the door.
 
-  A route passes a trigger at a place only in the first case. From a place of the second case, a
-  route passes the trigger on each move whose player's box comes within 2 units of the trigger on
+  A route passes a trigger at a place only in the first case. From a place of the second case, in
+  any state the graph reaches the place in, a route passes the trigger on each move whose player's box comes within 2 units of the trigger on
   its way (`TOUCH_GAP`). Such a move may go into the door the trigger opens: the walker comes up
   against the door, touches the trigger and waits for the door. A move along the trigger, or away
   from it, passes nothing.
@@ -439,6 +439,9 @@ opens them.
     where the model's coordinates put it.
   - A `func_new_plat`'s `PLAT2` trigger is spawned the same way (`plat2_spawn_inside_trigger`,
     `newplats.qc`, the rerelease's `quakec_rogue`), so it stays there too.
+  - A door's trigger field is spawned the same way ("`trigger = spawn();`", "`setsize (trigger,
+    t1 - '60 60 8', t2 + '60 60 8');`", `spawn_field`, `doors.qc`, `qcc/v101qc`). So the targets
+    of a door that opens at a touch fire beside where its model's coordinates put it.
 
   A running game's `pos1` and `pos2` of a plat (BOT-2.11) are origins. So the check measures them
   from where the `origin` key puts the plat.

@@ -800,6 +800,144 @@ fn a_plat_stands_where_the_game_has_it() {
     assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [false, true]);
 }
 
+// spec BOT-2.21: a route counts a walk up to a trigger made in any state the place is reached in:
+// door g, opened from the start, stands right before door far, whose trigger is over it, so the
+// walk up to that trigger goes through g, open in every state the place before is reached in
+#[test]
+fn a_route_walks_up_to_a_trigger_in_the_states_its_place_has() {
+    let wall = vec![
+        cuboid([0.0, -WIDE, 0.0], [20.0, -32.0, HIGH]),
+        cuboid([0.0, 32.0, 0.0], [20.0, WIDE, HIGH]),
+        cuboid([0.0, -32.0, 128.0], [20.0, 32.0, HIGH]),
+    ];
+    let far = cuboid([4.0, -32.0, 0.0], [20.0, 32.0, 128.0]);
+    let map = Room {
+        world: wall,
+        entities: vec![
+            entity(
+                "func_door",
+                &[("targetname", "g"), ("angle", "-1")],
+                vec![cuboid([0.0, -32.0, 0.0], [4.0, 32.0, 128.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "far"), ("angle", "-1")],
+                vec![far.clone()],
+            ),
+            entity("trigger_multiple", &[("target", "far")], vec![far]),
+            entity(
+                "trigger_once",
+                &[("target", "g")],
+                vec![cuboid([-416.0, -WIDE, 0.0], [-384.0, WIDE, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let g = (1..bsp.models.len())
+        .find(|&model| {
+            Volume::of_model(&bsp, model).is_some_and(|volume| {
+                (volume.bounds.mins().x() - 0.0).abs() < 2.0
+                    && (volume.bounds.maxs().x() - 4.0).abs() < 2.0
+            })
+        })
+        .unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+    assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
+    // Door g is open now; door far stands shut until its trigger is touched.
+    let shut = graph.shut(
+        |linked| match linked {
+            Linked::Model(model) if model == g => None,
+            Linked::Model(_) | Linked::Box(_) => Some(STILL),
+        },
+        |_| true,
+    );
+    let avoid = Avoid::default().and_shut(shut);
+    assert!(
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    );
+}
+
+// spec BOT-2.21: a walk up to a trigger is stopped by anything solid along its way, not only at its
+// end: a post the diagonal walk passes, clear of where it starts and where it ends, stops it
+#[test]
+fn a_walk_up_to_a_trigger_is_stopped_along_its_way() {
+    let walks = |post: bool| {
+        let world = if post {
+            vec![cuboid([2.0, -30.0, 0.0], [8.0, -24.0, 128.0])]
+        } else {
+            Vec::new()
+        };
+        let map = Room {
+            world,
+            entities: vec![entity(
+                "trigger_multiple",
+                &[("target", "far")],
+                vec![cuboid([12.0, 12.0, 0.0], [20.0, 20.0, 128.0])],
+            )],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let trigger = ground
+            .firings
+            .iter()
+            .find_map(|firing| match firing.at {
+                Where::Inside(volume) => Some(volume),
+                _ => None,
+            })
+            .unwrap();
+        ground.approach(Held::default(), trigger, Vec3::new(-16.0, -16.0, 24.0))
+    };
+    assert_eq!(walks(false), Some(Approach::WalkUp));
+    assert_eq!(walks(true), None);
+}
+
+// spec BOT-2.21: a door's trigger field is spawned at origin 0 from the door's own bounds
+// (`spawn_field`), so a door that opens at a touch and is moved by its origin key fires its
+// targets from beside where its model's coordinates put it
+#[test]
+fn a_doors_trigger_field_stays_at_its_models_coordinates() {
+    let map = Room {
+        entities: vec![
+            entity(
+                "func_door",
+                &[("origin", "-1000 0 0"), ("target", "far"), ("angle", "-1")],
+                vec![cuboid([984.0, -32.0, 0.0], [1016.0, 32.0, 128.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "far"), ("angle", "-1")],
+                vec![cuboid([-300.0, 64.0, 0.0], [-284.0, 96.0, 64.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let field = ground
+        .firings
+        .iter()
+        .find_map(|firing| match firing.at {
+            Where::Beside(volume) => Some(volume),
+            _ => None,
+        })
+        .unwrap();
+    assert!((field.bounds.mins().x() - 984.0).abs() < 2.0, "{field:?}");
+}
+
 // spec BOT-2.21: the game's `pos1` and `pos2` of a plat are origins, which start where its `origin`
 // key puts it, so a plat drawn 64 below and moved up by its origin key stands where the game has
 // it
