@@ -200,3 +200,13 @@ fn a_vector_has_the_schema_of_its_bare_array() {
         serde_json::to_value(schemars::schema_for!([f64; 3])).unwrap()
     );
 }
+
+#[test]
+fn a_vector_in_a_field_is_written_in_place() {
+    let mut generator = schemars::SchemaGenerator::default();
+    assert_eq!(
+        generator.subschema_for::<DVec3>(),
+        generator.subschema_for::<[f64; 3]>()
+    );
+    assert!(generator.definitions().is_empty());
+}

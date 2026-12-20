@@ -201,3 +201,13 @@ fn a_box_has_the_schema_of_two_corners() {
         serde_json::to_value(schema_for!([Vec3; 2])).unwrap()
     );
 }
+
+#[test]
+fn a_box_in_a_field_is_written_in_place() {
+    let mut generator = schemars::SchemaGenerator::default();
+    assert_eq!(
+        generator.subschema_for::<DBounds>(),
+        generator.subschema_for::<[DVec3; 2]>()
+    );
+    assert!(generator.definitions().is_empty());
+}
