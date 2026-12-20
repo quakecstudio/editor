@@ -55,10 +55,10 @@ fn csg_order_is_liquids_reversed_then_solids() {
         cube_at(192, "*water2"),
     ]);
     let set = load(&map, Hull::Draw);
-    let order: Vec<f32> = set.brushes.iter().map(|b| b.mins.x()).collect();
+    let order: Vec<f32> = set.brushes.iter().map(|b| b.bounds.mins().x()).collect();
     assert_eq!(order, [192.0, 64.0, 0.0, 128.0]);
-    assert_eq!(set.mins, Vec3::ZERO);
-    assert_eq!(set.maxs, Vec3::new(224.0, 32.0, 32.0));
+    assert_eq!(set.bounds.mins(), Vec3::ZERO);
+    assert_eq!(set.bounds.maxs(), Vec3::new(224.0, 32.0, 32.0));
 }
 
 // spec QBSP-4.1: a brush's contents come from its texture: `*lava`, `*slime`, other `*` names
@@ -76,7 +76,7 @@ fn contents_come_from_the_texture() {
     let mut contents: Vec<(f32, Contents)> = set
         .brushes
         .iter()
-        .map(|b| (b.mins.x(), b.contents))
+        .map(|b| (b.bounds.mins().x(), b.contents))
         .collect();
     contents.sort_by(|a, b| a.0.total_cmp(&b.0));
     let contents: Vec<Contents> = contents.into_iter().map(|(_, c)| c).collect();
@@ -131,8 +131,8 @@ fn a_box_has_six_quads_and_its_bounds() {
     let brush = &set.brushes[0];
     assert_eq!(brush.faces.len(), 6);
     assert!(brush.faces.iter().all(|f| f.points.len() == 4));
-    assert_eq!(brush.mins, Vec3::new(-8.0, 0.0, 16.0));
-    assert_eq!(brush.maxs, Vec3::new(24.0, 40.0, 48.0));
+    assert_eq!(brush.bounds.mins(), Vec3::new(-8.0, 0.0, 16.0));
+    assert_eq!(brush.bounds.maxs(), Vec3::new(24.0, 40.0, 48.0));
 }
 
 // spec QBSP-5.1: hull 1's box is (-16, -16, -32) to (16, 16, 24), hull 2's (-32, -32, -64) to
@@ -143,9 +143,15 @@ fn a_box_has_six_quads_and_its_bounds() {
 fn clipping_hulls_grow_brushes_by_their_box() {
     let map = world(vec![BrushSpec::cube([0, 0, 0], [64, 64, 64], "a")]);
     let player = load(&map, Hull::Player);
-    assert_eq!(player.brushes[0].mins, Vec3::new(-16.0, -16.0, -32.0));
-    assert_eq!(player.brushes[0].maxs, Vec3::new(80.0, 80.0, 88.0));
+    assert_eq!(
+        player.brushes[0].bounds.mins(),
+        Vec3::new(-16.0, -16.0, -32.0)
+    );
+    assert_eq!(player.brushes[0].bounds.maxs(), Vec3::new(80.0, 80.0, 88.0));
     let large = load(&map, Hull::Large);
-    assert_eq!(large.brushes[0].mins, Vec3::new(-32.0, -32.0, -64.0));
-    assert_eq!(large.brushes[0].maxs, Vec3::new(96.0, 96.0, 88.0));
+    assert_eq!(
+        large.brushes[0].bounds.mins(),
+        Vec3::new(-32.0, -32.0, -64.0)
+    );
+    assert_eq!(large.brushes[0].bounds.maxs(), Vec3::new(96.0, 96.0, 88.0));
 }

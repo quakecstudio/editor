@@ -5,9 +5,7 @@
 
 use qs_map::qbsp::{QbspEntity, QbspFace, QbspMap};
 
-use crate::math::{
-    Axis, CLEAR_MAXS, CLEAR_MINS, Vec3, cyclic, length, normalize, rint, same, within,
-};
+use crate::math::{Axis, Bounds, CLEARED, Vec3, cyclic, length, normalize, rint, same, within};
 use crate::planes::{ANGLE_EPSILON, Plane, Planes};
 use crate::winding::{KeepOn, ON_EPSILON, clip};
 use crate::{CompileError, Contents, Face, Hull, Limits, ModelKind};
@@ -39,17 +37,15 @@ struct BrushPlane {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Brush {
     pub(crate) faces: Vec<Face>,
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
+    pub(crate) bounds: Bounds,
     pub(crate) contents: Contents,
 }
 
 /// An entity's brushes for one hull, in CSG order, and their bounds (QBSP-4.9).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BrushSet {
     pub(crate) brushes: Vec<Brush>,
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
+    pub(crate) bounds: Bounds,
 }
 
 /// What loading one brush gave.
@@ -134,7 +130,7 @@ impl Brush {
                 None => return Ok(Loaded::NoFaces),
             }
         }
-        let (faces, mins, maxs) = made;
+        let (faces, bounds) = made;
         Ok(Loaded::Brush(Self {
             faces: faces
                 .into_iter()
@@ -143,8 +139,7 @@ impl Brush {
                     face
                 })
                 .collect(),
-            mins,
-            maxs,
+            bounds,
             contents,
         }))
     }
@@ -156,9 +151,8 @@ impl Planes {
     fn create_faces(
         &mut self,
         stored: &[BrushPlane],
-    ) -> Result<Option<(Vec<Face>, Vec3, Vec3)>, CompileError> {
-        let mut mins = CLEAR_MINS;
-        let mut maxs = CLEAR_MAXS;
+    ) -> Result<Option<(Vec<Face>, Bounds)>, CompileError> {
+        let mut bounds = CLEARED;
         let mut faces = Vec::new();
         for (i, face) in stored.iter().enumerate() {
             let mut winding = Some(face.plane.base_winding());
@@ -189,8 +183,7 @@ impl Planes {
                 })
                 .collect();
             for &point in &points {
-                mins = mins.min(point);
-                maxs = maxs.max(point);
+                bounds = bounds.with(point);
             }
             let (plane, side) = self.find(face.plane)?;
             let made = Face {
@@ -208,7 +201,7 @@ impl Planes {
         if faces.is_empty() {
             return Ok(None);
         }
-        Ok(Some((faces, mins, maxs)))
+        Ok(Some((faces, bounds)))
     }
 }
 
@@ -388,11 +381,11 @@ impl Growth<'_> {
 /// the edge bevels added (QBSP-5.2 to QBSP-5.4).
 fn expand(
     stored: &mut Vec<BrushPlane>,
-    made: &(Vec<Face>, Vec3, Vec3),
+    made: &(Vec<Face>, Bounds),
     size: [Vec3; 2],
     limits: Limits,
 ) -> Result<(), CompileError> {
-    let (faces, mins, maxs) = made;
+    let (faces, bounds) = made;
     let mut growth = Growth {
         stored,
         limits,
@@ -425,9 +418,9 @@ fn expand(
         for sign in [-1.0_f32, 1.0] {
             let normal = Vec3::along(axis, sign);
             let dist = if sign < 0.0 {
-                -mins[axis] - low[axis]
+                -bounds.mins()[axis] - low[axis]
             } else {
-                maxs[axis] + high[axis]
+                bounds.maxs()[axis] + high[axis]
             };
             growth.add_plane(Plane { normal, dist })?;
         }
@@ -454,16 +447,14 @@ impl BrushSet {
         warnings: &mut Vec<crate::Warning>,
         limits: Limits,
     ) -> Result<Self, CompileError> {
-        let mut mins = CLEAR_MINS;
-        let mut maxs = CLEAR_MAXS;
+        let mut bounds = CLEARED;
         let mut liquid = Vec::new();
         let mut solid = Vec::new();
         // qbsp keeps an entity's brushes with the last in the file first.
         for faces in entity.brushes.iter().rev() {
             match Brush::load(faces, map, hull, model, planes, limits)? {
                 Loaded::Brush(brush) => {
-                    mins = mins.min(brush.mins);
-                    maxs = maxs.max(brush.maxs);
+                    bounds = bounds.joined(brush.bounds);
                     if brush.contents == Contents::Solid {
                         solid.insert(0, brush);
                     } else {
@@ -478,11 +469,7 @@ impl BrushSet {
         for brush in liquid {
             brushes.insert(0, brush);
         }
-        Ok(Self {
-            brushes,
-            mins,
-            maxs,
-        })
+        Ok(Self { brushes, bounds })
     }
 }
 

@@ -36,7 +36,7 @@ pub use compile::{Compiled, Compiler, Load};
 pub use extended::prt::DebugPortals;
 pub use light_flags::{LeafKind, SurfaceFlags};
 
-use crate::math::Vec3;
+use crate::math::{Bounds, Vec3};
 use crate::planes::{PlaneId, Side};
 
 /// The most points a face may have (QBSP-3.5).
@@ -214,8 +214,7 @@ pub(crate) struct Face {
 pub(crate) struct Surface {
     pub(crate) plane: PlaneId,
     pub(crate) faces: Vec<Face>,
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
+    pub(crate) bounds: Bounds,
     /// Whether it has split a node (QBSP-7.2).
     pub(crate) on_node: bool,
 }
@@ -226,8 +225,7 @@ impl Surface {
         let mut surface = Self {
             plane,
             faces,
-            mins: math::CLEAR_MINS,
-            maxs: math::CLEAR_MAXS,
+            bounds: math::CLEARED,
             on_node: false,
         };
         surface.recalculate();
@@ -236,11 +234,9 @@ impl Surface {
 
     /// Its bounds again.
     pub(crate) fn recalculate(&mut self) {
-        self.mins = math::CLEAR_MINS;
-        self.maxs = math::CLEAR_MAXS;
+        self.bounds = math::CLEARED;
         for &point in self.faces.iter().flat_map(|face| &face.points) {
-            self.mins = self.mins.min(point);
-            self.maxs = self.maxs.max(point);
+            self.bounds = self.bounds.with(point);
         }
     }
 }

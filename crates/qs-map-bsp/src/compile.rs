@@ -96,8 +96,7 @@ struct Run<'a> {
 /// An entity's tree for a hull, and its head bounds.
 struct Built {
     tree: Tree,
-    mins: Vec3,
-    maxs: Vec3,
+    bounds: Bounds,
     /// How far the entity's brushes reach from the origin on each axis (QBSP-11.1).
     reach: Vec3,
 }
@@ -154,14 +153,17 @@ impl Run<'_> {
             return Err(CompileError::NoValidBrushes);
         }
         let surfaces = set.csg_faces(self.planes, self.limits.face_points)?;
-        let mins = set.mins.map(|c| c - SIDESPACE);
-        let maxs = set.maxs.map(|c| c + SIDESPACE);
-        let reach = each(set.maxs, set.mins, |high, low| high.abs().max(low.abs()));
-        let tree = self.build(choice, surfaces, Bounds::new(mins, maxs))?;
+        let bounds = Bounds::new(
+            set.bounds.mins().map(|c| c - SIDESPACE),
+            set.bounds.maxs().map(|c| c + SIDESPACE),
+        );
+        let reach = each(set.bounds.maxs(), set.bounds.mins(), |high, low| {
+            high.abs().max(low.abs())
+        });
+        let tree = self.build(choice, surfaces, bounds)?;
         Ok(Some(Built {
             tree,
-            mins,
-            maxs,
+            bounds,
             reach,
         }))
     }
@@ -184,16 +186,13 @@ impl Run<'_> {
                 continue;
             };
             if entity == 0 {
-                let portals = built.tree.portalize(
-                    self.planes,
-                    Bounds::new(built.mins, built.maxs),
-                    self.warnings,
-                )?;
+                let portals = built
+                    .tree
+                    .portalize(self.planes, built.bounds, self.warnings)?;
                 let origins = self.origins();
                 if built.tree.fill_outside(self.planes, &portals, &origins) == Fill::Filled {
                     let surfaces = built.tree.gather();
-                    built.tree =
-                        self.build(Choice::Full, surfaces, Bounds::new(built.mins, built.maxs))?;
+                    built.tree = self.build(Choice::Full, surfaces, built.bounds)?;
                 }
             }
             clip.add_model(&built.tree, self.planes)?;
@@ -215,11 +214,9 @@ impl Run<'_> {
                 continue;
             };
             if entity == 0 {
-                let portals = built.tree.portalize(
-                    self.planes,
-                    Bounds::new(built.mins, built.maxs),
-                    self.warnings,
-                )?;
+                let portals = built
+                    .tree
+                    .portalize(self.planes, built.bounds, self.warnings)?;
                 let origins = self.origins();
                 match built.tree.fill_outside(self.planes, &portals, &origins) {
                     Fill::NoOccupant => self.warnings.push(Warning::NoOccupant),
@@ -239,16 +236,11 @@ impl Run<'_> {
                                 ..surface
                             })
                             .collect();
-                        built.tree = self.build(
-                            Choice::Full,
-                            surfaces,
-                            Bounds::new(built.mins, built.maxs),
-                        )?;
-                        let portals = built.tree.portalize(
-                            self.planes,
-                            Bounds::new(built.mins, built.maxs),
-                            self.warnings,
-                        )?;
+                        built.tree = self.build(Choice::Full, surfaces, built.bounds)?;
+                        let portals =
+                            built
+                                .tree
+                                .portalize(self.planes, built.bounds, self.warnings)?;
                         prt = Some(built.tree.portal_file(&portals, self.planes));
                         built.tree.fix_tjunctions(built.reach)?;
                     }

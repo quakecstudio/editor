@@ -90,8 +90,8 @@ impl BrushSet {
                     precedence = Precedence::Later;
                     continue;
                 }
-                if !all(b1.mins, b2.maxs, |low, high| low <= high)
-                    || !all(b1.maxs, b2.mins, |high, low| high >= low)
+                if !all(b1.bounds.mins(), b2.bounds.maxs(), |low, high| low <= high)
+                    || !all(b1.bounds.maxs(), b2.bounds.mins(), |high, low| high >= low)
                 {
                     continue;
                 }

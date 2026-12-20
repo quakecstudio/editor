@@ -265,10 +265,9 @@ impl Output {
         } else {
             self.draw_node(tree, head, &mapping, &ranges)?;
         }
-        let (mins, maxs) = tree
-            .nodes
-            .get(head)
-            .map_or((Vec3::ZERO, Vec3::ZERO), |n| (n.mins, n.maxs));
+        let (mins, maxs) = tree.nodes.get(head).map_or((Vec3::ZERO, Vec3::ZERO), |n| {
+            (n.bounds.mins(), n.bounds.maxs())
+        });
         self.file.models.push(DiskModel {
             mins: (mins.map(|c| c + SIDESPACE + 1.0)).get(),
             maxs: (maxs.map(|c| c - SIDESPACE - 1.0)).get(),
@@ -312,8 +311,8 @@ impl Output {
                 "MAX_MAP_PLANES",
             )?,
             children: [0, 0],
-            mins: n.mins.get(),
-            maxs: n.maxs.get(),
+            mins: n.bounds.mins().get(),
+            maxs: n.bounds.maxs().get(),
             firstface: index(range.first, "MAX_MAP_FACES")?,
             numfaces: index(range.count, "MAX_MAP_FACES")?,
         });
@@ -374,8 +373,8 @@ impl Output {
         self.file.leafs.push(DiskLeaf {
             contents: contents.value(),
             visofs: -1,
-            mins: n.mins.get(),
-            maxs: n.maxs.get(),
+            mins: n.bounds.mins().get(),
+            maxs: n.bounds.maxs().get(),
             firstmarksurface: index(first, "MAX_MAP_MARKSURFACES")?,
             nummarksurfaces: index(
                 self.file.marksurfaces.len().saturating_sub(first),
