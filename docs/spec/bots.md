@@ -372,7 +372,8 @@ opens them.
   - its way passes through the trigger drawn in across by `REACHED_ACROSS` (24, BOT-4.8), and
     in height by the step below and the 48 above a place that a walker may come to it from, less
     the player's box, so the walker touches it from wherever it comes to the move's places;
-  - a ride or a fall counts the way the player is carried or falls (BOT-2.20).
+  - a ride or a fall counts the way the player is carried or falls (BOT-2.20), drawn in across
+    as a walk's, but not in height, as the player passes every height of it.
 
   The way of a pace, a step or a jump, is the line from where the walker stands to where it
   lands, or to where it meets a teleporter that sends it on. The height a pace may climb is a
@@ -389,7 +390,9 @@ opens them.
   - what fires through a `trigger_counter` whose `count` is not 1, as it fires only once it has
     been used `count` times, 2 unless set (`trigger_counter`, `triggers.qc`: "`if (!self.count)
     self.count = 2;`");
-  - what fires through a monster that something fires, as it fires its targets when it dies;
+  - what fires through a monster that something fires, as it fires its targets when it dies.
+    Another entity with the same `targetname` as the counter or the monster still fires at
+    once;
   - a `trigger_once`, `trigger_multiple` or `trigger_secret` with `angles`, as it fires only for
     a player facing its way (`multi_touch`, `triggers.qc`: "`if (v_forward * self.movedir < 0)`",
     and then it returns, "not facing the right way").
@@ -400,7 +403,9 @@ opens them.
   `trigger_secret`, a `trigger_multiple` with a `wait` below 0 (`multi_trigger`: "`self.think =
   SUB_Remove;`"), and a `trigger_onlyregistered` (`remove (self);`). Such a trigger opens a door
   for a route only while the game has it: an entity whose box is the trigger's, grown by the 1
-  `SV_LinkEdict` adds each way (START-2.2).
+  `SV_LinkEdict` adds each way (START-2.2). Only the moves that set off such a trigger lose what
+  it opens when it is gone; a move that sets off another trigger that opens the same door keeps
+  it.
 
   The time a door takes to open, and the time before it comes back, are not part of the route. A
   walker waits at a door that is opening (BOT-4.20), and a walk stuck at a door that has shut again
@@ -670,7 +675,10 @@ opens them.
   So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
   brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
 - **BOT-4.20** A walker whose next move goes into a door that is opening (BOT-2.21) waits for it,
-  and is not stuck (BOT-4.1). It is measured again once the door no longer opens in its way.
+  and is not stuck (BOT-4.1), while the door has moved within the last two seconds. It is measured
+  again once the door no longer opens in its way. A door held back as it opens keeps its speed
+  but does not move, as `door_blocked` turns back only a door whose `wait` is not below 0 ("`if
+  (self.wait >= 0)`", `doors.qc`), so the walker stops waiting for it.
 - **BOT-4.21** A bot's routes open no shut door (BOT-2.21). A bot chooses its goals by many route
   searches, and a route that opens doors searches a state for each set of doors opened. A bot
   blocked by a door is stuck, and chooses its goal again from where it stands (BOT-4.1).

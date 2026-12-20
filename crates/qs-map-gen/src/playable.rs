@@ -455,6 +455,58 @@ impl Held {
     }
 }
 
+/// The touch triggers that remove themselves once they fire, a bit for each by its place in
+/// [`Ground`]'s list of them, up to [`MOST_DOORS`] (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct Onces(u128);
+
+impl Onces {
+    /// Trigger `n`'s bit; none past [`MOST_DOORS`].
+    fn one(n: usize) -> Self {
+        Self(
+            u32::try_from(n)
+                .ok()
+                .and_then(|n| 1u128.checked_shl(n))
+                .unwrap_or(0),
+        )
+    }
+
+    fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether it holds trigger `n`.
+    fn has(self, n: usize) -> bool {
+        self.0 & Self::one(n).0 != 0
+    }
+}
+
+/// What a walker surely opens on a move (BOT-2.21): the doors that lasting triggers open, and
+/// the triggers it sets off that remove themselves once they fire, whose doors it opens only
+/// while the game has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct Sure {
+    doors: Held,
+    once: Onces,
+}
+
+impl Sure {
+    /// The doors `doors` opened by lasting triggers.
+    const fn doors(doors: Held) -> Self {
+        Self {
+            doors,
+            once: Onces(0),
+        }
+    }
+
+    fn with(self, other: Self) -> Self {
+        Self {
+            doors: self.doors.with(other.doors),
+            once: self.once.with(other.once),
+        }
+    }
+}
+
 /// How much of the places and states a search visits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Search {
@@ -497,6 +549,8 @@ struct Firing {
     /// What it opens at once (BOT-2.21): less what waits on a `trigger_counter`'s count or a
     /// monster's death.
     surely: Held,
+    /// Its place among the touch triggers that remove themselves once they fire, if it is one.
+    once: Option<usize>,
 }
 
 impl Firing {
@@ -506,6 +560,7 @@ impl Firing {
             at,
             opens,
             surely: opens,
+            once: None,
         }
     }
 }
@@ -772,7 +827,7 @@ struct Landing {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Crossed {
     touched: Held,
-    surely: Held,
+    surely: Sure,
 }
 
 impl Crossed {
@@ -1022,7 +1077,7 @@ struct Explored {
     sent: HashMap<(u32, u32), Vec3>,
     /// What each move surely opens as a walker makes it, for those that open anything: what is
     /// touched near where it ends and what it passes on the way (BOT-2.21).
-    opens: HashMap<(u32, u32), Held>,
+    opens: HashMap<(u32, u32), Sure>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1194,13 +1249,15 @@ impl Class {
 }
 
 /// What is fired: a name, the elevators of a name by an elevator's button, the entities of a name
-/// removed (`killtarget`, `SUB_UseTargets`), or a door opened.
+/// removed (`killtarget`, `SUB_UseTargets`), a door opened, or what an entity at a place in the
+/// lump fires only later, a counter once counted or a monster once dead (BOT-2.21).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Event {
     Name(String),
     Floor(String),
     Kill(String),
     Door(usize),
+    Later(usize),
 }
 
 /// What firing each name or opening each door fires in turn.
@@ -1214,12 +1271,16 @@ impl Chains {
 
     /// The doors `events` open, through every chain.
     fn opens(&self, events: impl IntoIterator<Item = Event>) -> Held {
-        self.opens_past(events, &BTreeSet::new())
+        self.opens_through(events, Chained::Later)
     }
 
-    /// The doors `events` open, through every chain but those that go on from an event in
-    /// `waits`.
-    fn opens_past(&self, events: impl IntoIterator<Item = Event>, waits: &BTreeSet<Event>) -> Held {
+    /// The doors `events` open at once (BOT-2.21): through every chain but what fires later.
+    fn opens_at_once(&self, events: impl IntoIterator<Item = Event>) -> Held {
+        self.opens_through(events, Chained::AtOnce)
+    }
+
+    /// The doors `events` open through the chains `chained` follows.
+    fn opens_through(&self, events: impl IntoIterator<Item = Event>, chained: Chained) -> Held {
         let mut seen = BTreeSet::new();
         let mut queue: Vec<Event> = events.into_iter().collect();
         let mut held = Held::default();
@@ -1230,13 +1291,31 @@ impl Chains {
             if let Event::Door(n) = event {
                 held = held.with(Held::door(n));
             }
-            if waits.contains(&event) {
+            if matches!((chained, &event), (Chained::AtOnce, Event::Later(_))) {
                 continue;
             }
             queue.extend(self.0.get(&event).into_iter().flatten().cloned());
         }
         held
     }
+}
+
+/// How a player passes along a way, for the triggers it surely sets off (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Passing {
+    /// Walking: it comes to the way's places from anywhere a walker reaches them from.
+    Reaching,
+    /// Carried or falling: its origin passes every height of the way.
+    Carried,
+}
+
+/// Which chains a walk through [`Chains`] follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chained {
+    /// Only what fires at once.
+    AtOnce,
+    /// What fires later too.
+    Later,
 }
 
 /// Each `func_door`'s group of linked doors (`LinkDoors`): those that touch, unless one is
@@ -1283,8 +1362,6 @@ pub struct Ground<'a> {
     /// The touch triggers that remove themselves once they fire, each with its box and what it
     /// surely opens (BOT-2.21).
     once: Vec<(Bounds, Held)>,
-    /// What the other touch triggers surely open.
-    lasting: Held,
     lifts: Vec<Lift>,
     new_plats: Vec<NewPlat>,
     buttons: Vec<Button>,
@@ -1437,7 +1514,6 @@ impl<'a> Ground<'a> {
             walls: Vec::new(),
             firings: Vec::new(),
             once: Vec::new(),
-            lasting: Held::default(),
             lifts: Vec::new(),
             new_plats: Vec::new(),
             buttons: Vec::new(),
@@ -1687,10 +1763,6 @@ impl<'a> Ground<'a> {
             locked.push((needs.with(bit), r.fired()));
             next_bit = next_bit.saturating_add(1);
         }
-        // The names whose firing goes on only later: a `trigger_counter` fires its targets once
-        // it has been used `count` times, 2 unless set ("`if (!self.count) self.count = 2;`",
-        // `trigger_counter`), and a fired monster as it dies.
-        let mut waits: BTreeSet<Event> = BTreeSet::new();
         for r in read.iter().filter(|r| !tried.contains_key(&r.place)) {
             // A monster whose `targetname` something fires comes to the player then, out of a
             // closet or teleported in, and is taken to be killed, so its death fires its
@@ -1701,12 +1773,19 @@ impl<'a> Ground<'a> {
             if (RELAYS.contains(&r.classname.as_str()) || fired_monster)
                 && let Some(name) = r.text(b"targetname")
             {
+                // What fires only later: a `trigger_counter` fires its targets once it has been
+                // used `count` times, 2 unless set ("`if (!self.count) self.count = 2;`",
+                // `trigger_counter`), and a fired monster as it dies. Another entity of the same
+                // name still fires at once.
                 let counted = r.classname == "trigger_counter" && r.number(b"count") != 1;
-                if counted || fired_monster {
-                    waits.insert(Event::Name(name.clone()));
-                }
+                let from = if counted || fired_monster {
+                    chains.link(Event::Name(name), Event::Later(r.place));
+                    Event::Later(r.place)
+                } else {
+                    Event::Name(name)
+                };
                 for event in r.fired() {
-                    chains.link(Event::Name(name.clone()), event);
+                    chains.link(from.clone(), event);
                 }
             }
         }
@@ -1948,7 +2027,7 @@ impl<'a> Ground<'a> {
             tried
                 .get(&r.place)
                 .copied()
-                .unwrap_or_else(|| chains.opens_past(r.fired(), &waits))
+                .unwrap_or_else(|| chains.opens_at_once(r.fired()))
         };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, Vec3> = read
@@ -2057,24 +2136,23 @@ impl<'a> Ground<'a> {
                         } else {
                             fires_surely(r).with(gone)
                         };
+                        // One whose `wait` is not above 0 removes itself once it fires
+                        // (`multi_trigger`, `trigger_onlyregistered_touch`). Past the most the
+                        // graph tells apart, it surely opens nothing.
+                        let goes = matches!(
+                            class,
+                            "trigger_once" | "trigger_secret" | "trigger_onlyregistered"
+                        ) || r.float(b"wait").is_some_and(|wait| wait < 0.0);
+                        let once = (goes && matches!(at, Where::Inside(_))).then(|| {
+                            ground.once.push((volume.bounds, surely));
+                            ground.once.len().saturating_sub(1)
+                        });
                         ground.firings.push(Firing {
                             at,
                             opens: fires(r).with(gone),
                             surely,
+                            once,
                         });
-                        // One whose `wait` is not above 0 removes itself once it fires
-                        // (`multi_trigger`, `trigger_onlyregistered_touch`).
-                        let once = matches!(
-                            class,
-                            "trigger_once" | "trigger_secret" | "trigger_onlyregistered"
-                        ) || r.float(b"wait").is_some_and(|wait| wait < 0.0);
-                        if matches!(at, Where::Inside(_)) {
-                            if once {
-                                ground.once.push((volume.bounds, surely));
-                            } else {
-                                ground.lasting = ground.lasting.with(surely);
-                            }
-                        }
                     }
                     if class == "trigger_secret" {
                         ground.wanted.push(Wanted {
@@ -2600,7 +2678,7 @@ impl<'a> Ground<'a> {
             Vec3::new(x - HALF, y - HALF, z - FEET),
             Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
         );
-        let crossed = self.crossed_in(top, Vec3::new(x, y, z));
+        let crossed = self.crossed_in(top, Vec3::new(x, y, z), Passing::Carried);
         let teleport = self
             .teleports
             .iter()
@@ -2624,11 +2702,12 @@ impl<'a> Ground<'a> {
     }
 
     /// The doors opened by the triggers a player passes, its origin going straight from `from` to
-    /// `to`: those its box touches, and those a walker surely touches (BOT-2.21). A walker comes
-    /// to a place from anywhere within [`REACHED_ACROSS`] across of it, from [`CLIMB`] below it to
-    /// [`REACHED_HEIGHT`] above. So it surely touches a trigger only where its way passes through
-    /// the trigger drawn in by those, less the player's box.
-    fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
+    /// `to` as `passing` has it: those its box touches, and those a walker surely touches
+    /// (BOT-2.21). A walker comes to a place from anywhere within [`REACHED_ACROSS`] across of it,
+    /// from [`CLIMB`] below it to [`REACHED_HEIGHT`] above; one carried or falling passes every
+    /// height of its way. So it surely touches a trigger only where its way passes through the
+    /// trigger drawn in by those, less the player's box.
+    fn crossed_in(&self, from: Vec3, to: Vec3, passing: Passing) -> Crossed {
         let slack = REACHED_ACROSS - HALF;
         let mut crossed = Crossed::default();
         for firing in &self.firings {
@@ -2644,15 +2723,26 @@ impl<'a> Ground<'a> {
                 continue;
             }
             crossed.touched = crossed.touched.with(firing.opens);
+            let [below, above] = match passing {
+                Passing::Reaching => [CLIMB - HEAD, REACHED_HEIGHT - FEET],
+                Passing::Carried => [-HEAD, -FEET],
+            };
             let inner = Bounds::new(
-                volume.bounds.mins() + Vec3::new(slack, slack, CLIMB - HEAD),
-                volume.bounds.maxs() - Vec3::new(slack, slack, REACHED_HEIGHT - FEET),
+                volume.bounds.mins() + Vec3::new(slack, slack, below),
+                volume.bounds.maxs() - Vec3::new(slack, slack, above),
             );
             let [low, high] = [inner.mins(), inner.maxs()];
             if Axis::ALL.iter().all(|&axis| low[axis] <= high[axis])
                 && graph::line_meets_box(from, to, inner)
             {
-                crossed.surely = crossed.surely.with(firing.surely);
+                let sure = match firing.once {
+                    Some(n) => Sure {
+                        doors: Held::default(),
+                        once: Onces::one(n),
+                    },
+                    None => Sure::doors(firing.surely),
+                };
+                crossed.surely = crossed.surely.with(sure);
             }
         }
         crossed
@@ -2663,7 +2753,7 @@ impl<'a> Ground<'a> {
     /// line from its origin at one end to the other.
     fn ridden(&self, from: Vec3, to: Vec3) -> Landing {
         Landing {
-            crossed: self.crossed_in(from, to),
+            crossed: self.crossed_in(from, to, Passing::Carried),
             ..Landing::still(to)
         }
     }
@@ -2693,9 +2783,9 @@ impl<'a> Ground<'a> {
         // known, and it surely touches nothing on it.
         let end = landing.gone_to();
         landing.crossed.surely = if end.z() < from.z() - CLIMB {
-            Held::default()
+            Sure::default()
         } else {
-            self.crossed_in(from, end).surely
+            self.crossed_in(from, end, Passing::Reaching).surely
         };
         Some(landing)
     }
@@ -3143,8 +3233,8 @@ impl<'a> Ground<'a> {
 
     /// What a walker that comes to `at` surely opens there (BOT-2.21): the triggers its box
     /// touches from anywhere within [`REACHED_ACROSS`] of `at`, where it comes to the place.
-    fn surely_opened_at(&self, at: Vec3) -> Held {
-        self.crossed_in(at, at).surely
+    fn surely_opened_at(&self, at: Vec3) -> Sure {
+        self.crossed_in(at, at, Passing::Reaching).surely
     }
 
     /// What a player at `at` opens there, whatever it holds.
@@ -3174,7 +3264,7 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: Vec3| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let mut surely: HashMap<Cell, Held> = HashMap::new();
+        let mut surely: HashMap<Cell, Sure> = HashMap::new();
         let mut sure = |at: Vec3| {
             *surely
                 .entry(cell(at))
@@ -3226,7 +3316,7 @@ impl<'a> Ground<'a> {
                 // BOT-2.21: a leap may carry the walker far past its place (BOT-4.17), so it
                 // surely sets off nothing.
                 let opens = match way {
-                    Way::Leapt => Held::default(),
+                    Way::Leapt => Sure::default(),
                     Way::Gone | Way::Sent(_) => sure(to).with(crossed.surely),
                 };
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
@@ -3265,7 +3355,7 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
-                if opens != Held::default() {
+                if opens != Sure::default() {
                     let made = explored.opens.entry((next_id, id)).or_default();
                     *made = made.with(opens);
                 }

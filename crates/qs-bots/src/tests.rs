@@ -1176,20 +1176,29 @@ fn a_walk_waits_for_a_door_to_open() {
     let (before, into) = points
         .windows(2)
         .map(|pair| (pair[0], pair[1]))
-        .find(|&(a, b)| graph.door_ahead(a, b, |_| Some(shut)) == Some(Doorway::Shut))
+        .find(|&(a, b)| {
+            graph
+                .door_ahead(a, b, |_| Some(shut))
+                .map(|(doorway, _)| doorway)
+                == Some(Doorway::Shut)
+        })
         .unwrap();
-    let stuck_at = |door: Body| {
+    // The door at each tenth of a second.
+    let stuck_at = |door: &dyn Fn(f32) -> Body| {
         let mut walk = Walk::new(vec![before, into]);
         // Within reach of the place before the door, and not of the one in it.
         let me = body(2, before - (into - before) * 0.625);
-        (0..60).map(f64::from).find(|&time| {
+        (0..60_u8).find(|&tenth| {
             walk.advance(&me);
-            walk.watch_lifts(&graph, &[me.clone(), door.clone()], &me);
-            walk.progress(time / 10.0, &me) == Progress::Stuck
+            walk.watch_lifts(&graph, &[me.clone(), door(f32::from(tenth))], &me);
+            walk.progress(f64::from(tenth) / 10.0, &me) == Progress::Stuck
         })
     };
-    assert_eq!(stuck_at(door(8.0, 100.0)), None, "opening");
-    assert!(stuck_at(door(0.0, 0.0)).is_some(), "shut");
+    assert_eq!(stuck_at(&|tenth| door(8.0 + tenth, 100.0)), None, "opening");
+    assert!(stuck_at(&|_| door(0.0, 0.0)).is_some(), "shut");
+    // A door held back as it opens keeps its speed and does not move (`door_blocked` turns back
+    // none whose `wait` is below 0).
+    assert!(stuck_at(&|_| door(8.0, 100.0)).is_some(), "held back");
 }
 
 // spec BOT-2.21: a trigger that removes itself once it fires opens a shut door for a route only
@@ -1244,6 +1253,53 @@ fn a_route_goes_by_a_trigger_once_only_while_it_stands() {
     assert!(!reached("trigger_once", None), "gone");
     assert!(!reached("trigger_once", Some(8.0)), "another box");
     assert!(reached("trigger_multiple", None), "lasting");
+}
+
+// spec BOT-2.21: a door that a gone trigger_once and a lasting trigger both open is opened only by
+// the lasting one: a route goes round by it, not through the gone one's box
+#[test]
+fn a_route_goes_by_the_trigger_that_still_stands() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_once",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-120.0, 80.0, 0.0], [-60.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let door = Body {
+        classname: b"door".to_vec(),
+        modelindex: 2.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), door];
+    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let (start, beyond) = (
+        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
+    );
+    let route = graph
+        .route_avoiding(start, beyond, &away, Wading::Through)
+        .unwrap();
+    let by_the_lasting = route
+        .points()
+        .iter()
+        .any(|point| (-120.0..=-60.0).contains(&point.x()) && point.y() >= 64.0);
+    assert!(by_the_lasting, "{:?}", route.points());
 }
 
 // spec BOT-4.21: a bot's routes open no shut door, so an item behind a door that only a trigger opens

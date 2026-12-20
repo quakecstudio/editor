@@ -9,7 +9,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use qs_units::{Axis, Bounds, Vec3};
 
-use super::{Bearer, CLIMB, Cell, Ground, Held, Mover, PACE, Search, Stays, cell};
+use super::{Bearer, CLIMB, Cell, Ground, Held, Mover, PACE, Search, Stays, Sure, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
@@ -281,11 +281,10 @@ pub struct Graph {
     /// (BOT-2.21).
     shut: Vec<ShutWays>,
     /// What each move opens as it is made, for those that open anything (BOT-2.21).
-    opens: HashMap<(u32, u32), Held>,
+    opens: HashMap<(u32, u32), Sure>,
     /// The touch triggers that remove themselves once they fire, each with its box and what it
-    /// surely opens, and what the other touch triggers surely open (BOT-2.21).
+    /// surely opens (BOT-2.21).
     once: Vec<(Bounds, Held)>,
-    lasting: Held,
 }
 
 /// A door a player's touch does not open, as a [`Graph`] keeps it (BOT-2.21): its brush model,
@@ -571,17 +570,24 @@ impl Graph {
                 *doors = doors.with(door.opener);
             }
         }
-        let firable = self
-            .once
-            .iter()
-            .filter(|&&(bounds, _)| standing(bounds))
-            .fold(self.lasting, |held, &(_, opens)| held.with(opens));
-        let live = live.shared(firable);
         if live != Held::default() {
+            // What each trigger that removes itself once it fires opens, while the game has it.
+            let once: Vec<Option<Held>> = self
+                .once
+                .iter()
+                .map(|&(bounds, opens)| standing(bounds).then_some(opens.shared(live)))
+                .collect();
             shut.openers = self
                 .opens
                 .iter()
-                .map(|(&(a, b), &opens)| ((Place(a), Place(b)), opens.shared(live)))
+                .map(|(&(a, b), &sure)| {
+                    let opens = (0..)
+                        .zip(&once)
+                        .filter(|&(n, _)| sure.once.has(n))
+                        .filter_map(|(_, opens)| *opens)
+                        .fold(sure.doors.shared(live), Held::with);
+                    ((Place(a), Place(b)), opens)
+                })
                 .filter(|&(_, opens)| opens != Held::default())
                 .collect();
         }
@@ -607,15 +613,16 @@ impl Graph {
 
     /// How the doors that no touch opens stand on the move from the place nearest `from` to the
     /// one nearest `to`, by `now` as [`Graph::away`] has it (BOT-2.21, BOT-4.20): shut when any
-    /// of them is, opening when any is and none is shut. `None` when the move goes into no such
-    /// door, or each it goes into is open.
+    /// of them is, opening when any is and none is shut, with the sum of the origins of those
+    /// opening, which changes as any of them moves. `None` when the move goes into no such door,
+    /// or each it goes into is open.
     #[must_use]
     pub fn door_ahead(
         &self,
         from: Vec3,
         to: Vec3,
         now: impl Fn(usize) -> Option<Mover>,
-    ) -> Option<Doorway> {
+    ) -> Option<(Doorway, Vec3)> {
         let (Place(from), Place(to)) = (self.nearest(from)?, self.nearest(to)?);
         let mut ahead = None;
         for door in self
@@ -623,9 +630,15 @@ impl Graph {
             .iter()
             .filter(|door| door.moves.contains(&(from, to)))
         {
-            match now(door.model).and_then(|mover| door.now(mover)) {
-                Some(Doorway::Shut) => return Some(Doorway::Shut),
-                Some(Doorway::Opening) => ahead = Some(Doorway::Opening),
+            let Some(mover) = now(door.model) else {
+                continue;
+            };
+            match door.now(mover) {
+                Some(Doorway::Shut) => return Some((Doorway::Shut, mover.origin)),
+                Some(Doorway::Opening) => {
+                    let at = ahead.map_or(Vec3::ZERO, |(_, at)| at);
+                    ahead = Some((Doorway::Opening, at + mover.origin));
+                }
                 None => {}
             }
         }
@@ -1000,7 +1013,6 @@ impl Ground<'_> {
             }
         }
         graph.once.clone_from(&self.once);
-        graph.lasting = self.lasting;
         graph.shut = self
             .shut
             .iter()
@@ -1054,7 +1066,8 @@ mod tests {
     )]
 
     use super::{
-        Avoid, Bearer, Doorway, Graph, Held, Mover, Place, ShutWays, Stays, Wading, bucket, nearer,
+        Avoid, Bearer, Doorway, Graph, Held, Mover, Place, ShutWays, Stays, Sure, Wading, bucket,
+        nearer,
     };
     use qs_units::{Bounds, Vec3};
 
@@ -1436,6 +1449,7 @@ mod tests {
                 Vec3::new(100.0, 0.0, 24.0),
                 |_| Some(now),
             )
+            .map(|(doorway, _)| doorway)
         };
         assert_eq!(ahead(mover(0.0, 0.0)), Some(Doorway::Shut));
         assert_eq!(ahead(mover(40.0, -100.0)), Some(Doorway::Shut));
@@ -1446,7 +1460,8 @@ mod tests {
                 Vec3::new(0.0, 66.0, 24.0),
                 Vec3::new(100.0, 66.0, 24.0),
                 |_| Some(mover(0.0, 0.0))
-            ),
+            )
+            .map(|(doorway, _)| doorway),
             None,
             "a move by it"
         );
@@ -1466,8 +1481,6 @@ mod tests {
         );
         let door = Bounds::new(Vec3::new(40.0, -50.0, 0.0), Vec3::new(60.0, 50.0, 16.0));
         let opener = Held::door(3);
-        // Lasting triggers open them.
-        g.lasting = opener.with(Held::door(4)).with(Held::door(5));
         g.shut = vec![ShutWays {
             model: 7,
             opener,
@@ -1492,7 +1505,8 @@ mod tests {
                 })
         };
         assert_eq!(route(&g, 0.0), None, "nothing opens it");
-        g.opens.insert((0, 2), opener.with(Held::door(5)));
+        g.opens
+            .insert((0, 2), Sure::doors(opener.with(Held::door(5))));
         assert_eq!(
             route(&g, 0.0),
             Some(vec![0.0, -50.0, 0.0, 100.0]),
@@ -1511,15 +1525,15 @@ mod tests {
             rest: Vec3::default(),
             moves: Vec::new(),
         });
-        g.opens.insert((0, 2), other);
-        g.opens.insert((2, 0), opener);
+        g.opens.insert((0, 2), Sure::doors(other));
+        g.opens.insert((2, 0), Sure::doors(opener));
         assert_eq!(
             route(&g, 0.0),
             Some(vec![0.0, -50.0, 0.0, 100.0]),
             "one opened after another"
         );
         g.opens.clear();
-        g.opens.insert((0, 1), opener);
+        g.opens.insert((0, 1), Sure::doors(opener));
         assert_eq!(
             route(&g, 0.0),
             Some(vec![0.0, 100.0]),

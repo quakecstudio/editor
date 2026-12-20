@@ -292,8 +292,11 @@ pub struct Walk {
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
     /// plat moves.
     waiting: Option<Wait>,
-    /// How the doors that no touch opens stand on its move to its next place (BOT-4.20).
-    door: Option<Doorway>,
+    /// How the doors that no touch opens stand on its move to its next place, with the sum of the
+    /// origins of those opening (BOT-4.20).
+    door: Option<(Doorway, Vec3)>,
+    /// Those origins as they were when they last moved, and when (BOT-4.20).
+    door_moved: Option<(Vec3, f64)>,
 }
 
 impl Default for Walk {
@@ -320,6 +323,7 @@ impl Walk {
             hold: None,
             waiting: None,
             door: None,
+            door_moved: None,
         }
     }
 
@@ -595,8 +599,8 @@ impl Walk {
     /// How the doors that no touch opens stand on its move to its next place, as its last look
     /// found them (BOT-4.20).
     #[must_use]
-    pub const fn door_ahead(&self) -> Option<Doorway> {
-        self.door
+    pub fn door_ahead(&self) -> Option<Doorway> {
+        self.door.map(|(doorway, _)| doorway)
     }
 
     /// Whether every place of the route was come to, or it has none.
@@ -720,10 +724,7 @@ impl Walk {
     /// measured once it lands, a standing jump's time later at most (BOT-4.18).
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
-        if !self.coming.is_empty()
-            || self.door == Some(Doorway::Opening)
-            || self.waits_at_top(time, me)
-        {
+        if !self.coming.is_empty() || self.door_opens(time) || self.waits_at_top(time, me) {
             self.moved = Some((time, me.origin));
             return Progress::Moving;
         }
@@ -752,6 +753,24 @@ impl Walk {
         } else {
             Progress::Moving
         }
+    }
+
+    /// Whether a door on its next move is opening at `time` (BOT-4.20): moving away from where
+    /// the map places it, and seen to move within [`STUCK_TIME`]. A door held back as it opens,
+    /// by something in its way, stops moving and is waited for no longer.
+    fn door_opens(&mut self, time: f64) -> bool {
+        let Some((Doorway::Opening, at)) = self.door else {
+            self.door_moved = None;
+            return false;
+        };
+        let since = match self.door_moved {
+            Some((seen, since)) if distance(seen, at) <= 0.0 => since,
+            Some(_) | None => {
+                self.door_moved = Some((at, time));
+                time
+            }
+        };
+        time - since < STUCK_TIME
     }
 
     /// The stride `me` makes toward the next place (BOT-4.8), `None` once every place
