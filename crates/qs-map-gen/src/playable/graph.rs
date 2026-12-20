@@ -180,6 +180,9 @@ struct GateTrigger {
     /// The moves from a place that walks up to it that come within the touch gap of it on their
     /// way: a walker making one comes up against it before it goes on.
     into: HashSet<(u32, u32)>,
+    /// How many triggers of the map have its box. A running game tells them apart by nothing
+    /// else, so it stands only while all of them do.
+    twins: usize,
 }
 
 /// The points of the places that hurt (BOT-2.4) by the square of [`BUCKET`] they are over, as
@@ -766,14 +769,15 @@ impl Graph {
     /// is and how it moves, by the model and the box it has where it rests, `None` when it is gone
     /// or not solid; one that clears the way keeps no move out ([`Mover::clears`]). A shootable
     /// trigger has `modelindex` 0 (`InitTrigger`), so only its box names it: [`Linked::Box`], where
-    /// it rests. `stands` says whether a trigger linked at a box is there and set off when touched.
+    /// it rests. `stands` says how many triggers linked at a box are there and set off when
+    /// touched: a trigger stands while as many do as the map has at its box.
     /// The doors come nearest `near` first, so the [`MOST_SHUT`] that a route opens are those
     /// nearest the walker.
     #[must_use]
     pub fn shut(
         &self,
         now: impl Fn(Linked) -> Option<Mover>,
-        stands: impl Fn(Bounds) -> bool,
+        stands: impl Fn(Bounds) -> usize,
         near: Vec3,
     ) -> Shut {
         let mut doors: Vec<(f32, ShutDoor)> = Vec::new();
@@ -807,7 +811,7 @@ impl Graph {
                 kept: gate.kept.clone(),
                 ..ShutDoor::default()
             };
-            for trigger in gate.triggers.iter().filter(|t| stands(t.bounds)) {
+            for trigger in gate.triggers.iter().filter(|t| stands(t.bounds) >= t.twins) {
                 door.fired_at.extend(&trigger.at);
                 door.fired_on.extend(&trigger.on);
                 door.fired_into.extend(&trigger.into);
@@ -912,6 +916,9 @@ impl Graph {
         avoid: &Avoid,
         wading: Wading,
     ) -> Vec<Option<Route>> {
+        if to.is_empty() {
+            return Vec::new();
+        }
         let mut labels = Labels::new(self.places.len());
         let mut left: Vec<Place> = to.to_vec();
         let mut reached: HashMap<u32, State> = HashMap::new();
@@ -1308,11 +1315,17 @@ impl Ground<'_> {
                 let index = match gate.triggers.iter().position(|t| t.bounds == volume.bounds) {
                     Some(index) => index,
                     None => {
+                        let twins = self
+                            .trigger_boxes
+                            .iter()
+                            .filter(|&&b| b == volume.bounds)
+                            .count();
                         gate.triggers.push(GateTrigger {
                             bounds: volume.bounds,
                             at: HashSet::new(),
                             on: HashSet::new(),
                             into: HashSet::new(),
+                            twins: twins.max(1),
                         });
                         gate.triggers.len().saturating_sub(1)
                     }
@@ -1949,6 +1962,7 @@ mod tests {
                 at: HashSet::from([fired]),
                 on: HashSet::new(),
                 into: HashSet::new(),
+                twins: 1,
             }],
             kept,
         };
@@ -1973,7 +1987,7 @@ mod tests {
             nextthink: 0.0,
             velocity: Vec3::ZERO,
         };
-        let shut = g.shut(|_| Some(still), |_| true, Vec3::ZERO);
+        let shut = g.shut(|_| Some(still), |_| 1, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         assert!(
             g.route_avoiding(Place(0), Place(3), &avoid, Wading::Through)

@@ -1534,6 +1534,9 @@ pub struct Ground<'a> {
     /// What each entity not judged that names a `target` or a `killtarget` fires, as though it
     /// fired once a player sees it; kept apart until [`Ground::fire_unjudged`].
     unjudged_firings: Vec<Firing>,
+    /// The box of each trigger with no `health`, where its model and `origin` key put it: a game
+    /// that is running knows a trigger only by its box (BOT-2.21).
+    trigger_boxes: Vec<Bounds>,
     /// What opens to a player that holds all it needs (BOT-2.17).
     locks: Vec<Lock>,
     /// The most places and states a search takes before it gives up: [`MOST_PLACES`] unless
@@ -1689,6 +1692,7 @@ impl<'a> Ground<'a> {
             wanted: Vec::new(),
             unjudged: Vec::new(),
             unjudged_firings: Vec::new(),
+            trigger_boxes: Vec::new(),
             locks: Vec::new(),
             most_places: MOST_PLACES,
         };
@@ -2197,6 +2201,12 @@ impl<'a> Ground<'a> {
             let place = r.place;
             let volume = r.model.and_then(|model| ground.volume(model));
             let class = r.classname.as_str();
+            if let Some(volume) = volume
+                && class.starts_with("trigger_")
+                && !r.set(b"health")
+            {
+                ground.trigger_boxes.push(volume.bounds);
+            }
             match (class, volume) {
                 ("info_player_start", _) => {
                     ground.start = ground.start.or_else(|| Some(r.origin()));

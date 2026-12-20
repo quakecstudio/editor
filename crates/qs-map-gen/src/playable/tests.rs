@@ -856,7 +856,7 @@ fn a_route_walks_up_to_a_trigger_in_the_states_its_place_has() {
             Linked::Model(model) if model == g => None,
             Linked::Model(_) | Linked::Box(_) => Some(STILL),
         },
-        |_| true,
+        |_| 1,
         Vec3::ZERO,
     );
     let avoid = Avoid::default().and_shut(shut);
@@ -2561,7 +2561,7 @@ fn a_shut_door_a_step_high_is_walked_over() {
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
+    let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
     let avoid = Avoid::default().and_shut(shut);
     let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
     let over = route
@@ -2612,11 +2612,46 @@ fn routed_past_fired_gate(
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| stands, Vec3::ZERO);
+    let shut = graph.shut(|_| Some(STILL), |_| usize::from(stands), Vec3::ZERO);
     let avoid = Avoid::default().and_shut(shut);
     graph
         .route_avoiding(from, to, &avoid, Wading::Through)
         .is_some()
+}
+
+// spec BOT-2.21: a running game knows a trigger only by its box, so a trigger that shares its box
+// with another of the map stands only while both do: with one of the two gone, the door it opens
+// is passed by no route
+#[test]
+fn a_trigger_that_shares_its_box_stands_only_with_its_twin() {
+    let (world, door) = walled(&[("targetname", "gate")]);
+    let brush = || vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])];
+    let map = Room {
+        world,
+        entities: vec![
+            door,
+            entity("trigger_once", &[("target", "gate")], brush()),
+            entity("trigger_multiple", &[("message", "hello")], brush()),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+    let routed = |standing: usize| {
+        let shut = graph.shut(|_| Some(STILL), |_| standing, Vec3::ZERO);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(routed(2), "both stand");
+    assert!(!routed(1), "one is gone");
 }
 
 // spec BOT-2.21: a route passes a door that only a trigger opens once it passes the trigger, and
@@ -2665,7 +2700,7 @@ fn a_door_entered_twice_counts_the_triggers_near_each() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2765,7 +2800,7 @@ fn a_door_stands_where_its_origin_puts_it() {
             origin: Vec3::from(origin),
             ..STILL
         };
-        let shut = graph.shut(|_| Some(now), |_| false, Vec3::ZERO);
+        let shut = graph.shut(|_| Some(now), |_| 0, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2806,7 +2841,7 @@ fn a_trigger_over_its_door_opens_it() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         let past = graph.point(to).is_some_and(|at| at.x() > 100.0);
         past && graph
@@ -3033,7 +3068,7 @@ fn doors_link_by_their_models_boxes() {
             },
             ..STILL
         };
-        let shut = graph.shut(|linked| Some(at(linked)), |_| false, Vec3::ZERO);
+        let shut = graph.shut(|linked| Some(at(linked)), |_| 0, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -3488,7 +3523,7 @@ fn a_ride_opens_a_door_only_by_the_triggers_it_passes() {
     let to = graph.nearest(Vec3::new(400.0, 0.0, 24.0)).unwrap();
     assert!(graph.point(to).unwrap().x() > 376.0, "past the door");
     let passed = |standing: Bounds| {
-        let near = |a: Bounds| (a.mins() - standing.mins()).length() < 4.0;
+        let near = |a: Bounds| usize::from((a.mins() - standing.mins()).length() < 4.0);
         let shut = graph.shut(|_| Some(STILL), near, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
@@ -3569,7 +3604,7 @@ fn a_trigger_passed_alongside_opens_nothing() {
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
         assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
-        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -3619,7 +3654,7 @@ fn a_counter_or_a_delay_opens_no_door_for_a_route() {
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
         assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
-        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)

@@ -154,7 +154,12 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64, fr
                 })
                 .map(Mover::from)
         },
-        |trigger| bodies.iter().any(|body| body.fires_at(trigger, time)),
+        |trigger| {
+            bodies
+                .iter()
+                .filter(|body| body.fires_at(trigger, time))
+                .count()
+        },
         from,
     );
     graph

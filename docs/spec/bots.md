@@ -289,7 +289,9 @@ opens them.
   - In Hexen II (`doors.hc`), flag 8 makes a door toggle, and flag 2 makes it open the other way.
     Flag 16 names no key. `level` is how far the door moves, in place of its size, before its `lip`
     is taken off. A door with `health` and a `thingtype` opens when it is touched as well as when
-    it is shot. A door with a `v_angle` turns, and the graph takes an open one to be out of the way.
+    it is shot. A named one does not open at a touch: `LinkDoors` spawns no trigger field for it
+    ("`if (self.targetname) return;`", `gamecode/hc/h2/doors.hc`, uHexen2). A door with a
+    `v_angle` turns, and the graph takes an open one to be out of the way.
   - A Hexen II door, `trigger_once` or `trigger_multiple` needs every puzzle piece that its
     `puzzle_piece_1` to `puzzle_piece_4` name. It opens or fires for a player that holds them all.
     Flag 128 on a door, or 32 on a trigger, turns this round: the pieces then keep it shut, so the
@@ -382,7 +384,9 @@ opens them.
     0, so the trigger is found by its box: `solid` 1 (`SOLID_TRIGGER`), linked within 4 units of
     its brush model's bounds. `multi_trigger` does nothing while a think is due ("`if
     (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
-    or the removal of a trigger that fires once.
+    or the removal of a trigger that fires once. When other triggers of the map with no `health`
+    share its box, the box cannot tell them apart. So the trigger stands only while every one of
+    them does.
   - The trigger opens the door at once. Nothing on the way from the trigger to the door has a
     `delay`, which `SUB_UseTargets` waits out before it fires ("`t.nextthink = time +
     self.delay;`", `subs.qc`, `qcc/v101qc`). No `trigger_counter` is on that way either:
