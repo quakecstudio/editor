@@ -86,7 +86,7 @@ mod graph;
 mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
-pub use graph::{Avoid, Graph, Place, Route, Wading};
+pub use graph::{Avoid, Graph, Place, Route, Shut, Wading};
 use locks::{Lock, Rules};
 use new_plat::NewPlat;
 
@@ -780,6 +780,9 @@ struct Train {
     model: usize,
     volume: Volume,
     stops: Vec<Vec3>,
+    /// The stop it goes to from its last, the corner its last corner targets (`train_next`): its
+    /// first, or a later one where its corners loop back partway.
+    back_to: usize,
     opener: Option<Held>,
 }
 
@@ -791,6 +794,30 @@ impl Train {
         } else {
             self.stops.get(..1).unwrap_or_default()
         }
+    }
+
+    /// The stops it comes to after stop `on`, in order, each once, with `held` (BOT-2.20): to the
+    /// next corner each time (`train_next`, "`self.target = targ.target;`"), and from its last
+    /// to the one that corner targets.
+    fn ahead(&self, on: usize, held: Held) -> Vec<usize> {
+        let count = self.stops_made(held).len();
+        let next = |stop: usize| {
+            let after = stop.saturating_add(1);
+            if after < count {
+                after
+            } else if self.back_to < count {
+                self.back_to
+            } else {
+                0
+            }
+        };
+        let mut ahead = Vec::new();
+        let mut stop = next(on);
+        while stop != on && !ahead.contains(&stop) {
+            ahead.push(stop);
+            stop = next(stop);
+        }
+        ahead
     }
 
     /// The stops, in order, at which a player at `at` stands on the train, or on the floor at
@@ -986,6 +1013,9 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
+    /// What the triggers the player's box passes on the way open, for each move that passes one
+    /// (BOT-2.20).
+    crossed: HashMap<(u32, u32), Held>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1809,10 +1839,15 @@ impl<'a> Ground<'a> {
                         continue;
                     };
                     let mut stops: Vec<Vec3> = Vec::new();
+                    let mut back_to = 0;
                     let mut name = r.text(b"target");
                     while let Some((corner, next)) = name.as_ref().and_then(|n| corners.get(n)) {
                         let stop = *corner - volume.bounds.mins();
-                        if stops.contains(&stop) || stops.len() >= MOST_STOPS {
+                        if let Some(again) = stops.iter().position(|&made| made == stop) {
+                            back_to = again;
+                            break;
+                        }
+                        if stops.len() >= MOST_STOPS {
                             break;
                         }
                         stops.push(stop);
@@ -1840,6 +1875,7 @@ impl<'a> Ground<'a> {
                         model,
                         volume,
                         stops,
+                        back_to,
                         opener,
                     });
                 }
@@ -2204,16 +2240,38 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether a leap from `from` to `to` that falls short comes down in a place that hurts
-    /// (BOT-2.22): a fall from the higher of its two heights, at each pace along it between them
-    /// where the player's box fits, lands there.
-    fn leaps_over_hurt(&self, held: Held, from: Vec3, to: Vec3) -> bool {
+    /// (BOT-2.22): a fall from the higher of its two heights, at a pace along it between them
+    /// where the player's box fits, lands there. Only a pace within a pace across of one of
+    /// `under`, the points of the places that hurt below the leap, is followed down; `fell` keeps
+    /// what each fall followed came to, by what is held and the point it is from, for the leaps
+    /// after.
+    fn leaps_over_hurt(
+        &self,
+        held: Held,
+        (from, to): (Vec3, Vec3),
+        under: &[Vec3],
+        fell: &mut HashMap<(Held, [u32; 3]), bool>,
+    ) -> bool {
+        if under.is_empty() {
+            return false;
+        }
         let height = from.z().max(to.z());
         let across = (to - from).with_z(0.0).length();
         let mut along = PACE;
         while along < across {
             let over = (from + (to - from) * (along / across)).with_z(height);
-            if !self.blocked(held, over) && self.hurts(self.fall(held, over).at) {
-                return true;
+            let near = under
+                .iter()
+                .any(|&p| (p - over).with_z(0.0).length() <= PACE);
+            if near {
+                let [x, y, z] = over.get();
+                let key = [x.to_bits(), y.to_bits(), z.to_bits()];
+                let hurt = *fell.entry((held, key)).or_insert_with(|| {
+                    !self.blocked(held, over) && self.hurts(self.rest(held, over))
+                });
+                if hurt {
+                    return true;
+                }
             }
             along += PACE;
         }
@@ -2749,14 +2807,26 @@ impl<'a> Ground<'a> {
     /// lift or along a train's corners.
     fn crossed(&self, path: &[Vec3]) -> Held {
         let mut crossed = Held::default();
-        for leg in path.windows(2) {
-            let [from, to] = leg else { continue };
-            for firing in &self.firings {
-                if let Where::Inside(volume) = firing.at
-                    && volume.swept(*from, *to)
-                {
-                    crossed = crossed.with(firing.opens);
-                }
+        // The box the player's box spans on the whole path, so most triggers are passed over
+        // with one test.
+        let Some(span) = Bounds::around(path) else {
+            return crossed;
+        };
+        let span = Bounds::new(
+            span.mins() - Vec3::new(HALF, HALF, FEET),
+            span.maxs() + Vec3::new(HALF, HALF, HEAD),
+        );
+        for firing in &self.firings {
+            let Where::Inside(volume) = firing.at else {
+                continue;
+            };
+            let passed = volume.bounds.touches(span)
+                && path.windows(2).any(|leg| match leg {
+                    [from, to] => volume.swept(*from, *to),
+                    _ => false,
+                });
+            if passed {
+                crossed = crossed.with(firing.opens);
             }
         }
         crossed
@@ -2826,13 +2896,11 @@ impl<'a> Ground<'a> {
             if !carried {
                 continue;
             }
-            // It goes from corner to corner in their order, from the last back to the first
-            // (`train_next`), so a ride passes the triggers along every leg to the stop.
+            // It goes from corner to corner in their order (`train_next`), so a ride passes
+            // the triggers along every leg to the stop.
             let stops = train.stops_made(held);
-            let (before, after) = stops.split_at(on.saturating_add(1).min(stops.len()));
-            let ahead = before.split_last().map_or(before, |(_, rest)| rest);
             let mut path = vec![at];
-            for stop in after.iter().chain(ahead) {
+            for stop in train.ahead(on, held).iter().filter_map(|&n| stops.get(n)) {
                 let carried_to = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
                 path.push(carried_to);
                 let to = self.on_lattice(held, carried_to);
@@ -3023,6 +3091,19 @@ impl<'a> Ground<'a> {
             .fold(Held::default(), |held, firing| held.with(firing.opens))
     }
 
+    /// What a player at `at` opens by walking there (BOT-2.21): the triggers its box is inside and
+    /// the items it touches, not a button beside it, which it may pass without pressing, nor what
+    /// it sees and does not shoot.
+    fn walks_open(&self, at: Vec3) -> Held {
+        self.firings
+            .iter()
+            .filter(|firing| match firing.at {
+                Where::Item { .. } | Where::Inside(_) => self.reaches(at, firing.at),
+                Where::Beside(_) | Where::Seen(_) => false,
+            })
+            .fold(Held::default(), |held, firing| held.with(firing.opens))
+    }
+
     /// Whether a player at `at` reaches `place`.
     fn reaches(&self, at: Vec3, place: Where) -> bool {
         match place {
@@ -3056,6 +3137,7 @@ impl<'a> Ground<'a> {
             moves: Vec::new(),
             leapt: HashSet::new(),
             sent: HashMap::new(),
+            crossed: HashMap::new(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -3120,6 +3202,10 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
+                if crossed != Held::default() {
+                    let all = explored.crossed.entry((next_id, id)).or_default();
+                    *all = all.with(crossed);
+                }
                 match way {
                     Way::Gone => {}
                     Way::Leapt => {

@@ -17,7 +17,7 @@ use qs_sim::Motion;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
-    CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
+    Avoid, CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
     LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
     Sought, Starts, Stays, Through, Train, Volume, Wading,
 };
@@ -2320,6 +2320,95 @@ fn a_door_stands_where_it_starts_and_where_it_goes() {
     assert_eq!(Door { opener, ..door }.stands(fired), None);
 }
 
+// spec BOT-2.21: a door that only a trigger opens, standing a step high across the room, is
+// stepped onto and off while it stands closed: no move onto its top or off it passes into its box
+#[test]
+fn a_shut_door_a_step_high_is_walked_over() {
+    let block = cuboid([-8.0, -WIDE, 0.0], [8.0, WIDE, 16.0]);
+    let door = [("targetname", "gate"), ("angle", "-2")];
+    let map = Room {
+        world: Vec::new(),
+        floor: Vec::new(),
+        entities: vec![entity("func_door", &door, vec![block])],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+    let shut = graph.shut(|_| Some(Vec3::ZERO));
+    let avoid = Avoid::default().and_shut(shut);
+    let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
+    let over = route
+        .as_ref()
+        .and_then(|route| route.points().iter().map(|p| p.z()).reduce(f32::max));
+    assert_eq!(over, Some(16.0 + FEET), "{route:?}");
+}
+
+// spec BOT-2.20: a train comes to its stops after the one it is at in the order its corners
+// target each other, from its last to the corner that one targets, each once; one that waits to
+// be fired comes to none
+#[test]
+fn a_train_rides_its_corners_in_their_order() {
+    let train = Train {
+        model: 1,
+        volume: Volume {
+            bounds: Bounds::new(Vec3::ZERO, Vec3::splat(64.0)),
+        },
+        stops: vec![
+            Vec3::ZERO,
+            Vec3::splat(100.0),
+            Vec3::splat(200.0),
+            Vec3::splat(300.0),
+        ],
+        back_to: 0,
+        opener: Some(Held::door(2)),
+    };
+    let fired = Held::door(2);
+    assert_eq!(train.ahead(0, fired), [1, 2, 3]);
+    assert_eq!(train.ahead(2, fired), [3, 0, 1]);
+    assert_eq!(train.ahead(0, Held::default()), Vec::<usize>::new());
+    // Its last corner targets its second, so it never comes back to its first.
+    let looped = Train {
+        back_to: 1,
+        ..train
+    };
+    assert_eq!(looped.ahead(3, fired), [1, 2]);
+    assert_eq!(looped.ahead(1, fired), [2, 3]);
+    assert_eq!(looped.ahead(0, fired), [1, 2, 3]);
+}
+
+// spec BOT-2.20: a train whose last corner targets one partway along goes back to that one
+#[test]
+fn a_train_loops_back_to_the_corner_its_last_targets() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let deck = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 16.0]);
+    let map = Room {
+        world: Vec::new(),
+        floor: Vec::new(),
+        entities: vec![
+            entity("func_train", &[("target", "a")], vec![deck]),
+            corner("a", "b", "-32 -32 0"),
+            corner("b", "c", "64 -32 0"),
+            corner("c", "b", "160 -32 0"),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let train = &ground.trains[0];
+    assert_eq!(train.stops.len(), 3);
+    assert_eq!(train.back_to, 1);
+    assert_eq!(train.ahead(2, Held::default()), [1]);
+}
+
 // spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
 // the model's bounds as the engine loads them, its brushes' own (QBSP-13.5, BSP-15.4), from a step
 // below its top up; one that waits to be fired, only at its first
@@ -2336,6 +2425,7 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
             Vec3::new(50.0, 60.0, 30.0),
             Vec3::new(10.0, 20.0, 300.0),
         ],
+        back_to: 0,
         opener: Some(fired),
     };
     let on = |at: [f32; 3], held: Held| train.boarded(Vec3::from(at), held).collect::<Vec<usize>>();

@@ -137,7 +137,8 @@ pub struct View<'a> {
 
 /// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
 /// door, train or plat is none of `bodies` where it bears a player there, or on its way back; and the
-/// moves through a door that a player does not walk through, where it stands now (BOT-2.21). It goes
+/// moves into a door that a player does not walk through, where it stands now, until the route has
+/// opened it (BOT-2.21). It goes
 /// round the places that a thing standing in the level takes up (BOT-2.15), a brush model as
 /// `collision` has its shape.
 #[must_use]
@@ -151,7 +152,7 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
     });
     graph
         .away(|model| mover(bodies, model))
-        .and_moves(shut)
+        .and_shut(shut)
         .and_taken(graph.places_where(|at| {
             let mut feet = at;
             feet[Axis::Z] -= PLAYER_FEET;

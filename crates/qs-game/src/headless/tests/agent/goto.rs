@@ -1919,30 +1919,42 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
 }
 
 // spec BOT-2.21: a door that only a trigger opens is not walked through while it stands closed,
-// though the trigger is in reach, and is once the trigger has opened it, in each game
+// though the trigger is in reach behind the start, and is once the trigger has opened it; with the
+// trigger just before it, the walk passes the trigger and goes through, in each game
 #[test]
 fn a_walk_keeps_out_of_a_door_only_a_trigger_opens() {
-    let mut map = course();
-    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
-    let door = [("targetname", "gate"), ("angle", "-1")];
-    map.push_entity(entity("func_door", &door, vec![slab]));
-    // Behind the start, out of its reach.
-    let behind = cuboid([-500.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
-    map.push_entity(entity(
-        "trigger_multiple",
-        &[("target", "gate")],
-        vec![behind],
-    ));
+    let course_with = |trigger: Brush| {
+        let mut map = course();
+        let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+        let door = [("targetname", "gate"), ("angle", "-1")];
+        map.push_entity(entity("func_door", &door, vec![slab]));
+        map.push_entity(entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![trigger],
+        ));
+        map
+    };
+    // Out of the start's reach, and farther from the door than a route counts on.
+    let behind = course_with(cuboid([-500.0, -64.0, 0.0], [-480.0, 64.0, 64.0]));
+    // Across the corridor, so every way to the door passes it.
+    let before = course_with(cuboid([-300.0, -128.0, 0.0], [-260.0, 128.0, 64.0]));
     let past = json!({ "point": [-100.0, 0.0, 24.0] });
     for spec in COURSES {
         let game = spec.game;
-        let mut host = on_map(spec, "shut", &map);
+        let mut host = on_map(spec, "shut", &behind);
         let (ended, _) = walked(&mut host, &past);
         assert_eq!(ended["end"], "no_route", "{game:?}, shut: {ended}");
         let (ended, _) = walked(&mut host, &json!({ "point": [-490.0, 0.0, 24.0] }));
         assert_eq!(ended["end"], "arrived", "{game:?}, to the trigger: {ended}");
         let (ended, _) = walked(&mut host, &past);
         assert_eq!(ended["end"], "arrived", "{game:?}, opened: {ended}");
+        let mut host = on_map(spec, "before", &before);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(
+            ended["end"], "arrived",
+            "{game:?}, through the trigger: {ended}"
+        );
     }
 }
 

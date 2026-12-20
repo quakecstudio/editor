@@ -345,7 +345,10 @@ opens them.
   - A ride on a train goes from where the player boards it through each of its corners in turn to
     the stop it gets off at.
 
-  So a door that only a trigger in a lift's shaft opens is passed after a ride up through it. id's
+  Each corner goes on to the one its `target` names (`train_next`, "`self.target =
+  targ.target;`", `plats.qc`, `qcc/v101qc`). So from its last corner a train goes to the corner
+  that one names, which may be partway along, and never comes back to the corners before it. A
+  door that only a trigger in a lift's shaft opens is passed after a ride up through it. id's
   e1m1 has one beside its first lift.
 - **BOT-2.21** A door that the player's touch does not open is kept out of while the game has it
   closed. The graph opens it once anything reached in some state fires it (BOT-2.4). A walker that
@@ -357,13 +360,25 @@ opens them.
   - A `func_door_secret`. Its `secret_touch` only prints its message.
   - A `func_togglewall`, a wall a `killtarget` removes, and a target a shot fires.
 
-  A route keeps out of each move whose line passes into the box of such a door. The box is the
-  door's model where the game has it now, with the player's box round it, 1 unit less on each side.
-  A door that is gone, or that no longer stops a player, keeps no move out. An open door keeps out
-  only the moves into where it stands open.
+  A route makes no move into the box of such a door, with one exception. A route that has passed a
+  trigger or an item that opens the door passes it, when that trigger or item is within 128 units
+  of where the door may stand (`FIRED_NEAR`). So a trigger just before a door opens it as the walker
+  comes to it. These are not counted on:
+  - A trigger or an item farther off. The door may close again first, and a walker finds it by
+    exploring.
+  - A button beside the route. A walker may pass it without pressing it.
+  - A target that a shot or a sight fires.
+
+  The door's box is its model where the game has it now, with the player's box round it, 1 unit
+  less on each side (`THROUGH_DEPTH`). A move goes across at the higher of its two heights and up
+  or down at its lower end, as a step up and a fall do. So a step onto the door's top, or off it,
+  does not pass into it. A door that is gone, or that no longer stops a player, keeps no move out.
+  An open door keeps out only the moves into where it stands open. A route opens at most 64 such
+  doors on its way (`MOST_SHUT`); the moves into any more are kept out.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that would come down in a place that hurts if
-  the player fell short. Such a leap is one where a fall, at any pace along the leap where the box
-  fits, lands in a place that hurts. The fall is from the higher of the leap's two ends. So a dry
+  the player fell short. Such a leap is one where the player's box, dropped at any pace along the
+  leap where it fits, comes to rest in a place that hurts. It is dropped from the higher of the
+  leap's two ends, at each pace within a pace across of a place that hurts below the leap. So a dry
   walk does not leap a gap over slime or lava, as a jump that falls short lands in it.
 
 ## BOT-3 What a bot sees
