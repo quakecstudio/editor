@@ -406,6 +406,13 @@ impl Volume {
         })
     }
 
+    /// Where a player stands who touches the box or walks up to it, as [`Ground::toward`] has
+    /// it: its sides grown by half a player, a [`PACE`] and the [`TOUCH_GAP`].
+    fn walked_up_from(self) -> Bounds {
+        let reach = HALF + PACE + TOUCH_GAP;
+        self.bounds.grown(Vec3::new(reach, reach, 0.0))
+    }
+
     /// The box moved by `by`.
     fn moved(self, by: Vec3) -> Self {
         Self {

@@ -1345,11 +1345,7 @@ impl Ground<'_> {
         states: &HashMap<u32, Vec<super::Held>>,
         trigger: &mut GateTrigger,
     ) {
-        let around = graph.places_over(volume.bounds.grown(Vec3::new(
-            HALF + PACE,
-            HALF + PACE,
-            0.0,
-        )));
+        let around = graph.places_over(volume.walked_up_from());
         for at in around {
             let Some(p) = graph.point(Place(at)).filter(|&p| near.holds(p)) else {
                 continue;

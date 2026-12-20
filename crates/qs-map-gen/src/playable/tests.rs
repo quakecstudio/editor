@@ -18,9 +18,9 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
     After, Approach, Avoid, CLIMB, Crossing, Crossings, Door, ExitReach, Explored, FEET, FINE,
-    Graph, Ground, Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves, Open,
-    PlayError, Playability, Push, Search, Skill, Sought, Starts, Stays, Through, Train, Volume,
-    Wading, Where,
+    Graph, Ground, HALF, Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves,
+    Open, PACE, PlayError, Playability, Push, Search, Skill, Sought, Starts, Stays, TOUCH_GAP,
+    Through, Train, Volume, Wading, Where,
 };
 
 mod locks;
@@ -901,6 +901,42 @@ fn a_walk_up_to_a_trigger_is_stopped_along_its_way() {
     };
     assert_eq!(walks(false), Some(Approach::WalkUp));
     assert_eq!(walks(true), None);
+}
+
+// spec BOT-2.21: the places a route looks at for a walk up to a trigger reach as far as a walk
+// up goes: a player half a player, a pace and the touch gap from its side, less a little, walks up
+// to it and stands where the route looks, and one a little further does not walk up
+#[test]
+fn a_route_looks_for_walk_ups_as_far_as_they_go() {
+    let map = Room {
+        entities: vec![entity(
+            "trigger_multiple",
+            &[("target", "far")],
+            vec![cuboid([12.0, -16.0, 0.0], [20.0, 16.0, 128.0])],
+        )],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let trigger = ground
+        .firings
+        .iter()
+        .find_map(|firing| match firing.at {
+            Where::Inside(volume) => Some(volume),
+            _ => None,
+        })
+        .unwrap();
+    let reach = HALF + PACE + TOUCH_GAP;
+    let near = Vec3::new(12.0 - reach + 0.5, 0.0, 24.0);
+    assert_eq!(
+        ground.approach(Held::default(), trigger, near),
+        Some(Approach::WalkUp)
+    );
+    assert!(trigger.walked_up_from().holds(near));
+    let far = Vec3::new(12.0 - reach - 0.5, 0.0, 24.0);
+    assert_eq!(ground.approach(Held::default(), trigger, far), None);
 }
 
 // spec BOT-2.21: a door's trigger field is spawned at origin 0 from the door's own bounds
