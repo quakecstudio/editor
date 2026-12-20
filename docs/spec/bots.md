@@ -404,8 +404,9 @@ opens them.
     touched only by a walker that comes up against the door.
 
   A walker comes within 4 units across of each place at which its route sets a trigger off, and
-  of the place before it (`FIRED_ACROSS`, BOT-4.8). So a route counts a trigger touched only
-  where a walker so near surely touches it:
+  of the place before it (`FIRED_ACROSS`, BOT-4.8). A route whose first place already opens doors
+  sets their triggers off there. So a route counts a trigger touched only where a walker so near
+  surely touches it:
   - A route passes the trigger at a place of the first case whose every point within 4 units
     across touches the trigger.
   - From any other place of the two cases, in any state the graph reaches the place in, a route
@@ -653,9 +654,11 @@ opens them.
   across from it, as one that starts under it. It is given the way there over the graph's moves at
   most 40 across and 18 up or down, none to a place that hurts. The walker goes back along that. A
   level loaded ends every call. Waist deep (`waterlevel` 2) or deeper it swims up toward a place
-  above it and down toward one below. A place within 24 across is faced along the move to it from
-  the place before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of
-  the view, QW-10.11). Once the walker is past it along the move and above it, as on a lip over
+  above it and down toward one below. A place within 24 across where its route sets a trigger off,
+  or the place before it, is run at itself, so the walker comes right to it and not past it to one
+  side (BOT-2.21). Any other place within 24 across is faced along the move to it from the place
+  before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of the view,
+  QW-10.11). Once the walker is past it along the move and above it, as on a lip over
   where a leap lands, the walker turns back to it. Farther off, unless it jumps a gap, it keeps to
   the move's line, as along a beam: it runs at the point of the move 32 units past the one beside
   it, and at most the place. Still on the ground and out of water, slower than 10 units a second for

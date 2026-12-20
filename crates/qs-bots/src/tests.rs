@@ -19,7 +19,7 @@ use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
-use crate::aim::{FIRE_CONE, angle_between};
+use crate::aim::{FIRE_CONE, angle_between, angles_to};
 use crate::mind::apart;
 use crate::walk::{REACHED_ACROSS, is_walked, under};
 use crate::{
@@ -2413,6 +2413,18 @@ fn a_walker_comes_right_to_where_its_route_fires_a_trigger() {
     );
     fired.advance(&body(2, Vec3::new(64.0 - 3.0, 0.0, 24.0)));
     assert_eq!(fired.next_place(), Some(c), "3 short");
+    // Beside the place, off the move's line, it runs at the place itself.
+    let aside = body(2, Vec3::new(64.0 - 10.0, 10.0, 24.0));
+    let mut beside = Walk::new(vec![a, b, c]);
+    beside.touching(&[b]);
+    beside.advance(&body(2, a));
+    beside.advance(&aside);
+    assert_eq!(beside.next_place(), Some(b));
+    let ran = match beside.stride(&aside) {
+        Some(Stride::Run { toward, yaw, .. }) => Some((toward, yaw)),
+        Some(Stride::Wait) | None => None,
+    };
+    assert_eq!(ran, Some((b, angles_to(aside.origin, b)[1])));
     fired.follow(vec![a, b, c], 0.0);
     fired.advance(&body(2, a));
     fired.advance(&short);

@@ -849,6 +849,11 @@ impl Walk {
         // Farther off, a walk keeps to the move's line, as along a beam: it aims a little ahead
         // of the point of the move beside it.
         let [_, yaw] = match before.filter(|&from| apart(from, point).0 > 0.0) {
+            // Near a place where its route sets a trigger off it runs at the place itself, not
+            // along the move, so it comes right to it rather than past it to one side (BOT-2.21).
+            Some(_) if across <= REACHED_ACROSS && self.fires.contains(&point) => {
+                angles_to(me.origin, point)
+            }
             // One past a place below it, as on a lip over it, turns back to it.
             // Beside the place a ledge is jumped from, below it, it goes to the place itself.
             Some(_) if across <= REACHED_ACROSS && self.below_its_jump(standing(me)) => {

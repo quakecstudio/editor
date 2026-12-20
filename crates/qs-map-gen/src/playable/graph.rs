@@ -1032,6 +1032,10 @@ impl Graph {
                     length += self.move_length(before.0, state.0);
                     state = before;
                 }
+                // The start opened doors of its own: the walker comes right to it too.
+                if state.1 != 0 {
+                    fires.extend(points.last());
+                }
                 points.reverse();
                 Some(Route {
                     points,
@@ -2153,6 +2157,10 @@ mod tests {
             [points[1], points[0]],
             "the trigger and the place before"
         );
+        let inside = g
+            .route_avoiding(Place(1), Place(3), &avoid, Wading::Through)
+            .unwrap();
+        assert_eq!(inside.fires(), [points[1]], "a start inside the trigger");
         let unfired = ShutDoor {
             moves: HashSet::from([(Place(2), Place(3))]),
             ..ShutDoor::default()
