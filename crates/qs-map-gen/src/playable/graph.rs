@@ -291,6 +291,23 @@ struct Label {
     came: Option<State>,
 }
 
+impl Label {
+    /// Whether `other` has opened every door it has, and more, and is reached as soon.
+    fn covered_by(&self, other: &Self) -> bool {
+        other.opened != self.opened
+            && other.opened & self.opened == self.opened
+            && other.best <= self.best
+    }
+
+    /// How many of `labels` and `added` no other of them covers.
+    fn uncovered(labels: &[Self], added: &Self) -> usize {
+        let all = || labels.iter().chain(core::iter::once(added));
+        all()
+            .filter(|label| !all().any(|other| label.covered_by(other)))
+            .count()
+    }
+}
+
 impl Labels {
     fn new(count: usize) -> Self {
         Self {
@@ -326,9 +343,16 @@ impl Labels {
     /// less (BOT-2.21): having opened a door more leaves a route every move it had, so `(n,
     /// opened)` at `length` leads nowhere shorter.
     fn dominated(&self, (n, opened): State, length: f32) -> bool {
-        self.opened.get(&n).into_iter().flatten().any(|label| {
-            label.opened != opened && label.opened & opened == opened && label.best <= length
-        })
+        let probe = Label {
+            opened,
+            best: length,
+            came: None,
+        };
+        self.opened
+            .get(&n)
+            .into_iter()
+            .flatten()
+            .any(|label| probe.covered_by(label))
     }
 
     /// The state `state` is reached from on the best way found.
@@ -367,10 +391,14 @@ impl Labels {
                 best: length,
                 came,
             };
-            let kept = labels.len();
+            // Past `MOST_LABELS`, a set is kept only while no more than that many, it among them,
+            // are covered by no other. A set another covers keeps its label, as a route found
+            // through it goes back by it.
+            let room =
+                labels.len() < MOST_LABELS || Label::uncovered(labels, &label) <= MOST_LABELS;
             match labels.iter_mut().find(|label| label.opened == opened) {
                 Some(found) => *found = label,
-                None if kept < MOST_LABELS => labels.push(label),
+                None if room => labels.push(label),
                 None => return false,
             }
         }
@@ -1800,6 +1828,34 @@ mod tests {
         );
         assert!(labels.improve((0, sets[0]), 5.0, None), "one it keeps");
         assert!((labels.best((0, sets[0])) - 5.0).abs() < f32::EPSILON);
+    }
+
+    // spec BOT-2.21: the sets a place keeps count against MOST_LABELS only while no other set kept
+    // there covers them: past the most, a set none covers is still kept once newer sets cover old
+    #[test]
+    fn a_place_counts_only_the_door_sets_none_covers() {
+        let mut labels = Labels::new(1);
+        // Sets of two of doors 0 to 60, none holding another.
+        let sets: Vec<u64> = (0..61_u64)
+            .flat_map(|a| (a + 1..61).map(move |b| (1 << a) | (1 << b)))
+            .take(MOST_LABELS)
+            .collect();
+        for &opened in &sets {
+            assert!(labels.improve((0, opened), 10.0, None));
+        }
+        let fresh = (1 << 61) | (1 << 62);
+        assert!(!labels.improve((0, fresh), 10.0, None), "past the most");
+        // Eight newer sets, each one of those with door 63 too, reached sooner, cover eight.
+        for &opened in &sets[..8] {
+            assert!(labels.improve((0, opened | (1 << 63)), 9.0, None));
+        }
+        // 64 sets none covers: still no room.
+        assert!(!labels.improve((0, fresh), 10.0, None), "64 uncovered");
+        // A ninth newer set covers two of the old ones at once, leaving room for one more.
+        assert!(labels.improve((0, sets[8] | sets[9] | (1 << 63)), 9.0, None));
+        assert!(labels.improve((0, fresh), 10.0, None), "room once covered");
+        // The covered sets keep their labels.
+        assert!((labels.best((0, sets[0])) - 10.0).abs() < f32::EPSILON);
     }
 
     // spec BOT-2.21: a route keeps a door opened only while it stays within FIRED_NEAR of it: one

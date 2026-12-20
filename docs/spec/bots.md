@@ -411,7 +411,9 @@ opens them.
 
   A route keeps a door it has opened only while it stays within 128 units of where the door may
   stand. Farther off, the door may close again before the route comes back. So a search keeps at
-  each place only the doors near it, and at most 64 sets of them (`MOST_LABELS`).
+  each place only the doors near it. It keeps at most 64 sets of them that no other set kept there
+  covers (`MOST_LABELS`). A set covers another when it has opened every door of the other, and
+  more, and is reached as soon.
 
   A Hexen II door that turns on its hinges (`v_angle`) keeps no move out. Its origin stays where it
   is drawn when it opens, so where it stands does not show whether it is open.
