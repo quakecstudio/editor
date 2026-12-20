@@ -253,7 +253,7 @@ fn a_brush_that_breaks_takes_up_its_own_shape() {
         ..body(9, Vec3::ZERO)
     };
     let is_free = |classname: &[u8], at: Vec3| {
-        let away = crate::away(&graph, &[body(classname)], &shapes);
+        let away = crate::away(&graph, &[body(classname)], &shapes, 0.0);
         graph.nearest_free(at, &away) == graph.nearest(at)
     };
     assert!(
@@ -290,7 +290,7 @@ fn a_route_goes_round_a_standing_thing() {
         ..body(9, Vec3::new(-300.0, 0.0, 0.0))
     };
     let nearest = |thing: Body| {
-        let away = crate::away(&graph, &[thing], &NO_SHAPES);
+        let away = crate::away(&graph, &[thing], &NO_SHAPES, 0.0);
         let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
         let route = graph
             .route_avoiding(place(-400.0), place(-200.0), &away, Wading::Through)
@@ -306,7 +306,7 @@ fn a_route_goes_round_a_standing_thing() {
     assert!(nearest(thing(25.0, 19.0)) < 16.0, "a step high");
     let on_top = Vec3::new(-300.0, 0.0, 60.0 + 24.0);
     let bodies = [tombstone.clone()];
-    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let away = crate::away(&graph, &bodies, &NO_SHAPES, 0.0);
     let start = crate::route_start(&graph, &bodies, on_top, &away).unwrap();
     assert!(
         apart(graph.point(start).unwrap(), on_top).0 >= 48.0,
@@ -1248,7 +1248,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     };
     let starts = |down: f32, at: Vec3| {
         let bodies = [bridge(down)];
-        let away = crate::away(&graph, &bodies, &NO_SHAPES);
+        let away = crate::away(&graph, &bodies, &NO_SHAPES, 0.0);
         let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
         graph.point(place).unwrap()
     };
@@ -1276,7 +1276,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
         modelindex: 3.0,
         ..bridge(20.0)
     };
-    let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES);
+    let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES, 0.0);
     let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
     assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[Axis::X]));
     for (beside, at) in [

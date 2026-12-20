@@ -361,13 +361,22 @@ opens them.
   - A `func_togglewall`, a wall a `killtarget` removes, and a target a shot fires.
 
   A route makes no move into the box of such a door, with one exception. A route that has passed a
-  trigger or an item that opens the door passes it, when that trigger or item is within 128 units
-  of where the door may stand (`FIRED_NEAR`). So a trigger just before a door opens it as the walker
-  comes to it. These are not counted on:
-  - A trigger or an item farther off. The door may close again first, and a walker finds it by
-    exploring.
+  trigger that opens the door passes it, when both of these hold:
+  - The trigger is within 128 units of where the door may stand (`FIRED_NEAR`).
+  - The trigger still stands and is set off by a touch now. `InitTrigger` sets its `modelindex` to
+    0, so the trigger is found by its box: `solid` 1 (`SOLID_TRIGGER`), linked within 4 units of
+    its brush model's bounds. `multi_trigger` does nothing while a think is due ("`if
+    (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
+    or the removal of a trigger that fires once.
+
+  So a trigger just before a door opens it as the walker comes to it. These are not counted on:
+  - A trigger farther off. The door may close again first, and a walker finds it by exploring.
+  - An item. Once taken it is gone, and the door it opened may have closed again.
   - A button beside the route. A walker may pass it without pressing it.
   - A target that a shot or a sight fires.
+
+  A Hexen II door that turns on its hinges (`v_angle`) keeps no move out. Its origin stays where it
+  is drawn when it opens, so where it stands does not show whether it is open.
 
   The door's box is its model where the game has it now, with the player's box round it, 1 unit
   less on each side (`THROUGH_DEPTH`). A move goes across at the higher of its two heights and up
@@ -379,7 +388,13 @@ opens them.
   the player fell short. Such a leap is one where the player's box, dropped at any pace along the
   leap where it fits, comes to rest in a place that hurts. It is dropped from the higher of the
   leap's two ends, at each pace within a pace across of a place that hurts below the leap. So a dry
-  walk does not leap a gap over slime or lava, as a jump that falls short lands in it.
+  walk does not leap a gap over slime or lava, as a jump that falls short lands in it. The graph
+  keeps one move for each pair of places, whatever is open. So a dry route keeps out of such a move
+  only when both of these hold:
+  - It comes down in a place that hurts in every state it is leapt in.
+  - It is made on foot in no state.
+
+  It is judged once the whole graph is made, so every place that hurts is known.
 
 ## BOT-3 What a bot sees
 

@@ -190,6 +190,30 @@ impl Body {
             && self.velocity.is_zero()
     }
 
+    /// How far each side of a trigger's box in the world may be from its brush model's bounds for
+    /// [`Body::fires_at`]: `SV_LinkEdict` takes [`Body::LINK_MARGIN`] off each side, and
+    /// `Mod_LoadSubmodels` spreads a brush model by 1 more.
+    const TRIGGER_SLACK: f32 = 4.0;
+
+    /// Whether it is a trigger whose brush model has the bounds `bounds`, which a touch sets off at
+    /// `time` (BOT-2.21). `InitTrigger` makes it `solid` 1 (`SOLID_TRIGGER`) and sets its
+    /// `modelindex` to 0, so only its box names it. `multi_trigger` does nothing while a think is
+    /// due ("`if (self.nextthink > time) return;`"): the wait of a `trigger_multiple`, or the
+    /// removal of a trigger that fires once.
+    #[must_use]
+    pub fn fires_at(&self, bounds: Bounds, time: f64) -> bool {
+        let near = |a: Vec3, b: Vec3| {
+            (a - b)
+                .get()
+                .iter()
+                .all(|side| side.abs() <= Self::TRIGGER_SLACK)
+        };
+        Solid::from_float(self.solid) == Solid::Trigger
+            && near(self.abs.mins(), bounds.mins())
+            && near(self.abs.maxs(), bounds.maxs())
+            && f64::from(self.nextthink) <= time
+    }
+
     /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {

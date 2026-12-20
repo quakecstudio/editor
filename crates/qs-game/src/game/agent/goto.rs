@@ -598,7 +598,7 @@ impl Game {
         // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
         self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
         let away = self.bots.graph().map_or_else(Avoid::default, |graph| {
-            qs_bots::away(graph, &bodies, self.world.collision())
+            qs_bots::away(graph, &bodies, self.world.collision(), self.world.time())
         });
         let player = bodies
             .iter()

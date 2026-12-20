@@ -2339,13 +2339,64 @@ fn a_shut_door_a_step_high_is_walked_over() {
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(Vec3::ZERO));
+    let shut = graph.shut(|_| Some(Vec3::ZERO), |_| true);
     let avoid = Avoid::default().and_shut(shut);
     let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
     let over = route
         .as_ref()
         .and_then(|route| route.points().iter().map(|p| p.z()).reduce(f32::max));
     assert_eq!(over, Some(16.0 + FEET), "{route:?}");
+}
+
+/// Whether a route of the room with [`walled`]'s door, which only a trigger before it opens,
+/// leads from the start to behind the door in `format`, with the door's `pairs`, while the door
+/// stands where it is drawn and `stands` says whether the trigger still stands.
+fn routed_past_gate(format: BspFormat, pairs: &[(&str, &str)], stands: bool) -> bool {
+    let (world, door) = walled(&[[("targetname", "gate")].as_slice(), pairs].concat());
+    let trigger = entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])],
+    );
+    let map = Room {
+        world,
+        entities: vec![door, trigger],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default()
+        .for_game(format)
+        .compile(&map, None)
+        .unwrap();
+    let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), format, &[]).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+    let shut = graph.shut(|_| Some(Vec3::ZERO), |_| stands);
+    let avoid = Avoid::default().and_shut(shut);
+    graph
+        .route_avoiding(from, to, &avoid, Wading::Through)
+        .is_some()
+}
+
+// spec BOT-2.21: a route passes a door that only a trigger opens once it passes the trigger, and
+// only while the trigger still stands: one that has fired and is gone, or waits, opens nothing
+#[test]
+fn a_spent_trigger_opens_no_door_on_the_way() {
+    assert!(routed_past_gate(BspFormat::Quake, &[], true));
+    assert!(!routed_past_gate(BspFormat::Quake, &[], false));
+}
+
+// spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,
+// so a route is not kept out of it
+#[test]
+fn a_door_that_turns_is_not_kept_out_of() {
+    let turns = [("v_angle", "0 90 0")];
+    assert!(routed_past_gate(BspFormat::Hexen2, &turns, false));
+    assert!(!routed_past_gate(BspFormat::Hexen2, &[], false));
+    assert!(routed_past_gate(BspFormat::Hexen2, &[], true));
 }
 
 // spec BOT-2.20: a train comes to its stops after the one it is at in the order its corners

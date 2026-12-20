@@ -553,6 +553,9 @@ enum Open {
     By(Vec3),
     /// Out of the way (`func_door_secret`, whose two moves the check does not follow).
     Gone,
+    /// Turned out of the way on its hinges (Hexen II's `func_door` with a `v_angle`), so where its
+    /// origin is does not show whether it is open.
+    Turns,
 }
 
 impl Door {
@@ -564,7 +567,7 @@ impl Door {
         let drawn = || ground.solid_in(PLAYER_HULL, self.model, at);
         let moved = || match self.open {
             Open::By(by) => ground.solid_in(PLAYER_HULL, self.model, at - by),
-            Open::Gone => false,
+            Open::Gone | Open::Turns => false,
         };
         match (self.starts, fired, self.stays) {
             (Starts::Shut, false, _) | (Starts::Open, true, Stays::Open) => drawn(),
@@ -1486,7 +1489,7 @@ impl<'a> Ground<'a> {
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             let offset = rules.opens_by(r, volume);
-            let open = offset.map_or(Open::Gone, Open::By);
+            let open = offset.map_or(Open::Turns, Open::By);
             // `if (!self.wait) self.wait = 3`, and `if (self.items) self.wait = -1`.
             // A toggle door is moved back by its next firing, so it is either place, unless there
             // is none.
@@ -3088,19 +3091,6 @@ impl<'a> Ground<'a> {
         self.firings
             .iter()
             .filter(|firing| self.reaches(at, firing.at))
-            .fold(Held::default(), |held, firing| held.with(firing.opens))
-    }
-
-    /// What a player at `at` opens by walking there (BOT-2.21): the triggers its box is inside and
-    /// the items it touches, not a button beside it, which it may pass without pressing, nor what
-    /// it sees and does not shoot.
-    fn walks_open(&self, at: Vec3) -> Held {
-        self.firings
-            .iter()
-            .filter(|firing| match firing.at {
-                Where::Item { .. } | Where::Inside(_) => self.reaches(at, firing.at),
-                Where::Beside(_) | Where::Seen(_) => false,
-            })
             .fold(Held::default(), |held, firing| held.with(firing.opens))
     }
 
