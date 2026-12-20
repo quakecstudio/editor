@@ -642,9 +642,17 @@ impl Game {
                 .iter()
                 .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
             let avoid = away.and_moves(stuck_on);
+            // AGPLAY-4.26: by what opens a shut door only when no place near the goal is
+            // reached without.
+            let shut = avoid.opening_nothing();
             in_line
                 .iter()
-                .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
+                .find_map(|&to| graph.route_avoiding(from, to, &shut, routing.wading))
+                .or_else(|| {
+                    in_line
+                        .iter()
+                        .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
+                })
         });
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);

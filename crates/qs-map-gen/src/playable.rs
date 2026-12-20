@@ -214,6 +214,8 @@ const FINE: f32 = 2.0;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
+/// How near across a walker comes to a place of its route for the place to be come to (BOT-4.8).
+pub const REACHED_ACROSS: f32 = 24.0;
 /// How near across a walker comes to its place on a lift that is to carry it up, and waits there
 /// (BOT-4.8): the graph rides a plat only from a place so far within its trigger's reach.
 pub const ABOARD: f32 = 4.0;
@@ -417,8 +419,8 @@ impl Volume {
     }
 }
 
-/// The doors a player holds open, a bit for each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+/// The doors a player holds open, a bit for each. Their order is only a route search's tie break.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 struct Held(u128);
 
 impl Held {
@@ -442,6 +444,11 @@ impl Held {
 
     fn covers(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// The doors both hold.
+    fn shared(self, other: Self) -> Self {
+        Self(self.0 & other.0)
     }
 }
 
@@ -509,6 +516,8 @@ struct Door {
 #[derive(Clone, Copy, Debug)]
 struct ShutDoor {
     model: usize,
+    /// What opens it; `None` for one nothing opens.
+    opener: Option<Held>,
     rest: Vec3,
 }
 
@@ -737,7 +746,26 @@ enum Way {
 struct Landing {
     at: Vec3,
     way: Way,
-    crossed: Held,
+    crossed: Crossed,
+}
+
+/// The doors opened by the triggers a move passes (BOT-2.20): those a player's box touches on the
+/// way, and those a walker surely touches, from wherever it is within [`REACHED_ACROSS`] of the
+/// places it comes to (BOT-2.21).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Crossed {
+    touched: Held,
+    surely: Held,
+}
+
+impl Crossed {
+    /// What either move opens.
+    fn with(self, other: Self) -> Self {
+        Self {
+            touched: self.touched.with(other.touched),
+            surely: self.surely.with(other.surely),
+        }
+    }
 }
 
 impl Landing {
@@ -746,7 +774,7 @@ impl Landing {
         Self {
             at,
             way: Way::Gone,
-            crossed: Held::default(),
+            crossed: Crossed::default(),
         }
     }
 
@@ -972,6 +1000,9 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
+    /// What each move surely opens as a walker makes it, for those that open anything: what is
+    /// touched near where it ends and what it passes on the way (BOT-2.21).
+    opens: HashMap<(u32, u32), Held>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -1515,6 +1546,7 @@ impl<'a> Ground<'a> {
                 if closed.contains(&group) && !keyed.contains(&group) && offset.is_some() {
                     ground.shut.push(ShutDoor {
                         model,
+                        opener,
                         rest: r.origin(),
                     });
                 }
@@ -1565,6 +1597,7 @@ impl<'a> Ground<'a> {
             // `secret_touch` only prints the door's message.
             ground.shut.push(ShutDoor {
                 model,
+                opener: Some(Held::door(bit)),
                 rest: r.origin(),
             });
             ground.doors.push(Door {
@@ -1653,6 +1686,7 @@ impl<'a> Ground<'a> {
             // A wall a `killtarget` removes is gone from the game once it is.
             ground.shut.push(ShutDoor {
                 model,
+                opener: Some(bit),
                 rest: r.origin(),
             });
             ground.doors.push(Door {
@@ -2492,7 +2526,7 @@ impl<'a> Ground<'a> {
             Vec3::new(x - HALF, y - HALF, z - FEET),
             Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
         );
-        let crossed = self.crossed_in(column);
+        let crossed = self.crossed_in(top, Vec3::new(x, y, z));
         let teleport = self
             .teleports
             .iter()
@@ -2515,28 +2549,45 @@ impl<'a> Ground<'a> {
         Landing { at, way, crossed }
     }
 
-    /// The doors opened by the triggers a player's box touches as it passes through `swept`.
-    fn crossed_in(&self, swept: Bounds) -> Held {
-        self.firings
-            .iter()
-            .filter(
-                |firing| matches!(firing.at, Where::Inside(volume) if volume.bounds.touches(swept)),
-            )
-            .fold(Held::default(), |held, firing| held.with(firing.opens))
+    /// The doors opened by the triggers a player passes, its origin going straight from `from` to
+    /// `to`: those its box touches, and those a walker surely touches (BOT-2.21). A walker comes
+    /// to a place from anywhere within [`REACHED_ACROSS`] across of it, so it surely touches a
+    /// trigger only where its way passes through the trigger drawn in by that less half its box.
+    fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
+        let way = Bounds::between(from, to);
+        let boxed = Bounds::new(
+            way.mins() - Vec3::new(HALF, HALF, FEET),
+            way.maxs() + Vec3::new(HALF, HALF, HEAD),
+        );
+        let slack = REACHED_ACROSS - HALF;
+        let mut crossed = Crossed::default();
+        for firing in &self.firings {
+            let Where::Inside(volume) = firing.at else {
+                continue;
+            };
+            if !volume.bounds.touches(boxed) {
+                continue;
+            }
+            crossed.touched = crossed.touched.with(firing.opens);
+            let inner = Bounds::new(
+                volume.bounds.mins() + Vec3::new(slack, slack, -HEAD),
+                volume.bounds.maxs() - Vec3::new(slack, slack, -FEET),
+            );
+            let [low, high] = [inner.mins(), inner.maxs()];
+            if low.x() <= high.x() && low.y() <= high.y() && graph::line_meets_box(from, to, inner)
+            {
+                crossed.surely = crossed.surely.with(firing.opens);
+            }
+        }
+        crossed
     }
 
     /// A ride from `from` to `to`, on a lift, a plat, a door or a train: the player's box sets
     /// off every trigger it passes on the way, as in a fall (BOT-2.20). The way is taken as the
     /// box round the player's box at both ends.
     fn ridden(&self, from: Vec3, to: Vec3) -> Landing {
-        let player = |at: Vec3| {
-            Bounds::new(
-                Vec3::new(at.x() - HALF, at.y() - HALF, at.z() - FEET),
-                Vec3::new(at.x() + HALF, at.y() + HALF, at.z() + HEAD),
-            )
-        };
         Landing {
-            crossed: self.crossed_in(player(from).joined(player(to))),
+            crossed: self.crossed_in(from, to),
             ..Landing::still(to)
         }
     }
@@ -2813,7 +2864,7 @@ impl<'a> Ground<'a> {
             // stop passes every corner before it.
             let made = train.stops_made(held);
             let mut was = at;
-            let mut crossed = Held::default();
+            let mut crossed = Crossed::default();
             for stop in made
                 .iter()
                 .cycle()
@@ -3003,6 +3054,12 @@ impl<'a> Ground<'a> {
         })
     }
 
+    /// What a walker that comes to `at` surely opens there (BOT-2.21): the triggers its box
+    /// touches from anywhere within [`REACHED_ACROSS`] of `at`, where it comes to the place.
+    fn surely_opened_at(&self, at: Vec3) -> Held {
+        self.crossed_in(at, at).surely
+    }
+
     /// What a player at `at` opens there, whatever it holds.
     fn opened_at(&self, at: Vec3) -> Held {
         self.firings
@@ -3030,13 +3087,19 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: Vec3| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
+        let mut surely: HashMap<Cell, Held> = HashMap::new();
+        let mut sure = |at: Vec3| {
+            *surely
+                .entry(cell(at))
+                .or_insert_with(|| self.surely_opened_at(at))
+        };
         let landed = self.fall(Held::default(), self.on_lattice(Held::default(), start));
         let Landing {
             at: first, crossed, ..
         } = landed;
         let start: Node = (
             cell(first),
-            opened_at(first).with(crossed).unlocked(&self.locks),
+            opened_at(first).with(crossed.touched).unlocked(&self.locks),
         );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
@@ -3044,6 +3107,7 @@ impl<'a> Ground<'a> {
             moves: Vec::new(),
             leapt: HashSet::new(),
             sent: HashMap::new(),
+            opens: HashMap::new(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -3071,7 +3135,8 @@ impl<'a> Ground<'a> {
                     way,
                     crossed,
                 } = landing;
-                let opened = held.with(opened_at(to)).with(crossed);
+                let opened = held.with(opened_at(to)).with(crossed.touched);
+                let opens = sure(to).with(crossed.surely);
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}
@@ -3108,6 +3173,10 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
+                if opens != Held::default() {
+                    let made = explored.opens.entry((next_id, id)).or_default();
+                    *made = made.with(opens);
+                }
                 match way {
                     Way::Gone => {}
                     Way::Leapt => {

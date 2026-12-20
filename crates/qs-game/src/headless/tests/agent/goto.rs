@@ -1010,7 +1010,7 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec BOT-4.10, BOT-4.11, AGPLAY-4.26: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
@@ -1918,31 +1918,36 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     }
 }
 
-// spec BOT-2.21: a door that only a trigger opens is not walked through while it stands closed,
-// though the trigger is in reach behind the start; once the player has touched the trigger and the
-// door is gone, the walk goes through, in each game (L-252)
+// spec BOT-2.21: a door that only a trigger opens is gone through by a walk that passes the
+// trigger on its way: with the trigger across the corridor before the door, one walk passes it and
+// goes through; with it in a dead end behind the start, the walk goes there first, in each game
+// (L-252)
 #[test]
-fn a_walk_keeps_out_of_a_door_only_a_trigger_opens() {
-    let mut map = course();
-    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
-    let door = [("targetname", "gate"), ("angle", "-1")];
-    map.push_entity(entity("func_door", &door, vec![slab]));
-    let behind = cuboid([-500.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
-    map.push_entity(entity(
-        "trigger_multiple",
-        &[("target", "gate")],
-        vec![behind],
-    ));
+fn a_walk_goes_through_a_shut_door_by_its_trigger() {
+    let course_with = |trigger: Brush| {
+        let mut map = course();
+        let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+        let door = [("targetname", "gate"), ("angle", "-1")];
+        map.push_entity(entity("func_door", &door, vec![slab]));
+        map.push_entity(entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![trigger],
+        ));
+        map
+    };
+    let before = course_with(cuboid([-300.0, -128.0, 0.0], [-260.0, 128.0, 64.0]));
+    // Thick enough that a walker that comes to a place in it surely touches it (BOT-2.21), and out
+    // of the start's reach.
+    let behind = course_with(cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]));
     let past = json!({ "point": [-100.0, 0.0, 24.0] });
     for spec in COURSES {
         let game = spec.game;
-        let mut host = on_map(spec, "shut", &map);
-        let (ended, _) = walked(&mut host, &past);
-        assert_eq!(ended["end"], "no_route", "{game:?}, shut: {ended}");
-        let (ended, _) = walked(&mut host, &json!({ "point": [-490.0, 0.0, 24.0] }));
-        assert_eq!(ended["end"], "arrived", "{game:?}, to the trigger: {ended}");
-        let (ended, _) = walked(&mut host, &past);
-        assert_eq!(ended["end"], "arrived", "{game:?}, opened: {ended}");
+        for (case, map) in [("before", &before), ("behind", &behind)] {
+            let mut host = on_map(spec, case, map);
+            let (ended, _) = walked(&mut host, &past);
+            assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
+        }
     }
 }
 

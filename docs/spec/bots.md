@@ -339,10 +339,10 @@ opens them.
     not be the room the jump needs.
 - **BOT-2.20** A ride sets off the triggers the player's box passes on the way, as a fall does. A
   ride is a move made on a lift, a plat, a door that carries the player up, or a train. The way is
-  taken as the box round the player's box at both ends of the ride. A train goes round its
-  corners in their order, so a ride on it passes the way to each corner before the stop it ends at. So a trigger in a lift's shaft
-  opens the door it fires for the moves from the lift's top, as e1m1's secret door by the green
-  armour opens (L-251).
+  taken as the line from the player's origin at one end of the ride to the other. A train goes
+  round its corners in their order, so a ride on it passes the way to each corner before the stop
+  it ends at. So a trigger in a lift's shaft opens the door it fires for the moves from the lift's
+  top, as e1m1's secret door by the green armour opens (L-251).
 - **BOT-2.21** A walk keeps out of a door that no touch opens while the door stands shut. Such a
   door is one of these:
   - a `func_door` in a group that no key opens and that gets no trigger field, because one of its
@@ -351,12 +351,20 @@ opens them.
   - a `func_door_secret`, whose touch opens nothing;
   - a wall that a `killtarget` removes.
 
-  The graph keeps, for each such door, the moves that end inside the box the door stands in at
-  rest, where its origin key puts it. A walk leaves those moves out while the running game has the
-  door within 1 unit of that origin. A door that has moved away, or that is gone, keeps nothing
+  The graph keeps, for each such door, the moves that come into the box the door stands in at
+  rest, where its origin key puts it. A route keeps out of those moves while the running game has
+  the door within 1 unit of that origin. A door that has moved away, or that is gone, keeps nothing
   out. A Hexen II door that turns keeps nothing out, as its origin stays where it is when it is
-  open. A walk does not go to set off what opens the door: once the player has opened it, the walk
-  goes through (L-252).
+  open.
+
+  A route may go by one move that opens shut doors, and through those doors after it (L-252). It
+  goes by one such move at most, so a door behind another door that only a trigger opens is not
+  reached. A move opens a door only where a walker surely sets off its trigger:
+  - its way passes through the trigger drawn in by `REACHED_ACROSS` (24, BOT-4.8) less half the
+    player's box, so the walker touches it from wherever it comes to the move's places;
+  - a ride or a fall counts the way the player is carried or falls (BOT-2.20).
+
+  A trigger that only a shot, an item or a button sets off opens nothing for a route.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap over a place that hurts. Such a leap has a
   place that hurts below both of its ends, between them along the line from one to the other, and
   less than a pace across from that line. A place that hurts beside either end, as along the rim

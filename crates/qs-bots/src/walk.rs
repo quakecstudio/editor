@@ -7,6 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
+pub(crate) use qs_map_gen::playable::REACHED_ACROSS;
 use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
@@ -20,8 +21,7 @@ use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, stand
 const STUCK_TIME: f64 = 2.0;
 /// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.1).
 const STUCK_DISTANCE: f32 = 32.0;
-/// How near across, and how far below or a step above, a place is come to (BOT-4.8).
-pub(crate) const REACHED_ACROSS: f32 = 24.0;
+/// How far below or a step above a place it is come to (BOT-4.8), with [`REACHED_ACROSS`].
 pub(crate) const REACHED_HEIGHT: f32 = 48.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;

@@ -231,6 +231,51 @@ fn the_doors_no_touch_opens_are_kept_as_shut() {
     assert_eq!(shut("func_door_secret", &[]), rest);
 }
 
+// spec BOT-2.21: a walker surely touches a trigger only from a place it touches from anywhere within
+// the walker's reach across of the place, or along a way through it drawn in by that: a place at
+// the edge of a trigger, or in one too thin, touches it but not surely
+#[test]
+fn a_trigger_is_surely_touched_well_inside() {
+    let trigger = |x: [f64; 2]| {
+        entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([x[0], -64.0, 0.0], [x[1], 64.0, 64.0])],
+        )
+    };
+    let gate = entity(
+        "func_door",
+        &[("targetname", "gate"), ("angle", "-1")],
+        vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, 128.0])],
+    );
+    let map = Room {
+        entities: vec![trigger([-100.0, -52.0]), trigger([100.0, 112.0]), gate],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let at = |x: f32| Vec3::new(x, 0.0, 24.0);
+    let crossed = |from: f32, to: f32| {
+        let crossed = ground.crossed_in(at(from), at(to));
+        (
+            crossed.touched != Held::default(),
+            crossed.surely != Held::default(),
+        )
+    };
+    assert_eq!(
+        crossed(-76.0, -76.0),
+        (true, true),
+        "in the middle of a thick one"
+    );
+    assert_eq!(crossed(-112.0, -112.0), (true, false), "at its edge");
+    assert_eq!(crossed(106.0, 106.0), (true, false), "in a thin one");
+    assert_eq!(crossed(-200.0, 0.0), (true, true), "through a thick one");
+    assert_eq!(crossed(0.0, 200.0), (true, false), "through a thin one");
+    assert_eq!(crossed(0.0, 0.0), (false, false), "away from both");
+}
+
 // spec BOT-2.21: doors linked to a key door are opened by touching it with the key, so neither half
 // of a key double door is kept as shut, though only one half names the key
 #[test]
@@ -1977,7 +2022,7 @@ fn a_train_ride_sets_off_what_its_corners_pass() {
         entity(
             "trigger_multiple",
             &[("target", "gate")],
-            vec![cuboid([260.0, -32.0, 8.0], [340.0, 32.0, 56.0])],
+            vec![cuboid([240.0, -48.0, 8.0], [360.0, 48.0, 56.0])],
         ),
         entity(
             "func_door",
@@ -2004,6 +2049,7 @@ fn a_train_ride_sets_off_what_its_corners_pass() {
             .find(|landing| (landing.at.x() - x).abs() <= super::PACE && landing.at.z() > 0.0)
             .unwrap()
             .crossed
+            .surely
     };
     assert_ne!(ride_to(340.0), Held::default(), "to the corner it is at");
     assert_ne!(ride_to(80.0), Held::default(), "past it to the next");

@@ -566,6 +566,9 @@ through each game's own client and networking; it never moves the player itself.
 - **AGPLAY-4.25** A dry route makes no leap over a place that hurts, which the player would fall into
   if it fell short (BOT-2.22). So a place reached dry only by such a leap has no route
   (`no_route`, AGPLAY-4.9). A route through may leap it.
+- **AGPLAY-4.26** A walk goes by what opens a shut door (BOT-2.21) only when no place near the goal
+  (AGPLAY-4.9) has a route that opens none. So a walk to a point beside a shut door stops at a place
+  in front of it, rather than going round the level to the trigger that opens it.
 - **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`:
   - its `length`, from the player's origin as the walk started through each place of the route;
   - the `straight` distance from that origin to the place or the edict's box gone to;
