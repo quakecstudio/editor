@@ -427,7 +427,9 @@ opens them.
   The door's box is its model where the game has it now, with the player's box round it, 1 unit
   less on each side (`THROUGH_DEPTH`). A move goes across at the higher of its two heights and up
   or down at its lower end, as a step up and a fall do. So a step onto the door's top, or off it,
-  does not pass into it. These doors keep no move out:
+  does not pass into it. A leap goes along its arc and its fall, and a ride along the train's
+  corners (BOT-2.20). Such a move passes into the door only where its own way does, when every way
+  of making it goes such a way of its own. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
     where it stands in the way. A door that starts open (`DOOR_START_OPEN`) is fired into that

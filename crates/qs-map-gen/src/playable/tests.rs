@@ -3376,6 +3376,66 @@ fn a_train_ride_fires_the_triggers_on_its_way() {
     assert!(!past_the_door(route(96.0)), "beside it");
 }
 
+// spec BOT-2.21: a ride goes into a shut door only where the train's corners take it: a train that
+// rises over a door standing in the pit and comes down past it carries the player across, though
+// the straight line from where it is boarded to where it is left goes through the door
+#[test]
+fn a_ride_meets_a_shut_door_only_on_its_own_way() {
+    let route = |door_top: f64| {
+        let bottom = -HIGH;
+        let floor = vec![
+            cuboid([-LONG, -WIDE, bottom], [-328.0, WIDE, 0.0]),
+            cuboid([-328.0, -WIDE, bottom], [-200.0, WIDE, -16.0]),
+            cuboid([-200.0, -WIDE, bottom], [200.0, WIDE, -200.0]),
+            cuboid([200.0, -WIDE, bottom], [328.0, WIDE, -16.0]),
+            cuboid([328.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        ];
+        // A low roof over where the train is up, so no player gets off it there.
+        let world = vec![
+            cuboid([-340.0, -WIDE, 200.0], [-188.0, WIDE, HIGH]),
+            cuboid([188.0, -WIDE, 200.0], [340.0, WIDE, HIGH]),
+        ];
+        let corner = |name: &str, next: &str, origin: &str| {
+            let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+            entity("path_corner", &pairs, Vec::new())
+        };
+        let deck = cuboid([-64.0, -64.0, -16.0], [64.0, 64.0, 0.0]);
+        let door = cuboid([-8.0, -WIDE, -200.0], [8.0, WIDE, door_top]);
+        let map = Room {
+            world,
+            floor,
+            entities: vec![
+                entity("func_train", &[("target", "west")], vec![deck]),
+                corner("west", "up", "-328 -64 -16"),
+                corner("up", "over", "-328 -64 150"),
+                corner("over", "east", "200 -64 150"),
+                corner("east", "west", "200 -64 -16"),
+                entity(
+                    "func_door",
+                    &[("targetname", "never"), ("angle", "-1")],
+                    vec![door],
+                ),
+            ],
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(400.0, 0.0, 24.0)).unwrap();
+        assert!(graph.point(to).unwrap().x() > 328.0);
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(route(100.0), "the ride goes over the door");
+    assert!(!route(180.0), "the ride goes through the door");
+}
+
 // spec BOT-2.20: a leap fires a trigger its arc passes through, hung over the middle of the gap it
 // clears above standing height, which opens the door on the far side; one hung above the arc does
 // not

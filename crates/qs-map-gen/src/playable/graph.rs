@@ -545,6 +545,9 @@ pub struct Graph {
     /// The moves a teleporter makes, each from one place to another, and where the player comes to
     /// it (BOT-4.12).
     sent: HashMap<(u32, u32), Vec3>,
+    /// The legs of each move that does not go straight from one place to the other, every way of
+    /// it: a leap's arc and fall, or a ride by the train's corners (BOT-2.21).
+    legs: HashMap<(u32, u32), Vec<Vec3>>,
     /// Each door a player does not walk through (BOT-2.21).
     gates: Vec<Gate>,
     /// The leaps that fall into a place that hurts when they fall short (BOT-2.22).
@@ -640,6 +643,24 @@ impl Graph {
     #[must_use]
     pub fn point(&self, place: Place) -> Option<Vec3> {
         self.places.get(place.index()).copied()
+    }
+
+    /// Whether the player's box on the move from the place at `from` to the one at `to` meets the
+    /// box `reach` (BOT-2.21): along its own legs for a leap or a ride, else straight across and
+    /// then up or down. A teleporter's move goes through no space between its places.
+    fn move_meets(&self, from: u32, to: u32, reach: Bounds) -> bool {
+        if let Some(legs) = self.legs.get(&(from, to)) {
+            return legs.windows(2).any(|leg| match leg {
+                [a, b] => line_meets_box(*a, *b, reach),
+                _ => false,
+            });
+        }
+        if self.sent.contains_key(&(from, to)) {
+            return false;
+        }
+        self.point(Place(from))
+            .zip(self.point(Place(to)))
+            .is_some_and(|(a, b)| move_meets_box(a, b, reach))
     }
 
     /// The places a player moves to from `place` in one move, in the order the search found
@@ -796,11 +817,7 @@ impl Graph {
             let moves: HashSet<(Place, Place)> = gate
                 .moves
                 .iter()
-                .filter(|&&(from, to)| {
-                    self.point(Place(from))
-                        .zip(self.point(Place(to)))
-                        .is_some_and(|(a, b)| move_meets_box(a, b, reach))
-                })
+                .filter(|&&(from, to)| self.move_meets(from, to, reach))
                 .map(|&(from, to)| (Place(from), Place(to)))
                 .collect();
             if moves.is_empty() {
@@ -1083,6 +1100,7 @@ impl Ground<'_> {
         let mut drops: HashSet<u32> = HashSet::new();
         let mut floored: HashSet<u32> = HashSet::new();
         let mut crossed = super::Crossings::default();
+        let mut paths = super::Paths::default();
         // The states each place is reached in, which say what stands in the way of a walk up to
         // a trigger there.
         let mut states: HashMap<u32, Vec<super::Held>> = HashMap::new();
@@ -1133,6 +1151,7 @@ impl Ground<'_> {
                 ids.push(n);
             }
             for &(to, from) in &explored.moves {
+                let (to_node, from_node) = (to, from);
                 let leapt = explored.leapt.contains(&(to, from));
                 let walked = explored.walked.contains(&(to, from));
                 let sent = explored.sent.get(&(to, from));
@@ -1155,6 +1174,10 @@ impl Ground<'_> {
                     continue;
                 }
                 crossed.add((from, to), &passed);
+                paths.add(
+                    (from, to),
+                    explored.paths.get((to_node, from_node)).unwrap_or(&[]),
+                );
                 let (Some(a), Some(b)) = (
                     graph.places.get(usize::try_from(from).ok()?),
                     graph.places.get(usize::try_from(to).ok()?),
@@ -1207,6 +1230,7 @@ impl Ground<'_> {
                 }
             }
         }
+        graph.legs = paths.every;
         graph.gates = self.gates(&graph, &crossed, &states);
         Some(graph)
     }
@@ -1228,10 +1252,18 @@ impl Ground<'_> {
                 .zip(point(to))
                 .filter(|_| !graph.sent.contains_key(&(from, to)))
         };
+        // How far across the box of the move goes from its start.
+        let spread = |from: u32, to: u32| match graph.legs.get(&(from, to)) {
+            Some(legs) => legs
+                .iter()
+                .filter_map(|&b| Some(across(point(from)?, b)))
+                .fold(0.0_f32, f32::max),
+            None => line(from, to).map_or(0.0, |(a, b)| across(a, b)),
+        };
         let mut long = Vec::new();
         for (from, moves) in (0..).zip(&graph.moves) {
             for &(to, _) in moves {
-                if line(from, to).is_some_and(|(a, b)| across(a, b) > MOVE_NEAR) {
+                if spread(from, to) > MOVE_NEAR {
                     long.push((from, to));
                 }
             }
@@ -1291,7 +1323,7 @@ impl Ground<'_> {
                     .map(move |&(to, _)| (from, to))
             });
             for (from, to) in moves_near.chain(long.iter().copied()) {
-                if line(from, to).is_some_and(|(a, b)| move_meets_box(a, b, reach)) {
+                if graph.move_meets(from, to, reach) {
                     gate.moves.push((from, to));
                 }
             }

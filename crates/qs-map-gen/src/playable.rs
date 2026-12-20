@@ -787,6 +787,9 @@ struct Landing {
     at: Vec3,
     way: Way,
     crossed: Crossing,
+    /// The legs the player's box goes along, for a move that does not go straight there: a leap's
+    /// arc and fall, or a ride by the train's corners. Empty for one that does.
+    path: Vec<Vec3>,
 }
 
 /// What a move sets off on its way (BOT-2.20): the doors that the triggers the player's box passes
@@ -913,6 +916,34 @@ impl Crossings {
     }
 }
 
+/// The legs of each move every way of which goes along legs of its own (BOT-2.21): a leap or a
+/// ride. A move one way of which goes straight there is judged by that way.
+#[derive(Debug, Default)]
+struct Paths {
+    every: HashMap<(u32, u32), Vec<Vec3>>,
+    plain: HashSet<(u32, u32)>,
+}
+
+impl Paths {
+    /// Counts one way of making the move `pair`, along `legs`: none for a way straight there.
+    fn add(&mut self, pair: (u32, u32), legs: &[Vec3]) {
+        if self.plain.contains(&pair) {
+            return;
+        }
+        if legs.is_empty() {
+            self.every.remove(&pair);
+            self.plain.insert(pair);
+            return;
+        }
+        self.every.entry(pair).or_insert_with(|| legs.to_vec());
+    }
+
+    /// The legs of the move `pair`, `None` when one way of it goes straight there.
+    fn get(&self, pair: (u32, u32)) -> Option<&[Vec3]> {
+        self.every.get(&pair).map(Vec::as_slice)
+    }
+}
+
 impl Landing {
     /// A move to `at` that sets nothing off on the way.
     fn still(at: Vec3) -> Self {
@@ -920,6 +951,7 @@ impl Landing {
             at,
             way: Way::Gone,
             crossed: Crossing::default(),
+            path: Vec::new(),
         }
     }
 
@@ -1217,6 +1249,8 @@ struct Explored {
     /// What the triggers the player's box passes on the way set off, for each move every way of
     /// which passes one (BOT-2.20).
     crossed: Crossings,
+    /// The legs of each move every way of which goes along legs of its own (BOT-2.21).
+    paths: Paths,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -2890,6 +2924,11 @@ impl<'a> Ground<'a> {
                     (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
                 },
                 crossed: landing.crossed.with(&slipped.crossed),
+                path: if landing.path.is_empty() {
+                    Vec::new()
+                } else {
+                    [landing.path.as_slice(), &[slipped.at]].concat()
+                },
             };
         }
         None
@@ -2921,7 +2960,12 @@ impl<'a> Ground<'a> {
             }
             Some(_) | None => (Vec3::new(x, y, z), Way::Gone),
         };
-        Landing { at, way, crossed }
+        Landing {
+            at,
+            way,
+            crossed,
+            path: Vec::new(),
+        }
     }
 
     /// Where a player at `from` stands after a pace along `step` that climbs at most `climb`;
@@ -2996,6 +3040,7 @@ impl<'a> Ground<'a> {
                 let apex = Vec3::new(at.x() + dx * rise, at.y() + dy * rise, top);
                 let arc = self.crossed(&[at, apex, Vec3::from(over)]);
                 landing.crossed = landing.crossed.with(&arc);
+                landing.path = vec![at, apex, Vec3::from(over), landing.gone_to()];
                 let across_the_gap = landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
@@ -3184,6 +3229,7 @@ impl<'a> Ground<'a> {
             at: *path.last()?,
             way: Way::Gone,
             crossed: self.crossed(path),
+            path: path.to_vec(),
         })
     }
 
@@ -3583,6 +3629,7 @@ impl<'a> Ground<'a> {
             walked: HashSet::new(),
             sent: HashMap::new(),
             crossed: Crossings::default(),
+            paths: Paths::default(),
             dead: vec![false],
         };
         let mut queue = Queue::default();
@@ -3609,6 +3656,7 @@ impl<'a> Ground<'a> {
                     at: to,
                     way,
                     crossed,
+                    path,
                 } = landing;
                 // A walk up to a trigger where the move lands goes through the doors it opened on
                 // its way.
@@ -3651,6 +3699,7 @@ impl<'a> Ground<'a> {
                 };
                 explored.moves.push((next_id, id));
                 explored.crossed.add((next_id, id), &crossed);
+                explored.paths.add((next_id, id), &path);
                 match way {
                     Way::Gone => {
                         explored.walked.insert((next_id, id));
