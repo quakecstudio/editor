@@ -1280,6 +1280,11 @@ pub struct Ground<'a> {
     /// The brush models that are always solid.
     walls: Vec<usize>,
     firings: Vec<Firing>,
+    /// The touch triggers that remove themselves once they fire, each with its box and what it
+    /// surely opens (BOT-2.21).
+    once: Vec<(Bounds, Held)>,
+    /// What the other touch triggers surely open.
+    lasting: Held,
     lifts: Vec<Lift>,
     new_plats: Vec<NewPlat>,
     buttons: Vec<Button>,
@@ -1431,6 +1436,8 @@ impl<'a> Ground<'a> {
             shut: Vec::new(),
             walls: Vec::new(),
             firings: Vec::new(),
+            once: Vec::new(),
+            lasting: Held::default(),
             lifts: Vec::new(),
             new_plats: Vec::new(),
             buttons: Vec::new(),
@@ -2041,11 +2048,33 @@ impl<'a> Ground<'a> {
                     };
                     if let Some(at) = at {
                         let gone = fired_bits.get(&place).copied().unwrap_or_default();
+                        // BOT-2.21: one with `angles` fires only for a player facing its way
+                        // (`multi_touch`), so a walker does not surely set it off.
+                        let one_way =
+                            class != "trigger_onlyregistered" && !Vec3::from(r.angles()).is_zero();
+                        let surely = if one_way {
+                            Held::default()
+                        } else {
+                            fires_surely(r).with(gone)
+                        };
                         ground.firings.push(Firing {
                             at,
                             opens: fires(r).with(gone),
-                            surely: fires_surely(r).with(gone),
+                            surely,
                         });
+                        // One whose `wait` is not above 0 removes itself once it fires
+                        // (`multi_trigger`, `trigger_onlyregistered_touch`).
+                        let once = matches!(
+                            class,
+                            "trigger_once" | "trigger_secret" | "trigger_onlyregistered"
+                        ) || r.float(b"wait").is_some_and(|wait| wait < 0.0);
+                        if matches!(at, Where::Inside(_)) {
+                            if once {
+                                ground.once.push((volume.bounds, surely));
+                            } else {
+                                ground.lasting = ground.lasting.with(surely);
+                            }
+                        }
                     }
                     if class == "trigger_secret" {
                         ground.wanted.push(Wanted {
@@ -2659,8 +2688,15 @@ impl<'a> Ground<'a> {
         }
         let mut landing = self.fall(held, Vec3::new(x, y, z));
         // BOT-2.21: the climb is a bound, not the walker's way. A walker surely touches only what
-        // its way from where it stands to where it lands passes, as in a ride (BOT-2.20).
-        landing.crossed.surely = self.crossed_in(from, landing.at).surely;
+        // its way from where it stands to where it goes passes, to a teleporter that sends it on.
+        // Off a ledge it runs on past the lip as it falls (BOT-4.19), so its way there is not
+        // known, and it surely touches nothing on it.
+        let end = landing.gone_to();
+        landing.crossed.surely = if end.z() < from.z() - CLIMB {
+            Held::default()
+        } else {
+            self.crossed_in(from, end).surely
+        };
         Some(landing)
     }
 

@@ -690,7 +690,7 @@ impl Game {
                 .iter()
                 .find_map(|&to| graph.route_avoiding(from, to, avoid, wading))
         };
-        first(&avoid.opening_nothing()).or_else(|| first(&avoid))
+        first(&avoid.clone().opening_nothing()).or_else(|| first(&avoid))
     }
 
     /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.9,

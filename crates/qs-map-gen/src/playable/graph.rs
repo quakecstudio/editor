@@ -97,14 +97,14 @@ impl Avoid {
     /// It with no shut door opened on the way: a route that keeps out of every door the game
     /// has shut, though a move on it would open one (BOT-2.21, AGPLAY-4.26).
     #[must_use]
-    pub fn opening_nothing(&self) -> Self {
-        Self {
-            shut: Shut {
-                moves: self.shut.moves.clone(),
-                openers: HashMap::new(),
-            },
-            ..self.clone()
-        }
+    pub fn opening_nothing(mut self) -> Self {
+        self.shut.openers = HashMap::new();
+        self
+    }
+
+    /// Whether a route may open a shut door on the way (BOT-2.21).
+    fn opens_any(&self) -> bool {
+        !self.shut.openers.is_empty()
     }
 
     /// It with `moves` kept out of too.
@@ -186,6 +186,46 @@ impl<T: Copy> PerState<T> {
     }
 }
 
+/// Where a route search came to each state from (BOT-2.21). A state that has opened nothing
+/// comes from one that has opened nothing, as what a route opens only adds up, so those keep
+/// only the place.
+struct Came {
+    none: Vec<Option<u32>>,
+    opened: HashMap<(u32, Held), (u32, Held)>,
+}
+
+impl Came {
+    /// Come to from nowhere yet, for `count` places.
+    fn new(count: usize) -> Self {
+        Self {
+            none: vec![None; count],
+            opened: HashMap::new(),
+        }
+    }
+
+    /// The state place `n` with `open` opened was come to from; `None` for the start, or a state
+    /// not yet come to.
+    fn get(&self, n: u32, open: Held) -> Option<(u32, Held)> {
+        if open == Held::default() {
+            let before = (*self.none.get(Place(n).index())?)?;
+            Some((before, open))
+        } else {
+            self.opened.get(&(n, open)).copied()
+        }
+    }
+
+    /// Keeps that place `n` with `open` opened was come to from `before`.
+    fn set(&mut self, n: u32, open: Held, before: (u32, Held)) {
+        if open == Held::default() {
+            if let Some(slot) = self.none.get_mut(Place(n).index()) {
+                *slot = Some(before.0);
+            }
+        } else {
+            self.opened.insert((n, open), before);
+        }
+    }
+}
+
 /// A place of a [`Graph`], by its index in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place(u32);
@@ -242,6 +282,10 @@ pub struct Graph {
     shut: Vec<ShutWays>,
     /// What each move opens as it is made, for those that open anything (BOT-2.21).
     opens: HashMap<(u32, u32), Held>,
+    /// The touch triggers that remove themselves once they fire, each with its box and what it
+    /// surely opens, and what the other touch triggers surely open (BOT-2.21).
+    once: Vec<(Bounds, Held)>,
+    lasting: Held,
 }
 
 /// A door a player's touch does not open, as a [`Graph`] keeps it (BOT-2.21): its brush model,
@@ -496,6 +540,18 @@ impl Graph {
     /// entity of a brush model is now, `None` when there is none.
     #[must_use]
     pub fn away(&self, now: impl Fn(usize) -> Option<Mover>) -> Avoid {
+        self.away_where(now, |_| true)
+    }
+
+    /// [`Graph::away`], with the touch triggers that remove themselves once they fire standing
+    /// only where `standing` finds their box (BOT-2.21): a door that only those gone open is
+    /// opened by none.
+    #[must_use]
+    pub fn away_where(
+        &self,
+        now: impl Fn(usize) -> Option<Mover>,
+        standing: impl Fn(Bounds) -> bool,
+    ) -> Avoid {
         let there = |bearer: &Bearer| {
             now(bearer.model).is_some_and(|mover| bearer.bears(mover) || bearer.comes(mover))
         };
@@ -515,6 +571,12 @@ impl Graph {
                 *doors = doors.with(door.opener);
             }
         }
+        let firable = self
+            .once
+            .iter()
+            .filter(|&&(bounds, _)| standing(bounds))
+            .fold(self.lasting, |held, &(_, opens)| held.with(opens));
+        let live = live.shared(firable);
         if live != Held::default() {
             shut.openers = self
                 .opens
@@ -645,18 +707,21 @@ impl Graph {
         wading: Wading,
     ) -> Vec<Option<Route>> {
         let mut best = PerState::new(self.places.len(), f32::INFINITY);
-        let mut came = PerState::new(self.places.len(), None);
+        let mut came = Came::new(self.places.len());
         let mut reached: Vec<Option<(u32, Held)>> = vec![None; to.len()];
         let mut left = to.len();
         let mut heap = BinaryHeap::new();
         // BOT-2.21: what each place was settled with opened, cheapest first. Opening more only
         // lets more moves be made, so a state whose place was settled with all it has opened, at
         // no more cost, leads nowhere new.
-        let mut settled: Vec<Vec<Held>> = vec![Vec::new(); self.places.len()];
-        let dominated = |settled: &[Vec<Held>], n: u32, open: Held| {
-            settled
-                .get(Place(n).index())
-                .is_some_and(|sets| sets.iter().any(|set| set.covers(open)))
+        // With no door to open there is one state a place, and nothing to keep.
+        let pruning = avoid.opens_any();
+        let mut settled: HashMap<u32, Vec<Held>> = HashMap::new();
+        let dominated = |settled: &HashMap<u32, Vec<Held>>, n: u32, open: Held| {
+            pruning
+                && settled
+                    .get(&n)
+                    .is_some_and(|sets| sets.iter().any(|set| set.covers(open)))
         };
         let none = Held::default();
         if best.set(from.0, none, 0.0) {
@@ -667,8 +732,8 @@ impl Graph {
             if best.get(n, open).is_none_or(|b| so_far > b) || dominated(&settled, n, open) {
                 continue;
             }
-            if let Some(sets) = settled.get_mut(Place(n).index()) {
-                sets.push(open);
+            if pruning {
+                settled.entry(n).or_default().push(open);
             }
             for (slot, place) in reached.iter_mut().zip(to) {
                 if place.0 == n && slot.is_none() {
@@ -702,7 +767,7 @@ impl Graph {
                     && !dominated(&settled, next, opened)
                 {
                     best.set(next, opened, further);
-                    came.set(next, opened, Some((n, open)));
+                    came.set(next, opened, (n, open));
                     // A non-negative float's bits order as it does.
                     heap.push(Reverse((further.to_bits(), next, opened)));
                 }
@@ -716,7 +781,7 @@ impl Graph {
                 let mut at = Some(end?);
                 while let Some((n, open)) = at {
                     points.push(*self.places.get(Place(n).index())?);
-                    at = came.get(n, open)?;
+                    at = came.get(n, open);
                     // The move's own length, whatever `avoid` counted it as.
                     length += at.map_or(0.0, |(before, _)| self.move_length(before, n));
                 }
@@ -934,6 +999,8 @@ impl Ground<'_> {
                 }
             }
         }
+        graph.once.clone_from(&self.once);
+        graph.lasting = self.lasting;
         graph.shut = self
             .shut
             .iter()
@@ -1399,6 +1466,8 @@ mod tests {
         );
         let door = Bounds::new(Vec3::new(40.0, -50.0, 0.0), Vec3::new(60.0, 50.0, 16.0));
         let opener = Held::door(3);
+        // Lasting triggers open them.
+        g.lasting = opener.with(Held::door(4)).with(Held::door(5));
         g.shut = vec![ShutWays {
             model: 7,
             opener,

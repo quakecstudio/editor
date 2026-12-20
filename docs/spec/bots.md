@@ -375,8 +375,11 @@ opens them.
   - a ride or a fall counts the way the player is carried or falls (BOT-2.20).
 
   The way of a pace, a step or a jump, is the line from where the walker stands to where it
-  lands. The height a pace may climb is a bound, and the walker does not rise to it. A leap
-  surely sets off nothing, as it may carry the walker far past its place (BOT-4.17).
+  lands, or to where it meets a teleporter that sends it on. The height a pace may climb is a
+  bound, and the walker does not rise to it. These surely set off nothing on the way:
+  - a leap, as it may carry the walker far past its place (BOT-4.17);
+  - a pace off a ledge, more than a step down, as the walker runs on past the lip as it falls
+    (BOT-4.19).
 
   The move into a door may be the move that opens it, as for a trigger that reaches only a little
   way out from the door. These triggers open nothing for a route:
@@ -386,9 +389,18 @@ opens them.
   - what fires through a `trigger_counter` whose `count` is not 1, as it fires only once it has
     been used `count` times, 2 unless set (`trigger_counter`, `triggers.qc`: "`if (!self.count)
     self.count = 2;`");
-  - what fires through a monster that something fires, as it fires its targets when it dies.
+  - what fires through a monster that something fires, as it fires its targets when it dies;
+  - a `trigger_once`, `trigger_multiple` or `trigger_secret` with `angles`, as it fires only for
+    a player facing its way (`multi_touch`, `triggers.qc`: "`if (v_forward * self.movedir < 0)`",
+    and then it returns, "not facing the right way").
 
   A trigger that opens a door only through those is touched, but opens nothing for a route.
+
+  A trigger whose `wait` is not above 0 removes itself once it fires: a `trigger_once`, a
+  `trigger_secret`, a `trigger_multiple` with a `wait` below 0 (`multi_trigger`: "`self.think =
+  SUB_Remove;`"), and a `trigger_onlyregistered` (`remove (self);`). Such a trigger opens a door
+  for a route only while the game has it: an entity whose box is the trigger's, grown by the 1
+  `SV_LinkEdict` adds each way (START-2.2).
 
   The time a door takes to open, and the time before it comes back, are not part of the route. A
   walker waits at a door that is opening (BOT-4.20), and a walk stuck at a door that has shut again
