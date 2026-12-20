@@ -115,10 +115,23 @@ pub struct Shut {
     doors: Vec<ShutDoor>,
 }
 
+/// How a running game's entity for a door that a player does not walk through is found
+/// (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Linked {
+    /// By the map's brush model it has (`*n`).
+    Model(usize),
+    /// By the box it is linked at: a trigger with `health`, whose `modelindex` `InitTrigger` sets
+    /// to 0.
+    Box(Bounds),
+}
+
 /// A door that a player does not walk through, as the graph has it (BOT-2.21).
 #[derive(Clone, Debug)]
 struct Gate {
     model: usize,
+    /// Whether the game's entity for it is found by its model or by its box.
+    found: Found,
     /// Its brush model's bounds, at origin 0.
     drawn: Bounds,
     /// Its origin where the map draws it: how far it is from where its brush model's coordinates
@@ -131,6 +144,23 @@ struct Gate {
     /// The places within [`FIRED_NEAR`] of where it may stand, at which a route that opened it keeps
     /// it opened.
     kept: Vec<u32>,
+}
+
+/// How the game's entity for a [`Gate`] is found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Model,
+    Box,
+}
+
+impl Gate {
+    /// How the game's entity for it is found.
+    fn linked(&self) -> Linked {
+        match self.found {
+            Found::Model => Linked::Model(self.model),
+            Found::Box => Linked::Box(self.drawn.moved(self.rest)),
+        }
+    }
 }
 
 /// A trigger near a [`Gate`] that opens it (BOT-2.21).
@@ -690,17 +720,18 @@ impl Graph {
     /// triggers that `stands` keeps open it. `now` gives where the entity of a door's brush model
     /// is and how it moves, by the model and the box it has where it rests, `None` when it is gone
     /// or not solid; one that clears the way keeps no move out ([`Mover::clears`]). A shootable
-    /// trigger has `modelindex` 0 (`InitTrigger`), so only its box names it. `stands` says whether
+    /// trigger has `modelindex` 0 (`InitTrigger`), so only its box names it: [`Linked::Box`], where
+    /// it rests. `stands` says whether
     /// a trigger linked at a box is there and set off when touched.
     #[must_use]
     pub fn shut(
         &self,
-        now: impl Fn(usize, Bounds) -> Option<Mover>,
+        now: impl Fn(Linked) -> Option<Mover>,
         stands: impl Fn(Bounds) -> bool,
     ) -> Shut {
         let mut doors = Vec::new();
         for gate in &self.gates {
-            let Some(mover) = now(gate.model, gate.drawn.moved(gate.rest)) else {
+            let Some(mover) = now(gate.linked()) else {
                 continue;
             };
             if mover.clears(gate.rest) {
@@ -1160,6 +1191,11 @@ impl Ground<'_> {
                 None => {
                     gates.push(Gate {
                         model: door.model,
+                        found: if self.boxed.contains(&door.model) {
+                            Found::Box
+                        } else {
+                            Found::Model
+                        },
                         drawn: drawn.bounds,
                         rest,
                         moves: Vec::new(),

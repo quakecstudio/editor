@@ -341,6 +341,8 @@ opens them.
   opens what it fires (BOT-2.7) from the place the move ends at. The box goes straight from each
   point of the move to the next:
   - A fall goes from where it leaves the ground to where it lands.
+  - A leap goes up from where it leaves the ground to the top of its jump, across at that height
+    to over where it comes down, then down to where it lands.
   - A ride up on a lift or a door goes from where the player boards it to its top.
   - A ride on a train goes from where the player boards it through each of its corners in turn to
     the stop it gets off at.
@@ -400,7 +402,10 @@ opens them.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
     where it stands in the way. The check takes every brush entity where its `origin` key moves
     its brush model, as the engine links its box at `origin + mins`; a train has its origin set
-    by its first corner instead (`func_train_find`). That origin is where a door is drawn. A
+    by its first corner instead (`func_train_find`). A plat's trigger is spawned at origin 0
+    from its model's own bounds ("`trigger = spawn();`", "`tmin = self.mins + '25 25 0';`",
+    `plat_spawn_inside_trigger`, `plats.qc`), so it stays where the model's coordinates put it.
+    That origin is where a door is drawn. A
     door that starts open (`DOOR_START_OPEN`) is fired into that place too. A door that moves back, or stands, keeps out the moves into where it is now. So
     does a `func_door_secret` between its moves, as what it does next does not show.
 

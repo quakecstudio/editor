@@ -3394,8 +3394,9 @@ fn a_bot_caught_on_a_corner_runs_aside() {
 }
 
 // spec BOT-2.21: a door that only a trigger opens is passed once the route passes a trigger that
-// still stands; a trigger that waits or is gone opens nothing; a door that moves out of the way
-// keeps no move out, and one that comes back or stands half open keeps out where it is
+// still stands; a trigger that waits or is gone opens nothing; a door is found by its model, not by
+// a box where it was; a door that moves out of the way keeps no move out, and one that comes back
+// or stands half open keeps out where it is
 #[test]
 fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
     let wall = vec![
@@ -3452,6 +3453,14 @@ fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
     assert!(routed(&[door.clone(), trigger]), "it stands");
     assert!(!routed(&[door.clone(), waits.clone()]), "it waits");
     assert!(!routed(std::slice::from_ref(&door)), "it is gone");
+    // A solid box where the door was is not the door, which is found by its model.
+    let boxed = Body {
+        classname: b"monster".to_vec(),
+        solid: 2.0,
+        modelindex: 0.0,
+        ..door.clone()
+    };
+    assert!(routed(&[boxed, waits.clone()]), "a box where the door was");
     let moving = |velocity: f32| Body {
         origin: Vec3::new(0.0, 0.0, 40.0),
         velocity: Vec3::new(0.0, 0.0, velocity),

@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Wading};
+use qs_map_gen::playable::{Avoid, Graph, Linked, Mover, Place, Route, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
@@ -144,11 +144,12 @@ pub struct View<'a> {
 pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
     let shut = graph.shut(
-        |model, rest| {
+        |linked| {
             bodies
                 .iter()
-                .find(|body| {
-                    (is_model(body, model) && body.stops_walkers()) || body.walls_off(rest)
+                .find(|body| match linked {
+                    Linked::Model(model) => is_model(body, model) && body.stops_walkers(),
+                    Linked::Box(rests) => body.walls_off(rests),
                 })
                 .map(Mover::from)
         },

@@ -86,7 +86,7 @@ mod graph;
 mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
-pub use graph::{Avoid, Graph, Place, Route, Shut, Wading};
+pub use graph::{Avoid, Graph, Linked, Place, Route, Shut, Wading};
 use locks::{Lock, Rules};
 use new_plat::NewPlat;
 
@@ -209,6 +209,10 @@ const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 /// How far apart a walk's paces are, and how finely heights are tried.
 const PACE: f32 = 16.0;
 const FINE: f32 = 2.0;
+
+/// How far apart two boxes touch at most (EDICT-12.2): the engine links each widened by 1 on every
+/// axis, so a walker against a door touches a trigger that starts at the door's face.
+const TOUCH_GAP: f32 = 2.0;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
@@ -1328,6 +1332,9 @@ pub struct Ground<'a> {
     /// model (BOT-2.21); a model with none is where its coordinates put it. A train is moved by its
     /// corners instead (`func_train_find`), so it has none here.
     placed: BTreeMap<usize, Vec3>,
+    /// The brush models of the triggers with `health`, which the game links with `modelindex` 0
+    /// (`InitTrigger`), so only their boxes name them (BOT-2.21).
+    boxed: BTreeSet<usize>,
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
     new_plats: Vec<NewPlat>,
@@ -1484,6 +1491,7 @@ impl<'a> Ground<'a> {
                 .filter_map(|r| Some((r.model?, r.origin())))
                 .filter(|&(model, origin)| model != 0 && !origin.is_zero())
                 .collect(),
+            boxed: BTreeSet::new(),
             firings: Vec::new(),
             lifts: Vec::new(),
             new_plats: Vec::new(),
@@ -1897,6 +1905,7 @@ impl<'a> Ground<'a> {
                 {
                     let bit = Held::door(next_bit);
                     fired_bits.insert(r.place, bit);
+                    ground.boxed.insert(model);
                     ground.doors.push(Door {
                         model,
                         from: NOT_MOVED,
@@ -2025,11 +2034,18 @@ impl<'a> Ground<'a> {
                         bottom: top - height,
                         down: -height,
                         depth: 0.0,
-                        // The QuakeC reads the bounds the engine has, its brushes' own.
-                        trigger: Some(LiftTrigger::of_plat(
-                            [volume.bounds.mins().x(), volume.bounds.mins().y()],
-                            [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
-                        )),
+                        // The QuakeC reads the bounds the engine has, its brushes' own, and spawns
+                        // the trigger at origin 0 ("`trigger = spawn();`", "`tmin = self.mins +
+                        // '25 25 0';`", `plat_spawn_inside_trigger`): where the model's own
+                        // coordinates put it, whatever the plat's `origin` key.
+                        trigger: r.model.and_then(|model| Volume::of_model(bsp, model)).map(
+                            |drawn| {
+                                LiftTrigger::of_plat(
+                                    [drawn.bounds.mins().x(), drawn.bounds.mins().y()],
+                                    [drawn.bounds.maxs().x(), drawn.bounds.maxs().y()],
+                                )
+                            },
+                        ),
                     });
                 }
                 ("trigger_teleport", Some(volume)) => {
@@ -2751,6 +2767,10 @@ impl<'a> Ground<'a> {
                 if landing.way == Way::Gone {
                     landing.way = Way::Leapt;
                 }
+                // The leap's arc, up from where it leaves the ground and across at the top of its
+                // jump, passes what the fall does not (BOT-2.20).
+                let arc = self.crossed(&[at, at.with_z(top), Vec3::from(over)]);
+                landing.crossed = landing.crossed.with(&arc);
                 let across_the_gap = landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
                 // The edge of the ground across the gap, which the box only just overhangs,
                 // does not bear the player (BOT-2.4): the leap carries it on past.
@@ -3208,7 +3228,7 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether a player at `at` touches the trigger of `volume`, or walks straight up to it within
-    /// a [`PACE`] across, through no solid of the world or a wall (BOT-2.21). Places stand a pace
+    /// a [`PACE`] across, through nothing solid as the level starts (BOT-2.21). Places stand a pace
     /// apart, so a trigger over a door or flush with it is touched by a walker that comes up
     /// against the door from the place before it, as no place stands touching it.
     fn walks_into(&self, volume: Volume, at: Vec3) -> bool {
@@ -3217,10 +3237,10 @@ impl<'a> Ground<'a> {
         }
         let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
         let up_to = |side: f32, low: f32, high: f32| {
-            if side + HALF < low {
-                low - (side + HALF)
-            } else if side - HALF > high {
-                high - (side - HALF)
+            if side + HALF + TOUCH_GAP < low {
+                low - TOUCH_GAP - (side + HALF)
+            } else if side - HALF - TOUCH_GAP > high {
+                high + TOUCH_GAP - (side - HALF)
             } else {
                 0.0
             }
@@ -3231,14 +3251,12 @@ impl<'a> Ground<'a> {
             0.0,
         );
         let to = at + step;
+        // Whatever stands in the way as the level starts stops the walk: the world, a wall, or a
+        // door, plat or button with nothing fired, so no trigger behind a closed door is touched.
         step.x().abs() <= PACE
             && step.y().abs() <= PACE
-            && volume.touched(to, 0.0)
-            && !self.solid_in(PLAYER_HULL, 0, to)
-            && !self
-                .walls
-                .iter()
-                .any(|&model| self.solid_in(PLAYER_HULL, model, to))
+            && volume.touched(to, TOUCH_GAP)
+            && !self.blocked(Held::default(), to)
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from
