@@ -9,7 +9,7 @@
 )]
 
 use qs_bsp::ClipNode;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::{
     BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, PmoveGlobals, Shape,
@@ -105,7 +105,7 @@ fn close(a: f32, b: f32) -> bool {
 fn box_ent(origin: Vec3, mins: Vec3, maxs: Vec3, info: usize) -> PhysEnt {
     PhysEnt {
         origin,
-        shape: Shape::Box { mins, maxs },
+        shape: Shape::Box(Bounds::new(mins, maxs)),
         info,
     }
 }
@@ -989,10 +989,7 @@ fn the_ground_is_read_from_the_place_onground_names() {
     for info in [5, 9] {
         pm.physents.push(PhysEnt {
             origin: Vec3::ZERO,
-            shape: Shape::Box {
-                mins: Vec3::splat(-1.0),
-                maxs: Vec3::splat(1.0),
-            },
+            shape: Shape::Box(Bounds::new(Vec3::splat(-1.0), Vec3::splat(1.0))),
             info,
         });
     }
@@ -1015,7 +1012,7 @@ fn the_ground_is_read_from_the_place_onground_names() {
     assert_eq!(later.infos[1], 7);
     assert_eq!(
         later.boxes[1],
-        (Vec3::splat(-1.0), Vec3::splat(1.0)),
+        Bounds::new(Vec3::splat(-1.0), Vec3::splat(1.0)),
         "a brush keeps the box"
     );
     let off = PmoveGlobals {

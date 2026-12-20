@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::client::UserCmd;
@@ -320,10 +320,7 @@ impl SimCall<'_, '_, '_> {
                     None => self.sim.quakeworld.pmove.next_box(physents),
                 }
             } else {
-                Shape::Box {
-                    mins: body.mins,
-                    maxs: body.maxs,
-                }
+                Shape::Box(Bounds::new(body.mins, body.maxs))
             };
             physents.push(PhysEnt {
                 origin: body.origin,

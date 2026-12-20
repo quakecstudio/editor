@@ -2354,7 +2354,7 @@ impl Client {
                     else {
                         continue;
                     };
-                    (brush.mins, brush.maxs)
+                    (brush.bounds.mins(), brush.bounds.maxs())
                 }
                 ModelKind::Alias { .. } | ModelKind::Sprite { .. } => info.bounds,
             };

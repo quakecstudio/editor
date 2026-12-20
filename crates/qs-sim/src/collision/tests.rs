@@ -1681,9 +1681,9 @@ fn a_rebuilt_map_keeps_the_model_list_and_other_bsps() {
     };
     let rebuilt = Collision::rebuilt(&bsp(&map), index_of, &old);
     assert_eq!(rebuilt.model(1.0).unwrap().set, 0, "the world");
-    assert_eq!(rebuilt.model(2.0).unwrap().maxs, Vec3::splat(8.0));
+    assert_eq!(rebuilt.model(2.0).unwrap().bounds.maxs(), Vec3::splat(8.0));
     assert!(rebuilt.model(3.0).is_none(), "*2 is not at 1 + 2");
-    assert_eq!(rebuilt.model(7.0).unwrap().mins, Vec3::splat(16.0));
+    assert_eq!(rebuilt.model(7.0).unwrap().bounds.mins(), Vec3::splat(16.0));
     let item = *rebuilt.model(5.0).unwrap();
     assert_ne!(item.set, 0, "the item keeps hulls of its own");
     let hull = rebuilt.sets()[item.set].hull(0, &item.heads);

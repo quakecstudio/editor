@@ -371,8 +371,7 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     BrushModel {
         set,
         heads: model.headnode,
-        mins: Vec3::from(model.mins),
-        maxs: Vec3::from(model.maxs),
+        bounds: Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs)),
     }
 }
 

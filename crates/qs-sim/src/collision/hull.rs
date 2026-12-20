@@ -184,9 +184,7 @@ pub struct BrushModel {
     /// Its head node in each hull: Quake's 0 to 2 and Hexen II's 0 to 7.
     pub heads: [i32; BSP_HEADNODE_SLOTS],
     /// Its bounds.
-    pub mins: Vec3,
-    /// Its bounds.
-    pub maxs: Vec3,
+    pub bounds: Bounds,
 }
 
 /// A hull: a tree of clipnodes over planes, the indices a walk may visit, and the box it was
