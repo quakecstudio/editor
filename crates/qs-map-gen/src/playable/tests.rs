@@ -968,11 +968,18 @@ fn a_doors_trigger_field_stays_at_its_models_coordinates() {
         .firings
         .iter()
         .find_map(|firing| match firing.at {
-            Where::Beside(volume) => Some(volume),
+            Where::Inside(volume) => Some(volume),
             _ => None,
         })
         .unwrap();
-    assert!((field.bounds.mins().x() - 984.0).abs() < 2.0, "{field:?}");
+    assert!(
+        (field.bounds.mins().x() - (984.0 - 60.0)).abs() < 2.0,
+        "{field:?}"
+    );
+    assert!(
+        (field.bounds.maxs().z() - (128.0 + 8.0)).abs() < 2.0,
+        "{field:?}"
+    );
 }
 
 // spec BOT-2.21: the game's `pos1` and `pos2` of a plat are origins, which start where its `origin`
@@ -2619,6 +2626,98 @@ fn routed_past_fired_gate(
         .is_some()
 }
 
+// spec BOT-2.21: a trigger that only one way sets off (one with angles) opens no door for a route,
+// which cannot tell which way the walker faces as it comes through
+#[test]
+fn a_one_way_trigger_opens_no_door_for_a_route() {
+    assert!(routed_past_fired_gate(BspFormat::Quake, &[], &[], true));
+    let one_way = [("angle", "90")];
+    assert!(!routed_past_fired_gate(
+        BspFormat::Quake,
+        &[],
+        &one_way,
+        true
+    ));
+}
+
+// spec BOT-2.21: a touch door's trigger field is a trigger like any other: walking through the door
+// opens the named door behind it that the first door fires
+#[test]
+fn a_doors_trigger_field_opens_the_door_it_fires() {
+    let wall = |x: f64| {
+        vec![
+            cuboid([x, -WIDE, 0.0], [x + 16.0, -32.0, HIGH]),
+            cuboid([x, 32.0, 0.0], [x + 16.0, WIDE, HIGH]),
+            cuboid([x, -32.0, 128.0], [x + 16.0, 32.0, HIGH]),
+        ]
+    };
+    let leaf = |x: f64| vec![cuboid([x, -32.0, 0.0], [x + 16.0, 32.0, 128.0])];
+    let map = Room {
+        world: [wall(0.0), wall(96.0)].concat(),
+        entities: vec![
+            entity("func_door", &[("target", "b"), ("angle", "-1")], leaf(0.0)),
+            entity(
+                "func_door",
+                &[("targetname", "b"), ("angle", "-1")],
+                leaf(96.0),
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(300.0, 0.0, 24.0)).unwrap();
+    assert!(graph.point(to).unwrap().x() > 112.0);
+    let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
+    let avoid = Avoid::default().and_shut(shut);
+    assert!(
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    );
+}
+
+// spec BOT-2.21: a walker comes within FIRED_ACROSS of a place where its route sets a trigger off,
+// so a route counts a trigger off its way as touched only where every point so near touches it,
+// or a walk-up so near comes within the touch gap: one 32 deep against the room's side is
+// fetched, and one 1 deep is not
+#[test]
+fn a_trigger_is_counted_where_a_walker_surely_touches_it() {
+    let routed = |depth: f64| {
+        let (world, door) = walled(&[("targetname", "gate")]);
+        let trigger = entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([-128.0, 112.0 - depth, 0.0], [-96.0, 112.0, HIGH])],
+        );
+        let map = Room {
+            world,
+            entities: vec![door, trigger],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(routed(32.0), "32 deep");
+    assert!(!routed(1.0), "1 deep");
+}
+
 // spec BOT-2.21: a running game knows a trigger only by its box, so a trigger that shares its box
 // with another of the map stands only while both do: with one of the two gone, the door it opens
 // is passed by no route
@@ -3670,8 +3769,12 @@ fn a_trigger_passed_alongside_opens_nothing() {
             .route_avoiding(from, to, &avoid, Wading::Through)
             .is_some()
     };
-    // The trigger standing out of the pillar to the nearest place's box: touched there.
-    assert!(routed(-32.0));
+    // The trigger standing out of the pillar 8 units into the nearest place's box: touched there
+    // by a walker within FIRED_ACROSS of it.
+    assert!(routed(-40.0));
+    // The trigger standing out of the pillar to that box's side: a walker FIRED_ACROSS short of the
+    // place misses it.
+    assert!(!routed(-32.0));
     // The trigger flush with the pillar, 8 units off that box: walked up to, never come up
     // against.
     assert!(!routed(-24.0));

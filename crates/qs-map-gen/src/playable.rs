@@ -224,6 +224,13 @@ const TRIGGER_INSET: f32 = 25.0;
 /// How near across a walker comes to its place on a lift that is to carry it up, and waits there
 /// (BOT-4.8): the graph rides a plat only from a place so far within its trigger's reach.
 pub const ABOARD: f32 = 4.0;
+/// How near across a walker comes to a place of its route where the route sets a trigger off, and
+/// to the place before it (BOT-2.21, BOT-4.8). So the route counts a trigger as touched only where
+/// a walker that comes so near surely touches it.
+pub const FIRED_ACROSS: f32 = 4.0;
+/// How far each side of a door's trigger field reaches past the door's box (`spawn_field`:
+/// "`setsize (trigger, t1 - '60 60 8', t2 + '60 60 8');`").
+const FIELD_REACH: [f32; 3] = [60.0, 60.0, 8.0];
 /// The middle of a player's box above its origin, where `SV_CheckWater` finds it waist deep
 /// (PHYS-8.4).
 const WAIST: f32 = (HEAD - FEET) / 2.0;
@@ -439,10 +446,10 @@ impl Volume {
 
     /// Whether a player's box, grown by `margin` on every side, touches the box anywhere on its
     /// way as its origin goes straight from `from` to `to` (BOT-2.20).
-    fn swept(&self, from: Vec3, to: Vec3, margin: f32) -> bool {
+    fn swept(&self, from: Vec3, to: Vec3, margin: Vec3) -> bool {
         let reach = Bounds::new(
-            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD) - Vec3::splat(margin),
-            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET) + Vec3::splat(margin),
+            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD) - margin,
+            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET) + margin,
         );
         graph::line_meets_box(from, to, reach)
     }
@@ -524,6 +531,19 @@ struct Firing {
     /// which fires only once its count runs out (`counter_use`), or through anything with a
     /// `delay`, which fires that long after (`SUB_UseTargets`).
     now: Held,
+    /// Which way a player must face for its touch to set it off.
+    touch: Touch,
+}
+
+/// Which way a player must face for its touch to set a trigger off (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Touch {
+    /// Any way.
+    Any,
+    /// Along the trigger's `angles`: `InitTrigger` sets its `movedir` from them, and
+    /// `multi_touch` does nothing for a player facing against it ("`if (v_forward *
+    /// self.movedir < 0)`").
+    Facing,
 }
 
 /// A door that something opens: its brush model and its bit.
@@ -1764,7 +1784,7 @@ impl<'a> Ground<'a> {
         let mut shut_again: BTreeSet<usize> = BTreeSet::new();
         // The groups a key opens at its touch (`door_touch`).
         let mut keyed: BTreeSet<usize> = BTreeSet::new();
-        for (&(at, volume, _), &group) in doors.iter().zip(&groups) {
+        for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             let volume = r
                 .model
@@ -1772,7 +1792,10 @@ impl<'a> Ground<'a> {
             let needs = Held::all(&rules.needs(r), &pieces);
             let targetname = r.text(b"targetname");
             let health = r.set(b"health");
-            if needs.is_none() && targetname.is_none() && !rules.shot_open(r) {
+            // `LinkDoors` spawns no trigger field for a door that links to none
+            // ("`if (self.spawnflags & 4)`", "`return;`"), so a touch never opens it.
+            let unlinked = flags & DOOR_DONT_LINK != 0;
+            if needs.is_none() && targetname.is_none() && !rules.shot_open(r) && !unlinked {
                 continue;
             }
             closed.insert(group);
@@ -2313,6 +2336,7 @@ impl<'a> Ground<'a> {
                         at,
                         opens: fires(r),
                         now: fires_now(r),
+                        touch: Touch::Any,
                     });
                 }
                 // "`SUB_UseTargets();`" as it opens (`door_go_up`). Its trigger field is spawned
@@ -2321,10 +2345,14 @@ impl<'a> Ground<'a> {
                 // model's coordinates put it, whatever the door's `origin` key (BOT-2.21).
                 ("func_door", Some(_)) if touched.contains(&place) && !r.fired().is_empty() => {
                     if let Some(field) = r.model.and_then(|model| Volume::of_model(bsp, model)) {
+                        let reach = Vec3::from(FIELD_REACH);
                         ground.firings.push(Firing {
-                            at: Where::Beside(field),
+                            at: Where::Inside(Volume {
+                                bounds: field.bounds.grown(reach),
+                            }),
                             opens: fires(r),
                             now: fires_now(r),
+                            touch: Touch::Any,
                         });
                     }
                 }
@@ -2349,10 +2377,16 @@ impl<'a> Ground<'a> {
                             Pace::Now => fires_now(r).with(gone),
                             Pace::Later => Held::default(),
                         };
+                        let touch = if Vec3::from(r.angles()).is_zero() {
+                            Touch::Any
+                        } else {
+                            Touch::Facing
+                        };
                         ground.firings.push(Firing {
                             at,
                             opens: fires(r).with(gone),
                             now,
+                            touch,
                         });
                     }
                     if class == "trigger_secret" {
@@ -2421,7 +2455,12 @@ impl<'a> Ground<'a> {
                         at: [middle, ground.carried(middle)],
                         below,
                     };
-                    ground.firings.push(Firing { at, opens, now });
+                    ground.firings.push(Firing {
+                        at,
+                        opens,
+                        now,
+                        touch: Touch::Any,
+                    });
                     let [mx, my, mz] = middle.get();
                     ground.wanted.push(Wanted {
                         entity: place,
@@ -2445,6 +2484,7 @@ impl<'a> Ground<'a> {
                         at: Where::Seen(r.origin()),
                         opens: fires(r),
                         now: fires_now(r),
+                        touch: Touch::Any,
                     });
                 }
                 _ => {}
@@ -2456,6 +2496,7 @@ impl<'a> Ground<'a> {
                         at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
                         opens: fires(r),
                         now: fires_now(r),
+                        touch: Touch::Any,
                     });
                 }
             }
@@ -2465,6 +2506,7 @@ impl<'a> Ground<'a> {
                 at: Where::Seen(volume.bounds.centre()),
                 opens: chains.opens([Event::Door(bit)]),
                 now: chains.opens_now([Event::Door(bit)]),
+                touch: Touch::Any,
             });
         }
         ground.unjudged.sort_unstable();
@@ -2947,7 +2989,7 @@ impl<'a> Ground<'a> {
             .teleports
             .iter()
             .filter(|teleport| {
-                teleport.works(held) && teleport.volume.swept(top, Vec3::new(x, y, z), 0.0)
+                teleport.works(held) && teleport.volume.swept(top, Vec3::new(x, y, z), Vec3::ZERO)
             })
             .max_by(|a, b| {
                 a.volume
@@ -3215,7 +3257,7 @@ impl<'a> Ground<'a> {
             };
             let passed = volume.bounds.touches(span)
                 && path.windows(2).any(|leg| match leg {
-                    [from, to] => volume.swept(*from, *to, 0.0),
+                    [from, to] => volume.swept(*from, *to, Vec3::ZERO),
                     _ => false,
                 });
             if passed {

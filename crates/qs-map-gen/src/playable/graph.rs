@@ -50,6 +50,8 @@ const BEARS_WITHIN: f32 = 8.0;
 
 /// How far a player's box reaches into a door that it does not walk through for a move to pass
 /// through the door (BOT-2.21): a move along its face, or across its top, touches it and passes.
+/// Across, a walker comes only within [`super::FIRED_ACROSS`] of a place where it sets a trigger
+/// off, so a place no further into the door than that is short of it.
 const THROUGH_DEPTH: f32 = 1.0;
 
 /// How far before a door that it does not walk through a route may pass a trigger that opens the
@@ -148,6 +150,15 @@ struct Gate {
     /// The places within [`FIRED_NEAR`] of where it may stand, at which a route that opened it keeps
     /// it opened.
     kept: Vec<u32>,
+}
+
+/// Which of the ways of making a move [`Graph::move_meets`] asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ways {
+    /// Whether any of them meets the box.
+    Any,
+    /// Whether every one of them does.
+    Every,
 }
 
 /// How the game's entity for a [`Gate`] is found.
@@ -513,6 +524,8 @@ impl Place {
 pub struct Route {
     points: Vec<Vec3>,
     length: f32,
+    /// The points at which it sets a trigger off on its way, each with the point before it.
+    fires: Vec<Vec3>,
 }
 
 impl Route {
@@ -526,6 +539,14 @@ impl Route {
     #[must_use]
     pub const fn length(&self) -> f32 {
         self.length
+    }
+
+    /// The points of it at which it sets off a trigger that opens a door on its way, each with
+    /// the point before it (BOT-2.21). A walker comes within [`super::FIRED_ACROSS`] of each, so
+    /// it touches the trigger where the route counts it touched.
+    #[must_use]
+    pub fn fires(&self) -> &[Vec3] {
+        &self.fires
     }
 }
 
@@ -645,17 +666,22 @@ impl Graph {
         self.places.get(place.index()).copied()
     }
 
-    /// Whether the player's box on the move from the place at `from` to the one at `to` meets the
-    /// box `reach` (BOT-2.21): along the legs of any way of it, for a leap or a ride, else straight
-    /// across and then up or down. A teleporter's move goes through no space between its places.
-    fn move_meets(&self, from: u32, to: u32, reach: Bounds) -> bool {
-        if let Some(ways) = self.legs.get(&(from, to)) {
-            return ways.iter().any(|legs| {
+    /// Whether the player's origin on the move from the place at `from` to the one at `to` meets
+    /// the box `reach` (BOT-2.21) on `ways` of the ways of it: along each way's legs, for a leap or
+    /// a ride, else straight across and then up or down. A teleporter's move goes through no space
+    /// between its places.
+    fn move_meets(&self, from: u32, to: u32, reach: Bounds, ways: Ways) -> bool {
+        if let Some(each) = self.legs.get(&(from, to)) {
+            let meets = |legs: &Vec<Vec3>| {
                 legs.windows(2).any(|leg| match leg {
                     [a, b] => line_meets_box(*a, *b, reach),
                     _ => false,
                 })
-            });
+            };
+            return match ways {
+                Ways::Any => each.iter().any(meets),
+                Ways::Every => each.iter().all(meets),
+            };
         }
         if self.sent.contains_key(&(from, to)) {
             return false;
@@ -812,14 +838,15 @@ impl Graph {
                 continue;
             }
             let drawn = gate.drawn.moved(mover.origin);
+            let through = Vec3::new(super::FIRED_ACROSS, super::FIRED_ACROSS, THROUGH_DEPTH);
             let reach = Bounds::new(
-                drawn.mins() - Vec3::new(HALF, HALF, HEAD) + Vec3::splat(THROUGH_DEPTH),
-                drawn.maxs() + Vec3::new(HALF, HALF, FEET) - Vec3::splat(THROUGH_DEPTH),
+                drawn.mins() - Vec3::new(HALF, HALF, HEAD) + through,
+                drawn.maxs() + Vec3::new(HALF, HALF, FEET) - through,
             );
             let moves: HashSet<(Place, Place)> = gate
                 .moves
                 .iter()
-                .filter(|&&(from, to)| self.move_meets(from, to, reach))
+                .filter(|&&(from, to)| self.move_meets(from, to, reach, Ways::Any))
                 .map(|&(from, to)| (Place(from), Place(to)))
                 .collect();
             if moves.is_empty() {
@@ -992,14 +1019,25 @@ impl Graph {
                 let mut state = *reached.get(&place.0)?;
                 let mut length = 0.0;
                 let mut points = vec![*self.places.get(place.index())?];
+                let mut fires = Vec::new();
                 while let Some(before) = labels.came(state) {
+                    let at = *points.last()?;
                     points.push(*self.places.get(usize::try_from(before.0).ok()?)?);
+                    // The move opened a door it had not.
+                    if state.1 & !before.1 != 0 {
+                        fires.push(at);
+                        fires.extend(points.last());
+                    }
                     // The move's own length, whatever `avoid` counted it as.
                     length += self.move_length(before.0, state.0);
                     state = before;
                 }
                 points.reverse();
-                Some(Route { points, length })
+                Some(Route {
+                    points,
+                    length,
+                    fires,
+                })
             })
             .collect()
     }
@@ -1330,7 +1368,7 @@ impl Ground<'_> {
                     .map(move |&(to, _)| (from, to))
             });
             for (from, to) in moves_near.chain(long.iter().copied()) {
-                if graph.move_meets(from, to, reach) {
+                if graph.move_meets(from, to, reach, Ways::Any) {
                     gate.moves.push((from, to));
                 }
             }
@@ -1347,6 +1385,11 @@ impl Ground<'_> {
                 let Where::Inside(volume) = firing.at else {
                     continue;
                 };
+                // A route cannot tell which way a walker faces as it comes through a trigger
+                // that only one way sets off.
+                if firing.touch == super::Touch::Facing {
+                    continue;
+                }
                 if !firing.now.has(opener) || !volume.bounds.touches(near) {
                     continue;
                 }
@@ -1373,11 +1416,18 @@ impl Ground<'_> {
                     continue;
                 };
                 self.touches_into(graph, volume, near, states, trigger);
+                // A walker comes within FIRED_ACROSS of the places of a move that sets a trigger
+                // off, so its box surely passes only so far into the trigger.
+                let slack = HALF - super::FIRED_ACROSS;
+                let sure = Bounds::new(
+                    volume.bounds.mins() - Vec3::new(slack, slack, HEAD),
+                    volume.bounds.maxs() + Vec3::new(slack, slack, FEET),
+                );
                 for (&(from, to), passed) in &crossed.every {
                     let close = [from, to]
                         .into_iter()
                         .any(|n| point(n).is_some_and(|p| near.holds(p)));
-                    if close && passed.passes(n) {
+                    if close && passed.passes(n) && graph.move_meets(from, to, sure, Ways::Every) {
                         trigger.on.insert((from, to));
                     }
                 }
@@ -1406,6 +1456,10 @@ impl Ground<'_> {
         trigger: &mut GateTrigger,
     ) {
         let around = graph.places_over(volume.walked_up_from());
+        // A walk-up's move counts the trigger when a walker that comes within FIRED_ACROSS of its
+        // places comes within the touch gap of it.
+        let across = super::TOUCH_GAP - super::FIRED_ACROSS;
+        let gap = Vec3::new(across, across, super::TOUCH_GAP);
         for at in around {
             let Some(p) = graph.point(Place(at)).filter(|&p| near.holds(p)) else {
                 continue;
@@ -1416,19 +1470,28 @@ impl Ground<'_> {
                 .flatten()
                 .filter_map(|&held| self.approach(held, volume, p))
                 .min();
+            // A walker comes within FIRED_ACROSS of a place where its route sets a trigger off.
+            // So the place counts the trigger as touched only where every point so near does.
+            let sure = volume.reaches_across(p, HALF - super::FIRED_ACROSS);
             match approach {
                 None => {}
-                Some(super::Approach::Inside) => {
+                Some(super::Approach::Inside) if sure => {
                     trigger.at.insert(at);
                 }
-                Some(super::Approach::WalkUp) => {
+                Some(edge @ (super::Approach::Inside | super::Approach::WalkUp)) => {
                     let moves = graph.moves.get(Place(at).index());
                     for &(to, _) in moves.into_iter().flatten() {
                         // A teleporter's move goes through no space between its places.
                         let comes = !graph.sent.contains_key(&(at, to))
-                            && graph
-                                .point(Place(to))
-                                .is_some_and(|b| volume.swept(p, b, super::TOUCH_GAP));
+                            && graph.point(Place(to)).is_some_and(|b| match edge {
+                                // At the trigger's edge, a walker may stop short of touching
+                                // it: the place counts it on the moves to a place that does.
+                                super::Approach::Inside => {
+                                    volume.touched(b, 0.0)
+                                        && volume.reaches_across(b, HALF - super::FIRED_ACROSS)
+                                }
+                                super::Approach::WalkUp => volume.swept(p, b, gap),
+                            });
                         if comes {
                             trigger.into.insert((at, to));
                         }
@@ -1462,7 +1525,7 @@ mod tests {
     use super::super::Held;
     use super::{
         Avoid, Bearer, Found, Gate, GateTrigger, Graph, Labels, Leaps, MOST_LABELS, MOST_SHUT,
-        Made, Mover, Place, Shut, ShutDoor, Stays, Wading, bucket, nearer,
+        Made, Mover, Place, Shut, ShutDoor, Stays, Wading, Ways, bucket, nearer,
     };
     use qs_units::{Bounds, Vec3};
 
@@ -1990,9 +2053,10 @@ mod tests {
         paths.add((0, 1), over.clone());
         assert_eq!(paths.get((0, 1)).map(<[Vec<Vec3>]>::len), Some(2));
         g.legs = paths.every;
-        assert!(g.move_meets(0, 1, door), "one way goes through");
+        assert!(g.move_meets(0, 1, door, Ways::Any), "one way goes through");
+        assert!(!g.move_meets(0, 1, door, Ways::Every), "one way goes over");
         g.legs.insert((0, 1), vec![over.clone()]);
-        assert!(!g.move_meets(0, 1, door), "every way goes over");
+        assert!(!g.move_meets(0, 1, door, Ways::Any), "every way goes over");
         let mut walked = super::super::Paths::default();
         walked.add((0, 1), over.clone());
         walked.add((0, 1), Vec::new());
@@ -2060,7 +2124,8 @@ mod tests {
     }
 
     // spec BOT-2.21: a route goes to a trigger and back to pass a door only the trigger opens, and
-    // a way that has opened more doors at no greater length passes over one that has opened fewer;
+    // marks where it sets the trigger off; a way that has opened more doors at no greater length
+    // passes over one that has opened fewer;
     // doors that no trigger opens count for none of the MOST_SHUT a route opens
     #[test]
     fn a_route_fetches_the_trigger_before_the_door() {
@@ -2083,6 +2148,11 @@ mod tests {
             .route_avoiding(Place(0), Place(3), &avoid, Wading::Through)
             .unwrap();
         assert_eq!(route.points().len(), 5, "{route:?}");
+        assert_eq!(
+            route.fires(),
+            [points[1], points[0]],
+            "the trigger and the place before"
+        );
         let unfired = ShutDoor {
             moves: HashSet::from([(Place(2), Place(3))]),
             ..ShutDoor::default()

@@ -179,6 +179,21 @@ fn a_hexen_ii_door_opens_as_far_as_its_level() {
     assert_eq!(opened(&breaks), ExitReach::Reached);
 }
 
+// spec BOT-2.21: a door that links to no other (flag 4) and that nothing names, shoots or unlocks
+// opens to no one: LinkDoors spawns it no trigger field, in Quake and in Hexen II
+#[test]
+fn a_door_that_links_to_none_opens_at_no_touch() {
+    for format in [BspFormat::Quake, BspFormat::Hexen2] {
+        assert_eq!(exit(format, &[], &[]), ExitReach::Reached, "{format:?}");
+        let unlinked = [("spawnflags", "4")];
+        assert_eq!(
+            exit(format, &unlinked, &[]),
+            ExitReach::NotReached,
+            "{format:?}"
+        );
+    }
+}
+
 // spec BOT-2.17: how far a door moves to open: its size along its way less its lip, or in Hexen II its
 // level less its lip, the other way with REVERSE; a Hexen II door with a v_angle turns instead
 #[test]

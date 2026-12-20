@@ -398,15 +398,37 @@ opens them.
   - The player's box there touches the trigger.
   - The player walks straight across to it from there, a pace at most, and its box meets nothing
     solid anywhere on the way: the world, a wall, or a door, plat or button where the player's
-    state has it. The way is tried every unit (`WALK_STEP`), so a corner it passes stops it. That state is the one after the move that brings the player there, with
-    the doors that move opened on its way. Places stand a pace apart, so a trigger
-    over a door or flush with it is touched only by a walker that comes up against the door.
+    state has it. The way is tried every unit (`WALK_STEP`), so a corner it passes stops it.
+    That state is the one after the move that brings the player there, with the doors that move
+    opened on its way. Places stand a pace apart, so a trigger over a door or flush with it is
+    touched only by a walker that comes up against the door.
 
-  A route passes a trigger at a place only in the first case. From a place of the second case, in
-  any state the graph reaches the place in, a route passes the trigger on each move whose player's box comes within 2 units of the trigger on
-  its way (`TOUCH_GAP`). Such a move may go into the door the trigger opens: the walker comes up
-  against the door, touches the trigger and waits for the door. A move along the trigger, or away
-  from it, passes nothing.
+  A walker comes within 4 units across of each place at which its route sets a trigger off, and
+  of the place before it (`FIRED_ACROSS`, BOT-4.8). So a route counts a trigger touched only
+  where a walker so near surely touches it:
+  - A route passes the trigger at a place of the first case whose every point within 4 units
+    across touches the trigger.
+  - From any other place of the two cases, in any state the graph reaches the place in, a route
+    passes the trigger on the moves that do. At a place of the first case, a move does so when it
+    goes to a place where the route passes the trigger. At a place of the second case, a move does
+    so when the player's box, 4 units off its way across, still comes within 2 units of the
+    trigger (`TOUCH_GAP`). Such a move may go into the door the trigger opens: the walker comes up
+    against the door, touches the trigger and waits for the door. A move along the trigger, or
+    away from it, passes nothing.
+  - A move that passes through the trigger passes it when every way of making it does with the
+    player's box 4 units narrower across.
+
+  A route passes no trigger that only one way sets off. `InitTrigger` sets the `movedir` of a
+  trigger with `angles` ("`if (self.angles != '0 0 0')`", "`SetMovedir ();`", `subs.qc`), and
+  `multi_touch` does nothing for a player that faces against it ("`if (v_forward * self.movedir
+  < 0)`", "`return;`", `triggers.qc`, `qcc/v101qc`; the same in uHexen2's `triggers.hc`). A route
+  cannot tell which way the walker faces.
+
+  A door that opens at a touch fires its targets from its trigger field: the door's box, 60 units
+  wider on each side across and 8 above and below. The route counts the field as it does any
+  trigger. A door that links to no other (flag 4) gets no field ("`if (self.spawnflags & 4)`",
+  `LinkDoors`), so a touch never opens it. One that nothing names, shoots or unlocks is shut for
+  good.
 
   A ride counts only for the triggers that the player's box passes on its way. So a trigger just
   before a door opens it as the walker comes to it. These are not counted on:
@@ -424,13 +446,14 @@ opens them.
   A Hexen II door that turns on its hinges (`v_angle`) keeps no move out. Its origin stays where it
   is drawn when it opens, so where it stands does not show whether it is open.
 
-  The door's box is its model where the game has it now, with the player's box round it, 1 unit
-  less on each side (`THROUGH_DEPTH`). A move goes across at the higher of its two heights and up
-  or down at its lower end, as a step up and a fall do. So a step onto the door's top, or off it,
-  does not pass into it. A leap goes along its arc and its fall, and a ride along the train's
-  corners (BOT-2.20). A move every way of which goes such a way of its own passes into the door
-  when any of those ways does. A move one way of which is walked straight there is judged by that
-  way. These doors keep no move out:
+  The door's box is its model where the game has it now, with the player's box round it, 4 units
+  less on each side across (`FIRED_ACROSS`) and 1 unit less above and below (`THROUGH_DEPTH`). A
+  walker comes only so near a place where its route fires the door's trigger. A move goes across at
+  the higher of its two heights and up or down at its lower end, as a step up and a fall do. So a
+  step onto the door's top, or off it, does not pass into it. A leap goes along its arc and its
+  fall, and a ride along the train's corners (BOT-2.20). A move every way of which goes such a way
+  of its own passes into the door when any of those ways does. A move one way of which is walked
+  straight there is judged by that way. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
     where it stands in the way. A door that starts open (`DOOR_START_OPEN`) is fired into that
@@ -540,7 +563,8 @@ opens them.
   was held the command before (QW-10.7). So a jump held from one leap into the next is no jump.
 - **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its route,
   and takes the one after once it comes to that place. It comes to a place within 24 units of it
-  across, and no more than these up or down:
+  across, or 4 at a place where its route sets a trigger off and at the place before it (BOT-2.21),
+  and no more than these up or down:
   - 48 below it, or 18 waist deep (`waterlevel` 2) or deeper;
   - 18, a step, above it, so a swimmer dives to a place under it rather than taking it from the
     surface.

@@ -2388,6 +2388,41 @@ fn a_called_plat_is_waited_for_to_the_tick() {
     }
 }
 
+// spec BOT-2.21, BOT-4.8: a walker goes on from a place once within REACHED_ACROSS of it, and
+// from a place where its route sets a trigger off only once within FIRED_ACROSS
+#[test]
+fn a_walker_comes_right_to_where_its_route_fires_a_trigger() {
+    let (a, b, c) = (
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(64.0, 0.0, 24.0),
+        Vec3::new(0.0, 64.0, 24.0),
+    );
+    let short = body(2, Vec3::new(64.0 - 10.0, 0.0, 24.0));
+    let mut walk = Walk::new(vec![a, b, c]);
+    walk.advance(&body(2, a));
+    walk.advance(&short);
+    assert_eq!(walk.next_place(), Some(c), "10 short of an ordinary place");
+    let mut fired = Walk::new(vec![a, b, c]);
+    fired.touching(&[b]);
+    fired.advance(&body(2, a));
+    fired.advance(&short);
+    assert_eq!(
+        fired.next_place(),
+        Some(b),
+        "10 short of a place that fires"
+    );
+    fired.advance(&body(2, Vec3::new(64.0 - 3.0, 0.0, 24.0)));
+    assert_eq!(fired.next_place(), Some(c), "3 short");
+    fired.follow(vec![a, b, c], 0.0);
+    fired.advance(&body(2, a));
+    fired.advance(&short);
+    assert_eq!(
+        fired.next_place(),
+        Some(c),
+        "a route chosen afresh fires nothing"
+    );
+}
+
 // spec BOT-4.8: each plat of a route is called in its turn, and one called before does not lend
 // its way back to another
 #[test]

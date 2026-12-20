@@ -569,8 +569,12 @@ impl Mind {
         let (goal, route) = self.pick_goal(view, graph, weapons, chase).unzip();
         self.goal = goal;
         // Followed once, with the route it walks from now on, which a plat it called is kept for.
+        let fires = route
+            .as_ref()
+            .map_or_else(Vec::new, |route| route.fires().to_vec());
         let route = route.map_or_else(Vec::new, |route| route.points().to_vec());
         self.walk.follow(route, view.time);
+        self.walk.touching(&fires);
         self.walk.start_clear(graph);
     }
 

@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, FIRED_ACROSS, Graph, LEAP, QW_JUMP};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
 };
@@ -294,6 +294,9 @@ pub struct Walk {
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
     /// plat moves.
     waiting: Option<Wait>,
+    /// The places of its route at which the route sets a trigger off, and those before them
+    /// (BOT-2.21): it comes within [`FIRED_ACROSS`] of each, so it touches the trigger.
+    fires: Vec<Vec3>,
 }
 
 impl Default for Walk {
@@ -319,6 +322,7 @@ impl Walk {
             entering: None,
             hold: None,
             waiting: None,
+            fires: Vec::new(),
         }
     }
 
@@ -335,6 +339,7 @@ impl Walk {
     /// The route walked from its first place from `time` on, as a walk chosen afresh.
     pub fn follow(&mut self, route: Vec<Vec3>, time: f64) {
         self.route = route;
+        self.fires.clear();
         self.next = 0;
         self.keep_call(time);
         self.held = match self.held {
@@ -574,6 +579,12 @@ impl Walk {
         &self.route
     }
 
+    /// Comes right to `fires`, the places of its route at which the route sets a trigger off and
+    /// those before them (BOT-2.21): within [`FIRED_ACROSS`] of each, not [`REACHED_ACROSS`].
+    pub fn touching(&mut self, fires: &[Vec3]) {
+        self.fires = fires.to_vec();
+    }
+
     /// The place walked to next, `None` once every place was come to.
     #[must_use]
     pub fn next_place(&self) -> Option<Vec3> {
@@ -654,7 +665,12 @@ impl Walk {
             // air; one a push throws up there does not land there.
             let last = self.next.saturating_add(1) >= self.route.len();
             let falling = aloft && me.velocity.z() <= 0.0;
-            if (across <= REACHED_ACROSS || past)
+            let reach = if self.fires.contains(&point) {
+                FIRED_ACROSS
+            } else {
+                REACHED_ACROSS
+            };
+            if (across <= reach || past)
                 && !too_low
                 && (-below..=STEP_HEIGHT).contains(&up)
                 && !(aloft && (ledge || over))

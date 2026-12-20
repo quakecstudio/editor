@@ -659,6 +659,7 @@ impl Game {
         };
         let before = std::mem::take(&mut self.agent.walked);
         let mut walk = Walk::after(before, route.points().to_vec(), self.world.time());
+        walk.touching(route.fires());
         if let Some(graph) = self.bots.graph() {
             walk.start_clear(graph);
         }
