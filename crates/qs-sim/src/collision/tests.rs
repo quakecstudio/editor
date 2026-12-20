@@ -26,10 +26,8 @@ fn body() -> Body {
         pusher: false,
         modelindex: 0.0,
         origin: Vec3::ZERO,
-        mins: Vec3::splat(-16.0),
-        maxs: Vec3::splat(16.0),
-        absmin: Vec3::ZERO,
-        absmax: Vec3::ZERO,
+        bounds: Bounds::new(Vec3::splat(-16.0), Vec3::splat(16.0)),
+        abs: Bounds::new(Vec3::ZERO, Vec3::ZERO),
         size: Vec3::splat(32.0),
         flags: 0,
         owner: None,
@@ -46,8 +44,7 @@ fn world() -> Body {
         solid: Solid::Bsp,
         pusher: true,
         modelindex: 1.0,
-        mins: Vec3::splat(-1000.0),
-        maxs: Vec3::splat(1000.0),
+        bounds: Bounds::new(Vec3::splat(-1000.0), Vec3::splat(1000.0)),
         ..body()
     }
 }
@@ -100,8 +97,7 @@ impl Host for TestHost {
 
     fn set_abs(&mut self, n: usize, abs: Bounds) {
         let body = &mut self.bodies[n];
-        body.absmin = abs.mins();
-        body.absmax = abs.maxs();
+        body.abs = abs;
     }
 
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError> {
@@ -685,7 +681,7 @@ fn the_world_and_free_edicts_are_not_linked() {
     link(&mut host, 2);
     assert_eq!(host.collision.area().link_of(0), None);
     assert_eq!(host.collision.area().link_of(2), None);
-    assert_eq!(host.bodies[2].absmin, Vec3::ZERO);
+    assert_eq!(host.bodies[2].abs.mins(), Vec3::ZERO);
     link(&mut host, 1);
     host.bodies[1].origin = Vec3::new(500.0, 100.0, 0.0);
     link(&mut host, 1);
@@ -715,10 +711,10 @@ fn abs_boxes_are_widened() {
     let mut host = TestHost::new(&MapSpec::default(), vec![item, plain]);
     link(&mut host, 1);
     link(&mut host, 2);
-    assert_eq!(host.bodies[1].absmin, Vec3::new(-21.0, -11.0, 14.0));
-    assert_eq!(host.bodies[1].absmax, Vec3::new(41.0, 51.0, 46.0));
-    assert_eq!(host.bodies[2].absmin, Vec3::new(-7.0, 3.0, 13.0));
-    assert_eq!(host.bodies[2].absmax, Vec3::new(27.0, 37.0, 47.0));
+    assert_eq!(host.bodies[1].abs.mins(), Vec3::new(-21.0, -11.0, 14.0));
+    assert_eq!(host.bodies[1].abs.maxs(), Vec3::new(41.0, 51.0, 46.0));
+    assert_eq!(host.bodies[2].abs.mins(), Vec3::new(-7.0, 3.0, 13.0));
+    assert_eq!(host.bodies[2].abs.maxs(), Vec3::new(27.0, 37.0, 47.0));
 }
 
 /// A row of 20 planes at x = 0, 10, ..., 190, each with a leaf in front.
@@ -756,8 +752,7 @@ fn entities_record_their_leaves() {
     let modelled = |origin| Body {
         modelindex: 2.0,
         origin,
-        mins: Vec3::splat(-1.0),
-        maxs: Vec3::splat(1.0),
+        bounds: Bounds::new(Vec3::splat(-1.0), Vec3::splat(1.0)),
         ..body()
     };
     let mut host = TestHost::new(
@@ -781,15 +776,13 @@ fn entities_record_their_leaves() {
     assert_eq!(host.collision.leafs_of(30), [0_i32; 0]);
 
     let mut wide = modelled(Vec3::new(95.0, 0.0, 0.0));
-    wide.mins = Vec3::splat(-100.0);
-    wide.maxs = Vec3::splat(100.0);
+    wide.bounds = Bounds::new(Vec3::splat(-100.0), Vec3::splat(100.0));
     let mut host = TestHost::new(&row(), vec![wide]);
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), (0..16).collect::<Vec<i32>>());
     // Every plane's front is a leaf: a box at x 21 to 29 is in front of plane 0, leaf 1.
     host.bodies[1].origin = Vec3::new(25.0, 0.0, 0.0);
-    host.bodies[1].mins = Vec3::splat(-3.0);
-    host.bodies[1].maxs = Vec3::splat(3.0);
+    host.bodies[1].bounds = Bounds::new(Vec3::splat(-3.0), Vec3::splat(3.0));
     link(&mut host, 1);
     assert_eq!(host.collision.leafs_of(1), [0]);
     // Behind every plane: the last leaf, 21.
@@ -1025,20 +1018,22 @@ fn touches_reach_triggers_in_child_nodes() {
     link(&mut host, 1);
     link(&mut host, 2);
     let mut wide = body();
-    wide.mins = Vec3::new(-700.0, -16.0, -16.0);
-    wide.maxs = Vec3::new(700.0, 16.0, 16.0);
+    wide.bounds = Bounds::new(
+        Vec3::new(-700.0, -16.0, -16.0),
+        Vec3::new(700.0, 16.0, 16.0),
+    );
     host.bodies.push(wide);
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(1, 3), (2, 3)]);
     // A box east of the root's split reaches only child 0.
     host.touched.clear();
-    host.bodies[3].mins = Vec3::new(0.0, -16.0, -16.0);
+    host.bodies[3].bounds = Bounds::new(Vec3::new(0.0, -16.0, -16.0), host.bodies[3].bounds.maxs());
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(1, 3)]);
     // And one west of it only child 1.
     host.touched.clear();
-    host.bodies[3].mins = Vec3::new(-700.0, -16.0, -16.0);
-    host.bodies[3].maxs = Vec3::new(-2.0, 16.0, 16.0);
+    host.bodies[3].bounds =
+        Bounds::new(Vec3::new(-700.0, -16.0, -16.0), Vec3::new(-2.0, 16.0, 16.0));
     link_edict(&mut host, 3, true).unwrap();
     assert_eq!(host.touched, [(2, 3)]);
 }
@@ -1334,8 +1329,7 @@ fn test_entity_position_finds_solid() {
     };
     let standing = Body {
         origin: Vec3::new(300.0, 0.0, 100.0),
-        mins: Vec3::new(-16.0, -16.0, -24.0),
-        maxs: Vec3::new(16.0, 16.0, 32.0),
+        bounds: Bounds::new(Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0)),
         ..body()
     };
     let host = host_with(vec![buried, standing]);
@@ -1578,8 +1572,8 @@ fn a_box_on_a_split_stays_in_the_node() {
         ..body()
     };
     let host = host_with(vec![east_edge, west_edge]);
-    assert_eq!(host.bodies[1].absmin[Axis::X], 0.0);
-    assert_eq!(host.bodies[2].absmax[Axis::X], 0.0);
+    assert_eq!(host.bodies[1].abs.mins()[Axis::X], 0.0);
+    assert_eq!(host.bodies[2].abs.maxs()[Axis::X], 0.0);
     assert_eq!(host.collision.area().link_of(1), Some((0, false)));
     assert_eq!(host.collision.area().link_of(2), Some((0, false)));
 }

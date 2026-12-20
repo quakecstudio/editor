@@ -14,7 +14,7 @@ use qs_bsp::{
     BSP_H2_HULL2_MINS, BSP_H2_HULL3_MINS, BSP_H2_HULL4_MINS, BSP_H2_HULL5_MINS, BSP_HULL1_MINS,
     BspFormat,
 };
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::super::{HULL2, HullSet, Plane};
 use super::{
@@ -336,8 +336,7 @@ fn platform() -> Body {
         pusher: true,
         modelindex: 2.0,
         origin: Vec3::new(0.0, 0.0, 200.0),
-        mins: Vec3::splat(-100.0),
-        maxs: Vec3::splat(100.0),
+        bounds: Bounds::new(Vec3::splat(-100.0), Vec3::splat(100.0)),
         size: Vec3::splat(200.0),
         ..body()
     }
@@ -404,8 +403,10 @@ fn hexen2_walks_area_nodes_back_first() {
         trigger_at(Vec3::new(-600.0, 0.0, 0.0)),
     ];
     let mut wide = body();
-    wide.mins = Vec3::new(-700.0, -16.0, -16.0);
-    wide.maxs = Vec3::new(700.0, 16.0, 16.0);
+    wide.bounds = Bounds::new(
+        Vec3::new(-700.0, -16.0, -16.0),
+        Vec3::new(700.0, 16.0, 16.0),
+    );
     for (format, order) in [
         (BspFormat::Hexen2, [(2, 3), (1, 3)]),
         (BspFormat::Quake, [(1, 3), (2, 3)]),
@@ -436,7 +437,13 @@ fn hexen2_walks_area_nodes_back_first() {
             ..MapSpec::default()
         };
         let host = linked(&spec, vec![east, west]);
-        let trace = boxed(&host, (wide.mins, wide.maxs), still, MoveKind::Normal, None);
+        let trace = boxed(
+            &host,
+            (wide.bounds.mins(), wide.bounds.maxs()),
+            still,
+            MoveKind::Normal,
+            None,
+        );
         assert!(trace.allsolid, "{format:?}");
         assert_eq!(trace.ent, Some(first), "{format:?}");
     }
@@ -472,8 +479,7 @@ fn hexen2_names_a_trigger_in_the_clip_list() {
 #[test]
 fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
     let lopsided = Body {
-        mins: Vec3::new(-10.0, -20.0, -5.0),
-        maxs: Vec3::new(30.0, 5.0, 5.0),
+        bounds: Bounds::new(Vec3::new(-10.0, -20.0, -5.0), Vec3::new(30.0, 5.0, 5.0)),
         origin: Vec3::new(1.0, 2.0, 3.0),
         ..platform()
     };
@@ -486,7 +492,7 @@ fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
             ..lopsided
         });
         link(&mut host, 1);
-        (host.bodies[1].absmin, host.bodies[1].absmax)
+        (host.bodies[1].abs.mins(), host.bodies[1].abs.maxs())
     };
     let turned = (Vec3::new(-30.0, -29.0, -28.0), Vec3::new(32.0, 33.0, 34.0));
     let straight = (Vec3::new(-10.0, -19.0, -3.0), Vec3::new(32.0, 8.0, 9.0));

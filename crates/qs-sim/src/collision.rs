@@ -140,14 +140,10 @@ pub struct Body {
     pub modelindex: f32,
     /// `origin`.
     pub origin: Vec3,
-    /// `mins`.
-    pub mins: Vec3,
-    /// `maxs`.
-    pub maxs: Vec3,
-    /// `absmin`.
-    pub absmin: Vec3,
-    /// `absmax`.
-    pub absmax: Vec3,
+    /// `mins` and `maxs`: its box about its origin.
+    pub bounds: Bounds,
+    /// `absmin` and `absmax`: its box in the world.
+    pub abs: Bounds,
     /// `size`.
     pub size: Vec3,
     /// `(int)flags`.

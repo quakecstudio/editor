@@ -479,6 +479,9 @@ pub fn hull_for_entity<'a>(
         }
         return Ok((EntityHull::Brush(hull), offset + ent.origin));
     }
-    let hull = BoxHull::new(Bounds::new(ent.mins - maxs, ent.maxs - mins));
+    let hull = BoxHull::new(Bounds::new(
+        ent.bounds.mins() - maxs,
+        ent.bounds.maxs() - mins,
+    ));
     Ok((EntityHull::Box(hull), ent.origin))
 }

@@ -388,10 +388,11 @@ pub fn link_edict<H: Host + ?Sized>(
     };
     let (mut absmin, mut absmax) = if turned {
         let reach = body
-            .mins
+            .bounds
+            .mins()
             .get()
             .into_iter()
-            .zip(body.maxs.get())
+            .zip(body.bounds.maxs().get())
             .flat_map(|(min, max)| [min.abs(), max.abs()])
             .fold(0.0_f32, |reach, v| if v > reach { v } else { reach });
         (
@@ -399,7 +400,10 @@ pub fn link_edict<H: Host + ?Sized>(
             body.origin.map(|o| o + reach),
         )
     } else {
-        (body.origin + body.mins, body.origin + body.maxs)
+        (
+            body.origin + body.bounds.mins(),
+            body.origin + body.bounds.maxs(),
+        )
     };
     if body.flags & FL_ITEM != 0 {
         absmin = Vec3::new(absmin.x() - ITEM_REACH, absmin.y() - ITEM_REACH, absmin.z());
@@ -472,7 +476,7 @@ fn touch_links<H: Host + ?Sized>(
             && let (Some(trigger), Some(body)) = (host.body(touch), host.body(ent))
             && trigger.touch != 0
             && trigger.solid == Solid::Trigger
-            && overlaps((body.absmin, body.absmax), (trigger.absmin, trigger.absmax))
+            && overlaps(body.abs, trigger.abs)
         {
             host.touch(touch, ent)?;
         }
@@ -494,7 +498,10 @@ fn touch_links<H: Host + ?Sized>(
     let Some(body) = host.body(ent) else {
         return Ok(());
     };
-    let (to_front, to_back) = (axis.of(body.absmax) > dist, axis.of(body.absmin) < dist);
+    let (to_front, to_back) = (
+        axis.of(body.abs.maxs()) > dist,
+        axis.of(body.abs.mins()) < dist,
+    );
     if hexen2 {
         if to_back {
             touch_links(host, ent, back)?;
@@ -514,9 +521,9 @@ fn touch_links<H: Host + ?Sized>(
 }
 
 /// Whether two boxes overlap: neither's minimum is above the other's maximum on any axis.
-fn overlaps((amin, amax): (Vec3, Vec3), (bmin, bmax): (Vec3, Vec3)) -> bool {
+fn overlaps(a: Bounds, b: Bounds) -> bool {
     let above = |a: Vec3, b: Vec3| a.get().into_iter().zip(b.get()).any(|(a, b)| a > b);
-    !(above(amin, bmax) || above(bmin, amax))
+    !(above(a.mins(), b.maxs()) || above(b.mins(), a.maxs()))
 }
 
 /// The kind of move `SV_Move` makes (WORLD-7).
@@ -671,7 +678,7 @@ impl MoveClip {
             if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
                 continue;
             }
-            if !overlaps((self.boxmins, self.boxmaxs), (touch.absmin, touch.absmax)) {
+            if !overlaps(Bounds::new(self.boxmins, self.boxmaxs), touch.abs) {
                 continue;
             }
             if let Some((_, p)) = &pass
@@ -755,7 +762,12 @@ pub fn test_entity_position<H: Host + ?Sized>(
     };
     let trace = sv_move(
         host,
-        (body.origin, body.mins, body.maxs, body.origin),
+        (
+            body.origin,
+            body.bounds.mins(),
+            body.bounds.maxs(),
+            body.origin,
+        ),
         MoveKind::Normal,
         Some(ent),
     )?;
