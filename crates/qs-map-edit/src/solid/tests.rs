@@ -6,7 +6,7 @@
 )]
 
 use qs_map::MapFile;
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 
 use super::{BoxSize, Solids};
 use crate::Placement;
@@ -32,7 +32,10 @@ fn solids(world: &str, rest: &str) -> Solids {
 }
 
 /// The ogre's box in id1's `/*QUAKED*/` comment.
-const OGRE: BoxSize = BoxSize::new([-32.0, -32.0, -24.0], [32.0, 32.0, 64.0]);
+const OGRE: BoxSize = BoxSize::new(
+    DVec3::new(-32.0, -32.0, -24.0),
+    DVec3::new(32.0, 32.0, 64.0),
+);
 
 // spec START-4.3: a class whose spawn function raises its origin, as id's
 // info_teleport_destination does by 27 units, has its box tested where the game moves it: on
@@ -43,29 +46,40 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let box_of = [Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)];
     let raised = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, 27.0)), Placement::Live);
     assert_eq!(
-        raised.at([0.0, 0.0, 0.0]),
-        [[-8.0, -8.0, 19.0], [8.0, 8.0, 35.0]]
+        raised.at(DVec3::new(0.0, 0.0, 0.0)),
+        DBounds::new(DVec3::new(-8.0, -8.0, 19.0), DVec3::new(8.0, 8.0, 35.0))
     );
     assert!(
         floor
-            .in_solid("info_teleport_destination", raised, [0.0, 0.0, 0.0])
+            .in_solid(
+                "info_teleport_destination",
+                raised,
+                DVec3::new(0.0, 0.0, 0.0)
+            )
             .is_none()
     );
     // A move along every axis moves both corners by it.
     assert_eq!(
         BoxSize::of_class(box_of, Some(Vec3::new(2.0, -3.0, 0.0)), Placement::Live)
-            .at([0.0, 0.0, 0.0]),
-        [[-6.0, -11.0, -8.0], [10.0, 5.0, 8.0]]
+            .at(DVec3::new(0.0, 0.0, 0.0)),
+        DBounds::new(DVec3::new(-6.0, -11.0, -8.0), DVec3::new(10.0, 5.0, 8.0))
     );
     let unmoved = BoxSize::of_class(box_of, None, Placement::Live);
     let found = floor
-        .in_solid("info_teleport_destination", unmoved, [0.0, 0.0, 0.0])
+        .in_solid(
+            "info_teleport_destination",
+            unmoved,
+            DVec3::new(0.0, 0.0, 0.0),
+        )
         .unwrap();
-    assert_eq!(found.free, Some([0.0, 0.0, 8.0]));
+    assert_eq!(found.free, Some(DVec3::new(0.0, 0.0, 8.0)));
     let lowered = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, -27.0)), Placement::Live);
     assert_eq!(
-        floor.in_solid("x", lowered, [0.0, 0.0, 30.0]).unwrap().free,
-        Some([0.0, 0.0, 35.0])
+        floor
+            .in_solid("x", lowered, DVec3::new(0.0, 0.0, 30.0))
+            .unwrap()
+            .free,
+        Some(DVec3::new(0.0, 0.0, 35.0))
     );
 }
 
@@ -75,18 +89,18 @@ fn a_box_is_tested_where_the_spawn_function_moves_it() {
 fn a_box_in_a_brush_is_in_solid_and_one_touching_is_not() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
     assert_eq!(
-        OGRE.at([0.0, 0.0, 24.0]),
-        [[-32.0, -32.0, 0.0], [32.0, 32.0, 88.0]]
+        OGRE.at(DVec3::new(0.0, 0.0, 24.0)),
+        DBounds::new(DVec3::new(-32.0, -32.0, 0.0), DVec3::new(32.0, 32.0, 88.0))
     );
-    assert!(!floor.hold(OGRE.at([0.0, 0.0, 24.0])));
-    assert!(floor.hold(OGRE.at([0.0, 0.0, 23.0])));
+    assert!(!floor.hold(OGRE.at(DVec3::new(0.0, 0.0, 24.0))));
+    assert!(floor.hold(OGRE.at(DVec3::new(0.0, 0.0, 23.0))));
     assert!(
         floor
-            .in_solid("monster_ogre", OGRE, [0.0, 0.0, 24.0])
+            .in_solid("monster_ogre", OGRE, DVec3::new(0.0, 0.0, 24.0))
             .is_none()
     );
     let found = floor
-        .in_solid("monster_ogre", OGRE, [0.0, 0.0, 0.0])
+        .in_solid("monster_ogre", OGRE, DVec3::new(0.0, 0.0, 0.0))
         .unwrap();
     assert!(
         found
@@ -104,7 +118,7 @@ fn a_box_in_a_brush_is_in_solid_and_one_touching_is_not() {
 // solid; a func_ brush entity's brushes are
 #[test]
 fn only_solid_brushes_hold_a_box() {
-    let at = OGRE.at([0.0, 0.0, 0.0]);
+    let at = OGRE.at(DVec3::new(0.0, 0.0, 0.0));
     let slab = |texture| cuboid([-128, -128, -16], [128, 128, 0], texture);
     assert!(!solids(&slab("*water"), "").hold(at));
     let illusion = format!(
@@ -124,27 +138,27 @@ fn only_solid_brushes_hold_a_box() {
 fn the_way_out_is_up_then_down_then_aside() {
     let floor = cuboid([-128, -128, -16], [128, 128, 0], "wall");
     assert_eq!(
-        solids(&floor, "").free_near(OGRE, [0.0, 0.0, 10.0]),
-        Some([0.0, 0.0, 24.0])
+        solids(&floor, "").free_near(OGRE, DVec3::new(0.0, 0.0, 10.0)),
+        Some(DVec3::new(0.0, 0.0, 24.0))
     );
     // A slab just above, too thick to climb over within reach: the nearest place is below it.
     let slab = cuboid([-128, -128, 0], [128, 128, 200], "wall");
     assert_eq!(
-        solids(&slab, "").free_near(OGRE, [0.0, 0.0, 0.0]),
-        Some([0.0, 0.0, -64.0])
+        solids(&slab, "").free_near(OGRE, DVec3::new(0.0, 0.0, 0.0)),
+        Some(DVec3::new(0.0, 0.0, -64.0))
     );
     // A pillar too tall to climb out of: east of it is free.
     let pillar = cuboid([-24, -24, -512], [24, 24, 512], "wall");
     assert_eq!(
-        solids(&pillar, "").free_near(OGRE, [0.0, 0.0, 0.0]),
-        Some([64.0, 0.0, 0.0])
+        solids(&pillar, "").free_near(OGRE, DVec3::new(0.0, 0.0, 0.0)),
+        Some(DVec3::new(64.0, 0.0, 0.0))
     );
     // A block bigger than the reach: none is free.
     let block = cuboid([-512, -512, -512], [512, 512, 512], "wall");
     let solid = solids(&block, "");
-    assert_eq!(solid.free_near(OGRE, [0.0, 0.0, 0.0]), None);
+    assert_eq!(solid.free_near(OGRE, DVec3::new(0.0, 0.0, 0.0)), None);
     let found = solid
-        .in_solid("monster_ogre", OGRE, [0.0, 0.0, 0.0])
+        .in_solid("monster_ogre", OGRE, DVec3::new(0.0, 0.0, 0.0))
         .unwrap();
     assert_eq!(found.free, None);
     assert!(
@@ -164,17 +178,29 @@ fn a_static_entity_is_in_solid_by_its_origin() {
     let slab = solids(&cuboid([-128, -128, 112], [128, 128, 128], "wall"), "");
     let torch = BoxSize::of_class(TORCH_BOX, None, Placement::Static);
     assert!(
-        slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 96.0])
-            .is_none()
+        slab.in_solid(
+            "light_torch_small_walltorch",
+            torch,
+            DVec3::new(0.0, 0.0, 96.0)
+        )
+        .is_none()
     );
     assert!(
-        slab.in_solid("light_torch_small_walltorch", torch, [0.0, 0.0, 120.0])
-            .is_some()
+        slab.in_solid(
+            "light_torch_small_walltorch",
+            torch,
+            DVec3::new(0.0, 0.0, 120.0)
+        )
+        .is_some()
     );
     let live = BoxSize::of_class(TORCH_BOX, None, Placement::Live);
     assert!(
-        slab.in_solid("light_torch_small_walltorch", live, [0.0, 0.0, 96.0])
-            .is_some()
+        slab.in_solid(
+            "light_torch_small_walltorch",
+            live,
+            DVec3::new(0.0, 0.0, 96.0)
+        )
+        .is_some()
     );
 }
 

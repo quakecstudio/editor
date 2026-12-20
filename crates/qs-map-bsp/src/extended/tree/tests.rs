@@ -9,6 +9,7 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::{Axis, DBounds, DVec3};
 
 use super::{
     BspInput, Builder, Cut, Cutter, NodeId, NodeKind, PlaneSides, Tree, TreeSplit, Workers,
@@ -17,7 +18,7 @@ use crate::Hull;
 use crate::extended::brush::{HullBrushes, Loader, SideMarks, VisibleFaces};
 use crate::extended::game::{Contents, Game};
 use crate::extended::map::{EntityNum, LoadedMap, Texinfos, load};
-use crate::extended::vec::{Bounds, BspPlane, Facing, Plane, PlaneNum, Planes, normalize};
+use crate::extended::vec::{BspPlane, Facing, Plane, PlaneNum, Planes};
 use crate::fixtures::{BrushSpec, MapSpec, map_text};
 
 /// A world's brushes for `hull`, sorted, with what they were loaded from.
@@ -48,18 +49,17 @@ pub(crate) fn cube(mins: [i32; 3], maxs: [i32; 3]) -> BrushSpec {
     BrushSpec::cube(mins, maxs, "wall")
 }
 
-fn bounds(mins: [f64; 3], maxs: [f64; 3]) -> Bounds {
-    Bounds { mins, maxs }
+fn bounds(mins: DVec3, maxs: DVec3) -> DBounds {
+    DBounds::new(mins, maxs)
 }
 
-fn axial(planes: &mut Planes, axis: usize, dist: f64) -> PlaneNum {
-    let mut normal = [0.0; 3];
-    normal[axis] = 1.0;
+fn axial(planes: &mut Planes, axis: Axis, dist: f64) -> PlaneNum {
+    let normal = DVec3::along(axis, 1.0);
     planes.add_or_find(Plane { normal, dist })
 }
 
 /// The leaf `point` falls in.
-fn leaf_at(tree: &Tree, map: &LoadedMap, point: [f64; 3]) -> NodeId {
+fn leaf_at(tree: &Tree, map: &LoadedMap, point: DVec3) -> NodeId {
     let mut id = Tree::HEAD;
     loop {
         match &tree.node(id).unwrap().kind {
@@ -78,7 +78,7 @@ fn leaf_at(tree: &Tree, map: &LoadedMap, point: [f64; 3]) -> NodeId {
     }
 }
 
-fn contents_at(tree: &Tree, map: &LoadedMap, point: [f64; 3]) -> Contents {
+fn contents_at(tree: &Tree, map: &LoadedMap, point: DVec3) -> Contents {
     match &tree.node(leaf_at(tree, map, point)).unwrap().kind {
         NodeKind::Leaf(leaf) => leaf.contents,
         NodeKind::Split { .. } => panic!("a leaf"),
@@ -92,24 +92,28 @@ fn contents_at(tree: &Tree, map: &LoadedMap, point: [f64; 3]) -> Contents {
 fn brushes_are_cut_by_planes() {
     let (mut map, loaded, _) = world_brushes(vec![cube([0, 0, 0], [32, 32, 32])], Hull::Draw);
     let extent = map.world_extent;
-    let half = axial(&mut map.planes, 0, 16.0);
-    let near = axial(&mut map.planes, 0, 31.95);
-    let box_brush = Cutter::from_bounds(&mut map.planes, bounds([0.0; 3], [8.0, 4.0, 2.0]), extent);
+    let half = axial(&mut map.planes, Axis::X, 16.0);
+    let near = axial(&mut map.planes, Axis::X, 31.95);
+    let box_brush = Cutter::from_bounds(
+        &mut map.planes,
+        bounds(DVec3::splat(0.0), DVec3::new(8.0, 4.0, 2.0)),
+        extent,
+    );
     let cutter = Cutter {
         planes: &map.planes,
         extent,
     };
     assert!((cutter.volume(&box_brush) - 64.0).abs() < 1e-9);
     assert_eq!(box_brush.sides[0].texinfo, Texinfos::SKIP);
-    assert_eq!(box_brush.bounds.maxs, [8.0, 4.0, 2.0]);
+    assert_eq!(box_brush.bounds.maxs(), DVec3::new(8.0, 4.0, 2.0));
     let brush = loaded.brushes[0].clone();
     assert!((cutter.volume(&brush) - 32768.0).abs() < 1e-6);
     let [front, back] = cutter.split(brush.clone(), half);
     let (front, back) = (front.unwrap(), back.unwrap());
     assert_eq!((front.sides.len(), back.sides.len()), (6, 6));
     assert!((cutter.volume(&front) - 16384.0).abs() < 1e-6);
-    assert_eq!(front.bounds.mins[0], 16.0);
-    assert_eq!(back.bounds.maxs[0], 16.0);
+    assert_eq!(front.bounds.mins().x(), 16.0);
+    assert_eq!(back.bounds.maxs().x(), 16.0);
     let mid = front.sides.last().unwrap();
     assert_eq!(mid.planenum, half.opposite());
     assert!(mid.marks.has(SideMarks::ON_NODE) && mid.source.is_none());
@@ -127,40 +131,40 @@ fn brushes_are_cut_by_planes() {
 // with a side on the plane is behind it and facing
 #[test]
 fn boxes_and_brushes_against_planes() {
-    let b = bounds([0.0; 3], [32.0; 3]);
+    let b = bounds(DVec3::splat(0.0), DVec3::splat(32.0));
     let x = |dist| {
         BspPlane::new(
             Plane {
-                normal: [1.0, 0.0, 0.0],
+                normal: DVec3::new(1.0, 0.0, 0.0),
                 dist,
             },
             Facing::AsGiven,
         )
         .0
     };
-    assert_eq!(b.plane_sides(&x(16.0)), PlaneSides::BOTH);
-    assert_eq!(b.plane_sides(&x(32.0)), PlaneSides::BACK);
-    assert_eq!(b.plane_sides(&x(31.9995)), PlaneSides::BACK);
-    assert_eq!(b.plane_sides(&x(31.99)), PlaneSides::BOTH);
-    assert_eq!(b.plane_sides(&x(0.0)), PlaneSides::FRONT);
+    assert_eq!(x(16.0).sides_of(b), PlaneSides::BOTH);
+    assert_eq!(x(32.0).sides_of(b), PlaneSides::BACK);
+    assert_eq!(x(31.9995).sides_of(b), PlaneSides::BACK);
+    assert_eq!(x(31.99).sides_of(b), PlaneSides::BOTH);
+    assert_eq!(x(0.0).sides_of(b), PlaneSides::FRONT);
     let diagonal = |dist| {
         BspPlane::new(
             Plane {
-                normal: normalize([1.0, 1.0, 0.0]),
+                normal: DVec3::new(1.0, 1.0, 0.0).normalize().0,
                 dist,
             },
             Facing::AsGiven,
         )
         .0
     };
-    assert_eq!(b.plane_sides(&diagonal(20.0)), PlaneSides::BOTH);
-    assert_eq!(b.plane_sides(&diagonal(100.0)), PlaneSides::BACK);
-    assert_eq!(b.plane_sides(&diagonal(-1.0)), PlaneSides::FRONT);
+    assert_eq!(diagonal(20.0).sides_of(b), PlaneSides::BOTH);
+    assert_eq!(diagonal(100.0).sides_of(b), PlaneSides::BACK);
+    assert_eq!(diagonal(-1.0).sides_of(b), PlaneSides::FRONT);
 
     let (mut map, loaded, visible) = world_brushes(vec![cube([0, 0, 0], [32, 32, 32])], Hull::Draw);
-    let top = axial(&mut map.planes, 2, 32.0);
-    let middle = axial(&mut map.planes, 2, 16.0);
-    let shaved = axial(&mut map.planes, 2, 31.5);
+    let top = axial(&mut map.planes, Axis::Z, 32.0);
+    let middle = axial(&mut map.planes, Axis::Z, 16.0);
+    let shaved = axial(&mut map.planes, Axis::Z, 31.5);
     let builder = Builder {
         cutter: Cutter {
             planes: &map.planes,
@@ -185,20 +189,22 @@ fn boxes_and_brushes_against_planes() {
 // where it crosses the box; the even split scores best
 #[test]
 fn planes_divide_boxes() {
-    let b = bounds([0.0; 3], [32.0; 3]);
+    let b = bounds(DVec3::splat(0.0), DVec3::splat(32.0));
     let plane = |normal, dist| BspPlane::new(Plane { normal, dist }, Facing::AsGiven).0;
-    let [front, back] = b.divide(&plane([0.0, 1.0, 0.0], 8.0));
-    assert_eq!((front.mins[1], back.maxs[1]), (8.0, 8.0));
-    assert!(b.split_metric(&plane([0.0, 1.0, 0.0], 16.0)) < 1e-9);
-    assert!((b.split_metric(&plane([0.0, 1.0, 0.0], 8.0)) - 32.0 * 32.0 * 16.0).abs() < 1e-9);
-    let n = normalize([1.0, 1.0, 0.0]);
-    let [front, back] = b.divide(&plane(n, n[0] * 48.0));
-    assert!((front.mins[0] - 16.0).abs() < 1e-9 && (front.mins[1] - 16.0).abs() < 1e-9);
-    assert_eq!((back.maxs[0], back.maxs[1]), (32.0, 32.0));
-    assert_eq!(front.maxs, b.maxs);
-    let [front, back] = b.divide(&plane(normalize([-1.0, -1.0, 0.0]), -n[0] * 48.0));
-    assert!((back.mins[0] - 16.0).abs() < 1e-9);
-    assert_eq!(front.maxs[0], 32.0);
+    let [front, back] = plane(DVec3::new(0.0, 1.0, 0.0), 8.0).divide(b);
+    assert_eq!((front.mins().y(), back.maxs().y()), (8.0, 8.0));
+    assert!(plane(DVec3::new(0.0, 1.0, 0.0), 16.0).split_metric(b) < 1e-9);
+    assert!(
+        (plane(DVec3::new(0.0, 1.0, 0.0), 8.0).split_metric(b) - 32.0 * 32.0 * 16.0).abs() < 1e-9
+    );
+    let n = DVec3::new(1.0, 1.0, 0.0).normalize().0;
+    let [front, back] = plane(n, n.x() * 48.0).divide(b);
+    assert!((front.mins().x() - 16.0).abs() < 1e-9 && (front.mins().y() - 16.0).abs() < 1e-9);
+    assert_eq!((back.maxs().x(), back.maxs().y()), (32.0, 32.0));
+    assert_eq!(front.maxs(), b.maxs());
+    let [front, back] = plane(DVec3::new(-1.0, -1.0, 0.0).normalize().0, -n.x() * 48.0).divide(b);
+    assert!((back.mins().x() - 16.0).abs() < 1e-9);
+    assert_eq!(front.maxs().x(), 32.0);
 }
 
 // spec QBSP-15.28: the precise choice takes the plane that splits fewest sides, axial first; the
@@ -224,13 +230,13 @@ fn trees_of_brushes() {
         }
         .brush_bsp(loaded.bounds, &loaded.brushes, split);
         let head = tree.node(Tree::HEAD).unwrap();
-        assert_eq!(head.bounds.mins, [-24.0; 3]);
-        assert_eq!(head.bounds.maxs, [120.0, 56.0, 56.0]);
+        assert_eq!(head.bounds.mins(), DVec3::splat(-24.0));
+        assert_eq!(head.bounds.maxs(), DVec3::new(120.0, 56.0, 56.0));
         assert!(head.volume.is_none());
-        assert!(contents_at(&tree, &map, [16.0, 16.0, 16.0]).is_solid());
-        assert!(contents_at(&tree, &map, [80.0, 16.0, 16.0]).is_liquid());
-        assert!(contents_at(&tree, &map, [48.0, 16.0, 16.0]).is_empty());
-        assert!(contents_at(&tree, &map, [16.0, 16.0, 40.0]).is_empty());
+        assert!(contents_at(&tree, &map, DVec3::new(16.0, 16.0, 16.0)).is_solid());
+        assert!(contents_at(&tree, &map, DVec3::new(80.0, 16.0, 16.0)).is_liquid());
+        assert!(contents_at(&tree, &map, DVec3::new(48.0, 16.0, 16.0)).is_empty());
+        assert!(contents_at(&tree, &map, DVec3::new(16.0, 16.0, 40.0)).is_empty());
         let mut planes = Vec::new();
         for node in &tree.nodes {
             if let NodeKind::Split { planenum, .. } = node.kind {
@@ -274,11 +280,11 @@ fn children_bounds_follow_the_plane() {
         panic!("a split head");
     };
     let plane = map.planes.get(planenum).unwrap().plane();
-    let axis = plane.normal.iter().position(|n| *n == 1.0).unwrap();
+    let axis = plane.normal.get().iter().position(|n| *n == 1.0).unwrap();
     let front = tree.node(children[0]).unwrap();
     let back = tree.node(children[1]).unwrap();
-    assert_eq!(front.bounds.mins[axis], plane.dist);
-    assert_eq!(back.bounds.maxs[axis], plane.dist);
+    assert_eq!(front.bounds.mins().get()[axis], plane.dist);
+    assert_eq!(back.bounds.maxs().get()[axis], plane.dist);
     assert_eq!(front.parent, Some(Tree::HEAD));
     let leaves = tree
         .nodes
@@ -323,7 +329,7 @@ fn the_pool_gives_what_one_thread_gives() {
 fn a_plane_that_cuts_a_brush_in_two_is_found_without_the_parts() {
     let (mut map, loaded, _) = grid_brushes(3);
     let mut planes = Vec::new();
-    for axis in 0..3 {
+    for axis in Axis::ALL {
         for dist in [
             -8.0, 0.0, 0.05, 0.5, 1.0, 8.0, 15.5, 16.0, 17.0, 48.0, 56.0, 64.5, 200.0,
         ] {
@@ -331,11 +337,11 @@ fn a_plane_that_cuts_a_brush_in_two_is_found_without_the_parts() {
         }
     }
     for (normal, dist) in [
-        ([1.0, 1.0, 0.0], 12.0),
-        ([1.0, 0.0, 1.0], 40.0),
-        ([1.0, 1.0, 1.0], 70.0),
+        (DVec3::new(1.0, 1.0, 0.0), 12.0),
+        (DVec3::new(1.0, 0.0, 1.0), 40.0),
+        (DVec3::new(1.0, 1.0, 1.0), 70.0),
     ] {
-        let normal = normalize(normal);
+        let normal = normal.normalize().0;
         planes.push(map.planes.add_or_find(Plane { normal, dist }));
     }
     let cutter = Cutter {

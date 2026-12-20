@@ -11,6 +11,7 @@ use qs_map_edit::uv::{FaceIndex, FaceRef};
 use qs_map_edit::{
     BrushIndex, EntityIndex, MapFound, MapIssue, MapRevision, MapSearchParams, QuickFix,
 };
+use qs_units::DVec3;
 
 use super::IssueBrowser;
 use crate::map_editor::MapAction;
@@ -192,7 +193,7 @@ fn a_trap_frames_its_place() {
         entity: None,
         brush: None,
         fix: None,
-        point: Some([8.0, 16.0, 24.0]),
+        point: Some(DVec3::new(8.0, 16.0, 24.0)),
     };
     let mut browser = IssueBrowser::default();
     browser.set_issues(vec![trap.clone()], MapRevision::default());
@@ -210,6 +211,6 @@ fn a_trap_frames_its_place() {
     harness.run();
     let (browser, actions) = harness.state_mut();
     assert_eq!(actions, &Vec::<MapAction>::new());
-    assert_eq!(browser.take_look(), Some([8.0, 16.0, 24.0]));
+    assert_eq!(browser.take_look(), Some(DVec3::new(8.0, 16.0, 24.0)));
     assert_eq!(browser.take_look(), None);
 }

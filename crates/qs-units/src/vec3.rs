@@ -50,10 +50,18 @@ impl Axis {
 ///
 /// Each method computes as the C it stands for does, in the same order and the same precision,
 /// so a result agrees bit for bit with id's. It is written to JSON as the bare array.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 #[schemars(inline)]
 pub struct Vec3([f32; 3]);
+
+/// A vector prints as its bare array, `[1.0, 2.0, 3.0]`, so a message that names a point reads
+/// the same as before the point had a type.
+impl core::fmt::Debug for Vec3 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 impl Vec3 {
     /// `vec3_origin`: every component 0.

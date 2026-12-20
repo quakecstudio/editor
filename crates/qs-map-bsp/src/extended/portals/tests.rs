@@ -14,6 +14,7 @@ use crate::extended::tree::tests::{cube, grid_brushes, world_brushes};
 use crate::extended::tree::{BspInput, NodeId, Tree, TreeSplit, Workers};
 use crate::extended::vec::Plane;
 use crate::extended::winding::Winding;
+use qs_units::DVec3;
 
 fn cube_tree() -> (LoadedMap, Tree, HullBrushes, VisibleFaces) {
     let (mut map, loaded, visible) = world_brushes(vec![cube([0, 0, 0], [32, 32, 32])], Hull::Draw);
@@ -94,12 +95,12 @@ fn leaves_are_bounded_by_their_portals() {
     let (_, tree, _, _) = cube_tree();
     let solid = tree.node(solid_leaf(&tree)).unwrap();
     assert_eq!(
-        (solid.bounds.mins, solid.bounds.maxs),
-        ([0.0; 3], [32.0; 3])
+        (solid.bounds.mins(), solid.bounds.maxs()),
+        (DVec3::splat(0.0), DVec3::splat(32.0))
     );
     let head = tree.node(Tree::HEAD).unwrap();
-    assert_eq!(head.bounds.mins, [-24.0; 3]);
-    assert_eq!(head.bounds.maxs, [56.0; 3]);
+    assert_eq!(head.bounds.mins(), DVec3::splat(-24.0));
+    assert_eq!(head.bounds.maxs(), DVec3::splat(56.0));
 }
 
 // spec QBSP-15.34: a portal across a change of contents shows the brush side on it, which marks
@@ -150,9 +151,13 @@ fn vis_portals_and_distances() {
     }
     .make_portals(&mut tree, PortalType::Vis);
     assert_eq!(tree.portals.len(), count, "no detail here");
-    let w = Winding::new(vec![[0.0, 0.0, 1.0], [1.0, 0.0, -2.0], [0.0, 1.0, 0.5]]);
+    let w = Winding::new(vec![
+        DVec3::new(0.0, 0.0, 1.0),
+        DVec3::new(1.0, 0.0, -2.0),
+        DVec3::new(0.0, 1.0, 0.5),
+    ]);
     let floor = Plane {
-        normal: [0.0, 0.0, 1.0],
+        normal: DVec3::new(0.0, 0.0, 1.0),
         dist: 0.0,
     };
     assert_eq!(w.max_dist_off_plane(floor), 2.0);

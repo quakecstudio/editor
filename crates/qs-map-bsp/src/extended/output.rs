@@ -11,6 +11,7 @@
 //! QBSP-15.46): planes and texinfo as they are first used, vertices welded, edges shared once,
 //! faces, nodes and leaves in order, and each clipping hull's clip nodes.
 
+use qs_units::DVec3;
 use std::collections::HashMap;
 
 use qs_bsp::write::{
@@ -23,7 +24,7 @@ use super::game::{Contents, Game};
 use super::map::{SIDESPACE, SurfFlags, TexinfoNum, Texinfos};
 use super::tjunc::Originals;
 use super::tree::{NodeId, Tree};
-use super::vec::{AXES, PlaneNum, PlaneType, Planes, Vec3};
+use super::vec::{PlaneNum, PlaneType, Planes};
 use crate::CompileError;
 use crate::light_flags::{LeafKind, SurfaceFlags};
 
@@ -85,7 +86,7 @@ pub(crate) struct Writer {
     /// (QBSP-15.55).
     pub(crate) leaves: Vec<LeafKind>,
     vertex_cells: HashMap<[i64; 3], Vec<u32>>,
-    vertex_points: Vec<Vec3>,
+    vertex_points: Vec<DVec3>,
     /// The game whose contents the leaves and clip nodes are written in.
     game: Game,
 }
@@ -103,8 +104,8 @@ impl Writer {
             // `emplace_back` value-initialises the leaf: `visofs` is 0, not the -1 of a leaf
             // `ExportLeaf` writes.
             visofs: 0,
-            mins: [0.0; AXES],
-            maxs: [0.0; AXES],
+            mins: qs_units::Vec3::ZERO.get(),
+            maxs: qs_units::Vec3::ZERO.get(),
             firstmarksurface: 0,
             nummarksurfaces: 0,
             ambient_level: [0; BSP_NUM_AMBIENTS],
@@ -138,7 +139,7 @@ impl Writer {
             reason = "spec QBSP-15.43: `dplane_t` stores `float`s"
         )]
         let disk = DiskPlane {
-            normal: p.normal.map(|c| c as f32),
+            normal: p.normal.get().map(|c| c as f32),
             dist: p.dist as f32,
             plane_type: match plane.kind() {
                 PlaneType::X => PLANE_X,
@@ -185,13 +186,13 @@ impl Writer {
         clippy::cast_possible_truncation,
         reason = "a coordinate within the world's extent, in half-epsilon cells, fits an i64"
     )]
-    fn cell(p: Vec3) -> [i64; 3] {
-        p.map(|c| (c / POINT_EQUAL_EPSILON).floor() as i64)
+    fn cell(p: DVec3) -> [i64; 3] {
+        p.get().map(|c| (c / POINT_EQUAL_EPSILON).floor() as i64)
     }
 
     /// The number of a vertex at `p`, `EmitVertex` (QBSP-15.44): the first written within half
     /// `POINT_EQUAL_EPSILON` of it on every axis, else `p` written.
-    fn vertex(&mut self, p: Vec3) -> Result<u32, CompileError> {
+    fn vertex(&mut self, p: DVec3) -> Result<u32, CompileError> {
         let [cx, cy, cz] = Self::cell(p);
         let mut best: Option<u32> = None;
         for x in [cx.saturating_sub(1), cx, cx.saturating_add(1)] {
@@ -202,8 +203,9 @@ impl Writer {
                             .ok()
                             .and_then(|i| self.vertex_points.get(i));
                         let inside = near.is_some_and(|q| {
-                            q.iter()
-                                .zip(p)
+                            q.get()
+                                .iter()
+                                .zip(p.get())
                                 .all(|(a, b)| (a - b).abs() <= HALF_POINT_EPSILON)
                         });
                         if inside && best.is_none_or(|b| v < b) {
@@ -221,7 +223,7 @@ impl Writer {
             clippy::cast_possible_truncation,
             reason = "spec QBSP-15.44: the BSP's vertices are `float`s"
         )]
-        self.file.vertexes.push(p.map(|c| c as f32));
+        self.file.vertexes.push(p.get().map(|c| c as f32));
         self.vertex_points.push(p);
         self.vertex_cells.entry(Self::cell(p)).or_default().push(v);
         Ok(v)
@@ -415,8 +417,8 @@ impl Writer {
         self.file.leafs.push(DiskLeaf {
             contents,
             visofs: -1,
-            mins: node.bounds.mins.map(|c| c.floor() as f32),
-            maxs: node.bounds.maxs.map(|c| c.ceil() as f32),
+            mins: node.bounds.mins().get().map(|c| c.floor() as f32),
+            maxs: node.bounds.maxs().get().map(|c| c.ceil() as f32),
             firstmarksurface,
             nummarksurfaces,
             ambient_level: [0; BSP_NUM_AMBIENTS],
@@ -458,11 +460,13 @@ impl Writer {
             {
                 model.mins = head
                     .bounds
-                    .mins
+                    .mins()
+                    .get()
                     .map(|c| (c + SIDESPACE + MODEL_SHRINK) as f32);
                 model.maxs = head
                     .bounds
-                    .maxs
+                    .maxs()
+                    .get()
                     .map(|c| (c - SIDESPACE - MODEL_SHRINK) as f32);
             }
         }
@@ -491,8 +495,8 @@ impl Writer {
         self.file.nodes.push(DiskNode {
             planenum,
             children: [0, 0],
-            mins: node.bounds.mins.map(|c| c.floor() as f32),
-            maxs: node.bounds.maxs.map(|c| c.ceil() as f32),
+            mins: node.bounds.mins().get().map(|c| c.floor() as f32),
+            maxs: node.bounds.maxs().get().map(|c| c.ceil() as f32),
             firstface,
             numfaces,
         });
@@ -520,7 +524,7 @@ impl Writer {
     /// The file finished, `FinishBSPFile`: a vertex 0 when none was written.
     pub(crate) fn finish(&mut self) {
         if self.file.vertexes.is_empty() {
-            self.file.vertexes.push([0.0; AXES]);
+            self.file.vertexes.push(qs_units::Vec3::ZERO.get());
         }
     }
 }

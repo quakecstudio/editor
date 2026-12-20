@@ -122,7 +122,7 @@ fn a_curve_is_on_the_command_s_grid() {
         .iter()
         .flat_map(qs_map::Brush::vertices)
     {
-        for c in v {
+        for c in v.get() {
             assert!((c / 8.0 - (c / 8.0).round()).abs() < 1e-9, "{v:?}");
         }
     }

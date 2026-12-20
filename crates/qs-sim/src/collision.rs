@@ -19,7 +19,7 @@ mod trace;
 
 use qc_vm::RunError;
 use qs_bsp::{BSP_HEADNODE_SLOTS, Bsp, Submodel};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 pub use area::{
     AREA_DEPTH, Area, FL_ITEM, FL_MONSTER, LeafTree, MAX_ENT_LEAFS, MoveKind, box_on_plane_side,
@@ -174,8 +174,8 @@ pub trait Host {
     fn body(&self, n: usize) -> Option<Body>;
     /// Entity `n`'s classname, which Hexen II's errors name (H2-11.4).
     fn classname(&self, n: usize) -> String;
-    /// Sets entity `n`'s `absmin` and `absmax` (WORLD-6.2).
-    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3);
+    /// Sets entity `n`'s `absmin` and `absmax` to the corners of `abs` (WORLD-6.2).
+    fn set_abs(&mut self, n: usize, abs: Bounds);
     /// Runs trigger `trigger`'s touch with `other` as `other`, saving and restoring `self` and
     /// `other` and setting `time` to the server's (WORLD-6.6).
     ///
@@ -210,7 +210,7 @@ impl Collision {
         let mut collision = Self {
             sets: vec![HullSet::new(bsp)],
             models: vec![None],
-            area: Area::new(mins, maxs),
+            area: Area::new(Bounds::new(mins, maxs)),
             leafs: LeafTree::new(bsp),
             entity_leafs: Vec::new(),
         };
@@ -312,11 +312,11 @@ impl Collision {
         &self.area
     }
 
-    /// The efrags a static entity whose box is `absmin` to `absmax` takes in the world,
+    /// The efrags a static entity whose box is `abs` takes in the world,
     /// QuakeSpasm's `R_SplitEntityOnNode` (VIEW-7.12).
     #[must_use]
-    pub fn efrags(&self, absmin: Vec3, absmax: Vec3) -> usize {
-        self.leafs.efrags(absmin, absmax)
+    pub fn efrags(&self, abs: Bounds) -> usize {
+        self.leafs.efrags(abs)
     }
 
     /// The leaves entity `n` is in (WORLD-6.3).

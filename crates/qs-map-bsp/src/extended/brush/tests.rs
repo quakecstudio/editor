@@ -7,6 +7,7 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{HullBrushes, Loader, Side, VisibleFaces, is_world_brush_entity};
 use crate::Hull;
@@ -59,8 +60,8 @@ fn brushes_for_each_hull() {
     assert_eq!(brush.sides.len(), 6);
     assert!(brush.sides.iter().all(|s| s.winding.len() == 4));
     assert_eq!(
-        (brush.bounds.mins, brush.bounds.maxs),
-        ([0.0; 3], [32.0; 3])
+        (brush.bounds.mins(), brush.bounds.maxs()),
+        (DVec3::splat(0.0), DVec3::splat(32.0))
     );
     assert_eq!(draw.bounds, brush.bounds);
     assert!(visible.contains(brush.sides[0].source.unwrap()));
@@ -69,14 +70,20 @@ fn brushes_for_each_hull() {
     let (player, _) = hull(&spec, 0, Hull::Player);
     let b = &player.brushes[0];
     assert_eq!(
-        (b.bounds.mins, b.bounds.maxs),
-        ([-16.0, -16.0, -32.0], [48.0, 48.0, 56.0])
+        (b.bounds.mins(), b.bounds.maxs()),
+        (
+            DVec3::new(-16.0, -16.0, -32.0),
+            DVec3::new(48.0, 48.0, 56.0)
+        )
     );
     let (large, _) = hull(&spec, 0, Hull::Large);
     let b = &large.brushes[0];
     assert_eq!(
-        (b.bounds.mins, b.bounds.maxs),
-        ([-32.0, -32.0, -64.0], [64.0, 64.0, 56.0])
+        (b.bounds.mins(), b.bounds.maxs()),
+        (
+            DVec3::new(-32.0, -32.0, -64.0),
+            DVec3::new(64.0, 64.0, 56.0)
+        )
     );
 
     let spec = only_world(vec![wedge()]);
@@ -92,7 +99,7 @@ fn brushes_for_each_hull() {
     );
 }
 
-fn side(points: Vec<[f64; 3]>) -> Side {
+fn side(points: Vec<DVec3>) -> Side {
     let spec = only_world(vec![BrushSpec::cube([0, 0, 0], [8, 8, 8], "wall")]);
     let mut side = hull(&spec, 0, Hull::Draw).0.brushes[0].sides[0].clone();
     side.winding = Winding::new(points);
@@ -104,31 +111,35 @@ fn side(points: Vec<[f64; 3]>) -> Side {
 #[test]
 fn polygons_are_checked() {
     let floor = Plane {
-        normal: [0.0, 0.0, 1.0],
+        normal: DVec3::new(0.0, 0.0, 1.0),
         dist: 0.0,
     };
-    let mut s = side(vec![[0.0; 3], [1.0, 0.0, 0.0]]);
+    let mut s = side(vec![DVec3::splat(0.0), DVec3::new(1.0, 0.0, 0.0)]);
     s.check(floor);
     assert!(s.winding.is_empty());
     // Clockwise seen from the normal's side, as a plane's square is (QBSP-15.7).
     let mut s = side(vec![
-        [0.0, 0.0, 0.0],
-        [0.0, 8.0, 0.0],
-        [8.0, 8.0, 0.0],
-        [8.0, 0.000_01, 0.0],
-        [8.0, 0.0, 0.0],
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 8.0, 0.0),
+        DVec3::new(8.0, 8.0, 0.0),
+        DVec3::new(8.0, 0.000_01, 0.0),
+        DVec3::new(8.0, 0.0, 0.0),
     ]);
     s.check(floor);
     assert_eq!(s.winding.len(), 4);
     let mut s = side(vec![
-        [0.0, 0.0, 0.0],
-        [0.0, 8.0, 0.0],
-        [2.0, 2.0, 0.0],
-        [8.0, 0.0, 0.0],
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 8.0, 0.0),
+        DVec3::new(2.0, 2.0, 0.0),
+        DVec3::new(8.0, 0.0, 0.0),
     ]);
     s.check(floor);
     assert!(s.winding.is_empty(), "not convex");
-    let mut s = side(vec![[0.0, 0.0, 0.0], [0.0, 8.0, 0.0], [8.0, 0.0, 0.0]]);
+    let mut s = side(vec![
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 8.0, 0.0),
+        DVec3::new(8.0, 0.0, 0.0),
+    ]);
     s.check(floor);
     assert_eq!(s.winding.len(), 3);
 }
@@ -192,7 +203,7 @@ fn each_hull_sees_its_contents() {
     let (draw, _) = hull(&spec, 0, Hull::Draw);
     let contents: Vec<Contents> = draw.brushes.iter().map(|b| b.contents).collect();
     assert_eq!(contents.len(), 4, "the clip brush only bounds the hull");
-    assert_eq!(draw.bounds.mins[0], 0.0);
+    assert_eq!(draw.bounds.mins().x(), 0.0);
     assert_eq!(contents[0], Contents::EMPTY, "hint");
     assert!(contents[1].is_liquid());
     assert!(contents[2].is_any_detail() && contents[2].is_any_solid());

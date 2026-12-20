@@ -7,6 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::path::{Path, PathBuf};
 
 use qc_project::MemoryLoader;
@@ -282,7 +283,11 @@ fn bspmodels_compiles_each_brush_model() {
         },
     };
     let mut map = MapFile::parse(b"{\n\"classname\" \"worldspawn\"\n}\n").unwrap();
-    let brush = Brush::cuboid([0.0; 3], [32.0; 3], &surface).unwrap();
+    let brush = Brush::cuboid(
+        DBounds::new(DVec3::splat(0.0), DVec3::splat(32.0)),
+        &surface,
+    )
+    .unwrap();
     map.entities[0].items.push(Item::Brush(brush));
     put(&dir, "game/maps/b.map", &map.to_bytes());
     let built = build(&dir, Dialect::Vanilla, &["-bspmodels", "game"]);

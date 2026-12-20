@@ -16,12 +16,10 @@ use super::game::Contents;
 use super::map::{LoadedMap, SurfFlags, TexinfoNum};
 use super::portals::SideRef;
 use super::tree::{NodeId, Separator, Tree};
+use qs_units::DVec3;
 use std::collections::BTreeSet;
 
-use super::vec::{
-    AXES, Bounds, POINT_EPSILON, Plane, PlaneNum, Vec3, cross, dot, normalize,
-    normalize_with_length, sub,
-};
+use super::vec::{NO_BOUNDS, POINT_EPSILON, Plane, PlaneNum};
 use super::winding::{KeepOn, Winding};
 
 /// `CONTINUOUS_EPSILON`: two edges meeting this near a line are one.
@@ -55,7 +53,7 @@ pub(crate) struct Face {
     /// The map face it was made for.
     pub(crate) original_side: FaceRef,
     /// The middle of its points, `origin`.
-    pub(crate) origin: Vec3,
+    pub(crate) origin: DVec3,
     /// The farthest of its points from the middle, `radius`.
     pub(crate) radius: f64,
     /// The leaves it is listed in, `markleafs`.
@@ -82,8 +80,8 @@ impl Face {
             .points()
             .iter()
             .map(|p| {
-                let d = sub(*p, self.origin);
-                dot(d, d)
+                let d = *p - self.origin;
+                d.dot(d)
             })
             .fold(0.0, f64::max)
             .sqrt();
@@ -187,11 +185,11 @@ impl Tree {
                 queue.push(other);
             }
         }
-        let mut bounds = Bounds::default();
+        let mut bounds = NO_BOUNDS;
         for &face in &faces {
             if let Some(f) = self.face(face) {
                 for &p in f.winding.points() {
-                    bounds.add(p);
+                    bounds = bounds.with(p);
                 }
             }
         }
@@ -203,7 +201,7 @@ impl Tree {
             }
             let mut at = Some(leaf);
             while let Some(node) = at.and_then(|n| self.node_mut(n)) {
-                node.bounds.union(&bounds);
+                node.bounds = node.bounds.joined(bounds);
                 at = node.parent;
             }
         }
@@ -297,7 +295,7 @@ impl FaceMaker<'_> {
             contents: [contents(pside), contents(other)],
             winding,
             original_side: source,
-            origin: [0.0; AXES],
+            origin: DVec3::ZERO,
             radius: 0.0,
             markleafs: Vec::new(),
         };
@@ -373,8 +371,13 @@ impl FaceMaker<'_> {
         {
             return None;
         }
-        let at = |w: &[Vec3], n: usize, k: usize| w.get(k.checked_rem(n)?).copied();
-        let close = |a: Vec3, b: Vec3| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= EQUAL_EPSILON);
+        let at = |w: &[DVec3], n: usize, k: usize| w.get(k.checked_rem(n)?).copied();
+        let close = |a: DVec3, b: DVec3| {
+            a.get()
+                .iter()
+                .zip(b.get())
+                .all(|(x, y)| (x - y).abs() <= EQUAL_EPSILON)
+        };
         let (i, j, p1, p2) = (0..n1).find_map(|i| {
             let (p1, p2) = (at(w1, n1, i)?, at(w1, n1, i.saturating_add(1))?);
             (0..n2).find_map(|j| {
@@ -384,18 +387,18 @@ impl FaceMaker<'_> {
         })?;
         let plane_normal = self.plane(f1.planenum)?.normal;
         let back = at(w1, n1, i.saturating_add(n1).saturating_sub(1))?;
-        let normal = normalize(cross(plane_normal, sub(p1, back)));
-        let d = dot(sub(at(w2, n2, j.saturating_add(2))?, p1), normal);
+        let normal = plane_normal.cross(p1 - back).normalize().0;
+        let d = (at(w2, n2, j.saturating_add(2))? - p1).dot(normal);
         if d > CONTINUOUS_EPSILON {
             return None;
         }
         let keep1 = d < -CONTINUOUS_EPSILON;
-        let normal = normalize(cross(
-            plane_normal,
-            sub(at(w1, n1, i.saturating_add(2))?, p2),
-        ));
+        let normal = plane_normal
+            .cross(at(w1, n1, i.saturating_add(2))? - p2)
+            .normalize()
+            .0;
         let back = at(w2, n2, j.saturating_add(n2).saturating_sub(1))?;
-        let d = dot(sub(back, p2), normal);
+        let d = (back - p2).dot(normal);
         if d > CONTINUOUS_EPSILON {
             return None;
         }
@@ -458,13 +461,13 @@ impl FaceMaker<'_> {
         let mut surfaces = vec![face];
         for axis in texinfo.vecs.iter().take(TEXTURE_AXES) {
             let [x, y, z, _] = axis.map(f64::from);
-            let tmp = [x, y, z];
+            let tmp = DVec3::new(x, y, z);
             let mut chopped: std::collections::VecDeque<Face> = std::collections::VecDeque::new();
             let mut queue: std::collections::VecDeque<Face> = surfaces.into();
             while let Some(f) = queue.pop_front() {
                 let (mut mins, mut maxs) = (f64::MAX, -f64::MAX);
                 for p in f.winding.points() {
-                    let v = dot(*p, tmp);
+                    let v = (*p).dot(tmp);
                     mins = mins.min(v);
                     maxs = maxs.max(v);
                 }
@@ -472,7 +475,7 @@ impl FaceMaker<'_> {
                     chopped.push_back(f);
                     continue;
                 }
-                let (normal, v) = normalize_with_length(tmp);
+                let (normal, v) = tmp.normalize();
                 let plane = Plane {
                     normal,
                     dist: (mins + subdiv - SUBDIVIDE_MARGIN) / v,

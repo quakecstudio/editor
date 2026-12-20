@@ -9,7 +9,7 @@
 //! `docs/map-editor.md` maps TrenchBroom's bindings to these.
 
 use qs_render::Degrees;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo};
@@ -129,7 +129,7 @@ pub enum MapAction {
     /// Select an entity, or clear the selection.
     Select(Option<EntityIndex>),
     /// Move an entity by map units.
-    Move(EntityIndex, [f64; 3]),
+    Move(EntityIndex, DVec3),
     /// Flip or turn the selection (P7-08).
     Arrange(Arrange),
     /// Delete an entity.
@@ -142,7 +142,7 @@ pub enum MapAction {
     /// flags.
     SetFlag(EntityIndex, Vec<EntityIndex>, u32, FlagChange),
     /// Place a point entity of a class at an origin.
-    Place(String, [f64; 3]),
+    Place(String, DVec3),
     /// Point a key of an entity, one the code fires entities by, at another entity.
     Link(EntityIndex, String, EntityIndex),
     /// Show only the entities the game spawns at a skill and in a kind of game.
@@ -176,7 +176,7 @@ pub enum MapAction {
     /// List the project's prefabs (P6-23).
     ListPrefabs,
     /// Copy the prefab at the path into the map at an origin (P6-23).
-    PlacePrefab(std::path::PathBuf, [f64; 3]),
+    PlacePrefab(std::path::PathBuf, DVec3),
     /// Copy the selection to the clipboard, or paste map text (P7-08).
     Clipboard(ClipboardAction),
     /// List the map's issues (P6-19).
@@ -1212,7 +1212,7 @@ impl MapEditor {
                 self.tools.bounds(&self.scene),
             ),
             Some(Framing::Place(point)) => {
-                let [x, y, z] = point.map(single);
+                let [x, y, z] = point.to_f32().get();
                 Some([
                     Vec3::new(x - PLACE_REACH, y - PLACE_REACH, z - PLACE_REACH),
                     Vec3::new(x + PLACE_REACH, y + PLACE_REACH, z + PLACE_REACH),
@@ -1540,7 +1540,7 @@ impl MapEditor {
                 // others.
                 Pane::Plan(_) => start.get().iter().map(|c| c.abs()).fold(0.0, f32::max),
             };
-            (start + direction * distance).get().map(snap)
+            DVec3::from_array((start + direction * distance).get().map(snap))
         };
         if self.asked.is_some() && response.hovered() {
             // The view shows that a click is the command line's answer.
@@ -2278,7 +2278,7 @@ impl MapEditor {
         response: &egui::Response,
         selected: Option<EntityIndex>,
         selection: &BTreeSet<EntityIndex>,
-        at: Option<[f64; 3]>,
+        at: Option<DVec3>,
     ) -> Vec<MapAction> {
         let chosen: Vec<EntityIndex> = selection.iter().copied().collect();
         let world = self.world_brushes();
@@ -2557,7 +2557,7 @@ pub enum ClipboardAction {
     /// Copy these brushes and entities as map text.
     Copy(Vec<(EntityIndex, BrushIndex)>, Vec<EntityIndex>),
     /// Paste the text with the middle of its floor at the point, or where it was.
-    Paste(String, Option<[f64; 3]>),
+    Paste(String, Option<DVec3>),
 }
 
 /// A change of how the map view looks, a `view.*` command of the layout.
@@ -2639,15 +2639,6 @@ enum Keyboard {
     Elsewhere,
 }
 
-/// A position of the map, as the view's single precision holds it.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the view draws in single precision"
-)]
-const fn single(value: f64) -> f32 {
-    value as f32
-}
-
 /// What the view frames on its next frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Framing {
@@ -2656,7 +2647,7 @@ enum Framing {
     /// Every selected entity and brush (P7-08).
     Selection,
     /// A place an issue is about, as a player's box there (L-77).
-    Place([f64; 3]),
+    Place(DVec3),
 }
 
 /// A selection key's command.
@@ -2763,14 +2754,14 @@ fn grid_key(ui: &Ui, grid: MapGrid) -> Option<MapGrid> {
 fn selection_keys(ui: &Ui, camera: &Camera, entity: EntityIndex, grid: MapGrid) -> Vec<MapAction> {
     let step = grid.units();
     let [forward, right, _] = camera.axes();
-    let snap = |v: Vec3| -> [f64; 3] {
+    let snap = |v: Vec3| -> DVec3 {
         if v.x().abs() >= v.y().abs() {
-            [f64::from(v.x().signum()) * step, 0.0, 0.0]
+            DVec3::new(f64::from(v.x().signum()) * step, 0.0, 0.0)
         } else {
-            [0.0, f64::from(v.y().signum()) * step, 0.0]
+            DVec3::new(0.0, f64::from(v.y().signum()) * step, 0.0)
         }
     };
-    let negate = |v: [f64; 3]| v.map(|c| -c);
+    let negate = |v: DVec3| v.map(|c| -c);
     let mut actions = Vec::new();
     ui.input_mut(|i| {
         let moves = [
@@ -2778,8 +2769,8 @@ fn selection_keys(ui: &Ui, camera: &Camera, entity: EntityIndex, grid: MapGrid) 
             (ViewKey::MoveBackward, negate(snap(forward))),
             (ViewKey::MoveRight, snap(right)),
             (ViewKey::MoveLeft, negate(snap(right))),
-            (ViewKey::MoveUp, [0.0, 0.0, step]),
-            (ViewKey::MoveDown, [0.0, 0.0, -step]),
+            (ViewKey::MoveUp, DVec3::new(0.0, 0.0, step)),
+            (ViewKey::MoveDown, DVec3::new(0.0, 0.0, -step)),
         ];
         for (key, by) in moves {
             if keymap::pressed(i, key) {

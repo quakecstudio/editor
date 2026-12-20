@@ -46,7 +46,7 @@ use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
 use crate::settings::Setting;
 use crate::world::Tracer;
 use crate::{HALF, POINT};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 /// `setorigin`.
 const SETORIGIN: u32 = 2;
@@ -318,7 +318,13 @@ impl SimBuiltins {
             };
             self.collision.add_brush(index, &bsp);
             if let Some(model) = bsp.models.first() {
-                self.push_bounds(name, model.mins, model.maxs);
+                self.push_bounds(
+                    name,
+                    ModelBounds {
+                        mins: model.mins,
+                        maxs: model.maxs,
+                    },
+                );
             }
         } else {
             self.load_bounds(name, game);
@@ -346,16 +352,16 @@ impl SimBuiltins {
             None
         };
         if let Some((mins, maxs)) = bounds {
-            self.push_bounds(name, mins, maxs);
+            self.push_bounds(name, ModelBounds { mins, maxs });
         }
     }
 
     /// Keeps `mins` and `maxs` as the bounds `setmodel` gives the model `name`.
-    fn push_bounds(&mut self, name: &str, mins: [f32; 3], maxs: [f32; 3]) {
+    fn push_bounds(&mut self, name: &str, bounds: ModelBounds) {
         self.mock
             .engine_mut()
             .model_bounds
-            .push((name.to_owned(), ModelBounds { mins, maxs }));
+            .push((name.to_owned(), bounds));
     }
 
     /// Hexen II's builtins whose bytes are not Quake's (H2-13.16, H2-13.17), `None` for the
@@ -1559,9 +1565,9 @@ impl Host for SimCall<'_, '_, '_> {
         String::from_utf8_lossy(&self.string_text(value)).into_owned()
     }
 
-    fn set_abs(&mut self, n: usize, absmin: Vec3, absmax: Vec3) {
-        self.set_vector(n, "absmin", absmin);
-        self.set_vector(n, "absmax", absmax);
+    fn set_abs(&mut self, n: usize, abs: Bounds) {
+        self.set_vector(n, "absmin", abs.mins());
+        self.set_vector(n, "absmax", abs.maxs());
     }
 
     fn touch(&mut self, trigger: usize, other: usize) -> Result<(), CollisionError> {

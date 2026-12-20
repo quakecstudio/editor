@@ -24,7 +24,7 @@ use qs_map::shapes::{
 use qs_map_edit::ExtrudeMode;
 use qs_map_edit::uv::{FaceRef, UvChoice};
 use qs_map_edit::{ArchWall, BrushIndex, Circle, Climb, EntityIndex, KeepPart, Lock, ShapeSpec};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use crate::icons::{Icon, Toggled};
 use crate::keymap;
@@ -181,17 +181,17 @@ impl MapTool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrushAction {
     /// Create a box brush in the world from one corner to the other.
-    Create([f64; 3], [f64; 3]),
+    Create(DVec3, DVec3),
     /// Flip or turn the selected brushes and entities (P7-08).
     Arrange(Arrange),
     /// Add the convex brush around the points (P7-08).
-    Hull(Vec<[f64; 3]>),
+    Hull(Vec<DVec3>),
     /// Put the second texture in the first's place on the brushes, or everywhere (P7-08).
     ReplaceTexture(String, String, Vec<BrushRef>),
     /// Cut a brush by the plane through three points, keeping the parts chosen.
-    Clip(EntityIndex, BrushIndex, [[f64; 3]; 3], KeepPart),
+    Clip(EntityIndex, BrushIndex, [DVec3; 3], KeepPart),
     /// Move a corner of a brush from one point to another.
-    Vertex(EntityIndex, BrushIndex, [f64; 3], [f64; 3]),
+    Vertex(EntityIndex, BrushIndex, DVec3, DVec3),
     /// Subtract a brush from the others of its entity.
     Subtract(EntityIndex, BrushIndex),
     /// Merge brushes of an entity into their hull.
@@ -199,11 +199,11 @@ pub enum BrushAction {
     /// Delete a brush.
     Delete(EntityIndex, BrushIndex),
     /// Move brushes of an entity by an offset, their textures fixed in the world or not.
-    Move(EntityIndex, Vec<BrushIndex>, [f64; 3], Lock),
+    Move(EntityIndex, Vec<BrushIndex>, DVec3, Lock),
     /// Set the texture or alignment of every face of brushes of an entity.
     Texture(EntityIndex, Vec<BrushIndex>, TextureChange),
     /// Fill the box from one corner to the other with a shape, in the world.
-    Shape([f64; 3], [f64; 3], ShapeSpec),
+    Shape(DVec3, DVec3, ShapeSpec),
     /// Fit, justify, flip, reset, snap or adjust the texture of faces (MAP-13).
     Uv(Vec<FaceRef>, UvChoice),
     /// Carry one face's texture alignment onto others (MAP-13.8).
@@ -215,21 +215,21 @@ pub enum BrushAction {
     /// Replace brushes of an entity with the solid all hold (MAP-15.6).
     Intersect(EntityIndex, Vec<BrushIndex>),
     /// Scale brushes of an entity about their middle by factors along x, y and z (MAP-15.2).
-    Scale(EntityIndex, Vec<BrushIndex>, [f64; 3], Lock),
+    Scale(EntityIndex, Vec<BrushIndex>, DVec3, Lock),
     /// Shear brushes of an entity about their middle along an axis by another (MAP-15.2).
     Shear(EntityIndex, Vec<BrushIndex>, Axis, Axis, f64, Lock),
     /// Sweep a brush along a path from the origin (MAP-15.4).
-    Sweep(EntityIndex, BrushIndex, Vec<[f64; 3]>, Lock),
+    Sweep(EntityIndex, BrushIndex, Vec<DVec3>, Lock),
     /// Move a face along its normal (MAP-15.3), in a mode of TrenchBroom's extrude tool (P7-08).
     Extrude(FaceRef, f64, Lock, ExtrudeMode),
     /// Split a face by a new vertex the distance out from its middle (MAP-15.8).
     SplitFace(FaceRef, f64),
     /// Move several corners of a brush at once (MAP-15.7).
-    Vertices(EntityIndex, BrushIndex, Vec<([f64; 3], [f64; 3])>),
+    Vertices(EntityIndex, BrushIndex, Vec<(DVec3, DVec3)>),
     /// Split an edge by a new vertex the distance out from its middle (MAP-15.8).
-    SplitEdge(EntityIndex, BrushIndex, [[f64; 3]; 2], f64),
+    SplitEdge(EntityIndex, BrushIndex, [DVec3; 2], f64),
     /// Chamfer an edge into bevel faces from the distance along its faces (MAP-15.9).
-    Chamfer(EntityIndex, BrushIndex, [[f64; 3]; 2], f64, u32),
+    Chamfer(EntityIndex, BrushIndex, [DVec3; 2], f64, u32),
 }
 
 /// What `map.brush_texture` sets; the parts not given are kept (MAP-12).
@@ -259,16 +259,16 @@ pub(crate) enum Readout {
     /// The selection moved by `by`, the pointer at `at`.
     Move {
         /// The move so far, on the grid.
-        by: [f64; 3],
+        by: DVec3,
         /// Where the pointer is, on the grid.
-        at: [f64; 3],
+        at: DVec3,
     },
     /// From one point to another, both on the grid.
     Measure {
         /// Where it starts.
-        from: [f64; 3],
+        from: DVec3,
         /// Where it ends.
-        to: [f64; 3],
+        to: DVec3,
     },
 }
 
@@ -278,9 +278,9 @@ impl Readout {
         match self {
             Self::Move { by, at } => move_readout(by, at),
             Self::Measure { from, to } => {
-                let along = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+                let along = [to.x() - from.x(), to.y() - from.y(), to.z() - from.z()];
                 let distance = along.iter().map(|c| c * c).sum::<f64>().sqrt();
-                measure_readout(distance, along)
+                measure_readout(distance, DVec3::from_array(along))
             }
         }
     }
@@ -547,7 +547,7 @@ enum Drag {
     /// A box or a cut line, from this point on the ground.
     Ground(Vec3),
     /// A corner of a brush, from where it is.
-    Corner(BrushRef, [f64; 3]),
+    Corner(BrushRef, DVec3),
     /// The selected brushes, from this point, on the plane across this axis through it.
     Selection(Vec3, Axis),
     /// A measure, from this point, on the plane across this axis through it.
@@ -584,10 +584,11 @@ const ALONG_AXIS: f64 = 0.01;
 /// The third point of a clip plane through `a` and `b`: one along the axis `first`, the view's
 /// in a 2D view or up in the 3D view, as TrenchBroom's two-point clip makes a plane along the
 /// view, or along the first axis the two do not lie along, so the plane is never degenerate.
-fn third_clip_point(a: [f64; 3], b: [f64; 3], first: Axis) -> [f64; 3] {
+fn third_clip_point(a: DVec3, b: DVec3, first: Axis) -> DVec3 {
     let squared = |axis: Option<Axis>| -> f64 {
-        a.iter()
-            .zip(b)
+        a.get()
+            .iter()
+            .zip(b.get())
             .zip(Axis::ALL)
             .filter(|&(_, i)| Some(i) != axis)
             .map(|((x, y), _)| (y - x) * (y - x))
@@ -598,11 +599,7 @@ fn third_clip_point(a: [f64; 3], b: [f64; 3], first: Axis) -> [f64; 3] {
         .chain(Axis::ALL)
         .find(|&axis| squared(Some(axis)) > span * ALONG_AXIS)
         .unwrap_or(first);
-    let mut c = b;
-    if let Some(v) = c.get_mut(axis.index()) {
-        *v += CLIP_UP;
-    }
-    c
+    b.with(axis, b[axis] + CLIP_UP)
 }
 
 /// The fewest points that can span a brush: four, a tetrahedron's.
@@ -638,7 +635,7 @@ pub(crate) struct BrushTools {
     chosen: Vec<BrushRef>,
     /// The corners each selected brush had when it was last seen: an edit or undo that moves
     /// brushes along leaves a place naming another brush, whose corners differ.
-    seen: BTreeMap<BrushRef, Vec<[f64; 3]>>,
+    seen: BTreeMap<BrushRef, Vec<DVec3>>,
     /// The brushes the last clip, vertex move, flip or turn asked to reshape, which stay
     /// selected.
     reshaped: Vec<BrushRef>,
@@ -660,13 +657,13 @@ pub(crate) struct BrushTools {
     /// The brush tools' fields in the Properties panel (P6-18).
     fields: ToolFields,
     /// The corners of the first selected brush the Vertex tool picked with Ctrl+click.
-    corners: Vec<[f64; 3]>,
+    corners: Vec<DVec3>,
     /// The grid drags snap to (P7-08), the layout's.
     pub(crate) grid: MapGrid,
     /// The points the Hull tool has placed (P7-08).
-    hull: Vec<[f64; 3]>,
+    hull: Vec<DVec3>,
     /// The clip points placed with the Clip tool, up to three (P7-08).
-    clip_points: Vec<[f64; 3]>,
+    clip_points: Vec<DVec3>,
     /// The degrees Turn turns the selection by (P7-08).
     turn_by: TurnBy,
 }
@@ -695,12 +692,8 @@ enum Restrict {
 }
 
 /// `point`, a grid point of a map, as drawn.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a grid point of a map is well inside f32's range"
-)]
-fn single_point(point: [f64; 3]) -> Vec3 {
-    Vec3::from(point.map(|c| c as f32))
+fn single_point(point: DVec3) -> Vec3 {
+    point.to_f32()
 }
 
 /// The axis `ray` runs most along: the one the plane facing it most squarely is across.
@@ -734,17 +727,13 @@ fn meets(axis: Axis, (start, direction): Ray, through: Vec3) -> Option<Vec3> {
 }
 
 /// `point` on `grid`, as the commands snap it.
-fn snapped(point: Vec3, grid: MapGrid) -> [f64; 3] {
-    point.get().map(|c| grid.snap(f64::from(c)))
+fn snapped(point: Vec3, grid: MapGrid) -> DVec3 {
+    DVec3::from_array(point.get().map(|c| grid.snap(f64::from(c))))
 }
 
 /// `point` on the grid, for drawing.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a grid point of a map is well inside f32's range"
-)]
 fn snapped_f32(point: Vec3, grid: MapGrid) -> Vec3 {
-    Vec3::from(snapped(point, grid).map(|c| c as f32))
+    snapped(point, grid).to_f32()
 }
 
 /// The box from `a` to `b` on the ground, `height` tall.
@@ -872,25 +861,20 @@ impl BrushTools {
     }
 
     /// The box around the selected brushes' corners, when any is selected.
-    pub(crate) fn bounds(&self, scene: &Scene) -> Option<[[f64; 3]; 2]> {
-        let corners = self
+    pub(crate) fn bounds(&self, scene: &Scene) -> Option<DBounds> {
+        let corners: Vec<DVec3> = self
             .chosen
             .iter()
             .filter_map(|&(entity, brush)| scene.brush(entity, brush))
-            .flat_map(|shape| shape.vertices.iter().copied());
-        corners.fold(None, |bounds, v| {
-            let [min, max] = bounds.unwrap_or([v, v]);
-            Some([
-                [min[0].min(v[0]), min[1].min(v[1]), min[2].min(v[2])],
-                [max[0].max(v[0]), max[1].max(v[1]), max[2].max(v[2])],
-            ])
-        })
+            .flat_map(|shape| shape.vertices.iter().copied())
+            .collect();
+        DBounds::around(&corners)
     }
 
     /// What a Move or Measure drag shows with the pointer on `ray`.
     fn readout(drag: Drag, ray: Ray, grid: MapGrid, restrict: Restrict) -> Option<Readout> {
-        let moved = |from: [f64; 3], to: [f64; 3]| Readout::Move {
-            by: [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
+        let moved = |from: DVec3, to: DVec3| Readout::Move {
+            by: to - from,
             at: to,
         };
         match drag {
@@ -905,23 +889,24 @@ impl BrushTools {
                 let mut to = snapped(meets(plane, ray, single_point(from))?, grid);
                 match restrict {
                     Restrict::Vertical => {
-                        let [fx, fy, _] = from;
-                        let [_, _, tz] = to;
-                        to = [fx, fy, tz];
+                        let [fx, fy, _] = from.get();
+                        let [_, _, tz] = to.get();
+                        to = DVec3::new(fx, fy, tz);
                     }
                     Restrict::OneAxis => {
-                        let by: Vec<f64> =
-                            to.iter().zip(from).map(|(t, f)| (t - f).abs()).collect();
+                        let by = (to - from).get().map(f64::abs);
                         let far = by
                             .iter()
                             .enumerate()
                             .max_by(|a, b| a.1.total_cmp(b.1))
                             .map_or(0, |(i, _)| i);
-                        for (i, (c, f)) in to.iter_mut().zip(from).enumerate() {
+                        let mut kept = to.get();
+                        for (i, (c, f)) in kept.iter_mut().zip(from.get()).enumerate() {
                             if i != far {
                                 *c = f;
                             }
                         }
+                        to = DVec3::from_array(kept);
                     }
                     Restrict::Free => {}
                 }
@@ -932,8 +917,8 @@ impl BrushTools {
                 to: snapped(meets(axis, ray, from)?, grid),
             }),
             Drag::Corner(_, from) => {
-                let [x, y, _] = snapped(at_height(ray, single(from[2]))?, grid);
-                Some(moved(from, [x, y, from[2]]))
+                let [x, y, _] = snapped(at_height(ray, single(from.z()))?, grid).get();
+                Some(moved(from, DVec3::new(x, y, from.z())))
             }
             Drag::Ground(_) | Drag::Face(..) => None,
         }
@@ -941,13 +926,17 @@ impl BrushTools {
 
     /// The moves of the selected brushes by `by`, one per entity holding them; the brushes
     /// stay selected where they go.
-    fn moved(&mut self, by: [f64; 3]) -> Vec<BrushAction> {
+    fn moved(&mut self, by: DVec3) -> Vec<BrushAction> {
         let mut by_entity: BTreeMap<EntityIndex, Vec<BrushIndex>> = BTreeMap::new();
         for &(entity, brush) in &self.chosen {
             by_entity.entry(entity).or_default().push(brush);
             if let Some(corners) = self.seen.get_mut(&(entity, brush)) {
                 for corner in corners {
-                    *corner = [corner[0] + by[0], corner[1] + by[1], corner[2] + by[2]];
+                    *corner = DVec3::new(
+                        corner.x() + by.x(),
+                        corner.y() + by.y(),
+                        corner.z() + by.z(),
+                    );
                 }
             }
         }
@@ -1045,12 +1034,8 @@ impl BrushTools {
                     MapTool::Vertex => self
                         .corner_near(scene, projection, at)
                         .map(|(b, v)| Drag::Corner(b, v)),
-                    MapTool::Move => self.bounds(scene).and_then(|[min, max]| {
-                        let mut middle = min;
-                        for (m, high) in middle.iter_mut().zip(max) {
-                            *m = (*m + high) / 2.0;
-                        }
-                        let middle = single_point(middle);
+                    MapTool::Move => self.bounds(scene).and_then(|bounds| {
+                        let middle = single_point((bounds.mins() + bounds.maxs()) / 2.0);
                         // In the 3D view a move is across the ground, as TrenchBroom's; a 2D view
                         // moves across its own plane.
                         let axis = match pane {
@@ -1095,7 +1080,7 @@ impl BrushTools {
                 self.shown = Self::readout(drag, ray(at), self.grid, restrict).or(self.shown);
             }
             if let (Drag::Selection(..), Some(Readout::Move { by, .. })) = (drag, self.shown)
-                && by.iter().any(|c| c.abs() > 0.0)
+                && by.get().iter().any(|c| c.abs() > 0.0)
             {
                 actions.extend(self.moved(by));
             }
@@ -1390,23 +1375,15 @@ impl BrushTools {
                 let t = (distance - normal.dot(start)) / normal.dot(direction);
                 // On the grid, then back onto the face along its normal: glued to it.
                 let snapped = snapped(start + direction * t, self.grid);
-                let normal = normal.get().map(f64::from);
-                let off = snapped[0] * normal[0] + snapped[1] * normal[1] + snapped[2] * normal[2]
-                    - f64::from(distance);
-                [0, 1, 2].map(|i| {
-                    snapped.get(i).copied().unwrap_or_default()
-                        - normal.get(i).copied().unwrap_or_default() * off
-                })
+                let normal = DVec3::from(normal);
+                let off = snapped.dot(normal) - f64::from(distance);
+                snapped - normal * off
             }
             Pane::Plan(plan) => {
-                let [min, max] = self.bounds(scene)?;
+                let bounds = self.bounds(scene)?;
                 let axis = plan.axis();
-                let depth = (min.get(axis.index())? + max.get(axis.index())?) / 2.0;
-                let mut point = snapped(start, self.grid);
-                if let Some(c) = point.get_mut(axis.index()) {
-                    *c = depth;
-                }
-                point
+                let depth = (bounds.mins()[axis] + bounds.maxs()[axis]) / 2.0;
+                snapped(start, self.grid).with(axis, depth)
             }
         };
         self.clip_points.push(point);
@@ -1414,11 +1391,7 @@ impl BrushTools {
     }
 
     /// Where `corner` is among the corners picked.
-    #[expect(
-        clippy::float_cmp,
-        reason = "corners are copies of the scene's vertices: equal is the same corner"
-    )]
-    fn corner_place(&self, corner: [f64; 3]) -> Option<usize> {
+    fn corner_place(&self, corner: DVec3) -> Option<usize> {
         self.corners.iter().position(|&c| c == corner)
     }
 
@@ -1428,14 +1401,14 @@ impl BrushTools {
         scene: &Scene,
         projection: &Projection,
         at: Pos2,
-    ) -> Option<(BrushRef, [f64; 3])> {
-        let mut best: Option<(f32, BrushRef, [f64; 3])> = None;
+    ) -> Option<(BrushRef, DVec3)> {
+        let mut best: Option<(f32, BrushRef, DVec3)> = None;
         for &(entity, brush) in &self.chosen {
             let Some(shape) = scene.brush(entity, brush) else {
                 continue;
             };
             for &corner in &shape.vertices {
-                let Some(drawn) = projection.point(Vec3::from(corner.map(single))) else {
+                let Some(drawn) = projection.point(corner.to_f32()) else {
                     continue;
                 };
                 let distance = drawn.distance(at);
@@ -1448,10 +1421,6 @@ impl BrushTools {
     }
 
     /// The edit a drag ending on `ray` makes.
-    #[expect(
-        clippy::float_cmp,
-        reason = "both ends are snapped to the grid: equal is the same grid point"
-    )]
     fn finish(&self, drag: Drag, ray: Ray) -> Option<BrushAction> {
         match (self.tool, drag) {
             (_, Drag::Face(face, from, normal, mode)) => {
@@ -1482,23 +1451,28 @@ impl BrushTools {
                     snapped(at_height(ray, from.z())?, self.grid),
                 );
                 (a != b).then(|| {
-                    let above = [b[0], b[1], b[2] + 1.0];
-                    BrushAction::Clip(entity, brush, [a, b, above], self.keep)
+                    let above = [b.x(), b.y(), b.z() + 1.0];
+                    BrushAction::Clip(entity, brush, [a, b, DVec3::from_array(above)], self.keep)
                 })
             }
             (MapTool::Vertex, Drag::Corner((entity, brush), from)) => {
-                let to = at_height(ray, single(from[2]))?;
-                let [x, y, _] = snapped(to, self.grid);
+                let to = at_height(ray, single(from.z()))?;
+                let [x, y, _] = snapped(to, self.grid).get();
                 if self.corners.len() > 1 && self.corners.contains(&from) {
-                    let by = [x - from[0], y - from[1]];
+                    let by = [x - from.x(), y - from.y()];
                     let moves = self
                         .corners
                         .iter()
-                        .map(|&c| (c, [c[0] + by[0], c[1] + by[1], c[2]]))
+                        .map(|&c| (c, DVec3::new(c.x() + by[0], c.y() + by[1], c.z())))
                         .collect();
                     return Some(BrushAction::Vertices(entity, brush, moves));
                 }
-                Some(BrushAction::Vertex(entity, brush, from, [x, y, from[2]]))
+                Some(BrushAction::Vertex(
+                    entity,
+                    brush,
+                    from,
+                    DVec3::new(x, y, from.z()),
+                ))
             }
             (
                 MapTool::Select
@@ -1541,7 +1515,7 @@ impl BrushTools {
             if self.tool == MapTool::Vertex {
                 let picked = theme.color(Token::Focus);
                 for &corner in &shape.vertices {
-                    if let Some(at) = projection.point(Vec3::from(corner.map(single))) {
+                    if let Some(at) = projection.point(corner.to_f32()) {
                         if self.corners.contains(&corner) {
                             painter.circle_filled(at, VERTEX_DOT * 2.0, picked);
                         } else {
@@ -1567,7 +1541,7 @@ impl BrushTools {
         };
         let from = match drag {
             Drag::Ground(from) => snapped_f32(from, self.grid),
-            Drag::Corner(_, from) => Vec3::from(from.map(single)),
+            Drag::Corner(_, from) => from.to_f32(),
             Drag::Selection(..) | Drag::Measure(..) | Drag::Face(..) => return,
         };
         let Some(to) = pointer.and_then(|ray| at_height(ray, from.z())) else {
@@ -1624,7 +1598,7 @@ impl BrushTools {
         let focus = Stroke::new(2.0, theme.color(Token::Focus));
         match readout {
             Readout::Move { by, .. } if matches!(self.drag, Some(Drag::Selection(..))) => {
-                let by = Vec3::from(by.map(single));
+                let by = by.to_f32();
                 for &(entity, brush) in &self.chosen {
                     let Some(shape) = scene.brush(entity, brush) else {
                         continue;
@@ -1636,10 +1610,10 @@ impl BrushTools {
             }
             Readout::Move { .. } => {}
             Readout::Measure { from, to } => {
-                let (from, to) = (from.map(single), to.map(single));
-                projection.line(painter, [Vec3::from(from), Vec3::from(to)], focus);
+                let (from, to) = (from.to_f32(), to.to_f32());
+                projection.line(painter, [from, to], focus);
                 for end in [from, to] {
-                    if let Some(at) = projection.point(Vec3::from(end)) {
+                    if let Some(at) = projection.point(end) {
                         painter.circle_filled(at, VERTEX_DOT, focus.color);
                     }
                 }
@@ -1723,12 +1697,8 @@ impl BrushTools {
             return actions;
         };
         ui.label(egui::RichText::new(Text::MapBrushes.get()).strong());
-        if let Some([min, max]) = self.bounds(scene) {
-            ui.label(selection_size([
-                max[0] - min[0],
-                max[1] - min[1],
-                max[2] - min[2],
-            ]));
+        if let Some(bounds) = self.bounds(scene) {
+            ui.label(selection_size(bounds.size()));
         }
         actions.extend(self.arrange_row(ui, entities, scene));
         let mut by_entity: BTreeMap<EntityIndex, Vec<BrushIndex>> = BTreeMap::new();
@@ -1874,7 +1844,7 @@ mod tests {
 
     use qs_layout::MapGrid;
     use qs_map_edit::{BrushIndex, EntityIndex, KeepPart};
-    use qs_units::{Axis, Vec3};
+    use qs_units::{Axis, DVec3, Vec3};
 
     use super::{
         AlignFields, AlignPart, BrushAction, BrushTools, Drag, MapTool, Readout, Restrict,
@@ -1890,7 +1860,7 @@ mod tests {
         let mut tools = BrushTools {
             tool: MapTool::Vertex,
             drag: Some(Drag::Ground(Vec3::ZERO)),
-            corners: vec![[0.0; 3]],
+            corners: vec![DVec3::splat(0.0)],
             chosen: vec![(EntityIndex::new(0), BrushIndex::new(0))],
             ..BrushTools::default()
         };
@@ -1922,14 +1892,17 @@ mod tests {
             Some(Readout::Move { by, .. }) => by,
             other => panic!("{other:?}"),
         };
-        assert_eq!(by(down_from(40.0, 10.0), Restrict::Free), [48.0, 16.0, 0.0]);
+        assert_eq!(
+            by(down_from(40.0, 10.0), Restrict::Free),
+            DVec3::new(48.0, 16.0, 0.0)
+        );
         assert_eq!(
             by(down_from(40.0, 10.0), Restrict::OneAxis),
-            [48.0, 0.0, 0.0]
+            DVec3::new(48.0, 0.0, 0.0)
         );
         assert_eq!(
             by(down_from(5.0, -70.0), Restrict::OneAxis),
-            [0.0, -64.0, 0.0]
+            DVec3::new(0.0, -64.0, 0.0)
         );
         // From the east, looking west and a little down: the upright plane across x.
         let length = (1.0_f32 + 0.04).sqrt();
@@ -1937,7 +1910,7 @@ mod tests {
             Vec3::new(100.0, 0.0, 50.0),
             Vec3::new(-1.0 / length, 0.0, -0.2 / length),
         );
-        assert_eq!(by(slanted, Restrict::Vertical), [0.0, 0.0, 32.0]);
+        assert_eq!(by(slanted, Restrict::Vertical), DVec3::new(0.0, 0.0, 32.0));
     }
 
     fn down_from(x: f32, y: f32) -> super::Ray {
@@ -1974,7 +1947,10 @@ mod tests {
         );
         assert_eq!(
             made,
-            Some(BrushAction::Create([-16.0, 0.0, 0.0], [64.0, 64.0, 64.0]))
+            Some(BrushAction::Create(
+                DVec3::new(-16.0, 0.0, 0.0),
+                DVec3::new(64.0, 64.0, 64.0)
+            ))
         );
     }
 
@@ -2001,7 +1977,14 @@ mod tests {
             panic!("a clip");
         };
         assert_eq!(keep, KeepPart::Both);
-        assert_eq!(points, [[0.0; 3], [64.0, 0.0, 0.0], [64.0, 0.0, 1.0]]);
+        assert_eq!(
+            points,
+            [
+                DVec3::ZERO,
+                DVec3::new(64.0, 0.0, 0.0),
+                DVec3::new(64.0, 0.0, 1.0)
+            ]
+        );
     }
 
     // No spec statement: P6-18: dragging one of several picked corners moves them all by its
@@ -2011,26 +1994,32 @@ mod tests {
         let brush = (EntityIndex::new(0), BrushIndex::new(0));
         let tools = BrushTools {
             tool: MapTool::Vertex,
-            corners: vec![[64.0, 64.0, 64.0], [0.0, 64.0, 32.0]],
+            corners: vec![DVec3::new(64.0, 64.0, 64.0), DVec3::new(0.0, 64.0, 32.0)],
             ..BrushTools::default()
         };
         assert_eq!(
-            tools.finish(Drag::Corner(brush, [64.0; 3]), down_from(90.0, 70.0)),
+            tools.finish(
+                Drag::Corner(brush, DVec3::splat(64.0)),
+                down_from(90.0, 70.0)
+            ),
             Some(BrushAction::Vertices(
                 brush.0,
                 brush.1,
                 vec![
-                    ([64.0, 64.0, 64.0], [96.0, 64.0, 64.0]),
-                    ([0.0, 64.0, 32.0], [32.0, 64.0, 32.0])
+                    (DVec3::new(64.0, 64.0, 64.0), DVec3::new(96.0, 64.0, 64.0)),
+                    (DVec3::new(0.0, 64.0, 32.0), DVec3::new(32.0, 64.0, 32.0))
                 ]
             ))
         );
         assert!(matches!(
-            tools.finish(Drag::Corner(brush, [0.0; 3]), down_from(90.0, 70.0)),
+            tools.finish(
+                Drag::Corner(brush, DVec3::splat(0.0)),
+                down_from(90.0, 70.0)
+            ),
             Some(BrushAction::Vertex(..))
         ));
-        assert_eq!(tools.corner_place([0.0, 64.0, 32.0]), Some(1));
-        assert_eq!(tools.corner_place([1.0, 2.0, 3.0]), None);
+        assert_eq!(tools.corner_place(DVec3::new(0.0, 64.0, 32.0)), Some(1));
+        assert_eq!(tools.corner_place(DVec3::new(1.0, 2.0, 3.0)), None);
     }
 
     // No spec statement: P6-08: a corner is dragged across the plane it lies in, to the grid
@@ -2043,29 +2032,39 @@ mod tests {
         };
         let moved = tools
             .finish(
-                Drag::Corner(brush, [64.0, 64.0, 64.0]),
+                Drag::Corner(brush, DVec3::new(64.0, 64.0, 64.0)),
                 down_from(90.0, 70.0),
             )
             .unwrap();
         assert_eq!(
             moved,
-            BrushAction::Vertex(brush.0, brush.1, [64.0; 3], [96.0, 64.0, 64.0])
+            BrushAction::Vertex(
+                brush.0,
+                brush.1,
+                DVec3::splat(64.0),
+                DVec3::new(96.0, 64.0, 64.0)
+            )
         );
         let off_grid = tools
             .finish(
-                Drag::Corner(brush, [64.0, 64.0, 10.0]),
+                Drag::Corner(brush, DVec3::new(64.0, 64.0, 10.0)),
                 down_from(90.0, 70.0),
             )
             .unwrap();
         assert_eq!(
             off_grid,
-            BrushAction::Vertex(brush.0, brush.1, [64.0, 64.0, 10.0], [96.0, 64.0, 10.0]),
+            BrushAction::Vertex(
+                brush.0,
+                brush.1,
+                DVec3::new(64.0, 64.0, 10.0),
+                DVec3::new(96.0, 64.0, 10.0)
+            ),
             "a corner off the grid keeps its height"
         );
     }
 
     /// A scene holding one brush of the world at each place, with these corners.
-    fn scene(corners: &[[f64; 3]]) -> Scene {
+    fn scene(corners: &[DVec3]) -> Scene {
         let mut scene = Scene::default();
         for (place, &corner) in corners.iter().enumerate() {
             scene.brushes.push(BrushShape {
@@ -2092,20 +2091,20 @@ mod tests {
             chosen: vec![second],
             ..BrushTools::default()
         };
-        tools.seen.insert(second, vec![b]);
-        tools.keep_found(&scene(&[a, b]));
+        tools.seen.insert(second, vec![DVec3::from_array(b)]);
+        tools.keep_found(&scene(&[DVec3::from_array(a), DVec3::from_array(b)]));
         assert_eq!(tools.chosen, vec![second], "unchanged");
-        tools.keep_found(&scene(&[b, a]));
+        tools.keep_found(&scene(&[DVec3::from_array(b), DVec3::from_array(a)]));
         assert!(tools.chosen.is_empty(), "another brush is there");
         assert!(tools.seen.is_empty());
         tools.chosen = vec![second];
-        tools.seen.insert(second, vec![b]);
+        tools.seen.insert(second, vec![DVec3::from_array(b)]);
         tools.reshaped = vec![second];
-        tools.keep_found(&scene(&[a, [32.0; 3]]));
+        tools.keep_found(&scene(&[DVec3::from_array(a), DVec3::splat(32.0)]));
         assert_eq!(tools.chosen, vec![second], "reshaped by the last edit");
-        assert_eq!(tools.seen.get(&second), Some(&vec![[32.0; 3]]));
+        assert_eq!(tools.seen.get(&second), Some(&vec![DVec3::splat(32.0)]));
         assert!(tools.reshaped.is_empty());
-        tools.keep_found(&scene(&[a]));
+        tools.keep_found(&scene(&[DVec3::from_array(a)]));
         assert!(tools.chosen.is_empty(), "gone");
     }
 
@@ -2127,8 +2126,8 @@ mod tests {
         assert_eq!(
             readout,
             Some(Readout::Move {
-                by: [896.0, 0.0, 0.0],
-                at: [896.0, 0.0, 0.0]
+                by: DVec3::new(896.0, 0.0, 0.0),
+                at: DVec3::new(896.0, 0.0, 0.0)
             })
         );
         assert_eq!(
@@ -2146,7 +2145,7 @@ mod tests {
     fn a_corner_drag_shows_its_move() {
         let brush = (EntityIndex::new(0), BrushIndex::new(0));
         let readout = BrushTools::readout(
-            Drag::Corner(brush, [64.0; 3]),
+            Drag::Corner(brush, DVec3::splat(64.0)),
             down_from(90.0, 70.0),
             MapGrid::DEFAULT,
             Restrict::Free,
@@ -2154,8 +2153,8 @@ mod tests {
         assert_eq!(
             readout,
             Some(Readout::Move {
-                by: [32.0, 0.0, 0.0],
-                at: [96.0, 64.0, 64.0]
+                by: DVec3::new(32.0, 0.0, 0.0),
+                at: DVec3::new(96.0, 64.0, 64.0)
             })
         );
         assert_eq!(
@@ -2200,26 +2199,49 @@ mod tests {
     fn two_clip_points_never_make_a_degenerate_plane() {
         let flat = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0]];
         assert_eq!(
-            third_clip_point(flat[0], flat[1], Axis::Z),
-            [64.0, 0.0, 1.0]
+            third_clip_point(
+                DVec3::from_array(flat[0]),
+                DVec3::from_array(flat[1]),
+                Axis::Z
+            ),
+            DVec3::new(64.0, 0.0, 1.0)
         );
         assert_eq!(
-            third_clip_point(flat[0], flat[1], Axis::Y),
-            [64.0, 1.0, 0.0]
+            third_clip_point(
+                DVec3::from_array(flat[0]),
+                DVec3::from_array(flat[1]),
+                Axis::Y
+            ),
+            DVec3::new(64.0, 1.0, 0.0)
         );
         let stacked = [[0.0, 0.0, 0.0], [0.0, 0.0, 64.0]];
         assert_eq!(
-            third_clip_point(stacked[0], stacked[1], Axis::Z),
-            [1.0, 0.0, 64.0],
+            third_clip_point(
+                DVec3::from_array(stacked[0]),
+                DVec3::from_array(stacked[1]),
+                Axis::Z
+            ),
+            DVec3::new(1.0, 0.0, 64.0),
             "x, the first axis they do not lie along"
         );
         let along_x = [[0.0, 0.0, 0.0], [64.0, 0.0, 0.0]];
         assert_eq!(
-            third_clip_point(along_x[0], along_x[1], Axis::X),
-            [64.0, 1.0, 0.0]
+            third_clip_point(
+                DVec3::from_array(along_x[0]),
+                DVec3::from_array(along_x[1]),
+                Axis::X
+            ),
+            DVec3::new(64.0, 1.0, 0.0)
         );
         let same = [[8.0; 3], [8.0; 3]];
-        assert_eq!(third_clip_point(same[0], same[1], Axis::Z), [8.0, 8.0, 9.0]);
+        assert_eq!(
+            third_clip_point(
+                DVec3::from_array(same[0]),
+                DVec3::from_array(same[1]),
+                Axis::Z
+            ),
+            DVec3::new(8.0, 8.0, 9.0)
+        );
     }
 
     // No spec statement: P7-08: choosing other brushes drops the clip points placed on the
@@ -2227,7 +2249,7 @@ mod tests {
     #[test]
     fn a_new_choice_drops_the_clip_points() {
         let mut tools = BrushTools {
-            clip_points: vec![[0.0; 3], [64.0, 0.0, 0.0]],
+            clip_points: vec![DVec3::splat(0.0), DVec3::new(64.0, 0.0, 0.0)],
             ..BrushTools::default()
         };
         tools.choose(Vec::new(), &Scene::default());

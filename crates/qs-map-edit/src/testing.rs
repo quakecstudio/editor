@@ -10,6 +10,7 @@
     reason = "test code: a failed unwrap, index or offset is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::path::{Path, PathBuf};
 
 use qs_commands::{Precondition, Preconditions, Registry, Session};
@@ -242,7 +243,11 @@ pub fn room(name: &str, first: &str, open: Opening) -> PathBuf {
     };
     for (i, (min, max)) in walls.into_iter().take(kept).enumerate() {
         let texture = if i == 0 { first } else { "wall" };
-        let brush = Brush::cuboid(min, max, &surface(texture)).unwrap();
+        let brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface(texture),
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(brush));
     }
     let path = dir.join(format!("{name}.map"));
@@ -281,7 +286,11 @@ pub fn level_bsp(textures: &[&str]) -> Vec<u8> {
                 scale: [1.0; 2],
             },
         };
-        let brush = Brush::cuboid(min, max, &surface).unwrap();
+        let brush = Brush::cuboid(
+            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+            &surface,
+        )
+        .unwrap();
         file.entities[0].items.push(Item::Brush(brush));
     }
     qs_map_bsp::Compiler::default()

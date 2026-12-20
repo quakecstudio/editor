@@ -6,9 +6,10 @@
 //! where their floors differ. Rooms and passages that meet at a doorway seal each other.
 
 use qs_map::{Brush, Surface, TexDef};
+use qs_units::{DBounds, DVec3};
 
 use crate::layout::{Doorway, Form, Heading, RoomPlan, STOREY, Side, WallDoor};
-use crate::mass::{Bounds, Mass};
+use crate::mass::Mass;
 use crate::mission::{KeyColour, Role};
 use crate::passage::Passage;
 use crate::rng::Rng;
@@ -280,7 +281,7 @@ pub struct Opening {
     /// The side of the room it is on.
     pub side: Side,
     /// The middle of the doorway on the shell's outer face, at the floor there.
-    pub at: [f64; 3],
+    pub at: DVec3,
 }
 
 /// A room built.
@@ -291,13 +292,13 @@ pub struct RoomParts {
     /// Its doorways.
     pub openings: Vec<Opening>,
     /// Where a player's box stands in it, on its floor and clear of what is built there.
-    pub stand: [f64; 3],
+    pub stand: DVec3,
     /// Where other things may stand, each the origin of a box on the floor there.
-    pub spots: Vec<[f64; 3]>,
+    pub spots: Vec<DVec3>,
     /// Where its lights hang, each with how bright it is.
-    pub lights: Vec<([f64; 3], f64)>,
+    pub lights: Vec<(DVec3, f64)>,
     /// Where torches burn on its walls.
-    pub torches: Vec<[f64; 3]>,
+    pub torches: Vec<DVec3>,
 }
 
 /// Why a room or a passage cannot be built as asked.
@@ -529,18 +530,18 @@ impl RoomKit {
         let [hx, hy] = self.half;
         let [below, above] = room.beyond();
         let mut mass = Mass::of_blocks(
-            &[Bounds {
-                min: [
+            &[DBounds::new(
+                DVec3::new(
                     mx - hx - self.wall,
                     my - hy - self.wall,
                     self.floor - below - self.wall,
-                ],
-                max: [
+                ),
+                DVec3::new(
                     mx + hx + self.wall,
                     my + hy + self.wall,
                     self.floor + self.height + above + self.wall,
-                ],
-            }],
+                ),
+            )],
             &paints.wall,
         )?;
         let built = room.build(&mut mass, &paints)?;
@@ -559,7 +560,7 @@ impl RoomKit {
             let out = reach + self.wall;
             openings.push(Opening {
                 side,
-                at: [mx + fx * out, my + fy * out, floor],
+                at: DVec3::new(mx + fx * out, my + fy * out, floor),
             });
         }
         let mut brushes = mass.into_brushes();
@@ -579,9 +580,9 @@ impl RoomKit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PassageKit {
     /// One end: the middle of a doorway, at its floor.
-    pub from: [f64; 3],
+    pub from: DVec3,
     /// The other end.
-    pub to: [f64; 3],
+    pub to: DVec3,
     /// How its top is shaped. A passage with a door is square whatever this says: a door is
     /// a box.
     pub arch: Arch,
@@ -600,7 +601,7 @@ pub struct PassageParts {
     pub door: Option<Brush>,
     /// Where its lights hang, each with how bright it is: one in its middle, and more along a
     /// long one.
-    pub lights: Vec<([f64; 3], f64)>,
+    pub lights: Vec<(DVec3, f64)>,
     /// How many steps it climbs.
     pub steps: usize,
 }
@@ -609,7 +610,7 @@ impl PassageKit {
     /// The side the passage leaves its first end by, and its length; `None` when its ends are
     /// not in line along an axis, or are one place.
     fn run(&self) -> Option<(Side, f64)> {
-        let ([ax, ay, _], [bx, by, _]) = (self.from, self.to);
+        let ([ax, ay, _], [bx, by, _]) = (self.from.get(), self.to.get());
         let (dx, dy) = (bx - ax, by - ay);
         let level = |d: f64| d.abs() < f64::EPSILON;
         match (level(dx), level(dy)) {
@@ -628,7 +629,7 @@ impl PassageKit {
     /// [`GenError::Kit`] for a passage that cannot be built as asked; [`GenError::Brush`]
     /// should not happen, and says what could not be made if it does.
     pub fn build(&self, textures: &Textures) -> Result<PassageParts, GenError> {
-        let ([ax, ay, az], [bx, by, bz]) = (self.from, self.to);
+        let ([ax, ay, az], [bx, by, bz]) = (self.from.get(), self.to.get());
         if !on_grid(&[ax, ay, az, bx, by, bz, self.wall]) {
             return Err(GenError::Kit(KitError::OffGrid));
         }

@@ -325,14 +325,9 @@ fn region_compile_e1m1(group: &mut BenchmarkGroup<'_, WallTime>) {
         .map(qs_map::Entity::origin)
         .expect("lq-e1m1 has a player start");
     let (low, high) = ROOM_REACH;
-    let corner = |reach: [f64; 3]| {
-        [
-            start[0] + reach[0],
-            start[1] + reach[1],
-            start[2] + reach[2],
-        ]
-    };
-    let region = qs_map::Region::new(corner(low), corner(high)).expect("the room has volume");
+    let corner = |reach: [f64; 3]| start + qs_units::DVec3::from_array(reach);
+    let region = qs_map::Region::new(qs_units::DBounds::new(corner(low), corner(high)))
+        .expect("the room has volume");
     let skip = qs_map::Surface {
         texture: b"skip".to_vec(),
         texdef: qs_map::TexDef::Standard {

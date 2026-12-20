@@ -3,10 +3,9 @@
 //! UV editing (MAP-13): fitting, justifying, flipping, resetting and snapping a face's texture,
 //! and carrying one face's alignment onto another so the texture continues across them.
 
-use crate::geometry::{
-    MIN_CORNERS, Plane, Turn, cross, dot, normalize, paraxial_axes, polygons_on, texvecs,
-};
+use crate::geometry::{MIN_CORNERS, Plane, Turn, paraxial_axes, polygons_on, texvecs};
 use crate::{Alignment, Brush, Face, TexDef};
+use qs_units::DVec3;
 
 /// A texture axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,14 +87,14 @@ const NONE: f64 = 1e-9;
 /// How near a whole number of degrees a computed rotation is taken as it.
 const WHOLE_DEGREES: f64 = 1e-6;
 /// The origin, a point of every line through it.
-const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
+const ORIGIN: DVec3 = DVec3::ZERO;
 /// Degrees in a turn.
 const TURN: f64 = 360.0;
 
 /// A face's texture as a projection: texel `i` of point `p` is `dot(p, axes[i]) / scale[i] +
 /// shift[i]` (MAP-4.2 to MAP-4.4, MAP-5.3).
 struct Projection {
-    axes: [[f64; 3]; 2],
+    axes: [DVec3; 2],
     scale: [f64; 2],
     shift: [f64; 2],
 }
@@ -103,7 +102,7 @@ struct Projection {
 impl Projection {
     /// The projection of `texdef` on a plane facing `normal`; none for a Valve 220 scale of 0
     /// (MAP-5.4).
-    fn of(texdef: &TexDef, normal: [f64; 3]) -> Option<Self> {
+    fn of(texdef: &TexDef, normal: DVec3) -> Option<Self> {
         match *texdef {
             TexDef::Standard {
                 shift,
@@ -113,7 +112,7 @@ impl Projection {
                 let [[sx, sy, sz, _], [tx, ty, tz, _]] =
                     texvecs(normal, [0.0; 2], rotate, [1.0; 2]);
                 Some(Self {
-                    axes: [[sx, sy, sz], [tx, ty, tz]],
+                    axes: [DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)],
                     scale: scale.map(|value| if value == 0.0 { 1.0 } else { value }),
                     shift,
                 })
@@ -128,7 +127,7 @@ impl Projection {
                     return None;
                 }
                 Some(Self {
-                    axes: [[sx, sy, sz], [tx, ty, tz]],
+                    axes: [DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)],
                     scale,
                     shift: [s_shift, t_shift],
                 })
@@ -137,12 +136,12 @@ impl Projection {
     }
 
     /// `point` along axis `i`, before the scale and the shift.
-    fn along(&self, i: usize, point: [f64; 3]) -> f64 {
-        self.axes.get(i).map_or(0.0, |&axis| dot(point, axis))
+    fn along(&self, i: usize, point: DVec3) -> f64 {
+        self.axes.get(i).map_or(0.0, |&axis| point.dot(axis))
     }
 
     /// The least and greatest of `polygon` along axis `i`, before the scale and the shift.
-    fn extent(&self, i: usize, polygon: &[[f64; 3]]) -> Option<[f64; 2]> {
+    fn extent(&self, i: usize, polygon: &[DVec3]) -> Option<[f64; 2]> {
         let mut found: Option<[f64; 2]> = None;
         for &point in polygon {
             let at = self.along(i, point);
@@ -179,12 +178,7 @@ impl Face {
     ///
     /// Implements MAP-13.1 to MAP-13.6.
     #[must_use]
-    pub fn uv_edited(
-        &self,
-        polygon: &[[f64; 3]],
-        edit: UvEdit,
-        size: TextureSize,
-    ) -> Option<TexDef> {
+    pub fn uv_edited(&self, polygon: &[DVec3], edit: UvEdit, size: TextureSize) -> Option<TexDef> {
         let normal = self.plane()?.normal;
         let texdef = *self.texdef();
         match edit {
@@ -277,7 +271,7 @@ impl Face {
         let from = source.plane()?;
         let given = Projection::of(source.texdef(), from.normal)?;
         let [[sx, sy, sz, s_shift], [tx, ty, tz, t_shift]] = source.texvecs()?;
-        let scaled = [[sx, sy, sz], [tx, ty, tz]];
+        let scaled = [DVec3::new(sx, sy, sz), DVec3::new(tx, ty, tz)];
         let shifts = [s_shift, t_shift];
         let rotate = match *source.texdef() {
             TexDef::Standard { rotate, .. } | TexDef::Valve { rotate, .. } => rotate,
@@ -287,9 +281,10 @@ impl Face {
             TexDef::Valve { .. } => {
                 let turn = line.map_or(Turn::NONE, |line| Turn::between(&from, &to, line.along));
                 let point = line.map_or(ORIGIN, |line| line.point);
-                let field = |axis: [f64; 3], shift: f64, scale: f64| {
-                    let [x, y, z] = turn.of(axis);
-                    let shift = shift + dot(point, axis) - dot(point, [x, y, z]);
+                let field = |axis: DVec3, shift: f64, scale: f64| {
+                    let turned = turn.of(axis);
+                    let [x, y, z] = turned.get();
+                    let shift = shift + point.dot(axis) - point.dot(turned);
                     [x * scale, y * scale, z * scale, shift]
                 };
                 let ([s_axis, t_axis], [s_scale, t_scale]) = (scaled, given.scale);
@@ -320,29 +315,22 @@ impl Face {
 /// A line: a point on it and its unit direction.
 #[derive(Clone, Copy)]
 struct Line {
-    point: [f64; 3],
-    along: [f64; 3],
+    point: DVec3,
+    along: DVec3,
 }
 
 impl Line {
     /// The line two planes share; none when they are parallel.
     fn shared(a: &Plane<f64>, b: &Plane<f64>) -> Option<Self> {
-        let along = cross(a.normal, b.normal);
-        let length = dot(along, along);
+        let along = a.normal.cross(b.normal);
+        let length = along.dot(along);
         if length.sqrt() <= NONE {
             return None;
         }
-        let towards = [0, 1, 2].map(|i| {
-            let (an, bn) = (
-                a.normal.get(i).copied().unwrap_or_default(),
-                b.normal.get(i).copied().unwrap_or_default(),
-            );
-            a.dist * bn - b.dist * an
-        });
-        let point = cross(towards, along).map(|c| c / length);
+        let towards = b.normal * a.dist - a.normal * b.dist;
         Some(Self {
-            point,
-            along: normalize(along),
+            point: towards.cross(along) / length,
+            along: along.normalize().0,
         })
     }
 
@@ -352,7 +340,7 @@ impl Line {
     fn standard_on(
         self,
         to: &Plane<f64>,
-        scaled: [[f64; 3]; 2],
+        scaled: [DVec3; 2],
         shifts: [f64; 2],
         scale: [f64; 2],
     ) -> TexDef {
@@ -360,9 +348,9 @@ impl Line {
         let e = self.along;
         // In every row of MAP-4.2 the s axis's one component is 1 and the t axis's -1, so in
         // the base axes' own coordinates MAP-4.3's rotation turns from t toward s.
-        let edge = [dot(e, base_s), dot(e, base_t)];
+        let edge = [e.dot(base_s), e.dot(base_t)];
         let [scaled_s, scaled_t] = scaled;
-        let wanted = [scale[0] * dot(e, scaled_s), scale[1] * dot(e, scaled_t)];
+        let wanted = [scale[0] * e.dot(scaled_s), scale[1] * e.dot(scaled_t)];
         let wanted_length = wanted[0].hypot(wanted[1]);
         // The line lies in the plane, which its projection axis does not, so the line always
         // has a part along the plane's two base axes.
@@ -380,8 +368,8 @@ impl Line {
         let [[sx, sy, sz, _], [tx, ty, tz, _]] = texvecs(to.normal, [0.0; 2], rotate, scale);
         let point = self.point;
         let shift = [
-            dot(point, scaled_s) + shifts[0] - dot(point, [sx, sy, sz]),
-            dot(point, scaled_t) + shifts[1] - dot(point, [tx, ty, tz]),
+            point.dot(scaled_s) + shifts[0] - point.dot(DVec3::new(sx, sy, sz)),
+            point.dot(scaled_t) + shifts[1] - point.dot(DVec3::new(tx, ty, tz)),
         ];
         TexDef::Standard {
             shift,
@@ -393,14 +381,10 @@ impl Line {
     /// A line in `plane` along its paraxial s axis, through its point nearest the origin.
     fn within(plane: &Plane<f64>) -> Self {
         let [s, _] = paraxial_axes(plane.normal);
-        let into = dot(s, plane.normal);
-        let along = normalize([0, 1, 2].map(|i| {
-            s.get(i).copied().unwrap_or_default()
-                - into * plane.normal.get(i).copied().unwrap_or_default()
-        }));
+        let into = s.dot(plane.normal);
         Self {
-            point: plane.normal.map(|c| c * plane.dist),
-            along,
+            point: plane.normal * plane.dist,
+            along: (s - plane.normal * into).normalize().0,
         }
     }
 }
@@ -408,9 +392,9 @@ impl Line {
 impl Turn {
     /// The rotation about `axis`, the direction of the line `from` and `to` share, taking
     /// `from`'s normal onto `to`'s.
-    fn between(from: &Plane<f64>, to: &Plane<f64>, axis: [f64; 3]) -> Self {
-        let across = cross(from.normal, to.normal);
-        Self::about(axis, dot(across, axis).atan2(dot(from.normal, to.normal)))
+    fn between(from: &Plane<f64>, to: &Plane<f64>, axis: DVec3) -> Self {
+        let across = from.normal.cross(to.normal);
+        Self::about(axis, across.dot(axis).atan2(from.normal.dot(to.normal)))
     }
 }
 
@@ -454,7 +438,7 @@ impl TexDef {
     /// The definition with no shift, rotation or scaling, in the same form: a Valve 220 face
     /// takes the paraxial axes of its plane, facing `normal` (MAP-13.5).
     #[must_use]
-    pub fn reset(self, normal: [f64; 3]) -> Self {
+    pub fn reset(self, normal: DVec3) -> Self {
         match self {
             Self::Standard { .. } => Self::Standard {
                 shift: [0.0; 2],
@@ -462,7 +446,7 @@ impl TexDef {
                 scale: [1.0; 2],
             },
             Self::Valve { .. } => {
-                let [[sx, sy, sz], [tx, ty, tz]] = paraxial_axes(normal);
+                let [[sx, sy, sz], [tx, ty, tz]] = paraxial_axes(normal).map(DVec3::get);
                 Self::Valve {
                     s: [sx, sy, sz, 0.0],
                     t: [tx, ty, tz, 0.0],
@@ -478,7 +462,7 @@ impl Brush {
     /// Each face's polygon on the brush's solid, in the order of its faces: none for a face
     /// with no plane or nothing on the solid (MAP-3.4).
     #[must_use]
-    pub fn face_polygons(&self) -> Vec<Option<Vec<[f64; 3]>>> {
+    pub fn face_polygons(&self) -> Vec<Option<Vec<DVec3>>> {
         let planes: Vec<Option<Plane<f64>>> = self.faces.iter().map(Face::plane).collect();
         let known: Vec<Plane<f64>> = planes.iter().flatten().copied().collect();
         let mut polygons = polygons_on(&known).into_iter();

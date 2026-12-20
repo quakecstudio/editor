@@ -8,6 +8,7 @@
 //! code says of entities ([`MapProject`]), the running game its edits are sent to
 //! ([`LiveMap`]), and the folders the game's files are read from ([`GameFolders`]).
 
+use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 
 use qs_bsp::BspFormat;
@@ -136,7 +137,7 @@ pub struct EntityProblem {
     /// The edit that puts it right, when there is one.
     pub fix: Option<QuickFix>,
     /// The point it is at, when it is about a place rather than an entity.
-    pub point: Option<[f64; 3]>,
+    pub point: Option<DVec3>,
 }
 
 /// What map editing asks of a game that may be playing the open map.

@@ -16,7 +16,7 @@ use core::f64::consts::PI;
 
 use qc_vm::H2_RAND_MAX;
 use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use crate::math::{AngleTrig, DEGREES_PER_TURN, vectoangles};
 use crate::mock::LIMIT_MAX_LIGHTSTYLES;
@@ -122,20 +122,15 @@ pub fn concatv(v: [f32; 3], range: [f32; 3]) -> [f32; 3] {
     result
 }
 
-/// Whether an edict whose box is `mins` to `maxs` about `origin` is within `findradius`'s
+/// Whether an edict whose box is `size` about `origin` is within `findradius`'s
 /// radius of `org`, `rad_sq` being the radius squared in a float, `PF_findradius` (H2-4.4).
 ///
 /// Each axis's distance to the box centre is taken as id's is, in doubles rounded to a float
 /// `d`; `d * d` is summed in floats x first, and the edict is out as soon as the sum is greater
 /// than `rad_sq`, so a NaN keeps it in.
 #[must_use]
-pub fn within_radius(
-    org: [f32; 3],
-    origin: [f32; 3],
-    mins: [f32; 3],
-    maxs: [f32; 3],
-    rad_sq: f32,
-) -> bool {
+pub fn within_radius(org: [f32; 3], origin: [f32; 3], size: Bounds, rad_sq: f32) -> bool {
+    let (mins, maxs) = (size.mins().get(), size.maxs().get());
     let mut lensq = 0.0_f32;
     for (((o, centre), low), high) in org.into_iter().zip(origin).zip(mins).zip(maxs) {
         let half = f64::from(low + high) * BOX_CENTRE;

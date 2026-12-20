@@ -7,6 +7,7 @@
 
 use qc_project::FsLoader;
 use qs_commands::{Registry, Session};
+use qs_units::{DBounds, DVec3};
 use serde_json::json;
 
 use super::{MAP_FILTER, MapFiltered};
@@ -139,7 +140,13 @@ fn grouped() -> Vec<u8> {
             scale: [1.0; 2],
         },
     };
-    let cuboid = |max: [f64; 3]| Brush::cuboid([0.0; 3], max, &floor).unwrap();
+    let cuboid = |max: [f64; 3]| {
+        Brush::cuboid(
+            DBounds::new(DVec3::splat(0.0), DVec3::from_array(max)),
+            &floor,
+        )
+        .unwrap()
+    };
     let mut file = MapFile::new();
     for (classname, brush) in [
         ("worldspawn", cuboid([256.0, 256.0, 16.0])),

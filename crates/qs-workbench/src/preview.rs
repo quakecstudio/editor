@@ -8,6 +8,7 @@
 //! project as it is, and a change saved while it plays reaches it without a restart.
 
 use qs_commands::params::ValueSource;
+use qs_units::DVec3;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -267,9 +268,9 @@ pub enum PreviewError {
     /// A file the command writes could not be written.
     Write(PathBuf, std::io::Error),
     /// The player's box fits nowhere near the eye given: in or beside solid, or off the map.
-    NoRoom([f64; 3]),
+    NoRoom(DVec3),
     /// The player's box fits nowhere near the map's own player start, whose origin this is.
-    NoRoomAtStart([f64; 3]),
+    NoRoomAtStart(DVec3),
     /// The game, the players and the bots asked for do not make a game (L-86).
     GameOptions(GameOptionsError),
     /// The project's program has no statement on the line, so a breakpoint there would never
@@ -378,17 +379,24 @@ impl core::fmt::Display for PreviewError {
             Self::NoField(field) => write!(f, "the selected entity has no field {field}"),
             Self::BadValue { field, kind } => write!(f, "{field} takes a {kind}"),
             Self::Write(path, error) => write!(f, "{}: {error}", path.display()),
-            Self::NoRoom([x, y, z]) => write!(
-                f,
-                "there is no room for the player at ({x} {y} {z}) or above or below it: move \
-                 the camera out of the wall, the floor or the door or other entity it is in"
-            ),
-            Self::NoRoomAtStart([x, y, z]) => write!(
-                f,
-                "there is no room for the player at the map's player start, ({x} {y} {z}), or \
-                 above or below it: move the info_player_start out of the wall, the floor or \
-                 the door or other entity it is in"
-            ),
+            Self::NoRoom(eye) => {
+                let [x, y, z] = eye.get();
+                write!(
+                    f,
+                    "there is no room for the player at ({x} {y} {z}) or above or below it: \
+                     move the camera out of the wall, the floor or the door or other entity it \
+                     is in"
+                )
+            }
+            Self::NoRoomAtStart(start) => {
+                let [x, y, z] = start.get();
+                write!(
+                    f,
+                    "there is no room for the player at the map's player start, ({x} {y} {z}), \
+                     or above or below it: move the info_player_start out of the wall, the \
+                     floor or the door or other entity it is in"
+                )
+            }
             Self::GameOptions(error) => write!(f, "{error}"),
             Self::NoStatement { file, line } => write!(
                 f,

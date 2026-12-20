@@ -10,6 +10,7 @@
 //! QBSP-15.24): each map brush's sides, grown for a clipping hull, with their polygons and
 //! bounds, and the contents the hull sees.
 
+use qs_units::{Axis, DBounds, DVec3};
 use std::collections::HashSet;
 
 use qs_map::cnum::c_atoi;
@@ -19,9 +20,7 @@ use super::game::{Contents, Game, MirrorInside};
 use super::map::{
     ChopOrder, EntityNum, LoadedMap, MapBrush, Rotation, SideKind, SurfFlags, TexinfoNum, Texinfos,
 };
-use super::vec::{
-    AXES, Bounds, POINT_EPSILON, Plane, PlaneNum, Planes, cross, dot, length, normalize, sub,
-};
+use super::vec::{NO_BOUNDS, POINT_EPSILON, Plane, PlaneNum, Planes};
 use super::winding::{self, KeepOn, Winding};
 use crate::Hull;
 
@@ -149,17 +148,17 @@ impl Side {
                 else {
                     continue;
                 };
-                let edge = sub(p2, p1);
-                if length(edge) < POINT_EPSILON {
+                let edge = p2 - p1;
+                if edge.length() < POINT_EPSILON {
                     points.remove(i);
                     continue 'again;
                 }
-                let edge_normal = normalize(cross(plane.normal, edge));
-                let edge_dist = dot(p1, edge_normal) + POINT_EPSILON;
+                let edge_normal = plane.normal.cross(edge).normalize().0;
+                let edge_dist = p1.dot(edge_normal) + POINT_EPSILON;
                 let outside = points
                     .iter()
                     .enumerate()
-                    .any(|(j, &p)| j != i && dot(p, edge_normal) > edge_dist);
+                    .any(|(j, &p)| j != i && p.dot(edge_normal) > edge_dist);
                 if outside {
                     points.clear();
                     break 'again;
@@ -179,20 +178,34 @@ pub(crate) struct BrushRef {
 }
 
 /// A brush for a hull, `bspbrush_t`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BspBrush {
     /// Its sides.
     pub(crate) sides: Vec<Side>,
     /// What the hull sees in it.
     pub(crate) contents: Contents,
     /// The box around its sides' polygons.
-    pub(crate) bounds: Bounds,
+    pub(crate) bounds: DBounds,
     /// The map brush it came from.
     pub(crate) source: BrushRef,
     /// The order it is chopped in, its map brush's `sort_key`.
     pub(crate) sort_key: (ChopOrder, u32),
     /// The hull brush it was cut from, `original_ptr`, its own number until it is cut.
     pub(crate) original: OriginalNum,
+}
+
+impl Default for BspBrush {
+    /// No sides, and a box that holds nothing: `aabb3d`'s default, which any point widens.
+    fn default() -> Self {
+        Self {
+            sides: Vec::new(),
+            contents: Contents::default(),
+            bounds: NO_BOUNDS,
+            source: BrushRef::default(),
+            sort_key: <(ChopOrder, u32)>::default(),
+            original: OriginalNum::default(),
+        }
+    }
 }
 
 /// A brush's number in its hull's list as loaded and sorted, before any is chopped.
@@ -235,7 +248,12 @@ impl BspBrush {
                 };
                 w = current.clipped(*plane, POINT_EPSILON, KeepOn::No, winding::Part::Front);
             }
-            let w = w.filter(|w| w.points().iter().flatten().all(|c| c.abs() <= extent));
+            let w = w.filter(|w| {
+                w.points()
+                    .iter()
+                    .flat_map(|p| p.get())
+                    .all(|c| c.abs() <= extent)
+            });
             match (w, side.source) {
                 (Some(w), source) => {
                     side.winding = w;
@@ -257,15 +275,16 @@ impl BspBrush {
     /// The bounds of its sides' polygons, `update_bounds` (QBSP-15.22); whether they are within
     /// the world's extent on every axis and reach inside it.
     pub(crate) fn update_bounds(&mut self, extent: f64) -> bool {
-        let mut bounds = Bounds::default();
+        let mut bounds = NO_BOUNDS;
         for side in &self.sides {
-            bounds.union(&side.winding.bounds());
+            bounds = bounds.joined(side.winding.bounds());
         }
         self.bounds = bounds;
         bounds
-            .mins
+            .mins()
+            .get()
             .iter()
-            .zip(bounds.maxs)
+            .zip(bounds.maxs().get())
             .all(|(lo, hi)| *lo > -extent && hi < extent && *lo < extent && hi > -extent)
     }
 }
@@ -377,10 +396,20 @@ impl HullUse {
 }
 
 /// An entity's brushes for a hull and the box around them, the clip brushes' included.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HullBrushes {
     pub(crate) brushes: Vec<BspBrush>,
-    pub(crate) bounds: Bounds,
+    pub(crate) bounds: DBounds,
+}
+
+impl Default for HullBrushes {
+    /// No brushes, and a box that holds nothing: `aabb3d`'s default, which any point widens.
+    fn default() -> Self {
+        Self {
+            brushes: Vec::new(),
+            bounds: NO_BOUNDS,
+        }
+    }
 }
 
 impl HullBrushes {
@@ -445,20 +474,16 @@ impl Loader<'_> {
                 let Some(mut plane) = self.map.planes.get(side.planenum).map(|p| p.plane()) else {
                     continue;
                 };
-                let mut corner = [0.0; AXES];
-                for (((c, n), lo), hi) in corner
-                    .iter_mut()
-                    .zip(plane.normal)
-                    .zip(size.mins)
-                    .zip(size.maxs)
-                {
+                let mut corner = DVec3::ZERO;
+                for axis in Axis::ALL {
+                    let n = plane.normal[axis];
                     if n > 0.0 {
-                        *c = hi;
+                        corner[axis] = size.maxs()[axis];
                     } else if n < 0.0 {
-                        *c = lo;
+                        corner[axis] = size.mins()[axis];
                     }
                 }
-                plane.dist += dot(corner, plane.normal);
+                plane.dist += corner.dot(plane.normal);
                 side.planenum = self.map.planes.add_or_find(plane);
                 side.kind = SideKind::Given;
             }
@@ -466,7 +491,7 @@ impl Loader<'_> {
         let mut brush = BspBrush {
             sides,
             contents,
-            bounds: Bounds::default(),
+            bounds: NO_BOUNDS,
             source: at,
             sort_key,
             original: OriginalNum::default(),
@@ -479,17 +504,15 @@ impl Loader<'_> {
                 side.check(plane.plane());
             }
         }
-        if rotation == Rotation::Hipnotic && origin.iter().any(|c| *c != 0.0) {
+        if rotation == Rotation::Hipnotic && origin.get().iter().any(|c| *c != 0.0) {
             let delta = brush
                 .bounds
-                .mins
+                .mins()
+                .get()
                 .into_iter()
-                .chain(brush.bounds.maxs)
+                .chain(brush.bounds.maxs().get())
                 .fold(0.0, |m: f64, v| m.max(v.abs()));
-            brush.bounds = Bounds {
-                mins: [-delta; AXES],
-                maxs: [delta; AXES],
-            };
+            brush.bounds = DBounds::new(DVec3::splat(-delta), DVec3::splat(delta));
         }
         Some(brush)
     }
@@ -534,7 +557,7 @@ impl Loader<'_> {
             let Some(brush) = self.load_brush(at, contents, hull) else {
                 continue;
             };
-            out.bounds.union(&brush.bounds);
+            out.bounds = out.bounds.joined(brush.bounds);
             if let HullUse::Brush(_) = use_in_hull {
                 out.brushes.push(brush);
             }

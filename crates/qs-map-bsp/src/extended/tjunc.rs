@@ -10,6 +10,7 @@
 //! face's polygon given every vertex of the faces it welds with that lies on its edges, then cut
 //! into the fewest fans of its minimum-weight triangulation, each of at most 64 edges.
 
+use qs_units::{Axis, DBounds, DVec3};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -18,7 +19,7 @@ use super::faces::FaceId;
 use super::game::Contents;
 use super::output::Fragment;
 use super::tree::{NodeId, Tree};
-use super::vec::{AXES, Bounds, Planes, Vec3, cross, dot, normalize, normalize_with_length, sub};
+use super::vec::{NO_BOUNDS, Planes, next_two};
 use super::winding::ON_EPSILON;
 
 /// `-maxedges`'s default: a fragment of more vertices is split.
@@ -62,17 +63,17 @@ pub(crate) struct TJuncs<'a> {
 
 impl TJuncs<'_> {
     /// Vertex `v` as the file stores it.
-    fn at(&self, v: u32) -> Vec3 {
+    fn at(&self, v: u32) -> DVec3 {
         usize::try_from(v)
             .ok()
             .and_then(|i| self.vertexes.get(i))
-            .map_or([0.0; AXES], |p| p.map(f64::from))
+            .map_or(DVec3::ZERO, |p| DVec3::from_array(p.map(f64::from)))
     }
 
     /// Where `p` lies along the edge from `start` along `dir`, `PointOnEdge`: `None` at or
     /// beyond the ends, kept as `float`s, or more than `DEFAULT_ON_EPSILON` off the line.
-    fn point_on_edge(p: Vec3, start: Vec3, dir: Vec3, from: f64, to: f64) -> Option<f64> {
-        let dist = dot(sub(p, start), dir);
+    fn point_on_edge(p: DVec3, start: DVec3, dir: DVec3, from: f64, to: f64) -> Option<f64> {
+        let dist = (p - start).dot(dir);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "spec QBSP-15.47: `PointOnEdge` takes its ends as `float`"
@@ -81,8 +82,8 @@ impl TJuncs<'_> {
         if dist <= from || dist >= to {
             return None;
         }
-        let exact = super::vec::add(start, super::vec::scale(dir, dist));
-        let error = super::vec::length(sub(p, exact));
+        let exact = start + (dir * dist);
+        let error = (p - exact).length();
         (error <= ON_EPSILON).then_some(dist)
     }
 
@@ -99,7 +100,7 @@ impl TJuncs<'_> {
         p2: u32,
         startvert: usize,
         edge_verts: &[u32],
-        edge: (Vec3, Vec3),
+        edge: (DVec3, DVec3),
         superface: &mut Vec<u32>,
     ) {
         if p1 == p2 {
@@ -127,7 +128,7 @@ impl TJuncs<'_> {
         &self,
         id: NodeId,
         back: Contents,
-        bounds: Bounds,
+        bounds: DBounds,
         originals: &Originals,
         out: &mut Vec<u32>,
     ) {
@@ -138,10 +139,11 @@ impl TJuncs<'_> {
         };
         let apart = node
             .bounds
-            .mins
+            .mins()
+            .get()
             .iter()
-            .zip(node.bounds.maxs)
-            .zip(bounds.mins.iter().zip(bounds.maxs))
+            .zip(node.bounds.maxs().get())
+            .zip(bounds.mins().get().iter().zip(bounds.maxs().get()))
             .any(|((lo, hi), (blo, bhi))| hi < *blo || *lo > bhi);
         if apart {
             return;
@@ -155,10 +157,9 @@ impl TJuncs<'_> {
             }
             for &v in originals.get(face_id).into_iter().flatten() {
                 let p = self.at(v);
-                let inside = p
-                    .iter()
-                    .zip(bounds.mins.iter().zip(bounds.maxs))
-                    .all(|(c, (lo, hi))| *c >= *lo && *c <= hi);
+                let inside = Axis::ALL
+                    .into_iter()
+                    .all(|axis| p[axis] >= bounds.mins()[axis] && p[axis] <= bounds.maxs()[axis]);
                 if inside {
                     out.push(v);
                 }
@@ -181,16 +182,13 @@ impl TJuncs<'_> {
                 continue;
             };
             let (a, b) = (self.at(v1), self.at(v2));
-            let mut bounds = Bounds::default();
-            bounds.add(a);
-            bounds.add(b);
-            let bounds = Bounds {
-                mins: bounds.mins.map(|c| c - EDGE_BOX_GROWTH),
-                maxs: bounds.maxs.map(|c| c + EDGE_BOX_GROWTH),
-            };
+            let mut bounds = NO_BOUNDS;
+            bounds = bounds.with(a);
+            bounds = bounds.with(b);
+            let bounds = bounds.grown(DVec3::splat(EDGE_BOX_GROWTH));
             let mut edge_verts = Vec::new();
             self.edge_verts(Tree::HEAD, back, bounds, originals, &mut edge_verts);
-            let (dir, len) = normalize_with_length(sub(b, a));
+            let (dir, len) = (b - a).normalize();
             self.test_edge((0.0, len), v1, v2, 0, &edge_verts, (a, dir), &mut superface);
         }
         superface
@@ -199,10 +197,10 @@ impl TJuncs<'_> {
     /// Whether no corner of the triangle is under [`ANGLE_EPSILON`] degrees, `TriangleIsValid`;
     /// each angle as `AngleOfTriangle` gives it, a `float`.
     fn triangle_is_valid(&self, v0: u32, v1: u32, v2: u32) -> bool {
-        let angle = |a: Vec3, b: Vec3, c: Vec3| {
-            let (ab, ac) = (sub(b, a), sub(c, a));
-            let num = dot(ab, ac);
-            let den = dot(ab, ab).sqrt() * dot(ac, ac).sqrt();
+        let angle = |a: DVec3, b: DVec3, c: DVec3| {
+            let (ab, ac) = (b - a, c - a);
+            let num = ab.dot(ac);
+            let den = ab.dot(ab).sqrt() * ac.dot(ac).sqrt();
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "spec QBSP-15.47: `AngleOfTriangle` returns a `float`"
@@ -400,28 +398,23 @@ impl TJuncs<'_> {
     /// The face's tangents for its triangulation, `MakeTangentAndBitangentUnnormalized`,
     /// normalized: the normal crossed with the axes after its largest component, swapped when
     /// they would face away from it.
-    fn tangents(normal: Vec3) -> (Vec3, Vec3) {
-        let mut axis = 0;
+    fn tangents(normal: DVec3) -> (DVec3, DVec3) {
+        let mut axis = Axis::X;
         let mut largest = 0.0;
-        for (i, c) in normal.iter().enumerate() {
+        for i in Axis::ALL {
+            let c = normal[i];
             if c.abs() > largest {
                 largest = c.abs();
                 axis = i;
             }
         }
-        let unit = |i: usize| {
-            let mut v = [0.0; AXES];
-            if let Some(c) = v.get_mut(i % AXES) {
-                *c = 1.0;
-            }
-            v
-        };
-        let mut tangent = cross(normal, unit(axis.saturating_add(1)));
-        let mut bitangent = cross(normal, unit(axis.saturating_add(2)));
-        if dot(cross(tangent, bitangent), normal) < 0.0 {
+        let (next, after) = next_two(axis);
+        let mut tangent = normal.cross(DVec3::along(next, 1.0));
+        let mut bitangent = normal.cross(DVec3::along(after, 1.0));
+        if tangent.cross(bitangent).dot(normal) < 0.0 {
             core::mem::swap(&mut tangent, &mut bitangent);
         }
-        (normalize(tangent), normalize(bitangent))
+        (tangent.normalize().0, bitangent.normalize().0)
     }
 
     /// The fragments of face `id`, `FixFaceEdges` at `-tjunc mwt` (QBSP-15.47): its polygon
@@ -449,7 +442,7 @@ impl TJuncs<'_> {
             .iter()
             .map(|&p| {
                 let at = self.at(p);
-                [dot(at, u), dot(at, v)]
+                [at.dot(u), at.dot(v)]
             })
             .collect();
         let triangles = self.mwt(&superface, &points);

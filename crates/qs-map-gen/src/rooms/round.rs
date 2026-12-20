@@ -7,6 +7,7 @@
 
 use qs_map::shapes::{CurveSides, Shape, ShapeError, Wall};
 use qs_map::{Brush, BrushError, Surface};
+use qs_units::DVec3;
 
 use crate::layout::{SEGMENT_DEGREES, TOWER_SEGMENTS};
 
@@ -75,10 +76,10 @@ impl Round {
     }
 
     /// The box the curve fills, between the heights `z`.
-    fn corners(&self, [z0, z1]: [f64; 2]) -> ([f64; 3], [f64; 3]) {
+    fn corners(&self, [z0, z1]: [f64; 2]) -> (DVec3, DVec3) {
         let [x, y] = self.middle;
         let r = self.radius;
-        ([x - r, y - r, z0], [x + r, y + r, z1])
+        (DVec3::new(x - r, y - r, z0), DVec3::new(x + r, y + r, z1))
     }
 
     /// The number of the segment `brush` is: the one its corners' middle is in.
@@ -86,7 +87,7 @@ impl Round {
         let corners = brush.vertices();
         let [x, y] = self.middle;
         let (mut sx, mut sy) = (0.0, 0.0);
-        for [cx, cy, _] in &corners {
+        for [cx, cy, _] in corners.iter().map(|at| at.get()) {
             sx += cx - x;
             sy += cy - y;
         }
@@ -104,8 +105,8 @@ impl Round {
     /// range, so the one error it gives is a brush's.
     fn shaped(
         shape: &Shape,
-        a: [f64; 3],
-        b: [f64; 3],
+        a: DVec3,
+        b: DVec3,
         surface: &Surface,
     ) -> Result<Vec<Brush>, BrushError> {
         shape.brushes(a, b, surface).map_err(|error| match error {

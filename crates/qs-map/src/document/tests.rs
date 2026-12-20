@@ -8,6 +8,7 @@
 )]
 
 use proptest::prelude::*;
+use qs_units::DVec3;
 use std::fmt::Write as _;
 
 use super::{
@@ -33,7 +34,7 @@ fn round_trip(bytes: &[u8]) -> MapFile {
     map
 }
 
-fn standard_face(points: [[f64; 3]; 3], texture: &[u8]) -> Face {
+fn standard_face(points: [DVec3; 3], texture: &[u8]) -> Face {
     Face::new(
         points,
         texture,
@@ -174,14 +175,14 @@ fn duplicate_keys() {
 #[test]
 fn origin() {
     let map = round_trip(STANDARD);
-    assert_eq!(map.entities[1].origin(), [0.0, 0.0, 8.0]);
+    assert_eq!(map.entities[1].origin(), DVec3::new(0.0, 0.0, 8.0));
     let mut entity = Entity::new();
     for (value, origin) in [
-        (&b"1.5 -2 3e1"[..], [1.5, -2.0, 30.0]),
-        (b"  4", [4.0, 0.0, 0.0]),
-        (b"x 1 2", [0.0, 0.0, 0.0]),
-        (b"1 x 2", [1.0, 0.0, 0.0]),
-        (b"", [0.0, 0.0, 0.0]),
+        (&b"1.5 -2 3e1"[..], DVec3::new(1.5, -2.0, 30.0)),
+        (b"  4", DVec3::new(4.0, 0.0, 0.0)),
+        (b"x 1 2", DVec3::new(0.0, 0.0, 0.0)),
+        (b"1 x 2", DVec3::new(1.0, 0.0, 0.0)),
+        (b"", DVec3::new(0.0, 0.0, 0.0)),
     ] {
         entity.set(b"origin", value).unwrap();
         assert_eq!(entity.origin(), origin);
@@ -195,10 +196,14 @@ fn faces_and_planes() {
     let face = &map.entities[0].brushes().next().unwrap().faces[0];
     assert_eq!(
         face.points(),
-        &[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        &[
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0)
+        ]
     );
     let plane = face.plane().unwrap();
-    assert_eq!(plane.normal.map(|v| v + 0.0), [-1.0, 0.0, 0.0]);
+    assert_eq!(plane.normal.map(|v| v + 0.0), DVec3::new(-1.0, 0.0, 0.0));
     assert_eq!(plane.dist + 0.0, 0.0);
     assert_eq!(face.texture(), b"wall");
     assert_eq!(face.line(), 3);
@@ -226,7 +231,11 @@ fn fractional_points() {
     let face = &map.entities[0].brushes().next().unwrap().faces[0];
     assert_eq!(
         face.points(),
-        &[[0.5, 0.0, 0.0], [0.5, 1.9, 0.0], [0.5, 0.0, 1.0]]
+        &[
+            DVec3::new(0.5, 0.0, 0.0),
+            DVec3::new(0.5, 1.9, 0.0),
+            DVec3::new(0.5, 0.0, 1.0)
+        ]
     );
     assert!(face.qbsp_differs());
     assert_eq!(
@@ -326,7 +335,7 @@ fn valve_scale_zero() {
         scale: [1.0, 0.0],
     };
     assert_eq!(
-        Face::new([[0.0; 3]; 3], b"a", valve),
+        Face::new([DVec3::splat(0.0); 3], b"a", valve),
         Err(MapError::ValveScaleZero { line: 0 })
     );
 }
@@ -385,12 +394,20 @@ fn new_maps_use_the_common_form() {
     world.set(b"wad", b"gfx/base.wad").unwrap();
     let mut brush = Brush::new();
     brush.faces.push(standard_face(
-        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+        ],
         b"wall",
     ));
     brush.faces.push(
         Face::new(
-            [[8.0, 8.0, 8.0], [8.0, 8.0, 9.0], [8.0, 9.0, 8.0]],
+            [
+                DVec3::new(8.0, 8.0, 8.0),
+                DVec3::new(8.0, 8.0, 9.0),
+                DVec3::new(8.0, 9.0, 8.0),
+            ],
             b"*water",
             TexDef::Standard {
                 shift: [16.0, -8.0],
@@ -427,7 +444,7 @@ fn new_maps_use_the_common_form() {
     );
     assert!(
         Face::new(
-            [[0.0; 3]; 3],
+            [DVec3::splat(0.0); 3],
             b"two words",
             TexDef::Standard {
                 shift: [0.0; 2],
@@ -439,7 +456,11 @@ fn new_maps_use_the_common_form() {
     );
     assert!(
         Face::new(
-            [[f64::NAN, 0.0, 0.0], [0.0; 3], [0.0; 3]],
+            [
+                DVec3::new(f64::NAN, 0.0, 0.0),
+                DVec3::splat(0.0),
+                DVec3::splat(0.0)
+            ],
             b"w",
             TexDef::Standard {
                 shift: [0.0; 2],
@@ -471,7 +492,11 @@ fn edits_keep_the_rest() {
     let texdef = *brush.faces[0].texdef();
     brush.faces[0]
         .set(
-            [[0.5, 0.0, 0.0], [0.5, 2.0, 0.0], [0.5, 0.0, 1.0]],
+            [
+                DVec3::new(0.5, 0.0, 0.0),
+                DVec3::new(0.5, 2.0, 0.0),
+                DVec3::new(0.5, 0.0, 1.0),
+            ],
             b"wall",
             texdef,
         )
@@ -553,12 +578,30 @@ fn number_formats_whole_and_signed_zero() {
 // a Valve 220 face always differs because qbsp has no Valve form (true).
 #[test]
 fn face_qbsp_differs_covers_each_reason() {
-    let integer = standard_face([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], b"wall");
+    let integer = standard_face(
+        [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+        ],
+        b"wall",
+    );
     assert!(!integer.qbsp_differs());
-    let fractional = standard_face([[0.0, 0.0, 1.5], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], b"wall");
+    let fractional = standard_face(
+        [
+            DVec3::new(0.0, 0.0, 1.5),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+        ],
+        b"wall",
+    );
     assert!(fractional.qbsp_differs());
     let valve = Face::new(
-        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+        ],
         b"wall",
         TexDef::Valve {
             s: [0.0, 1.0, 0.0, 0.0],
@@ -677,7 +720,8 @@ proptest! {
             [values[0], values[1], values[2]],
             [values[3], values[4], values[5]],
             [values[6], values[7], values[8]],
-        ];
+        ]
+        .map(DVec3::from_array);
         let texdef = TexDef::Standard {
             shift: [values[9], values[10]],
             rotate: values[11],
@@ -735,7 +779,7 @@ fn a_brush_gives_each_face_its_polygon() {
     for polygon in &polygons {
         assert_eq!(polygon.len(), 4, "{polygon:?}");
         for corner in polygon {
-            for (value, size) in corner.iter().zip([32.0, 16.0, 64.0]) {
+            for (value, size) in corner.get().into_iter().zip([32.0, 16.0, 64.0]) {
                 let on_edge = value.abs() < 1e-6 || (value - size).abs() < 1e-6;
                 assert!(on_edge, "{corner:?}");
             }

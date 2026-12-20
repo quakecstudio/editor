@@ -14,50 +14,48 @@
 
 use std::collections::BTreeSet;
 
+use qs_units::DVec3;
+
 use super::obj::Up;
 use super::{Corner, Mesh, MeshFrame};
 
 /// The most bytes of a frame's name (MDL-6.3).
 const NAME_MAX: usize = 15;
 
-/// Three numbers.
-pub(super) type Vec3 = [f64; 3];
 /// A matrix of three rows.
-pub(super) type Mat3 = [Vec3; 3];
+pub(super) type Mat3 = [DVec3; 3];
 
 /// A rotation and scale followed by a move: what a pose does to a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Affine {
     pub(super) matrix: Mat3,
-    pub(super) moved: Vec3,
-}
-
-/// The dot product.
-fn dot([ax, ay, az]: Vec3, [bx, by, bz]: Vec3) -> f64 {
-    ax * bx + ay * by + az * bz
+    pub(super) moved: DVec3,
 }
 
 /// A matrix's columns as rows.
-const fn transposed([[a, b, c], [d, e, f], [g, h, i]]: Mat3) -> Mat3 {
-    [[a, d, g], [b, e, h], [c, f, i]]
-}
-
-/// The cross product.
-fn cross([ax, ay, az]: Vec3, [bx, by, bz]: Vec3) -> Vec3 {
-    [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
+fn transposed(matrix: Mat3) -> Mat3 {
+    let [[a, b, c], [d, e, f], [g, h, i]] = matrix.map(DVec3::get);
+    [
+        DVec3::new(a, d, g),
+        DVec3::new(b, e, h),
+        DVec3::new(c, f, i),
+    ]
 }
 
 impl Affine {
     pub(super) const IDENTITY: Self = Self {
-        matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        moved: [0.0; 3],
+        matrix: [
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+        ],
+        moved: DVec3::ZERO,
     };
 
     /// Where `point` goes.
-    pub(super) fn apply(&self, point: Vec3) -> Vec3 {
-        let [x, y, z] = self.matrix.map(|row| dot(row, point));
-        let [mx, my, mz] = self.moved;
-        [x + mx, y + my, z + mz]
+    pub(super) fn apply(&self, point: DVec3) -> DVec3 {
+        let [x, y, z] = self.matrix.map(|row| row.dot(point));
+        DVec3::new(x, y, z) + self.moved
     }
 
     /// `self` after `first`: what a joint's pose is in its parent's space.
@@ -66,7 +64,7 @@ impl Affine {
         Self {
             matrix: self
                 .matrix
-                .map(|row| columns.map(|column| dot(row, column))),
+                .map(|row| DVec3::from_array(columns.map(|column| row.dot(column)))),
             moved: self.apply(first.moved),
         }
     }
@@ -74,17 +72,16 @@ impl Affine {
     /// What undoes `self`; `None` when it flattens space.
     pub(super) fn inverse(&self) -> Option<Self> {
         let [a, b, c] = self.matrix;
-        let determinant = dot(a, cross(b, c));
+        let determinant = a.dot(b.cross(c));
         if determinant.abs() < f64::MIN_POSITIVE {
             return None;
         }
         // The inverse's columns are the cross products of the rows, over the determinant.
-        let matrix = transposed([cross(b, c), cross(c, a), cross(a, b)])
-            .map(|row| row.map(|part| part / determinant));
-        let [x, y, z] = matrix.map(|row| dot(row, self.moved));
+        let matrix = transposed([b.cross(c), c.cross(a), a.cross(b)]).map(|row| row / determinant);
+        let [x, y, z] = matrix.map(|row| row.dot(self.moved));
         Some(Self {
             matrix,
-            moved: [-x, -y, -z],
+            moved: DVec3::new(-x, -y, -z),
         })
     }
 }
@@ -99,39 +96,36 @@ pub(super) fn turn([x, y, z, w]: [f64; 4]) -> Mat3 {
         (0.0, 0.0, 0.0, 1.0)
     };
     [
-        [
+        DVec3::new(
             1.0 - 2.0 * (y * y + z * z),
             2.0 * (x * y - z * w),
             2.0 * (x * z + y * w),
-        ],
-        [
+        ),
+        DVec3::new(
             2.0 * (x * y + z * w),
             1.0 - 2.0 * (x * x + z * z),
             2.0 * (y * z - x * w),
-        ],
-        [
+        ),
+        DVec3::new(
             2.0 * (x * z - y * w),
             2.0 * (y * z + x * w),
             1.0 - 2.0 * (x * x + y * y),
-        ],
+        ),
     ]
 }
 
 /// The pose that scales a point, then turns it by `rotation`, then moves it by `moved`.
-pub(super) fn scaled(rotation: Mat3, [sx, sy, sz]: Vec3, moved: Vec3) -> Affine {
+pub(super) fn scaled(rotation: Mat3, scale: DVec3, moved: DVec3) -> Affine {
     Affine {
-        matrix: rotation.map(|[a, b, c]| [a * sx, b * sy, c * sz]),
+        matrix: rotation.map(|row| row.mul_each(scale)),
         moved,
     }
 }
 
-/// A single-precision position.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec MDL-9.2, MDL-10.8: a posed position is stored in single precision, the nearest"
-)]
-pub(super) fn single(point: Vec3) -> [f32; 3] {
-    point.map(|part| part as f32)
+/// A single-precision position: a posed position is stored in single precision, the nearest
+/// (MDL-9.2, MDL-10.8).
+pub(super) fn single(point: DVec3) -> [f32; 3] {
+    point.to_f32().get()
 }
 
 /// A vertex's blends: every weight that is a number above 0, in the order given, each
@@ -157,7 +151,7 @@ pub(super) fn blend(pairs: &[(usize, f64)]) -> Vec<(usize, f64)> {
 /// `Quat::fromangles`, but for the sign it gives the whole, which turns nothing.
 ///
 /// Implements MDL-10.3.
-pub(super) fn from_angles([rx, ry, rz]: Vec3) -> [f64; 4] {
+pub(super) fn from_angles([rx, ry, rz]: [f64; 3]) -> [f64; 4] {
     let (sx, cx) = (rx / 2.0).sin_cos();
     let (sy, cy) = (ry / 2.0).sin_cos();
     let (sz, cz) = (rz / 2.0).sin_cos();
@@ -182,7 +176,7 @@ pub(super) enum RigError {
 /// A mesh with a skeleton.
 pub(super) struct Boned {
     /// Where each vertex is in the base pose.
-    pub(super) positions: Vec<Vec3>,
+    pub(super) positions: Vec<DVec3>,
     /// Each vertex's texture coordinate, or none for a mesh without them.
     pub(super) texcoords: Vec<[f32; 2]>,
     /// For each vertex the joints it is blended to, each with its weight; none for a mesh
@@ -365,14 +359,12 @@ impl Boned {
                 .map(|(vertex, position)| {
                     let blends = self.blends.get(vertex).unwrap_or(&no_blends);
                     let total: f64 = blends.iter().map(|(_, weight)| weight).sum();
-                    let mut at = [0.0, 0.0, 0.0];
+                    let mut at = DVec3::ZERO;
                     for (joint, weight) in blends {
                         let Some(moved) = moves.get(*joint) else {
                             continue;
                         };
-                        for (sum, part) in at.iter_mut().zip(moved.apply(*position)) {
-                            *sum += part * weight / total;
-                        }
+                        at += moved.apply(*position) * *weight / total;
                     }
                     let moved = total > 0.0 && blends.iter().all(|(joint, _)| *joint < moves.len());
                     up.turned(single(if moved { at } else { *position }))
@@ -468,20 +460,27 @@ mod tests {
     #[test]
     fn angles_turn_about_x_then_y_then_z() {
         let quarter = core::f64::consts::FRAC_PI_2;
-        let near = |at: Vec3, want: Vec3| {
-            at.iter()
-                .zip(want)
+        let near = |at: DVec3, want: DVec3| {
+            at.get()
+                .iter()
+                .zip(want.get())
                 .all(|(at, want)| (at - want).abs() < 1e-12)
         };
         let about_z = Affine {
             matrix: turn(from_angles([0.0, 0.0, quarter])),
-            moved: [0.0, 0.0, 0.0],
+            moved: DVec3::new(0.0, 0.0, 0.0),
         };
-        assert!(near(about_z.apply([1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]));
+        assert!(near(
+            about_z.apply(DVec3::new(1.0, 0.0, 0.0)),
+            DVec3::new(0.0, 1.0, 0.0)
+        ));
         let both = Affine {
             matrix: turn(from_angles([quarter, 0.0, quarter])),
-            moved: [0.0, 0.0, 0.0],
+            moved: DVec3::new(0.0, 0.0, 0.0),
         };
-        assert!(near(both.apply([0.0, 1.0, 0.0]), [0.0, 0.0, 1.0]));
+        assert!(near(
+            both.apply(DVec3::new(0.0, 1.0, 0.0)),
+            DVec3::new(0.0, 0.0, 1.0)
+        ));
     }
 }

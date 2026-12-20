@@ -20,6 +20,7 @@ use qs_map_gen::{
     RoomShape, Side, Textures, WallLights,
 };
 use qs_sim::collision::HullSet;
+use qs_units::DVec3;
 
 use crate::random_levels::{NEAR, blocked, walked};
 
@@ -75,13 +76,13 @@ fn kit(shape: RoomShape, middle: [f64; 2], floor: f64, turned: Side, doors: &[Si
 }
 
 /// The map of `brushes` with a player start at `start`.
-fn map(brushes: Vec<Brush>, start: [f64; 3]) -> Vec<u8> {
+fn map(brushes: Vec<Brush>, start: DVec3) -> Vec<u8> {
     let mut world = Entity::new();
     world.set(b"classname", b"worldspawn").unwrap();
     world.items.extend(brushes.into_iter().map(Item::Brush));
     let mut player = Entity::new();
     player.set(b"classname", b"info_player_start").unwrap();
-    let [x, y, z] = start;
+    let [x, y, z] = start.get();
     player
         .set(b"origin", format!("{x} {y} {z}").as_bytes())
         .unwrap();
@@ -93,7 +94,7 @@ fn map(brushes: Vec<Brush>, start: [f64; 3]) -> Vec<u8> {
 
 /// Compiles `map`, which must be sealed, and gives every place a player walks to from
 /// `start`, with whether the player's box is in rock at each of `stands`.
-fn walk(map: &[u8], start: [f64; 3], stands: &[[f64; 3]], what: &str) -> Vec<[f32; 3]> {
+fn walk(map: &[u8], start: DVec3, stands: &[DVec3], what: &str) -> Vec<[f32; 3]> {
     let compiled = qs_map_bsp::Compiler::default()
         .compile(map, None)
         .unwrap_or_else(|error| panic!("{what}: {error}"));
@@ -109,11 +110,11 @@ fn walk(map: &[u8], start: [f64; 3], stands: &[[f64; 3]], what: &str) -> Vec<[f3
     let hull = hulls.hull(1, &heads);
     for stand in stands {
         assert!(
-            !blocked(&hull, h1, stand.map(|at| at as f32)),
+            !blocked(&hull, h1, stand.to_f32().get()),
             "{what}: {stand:?} is in rock"
         );
     }
-    walked(&hull, h1, start.map(|at| at as f32))
+    walked(&hull, h1, start.to_f32().get())
 }
 
 // No spec statement: L-49, each shape built alone with no doorway is sealed, and its standing
@@ -178,12 +179,12 @@ fn a_room_dressed_with_every_part_is_sealed_and_walked() {
             shape.name(),
         );
         for stand in &stands {
-            let [x, y, z] = stand.map(|at| at as f32);
+            let [x, y, z] = stand.to_f32().get();
             let near = reached.iter().any(|at| {
                 (at[0] - x).abs() <= NEAR && (at[1] - y).abs() <= NEAR && (at[2] - z).abs() <= NEAR
             });
             // An atrium's balcony is not climbed to from its floor.
-            let balcony = shape == RoomShape::Atrium && z > room.stand[2] as f32 + 64.0;
+            let balcony = shape == RoomShape::Atrium && z > room.stand.z() as f32 + 64.0;
             assert!(
                 near || balcony,
                 "{}: {stand:?} is not reached",
@@ -240,7 +241,7 @@ fn a_room_joined_on_each_side_is_sealed_and_walked() {
             }
             .build(&paints)
             .unwrap();
-            let climb = (to[2] - from[2]).abs();
+            let climb = (to.z() - from.z()).abs();
             // 16 a step.
             assert_eq!(
                 f64::from(u32::try_from(passage.steps).unwrap()) * 16.0,
@@ -254,8 +255,8 @@ fn a_room_joined_on_each_side_is_sealed_and_walked() {
         }
         let map = map(brushes, centre.stand);
         let reached = walk(&map, centre.stand, &stands, what);
-        let near = |reached: &[[f32; 3]], stand: [f64; 3]| {
-            let [x, y, z] = stand.map(|at| at as f32);
+        let near = |reached: &[[f32; 3]], stand: DVec3| {
+            let [x, y, z] = stand.to_f32().get();
             reached.iter().any(|at| {
                 (at[0] - x).abs() <= NEAR && (at[1] - y).abs() <= NEAR && (at[2] - z).abs() <= NEAR
             })
@@ -335,7 +336,7 @@ fn a_passage_that_climbs_far_is_sealed_by_low_rooms() {
             &[low.stand, high.stand],
             "a climb of 192",
         );
-        let [x, y, z] = high.stand.map(|at| at as f32);
+        let [x, y, z] = high.stand.to_f32().get();
         assert!(reached.iter().any(|at| {
             (at[0] - x).abs() <= NEAR && (at[1] - y).abs() <= NEAR && (at[2] - z).abs() <= NEAR
         }));
@@ -349,8 +350,8 @@ fn a_passage_out_of_bounds_is_refused() {
     let paints = textures();
     let refused = |from: [f64; 3], to: [f64; 3]| {
         PassageKit {
-            from,
-            to,
+            from: DVec3::from_array(from),
+            to: DVec3::from_array(to),
             arch: Arch::Square,
             door: Door::None,
             wall: KIT_WALL,
@@ -367,8 +368,8 @@ fn a_passage_out_of_bounds_is_refused() {
     assert!(refused([0.0; 3], [64.0, 64.0, 0.0]).contains("in line along x or along y"));
     // The longest and the highest that are taken.
     let most = PassageKit {
-        from: [0.0; 3],
-        to: [2048.0, 0.0, 512.0],
+        from: DVec3::splat(0.0),
+        to: DVec3::new(2048.0, 0.0, 512.0),
         arch: Arch::Square,
         door: Door::None,
         wall: KIT_WALL,

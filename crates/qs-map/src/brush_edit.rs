@@ -6,8 +6,10 @@
 //! brushes whose every face has a polygon on that solid and whose solid is bounded, so a
 //! compiler never meets a brush with a stray or duplicate face.
 
+use qs_units::{DBounds, DVec3};
+
 use crate::geometry::{
-    MIN_CORNERS, ON_PLANE, POLYGON_REACH, Plane, dot, paraxial_axes, plane as plane_of, polygons_on,
+    MIN_CORNERS, ON_PLANE, POLYGON_REACH, Plane, paraxial_axes, plane as plane_of, polygons_on,
 };
 use crate::{Brush, Entity, Face, Item, MapError, TexDef};
 
@@ -32,7 +34,7 @@ impl Surface {
     /// A face through `points`, facing along `normal`, painted with the surface. A standard
     /// texture definition fits any plane; Valve 220 axes that do not lie in this one are
     /// replaced by its paraxial axes (MAP-4.2), keeping their shifts, rotation and scale.
-    fn face(&self, points: [[f64; 3]; 3], normal: [f64; 3]) -> Result<Face, BrushError> {
+    fn face(&self, points: [DVec3; 3], normal: DVec3) -> Result<Face, BrushError> {
         let texdef = match self.texdef {
             TexDef::Valve {
                 s,
@@ -42,11 +44,11 @@ impl Surface {
             } => {
                 let [sx, sy, sz, s_shift] = s;
                 let [tx, ty, tz, t_shift] = t;
-                let lies_in = |axis: [f64; 3]| dot(axis, normal).abs() < IN_PLANE;
-                if lies_in([sx, sy, sz]) && lies_in([tx, ty, tz]) {
+                let lies_in = |axis: DVec3| axis.dot(normal).abs() < IN_PLANE;
+                if lies_in(DVec3::new(sx, sy, sz)) && lies_in(DVec3::new(tx, ty, tz)) {
                     self.texdef
                 } else {
-                    let [[psx, psy, psz], [ptx, pty, ptz]] = paraxial_axes(normal);
+                    let [[psx, psy, psz], [ptx, pty, ptz]] = paraxial_axes(normal).map(DVec3::get);
                     TexDef::Valve {
                         s: [psx, psy, psz, s_shift],
                         t: [ptx, pty, ptz, t_shift],
@@ -77,11 +79,11 @@ pub enum BrushError {
     /// The result has no volume, or a face with no polygon on it.
     Degenerate,
     /// No vertex of the brush is at the point given.
-    NoVertex([f64; 3]),
+    NoVertex(DVec3),
     /// The moved vertex would lie inside the brush, so it would vanish.
-    VertexInside([f64; 3]),
+    VertexInside(DVec3),
     /// Moving a vertex would leave this other vertex inside the brush or on a face.
-    CornerLost([f64; 3]),
+    CornerLost(DVec3),
     /// The plane misses the brush, so the clip would change nothing.
     Missed,
     /// A face could not be written.
@@ -137,40 +139,35 @@ fn round(value: f64) -> f64 {
     (value * PRECISION).round() / PRECISION + 0.0
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    dot(d, d).sqrt()
-}
-
 /// Whether `a` and `b` are one vertex: nearer than [`SAME_POINT`].
-fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
-    distance(a, b) < SAME_POINT
+fn same_point(a: DVec3, b: DVec3) -> bool {
+    (a - b).length() < SAME_POINT
 }
 
 impl Plane<f64> {
     /// The same plane facing the other way.
     pub(crate) fn flipped(self) -> Self {
         Self {
-            normal: self.normal.map(|c| -c),
+            normal: -self.normal,
             dist: -self.dist,
         }
     }
 
     /// How far `point` is in front of it.
-    pub(crate) fn side(&self, point: [f64; 3]) -> f64 {
-        dot(point, self.normal) - self.dist
+    pub(crate) fn side(&self, point: DVec3) -> f64 {
+        point.dot(self.normal) - self.dist
     }
 
     /// Whether `other` is the same plane, facing the same way.
     fn same(&self, other: &Self) -> bool {
-        dot(self.normal, other.normal) > SAME_NORMAL && (self.dist - other.dist).abs() < ON_PLANE
+        self.normal.dot(other.normal) > SAME_NORMAL && (self.dist - other.dist).abs() < ON_PLANE
     }
 }
 
 /// Three corners of `polygon`, spread around it, ordered so the plane they give faces along
 /// `normal`; `None` for a polygon of fewer than three corners.
-fn face_points(polygon: &[[f64; 3]], normal: [f64; 3]) -> Option<[[f64; 3]; 3]> {
-    let mut corners: Vec<[f64; 3]> = Vec::new();
+fn face_points(polygon: &[DVec3], normal: DVec3) -> Option<[DVec3; 3]> {
+    let mut corners: Vec<DVec3> = Vec::new();
     for corner in polygon.iter().map(|p| p.map(round)) {
         if !corners.iter().any(|&known| same_point(known, corner)) {
             corners.push(corner);
@@ -184,22 +181,16 @@ fn face_points(polygon: &[[f64; 3]], normal: [f64; 3]) -> Option<[[f64; 3]; 3]> 
     let a = *corners.first()?;
     let b = *corners
         .iter()
-        .max_by(|p, q| distance(a, **p).total_cmp(&distance(a, **q)))?;
-    let area = |c: [f64; 3]| {
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        dot(n, n)
+        .max_by(|p, q| (a - **p).length().total_cmp(&(a - **q).length()))?;
+    let area = |c: DVec3| {
+        let n = (b - a).cross(c - a);
+        n.dot(n)
     };
     let c = *corners
         .iter()
         .max_by(|p, q| area(**p).total_cmp(&area(**q)))?;
     let made = plane_of([a, b, c])?;
-    Some(if dot(made.normal, normal) >= 0.0 {
+    Some(if made.normal.dot(normal) >= 0.0 {
         [a, b, c]
     } else {
         [c, b, a]
@@ -246,7 +237,7 @@ impl Brush {
             }
             let bounded = polygon
                 .iter()
-                .flatten()
+                .flat_map(|corner| corner.get())
                 .all(|c| c.abs() < POLYGON_REACH / 2.0);
             if polygon.len() < MIN_CORNERS || !bounded {
                 return false;
@@ -257,15 +248,15 @@ impl Brush {
 
     /// The brush's corners, each once.
     #[must_use]
-    pub fn vertices(&self) -> Vec<[f64; 3]> {
+    pub fn vertices(&self) -> Vec<DVec3> {
         Self::corners(&self.polygons())
     }
 
     /// The corners of a brush whose face polygons are `polygons`, as [`Brush::polygons`] gives
     /// them, each once and rounded as [`Brush::vertices`] gives them.
     #[must_use]
-    pub fn corners(polygons: &[Vec<[f64; 3]>]) -> Vec<[f64; 3]> {
-        let mut out: Vec<[f64; 3]> = Vec::new();
+    pub fn corners(polygons: &[Vec<DVec3>]) -> Vec<DVec3> {
+        let mut out: Vec<DVec3> = Vec::new();
         for &corner in polygons.iter().flatten() {
             let corner = corner.map(round);
             if !out.iter().any(|&known| same_point(known, corner)) {
@@ -275,15 +266,15 @@ impl Brush {
         out
     }
 
-    /// The box from `min` to `max`, its six faces painted with `surface`.
+    /// The box `bounds`, its six faces painted with `surface`.
     ///
     /// # Errors
     ///
     /// [`BrushError::Degenerate`] when the box has no volume, and [`BrushError::Map`] when the
     /// surface cannot be written.
-    pub fn cuboid(min: [f64; 3], max: [f64; 3], surface: &Surface) -> Result<Self, BrushError> {
-        let [x0, y0, z0] = min;
-        let [x1, y1, z1] = max;
+    pub fn cuboid(bounds: DBounds, surface: &Surface) -> Result<Self, BrushError> {
+        let [x0, y0, z0] = bounds.mins().get();
+        let [x1, y1, z1] = bounds.maxs().get();
         if x0 >= x1 || y0 >= y1 || z0 >= z1 {
             return Err(BrushError::Degenerate);
         }
@@ -296,7 +287,8 @@ impl Brush {
             [x1, y0, z1],
             [x1, y1, z1],
             [x0, y1, z1],
-        ];
+        ]
+        .map(DVec3::from_array);
         Self::hull(&corners, &[], surface)
     }
 
@@ -393,18 +385,18 @@ impl Brush {
     ///
     /// [`BrushError::Degenerate`] when the points span no volume, and [`BrushError::Map`]
     /// when a face cannot be written.
-    pub fn convex_hull(points: &[[f64; 3]], surface: &Surface) -> Result<Self, BrushError> {
+    pub fn convex_hull(points: &[DVec3], surface: &Surface) -> Result<Self, BrushError> {
         Self::hull(points, &[], surface)
     }
 
     /// The convex hull of `points`, each face painted as the face of `from` whose normal is
     /// nearest its own, or with `surface` when `from` has none.
     pub(crate) fn hull(
-        points: &[[f64; 3]],
+        points: &[DVec3],
         from: &[&Self],
         surface: &Surface,
     ) -> Result<Self, BrushError> {
-        let mut unique: Vec<[f64; 3]> = Vec::new();
+        let mut unique: Vec<DVec3> = Vec::new();
         for &point in points {
             if !unique.iter().any(|&known| same_point(known, point)) {
                 unique.push(point);
@@ -439,7 +431,7 @@ impl Brush {
             };
             let paint = faces
                 .iter()
-                .filter_map(|face| face.plane().map(|p| (dot(p.normal, plane.normal), face)))
+                .filter_map(|face| face.plane().map(|p| (p.normal.dot(plane.normal), face)))
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map_or_else(|| surface.clone(), |(_, face)| Surface::of(face));
             brush.faces.push(paint.face(points, plane.normal)?);
@@ -506,15 +498,13 @@ impl Brush {
     /// # Errors
     ///
     /// [`BrushError::Map`] when a face cannot be written, its coordinates not finite.
-    pub fn translated(&self, by: [f64; 3], lock: TextureLock) -> Result<Self, BrushError> {
+    pub fn translated(&self, by: DVec3, lock: TextureLock) -> Result<Self, BrushError> {
         let mut moved = self.clone();
         for face in &mut moved.faces {
-            let points = face
-                .points()
-                .map(|p| [p[0] + by[0], p[1] + by[1], p[2] + by[2]]);
+            let points = face.points().map(|p| p + by);
             let texdef = match (lock, face.texvecs()) {
                 (TextureLock::Locked, Some([s, t])) => {
-                    let [bx, bdy, bz] = by;
+                    let [bx, bdy, bz] = by.get();
                     let along = |[x, y, z, _]: [f64; 4]| x * bx + y * bdy + z * bz;
                     match *face.texdef() {
                         TexDef::Standard {
@@ -555,7 +545,7 @@ impl Brush {
     /// [`BrushError::NoVertex`] when no vertex is at `from`, [`BrushError::VertexInside`] when
     /// `to` would lie inside the brush, [`BrushError::CornerLost`] when another vertex would,
     /// and [`BrushError::Degenerate`] when the result has no volume.
-    pub fn move_vertex(&self, from: [f64; 3], to: [f64; 3]) -> Result<Self, BrushError> {
+    pub fn move_vertex(&self, from: DVec3, to: DVec3) -> Result<Self, BrushError> {
         self.moved_vertices(&[(from, to)])
     }
 }

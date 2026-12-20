@@ -5,7 +5,8 @@ Map editing (P6-40): the open map and the map commands that need no QuakeC, move
 
 - **Layer:** L5 commands. It depends on `qs-commands` (L5), `qs-map-bsp` (L4, for the report a
   compile gives the map view), `qs-map`, `qs-bsp`, `qs-wad`, `qs-vfs`, `qs-diff` and `qs-units`
-  (L0, for the `Vec3` of a leak's trail and an entity's size and the `Axis` a tool names),
+  (L0, for the `DVec3` of a point of the map, the `DBounds` of a box in it, the `Vec3` of a
+  leak's trail and an entity's size, and the `Axis` a tool names),
   `image`, `schemars`, `serde`, `serde_json` and `tracing`. `layers.toml`'s `[forbidden]` table
   keeps it from depending directly on any `qc-` crate, `qs-workbench` or `qs-engine`, and
   `cargo xtask layers` checks it.

@@ -15,6 +15,7 @@ use super::{
     TextureSlot, is_special, load_map_file,
 };
 use core::f32::consts::FRAC_1_SQRT_2;
+use qs_units::Vec3;
 use std::fmt::Write as _;
 
 use crate::lexer::LexError;
@@ -129,7 +130,7 @@ fn standard_planes_and_texinfo() {
     let faces = &map.entities[0].brushes[0];
     assert_eq!(faces.len(), 6);
     for (face, (normal, dist, miptex, flags, s, t)) in faces.iter().zip(expected) {
-        assert_eq!(face.plane.normal.map(|v| v + 0.0), normal);
+        assert_eq!(face.plane.normal.map(|v| v + 0.0).get(), normal);
         assert_eq!(face.plane.dist, dist);
         let texinfo = map.texinfo[face.texinfo];
         assert_eq!(texinfo.miptex, miptex);
@@ -148,7 +149,12 @@ fn standard_planes_and_texinfo() {
     );
     let planes: Vec<([f32; 3], f32)> = map.entities[2].brushes[0]
         .iter()
-        .map(|face| (face.plane.normal.map(|v| v + 0.0), face.plane.dist + 0.0))
+        .map(|face| {
+            (
+                face.plane.normal.map(|v| v + 0.0).get(),
+                face.plane.dist + 0.0,
+            )
+        })
         .collect();
     assert_eq!(
         planes,
@@ -365,7 +371,10 @@ fn escape_is_kept() {
 fn point_split() {
     let map = load_map_file(&vector("point-split")).unwrap();
     let face = &map.entities[0].brushes[0][0];
-    assert_eq!(face.plane.normal.map(|v| v + 0.0), [-1.0, 0.0, 0.0]);
+    assert_eq!(
+        face.plane.normal.map(|v| v + 0.0),
+        Vec3::new(-1.0, 0.0, 0.0)
+    );
     assert_eq!(face.plane.dist + 0.0, 0.0);
 }
 
@@ -376,9 +385,16 @@ fn float_points() {
     let face = &map.entities[0].brushes[0][0];
     assert_eq!(
         face.points,
-        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0)
+        ]
     );
-    assert_eq!(face.plane.normal.map(|v| v + 0.0), [-1.0, 0.0, 0.0]);
+    assert_eq!(
+        face.plane.normal.map(|v| v + 0.0),
+        Vec3::new(-1.0, 0.0, 0.0)
+    );
     assert_eq!(face.plane.dist + 0.0, 0.0);
     let texinfo = map.texinfo[face.texinfo];
     assert_eq!((texinfo.vecs[0][3], texinfo.vecs[1][3]), (0.0, -1.0));

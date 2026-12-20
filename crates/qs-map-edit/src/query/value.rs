@@ -6,6 +6,7 @@
 //! Testing").
 
 use core::cmp::Ordering;
+use qs_units::{DBounds, DVec3};
 
 /// A value.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,9 +26,9 @@ pub(crate) enum Value {
     /// Key-value pairs, each key once.
     Map(Vec<(String, Self)>),
     /// A vector.
-    Vector([f64; 3]),
+    Vector(DVec3),
     /// An axis-aligned box: its least corner, then its greatest.
-    Bounds([[f64; 3]; 2]),
+    Bounds(DBounds),
 }
 
 /// An evaluation the language makes an error: the object it is evaluated for does not match.
@@ -103,7 +104,7 @@ impl Value {
     }
 
     /// The value as a vector: a vector, or a string of exactly three numbers.
-    pub(crate) fn vector(&self) -> Result<[f64; 3], Fails> {
+    pub(crate) fn vector(&self) -> Result<DVec3, Fails> {
         match self {
             Self::Vector(v) => Ok(*v),
             Self::Text(text) => {
@@ -112,7 +113,9 @@ impl Value {
                     .map(|word| word.parse::<f64>().ok().filter(|n| n.is_finite()))
                     .collect::<Option<_>>()
                     .ok_or(Fails)?;
-                <[f64; 3]>::try_from(numbers).map_err(|_| Fails)
+                <[f64; 3]>::try_from(numbers)
+                    .map(DVec3::from_array)
+                    .map_err(|_| Fails)
             }
             Self::Undefined
             | Self::Null
@@ -129,9 +132,10 @@ impl Value {
     /// manual's table says; strings, arrays, maps, vectors and boxes lexicographically.
     pub(crate) fn compare(&self, other: &Self) -> Result<Ordering, Fails> {
         let numbers = |a: f64, b: f64| a.partial_cmp(&b).ok_or(Fails);
-        let vectors = |a: [f64; 3], b: [f64; 3]| {
-            a.iter()
-                .zip(b)
+        let vectors = |a: DVec3, b: DVec3| {
+            a.get()
+                .iter()
+                .zip(b.get())
                 .map(|(x, y)| x.partial_cmp(&y).ok_or(Fails))
                 .find(|order| *order != Ok(Ordering::Equal))
                 .unwrap_or(Ok(Ordering::Equal))
@@ -169,10 +173,10 @@ impl Value {
             }
             (Self::Vector(a), Self::Vector(_) | Self::Text(_)) => vectors(*a, other.vector()?),
             (Self::Text(_), Self::Vector(b)) => vectors(self.vector()?, *b),
-            (Self::Bounds([a_min, a_max]), Self::Bounds([b_min, b_max])) => {
-                let order = vectors(*a_min, *b_min)?;
+            (Self::Bounds(a), Self::Bounds(b)) => {
+                let order = vectors(a.mins(), b.mins())?;
                 if order == Ordering::Equal {
-                    vectors(*a_max, *b_max)
+                    vectors(a.maxs(), b.maxs())
                 } else {
                     Ok(order)
                 }
@@ -219,17 +223,17 @@ impl Value {
     /// Arithmetic with a vector on one side.
     fn vector_arithmetic(&self, op: Arithmetic, other: &Self) -> Result<Self, Fails> {
         let scales = matches!(op, Arithmetic::Multiply | Arithmetic::Divide);
-        let pair = |a: [f64; 3], b: [f64; 3]| {
-            let mut out = a;
-            for (o, y) in out.iter_mut().zip(b) {
+        let pair = |a: DVec3, b: DVec3| {
+            let mut out = a.get();
+            for (o, y) in out.iter_mut().zip(b.get()) {
                 *o = op.numbers(*o, y);
             }
-            Self::Vector(out)
+            Self::Vector(DVec3::from_array(out))
         };
-        let operand = |value: &Self| -> Result<[f64; 3], Fails> {
+        let operand = |value: &Self| -> Result<DVec3, Fails> {
             value.vector().or_else(|Fails| {
                 if scales {
-                    value.number().map(|n| [n; COMPONENTS.len()])
+                    value.number().map(DVec3::splat)
                 } else {
                     Err(Fails)
                 }
@@ -278,17 +282,17 @@ impl Value {
             (Self::Array(items), Self::Number(n)) => {
                 Self::place(*n, items.len()).and_then(|at| items.get(at).cloned().ok_or(Fails))
             }
-            (Self::Vector(v), Self::Number(n)) => Self::place(*n, v.len())
-                .and_then(|at| v.get(at).copied().map(Self::Number).ok_or(Fails)),
+            (Self::Vector(v), Self::Number(n)) => Self::place(*n, COMPONENTS.len())
+                .and_then(|at| v.get().get(at).copied().map(Self::Number).ok_or(Fails)),
             (Self::Vector(v), Self::Text(name)) => COMPONENTS
                 .iter()
-                .zip(v)
+                .zip(v.get())
                 .find(|(c, _)| *c == name)
-                .map(|(_, n)| Self::Number(*n))
+                .map(|(_, n)| Self::Number(n))
                 .ok_or(Fails),
-            (Self::Bounds([min, max]), Self::Text(name)) => match name.as_str() {
-                MIN => Ok(Self::Vector(*min)),
-                MAX => Ok(Self::Vector(*max)),
+            (Self::Bounds(bounds), Self::Text(name)) => match name.as_str() {
+                MIN => Ok(Self::Vector(bounds.mins())),
+                MAX => Ok(Self::Vector(bounds.maxs())),
                 _ => Err(Fails),
             },
             _ => Err(Fails),
@@ -339,44 +343,31 @@ impl Value {
         match (self, value) {
             (Self::Array(items), _) => items.iter().any(|item| item.equals(value) == Ok(true)),
             (Self::Map(pairs), Self::Text(key)) => pairs.iter().any(|(k, _)| k == key),
-            (Self::Bounds([min, max]), Self::Vector(point)) => {
-                (0..COMPONENTS.len()).all(|i| match (min.get(i), max.get(i), point.get(i)) {
-                    (Some(lo), Some(hi), Some(p)) => lo <= p && p <= hi,
-                    _ => false,
-                })
-            }
-            (Self::Bounds(_), Self::Bounds([inner_min, inner_max])) => {
-                self.contains(&Self::Vector(*inner_min)) && self.contains(&Self::Vector(*inner_max))
+            (Self::Bounds(bounds), Self::Vector(point)) => bounds.holds(*point),
+            (Self::Bounds(bounds), Self::Bounds(inner)) => {
+                bounds.holds(inner.mins()) && bounds.holds(inner.maxs())
             }
             _ => false,
         }
     }
 
     /// The box with corners `a` and `b`, put in order component by component.
-    pub(crate) fn bounds(a: [f64; 3], b: [f64; 3]) -> Self {
-        let mut min = a;
-        let mut max = b;
+    pub(crate) fn bounds(a: DVec3, b: DVec3) -> Self {
+        let mut min = a.get();
+        let mut max = b.get();
         for (lo, hi) in min.iter_mut().zip(max.iter_mut()) {
             if *hi < *lo {
                 core::mem::swap(lo, hi);
             }
         }
-        Self::Bounds([min, max])
+        Self::Bounds(DBounds::new(DVec3::from_array(min), DVec3::from_array(max)))
     }
 
     /// Whether two boxes overlap.
     pub(crate) fn intersects(&self, other: &Self) -> Result<Self, Fails> {
         match (self, other) {
             (Self::Undefined, _) | (_, Self::Undefined) => Ok(Self::Undefined),
-            (Self::Bounds([a_min, a_max]), Self::Bounds([b_min, b_max])) => {
-                let overlaps = (0..COMPONENTS.len()).all(|i| {
-                    match (a_min.get(i), a_max.get(i), b_min.get(i), b_max.get(i)) {
-                        (Some(a0), Some(a1), Some(b0), Some(b1)) => a0 <= b1 && b0 <= a1,
-                        _ => false,
-                    }
-                });
-                Ok(Self::Bool(overlaps))
-            }
+            (Self::Bounds(a), Self::Bounds(b)) => Ok(Self::Bool(a.touches(*b))),
             _ => Err(Fails),
         }
     }
@@ -387,7 +378,12 @@ impl Value {
             return Ok(Self::Undefined);
         }
         let (a, b) = (self.vector()?, other.vector()?);
-        let squared: f64 = a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum();
+        let squared: f64 = a
+            .get()
+            .iter()
+            .zip(b.get())
+            .map(|(x, y)| (x - y) * (x - y))
+            .sum();
         Ok(Self::Number(squared.sqrt()))
     }
 }

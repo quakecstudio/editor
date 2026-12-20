@@ -13,7 +13,7 @@ use qs_commands::{Command, Outcome, Precondition};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LevelForm, LockKind, Request, Size};
 use qs_map_vis::{Mode, Vis};
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -86,7 +86,7 @@ pub struct RoomMade {
     /// Its shape.
     pub shape: RoomKind,
     /// Where a player's box stands in it, on its floor: a place to look at it from.
-    pub stand: [f64; 3],
+    pub stand: DVec3,
 }
 
 /// A lock a generated level has.
@@ -355,7 +355,7 @@ impl FaceBudget {
         let places = (level.rooms.iter().map(|room| room.stand))
             .chain(level.passages.iter().map(|passage| passage.bend));
         let mut seen: Vec<usize> = places
-            .filter_map(|place| bsp.point_in_leaf(place.map(single)))
+            .filter_map(|place| bsp.point_in_leaf(place.get().map(single)))
             .filter_map(|leaf| bsp.faces_seen(leaf).ok())
             .collect();
         seen.sort_unstable();
@@ -397,7 +397,7 @@ fn checked_level(
                 level
                     .rooms
                     .get(room)
-                    .map_or_default(|room| Vec3::from(room.stand.map(single)))
+                    .map_or_default(|room| Vec3::from(room.stand.get().map(single)))
             };
             let checked = ground
                 .check(stand(0), stand(level.exit))

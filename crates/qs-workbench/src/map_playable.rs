@@ -6,6 +6,7 @@
 //! each place a player cannot leave, and each entity the check could not judge, named by its
 //! place in the open map. The findings join `map.issues` until the map changes.
 
+use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -76,7 +77,7 @@ impl PlayFound {
                 line: 0,
                 message: trap.message(),
                 fix: None,
-                point: Some(trap.at.get().map(f64::from)),
+                point: Some(DVec3::from(trap.at)),
             });
         }
         Self {

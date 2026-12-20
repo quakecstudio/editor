@@ -14,7 +14,7 @@
 use qc_vm::convert::float_to_int;
 pub use qs_bsp::Plane;
 use qs_bsp::{BSP_HEADNODE_SLOTS, BSP_HULL1_MAXS, BSP_HULL1_MINS, Bsp, BspFormat};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::area::{FL_MONSTER, MoveKind};
 use super::{Body, CollisionError, Solid};
@@ -300,9 +300,10 @@ pub struct BoxHull {
 }
 
 impl BoxHull {
-    /// The box of `mins` to `maxs`.
+    /// The hull of the box `bounds`.
     #[must_use]
-    pub fn new(mins: Vec3, maxs: Vec3) -> Self {
+    pub fn new(bounds: Bounds) -> Self {
+        let (mins, maxs) = (bounds.mins(), bounds.maxs());
         let dists = [maxs.x(), mins.x(), maxs.y(), mins.y(), maxs.z(), mins.z()];
         let mut planes = [Plane {
             normal: [0.0; 3],
@@ -480,6 +481,6 @@ pub fn hull_for_entity<'a>(
         }
         return Ok((EntityHull::Brush(hull), offset + ent.origin));
     }
-    let hull = BoxHull::new(ent.mins - maxs, ent.maxs - mins);
+    let hull = BoxHull::new(Bounds::new(ent.mins - maxs, ent.maxs - mins));
     Ok((EntityHull::Box(hull), ent.origin))
 }

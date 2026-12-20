@@ -8,8 +8,10 @@
 
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use qs_units::{Axis, DBounds, DVec3};
+
 use crate::brush_edit::BrushError;
-use crate::geometry::{Plane, centroid, dot, plane as plane_of};
+use crate::geometry::{Plane, centroid, plane as plane_of};
 use crate::{Brush, Surface};
 
 /// The fewest sides a round shape may have (MAP-10.3).
@@ -51,8 +53,6 @@ const LCG_INCREMENT: u64 = 1_442_695_040_888_963_407;
 const FRACTION_SHIFT: u32 = 11;
 /// One more than the largest fraction's numerator, `2^53`.
 const FRACTION_SCALE: f64 = 9_007_199_254_740_992.0;
-/// A point with every coordinate 0.
-const ORIGIN: [f64; 3] = [0.0; 3];
 /// Where in its band of the spiral each rock point lies: its middle.
 const BAND_MIDDLE: f64 = 0.5;
 /// How far up the box a cone's inside point is taken, as a part of its height: below the
@@ -65,19 +65,19 @@ const SUBDIVISION_PARTS: usize = 4;
 /// The golden ratio, which places an icosahedron's corners.
 const PHI: f64 = core::f64::consts::GOLDEN_RATIO;
 /// A unit icosahedron's corners before they are made unit length.
-const ICOSAHEDRON_CORNERS: [[f64; 3]; 12] = [
-    [-1.0, PHI, 0.0],
-    [1.0, PHI, 0.0],
-    [-1.0, -PHI, 0.0],
-    [1.0, -PHI, 0.0],
-    [0.0, -1.0, PHI],
-    [0.0, 1.0, PHI],
-    [0.0, -1.0, -PHI],
-    [0.0, 1.0, -PHI],
-    [PHI, 0.0, -1.0],
-    [PHI, 0.0, 1.0],
-    [-PHI, 0.0, -1.0],
-    [-PHI, 0.0, 1.0],
+const ICOSAHEDRON_CORNERS: [DVec3; 12] = [
+    DVec3::new(-1.0, PHI, 0.0),
+    DVec3::new(1.0, PHI, 0.0),
+    DVec3::new(-1.0, -PHI, 0.0),
+    DVec3::new(1.0, -PHI, 0.0),
+    DVec3::new(0.0, -1.0, PHI),
+    DVec3::new(0.0, 1.0, PHI),
+    DVec3::new(0.0, -1.0, -PHI),
+    DVec3::new(0.0, 1.0, -PHI),
+    DVec3::new(PHI, 0.0, -1.0),
+    DVec3::new(PHI, 0.0, 1.0),
+    DVec3::new(-PHI, 0.0, -1.0),
+    DVec3::new(-PHI, 0.0, 1.0),
 ];
 /// An icosahedron's triangles, by its corners.
 const ICOSAHEDRON_FACES: [[usize; 3]; 20] = [
@@ -357,41 +357,26 @@ impl From<BrushError> for ShapeError {
     }
 }
 
-/// The box a shape fills.
-#[derive(Clone, Copy, Debug)]
-struct Bounds {
-    min: [f64; 3],
-    max: [f64; 3],
+/// The box a shape fills, whose opposite corners are `a` and `b`.
+fn shape_box(a: DVec3, b: DVec3) -> Result<DBounds, ShapeError> {
+    for axis in Axis::ALL {
+        let (p, q) = (a[axis], b[axis]);
+        // A box no wider than a rounding error has no volume.
+        if !p.is_finite() || !q.is_finite() || (p - q).abs() < f64::EPSILON {
+            return Err(ShapeError::Size);
+        }
+    }
+    Ok(DBounds::between(a, b))
 }
 
-impl Bounds {
-    fn new(a: [f64; 3], b: [f64; 3]) -> Result<Self, ShapeError> {
-        let mut min = ORIGIN;
-        let mut max = ORIGIN;
-        for (i, (lo, hi)) in min.iter_mut().zip(max.iter_mut()).enumerate() {
-            let (p, q) = (
-                a.get(i).copied().unwrap_or(0.0),
-                b.get(i).copied().unwrap_or(0.0),
-            );
-            // A box no wider than a rounding error has no volume.
-            if !p.is_finite() || !q.is_finite() || (p - q).abs() < f64::EPSILON {
-                return Err(ShapeError::Size);
-            }
-            *lo = p.min(q);
-            *hi = p.max(q);
-        }
-        Ok(Self { min, max })
-    }
-
-    /// The middle of the box's footprint and its radii along x and y.
-    fn footprint(&self) -> ([f64; 2], [f64; 2]) {
-        let [x0, y0, _] = self.min;
-        let [x1, y1, _] = self.max;
-        (
-            [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
-            [(x1 - x0) / 2.0, (y1 - y0) / 2.0],
-        )
-    }
+/// The middle of `bounds`' footprint and its radii along x and y.
+fn footprint(bounds: DBounds) -> ([f64; 2], [f64; 2]) {
+    let [x0, y0, _] = bounds.mins().get();
+    let [x1, y1, _] = bounds.maxs().get();
+    (
+        [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+        [(x1 - x0) / 2.0, (y1 - y0) / 2.0],
+    )
 }
 
 /// Checks a round shape's sides.
@@ -433,25 +418,25 @@ enum Along {
 
 impl Along {
     /// The point of the profile point `p` at `depth` along the axis.
-    const fn point(self, p: [f64; 2], depth: f64) -> [f64; 3] {
+    const fn point(self, p: [f64; 2], depth: f64) -> DVec3 {
         let [u, v] = p;
         match self {
-            Self::Z => [u, v, depth],
-            Self::Y => [u, depth, v],
+            Self::Z => DVec3::new(u, v, depth),
+            Self::Y => DVec3::new(u, depth, v),
         }
     }
 
     /// The unit vector along the axis.
-    const fn axis(self) -> [f64; 3] {
+    const fn axis(self) -> DVec3 {
         match self {
-            Self::Z => [0.0, 0.0, 1.0],
-            Self::Y => [0.0, 1.0, 0.0],
+            Self::Z => DVec3::along(Axis::Z, 1.0),
+            Self::Y => DVec3::along(Axis::Y, 1.0),
         }
     }
 }
 
 /// The plane through `points` facing away from `inside`.
-fn outward(points: [[f64; 3]; 3], inside: [f64; 3]) -> Option<Plane<f64>> {
+fn outward(points: [DVec3; 3], inside: DVec3) -> Option<Plane<f64>> {
     let plane = plane_of(points)?;
     Some(if plane.side(inside) > 0.0 {
         plane.flipped()
@@ -468,7 +453,7 @@ impl Surface {
         along: Along,
         [low, high]: [f64; 2],
     ) -> Result<Brush, ShapeError> {
-        let corners: Vec<[f64; 3]> = profile
+        let corners: Vec<DVec3> = profile
             .iter()
             .flat_map(|&p| [along.point(p, low), along.point(p, high)])
             .collect();
@@ -476,7 +461,7 @@ impl Surface {
         let axis = along.axis();
         let mut planes = vec![
             Plane {
-                normal: axis.map(|c| -c),
+                normal: -axis,
                 dist: -low,
             },
             Plane {
@@ -506,11 +491,7 @@ impl Surface {
 
     /// The brush behind every face of the closed surface `triangles`, each a plane facing away
     /// from `inside`.
-    fn polyhedron(
-        &self,
-        triangles: &[[[f64; 3]; 3]],
-        inside: [f64; 3],
-    ) -> Result<Brush, ShapeError> {
+    fn polyhedron(&self, triangles: &[[DVec3; 3]], inside: DVec3) -> Result<Brush, ShapeError> {
         let mut planes = Vec::new();
         for &triangle in triangles {
             if let Some(plane) = outward(triangle, inside) {
@@ -623,16 +604,11 @@ impl Shape {
         clippy::too_many_lines,
         reason = "one arm per shape, each its construction in full"
     )]
-    pub fn brushes(
-        &self,
-        a: [f64; 3],
-        b: [f64; 3],
-        surface: &Surface,
-    ) -> Result<Vec<Brush>, ShapeError> {
-        let bounds = Bounds::new(a, b)?;
-        let (centre, radii) = bounds.footprint();
-        let [x0, y0, z0] = bounds.min;
-        let [x1, y1, z1] = bounds.max;
+    pub fn brushes(&self, a: DVec3, b: DVec3, surface: &Surface) -> Result<Vec<Brush>, ShapeError> {
+        let bounds = shape_box(a, b)?;
+        let (centre, radii) = footprint(bounds);
+        let [x0, y0, z0] = bounds.mins().get();
+        let [x1, y1, z1] = bounds.maxs().get();
         match *self {
             Self::Cylinder { sides, mode, wall } => {
                 let outer = ring(checked_sides(sides)?, mode, centre, radii);
@@ -651,10 +627,10 @@ impl Shape {
             Self::Cone { sides, mode } => {
                 let base = ring(checked_sides(sides)?, mode, centre, radii);
                 let [cx, cy] = centre;
-                let apex = [cx, cy, z1];
-                let inside = [cx, cy, z0 + (z1 - z0) * CONE_INSIDE];
+                let apex = DVec3::new(cx, cy, z1);
+                let inside = DVec3::new(cx, cy, z0 + (z1 - z0) * CONE_INSIDE);
                 let mut triangles = vec![];
-                let corners: Vec<[f64; 3]> = base.iter().map(|&p| Along::Z.point(p, z0)).collect();
+                let corners: Vec<DVec3> = base.iter().map(|&p| Along::Z.point(p, z0)).collect();
                 for (i, &p) in corners.iter().enumerate() {
                     let q = corners
                         .get(i.saturating_add(1))
@@ -729,16 +705,17 @@ impl Shape {
                 if faces > SHAPE_MAX_SPHEROID_FACES {
                     return Err(ShapeError::Faces(faces));
                 }
-                let middle = [centre[0], centre[1], (z0 + z1) / 2.0];
-                let radius = [radii[0], radii[1], (z1 - z0) / 2.0];
+                let middle = DVec3::new(centre[0], centre[1], (z0 + z1) / 2.0);
+                let radius = DVec3::new(radii[0], radii[1], (z1 - z0) / 2.0);
                 let point = |ring: u32, slice: u32| {
                     let lat = -FRAC_PI_2 + PI * f64::from(ring) / f64::from(rings);
                     let lon = TAU * f64::from(slice) / f64::from(sides);
-                    [
-                        middle[0] + radius[0] * lat.cos() * lon.cos(),
-                        middle[1] + radius[1] * lat.cos() * lon.sin(),
-                        middle[2] + radius[2] * lat.sin(),
-                    ]
+                    let ([mx, my, mz], [rx, ry, rz]) = (middle.get(), radius.get());
+                    DVec3::new(
+                        mx + rx * lat.cos() * lon.cos(),
+                        my + ry * lat.cos() * lon.sin(),
+                        mz + rz * lat.sin(),
+                    )
                 };
                 let mut triangles = Vec::new();
                 for ring in 0..rings {
@@ -767,23 +744,15 @@ impl Shape {
                 if subdivisions > SHAPE_MAX_SUBDIVISIONS {
                     return Err(ShapeError::Subdivisions(subdivisions));
                 }
-                let middle = [centre[0], centre[1], (z0 + z1) / 2.0];
-                let radius = [radii[0], radii[1], (z1 - z0) / 2.0];
+                let middle = DVec3::new(centre[0], centre[1], (z0 + z1) / 2.0);
+                let radius = DVec3::new(radii[0], radii[1], (z1 - z0) / 2.0);
                 let mut triangles = icosahedron();
                 for _ in 0..subdivisions {
                     triangles = subdivide(&triangles);
                 }
-                let placed: Vec<[[f64; 3]; 3]> = triangles
+                let placed: Vec<[DVec3; 3]> = triangles
                     .iter()
-                    .map(|t| {
-                        t.map(|p| {
-                            [
-                                middle[0] + radius[0] * p[0],
-                                middle[1] + radius[1] * p[1],
-                                middle[2] + radius[2] * p[2],
-                            ]
-                        })
-                    })
+                    .map(|t| t.map(|p| middle + radius.mul_each(p)))
                     .collect();
                 Ok(vec![surface.polyhedron(&placed, middle)?])
             }
@@ -791,8 +760,8 @@ impl Shape {
                 if !(SHAPE_MIN_ROCK_POINTS..=SHAPE_MAX_ROCK_POINTS).contains(&points) {
                     return Err(ShapeError::Points(points));
                 }
-                let middle = [centre[0], centre[1], (z0 + z1) / 2.0];
-                let radius = [radii[0], radii[1], (z1 - z0) / 2.0];
+                let middle = DVec3::new(centre[0], centre[1], (z0 + z1) / 2.0);
+                let radius = DVec3::new(radii[0], radii[1], (z1 - z0) / 2.0);
                 let mut state = seed;
                 let mut corners = Vec::new();
                 let n = f64::from(points);
@@ -805,11 +774,12 @@ impl Shape {
                     let (fraction, next) = next_fraction(state);
                     state = next;
                     let out = ROCK_INNER + (1.0 - ROCK_INNER) * fraction;
-                    corners.push([
-                        middle[0] + radius[0] * out * across * angle.cos(),
-                        middle[1] + radius[1] * out * across * angle.sin(),
-                        middle[2] + radius[2] * out * z,
-                    ]);
+                    let ([mx, my, mz], [rx, ry, rz]) = (middle.get(), radius.get());
+                    corners.push(DVec3::new(
+                        mx + rx * out * across * angle.cos(),
+                        my + ry * out * across * angle.sin(),
+                        mz + rz * out * z,
+                    ));
                 }
                 Ok(vec![Brush::hull(&corners, &[], surface)?])
             }
@@ -881,7 +851,8 @@ impl Shape {
                         Facing::North => ([x0, y0 + near, z0], [x1, y0 + far, top]),
                         Facing::South => ([x0, y1 - far, z0], [x1, y1 - near, top]),
                     };
-                    brushes.push(Brush::cuboid(min, max, surface)?);
+                    let step = DBounds::new(DVec3::from_array(min), DVec3::from_array(max));
+                    brushes.push(Brush::cuboid(step, surface)?);
                 }
                 Ok(brushes)
             }
@@ -934,8 +905,8 @@ impl Shape {
 }
 
 /// A unit icosahedron's twenty triangles.
-fn icosahedron() -> Vec<[[f64; 3]; 3]> {
-    let corners = ICOSAHEDRON_CORNERS.map(unit);
+fn icosahedron() -> Vec<[DVec3; 3]> {
+    let corners = ICOSAHEDRON_CORNERS.map(|corner| corner.normalize().0);
     ICOSAHEDRON_FACES
         .iter()
         .map(|face| face.map(|i| corners.get(i).copied().unwrap_or_default()))
@@ -943,24 +914,14 @@ fn icosahedron() -> Vec<[[f64; 3]; 3]> {
 }
 
 /// Each triangle cut in four at its edges' middles, pushed out onto the unit sphere.
-fn subdivide(triangles: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 3]> {
-    let mid = |a: [f64; 3], b: [f64; 3]| unit([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+fn subdivide(triangles: &[[DVec3; 3]]) -> Vec<[DVec3; 3]> {
+    let mid = |a: DVec3, b: DVec3| (a + b).normalize().0;
     let mut out = Vec::with_capacity(triangles.len().saturating_mul(SUBDIVISION_PARTS));
     for &[a, b, c] in triangles {
         let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
         out.extend([[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]);
     }
     out
-}
-
-/// `v` made unit length.
-fn unit(v: [f64; 3]) -> [f64; 3] {
-    let length = dot(v, v).sqrt();
-    if length > 0.0 {
-        v.map(|c| c / length)
-    } else {
-        v
-    }
 }
 
 #[cfg(test)]

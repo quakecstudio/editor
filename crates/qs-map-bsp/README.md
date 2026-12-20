@@ -24,8 +24,10 @@ upstream until the license review rules on it (P4-22), so it is described from i
 
 - **Layer:** L4 bridges. It depends on `qs-map` to read the map, `qs-bsp` to write the BSP,
   `qs-wad` for the textures and `qs-units` (L0) for `Vec3`, the points and normals of the id
-  dialect. qbsp's double-precision `VectorLength`, `VectorNormalize` and `VectorMA` stay in
-  `math.rs` beside it. The extended dialect works in `f64`, as ericw-tools' qbsp does.
+  dialect, and `Bounds`, the box a tree and its portals are built in. qbsp's double-precision
+  `VectorLength`, `VectorNormalize` and `VectorMA` stay in `math.rs` beside it. The extended
+  dialect works in `f64`, as ericw-tools' qbsp does: its points are `DVec3` and its boxes
+  `DBounds`.
 - **Threads:** the extended dialect builds its trees, their portals and its T-junction fix on
   a `rayon` pool of the machine's threads, as ericw-tools builds them on TBB's: a brush BSP
   forks at every node, which only a work-stealing pool keeps every thread busy with. The

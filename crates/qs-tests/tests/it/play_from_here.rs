@@ -17,7 +17,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_light::{Light, Sampling};
 use qs_sim::{LoadOptions, UserCmd, World};
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 use qs_wad::write::WadBuilder;
 use qs_workbench::map_compile::PlayFromHereParams;
 
@@ -54,11 +54,17 @@ pub(crate) fn map() -> Vec<u8> {
         ([-8.0, 32.0, 0.0], [8.0, d, h]),
         ([-8.0, -32.0, 96.0], [8.0, 32.0, h]),
     ];
-    file.entities[0].items.extend(
-        boxes
-            .iter()
-            .map(|&(min, max)| Item::Brush(Brush::cuboid(min, max, &surface).unwrap())),
-    );
+    file.entities[0]
+        .items
+        .extend(boxes.iter().map(|&(min, max)| {
+            Item::Brush(
+                Brush::cuboid(
+                    DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+                    &surface,
+                )
+                .unwrap(),
+            )
+        }));
     file.to_bytes()
 }
 
@@ -228,7 +234,7 @@ fn the_player_is_put_where_its_box_fits() {
         .compile(&map(), None)
         .unwrap();
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
-    let at = |eye: [f64; 3]| PlayFromHereParams::origin_in(eye, &bsp);
+    let at = |eye: [f64; 3]| PlayFromHereParams::origin_in(DVec3::from_array(eye), &bsp);
     assert_eq!(
         at([-96.0, 40.0, 80.0]).unwrap(),
         Vec3::new(-96.0, 40.0, 58.0)

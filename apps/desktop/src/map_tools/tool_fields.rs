@@ -10,7 +10,7 @@ use eframe::egui::{self, Ui};
 use qs_map::MAP_MAX_CHAMFER_FACES;
 use qs_map_edit::ExtrudeMode;
 use qs_map_edit::{BrushIndex, EntityIndex};
-use qs_units::Axis;
+use qs_units::{Axis, DVec3};
 
 use super::{BrushAction, BrushTools};
 use crate::strings::Text;
@@ -26,21 +26,21 @@ const DEFAULT_LENGTH: f64 = 16.0;
 /// The shear a shear starts with.
 const DEFAULT_SHEAR: f64 = 0.5;
 /// The origin: where a sweep's path starts, and a step of no length.
-const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
+const ORIGIN: DVec3 = DVec3::ZERO;
 /// Factors that scale nothing.
-const UNSCALED: [f64; 3] = [1.0, 1.0, 1.0];
+const UNSCALED: DVec3 = DVec3::splat(1.0);
 
 /// What the panel's tool fields hold.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ToolFields {
     wall: f64,
-    scale: [f64; 3],
+    scale: DVec3,
     along: Axis,
     by: Axis,
     shear: f64,
-    step: [f64; 3],
+    step: DVec3,
     /// The sweep's path so far: each point the sum of the steps added, from the origin.
-    path: Vec<[f64; 3]>,
+    path: Vec<DVec3>,
     extrude: f64,
     out: f64,
     distance: f64,
@@ -88,9 +88,9 @@ fn axis_choice(ui: &mut Ui, name: Text, axis: &mut Axis) {
 
 /// Three drag fields for a point or offset, the row's `name` and each one's axis naming it for
 /// a screen reader.
-fn three(ui: &mut Ui, name: Text, values: &mut [f64; 3], speed: f64) {
-    for (value, axis) in values.iter_mut().zip([Axis::X, Axis::Y, Axis::Z]) {
-        let field = ui.add(egui::DragValue::new(value).speed(speed));
+fn three(ui: &mut Ui, name: Text, values: &mut DVec3, speed: f64) {
+    for axis in Axis::ALL {
+        let field = ui.add(egui::DragValue::new(&mut values[axis]).speed(speed));
         field.accessible_name(format!("{} {}", name.get(), axis_text(axis).get()));
     }
 }
@@ -176,10 +176,7 @@ impl BrushTools {
             three(ui, Text::MapSweepStep, &mut fields.step, LENGTH_STEP);
             if ui.button(Text::MapAddStep.get()).clicked() {
                 let last = fields.path.last().copied().unwrap_or(ORIGIN);
-                fields.path.push([0, 1, 2].map(|i| {
-                    last.get(i).copied().unwrap_or_default()
-                        + fields.step.get(i).copied().unwrap_or_default()
-                }));
+                fields.path.push(last + fields.step);
             }
             let steps = fields.path.len();
             if ui

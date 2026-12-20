@@ -7,6 +7,7 @@
 //! entity to it. What is found is selected as TrenchBroom's search selects it: a layer by what
 //! it holds, never the world, and nothing hidden or locked (the manual's "Searching").
 
+use qs_units::{DBounds, DVec3};
 use std::collections::{BTreeSet, HashMap};
 
 use qs_map::{Brush, ContainerId, Entity, Face, RoomKind};
@@ -14,7 +15,7 @@ use qs_map::{Brush, ContainerId, Entity, Face, RoomKind};
 use super::Query;
 use super::domain::{Field, Fields, ObjectType};
 use super::value::{Pattern, Value};
-use crate::issues::{bounds, bounds_of};
+use crate::issues::bounds_of;
 use crate::uv::{FaceIndex, FaceRef};
 use crate::{BrushIndex, EntityIndex, MapDocument, MapFound};
 
@@ -24,7 +25,7 @@ const DEFAULT_LAYER: &str = "Default Layer";
 
 /// The box of a point entity whose class gives none: 16 units across, as the map view draws
 /// one.
-const DEFAULT_BOX: [[f64; 3]; 2] = [[-8.0; 3], [8.0; 3]];
+const DEFAULT_BOX: DBounds = DBounds::new(DVec3::splat(-8.0), DVec3::splat(8.0));
 
 /// The keys that put an entity in a layer or a group, which TrenchBroom keeps as the map's
 /// structure rather than as the entity's properties.
@@ -51,24 +52,21 @@ const FACE_TAGS: [(&str, &str); 4] = [
 
 /// Each point entity class's box, by classname, from the project's definitions.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct PointSizes(HashMap<String, [[f64; 3]; 2]>);
+pub(crate) struct PointSizes(HashMap<String, DBounds>);
 
 impl PointSizes {
     /// The boxes given.
-    pub(crate) const fn new(sizes: HashMap<String, [[f64; 3]; 2]>) -> Self {
+    pub(crate) const fn new(sizes: HashMap<String, DBounds>) -> Self {
         Self(sizes)
     }
 
     /// The box of a point entity of `classname` at `origin`.
-    fn around(&self, classname: &str, origin: [f64; 3]) -> [[f64; 3]; 2] {
-        let [min, max] = self.0.get(classname).copied().unwrap_or(DEFAULT_BOX);
-        let mut placed = [min, max];
-        for corner in &mut placed {
-            for (c, o) in corner.iter_mut().zip(origin) {
-                *c += o;
-            }
-        }
-        placed
+    fn around(&self, classname: &str, origin: DVec3) -> DBounds {
+        self.0
+            .get(classname)
+            .copied()
+            .unwrap_or(DEFAULT_BOX)
+            .moved(origin)
     }
 }
 
@@ -86,7 +84,7 @@ enum Object<'a> {
     Group(EntityIndex),
     Entity(EntityIndex),
     Brush(EntityIndex, &'a Brush),
-    Face(FaceRef, &'a Face, Option<[[f64; 3]; 2]>),
+    Face(FaceRef, &'a Face, Option<DBounds>),
 }
 
 /// The open map, read once for a search.
@@ -100,14 +98,14 @@ struct Model<'a> {
     layer_entities: HashMap<ContainerId, EntityIndex>,
     /// Each entity's box: a point entity's, a brush entity's brushes', a layer's or group's
     /// whole content's.
-    boxes: Vec<Option<[[f64; 3]; 2]>>,
+    boxes: Vec<Option<DBounds>>,
     /// The default layer's box.
-    default_box: Option<[[f64; 3]; 2]>,
+    default_box: Option<DBounds>,
 }
 
 /// The box holding both.
-fn union(a: Option<[[f64; 3]; 2]>, b: Option<[[f64; 3]; 2]>) -> Option<[[f64; 3]; 2]> {
-    bounds(a.into_iter().chain(b).flatten())
+fn union(a: Option<DBounds>, b: Option<DBounds>) -> Option<DBounds> {
+    a.into_iter().chain(b).reduce(DBounds::joined)
 }
 
 impl<'a> Model<'a> {
@@ -123,11 +121,14 @@ impl<'a> Model<'a> {
                 })
                 .collect()
         };
-        let own: Vec<Option<[[f64; 3]; 2]>> = entities
+        let own: Vec<Option<DBounds>> = entities
             .iter()
             .enumerate()
             .map(|(place, entity)| {
-                let brushes = bounds(entity.brushes().filter_map(bounds_of).flatten());
+                let brushes = entity
+                    .brushes()
+                    .filter_map(bounds_of)
+                    .reduce(DBounds::joined);
                 let point = place != 0 && entity.container().is_none() && !entity.has_brushes();
                 if point {
                     let classname = Self::classname(entity).unwrap_or_default();
@@ -285,19 +286,13 @@ impl<'a> Model<'a> {
 }
 
 /// A box's value and its center's.
-fn box_values(found: Option<[[f64; 3]; 2]>, field: Field) -> Value {
-    let Some([min, max]) = found else {
+fn box_values(found: Option<DBounds>, field: Field) -> Value {
+    let Some(found) = found else {
         return Value::Undefined;
     };
     match field {
-        Field::Center => {
-            let mut center = min;
-            for (c, hi) in center.iter_mut().zip(max) {
-                *c = f64::midpoint(*c, hi);
-            }
-            Value::Vector(center)
-        }
-        _ => Value::Bounds([min, max]),
+        Field::Center => Value::Vector(found.centre()),
+        _ => Value::Bounds(found),
     }
 }
 
@@ -492,7 +487,7 @@ impl MapDocument {
             && polygons.len() == brush.faces.len();
         for (f, face) in brush.faces.iter().enumerate() {
             let polygon = aligned
-                .then(|| polygons.get(f).and_then(|p| bounds(p.iter().copied())))
+                .then(|| polygons.get(f).and_then(|p| DBounds::around(p)))
                 .flatten();
             let face_ref = FaceRef {
                 entity: at,

@@ -12,7 +12,10 @@
 mod tests;
 
 use core::f64::consts::PI;
-use core::ops::{Add, Div, Mul, Sub};
+use core::fmt::Debug;
+use core::ops::{Add, Div, Index, Mul, Sub};
+
+use qs_units::{Axis, DVec3, Vec3};
 
 /// The float type a computation runs in: qbsp's `float` or ericw-tools' `double`.
 pub trait MapFloat:
@@ -25,6 +28,16 @@ pub trait MapFloat:
     + Div<Output = Self>
     + sealed::Sealed
 {
+    /// Three of the type as a vector: [`Vec3`] for qbsp's `float`, [`DVec3`] for ericw-tools'
+    /// `double`.
+    type Vector: Copy + Debug + PartialEq + Index<Axis, Output = Self>;
+
+    /// The vector of `components`, in index order.
+    fn vector(components: [Self; 3]) -> Self::Vector;
+
+    /// `dot(a, b)`, in the order qbsp's `DotProduct` adds.
+    fn dot(a: Self::Vector, b: Self::Vector) -> Self;
+
     /// The value as a `double`, as C converts it.
     fn to_f64(self) -> f64;
 
@@ -40,6 +53,16 @@ mod sealed {
 }
 
 impl MapFloat for f32 {
+    type Vector = Vec3;
+
+    fn vector([x, y, z]: [Self; 3]) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+
+    fn dot(a: Vec3, b: Vec3) -> Self {
+        a.dot(b)
+    }
+
     fn to_f64(self) -> f64 {
         f64::from(self)
     }
@@ -55,6 +78,16 @@ impl MapFloat for f32 {
 }
 
 impl MapFloat for f64 {
+    type Vector = DVec3;
+
+    fn vector([x, y, z]: [Self; 3]) -> DVec3 {
+        DVec3::new(x, y, z)
+    }
+
+    fn dot(a: DVec3, b: DVec3) -> Self {
+        a.dot(b)
+    }
+
     fn to_f64(self) -> f64 {
         self
     }
@@ -62,15 +95,6 @@ impl MapFloat for f64 {
     fn rotation(rotate: Self) -> (Self, Self) {
         sin_cos(rotate, || rotate / 180.0 * PI)
     }
-}
-
-/// `dot(a, b)`, in the order qbsp's `DotProduct` adds.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "MapFloat is sealed to f32 and f64, whose arithmetic never overflows or panics"
-)]
-pub(crate) fn dot<T: MapFloat>(a: [T; 3], b: [T; 3]) -> T {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// How far a point may lie from a plane and still be on it, qbsp's `ON_EPSILON` (MAP-3.5).
@@ -95,9 +119,9 @@ pub const MAP_BASE_AXES: [[[i8; 3]; 3]; 6] = [
 /// A face's plane: its unit normal, pointing out of the brush, and its distance from the
 /// origin (MAP-3.4).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Plane<T> {
+pub struct Plane<T: MapFloat> {
     /// The unit normal.
-    pub normal: [T; 3],
+    pub normal: T::Vector,
     /// `dot(p1, normal)`.
     pub dist: T,
 }
@@ -147,16 +171,11 @@ pub(crate) const fn to_f32(value: f64) -> f32 {
 /// The plane of three points as qbsp computes it, in single precision, or `None` when every
 /// component of the cross product is within 0.001 of 0 (MAP-3.4, MAP-3.6).
 #[must_use]
-pub fn qbsp_plane(points: [[f32; 3]; 3]) -> Option<Plane<f32>> {
+pub fn qbsp_plane(points: [Vec3; 3]) -> Option<Plane<f32>> {
     let [p0, p1, p2] = points;
-    let t1 = [p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]];
-    let t2 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    let cross = [
-        t1[1] * t2[2] - t1[2] * t2[1],
-        t1[2] * t2[0] - t1[0] * t2[2],
-        t1[0] * t2[1] - t1[1] * t2[0],
-    ];
+    let cross = (p0 - p1).cross(p2 - p1);
     if cross
+        .get()
         .iter()
         .all(|&value| f64::from(value).abs() <= EQUAL_EPSILON)
     {
@@ -164,33 +183,27 @@ pub fn qbsp_plane(points: [[f32; 3]; 3]) -> Option<Plane<f32>> {
     }
     // qbsp's VectorNormalize sums float squares into a double.
     let mut length = 0.0_f64;
-    for value in cross {
+    for value in cross.get() {
         length += f64::from(value * value);
     }
     let length = length.sqrt();
     let normal = cross.map(|value| to_f32(f64::from(value) / length));
-    let dist = dot(p1, normal);
+    let dist = p1.dot(normal);
     Some(Plane { normal, dist })
 }
 
 /// The plane of three points in double precision, or `None` when they are collinear
 /// (MAP-3.4, MAP-3.6).
 #[must_use]
-pub fn plane(points: [[f64; 3]; 3]) -> Option<Plane<f64>> {
+pub fn plane(points: [DVec3; 3]) -> Option<Plane<f64>> {
     let [p0, p1, p2] = points;
-    let t1 = [p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]];
-    let t2 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    let cross = [
-        t1[1] * t2[2] - t1[2] * t2[1],
-        t1[2] * t2[0] - t1[0] * t2[2],
-        t1[0] * t2[1] - t1[1] * t2[0],
-    ];
-    let length = dot(cross, cross).sqrt();
+    let cross = (p0 - p1).cross(p2 - p1);
+    let length = cross.length();
     if !length.is_normal() {
         return None;
     }
-    let normal = cross.map(|value| value / length);
-    let dist = dot(p1, normal);
+    let normal = cross / length;
+    let dist = p1.dot(normal);
     Some(Plane { normal, dist })
 }
 
@@ -202,9 +215,9 @@ impl<T: MapFloat> Plane<T> {
         clippy::arithmetic_side_effects,
         reason = "MapFloat is sealed to f32 and f64, whose arithmetic never overflows or panics"
     )]
-    pub fn holds(&self, points: &[[T; 3]; 3]) -> bool {
+    pub fn holds(&self, points: &[T::Vector; 3]) -> bool {
         points.iter().all(|&point| {
-            let d = dot(point, self.normal) - self.dist;
+            let d = T::dot(point, self.normal) - self.dist;
             (-MAP_ON_EPSILON..=MAP_ON_EPSILON).contains(&d.to_f64())
         })
     }
@@ -236,8 +249,13 @@ fn sin_cos(rotate: f64, angle: impl FnOnce() -> f64) -> (f64, f64) {
     clippy::arithmetic_side_effects,
     reason = "MapFloat is sealed to f32 and f64, whose arithmetic never overflows or panics"
 )]
-pub fn texvecs<T: MapFloat>(normal: [T; 3], shift: [T; 2], rotate: T, scale: [T; 2]) -> TexVecs<T> {
-    let row = best_row((0..6).map(|row| dot(normal, base_axis(row, 0))));
+pub fn texvecs<T: MapFloat>(
+    normal: T::Vector,
+    shift: [T; 2],
+    rotate: T,
+    scale: [T; 2],
+) -> TexVecs<T> {
+    let row = best_row((0..6).map(|row| T::dot(normal, T::vector(base_axis(row, 0)))));
     let mut vecs: [[T; 3]; 2] = [base_axis(row, 1), base_axis(row, 2)];
     let axes = MAP_BASE_AXES.get(row).copied().unwrap_or_default();
     let sv = first_nonzero(axes[1]);
@@ -293,31 +311,25 @@ pub(crate) const MIN_CORNERS: usize = 3;
 
 impl Plane<f64> {
     /// A square of [`POLYGON_REACH`] around the point of the plane nearest the origin, in it.
-    pub(crate) fn polygon(&self) -> Vec<[f64; 3]> {
+    pub(crate) fn polygon(&self) -> Vec<DVec3> {
         let n = self.normal;
         // The axis least along the normal gives a vector in the plane.
-        let axis = if n[2].abs() < STEEP {
-            [0.0, 0.0, 1.0]
+        let axis = if n.z().abs() < STEEP {
+            Axis::Z
         } else {
-            [1.0, 0.0, 0.0]
+            Axis::X
         };
-        let u = normalize(cross(axis, n));
-        let v = cross(n, u);
-        let centre = n.map(|c| c * self.dist);
-        let at = |a: f64, b: f64| {
-            [
-                centre[0] + u[0] * a + v[0] * b,
-                centre[1] + u[1] * a + v[1] * b,
-                centre[2] + u[2] * a + v[2] * b,
-            ]
-        };
+        let (u, _) = DVec3::along(axis, 1.0).cross(n).normalize();
+        let v = n.cross(u);
+        let centre = n * self.dist;
+        let at = |a: f64, b: f64| centre + u * a + v * b;
         let r = POLYGON_REACH;
         vec![at(-r, -r), at(r, -r), at(r, r), at(-r, r)]
     }
 
     /// The part of `polygon` on the back of this plane (Sutherland and Hodgman's clip).
-    pub(crate) fn clip_behind(&self, polygon: &[[f64; 3]]) -> Vec<[f64; 3]> {
-        let side = |p: [f64; 3]| dot(p, self.normal) - self.dist;
+    pub(crate) fn clip_behind(&self, polygon: &[DVec3]) -> Vec<DVec3> {
+        let side = |p: DVec3| p.dot(self.normal) - self.dist;
         let mut out = Vec::with_capacity(polygon.len().saturating_add(1));
         let Some(&last) = polygon.last() else {
             return out;
@@ -328,11 +340,7 @@ impl Plane<f64> {
             let (a_in, b_in) = (a <= ON_PLANE, b <= ON_PLANE);
             if a_in != b_in {
                 let t = a / (a - b);
-                out.push([
-                    previous[0] + (point[0] - previous[0]) * t,
-                    previous[1] + (point[1] - previous[1]) * t,
-                    previous[2] + (point[2] - previous[2]) * t,
-                ]);
+                out.push(previous + (point - previous) * t);
             }
             if b_in {
                 out.push(point);
@@ -348,7 +356,7 @@ impl Plane<f64> {
 /// back of every other plane. A plane the others leave nothing of has no polygon, so the
 /// result may hold fewer than `planes`; each polygon's corners go around its plane.
 #[must_use]
-pub fn solid_polygons(planes: &[Plane<f64>]) -> Vec<Vec<[f64; 3]>> {
+pub fn solid_polygons(planes: &[Plane<f64>]) -> Vec<Vec<DVec3>> {
     polygons_on(planes)
         .into_iter()
         .filter(|polygon| polygon.len() >= MIN_CORNERS)
@@ -357,7 +365,7 @@ pub fn solid_polygons(planes: &[Plane<f64>]) -> Vec<Vec<[f64; 3]>> {
 
 /// The polygon of each of `planes`, in order, on the solid behind them all, with however few
 /// corners are left.
-pub(crate) fn polygons_on(planes: &[Plane<f64>]) -> Vec<Vec<[f64; 3]>> {
+pub(crate) fn polygons_on(planes: &[Plane<f64>]) -> Vec<Vec<DVec3>> {
     let mut out = Vec::with_capacity(planes.len());
     for (index, plane) in planes.iter().enumerate() {
         let mut polygon = plane.polygon();
@@ -376,15 +384,17 @@ pub(crate) fn polygons_on(planes: &[Plane<f64>]) -> Vec<Vec<[f64; 3]>> {
 
 /// The s and t axes of the base axes row `normal` picks, as a standard face's texture is
 /// projected before its rotation (MAP-4.2).
-pub(crate) fn paraxial_axes(normal: [f64; 3]) -> [[f64; 3]; 2] {
-    let row = best_row((0..MAP_BASE_AXES.len()).map(|row| dot(normal, base_axis(row, 0))));
-    [base_axis(row, 1), base_axis(row, 2)]
+pub(crate) fn paraxial_axes(normal: DVec3) -> [DVec3; 2] {
+    let row = best_row(
+        (0..MAP_BASE_AXES.len()).map(|row| normal.dot(DVec3::from_array(base_axis(row, 0)))),
+    );
+    [base_axis(row, 1), base_axis(row, 2)].map(DVec3::from_array)
 }
 
 /// A rotation about a unit axis through the origin.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Turn {
-    axis: [f64; 3],
+    axis: DVec3,
     sin: f64,
     cos: f64,
 }
@@ -392,54 +402,32 @@ pub(crate) struct Turn {
 impl Turn {
     /// No rotation.
     pub(crate) const NONE: Self = Self {
-        axis: [0.0, 0.0, 1.0],
+        axis: DVec3::new(0.0, 0.0, 1.0),
         sin: 0.0,
         cos: 1.0,
     };
 
     /// The rotation by `radians` about the unit `axis`, right-handed.
-    pub(crate) fn about(axis: [f64; 3], radians: f64) -> Self {
+    pub(crate) fn about(axis: DVec3, radians: f64) -> Self {
         let (sin, cos) = radians.sin_cos();
         Self { axis, sin, cos }
     }
 
     /// `v` turned (Rodrigues' rotation).
-    pub(crate) fn of(self, v: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn of(self, v: DVec3) -> DVec3 {
         let k = self.axis;
-        let across = cross(k, v);
-        let along = dot(k, v) * (1.0 - self.cos);
-        [0, 1, 2].map(|i| {
-            let get = |a: [f64; 3]| a.get(i).copied().unwrap_or_default();
-            get(v) * self.cos + get(across) * self.sin + get(k) * along
-        })
-    }
-}
-
-pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-pub(crate) fn normalize(a: [f64; 3]) -> [f64; 3] {
-    let length = dot(a, a).sqrt();
-    if length > 0.0 {
-        a.map(|c| c / length)
-    } else {
-        a
+        let across = k.cross(v);
+        let along = k.dot(v) * (1.0 - self.cos);
+        v * self.cos + across * self.sin + k * along
     }
 }
 
 /// The mean of `points`; the origin for none.
-pub(crate) fn centroid(points: &[[f64; 3]]) -> [f64; 3] {
-    let mut sum = [0.0, 0.0, 0.0];
-    for p in points {
-        for (s, c) in sum.iter_mut().zip(p) {
-            *s += c;
-        }
+pub(crate) fn centroid(points: &[DVec3]) -> DVec3 {
+    let mut sum = DVec3::ZERO;
+    for &point in points {
+        sum += point;
     }
     let count = f64::from(u32::try_from(points.len()).unwrap_or(u32::MAX).max(1));
-    sum.map(|s| s / count)
+    sum / count
 }

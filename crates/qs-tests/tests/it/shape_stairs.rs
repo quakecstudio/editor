@@ -10,6 +10,7 @@
     reason = "test code: a failed unwrap, panic or index is a failed test"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,7 +28,7 @@ use qs_sim::{LoadOptions, UserCmd, World};
 /// The server's frame, 1/72 of a second.
 pub(crate) const FRAME: f64 = 1.0 / 72.0;
 /// The stairs' box: six steps of the default size.
-const STAIRS: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [192.0, 64.0, 96.0]];
+const STAIRS: DBounds = DBounds::new(DVec3::ZERO, DVec3::new(192.0, 64.0, 96.0));
 /// How high the player's eye is above its origin, and its origin above the floor.
 pub(crate) const EYE: f32 = 22.0;
 const STANDING: f32 = 24.0;
@@ -126,17 +127,27 @@ fn map() -> Vec<u8> {
         },
     };
     let mut brushes = vec![
-        Brush::cuboid([-256.0, -64.0, -16.0], [640.0, 128.0, 0.0], &surface).unwrap(),
-        Brush::cuboid([192.0, 0.0, 0.0], [640.0, 64.0, 96.0], &surface).unwrap(),
+        Brush::cuboid(
+            DBounds::new(
+                DVec3::new(-256.0, -64.0, -16.0),
+                DVec3::new(640.0, 128.0, 0.0),
+            ),
+            &surface,
+        )
+        .unwrap(),
+        Brush::cuboid(
+            DBounds::new(DVec3::new(192.0, 0.0, 0.0), DVec3::new(640.0, 64.0, 96.0)),
+            &surface,
+        )
+        .unwrap(),
     ];
-    let [low, high] = STAIRS;
     brushes.extend(
         Shape::Stairs {
             height: SHAPE_STEP_HEIGHT,
             depth: SHAPE_STEP_DEPTH,
             facing: Facing::East,
         }
-        .brushes(low, high, &surface)
+        .brushes(STAIRS.mins(), STAIRS.maxs(), &surface)
         .unwrap(),
     );
     file.entities[0]

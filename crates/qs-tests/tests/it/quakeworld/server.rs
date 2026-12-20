@@ -11,6 +11,7 @@
               double stored as a float, as id's C stores it"
 )]
 
+use qs_units::{DBounds, DVec3};
 use std::rc::Rc;
 
 use qc_progs::{Definitions, Game, Progs, ReadOptions};
@@ -77,9 +78,13 @@ fn room_with_pushers() -> Vec<u8> {
         ([-150.0, -16.0, 0.0], [-100.0, 16.0, 8.0]),
     ];
     for (entity, (min, max)) in pushers.entities.iter_mut().zip(boxes) {
-        entity
-            .items
-            .push(Item::Brush(Brush::cuboid(min, max, &surface).unwrap()));
+        entity.items.push(Item::Brush(
+            Brush::cuboid(
+                DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+                &surface,
+            )
+            .unwrap(),
+        ));
     }
     room_with(&pushers.to_bytes())
 }

@@ -5,7 +5,7 @@
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Surface};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use super::super::new_plat::{Moved, NewPlat};
 use super::super::{Held, MOST_DOORS, Volume};
@@ -110,8 +110,7 @@ fn a_plat2_at_its_top_is_called_from_the_water_under_it() {
     let pairs = [("spawnflags", "16"), ("height", "96")];
     let found = |pairs: &[_]| {
         let water = Brush::cuboid(
-            [-LONG, -WIDE, -8.0],
-            [64.0, WIDE, 40.0],
+            DBounds::new(DVec3::new(-LONG, -WIDE, -8.0), DVec3::new(64.0, WIDE, 40.0)),
             &Surface {
                 texture: b"*water1".to_vec(),
                 ..rock()

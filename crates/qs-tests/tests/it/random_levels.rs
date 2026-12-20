@@ -21,7 +21,7 @@ use qs_map::{Diagnostic, DiagnosticKind};
 use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
 use qs_sim::collision::{Hull, HullSet};
 use qs_sim::spawn::{Deathmatch, Inhibit};
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 
 use qs_map_gen::playable::{Ground, Moves, Skill};
 
@@ -176,10 +176,10 @@ fn check(level: &Level, what: &str) {
     let heads = bsp.models[0].headnode;
     let [h0, h1, ..] = heads;
     let hull = hulls.hull(1, &heads);
-    let stand = |place: usize| level.rooms[place].stand.map(|at| at as f32);
+    let stand = |place: usize| level.rooms[place].stand.to_f32();
     for (place, _) in level.rooms.iter().enumerate() {
         assert!(
-            !blocked(&hull, h1, stand(place)),
+            !blocked(&hull, h1, stand(place).get()),
             "{what}: room {place} stands in rock"
         );
     }
@@ -189,7 +189,11 @@ fn check(level: &Level, what: &str) {
         if entity.classname() != Some(b"func_button".as_slice()) {
             continue;
         }
-        let points: Vec<[f64; 3]> = entity.brushes().flat_map(qs_map::Brush::vertices).collect();
+        let points: Vec<[f64; 3]> = entity
+            .brushes()
+            .flat_map(qs_map::Brush::vertices)
+            .map(DVec3::get)
+            .collect();
         let middle =
             [0, 1, 2].map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / points.len() as f64);
         let angle: f64 = std::str::from_utf8(entity.value(b"angle").unwrap())
@@ -198,9 +202,9 @@ fn check(level: &Level, what: &str) {
             .unwrap();
         let (dy, dx) = angle.to_radians().sin_cos();
         let behind =
-            [middle[0] + dx * BEHIND, middle[1] + dy * BEHIND, middle[2]].map(|at| at as f32);
+            DVec3::new(middle[0] + dx * BEHIND, middle[1] + dy * BEHIND, middle[2]).to_f32();
         assert_eq!(
-            drawn.point_contents(head, Vec3::from(behind)).unwrap(),
+            drawn.point_contents(head, behind).unwrap(),
             SOLID,
             "{what}: a button at {middle:?} is not set in a wall"
         );
@@ -210,19 +214,15 @@ fn check(level: &Level, what: &str) {
     for skill in [Skill::Easy, Skill::Hard] {
         let ground = Ground::new(&bsp, Moves::Generator, skill).unwrap();
         assert_eq!(
-            ground.check(Vec3::from(stand(0)), Vec3::from(exit)),
+            ground.check(stand(0), exit),
             Ok(()),
             "{what}: a trap on {skill:?}"
         );
     }
     let ground = Ground::new(&bsp, Moves::Generator, Skill::Normal).unwrap();
-    assert_eq!(
-        ground.check(Vec3::from(stand(0)), Vec3::from(exit)),
-        Ok(()),
-        "{what}: a trap"
-    );
+    assert_eq!(ground.check(stand(0), exit), Ok(()), "{what}: a trap");
     // A player who walks, swims, rides lifts, picks up keys and presses buttons.
-    let reached = ground.reached(Vec3::from(stand(0))).unwrap();
+    let reached = ground.reached(stand(0)).unwrap();
     let near = |[x, y, z]: [f32; 3]| {
         reached.iter().any(|at| {
             (at.x() - x).abs() <= NEAR && (at.y() - y).abs() <= NEAR && (at.z() - z).abs() <= NEAR
@@ -230,7 +230,7 @@ fn check(level: &Level, what: &str) {
     };
     for (place, room) in level.rooms.iter().enumerate() {
         assert!(
-            near(stand(place)),
+            near(stand(place).get()),
             "{what}: room {place}, a {}, is not reached",
             room.shape.name()
         );
@@ -239,7 +239,7 @@ fn check(level: &Level, what: &str) {
     for passage in &level.passages {
         if passage.form != PassageForm::Straight {
             assert!(
-                near(passage.bend.map(|at| at as f32)),
+                near(passage.bend.to_f32().get()),
                 "{what}: the bend of a {} at {:?} is not reached",
                 passage.form.name(),
                 passage.bend
@@ -299,8 +299,9 @@ fn the_bots_climb_a_stair_tower() {
             .rooms
             .iter()
             .filter(|room| {
-                room.landing.is_some_and(|[_, _, z]| {
-                    let rise = (z - room.stand[2]).round() as i64;
+                room.landing.is_some_and(|landing| {
+                    let z = landing.z();
+                    let rise = (z - room.stand.z()).round() as i64;
                     !climbed.contains(&rise)
                 })
             })
@@ -310,22 +311,22 @@ fn the_bots_climb_a_stair_tower() {
         }
         let graph = graph(&level);
         for tower in towers {
-            let foot = tower.stand.map(|at| at as f32);
-            let landing = tower.landing.unwrap().map(|at| at as f32);
-            let from = graph.nearest(Vec3::from(foot)).unwrap();
-            let to = graph.nearest(Vec3::from(landing)).unwrap();
+            let foot = tower.stand.to_f32();
+            let landing = tower.landing.unwrap().to_f32();
+            let from = graph.nearest(foot).unwrap();
+            let to = graph.nearest(landing).unwrap();
             let route = graph
                 .route(from, to)
                 .unwrap_or_else(|| panic!("seed {seed}: no route up the tower"));
             let [x, y, z] = (*route.points().last().unwrap()).get();
             assert!(
-                (x - landing[0]).abs() <= NEAR
-                    && (y - landing[1]).abs() <= NEAR
-                    && (z - landing[2]).abs() <= NEAR,
+                (x - landing.x()).abs() <= NEAR
+                    && (y - landing.y()).abs() <= NEAR
+                    && (z - landing.z()).abs() <= NEAR,
                 "seed {seed}: the route up the tower ends at {:?}, not {landing:?}",
                 [x, y, z]
             );
-            climbed.insert((landing[2] - foot[2]).round() as i64);
+            climbed.insert((landing.z() - foot.z()).round() as i64);
         }
         if climbed.len() == 2 {
             break;
@@ -352,23 +353,21 @@ fn bent_level(size: Size) -> (u64, Level) {
 fn the_bots_route_through_every_bend() {
     let (seed, level) = bent_level(Size::Large);
     let graph = graph(&level);
-    let start = graph
-        .nearest(Vec3::from(level.rooms[0].stand.map(|at| at as f32)))
-        .unwrap();
+    let start = graph.nearest(level.rooms[0].stand.to_f32()).unwrap();
     for passage in &level.passages {
         if passage.form == PassageForm::Straight {
             continue;
         }
-        let bend = passage.bend.map(|at| at as f32);
-        let end = graph.nearest(Vec3::from(bend)).unwrap();
+        let bend = passage.bend.to_f32();
+        let end = graph.nearest(bend).unwrap();
         let route = graph
             .route(start, end)
             .unwrap_or_else(|| panic!("seed {seed}: no route to a {}", passage.form.name()));
         let [x, y, z] = (*route.points().last().unwrap()).get();
         assert!(
-            (x - bend[0]).abs() <= NEAR
-                && (y - bend[1]).abs() <= NEAR
-                && (z - bend[2]).abs() <= NEAR,
+            (x - bend.x()).abs() <= NEAR
+                && (y - bend.y()).abs() <= NEAR
+                && (z - bend.z()).abs() <= NEAR,
             "seed {seed}: the route to a {} ends at {:?}, not its bend {bend:?}",
             passage.form.name(),
             [x, y, z]
@@ -443,8 +442,8 @@ fn nothing_a_level_places_stands_in_the_dark() {
                     .unwrap();
                 let lit = Light::new(Sampling::Fast).run(&compiled.bsp).unwrap();
                 let bsp = Bsp::read(&lit.bsp, BspLoader::default()).unwrap();
-                let start = level.rooms[0].stand.map(|at| at as f32);
-                let (_, dark) = PlaceLight::around(&bsp, Vec3::from(start), &placed).unwrap();
+                let start = level.rooms[0].stand.to_f32();
+                let (_, dark) = PlaceLight::around(&bsp, start, &placed).unwrap();
                 assert!(dark.is_empty(), "{roster:?} seed {seed} {size:?}: {dark:?}");
             }
         }

@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use super::{Bearer, CLIMB, Cell, Ground, Mover, PACE, Search, Stays, cell};
 
@@ -145,8 +145,9 @@ fn bucket(at: Vec3) -> [i32; 2] {
     [square(at.x()), square(at.y())]
 }
 
-/// Whether the line from `a` to `b` meets the box `min` to `max`, its faces included.
-fn line_meets_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
+/// Whether the line from `a` to `b` meets the box `bounds`, its faces included.
+fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
     for axis in Axis::ALL {
         let (from, to, low, high) = (a[axis], b[axis], min[axis], max[axis]);
@@ -384,11 +385,11 @@ impl Graph {
             .flatten()
     }
 
-    /// The moves that pass through the box `min` to `max` heading the way of `heading`, a
+    /// The moves that pass through the box `bounds` heading the way of `heading`, a
     /// move whose direction makes less than a right angle with it (AGPLAY-4.21): every way
     /// through where a walk was stuck going that way, and none back from it.
     #[must_use]
-    pub fn moves_through(&self, min: Vec3, max: Vec3, heading: Vec3) -> Vec<(Place, Place)> {
+    pub fn moves_through(&self, bounds: Bounds, heading: Vec3) -> Vec<(Place, Place)> {
         let mut through = Vec::new();
         for (from, (&a, moves)) in self.places.iter().zip(&self.moves).enumerate() {
             let Ok(from) = u32::try_from(from) else {
@@ -398,7 +399,7 @@ impl Graph {
                 let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
                     continue;
                 };
-                if (b - a).dot(heading) > 0.0 && line_meets_box(a, b, min, max) {
+                if (b - a).dot(heading) > 0.0 && line_meets_box(a, b, bounds) {
                     through.push((Place(from), Place(to)));
                 }
             }
@@ -706,7 +707,7 @@ mod tests {
     )]
 
     use super::{Avoid, Bearer, Graph, Mover, Place, Stays, Wading, bucket, nearer};
-    use qs_units::Vec3;
+    use qs_units::{Bounds, Vec3};
 
     /// A graph of `points` and one way `moves`, each its length.
     fn graph(points: &[Vec3], moves: &[(u32, u32)]) -> Graph {
@@ -1027,23 +1028,20 @@ mod tests {
         );
         let wall = ([40.0, -30.0, -10.0], [60.0, 30.0, 10.0]);
         let mut through = g.moves_through(
-            Vec3::from(wall.0),
-            Vec3::from(wall.1),
+            Bounds::new(Vec3::from(wall.0), Vec3::from(wall.1)),
             Vec3::new(1.0, 0.0, 0.0),
         );
         through.sort();
         assert_eq!(through, [(Place(0), Place(1)), (Place(2), Place(3))]);
         let mut back = g.moves_through(
-            Vec3::from(wall.0),
-            Vec3::from(wall.1),
+            Bounds::new(Vec3::from(wall.0), Vec3::from(wall.1)),
             Vec3::new(-1.0, 0.0, 0.0),
         );
         back.sort();
         assert_eq!(back, [(Place(1), Place(0))]);
         assert_eq!(
             g.moves_through(
-                Vec3::new(90.0, -5.0, -5.0),
-                Vec3::new(120.0, 5.0, 5.0),
+                Bounds::new(Vec3::new(90.0, -5.0, -5.0), Vec3::new(120.0, 5.0, 5.0)),
                 Vec3::new(1.0, 0.0, 0.0)
             ),
             [(Place(0), Place(1))],
@@ -1051,8 +1049,7 @@ mod tests {
         );
         assert!(
             g.moves_through(
-                Vec3::new(110.0, -5.0, -5.0),
-                Vec3::new(120.0, 5.0, 5.0),
+                Bounds::new(Vec3::new(110.0, -5.0, -5.0), Vec3::new(120.0, 5.0, 5.0)),
                 Vec3::new(1.0, 0.0, 0.0)
             )
             .is_empty(),
@@ -1060,8 +1057,7 @@ mod tests {
         );
         assert!(
             g.moves_through(
-                Vec3::from(wall.0),
-                Vec3::from(wall.1),
+                Bounds::new(Vec3::from(wall.0), Vec3::from(wall.1)),
                 Vec3::new(0.0, 0.0, 0.0)
             )
             .is_empty()

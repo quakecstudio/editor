@@ -10,6 +10,7 @@ use crate::planes::{Plane, PlaneId, Planes, Side};
 use crate::portals::PortalId;
 use crate::winding::{ON_EPSILON, split_face};
 use crate::{CompileError, Contents, Face, Surface};
+use qs_units::Bounds;
 
 /// What the head node's bounds add to the entity's on each side (QBSP-7.1).
 pub(crate) const SIDESPACE: f32 = 24.0;
@@ -132,12 +133,12 @@ impl Face {
 }
 
 impl Plane {
-    /// An axial plane's value over `mins` to `maxs` (QBSP-7.3).
-    pub(crate) fn axial_value(self, axis: Axis, mins: Vec3, maxs: Vec3) -> f32 {
+    /// An axial plane's value over the box `bounds` (QBSP-7.3).
+    pub(crate) fn axial_value(self, axis: Axis, bounds: Bounds) -> f32 {
         let dist = self.dist * self.normal[axis];
         let mut value = 0.0;
         for j in Axis::ALL {
-            let (low, high) = (mins[j], maxs[j]);
+            let (low, high) = (bounds.mins()[j], bounds.maxs()[j]);
             if j == axis {
                 value += (high - dist) * (high - dist);
                 value += (dist - low) * (dist - low);
@@ -151,7 +152,7 @@ impl Plane {
 
 impl Builder<'_> {
     /// `ChooseMidPlaneFromList` (QBSP-7.3).
-    fn mid_plane(&self, surfaces: &[Surface], mins: Vec3, maxs: Vec3) -> Option<usize> {
+    fn mid_plane(&self, surfaces: &[Surface], bounds: Bounds) -> Option<usize> {
         let mut best_value = MID_START;
         let mut best = None;
         for (index, surface) in surfaces.iter().enumerate() {
@@ -162,7 +163,7 @@ impl Builder<'_> {
             if !kind.is_axial() {
                 continue;
             }
-            let value = (self.planes.get(surface.plane)).axial_value(kind.axis(), mins, maxs);
+            let value = (self.planes.get(surface.plane)).axial_value(kind.axis(), bounds);
             if value > best_value {
                 continue;
             }
@@ -173,7 +174,7 @@ impl Builder<'_> {
     }
 
     /// `ChoosePlaneFromList` with floors used (QBSP-7.9).
-    fn best_plane(&self, surfaces: &[Surface], mins: Vec3, maxs: Vec3) -> Option<usize> {
+    fn best_plane(&self, surfaces: &[Surface], bounds: Bounds) -> Option<usize> {
         let mut best_splits = SPLITS_START;
         let mut best_value = VALUE_START;
         let mut best = None;
@@ -206,7 +207,7 @@ impl Builder<'_> {
             }
             if splits < best_splits || (splits == best_splits && kind.is_axial()) {
                 if let Some(axis) = axial {
-                    let value = plane.axial_value(axis, mins, maxs);
+                    let value = plane.axial_value(axis, bounds);
                     if value > best_value && splits == best_splits {
                         continue;
                     }
@@ -235,9 +236,10 @@ impl Builder<'_> {
             mins = mins.min(surface.mins);
             maxs = maxs.max(surface.maxs);
         }
+        let bounds = Bounds::new(mins, maxs);
         match self.choice {
-            Choice::MidSplit => self.mid_plane(surfaces, mins, maxs),
-            Choice::Full => self.best_plane(surfaces, mins, maxs),
+            Choice::MidSplit => self.mid_plane(surfaces, bounds),
+            Choice::Full => self.best_plane(surfaces, bounds),
         }
     }
 
@@ -316,15 +318,14 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The tree of `surfaces` within the head bounds `mins` to `maxs`, `SolidBSP` (QBSP-7).
+    /// The tree of `surfaces` within the head bounds `bounds`, `SolidBSP` (QBSP-7).
     pub(crate) fn build(
         &self,
         surfaces: Vec<Surface>,
-        mins: Vec3,
-        maxs: Vec3,
+        bounds: Bounds,
     ) -> Result<Tree, CompileError> {
         let mut tree = Tree::default();
-        let head = tree.leaf_node(mins, maxs);
+        let head = tree.leaf_node(bounds);
         let mut work = vec![(surfaces, head)];
         while let Some((surfaces, node)) = work.pop() {
             let children = self.partition(&mut tree, surfaces, node)?;
@@ -380,8 +381,8 @@ impl Builder<'_> {
             front_mins[kind.axis()] = plane.dist;
             back_maxs[kind.axis()] = plane.dist;
         }
-        let front = tree.leaf_node(front_mins, maxs);
-        let back = tree.leaf_node(mins, back_maxs);
+        let front = tree.leaf_node(Bounds::new(front_mins, maxs));
+        let back = tree.leaf_node(Bounds::new(mins, back_maxs));
         if let Some(n) = tree.nodes.get_mut(node) {
             n.kind = NodeKind::Decision {
                 plane: plane_id,
@@ -474,14 +475,14 @@ impl Builder<'_> {
 
 impl Tree {
     /// A new leaf with these bounds, made a node when split.
-    fn leaf_node(&mut self, mins: Vec3, maxs: Vec3) -> usize {
+    fn leaf_node(&mut self, bounds: Bounds) -> usize {
         self.nodes.push(Node {
             kind: NodeKind::Leaf {
                 contents: Contents::Solid,
                 marks: Vec::new(),
             },
-            mins,
-            maxs,
+            mins: bounds.mins(),
+            maxs: bounds.maxs(),
             portals: Vec::new(),
             occupied: false,
         });

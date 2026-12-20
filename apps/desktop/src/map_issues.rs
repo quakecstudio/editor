@@ -10,6 +10,7 @@
 use eframe::egui::{self, RichText, Ui};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{EntityIndex, MapFound, MapIssue, MapRevision, MapSearchParams};
+use qs_units::DVec3;
 
 use crate::map_browser::FILTER_WIDTH;
 use crate::map_editor::MapAction;
@@ -32,7 +33,7 @@ pub(crate) struct IssueBrowser {
     seen: Option<MapRevision>,
     /// The place of an issue chosen that is about a place rather than an entity, for the view
     /// to frame.
-    look: Option<[f64; 3]>,
+    look: Option<DVec3>,
 }
 
 impl IssueBrowser {
@@ -59,7 +60,7 @@ impl IssueBrowser {
     }
 
     /// The place of the issue last chosen that is about a place, once.
-    pub(crate) const fn take_look(&mut self) -> Option<[f64; 3]> {
+    pub(crate) const fn take_look(&mut self) -> Option<DVec3> {
         self.look.take()
     }
 

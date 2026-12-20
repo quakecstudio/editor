@@ -14,7 +14,7 @@
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_sim::Motion;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
@@ -46,7 +46,11 @@ fn rock() -> Surface {
 }
 
 fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
-    Brush::cuboid(min, max, &rock()).unwrap()
+    Brush::cuboid(
+        DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+        &rock(),
+    )
+    .unwrap()
 }
 
 /// An entity of `classname` with `pairs` and `brushes`.
@@ -1283,7 +1287,7 @@ fn a_place_on_the_very_edge_of_a_ledge_is_none() {
 fn sloped(rise: f64) -> Graph {
     let (bottom, far) = (-HIGH, 128.0);
     let top = far * rise;
-    let shear = Affine::shear([0.0; 3], Axis::Z, Axis::X, rise).unwrap();
+    let shear = Affine::shear(DVec3::splat(0.0), Axis::Z, Axis::X, rise).unwrap();
     let slope = cuboid([0.0, -WIDE, bottom], [far, WIDE, 0.0]);
     let spawn = format!("300 0 {}", top + 32.0);
     let map = Room {
@@ -1329,7 +1333,8 @@ fn a_slope_too_steep_to_stand_on_is_only_slid_down() {
 fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
     let (bottom, east, foot) = (-HIGH, 96.0, -64.0);
     let (across, along) = (1.2, 0.3);
-    let shear = |from: Axis, by: f64| Affine::shear([0.0, foot, 0.0], Axis::Z, from, by).unwrap();
+    let shear =
+        |from: Axis, by: f64| Affine::shear(DVec3::new(0.0, foot, 0.0), Axis::Z, from, by).unwrap();
     let chute = cuboid([0.0, foot, bottom], [east, WIDE, 0.0])
         .transformed(&shear(Axis::X, across), TextureLock::Locked)
         .unwrap()
@@ -1374,7 +1379,7 @@ fn a_chute_that_leans_to_a_wall_is_slid_down_along_it() {
 // spec BOT-2.16: a low curb whose side is too steep to stand on is leapt over
 #[test]
 fn a_steep_curb_is_leapt_over() {
-    let shear = Affine::shear([12.0, 0.0, 0.0], Axis::Z, Axis::X, 1.2).unwrap();
+    let shear = Affine::shear(DVec3::new(12.0, 0.0, 0.0), Axis::Z, Axis::X, 1.2).unwrap();
     let curb = cuboid([12.0, -WIDE, -32.0], [20.0, WIDE, 0.0])
         .transformed(&shear, TextureLock::Locked)
         .unwrap();
@@ -1417,8 +1422,7 @@ fn slimed(north: f64) -> Ground<'static> {
         cuboid([32.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
         cuboid([-32.0, -WIDE, bottom], [32.0, north, -8.0]),
         Brush::cuboid(
-            [-32.0, -WIDE, -8.0],
-            [32.0, north, 0.0],
+            DBounds::new(DVec3::new(-32.0, -WIDE, -8.0), DVec3::new(32.0, north, 0.0)),
             &Surface {
                 texture: b"*slime".to_vec(),
                 ..rock()
@@ -1446,8 +1450,10 @@ fn slimed(north: f64) -> Ground<'static> {
 #[test]
 fn a_swimmer_climbs_out_beside_a_bridge_not_under_it() {
     let water = Brush::cuboid(
-        [-128.0, -WIDE, -96.0],
-        [128.0, WIDE, -24.0],
+        DBounds::new(
+            DVec3::new(-128.0, -WIDE, -96.0),
+            DVec3::new(128.0, WIDE, -24.0),
+        ),
         &Surface {
             texture: b"*water1".to_vec(),
             ..rock()
@@ -1518,8 +1524,10 @@ fn a_route_goes_round_slime_it_can() {
 /// tunnel under the wall.
 fn flooded_tunnel(lintel: f64) -> Room {
     let water = Brush::cuboid(
-        [-128.0, -WIDE, -192.0],
-        [128.0, WIDE, -8.0],
+        DBounds::new(
+            DVec3::new(-128.0, -WIDE, -192.0),
+            DVec3::new(128.0, WIDE, -8.0),
+        ),
         &Surface {
             texture: b"*water1".to_vec(),
             ..rock()
@@ -1973,7 +1981,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
 // leaves empty, as the turned block in the slime of LibreQuake's lq_e0m1 does
 #[test]
 fn a_button_bears_a_player_by_its_shape() {
-    let slant = Affine::shear([0.0; 3], Axis::X, Axis::Y, 1.0).unwrap();
+    let slant = Affine::shear(DVec3::splat(0.0), Axis::X, Axis::Y, 1.0).unwrap();
     let block = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 100.0])
         .transformed(&slant, TextureLock::Locked)
         .unwrap();

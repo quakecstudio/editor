@@ -11,6 +11,7 @@ use crate::extended::game::Game;
 use crate::extended::map::{Texinfos, load};
 use crate::extended::vec::Plane;
 use crate::fixtures::{MapSpec, map_text};
+use qs_units::DVec3;
 
 // spec QBSP-15.43: the file begins with edge 0 unused and leaf 0 solid; a plane and a texinfo
 // are written once, the first time they are used, and a texinfo not drawn is -1
@@ -25,7 +26,7 @@ fn planes_texinfo_and_vertices_once() {
     assert_eq!(w.file.edges, [[0, 0]]);
     assert_eq!(w.file.leafs[0].contents, -2);
     let up = map.planes.add_or_find(Plane {
-        normal: [0.0, 0.0, 1.0],
+        normal: DVec3::new(0.0, 0.0, 1.0),
         dist: 8.0,
     });
     assert_eq!(w.plane(&map.planes, up).unwrap(), 0);
@@ -37,10 +38,10 @@ fn planes_texinfo_and_vertices_once() {
     assert_eq!(w.texinfo(&map.texinfos, wall).unwrap(), 0);
     assert_eq!(w.texinfo(&map.texinfos, Texinfos::SKIP).unwrap(), -1);
     assert_eq!(w.file.texinfo.len(), 1);
-    let a = w.vertex([1.0, 2.0, 3.0]).unwrap();
-    assert_eq!(w.vertex([1.02, 1.98, 3.0]).unwrap(), a);
-    assert_ne!(w.vertex([1.03, 2.0, 3.0]).unwrap(), a);
-    assert_ne!(w.vertex([5.0, 2.0, 3.0]).unwrap(), a);
+    let a = w.vertex(DVec3::new(1.0, 2.0, 3.0)).unwrap();
+    assert_eq!(w.vertex(DVec3::new(1.02, 1.98, 3.0)).unwrap(), a);
+    assert_ne!(w.vertex(DVec3::new(1.03, 2.0, 3.0)).unwrap(), a);
+    assert_ne!(w.vertex(DVec3::new(5.0, 2.0, 3.0)).unwrap(), a);
     w.finish();
     assert_eq!(w.file.vertexes.len(), 3);
     let mut empty = Writer::new(Game::Quake);

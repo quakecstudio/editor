@@ -6,11 +6,11 @@
 //! Raven's for Hexen II (uHexen2's `gamecode/hc/h2`, H2-30.2 to H2-30.6); only those the
 //! game defines are placed.
 
-use crate::mass::Bounds;
-use crate::mass::Point;
+use crate::DBounds;
 use crate::rng::Rng;
 use crate::rooms::STAND;
 use crate::{Classes, DOOR, KEY, TORCH, mission};
+use qs_units::DVec3;
 
 /// The monsters of the first third of a level, of its middle, and of its end, each as often
 /// as its share of id1's monsters has it (`docs/level-study.md`, "Monsters on normal, by
@@ -205,10 +205,11 @@ impl Supply {
     }
 
     /// The origin that puts its middle over `spot`.
-    fn origin_over(self, [x, y, z]: Point) -> Point {
+    fn origin_over(self, at: DVec3) -> DVec3 {
+        let [x, y, z] = at.get();
         match self.origin {
-            Origin::Corner => [x - CORNERED_HALF, y - CORNERED_HALF, z],
-            Origin::Centre => [x, y, z],
+            Origin::Corner => DVec3::new(x - CORNERED_HALF, y - CORNERED_HALF, z),
+            Origin::Centre => DVec3::new(x, y, z),
         }
     }
 }
@@ -219,7 +220,7 @@ pub(crate) struct Placed {
     /// Its classname.
     pub(crate) classname: &'static str,
     /// Its origin.
-    pub(crate) origin: Point,
+    pub(crate) origin: DVec3,
     /// The skills it is on.
     pub(crate) skills: Skills,
 }
@@ -283,28 +284,30 @@ pub(crate) struct Filled {
 /// its solids there.
 pub(crate) struct Floor<'a> {
     /// Its free places.
-    pub(crate) spots: &'a [Point],
+    pub(crate) spots: &'a [DVec3],
     /// Whether a box is clear.
-    pub(crate) clear: &'a dyn Fn(&Bounds) -> bool,
+    pub(crate) clear: &'a dyn Fn(&DBounds) -> bool,
 }
 
 impl Floor<'_> {
     /// The space an item over `spot` takes: [`ITEM_HALF`] each way across the floor, and from
     /// the floor up as high as a spot is over it.
-    fn item_space([x, y, z]: Point) -> Bounds {
-        Bounds {
-            min: [x - ITEM_HALF, y - ITEM_HALF, z - STAND],
-            max: [x + ITEM_HALF, y + ITEM_HALF, z + STAND],
-        }
+    fn item_space(at: DVec3) -> DBounds {
+        let [x, y, z] = at.get();
+        DBounds::new(
+            DVec3::new(x - ITEM_HALF, y - ITEM_HALF, z - STAND),
+            DVec3::new(x + ITEM_HALF, y + ITEM_HALF, z + STAND),
+        )
     }
 
     /// A thin box just under the floor at the middle of the item over `spot`: in rock or a
     /// solid where there is floor under it, empty over a pit.
-    fn underfoot([x, y, z]: Point) -> Bounds {
-        Bounds {
-            min: [x - UNDERFOOT, y - UNDERFOOT, z - STAND - UNDERFOOT],
-            max: [x + UNDERFOOT, y + UNDERFOOT, z - STAND - UNDERFOOT / 2.0],
-        }
+    fn underfoot(at: DVec3) -> DBounds {
+        let [x, y, z] = at.get();
+        DBounds::new(
+            DVec3::new(x - UNDERFOOT, y - UNDERFOOT, z - STAND - UNDERFOOT),
+            DVec3::new(x + UNDERFOOT, y + UNDERFOOT, z - STAND - UNDERFOOT / 2.0),
+        )
     }
 }
 
@@ -332,10 +335,11 @@ pub(crate) struct Reward {
 impl Reward {
     /// Its origin in the room whose player stands at `stand`: a box from its corner on the
     /// floor, or one about its origin at the player's height, which drops to the floor.
-    pub(crate) fn origin_at(self, [x, y, z]: Point) -> Point {
+    pub(crate) fn origin_at(self, at: DVec3) -> DVec3 {
+        let [x, y, z] = at.get();
         match self.origin {
-            Origin::Corner => [x - CORNERED_HALF, y - CORNERED_HALF, z - STAND],
-            Origin::Centre => [x, y, z],
+            Origin::Corner => DVec3::new(x - CORNERED_HALF, y - CORNERED_HALF, z - STAND),
+            Origin::Centre => DVec3::new(x, y, z),
         }
     }
 }
@@ -486,7 +490,7 @@ impl Classes {
     }
 
     /// One of `roster`'s supplies the game defines, lying over `spot`; `None` when it has none.
-    pub(crate) fn supply(&self, roster: Roster, spot: Point, rng: &mut Rng) -> Option<Placed> {
+    pub(crate) fn supply(&self, roster: Roster, spot: DVec3, rng: &mut Rng) -> Option<Placed> {
         let supplies: Vec<Supply> = roster
             .supplies()
             .iter()
@@ -565,30 +569,32 @@ impl Classes {
         let wanted = items.saturating_sub(filled.items.len());
         let at = spots.len().saturating_sub(wanted);
         // Clear of every monster, not only the one it stands beside, and of the room's solids.
-        let clear = |spot: &Point| {
+        let clear = |spot: &DVec3| {
             (filled.monsters.iter()).all(|monster| {
-                let [x, y, _] = monster.origin;
-                (spot[0] - x).hypot(spot[1] - y) >= BESIDE - CLEARANCE
+                let [x, y, _] = monster.origin.get();
+                (spot.x() - x).hypot(spot.y() - y) >= BESIDE - CLEARANCE
             }) && (floor.clear)(&Floor::item_space(*spot))
                 && !(floor.clear)(&Floor::underfoot(*spot))
         };
-        let beside: Vec<Point> = (filled.monsters.iter())
+        let beside: Vec<DVec3> = (filled.monsters.iter())
             .filter_map(|monster| {
-                let [x, y, z] = monster.origin;
+                let [x, y, z] = monster.origin.get();
                 let mut toward: Vec<(f64, [f64; 2])> = (floor.spots.iter())
-                    .filter(|spot| (spot[2] - z).abs() < CLEARANCE)
-                    .map(|spot| [spot[0] - x, spot[1] - y])
+                    .filter(|spot| (spot.z() - z).abs() < CLEARANCE)
+                    .map(|spot| [spot.x() - x, spot.y() - y])
                     .map(|[dx, dy]| (dx.hypot(dy), [dx, dy]))
                     .filter(|&(far, _)| far > BESIDE + BESIDE)
                     .collect();
                 toward.sort_by(|a, b| a.0.total_cmp(&b.0));
                 toward
                     .into_iter()
-                    .map(|(far, [dx, dy])| [x + dx / far * BESIDE, y + dy / far * BESIDE, z])
+                    .map(|(far, [dx, dy])| {
+                        DVec3::new(x + dx / far * BESIDE, y + dy / far * BESIDE, z)
+                    })
                     .find(|spot| clear(spot))
             })
             .collect();
-        let places: Vec<Point> = spots
+        let places: Vec<DVec3> = spots
             .split_off(at)
             .into_iter()
             .chain(beside)

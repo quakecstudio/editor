@@ -11,7 +11,7 @@ use eframe::egui::{Pos2, Rect, Vec2};
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::uv::{Axis, FaceIndex, FaceRef, JustifyTo, UvChoice};
 use qs_map_edit::{BrushIndex, EntityIndex};
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 
 use super::{Frame, PickMode, UvEditor, edges, snapped};
 use crate::map_scene::{BrushShape, FaceShape, Scene};
@@ -24,10 +24,10 @@ fn floor(index: usize) -> FaceShape {
         index: FaceIndex::new(index),
         plane: (Vec3::new(0.0, 0.0, 1.0), 0.0),
         polygon: vec![
-            [0.0, 0.0, 0.0],
-            [64.0, 0.0, 0.0],
-            [64.0, -64.0, 0.0],
-            [0.0, -64.0, 0.0],
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(64.0, 0.0, 0.0),
+            DVec3::new(64.0, -64.0, 0.0),
+            DVec3::new(0.0, -64.0, 0.0),
         ],
         texture: "floor".to_owned(),
         texvecs: Some([[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0]]),

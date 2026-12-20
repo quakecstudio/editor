@@ -6,6 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
+use qs_units::DVec3;
 use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
@@ -48,10 +49,10 @@ fn face_ref(face: usize) -> Value {
 }
 
 /// The texels of `point` on `face`.
-fn texels(face: &Face, point: [f64; 3]) -> [f64; 2] {
+fn texels(face: &Face, point: DVec3) -> [f64; 2] {
     face.texvecs()
         .unwrap()
-        .map(|axis| point[0] * axis[0] + point[1] * axis[1] + point[2] * axis[2] + axis[3])
+        .map(|axis| point.x() * axis[0] + point.y() * axis[1] + point.z() * axis[2] + axis[3])
 }
 
 /// The size the keep WAD gives `texture`.
@@ -174,12 +175,12 @@ fn alignment_carries_across_the_corner() {
     let before = first_brush(&session);
     let polygons = before.face_polygons();
     let (top, west) = (polygons[1].clone().unwrap(), polygons[2].clone().unwrap());
-    let shared: Vec<[f64; 3]> = top
+    let shared: Vec<DVec3> = top
         .iter()
         .copied()
         .filter(|p| {
             west.iter()
-                .any(|q| (0..3).all(|i| (p[i] - q[i]).abs() < NEAR))
+                .any(|q| (0..3).all(|i| (p.get()[i] - q.get()[i]).abs() < NEAR))
         })
         .collect();
     assert_eq!(shared.len(), 2);

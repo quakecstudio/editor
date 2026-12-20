@@ -12,6 +12,7 @@
 //! stored as an octree in the `LIGHTGRID_OCTREE` or `LIGHTGRIDS` BSPX lump.
 
 use qs_map_bsp::DebugPortals;
+use qs_units::{DBounds, DVec3};
 
 use crate::extended::keys::{Dict, Value};
 use crate::extended::options::LightgridFormat;
@@ -282,7 +283,10 @@ impl Grid {
             for (c, size) in last.iter_mut().zip(leaf.size) {
                 *c = c.saturating_add(size).saturating_sub(1);
             }
-            portals.add_box(corner(leaf.mins), corner(last));
+            portals.add_box(DBounds::new(
+                DVec3::from_array(corner(leaf.mins)),
+                DVec3::from_array(corner(last)),
+            ));
         }
         let mut body = self.header(octree.root);
         body.extend_from_slice(&Self::count(octree.nodes.len()));

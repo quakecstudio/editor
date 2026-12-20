@@ -30,7 +30,7 @@
 use qc_builtins::math::anglemod;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 use qs_sim::angle_vectors;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use qc_edict::SoundEntity;
 use qs_sim::plain_text;
@@ -2362,7 +2362,7 @@ impl Client {
             // sums as `VectorAdd` when the scale is 1.
             let scale = ent.scale.decode();
             let corner = |bound: Vec3| ent.origin.scaled_add(scale, bound);
-            total = total.saturating_add(world.efrags(corner(mins), corner(maxs)));
+            total = total.saturating_add(world.efrags(Bounds::new(corner(mins), corner(maxs))));
         }
         let efrags = count_of(total);
         self.efrags = Some(efrags);

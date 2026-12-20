@@ -6,6 +6,7 @@
 //! ericw-tools does and the editor can draw each instance where it stands.
 
 use core::fmt;
+use qs_units::DVec3;
 
 use crate::cnum::{c_atof, c_atoi, c_strtod};
 use crate::document::{Entity, Item, MapError, MapFile, TexDef};
@@ -136,19 +137,19 @@ fn scan_floats(text: &[u8]) -> ([f32; 3], usize) {
 }
 
 /// A 3 by 3 matrix, by rows.
-type Matrix = [[f64; 3]; 3];
+type Matrix = [DVec3; 3];
 
 /// `m` times `v`.
-fn apply(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
-    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+fn apply(m: &Matrix, v: DVec3) -> DVec3 {
+    DVec3::from_array(m.map(|row| row.dot(v)))
 }
 
 /// How an instance moves its brushes: scale, then turn, then move (MAP-14.6).
 struct Placement {
-    scale: [f64; 3],
+    scale: DVec3,
     /// The roll about x, the pitch about y and the yaw about z, applied in that order.
     turns: [Matrix; 3],
-    origin: [f64; 3],
+    origin: DVec3,
 }
 
 impl Placement {
@@ -175,36 +176,32 @@ impl Placement {
         let (sp, cp) = pitch.sin_cos();
         let (sy, cy) = yaw.sin_cos();
         let (sr, cr) = roll.sin_cos();
-        let about_z = [[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]];
-        let about_y = [[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]];
-        let about_x = [[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]];
+        let about_z = [[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]].map(DVec3::from_array);
+        let about_y = [[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]].map(DVec3::from_array);
+        let about_x = [[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]].map(DVec3::from_array);
         Ok(Self {
-            scale: scale.map(f64::from),
+            scale: DVec3::from_array(scale.map(f64::from)),
             turns: [about_x, about_y, about_z],
-            origin: origin.map(f64::from),
+            origin: DVec3::from_array(origin.map(f64::from)),
         })
     }
 
     /// `v` turned: `Rz(yaw) Ry(pitch) Rx(roll) v`.
-    fn turned(&self, v: [f64; 3]) -> [f64; 3] {
+    fn turned(&self, v: DVec3) -> DVec3 {
         self.turns.iter().fold(v, |v, m| apply(m, v))
     }
 
     /// `point` placed.
-    fn point(&self, point: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = point;
-        let [sx, sy, sz] = self.scale;
-        let [tx, ty, tz] = self.turned([x * sx, y * sy, z * sz]);
-        let [ox, oy, oz] = self.origin;
-        [tx + ox, ty + oy, tz + oz]
+    fn point(&self, point: DVec3) -> DVec3 {
+        self.turned(point.mul_each(self.scale)) + self.origin
     }
 
     /// A texture axis and offset placed, so each point keeps its texel (MAP-14.6).
     fn axis(&self, [x, y, z, offset]: [f64; 4]) -> [f64; 4] {
-        let unscaled = [x / self.scale[0], y / self.scale[1], z / self.scale[2]];
-        let [ax, ay, az] = self.turned(unscaled);
-        let moved = ax * self.origin[0] + ay * self.origin[1] + az * self.origin[2];
-        [ax, ay, az, offset - moved]
+        let [sx, sy, sz] = self.scale.get();
+        let turned = self.turned(DVec3::new(x / sx, y / sy, z / sz));
+        let [ax, ay, az] = turned.get();
+        [ax, ay, az, offset - turned.dot(self.origin)]
     }
 }
 

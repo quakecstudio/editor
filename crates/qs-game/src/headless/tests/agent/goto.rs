@@ -9,6 +9,7 @@ use qs_bsp::BspFormat;
 use qs_map::geometry::plane;
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_map_gen::playable::{JUMP, QW_JUMP};
+use qs_units::{DBounds, DVec3};
 use serde_json::{Value, json};
 
 use super::{Host, HostSpec, settled_as};
@@ -365,7 +366,11 @@ pub(super) fn surface(texture: &str) -> Surface {
 }
 
 pub(super) fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
-    Brush::cuboid(min, max, &surface("rock")).unwrap()
+    Brush::cuboid(
+        DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+        &surface("rock"),
+    )
+    .unwrap()
 }
 
 pub(super) fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entity {
@@ -421,8 +426,10 @@ fn course() -> MapFile {
         brushes.push(floor(from, from + 16.0, -128.0 + 16.0 * f64::from(step)));
     }
     let water = Brush::cuboid(
-        [352.0, -wide, -128.0],
-        [736.0, wide, -8.0],
+        DBounds::new(
+            DVec3::new(352.0, -wide, -128.0),
+            DVec3::new(736.0, wide, -8.0),
+        ),
         &surface("*water"),
     )
     .unwrap();
@@ -524,8 +531,10 @@ fn pool(over: Vec<Entity>) -> MapFile {
         floor(256.0, east, 0.0),
     ];
     let slime = Brush::cuboid(
-        [0.0, -wide, bottom],
-        [256.0, wide, -96.0],
+        DBounds::new(
+            DVec3::new(0.0, -wide, bottom),
+            DVec3::new(256.0, wide, -96.0),
+        ),
         &surface("*slime"),
     )
     .unwrap();
@@ -642,7 +651,10 @@ fn banked(gap: f64, height: f64) -> MapFile {
         let step = cuboid([from, -wide, bottom], [from + 16.0, wide, bed + up]);
         file.entities[0].items.push(Item::Brush(step));
     }
-    let water = Brush::cuboid([-256.0, -wide, bed], [0.0, wide, -8.0], &surface("*water"));
+    let water = Brush::cuboid(
+        DBounds::new(DVec3::new(-256.0, -wide, bed), DVec3::new(0.0, wide, -8.0)),
+        &surface("*water"),
+    );
     file.push_entity(entity("func_group", &[], vec![water.unwrap()]));
     file
 }
@@ -736,9 +748,9 @@ fn ramped() -> MapFile {
     let top = f64::from(RAMP_END * RAMP_SLOPE);
     let block = cuboid([0.0, -64.0, 0.0], [f64::from(RAMP_END), 64.0, top]);
     let slant = plane([
-        [0.0, 0.0, 0.0],
-        [f64::from(RAMP_END), 0.0, top],
-        [0.0, 64.0, 0.0],
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(f64::from(RAMP_END), 0.0, top),
+        DVec3::new(0.0, 64.0, 0.0),
     ])
     .unwrap();
     let (one, other) = block.split(slant, &surface("rock")).unwrap();
@@ -746,7 +758,7 @@ fn ramped() -> MapFile {
     let ramp = [one, other]
         .into_iter()
         .flatten()
-        .find(|part| !part.vertices().iter().any(|v| v[0] < 1.0 && v[2] > 1.0))
+        .find(|part| !part.vertices().iter().any(|v| v.x() < 1.0 && v.z() > 1.0))
         .unwrap();
     let brushes = vec![
         cuboid(
@@ -963,10 +975,10 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
         .find(|entity| entity.classname() == Some(b"info_player_start".as_slice()))
         .and_then(origin)
         .unwrap();
-    let by = [-448.0 - start[0], -start[1], 24.0 - start[2]];
+    let by = DVec3::new(-448.0 - start[0], -start[1], 24.0 - start[2]);
     for entity in &mut map.entities {
         if let Some([x, y, z]) = origin(entity) {
-            let moved = format!("{} {} {}", x + by[0], y + by[1], z + by[2]);
+            let moved = format!("{} {} {}", x + by.x(), y + by.y(), z + by.z());
             entity.set(b"origin", moved.as_bytes()).unwrap();
         }
         for item in &mut entity.items {
@@ -980,14 +992,9 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
         .iter()
         .find(|entity| entity.classname() == Some(b"func_plat".as_slice()))
         .unwrap();
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for corner in plat.brushes().flat_map(Brush::vertices) {
-        for ((lo, hi), value) in lo.iter_mut().zip(&mut hi).zip(corner) {
-            *lo = lo.min(value);
-            *hi = hi.max(value);
-        }
-    }
-    (map, lo, hi)
+    let corners: Vec<DVec3> = plat.brushes().flat_map(Brush::vertices).collect();
+    let around = DBounds::around(&corners).unwrap();
+    (map, around.mins().get(), around.maxs().get())
 }
 
 // spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
@@ -2039,8 +2046,10 @@ fn a_floor_the_spawn_does_not_lead_to_is_walked_from_where_the_player_is() {
 #[test]
 fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
     let water = Brush::cuboid(
-        [16.0, -128.0, 0.0],
-        [512.0, 128.0, 200.0],
+        DBounds::new(
+            DVec3::new(16.0, -128.0, 0.0),
+            DVec3::new(512.0, 128.0, 200.0),
+        ),
         &surface("*water"),
     )
     .unwrap();

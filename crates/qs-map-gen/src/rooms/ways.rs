@@ -8,12 +8,13 @@
 
 use qs_map::BrushError;
 use qs_map::shapes::CurveSides;
+use qs_units::DVec3;
 
 use super::round::Round;
 use super::{Built, LESSER_LIGHT, LIGHT_DROP, LIGHT_LIFT, MAIN_LIGHT, Room, TOWER_STAND};
 use crate::RoomShape;
 use crate::layout::{DOOR_OPEN, DOOR_SEGMENTS, Side, Spiral, TOWER_SEGMENTS, TOWER_STEP, Turning};
-use crate::mass::{Coat, Mass, Point};
+use crate::mass::{Coat, Mass};
 use crate::theme::Paints;
 
 /// A corridor turning a corner: half the width of its arms, and how far its outer corner is
@@ -41,7 +42,7 @@ const ARCH_GRID: f64 = 1.0;
 impl Room<'_> {
     /// The point `along` toward the side the room is turned to and `over` a quarter turn
     /// anticlockwise from that, at height `z`.
-    fn turned_point(&self, along: f64, over: f64, z: f64) -> Point {
+    fn turned_point(&self, along: f64, over: f64, z: f64) -> DVec3 {
         let [fx, fy] = self.plan.turned.facing();
         self.at([fx * along - fy * over, fy * along + fx * over], z)
     }
@@ -82,7 +83,7 @@ impl Room<'_> {
 
     /// Where a box stands at the top of a stair tower's stairs, inside its upper doorway, as
     /// far in as its standing place is inside its lower one; `None` for any other room.
-    pub(crate) fn landing(&self) -> Option<Point> {
+    pub(crate) fn landing(&self) -> Option<DVec3> {
         let tower = match self.plan.shape {
             RoomShape::Tower => self.plan.tower(),
             RoomShape::Hall

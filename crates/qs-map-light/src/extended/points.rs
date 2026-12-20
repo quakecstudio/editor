@@ -14,14 +14,14 @@ use std::cmp::Ordering;
 use super::math::count_of;
 use crate::extended::keys::{CHANNEL_DEFAULT, DEFAULT_LUXEL, Dirt};
 use crate::extended::math::{
-    Aabb, POINT_EQUAL_EPSILON, Plane, closest_on_boundary, edge_plane, fraction_of_line,
-    inside_distance, interpolated_normal, is_inside, normalize,
+    POINT_EQUAL_EPSILON, Plane, closest_on_boundary, edge_plane, fraction_of_line, inside_distance,
+    interpolated_normal, is_inside, normalize,
 };
 use crate::extended::phong::Smoothing;
 use crate::extended::scene::{Map, Skin};
 use crate::extended::vis::leaf_at;
 use crate::face::{FaceId, float_of};
-use crate::{AXES, Axis, Sampling, Vec3, to_f32};
+use crate::{AXES, Axis, Bounds, Sampling, Vec3, to_f32};
 
 /// `sampleOffPlaneDist`: how far in front of its face a sample lies (LIGHT-12.3).
 const OFF_PLANE: f32 = 1.0;
@@ -150,7 +150,7 @@ pub(crate) struct Extents {
     /// The middle and radius of the sphere around the face.
     pub(crate) origin: Vec3,
     pub(crate) radius: f32,
-    pub(crate) bounds: Aabb,
+    pub(crate) bounds: Bounds,
 }
 
 /// The most luxels a lightmap has on an axis (LIGHT-12.8): sixteen times what id's engine
@@ -172,7 +172,7 @@ impl Extents {
         let to_texture = [s, t, [n.x(), n.y(), n.z(), -plane.dist]];
         let to_world = inverse(to_texture)?;
         let first = points.first().copied()?;
-        let mut bounds = Aabb::at(first);
+        let mut bounds = Bounds::at(first);
         let mut low = [f64::INFINITY; 2];
         let mut high = [f64::NEG_INFINITY; 2];
         for &point in points {
@@ -202,7 +202,7 @@ impl Extents {
         }) {
             return None;
         }
-        let half = (bounds.maxs - bounds.mins) * HALF;
+        let half = (bounds.maxs() - bounds.mins()) * HALF;
         Some(Self {
             space: Space::Texture {
                 mins: floor.map(whole),
@@ -211,7 +211,7 @@ impl Extents {
             extents: [whole(ceil[0] - floor[0]), whole(ceil[1] - floor[1])],
             to_texture,
             to_world,
-            origin: (bounds.mins + half),
+            origin: (bounds.mins() + half),
             radius: half.length(),
             bounds,
         })

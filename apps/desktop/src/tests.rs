@@ -9,7 +9,7 @@
 )]
 
 use qs_map_edit::testing::level_bsp;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DVec3, Vec3};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -4268,7 +4268,7 @@ fn the_move_and_measure_tools_show_the_edit_they_make() {
     let Some(Readout::Move { by, .. }) = shown(&harness) else {
         panic!("a move readout: {:?}", shown(&harness));
     };
-    assert_eq!(by, [128.0, 64.0, 0.0]);
+    assert_eq!(by, DVec3::new(128.0, 64.0, 0.0));
     let after = map_text(&harness);
     assert!(!after.contains("( -272 -256 1 )"), "{after}");
     assert!(
@@ -4292,7 +4292,7 @@ fn the_move_and_measure_tools_show_the_edit_they_make() {
         panic!("a measure readout: {:?}", shown(&harness));
     };
     assert_eq!(
-        [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
+        [to.x() - from.x(), to.y() - from.y(), to.z() - from.z()],
         [128.0, 96.0, 0.0]
     );
     assert_eq!(measured.text(), "Distance 160.00 (128 96 0)");

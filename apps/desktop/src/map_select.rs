@@ -218,15 +218,8 @@ impl Scene {
 
 impl BrushShape {
     /// Its corners as drawn.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a brush corner of a map is well inside f32's range"
-    )]
     fn corners(&self) -> Vec<Vec3> {
-        self.vertices
-            .iter()
-            .map(|corner| Vec3::from(corner.map(|c| c as f32)))
-            .collect()
+        self.vertices.iter().map(|corner| corner.to_f32()).collect()
     }
 }
 

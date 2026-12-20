@@ -6,6 +6,7 @@
 //! than the player's eye and higher than their feet, and from its north wall a pillar casts a
 //! shadow no line along the room's middle would.
 
+use qs_units::{DBounds, DVec3};
 use std::collections::BTreeSet;
 
 use qc_progs::Game as GameKind;
@@ -131,8 +132,10 @@ const CURB: f64 = -320.0;
 /// A box of liquid named `texture`, 64 across and 16 high on the floor, centred at `x`, `y`.
 fn pool(texture: &str, x: f64, y: f64) -> Brush {
     Brush::cuboid(
-        [x - 32.0, y - 32.0, 0.0],
-        [x + 32.0, y + 32.0, 16.0],
+        DBounds::new(
+            DVec3::new(x - 32.0, y - 32.0, 0.0),
+            DVec3::new(x + 32.0, y + 32.0, 16.0),
+        ),
         &surface(texture),
     )
     .unwrap()

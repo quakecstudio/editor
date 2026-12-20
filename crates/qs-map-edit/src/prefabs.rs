@@ -5,6 +5,7 @@
 //! the open map at a point, with its textures fixed to it, and `map.save_prefab` writes the
 //! selected brushes and entities as one, around the middle of their floor.
 
+use qs_units::{DBounds, DVec3};
 use std::path::{Path, PathBuf};
 
 use qs_commands::{Command, NoParams, Outcome, Precondition};
@@ -56,7 +57,7 @@ pub struct PlacePrefabParams {
     /// The prefab's file, or its path in the project.
     pub path: PathBuf,
     /// Where its origin goes, snapped to the grid.
-    pub origin: [f64; 3],
+    pub origin: DVec3,
     /// The grid, in map units; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -108,7 +109,7 @@ fn prefab_file(root: &Path, name: &str) -> Result<PathBuf, MapEditError> {
 
 /// `entity` moved by `by`: its brushes, their textures kept on them, and its origin when it
 /// has one.
-fn moved(entity: &Entity, by: [f64; 3]) -> Result<Entity, MapEditError> {
+fn moved(entity: &Entity, by: DVec3) -> Result<Entity, MapEditError> {
     let mut out = entity.clone();
     for item in &mut out.items {
         if let Item::Brush(brush) = item {
@@ -118,8 +119,8 @@ fn moved(entity: &Entity, by: [f64; 3]) -> Result<Entity, MapEditError> {
         }
     }
     if entity.value(b"origin").is_some() {
-        let [x, y, z] = entity.origin();
-        let origin = origin_text([x + by[0], y + by[1], z + by[2]]);
+        let [x, y, z] = entity.origin().get();
+        let origin = origin_text(DVec3::new(x + by.x(), y + by.y(), z + by.z()));
         out.set(b"origin", origin.as_bytes())
             .map_err(|error| MapEditError::Brush {
                 error: qs_map::BrushError::Map(error),
@@ -130,34 +131,15 @@ fn moved(entity: &Entity, by: [f64; 3]) -> Result<Entity, MapEditError> {
 
 /// The least and greatest of every corner of `brushes` and every point entity's origin of
 /// `entities`, for one that has the key.
-fn bounds<'a>(
-    brushes: impl Iterator<Item = &'a Brush>,
-    entities: &[&Entity],
-) -> Option<[[f64; 3]; 2]> {
-    let mut points: Vec<[f64; 3]> = brushes.flat_map(Brush::vertices).collect();
+fn bounds<'a>(brushes: impl Iterator<Item = &'a Brush>, entities: &[&Entity]) -> Option<DBounds> {
+    let mut points: Vec<DVec3> = brushes.flat_map(Brush::vertices).collect();
     for entity in entities {
         points.extend(entity.brushes().flat_map(Brush::vertices));
         if !entity.has_brushes() && entity.value(b"origin").is_some() {
             points.push(entity.origin());
         }
     }
-    let mut found: Option<[[f64; 3]; 2]> = None;
-    for point in points {
-        let [lo, hi] = found.unwrap_or([point, point]);
-        found = Some([
-            [
-                lo[0].min(point[0]),
-                lo[1].min(point[1]),
-                lo[2].min(point[2]),
-            ],
-            [
-                hi[0].max(point[0]),
-                hi[1].max(point[1]),
-                hi[2].max(point[2]),
-            ],
-        ]);
-    }
-    found
+    DBounds::around(&points)
 }
 
 /// Where a prefab or a copy is moved to as it is made.
@@ -172,15 +154,16 @@ enum Anchor {
 }
 
 /// No move at all: where a copy, or a paste at its original place, goes by.
-const UNMOVED: [f64; 3] = [0.0, 0.0, 0.0];
+const UNMOVED: DVec3 = DVec3::new(0.0, 0.0, 0.0);
 
-/// The middle of the floor of the box `[lo, hi]`, across on `grid`.
-fn floor_middle([lo, hi]: [[f64; 3]; 2], grid: Option<f64>) -> [f64; 3] {
-    [
-        snap((lo[0] + hi[0]) / 2.0, grid),
-        snap((lo[1] + hi[1]) / 2.0, grid),
-        lo[2],
-    ]
+/// The middle of the floor of `around`, across on `grid`.
+fn floor_middle(around: DBounds, grid: Option<f64>) -> DVec3 {
+    let middle = around.centre();
+    DVec3::new(
+        snap(middle.x(), grid),
+        snap(middle.y(), grid),
+        around.mins().z(),
+    )
 }
 
 impl MapDocument {
@@ -189,7 +172,7 @@ impl MapDocument {
     fn place_prefab(
         &mut self,
         prefab: &MapFile,
-        origin: [f64; 3],
+        origin: DVec3,
     ) -> Result<EntityIndex, MapEditError> {
         let mut first = EntityIndex::new(0);
         for (place, entity) in prefab.entities.iter().enumerate() {
@@ -451,7 +434,7 @@ pub struct PasteParams {
     /// Where the middle of its floor goes, snapped across to the grid; where the text has it
     /// when absent, as TrenchBroom's Paste at Original Position.
     #[serde(default)]
-    pub at: Option<[f64; 3]>,
+    pub at: Option<DVec3>,
     /// The grid, in map units; 16 when not given, 0 for none.
     #[serde(default)]
     pub grid: Option<f64>,
@@ -511,8 +494,7 @@ impl<C: HasMap + 'static> Command<C> for Paste {
         let by = match params.at {
             Some(at) => {
                 let from = floor_middle(found, Some(0.0));
-                let to = [snap(at[0], params.grid), snap(at[1], params.grid), at[2]];
-                [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
+                DVec3::new(snap(at.x(), params.grid), snap(at.y(), params.grid), at.z()) - from
             }
             None => UNMOVED,
         };

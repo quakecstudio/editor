@@ -219,7 +219,8 @@ impl Walls {
                 |n: usize| polygons.len() != tools.len() || !tools.get(n).copied().unwrap_or(false);
             for (n, polygon) in polygons.iter().enumerate() {
                 if drawn(n) {
-                    walls.add_polygon(polygon);
+                    let points: Vec<[f64; 3]> = polygon.iter().map(|p| p.get()).collect();
+                    walls.add_polygon(&points);
                 }
             }
         }

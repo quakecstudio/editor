@@ -13,8 +13,9 @@ use core::fmt;
 
 use super::Mesh;
 use super::obj::Up;
-use super::rig::{Affine, Boned, RigError, Vec3, blend, scaled, turn};
+use super::rig::{Affine, Boned, RigError, blend, scaled, turn};
 use crate::md5::{Md5Anim, Md5Mesh, md5_quat_w};
+use qs_units::DVec3;
 
 /// The name of the one pose of a mesh with no animation.
 pub const MD5_FRAME: &str = "base";
@@ -27,7 +28,7 @@ const COMPONENTS: usize = 6;
 /// readers keep a count as the file gives it, and a model has far fewer of each.
 pub const MD5_MAX_COUNT: u64 = 65_536;
 /// A scale of one on each axis: an MD5 pose has none.
-const NO_SCALE: Vec3 = [1.0, 1.0, 1.0];
+const NO_SCALE: DVec3 = DVec3::splat(1.0);
 
 /// Why an MD5 model is no mesh of poses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +74,7 @@ fn pose(position: [f32; 3], [x, y, z, w]: [f32; 4]) -> Affine {
     scaled(
         turn([f64::from(x), f64::from(y), f64::from(z), f64::from(w)]),
         NO_SCALE,
-        position.map(f64::from),
+        DVec3::from_array(position.map(f64::from)),
     )
 }
 
@@ -138,16 +139,14 @@ impl Md5Mesh {
                 let weights: Vec<_> = (0..vert.weight_count.min(surface.num_weights))
                     .filter_map(|at| surface.weight(vert.first_weight.checked_add(at)?))
                     .collect();
-                let mut at = [0.0, 0.0, 0.0];
+                let mut at = DVec3::ZERO;
                 for weight in &weights {
                     let joint = usize::try_from(weight.joint)
                         .ok()
                         .and_then(|joint| placed.get(joint));
                     if let Some(joint) = joint {
-                        let there = joint.apply(weight.position.map(f64::from));
-                        for (sum, part) in at.iter_mut().zip(there) {
-                            *sum += part * f64::from(weight.bias);
-                        }
+                        let there = joint.apply(DVec3::from_array(weight.position.map(f64::from)));
+                        at += there * f64::from(weight.bias);
                     }
                 }
                 positions.push(at);

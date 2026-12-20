@@ -14,7 +14,7 @@ use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::super::Game;
@@ -481,7 +481,7 @@ impl Game {
                     "classname": String::from_utf8_lossy(&foe.classname),
                     "health": foe.health,
                     "middle": middle,
-                    "distance": box_distance(me.origin, foe.absmin, foe.absmax),
+                    "distance": box_distance(me.origin, Bounds::new(foe.absmin, foe.absmax)),
                     "shot": shot,
                     "aim": aim,
                 }));

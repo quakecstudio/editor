@@ -278,10 +278,7 @@ impl FaceShape {
         let mut corners = Vec::with_capacity(self.polygon.len());
         for &point in &self.polygon {
             let [s, t] = self.texels(point)?;
-            corners.push((
-                Vec3::from(point.map(to_f32)),
-                [to_f32(s / size[0]), to_f32(t / size[1])],
-            ));
+            corners.push((point.to_f32(), [to_f32(s / size[0]), to_f32(t / size[1])]));
         }
         // The renderer draws a face wound clockwise seen from its front, as Quake winds them
         // (REND-1.10): seen from where the face's normal points, its corners turn against it.
@@ -578,7 +575,7 @@ fn placements(bsp: &Bsp<'_>) -> Vec<Placement> {
         }
         placements.push(Placement {
             model,
-            origin: Vec3::from(entity.origin().map(to_f32)),
+            origin: entity.origin().to_f32(),
             ..Placement::WORLD
         });
     }

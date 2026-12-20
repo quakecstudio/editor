@@ -19,7 +19,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Ground, Moves, Skill, Trap};
 use qs_map_gen::{Classes, Level, LockKind, Request, Roster, Size};
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::water_escape::{DEPTH, POOL, pool};
 
@@ -37,7 +37,7 @@ fn checked(map: &[u8], start: [f32; 3]) -> Result<(), Trap> {
     let bsp = compiled(map);
     Ground::new(&bsp, Moves::Generator, Skill::Normal)
         .unwrap()
-        .check(Vec3::from(start), Vec3::from(EXIT))
+        .check(Vec3::from_array(start), Vec3::from(EXIT))
 }
 
 /// A player in the middle of the pool, on its bottom.
@@ -89,9 +89,13 @@ fn lava(railed: bool) -> Vec<u8> {
             ([0.0, -py - 8.0, 0.0], [px, -py, 32.0]),
         ];
         for (min, max) in rails {
-            file.entities[0]
-                .items
-                .push(Item::Brush(Brush::cuboid(min, max, &rock).unwrap()));
+            file.entities[0].items.push(Item::Brush(
+                Brush::cuboid(
+                    DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+                    &rock,
+                )
+                .unwrap(),
+            ));
         }
     }
     file.to_bytes()
@@ -135,14 +139,14 @@ const SKILLS: [Skill; 3] = [Skill::Easy, Skill::Normal, Skill::Hard];
 /// Whether `level`, and `level` without its entities of `classname`, are trapped: the same on
 /// Easy, Normal and Hard.
 fn with_and_without(level: &Level, classname: &[u8]) -> (Result<(), Trap>, Result<(), Trap>) {
-    let start = level.rooms[0].stand.map(|at| at as f32);
-    let exit = level.rooms[level.exit].stand.map(|at| at as f32);
+    let start = level.rooms[0].stand.to_f32();
+    let exit = level.rooms[level.exit].stand.to_f32();
     let check = |map: &MapFile| {
         let bsp = compiled(&map.to_bytes());
         let [easy, normal, hard] = SKILLS.map(|skill| {
             Ground::new(&bsp, Moves::Generator, skill)
                 .unwrap()
-                .check(Vec3::from(start), Vec3::from(exit))
+                .check(start, exit)
         });
         assert_eq!((&easy, &hard), (&normal, &normal), "skills differ");
         normal

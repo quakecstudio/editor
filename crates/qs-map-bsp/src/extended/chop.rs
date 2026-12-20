@@ -39,10 +39,18 @@ impl BspBrush {
     fn is_disjoint(&self, other: &Self) -> bool {
         let apart = self
             .bounds
-            .mins
+            .mins()
+            .get()
             .iter()
-            .zip(self.bounds.maxs)
-            .zip(other.bounds.mins.iter().zip(other.bounds.maxs))
+            .zip(self.bounds.maxs().get())
+            .zip(
+                other
+                    .bounds
+                    .mins()
+                    .get()
+                    .iter()
+                    .zip(other.bounds.maxs().get()),
+            )
             .any(|((lo, hi), (olo, ohi))| hi <= *olo || *lo >= ohi);
         apart
             || self.sides.iter().any(|a| {

@@ -7,6 +7,7 @@
 )]
 
 use crate::{MapFile, RoomKind};
+use qs_units::DVec3;
 use std::fmt::Write as _;
 
 /// A brush filling the box `min` to `max`, its faces as qbsp reads them.
@@ -118,9 +119,9 @@ fn layers_and_groups_are_rooms() {
     let castle = rooms.list()[0].bounds.unwrap();
     let armory = rooms.list()[1].bounds.unwrap();
     assert_eq!(castle, armory, "the castle's only brushes are the armory's");
-    assert!((armory[1][0] - 128.0).abs() < 1e-9, "{armory:?}");
-    assert!(!rooms.list()[1].holds([600.0, 64.0, 32.0]));
-    assert!(rooms.list()[2].holds([600.0, 64.0, 32.0]));
+    assert!((armory.maxs().x() - 128.0).abs() < 1e-9, "{armory:?}");
+    assert!(!rooms.list()[1].holds(DVec3::new(600.0, 64.0, 32.0)));
+    assert!(rooms.list()[2].holds(DVec3::new(600.0, 64.0, 32.0)));
 }
 
 // spec MAP-9.2: an entity is in the room its _tb_layer names, else its _tb_group; a value

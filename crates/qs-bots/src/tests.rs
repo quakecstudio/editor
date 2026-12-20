@@ -17,7 +17,7 @@ use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -56,7 +56,11 @@ fn rock() -> Surface {
 }
 
 fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
-    Brush::cuboid(min, max, &rock()).unwrap()
+    Brush::cuboid(
+        DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+        &rock(),
+    )
+    .unwrap()
 }
 
 fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush>) -> Entity {

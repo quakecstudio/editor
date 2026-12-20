@@ -9,12 +9,13 @@
 //! The portal file vis reads, ericw-tools' `WritePortalFile` (QBSP-15.52): the vis portals of
 //! the pruned tree, numbered by leaf as `PRT1`, or by cluster as `PRT2` when the map has detail.
 
+use qs_units::DBounds;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::portals::{HeadPortals, PortalType, Portalizer};
 use super::tree::{NodeId, Separator, Tree};
-use super::vec::{NORMAL_EPSILON, dot};
+use super::vec::NORMAL_EPSILON;
 use super::winding::Winding;
 
 /// `ANGLEEPSILON`: a portal's polygon facing away from its plane by more than this is read
@@ -52,9 +53,9 @@ pub struct DebugPortals {
 }
 
 impl DebugPortals {
-    /// The six faces of the box from `mins` to `maxs` added (`aabb_windings`).
-    pub fn add_box(&mut self, mins: [f64; 3], maxs: [f64; 3]) {
-        self.windings.extend(Winding::box_faces(mins, maxs));
+    /// The six faces of `bounds` added (`aabb_windings`).
+    pub fn add_box(&mut self, bounds: DBounds) {
+        self.windings.extend(Winding::box_faces(bounds));
     }
 
     /// The file's text.
@@ -64,7 +65,7 @@ impl DebugPortals {
         for winding in &self.windings {
             _ = write!(out, "{} 0 0 ", winding.len());
             for point in winding.points() {
-                let [x, y, z] = point.map(fmt_number);
+                let [x, y, z] = point.get().map(fmt_number);
                 _ = write!(out, "({x} {y} {z}) ");
             }
             out.push('\n');
@@ -215,7 +216,7 @@ impl Tree {
                 let reversed = p
                     .winding
                     .plane()
-                    .is_some_and(|w| dot(p.plane.plane().normal, w.normal) < 1.0 - ANGLE_EPSILON);
+                    .is_some_and(|w| p.plane.plane().normal.dot(w.normal) < 1.0 - ANGLE_EPSILON);
                 let (a, b) = if reversed {
                     (back, front)
                 } else {
@@ -223,7 +224,7 @@ impl Tree {
                 };
                 let mut line = format!("{} {a} {b} ", p.winding.len());
                 for point in p.winding.points() {
-                    let [x, y, z] = point.map(fmt_number);
+                    let [x, y, z] = point.get().map(fmt_number);
                     _ = write!(line, "({x} {y} {z}) ");
                 }
                 out.push(line);

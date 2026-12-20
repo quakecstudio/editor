@@ -1338,14 +1338,14 @@ fn lights_are_set_up_in_order() {
             .all(|(x, y)| (x - y).abs() < 0.001)
     };
     assert!(
-        near(sees.mins, Vec3::new(-64.0, -64.0, -32.0)),
+        near(sees.mins(), Vec3::new(-64.0, -64.0, -32.0)),
         "{:?}",
-        sees.mins
+        sees.mins()
     );
     assert!(
-        near(sees.maxs, Vec3::new(320.0, 320.0, 160.0)),
+        near(sees.maxs(), Vec3::new(320.0, 320.0, 160.0)),
         "{:?}",
-        sees.maxs
+        sees.maxs()
     );
     assert!(made.lights.lamps.iter().all(|lamp| lamp.bounds.is_some()));
 }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use qs_commands::Session;
 use qs_map::MapFile;
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 use serde_json::json;
 
 use super::{
@@ -220,7 +220,7 @@ fn a_missing_start_is_placed() {
     assert_eq!(
         fix,
         QuickFix::AddPlayerStart {
-            origin: [0.0, 0.0, 32.0]
+            origin: DVec3::new(0.0, 0.0, 32.0)
         }
     );
     let mut solid = session("solid", &map(&cuboid([-64, -64, -64], [64, 64, 64]), ""));
@@ -564,7 +564,7 @@ fn pairs_after_brushes_and_empty_brushes() {
 #[test]
 fn placing_an_entity_in_solid_says_so() {
     let mut session = search_session(&map(&room(), START));
-    let mut place = |classname: &str, origin: [f64; 3]| -> crate::Placed {
+    let mut place = |classname: &str, origin: DVec3| -> crate::Placed {
         let answer = session
             .execute(
                 crate::MAP_PLACE,
@@ -573,10 +573,10 @@ fn placing_an_entity_in_solid_says_so() {
             .unwrap();
         serde_json::from_value(answer).unwrap()
     };
-    let stuck = place("monster_ogre", [0.0, 64.0, 0.0]);
+    let stuck = place("monster_ogre", DVec3::new(0.0, 64.0, 0.0));
     assert_eq!(stuck.entity, Some(EntityIndex::new(2)));
     let in_solid = stuck.in_solid.unwrap();
-    assert_eq!(in_solid.free, Some([0.0, 64.0, 24.0]));
+    assert_eq!(in_solid.free, Some(DVec3::new(0.0, 64.0, 24.0)));
     assert!(
         in_solid
             .message
@@ -584,10 +584,10 @@ fn placing_an_entity_in_solid_says_so() {
         "{}",
         in_solid.message
     );
-    let clear = place("monster_ogre", [0.0, 64.0, 48.0]);
+    let clear = place("monster_ogre", DVec3::new(0.0, 64.0, 48.0));
     assert_eq!(clear.in_solid, None);
     // A class with no box is not checked.
-    assert_eq!(place("light", [0.0, 0.0, -8.0]).in_solid, None);
+    assert_eq!(place("light", DVec3::new(0.0, 0.0, -8.0)).in_solid, None);
     // The answer of an entity placed clear is the entity alone.
     let answer = session
         .execute(

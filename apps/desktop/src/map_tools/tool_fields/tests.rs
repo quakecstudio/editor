@@ -12,7 +12,7 @@ use crate::theme::{Mode, Theme};
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::uv::{FaceIndex, FaceRef};
 use qs_map_edit::{BrushIndex, EntityIndex, Lock};
-use qs_units::Axis;
+use qs_units::{Axis, DVec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use crate::map_scene::Scene;
@@ -76,7 +76,7 @@ fn the_panel_asks_for_brush_tools() {
         vec![BrushAction::Scale(
             WORLD,
             vec![first],
-            [1.0; 3],
+            DVec3::splat(1.0),
             Lock::Locked
         )]
     );
@@ -97,7 +97,7 @@ fn the_panel_asks_for_brush_tools() {
         vec![BrushAction::Sweep(
             WORLD,
             first,
-            vec![[0.0; 3], [0.0; 3]],
+            vec![DVec3::splat(0.0), DVec3::splat(0.0)],
             Lock::Locked
         )]
     );
@@ -149,7 +149,7 @@ fn a_picked_face_extrudes_and_splits() {
 // chamfers the edge between them
 #[test]
 fn two_picked_corners_split_and_chamfer() {
-    let edge = [[0.0, 0.0, 64.0], [64.0, 0.0, 64.0]];
+    let edge = [DVec3::new(0.0, 0.0, 64.0), DVec3::new(64.0, 0.0, 64.0)];
     let tools = || BrushTools {
         tool: MapTool::Vertex,
         corners: edge.to_vec(),

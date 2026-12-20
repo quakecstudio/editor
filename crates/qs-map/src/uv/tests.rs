@@ -4,13 +4,13 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::unreachable,
-    clippy::float_cmp,
     clippy::float_cmp_const,
     reason = "test code: a failed unwrap or index is a failed test; the normals, shifts and \
               rotations compared are exact"
 )]
 
 use proptest::prelude::*;
+use qs_units::{DBounds, DVec3};
 
 use super::{Justify, TexAxis, TextureSize, UvEdit};
 use crate::geometry::paraxial_axes;
@@ -39,21 +39,25 @@ fn cuboid(texdef: TexDef) -> Brush {
         texture: b"rock".to_vec(),
         texdef,
     };
-    Brush::cuboid([-16.0, 8.0, 0.0], [48.0, 40.0, 24.0], &surface).unwrap()
+    Brush::cuboid(
+        DBounds::new(DVec3::new(-16.0, 8.0, 0.0), DVec3::new(48.0, 40.0, 24.0)),
+        &surface,
+    )
+    .unwrap()
 }
 
 /// The texels of `point` on `face` with its definition `texdef`.
-fn texels(face: &Face, texdef: TexDef, point: [f64; 3]) -> [f64; 2] {
+fn texels(face: &Face, texdef: TexDef, point: DVec3) -> [f64; 2] {
     let mut face = face.clone();
     let points = *face.points();
     face.set(points, b"rock", texdef).unwrap();
     face.texvecs()
         .unwrap()
-        .map(|axis| point[0] * axis[0] + point[1] * axis[1] + point[2] * axis[2] + axis[3])
+        .map(|axis| point.x() * axis[0] + point.y() * axis[1] + point.z() * axis[2] + axis[3])
 }
 
 /// The least and greatest texel of `polygon` along each axis.
-fn extent(face: &Face, texdef: TexDef, polygon: &[[f64; 3]]) -> [[f64; 2]; 2] {
+fn extent(face: &Face, texdef: TexDef, polygon: &[DVec3]) -> [[f64; 2]; 2] {
     let mut out = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
     for &point in polygon {
         for (range, at) in out.iter_mut().zip(texels(face, texdef, point)) {
@@ -64,7 +68,7 @@ fn extent(face: &Face, texdef: TexDef, polygon: &[[f64; 3]]) -> [[f64; 2]; 2] {
 }
 
 /// Each face of `brush` with its polygon.
-fn faces(brush: &Brush) -> Vec<(&Face, Vec<[f64; 3]>)> {
+fn faces(brush: &Brush) -> Vec<(&Face, Vec<DVec3>)> {
     brush
         .faces
         .iter()
@@ -90,7 +94,8 @@ fn every_face_has_its_polygon() {
         let polygon = polygon.as_ref().unwrap();
         assert_eq!(polygon.len(), 4);
         for p in polygon {
-            let side = p[0] * plane.normal[0] + p[1] * plane.normal[1] + p[2] * plane.normal[2];
+            let side =
+                p.x() * plane.normal.x() + p.y() * plane.normal.y() + p.z() * plane.normal.z();
             assert!((side - plane.dist).abs() < NEAR);
         }
     }
@@ -182,7 +187,11 @@ fn fit_keeps_what_it_cannot_fit() {
 #[test]
 fn snap_takes_the_first_nearest_corner() {
     let floor = Face::new(
-        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+        [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(0.0, -1.0, 0.0),
+        ],
         b"rock",
         TexDef::Standard {
             shift: [0.0; 2],
@@ -191,13 +200,17 @@ fn snap_takes_the_first_nearest_corner() {
         },
     )
     .unwrap();
-    assert_eq!(floor.plane().unwrap().normal, [0.0, 0.0, 1.0]);
+    assert_eq!(floor.plane().unwrap().normal, DVec3::new(0.0, 0.0, 1.0));
     let size = TextureSize::new(64, 16);
-    let shift = |polygon: &[[f64; 3]]| match floor.uv_edited(polygon, UvEdit::Snap, size) {
+    let shift = |polygon: &[DVec3]| match floor.uv_edited(polygon, UvEdit::Snap, size) {
         Some(TexDef::Standard { shift, .. }) => shift,
         other => unreachable!("{other:?}"),
     };
-    let first = [[131.0, -5.0, 0.0], [189.0, -5.0, 0.0], [189.0, -1.0, 0.0]];
+    let first = [
+        DVec3::new(131.0, -5.0, 0.0),
+        DVec3::new(189.0, -5.0, 0.0),
+        DVec3::new(189.0, -1.0, 0.0),
+    ];
     assert_eq!(shift(&first), [61.0, 15.0]);
     let [a, b, c] = first;
     assert_eq!(shift(&[b, a, c]), [3.0, 15.0]);
@@ -257,13 +270,7 @@ fn flip_mirrors_about_the_centre() {
         for (face, polygon) in faces(&brush) {
             let texdef = *face.texdef();
             let [s, t] = extent(face, texdef, &polygon);
-            let centre = polygon.iter().fold([0.0; 3], |sum, p| {
-                [
-                    sum[0] + p[0] / 4.0,
-                    sum[1] + p[1] / 4.0,
-                    sum[2] + p[2] / 4.0,
-                ]
-            });
+            let centre = polygon.iter().fold(DVec3::ZERO, |sum, &p| sum + p / 4.0);
             for axis in [TexAxis::S, TexAxis::T] {
                 let flipped = face
                     .uv_edited(&polygon, UvEdit::Flip(axis), TextureSize::new(1, 1))
@@ -323,8 +330,8 @@ fn reset_clears_the_alignment() {
         assert_eq!(
             face.uv_edited(&polygon, UvEdit::Reset, size),
             Some(TexDef::Valve {
-                s: [s[0], s[1], s[2], 0.0],
-                t: [t[0], t[1], t[2], 0.0],
+                s: [s.x(), s.y(), s.z(), 0.0],
+                t: [t.x(), t.y(), t.z(), 0.0],
                 rotate: 0.0,
                 scale: [1.0; 2],
             })
@@ -367,11 +374,11 @@ fn snap_puts_a_corner_on_an_edge() {
 }
 
 /// The two points the faces `a` and `b` of `brush` share, if they meet at an edge.
-fn shared_edge(brush: &Brush, a: usize, b: usize) -> Option<[[f64; 3]; 2]> {
+fn shared_edge(brush: &Brush, a: usize, b: usize) -> Option<[DVec3; 2]> {
     let polygons = brush.face_polygons();
     let (pa, pb) = (polygons[a].as_ref()?, polygons[b].as_ref()?);
-    let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < NEAR);
-    let shared: Vec<[f64; 3]> = pa
+    let near = |p: DVec3, q: DVec3| (0..3).all(|i| (p.get()[i] - q.get()[i]).abs() < NEAR);
+    let shared: Vec<DVec3> = pa
         .iter()
         .copied()
         .filter(|&p| pb.iter().any(|&q| near(p, q)))
@@ -380,9 +387,9 @@ fn shared_edge(brush: &Brush, a: usize, b: usize) -> Option<[[f64; 3]; 2]> {
 }
 
 /// Asserts that every point of the edge has the same texels on both faces.
-fn no_seam(from: &Face, to: &Face, texdef: TexDef, [a, b]: [[f64; 3]; 2]) {
+fn no_seam(from: &Face, to: &Face, texdef: TexDef, [a, b]: [DVec3; 2]) {
     for k in [0.0, 0.25, 0.5, 1.0] {
-        let p = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
+        let p = DVec3::from_array([0, 1, 2].map(|i| a.get()[i] + (b.get()[i] - a.get()[i]) * k));
         let want = texels(from, *from.texdef(), p);
         let got = texels(to, texdef, p);
         assert!(
@@ -393,26 +400,17 @@ fn no_seam(from: &Face, to: &Face, texdef: TexDef, [a, b]: [[f64; 3]; 2]) {
 }
 
 /// A Valve 220 definition whose axes lie in the plane facing `normal`.
-fn in_plane(n: [f64; 3]) -> TexDef {
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let up = if n[2].abs() < 0.9 {
-        [0.0, 0.0, 1.0]
+fn in_plane(n: DVec3) -> TexDef {
+    let up = if n.z().abs() < 0.9 {
+        DVec3::new(0.0, 0.0, 1.0)
     } else {
-        [1.0, 0.0, 0.0]
+        DVec3::new(1.0, 0.0, 0.0)
     };
-    let u = cross(up, n);
-    let length = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
-    let u = u.map(|c| c / length);
-    let v = cross(n, u);
+    let u = up.cross(n).normalize().0;
+    let v = n.cross(u);
     TexDef::Valve {
-        s: [u[0], u[1], u[2], 0.0],
-        t: [v[0], v[1], v[2], 0.0],
+        s: [u.x(), u.y(), u.z(), 0.0],
+        t: [v.x(), v.y(), v.z(), 0.0],
         rotate: 0.0,
         scale: [1.0, 1.0],
     }
@@ -421,7 +419,11 @@ fn in_plane(n: [f64; 3]) -> TexDef {
 fn wedge(texdef: TexDef) -> Brush {
     let mut brush = cuboid(texdef);
     let cut = Face::new(
-        [[48.0, 8.0, 8.0], [48.0, 40.0, 8.0], [0.0, 8.0, 24.0]],
+        [
+            DVec3::new(48.0, 8.0, 8.0),
+            DVec3::new(48.0, 40.0, 8.0),
+            DVec3::new(0.0, 8.0, 24.0),
+        ],
         b"rock",
         texdef,
     )
@@ -480,7 +482,7 @@ proptest! {
                 if let (true, TexDef::Valve { s, t, .. }) = (valve_source, carried) {
                     let n = to.plane().unwrap().normal;
                     for axis in [s, t] {
-                        let into = axis[0] * n[0] + axis[1] * n[1] + axis[2] * n[2];
+                        let into = axis[0] * n.x() + axis[1] * n.y() + axis[2] * n.z();
                         prop_assert!(into.abs() < NEAR, "{axis:?} leaves the plane {n:?}");
                     }
                 }
@@ -498,7 +500,9 @@ fn parallel_faces_take_the_source_definition() {
     let brush = cuboid(STANDARD);
     let floor = &brush.faces[0];
     let mut other = brush.faces[0].clone();
-    let points = other.points().map(|p| [p[0] + 128.0, p[1], p[2]]);
+    let points = other
+        .points()
+        .map(|p| DVec3::new(p.x() + 128.0, p.y(), p.z()));
     other
         .set(
             points,
@@ -514,10 +518,14 @@ fn parallel_faces_take_the_source_definition() {
     let mut valve = other.clone();
     valve.set(points, b"rock", VALVE).unwrap();
     let carried = valve.aligned_from(floor).unwrap();
-    let p = [200.0, 17.0, points[0][2]];
+    let p = DVec3::new(200.0, 17.0, points[0].z());
     let (want, got) = (texels(floor, STANDARD, p), texels(&valve, carried, p));
     assert!((want[0] - got[0]).abs() < NEAR && (want[1] - got[1]).abs() < NEAR);
-    let slope = [[0.0, 0.0, 0.0], [0.0, 64.0, 0.0], [64.0, 0.0, 32.0]];
+    let slope = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 64.0, 0.0),
+        DVec3::new(64.0, 0.0, 32.0),
+    ];
     let valve = TexDef::Valve {
         s: [0.8, 0.0, 0.6, 3.0],
         t: [0.0, -1.0, 0.0, 9.0],
@@ -525,18 +533,19 @@ fn parallel_faces_take_the_source_definition() {
         scale: [0.5, 2.0],
     };
     let source = Face::new(slope, b"rock", valve).unwrap();
-    let raised = slope.map(|p| [p[0], p[1], p[2] + 48.0]);
+    let raised = slope.map(|p| DVec3::new(p.x(), p.y(), p.z() + 48.0));
     let standard = Face::new(raised, b"rock", STANDARD).unwrap();
     let carried = standard.aligned_from(&source).unwrap();
     let plane = standard.plane().unwrap();
     let n = plane.normal;
     let [base, _] = paraxial_axes(n);
-    let into = base[0] * n[0] + base[1] * n[1] + base[2] * n[2];
+    let into = base.x() * n.x() + base.y() * n.y() + base.z() * n.z();
     assert!(into.abs() > NEAR, "the base axis is not in the slope");
-    let across = [0, 1, 2].map(|i| base[i] - into * n[i]);
+    let across = [0, 1, 2].map(|i| base.get()[i] - into * n.get()[i]);
     let length = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
     for k in [0.0, 10.0, -33.0] {
-        let p = [0, 1, 2].map(|i| n[i] * plane.dist + across[i] / length * k);
+        let p =
+            DVec3::from_array([0, 1, 2].map(|i| n.get()[i] * plane.dist + across[i] / length * k));
         let (want, got) = (texels(&source, valve, p), texels(&standard, carried, p));
         assert!((want[0] - got[0]).abs() < NEAR && (want[1] - got[1]).abs() < NEAR);
     }
@@ -550,12 +559,12 @@ fn axes_across_the_line_keep_their_scale() {
     let top = brush
         .faces
         .iter()
-        .position(|face| face.plane().unwrap().normal == [0.0, 0.0, 1.0])
+        .position(|face| face.plane().unwrap().normal == DVec3::new(0.0, 0.0, 1.0))
         .unwrap();
     let west = brush
         .faces
         .iter()
-        .position(|face| face.plane().unwrap().normal == [-1.0, 0.0, 0.0])
+        .position(|face| face.plane().unwrap().normal == DVec3::new(-1.0, 0.0, 0.0))
         .unwrap();
     let mut source = brush.faces[top].clone();
     let points = *source.points();

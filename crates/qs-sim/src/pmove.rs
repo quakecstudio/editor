@@ -10,7 +10,7 @@
 //! QuakeC, as the client predicts the same move.
 
 use qc_vm::convert::double_to_float;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use crate::client::angle_vectors;
 use crate::clients::Role;
@@ -801,10 +801,10 @@ impl<'a> PlayerMove<'a> {
                     .ok_or(CollisionError::PushWithoutBsp)?;
                 Ok(PhysHull::Brush(set.hull(1, &model.heads)))
             }
-            Shape::Box { mins, maxs } => Ok(PhysHull::Box(BoxHull::new(
+            Shape::Box { mins, maxs } => Ok(PhysHull::Box(BoxHull::new(Bounds::new(
                 mins - PLAYER_MAXS,
                 maxs - PLAYER_MINS,
-            ))),
+            )))),
         }
     }
 

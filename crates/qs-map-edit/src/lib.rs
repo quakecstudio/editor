@@ -16,6 +16,7 @@
 
 use core::fmt;
 use qs_commands::params::ValueSource;
+use qs_units::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -86,9 +87,7 @@ pub use shapes::{ArchWall, BrushShapeParams, Circle, Climb, MAP_BRUSH_SHAPE, Sha
 pub use store::{
     EntityCheck, EntityProblem, GameFolders, HasMap, LiveMap, MapGame, MapProject, MapStore,
 };
-pub use survey::{
-    Bounds, BrushInfo, BrushesListed, BrushesParams, Counted, MapSummary, SummaryParams,
-};
+pub use survey::{BrushInfo, BrushesListed, BrushesParams, Counted, MapSummary, SummaryParams};
 
 pub mod backup;
 mod brush_tools;
@@ -484,9 +483,9 @@ impl MapDocument {
 
     /// Moves `entity` by `by`: a point entity's origin; a brush entity's brushes, and its origin
     /// when it has one (MAP-2.7, MAP-3.2).
-    fn move_entity(&mut self, entity: EntityIndex, by: [f64; 3]) -> Result<(), MapEditError> {
+    fn move_entity(&mut self, entity: EntityIndex, by: DVec3) -> Result<(), MapEditError> {
         let found = self.entity_mut(entity)?;
-        let shift = |p: [f64; 3]| [p[0] + by[0], p[1] + by[1], p[2] + by[2]];
+        let shift = |p: DVec3| p + by;
         let mut moved = Ok(());
         for item in &mut found.items {
             if let Item::Brush(brush) = item {
@@ -592,7 +591,7 @@ pub struct PlaceParams {
     /// The new entity's classname.
     pub classname: String,
     /// Where it stands.
-    pub origin: [f64; 3],
+    pub origin: DVec3,
     /// Its other keys and values, in order.
     #[serde(default)]
     pub keys: Vec<(String, String)>,
@@ -605,7 +604,7 @@ pub struct MoveParams {
     /// The entity.
     pub entity: EntityIndex,
     /// How far, in map units.
-    pub by: [f64; 3],
+    pub by: DVec3,
 }
 
 /// The parameters of `map.rotate_entity`.
@@ -1066,8 +1065,8 @@ fn number(value: f64) -> String {
 }
 
 /// `origin` as a map writes it (MAP-2.7).
-fn origin_text(origin: [f64; 3]) -> String {
-    origin.map(number).join(" ")
+fn origin_text(origin: DVec3) -> String {
+    origin.get().map(number).join(" ")
 }
 
 /// `map.open`.

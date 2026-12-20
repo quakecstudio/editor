@@ -7,7 +7,7 @@
 )]
 
 use qs_layout::MapShading;
-use qs_units::Vec3;
+use qs_units::{DVec3, Vec3};
 
 use super::{LitState, ShadedView, shade_of};
 use crate::strings::Text;
@@ -60,10 +60,10 @@ fn floor_brush(entity: usize, z: f64) -> crate::map_scene::BrushShape {
             index: FaceIndex::new(0),
             plane: (Vec3::new(0.0, 0.0, 1.0), 0.0),
             polygon: vec![
-                [0.0, 0.0, z],
-                [64.0, 0.0, z],
-                [64.0, 64.0, z],
-                [0.0, 64.0, z],
+                DVec3::new(0.0, 0.0, z),
+                DVec3::new(64.0, 0.0, z),
+                DVec3::new(64.0, 64.0, z),
+                DVec3::new(0.0, 64.0, z),
             ],
             texture: "floor".to_owned(),
             texvecs: Some([[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0]]),

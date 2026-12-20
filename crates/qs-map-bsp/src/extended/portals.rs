@@ -15,8 +15,9 @@ use super::brush::{BspBrush, OriginalNum, VisibleFaces};
 use super::game::Contents;
 use super::map::{SIDESPACE, SideKind, SurfFlags, Texinfos};
 use super::tree::{Leaf, NodeId, Separator, Tree, Workers};
-use super::vec::{AXES, Bounds, BspPlane, Facing, POINT_EPSILON, Plane, Planes};
+use super::vec::{BspPlane, Facing, NO_BOUNDS, POINT_EPSILON, Plane, Planes};
 use super::winding::{self, KeepOn, Winding};
+use qs_units::{Axis, DBounds, DVec3};
 
 /// `BASE_WINDING_EPSILON`: how near a parent's plane a node's polygon is on it.
 const BASE_WINDING_EPSILON: f64 = 0.001;
@@ -114,34 +115,24 @@ impl Portalizer<'_> {
     /// its axis's positive side, the head in front of the minimum's and behind the maximum's,
     /// each square clipped by the other five within `-epsilon`, kept when on them.
     fn head_portals(&self, tree: &mut Tree) -> Vec<BuildPortal> {
-        let grown = Bounds {
-            mins: tree.bounds.mins.map(|c| c - SIDESPACE),
-            maxs: tree.bounds.maxs.map(|c| c + SIDESPACE),
-        };
+        let grown = tree.bounds.grown(DVec3::splat(SIDESPACE));
         let outside = tree.push(Tree::leaf(
             None,
-            Bounds::default(),
+            NO_BOUNDS,
             Leaf {
                 contents: Contents::new(Contents::SOLID),
                 ..Leaf::default()
             },
         ));
         tree.outside = Some(outside);
-        let mut planes = Vec::with_capacity(AXES * 2);
-        let mut portals = Vec::with_capacity(AXES * 2);
+        let mut planes = Vec::with_capacity(winding::BOX_FACES);
+        let mut portals = Vec::with_capacity(winding::BOX_FACES);
         for j in 0..2 {
-            for i in 0..AXES {
-                let mut normal = [0.0; AXES];
-                let dist = if j == 0 {
-                    if let Some(n) = normal.get_mut(i) {
-                        *n = 1.0;
-                    }
-                    grown.mins.get(i).copied().unwrap_or_default()
+            for i in Axis::ALL {
+                let (normal, dist) = if j == 0 {
+                    (DVec3::along(i, 1.0), grown.mins()[i])
                 } else {
-                    if let Some(n) = normal.get_mut(i) {
-                        *n = -1.0;
-                    }
-                    -grown.maxs.get(i).copied().unwrap_or_default()
+                    (DVec3::along(i, -1.0), -grown.maxs()[i])
                 };
                 let plane = Plane { normal, dist };
                 let (positive, turned) = BspPlane::new(plane, Facing::Positive);
@@ -372,18 +363,18 @@ impl Portalizer<'_> {
             Some((_, [f, b], _)) => {
                 Self::tree_bounds(tree, f);
                 Self::tree_bounds(tree, b);
-                let mut bounds = tree.node(f).map_or_default(|n| n.bounds);
+                let mut bounds = tree.node(f).map_or(NO_BOUNDS, |n| n.bounds);
                 if let Some(back) = tree.node(b) {
-                    bounds.union(&back.bounds);
+                    bounds = bounds.joined(back.bounds);
                 }
                 bounds
             }
             None => {
-                let mut bounds = Bounds::default();
+                let mut bounds = NO_BOUNDS;
                 for &portal in tree.node(id).map_or_default(|n| n.portals.as_slice()) {
                     if let Some(p) = tree.portals.get(portal.0) {
                         for &point in p.winding.points() {
-                            bounds.add(point);
+                            bounds = bounds.with(point);
                         }
                     }
                 }
@@ -394,13 +385,13 @@ impl Portalizer<'_> {
             .node(id)
             .and_then(|n| n.parent)
             .and_then(|p| tree.node(p))
-            .map(|p| p.bounds.mins);
+            .map(|p| p.bounds.mins());
         if let Some(node) = tree.node_mut(id) {
             node.bounds = bounds;
-            if node.bounds.mins[0] >= node.bounds.maxs[0]
+            if node.bounds.mins().x() >= node.bounds.maxs().x()
                 && let Some(mins) = parent_mins
             {
-                node.bounds = Bounds { mins, maxs: mins };
+                node.bounds = DBounds::at(mins);
             }
         }
     }
@@ -583,7 +574,7 @@ impl SideMarker<'_> {
                     let Some(positive) = self.planes.get(side.planenum.positive()) else {
                         continue;
                     };
-                    let dot = super::vec::dot(node_plane.normal, positive.plane().normal).abs();
+                    let dot = node_plane.normal.dot(positive.plane().normal).abs();
                     if dot > f64::from(best_dot) {
                         #[expect(
                             clippy::cast_possible_truncation,

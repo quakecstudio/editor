@@ -7,6 +7,7 @@
 )]
 
 use crate::{ContainerId, EntityPlace, LayerSetting, LayerSwitch, LinkError, MapFile, Transform};
+use qs_units::DVec3;
 
 /// The manual's two linked groups (Linked Groups, "In the map file, these groups would be
 /// stored as follows"), each with a brush and an army: group 1 moved by 128 along x, group 2
@@ -50,9 +51,12 @@ fn linked_groups_and_their_transformations_are_read() {
     assert_eq!(groups[0].id, ContainerId::new(1));
     assert_eq!(groups[0].link, groups[1].link);
     let moved = groups[0].transform.unwrap();
-    assert_eq!(moved, Transform::translation([128.0, 0.0, 0.0]));
+    assert_eq!(moved, Transform::translation(DVec3::new(128.0, 0.0, 0.0)));
     assert_eq!(groups[1].transform, Some(Transform::IDENTITY));
-    assert_eq!(moved.apply([1.0, 2.0, 3.0]), [129.0, 2.0, 3.0]);
+    assert_eq!(
+        moved.apply(DVec3::new(1.0, 2.0, 3.0)),
+        DVec3::new(129.0, 2.0, 3.0)
+    );
     assert_eq!(moved.text(), "1 0 0 128 0 1 0 0 0 0 1 0 0 0 0 1");
     assert_eq!(Transform::parse(b"1 0 0"), None);
     assert_eq!(Transform::parse(b"1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 x"), None);
@@ -82,12 +86,12 @@ fn a_transformation_is_inverted_and_composed() {
     let inverse = quarter.inverse().unwrap();
     assert_eq!(quarter.after(&inverse), Transform::IDENTITY);
     assert_eq!(
-        inverse.apply(quarter.apply([3.0, 5.0, 7.0])),
-        [3.0, 5.0, 7.0]
+        inverse.apply(quarter.apply(DVec3::new(3.0, 5.0, 7.0))),
+        DVec3::new(3.0, 5.0, 7.0)
     );
     assert_eq!(quarter.facing(0.0), 90.0);
     assert!(quarter.turns() && !quarter.mirrors());
-    assert!(!Transform::translation([8.0, 0.0, 0.0]).turns());
+    assert!(!Transform::translation(DVec3::new(8.0, 0.0, 0.0)).turns());
     let flat = Transform::parse(b"1 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1").unwrap();
     assert_eq!(flat.inverse(), None);
 }
@@ -140,7 +144,7 @@ fn a_change_is_copied_into_the_linked_group() {
     );
     assert_eq!(value(&map, 2, "_tb_protected_properties"), None);
     let brush = map.entities[1].brushes().next().unwrap();
-    assert_eq!(brush.faces[0].points()[0], [128.0, 0.0, 0.0]);
+    assert_eq!(brush.faces[0].points()[0], DVec3::new(128.0, 0.0, 0.0));
     // The source is as it was.
     assert_eq!(value(&map, 4, "origin").as_deref(), Some("16 8 0"));
     assert_eq!(value(&map, 4, "angle").as_deref(), Some("180"));
@@ -184,7 +188,7 @@ fn a_turned_copy_turns_and_takes_new_members() {
     assert_eq!(value(&map, 2, "angle").as_deref(), Some("180"));
     assert_eq!(value(&map, 3, "origin").as_deref(), Some("0 32 0"));
     let brush = map.entities[1].brushes().next().unwrap();
-    assert_eq!(brush.faces[0].points()[2], [0.0, 1.0, 0.0]);
+    assert_eq!(brush.faces[0].points()[2], DVec3::new(0.0, 1.0, 0.0));
 }
 
 // spec MAP-9.7: no update from an entity that is no linked group, from a group whose
@@ -274,7 +278,7 @@ fn the_changed_group_is_found() {
 #[test]
 fn a_transformation_is_written_unless_it_is_the_identity() {
     let mut map = map();
-    let moved = Transform::translation([0.0, 16.0, 0.0]);
+    let moved = Transform::translation(DVec3::new(0.0, 16.0, 0.0));
     map.entities[3].set_transform(&moved).unwrap();
     assert_eq!(map.entities[3].transform(), Some(moved));
     assert_eq!(
@@ -302,7 +306,12 @@ fn up_and_down_stay_and_turned_angles_wrap() {
     }
     // Every term of x is -0 here, so only the rounding's + 0.0 writes it as 0.
     let mirror = Transform::parse(b"-1 0 0 -0 0 1 0 0 0 0 1 0 0 0 0 1").unwrap();
-    assert!(mirror.apply([0.0, -0.0, -0.0])[0].is_sign_positive());
+    assert!(
+        mirror
+            .apply(DVec3::new(0.0, -0.0, -0.0))
+            .x()
+            .is_sign_positive()
+    );
 }
 
 // spec MAP-9.7: a scaled and sheared transformation that needs its rows swapped inverts
@@ -314,7 +323,7 @@ fn a_general_transformation_inverts() {
     ] {
         let m = Transform::parse(text).unwrap();
         let inverse = m.inverse().unwrap();
-        for point in [[1.0, 2.0, 3.0], [-4.0, 0.5, 9.0]] {
+        for point in [DVec3::new(1.0, 2.0, 3.0), DVec3::new(-4.0, 0.5, 9.0)] {
             assert_eq!(inverse.apply(m.apply(point)), point);
         }
     }
@@ -425,7 +434,11 @@ fn a_mirrored_copy_keeps_its_brushes_outside_in() {
     // ( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) mirrored in x, its last two points swapped.
     assert_eq!(
         *face.points(),
-        [[0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(-1.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0)
+        ]
     );
 }
 

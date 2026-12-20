@@ -20,7 +20,7 @@ use qs_map_light::{Extras, Finish, Light, Sampling, Sidecars};
 pub use qs_map_vis::PortalOutline;
 use qs_sim::DEFAULT_VIEWHEIGHT;
 use qs_sim::collision::{CONTENTS_SOLID, HullSet};
-use qs_units::Vec3;
+use qs_units::{DBounds, DVec3, Vec3};
 use qs_wad::Wad;
 use qs_wad::write::WadBuilder;
 use schemars::JsonSchema;
@@ -149,9 +149,9 @@ pub enum CompileRegion {
     /// The box from `min` to `max`.
     Box {
         /// Its least corner.
-        min: [f64; 3],
+        min: DVec3,
         /// Its greatest corner.
-        max: [f64; 3],
+        max: DVec3,
     },
 }
 
@@ -165,7 +165,7 @@ impl CompileRegion {
     /// region with no volume.
     fn of(&self, file: &qs_map::MapFile) -> Result<Region, WorkbenchError> {
         let region = match self {
-            Self::Box { min, max } => Region::new(*min, *max),
+            Self::Box { min, max } => Region::new(DBounds::new(*min, *max)),
             Self::Rooms(entities) => {
                 let rooms = file.rooms();
                 let mut around = Vec::with_capacity(entities.len());
@@ -411,7 +411,7 @@ pub struct PlayFromHereParams {
     /// given, the player starts where the map's own first `info_player_start` stands, as
     /// the game starts the map; a map with none is refused.
     #[serde(default)]
-    pub eye: Option<[f64; 3]>,
+    pub eye: Option<DVec3>,
     /// Which way the player faces, pitch, yaw and roll in degrees; when not given, the way
     /// the player start faces with no eye, and ahead along x with one.
     #[serde(default)]
@@ -456,7 +456,7 @@ impl PlayFromHereParams {
     pub(crate) fn view_in(
         &self,
         file: &qs_map::MapFile,
-    ) -> Result<([f64; 3], Option<[f64; 3]>), WorkbenchError> {
+    ) -> Result<(DVec3, Option<[f64; 3]>), WorkbenchError> {
         if let Some(eye) = self.eye {
             return Ok((eye, self.angles));
         }
@@ -465,8 +465,8 @@ impl PlayFromHereParams {
             .iter()
             .find(|entity| entity.classname() == Some(PLAYER_START))
             .ok_or(WorkbenchError::NoPlayerStart)?;
-        let [x, y, z] = start.origin();
-        let eye = [x, y, z + f64::from(DEFAULT_VIEWHEIGHT)];
+        let [x, y, z] = start.origin().get();
+        let eye = DVec3::new(x, y, z + f64::from(DEFAULT_VIEWHEIGHT));
         Ok((eye, self.angles.or_else(|| start.angles())))
     }
 
@@ -479,9 +479,9 @@ impl PlayFromHereParams {
     ///
     /// [`PreviewError::NoRoom`] when the box fits nowhere along that line, or the eye is not a
     /// point the game can hold.
-    pub fn origin_in(eye: [f64; 3], bsp: &Bsp<'_>) -> Result<Vec3, PreviewError> {
+    pub fn origin_in(eye: DVec3, bsp: &Bsp<'_>) -> Result<Vec3, PreviewError> {
         let no_room = || PreviewError::NoRoom(eye);
-        let [x, y, eye] = eye.map(single);
+        let [x, y, eye] = eye.get().map(single);
         let z = eye - DEFAULT_VIEWHEIGHT;
         if ![x, y, z].iter().all(|c| c.is_finite()) {
             return Err(no_room());
@@ -598,7 +598,7 @@ impl PlaceLight {
             if !seen || entity.value(b"origin").is_none() || entity.submodel().is_some() {
                 continue;
             }
-            let origin = Vec3::from(entity.origin().map(single));
+            let origin = Vec3::from(entity.origin().get().map(single));
             let light = Self::at(bsp, &off, origin);
             if light < DARK_BELOW {
                 dark.push(Self {
@@ -715,8 +715,8 @@ impl<C: HasPreview + 'static> Command<C> for MapPlayFromHere {
         let from_start = params.eye.is_none();
         let no_room = move || {
             if from_start {
-                let [x, y, z] = eye;
-                PreviewError::NoRoomAtStart([x, y, z - f64::from(DEFAULT_VIEWHEIGHT)])
+                let [x, y, z] = eye.get();
+                PreviewError::NoRoomAtStart(DVec3::new(x, y, z - f64::from(DEFAULT_VIEWHEIGHT)))
             } else {
                 PreviewError::NoRoom(eye)
             }

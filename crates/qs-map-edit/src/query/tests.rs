@@ -9,6 +9,7 @@ use super::Query;
 use super::domain::{Field, Fields, ObjectType};
 use super::syntax::Expr;
 use super::value::{Fails, Pattern, Value};
+use qs_units::DVec3;
 
 /// An object with no fields but its type, a brush.
 struct Nothing;
@@ -219,17 +220,23 @@ fn arithmetic_unary_and_logic_follow_the_manual() {
         ),
         (
             "vec(1, 2, 3) + vec(4, 5, 6)",
-            Value::Vector([5.0, 7.0, 9.0]),
+            Value::Vector(DVec3::new(5.0, 7.0, 9.0)),
         ),
-        ("vec(4, 5, 6) - vec(1, 2, 3)", Value::Vector([3.0; 3])),
-        ("vec(1, 2, 3) * 2", Value::Vector([2.0, 4.0, 6.0])),
+        (
+            "vec(4, 5, 6) - vec(1, 2, 3)",
+            Value::Vector(DVec3::splat(3.0)),
+        ),
+        ("vec(1, 2, 3) * 2", Value::Vector(DVec3::new(2.0, 4.0, 6.0))),
         (
             "vec(1, 2, 3) * vec(4, 5, 6)",
-            Value::Vector([4.0, 10.0, 18.0]),
+            Value::Vector(DVec3::new(4.0, 10.0, 18.0)),
         ),
-        ("\"1 2 3\" + vec(0, 0, 16)", Value::Vector([1.0, 2.0, 19.0])),
-        ("vec(1, 1, 1) * \"2\"", Value::Vector([2.0; 3])),
-        ("-vec(1, 2, 3)", Value::Vector([-1.0, -2.0, -3.0])),
+        (
+            "\"1 2 3\" + vec(0, 0, 16)",
+            Value::Vector(DVec3::new(1.0, 2.0, 19.0)),
+        ),
+        ("vec(1, 1, 1) * \"2\"", Value::Vector(DVec3::splat(2.0))),
+        ("-vec(1, 2, 3)", Value::Vector(DVec3::new(-1.0, -2.0, -3.0))),
         ("-'1'", Value::Number(-1.0)),
         ("+true", Value::Number(1.0)),
         ("-true", Value::Number(-1.0)),
@@ -251,11 +258,11 @@ fn arithmetic_unary_and_logic_follow_the_manual() {
         ("[7, 8, 9][1.7]", Value::Number(8.0)),
         (
             "bbox(vec(0, 0, 0), vec(1, 1, 1)).max",
-            Value::Vector([1.0; 3]),
+            Value::Vector(DVec3::splat(1.0)),
         ),
         (
             "bbox(vec(1, 1, 1), vec(0, 0, 0))[\"min\"]",
-            Value::Vector([0.0; 3]),
+            Value::Vector(DVec3::splat(0.0)),
         ),
         ("vec(0, 0, 0) distanceTo vec(3, 4, 0)", Value::Number(5.0)),
         ("distanceTo(\"0 0 0\", \"3 4 0\")", Value::Number(5.0)),

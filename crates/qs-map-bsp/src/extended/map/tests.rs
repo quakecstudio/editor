@@ -7,12 +7,13 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{
     ChopOrder, LoadedMap, MapBrush, Rotation, SideKind, SurfFlags, Texinfo, Texinfos, load,
 };
 use crate::extended::game::{Contents, Game};
-use crate::extended::vec::{BspPlane, Facing, Plane, normalize};
+use crate::extended::vec::{BspPlane, Facing, Plane};
 use crate::fixtures::{BrushSpec, EntitySpec, MapSpec, Shape, map_text};
 use crate::light_flags::SurfaceFlags;
 
@@ -31,7 +32,7 @@ fn world(brushes: Vec<BrushSpec>) -> LoadedMap {
     })
 }
 
-fn normals(map: &LoadedMap, brush: &MapBrush) -> Vec<[f64; 3]> {
+fn normals(map: &LoadedMap, brush: &MapBrush) -> Vec<DVec3> {
     brush
         .faces
         .iter()
@@ -54,13 +55,13 @@ const TETRAHEDRON: &str = "{\n\"classname\" \"worldspawn\"\n{\n\
     ( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) wall 0 0 0 1 1\n\
     ( 0 64 0 ) ( 64 0 0 ) ( 0 0 64 ) wall 0 0 0 1 1\n}\n}\n";
 
-const AXIAL_ORDER: [[f64; 3]; 6] = [
-    [-1.0, 0.0, 0.0],
-    [1.0, 0.0, 0.0],
-    [0.0, -1.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, -1.0],
-    [0.0, 0.0, 1.0],
+const AXIAL_ORDER: [DVec3; 6] = [
+    DVec3::new(-1.0, 0.0, 0.0),
+    DVec3::new(1.0, 0.0, 0.0),
+    DVec3::new(0.0, -1.0, 0.0),
+    DVec3::new(0.0, 1.0, 0.0),
+    DVec3::new(0.0, 0.0, -1.0),
+    DVec3::new(0.0, 0.0, 1.0),
 ];
 
 // spec QBSP-15.14: each face's plane is its points' in double precision; a face on the plane of
@@ -76,8 +77,8 @@ fn a_box_is_six_ordered_sides() {
     assert_eq!(normals(&map, brush), AXIAL_ORDER);
     assert!(brush.faces.iter().all(|f| f.kind == SideKind::Given));
     assert_eq!(
-        (brush.bounds.mins, brush.bounds.maxs),
-        ([-16.0, -8.0, 0.0], [16.0, 8.0, 32.0])
+        (brush.bounds.mins(), brush.bounds.maxs()),
+        (DVec3::new(-16.0, -8.0, 0.0), DVec3::new(16.0, 8.0, 32.0))
     );
     assert!(brush.faces.iter().all(|f| f.winding.len() == 4));
     assert_eq!(brush.faces[5].winding.area(), 32.0 * 16.0);
@@ -276,7 +277,7 @@ fn the_world_extent() {
     let map = world(vec![BrushSpec::cube([-16, -8, 0], [16, 8, 33], "wall")]);
     assert_eq!(map.world_extent, ((33.0 + 64.0) * 2.0) + 24.0);
     let parallel = Plane {
-        normal: [1.0, 0.0, 0.0],
+        normal: DVec3::new(1.0, 0.0, 0.0),
         dist: 0.0,
     };
     assert_eq!(parallel.intersection(parallel, parallel), None);
@@ -313,21 +314,21 @@ fn slanted_brushes_get_bevels() {
         Game::Quake,
     );
     let brush = &map.entities[0].brushes[0];
-    let normals: Vec<[f64; 3]> = normals(&map, brush)
+    let normals: Vec<DVec3> = normals(&map, brush)
         .into_iter()
         .map(|n| n.map(|c| (c * 1e6).round() / 1e6))
         .collect();
-    let diagonal = |n: [f64; 3]| normalize(n).map(|c| (c * 1e6).round() / 1e6);
+    let diagonal = |n: DVec3| n.normalize().0.map(|c| (c * 1e6).round() / 1e6);
     assert_eq!(normals[..6], AXIAL_ORDER);
-    assert_eq!(normals[6], diagonal([1.0, 1.0, 1.0]));
+    assert_eq!(normals[6], diagonal(DVec3::new(1.0, 1.0, 1.0)));
     let mut edges = normals[7..].to_vec();
-    edges.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    edges.sort_by(|a, b| a.get().partial_cmp(&b.get()).unwrap());
     let mut want = vec![
-        diagonal([0.0, 1.0, 1.0]),
-        diagonal([1.0, 0.0, 1.0]),
-        diagonal([1.0, 1.0, 0.0]),
+        diagonal(DVec3::new(0.0, 1.0, 1.0)),
+        diagonal(DVec3::new(1.0, 0.0, 1.0)),
+        diagonal(DVec3::new(1.0, 1.0, 0.0)),
     ];
-    want.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    want.sort_by(|a, b| a.get().partial_cmp(&b.get()).unwrap());
     assert_eq!(edges, want);
     assert_eq!(
         brush
@@ -339,7 +340,7 @@ fn slanted_brushes_get_bevels() {
     );
     let (p, _) = BspPlane::new(
         Plane {
-            normal: normalize([1.0, 2.0, 0.0]),
+            normal: DVec3::new(1.0, 2.0, 0.0).normalize().0,
             dist: 4.0,
         },
         Facing::AsGiven,
@@ -388,20 +389,20 @@ fn origin_brushes_and_rotation() {
     });
     let door = &map.entities[1];
     assert_eq!(door.rotation, Rotation::OriginBrush);
-    assert_eq!(door.origin, [16.0, 16.0, 16.0]);
-    assert_eq!(door.origin_key, Some([16.0, 16.0, 16.0]));
+    assert_eq!(door.origin, DVec3::new(16.0, 16.0, 16.0));
+    assert_eq!(door.origin_key, Some(DVec3::new(16.0, 16.0, 16.0)));
     assert_eq!(door.brushes.len(), 1);
     let b = &door.brushes[0];
     assert_eq!(
-        (b.bounds.mins, b.bounds.maxs),
-        ([-16.0, -16.0, -16.0], [0.0, 0.0, 0.0])
+        (b.bounds.mins(), b.bounds.maxs()),
+        (DVec3::new(-16.0, -16.0, -16.0), DVec3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(map.entities[2].brushes[0].chop_order, ChopOrder(5));
     assert_eq!(map.entities[3].brushes[0].chop_order, ChopOrder(1));
     let rotating = &map.entities[4];
     assert_eq!(rotating.rotation, Rotation::Hipnotic);
-    assert_eq!(rotating.origin, [4.0, 4.0, 4.0]);
-    assert_eq!(rotating.brushes[0].bounds.maxs, [4.0, 4.0, 4.0]);
+    assert_eq!(rotating.origin, DVec3::new(4.0, 4.0, 4.0));
+    assert_eq!(rotating.brushes[0].bounds.maxs(), DVec3::new(4.0, 4.0, 4.0));
     assert!(map.entities[6].brushes.is_empty());
     assert_eq!(map.entities[0].rotation, Rotation::None);
     assert_eq!(map.entities[0].lmshift, 4);

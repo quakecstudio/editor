@@ -7,13 +7,15 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{Face, FaceMaker};
 use crate::extended::brush::FaceRef;
 use crate::extended::game::{Contents, Game};
 use crate::extended::map::{EntityNum, LoadedMap, TexinfoNum, Texinfos, load};
 use crate::extended::tree::Tree;
-use crate::extended::vec::{Bounds, Plane, PlaneNum};
+use crate::extended::vec::NO_BOUNDS;
+use crate::extended::vec::{Plane, PlaneNum};
 use crate::extended::winding::Winding;
 use crate::fixtures::{BrushSpec, MapSpec, map_text};
 
@@ -32,7 +34,7 @@ fn map() -> (LoadedMap, PlaneNum) {
         Game::Quake,
     );
     let floor = map.planes.add_or_find(Plane {
-        normal: [0.0, 0.0, 1.0],
+        normal: DVec3::new(0.0, 0.0, 1.0),
         dist: 0.0,
     });
     (map, floor)
@@ -42,7 +44,7 @@ fn texinfo_of(map: &LoadedMap, brush: usize) -> TexinfoNum {
     map.entities[0].brushes[brush].faces[5].texinfo
 }
 
-fn face(map: &LoadedMap, planenum: PlaneNum, brush: usize, points: Vec<[f64; 3]>) -> Face {
+fn face(map: &LoadedMap, planenum: PlaneNum, brush: usize, points: Vec<DVec3>) -> Face {
     let mut f = Face {
         planenum,
         texinfo: texinfo_of(map, brush),
@@ -53,7 +55,7 @@ fn face(map: &LoadedMap, planenum: PlaneNum, brush: usize, points: Vec<[f64; 3]>
             brush,
             face: 5,
         },
-        origin: [0.0; 3],
+        origin: DVec3::splat(0.0),
         radius: 0.0,
         markleafs: Vec::new(),
     };
@@ -62,12 +64,12 @@ fn face(map: &LoadedMap, planenum: PlaneNum, brush: usize, points: Vec<[f64; 3]>
 }
 
 /// A square on the floor from `x` to `x + w`, clockwise seen from above.
-fn square(x: f64, w: f64) -> Vec<[f64; 3]> {
+fn square(x: f64, w: f64) -> Vec<DVec3> {
     vec![
-        [x, 0.0, 0.0],
-        [x, 32.0, 0.0],
-        [x + w, 32.0, 0.0],
-        [x + w, 0.0, 0.0],
+        DVec3::new(x, 0.0, 0.0),
+        DVec3::new(x, 32.0, 0.0),
+        DVec3::new(x + w, 32.0, 0.0),
+        DVec3::new(x + w, 0.0, 0.0),
     ]
 }
 
@@ -119,7 +121,7 @@ fn faces_are_subdivided() {
             .iter()
             .map(|p| {
                 let [x, y, z, _] = texinfo.vecs[0].map(f64::from);
-                p[0] * x + p[1] * y + p[2] * z
+                p.x() * x + p.y() * y + p.z() * z
             })
             .collect();
         let (lo, hi) = s
@@ -133,7 +135,7 @@ fn faces_are_subdivided() {
     assert_eq!(maker.subdivide(sky).len(), 1);
     let small = face(&map, floor, 0, square(0.0, 32.0));
     let far = Plane {
-        normal: [1.0, 0.0, 0.0],
+        normal: DVec3::new(1.0, 0.0, 0.0),
         dist: 100.0,
     };
     let [front, back] = small.clone().split(far);
@@ -151,7 +153,7 @@ fn some_faces_are_left_out() {
     };
     let tree = Tree {
         nodes: Vec::new(),
-        bounds: Bounds::default(),
+        bounds: NO_BOUNDS,
         portals: Vec::new(),
         outside: None,
         faces: Vec::new(),

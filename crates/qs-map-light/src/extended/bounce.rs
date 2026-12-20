@@ -12,12 +12,12 @@
 
 use super::math::count_of;
 use crate::extended::keys::World;
-use crate::extended::math::{Aabb, normalize};
+use crate::extended::math::{boxes_apart, normalize};
 use crate::extended::options::EmissiveQuality;
 use crate::extended::points::Patch;
 use crate::extended::shade::Lightmaps;
 use crate::extended::winding::Winding;
-use crate::{Axis, Vec3, to_f32};
+use crate::{Axis, Bounds, Vec3, to_f32};
 
 /// The least a face's area for it to bounce light.
 const LEAST_AREA: f32 = 1.0;
@@ -104,7 +104,7 @@ pub(crate) struct Emitter {
     pub(crate) shared_by: usize,
     pub(crate) normal: Vec3,
     /// What can be seen from it, when lights are culled by it (LIGHT-10.13).
-    pub(crate) bounds: Option<Aabb>,
+    pub(crate) bounds: Option<Bounds>,
     /// The leaves its face is in, when lights are culled by the BSP's visibility
     /// (LIGHT-10.14).
     pub(crate) leaves: Vec<usize>,
@@ -289,7 +289,7 @@ impl Emission {
 /// from.
 pub(crate) struct Reach {
     /// The box around the samples that are not hidden.
-    bounds: Aabb,
+    bounds: Bounds,
     /// When every one has the same normal and the face is not lit from both sides: the
     /// normal, and the least any sample is along it.
     facing: Option<(Vec3, f32)>,
@@ -297,7 +297,7 @@ pub(crate) struct Reach {
 
 impl Reach {
     /// The box around the samples that are not hidden.
-    pub(crate) const fn bounds(&self) -> Aabb {
+    pub(crate) const fn bounds(&self) -> Bounds {
         self.bounds
     }
 
@@ -305,7 +305,7 @@ impl Reach {
     pub(crate) fn of(patch: &Patch) -> Option<Self> {
         let mut seen = patch.samples.iter().filter(|sample| !sample.occluded);
         let first = seen.next()?;
-        let mut bounds = Aabb::at(first.point);
+        let mut bounds = Bounds::at(first.point);
         let mut uniform = true;
         let mut least = first.point.dot(first.normal);
         for sample in seen {
@@ -346,7 +346,7 @@ impl Emitter {
     pub(crate) fn is_culled(&self, world: &World, emission: &Emission, patch: &Patch) -> bool {
         if self
             .bounds
-            .is_some_and(|bounds| bounds.is_apart_from(patch.extents.bounds, BOUNDS_EPSILON))
+            .is_some_and(|bounds| boxes_apart(bounds, patch.extents.bounds, BOUNDS_EPSILON))
         {
             return true;
         }
@@ -391,7 +391,7 @@ impl EmitterPoint<'_> {
         let mut ahead = 0.0_f32;
         for axis in Axis::ALL {
             let (at, normal) = (self.at[axis], self.emitter.normal[axis]);
-            let (low, high) = (reach.bounds.mins[axis], reach.bounds.maxs[axis]);
+            let (low, high) = (reach.bounds.mins()[axis], reach.bounds.maxs()[axis]);
             farthest[axis] = (at - low).abs().max((at - high).abs());
             ahead += (normal * low).max(normal * high);
         }
@@ -424,7 +424,7 @@ impl EmitterPoint<'_> {
         let mut ahead = 0.0_f32;
         for axis in Axis::ALL {
             let (at, normal) = (self.at[axis], self.emitter.normal[axis]);
-            let (low, high) = (reach.bounds.mins[axis], reach.bounds.maxs[axis]);
+            let (low, high) = (reach.bounds.mins()[axis], reach.bounds.maxs()[axis]);
             apart[axis] = (low - at).max(at - high).max(0.0);
             ahead += (normal * low).max(normal * high);
         }
@@ -768,10 +768,7 @@ mod tests {
             colour: Vec3::splat(1.0),
         };
         let reach = |low: Vec3, high: Vec3, facing: Option<(Vec3, f32)>| Reach {
-            bounds: Aabb {
-                mins: low,
-                maxs: high,
-            },
+            bounds: Bounds::new(low, high),
             facing,
         };
         // A ceiling above, facing down: lit.
@@ -833,17 +830,14 @@ mod tests {
             colour: Vec3::splat(1.0),
         };
         let reach = |low: Vec3, high: Vec3, facing: Option<(Vec3, f32)>| Reach {
-            bounds: Aabb {
-                mins: low,
-                maxs: high,
-            },
+            bounds: Bounds::new(low, high),
             facing,
         };
         let most_at_corners = |reach: &Reach, normal: Option<Vec3>| {
             let mut most = 0.0_f32;
-            for x in [reach.bounds.mins.x(), reach.bounds.maxs.x()] {
-                for y in [reach.bounds.mins.y(), reach.bounds.maxs.y()] {
-                    for z in [reach.bounds.mins.z(), reach.bounds.maxs.z()] {
+            for x in [reach.bounds.mins().x(), reach.bounds.maxs().x()] {
+                for y in [reach.bounds.mins().y(), reach.bounds.maxs().y()] {
+                    for z in [reach.bounds.mins().z(), reach.bounds.maxs().z()] {
                         let given = emitter.from(emitter.pos).lighting(
                             &world,
                             &emission,

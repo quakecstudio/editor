@@ -10,9 +10,10 @@
 //! (`mass`).
 
 use qs_map::{Brush, BrushError};
+use qs_units::{DBounds, DVec3};
 
 use crate::layout::{Climb, Doorway, Form, Heading, Link, Plan, Side, Span};
-use crate::mass::{Bounds, Coat, Mass, Point};
+use crate::mass::{Coat, Mass};
 use crate::rooms::STAND;
 use crate::theme::Paints;
 
@@ -200,14 +201,14 @@ pub(crate) struct Passed {
     /// Its door, with whether it needs the key.
     pub(crate) door: Option<(Brush, Doorway)>,
     /// Its lights: at its bend, or a straight one's middle, then along a long straight one.
-    pub(crate) lights: Vec<(Point, f64)>,
+    pub(crate) lights: Vec<(DVec3, f64)>,
     /// Its lift, drawn at the top, and how far it moves down.
     pub(crate) lift: Option<(Brush, f64)>,
     /// Where a player stands at its bend, or a straight passage's middle, on its middle line.
-    pub(crate) bend: Point,
+    pub(crate) bend: DVec3,
     /// Where something may lie on its floor, under [`Passed::bend`]: `None` for a passage that
     /// climbs, whose middle may be a step or a lift.
-    pub(crate) spot: Option<Point>,
+    pub(crate) spot: Option<DVec3>,
 }
 
 impl Passage {
@@ -273,7 +274,7 @@ impl Passage {
     /// The rock a passage alone is taken out of: the box around its space with `wall` around
     /// it, above it and below it, and none at its ends, which open onto what it joins; `None`
     /// for a passage of no length.
-    pub(crate) fn shell(&self, wall: f64) -> Option<Bounds> {
+    pub(crate) fn shell(&self, wall: f64) -> Option<DBounds> {
         let [low, high] = self.low_high();
         let pieces = self.pieces();
         let lowest = pieces
@@ -291,7 +292,7 @@ impl Passage {
             [[lowest - wall, highest + wall]; 2],
             [low - wall, high + self.height + wall],
         );
-        Bounds::around(&corners)
+        DBounds::around(&corners)
     }
 
     /// Its pieces, first end to second: one run when it is straight; a jog's runs and the
@@ -396,7 +397,7 @@ impl Passage {
     /// its ceiling where each stands. So a long corridor is lit along it by small lights, as id's
     /// are, not by one in its middle (`docs/level-study.md`, "lights", "light of the darkest
     /// tenth of the faces").
-    fn lights(&self, along: f64, over: f64, ceiling: f64) -> Vec<(Point, f64)> {
+    fn lights(&self, along: f64, over: f64, ceiling: f64) -> Vec<(DVec3, f64)> {
         let mut lights = vec![(self.point(along, over, ceiling - LIGHT_DROP), LIGHT)];
         if self.form != Form::Straight {
             return lights;
@@ -414,7 +415,7 @@ impl Passage {
 
     /// The corners of the piece of space from `along[0]` to `along[1]` down the passage,
     /// `over[0]` across it at the first and `over[1]` at the second, between the heights `z`.
-    fn quad(&self, along: [f64; 2], over: [[f64; 2]; 2], [z0, z1]: [f64; 2]) -> Vec<Point> {
+    fn quad(&self, along: [f64; 2], over: [[f64; 2]; 2], [z0, z1]: [f64; 2]) -> Vec<DVec3> {
         let mut corners = Vec::new();
         for (at, [o0, o1]) in along.into_iter().zip(over) {
             for across in [o0, o1] {
@@ -427,11 +428,11 @@ impl Passage {
     }
 
     /// The point `along` down the passage and `over` across it, at height `z`.
-    fn point(&self, along: f64, over: f64, z: f64) -> Point {
+    fn point(&self, along: f64, over: f64, z: f64) -> DVec3 {
         let [fx, fy] = self.heading.facing();
         let [sx, sy] = self.start;
         // Across is a quarter turn from along.
-        [sx + fx * along - fy * over, sy + fy * along + fx * over, z]
+        DVec3::new(sx + fx * along - fy * over, sy + fy * along + fx * over, z)
     }
 
     /// The lower and the higher of its two floors.

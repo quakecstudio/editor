@@ -8,6 +8,7 @@
 )]
 
 use qs_map::MapFile;
+use qs_units::DVec3;
 
 use super::{Fill, FillType, Filler, Occupant, Prefer};
 use crate::Hull;
@@ -76,14 +77,14 @@ fn fill(b: &mut Built, kind: FillType) -> Fill {
     )
 }
 
-fn contents_at(b: &Built, point: [f64; 3]) -> Contents {
+fn contents_at(b: &Built, point: DVec3) -> Contents {
     let leaf = b.tree.point_in_leaf(&b.map.planes, point, Prefer::Sealing);
     b.tree.leaf_data(leaf).unwrap().contents
 }
 
 /// Beyond the walls, grown for the player too.
-const BEYOND: [f64; 3] = [172.0, 172.0, 180.0];
-const INSIDE: [f64; 3] = [0.0, 0.0, 24.0];
+const BEYOND: DVec3 = DVec3::new(172.0, 172.0, 180.0);
+const INSIDE: DVec3 = DVec3::new(0.0, 0.0, 24.0);
 
 // spec QBSP-15.35: the occupants are the entities after the world away from the origin and not
 // nofill
@@ -118,7 +119,7 @@ fn a_sealed_room_is_filled() {
 fn points_on_planes() {
     let mut b = built(&MapSpec::default(), Hull::Draw);
     assert_eq!(fill(&mut b, FillType::Inside), Fill::Filled);
-    let on_floor = [0.0, 0.0, -64.0];
+    let on_floor = DVec3::new(0.0, 0.0, -64.0);
     let sealed = b
         .tree
         .point_in_leaf(&b.map.planes, on_floor, Prefer::Sealing);
@@ -147,7 +148,7 @@ fn a_hole_leaks() {
             panic!("a leak in {hull:?}");
         };
         assert_eq!(entity, EntityNum::new(1));
-        assert_eq!(origin, PLAYER.map(f64::from));
+        assert_eq!(origin, DVec3::from_array(PLAYER.map(f64::from)));
         assert!(!line.is_empty());
         let points = b.tree.leak_points(origin, &line);
         assert_eq!(points.len(), line.len() * 2);
@@ -177,7 +178,7 @@ fn enclosed_pockets_are_detail_filled() {
         "func_detail",
         room([56, -32, 0], [96, 32, 48], "wall"),
     ));
-    let pocket = [76.0, 0.0, 24.0];
+    let pocket = DVec3::new(76.0, 0.0, 24.0);
     let mut b = built(&spec, Hull::Draw);
     assert_eq!(fill(&mut b, FillType::Inside), Fill::Filled);
     assert!(

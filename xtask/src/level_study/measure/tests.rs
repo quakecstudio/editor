@@ -17,6 +17,7 @@ use qs_map_gen::{
     Arch, Door, KIT_WALL, PassageKit, RoomKit, RoomShape, Side, Textures, WallLights,
 };
 use qs_map_vis::{Mode, Vis};
+use qs_units::{DBounds, DVec3};
 
 use super::*;
 
@@ -74,7 +75,13 @@ fn hollow(air: &[Air]) -> Vec<Brush> {
                 if !open {
                     let min = [x[0], y[0], z[0]];
                     let max = [x[1], y[1], z[1]];
-                    brushes.push(Brush::cuboid(min, max, &rock()).unwrap());
+                    brushes.push(
+                        Brush::cuboid(
+                            DBounds::new(DVec3::from_array(min), DVec3::from_array(max)),
+                            &rock(),
+                        )
+                        .unwrap(),
+                    );
                 }
             }
         }
@@ -259,14 +266,14 @@ fn a_map_source_leaves_out_its_tool_faces() {
     let mut world = Entity::new();
     world.set(b"classname", b"worldspawn").unwrap();
     world.items.push(Item::Brush(
-        Brush::cuboid([0.0; 3], [64.0; 3], &rock()).unwrap(),
+        Brush::cuboid(DBounds::new(DVec3::splat(0.0), DVec3::splat(64.0)), &rock()).unwrap(),
     ));
     let clip = Surface {
         texture: b"CLIP".to_vec(),
         ..rock()
     };
     world.items.push(Item::Brush(
-        Brush::cuboid([0.0; 3], [64.0; 3], &clip).unwrap(),
+        Brush::cuboid(DBounds::new(DVec3::splat(0.0), DVec3::splat(64.0)), &clip).unwrap(),
     ));
     let mut file = MapFile::new();
     file.push_entity(world);
@@ -442,7 +449,7 @@ fn kit_rooms() -> Vec<u8> {
     );
     let mut start = Entity::new();
     start.set(b"classname", b"info_player_start").unwrap();
-    let [x, y, z] = west.stand;
+    let [x, y, z] = west.stand.get();
     start
         .set(b"origin", format!("{x} {y} {z}").as_bytes())
         .unwrap();
@@ -573,7 +580,11 @@ fn an_exit_in_a_passage_is_in_the_room_beyond() {
         ..rock()
     };
     exit.items.push(Item::Brush(
-        Brush::cuboid([200.0, -48.0, 0.0], [248.0, 48.0, 96.0], &trigger).unwrap(),
+        Brush::cuboid(
+            DBounds::new(DVec3::new(200.0, -48.0, 0.0), DVec3::new(248.0, 48.0, 96.0)),
+            &trigger,
+        )
+        .unwrap(),
     ));
     let level = built(Plan {
         air: two_rooms_air(),

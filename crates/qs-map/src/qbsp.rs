@@ -14,6 +14,8 @@ mod tests;
 
 use core::fmt;
 
+use qs_units::Vec3;
+
 use crate::cnum::{c_atof, c_atoi, scan_vector};
 use crate::geometry::{Plane, TexVecs, qbsp_plane, texvecs, to_f32};
 use crate::lexer::{Gap, LexError, Lexer, Token, TokenLimit};
@@ -161,7 +163,7 @@ impl fmt::Display for QbspWarning {
 #[derive(Clone, Debug, PartialEq)]
 pub struct QbspFace {
     /// The three points, read with `atoi` (MAP-3.3).
-    pub points: [[f32; 3]; 3],
+    pub points: [Vec3; 3],
     /// Its plane (MAP-3.4).
     pub plane: Plane<f32>,
     /// Its texinfo, an index into [`QbspMap::texinfo`] (MAP-4.7).
@@ -379,6 +381,7 @@ impl QbspMap {
             let rotate = int_to_f32(c_atoi(reader.same_line()?.text));
             let scale_s = to_f32(c_atof(reader.same_line()?.text));
             let scale_t = to_f32(c_atof(reader.same_line()?.text));
+            let points = points.map(Vec3::from_array);
             if faces.iter().any(|face| face.plane.holds(&points)) {
                 self.warnings.push(QbspWarning::DuplicatePlane { line });
                 continue;
