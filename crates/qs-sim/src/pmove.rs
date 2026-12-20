@@ -21,9 +21,9 @@ use crate::collision::{
 use crate::motion::{JUMP_SPEED, STEP_HEIGHT};
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
-pub const PLAYER_MINS: Vec3 = HULL1.0;
+pub const PLAYER_MINS: Vec3 = HULL1.mins();
 /// `player_maxs`, the player's box above its origin (QW-10.1).
-pub const PLAYER_MAXS: Vec3 = HULL1.1;
+pub const PLAYER_MAXS: Vec3 = HULL1.maxs();
 /// `MAX_PHYSENTS`, the most entities one move clips against, the world among them (QW-10.2).
 pub(crate) const MAX_PHYSENTS: usize = 32;
 /// `BUTTON_JUMP`, the command's jump button (QW-10.7).

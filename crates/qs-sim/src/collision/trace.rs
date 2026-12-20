@@ -10,7 +10,7 @@
 
 use qc_builtins::hexen2_math::Axes;
 use qs_bsp::BspFormat;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::area::MoveKind;
 use super::hull::{
@@ -249,7 +249,7 @@ impl Mover {
     ) -> Result<Trace, CollisionError> {
         let mover = self;
         let mut trace = Trace::new(end);
-        let (hull, offset) = hull_for_entity(ent, model, sets, (mins, maxs), mover)?;
+        let (hull, offset) = hull_for_entity(ent, model, sets, Bounds::new(mins, maxs), mover)?;
         let world = sets.first();
         let game = world.map_or(BspFormat::Quake, HullSet::format);
         let hexen2 = match game {

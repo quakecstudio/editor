@@ -201,8 +201,14 @@ fn hull_for_entity_picks_by_width() {
     let mut ent = world();
     ent.origin = Vec3::new(5.0, 6.0, 7.0);
     let pick = |mins: Vec3, maxs: Vec3| {
-        let (hull, offset) =
-            hull_for_entity(&ent, model, sets, (mins, maxs), &Mover::default()).unwrap();
+        let (hull, offset) = hull_for_entity(
+            &ent,
+            model,
+            sets,
+            Bounds::new(mins, maxs),
+            &Mover::default(),
+        )
+        .unwrap();
         (hull.hull().clip_mins, offset)
     };
     assert_eq!(
@@ -240,7 +246,7 @@ fn hull_for_entity_picks_by_width() {
         &boxed,
         None,
         sets,
-        (Vec3::splat(-4.0), Vec3::splat(4.0)),
+        Bounds::new(Vec3::splat(-4.0), Vec3::splat(4.0)),
         &Mover::default(),
     )
     .unwrap();
@@ -279,7 +285,7 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
             &not_pushing,
             collision.model(1.0),
             sets,
-            (Vec3::ZERO, Vec3::ZERO),
+            Bounds::new(Vec3::ZERO, Vec3::ZERO),
             &Mover::default()
         ),
         Err(CollisionError::SolidBspWithoutPush)
@@ -289,7 +295,7 @@ fn solid_bsp_needs_a_pusher_and_a_brush_model() {
             &world(),
             None,
             sets,
-            (Vec3::ZERO, Vec3::ZERO),
+            Bounds::new(Vec3::ZERO, Vec3::ZERO),
             &Mover::default()
         ),
         Err(CollisionError::PushWithoutBsp)
@@ -836,11 +842,17 @@ fn box_on_plane_side_is_front_back_or_both() {
         signbits: 0,
     };
     assert_eq!(
-        box_on_plane_side((Vec3::splat(5.0), Vec3::splat(9.0)), &axial),
+        box_on_plane_side(Bounds::new(Vec3::splat(5.0), Vec3::splat(9.0)), &axial),
         1
     );
-    assert_eq!(box_on_plane_side((Vec3::ZERO, Vec3::splat(5.0)), &axial), 2);
-    assert_eq!(box_on_plane_side((Vec3::ZERO, Vec3::splat(6.0)), &axial), 3);
+    assert_eq!(
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::splat(5.0)), &axial),
+        2
+    );
+    assert_eq!(
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::splat(6.0)), &axial),
+        3
+    );
     let on_y = super::Plane {
         normal: [0.0, 1.0, 0.0],
         dist: 5.0,
@@ -848,7 +860,10 @@ fn box_on_plane_side_is_front_back_or_both() {
         signbits: 0,
     };
     assert_eq!(
-        box_on_plane_side((Vec3::new(0.0, 6.0, 0.0), Vec3::new(1.0, 9.0, 1.0)), &on_y),
+        box_on_plane_side(
+            Bounds::new(Vec3::new(0.0, 6.0, 0.0), Vec3::new(1.0, 9.0, 1.0)),
+            &on_y
+        ),
         1
     );
     let general = super::Plane {
@@ -858,7 +873,7 @@ fn box_on_plane_side_is_front_back_or_both() {
         signbits: 1,
     };
     // Sign bit 0: the far corner takes mins on x.
-    let side = |mins, maxs| box_on_plane_side((mins, maxs), &general);
+    let side = |mins, maxs| box_on_plane_side(Bounds::new(mins, maxs), &general);
     assert_eq!(
         side(Vec3::new(-10.0, 1.0, 0.0), Vec3::new(-1.0, 2.0, 0.0)),
         1
@@ -878,7 +893,7 @@ fn box_on_plane_side_is_front_back_or_both() {
     assert_eq!(side(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), 3);
     assert_eq!(
         box_on_plane_side(
-            (Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)),
+            Bounds::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)),
             &super::Plane {
                 signbits: 0,
                 ..general
@@ -895,14 +910,14 @@ fn box_on_plane_side_is_front_back_or_both() {
     };
     assert_eq!(
         box_on_plane_side(
-            (Vec3::new(0.0, 0.0, -2.0), Vec3::new(1.0, 1.0, -1.0)),
+            Bounds::new(Vec3::new(0.0, 0.0, -2.0), Vec3::new(1.0, 1.0, -1.0)),
             &down
         ),
         1
     );
     assert_eq!(
         box_on_plane_side(
-            (Vec3::new(0.0, -2.0, 1.0), Vec3::new(1.0, -1.0, 2.0)),
+            Bounds::new(Vec3::new(0.0, -2.0, 1.0), Vec3::new(1.0, -1.0, 2.0)),
             &down
         ),
         2
@@ -1590,7 +1605,7 @@ fn every_axis_has_its_sign_bit() {
     // Bit 1: the far corner takes the mins on y. Box x 0 to 1, y 0 to 1: far (1, 0), 0.6 in
     // front; near (0, 1), -0.8 behind.
     assert_eq!(
-        box_on_plane_side((Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &on_y),
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &on_y),
         3
     );
     // With no bits the far corner is (1, 1), -0.2, not in front, and the near (0, 0), on the
@@ -1600,7 +1615,7 @@ fn every_axis_has_its_sign_bit() {
         ..on_y
     };
     assert_eq!(
-        box_on_plane_side((Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &no_bits),
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)), &no_bits),
         0
     );
     let on_z = super::Plane {
@@ -1610,7 +1625,7 @@ fn every_axis_has_its_sign_bit() {
         signbits: 4,
     };
     assert_eq!(
-        box_on_plane_side((Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &on_z),
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &on_z),
         3
     );
     let no_bits = super::Plane {
@@ -1618,7 +1633,7 @@ fn every_axis_has_its_sign_bit() {
         ..on_z
     };
     assert_eq!(
-        box_on_plane_side((Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &no_bits),
+        box_on_plane_side(Bounds::new(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), &no_bits),
         0
     );
 }

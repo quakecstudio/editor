@@ -31,12 +31,12 @@ pub const CONTENTS_CURRENT_0: i32 = -9;
 pub const CONTENTS_CURRENT_DOWN: i32 = -14;
 
 /// Hull 1's box, the player's (WORLD-1.2).
-pub const HULL1: (Vec3, Vec3) = (
+pub const HULL1: Bounds = Bounds::new(
     Vec3::from_array(BSP_HULL1_MINS),
     Vec3::from_array(BSP_HULL1_MAXS),
 );
 /// Hull 2's box (WORLD-1.2).
-pub const HULL2: (Vec3, Vec3) = (Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0));
+pub const HULL2: Bounds = Bounds::new(Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0));
 /// `size[0] < 3` picks hull 0 (WORLD-1.4).
 const POINT_SIZE: f32 = 3.0;
 /// `size[0] <= 32` picks hull 1 (WORLD-1.4).
@@ -153,7 +153,7 @@ impl HullSet {
                 ..clip(&self.nodes, Vec3::ZERO)
             },
             (_, Some((mins, _)), _) => clip(&self.clipnodes, Vec3::from(mins)),
-            (_, None, BspFormat::Quake) => clip(&self.clipnodes, HULL2.0),
+            (_, None, BspFormat::Quake) => clip(&self.clipnodes, HULL2.mins()),
             (_, None, BspFormat::Hexen2) => clip(&[], Vec3::ZERO),
         }
     }
@@ -445,9 +445,10 @@ pub fn hull_for_entity<'a>(
     ent: &Body,
     model: Option<&BrushModel>,
     sets: &'a [HullSet],
-    (mins, maxs): (Vec3, Vec3),
+    size: Bounds,
     mover: &Mover,
 ) -> Result<(EntityHull<'a>, Vec3), CollisionError> {
+    let (mins, maxs) = (size.mins(), size.maxs());
     if ent.solid == Solid::Bsp {
         if !ent.pusher {
             return Err(CollisionError::SolidBspWithoutPush);

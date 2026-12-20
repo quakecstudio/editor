@@ -251,12 +251,7 @@ impl LeafTree {
     #[must_use]
     pub fn touched(&self, abs: Bounds) -> Vec<i32> {
         let mut leafs = Vec::new();
-        self.find(
-            0,
-            (abs.mins(), abs.maxs()),
-            (&mut leafs, MAX_ENT_LEAFS),
-            self.nodes.len(),
-        );
+        self.find(0, abs, (&mut leafs, MAX_ENT_LEAFS), self.nodes.len());
         leafs
     }
 
@@ -266,24 +261,13 @@ impl LeafTree {
     #[must_use]
     pub fn efrags(&self, abs: Bounds) -> usize {
         let mut leafs = Vec::new();
-        self.find(
-            0,
-            (abs.mins(), abs.maxs()),
-            (&mut leafs, usize::MAX),
-            self.nodes.len(),
-        );
+        self.find(0, abs, (&mut leafs, usize::MAX), self.nodes.len());
         leafs.len()
     }
 
     /// The walk from `child`, each leaf but a solid one added to `out` while it holds fewer
     /// than `cap`.
-    fn find(
-        &self,
-        child: i32,
-        bounds: (Vec3, Vec3),
-        (out, cap): (&mut Vec<i32>, usize),
-        depth: usize,
-    ) {
+    fn find(&self, child: i32, bounds: Bounds, (out, cap): (&mut Vec<i32>, usize), depth: usize) {
         let Ok(node) = usize::try_from(child) else {
             // A leaf, `-1 - child`.
             let leaf = child
@@ -322,7 +306,8 @@ impl LeafTree {
 /// `BOX_ON_PLANE_SIDE`: 1 when the box is in front of the plane, 2 when behind it, 3 when it
 /// crosses it (WORLD-6.4).
 #[must_use]
-pub fn box_on_plane_side((emins, emaxs): (Vec3, Vec3), p: &Plane) -> u8 {
+pub fn box_on_plane_side(bounds: Bounds, p: &Plane) -> u8 {
+    let (emins, emaxs) = (bounds.mins(), bounds.maxs());
     let axial = match p.plane_type {
         0 => Some(qs_units::Axis::X),
         1 => Some(qs_units::Axis::Y),
