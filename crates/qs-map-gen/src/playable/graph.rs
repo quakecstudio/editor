@@ -9,7 +9,10 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use qs_units::{Axis, Bounds, Vec3};
 
-use super::{Bearer, CLIMB, Cell, Ground, Mover, PACE, Search, Stays, cell};
+use super::{
+    Bearer, CLIMB, Cell, FEET, Ground, HALF, HEAD, Mover, Open, PACE, Search, Stays, Through,
+    Volume, cell,
+};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
@@ -44,6 +47,10 @@ pub enum Wading {
 
 /// How far from where the graph has it a door or a train still bears a player there (BOT-2.7).
 const BEARS_WITHIN: f32 = 8.0;
+
+/// How far a player's box reaches into a door that it does not walk through for a move to pass
+/// through the door (BOT-2.21): a move along its face, or across its top, touches it and passes.
+const THROUGH_DEPTH: f32 = 1.0;
 
 /// How many times its length a move to a place that a standing thing takes up counts (BOT-2.15), so a
 /// route goes round the thing where it can.
@@ -133,6 +140,11 @@ pub struct Graph {
     /// The moves a teleporter makes, each from one place to another, and where the player comes to
     /// it (BOT-4.12).
     sent: HashMap<(u32, u32), Vec3>,
+    /// Each door a player does not walk through, by its brush model: its bounds where the map draws
+    /// it, and the moves that pass where it may stand (BOT-2.21).
+    gates: HashMap<usize, (Bounds, Vec<(u32, u32)>)>,
+    /// The leaps that fall into a place that hurts when they fall short (BOT-2.22).
+    over_hurt: HashSet<(u32, u32)>,
 }
 
 /// The square of the index `at` is over.
@@ -146,7 +158,7 @@ fn bucket(at: Vec3) -> [i32; 2] {
 }
 
 /// Whether the line from `a` to `b` meets the box `bounds`, its faces included.
-fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
+pub(super) fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
     let (min, max) = (bounds.mins(), bounds.maxs());
     let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
     for axis in Axis::ALL {
@@ -335,6 +347,32 @@ impl Graph {
         }
     }
 
+    /// The moves through the doors a player does not walk through, where `now` has each (BOT-2.21):
+    /// those whose line takes the player's box more than [`THROUGH_DEPTH`] into the door's box.
+    /// `now` gives how far the entity of a door's brush model is from where it is drawn, its
+    /// `origin`, `None` when it is gone or not solid.
+    #[must_use]
+    pub fn shut(&self, now: impl Fn(usize) -> Option<Vec3>) -> Vec<(Place, Place)> {
+        let mut shut = Vec::new();
+        for (&model, (drawn, moves)) in &self.gates {
+            let Some(origin) = now(model) else { continue };
+            let door = drawn.moved(origin);
+            let reach = Bounds::new(
+                door.mins() - Vec3::new(HALF, HALF, HEAD) + Vec3::splat(THROUGH_DEPTH),
+                door.maxs() + Vec3::new(HALF, HALF, FEET) - Vec3::splat(THROUGH_DEPTH),
+            );
+            for &(from, to) in moves {
+                let (Some(a), Some(b)) = (self.point(Place(from)), self.point(Place(to))) else {
+                    continue;
+                };
+                if line_meets_box(a, b, reach) {
+                    shut.push((Place(from), Place(to)));
+                }
+            }
+        }
+        shut
+    }
+
     /// The places `keep` keeps by their points, in no order of nearness.
     pub fn places_where(&self, mut keep: impl FnMut(Vec3) -> bool) -> impl Iterator<Item = Place> {
         (0..)
@@ -440,7 +478,11 @@ impl Graph {
                     continue;
                 }
                 match wading {
-                    Wading::Dry if self.hurting.contains(&next) => continue,
+                    Wading::Dry
+                        if self.hurting.contains(&next) || self.over_hurt.contains(&(n, next)) =>
+                    {
+                        continue;
+                    }
                     Wading::Dry | Wading::Through => {}
                 }
                 let weight = if avoid.taken.contains(&Place(next)) {
@@ -654,6 +696,9 @@ impl Ground<'_> {
                 if graph.hurting.contains(&to) {
                     length *= HURT_WEIGHT;
                 }
+                if leapt && self.leaps_over_hurt(held, *a, *b) {
+                    graph.over_hurt.insert((from, to));
+                }
                 if leapt {
                     length *= if self.scrapes(held, *a, *b) {
                         SCRAPE_WEIGHT
@@ -684,7 +729,47 @@ impl Ground<'_> {
                 }
             }
         }
+        graph.gates = self.gates(&graph);
         Some(graph)
+    }
+
+    /// The moves of `graph` that pass where each door a player does not walk through may stand
+    /// (BOT-2.21): where it is drawn, and where it opens to; by its brush model.
+    fn gates(&self, graph: &Graph) -> HashMap<usize, (Bounds, Vec<(u32, u32)>)> {
+        let mut gates: HashMap<usize, (Bounds, Vec<(u32, u32)>)> = HashMap::new();
+        for door in self
+            .doors
+            .iter()
+            .filter(|door| door.through == Through::Shut)
+        {
+            let Some(drawn) = Volume::of_model(self.bsp, door.model) else {
+                continue;
+            };
+            let at = drawn.bounds.moved(door.from);
+            let stands = match door.open {
+                Open::By(by) => at.joined(at.moved(by)),
+                Open::Gone => at,
+            };
+            let reach = Bounds::new(
+                stands.mins() - Vec3::new(HALF, HALF, HEAD),
+                stands.maxs() + Vec3::new(HALF, HALF, FEET),
+            );
+            let (_, through) = gates
+                .entry(door.model)
+                .or_insert_with(|| (drawn.bounds, Vec::new()));
+            for (from, (&a, moves)) in (0..).zip(graph.places.iter().zip(&graph.moves)) {
+                for &(to, _) in moves {
+                    let Some(&b) = graph.places.get(usize::try_from(to).unwrap_or(usize::MAX))
+                    else {
+                        continue;
+                    };
+                    if line_meets_box(a, b, reach) {
+                        through.push((from, to));
+                    }
+                }
+            }
+        }
+        gates
     }
 
     /// The shortest way a player at `from` goes to `to` (BOT-2.3): the route along the graph

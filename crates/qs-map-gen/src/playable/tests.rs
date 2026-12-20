@@ -19,7 +19,7 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
     LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
-    Sought, Starts, Stays, Train, Volume, Wading,
+    Sought, Starts, Stays, Through, Train, Volume, Wading,
 };
 
 mod locks;
@@ -2304,6 +2304,7 @@ fn a_door_stands_where_it_starts_and_where_it_goes() {
         open: Open::By(Vec3::new(10.0, 20.0, 30.0)),
         stays: Stays::Open,
         starts: Starts::Shut,
+        through: Through::Shut,
     };
     let (drawn, moved) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(11.0, 22.0, 33.0));
     let shut = Held::default();
@@ -2359,6 +2360,62 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
         assert_eq!(on(at, fired), Vec::<usize>::new(), "{at:?}");
     }
     assert_eq!(on([180.0, 300.0, top + 270.0], fired), vec![2]);
+}
+
+// spec BOT-2.20: a train carries the player along the line between its corners, through a trigger
+// hung over the pit it crosses, which opens the door on the far side; with the trigger beside that
+// line the bots' graph has no way through the door
+#[test]
+fn a_train_ride_fires_the_triggers_on_its_way() {
+    let route = |trigger_y: f64| {
+        // A ledge a step down on each side of a pit 400 wide, too wide to leap, where the train
+        // stops and is boarded, and the door's wall past the far one.
+        let bottom = -HIGH;
+        let floor = vec![
+            cuboid([-LONG, -WIDE, bottom], [-328.0, WIDE, 0.0]),
+            cuboid([-328.0, -WIDE, bottom], [-200.0, WIDE, -16.0]),
+            cuboid([-200.0, -WIDE, bottom], [200.0, WIDE, -200.0]),
+            cuboid([200.0, -WIDE, bottom], [328.0, WIDE, -16.0]),
+            cuboid([328.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        ];
+        let wall = vec![
+            cuboid([360.0, -WIDE, 0.0], [376.0, -32.0, HIGH]),
+            cuboid([360.0, 32.0, 0.0], [376.0, WIDE, HIGH]),
+            cuboid([360.0, -32.0, 128.0], [376.0, 32.0, HIGH]),
+        ];
+        let corner = |name: &str, next: &str, origin: &str| {
+            let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+            entity("path_corner", &pairs, Vec::new())
+        };
+        let deck = cuboid([-64.0, -64.0, -16.0], [64.0, 64.0, 0.0]);
+        let gate = cuboid([360.0, -32.0, 0.0], [376.0, 32.0, 128.0]);
+        let trigger = cuboid([-20.0, trigger_y, 8.0], [20.0, trigger_y + 16.0, 40.0]);
+        let map = Room {
+            world: wall,
+            floor,
+            entities: vec![
+                entity("func_train", &[("target", "west")], vec![deck]),
+                corner("west", "east", "-328 -64 -16"),
+                corner("east", "west", "200 -64 -16"),
+                entity(
+                    "func_door",
+                    &[("targetname", "gate"), ("angle", "-1")],
+                    vec![gate],
+                ),
+                entity("trigger_multiple", &[("target", "gate")], vec![trigger]),
+            ],
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let beyond = ground.path(start, Vec3::new(400.0, 0.0, 24.0));
+        beyond.and_then(|route| route.points().last().copied())
+    };
+    let past_the_door = |end: Option<Vec3>| end.is_some_and(|end| end.x() > 376.0);
+    assert!(past_the_door(route(-8.0)), "over the train's way");
+    assert!(!past_the_door(route(96.0)), "beside it");
 }
 
 // No spec statement: L-241, a search past the places it may take gives up, with no graph, and

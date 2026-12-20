@@ -337,6 +337,34 @@ opens them.
     and higher ones, and the graph has no moves for those. Such a jump rises past walls and
     ceilings that the measured one stays under, so the room the graph looks for along a leap would
     not be the room the jump needs.
+- **BOT-2.20** A move fires each trigger that the player's box passes through on the way. A trigger
+  opens what it fires (BOT-2.7) from the place the move ends at. The box goes straight from each
+  point of the move to the next:
+  - A fall goes from where it leaves the ground to where it lands.
+  - A ride up on a lift or a door goes from where the player boards it to its top.
+  - A ride on a train goes from where the player boards it through each of its corners in turn to
+    the stop it gets off at.
+
+  So a door that only a trigger in a lift's shaft opens is passed after a ride up through it. id's
+  e1m1 has one beside its first lift.
+- **BOT-2.21** A door that the player's touch does not open is kept out of while the game has it
+  closed. The graph opens it once anything reached in some state fires it (BOT-2.4). A walker that
+  goes to it before then walks into it and is stuck. These doors open by no touch:
+  - A `func_door` with a `targetname` or `health`, and no key. `LinkDoors` spawns no trigger field
+    for one ("shootable, fired, or key doors just needed the owner/enemy links, / they don't spawn
+    a field", `doors.qc`, `qcc/v101qc`). `door_touch` opens only a key door ("`if (!self.items)
+    return;`").
+  - A `func_door_secret`. Its `secret_touch` only prints its message.
+  - A `func_togglewall`, a wall a `killtarget` removes, and a target a shot fires.
+
+  A route keeps out of each move whose line passes into the box of such a door. The box is the
+  door's model where the game has it now, with the player's box round it, 1 unit less on each side.
+  A door that is gone, or that no longer stops a player, keeps no move out. An open door keeps out
+  only the moves into where it stands open.
+- **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that would come down in a place that hurts if
+  the player fell short. Such a leap is one where a fall, at any pace along the leap where the box
+  fits, lands in a place that hurts. The fall is from the higher of the leap's two ends. So a dry
+  walk does not leap a gap over slime or lava, as a jump that falls short lands in it.
 
 ## BOT-3 What a bot sees
 
@@ -587,6 +615,9 @@ opens them.
 - **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
+- **BOT-4.19** A walker comes to the last place of its route only on the ground or in water. A walker
+  that runs over a lip toward it passes it in the air. It may then land far below it. So the walk is
+  done only where the walker lands within reach of that place (BOT-4.8).
 
 ## BOT-5 Aim
 

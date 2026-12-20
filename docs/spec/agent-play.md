@@ -563,6 +563,9 @@ through each game's own client and networking; it never moves the player itself.
   player does where a crowd in and out of sight would end every walk after a frame. What it met is
   in the digest after it. Every other end holds as before, `death` too (AGPLAY-3.10). `game.goto`
   sends `foes` only when it is `pass`.
+- **AGPLAY-4.25** A dry route makes no leap over a place that hurts, which the player would fall into
+  if it fell short (BOT-2.22). So a place reached dry only by such a leap has no route
+  (`no_route`, AGPLAY-4.9). A route through may leap it.
 - **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`:
   - its `length`, from the player's origin as the walk started through each place of the route;
   - the `straight` distance from that origin to the place or the edict's box gone to;

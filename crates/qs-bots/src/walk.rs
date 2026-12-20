@@ -606,6 +606,7 @@ impl Walk {
     /// it has flown past (BOT-4.17). A place a ledge is jumped from is not come to from too
     /// far below to make the jump, and is walked to again by a walker that is, or that stands
     /// below the ledge out of reach of that place, as where a jump that fell short came down.
+    /// The route's last place is come to only on the ground or in water (BOT-4.19).
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP_HEIGHT
@@ -649,10 +650,12 @@ impl Walk {
             let past = leap.is_some() || flown_past;
             let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
+            // BOT-4.19: the walk's end is where the walker lands, not where it passes in the air.
+            let last = self.next.saturating_add(1) >= self.route.len();
             if (across <= REACHED_ACROSS || past)
                 && !too_low
                 && (-below..=STEP_HEIGHT).contains(&up)
-                && !(aloft && (ledge || over))
+                && !(aloft && (ledge || over || last))
             {
                 self.next = self.next.saturating_add(1);
             } else {
