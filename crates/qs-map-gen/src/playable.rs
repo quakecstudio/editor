@@ -917,16 +917,17 @@ impl Crossings {
 }
 
 /// The legs of each move every way of which goes along legs of its own (BOT-2.21): a leap or a
-/// ride. A move one way of which goes straight there is judged by that way.
+/// ride, each way's legs. A move one way of which goes straight there is walked, and judged by
+/// that way.
 #[derive(Debug, Default)]
 struct Paths {
-    every: HashMap<(u32, u32), Vec<Vec3>>,
+    every: HashMap<(u32, u32), Vec<Vec<Vec3>>>,
     plain: HashSet<(u32, u32)>,
 }
 
 impl Paths {
     /// Counts one way of making the move `pair`, along `legs`: none for a way straight there.
-    fn add(&mut self, pair: (u32, u32), legs: &[Vec3]) {
+    fn add(&mut self, pair: (u32, u32), legs: Vec<Vec3>) {
         if self.plain.contains(&pair) {
             return;
         }
@@ -935,11 +936,14 @@ impl Paths {
             self.plain.insert(pair);
             return;
         }
-        self.every.entry(pair).or_insert_with(|| legs.to_vec());
+        let ways = self.every.entry(pair).or_default();
+        if !ways.contains(&legs) {
+            ways.push(legs);
+        }
     }
 
-    /// The legs of the move `pair`, `None` when one way of it goes straight there.
-    fn get(&self, pair: (u32, u32)) -> Option<&[Vec3]> {
+    /// The legs of each way of the move `pair`, `None` when one way of it goes straight there.
+    fn get(&self, pair: (u32, u32)) -> Option<&[Vec<Vec3>]> {
         self.every.get(&pair).map(Vec::as_slice)
     }
 }
@@ -3699,7 +3703,7 @@ impl<'a> Ground<'a> {
                 };
                 explored.moves.push((next_id, id));
                 explored.crossed.add((next_id, id), &crossed);
-                explored.paths.add((next_id, id), &path);
+                explored.paths.add((next_id, id), path);
                 match way {
                     Way::Gone => {
                         explored.walked.insert((next_id, id));

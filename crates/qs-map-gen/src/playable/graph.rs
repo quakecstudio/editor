@@ -547,7 +547,7 @@ pub struct Graph {
     sent: HashMap<(u32, u32), Vec3>,
     /// The legs of each move that does not go straight from one place to the other, every way of
     /// it: a leap's arc and fall, or a ride by the train's corners (BOT-2.21).
-    legs: HashMap<(u32, u32), Vec<Vec3>>,
+    legs: HashMap<(u32, u32), Vec<Vec<Vec3>>>,
     /// Each door a player does not walk through (BOT-2.21).
     gates: Vec<Gate>,
     /// The leaps that fall into a place that hurts when they fall short (BOT-2.22).
@@ -646,13 +646,15 @@ impl Graph {
     }
 
     /// Whether the player's box on the move from the place at `from` to the one at `to` meets the
-    /// box `reach` (BOT-2.21): along its own legs for a leap or a ride, else straight across and
-    /// then up or down. A teleporter's move goes through no space between its places.
+    /// box `reach` (BOT-2.21): along the legs of any way of it, for a leap or a ride, else straight
+    /// across and then up or down. A teleporter's move goes through no space between its places.
     fn move_meets(&self, from: u32, to: u32, reach: Bounds) -> bool {
-        if let Some(legs) = self.legs.get(&(from, to)) {
-            return legs.windows(2).any(|leg| match leg {
-                [a, b] => line_meets_box(*a, *b, reach),
-                _ => false,
+        if let Some(ways) = self.legs.get(&(from, to)) {
+            return ways.iter().any(|legs| {
+                legs.windows(2).any(|leg| match leg {
+                    [a, b] => line_meets_box(*a, *b, reach),
+                    _ => false,
+                })
             });
         }
         if self.sent.contains_key(&(from, to)) {
@@ -1174,10 +1176,14 @@ impl Ground<'_> {
                     continue;
                 }
                 crossed.add((from, to), &passed);
-                paths.add(
-                    (from, to),
-                    explored.paths.get((to_node, from_node)).unwrap_or(&[]),
-                );
+                match explored.paths.get((to_node, from_node)) {
+                    Some(ways) => {
+                        for legs in ways {
+                            paths.add((from, to), legs.clone());
+                        }
+                    }
+                    None => paths.add((from, to), Vec::new()),
+                }
                 let (Some(a), Some(b)) = (
                     graph.places.get(usize::try_from(from).ok()?),
                     graph.places.get(usize::try_from(to).ok()?),
@@ -1254,8 +1260,9 @@ impl Ground<'_> {
         };
         // How far across the box of the move goes from its start.
         let spread = |from: u32, to: u32| match graph.legs.get(&(from, to)) {
-            Some(legs) => legs
+            Some(ways) => ways
                 .iter()
+                .flatten()
                 .filter_map(|&b| Some(across(point(from)?, b)))
                 .fold(0.0_f32, f32::max),
             None => line(from, to).map_or(0.0, |(a, b)| across(a, b)),
@@ -1966,6 +1973,31 @@ mod tests {
         };
         assert!(routed(vec![0, 1, 2, 3, 4]), "near it all the way");
         assert!(!routed(vec![0, 1, 2, 3]), "farther off between");
+    }
+
+    // spec BOT-2.21: a move made by leaps or rides along several ways meets a door when any of
+    // those ways goes into it, and one way of which goes straight there is judged by that way
+    #[test]
+    fn a_move_meets_a_door_along_any_way_of_it() {
+        let points = [Vec3::ZERO, Vec3::new(128.0, 0.0, 0.0)];
+        let mut g = graph(&points, &[(0, 1)]);
+        let door = Bounds::new(Vec3::new(56.0, -8.0, -8.0), Vec3::new(72.0, 8.0, 40.0));
+        let over = vec![points[0], Vec3::new(64.0, 0.0, 64.0), points[1]];
+        let through = vec![points[0], Vec3::new(64.0, 0.0, 0.0), points[1]];
+        let mut paths = super::super::Paths::default();
+        paths.add((0, 1), over.clone());
+        paths.add((0, 1), through);
+        paths.add((0, 1), over.clone());
+        assert_eq!(paths.get((0, 1)).map(<[Vec<Vec3>]>::len), Some(2));
+        g.legs = paths.every;
+        assert!(g.move_meets(0, 1, door), "one way goes through");
+        g.legs.insert((0, 1), vec![over.clone()]);
+        assert!(!g.move_meets(0, 1, door), "every way goes over");
+        let mut walked = super::super::Paths::default();
+        walked.add((0, 1), over.clone());
+        walked.add((0, 1), Vec::new());
+        walked.add((0, 1), over);
+        assert!(walked.get((0, 1)).is_none(), "walked straight there");
     }
 
     // spec BOT-2.21: the MOST_SHUT doors a route opens are the ones nearest the walker: a door
