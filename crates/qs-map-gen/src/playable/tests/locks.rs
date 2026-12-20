@@ -2,11 +2,14 @@
 
 //! Doors and triggers that need a key or a puzzle piece, as each game reads them (BOT-2.17).
 
-use qs_bsp::BspFormat;
+use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_map::Entity;
 use qs_units::{Bounds, Vec3};
 
 use super::super::locks::Rules;
-use super::super::{ExitReach, MOST_DOORS, Moves, Playability, Read, Sought, Volume};
+use super::super::{
+    ExitReach, Ground, MOST_DOORS, Mover, Moves, Playability, Read, Skill, Sought, Volume, Wading,
+};
 use super::{HIGH, Room, WIDE, cuboid, entity, walled};
 
 /// What a test puts in the room with the wall and its door.
@@ -125,6 +128,58 @@ fn a_trigger_that_names_a_piece_fires_to_a_player_that_has_it() {
     assert_eq!(found.exit, ExitReach::NotReached);
     assert_eq!(found.not_judged.len(), 1, "{:?}", found.not_judged);
     assert_eq!(found.not_judged[0].classname, "trigger_multiple");
+}
+
+// spec BOT-2.21: the graph does not know what pieces a walker holds, so a Hexen II trigger that needs
+// a piece opens nothing for a route, whether or not the piece is in the level
+#[test]
+fn a_route_goes_by_no_trigger_that_needs_a_piece() {
+    let reached = |piece: &[Entity]| {
+        let (world, door) = walled(&[("targetname", "gate")]);
+        let trigger = entity(
+            "trigger_once",
+            &[("target", "gate"), ("puzzle_piece_2", "soul")],
+            vec![cuboid([-300.0, -WIDE, 0.0], [-200.0, WIDE, HIGH])],
+        );
+        let map = Room {
+            world,
+            entities: [door, trigger]
+                .into_iter()
+                .chain(piece.iter().cloned())
+                .collect(),
+            ..Room::default()
+        }
+        .map();
+        let format = BspFormat::Hexen2;
+        let compiled = qs_map_bsp::Compiler::default()
+            .for_game(format)
+            .compile(&map, None)
+            .unwrap();
+        let bsp = Bsp::read_format(&compiled.bsp, BspLoader::default(), format, &[]).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let away = graph.away(|_| {
+            Some(Mover {
+                origin: Vec3::default(),
+                nextthink: 0.0,
+                velocity: Vec3::default(),
+            })
+        });
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        graph.point(to).unwrap().x() > 16.0
+            && graph
+                .route_avoiding(from, to, &away, Wading::Through)
+                .is_some()
+    };
+    let soul = entity(
+        "puzzle_piece",
+        &[SOUL, ("origin", "-380 64 24")],
+        Vec::new(),
+    );
+    assert!(!reached(&[soul]), "with the piece");
+    assert!(!reached(&[]), "without it");
 }
 
 // spec BOT-2.17: a Hexen II trigger with health is shot, and fires to a player that has no piece

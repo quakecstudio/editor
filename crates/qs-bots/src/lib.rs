@@ -36,7 +36,9 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, away, route_start, standing};
-pub use qs_map_gen::playable::{Avoid, Graph, LiftTravel, LiftTrigger, Mover, Place, Wading};
+pub use qs_map_gen::playable::{
+    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Place, Route, Wading,
+};
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
 pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};

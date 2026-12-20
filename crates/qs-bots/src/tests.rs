@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
+use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
@@ -1135,6 +1135,217 @@ fn a_route_passes_a_door_an_unjudged_entity_opens() {
     assert!(graph.route(start, beyond).is_some());
 }
 
+// spec BOT-4.20: a walker whose next move goes into a door that only a trigger opens waits while the
+// door opens, and is not stuck; in front of the door shut, it is
+#[test]
+fn a_walk_waits_for_a_door_to_open() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    // The door is the map's first brush model.
+    let door = |z: f32, up: f32| Body {
+        classname: b"door".to_vec(),
+        modelindex: 2.0,
+        velocity: Vec3::new(0.0, 0.0, up),
+        ..body(3, Vec3::new(0.0, 0.0, z))
+    };
+    let shut = Mover {
+        origin: Vec3::ZERO,
+        nextthink: 0.0,
+        velocity: Vec3::ZERO,
+    };
+    let (start, beyond) = (
+        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
+    );
+    let points = graph.route(start, beyond).unwrap().points().to_vec();
+    let (before, into) = points
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .find(|&(a, b)| {
+            graph
+                .door_ahead(a, b, |_| Some(shut))
+                .map(|(doorway, _)| doorway)
+                == Some(Doorway::Shut)
+        })
+        .unwrap();
+    // The door at each tenth of a second.
+    let stuck_at = |door: &dyn Fn(f32) -> Body| {
+        let mut walk = Walk::new(vec![before, into]);
+        // Within reach of the place before the door, and not of the one in it.
+        let me = body(2, before - (into - before) * 0.625);
+        (0..60_u8).find(|&tenth| {
+            walk.advance(&me);
+            walk.watch_lifts(&graph, &[me.clone(), door(f32::from(tenth))], &me);
+            walk.progress(f64::from(tenth) / 10.0, &me) == Progress::Stuck
+        })
+    };
+    assert_eq!(stuck_at(&|tenth| door(8.0 + tenth, 100.0)), None, "opening");
+    assert!(stuck_at(&|_| door(0.0, 0.0)).is_some(), "shut");
+    // A door held back as it opens keeps its speed and does not move (`door_blocked` turns back
+    // none whose `wait` is below 0).
+    assert!(stuck_at(&|_| door(8.0, 100.0)).is_some(), "held back");
+}
+
+// spec BOT-2.21: a trigger that removes itself once it fires opens a shut door for a route only
+// while the game has it, its box grown by the 1 SV_LinkEdict adds; a lasting trigger, whether or
+// not it is seen
+#[test]
+fn a_route_goes_by_a_trigger_once_only_while_it_stands() {
+    let reached = |class: &str, standing: Option<f32>| {
+        let mut file = MapFile::parse(&lift_and_door()).unwrap();
+        for door in &mut file.entities {
+            if door.classname() == Some(&b"func_door"[..]) {
+                door.set(b"targetname", b"gate").unwrap();
+            }
+        }
+        file.push_entity(entity(
+            class,
+            &[("target", "gate")],
+            vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+        ));
+        let graph = Bots::graph_of(
+            &compiled(&file.to_bytes()),
+            BspFormat::Quake,
+            quake(Deathmatch::Off),
+        )
+        .unwrap();
+        let door = Body {
+            classname: b"door".to_vec(),
+            modelindex: 2.0,
+            ..body(3, Vec3::ZERO)
+        };
+        let mut bodies = vec![body(2, Vec3::new(-400.0, 0.0, 24.0)), door];
+        if let Some(grown) = standing {
+            bodies.push(Body {
+                classname: class.as_bytes().to_vec(),
+                abs: Bounds::new(
+                    Vec3::new(-300.0 - grown, -128.0 - grown, -grown),
+                    Vec3::new(-200.0 + grown, 128.0 + grown, 64.0 + grown),
+                ),
+                ..body(4, Vec3::ZERO)
+            });
+        }
+        let away = crate::away(&graph, &bodies, &NO_SHAPES);
+        let (start, beyond) = (
+            graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+            graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
+        );
+        graph
+            .route_avoiding(start, beyond, &away, Wading::Through)
+            .is_some()
+    };
+    assert!(reached("trigger_once", Some(1.0)), "standing");
+    assert!(!reached("trigger_once", None), "gone");
+    assert!(!reached("trigger_once", Some(8.0)), "another box");
+    assert!(reached("trigger_multiple", None), "lasting");
+}
+
+// spec BOT-2.21: a door that a gone trigger_once and a lasting trigger both open is opened only by
+// the lasting one: a route goes round by it, not through the gone one's box
+#[test]
+fn a_route_goes_by_the_trigger_that_still_stands() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_once",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-120.0, 80.0, 0.0], [-60.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let door = Body {
+        classname: b"door".to_vec(),
+        modelindex: 2.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), door];
+    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let (start, beyond) = (
+        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
+    );
+    let route = graph
+        .route_avoiding(start, beyond, &away, Wading::Through)
+        .unwrap();
+    let by_the_lasting = route
+        .points()
+        .iter()
+        .any(|point| (-120.0..=-60.0).contains(&point.x()) && point.y() >= 64.0);
+    assert!(by_the_lasting, "{:?}", route.points());
+}
+
+// spec BOT-4.21: a bot's routes open no shut door, so an item behind a door that only a trigger opens
+// is not its goal until the door is open
+#[test]
+fn a_bot_goes_through_no_shut_door() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let rocket = Body {
+        origin: Vec3::new(100.0, 0.0, 0.0),
+        ..item(9, "weapon_rocketlauncher")
+    };
+    let goal = |z: f32| {
+        let door = Body {
+            classname: b"door".to_vec(),
+            modelindex: 2.0,
+            ..body(3, Vec3::new(0.0, 0.0, z))
+        };
+        let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket.clone(), door];
+        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        mind.decide(
+            &view(&bodies[0], &bodies, &[], 1.0),
+            Some(&graph),
+            &Weapons::id(),
+        );
+        mind.item_goal()
+    };
+    assert_eq!(goal(0.0), None, "shut");
+    assert_eq!(goal(120.0), Some(9), "open");
+}
+
 // spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on
 // the high floor; no route leads back down the lift's shaft to the start from the high floor
 // other than the fall, and a route to the start itself is the start alone
@@ -2041,6 +2252,65 @@ fn a_swimmer_dives_to_a_place_below() {
     let mut dry = Walk::new(vec![Vec3::new(0.0, 0.0, -24.0)]);
     dry.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
     assert!(dry.is_done(), "48 below is come to out of the water");
+}
+
+// spec BOT-4.19: falling the route's last place is not come to, though a place before it is;
+// landed out of its reach, as below a lip run over, the walk is not done; landed at it, or standing
+// on a monster there, it is
+#[test]
+fn the_last_place_is_come_to_only_once_landed() {
+    let route = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(100.0, 0.0, 24.0),
+        Vec3::new(200.0, 0.0, 24.0),
+    ];
+    let aloft = |x: f32, z: f32| Body {
+        flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, -10.0),
+        ..body(2, Vec3::new(x, 0.0, z))
+    };
+    // Standing still on a monster or a player, off any brush, it has no FL_ONGROUND.
+    let mut on_a_monster = Walk::new(route.clone());
+    on_a_monster.advance(&aloft(0.0, 24.0));
+    on_a_monster.advance(&aloft(100.0, 24.0));
+    on_a_monster.advance(&Body {
+        flags: CLIENT,
+        ..body(2, Vec3::new(196.0, 0.0, 24.0))
+    });
+    assert!(on_a_monster.is_done(), "standing on a monster at it");
+    let mut walk = Walk::new(route);
+    walk.advance(&aloft(0.0, 24.0));
+    walk.advance(&aloft(100.0, 24.0));
+    assert_eq!(
+        walk.next_place(),
+        Some(Vec3::new(200.0, 0.0, 24.0)),
+        "a place before the last"
+    );
+    walk.advance(&aloft(196.0, 20.0));
+    assert!(!walk.is_done(), "in the air at the last place");
+    walk.advance(&body(2, Vec3::new(196.0, 0.0, -48.0)));
+    assert!(!walk.is_done(), "landed 72 below it");
+    walk.advance(&body(2, Vec3::new(196.0, 0.0, 24.0)));
+    assert!(walk.is_done(), "landed at it");
+}
+
+// spec BOT-4.19: a walker rising at the route's last place, as a push throws it up, has come to it
+#[test]
+fn the_last_place_is_come_to_rising() {
+    let route = vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 24.0)];
+    let thrown = |z: f32| Body {
+        flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, z),
+        ..body(2, Vec3::new(96.0, 0.0, 28.0))
+    };
+    let mut walk = Walk::new(route.clone());
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(-10.0));
+    assert!(!walk.is_done(), "falling");
+    let mut walk = Walk::new(route);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(400.0));
+    assert!(walk.is_done(), "rising");
 }
 
 // spec BOT-4.8: out of the water and off the ground, a ledge's place, whose move climbs more

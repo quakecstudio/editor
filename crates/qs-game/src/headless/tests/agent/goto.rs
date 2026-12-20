@@ -24,7 +24,9 @@ use super::{Host, HostSpec, settled_as};
 /// `item_thing` is an item to walk to,
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
-/// and `slab` one 192 thick, the item and the slab with a model so the client is sent them; `pain`
+/// and `slab` one 192 thick, the item and the slab with a model so the client is sent them;
+/// `trigger_multiple` removes the `func_door` when a player touches it, or for one with a `wait`,
+/// the first time moves it 192 down and back `wait` seconds later; `pain`
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
 /// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
 /// player then with no damage sent, and `ender` writes the game's `svc_intermission`
@@ -227,6 +229,34 @@ void() far_touch = {
         self = self.enemy;
         plat_go_up();
     }
+};
+// A gate with `again` set opens again at each touch; any other, once, then goes.
+.float again;
+void() gate_shut = {
+    setorigin(self, '0 0 0');
+    if (self.again)
+        self.state = 0;
+    else
+        self.state = 2;
+};
+void() gate_touch = {
+    local entity door;
+    door = find(world, classname, \"func_door\");
+    if (other.classname == \"player\")
+        if (door) {
+            if (door.wait > 0 && door.state == 0) {
+                door.state = 1;
+                setorigin(door, '0 0 -192');
+                door.think = gate_shut;
+                door.nextthink = door.ltime + door.wait;
+            } else if (door.state != 1)
+                remove(door);
+        }
+};
+void() trigger_multiple = {
+    self.solid = 1;
+    setmodel(self, self.model);
+    self.touch = gate_touch;
 };
 void() func_plat = {
     self.solid = 4;
@@ -997,7 +1027,7 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec BOT-4.10, BOT-4.11, AGPLAY-4.26: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
@@ -1227,6 +1257,31 @@ fn a_walk_goes_round_a_bridge_that_is_away() {
             assert!(*z > 0.0, "{game:?}, {to:?}: {z}");
             spawned(&mut host, "bridge_in", [0.0; 3]);
         }
+    }
+}
+
+// spec AGPLAY-4.25, BOT-2.22: a walkway two thirds of the way over a pool of slime leaves a gap
+// leapt to the far floor; a dry walk there has no route and stays on the walkway's side, and a
+// walk through leaps it, in each game
+#[test]
+fn a_dry_walk_makes_no_leap_over_slime() {
+    let walkway = cuboid([0.0, -32.0, -16.0], [160.0, 32.0, 0.0]);
+    let map = pool(vec![entity("func_group", &[], vec![walkway])]);
+    let over = [384.0, 0.0, 24.0];
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "walkway", &map);
+        let dry = json!({ "point": over, "wading": "dry" });
+        let (ended, _) = walked(&mut host, &dry);
+        assert_eq!(ended["end"], "no_route", "{game:?}, dry: {ended}");
+        assert!(host.origin()[0] < 0.0, "{game:?}: {:?}", host.origin());
+        let (ended, track) = walked(&mut host, &json!({ "point": over }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, through: {ended}");
+        let lowest = track
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -60.0, "{game:?}: it fell to {lowest}");
     }
 }
 
@@ -1829,6 +1884,138 @@ fn a_walk_goes_back_down_a_lift() {
         assert_eq!(down["end"], "arrived", "{game:?}: {down}");
         let health = |ended: &Value| ended["state"]["bar"]["health"].clone();
         assert_eq!(health(&down), health(&up), "{game:?}: {down}");
+    }
+}
+
+// spec BOT-2.20: a trigger in a lift's shaft, which the player passes through as the lift carries it
+// up, fires: the door it opens leads off the lift's top. From the raised lift a walk to the floor past
+// that door arrives, and a walk to an item there takes it, in each game. The level is e1m1's, whose
+// secret door by the green armour opens so (L-251)
+#[test]
+fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
+    let mut map = course();
+    for entity in &mut map.entities {
+        if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+            entity.set(b"spawnflags", b"128").unwrap();
+        }
+    }
+    let door = [("targetname", "gate"), ("angle", "-1")];
+    let slab = cuboid([992.0, -128.0, 128.0], [1008.0, 128.0, 256.0]);
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    // Inside the shaft, so a player who falls beside the lift does not touch it, and above where
+    // a jump from the lift at its bottom reaches, below its top.
+    let shaft = cuboid([880.0, -112.0, 112.0], [976.0, 112.0, 120.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![shaft],
+    ));
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "gate", &map);
+        let (mut ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        // Hexen II's slower player takes more than a walk's frames to get there.
+        if ended["end"] == "done" {
+            (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        }
+        assert_eq!(ended["end"], "arrived", "{game:?}, onto the lift: {ended}");
+        assert!(host.origin()[2] > 150.0, "{game:?}: {:?}", host.origin());
+        let item = spawned(&mut host, "item_thing", [1100.0, 64.0, 129.0]);
+        listed(&mut host, item);
+        let (ended, _) = walked(&mut host, &json!({ "point": [1100.0, -64.0, 152.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, off the lift: {ended}");
+        let (ended, _) = walked(&mut host, &json!({ "edict": item }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, to the item: {ended}");
+        let place = [1100.0, 64.0, 129.0 + 1.0 + 24.0];
+        assert!(
+            distance(host.origin(), place) < TOUCHING,
+            "{game:?}: {:?}",
+            host.origin()
+        );
+    }
+}
+
+// spec BOT-2.21: a door that only a trigger opens is gone through by a walk that passes the
+// trigger on its way: with the trigger across the corridor before the door, one walk passes it and
+// goes through; with it in a dead end behind the start, the walk goes there first, in each game
+// (L-252)
+#[test]
+fn a_walk_goes_through_a_shut_door_by_its_trigger() {
+    let course_with = |trigger: Brush| {
+        let mut map = course();
+        let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+        let door = [("targetname", "gate"), ("angle", "-1")];
+        map.push_entity(entity("func_door", &door, vec![slab]));
+        map.push_entity(entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![trigger],
+        ));
+        map
+    };
+    let before = course_with(cuboid([-300.0, -128.0, 0.0], [-260.0, 128.0, 64.0]));
+    // Thick enough that a walker that comes to a place in it surely touches it (BOT-2.21), and out
+    // of the start's reach.
+    let behind = course_with(cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        for (case, map) in [("before", &before), ("behind", &behind)] {
+            let mut host = on_map(spec, case, map);
+            let (ended, _) = walked(&mut host, &past);
+            assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
+        }
+    }
+}
+
+// spec AGPLAY-4.27: a walk stuck at a door that shut again before it came there plans its route
+// again from where the player is, back by the trigger and through, in each game
+#[test]
+fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+    let door = [("targetname", "gate"), ("angle", "-1"), ("wait", "0.5")];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![trigger],
+    ));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shuts", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.27: a walk plans again once for each move at a shut door: a door that shuts each
+// time before the player comes to it ends the walk as stuck, in each game
+#[test]
+fn a_walk_plans_again_once_at_a_door() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+    let door = [
+        ("targetname", "gate"),
+        ("angle", "-1"),
+        ("wait", "0.1"),
+        ("again", "1"),
+    ];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![trigger],
+    ));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shuts", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
     }
 }
 

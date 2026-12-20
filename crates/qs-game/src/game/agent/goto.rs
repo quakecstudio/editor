@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_bots::{Avoid, Leap, Place, Progress, Stride, Swim, Wading, Walk, standing};
+use qs_bots::{Avoid, Doorway, Leap, Place, Progress, Route, Stride, Swim, Wading, Walk, standing};
 use qs_bridge::{
     self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
@@ -195,6 +195,11 @@ pub(super) struct Walking {
     to: Goal,
     /// Whether it goes on past the foes it meets (AGPLAY-4.24).
     foes: Foes,
+    /// Whether its route may go through slime and lava (AGPLAY-4.11), as it is planned again
+    /// (AGPLAY-4.27).
+    wading: Wading,
+    /// The moves at a shut door it was stuck on and planned again from (AGPLAY-4.27).
+    planned_again: Vec<(Vec3, Vec3)>,
     /// The foes in the player's sight after the last frame checked, `None` before the first
     /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
     in_sight: Option<Vec<usize>>,
@@ -244,6 +249,8 @@ impl Walking {
             route,
             to,
             foes: Foes::Stop,
+            wading: Wading::Through,
+            planned_again: Vec::new(),
             in_sight: None,
             length,
             straight: to.distance(from),
@@ -256,6 +263,12 @@ impl Walking {
     /// The walk doing as `foes` says about the foes it meets (AGPLAY-4.24).
     pub(super) fn meeting(mut self, foes: Foes) -> Self {
         self.foes = foes;
+        self
+    }
+
+    /// The walk whose route wades as `wading` lets it (AGPLAY-4.11).
+    pub(super) const fn wading(mut self, wading: Wading) -> Self {
+        self.wading = wading;
         self
     }
 
@@ -592,60 +605,15 @@ impl Game {
             return;
         }
         self.agent.routing = None;
-        let bodies = self
+        let player = self
             .with_progs(|game, progs| game.world.bodies(progs))
-            .unwrap_or_default();
-        // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
-        self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
-        let away = self.bots.graph().map_or_else(Avoid::default, |graph| {
-            qs_bots::away(graph, &bodies, self.world.collision())
-        });
-        let player = bodies
-            .iter()
-            .find(|body| body.number == CLIENT_EDICT)
-            .cloned();
-        let goal = routing.to;
-        // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
-        // in line with it, so a place behind a wall is not gone to.
-        let near: Vec<(Place, Vec3)> = self.bots.graph().map_or_else(Vec::new, |graph| {
-            graph
-                .nearest_kept(goal.at(), |point| goal.distance(point) <= PLACE_REACH)
-                .into_iter()
-                .filter_map(|place| Some((place, graph.point(place)?)))
-                .collect()
-        });
-        let in_line: Vec<Place> = self
-            .with_progs(|game, progs| {
-                near.iter()
-                    .filter(|(_, point)| {
-                        goal.in_line(&mut game.world, progs, *point)
-                            .unwrap_or_else(|error| {
-                                tracing::warn!(%error, "the walk's goal was not traced");
-                                false
-                            })
-                    })
-                    .map(|(place, _)| *place)
-                    .collect()
-            })
-            .unwrap_or_default();
-        // AGPLAY-4.15: a player in the air walks from where it lands.
-        let start = player.as_ref().map(|me| {
-            self.with_progs(|game, progs| game.landing(progs, me))
-                .unwrap_or_else(|_| standing(me))
-        });
-        let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
-            let from = qs_bots::route_start(graph, &bodies, start, &away)?;
-            // AGPLAY-4.21: around where walks were stuck.
-            let stuck_on = self
-                .agent
-                .avoided
-                .iter()
-                .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
-            let avoid = away.and_moves(stuck_on);
-            in_line
-                .iter()
-                .find_map(|&to| graph.route_avoiding(from, to, &avoid, routing.wading))
-        });
+            .unwrap_or_default()
+            .into_iter()
+            .find(|body| body.number == CLIENT_EDICT);
+        let route = self
+            .with_progs(|game, progs| game.route_to(progs, routing.to, routing.wading))
+            .ok()
+            .flatten();
         let Some(route) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
@@ -662,7 +630,9 @@ impl Game {
             checked: 0,
             until: Vec::new(),
             walk: player.as_ref().map(|me| {
-                Walking::new(me.origin, route.points(), routing.to, walk).meeting(routing.foes)
+                Walking::new(me.origin, route.points(), routing.to, walk)
+                    .meeting(routing.foes)
+                    .wading(routing.wading)
             }),
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
@@ -674,6 +644,53 @@ impl Game {
                 tracing::warn!(error = %error.message, "the walk's first stride was not made");
             }
         }
+    }
+
+    /// The route of a walk to `goal` from where the player is now, wading as `wading` lets it
+    /// (AGPLAY-4.9, AGPLAY-4.11); `None` when none leads there.
+    fn route_to(&mut self, progs: &Progs<'_>, goal: Goal, wading: Wading) -> Option<Route> {
+        let bodies = self.world.bodies(progs);
+        // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
+        self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
+        let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
+        // AGPLAY-4.15: a player in the air walks from where it lands.
+        let start = self.landing(progs, me);
+        let graph = self.bots.graph()?;
+        let away = qs_bots::away(graph, &bodies, self.world.collision());
+        // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
+        // in line with it, so a place behind a wall is not gone to.
+        let near: Vec<(Place, Vec3)> = graph
+            .nearest_kept(goal.at(), |point| goal.distance(point) <= PLACE_REACH)
+            .into_iter()
+            .filter_map(|place| Some((place, graph.point(place)?)))
+            .collect();
+        let in_line: Vec<Place> = near
+            .iter()
+            .filter(|(_, point)| {
+                goal.in_line(&mut self.world, progs, *point)
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "the walk's goal was not traced");
+                        false
+                    })
+            })
+            .map(|(place, _)| *place)
+            .collect();
+        let from = qs_bots::route_start(graph, &bodies, start, &away)?;
+        // AGPLAY-4.21: around where walks were stuck.
+        let stuck_on = self
+            .agent
+            .avoided
+            .iter()
+            .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
+        let avoid = away.and_moves(stuck_on);
+        // AGPLAY-4.26: by what opens a shut door only when no place near the goal is reached
+        // without. Each search goes to the first place in line that has a route.
+        let first = |avoid: &Avoid| {
+            in_line
+                .iter()
+                .find_map(|&to| graph.route_avoiding(from, to, avoid, wading))
+        };
+        first(&avoid.clone().opening_nothing()).or_else(|| first(&avoid))
     }
 
     /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.9,
@@ -931,10 +948,26 @@ impl Game {
         }
         match walking.route.progress(time, me) {
             Progress::Stuck => {
-                let stuck_on = walking
-                    .route
-                    .move_made()
-                    .map(|made| stuck_at(me, &bodies, made));
+                let made = walking.route.move_made();
+                // AGPLAY-4.27: stuck at a door that has shut, the walk plans again from where
+                // the player is, once for each move at a door.
+                let again = made.filter(|made| {
+                    walking.route.door_ahead() == Some(Doorway::Shut)
+                        && !walking.planned_again.contains(made)
+                });
+                if let Some(made) = again {
+                    walking.planned_again.push(made);
+                    let (to, wading) = (walking.to, walking.wading);
+                    if let Some(route) = self.route_to(progs, to, wading) {
+                        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+                        walking.route.follow(route.points().to_vec(), time);
+                        if let Some(graph) = self.bots.graph() {
+                            walking.route.start_clear(graph);
+                        }
+                        return None;
+                    }
+                }
+                let stuck_on = made.map(|made| stuck_at(me, &bodies, made));
                 self.agent.avoided.extend(stuck_on);
                 Some(WalkEnd::Stuck)
             }

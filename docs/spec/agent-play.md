@@ -563,6 +563,17 @@ through each game's own client and networking; it never moves the player itself.
   player does where a crowd in and out of sight would end every walk after a frame. What it met is
   in the digest after it. Every other end holds as before, `death` too (AGPLAY-3.10). `game.goto`
   sends `foes` only when it is `pass`.
+- **AGPLAY-4.25** A dry route makes no leap over a place that hurts, which the player would fall into
+  if it fell short (BOT-2.22). So a place reached dry only by such a leap has no route
+  (`no_route`, AGPLAY-4.9). A route through may leap it.
+- **AGPLAY-4.26** A walk goes by what opens a shut door (BOT-2.21) only when no place near the goal
+  (AGPLAY-4.9) has a route that opens none. So a walk to a point beside a shut door stops at a place
+  in front of it, rather than going round the level to the trigger that opens it.
+- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.21) plans its route again
+  from where the player is, as AGPLAY-4.9 and AGPLAY-4.26 say, instead of ending. So a walk whose
+  door shut again before the player came to it goes back by the trigger that opens it. The walk
+  plans again once for each move at a door: stuck again at a door on a move it planned again from,
+  it ends as stuck. A walk with no route from where the player is ends as stuck too.
 - **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`:
   - its `length`, from the player's origin as the walk started through each place of the route;
   - the `straight` distance from that origin to the place or the edict's box gone to;

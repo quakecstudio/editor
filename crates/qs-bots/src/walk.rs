@@ -7,22 +7,20 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, QW_JUMP};
+pub(crate) use qs_map_gen::playable::{REACHED_ACROSS, REACHED_HEIGHT};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
 };
 use qs_units::{Axis, Vec3};
 
 use crate::aim::angles_to;
-use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, standing};
+use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, mover, standing};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
 /// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.1).
 const STUCK_DISTANCE: f32 = 32.0;
-/// How near across, and how far below or a step above, a place is come to (BOT-4.8).
-pub(crate) const REACHED_ACROSS: f32 = 24.0;
-pub(crate) const REACHED_HEIGHT: f32 = 48.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
@@ -294,6 +292,11 @@ pub struct Walk {
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
     /// plat moves.
     waiting: Option<Wait>,
+    /// How the doors that no touch opens stand on its move to its next place, with the sum of the
+    /// origins of those opening (BOT-4.20).
+    door: Option<(Doorway, Vec3)>,
+    /// Those origins as they were when they last moved, and when (BOT-4.20).
+    door_moved: Option<(Vec3, f64)>,
 }
 
 impl Default for Walk {
@@ -319,6 +322,8 @@ impl Walk {
             entering: None,
             hold: None,
             waiting: None,
+            door: None,
+            door_moved: None,
         }
     }
 
@@ -363,6 +368,9 @@ impl Walk {
             }
         }
         self.watch_teleporter(graph, at);
+        self.door = self
+            .move_made()
+            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, model)));
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
     }
@@ -588,6 +596,13 @@ impl Walk {
         Some((*before, self.next_place()?))
     }
 
+    /// How the doors that no touch opens stand on its move to its next place, as its last look
+    /// found them (BOT-4.20).
+    #[must_use]
+    pub fn door_ahead(&self) -> Option<Doorway> {
+        self.door.map(|(doorway, _)| doorway)
+    }
+
     /// Whether every place of the route was come to, or it has none.
     #[must_use]
     pub fn is_done(&self) -> bool {
@@ -606,6 +621,7 @@ impl Walk {
     /// it has flown past (BOT-4.17). A place a ledge is jumped from is not come to from too
     /// far below to make the jump, and is walked to again by a walker that is, or that stands
     /// below the ledge out of reach of that place, as where a jump that fell short came down.
+    /// The route's last place is come to only by a walker that is not going down (BOT-4.19).
     pub fn advance(&mut self, me: &Body) {
         let below = if me.waterlevel >= WAIST_DEEP {
             STEP_HEIGHT
@@ -649,10 +665,16 @@ impl Walk {
             let past = leap.is_some() || flown_past;
             let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
+            // BOT-4.19: the walk ends where the walker lands, not where it falls past in the air.
+            // One that stands on a monster or a player has no `FL_ONGROUND`, as `SV_FlyMove` sets
+            // it only on a brush, but `ClipVelocity` has stopped its fall: it is not going down.
+            let last = self.next.saturating_add(1) >= self.route.len();
+            let falling = aloft && me.velocity.z() < 0.0;
             if (across <= REACHED_ACROSS || past)
                 && !too_low
                 && (-below..=STEP_HEIGHT).contains(&up)
                 && !(aloft && (ledge || over))
+                && !(falling && last)
             {
                 self.next = self.next.saturating_add(1);
             } else {
@@ -696,12 +718,13 @@ impl Walk {
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
-    /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), or for one to go
-    /// down (BOT-4.10), is not stuck, and is measured from when the wait ends. One in the air is
+    /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), for one to go
+    /// down (BOT-4.10), or for a door on its next move to open (BOT-4.20), is not stuck, and is
+    /// measured from when the wait ends. One in the air is
     /// measured once it lands, a standing jump's time later at most (BOT-4.18).
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
-        if !self.coming.is_empty() || self.waits_at_top(time, me) {
+        if !self.coming.is_empty() || self.door_opens(time) || self.waits_at_top(time, me) {
             self.moved = Some((time, me.origin));
             return Progress::Moving;
         }
@@ -730,6 +753,24 @@ impl Walk {
         } else {
             Progress::Moving
         }
+    }
+
+    /// Whether a door on its next move is opening at `time` (BOT-4.20): moving away from where
+    /// the map places it, and seen to move within [`STUCK_TIME`]. A door held back as it opens,
+    /// by something in its way, stops moving and is waited for no longer.
+    fn door_opens(&mut self, time: f64) -> bool {
+        let Some((Doorway::Opening, at)) = self.door else {
+            self.door_moved = None;
+            return false;
+        };
+        let since = match self.door_moved {
+            Some((seen, since)) if distance(seen, at) <= 0.0 => since,
+            Some(_) | None => {
+                self.door_moved = Some((at, time));
+                time
+            }
+        };
+        time - since < STUCK_TIME
     }
 
     /// The stride `me` makes toward the next place (BOT-4.8), `None` once every place

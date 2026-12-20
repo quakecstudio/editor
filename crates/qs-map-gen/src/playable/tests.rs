@@ -18,8 +18,8 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
-    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
-    Sought, Starts, Stays, Train, Volume, Wading,
+    LiftTravel, LiftTrigger, Mover, Moves, Open, Passing, PlayError, Playability, Push, Search,
+    Skill, Sought, Starts, Stays, Sure, Train, Volume, Wading, Way,
 };
 
 mod locks;
@@ -199,6 +199,250 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(locked.unreached.len(), 1, "{:?}", locked.unreached);
     assert_eq!(locked.unreached[0].kind, Sought::Key);
     assert_eq!(behind("-200").exit, ExitReach::Reached);
+}
+
+// spec BOT-2.21: a door a touch does not open, one fired by name, one shot open or a secret door,
+// is kept as shut where the map places it; a door a touch opens, a key door and one that starts
+// open, which firing shuts, are not
+#[test]
+fn the_doors_no_touch_opens_are_kept_as_shut() {
+    let shut = |classname: &str, pairs: &[(&str, &str)]| {
+        let (wall, mut door) = walled(pairs);
+        door.set(b"classname", classname.as_bytes()).unwrap();
+        let map = Room {
+            world: wall,
+            entities: vec![door],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        ground.shut.iter().map(|door| door.rest).collect::<Vec<_>>()
+    };
+    assert_eq!(shut("func_door", &[]), [], "a touch opens it");
+    assert_eq!(
+        shut("func_door", &[("spawnflags", "8")]),
+        [],
+        "a key opens it"
+    );
+    let rest = [Vec3::default()];
+    assert_eq!(shut("func_door", &[("targetname", "gate")]), rest);
+    assert_eq!(shut("func_door", &[("health", "10")]), rest);
+    assert_eq!(shut("func_door_secret", &[]), rest);
+    assert_eq!(
+        shut("func_door", &[("targetname", "gate"), ("spawnflags", "1")]),
+        [],
+        "it starts open"
+    );
+}
+
+// spec BOT-2.21: a walker surely touches a trigger only from a place it touches from anywhere within
+// the walker's reach across of the place, or along a way through it drawn in by that: a place at
+// the edge of a trigger, or in one too thin or too low, touches it but not surely. A way past the
+// trigger's corner touches it not at all
+#[test]
+fn a_trigger_is_surely_touched_well_inside() {
+    let trigger = |x: [f64; 2], high: f64| {
+        entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([x[0], -64.0, 0.0], [x[1], 64.0, high])],
+        )
+    };
+    let gate = entity(
+        "func_door",
+        &[("targetname", "gate"), ("angle", "-1")],
+        vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, 128.0])],
+    );
+    let map = Room {
+        entities: vec![
+            trigger([-100.0, -52.0], 64.0),
+            trigger([100.0, 112.0], 64.0),
+            trigger([-460.0, -360.0], 16.0),
+            gate,
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let at = |x: f32| Vec3::new(x, 0.0, 24.0);
+    let crossed = |from: f32, to: f32| {
+        let crossed = ground.crossed_in(at(from), at(to), Passing::Reaching);
+        (
+            crossed.touched != Held::default(),
+            crossed.surely != Sure::default(),
+        )
+    };
+    assert_eq!(
+        crossed(-76.0, -76.0),
+        (true, true),
+        "in the middle of a thick one"
+    );
+    assert_eq!(crossed(-112.0, -112.0), (true, false), "at its edge");
+    assert_eq!(crossed(106.0, 106.0), (true, false), "in a thin one");
+    assert_eq!(crossed(-200.0, 0.0), (true, true), "through a thick one");
+    assert_eq!(crossed(0.0, 200.0), (true, false), "through a thin one");
+    assert_eq!(crossed(0.0, 0.0), (false, false), "away from both");
+    // A walker that comes to the place from 48 above passes over it.
+    assert_eq!(crossed(-410.0, -410.0), (true, false), "in a low one");
+    // The way is the line between the ends (BOT-2.20), not the box round them.
+    let past = ground.crossed_in(
+        Vec3::new(-200.0, 0.0, 24.0),
+        Vec3::new(0.0, 200.0, 24.0),
+        Passing::Reaching,
+    );
+    assert_eq!(past.touched, Held::default(), "a line past its corner");
+}
+
+// spec BOT-2.21: a door that waits on a counter's count or a monster's death, or a trigger that
+// fires only for a player facing its way, is touched, not surely opened
+#[test]
+fn a_trigger_surely_opens_nothing_a_counter_a_death_or_a_facing_waits_on() {
+    let trigger = |x: f64, target: &str| {
+        entity(
+            "trigger_multiple",
+            &[("target", target)],
+            vec![cuboid([x, -64.0, 0.0], [x + 100.0, 64.0, 64.0])],
+        )
+    };
+    let point = |class: &str, keys: &[(&str, &str)]| entity(class, keys, Vec::new());
+    let map = Room {
+        entities: vec![
+            trigger(-350.0, "twice"),
+            trigger(-150.0, "once"),
+            trigger(50.0, "closet"),
+            trigger(250.0, "relay"),
+            entity(
+                "trigger_multiple",
+                &[("target", "shared")],
+                vec![cuboid([340.0, -64.0, 0.0], [400.0, 64.0, 64.0])],
+            ),
+            point(
+                "monster_army",
+                &[
+                    ("targetname", "shared"),
+                    ("target", "gate"),
+                    ("origin", "-400 300 24"),
+                ],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "shared"), ("angle", "-1")],
+                vec![cuboid([460.0, -WIDE, 0.0], [476.0, WIDE, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "gate"), ("angle", "90")],
+                vec![cuboid([-500.0, -64.0, 0.0], [-400.0, 64.0, 64.0])],
+            ),
+            point(
+                "trigger_counter",
+                &[("targetname", "twice"), ("target", "gate")],
+            ),
+            point(
+                "trigger_counter",
+                &[("targetname", "once"), ("target", "gate"), ("count", "1")],
+            ),
+            point(
+                "monster_army",
+                &[
+                    ("targetname", "closet"),
+                    ("target", "gate"),
+                    ("origin", "400 300 24"),
+                ],
+            ),
+            point(
+                "trigger_relay",
+                &[("targetname", "relay"), ("target", "gate")],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([420.0, -WIDE, 0.0], [436.0, WIDE, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let crossed = |x: f32| {
+        let crossed = ground.crossed_in(
+            Vec3::new(x, 0.0, 24.0),
+            Vec3::new(x, 0.0, 24.0),
+            Passing::Reaching,
+        );
+        (
+            crossed.touched != Held::default(),
+            crossed.surely != Sure::default(),
+        )
+    };
+    assert_eq!(crossed(-300.0), (true, false), "a counter of 2");
+    assert_eq!(crossed(-100.0), (true, true), "a counter of 1");
+    assert_eq!(crossed(100.0), (true, false), "a monster's death");
+    assert_eq!(crossed(300.0), (true, true), "a relay");
+    assert_eq!(crossed(-450.0), (true, false), "one way");
+    assert_eq!(crossed(370.0), (true, true), "a door named as a monster is");
+}
+
+// spec BOT-2.21: a fired door past the doors the graph tells apart is not judged, so it is not
+// kept as shut
+#[test]
+fn a_door_past_the_most_is_not_kept_as_shut() {
+    let doors = (0..=super::MOST_DOORS)
+        .map(|n| {
+            let x = f64::from(u32::try_from(n).unwrap()) * 32.0 - 2048.0;
+            entity(
+                "func_door",
+                &[("targetname", &format!("gate{n}")), ("spawnflags", "4")],
+                vec![cuboid([x, 400.0, 0.0], [x + 16.0, 432.0, 64.0])],
+            )
+        })
+        .collect();
+    let map = Room {
+        entities: doors,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert_eq!(ground.shut.len(), super::MOST_DOORS);
+    assert_eq!(ground.unjudged.len(), 1, "{:?}", ground.unjudged);
+}
+
+// spec BOT-2.21: doors linked to a key door are opened by touching it with the key, so neither half
+// of a key double door is kept as shut, though only one half names the key
+#[test]
+fn a_key_double_door_is_not_kept_as_shut() {
+    let (wall, _) = walled(&[]);
+    let half = |y: [f64; 2], pairs: &[(&str, &str)]| {
+        let mut door = entity(
+            "func_door",
+            pairs,
+            vec![cuboid([0.0, y[0], 0.0], [16.0, y[1], 128.0])],
+        );
+        door.set(b"angle", b"-1").unwrap();
+        door
+    };
+    let map = Room {
+        world: wall,
+        entities: vec![
+            half([-32.0, 0.0], &[("spawnflags", "8")]),
+            half([0.0, 32.0], &[]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert_eq!(ground.doors.len(), 2);
+    assert_eq!(ground.shut.len(), 0);
 }
 
 // spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
@@ -1545,6 +1789,50 @@ fn flooded_tunnel(lintel: f64) -> Room {
     }
 }
 
+// spec BOT-2.22: a leap that falls short lands on the first floor under it, so slime in a pool
+// between its ends hurts, and slime under the floor it crosses, or beside it, does not
+#[test]
+fn a_leap_falls_short_onto_the_first_floor_under_it() {
+    let held = Held::default();
+    let at = |x: f32, y: f32| Vec3::new(x, y, 24.0);
+    let pool = slimed(WIDE);
+    assert!(
+        pool.falls_short_into_hurt(held, at(-64.0, 0.0), at(64.0, 0.0)),
+        "over the pool"
+    );
+    assert!(
+        !pool.falls_short_into_hurt(held, at(-64.0, -100.0), at(-64.0, 100.0)),
+        "along its rim"
+    );
+    let sewer = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(-32.0, -WIDE, -64.0),
+            DVec3::new(32.0, WIDE, -48.0),
+        ),
+        &Surface {
+            texture: b"*slime".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [LONG, WIDE, -64.0]),
+            sewer,
+            cuboid([-LONG, -WIDE, -48.0], [LONG, WIDE, 0.0]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert!(
+        !ground.falls_short_into_hurt(held, at(-64.0, 0.0), at(64.0, 0.0)),
+        "over a floor with slime under it"
+    );
+}
+
 // spec BOT-2.4: a swimmer strokes to the highest depth within a step below its own that its box
 // fits, so a flooded tunnel only 4 units more than a box high, whose depth no swimmer's place
 // is at, is swum; one less than a box high is not
@@ -1594,6 +1882,171 @@ fn a_gap_is_leapt_from_either_side() {
             assert!((end - to).abs() <= 16.0, "{edge}: to {end}, not {to}");
         }
     }
+}
+
+// spec BOT-2.21: a walker surely sets off only what its way passes: not a trigger over the floor
+// it walks that a jump pace would rise into, nor one a leap passes, as a leap may carry the walker
+// far past its place
+#[test]
+fn a_walk_or_a_leap_surely_opens_no_door_overhead() {
+    let gate = entity(
+        "func_door",
+        &[("targetname", "gate"), ("angle", "-1")],
+        vec![cuboid([200.0, -WIDE, 0.0], [216.0, WIDE, 128.0])],
+    );
+    // Over the floor past the gap, above a walker's head.
+    let over = entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([40.0, -WIDE, 60.0], [140.0, WIDE, 110.0])],
+    );
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-64.0, WIDE, 0.0]),
+            cuboid([64.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([-64.0, -WIDE, -HIGH], [64.0, WIDE, -HIGH + 16.0]),
+        ],
+        entities: vec![over, gate],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let graph = ground.graph(&[Vec3::new(-200.0, 0.0, 24.0)]).unwrap();
+    let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
+    let away = graph.away(|_| {
+        Some(Mover {
+            origin: Vec3::ZERO,
+            nextthink: 0.0,
+            velocity: Vec3::default(),
+        })
+    });
+    let route = |to: f32| graph.route_avoiding(place(-200.0), place(to), &away, Wading::Through);
+    assert!(route(150.0).is_some(), "the leap");
+    assert_eq!(graph.point(place(400.0)), Some(Vec3::new(400.0, 0.0, 24.0)));
+    assert!(route(400.0).is_none(), "past the door");
+}
+
+// spec BOT-2.21: a ride passes every height of its way, so it surely sets off a trigger too thin
+// for a walker that comes to a place from anywhere about it, as the one in e1m1's lift shaft
+#[test]
+fn a_ride_surely_opens_what_a_thin_trigger_in_its_way_fires() {
+    let map = Room {
+        entities: vec![
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![cuboid([-64.0, -64.0, 112.0], [64.0, 64.0, 120.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let (bottom, top) = (Vec3::new(0.0, 0.0, 24.0), Vec3::new(0.0, 0.0, 200.0));
+    assert_ne!(ground.ridden(bottom, top).crossed.surely, Sure::default());
+    let walked = ground.crossed_in(bottom, top, Passing::Reaching);
+    assert_eq!(walked.surely, Sure::default(), "walked");
+}
+
+// spec BOT-2.21: a pace into a teleporter surely sets off only what it passes on the way to the
+// teleporter, not what lies on a line on to where the teleporter sends it
+#[test]
+fn a_pace_into_a_teleporter_surely_opens_nothing_past_it() {
+    let map = Room {
+        world: split(),
+        entities: vec![
+            entity(
+                "trigger_teleport",
+                &[("target", "dest")],
+                vec![cuboid([-300.0, -WIDE, 0.0], [-280.0, WIDE, 128.0])],
+            ),
+            entity(
+                "info_teleport_destination",
+                &[("targetname", "dest"), ("origin", "300 0 0")],
+                Vec::new(),
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![cuboid([100.0, -WIDE, 0.0], [200.0, WIDE, 64.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([400.0, -WIDE, 0.0], [416.0, WIDE, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let from = Vec3::new(-316.0, 0.0, 24.0);
+    let landing = ground
+        .paced(Held::default(), from, [16.0, 0.0], CLIMB)
+        .unwrap();
+    assert!(matches!(landing.way, Way::Sent(_)), "{:?}", landing.way);
+    assert_ne!(
+        ground
+            .crossed_in(from, landing.at, Passing::Reaching)
+            .surely,
+        Sure::default(),
+        "the line on"
+    );
+    assert_eq!(landing.crossed.surely, Sure::default());
+}
+
+// spec BOT-2.21: a walker that runs off a ledge flies on past its lip, so a pace off it surely sets
+// off nothing on the way down, though the line from its top to where it lands passes a trigger
+#[test]
+fn a_pace_off_a_ledge_surely_opens_nothing_on_the_way_down() {
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 128.0]),
+            cuboid([0.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+        ],
+        entities: vec![
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![cuboid([0.0, -WIDE, 0.0], [60.0, WIDE, 64.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, 128.0])],
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    // The last place the ledge bears the player, its box over the lip.
+    let from = Vec3::new(8.0, 0.0, 152.0);
+    let landing = ground
+        .paced(Held::default(), from, [16.0, 0.0], CLIMB)
+        .unwrap();
+    assert!(landing.at.z() < 64.0, "{:?}", landing.at);
+    assert_ne!(
+        ground
+            .crossed_in(from, landing.at, Passing::Reaching)
+            .surely,
+        Sure::default(),
+        "the line down"
+    );
+    assert_eq!(landing.crossed.surely, Sure::default());
 }
 
 // spec BOT-2.4: the corner of a pit is walked round, though a leap across it is shorter: a leap
@@ -1882,6 +2335,7 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
                 at.filter(|_| model == 2).map(|origin| Mover {
                     origin: Vec3::from(origin),
                     nextthink: 0.0,
+                    velocity: Vec3::default(),
                 })
             });
             graph
@@ -1894,6 +2348,60 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
             "{case}: in, elsewhere, gone"
         );
     }
+}
+
+// spec BOT-2.20: a ride on a train passes each corner on the way to the stop it ends at, in their
+// order, so it sets off a trigger at a corner between, though the trigger is outside the box round
+// the ride's two ends
+#[test]
+fn a_train_ride_sets_off_what_its_corners_pass() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let entities = vec![
+        entity(
+            "func_train",
+            &[("target", "west")],
+            vec![cuboid([-100.0, -64.0, 48.0], [100.0, 64.0, 64.0])],
+        ),
+        corner("west", "east", "-140 -64 -16"),
+        corner("east", "back", "200 -64 -16"),
+        corner("back", "west", "-60 -64 -16"),
+        entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([240.0, -48.0, 8.0], [360.0, 48.0, 56.0])],
+        ),
+        entity(
+            "func_door",
+            &[("targetname", "gate"), ("angle", "-1")],
+            vec![cuboid([-300.0, 96.0, 0.0], [-280.0, 128.0, 64.0])],
+        ),
+    ];
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-160.0, WIDE, 0.0]),
+            cuboid([-160.0, -WIDE, -HIGH], [LONG, WIDE, -200.0]),
+        ],
+        entities,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let rides = ground.moves(Held::default(), Vec3::new(0.0, 0.0, 24.0));
+    let ride_to = |x: f32| {
+        rides
+            .iter()
+            .find(|landing| (landing.at.x() - x).abs() <= super::PACE && landing.at.z() > 0.0)
+            .unwrap()
+            .crossed
+            .surely
+    };
+    assert_ne!(ride_to(340.0), Sure::default(), "to the corner it is at");
+    assert_ne!(ride_to(80.0), Sure::default(), "past it to the next");
 }
 
 /// Whether the exit is reached past a pit too wide to leap whose bridge, a toggling door that
@@ -1969,6 +2477,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
                 Some(Mover {
                     origin: Vec3::new(0.0, 0.0, sunk),
                     nextthink: 1.0,
+                    velocity: Vec3::default(),
                 })
             });
             let route = graph.route_avoiding(start, on(goal), &away, Wading::Through);

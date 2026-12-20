@@ -337,6 +337,87 @@ opens them.
     and higher ones, and the graph has no moves for those. Such a jump rises past walls and
     ceilings that the measured one stays under, so the room the graph looks for along a leap would
     not be the room the jump needs.
+- **BOT-2.20** A ride sets off the triggers the player's box passes on the way, as a fall does. A
+  ride is a move made on a lift, a plat, a door that carries the player up, or a train. The way is
+  taken as the line from the player's origin at one end of the ride to the other. A train goes
+  round its corners in their order, so a ride on it passes the way to each corner before the stop
+  it ends at. So a trigger in a lift's shaft opens the door it fires for the moves from the lift's
+  top, as e1m1's secret door by the green armour opens (L-251).
+- **BOT-2.21** A walk keeps out of a door that no touch opens while the door is shut. Such a door is
+  one of these:
+  - a `func_door` in a group that no key opens and that gets no trigger field, because one of its
+    doors has a `targetname` or `health` (`LinkDoors`, `doors.qc`: "shootable, fired, or key doors
+    just needed the owner/enemy links, / they don't spawn a field"), and that does not start open;
+  - a `func_door_secret`, whose touch opens nothing;
+  - a wall that a `killtarget` removes.
+
+  Firing a door that starts open (`DOOR_START_OPEN`) moves it to where it is drawn, which shuts
+  it, so such a door is not one of these. A door past the 128 doors the graph tells apart is not
+  judged, and is not one of these either.
+
+  The graph keeps, for each such door, the moves that come into the box the door stands in at
+  rest, where its origin key puts it. The running game has the door in one of three states:
+  - shut: still within 1 unit of that origin, or moving back toward it;
+  - opening: moving away from that origin, or starting to from there;
+  - open: still, away from that origin, or gone from the game.
+
+  A door moves only while its `velocity` is set: `SUB_CalcMove` sets it ("`self.velocity =
+  vdestdelta * (1/traveltime);`") and `SUB_CalcMoveDone` clears it ("`self.velocity = '0 0
+  0';`", `subs.qc`). A route keeps out of the moves into a door only while the door is shut. A
+  Hexen II door that turns keeps nothing out, as its origin stays where it is when it is open.
+
+  A route may open shut doors on the way, and goes through each door after the move that opens it
+  (L-252). What a route has opened adds up move by move. A move opens a door only where a walker
+  surely sets off its trigger. These ways count:
+  - its way passes through the trigger drawn in across by `REACHED_ACROSS` (24, BOT-4.8), and
+    in height by the step below and the 48 above a place that a walker may come to it from, less
+    the player's box, so the walker touches it from wherever it comes to the move's places;
+  - a ride or a fall counts the way the player is carried or falls (BOT-2.20), drawn in across
+    as a walk's, but not in height, as the player passes every height of it.
+
+  The way of a pace, a step or a jump, is the line from where the walker stands to where it
+  lands, or to where it meets a teleporter that sends it on. The height a pace may climb is a
+  bound, and the walker does not rise to it. These surely set off nothing on the way:
+  - a leap, as it may carry the walker far past its place (BOT-4.17);
+  - a pace off a ledge, more than a step down, as the walker runs on past the lip as it falls
+    (BOT-4.19).
+
+  The move into a door may be the move that opens it, as for a trigger that reaches only a little
+  way out from the door. These triggers open nothing for a route:
+  - one that only a shot, an item or a button sets off;
+  - a Hexen II trigger that needs a puzzle piece, as the graph does not know what pieces the
+    walker holds;
+  - what fires through a `trigger_counter` whose `count` is not 1, as it fires only once it has
+    been used `count` times, 2 unless set (`trigger_counter`, `triggers.qc`: "`if (!self.count)
+    self.count = 2;`");
+  - what fires through a monster that something fires, as it fires its targets when it dies.
+    Another entity with the same `targetname` as the counter or the monster still fires at
+    once;
+  - a `trigger_once`, `trigger_multiple` or `trigger_secret` with `angles`, as it fires only for
+    a player facing its way (`multi_touch`, `triggers.qc`: "`if (v_forward * self.movedir < 0)`",
+    and then it returns, "not facing the right way").
+
+  A trigger that opens a door only through those is touched, but opens nothing for a route.
+
+  A trigger whose `wait` is not above 0 removes itself once it fires: a `trigger_once`, a
+  `trigger_secret`, a `trigger_multiple` with a `wait` below 0 (`multi_trigger`: "`self.think =
+  SUB_Remove;`"), and a `trigger_onlyregistered` (`remove (self);`). Such a trigger opens a door
+  for a route only while the game has it: an entity whose box is the trigger's, grown by the 1
+  `SV_LinkEdict` adds each way (START-2.2). Only the moves that set off such a trigger lose what
+  it opens when it is gone; a move that sets off another trigger that opens the same door keeps
+  it.
+
+  The time a door takes to open, and the time before it comes back, are not part of the route. A
+  walker waits at a door that is opening (BOT-4.20), and a walk stuck at a door that has shut again
+  plans its route again (AGPLAY-4.27).
+- **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that falls short into a place that hurts. A
+  player that falls short of a leap falls straight down from the line between the leap's ends, at
+  the higher end's height, and comes to rest on the first floor below, or in the first liquid. The
+  leap falls short into a place that hurts when, at any pace between its ends, that rest is in
+  slime or lava. A point of the line inside the world, as where the leap jumps a low wall, is no
+  fall. So slime beside either end, as along the rim of a pool, or under the floor the leap
+  crosses, does not count. The graph keeps one move for each pair of places, so the move is judged
+  as the graph first found it, in the state it was found in.
 
 ## BOT-3 What a bot sees
 
@@ -587,6 +668,20 @@ opens them.
 - **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
+- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or not
+  going down. A walker that runs over a lip toward it passes it in the air. It may then land far
+  below it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
+  walker rising there, as a `trigger_push` throws it up, is done there, as it does not land there.
+  So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
+  brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
+- **BOT-4.20** A walker whose next move goes into a door that is opening (BOT-2.21) waits for it,
+  and is not stuck (BOT-4.1), while the door has moved within the last two seconds. It is measured
+  again once the door no longer opens in its way. A door held back as it opens keeps its speed
+  but does not move, as `door_blocked` turns back only a door whose `wait` is not below 0 ("`if
+  (self.wait >= 0)`", `doors.qc`), so the walker stops waiting for it.
+- **BOT-4.21** A bot's routes open no shut door (BOT-2.21). A bot chooses its goals by many route
+  searches, and a route that opens doors searches a state for each set of doors opened. A bot
+  blocked by a door is stuck, and chooses its goal again from where it stands (BOT-4.1).
 
 ## BOT-5 Aim
 
