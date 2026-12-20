@@ -424,11 +424,16 @@ opens them.
   < 0)`", "`return;`", `triggers.qc`, `qcc/v101qc`; the same in uHexen2's `triggers.hc`). A route
   cannot tell which way the walker faces.
 
-  A door that opens at a touch fires its targets from its trigger field: the door's box, 60 units
-  wider on each side across and 8 above and below. The route counts the field as it does any
-  trigger. A door that links to no other (flag 4) gets no field ("`if (self.spawnflags & 4)`",
-  `LinkDoors`), so a touch never opens it. One that nothing names, shoots or unlocks is shut for
-  good.
+  A door that opens at a touch fires its targets from its trigger field. Doors that touch are
+  linked, and the group gets one field: the box round all of them, 60 units wider on each side
+  across and 8 above and below ("`self.owner.trigger_field = spawn_field(cmins, cmaxs);`",
+  `LinkDoors`). The field opens the group, and each door fires its own targets. The route counts
+  the field as it does any trigger. A door that links to no other (flag 4) gets no field ("`if
+  (self.spawnflags & 4)`", `LinkDoors`), so a touch never opens it. One that nothing names, shoots
+  or unlocks is shut for good.
+
+  A door past the doors the check tells apart (BOT-2.5) has no bit, and the check judges it open.
+  So a route goes through it too.
 
   A ride counts only for the triggers that the player's box passes on its way. So a trigger just
   before a door opens it as the walker comes to it. These are not counted on:

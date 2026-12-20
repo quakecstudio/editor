@@ -1778,8 +1778,11 @@ impl<'a> Ground<'a> {
         let mut locked: Vec<(Held, Vec<Event>)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
-        // The doors a player opens by coming to them, by their places in the lump.
-        let mut touched: BTreeSet<usize> = BTreeSet::new();
+        // The doors a player opens by coming to them, by their places in the lump, each with its
+        // group.
+        let mut touched: BTreeMap<usize, usize> = BTreeMap::new();
+        // The trigger field of each group a touch opens, before it is grown (`spawn_field`).
+        let mut fields: BTreeMap<usize, Volume> = BTreeMap::new();
         // The groups a player opens by a key or a shot, as often as it likes.
         let mut shut_again: BTreeSet<usize> = BTreeSet::new();
         // The groups a key opens at its touch (`door_touch`).
@@ -1883,7 +1886,9 @@ impl<'a> Ground<'a> {
                 } else {
                     Starts::Open
                 };
-                let through = if closed.contains(&group) && !keyed.contains(&group) {
+                // A door with no bit of its own is judged open (`unjudged`), so a route goes
+                // through it too.
+                let through = if opener.is_some() && !keyed.contains(&group) {
                     Through::Shut
                 } else {
                     Through::Walked
@@ -1900,7 +1905,15 @@ impl<'a> Ground<'a> {
             }
             let Some(bit) = bit.filter(|_| opener.is_some()) else {
                 if !closed.contains(&group) {
-                    touched.insert(r.place);
+                    touched.insert(r.place, group);
+                    // One field for the group, from its doors' joined bounds in their models'
+                    // own coordinates ("`cmins`", "`cmaxs`", `LinkDoors`).
+                    if let Some(drawn) = r.model.and_then(|model| Volume::of_model(bsp, model)) {
+                        fields
+                            .entry(group)
+                            .and_modify(|v: &mut Volume| v.bounds = v.bounds.joined(drawn.bounds))
+                            .or_insert(drawn);
+                    }
                 }
                 continue;
             };
@@ -2339,12 +2352,13 @@ impl<'a> Ground<'a> {
                         touch: Touch::Any,
                     });
                 }
-                // "`SUB_UseTargets();`" as it opens (`door_go_up`). Its trigger field is spawned
-                // at origin 0 from the door's own bounds (`spawn_field`: "`trigger = spawn();`",
-                // "`setsize (trigger, t1 - '60 60 8', t2 + '60 60 8');`"), so it stays where the
-                // model's coordinates put it, whatever the door's `origin` key (BOT-2.21).
-                ("func_door", Some(_)) if touched.contains(&place) && !r.fired().is_empty() => {
-                    if let Some(field) = r.model.and_then(|model| Volume::of_model(bsp, model)) {
+                // "`SUB_UseTargets();`" as it opens (`door_go_up`). Its group's one trigger field
+                // is spawned at origin 0 from the linked doors' bounds (`spawn_field`: "`trigger =
+                // spawn();`", "`setsize (trigger, t1 - '60 60 8', t2 + '60 60 8');`"), so it stays
+                // where the models' coordinates put it, whatever a door's `origin` key (BOT-2.21).
+                ("func_door", Some(_)) if !r.fired().is_empty() => {
+                    let field = touched.get(&place).and_then(|group| fields.get(group));
+                    if let Some(field) = field {
                         let reach = Vec3::from(FIELD_REACH);
                         ground.firings.push(Firing {
                             at: Where::Inside(Volume {
@@ -2970,10 +2984,14 @@ impl<'a> Ground<'a> {
                     (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
                 },
                 crossed: landing.crossed.with(&slipped.crossed),
-                path: if landing.path.is_empty() {
-                    Vec::new()
-                } else {
-                    [landing.path.as_slice(), &[slipped.at]].concat()
+                // The path ends where a teleporter sends the player on, so a slip at the far end
+                // adds no leg. Else the slip goes a pace across, then falls.
+                path: match landing.way {
+                    Way::Sent(_) => landing.path,
+                    Way::Gone | Way::Leapt if landing.path.is_empty() => Vec::new(),
+                    Way::Gone | Way::Leapt => {
+                        [landing.path.as_slice(), &[past, slipped.gone_to()]].concat()
+                    }
                 },
             };
         }

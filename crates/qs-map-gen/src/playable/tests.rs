@@ -18,9 +18,9 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
     After, Approach, Avoid, CLIMB, Crossing, Crossings, Door, ExitReach, Explored, FEET, FINE,
-    Graph, Ground, HALF, Held, JUMP, Jumps, LEAP, LiftTravel, LiftTrigger, Linked, Mover, Moves,
-    Open, PACE, PlayError, Playability, Push, Search, Skill, Sought, Starts, Stays, TOUCH_GAP,
-    Through, Train, Volume, Wading, Where,
+    Graph, Ground, HALF, Held, JUMP, Jumps, LEAP, Landing, LiftTravel, LiftTrigger, Linked,
+    MOST_DOORS, Mover, Moves, Open, PACE, PlayError, Playability, Push, Search, Skill, Sought,
+    Starts, Stays, TOUCH_GAP, Through, Train, Volume, Wading, Way, Where,
 };
 
 mod locks;
@@ -2680,6 +2680,139 @@ fn a_doors_trigger_field_opens_the_door_it_fires() {
             .route_avoiding(from, to, &avoid, Wading::Through)
             .is_some()
     );
+}
+
+// spec BOT-2.21: doors that touch are linked and get one trigger field, from their joined bounds:
+// a route passes the named door behind them that one of them fires only while the game has the
+// group's field standing
+#[test]
+fn linked_doors_share_one_trigger_field() {
+    let wall = |x: f64| {
+        vec![
+            cuboid([x, -WIDE, 0.0], [x + 16.0, -32.0, HIGH]),
+            cuboid([x, 32.0, 0.0], [x + 16.0, WIDE, HIGH]),
+            cuboid([x, -32.0, 128.0], [x + 16.0, 32.0, HIGH]),
+        ]
+    };
+    let leaf = |x: f64, y: [f64; 2]| vec![cuboid([x, y[0], 0.0], [x + 16.0, y[1], 128.0])];
+    let map = Room {
+        world: [wall(0.0), wall(96.0)].concat(),
+        entities: vec![
+            entity(
+                "func_door",
+                &[("target", "b"), ("angle", "-1")],
+                leaf(0.0, [-32.0, 0.0]),
+            ),
+            entity("func_door", &[("angle", "-1")], leaf(0.0, [0.0, 32.0])),
+            entity(
+                "func_door",
+                &[("targetname", "b"), ("angle", "-1")],
+                leaf(96.0, [-32.0, 32.0]),
+            ),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(300.0, 0.0, 24.0)).unwrap();
+    assert!(graph.point(to).unwrap().x() > 112.0);
+    // Only the group's field spans both leaves: 60 past each side of the pair.
+    let group = |b: Bounds| usize::from(b.mins().y() < -80.0 && b.maxs().y() > 80.0);
+    let routed = |stands: &dyn Fn(Bounds) -> usize| {
+        let shut = graph.shut(|_| Some(STILL), stands, Vec3::ZERO);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(routed(&group));
+    assert!(!routed(&|_| 0));
+}
+
+// spec BOT-2.21: a door past the doors a check tells apart is judged open, so a route goes through
+// it as the check does, and does not keep out of it for good
+#[test]
+fn a_door_past_the_most_doors_is_walked_through() {
+    let (world, door) = walled(&[("targetname", "gate")]);
+    let mut entities = Vec::new();
+    let mut x = -400.0;
+    for n in 0..MOST_DOORS {
+        let name = format!("filler{n}");
+        entities.push(entity(
+            "func_door",
+            &[("targetname", &name)],
+            vec![cuboid([x, 100.0, 100.0], [x + 2.0, 102.0, 110.0])],
+        ));
+        x += 4.0;
+    }
+    entities.push(door);
+    let map = Room {
+        world,
+        entities,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+    assert!(graph.point(to).unwrap().x() > 16.0);
+    let shut = graph.shut(|_| Some(STILL), |_| 1, Vec3::ZERO);
+    let avoid = Avoid::default().and_shut(shut);
+    assert!(
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    );
+}
+
+// spec BOT-2.20: a leap's legs end where a teleporter sends the player on, so a slip at the far
+// end adds none; a slip where the player comes down itself goes a pace across, then falls
+#[test]
+fn a_slip_past_a_teleporter_adds_no_leg() {
+    let rise = 1.2;
+    let shear = Affine::shear(DVec3::splat(0.0), Axis::Z, Axis::X, rise).unwrap();
+    let slope = cuboid([0.0, -WIDE, -HIGH], [128.0, WIDE, 0.0]);
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+            slope.transformed(&shear, TextureLock::Locked).unwrap(),
+            cuboid([128.0, -WIDE, -HIGH], [LONG, WIDE, 128.0 * rise]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let on_slope = ground.rest(Held::default(), Vec3::new(64.0, 0.0, 200.0));
+    let entry = Vec3::new(-300.0, 0.0, FEET);
+    let leapt = Vec3::new(-400.0, 0.0, FEET);
+    let landing = |way: Way, end: Vec3| Landing {
+        at: on_slope,
+        way,
+        crossed: Crossing::default(),
+        path: vec![leapt, end],
+    };
+    let sent = ground
+        .stands(Held::default(), landing(Way::Sent(entry), entry))
+        .unwrap();
+    assert_ne!(sent.at, on_slope);
+    assert_eq!(sent.path, [leapt, entry]);
+    let fell = ground
+        .stands(Held::default(), landing(Way::Leapt, on_slope))
+        .unwrap();
+    assert!(fell.path.len() > 2);
+    assert_eq!(fell.path[..2], [leapt, on_slope]);
+    assert_eq!(fell.path.last(), Some(&fell.at));
 }
 
 // spec BOT-2.21: a walker comes within FIRED_ACROSS of a place where its route sets a trigger off,
