@@ -438,13 +438,7 @@ impl Game {
     /// Whether a line from `eye` to the middle of edict `number`'s box `bounds`, or
     /// to one of its corners moved `CORNER_IN` toward the middle, meets nothing on the way or
     /// meets that edict first (AGPLAY-2.9).
-    fn sees(
-        &mut self,
-        progs: &Progs<'_>,
-        eye: Vec3,
-        number: usize,
-        bounds: Bounds,
-    ) -> bool {
+    fn sees(&mut self, progs: &Progs<'_>, eye: Vec3, number: usize, bounds: Bounds) -> bool {
         let (min, max) = (bounds.mins(), bounds.maxs());
         let middle = bounds.centre();
         let corner = |bits: usize| -> Vec3 {
