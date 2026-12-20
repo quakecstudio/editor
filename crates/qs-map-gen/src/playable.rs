@@ -277,6 +277,9 @@ const DOOR_START_OPEN: u32 = 1;
 const DOOR_DONT_LINK: u32 = 4;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
 const SECRET_YES_SHOOT: u32 = 16;
+/// The seconds a `func_door` and a `func_door_secret` with no `wait` wait open (`doors.qc`).
+const DOOR_WAIT: f32 = 3.0;
+const SECRET_WAIT: f32 = 5.0;
 /// `spawnflags` of a `func_togglewall` that blocks nothing until it is fired (`hip_part.qc`,
 /// `START_OFF`).
 const WALL_START_OFF: u32 = 1;
@@ -516,9 +519,29 @@ struct Door {
 #[derive(Clone, Copy, Debug)]
 struct ShutDoor {
     model: usize,
-    /// What opens it; `None` for one nothing opens.
-    opener: Option<Held>,
+    /// What opens it.
+    opener: Held,
     rest: Vec3,
+    kept: Kept,
+}
+
+/// How long a door that something fires stays out of the way once fired, before it starts back
+/// by itself (BOT-2.21).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kept {
+    /// It does not come back by itself: it stays open, is gone, or is moved back only by its
+    /// next firing (`DOOR_TOGGLE`).
+    ForGood,
+    /// It comes back after this many seconds where it opens to, its `wait`.
+    Seconds(f32),
+}
+
+impl Kept {
+    /// One that waits `wait` seconds, `default` for none or 0: "`if (!self.wait) self.wait =
+    /// 3;`" in `func_door`, and "`if (!self.wait) self.wait = 5;`" in `func_door_secret`.
+    fn after(wait: Option<f32>, default: f32) -> Self {
+        Self::Seconds(wait.filter(|wait| wait.abs() > 0.0).unwrap_or(default))
+    }
 }
 
 /// Where a door starts.
@@ -1543,11 +1566,21 @@ impl<'a> Ground<'a> {
                 // ("shootable, fired, or key doors just needed the owner/enemy links, / they don't
                 // spawn a field"). A door that turns on its hinges keeps its origin, so where it
                 // stands does not show it shut.
-                if closed.contains(&group) && !keyed.contains(&group) && offset.is_some() {
+                // One past `MOST_DOORS` has no opener, and is left unjudged.
+                if let Some(opener) = opener
+                    && !keyed.contains(&group)
+                    && offset.is_some()
+                {
+                    let kept = if rules.toggles(flags) || stays == Stays::Open {
+                        Kept::ForGood
+                    } else {
+                        Kept::after(r.float(b"wait"), DOOR_WAIT)
+                    };
                     ground.shut.push(ShutDoor {
                         model,
                         opener,
                         rest: r.origin(),
+                        kept,
                     });
                 }
                 ground.doors.push(Door {
@@ -1595,10 +1628,16 @@ impl<'a> Ground<'a> {
                 chains.link(Event::Door(bit), event);
             }
             // `secret_touch` only prints the door's message.
+            let kept = if rules.secret_returns(r.number(b"spawnflags")) {
+                Kept::after(r.float(b"wait"), SECRET_WAIT)
+            } else {
+                Kept::ForGood
+            };
             ground.shut.push(ShutDoor {
                 model,
-                opener: Some(Held::door(bit)),
+                opener: Held::door(bit),
                 rest: r.origin(),
+                kept,
             });
             ground.doors.push(Door {
                 model,
@@ -1686,8 +1725,9 @@ impl<'a> Ground<'a> {
             // A wall a `killtarget` removes is gone from the game once it is.
             ground.shut.push(ShutDoor {
                 model,
-                opener: Some(bit),
+                opener: bit,
                 rest: r.origin(),
+                kept: Kept::ForGood,
             });
             ground.doors.push(Door {
                 model,
@@ -2554,18 +2594,18 @@ impl<'a> Ground<'a> {
     /// to a place from anywhere within [`REACHED_ACROSS`] across of it, so it surely touches a
     /// trigger only where its way passes through the trigger drawn in by that less half its box.
     fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
-        let way = Bounds::between(from, to);
-        let boxed = Bounds::new(
-            way.mins() - Vec3::new(HALF, HALF, FEET),
-            way.maxs() + Vec3::new(HALF, HALF, HEAD),
-        );
         let slack = REACHED_ACROSS - HALF;
         let mut crossed = Crossed::default();
         for firing in &self.firings {
             let Where::Inside(volume) = firing.at else {
                 continue;
             };
-            if !volume.bounds.touches(boxed) {
+            // The origins at which the player's box touches the trigger.
+            let grown = Bounds::new(
+                volume.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
+                volume.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
+            );
+            if !graph::line_meets_box(from, to, grown) {
                 continue;
             }
             crossed.touched = crossed.touched.with(firing.opens);
@@ -2584,7 +2624,7 @@ impl<'a> Ground<'a> {
 
     /// A ride from `from` to `to`, on a lift, a plat, a door or a train: the player's box sets
     /// off every trigger it passes on the way, as in a fall (BOT-2.20). The way is taken as the
-    /// box round the player's box at both ends.
+    /// line from its origin at one end to the other.
     fn ridden(&self, from: Vec3, to: Vec3) -> Landing {
         Landing {
             crossed: self.crossed_in(from, to),
@@ -3136,7 +3176,7 @@ impl<'a> Ground<'a> {
                     crossed,
                 } = landing;
                 let opened = held.with(opened_at(to)).with(crossed.touched);
-                let opens = sure(to).with(crossed.surely);
+                let opens = sure(to).with(crossed.surely).unlocking(held, &self.locks);
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}

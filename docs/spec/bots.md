@@ -357,14 +357,31 @@ opens them.
   out. A Hexen II door that turns keeps nothing out, as its origin stays where it is when it is
   open.
 
-  A route may go by one move that opens shut doors, and through those doors after it (L-252). It
-  goes by one such move at most, so a door behind another door that only a trigger opens is not
-  reached. A move opens a door only where a walker surely sets off its trigger:
+  A route may open shut doors on the way, and goes through each door after the move that opens it
+  (L-252). What a route has opened adds up move by move. A move opens a door only where a walker
+  surely sets off its trigger:
   - its way passes through the trigger drawn in by `REACHED_ACROSS` (24, BOT-4.8) less half the
     player's box, so the walker touches it from wherever it comes to the move's places;
-  - a ride or a fall counts the way the player is carried or falls (BOT-2.20).
+  - a ride or a fall counts the way the player is carried or falls (BOT-2.20);
+  - a Hexen II trigger that needs a puzzle piece opens its door for a player that has the piece.
 
-  A trigger that only a shot, an item or a button sets off opens nothing for a route.
+  The move into a door may be the move that opens it, as for a trigger that reaches only a little
+  way out from the door. A trigger that only a shot, an item or a button sets off opens nothing for
+  a route. A door past the 128 doors the graph tells apart is not judged, and keeps nothing out.
+
+  A door that comes back by itself must be come to before it starts back. From the first move that
+  opens a door to the move into it, a route goes at most 160 units for each second of the door's
+  `wait`. That is half `sv_maxspeed` 320, as a walker slows at its turns, steps and leaps. The
+  `wait` is one of these:
+  - a `func_door`'s `wait`, 3 when it has none (`doors.qc`: "`if (!self.wait) self.wait = 3;`");
+  - a `func_door_secret`'s `wait`, 5 when it has none (`doors.qc`: "`if (!self.wait) self.wait =
+    5;`").
+
+  These doors have no limit: one that stays open, a `DOOR_TOGGLE` door, which only its next firing
+  moves back, and a wall that is removed. A secret door stays open with `SECRET_OPEN_ONCE` (1) set,
+  in id's `fd_secret_move3`: "`if (!(self.spawnflags & SECRET_OPEN_ONCE))`". Raven's
+  `fd_secret_move3` reads "`if(!self.spawnflags & SECRET_OPEN_ONCE)`", which negates the flags
+  before the mask, so a Hexen II secret door with any flag set stays open.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap over a place that hurts. Such a leap has a
   place that hurts below both of its ends, between them along the line from one to the other, and
   less than a pace across from that line. A place that hurts beside either end, as along the rim

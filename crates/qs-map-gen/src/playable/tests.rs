@@ -233,7 +233,8 @@ fn the_doors_no_touch_opens_are_kept_as_shut() {
 
 // spec BOT-2.21: a walker surely touches a trigger only from a place it touches from anywhere within
 // the walker's reach across of the place, or along a way through it drawn in by that: a place at
-// the edge of a trigger, or in one too thin, touches it but not surely
+// the edge of a trigger, or in one too thin, touches it but not surely. A way past the trigger's
+// corner touches it not at all
 #[test]
 fn a_trigger_is_surely_touched_well_inside() {
     let trigger = |x: [f64; 2]| {
@@ -274,6 +275,35 @@ fn a_trigger_is_surely_touched_well_inside() {
     assert_eq!(crossed(-200.0, 0.0), (true, true), "through a thick one");
     assert_eq!(crossed(0.0, 200.0), (true, false), "through a thin one");
     assert_eq!(crossed(0.0, 0.0), (false, false), "away from both");
+    // The way is the line between the ends (BOT-2.20), not the box round them.
+    let past = ground.crossed_in(Vec3::new(-200.0, 0.0, 24.0), Vec3::new(0.0, 200.0, 24.0));
+    assert_eq!(past.touched, Held::default(), "a line past its corner");
+}
+
+// spec BOT-2.21: a fired door past the doors the graph tells apart is not judged, so it is not
+// kept as shut
+#[test]
+fn a_door_past_the_most_is_not_kept_as_shut() {
+    let doors = (0..=super::MOST_DOORS)
+        .map(|n| {
+            let x = f64::from(u32::try_from(n).unwrap()) * 32.0 - 2048.0;
+            entity(
+                "func_door",
+                &[("targetname", &format!("gate{n}")), ("spawnflags", "4")],
+                vec![cuboid([x, 400.0, 0.0], [x + 16.0, 432.0, 64.0])],
+            )
+        })
+        .collect();
+    let map = Room {
+        entities: doors,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert_eq!(ground.shut.len(), super::MOST_DOORS);
+    assert_eq!(ground.unjudged.len(), 1, "{:?}", ground.unjudged);
 }
 
 // spec BOT-2.21: doors linked to a key door are opened by touching it with the key, so neither half

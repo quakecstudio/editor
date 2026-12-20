@@ -34,6 +34,8 @@ const DOOR_SILVER_KEY: u32 = 16;
 /// `DOOR_TOGGLE` in Quake and in Hexen II.
 const DOOR_TOGGLE: u32 = 32;
 const HEXEN2_DOOR_TOGGLE: u32 = 8;
+/// `SECRET_OPEN_ONCE`: a secret door that stays open (`doors.qc`, `doors.hc`).
+const SECRET_OPEN_ONCE: u32 = 1;
 /// Hexen II's `REVERSE`: the door opens the other way.
 const HEXEN2_REVERSE: u32 = 2;
 /// Hexen II's `DOOR_NO_PP` and `SPAWNFLAG_NO_PP`: it opens to a player that does not have the pieces.
@@ -65,6 +67,17 @@ impl Rules {
             Self::Hexen2 => HEXEN2_DOOR_TOGGLE,
         };
         flags & toggle != 0
+    }
+
+    /// Whether a `func_door_secret` of `flags` comes back by itself once open (`fd_secret_move3`).
+    /// id's waits "`if (!(self.spawnflags & SECRET_OPEN_ONCE))`". Raven's waits "`if(!self.spawnflags
+    /// & SECRET_OPEN_ONCE)`", which negates the flags before the mask, so a door with any flag
+    /// stays open.
+    pub(super) const fn secret_returns(self, flags: u32) -> bool {
+        match self {
+            Self::Quake => flags & SECRET_OPEN_ONCE == 0,
+            Self::Hexen2 => flags == 0,
+        }
     }
 
     /// The names of the keys or pieces `r`, a door or a trigger, needs, all of them. A trigger with
@@ -172,6 +185,17 @@ impl Held {
             .filter_map(|name| pieces.get(name))
             .map(|&piece| Self::door(piece))
             .reduce(Self::with)
+    }
+
+    /// What it, fired for sure by a move, opens for a player that holds `held` (BOT-2.21): itself,
+    /// and what each lock it is part of opens, once `held` with it has all the lock needs. So a
+    /// Hexen II trigger that needs a puzzle piece opens its door for a player with the piece.
+    pub(super) fn unlocking(self, held: Self, locks: &[Lock]) -> Self {
+        let all = held.with(self);
+        locks
+            .iter()
+            .filter(|lock| lock.needs.shared(self) != Self::default() && all.covers(lock.needs))
+            .fold(self, |opens, lock| opens.with(lock.opens))
     }
 
     /// With all that `locks` open to a player that holds it.
