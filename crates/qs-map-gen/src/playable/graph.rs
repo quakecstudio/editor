@@ -766,15 +766,17 @@ impl Graph {
     /// is and how it moves, by the model and the box it has where it rests, `None` when it is gone
     /// or not solid; one that clears the way keeps no move out ([`Mover::clears`]). A shootable
     /// trigger has `modelindex` 0 (`InitTrigger`), so only its box names it: [`Linked::Box`], where
-    /// it rests. `stands` says whether
-    /// a trigger linked at a box is there and set off when touched.
+    /// it rests. `stands` says whether a trigger linked at a box is there and set off when touched.
+    /// The doors come nearest `near` first, so the [`MOST_SHUT`] that a route opens are those
+    /// nearest the walker.
     #[must_use]
     pub fn shut(
         &self,
         now: impl Fn(Linked) -> Option<Mover>,
         stands: impl Fn(Bounds) -> bool,
+        near: Vec3,
     ) -> Shut {
-        let mut doors = Vec::new();
+        let mut doors: Vec<(f32, ShutDoor)> = Vec::new();
         for gate in &self.gates {
             let Some(mover) = now(gate.linked()) else {
                 continue;
@@ -782,10 +784,10 @@ impl Graph {
             if mover.clears(gate.rest) {
                 continue;
             }
-            let door = gate.drawn.moved(mover.origin);
+            let drawn = gate.drawn.moved(mover.origin);
             let reach = Bounds::new(
-                door.mins() - Vec3::new(HALF, HALF, HEAD) + Vec3::splat(THROUGH_DEPTH),
-                door.maxs() + Vec3::new(HALF, HALF, FEET) - Vec3::splat(THROUGH_DEPTH),
+                drawn.mins() - Vec3::new(HALF, HALF, HEAD) + Vec3::splat(THROUGH_DEPTH),
+                drawn.maxs() + Vec3::new(HALF, HALF, FEET) - Vec3::splat(THROUGH_DEPTH),
             );
             let moves: HashSet<(Place, Place)> = gate
                 .moves
@@ -810,9 +812,12 @@ impl Graph {
                 door.fired_on.extend(&trigger.on);
                 door.fired_into.extend(&trigger.into);
             }
-            doors.push(door);
+            doors.push(((drawn.centre() - near).length(), door));
         }
-        Shut { doors }
+        doors.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        Shut {
+            doors: doors.into_iter().map(|(_, door)| door).collect(),
+        }
     }
 
     /// The places whose points are over the squares of [`BUCKET`] that `bounds` spans across, at
@@ -1404,8 +1409,8 @@ mod tests {
 
     use super::super::Held;
     use super::{
-        Avoid, Bearer, Graph, Labels, Leaps, MOST_LABELS, Made, Mover, Place, Shut, ShutDoor,
-        Stays, Wading, bucket, nearer,
+        Avoid, Bearer, Found, Gate, GateTrigger, Graph, Labels, Leaps, MOST_LABELS, MOST_SHUT,
+        Made, Mover, Place, Shut, ShutDoor, Stays, Wading, bucket, nearer,
     };
     use qs_units::{Bounds, Vec3};
 
@@ -1918,6 +1923,64 @@ mod tests {
         assert!(!routed(vec![0, 1, 2, 3]), "farther off between");
     }
 
+    // spec BOT-2.21: the MOST_SHUT doors a route opens are the ones nearest the walker: a door
+    // beside it, listed after MOST_SHUT far-off doors that their triggers open too, is still opened
+    // by the trigger beside it
+    #[test]
+    fn a_route_opens_the_doors_nearest_the_walker() {
+        let far = Vec3::new(8192.0, 0.0, 0.0);
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(0.0, 64.0, 0.0),
+            Vec3::new(64.0, 0.0, 0.0),
+            Vec3::new(128.0, 0.0, 0.0),
+            far,
+            far + Vec3::new(64.0, 0.0, 0.0),
+        ];
+        let mut g = graph(&points, &[(0, 1), (1, 0), (0, 2), (2, 3), (4, 5)]);
+        let gate = |across: Bounds, way: (u32, u32), fired: u32, kept: Vec<u32>| Gate {
+            model: 1,
+            found: Found::Model,
+            drawn: across,
+            rest: Vec3::ZERO,
+            moves: vec![way],
+            triggers: vec![GateTrigger {
+                bounds: Bounds::at(Vec3::ZERO),
+                at: HashSet::from([fired]),
+                on: HashSet::new(),
+                into: HashSet::new(),
+            }],
+            kept,
+        };
+        let between = |a: Vec3, b: Vec3| {
+            let middle = (a + b) * 0.5;
+            Bounds::new(
+                middle - Vec3::new(4.0, 32.0, 32.0),
+                middle + Vec3::new(4.0, 32.0, 32.0),
+            )
+        };
+        g.gates = (0..MOST_SHUT)
+            .map(|_| gate(between(points[4], points[5]), (4, 5), 4, vec![4, 5]))
+            .collect();
+        g.gates.push(gate(
+            between(points[2], points[3]),
+            (2, 3),
+            1,
+            vec![0, 1, 2, 3],
+        ));
+        let still = Mover {
+            origin: Vec3::ZERO,
+            nextthink: 0.0,
+            velocity: Vec3::ZERO,
+        };
+        let shut = g.shut(|_| Some(still), |_| true, Vec3::ZERO);
+        let avoid = Avoid::default().and_shut(shut);
+        assert!(
+            g.route_avoiding(Place(0), Place(3), &avoid, Wading::Through)
+                .is_some()
+        );
+    }
+
     // spec BOT-2.21: a route goes to a trigger and back to pass a door only the trigger opens, and
     // a way that has opened more doors at no greater length passes over one that has opened fewer;
     // doors that no trigger opens count for none of the MOST_SHUT a route opens
@@ -1953,7 +2016,7 @@ mod tests {
             g.route_avoiding(Place(0), Place(3), &avoid, Wading::Through)
                 .is_none()
         );
-        let crowded = (0..super::MOST_SHUT).map(|_| ShutDoor {
+        let crowded = (0..MOST_SHUT).map(|_| ShutDoor {
             moves: HashSet::from([(Place(0), Place(1))]),
             ..ShutDoor::default()
         });

@@ -139,9 +139,10 @@ pub struct View<'a> {
 /// door, train or plat is none of `bodies` where it bears a player there, or on its way back; and the
 /// moves into a door that a player does not walk through, where it stands now, until the route has
 /// opened it by a trigger that still stands at `time` (BOT-2.21). It goes round the places that a
-/// thing standing in the level takes up (BOT-2.15), a brush model as `collision` has its shape.
+/// thing standing in the level takes up (BOT-2.15), a brush model as `collision` has its shape. Of
+/// the doors, the route opens those nearest the walker at `from`.
 #[must_use]
-pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64) -> Avoid {
+pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64, from: Vec3) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
     let shut = graph.shut(
         |linked| {
@@ -154,6 +155,7 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64) ->
                 .map(Mover::from)
         },
         |trigger| bodies.iter().any(|body| body.fires_at(trigger, time)),
+        from,
     );
     graph
         .away(|model| mover(bodies, model))
@@ -576,7 +578,7 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        let away = away(graph, view.bodies, view.collision, view.time);
+        let away = away(graph, view.bodies, view.collision, view.time, standing(me));
         let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase

@@ -857,6 +857,7 @@ fn a_route_walks_up_to_a_trigger_in_the_states_its_place_has() {
             Linked::Model(_) | Linked::Box(_) => Some(STILL),
         },
         |_| true,
+        Vec3::ZERO,
     );
     let avoid = Avoid::default().and_shut(shut);
     assert!(
@@ -2560,7 +2561,7 @@ fn a_shut_door_a_step_high_is_walked_over() {
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| true);
+    let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
     let avoid = Avoid::default().and_shut(shut);
     let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
     let over = route
@@ -2611,7 +2612,7 @@ fn routed_past_fired_gate(
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| stands);
+    let shut = graph.shut(|_| Some(STILL), |_| stands, Vec3::ZERO);
     let avoid = Avoid::default().and_shut(shut);
     graph
         .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2664,7 +2665,7 @@ fn a_door_entered_twice_counts_the_triggers_near_each() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2764,7 +2765,7 @@ fn a_door_stands_where_its_origin_puts_it() {
             origin: Vec3::from(origin),
             ..STILL
         };
-        let shut = graph.shut(|_| Some(now), |_| false);
+        let shut = graph.shut(|_| Some(now), |_| false, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2805,7 +2806,7 @@ fn a_trigger_over_its_door_opens_it() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         let past = graph.point(to).is_some_and(|at| at.x() > 100.0);
         past && graph
@@ -3032,7 +3033,7 @@ fn doors_link_by_their_models_boxes() {
             },
             ..STILL
         };
-        let shut = graph.shut(|linked| Some(at(linked)), |_| false);
+        let shut = graph.shut(|linked| Some(at(linked)), |_| false, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -3177,6 +3178,68 @@ fn a_trains_corners_are_known_by_name() {
     assert_eq!(train.stops.len(), 4);
     assert_eq!(train.after, After::Back(0));
     assert_eq!(train.ahead(2, Held::default()), [3, 0, 1]);
+}
+
+// spec BOT-2.20: a train stopped where two of its corners stand may be at either, so a ride from
+// there passes only what the ride from each passes: a trigger on the leg out of one counts for the
+// stop that leg leads to, which both rides cross it to come to, and not for a stop the other's
+// ride comes to first
+#[test]
+fn a_ride_from_corners_at_one_point_passes_what_each_passes() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let deck = cuboid([-32.0, -32.0, 0.0], [32.0, 32.0, 16.0]);
+    let map = Room {
+        world: Vec::new(),
+        floor: Vec::new(),
+        entities: vec![
+            entity("func_train", &[("target", "a")], vec![deck]),
+            corner("a", "b", "-32 -32 0"),
+            corner("b", "c", "128 -32 0"),
+            corner("c", "b2", "288 -32 0"),
+            corner("b2", "a", "128 -32 0"),
+            entity(
+                "func_door",
+                &[("targetname", "g"), ("angle", "-1")],
+                vec![cuboid([0.0, 400.0, 0.0], [16.0, 464.0, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "g")],
+                vec![cuboid([248.0, -WIDE, 0.0], [264.0, WIDE, 128.0])],
+            ),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let train = &ground.trains[0];
+    let (mins, maxs) = (train.volume.bounds.mins(), train.volume.bounds.maxs());
+    let over = |stop: usize| {
+        let by = train.stops[stop];
+        Vec3::new(
+            (mins.x() + maxs.x()) / 2.0 + by.x(),
+            (mins.y() + maxs.y()) / 2.0 + by.y(),
+            maxs.z() + by.z() + FEET,
+        )
+    };
+    let rides = ground.on_trains(Held::default(), over(1));
+    let opens_at = |stop: usize| {
+        let to = over(stop);
+        let landed: Vec<&super::Landing> = rides
+            .iter()
+            .filter(|landing| (landing.at - to).with_z(0.0).length() < PACE)
+            .collect();
+        assert!(!landed.is_empty(), "a ride to stop {stop}: {rides:?}");
+        landed
+            .iter()
+            .all(|landing| landing.crossed.opens != Held::default())
+    };
+    assert!(opens_at(2), "both rides cross the trigger to come to c");
+    assert!(!opens_at(0), "the ride from b2 comes to a first");
 }
 
 // spec BOT-2.4, BOT-2.7: a train is boarded at each stop whose deck the player is over, its sides
@@ -3426,7 +3489,7 @@ fn a_ride_opens_a_door_only_by_the_triggers_it_passes() {
     assert!(graph.point(to).unwrap().x() > 376.0, "past the door");
     let passed = |standing: Bounds| {
         let near = |a: Bounds| (a.mins() - standing.mins()).length() < 4.0;
-        let shut = graph.shut(|_| Some(STILL), near);
+        let shut = graph.shut(|_| Some(STILL), near, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -3506,7 +3569,7 @@ fn a_trigger_passed_alongside_opens_nothing() {
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
         assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
-        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -3556,7 +3619,7 @@ fn a_counter_or_a_delay_opens_no_door_for_a_route() {
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
         assert!(graph.point(to).is_some_and(|at| at.x() > 100.0));
-        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let shut = graph.shut(|_| Some(STILL), |_| true, Vec3::ZERO);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)

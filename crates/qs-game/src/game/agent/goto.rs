@@ -597,13 +597,20 @@ impl Game {
             .unwrap_or_default();
         // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
         self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
-        let away = self.bots.graph().map_or_else(Avoid::default, |graph| {
-            qs_bots::away(graph, &bodies, self.world.collision(), self.world.time())
-        });
         let player = bodies
             .iter()
             .find(|body| body.number == CLIENT_EDICT)
             .cloned();
+        let here = player.as_ref().map_or(Vec3::ZERO, standing);
+        let away = self.bots.graph().map_or_else(Avoid::default, |graph| {
+            qs_bots::away(
+                graph,
+                &bodies,
+                self.world.collision(),
+                self.world.time(),
+                here,
+            )
+        });
         let goal = routing.to;
         // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
         // in line with it, so a place behind a wall is not gone to.

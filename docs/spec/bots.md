@@ -353,9 +353,11 @@ opens them.
   targ.target;`", `plats.qc`, `qcc/v101qc`). So from its last corner a train goes to the corner
   that one names, which may be partway along, and never comes back to the corners before it.
   Corners are known by their names, not their points: a corner that stands where another does is
-  a stop of its own. A train with more corners than the check follows (`MOST_STOPS`) is taken to
-  stop at the last one it follows. A door that only a trigger in a lift's shaft opens is passed
-  after a ride up through it. id's e1m1 has one beside its first lift.
+  a stop of its own. A train stopped there may be at either corner. So a ride from there passes
+  only the triggers that the ride from each corner passes. A train with more corners than the
+  check follows (`MOST_STOPS`) is taken to stop at the last one it follows. A door that only a
+  trigger in a lift's shaft opens is passed after a ride up through it. id's e1m1 has one beside
+  its first lift.
 
   A move made more than one way, as a step and a leap, or from more than one state, passes only
   the triggers that every way of it passes. So when one way passes no trigger, the move passes
@@ -448,7 +450,8 @@ opens them.
 
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
   doors on its way (`MOST_SHUT`); the moves into any more are kept out. A door that no trigger
-  standing in the level opens is kept out at once, so it counts for none of the 64.
+  standing in the level opens is kept out at once, so it counts for none of the 64. The 64 are the
+  doors nearest the walker, by the middle of each door's box.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that would come down in a place that hurts if
   the player fell short. Such a leap is one where the player's box, dropped at any pace along the
   leap where it fits, comes to rest in a place that hurts. It is dropped from the higher of the

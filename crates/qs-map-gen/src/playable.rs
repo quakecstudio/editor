@@ -3234,17 +3234,41 @@ impl<'a> Ground<'a> {
             // It goes from corner to corner in their order (`train_next`), so a ride passes
             // the triggers along every leg to the stop.
             let stops = train.stops_made(held);
-            let mut path = vec![at];
-            for stop in train.ahead(on, held).iter().filter_map(|&n| stops.get(n)) {
-                let carried_to = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
-                path.push(carried_to);
-                let to = self.on_lattice(held, carried_to);
-                if !self.blocked(held, to) {
-                    let mut ridden = path.clone();
-                    ridden.push(to);
-                    rides.extend(self.ride(&ridden));
+            let ride_from = |on: usize| {
+                let mut from = Vec::new();
+                let mut path = vec![at];
+                for stop in train.ahead(on, held).iter().filter_map(|&n| stops.get(n)) {
+                    let carried_to = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
+                    path.push(carried_to);
+                    let to = self.on_lattice(held, carried_to);
+                    if !self.blocked(held, to) {
+                        let mut ridden = path.clone();
+                        ridden.push(to);
+                        from.extend(self.ride(&ridden));
+                    }
                 }
+                from
+            };
+            // Corners at one point are stops of their own, and the train stopped there may be
+            // at any of them. So a ride from there passes only what the ride from each passes.
+            let mut shared = ride_from(on);
+            for other in train
+                .boarded(at, held)
+                .filter(|&n| n != on && stops.get(n) == Some(&stopped))
+            {
+                let theirs = ride_from(other);
+                shared.retain_mut(|landing| {
+                    let Some(same) = theirs
+                        .iter()
+                        .find(|t| t.at == landing.at && t.way == landing.way)
+                    else {
+                        return false;
+                    };
+                    landing.crossed = landing.crossed.shared(&same.crossed);
+                    true
+                });
             }
+            rides.extend(shared);
         }
         rides
     }
