@@ -62,8 +62,8 @@ fn faces_become_batches_of_triangles_by_texture() {
     );
     assert_eq!(mesh.indices.len(), 18);
     assert_eq!(mesh.vertices.len(), 12);
-    assert_eq!(mesh.mins, Vec3::new(0.0, 0.0, 0.0));
-    assert_eq!(mesh.maxs, Vec3::new(64.0, 64.0, 64.0));
+    assert_eq!(mesh.bounds.mins(), Vec3::new(0.0, 0.0, 0.0));
+    assert_eq!(mesh.bounds.maxs(), Vec3::new(64.0, 64.0, 64.0));
     assert_eq!(mesh.textures.len(), 2);
     assert_eq!(mesh.splits.len(), 2);
 }

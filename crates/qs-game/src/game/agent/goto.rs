@@ -129,8 +129,7 @@ pub(super) enum Goal {
     Edict {
         number: usize,
         at: Vec3,
-        min: Vec3,
-        max: Vec3,
+        abs: Bounds,
     },
 }
 
@@ -140,8 +139,7 @@ impl Goal {
         Self::Edict {
             number: body.number,
             at: standing_on(body),
-            min: body.absmin,
-            max: body.absmax,
+            abs: Bounds::new(body.absmin, body.absmax),
         }
     }
 
@@ -156,9 +154,7 @@ impl Goal {
     ) -> Result<bool, qs_sim::WorldError> {
         let (to, edict) = match self {
             Self::Point(at) => (at, None),
-            Self::Edict {
-                number, min, max, ..
-            } => (min.midpoint(max), Some(number)),
+            Self::Edict { number, abs, .. } => (abs.centre(), Some(number)),
         };
         let hit = world.sight_line(progs, from, to)?;
         Ok(match (hit.point, edict) {
@@ -179,7 +175,7 @@ impl Goal {
     fn distance(self, point: Vec3) -> f32 {
         match self {
             Self::Point(at) => box_distance(point, Bounds::at(at)),
-            Self::Edict { min, max, .. } => box_distance(point, Bounds::new(min, max)),
+            Self::Edict { abs, .. } => box_distance(point, abs),
         }
     }
 
@@ -187,9 +183,7 @@ impl Goal {
     fn touched_by(self, me: &Body) -> bool {
         match self {
             Self::Point(_) => false,
-            Self::Edict { min, max, .. } => Axis::ALL
-                .into_iter()
-                .all(|axis| me.absmin[axis] <= max[axis] && min[axis] <= me.absmax[axis]),
+            Self::Edict { abs, .. } => Bounds::new(me.absmin, me.absmax).touches(abs),
         }
     }
 }
@@ -367,8 +361,8 @@ fn standing_on(body: &Body) -> Vec3 {
 /// way the move it was making goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stuck {
-    min: Vec3,
-    max: Vec3,
+    /// The places a player's origin may be at.
+    places: Bounds,
     heading: Vec3,
     /// The edict it was stuck on, if any.
     on: Option<Blocker>,
@@ -378,8 +372,7 @@ pub(super) struct Stuck {
 #[derive(Clone, Copy, Debug)]
 struct Blocker {
     number: usize,
-    absmin: Vec3,
-    absmax: Vec3,
+    abs: Bounds,
 }
 
 impl Stuck {
@@ -390,8 +383,8 @@ impl Stuck {
             bodies.iter().any(|body| {
                 body.number == on.number
                     && body.stops_walkers()
-                    && box_distance(body.absmin, Bounds::at(on.absmin)) <= STUCK_REACH
-                    && box_distance(body.absmax, Bounds::at(on.absmax)) <= STUCK_REACH
+                    && box_distance(body.absmin, Bounds::at(on.abs.mins())) <= STUCK_REACH
+                    && box_distance(body.absmax, Bounds::at(on.abs.maxs())) <= STUCK_REACH
             })
         })
     }
@@ -416,12 +409,11 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
     let on = blocker.map(|body| Blocker {
         number: body.number,
-        absmin: body.absmin,
-        absmax: body.absmax,
+        abs: Bounds::new(body.absmin, body.absmax),
     });
-    let (min, max) = match blocker {
+    let places = match blocker {
         // A player's origin is in the edict's box widened by the player's own box about it.
-        Some(body) => (
+        Some(body) => Bounds::new(
             body.absmin - (me.absmax - me.origin),
             body.absmax - (me.absmin - me.origin),
         ),
@@ -433,12 +425,11 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
             let share = (along / length.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
             let near = from + heading * share;
             let reach = Vec3::splat(STUCK_REACH);
-            (at.min(near) - reach, at.max(near) + reach)
+            Bounds::new(at.min(near) - reach, at.max(near) + reach)
         }
     };
     Stuck {
-        min,
-        max,
+        places,
         heading,
         on,
     }
@@ -644,9 +635,11 @@ impl Game {
         let route = start.zip(self.bots.graph()).and_then(|(start, graph)| {
             let from = qs_bots::route_start(graph, &bodies, start, &away)?;
             // AGPLAY-4.21: around where walks were stuck.
-            let stuck_on = self.agent.avoided.iter().flat_map(|stuck| {
-                graph.moves_through(Bounds::new(stuck.min, stuck.max), stuck.heading)
-            });
+            let stuck_on = self
+                .agent
+                .avoided
+                .iter()
+                .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
             let avoid = away.and_moves(stuck_on);
             in_line
                 .iter()

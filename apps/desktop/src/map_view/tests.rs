@@ -27,7 +27,7 @@ use qs_render::{
     Batch, Camera, Degrees, Image, Look, MeshBuilder, ModelIndex, Offscreen, Palette, Placement,
     Surface, TextureIndex, Vertex,
 };
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::DEPTH_FORMAT;
 use crate::App;
@@ -116,8 +116,7 @@ fn checker_floor() -> qs_render::MapMesh {
     mesh.skies = vec![None];
     mesh.animations = vec![None];
     mesh.models = vec![Placement::WORLD];
-    mesh.mins = Vec3::new(-128.0, -128.0, 0.0);
-    mesh.maxs = Vec3::new(128.0, 128.0, 0.0);
+    mesh.bounds = Bounds::new(Vec3::new(-128.0, -128.0, 0.0), Vec3::new(128.0, 128.0, 0.0));
     mesh
 }
 

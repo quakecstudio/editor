@@ -11,7 +11,7 @@ use crate::mesh::{
     Batch, Image, Lightmaps, MapMesh, ModelIndex, Placement, Surface, TextureIndex, Vertex, u32_of,
 };
 use crate::{CHANNEL_MAX, RGBA_BYTES};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 /// How brightly a face is drawn, as a share of full light out of [`Shade::FULL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,15 +82,14 @@ impl MapMesh {
                 rgba: lightmap,
             },
             lightmaps: Lightmaps::new(look),
-            mins: Vec3::ZERO,
-            maxs: Vec3::ZERO,
+            bounds: Bounds::at(Vec3::ZERO),
             models: vec![Placement::WORLD],
             look,
             surfaces: look.surfaces(),
             lightdata: Vec::new(),
             textures,
         };
-        let mut bounds: Option<(Vec3, Vec3)> = None;
+        let mut bounds: Option<Bounds> = None;
         let span = f32_of(width);
         for texture in (0..mesh.textures.len()).map(TextureIndex::new) {
             let first = u32_of(mesh.indices.len());
@@ -102,10 +101,7 @@ impl MapMesh {
                 let light = [(f32_of(column) + TEXEL_CENTRE) / span, TEXEL_CENTRE];
                 let base = u32_of(mesh.vertices.len());
                 for &(point, texture) in &face.corners {
-                    bounds = Some(match bounds {
-                        None => (point, point),
-                        Some((low, high)) => (low.min(point), high.max(point)),
-                    });
+                    bounds = Some(bounds.map_or(Bounds::at(point), |b| b.with(point)));
                     mesh.vertices.push(Vertex {
                         position: point.get(),
                         texture,
@@ -131,7 +127,7 @@ impl MapMesh {
                 });
             }
         }
-        (mesh.mins, mesh.maxs) = bounds.unwrap_or_default();
+        mesh.bounds = bounds.unwrap_or(Bounds::at(Vec3::ZERO));
         mesh
     }
 }
