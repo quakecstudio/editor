@@ -130,10 +130,10 @@ fn a_trigger_that_names_a_piece_fires_to_a_player_that_has_it() {
     assert_eq!(found.not_judged[0].classname, "trigger_multiple");
 }
 
-// spec BOT-2.21: a Hexen II trigger that needs a piece surely opens its door for a route of a
-// player that has the piece, and not of one without it
+// spec BOT-2.21: the graph does not know what pieces a walker holds, so a Hexen II trigger that needs
+// a piece opens nothing for a route, whether or not the piece is in the level
 #[test]
-fn a_route_goes_by_a_trigger_that_needs_a_piece() {
+fn a_route_goes_by_no_trigger_that_needs_a_piece() {
     let reached = |piece: &[Entity]| {
         let (world, door) = walled(&[("targetname", "gate")]);
         let trigger = entity(
@@ -163,6 +163,7 @@ fn a_route_goes_by_a_trigger_that_needs_a_piece() {
             Some(Mover {
                 origin: Vec3::default(),
                 nextthink: 0.0,
+                velocity: Vec3::default(),
             })
         });
         let from = graph.nearest(start).unwrap();
@@ -177,7 +178,7 @@ fn a_route_goes_by_a_trigger_that_needs_a_piece() {
         &[SOUL, ("origin", "-380 64 24")],
         Vec::new(),
     );
-    assert!(reached(&[soul]), "with the piece");
+    assert!(!reached(&[soul]), "with the piece");
     assert!(!reached(&[]), "without it");
 }
 

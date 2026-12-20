@@ -154,13 +154,14 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
 }
 
 /// Where `bodies` have the map's brush model `model` now, `None` when there is none.
-fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
+pub(crate) fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
     bodies
         .iter()
         .find(|body| is_model(body, model))
         .map(|body| Mover {
             origin: body.origin,
             nextthink: body.nextthink,
+            velocity: body.velocity,
         })
 }
 
@@ -565,7 +566,8 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        let away = away(graph, view.bodies, view.collision);
+        // BOT-4.21: a bot's routes open no shut door; one blocked by a door chooses again.
+        let away = away(graph, view.bodies, view.collision).opening_nothing();
         let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase
@@ -597,7 +599,7 @@ impl Mind {
             }
         }
         let places: Vec<Place> = goals.iter().map(|&(_, _, place)| place).collect();
-        let routes = graph.routes(from, &places, &away);
+        let routes = graph.routes(from, &places, &away, Wading::Through);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(&routes)

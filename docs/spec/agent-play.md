@@ -569,6 +569,10 @@ through each game's own client and networking; it never moves the player itself.
 - **AGPLAY-4.26** A walk goes by what opens a shut door (BOT-2.21) only when no place near the goal
   (AGPLAY-4.9) has a route that opens none. So a walk to a point beside a shut door stops at a place
   in front of it, rather than going round the level to the trigger that opens it.
+- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.21) plans its route again
+  from where the player is, as AGPLAY-4.9 and AGPLAY-4.26 say, instead of ending. So a walk whose
+  door shut again before the player came to it goes back by the trigger that opens it. A walk with
+  no route from there ends as stuck.
 - **AGPLAY-4.12** The answer of a walk that had a route (AGPLAY-4.18) has `route`:
   - its `length`, from the player's origin as the walk started through each place of the route;
   - the `straight` distance from that origin to the place or the edict's box gone to;

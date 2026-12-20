@@ -86,7 +86,7 @@ mod graph;
 mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
-pub use graph::{Avoid, Graph, Place, Route, Wading};
+pub use graph::{Avoid, Doorway, Graph, Place, Route, Wading};
 use locks::{Lock, Rules};
 use new_plat::NewPlat;
 
@@ -216,6 +216,9 @@ const FINE: f32 = 2.0;
 const TRIGGER_INSET: f32 = 25.0;
 /// How near across a walker comes to a place of its route for the place to be come to (BOT-4.8).
 pub const REACHED_ACROSS: f32 = 24.0;
+/// How far below a walker may stand and still have come to a place of its route (BOT-4.8), at most
+/// [`CLIMB`] above it.
+pub const REACHED_HEIGHT: f32 = 48.0;
 /// How near across a walker comes to its place on a lift that is to carry it up, and waits there
 /// (BOT-4.8): the graph rides a plat only from a place so far within its trigger's reach.
 pub const ABOARD: f32 = 4.0;
@@ -277,9 +280,6 @@ const DOOR_START_OPEN: u32 = 1;
 const DOOR_DONT_LINK: u32 = 4;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
 const SECRET_YES_SHOOT: u32 = 16;
-/// The seconds a `func_door` and a `func_door_secret` with no `wait` wait open (`doors.qc`).
-const DOOR_WAIT: f32 = 3.0;
-const SECRET_WAIT: f32 = 5.0;
 /// `spawnflags` of a `func_togglewall` that blocks nothing until it is fired (`hip_part.qc`,
 /// `START_OFF`).
 const WALL_START_OFF: u32 = 1;
@@ -522,26 +522,6 @@ struct ShutDoor {
     /// What opens it.
     opener: Held,
     rest: Vec3,
-    kept: Kept,
-}
-
-/// How long a door that something fires stays out of the way once fired, before it starts back
-/// by itself (BOT-2.21).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kept {
-    /// It does not come back by itself: it stays open, is gone, or is moved back only by its
-    /// next firing (`DOOR_TOGGLE`).
-    ForGood,
-    /// It comes back after this many seconds where it opens to, its `wait`.
-    Seconds(f32),
-}
-
-impl Kept {
-    /// One that waits `wait` seconds, `default` for none or 0: "`if (!self.wait) self.wait =
-    /// 3;`" in `func_door`, and "`if (!self.wait) self.wait = 5;`" in `func_door_secret`.
-    fn after(wait: Option<f32>, default: f32) -> Self {
-        Self::Seconds(wait.filter(|wait| wait.abs() > 0.0).unwrap_or(default))
-    }
 }
 
 /// Where a door starts.
@@ -866,6 +846,9 @@ pub struct Mover {
     /// Its `nextthink`, 0 when nothing it does is due: a plat that moves, or that waits to go
     /// back down, has one, and one not yet fired has none.
     pub nextthink: f32,
+    /// Its `velocity`: `SUB_CalcMove` sets it as the entity moves, and `SUB_CalcMoveDone` sets it
+    /// to `'0 0 0'` once it is there.
+    pub velocity: Vec3,
 }
 
 /// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
@@ -1566,21 +1549,17 @@ impl<'a> Ground<'a> {
                 // ("shootable, fired, or key doors just needed the owner/enemy links, / they don't
                 // spawn a field"). A door that turns on its hinges keeps its origin, so where it
                 // stands does not show it shut.
-                // One past `MOST_DOORS` has no opener, and is left unjudged.
+                // One past `MOST_DOORS` has no opener, and is left unjudged. Firing one that starts
+                // open (`DOOR_START_OPEN`) moves it to where it is drawn, which shuts it.
                 if let Some(opener) = opener
+                    && starts == Starts::Shut
                     && !keyed.contains(&group)
                     && offset.is_some()
                 {
-                    let kept = if rules.toggles(flags) || stays == Stays::Open {
-                        Kept::ForGood
-                    } else {
-                        Kept::after(r.float(b"wait"), DOOR_WAIT)
-                    };
                     ground.shut.push(ShutDoor {
                         model,
                         opener,
                         rest: r.origin(),
-                        kept,
                     });
                 }
                 ground.doors.push(Door {
@@ -1628,16 +1607,10 @@ impl<'a> Ground<'a> {
                 chains.link(Event::Door(bit), event);
             }
             // `secret_touch` only prints the door's message.
-            let kept = if rules.secret_returns(r.number(b"spawnflags")) {
-                Kept::after(r.float(b"wait"), SECRET_WAIT)
-            } else {
-                Kept::ForGood
-            };
             ground.shut.push(ShutDoor {
                 model,
                 opener: Held::door(bit),
                 rest: r.origin(),
-                kept,
             });
             ground.doors.push(Door {
                 model,
@@ -1727,7 +1700,6 @@ impl<'a> Ground<'a> {
                 model,
                 opener: bit,
                 rest: r.origin(),
-                kept: Kept::ForGood,
             });
             ground.doors.push(Door {
                 model,
@@ -2591,8 +2563,9 @@ impl<'a> Ground<'a> {
 
     /// The doors opened by the triggers a player passes, its origin going straight from `from` to
     /// `to`: those its box touches, and those a walker surely touches (BOT-2.21). A walker comes
-    /// to a place from anywhere within [`REACHED_ACROSS`] across of it, so it surely touches a
-    /// trigger only where its way passes through the trigger drawn in by that less half its box.
+    /// to a place from anywhere within [`REACHED_ACROSS`] across of it, from [`CLIMB`] below it to
+    /// [`REACHED_HEIGHT`] above. So it surely touches a trigger only where its way passes through
+    /// the trigger drawn in by those, less the player's box.
     fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
         let slack = REACHED_ACROSS - HALF;
         let mut crossed = Crossed::default();
@@ -2610,11 +2583,12 @@ impl<'a> Ground<'a> {
             }
             crossed.touched = crossed.touched.with(firing.opens);
             let inner = Bounds::new(
-                volume.bounds.mins() + Vec3::new(slack, slack, -HEAD),
-                volume.bounds.maxs() - Vec3::new(slack, slack, -FEET),
+                volume.bounds.mins() + Vec3::new(slack, slack, CLIMB - HEAD),
+                volume.bounds.maxs() - Vec3::new(slack, slack, REACHED_HEIGHT - FEET),
             );
             let [low, high] = [inner.mins(), inner.maxs()];
-            if low.x() <= high.x() && low.y() <= high.y() && graph::line_meets_box(from, to, inner)
+            if Axis::ALL.iter().all(|&axis| low[axis] <= high[axis])
+                && graph::line_meets_box(from, to, inner)
             {
                 crossed.surely = crossed.surely.with(firing.opens);
             }
@@ -3176,7 +3150,7 @@ impl<'a> Ground<'a> {
                     crossed,
                 } = landing;
                 let opened = held.with(opened_at(to)).with(crossed.touched);
-                let opens = sure(to).with(crossed.surely).unlocking(held, &self.locks);
+                let opens = sure(to).with(crossed.surely);
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
+use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
@@ -1133,6 +1133,107 @@ fn a_route_passes_a_door_an_unjudged_entity_opens() {
         graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
     );
     assert!(graph.route(start, beyond).is_some());
+}
+
+// spec BOT-4.20: a walker whose next move goes into a door that only a trigger opens waits while the
+// door opens, and is not stuck; in front of the door shut, it is
+#[test]
+fn a_walk_waits_for_a_door_to_open() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    // The door is the map's first brush model.
+    let door = |z: f32, up: f32| Body {
+        classname: b"door".to_vec(),
+        modelindex: 2.0,
+        velocity: Vec3::new(0.0, 0.0, up),
+        ..body(3, Vec3::new(0.0, 0.0, z))
+    };
+    let shut = Mover {
+        origin: Vec3::ZERO,
+        nextthink: 0.0,
+        velocity: Vec3::ZERO,
+    };
+    let (start, beyond) = (
+        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
+        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
+    );
+    let points = graph.route(start, beyond).unwrap().points().to_vec();
+    let (before, into) = points
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .find(|&(a, b)| graph.door_ahead(a, b, |_| Some(shut)) == Some(Doorway::Shut))
+        .unwrap();
+    let stuck_at = |door: Body| {
+        let mut walk = Walk::new(vec![before, into]);
+        // Within reach of the place before the door, and not of the one in it.
+        let me = body(2, before - (into - before) * 0.625);
+        (0..60).map(f64::from).find(|&time| {
+            walk.advance(&me);
+            walk.watch_lifts(&graph, &[me.clone(), door.clone()], &me);
+            walk.progress(time / 10.0, &me) == Progress::Stuck
+        })
+    };
+    assert_eq!(stuck_at(door(8.0, 100.0)), None, "opening");
+    assert!(stuck_at(door(0.0, 0.0)).is_some(), "shut");
+}
+
+// spec BOT-4.21: a bot's routes open no shut door, so an item behind a door that only a trigger opens
+// is not its goal until the door is open
+#[test]
+fn a_bot_goes_through_no_shut_door() {
+    let mut file = MapFile::parse(&lift_and_door()).unwrap();
+    for door in &mut file.entities {
+        if door.classname() == Some(&b"func_door"[..]) {
+            door.set(b"targetname", b"gate").unwrap();
+        }
+    }
+    file.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
+    ));
+    let graph = Bots::graph_of(
+        &compiled(&file.to_bytes()),
+        BspFormat::Quake,
+        quake(Deathmatch::Off),
+    )
+    .unwrap();
+    let rocket = Body {
+        origin: Vec3::new(100.0, 0.0, 0.0),
+        ..item(9, "weapon_rocketlauncher")
+    };
+    let goal = |z: f32| {
+        let door = Body {
+            classname: b"door".to_vec(),
+            modelindex: 2.0,
+            ..body(3, Vec3::new(0.0, 0.0, z))
+        };
+        let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket.clone(), door];
+        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+        mind.decide(
+            &view(&bodies[0], &bodies, &[], 1.0),
+            Some(&graph),
+            &Weapons::id(),
+        );
+        mind.item_goal()
+    };
+    assert_eq!(goal(0.0), None, "shut");
+    assert_eq!(goal(120.0), Some(9), "open");
 }
 
 // spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on

@@ -25,7 +25,8 @@ use super::{Host, HostSpec, settled_as};
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
 /// and `slab` one 192 thick, the item and the slab with a model so the client is sent them;
-/// `trigger_multiple` removes the `func_door` when a player touches it; `pain`
+/// `trigger_multiple` removes the `func_door` when a player touches it, or for one with a `wait`,
+/// the first time moves it 192 down and back `wait` seconds later; `pain`
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
 /// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
 /// player then with no damage sent, and `ender` writes the game's `svc_intermission`
@@ -229,12 +230,20 @@ void() far_touch = {
         plat_go_up();
     }
 };
+void() gate_shut = { setorigin(self, '0 0 0'); self.state = 2; };
 void() gate_touch = {
     local entity door;
     door = find(world, classname, \"func_door\");
     if (other.classname == \"player\")
-        if (door)
-            remove(door);
+        if (door) {
+            if (door.wait > 0 && door.state == 0) {
+                door.state = 1;
+                setorigin(door, '0 0 -192');
+                door.think = gate_shut;
+                door.nextthink = door.ltime + door.wait;
+            } else if (door.state != 1)
+                remove(door);
+        }
 };
 void() trigger_multiple = {
     self.solid = 1;
@@ -1948,6 +1957,29 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
             let (ended, _) = walked(&mut host, &past);
             assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
         }
+    }
+}
+
+// spec AGPLAY-4.27: a walk stuck at a door that shut again before it came there plans its route
+// again from where the player is, back by the trigger and through, in each game
+#[test]
+fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+    let door = [("targetname", "gate"), ("angle", "-1"), ("wait", "0.5")];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![trigger],
+    ));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shuts", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
     }
 }
 

@@ -202,7 +202,8 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
 }
 
 // spec BOT-2.21: a door a touch does not open, one fired by name, one shot open or a secret door,
-// is kept as shut where the map places it; a door a touch opens and a key door are not
+// is kept as shut where the map places it; a door a touch opens, a key door and one that starts
+// open, which firing shuts, are not
 #[test]
 fn the_doors_no_touch_opens_are_kept_as_shut() {
     let shut = |classname: &str, pairs: &[(&str, &str)]| {
@@ -229,19 +230,24 @@ fn the_doors_no_touch_opens_are_kept_as_shut() {
     assert_eq!(shut("func_door", &[("targetname", "gate")]), rest);
     assert_eq!(shut("func_door", &[("health", "10")]), rest);
     assert_eq!(shut("func_door_secret", &[]), rest);
+    assert_eq!(
+        shut("func_door", &[("targetname", "gate"), ("spawnflags", "1")]),
+        [],
+        "it starts open"
+    );
 }
 
 // spec BOT-2.21: a walker surely touches a trigger only from a place it touches from anywhere within
 // the walker's reach across of the place, or along a way through it drawn in by that: a place at
-// the edge of a trigger, or in one too thin, touches it but not surely. A way past the trigger's
-// corner touches it not at all
+// the edge of a trigger, or in one too thin or too low, touches it but not surely. A way past the
+// trigger's corner touches it not at all
 #[test]
 fn a_trigger_is_surely_touched_well_inside() {
-    let trigger = |x: [f64; 2]| {
+    let trigger = |x: [f64; 2], high: f64| {
         entity(
             "trigger_multiple",
             &[("target", "gate")],
-            vec![cuboid([x[0], -64.0, 0.0], [x[1], 64.0, 64.0])],
+            vec![cuboid([x[0], -64.0, 0.0], [x[1], 64.0, high])],
         )
     };
     let gate = entity(
@@ -250,7 +256,12 @@ fn a_trigger_is_surely_touched_well_inside() {
         vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, 128.0])],
     );
     let map = Room {
-        entities: vec![trigger([-100.0, -52.0]), trigger([100.0, 112.0]), gate],
+        entities: vec![
+            trigger([-100.0, -52.0], 64.0),
+            trigger([100.0, 112.0], 64.0),
+            trigger([-460.0, -360.0], 16.0),
+            gate,
+        ],
         ..Room::default()
     }
     .map();
@@ -275,6 +286,8 @@ fn a_trigger_is_surely_touched_well_inside() {
     assert_eq!(crossed(-200.0, 0.0), (true, true), "through a thick one");
     assert_eq!(crossed(0.0, 200.0), (true, false), "through a thin one");
     assert_eq!(crossed(0.0, 0.0), (false, false), "away from both");
+    // A walker that comes to the place from 48 above passes over it.
+    assert_eq!(crossed(-410.0, -410.0), (true, false), "in a low one");
     // The way is the line between the ends (BOT-2.20), not the box round them.
     let past = ground.crossed_in(Vec3::new(-200.0, 0.0, 24.0), Vec3::new(0.0, 200.0, 24.0));
     assert_eq!(past.touched, Held::default(), "a line past its corner");
@@ -1680,6 +1693,50 @@ fn flooded_tunnel(lintel: f64) -> Room {
     }
 }
 
+// spec BOT-2.22: a leap that falls short lands on the first floor under it, so slime in a pool
+// between its ends hurts, and slime under the floor it crosses, or beside it, does not
+#[test]
+fn a_leap_falls_short_onto_the_first_floor_under_it() {
+    let held = Held::default();
+    let at = |x: f32, y: f32| Vec3::new(x, y, 24.0);
+    let pool = slimed(WIDE);
+    assert!(
+        pool.falls_short_into_hurt(held, at(-64.0, 0.0), at(64.0, 0.0)),
+        "over the pool"
+    );
+    assert!(
+        !pool.falls_short_into_hurt(held, at(-64.0, -100.0), at(-64.0, 100.0)),
+        "along its rim"
+    );
+    let sewer = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(-32.0, -WIDE, -64.0),
+            DVec3::new(32.0, WIDE, -48.0),
+        ),
+        &Surface {
+            texture: b"*slime".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [LONG, WIDE, -64.0]),
+            sewer,
+            cuboid([-LONG, -WIDE, -48.0], [LONG, WIDE, 0.0]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert!(
+        !ground.falls_short_into_hurt(held, at(-64.0, 0.0), at(64.0, 0.0)),
+        "over a floor with slime under it"
+    );
+}
+
 // spec BOT-2.4: a swimmer strokes to the highest depth within a step below its own that its box
 // fits, so a flooded tunnel only 4 units more than a box high, whose depth no swimmer's place
 // is at, is swum; one less than a box high is not
@@ -2017,6 +2074,7 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
                 at.filter(|_| model == 2).map(|origin| Mover {
                     origin: Vec3::from(origin),
                     nextthink: 0.0,
+                    velocity: Vec3::default(),
                 })
             });
             graph
@@ -2158,6 +2216,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
                 Some(Mover {
                     origin: Vec3::new(0.0, 0.0, sunk),
                     nextthink: 1.0,
+                    velocity: Vec3::default(),
                 })
             });
             let route = graph.route_avoiding(start, on(goal), &away, Wading::Through);

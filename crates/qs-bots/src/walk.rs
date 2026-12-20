@@ -7,22 +7,20 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-pub(crate) use qs_map_gen::playable::REACHED_ACROSS;
-use qs_map_gen::playable::{ABOARD, Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, QW_JUMP};
+pub(crate) use qs_map_gen::playable::{REACHED_ACROSS, REACHED_HEIGHT};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
 };
 use qs_units::{Axis, Vec3};
 
 use crate::aim::angles_to;
-use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, standing};
+use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, mover, standing};
 
 /// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
 const STUCK_TIME: f64 = 2.0;
 /// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.1).
 const STUCK_DISTANCE: f32 = 32.0;
-/// How far below or a step above a place it is come to (BOT-4.8), with [`REACHED_ACROSS`].
-pub(crate) const REACHED_HEIGHT: f32 = 48.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
 const JUMP_NEAR: f32 = 64.0;
@@ -294,6 +292,8 @@ pub struct Walk {
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
     /// plat moves.
     waiting: Option<Wait>,
+    /// How the doors that no touch opens stand on its move to its next place (BOT-4.20).
+    door: Option<Doorway>,
 }
 
 impl Default for Walk {
@@ -319,6 +319,7 @@ impl Walk {
             entering: None,
             hold: None,
             waiting: None,
+            door: None,
         }
     }
 
@@ -363,6 +364,9 @@ impl Walk {
             }
         }
         self.watch_teleporter(graph, at);
+        self.door = self
+            .move_made()
+            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, model)));
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
     }
@@ -588,6 +592,13 @@ impl Walk {
         Some((*before, self.next_place()?))
     }
 
+    /// How the doors that no touch opens stand on its move to its next place, as its last look
+    /// found them (BOT-4.20).
+    #[must_use]
+    pub const fn door_ahead(&self) -> Option<Doorway> {
+        self.door
+    }
+
     /// Whether every place of the route was come to, or it has none.
     #[must_use]
     pub fn is_done(&self) -> bool {
@@ -703,12 +714,16 @@ impl Walk {
     /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
-    /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), or for one to go
-    /// down (BOT-4.10), is not stuck, and is measured from when the wait ends. One in the air is
+    /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), for one to go
+    /// down (BOT-4.10), or for a door on its next move to open (BOT-4.20), is not stuck, and is
+    /// measured from when the wait ends. One in the air is
     /// measured once it lands, a standing jump's time later at most (BOT-4.18).
     pub fn progress(&mut self, time: f64, me: &Body) -> Progress {
         self.now = Some(time);
-        if !self.coming.is_empty() || self.waits_at_top(time, me) {
+        if !self.coming.is_empty()
+            || self.door == Some(Doorway::Opening)
+            || self.waits_at_top(time, me)
+        {
             self.moved = Some((time, me.origin));
             return Progress::Moving;
         }
