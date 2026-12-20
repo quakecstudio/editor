@@ -55,7 +55,7 @@ impl Button {
 
     /// Where a player standing on it has its origin, with the button `up` from where it is drawn.
     fn on(&self, up: f32) -> f32 {
-        self.volume.max.z() + up + FEET
+        self.volume.bounds.maxs().z() + up + FEET
     }
 
     /// Whether its top, as it is drawn, bears a player whose middle is at `[x, y, _]` with

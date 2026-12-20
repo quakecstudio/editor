@@ -14,7 +14,7 @@
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Affine, Brush, Entity, Item, MapFile, Surface, TexDef, TextureLock};
 use qs_sim::Motion;
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
@@ -2254,8 +2254,10 @@ fn a_teleporter_passes_what_is_between() {
 fn a_move_is_stopped_by_a_push_anywhere_on_it() {
     let stops = |way: [f32; 3], from: [f32; 3], to: [f32; 3]| {
         let volume = Volume {
-            min: Vec3::new(100.0, 200.0, 300.0),
-            max: Vec3::new(104.0, 204.0, 304.0),
+            bounds: Bounds::new(
+                Vec3::new(100.0, 200.0, 300.0),
+                Vec3::new(104.0, 204.0, 304.0),
+            ),
         };
         Push {
             volume,
@@ -2326,8 +2328,7 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
     let train = Train {
         model: 1,
         volume: Volume {
-            min: Vec3::new(100.0, 200.0, 0.0),
-            max: Vec3::new(200.0, 400.0, 64.0),
+            bounds: Bounds::new(Vec3::new(100.0, 200.0, 0.0), Vec3::new(200.0, 400.0, 64.0)),
         },
         stops: vec![
             Vec3::new(10.0, 20.0, 30.0),

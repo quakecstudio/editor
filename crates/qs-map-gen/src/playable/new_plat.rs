@@ -69,7 +69,7 @@ impl NewPlat {
         let volume = Volume::of_model(bsp, model)?;
         let given = r.float(b"height").unwrap_or(0.0);
         let height = if given == 0.0 {
-            volume.max.z() - volume.min.z() - PLAT_LIP
+            volume.bounds.maxs().z() - volume.bounds.mins().z() - PLAT_LIP
         } else {
             given.abs()
         };
@@ -141,7 +141,7 @@ impl NewPlat {
 
     /// Where a player standing on it at the stop `up` from where it is drawn has its origin.
     fn on(&self, up: f32) -> f32 {
-        self.volume.max.z() + up + FEET
+        self.volume.bounds.maxs().z() + up + FEET
     }
 
     /// Whether a player's middle at `at` is over it.
@@ -245,7 +245,10 @@ impl NewPlat {
     /// by enough that a walker that comes near the place is too.
     fn triggered(&self, at: Vec3) -> bool {
         [Axis::X, Axis::Y].into_iter().all(|axis| {
-            let (min, max) = (self.volume.min[axis], self.volume.max[axis]);
+            let (min, max) = (
+                self.volume.bounds.mins()[axis],
+                self.volume.bounds.maxs()[axis],
+            );
             let (low, high) = if max - min <= TRIGGER_LEAST {
                 let middle = f32::midpoint(min, max);
                 (middle, middle + 1.0)
