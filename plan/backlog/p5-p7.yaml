@@ -7622,3 +7622,75 @@ groups:
     verify:
     - cargo xtask ci
     - cargo run --release -p xtask -- map-diff, before and after, in the PR
+  - key: L-251
+    title: A walk from a lift standing at its top finds no route
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-19 play test, on id's e1m1 at skill 2. The player rode the lift by the green armour (a `func_plat`, edict 52, its middle at [792, 512, 72] when up) to its top and stood on it at [756, 510, 104]. From there:
+
+      - every `game.goto` to a point answered `no_route` after 0 frames, among them [704, 464, 104], a place 54 units away on the same floor that the player had visited;
+      - a `game.goto` to the armour, edict 11, 54 units away, answered `arrived` after 0 frames, and the armour was still 0.
+
+      A `game.act` holding `forward` for 20 frames moved the player 45 units off the lift, to [711, 510, 104]. After that the walk to the armour arrived in 2 frames and took it (armour 100), and a walk to [576, 576, 40] arrived in 138 frames. So a walk does not know where a player is who stands on a lift at its top. L-246 fixed the walk from a lift's top landing, not from the lift itself.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 8cf8356d5, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walks replayed on e1m1 in the headless host; the cause fixed where it lies (where a walk places a player standing on a mover)'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk from a player standing on a raised lift to a point on the floor beside it arrives, and a walk to an item beside it takes the item'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-252
+    title: A walk routes through a door that only a trigger opens
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-19 play test, on id's e1m1 at skill 2. Door 84 in the secret area by the megahealth says "This door opens elsewhere..." when touched: it has a `targetname`, so only a trigger opens it, and touching it does nothing. A `game.goto` from the foot of the green armour's lift, [852, 504, -301], to [576, 448, 40] in the armour room walked to door 84 instead and ended `stuck` against it at [1072, 1021, -248] after 435 frames. The lift (edict 52) was not in the digest from its foot. Walks from beside door 84 to places in the secret area arrived. So the route took a door that touch does not open as a way through.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 8cf8356d5, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on e1m1 in the headless host; the cause fixed where it lies (how the bots'' graph treats a door with a `targetname`)'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: no walk''s route passes through a closed door that only a trigger opens'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-253
+    title: A dry walk on mg1's start map ends in lava and answers arrived
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found in the 2026-12-19 play test, on the Quake rerelease's mg1 add-on, started with `game.play_installed` (release `rerelease`, folder `mg1`) on its start map, "The Gateway". The digest's `view` listed the place [-80, -784, 24] on the walkway, with `hurts` false. From [-78, -698, 24], a `game.goto` to that place with `"wading": "dry"` walked the player off the walkway into the lava below. It answered `arrived` after 41 frames, with the player at [-37, -808, -48], 72 units below the point, and the digest's `liquid` `lava`. The player was dead 144 frames later. So two things are wrong:
+
+      - a dry walk went into lava;
+      - a walk that ended 72 units below its point answered `arrived`.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at 8cf8356d5, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG), its mg1 add-on, played with no project
+    deliverable:
+    - 'the walk replayed on mg1''s start in the headless host; the cause fixed where it lies (the route''s step off the walkway, and the check that ends a walk as arrived)'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a dry walk along a walkway over lava stays out of it'
+    - 'A test: a walk that ends below or away from its point, out of reach of it, does not answer `arrived`'
+    - 'The tests pass after the fix'
+    verify:
+    - 'The regression tests run in cargo xtask ci'
