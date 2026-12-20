@@ -427,14 +427,17 @@ impl Avoid {
     }
 
     /// It with the moves into the doors of `shut` made only once the route has opened each
-    /// (BOT-2.21); past [`MOST_SHUT`] of them, not made at all.
+    /// (BOT-2.21); past [`MOST_SHUT`] of them, not made at all. A door that nothing standing opens
+    /// is never made, and takes none of the [`MOST_SHUT`].
     #[must_use]
     pub fn and_shut(mut self, shut: Shut) -> Self {
         for door in shut.doors {
-            let Some(bit) = 1_u64
+            let unfired =
+                door.fired_at.is_empty() && door.fired_on.is_empty() && door.fired_into.is_empty();
+            let bit = 1_u64
                 .checked_shl(self.shut)
-                .filter(|_| self.shut < MOST_SHUT)
-            else {
+                .filter(|_| self.shut < MOST_SHUT);
+            let Some(bit) = bit.filter(|_| !unfired) else {
                 self.moves.extend(door.moves);
                 continue;
             };
@@ -1916,7 +1919,8 @@ mod tests {
     }
 
     // spec BOT-2.21: a route goes to a trigger and back to pass a door only the trigger opens, and
-    // a way that has opened more doors at no greater length passes over one that has opened fewer
+    // a way that has opened more doors at no greater length passes over one that has opened fewer;
+    // doors that no trigger opens count for none of the MOST_SHUT a route opens
     #[test]
     fn a_route_fetches_the_trigger_before_the_door() {
         let points = [
@@ -1949,6 +1953,22 @@ mod tests {
             g.route_avoiding(Place(0), Place(3), &avoid, Wading::Through)
                 .is_none()
         );
+        let crowded = (0..super::MOST_SHUT).map(|_| ShutDoor {
+            moves: HashSet::from([(Place(0), Place(1))]),
+            ..ShutDoor::default()
+        });
+        let fired = ShutDoor {
+            moves: HashSet::from([(Place(2), Place(3))]),
+            fired_at: HashSet::from([1]),
+            fired_on: HashSet::new(),
+            fired_into: HashSet::new(),
+            kept: vec![0, 1, 2, 3],
+        };
+        let avoid = Avoid::default().and_shut(Shut {
+            doors: crowded.chain([fired]).collect(),
+        });
+        let fetched = g.route_avoiding(Place(1), Place(3), &avoid, Wading::Through);
+        assert!(fetched.is_some(), "doors nothing opens take no bit");
         let mut labels = Labels::new(points.len());
         assert!(labels.improve((2, 0b11), 10.0, None));
         assert!(!labels.improve((2, 0b01), 10.0, None), "fewer opened");

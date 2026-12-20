@@ -447,7 +447,8 @@ opens them.
   from where the `origin` key puts the plat.
 
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
-  doors on its way (`MOST_SHUT`); the moves into any more are kept out.
+  doors on its way (`MOST_SHUT`); the moves into any more are kept out. A door that no trigger
+  standing in the level opens is kept out at once, so it counts for none of the 64.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that would come down in a place that hurts if
   the player fell short. Such a leap is one where the player's box, dropped at any pace along the
   leap where it fits, comes to rest in a place that hurts. It is dropped from the higher of the
