@@ -3373,3 +3373,74 @@ fn a_bot_caught_on_a_corner_runs_aside() {
     };
     assert_eq!(yaws(&moving), [0.0; 16], "10 a second is moving");
 }
+
+// spec BOT-2.21: a door that only a trigger opens is passed once the route passes a trigger that
+// still stands; a trigger that waits or is gone opens nothing; a door on its way, or with a move
+// due, keeps no move out, as it may be opening
+#[test]
+fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
+    let wall = vec![
+        cuboid([0.0, -128.0, 0.0], [16.0, -32.0, 256.0]),
+        cuboid([0.0, 32.0, 0.0], [16.0, 128.0, 256.0]),
+        cuboid([0.0, -32.0, 128.0], [16.0, 32.0, 256.0]),
+    ];
+    let trigger_box = Bounds::new(
+        Vec3::new(-112.0, -128.0, 0.0),
+        Vec3::new(-96.0, 128.0, 256.0),
+    );
+    let bsp = compiled(&sealed(
+        wall,
+        vec![
+            entity(
+                "func_door",
+                &[("angle", "-1"), ("targetname", "gate")],
+                vec![cuboid([0.0, -32.0, 0.0], [16.0, 32.0, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![cuboid([-112.0, -128.0, 0.0], [-96.0, 128.0, 256.0])],
+            ),
+        ],
+    ));
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    let door = Body {
+        classname: b"door".to_vec(),
+        solid: 4.0,
+        modelindex: 2.0,
+        abs: Bounds::new(Vec3::new(-1.0, -33.0, -1.0), Vec3::new(17.0, 33.0, 129.0)),
+        ..body(9, Vec3::ZERO)
+    };
+    let trigger = Body {
+        classname: b"trigger_multiple".to_vec(),
+        solid: 1.0,
+        modelindex: 0.0,
+        abs: trigger_box.grown(Vec3::splat(1.0)),
+        ..body(10, Vec3::ZERO)
+    };
+    let time = 10.0;
+    let routed = |bodies: &[Body]| {
+        let away = crate::away(&graph, bodies, &NO_SHAPES, time);
+        let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
+        graph
+            .route_avoiding(place(-400.0), place(200.0), &away, Wading::Through)
+            .is_some()
+    };
+    let waits = Body {
+        nextthink: 10.5,
+        ..trigger.clone()
+    };
+    assert!(routed(&[door.clone(), trigger]), "it stands");
+    assert!(!routed(&[door.clone(), waits.clone()]), "it waits");
+    assert!(!routed(std::slice::from_ref(&door)), "it is gone");
+    let rising = Body {
+        velocity: Vec3::new(0.0, 0.0, 100.0),
+        ..door.clone()
+    };
+    assert!(routed(&[rising, waits.clone()]), "the door rises");
+    let due = Body {
+        nextthink: 0.5,
+        ..door
+    };
+    assert!(routed(&[due, waits]), "the door has a move due");
+}

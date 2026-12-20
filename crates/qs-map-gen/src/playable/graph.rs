@@ -962,7 +962,7 @@ impl Ground<'_> {
         let mut cells: HashMap<Cell, u32> = HashMap::new();
         let mut drops: HashSet<u32> = HashSet::new();
         let mut floored: HashSet<u32> = HashSet::new();
-        let mut crossed: HashMap<(u32, u32), super::Held> = HashMap::new();
+        let mut crossed: HashMap<(u32, u32), super::Crossing> = HashMap::new();
         let mut hurt = HurtIndex::default();
         let mut fell: HashMap<(super::Held, [u32; 3]), bool> = HashMap::new();
         let mut leaps = Leaps::default();
@@ -1084,7 +1084,7 @@ impl Ground<'_> {
     /// The doors of `graph` that a player does not walk through (BOT-2.21), with the moves that
     /// pass where each may stand, where it is drawn and where it opens to, and the places and
     /// moves near it, `crossed` among them, at which a player opens it.
-    fn gates(&self, graph: &Graph, crossed: &HashMap<(u32, u32), super::Held>) -> Vec<Gate> {
+    fn gates(&self, graph: &Graph, crossed: &HashMap<(u32, u32), super::Crossing>) -> Vec<Gate> {
         let across = |a: Vec3, b: Vec3| (b - a).with_z(0.0).length();
         let point = |n: u32| graph.point(Place(n));
         // A teleporter's move goes through no space between its places.
@@ -1154,47 +1154,40 @@ impl Ground<'_> {
                 continue;
             };
             let near = reach.grown(Vec3::splat(FIRED_NEAR));
-            let first = gate.triggers.len();
             for firing in &self.firings {
                 let Where::Inside(volume) = firing.at else {
                     continue;
                 };
-                if !firing.opens.has(opener)
-                    || gate.triggers.iter().any(|t| t.bounds == volume.bounds)
-                {
+                if !firing.opens.has(opener) || !volume.bounds.touches(near) {
                     continue;
                 }
-                let at = graph
+                // A door entered twice, as a door and its linked parts, adds to the triggers
+                // the first entry found.
+                let n = match gate.triggers.iter().position(|t| t.bounds == volume.bounds) {
+                    Some(n) => n,
+                    None => {
+                        gate.triggers.push(GateTrigger {
+                            bounds: volume.bounds,
+                            at: HashSet::new(),
+                            on: HashSet::new(),
+                        });
+                        gate.triggers.len().saturating_sub(1)
+                    }
+                };
+                let Some(trigger) = gate.triggers.get_mut(n) else {
+                    continue;
+                };
+                let inside = graph
                     .places_over(volume.bounds.grown(Vec3::new(HALF, HALF, 0.0)))
                     .filter(|&at| {
                         point(at).is_some_and(|p| near.holds(p) && volume.touched(p, 0.0))
-                    })
-                    .collect();
-                gate.triggers.push(GateTrigger {
-                    bounds: volume.bounds,
-                    at,
-                    on: HashSet::new(),
-                });
-            }
-            let triggers = gate.triggers.get_mut(first..).unwrap_or_default();
-            for (&(from, to), &passed) in crossed {
-                let (Some(a), Some(b)) = (point(from), point(to)) else {
-                    continue;
-                };
-                if !passed.has(opener) || !(near.holds(a) || near.holds(b)) {
-                    continue;
-                }
-                // A ride's way is not the line between its ends: one that passes no trigger on
-                // that line is set to them all.
-                let span = Bounds::between(a, b);
-                let span = Bounds::new(
-                    span.mins() - Vec3::new(HALF, HALF, FEET),
-                    span.maxs() + Vec3::new(HALF, HALF, HEAD),
-                );
-                let passes = |t: &GateTrigger| t.bounds.touches(span);
-                let any = triggers.iter().any(passes);
-                for trigger in triggers.iter_mut() {
-                    if !any || passes(trigger) {
+                    });
+                trigger.at.extend(inside);
+                for (&(from, to), passed) in crossed {
+                    let close = [from, to]
+                        .into_iter()
+                        .any(|n| point(n).is_some_and(|p| near.holds(p)));
+                    if close && passed.opens.has(opener) && passed.passes(volume.bounds) {
                         trigger.on.insert((from, to));
                     }
                 }

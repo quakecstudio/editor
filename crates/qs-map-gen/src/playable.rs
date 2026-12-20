@@ -754,7 +754,37 @@ enum Way {
 struct Landing {
     at: Vec3,
     way: Way,
-    crossed: Held,
+    crossed: Crossing,
+}
+
+/// What a move sets off on its way (BOT-2.20): the doors that the triggers the player's box passes
+/// open, and the box round those triggers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Crossing {
+    opens: Held,
+    triggers: Option<Bounds>,
+}
+
+impl Crossing {
+    /// It and `other` both.
+    fn with(self, other: Self) -> Self {
+        let triggers = match (self.triggers, other.triggers) {
+            (Some(a), Some(b)) => Some(a.joined(b)),
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (None, None) => None,
+        };
+        Self {
+            opens: self.opens.with(other.opens),
+            triggers,
+        }
+    }
+
+    /// Whether the trigger whose box is `bounds` may be among those passed: its box is inside
+    /// the box round them.
+    fn passes(self, bounds: Bounds) -> bool {
+        self.triggers
+            .is_some_and(|round| round.holds(bounds.mins()) && round.holds(bounds.maxs()))
+    }
 }
 
 impl Landing {
@@ -763,7 +793,7 @@ impl Landing {
         Self {
             at,
             way: Way::Gone,
-            crossed: Held::default(),
+            crossed: Crossing::default(),
         }
     }
 
@@ -1016,9 +1046,9 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
-    /// What the triggers the player's box passes on the way open, for each move that passes one
-    /// (BOT-2.20).
-    crossed: HashMap<(u32, u32), Held>,
+    /// What the triggers the player's box passes on the way set off, for each move that passes
+    /// one (BOT-2.20).
+    crossed: HashMap<(u32, u32), Crossing>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
 }
@@ -2808,8 +2838,8 @@ impl<'a> Ground<'a> {
     /// What the triggers open that a player's box passes through as a move carries its origin
     /// along `path`, from each point straight to the next (BOT-2.20): a fall, or a ride up on a
     /// lift or along a train's corners.
-    fn crossed(&self, path: &[Vec3]) -> Held {
-        let mut crossed = Held::default();
+    fn crossed(&self, path: &[Vec3]) -> Crossing {
+        let mut crossed = Crossing::default();
         // The box the player's box spans on the whole path, so most triggers are passed over
         // with one test.
         let Some(span) = Bounds::around(path) else {
@@ -2829,7 +2859,10 @@ impl<'a> Ground<'a> {
                     _ => false,
                 });
             if passed {
-                crossed = crossed.with(firing.opens);
+                crossed = crossed.with(Crossing {
+                    opens: firing.opens,
+                    triggers: Some(volume.bounds),
+                });
             }
         }
         crossed
@@ -3119,7 +3152,7 @@ impl<'a> Ground<'a> {
         } = landed;
         let start: Node = (
             cell(first),
-            opened_at(first).with(crossed).unlocked(&self.locks),
+            opened_at(first).with(crossed.opens).unlocked(&self.locks),
         );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
@@ -3155,7 +3188,7 @@ impl<'a> Ground<'a> {
                     way,
                     crossed,
                 } = landing;
-                let opened = held.with(opened_at(to)).with(crossed);
+                let opened = held.with(opened_at(to)).with(crossed.opens);
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}
@@ -3192,7 +3225,7 @@ impl<'a> Ground<'a> {
                     }
                 };
                 explored.moves.push((next_id, id));
-                if crossed != Held::default() {
+                if crossed != Crossing::default() {
                     let all = explored.crossed.entry((next_id, id)).or_default();
                     *all = all.with(crossed);
                 }

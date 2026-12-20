@@ -214,6 +214,14 @@ impl Body {
             && f64::from(self.nextthink) <= time
     }
 
+    /// Whether, as a door or another brush model that moves, it is on its way or has a move due
+    /// (BOT-2.21): it has a velocity, or a think is due. `SV_Physics_Pusher` sets `nextthink` to 0
+    /// before it runs the think (PHYS-3.1), so one above 0 is a think still to come.
+    #[must_use]
+    pub fn is_moving(&self) -> bool {
+        !self.velocity.is_zero() || self.nextthink > 0.0
+    }
+
     /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {

@@ -2389,6 +2389,49 @@ fn a_spent_trigger_opens_no_door_on_the_way() {
     assert!(!routed_past_gate(BspFormat::Quake, &[], false));
 }
 
+// spec BOT-2.21: a door entered twice, its second entry standing nearer a trigger that opens it,
+// is opened by that trigger: each entry adds the places near it to the door's triggers
+#[test]
+fn a_door_entered_twice_counts_the_triggers_near_each() {
+    let (world, door) = walled(&[("targetname", "gate")]);
+    let trigger = entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![cuboid([-200.0, -WIDE, 0.0], [-184.0, WIDE, HIGH])],
+    );
+    let map = Room {
+        world,
+        entities: vec![door, trigger],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let routed = |ground: &Ground<'_>| {
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        let shut = graph.shut(|_| Some(Vec3::ZERO), |_| true);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(!routed(&ground), "too far from the door");
+    let gate = *ground
+        .doors
+        .iter()
+        .find(|door| door.through == Through::Shut)
+        .unwrap();
+    ground.doors.push(Door {
+        from: Vec3::new(-80.0, 0.0, 0.0),
+        ..gate
+    });
+    assert!(routed(&ground), "near its second entry");
+}
+
 // spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,
 // so a route is not kept out of it
 #[test]
@@ -2557,6 +2600,86 @@ fn a_train_ride_fires_the_triggers_on_its_way() {
     let past_the_door = |end: Option<Vec3>| end.is_some_and(|end| end.x() > 376.0);
     assert!(past_the_door(route(-8.0)), "over the train's way");
     assert!(!past_the_door(route(96.0)), "beside it");
+}
+
+// spec BOT-2.20, BOT-2.21: a ride opens a door only by the triggers it passes. A train ride from
+// the west ledge to the east one goes by a corner off the straight line between them, through the
+// one trigger there, near the door. A second trigger of the door, hung out of reach, opens nothing
+// by the ride:
+// with only that one standing, no route passes the door
+#[test]
+fn a_ride_opens_a_door_only_by_the_triggers_it_passes() {
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [-328.0, WIDE, 0.0]),
+        cuboid([-328.0, -WIDE, bottom], [-200.0, WIDE, -16.0]),
+        cuboid([-200.0, -WIDE, bottom], [200.0, WIDE, -200.0]),
+        cuboid([200.0, -WIDE, bottom], [328.0, WIDE, -16.0]),
+        cuboid([328.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+    ];
+    let wall = vec![
+        cuboid([360.0, -WIDE, 0.0], [376.0, -32.0, HIGH]),
+        cuboid([360.0, 32.0, 0.0], [376.0, WIDE, HIGH]),
+        cuboid([360.0, -32.0, 128.0], [376.0, 32.0, HIGH]),
+    ];
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let ridden = Bounds::new(Vec3::new(206.0, 56.0, 8.0), Vec3::new(222.0, 72.0, 40.0));
+    let hung = Bounds::new(
+        Vec3::new(300.0, -WIDE as f32, 200.0),
+        Vec3::new(340.0, WIDE as f32, 240.0),
+    );
+    let brush = |b: Bounds| {
+        let [x0, y0, z0] = b.mins().get().map(f64::from);
+        let [x1, y1, z1] = b.maxs().get().map(f64::from);
+        cuboid([x0, y0, z0], [x1, y1, z1])
+    };
+    let map = Room {
+        world: wall,
+        floor,
+        entities: vec![
+            entity(
+                "func_train",
+                &[("target", "west")],
+                vec![cuboid([-64.0, -64.0, -16.0], [64.0, 64.0, 0.0])],
+            ),
+            corner("west", "middle", "-328 -64 -16"),
+            corner("middle", "east", "150 0 -16"),
+            corner("east", "west", "200 -64 -16"),
+            entity(
+                "func_door",
+                &[("targetname", "gate"), ("angle", "-1")],
+                vec![cuboid([360.0, -32.0, 0.0], [376.0, 32.0, 128.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "gate")],
+                vec![brush(ridden)],
+            ),
+            entity("trigger_multiple", &[("target", "gate")], vec![brush(hung)]),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let to = graph.nearest(Vec3::new(400.0, 0.0, 24.0)).unwrap();
+    assert!(graph.point(to).unwrap().x() > 376.0, "past the door");
+    let passed = |standing: Bounds| {
+        let near = |a: Bounds| (a.mins() - standing.mins()).length() < 4.0;
+        let shut = graph.shut(|_| Some(Vec3::ZERO), near);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(passed(ridden), "the ridden one stands");
+    assert!(!passed(hung), "only the hung one stands");
 }
 
 // No spec statement: L-241, a search past the places it may take gives up, with no graph, and

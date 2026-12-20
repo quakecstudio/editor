@@ -369,7 +369,8 @@ opens them.
     (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
     or the removal of a trigger that fires once.
 
-  So a trigger just before a door opens it as the walker comes to it. These are not counted on:
+  A ride counts only for the triggers that the player's box passes on its way. So a trigger just
+  before a door opens it as the walker comes to it. These are not counted on:
   - A trigger farther off. The door may close again first, and a walker finds it by exploring.
   - An item. Once taken it is gone, and the door it opened may have closed again.
   - A button beside the route. A walker may pass it without pressing it.
@@ -381,7 +382,11 @@ opens them.
   The door's box is its model where the game has it now, with the player's box round it, 1 unit
   less on each side (`THROUGH_DEPTH`). A move goes across at the higher of its two heights and up
   or down at its lower end, as a step up and a fall do. So a step onto the door's top, or off it,
-  does not pass into it. A door that is gone, or that no longer stops a player, keeps no move out.
+  does not pass into it. These doors keep no move out:
+  - A door that is gone, or that no longer stops a player.
+  - A door on its way, or with a move due: it has a velocity, or `nextthink` above 0. The engine
+    sets `nextthink` to 0 before it runs the think (PHYS-3.1). Such a door may be opening.
+
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
   doors on its way (`MOST_SHUT`); the moves into any more are kept out.
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that would come down in a place that hurts if
