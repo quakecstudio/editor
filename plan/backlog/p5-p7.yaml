@@ -7593,29 +7593,30 @@ groups:
     summary: |
       Found while working L-249, which gave the workspace `Bounds` and made each function that took a `mins` and a `maxs` take a box. Structs that hold the two corners as two fields were not in L-249. A script over every struct of `crates`, `apps` and `xtask` outside the tests, on L-249's branch on 2026-12-19, found 29 of them. They fall into three groups.
 
-      Structs to move to one `Bounds` or `DBounds` field, 17 of them:
+      Structs to move to one `Bounds` or `DBounds` field, 16 of them:
 
       - qs-map-bsp: `Brush` and `BrushSet` (`brush.rs`), `Built` (`compile.rs`), `Surface` (`lib.rs`), `Node` (`tree.rs`). They are the id dialect's, so each expression keeps its order and map-diff proves the result.
       - qs-sim: `Body`, twice, for `mins` and `maxs` and for `absmin` and `absmax` (`collision.rs`), `MoveClip` (`collision/area.rs`), `BrushModel` (`collision/hull.rs`), `Shape::Box` (`pmove.rs`), `Body` (`world/bots.rs`).
       - qs-game: `Goal::Edict`, `Stuck` and `Blocker` (`game/agent/goto.rs`).
-      - qs-map-gen: `Volume` and `TrapRegion` (`playable.rs`).
+      - qs-map-gen: `Volume` (`playable.rs`).
       - qs-render: `MapMesh` (`mesh.rs`).
 
-      Structs that stay as they are, 12 of them, because the two fields are the shape of a file, of the VM or of a command's JSON:
+      Structs that stay as they are, 13 of them, because the two fields are the shape of a file, of the VM or of a command's JSON:
 
       - qs-bsp: `Node`, `Leaf`, `Model`, `DiskNode`, `DiskLeaf`, `DiskModel` and the fixture `ModelSpec`.
       - qc-builtins' and qs-differential's `ModelBounds`.
       - The command parameters `BrushCreateParams` and `BrushShapeParams` (qs-map-edit) and `CompileRegion::Box` (qs-workbench), whose JSON is `min` and `max`.
+      - qs-map-gen's `TrapRegion`, in `map.playability`'s answer, whose JSON is `min` and `max`.
 
       Not yet classified: `[Vec3; 2]` and `[DVec3; 2]` appear in 20 files outside the tests. Some are a box, some a line's two ends and some a texture's two axes. The first step of this issue is to classify each one.
 
-      `Volume` is written to JSON by the level generator. Whether its JSON form may change from `min` and `max` to `[mins, maxs]` is checked before it moves; when it may not, it keeps its fields and joins the second group.
+      `Volume` is never written to JSON: with its `Serialize`, `Deserialize` and `JsonSchema` derives taken away, qs-map-gen and qs-workbench still build with all their targets. So it moves. `TrapRegion` is written to JSON, in `map.playability`'s answer (`Playability::traps`), so it stays.
     deliverable:
-    - 'The 17 structs of the first group hold a `Bounds` or a `DBounds`, with each expression that reads or writes a corner computing what it computed before'
+    - 'The 16 structs of the first group hold a `Bounds` or a `DBounds`, with each expression that reads or writes a corner computing what it computed before'
     - 'Each `[Vec3; 2]` and `[DVec3; 2]` outside the tests is classified in the PR, and each one that means a box is a `Bounds` or a `DBounds`'
     - 'docs/conventions.md (CONV-17) says a box is a `Bounds` and names the edges where the two fields stay'
     acceptance:
-    - 'The script of the summary finds only the 12 structs of the second group, and `Volume` when its JSON must stay'
+    - 'The script of the summary finds only the 13 structs of the second group'
     - '`cargo xtask commands --check` passes, and docs/commands.md changes in no parameter''s or result''s JSON shape'
     - 'Every map-diff, sim-diff and level-study result, and every test of the crates moved, is what it was before'
     verify:
