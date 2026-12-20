@@ -383,15 +383,17 @@ opens them.
     or the removal of a trigger that fires once.
   - The trigger opens the door at once. Nothing on the way from the trigger to the door has a
     `delay`, which `SUB_UseTargets` waits out before it fires ("`t.nextthink = time +
-    self.delay;`", `subs.qc`, `qcc/v101qc`). No `trigger_counter` is on that way either: `counter_use` fires
-    only once its `count` runs out ("`if (self.count != 0)`", `triggers.qc`, `qcc/v101qc`). The check still
-    counts such a door opened.
+    self.delay;`", `subs.qc`, `qcc/v101qc`). No `trigger_counter` is on that way either:
+    `counter_use` fires only once its `count` runs out ("`if (self.count != 0)`", `triggers.qc`,
+    `qcc/v101qc`). The check still counts such a door opened. A Hexen II trigger that needs a
+    puzzle piece counts as opening its door: a route cannot tell what the walker holds.
 
   In the graph, a place passes a trigger in two cases:
   - The player's box there touches the trigger.
   - The player walks straight across to it from there, a pace at most, and its box meets nothing
     solid where it touches the trigger: the world, a wall, or a door, plat or button where the
-    player's state has it. Places stand a pace apart, so a trigger
+    player's state has it. That state is the one after the move that brings the player there, with
+    the doors that move opened on its way. Places stand a pace apart, so a trigger
     over a door or flush with it is touched only by a walker that comes up against the door.
 
   A route passes a trigger at a place only in the first case. From a place of the second case, a
@@ -420,16 +422,24 @@ opens them.
   does not pass into it. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
-    where it stands in the way. The check takes every brush entity where its `origin` key moves
-    its brush model, as the engine links its box at `origin + mins`; a train has its origin set
-    by its first corner instead (`func_train_find`). A plat's trigger is spawned at origin 0
-    from its model's own bounds ("`trigger = spawn();`", "`tmin = self.mins + '25 25 0';`",
-    `plat_spawn_inside_trigger`, `plats.qc`), so it stays where the model's coordinates put it.
-    A `func_new_plat`'s `PLAT2` trigger is spawned the same way (`plat2_spawn_inside_trigger`,
+    where it stands in the way. A door that starts open (`DOOR_START_OPEN`) is fired into that
+    place too.
+
+  A door that moves back, or stands, keeps out the moves into where it is now. So does a
+  `func_door_secret` between its moves, as what it does next does not show.
+
+  The check takes every brush entity where its `origin` key moves its brush model, as the engine
+  links its box at `origin + mins`. That origin is where a door is drawn. These are placed
+  otherwise:
+  - A train has its origin set by its first corner (`func_train_find`).
+  - A plat's trigger is spawned at origin 0 from its model's own bounds ("`trigger = spawn();`",
+    "`tmin = self.mins + '25 25 0';`", `plat_spawn_inside_trigger`, `plats.qc`). So it stays
+    where the model's coordinates put it.
+  - A `func_new_plat`'s `PLAT2` trigger is spawned the same way (`plat2_spawn_inside_trigger`,
     `newplats.qc`, the rerelease's `quakec_rogue`), so it stays there too.
-    That origin is where a door is drawn. A
-    door that starts open (`DOOR_START_OPEN`) is fired into that place too. A door that moves back, or stands, keeps out the moves into where it is now. So
-    does a `func_door_secret` between its moves, as what it does next does not show.
+
+  A running game's `pos1` and `pos2` of a plat (BOT-2.11) are origins. So the check measures them
+  from where the `origin` key puts the plat.
 
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
   doors on its way (`MOST_SHUT`); the moves into any more are kept out.

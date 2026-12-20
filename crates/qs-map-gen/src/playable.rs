@@ -1559,15 +1559,22 @@ impl<'a> Ground<'a> {
             else {
                 continue;
             };
+            // The game's `pos1` and `pos2` are origins, which start where the `origin` key puts
+            // the plat (BOT-2.21); the check measures from there.
+            let placed = self
+                .placed
+                .get(&travel.model)
+                .map_or(0.0, |placed| placed.z());
+            let (up, down) = (travel.up - placed, travel.down - placed);
             // A plat is up where it is drawn until told otherwise.
             let drawn = lift.top;
-            lift.top = drawn + travel.up;
-            lift.bottom = drawn + travel.down;
-            lift.down = travel.down;
+            lift.top = drawn + up;
+            lift.bottom = drawn + down;
+            lift.down = down;
             lift.trigger = travel.trigger.or(lift.trigger);
             for door in &mut self.doors {
                 if door.model == travel.model {
-                    door.from = Vec3::new(0.0, 0.0, travel.up);
+                    door.from = Vec3::new(0.0, 0.0, up);
                 }
             }
         }
@@ -2150,11 +2157,14 @@ impl<'a> Ground<'a> {
                 .copied()
                 .unwrap_or_else(|| chains.opens(r.fired()))
         };
+        // A trigger that needs a piece opens its lock's bit, which `Held::unlocked` turns into
+        // the doors it opens. A route cannot tell what a walker holds, so the doors it opens at
+        // once count as opened there too (BOT-2.21).
         let fires_now = |r: &Read<'_>| match r.pace() {
-            Pace::Now => tried
-                .get(&r.place)
-                .copied()
-                .unwrap_or_else(|| chains.opens_now(r.fired())),
+            Pace::Now => {
+                let now = chains.opens_now(r.fired());
+                tried.get(&r.place).map_or(now, |&bit| bit.with(now))
+            }
             Pace::Later => Held::default(),
         };
         // The teleporters' destinations.
@@ -3529,7 +3539,10 @@ impl<'a> Ground<'a> {
                     way,
                     crossed,
                 } = landing;
-                let opened = held.with(opened_at(held, to)).with(crossed.opens);
+                // A walk up to a trigger where the move lands goes through the doors it opened on
+                // its way.
+                let passed = held.with(crossed.opens).unlocked(&self.locks);
+                let opened = passed.with(opened_at(passed, to));
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}

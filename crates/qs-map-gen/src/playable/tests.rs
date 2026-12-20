@@ -800,6 +800,44 @@ fn a_plat_stands_where_the_game_has_it() {
     assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [false, true]);
 }
 
+// spec BOT-2.21: the game's `pos1` and `pos2` of a plat are origins, which start where its `origin`
+// key puts it, so a plat drawn 64 below and moved up by its origin key stands where the game has
+// it
+#[test]
+fn a_plat_moved_by_its_origin_stands_where_the_game_has_it() {
+    let map = Room {
+        floor: vec![cuboid([-LONG, -WIDE, -HIGH], [LONG, WIDE, 0.0])],
+        entities: vec![entity(
+            "func_plat",
+            &[
+                ("height", "128"),
+                ("targetname", "lift"),
+                ("origin", "0 0 64"),
+            ],
+            vec![cuboid([-100.0, -25.0, -64.0], [100.0, 25.0, -56.0])],
+        )],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let model = ground.lifts[0].plat.unwrap();
+    let holds =
+        |ground: &Ground<'_>, z: f32| ground.blocked(Held::default(), Vec3::new(0.0, 0.0, z));
+    assert_eq!([30.0, 158.0].map(|z| holds(&ground, z)), [true, false]);
+    ground.lifts_travel(&[LiftTravel {
+        model,
+        up: 64.0 + 128.0,
+        down: 64.0,
+        trigger: None,
+    }]);
+    assert_eq!(
+        [30.0, 158.0, 222.0].map(|z| holds(&ground, z)),
+        [false, true, false]
+    );
+}
+
 // spec BOT-2.4: a fall over a plat lands on it at its bottom, where it waits (plats.qc:
 // setorigin (self, self.pos2)), and not in its shaft, and its edge bears the player there
 #[test]
@@ -2361,15 +2399,31 @@ fn a_shut_door_a_step_high_is_walked_over() {
 /// leads from the start to behind the door in `format`, with the door's `pairs`, while the door
 /// stands where it is drawn and `stands` says whether the trigger still stands.
 fn routed_past_gate(format: BspFormat, pairs: &[(&str, &str)], stands: bool) -> bool {
+    routed_past_fired_gate(format, pairs, &[], stands)
+}
+
+/// As [`routed_past_gate`], with `fired` more keys of the trigger, and a puzzle piece `soul` in
+/// the room.
+fn routed_past_fired_gate(
+    format: BspFormat,
+    pairs: &[(&str, &str)],
+    fired: &[(&str, &str)],
+    stands: bool,
+) -> bool {
     let (world, door) = walled(&[[("targetname", "gate")].as_slice(), pairs].concat());
     let trigger = entity(
         "trigger_multiple",
-        &[("target", "gate")],
+        &[[("target", "gate")].as_slice(), fired].concat(),
         vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])],
+    );
+    let piece = entity(
+        "puzzle_piece",
+        &[("puzzle_id", "soul"), ("origin", "-300 64 24")],
+        Vec::new(),
     );
     let map = Room {
         world,
-        entities: vec![door, trigger],
+        entities: vec![door, trigger, piece],
         ..Room::default()
     }
     .map();
@@ -2396,6 +2450,20 @@ fn routed_past_gate(format: BspFormat, pairs: &[(&str, &str)], stands: bool) -> 
 fn a_spent_trigger_opens_no_door_on_the_way() {
     assert!(routed_past_gate(BspFormat::Quake, &[], true));
     assert!(!routed_past_gate(BspFormat::Quake, &[], false));
+}
+
+// spec BOT-2.21: a Hexen II trigger that needs a puzzle piece counts for a route as opening the door
+// it opens at once: a route cannot tell what the walker holds
+#[test]
+fn a_trigger_that_needs_a_piece_opens_its_door_for_a_route() {
+    let needs = [("puzzle_piece_1", "soul")];
+    assert!(routed_past_fired_gate(BspFormat::Hexen2, &[], &needs, true));
+    assert!(!routed_past_fired_gate(
+        BspFormat::Hexen2,
+        &[],
+        &needs,
+        false
+    ));
 }
 
 // spec BOT-2.21: a door entered twice, its second entry standing nearer a trigger that opens it,
@@ -3365,5 +3433,78 @@ fn a_move_walked_and_leapt_is_walked() {
         (route.length() - walked - brink).abs() < 0.01,
         "{} against {walked}",
         route.length()
+    );
+}
+
+// spec BOT-2.21: a walk up to a trigger where a move lands goes through the doors that move opened
+// on its way: a fall through trigger A, which opens door a, lands in front of door a, where a walk
+// through it touches trigger B, so every state there holds B's door too
+#[test]
+fn a_landing_walks_up_through_the_doors_its_move_opened() {
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [-32.0, WIDE, 0.0]),
+        cuboid([-32.0, -WIDE, bottom], [LONG, WIDE, -128.0]),
+    ];
+    // East of the strip below the ledge: door a, and behind it a niche too shallow to stand in.
+    let world = vec![
+        cuboid([4.0, -WIDE, -128.0], [LONG, -32.0, HIGH]),
+        cuboid([4.0, 32.0, -128.0], [LONG, WIDE, HIGH]),
+        cuboid([4.0, -32.0, -64.0], [LONG, 32.0, HIGH]),
+        cuboid([28.0, -32.0, -128.0], [LONG, 32.0, -64.0]),
+    ];
+    let map = Room {
+        world,
+        floor,
+        entities: vec![
+            entity(
+                "func_door",
+                &[("targetname", "a"), ("angle", "-1"), ("lip", "-16")],
+                vec![cuboid([4.0, -32.0, -128.0], [12.0, 32.0, -64.0])],
+            ),
+            entity(
+                "func_door",
+                &[("targetname", "b"), ("angle", "-1")],
+                vec![cuboid([-300.0, 64.0, 0.0], [-284.0, 96.0, 64.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "a")],
+                vec![cuboid([-32.0, -WIDE, -90.0], [0.0, WIDE, -60.0])],
+            ),
+            entity(
+                "trigger_multiple",
+                &[("target", "b")],
+                vec![cuboid([12.0, -32.0, -128.0], [28.0, 32.0, -64.0])],
+            ),
+        ],
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let opener = |x: f32| {
+        ground
+            .doors
+            .iter()
+            .find(|door| {
+                Volume::of_model(&bsp, door.model)
+                    .is_some_and(|volume| (volume.bounds.mins().x() - x).abs() < 2.0)
+            })
+            .and_then(|door| door.opener)
+            .unwrap()
+    };
+    let (a, b) = (opener(4.0), opener(-300.0));
+    let explored = ground.explore(ground.spawns()[0], Search::Whole).unwrap();
+    let below: Vec<_> = explored
+        .nodes
+        .iter()
+        .filter(|&&(_, at)| at.z() < -50.0 && at.y().abs() < 8.0)
+        .map(|&((_, held), _)| held)
+        .collect();
+    assert!(!below.is_empty());
+    assert!(
+        below.iter().all(|held| held.has(a) && held.has(b)),
+        "{below:?}"
     );
 }
