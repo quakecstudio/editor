@@ -494,6 +494,20 @@ enum Where {
 struct Firing {
     at: Where,
     opens: Held,
+    /// What it opens at once (BOT-2.21): less what waits on a `trigger_counter`'s count or a
+    /// monster's death.
+    surely: Held,
+}
+
+impl Firing {
+    /// A firing that opens all of `opens` at once.
+    const fn new(at: Where, opens: Held) -> Self {
+        Self {
+            at,
+            opens,
+            surely: opens,
+        }
+    }
 }
 
 /// A door that something opens: its brush model and its bit.
@@ -1200,6 +1214,12 @@ impl Chains {
 
     /// The doors `events` open, through every chain.
     fn opens(&self, events: impl IntoIterator<Item = Event>) -> Held {
+        self.opens_past(events, &BTreeSet::new())
+    }
+
+    /// The doors `events` open, through every chain but those that go on from an event in
+    /// `waits`.
+    fn opens_past(&self, events: impl IntoIterator<Item = Event>, waits: &BTreeSet<Event>) -> Held {
         let mut seen = BTreeSet::new();
         let mut queue: Vec<Event> = events.into_iter().collect();
         let mut held = Held::default();
@@ -1209,6 +1229,9 @@ impl Chains {
             }
             if let Event::Door(n) = event {
                 held = held.with(Held::door(n));
+            }
+            if waits.contains(&event) {
+                continue;
             }
             queue.extend(self.0.get(&event).into_iter().flatten().cloned());
         }
@@ -1657,6 +1680,10 @@ impl<'a> Ground<'a> {
             locked.push((needs.with(bit), r.fired()));
             next_bit = next_bit.saturating_add(1);
         }
+        // The names whose firing goes on only later: a `trigger_counter` fires its targets once
+        // it has been used `count` times, 2 unless set ("`if (!self.count) self.count = 2;`",
+        // `trigger_counter`), and a fired monster as it dies.
+        let mut waits: BTreeSet<Event> = BTreeSet::new();
         for r in read.iter().filter(|r| !tried.contains_key(&r.place)) {
             // A monster whose `targetname` something fires comes to the player then, out of a
             // closet or teleported in, and is taken to be killed, so its death fires its
@@ -1667,6 +1694,10 @@ impl<'a> Ground<'a> {
             if (RELAYS.contains(&r.classname.as_str()) || fired_monster)
                 && let Some(name) = r.text(b"targetname")
             {
+                let counted = r.classname == "trigger_counter" && r.number(b"count") != 1;
+                if counted || fired_monster {
+                    waits.insert(Event::Name(name.clone()));
+                }
                 for event in r.fired() {
                     chains.link(Event::Name(name.clone()), event);
                 }
@@ -1906,6 +1937,12 @@ impl<'a> Ground<'a> {
                 .copied()
                 .unwrap_or_else(|| chains.opens(r.fired()))
         };
+        let fires_surely = |r: &Read<'_>| {
+            tried
+                .get(&r.place)
+                .copied()
+                .unwrap_or_else(|| chains.opens_past(r.fired(), &waits))
+        };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, Vec3> = read
             .iter()
@@ -1977,19 +2014,15 @@ impl<'a> Ground<'a> {
                     } else {
                         Where::Beside(volume)
                     };
-                    ground.firings.push(Firing {
-                        at,
-                        opens: fires(r),
-                    });
+                    ground.firings.push(Firing::new(at, fires(r)));
                 }
                 // "`SUB_UseTargets();`" as it opens (`door_go_up`).
                 ("func_door", Some(volume))
                     if touched.contains(&place) && !r.fired().is_empty() =>
                 {
-                    ground.firings.push(Firing {
-                        at: Where::Beside(volume),
-                        opens: fires(r),
-                    });
+                    ground
+                        .firings
+                        .push(Firing::new(Where::Beside(volume), fires(r)));
                 }
                 (
                     "trigger_once"
@@ -2011,6 +2044,7 @@ impl<'a> Ground<'a> {
                         ground.firings.push(Firing {
                             at,
                             opens: fires(r).with(gone),
+                            surely: fires_surely(r).with(gone),
                         });
                     }
                     if class == "trigger_secret" {
@@ -2077,7 +2111,7 @@ impl<'a> Ground<'a> {
                         at: [middle, ground.carried(middle)],
                         below,
                     };
-                    ground.firings.push(Firing { at, opens });
+                    ground.firings.push(Firing::new(at, opens));
                     let [mx, my, mz] = middle.get();
                     ground.wanted.push(Wanted {
                         entity: place,
@@ -2097,28 +2131,27 @@ impl<'a> Ground<'a> {
                         .text(b"targetname")
                         .is_some_and(|name| targeted.contains(&name)) =>
                 {
-                    ground.firings.push(Firing {
-                        at: Where::Seen(r.origin()),
-                        opens: fires(r),
-                    });
+                    ground
+                        .firings
+                        .push(Firing::new(Where::Seen(r.origin()), fires(r)));
                 }
                 _ => {}
             }
             if Class::of(class) == Class::Unjudged {
                 ground.unjudged.push((place, r.classname.clone()));
                 if !r.fired().is_empty() {
-                    ground.unjudged_firings.push(Firing {
-                        at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
-                        opens: fires(r),
-                    });
+                    ground.unjudged_firings.push(Firing::new(
+                        Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
+                        fires(r),
+                    ));
                 }
             }
         }
         for (bit, volume) in shot {
-            ground.firings.push(Firing {
-                at: Where::Seen(volume.bounds.centre()),
-                opens: chains.opens([Event::Door(bit)]),
-            });
+            ground.firings.push(Firing::new(
+                Where::Seen(volume.bounds.centre()),
+                chains.opens([Event::Door(bit)]),
+            ));
         }
         ground.unjudged.sort_unstable();
         ground.unjudged.dedup();
@@ -2590,7 +2623,7 @@ impl<'a> Ground<'a> {
             if Axis::ALL.iter().all(|&axis| low[axis] <= high[axis])
                 && graph::line_meets_box(from, to, inner)
             {
-                crossed.surely = crossed.surely.with(firing.opens);
+                crossed.surely = crossed.surely.with(firing.surely);
             }
         }
         crossed
@@ -2624,7 +2657,11 @@ impl<'a> Ground<'a> {
             }
             z = (z - PACE).max(from.z());
         }
-        Some(self.fall(held, Vec3::new(x, y, z)))
+        let mut landing = self.fall(held, Vec3::new(x, y, z));
+        // BOT-2.21: the climb is a bound, not the walker's way. A walker surely touches only what
+        // its way from where it stands to where it lands passes, as in a ride (BOT-2.20).
+        landing.crossed.surely = self.crossed_in(from, landing.at).surely;
+        Some(landing)
     }
 
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
@@ -3150,7 +3187,12 @@ impl<'a> Ground<'a> {
                     crossed,
                 } = landing;
                 let opened = held.with(opened_at(to)).with(crossed.touched);
-                let opens = sure(to).with(crossed.surely);
+                // BOT-2.21: a leap may carry the walker far past its place (BOT-4.17), so it
+                // surely sets off nothing.
+                let opens = match way {
+                    Way::Leapt => Held::default(),
+                    Way::Gone | Way::Sent(_) => sure(to).with(crossed.surely),
+                };
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}

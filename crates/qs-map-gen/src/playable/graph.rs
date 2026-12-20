@@ -265,9 +265,8 @@ impl ShutWays {
         match (moving, there) {
             (false, true) => Some(Doorway::Shut),
             (false, false) => None,
-            (true, true) => Some(Doorway::Opening),
-            (true, false) if mover.velocity.dot(off) < 0.0 => Some(Doorway::Shut),
-            (true, false) => Some(Doorway::Opening),
+            (true, _) if mover.velocity.dot(off) < 0.0 => Some(Doorway::Shut),
+            (true, _) => Some(Doorway::Opening),
         }
     }
 }
@@ -591,18 +590,11 @@ impl Graph {
         comes
     }
 
-    /// The shortest route from `from` to each of `to` (BOT-2.3) that keeps out of `avoid`, wading
-    /// as `wading` lets them (AGPLAY-4.11), `None` for one not reached: one search, which ends
-    /// once every place of `to` is reached.
+    /// The shortest route from `from` to each of `to` (BOT-2.3) that keeps out of `avoid`, `None`
+    /// for one not reached: one search, which ends once every place of `to` is reached.
     #[must_use]
-    pub fn routes(
-        &self,
-        from: Place,
-        to: &[Place],
-        avoid: &Avoid,
-        wading: Wading,
-    ) -> Vec<Option<Route>> {
-        self.search(from, to, avoid, wading)
+    pub fn routes(&self, from: Place, to: &[Place], avoid: &Avoid) -> Vec<Option<Route>> {
+        self.search(from, to, avoid, Wading::Through)
     }
 
     /// The shortest route from `from` to `to` that keeps out of `avoid` (BOT-2.3, AGPLAY-4.21),
@@ -657,14 +649,26 @@ impl Graph {
         let mut reached: Vec<Option<(u32, Held)>> = vec![None; to.len()];
         let mut left = to.len();
         let mut heap = BinaryHeap::new();
+        // BOT-2.21: what each place was settled with opened, cheapest first. Opening more only
+        // lets more moves be made, so a state whose place was settled with all it has opened, at
+        // no more cost, leads nowhere new.
+        let mut settled: Vec<Vec<Held>> = vec![Vec::new(); self.places.len()];
+        let dominated = |settled: &[Vec<Held>], n: u32, open: Held| {
+            settled
+                .get(Place(n).index())
+                .is_some_and(|sets| sets.iter().any(|set| set.covers(open)))
+        };
         let none = Held::default();
         if best.set(from.0, none, 0.0) {
             heap.push(Reverse((0.0_f32.to_bits(), from.0, none)));
         }
         while let Some(Reverse((bits, n, open))) = heap.pop() {
             let so_far = f32::from_bits(bits);
-            if best.get(n, open).is_none_or(|b| so_far > b) {
+            if best.get(n, open).is_none_or(|b| so_far > b) || dominated(&settled, n, open) {
                 continue;
+            }
+            if let Some(sets) = settled.get_mut(Place(n).index()) {
+                sets.push(open);
             }
             for (slot, place) in reached.iter_mut().zip(to) {
                 if place.0 == n && slot.is_none() {
@@ -694,7 +698,9 @@ impl Graph {
                     1.0
                 };
                 let further = so_far + length * weight;
-                if best.get(next, opened).is_none_or(|b| further < b) {
+                if best.get(next, opened).is_none_or(|b| further < b)
+                    && !dominated(&settled, next, opened)
+                {
                     best.set(next, opened, further);
                     came.set(next, opened, Some((n, open)));
                     // A non-negative float's bits order as it does.
@@ -1352,6 +1358,7 @@ mod tests {
         assert!(!goes(Some(mover(0.0, 0.0))), "shut");
         assert!(!goes(Some(mover(1.0, 0.0))), "within a unit of its origin");
         assert!(!goes(Some(mover(40.0, -100.0))), "on its way back");
+        assert!(!goes(Some(mover(0.5, -100.0))), "a unit from shutting");
         assert!(goes(Some(mover(0.0, 100.0))), "starting to open");
         assert!(goes(Some(mover(40.0, 100.0))), "opening");
         assert!(goes(Some(mover(-2.0, 0.0))), "open");
@@ -1532,12 +1539,7 @@ mod tests {
             "nothing leads to 3 but from 0"
         );
         assert!(g.route(Place(2), Place(0)).is_none(), "one way");
-        let both = g.routes(
-            Place(0),
-            &[Place(3), Place(1)],
-            &Avoid::default(),
-            Wading::Through,
-        );
+        let both = g.routes(Place(0), &[Place(3), Place(1)], &Avoid::default());
         assert_eq!(
             both[0].as_ref().unwrap().length(),
             (Vec3::ZERO - Vec3::new(10.0, 0.0, 100.0)).length()

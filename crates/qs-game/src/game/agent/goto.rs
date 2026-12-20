@@ -198,6 +198,8 @@ pub(super) struct Walking {
     /// Whether its route may go through slime and lava (AGPLAY-4.11), as it is planned again
     /// (AGPLAY-4.27).
     wading: Wading,
+    /// The moves at a shut door it was stuck on and planned again from (AGPLAY-4.27).
+    planned_again: Vec<(Vec3, Vec3)>,
     /// The foes in the player's sight after the last frame checked, `None` before the first
     /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
     in_sight: Option<Vec<usize>>,
@@ -248,6 +250,7 @@ impl Walking {
             to,
             foes: Foes::Stop,
             wading: Wading::Through,
+            planned_again: Vec::new(),
             in_sight: None,
             length,
             straight: to.distance(from),
@@ -681,13 +684,11 @@ impl Game {
             .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
         let avoid = away.and_moves(stuck_on);
         // AGPLAY-4.26: by what opens a shut door only when no place near the goal is reached
-        // without. One search each, to the first place in line that has a route.
+        // without. Each search goes to the first place in line that has a route.
         let first = |avoid: &Avoid| {
-            graph
-                .routes(from, &in_line, avoid, wading)
-                .into_iter()
-                .flatten()
-                .next()
+            in_line
+                .iter()
+                .find_map(|&to| graph.route_avoiding(from, to, avoid, wading))
         };
         first(&avoid.opening_nothing()).or_else(|| first(&avoid))
     }
@@ -949,17 +950,22 @@ impl Game {
             Progress::Stuck => {
                 let made = walking.route.move_made();
                 // AGPLAY-4.27: stuck at a door that has shut, the walk plans again from where
-                // the player is.
-                let again = (walking.route.door_ahead() == Some(Doorway::Shut))
-                    .then_some((walking.to, walking.wading));
-                if let Some((to, wading)) = again
-                    && let Some(route) = self.route_to(progs, to, wading)
-                {
-                    if let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut())
-                    {
+                // the player is, once for each move at a door.
+                let again = made.filter(|made| {
+                    walking.route.door_ahead() == Some(Doorway::Shut)
+                        && !walking.planned_again.contains(made)
+                });
+                if let Some(made) = again {
+                    walking.planned_again.push(made);
+                    let (to, wading) = (walking.to, walking.wading);
+                    if let Some(route) = self.route_to(progs, to, wading) {
+                        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
                         walking.route.follow(route.points().to_vec(), time);
+                        if let Some(graph) = self.bots.graph() {
+                            walking.route.start_clear(graph);
+                        }
+                        return None;
                     }
-                    return None;
                 }
                 let stuck_on = made.map(|made| stuck_at(me, &bodies, made));
                 self.agent.avoided.extend(stuck_on);

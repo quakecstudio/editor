@@ -230,7 +230,15 @@ void() far_touch = {
         plat_go_up();
     }
 };
-void() gate_shut = { setorigin(self, '0 0 0'); self.state = 2; };
+// A gate with `again` set opens again at each touch; any other, once, then goes.
+.float again;
+void() gate_shut = {
+    setorigin(self, '0 0 0');
+    if (self.again)
+        self.state = 0;
+    else
+        self.state = 2;
+};
 void() gate_touch = {
     local entity door;
     door = find(world, classname, \"func_door\");
@@ -1980,6 +1988,34 @@ fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
         let mut host = on_map(spec, "shuts", &map);
         let (ended, _) = walked(&mut host, &past);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.27: a walk plans again once for each move at a shut door: a door that shuts each
+// time before the player comes to it ends the walk as stuck, in each game
+#[test]
+fn a_walk_plans_again_once_at_a_door() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+    let door = [
+        ("targetname", "gate"),
+        ("angle", "-1"),
+        ("wait", "0.1"),
+        ("again", "1"),
+    ];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![trigger],
+    ));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shuts", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
     }
 }
 

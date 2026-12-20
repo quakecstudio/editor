@@ -599,7 +599,7 @@ impl Mind {
             }
         }
         let places: Vec<Place> = goals.iter().map(|&(_, _, place)| place).collect();
-        let routes = graph.routes(from, &places, &away, Wading::Through);
+        let routes = graph.routes(from, &places, &away);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(&routes)
