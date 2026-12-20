@@ -362,12 +362,12 @@ impl Game {
         let sent = client.sent_entities();
         let mut gun = origin;
         gun[Axis::Z] += GUN_HEIGHT;
-        let mut near: Vec<(f32, SentEntity, [Vec3; 2])> = Vec::new();
+        let mut near: Vec<(f32, SentEntity, Bounds)> = Vec::new();
         for sent in sent.into_iter().filter(|sent| sent.number != CLIENT_EDICT) {
-            let (min, max) = self.sight_box(progs, &sent);
-            let away = box_distance(origin, Bounds::new(min, max));
-            if f64::from(away) <= radius && self.sees(progs, eye, sent.number, (min, max)) {
-                near.push((away, sent, [min, max]));
+            let bounds = self.sight_box(progs, &sent);
+            let away = box_distance(origin, bounds);
+            if f64::from(away) <= radius && self.sees(progs, eye, sent.number, bounds) {
+                near.push((away, sent, bounds));
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.number.cmp(&b.1.number)));
@@ -376,7 +376,7 @@ impl Game {
             .listed
             .extend(near.iter().map(|(_, sent, _)| sent.number));
         near.into_iter()
-            .map(|(away, sent, [min, max])| {
+            .map(|(away, sent, bounds)| {
                 let mut entity = Map::new();
                 entity.insert("edict".to_owned(), json!(sent.number));
                 if self.world.in_use(sent.number) {
@@ -390,7 +390,7 @@ impl Game {
                     }
                 }
                 entity.insert("origin".to_owned(), json!(sent.origin));
-                let middle = min.midpoint(max);
+                let middle = bounds.centre();
                 entity.insert("middle".to_owned(), json!(middle));
                 // AGPLAY-2.15: what a shot does to it, for what takes damage.
                 let takedamage = self.world.edict_field(progs, sent.number, "takedamage");
@@ -410,11 +410,11 @@ impl Game {
     /// The box of an entity the client was sent, which the player sees and the digest measures
     /// (AGPLAY-2.10): the model's own size, not `absmin` and `absmax`, which Hexen II widens round
     /// a brush model to hold it however it turns; the point where it was sent without one.
-    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> (Vec3, Vec3) {
+    fn sight_box(&self, progs: &Progs<'_>, sent: &SentEntity) -> Bounds {
         let field = |name: &str| vector(self.world.edict_field(progs, sent.number, name).as_ref());
         match (field("origin"), field("mins"), field("maxs")) {
-            (Some(origin), Some(mins), Some(maxs)) => (origin + mins, origin + maxs),
-            _ => (sent.origin, sent.origin),
+            (Some(origin), Some(mins), Some(maxs)) => Bounds::new(origin + mins, origin + maxs),
+            _ => Bounds::at(sent.origin),
         }
     }
 
@@ -435,7 +435,7 @@ impl Game {
         self.sees(progs, eye, number, bounds)
     }
 
-    /// Whether a line from `eye` to the middle of edict `number`'s box from `min` to `max`, or
+    /// Whether a line from `eye` to the middle of edict `number`'s box `bounds`, or
     /// to one of its corners moved `CORNER_IN` toward the middle, meets nothing on the way or
     /// meets that edict first (AGPLAY-2.9).
     fn sees(
@@ -443,9 +443,10 @@ impl Game {
         progs: &Progs<'_>,
         eye: Vec3,
         number: usize,
-        (min, max): (Vec3, Vec3),
+        bounds: Bounds,
     ) -> bool {
-        let middle = min.midpoint(max);
+        let (min, max) = (bounds.mins(), bounds.maxs());
+        let middle = bounds.centre();
         let corner = |bits: usize| -> Vec3 {
             let mut corner = Vec3::ZERO;
             for (bit, axis) in Axis::ALL.into_iter().enumerate() {
