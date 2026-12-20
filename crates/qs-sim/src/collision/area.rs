@@ -582,12 +582,12 @@ impl MoveKind {
 
 /// One move being clipped: id's `moveclip_t`.
 struct MoveClip {
-    boxmins: Vec3,
-    boxmaxs: Vec3,
-    mins: Vec3,
-    maxs: Vec3,
-    mins2: Vec3,
-    maxs2: Vec3,
+    /// `boxmins` and `boxmaxs`: the box the whole move sweeps.
+    swept: Bounds,
+    /// `mins` and `maxs`: the moving box.
+    size: Bounds,
+    /// `mins2` and `maxs2`: the moving box against a monster.
+    monster_size: Bounds,
     start: Vec3,
     end: Vec3,
     trace: Trace,
@@ -635,12 +635,9 @@ pub fn sv_move<H: Host + ?Sized>(
         };
     }
     let mut clip = MoveClip {
-        boxmins,
-        boxmaxs,
-        mins,
-        maxs,
-        mins2,
-        maxs2,
+        swept: Bounds::new(boxmins, boxmaxs),
+        size: Bounds::new(mins, maxs),
+        monster_size: Bounds::new(mins2, maxs2),
         start,
         end,
         trace,
@@ -678,7 +675,7 @@ impl MoveClip {
             if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
                 continue;
             }
-            if !overlaps(Bounds::new(self.boxmins, self.boxmaxs), touch.abs) {
+            if !overlaps(self.swept, touch.abs) {
                 continue;
             }
             if let Some((_, p)) = &pass
@@ -696,17 +693,17 @@ impl MoveClip {
             {
                 continue;
             }
-            let (mins, maxs) = if touch.flags & FL_MONSTER != 0 {
-                (self.mins2, self.maxs2)
+            let size = if touch.flags & FL_MONSTER != 0 {
+                self.monster_size
             } else {
-                (self.mins, self.maxs)
+                self.size
             };
             // H2-11.4: each entity is clipped as its own `move_ent`.
             let trace = self.mover.for_entity(&touch).clip_move_to_entity(
                 (number, &touch),
                 collision.model(touch.modelindex),
                 &collision.sets,
-                (self.start, mins, maxs, self.end),
+                (self.start, size.mins(), size.maxs(), self.end),
             )?;
             // WORLD-7.4
             if trace.allsolid || trace.startsolid || trace.fraction < self.trace.fraction {
@@ -724,7 +721,10 @@ impl MoveClip {
         else {
             return Ok(());
         };
-        let (to_front, to_back) = (axis.of(self.boxmaxs) > dist, axis.of(self.boxmins) < dist);
+        let (to_front, to_back) = (
+            axis.of(self.swept.maxs()) > dist,
+            axis.of(self.swept.mins()) < dist,
+        );
         // H2-11.4: Hexen II goes down the back first.
         match collision.format() {
             BspFormat::Hexen2 => {
