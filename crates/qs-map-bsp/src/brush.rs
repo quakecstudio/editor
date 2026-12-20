@@ -257,7 +257,7 @@ fn float_length(v: Vec3) -> f32 {
 struct Growth<'a> {
     stored: &'a mut Vec<BrushPlane>,
     limits: Limits,
-    size: [Vec3; 2],
+    size: Bounds,
     points: Vec<Vec3>,
     corners: Vec<Vec3>,
     edges: Vec<[usize; 2]>,
@@ -295,7 +295,7 @@ impl Growth<'_> {
         if self.points.len() >= self.limits.hull_points {
             return Err(CompileError::TooManyHullPoints);
         }
-        let [low, high] = self.size;
+        let (low, high) = (self.size.mins(), self.size.maxs());
         for x in [low.x(), high.x()] {
             for y in [low.y(), high.y()] {
                 for z in [low.z(), high.z()] {
@@ -355,8 +355,9 @@ impl Growth<'_> {
         let edge = normalize(p1 - p2);
         for axis in Axis::ALL {
             let (b, c) = (axis.next(), axis.next().next());
-            for d in self.size {
-                for e in self.size {
+            let corners = [self.size.mins(), self.size.maxs()];
+            for d in corners {
+                for e in corners {
                     let mut origin = p1;
                     origin[b] += d[b];
                     origin[c] += e[c];
@@ -382,7 +383,7 @@ impl Growth<'_> {
 fn expand(
     stored: &mut Vec<BrushPlane>,
     made: &(Vec<Face>, Bounds),
-    size: [Vec3; 2],
+    size: Bounds,
     limits: Limits,
 ) -> Result<(), CompileError> {
     let (faces, bounds) = made;
@@ -399,7 +400,7 @@ fn expand(
             growth.add_point(point)?;
         }
     }
-    let [low, high] = size;
+    let (low, high) = (size.mins(), size.maxs());
     for brush_plane in growth.stored.iter_mut() {
         let normal = brush_plane.plane.normal;
         let corner = Vec3::from(Axis::ALL.map(|axis| {

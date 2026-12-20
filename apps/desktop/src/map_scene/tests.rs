@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use qs_map_edit::EntityIndex;
-use qs_units::{DBounds, DVec3, Vec3};
+use qs_units::{Bounds, DBounds, DVec3, Vec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{ClassLook, LinkView, Scene};
@@ -36,7 +36,10 @@ fn the_scene_holds_the_brushes_and_the_entities_boxes() {
     let classes = HashMap::from([(
         "monster_ogre".to_owned(),
         ClassLook {
-            size: Some([Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0)]),
+            size: Some(Bounds::new(
+                Vec3::new(-32.0, -32.0, -24.0),
+                Vec3::new(32.0, 32.0, 64.0),
+            )),
             ..ClassLook::default()
         },
     )]);

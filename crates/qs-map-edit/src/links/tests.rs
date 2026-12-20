@@ -7,7 +7,7 @@
 )]
 
 use qs_commands::Session;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use serde_json::json;
 
 use crate::testing::{MapContext, TestProject};
@@ -38,7 +38,7 @@ fn corner_project() -> TestProject {
             found: "documented".to_owned(),
             shape: "point".to_owned(),
             color: Some([0.5, 0.25, 0.0]),
-            size: Some([Vec3::splat(-8.0), Vec3::splat(8.0)]),
+            size: Some(Bounds::new(Vec3::splat(-8.0), Vec3::splat(8.0))),
             model: None,
             shift: None,
             placement: crate::Placement::Live,
