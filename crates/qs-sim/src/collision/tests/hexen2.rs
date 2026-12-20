@@ -14,7 +14,7 @@ use qs_bsp::{
     BSP_H2_HULL2_MINS, BSP_H2_HULL3_MINS, BSP_H2_HULL4_MINS, BSP_H2_HULL5_MINS, BSP_HULL1_MINS,
     BspFormat,
 };
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::super::{HULL2, HullSet, Plane};
 use super::{
@@ -42,17 +42,17 @@ fn linked(spec: &MapSpec, bodies: Vec<Body>) -> TestHost {
 }
 
 /// The player's box.
-const PLAYER: (Vec3, Vec3) = (Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
+const PLAYER: Bounds = Bounds::new(Vec3::new(-16.0, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
 
 /// A box of `mins` to `maxs` moved from `from` to `to` past `pass`.
 fn boxed(
     host: &TestHost,
-    (mins, maxs): (Vec3, Vec3),
+    size: Bounds,
     (from, to): (Vec3, Vec3),
     kind: MoveKind,
     pass: Option<usize>,
 ) -> Trace {
-    sv_move(host, (from, mins, maxs, to), kind, pass).unwrap()
+    sv_move(host, (from, size.mins(), size.maxs(), to), kind, pass).unwrap()
 }
 
 // spec H2-11.1: Hexen II's hulls 1 to 5 walk the clipnodes with H2-10.3's boxes, hulls 6 and
@@ -92,11 +92,11 @@ fn hexen2_hulls_by_index() {
     let quake = bsp(&MapSpec::default());
     let quake = HullSet::new(&quake);
     assert_eq!(quake.format(), BspFormat::Quake);
-    assert_eq!(quake.hull(5, &heads).clip_mins, HULL2.0);
+    assert_eq!(quake.hull(5, &heads).clip_mins, HULL2.mins());
 }
 
-/// The hull Hexen II's world clips a box of `mins` to `maxs` with for `mover`, and the offset.
-fn pick(size: (Vec3, Vec3), mover: &Mover) -> Result<([f32; 3], [f32; 3]), CollisionError> {
+/// The hull Hexen II's world clips the box `size` with for `mover`, and the offset.
+fn pick(size: Bounds, mover: &Mover) -> Result<([f32; 3], [f32; 3]), CollisionError> {
     let collision = Collision::new(&bsp(&hexen2()));
     let mut ent = world();
     ent.origin = Vec3::new(5.0, 6.0, 7.0);
@@ -110,13 +110,13 @@ fn pick(size: (Vec3, Vec3), mover: &Mover) -> Result<([f32; 3], [f32; 3]), Colli
 #[test]
 fn hexen2_picks_a_hull_by_size() {
     let mover = Mover::default();
-    let mins_of = |size: (Vec3, Vec3), mover: &Mover| pick(size, mover).unwrap().0;
+    let mins_of = |size: Bounds, mover: &Mover| pick(size, mover).unwrap().0;
     assert_eq!(
-        mins_of((Vec3::splat(-1.4), Vec3::splat(1.4)), &mover),
+        mins_of(Bounds::new(Vec3::splat(-1.4), Vec3::splat(1.4)), &mover),
         [0.0; 3]
     );
     assert_eq!(
-        mins_of((Vec3::splat(-1.5), Vec3::splat(1.5)), &mover),
+        mins_of(Bounds::new(Vec3::splat(-1.5), Vec3::splat(1.5)), &mover),
         BSP_H2_HULL3_MINS
     );
     let pentacles = Mover {
@@ -124,11 +124,11 @@ fn hexen2_picks_a_hull_by_size() {
         ..mover
     };
     assert_eq!(
-        mins_of((Vec3::splat(-4.0), Vec3::splat(4.0)), &pentacles),
+        mins_of(Bounds::new(Vec3::splat(-4.0), Vec3::splat(4.0)), &pentacles),
         BSP_H2_HULL4_MINS
     );
     assert_eq!(
-        mins_of((Vec3::splat(-4.5), Vec3::splat(4.5)), &pentacles),
+        mins_of(Bounds::new(Vec3::splat(-4.5), Vec3::splat(4.5)), &pentacles),
         BSP_H2_HULL3_MINS
     );
     let other_flags = Mover {
@@ -136,19 +136,22 @@ fn hexen2_picks_a_hull_by_size() {
         ..mover
     };
     assert_eq!(
-        mins_of((Vec3::splat(-4.0), Vec3::splat(4.0)), &other_flags),
+        mins_of(
+            Bounds::new(Vec3::splat(-4.0), Vec3::splat(4.0)),
+            &other_flags
+        ),
         BSP_H2_HULL3_MINS
     );
     // Half a player: 32 wide, 28 high at most.
-    let half = (Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.0));
+    let half = Bounds::new(Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.0));
     assert_eq!(mins_of(half, &mover), BSP_H2_HULL3_MINS);
-    let taller = (Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.5));
+    let taller = Bounds::new(Vec3::new(-16.0, -16.0, -14.0), Vec3::new(16.0, 16.0, 14.5));
     assert_eq!(mins_of(taller, &mover), BSP_HULL1_MINS);
     assert_eq!(mins_of(PLAYER, &mover), BSP_HULL1_MINS);
-    let wider = (Vec3::new(-16.5, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
+    let wider = Bounds::new(Vec3::new(-16.5, -16.0, -24.0), Vec3::new(16.0, 16.0, 32.0));
     assert_eq!(mins_of(wider, &mover), BSP_H2_HULL5_MINS);
     // Only x's width counts.
-    let deep = (Vec3::new(-16.0, -40.0, -10.0), Vec3::new(16.0, 40.0, 10.0));
+    let deep = Bounds::new(Vec3::new(-16.0, -40.0, -10.0), Vec3::new(16.0, 40.0, 10.0));
     assert_eq!(mins_of(deep, &mover), BSP_H2_HULL3_MINS);
 }
 
@@ -189,14 +192,14 @@ fn hexen2_keeps_a_monsters_box_in_place() {
         flags: FL_MONSTER,
         ..Mover::default()
     };
-    let narrow = (Vec3::new(-10.0, -10.0, -24.0), Vec3::new(10.0, 10.0, 32.0));
+    let narrow = Bounds::new(Vec3::new(-10.0, -10.0, -24.0), Vec3::new(10.0, 10.0, 32.0));
     assert_eq!(pick(narrow, &Mover::default()).unwrap().1, [-1.0, 0.0, 7.0]);
     assert_eq!(pick(narrow, &monster).unwrap().1, [5.0, 6.0, 7.0]);
     // A box moved only up or down keeps its height.
-    let low = (Vec3::new(-16.0, -16.0, -20.0), Vec3::new(16.0, 16.0, 36.0));
+    let low = Bounds::new(Vec3::new(-16.0, -16.0, -20.0), Vec3::new(16.0, 16.0, 36.0));
     assert_eq!(pick(low, &monster).unwrap().1, [5.0, 6.0, 3.0]);
     // Only x moved: y is cleared with it.
-    let shifted = (Vec3::new(-15.0, -16.0, -24.0), Vec3::new(17.0, 16.0, 32.0));
+    let shifted = Bounds::new(Vec3::new(-15.0, -16.0, -24.0), Vec3::new(17.0, 16.0, 32.0));
     assert_eq!(pick(shifted, &monster).unwrap().1, [5.0, 6.0, 7.0]);
     // Quake moves a monster's box as any other.
     let collision = Collision::new(&bsp(&MapSpec::default()));
@@ -311,7 +314,7 @@ fn hexen2_negates_an_impact_plane() {
     let open_world = linked(&hexen2(), vec![host.bodies[1]]);
     let trace = boxed(
         &open_world,
-        (Vec3::ZERO, Vec3::ZERO),
+        Bounds::at(Vec3::ZERO),
         from_below,
         MoveKind::Normal,
         None,
@@ -321,7 +324,7 @@ fn hexen2_negates_an_impact_plane() {
     let quake_world = linked(&MapSpec::default(), vec![host.bodies[1]]);
     let trace = boxed(
         &quake_world,
-        (Vec3::ZERO, Vec3::ZERO),
+        Bounds::at(Vec3::ZERO),
         from_below,
         MoveKind::Normal,
         None,
@@ -336,8 +339,7 @@ fn platform() -> Body {
         pusher: true,
         modelindex: 2.0,
         origin: Vec3::new(0.0, 0.0, 200.0),
-        mins: Vec3::splat(-100.0),
-        maxs: Vec3::splat(100.0),
+        bounds: Bounds::new(Vec3::splat(-100.0), Vec3::splat(100.0)),
         size: Vec3::splat(200.0),
         ..body()
     }
@@ -404,8 +406,10 @@ fn hexen2_walks_area_nodes_back_first() {
         trigger_at(Vec3::new(-600.0, 0.0, 0.0)),
     ];
     let mut wide = body();
-    wide.mins = Vec3::new(-700.0, -16.0, -16.0);
-    wide.maxs = Vec3::new(700.0, 16.0, 16.0);
+    wide.bounds = Bounds::new(
+        Vec3::new(-700.0, -16.0, -16.0),
+        Vec3::new(700.0, 16.0, 16.0),
+    );
     for (format, order) in [
         (BspFormat::Hexen2, [(2, 3), (1, 3)]),
         (BspFormat::Quake, [(1, 3), (2, 3)]),
@@ -436,7 +440,7 @@ fn hexen2_walks_area_nodes_back_first() {
             ..MapSpec::default()
         };
         let host = linked(&spec, vec![east, west]);
-        let trace = boxed(&host, (wide.mins, wide.maxs), still, MoveKind::Normal, None);
+        let trace = boxed(&host, wide.bounds, still, MoveKind::Normal, None);
         assert!(trace.allsolid, "{format:?}");
         assert_eq!(trace.ent, Some(first), "{format:?}");
     }
@@ -472,8 +476,7 @@ fn hexen2_names_a_trigger_in_the_clip_list() {
 #[test]
 fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
     let lopsided = Body {
-        mins: Vec3::new(-10.0, -20.0, -5.0),
-        maxs: Vec3::new(30.0, 5.0, 5.0),
+        bounds: Bounds::new(Vec3::new(-10.0, -20.0, -5.0), Vec3::new(30.0, 5.0, 5.0)),
         origin: Vec3::new(1.0, 2.0, 3.0),
         ..platform()
     };
@@ -486,7 +489,7 @@ fn hexen2_links_a_turned_brush_model_with_room_to_turn() {
             ..lopsided
         });
         link(&mut host, 1);
-        (host.bodies[1].absmin, host.bodies[1].absmax)
+        (host.bodies[1].abs.mins(), host.bodies[1].abs.maxs())
     };
     let turned = (Vec3::new(-30.0, -29.0, -28.0), Vec3::new(32.0, 33.0, 34.0));
     let straight = (Vec3::new(-10.0, -19.0, -3.0), Vec3::new(32.0, 8.0, 9.0));
@@ -604,7 +607,7 @@ fn hexen2_water_moves_stay_in_water() {
         ..hexen2()
     };
     let line = (Vec3::new(0.0, 0.0, 100.0), Vec3::new(0.0, 0.0, 50.0));
-    let point = (Vec3::ZERO, Vec3::ZERO);
+    let point = Bounds::at(Vec3::ZERO);
     let host = linked(&hexen2(), Vec::new());
     let dry = boxed(&host, point, line, MoveKind::Water, None);
     assert_eq!(dry.fraction, 0.0);
@@ -663,7 +666,7 @@ fn hexen2_phase_moves_pass_monsters() {
         ..body()
     };
     let across = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(200.0, 0.0, 50.0));
-    let point = (Vec3::ZERO, Vec3::ZERO);
+    let point = Bounds::at(Vec3::ZERO);
     let host = linked(&hexen2(), vec![in_the_way]);
     assert_eq!(
         boxed(&host, point, across, MoveKind::Phase, None).fraction,

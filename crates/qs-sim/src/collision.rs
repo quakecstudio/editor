@@ -140,14 +140,10 @@ pub struct Body {
     pub modelindex: f32,
     /// `origin`.
     pub origin: Vec3,
-    /// `mins`.
-    pub mins: Vec3,
-    /// `maxs`.
-    pub maxs: Vec3,
-    /// `absmin`.
-    pub absmin: Vec3,
-    /// `absmax`.
-    pub absmax: Vec3,
+    /// `mins` and `maxs`: its box about its origin.
+    pub bounds: Bounds,
+    /// `absmin` and `absmax`: its box in the world.
+    pub abs: Bounds,
     /// `size`.
     pub size: Vec3,
     /// `(int)flags`.
@@ -371,8 +367,7 @@ fn brush(set: usize, model: &qs_bsp::Model) -> BrushModel {
     BrushModel {
         set,
         heads: model.headnode,
-        mins: Vec3::from(model.mins),
-        maxs: Vec3::from(model.maxs),
+        bounds: Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs)),
     }
 }
 

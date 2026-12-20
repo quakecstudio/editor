@@ -6,7 +6,7 @@
 )]
 
 use qs_map::MapFile;
-use qs_units::{DBounds, DVec3, Vec3};
+use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use super::{BoxSize, Solids};
 use crate::Placement;
@@ -43,7 +43,7 @@ const OGRE: BoxSize = BoxSize::new(
 #[test]
 fn a_box_is_tested_where_the_spawn_function_moves_it() {
     let floor = solids(&cuboid([-128, -128, -16], [128, 128, 0], "wall"), "");
-    let box_of = [Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)];
+    let box_of = Bounds::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
     let raised = BoxSize::of_class(box_of, Some(Vec3::new(0.0, 0.0, 27.0)), Placement::Live);
     assert_eq!(
         raised.at(DVec3::new(0.0, 0.0, 0.0)),
@@ -169,7 +169,7 @@ fn the_way_out_is_up_then_down_then_aside() {
 }
 
 /// The wall torch's box in id1's `/*QUAKED*/` comment.
-const TORCH_BOX: [Vec3; 2] = [Vec3::new(-10.0, -10.0, -20.0), Vec3::new(10.0, 10.0, 20.0)];
+const TORCH_BOX: Bounds = Bounds::new(Vec3::new(-10.0, -10.0, -20.0), Vec3::new(10.0, 10.0, 20.0));
 
 // spec START-4.4: a static class, as id's wall torch is, is in solid only when its origin is:
 // its box crossing a brush above it is not, its origin inside one is

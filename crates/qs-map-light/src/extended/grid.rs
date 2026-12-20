@@ -12,7 +12,7 @@
 //! stored as an octree in the `LIGHTGRID_OCTREE` or `LIGHTGRIDS` BSPX lump.
 
 use qs_map_bsp::DebugPortals;
-use qs_units::{DBounds, DVec3};
+use qs_units::{Bounds, DBounds, DVec3};
 
 use crate::extended::keys::{Dict, Value};
 use crate::extended::options::LightgridFormat;
@@ -75,7 +75,8 @@ impl Grid {
     /// `LightGrid`'s points: from the least corner of the bounds, `dist` apart, as many on
     /// each axis as the bounds' size over `dist` rounded up; z, then y, then x (LIGHT-21.1).
     pub(crate) fn points(map: &Map<'_>, dicts: &[Dict], dist: Vec3) -> (Vec3, [i32; AXES]) {
-        let (mins, maxs) = Self::bounds(map, dicts);
+        let bounds = Self::bounds(map, dicts);
+        let (mins, maxs) = (bounds.mins(), bounds.maxs());
         let mut size = [0; AXES];
         for (((count, low), high), step) in size
             .iter_mut()
@@ -90,7 +91,7 @@ impl Grid {
 
     /// `LightGridBounds`: the box of the entities with a `_lightgrid_hint` that is not 0, when
     /// it has some size on every axis; else the box of the world's faces' corners.
-    fn bounds(map: &Map<'_>, dicts: &[Dict]) -> (Vec3, Vec3) {
+    fn bounds(map: &Map<'_>, dicts: &[Dict]) -> Bounds {
         let mut mins = Vec3::splat(f32::INFINITY);
         let mut maxs = Vec3::splat(f32::NEG_INFINITY);
         let add = |point: Vec3, mins: &mut Vec3, maxs: &mut Vec3| {
@@ -106,7 +107,7 @@ impl Grid {
             .into_iter()
             .all(|axis| maxs[axis] - mins[axis] > 0.0);
         if sized {
-            return (mins, maxs);
+            return Bounds::new(mins, maxs);
         }
         let (mut mins, mut maxs) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         if let Some(world) = map.bsp.models.first() {
@@ -127,7 +128,7 @@ impl Grid {
                 }
             }
         }
-        (mins, maxs)
+        Bounds::new(mins, maxs)
     }
 
     /// The grid of `samples`, taken at the points [`Grid::points`] gives.

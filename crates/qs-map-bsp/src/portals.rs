@@ -91,8 +91,7 @@ impl Tree {
                 contents: Contents::Solid,
                 marks: Vec::new(),
             },
-            mins: bounds.mins(),
-            maxs: bounds.maxs(),
+            bounds,
             portals: Vec::new(),
             occupied: false,
         });

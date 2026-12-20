@@ -2346,7 +2346,7 @@ impl Client {
             let Some(info) = self.models.get(ent.model).and_then(Option::as_ref) else {
                 continue;
             };
-            let (mins, maxs) = match info.kind {
+            let bounds = match info.kind {
                 ModelKind::Brush => {
                     let Some(brush) = u16::try_from(ent.model)
                         .ok()
@@ -2354,10 +2354,11 @@ impl Client {
                     else {
                         continue;
                     };
-                    (brush.mins, brush.maxs)
+                    brush.bounds
                 }
                 ModelKind::Alias { .. } | ModelKind::Sprite { .. } => info.bounds,
             };
+            let (mins, maxs) = (bounds.mins(), bounds.maxs());
             // "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`", the same
             // sums as `VectorAdd` when the scale is 1.
             let scale = ent.scale.decode();

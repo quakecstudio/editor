@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use crate::map_editor::{box_lines, rgb};
 use crate::map_scene::{ClassLook, Line};
@@ -30,7 +30,7 @@ pub(crate) fn filter_shows(filter: &str, name: &str) -> bool {
     name.to_lowercase().contains(&filter.trim().to_lowercase())
 }
 /// The box drawn for a class whose comment and code give none, id's `info_null`'s.
-const NO_SIZE: [Vec3; 2] = [Vec3::splat(-8.0), Vec3::splat(8.0)];
+const NO_SIZE: Bounds = Bounds::new(Vec3::splat(-8.0), Vec3::splat(8.0));
 /// The previews' view: turned 45 degrees about the vertical and looked down on at 30, so the
 /// three axes show.
 const VIEW_TURN: f32 = core::f32::consts::FRAC_PI_4;

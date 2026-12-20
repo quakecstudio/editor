@@ -3,7 +3,7 @@
 //! An entity class as the map editor shows it: its keys, typed, and its spawnflags. The
 //! project a map belongs to says what its classes are (`MapProject`).
 
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use schemars::JsonSchema;
 
 use crate::GameFileKind;
@@ -22,7 +22,7 @@ pub struct ClassInfo {
     /// Its colour, each component 0 to 1.
     pub color: Option<[f32; 3]>,
     /// Its box, the smallest corner first.
-    pub size: Option<[Vec3; 2]>,
+    pub size: Option<Bounds>,
     /// Its model.
     pub model: Option<String>,
     /// How far its spawn function moves its origin from the map's, when it does.

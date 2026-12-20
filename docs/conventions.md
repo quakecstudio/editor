@@ -616,6 +616,25 @@ impl FileId {
 
 Make the constructor `pub(crate)` when only the owning crate should make one.
 
+### A box is a `Bounds`
+
+A point or a direction is a `qs_units::Vec3`, or a `DVec3` in doubles. A box with its faces along
+the axes is a `qs_units::Bounds`, or a `DBounds` in doubles. That holds for a field, an argument, a
+return value and a constant. So a box is never two fields named `mins` and `maxs`, a `[Vec3; 2]` or
+a `(Vec3, Vec3)`. A `[Vec3; 2]` is still right for two things that are not a box: a line's two ends,
+two texture axes, or two samples of one value.
+
+A box keeps two separate fields in each of these places, because there the two fields are a shape
+that something outside the code reads:
+
+- A struct that mirrors a file: qs-bsp's `Node`, `Leaf`, `Model` and their `Disk` forms.
+- A struct that mirrors the VM's fields: qc-builtins' and qs-differential's `ModelBounds`.
+- A command's parameters or result whose JSON names `min` and `max`: qs-map-edit's
+  `BrushCreateParams` and `BrushShapeParams`, qs-workbench's `CompileRegion::Box`, and
+  qs-map-gen's `TrapRegion` in `map.playability`'s answer.
+
+A `Bounds` is written to JSON as `[mins, maxs]`, the same as a `[Vec3; 2]`.
+
 ### Behaviour that reads one type is a method on it
 
 A function whose work is reading one type's data is a method on that type, not a free

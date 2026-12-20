@@ -77,7 +77,7 @@ use qs_sim::{
     JUMP_SPEED, Motion, PLAYER_FEET as FEET, PLAYER_HALF_WIDTH as HALF, PLAYER_HEAD as HEAD,
     STEP_HEIGHT as CLIMB,
 };
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -382,58 +382,36 @@ impl core::fmt::Display for Trap {
     }
 }
 
-/// A box, by its least and greatest corners.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// A brush model's box, as `setmodel` gives an entity.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Volume {
-    /// The least corner.
-    pub min: Vec3,
-    /// The greatest corner.
-    pub max: Vec3,
+    /// The box.
+    pub bounds: Bounds,
 }
 
 impl Volume {
     /// The bounds of brush model `model` of `bsp`, as `setmodel` gives an entity.
     fn of_model(bsp: &Bsp<'_>, model: usize) -> Option<Self> {
         bsp.models.get(model).map(|m| Self {
-            min: Vec3::from(m.mins),
-            max: Vec3::from(m.maxs),
+            bounds: Bounds::new(Vec3::from(m.mins), Vec3::from(m.maxs)),
         })
-    }
-
-    /// The point in the middle.
-    fn middle(&self) -> Vec3 {
-        self.min.midpoint(self.max)
-    }
-
-    /// The box around this one and `other`.
-    fn around(self, other: Self) -> Self {
-        Self {
-            min: self.min.min(other.min),
-            max: self.max.max(other.max),
-        }
     }
 
     /// Whether `at` is over the box or under it, its sides grown by `margin`.
     fn reaches_across(&self, at: Vec3, margin: f32) -> bool {
-        (self.min.x() - margin..=self.max.x() + margin).contains(&at.x())
-            && (self.min.y() - margin..=self.max.y() + margin).contains(&at.y())
-    }
-
-    /// Whether the box overlaps `other`.
-    fn overlaps(&self, other: &Self) -> bool {
-        Axis::ALL
-            .into_iter()
-            .all(|axis| self.min[axis] <= other.max[axis] && self.max[axis] >= other.min[axis])
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        (min.x() - margin..=max.x() + margin).contains(&at.x())
+            && (min.y() - margin..=max.y() + margin).contains(&at.y())
     }
 
     /// Whether a player's box with its origin at `at`, grown by `margin` on every side,
-    /// overlaps the box.
+    /// touches the box.
     fn touched(&self, at: Vec3, margin: f32) -> bool {
-        let low = at - Vec3::new(HALF, HALF, FEET);
-        let high = at + Vec3::new(HALF, HALF, HEAD);
-        Axis::ALL.into_iter().all(|axis| {
-            low[axis] - margin <= self.max[axis] && high[axis] + margin >= self.min[axis]
-        })
+        let player = Bounds::new(
+            at - Vec3::new(HALF, HALF, FEET),
+            at + Vec3::new(HALF, HALF, HEAD),
+        );
+        player.grown(Vec3::splat(margin)).touches(self.bounds)
     }
 }
 
@@ -797,9 +775,11 @@ impl Train {
             .zip(self.stops_made(held))
             .filter_map(move |(stop, by)| {
                 let [dx, dy, dz] = by.get();
-                let on = self.volume.max.z() + dz + FEET;
-                ((self.volume.min.x() + dx..=self.volume.max.x() + dx).contains(&at.x())
-                    && (self.volume.min.y() + dy..=self.volume.max.y() + dy).contains(&at.y())
+                let on = self.volume.bounds.maxs().z() + dz + FEET;
+                ((self.volume.bounds.mins().x() + dx..=self.volume.bounds.maxs().x() + dx)
+                    .contains(&at.x())
+                    && (self.volume.bounds.mins().y() + dy..=self.volume.bounds.maxs().y() + dy)
+                        .contains(&at.y())
                     && (on - CLIMB..=on + FINE).contains(&at.z()))
                 .then_some(stop)
             })
@@ -1048,7 +1028,7 @@ impl Read<'_> {
     /// way, less its `lip`, which is `lip` when it has none (`pos2` of `func_door` and
     /// `func_button`).
     fn slides(&self, way: Vec3, volume: Volume, along: Option<f32>, lip: f32) -> Vec3 {
-        let size = volume.max - volume.min;
+        let size = volume.bounds.maxs() - volume.bounds.mins();
         let lip = self.float(b"lip").filter(|lip| *lip != 0.0).unwrap_or(lip);
         let by = along.unwrap_or_else(|| way.dot(size).abs()) - lip;
         way * by
@@ -1203,7 +1183,7 @@ fn linked_doors(doors: &[(usize, Volume, u32)]) -> Vec<usize> {
     };
     for (a, (_, va, fa)) in doors.iter().enumerate() {
         for (b, (_, vb, fb)) in doors.iter().enumerate().skip(a.saturating_add(1)) {
-            let touching = va.overlaps(vb);
+            let touching = va.bounds.touches(vb.bounds);
             if touching && fa & DOOR_DONT_LINK == 0 && fb & DOOR_DONT_LINK == 0 {
                 let (ra, rb) = (root(&group, a), root(&group, b));
                 if let Some(slot) = group.get_mut(rb) {
@@ -1234,7 +1214,7 @@ pub struct Ground<'a> {
     pushes: Vec<Push>,
     /// The world's bounds: past its sides and under its bottom is the void, as good as solid
     /// to a walker.
-    bounds: Volume,
+    world: Volume,
     /// The player start, if the map has one.
     start: Option<Vec3>,
     /// Where a player spawns: every `info_player_start`, `info_player_coop` and
@@ -1382,7 +1362,7 @@ impl<'a> Ground<'a> {
             trains: Vec::new(),
             teleports: Vec::new(),
             pushes: Vec::new(),
-            bounds: world,
+            world,
             start: None,
             spawns: Vec::new(),
             exits: Vec::new(),
@@ -1441,7 +1421,7 @@ impl<'a> Ground<'a> {
             }
             if health {
                 shot.entry(bit)
-                    .and_modify(|v| *v = v.around(volume))
+                    .and_modify(|v| v.bounds = v.bounds.joined(volume.bounds))
                     .or_insert(volume);
             }
         }
@@ -1488,16 +1468,16 @@ impl<'a> Ground<'a> {
             if let Some([0.0, 0.0, up]) = offset.map(Vec3::get)
                 && up != 0.0
             {
-                let drawn = volume.max.z();
+                let drawn = volume.bounds.maxs().z();
                 ground.lifts.push(Lift {
                     opener,
                     plat: None,
-                    min: [volume.min.x(), volume.min.y()],
-                    max: [volume.max.x(), volume.max.y()],
+                    min: [volume.bounds.mins().x(), volume.bounds.mins().y()],
+                    max: [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
                     top: drawn.max(drawn + up),
                     bottom: drawn.min(drawn + up),
                     down: up.min(0.0),
-                    depth: volume.max.z() - volume.min.z(),
+                    depth: volume.bounds.maxs().z() - volume.bounds.mins().z(),
                     trigger: None,
                 });
             }
@@ -1792,7 +1772,7 @@ impl<'a> Ground<'a> {
                     let mut stops: Vec<Vec3> = Vec::new();
                     let mut name = r.text(b"target");
                     while let Some((corner, next)) = name.as_ref().and_then(|n| corners.get(n)) {
-                        let stop = *corner - volume.min;
+                        let stop = *corner - volume.bounds.mins();
                         if stops.contains(&stop) || stops.len() >= MOST_STOPS {
                             break;
                         }
@@ -1868,14 +1848,16 @@ impl<'a> Ground<'a> {
                         .extend(r.model.filter(|model| !removable.contains(model)));
                 }
                 ("func_plat", Some(volume)) => {
-                    let top = volume.max.z();
+                    let top = volume.bounds.maxs().z();
                     let height = r
                         .text(b"height")
                         .and_then(|text| text.trim().parse::<f32>().ok())
                         .filter(|height| *height != 0.0)
-                        .unwrap_or_else(|| volume.max.z() - volume.min.z() - PLAT_LIP);
-                    let min = [volume.min.x(), volume.min.y()];
-                    let max = [volume.max.x(), volume.max.y()];
+                        .unwrap_or_else(|| {
+                            volume.bounds.maxs().z() - volume.bounds.mins().z() - PLAT_LIP
+                        });
+                    let min = [volume.bounds.mins().x(), volume.bounds.mins().y()];
+                    let max = [volume.bounds.maxs().x(), volume.bounds.maxs().y()];
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
                         plat: r.model,
@@ -1887,8 +1869,8 @@ impl<'a> Ground<'a> {
                         depth: 0.0,
                         // The QuakeC reads the bounds the engine has, its brushes' own.
                         trigger: Some(LiftTrigger::of_plat(
-                            [volume.min.x(), volume.min.y()],
-                            [volume.max.x(), volume.max.y()],
+                            [volume.bounds.mins().x(), volume.bounds.mins().y()],
+                            [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
                         )),
                     });
                 }
@@ -1904,7 +1886,7 @@ impl<'a> Ground<'a> {
                 }
                 ("func_button" | "func_elvtr_button", Some(volume)) => {
                     let at = if r.set(b"health") {
-                        Where::Seen(volume.middle())
+                        Where::Seen(volume.bounds.centre())
                     } else {
                         Where::Beside(volume)
                     };
@@ -1931,7 +1913,7 @@ impl<'a> Ground<'a> {
                 ) => {
                     let shot = r.set(b"health");
                     let at = if shot {
-                        Some(Where::Seen(volume.middle()))
+                        Some(Where::Seen(volume.bounds.centre()))
                     } else if r.number(b"spawnflags") & NOTOUCH == 0 {
                         Some(Where::Inside(volume))
                     } else {
@@ -1950,11 +1932,11 @@ impl<'a> Ground<'a> {
                             kind: Sought::Secret,
                             classname: r.classname.clone(),
                             at: if shot {
-                                Where::Seen(volume.middle())
+                                Where::Seen(volume.bounds.centre())
                             } else {
                                 Where::Inside(volume)
                             },
-                            point: volume.middle(),
+                            point: volume.bounds.centre(),
                             fired: secret_bits.get(&place).copied(),
                         });
                     }
@@ -2039,7 +2021,7 @@ impl<'a> Ground<'a> {
                 ground.unjudged.push((place, r.classname.clone()));
                 if !r.fired().is_empty() {
                     ground.unjudged_firings.push(Firing {
-                        at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.middle())),
+                        at: Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
                         opens: fires(r),
                     });
                 }
@@ -2047,7 +2029,7 @@ impl<'a> Ground<'a> {
         }
         for (bit, volume) in shot {
             ground.firings.push(Firing {
-                at: Where::Seen(volume.middle()),
+                at: Where::Seen(volume.bounds.centre()),
                 opens: chains.opens([Event::Door(bit)]),
             });
         }
@@ -2084,9 +2066,11 @@ impl<'a> Ground<'a> {
             };
             let [sx, sy, sz] = start.get();
             let [x, y, z] = point.get();
-            let under = (volume.min.x() + sx..=volume.max.x() + sx).contains(&x)
-                && (volume.min.y() + sy..=volume.max.y() + sy).contains(&y)
-                && (volume.max.z() + sz - LINK_MARGIN..=volume.max.z() + sz + ITEM_REST)
+            let under = (volume.bounds.mins().x() + sx..=volume.bounds.maxs().x() + sx)
+                .contains(&x)
+                && (volume.bounds.mins().y() + sy..=volume.bounds.maxs().y() + sy).contains(&y)
+                && (volume.bounds.maxs().z() + sz - LINK_MARGIN
+                    ..=volume.bounds.maxs().z() + sz + ITEM_REST)
                     .contains(&z);
             if under {
                 return point + moves;
@@ -2108,8 +2092,9 @@ impl<'a> Ground<'a> {
         // that is out of it, and the hull need not be walked.
         if model != 0
             && index == PLAYER_HULL
-            && let Some(Volume { min, max }) = Volume::of_model(self.bsp, model)
+            && let Some(volume) = Volume::of_model(self.bsp, model)
         {
+            let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
             let [x, y, z] = at.get();
             if x < min.x() - HALF
                 || x > max.x() + HALF
@@ -2133,7 +2118,7 @@ impl<'a> Ground<'a> {
     fn blocked(&self, held: Held, at: Vec3) -> bool {
         // Past the sides or under the bottom: nothing moves up but a swimmer, so the top
         // needs no bound, and a map open to the sky stands under none.
-        let Volume { min, max } = self.bounds;
+        let (min, max) = (self.world.bounds.mins(), self.world.bounds.maxs());
         if at.x() < min.x()
             || at.x() > max.x()
             || at.y() < min.y()
@@ -2462,24 +2447,25 @@ impl<'a> Ground<'a> {
     /// the way; a teleporter on the way, the highest, sends the player on (`teleport_touch`).
     fn fall(&self, held: Held, top: Vec3) -> Landing {
         let [x, y, z] = (self.rest(held, top)).get();
-        let column = Volume {
-            min: Vec3::new(x - HALF, y - HALF, z - FEET),
-            max: Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
-        };
+        let column = Bounds::new(
+            Vec3::new(x - HALF, y - HALF, z - FEET),
+            Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
+        );
         let crossed = self
             .firings
             .iter()
-            .filter(|firing| matches!(firing.at, Where::Inside(volume) if volume.overlaps(&column)))
+            .filter(|firing| matches!(firing.at, Where::Inside(volume) if volume.bounds.touches(column)))
             .fold(Held::default(), |held, firing| held.with(firing.opens));
         let teleport = self
             .teleports
             .iter()
-            .filter(|teleport| teleport.works(held) && teleport.volume.overlaps(&column))
+            .filter(|teleport| teleport.works(held) && teleport.volume.bounds.touches(column))
             .max_by(|a, b| {
                 a.volume
-                    .max
+                    .bounds
+                    .maxs()
                     .z()
-                    .partial_cmp(&b.volume.max.z())
+                    .partial_cmp(&b.volume.bounds.maxs().z())
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
         let (at, way) = match teleport {
@@ -2868,7 +2854,7 @@ impl<'a> Ground<'a> {
                 let Some(&stopped) = train.stops.get(on) else {
                     continue;
                 };
-                let top = train.volume.max.z() + stopped.z() + FEET;
+                let top = train.volume.bounds.maxs().z() + stopped.z() + FEET;
                 // A player on the train where it has stopped may step anywhere across its top
                 // (BOT-2.7). The search's collision has the train only at its first stop, where
                 // the map draws it. So an ordinary step at any other stop finds nothing under
@@ -3239,12 +3225,8 @@ impl Explored {
                 },
                 false,
             ));
-            let grown = Volume {
-                min: region.min,
-                max: region.max,
-            }
-            .around(Volume { min: at, max: at });
-            (region.min, region.max) = (grown.min, grown.max);
+            let grown = Bounds::new(region.min, region.max).with(at);
+            (region.min, region.max) = (grown.mins(), grown.maxs());
             // The place the region is entered at, the lowest first, is the point inside it.
             if entries.contains(&i) && (!*entered || at.get() < region.at.get()) {
                 region.at = at;

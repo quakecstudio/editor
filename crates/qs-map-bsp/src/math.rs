@@ -3,14 +3,12 @@
 //! qbsp's vector arithmetic in single precision, `vec_t` being `float` (QBSP), with lengths
 //! summed and divided in double precision as its `VectorLength` and `VectorNormalize` do.
 
-pub(crate) use qs_units::{Axis, Vec3};
+pub(crate) use qs_units::{Axis, Bounds, Vec3};
 
 /// Where qbsp's `ClearBounds` starts a box's minimum and maximum, so any point widens it.
 const CLEAR_BOUND: f32 = 99999.0;
-/// A cleared box's minimum, `ClearBounds`.
-pub(crate) const CLEAR_MINS: Vec3 = Vec3::splat(CLEAR_BOUND);
-/// A cleared box's maximum, `ClearBounds`.
-pub(crate) const CLEAR_MAXS: Vec3 = Vec3::splat(-CLEAR_BOUND);
+/// A cleared box, `ClearBounds`: its minimum above its maximum.
+pub(crate) const CLEARED: Bounds = Bounds::new(Vec3::splat(CLEAR_BOUND), Vec3::splat(-CLEAR_BOUND));
 /// What `Q_rint` adds before its floor (QBSP-4.4).
 const RINT_HALF: f64 = 0.5;
 

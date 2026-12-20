@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use qs_map::{Entity, MapFile};
 use qs_map_edit::solid::{ASIDE, BoxSize, ROOM_SEARCH, STEP_ASIDE, Solids};
 use qs_map_edit::{EntityIndex, EntityProblem, QuickFix};
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::entity_classes::placement_of;
 use crate::{GameMode, GameOptions};
@@ -323,7 +323,9 @@ impl ClassBoxes {
                 .filter_map(|class| {
                     let placement = placement_of(class);
                     let size = BoxSize::of_class(
-                        class.size?.map(Vec3::from),
+                        class
+                            .size
+                            .map(|[min, max]| Bounds::new(Vec3::from(min), Vec3::from(max)))?,
                         class.shift.map(Vec3::from),
                         placement,
                     );

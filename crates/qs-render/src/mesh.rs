@@ -27,7 +27,7 @@ use qs_bsp::{
     Texinfo,
 };
 use qs_client::{DynamicLight, LightKind};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
 use crate::alias::rotate_for_entity;
@@ -791,9 +791,7 @@ pub struct MapMesh {
     /// What [`MapMesh::lightmap`] is made from, to make it again as the styles change.
     pub lightmaps: Lightmaps,
     /// The world model's bounds.
-    pub mins: Vec3,
-    /// The world model's bounds.
-    pub maxs: Vec3,
+    pub bounds: Bounds,
     /// Each model's placement when the mesh was built, the world first; a model's vertices
     /// are its own, drawn moved by its placement's matrix (REND-1.9).
     pub models: Vec<Placement>,
@@ -958,7 +956,7 @@ pub struct MeshBuilder<'p> {
     animations: Vec<Option<Animation>>,
     surfaces: Vec<Surface>,
     by_texture: Vec<Vec<Polygon>>,
-    bounds: Option<(Vec3, Vec3)>,
+    bounds: Option<Bounds>,
     models: Vec<Placement>,
     /// Whether the world, the first BSP added, has lit water, `haslitwater` (REND-2.7).
     world_water: Option<LitWater>,
@@ -1052,7 +1050,7 @@ impl<'p> MeshBuilder<'p> {
             }
             // The first model added is the world, drawn before every entity (REND-1.11).
             if self.bounds.is_none() {
-                self.bounds = Some((Vec3::from(model.mins), Vec3::from(model.maxs)));
+                self.bounds = Some(Bounds::new(Vec3::from(model.mins), Vec3::from(model.maxs)));
             }
             let index = self.models.len();
             self.models.push(*placement);
@@ -1183,7 +1181,7 @@ impl<'p> MeshBuilder<'p> {
     #[must_use]
     pub fn finish(self) -> MapMesh {
         let (width, height) = self.atlas.size();
-        let (mins, maxs) = self.bounds.unwrap_or_default();
+        let bounds = self.bounds.unwrap_or(Bounds::at(Vec3::ZERO));
         let mut mesh = MapMesh {
             vertices: Vec::new(),
             indices: Vec::new(),
@@ -1194,8 +1192,7 @@ impl<'p> MeshBuilder<'p> {
             animations: self.animations,
             lightmap: self.atlas.image(&LightStyles::unset()),
             lightmaps: self.atlas.clone(),
-            mins,
-            maxs,
+            bounds,
             models: self.models.clone(),
             look: self.look,
             surfaces: self.look.surfaces(),

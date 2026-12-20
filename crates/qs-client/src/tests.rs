@@ -77,7 +77,7 @@ fn alias(flags: i32, random_sync: bool) -> ModelInfo {
         random_sync,
         nolerp: false,
         crc: 0,
-        bounds: (Vec3::ZERO, Vec3::ZERO),
+        bounds: qs_units::Bounds::at(Vec3::ZERO),
     }
 }
 
@@ -96,7 +96,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
-                bounds: (Vec3::ZERO, Vec3::ZERO),
+                bounds: qs_units::Bounds::at(Vec3::ZERO),
             }),
             _ => None,
         }

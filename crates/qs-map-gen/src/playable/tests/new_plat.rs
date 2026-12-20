@@ -5,7 +5,7 @@
 
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Surface};
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::super::new_plat::{Moved, NewPlat};
 use super::super::{Held, MOST_DOORS, Volume};
@@ -369,8 +369,7 @@ fn plat(half: f32, stops: [f32; 2], moved: Moved) -> NewPlat {
     NewPlat {
         model: 0,
         volume: Volume {
-            min: Vec3::new(-half, -half, -10.0),
-            max: Vec3::new(half, half, 0.0),
+            bounds: Bounds::new(Vec3::new(-half, -half, -10.0), Vec3::new(half, half, 0.0)),
         },
         stops: stops.to_vec(),
         moved,
@@ -421,9 +420,11 @@ fn a_plat2_is_called_from_its_trigger() {
             };
             // In the open room over the floor west of the pit.
             let mut plat = plat(half, [96.0, 0.0], touched);
-            plat.volume.min[Axis::X] -= 300.0;
-            plat.volume.max[Axis::X] -= 300.0;
-            plat.volume.max[Axis::Z] += 14.0;
+            let (mut mins, mut maxs) = (plat.volume.bounds.mins(), plat.volume.bounds.maxs());
+            mins[Axis::X] -= 300.0;
+            maxs[Axis::X] -= 300.0;
+            maxs[Axis::Z] += 14.0;
+            plat.volume.bounds = Bounds::new(mins, maxs);
             !plat
                 .rides(ground, Held(0), Vec3::new(x - 300.0, y, 24.0))
                 .is_empty()
@@ -449,9 +450,11 @@ fn a_plat_rides_from_where_the_player_stands() {
     with_ground(&map, |ground| {
         let rides = |moved: Moved, stops: [f32; 2], held: Held, z: f32| {
             let mut plat = plat(64.0, stops, moved);
-            plat.volume.min[Axis::X] -= 300.0;
-            plat.volume.max[Axis::X] -= 300.0;
-            plat.volume.max[Axis::Z] += 14.0;
+            let (mut mins, mut maxs) = (plat.volume.bounds.mins(), plat.volume.bounds.maxs());
+            mins[Axis::X] -= 300.0;
+            maxs[Axis::X] -= 300.0;
+            maxs[Axis::Z] += 14.0;
+            plat.volume.bounds = Bounds::new(mins, maxs);
             plat.rides(ground, held, Vec3::new(-300.0, 0.0, z)).len()
         };
         // Its top is 14 over the floor at its lower stop: a player on it has its origin at 38.
@@ -484,8 +487,7 @@ fn a_plat_rides_from_where_the_player_stands() {
 #[test]
 fn a_box_reaches_across_by_its_margin() {
     let volume = Volume {
-        min: Vec3::ZERO,
-        max: Vec3::splat(64.0),
+        bounds: Bounds::new(Vec3::ZERO, Vec3::splat(64.0)),
     };
     for (at, reached) in [(-16.0, true), (-16.5, false), (80.0, true), (80.5, false)] {
         for place in [[at, 32.0, 500.0], [32.0, at, 500.0]] {

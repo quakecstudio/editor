@@ -17,7 +17,7 @@ use qs_bridge::{
 use qs_client::{Client, MissionPacks};
 use qs_sim::input::Button;
 use qs_sim::{Body, ClientCommand};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::goto::{Goal, WalkEnd, Walking};
@@ -846,7 +846,10 @@ fn a_level_loaded_forgets_the_plat_called() {
         .remove(0);
     let at = |origin: [f32; 3]| Body {
         origin: Vec3::from(origin),
-        absmin: Vec3::new(origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0),
+        abs: Bounds::new(
+            Vec3::new(origin[0] - 17.0, origin[1] - 17.0, origin[2] - 25.0),
+            body.abs.maxs(),
+        ),
         flags: 512.0,
         waterlevel: 0.0,
         velocity: Vec3::ZERO,

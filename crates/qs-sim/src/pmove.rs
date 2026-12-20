@@ -21,9 +21,9 @@ use crate::collision::{
 use crate::motion::{JUMP_SPEED, STEP_HEIGHT};
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
-pub const PLAYER_MINS: Vec3 = HULL1.0;
+pub const PLAYER_MINS: Vec3 = HULL1.mins();
 /// `player_maxs`, the player's box above its origin (QW-10.1).
-pub const PLAYER_MAXS: Vec3 = HULL1.1;
+pub const PLAYER_MAXS: Vec3 = HULL1.maxs();
 /// `MAX_PHYSENTS`, the most entities one move clips against, the world among them (QW-10.2).
 pub(crate) const MAX_PHYSENTS: usize = 32;
 /// `BUTTON_JUMP`, the command's jump button (QW-10.7).
@@ -139,7 +139,7 @@ pub struct PmoveGlobals {
     /// index names no brush model, `pe->model = sv.models[(int)(check->v.modelindex)];` with
     /// that entry `NULL`, is clipped as the box a box entity last left in its place, all zero
     /// until one has.
-    boxes: [(Vec3, Vec3); MAX_PHYSENTS],
+    boxes: [Bounds; MAX_PHYSENTS],
     /// Each place's `info`, its edict.
     infos: [usize; MAX_PHYSENTS],
     /// `onground`.
@@ -155,7 +155,7 @@ impl Default for PmoveGlobals {
     /// world, out of water, a `watertype` of 0.
     fn default() -> Self {
         Self {
-            boxes: [(Vec3::ZERO, Vec3::ZERO); MAX_PHYSENTS],
+            boxes: [Bounds::at(Vec3::ZERO); MAX_PHYSENTS],
             infos: [0; MAX_PHYSENTS],
             onground: Some(0),
             waterlevel: 0,
@@ -173,8 +173,12 @@ impl PmoveGlobals {
 
     /// The box the next physent after `physents` holds: its `mins` and `maxs`.
     pub(crate) fn next_box(&self, physents: &[PhysEnt]) -> Shape {
-        let (mins, maxs) = self.boxes.get(physents.len()).copied().unwrap_or_default();
-        Shape::Box { mins, maxs }
+        Shape::Box(
+            self.boxes
+                .get(physents.len())
+                .copied()
+                .unwrap_or(Bounds::at(Vec3::ZERO)),
+        )
     }
 
     /// The globals `pm` leaves: each of its physents' edict and box's bounds, the other places
@@ -182,8 +186,8 @@ impl PmoveGlobals {
     #[must_use]
     pub fn after(mut self, pm: &PlayerMove<'_>) -> Self {
         for ((bounds, info), pe) in self.boxes.iter_mut().zip(&mut self.infos).zip(&pm.physents) {
-            if let Shape::Box { mins, maxs } = pe.shape {
-                *bounds = (mins, maxs);
+            if let Shape::Box(shape) = pe.shape {
+                *bounds = shape;
             }
             *info = pe.info;
         }
@@ -206,13 +210,8 @@ impl PmoveGlobals {
 pub enum Shape {
     /// `pe->model`: a brush model.
     Brush(BrushModel),
-    /// `pe->mins` and `pe->maxs`: a box.
-    Box {
-        /// Its bounds below the origin.
-        mins: Vec3,
-        /// Its bounds above the origin.
-        maxs: Vec3,
-    },
+    /// `pe->mins` and `pe->maxs`: a box, its corners about the origin.
+    Box(Bounds),
 }
 
 /// `physent_t`, an entity a move clips against (QW-10.2).
@@ -801,9 +800,9 @@ impl<'a> PlayerMove<'a> {
                     .ok_or(CollisionError::PushWithoutBsp)?;
                 Ok(PhysHull::Brush(set.hull(1, &model.heads)))
             }
-            Shape::Box { mins, maxs } => Ok(PhysHull::Box(BoxHull::new(Bounds::new(
-                mins - PLAYER_MAXS,
-                maxs - PLAYER_MINS,
+            Shape::Box(shape) => Ok(PhysHull::Box(BoxHull::new(Bounds::new(
+                shape.mins() - PLAYER_MAXS,
+                shape.maxs() - PLAYER_MINS,
             )))),
         }
     }

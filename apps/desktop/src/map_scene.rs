@@ -17,7 +17,7 @@ use qs_map_light::{Light, LightPreview};
 use qs_mdl::Mdl;
 use qs_mdl::mdl::MdlFrameEntry;
 use qs_render::{Camera, Degrees};
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 use qs_vfs::{StdFs, Vfs};
 
 use crate::strings::Text;
@@ -26,7 +26,7 @@ use crate::strings::Text;
 pub(crate) type Line = [Vec3; 2];
 
 /// The box drawn for a point entity whose class gives none: id's `info_null`'s.
-const DEFAULT_BOX: [Vec3; 2] = [Vec3::splat(-8.0), Vec3::splat(8.0)];
+const DEFAULT_BOX: Bounds = Bounds::new(Vec3::splat(-8.0), Vec3::splat(8.0));
 
 /// How far behind and above the player start the camera starts, so the start's own box is in
 /// view rather than around the eye.
@@ -56,7 +56,7 @@ pub(crate) const FLOAT_TYPE: &str = "float";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ClassLook {
     /// Its box around the origin.
-    pub(crate) size: Option<[Vec3; 2]>,
+    pub(crate) size: Option<Bounds>,
     /// Its colour, each component 0 to 1.
     pub(crate) color: Option<[f32; 3]>,
     /// Its model.
@@ -71,7 +71,7 @@ const BRUSH_SHAPE: &str = "brush";
 impl From<&ClassInfo> for ClassLook {
     fn from(class: &ClassInfo) -> Self {
         Self {
-            size: class.size.map(|corners| corners.map(Vec3::from)),
+            size: class.size,
             color: class.color,
             model: class.model.clone(),
             brush: class.shape == BRUSH_SHAPE,
@@ -96,7 +96,7 @@ pub(crate) struct EntityShape {
     /// Its place in the file.
     pub(crate) index: EntityIndex,
     /// Its box in map space.
-    pub(crate) bounds: [Vec3; 2],
+    pub(crate) bounds: Bounds,
     /// Its origin.
     pub(crate) origin: Vec3,
     /// Its yaw.
@@ -118,8 +118,7 @@ pub(crate) struct EntityShape {
 impl EntityShape {
     /// The middle of its box, where its links start and end.
     pub(crate) fn centre(&self) -> Vec3 {
-        let [min, max] = self.bounds;
-        min.midpoint(max)
+        self.bounds.centre()
     }
 }
 
@@ -251,12 +250,14 @@ impl Scene {
         &self,
         entities: impl Iterator<Item = EntityIndex>,
         brushes: Option<DBounds>,
-    ) -> Option<[Vec3; 2]> {
+    ) -> Option<Bounds> {
         let boxes = entities
             .filter_map(|entity| self.entities.iter().find(|s| s.index == entity))
             .map(|shape| shape.bounds)
-            .chain(brushes.map(|bounds| [bounds.mins().to_f32(), bounds.maxs().to_f32()]));
-        boxes.reduce(|[min, max], [low, high]| [min.min(low), max.max(high)])
+            .chain(
+                brushes.map(|bounds| Bounds::new(bounds.mins().to_f32(), bounds.maxs().to_f32())),
+            );
+        boxes.reduce(Bounds::joined)
     }
 
     /// The scene of `document`, its point entities sized by `classes`, linked by the keys in
@@ -292,7 +293,7 @@ impl Scene {
                 .extend(lines.into_iter().map(|line| (world, line)));
         }
         for (index, entity) in document.file().entities.iter().enumerate() {
-            let mut bounds: Option<[Vec3; 2]> = None;
+            let mut bounds: Option<Bounds> = None;
             let mut lines = Vec::new();
             for (number, brush) in entity.brushes().enumerate() {
                 let face_polygons = brush.face_polygons();
@@ -332,7 +333,7 @@ impl Scene {
                 for polygon in &polygons {
                     let points: Vec<Vec3> = polygon.iter().map(|p| p.to_f32()).collect();
                     for &point in &points {
-                        bounds = Some(grow(bounds, point));
+                        bounds = Some(bounds.map_or_else(|| Bounds::at(point), |b| b.with(point)));
                     }
                     outline(&mut shape.lines, &points);
                 }
@@ -345,7 +346,7 @@ impl Scene {
                 for polygon in brush.polygons() {
                     let points: Vec<Vec3> = polygon.iter().map(|p| p.to_f32()).collect();
                     for &point in &points {
-                        bounds = Some(grow(bounds, point));
+                        bounds = Some(bounds.map_or_else(|| Bounds::at(point), |b| b.with(point)));
                     }
                     outline(&mut lines, &points);
                 }
@@ -375,14 +376,14 @@ impl Scene {
                 .submodel()
                 .and_then(|n| bsp.as_ref()?.models.get(n))
                 .map(|model| {
-                    [
+                    Bounds::new(
                         origin + Vec3::from(model.mins),
                         origin + Vec3::from(model.maxs),
-                    ]
+                    )
                 });
             let bounds = bounds.or(submodel).unwrap_or_else(|| {
-                let [min, max] = class.and_then(|c| c.size).unwrap_or(DEFAULT_BOX);
-                [origin + min, origin + max]
+                let size = class.and_then(|c| c.size).unwrap_or(DEFAULT_BOX);
+                Bounds::new(origin + size.mins(), origin + size.maxs())
             });
             scene.entities.push(EntityShape {
                 index: EntityIndex::new(index),
@@ -835,7 +836,8 @@ fn outline(lines: &mut Vec<Line>, points: &[Vec3]) {
 }
 
 /// Where along the ray from `start` along `direction` it enters `bounds`, by the slab test.
-fn hit(start: Vec3, direction: Vec3, [min, max]: [Vec3; 2]) -> Option<f32> {
+fn hit(start: Vec3, direction: Vec3, bounds: Bounds) -> Option<f32> {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     let mut near = 0.0_f32;
     let mut far = f32::INFINITY;
     for axis in Axis::ALL {
@@ -855,13 +857,6 @@ fn hit(start: Vec3, direction: Vec3, [min, max]: [Vec3; 2]) -> Option<f32> {
         }
     }
     Some(near)
-}
-
-fn grow(bounds: Option<[Vec3; 2]>, point: Vec3) -> [Vec3; 2] {
-    match bounds {
-        None => [point, point],
-        Some([min, max]) => [min.min(point), max.max(point)],
-    }
 }
 
 /// A map coordinate as the renderer takes it.

@@ -65,7 +65,8 @@ impl InPlay {
                 && let Some(QcValue::Entity(plat)) = world.edict_field(progs, body.number, "enemy")
                 && plat != 0
             {
-                let ([min_x, min_y, _], [max_x, max_y, _]) = (body.absmin.get(), body.absmax.get());
+                let ([min_x, min_y, _], [max_x, max_y, _]) =
+                    (body.abs.mins().get(), body.abs.maxs().get());
                 triggers.insert(
                     plat,
                     LiftTrigger {

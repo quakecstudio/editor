@@ -448,7 +448,7 @@ impl Walk {
             }
             return;
         }
-        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.absmin.get(), plat.absmax.get());
+        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.abs.mins().get(), plat.abs.maxs().get());
         self.hold = Some(Hold {
             sides: [
                 [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
@@ -1229,7 +1229,7 @@ pub(crate) fn under(from: Vec3, to: Vec3, me: &Body, along: f32) -> Option<[Vec3
     let (x, y) = (x + way_x * along, y + way_y * along);
     Some([
         Vec3::new(x, y, z),
-        Vec3::new(x, y, me.absmin.z() - STEP_HEIGHT),
+        Vec3::new(x, y, me.abs.mins().z() - STEP_HEIGHT),
     ])
 }
 

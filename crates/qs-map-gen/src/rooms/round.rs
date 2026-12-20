@@ -7,7 +7,7 @@
 
 use qs_map::shapes::{CurveSides, Shape, ShapeError, Wall};
 use qs_map::{Brush, BrushError, Surface};
-use qs_units::DVec3;
+use qs_units::{DBounds, DVec3};
 
 use crate::layout::{SEGMENT_DEGREES, TOWER_SEGMENTS};
 
@@ -42,8 +42,8 @@ impl Round {
             grid: self.grid,
             wall: Wall::Solid,
         };
-        let (a, b) = self.corners(z);
-        Self::shaped(&shape, a, b, surface)?
+        let corners = self.corners(z);
+        Self::shaped(&shape, corners.mins(), corners.maxs(), surface)?
             .into_iter()
             .next()
             .ok_or(BrushError::Degenerate)
@@ -67,19 +67,19 @@ impl Round {
             grid: self.grid,
             wall: Wall::Hollow { thickness },
         };
-        let (a, b) = self.corners(z);
+        let corners = self.corners(z);
         let mut segments = Vec::new();
-        for brush in Self::shaped(&shape, a, b, surface)? {
+        for brush in Self::shaped(&shape, corners.mins(), corners.maxs(), surface)? {
             segments.push((self.segment_of(&brush), brush));
         }
         Ok(segments)
     }
 
     /// The box the curve fills, between the heights `z`.
-    fn corners(&self, [z0, z1]: [f64; 2]) -> (DVec3, DVec3) {
+    fn corners(&self, [z0, z1]: [f64; 2]) -> DBounds {
         let [x, y] = self.middle;
         let r = self.radius;
-        (DVec3::new(x - r, y - r, z0), DVec3::new(x + r, y + r, z1))
+        DBounds::new(DVec3::new(x - r, y - r, z0), DVec3::new(x + r, y + r, z1))
     }
 
     /// The number of the segment `brush` is: the one its corners' middle is in.

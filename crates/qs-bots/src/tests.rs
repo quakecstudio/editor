@@ -17,7 +17,7 @@ use qs_map_gen::playable::{Ground, Moves, Skill, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
 use crate::mind::apart;
@@ -246,8 +246,10 @@ fn a_brush_that_breaks_takes_up_its_own_shape() {
         flags: 0.0,
         takedamage: 1.0,
         modelindex: 2.0,
-        absmin: Vec3::new(-209.0, -129.0, -1.0),
-        absmax: Vec3::new(-191.0, 129.0, 97.0),
+        abs: Bounds::new(
+            Vec3::new(-209.0, -129.0, -1.0),
+            Vec3::new(-191.0, 129.0, 97.0),
+        ),
         ..body(9, Vec3::ZERO)
     };
     let is_free = |classname: &[u8], at: Vec3| {
@@ -281,8 +283,10 @@ fn a_route_goes_round_a_standing_thing() {
     let thing = |half: f32, top: f32| Body {
         solid: 2.0,
         flags: 0.0,
-        absmin: Vec3::new(-300.0 - half, -half, -1.0),
-        absmax: Vec3::new(-300.0 + half, half, top),
+        abs: Bounds::new(
+            Vec3::new(-300.0 - half, -half, -1.0),
+            Vec3::new(-300.0 + half, half, top),
+        ),
         ..body(9, Vec3::new(-300.0, 0.0, 0.0))
     };
     let nearest = |thing: Body| {
@@ -444,8 +448,10 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     let (drop, across) = (Vec3::new(40.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 8.0));
     let plat = |top: f32, speed: f32| Body {
         classname: b"plat".to_vec(),
-        absmin: Vec3::new(-64.0, -64.0, top - 8.0),
-        absmax: Vec3::new(64.0, 64.0, top),
+        abs: Bounds::new(
+            Vec3::new(-64.0, -64.0, top - 8.0),
+            Vec3::new(64.0, 64.0, top),
+        ),
         velocity: Vec3::new(0.0, 0.0, speed),
         nextthink: 1.0,
         ..body(3, Vec3::ZERO)
@@ -546,8 +552,7 @@ fn a_walk_gives_up_on_a_plat_that_stays_up() {
     let graph = plat_graph();
     let plat = |speed: f32| Body {
         classname: b"plat".to_vec(),
-        absmin: Vec3::new(-64.0, -64.0, 120.0),
-        absmax: Vec3::new(64.0, 64.0, 128.0),
+        abs: Bounds::new(Vec3::new(-64.0, -64.0, 120.0), Vec3::new(64.0, 64.0, 128.0)),
         velocity: Vec3::new(0.0, 0.0, speed),
         nextthink: 1.0,
         ..body(3, Vec3::ZERO)
@@ -1234,8 +1239,10 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     // The map's first brush model, as the game has it `down` below where it is drawn.
     let bridge = |down: f32| Body {
         modelindex: 2.0,
-        absmin: Vec3::new(-1.0, -65.0, -17.0 - down),
-        absmax: Vec3::new(129.0, 65.0, 1.0 - down),
+        abs: Bounds::new(
+            Vec3::new(-1.0, -65.0, -17.0 - down),
+            Vec3::new(129.0, 65.0, 1.0 - down),
+        ),
         origin: Vec3::new(0.0, 0.0, -down),
         ..body(9, Vec3::ZERO)
     };
@@ -1300,8 +1307,10 @@ fn body(n: usize, origin: Vec3) -> Body {
         origin,
         velocity: Vec3::ZERO,
         nextthink: 0.0,
-        absmin: Vec3::new(x - 17.0, y - 17.0, z - 25.0),
-        absmax: Vec3::new(x + 17.0, y + 17.0, z + 33.0),
+        abs: Bounds::new(
+            Vec3::new(x - 17.0, y - 17.0, z - 25.0),
+            Vec3::new(x + 17.0, y + 17.0, z + 33.0),
+        ),
         view_ofs: Vec3::new(0.0, 0.0, 22.0),
         v_angle: [0.0; 3],
         health: 100.0,
@@ -2956,8 +2965,7 @@ fn a_bot_aims_at_its_foes_middle() {
     assert_eq!(eye(&leaning), Vec3::new(7.0, 10.0, 46.0));
     let me = body(2, Vec3::new(0.0, 0.0, 24.0));
     let foe = Body {
-        absmin: Vec3::new(90.0, -10.0, 0.0),
-        absmax: Vec3::new(110.0, 30.0, 92.0),
+        abs: Bounds::new(Vec3::new(90.0, -10.0, 0.0), Vec3::new(110.0, 30.0, 92.0)),
         ..body(3, Vec3::new(100.0, 0.0, 24.0))
     };
     assert_eq!(middle(&foe), Vec3::new(100.0, 10.0, 46.0));
@@ -3066,8 +3074,7 @@ fn the_sight_bounds_are_exact() {
     };
     assert!(!Mode::Deathmatch.is_foe(&me, &none));
     let edge = Body {
-        absmin: Vec3::new(2048.0, 0.0, 46.0),
-        absmax: Vec3::new(2048.0, 0.0, 46.0),
+        abs: Bounds::new(Vec3::new(2048.0, 0.0, 46.0), Vec3::new(2048.0, 0.0, 46.0)),
         ..body(3, Vec3::new(2048.0, 0.0, 46.0))
     };
     assert!(in_sight(&me, &edge).is_some());

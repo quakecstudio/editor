@@ -3,7 +3,7 @@
 //! Doors and triggers that need a key or a puzzle piece, as each game reads them (BOT-2.17).
 
 use qs_bsp::BspFormat;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::super::locks::Rules;
 use super::super::{ExitReach, MOST_DOORS, Moves, Playability, Read, Sought, Volume};
@@ -184,8 +184,7 @@ fn a_hexen_ii_door_opens_as_far_as_its_level() {
 #[test]
 fn a_door_opens_its_own_way() {
     let volume = Volume {
-        min: Vec3::new(0.0, -32.0, 0.0),
-        max: Vec3::new(16.0, 32.0, 128.0),
+        bounds: Bounds::new(Vec3::new(0.0, -32.0, 0.0), Vec3::new(16.0, 32.0, 128.0)),
     };
     let by = |rules: Rules, pairs: &[(&str, &str)]| {
         let door = entity("func_door", pairs, Vec::new());

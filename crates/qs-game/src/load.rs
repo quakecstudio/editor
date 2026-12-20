@@ -1769,7 +1769,7 @@ impl Args {
         let camera = placed
             .or_else(|| show.and_then(|surface| facing(&mesh, surface)))
             .or_else(|| start(game.world().map_text()))
-            .unwrap_or_else(|| Camera::new(mesh.mins.midpoint(mesh.maxs), Degrees::new(0.0)));
+            .unwrap_or_else(|| Camera::new(mesh.bounds.centre(), Degrees::new(0.0)));
         let bsp = MapBsp::read(bytes.clone(), vis_file, format)
             .map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {

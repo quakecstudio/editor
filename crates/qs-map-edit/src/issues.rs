@@ -632,8 +632,11 @@ impl<C: HasMap + 'static> Command<C> for MapSearch {
             .into_iter()
             .filter_map(|name| {
                 let class = classes.iter().find(|class| class.name == name)?;
-                let [min, max] = class.size?;
-                Some((name, DBounds::new(DVec3::from(min), DVec3::from(max))))
+                let size = class.size?;
+                Some((
+                    name,
+                    DBounds::new(DVec3::from(size.mins()), DVec3::from(size.maxs())),
+                ))
             })
             .collect();
         let document = context.map_store().map_mut()?;

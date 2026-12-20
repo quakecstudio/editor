@@ -14,7 +14,7 @@ use qs_sim::protocol::quakeworld::{MAX_CLIENTS, PF_DEAD};
 use qs_sim::quakeworld_client::{
     CollisionError, Life, MoveCmd, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, Role, Shape,
 };
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use super::{
     Client, ParseError, PlayerNum, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
@@ -159,10 +159,7 @@ impl QuakeWorld {
             }
             physents.push(PhysEnt {
                 origin: player.origin,
-                shape: Shape::Box {
-                    mins: PLAYER_MINS,
-                    maxs: PLAYER_MAXS,
-                },
+                shape: Shape::Box(Bounds::new(PLAYER_MINS, PLAYER_MAXS)),
                 info: 0,
             });
         }

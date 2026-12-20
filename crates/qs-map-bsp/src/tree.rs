@@ -5,7 +5,7 @@
 
 use qs_map::qbsp::QbspTexinfo;
 
-use crate::math::{Axis, CLEAR_MAXS, CLEAR_MINS, Vec3, length, normalize, same};
+use crate::math::{Axis, CLEARED, Vec3, length, normalize, same};
 use crate::planes::{Plane, PlaneId, Planes, Side};
 use crate::portals::PortalId;
 use crate::winding::{ON_EPSILON, split_face};
@@ -60,8 +60,7 @@ pub(crate) enum NodeKind {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Node {
     pub(crate) kind: NodeKind,
-    pub(crate) mins: Vec3,
-    pub(crate) maxs: Vec3,
+    pub(crate) bounds: Bounds,
     /// The portals touching it (QBSP-8).
     pub(crate) portals: Vec<PortalId>,
     /// The entity standing in it (QBSP-9.1).
@@ -230,13 +229,9 @@ impl Builder<'_> {
             [only] => return Some(*only),
             _ => {}
         }
-        let mut mins = CLEAR_MINS;
-        let mut maxs = CLEAR_MAXS;
-        for surface in surfaces {
-            mins = mins.min(surface.mins);
-            maxs = maxs.max(surface.maxs);
-        }
-        let bounds = Bounds::new(mins, maxs);
+        let bounds = surfaces
+            .iter()
+            .fold(CLEARED, |bounds, surface| bounds.joined(surface.bounds));
         match self.choice {
             Choice::MidSplit => self.mid_plane(surfaces, bounds),
             Choice::Full => self.best_plane(surfaces, bounds),
@@ -371,10 +366,9 @@ impl Builder<'_> {
         let plane_id = split.plane;
         let plane = self.planes.get(plane_id);
         let kind = self.planes.kind(plane_id);
-        let (mins, maxs) = tree
-            .nodes
-            .get(node)
-            .map_or((Vec3::ZERO, Vec3::ZERO), |n| (n.mins, n.maxs));
+        let (mins, maxs) = tree.nodes.get(node).map_or((Vec3::ZERO, Vec3::ZERO), |n| {
+            (n.bounds.mins(), n.bounds.maxs())
+        });
         // `DivideNodeBounds` (QBSP-7.5).
         let (mut front_mins, mut back_maxs) = (mins, maxs);
         if kind.is_axial() {
@@ -481,8 +475,7 @@ impl Tree {
                 contents: Contents::Solid,
                 marks: Vec::new(),
             },
-            mins: bounds.mins(),
-            maxs: bounds.maxs(),
+            bounds,
             portals: Vec::new(),
             occupied: false,
         });

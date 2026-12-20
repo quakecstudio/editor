@@ -15,7 +15,7 @@ use qc_vm::convert::int_to_float;
 
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 /// `ST_RAND`: a model whose animation starts at a random time (CLIENT-2.4).
 pub const SYNCTYPE_RAND: i32 = 1;
@@ -87,7 +87,7 @@ pub struct ModelInfo {
     /// QuakeSpasm's `mod->mins` and `mod->maxs` for an alias model or a sprite, which a static
     /// entity's efrags are found from (VIEW-7.12); a brush model's are its BSP's, which the
     /// client takes from the world, so 0 here.
-    pub bounds: (Vec3, Vec3),
+    pub bounds: Bounds,
 }
 
 impl ModelInfo {
@@ -100,7 +100,7 @@ impl ModelInfo {
             random_sync: false,
             nolerp: false,
             crc: 0,
-            bounds: (Vec3::ZERO, Vec3::ZERO),
+            bounds: Bounds::at(Vec3::ZERO),
         }
     }
 
@@ -141,7 +141,7 @@ impl ModelInfo {
     /// QuakeSpasm's `Mod_CalcAliasBounds`' `mins` and `maxs` (VIEW-7.12): each vertex of every
     /// pose, "`poseverts[i][j].v[k] * pheader->scale[k] + pheader->scale_origin[k]`", the box
     /// starting at "`FLT_MAX`" and "`-FLT_MAX`", so a model with no pose keeps them.
-    fn alias_bounds(mdl: &Mdl<'_>) -> (Vec3, Vec3) {
+    fn alias_bounds(mdl: &Mdl<'_>) -> Bounds {
         let mut mins = Vec3::splat(f32::MAX);
         let mut maxs = Vec3::splat(-f32::MAX);
         let numverts = usize::try_from(mdl.header.numverts).unwrap_or(0);
@@ -165,7 +165,7 @@ impl ModelInfo {
                 }
             }
         }
-        (mins, maxs)
+        Bounds::new(mins, maxs)
     }
 
     /// A sprite's info from its file.
@@ -186,7 +186,7 @@ impl ModelInfo {
     /// QuakeSpasm's `Mod_LoadSpriteModel`'s box (VIEW-7.12): "`mod->mins[0] = mod->mins[1] =
     /// -psprite->maxwidth/2;`", "`mod->mins[2] = -psprite->maxheight/2;`" and the positive
     /// halves for `maxs`, each an int divided toward zero before it is a float.
-    fn sprite_bounds(sprite: &Sprite<'_>) -> (Vec3, Vec3) {
+    fn sprite_bounds(sprite: &Sprite<'_>) -> Bounds {
         let half = |n: i32| {
             let low = int_to_float(n.wrapping_neg().checked_div(2).unwrap_or(0));
             let high = int_to_float(n.checked_div(2).unwrap_or(0));
@@ -194,7 +194,7 @@ impl ModelInfo {
         };
         let (wide_low, wide_high) = half(sprite.header.width);
         let (tall_low, tall_high) = half(sprite.header.height);
-        (
+        Bounds::new(
             Vec3::new(wide_low, wide_low, tall_low),
             Vec3::new(wide_high, wide_high, tall_high),
         )

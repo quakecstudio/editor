@@ -308,7 +308,7 @@ fn models_take_quakespasms_boxes() {
     let info = ModelInfo::alias(&Mdl::read(&bytes).unwrap());
     assert_eq!(
         info.bounds,
-        (Vec3::new(1.0, 2.0, 6.0), Vec3::new(9.0, 9.0, 8.0))
+        qs_units::Bounds::new(Vec3::new(1.0, 2.0, 6.0), Vec3::new(9.0, 9.0, 8.0))
     );
     let sprite = |width, height| {
         ModelInfo::sprite(&Sprite {
@@ -327,11 +327,11 @@ fn models_take_quakespasms_boxes() {
     };
     assert_eq!(
         sprite(5, 8),
-        (Vec3::new(-2.0, -2.0, -4.0), Vec3::new(2.0, 2.0, 4.0))
+        qs_units::Bounds::new(Vec3::new(-2.0, -2.0, -4.0), Vec3::new(2.0, 2.0, 4.0))
     );
     assert_eq!(
         sprite(-3, 0),
-        (Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, -1.0, 0.0))
+        qs_units::Bounds::new(Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, -1.0, 0.0))
     );
-    assert_eq!(ModelInfo::brush().bounds, (Vec3::ZERO, Vec3::ZERO));
+    assert_eq!(ModelInfo::brush().bounds, qs_units::Bounds::at(Vec3::ZERO));
 }

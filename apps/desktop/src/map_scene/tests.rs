@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use qs_map_edit::EntityIndex;
-use qs_units::{DBounds, DVec3, Vec3};
+use qs_units::{Bounds, DBounds, DVec3, Vec3};
 use qs_workbench::{Config, FsLoader, Workbench};
 
 use super::{ClassLook, LinkView, Scene};
@@ -36,7 +36,10 @@ fn the_scene_holds_the_brushes_and_the_entities_boxes() {
     let classes = HashMap::from([(
         "monster_ogre".to_owned(),
         ClassLook {
-            size: Some([Vec3::new(-32.0, -32.0, -24.0), Vec3::new(32.0, 32.0, 64.0)]),
+            size: Some(Bounds::new(
+                Vec3::new(-32.0, -32.0, -24.0),
+                Vec3::new(32.0, 32.0, 64.0),
+            )),
             ..ClassLook::default()
         },
     )]);
@@ -59,17 +62,17 @@ fn the_scene_holds_the_brushes_and_the_entities_boxes() {
     };
     assert_eq!(
         shape(2).bounds,
-        [Vec3::new(64.0, 32.0, 0.0), Vec3::new(128.0, 96.0, 88.0)]
+        Bounds::new(Vec3::new(64.0, 32.0, 0.0), Vec3::new(128.0, 96.0, 88.0))
     );
     assert!((shape(2).yaw.get() - 180.0).abs() < f32::EPSILON);
     assert_eq!(
         shape(3).bounds,
-        [Vec3::new(-8.0, -8.0, 184.0), Vec3::new(8.0, 8.0, 200.0)]
+        Bounds::new(Vec3::new(-8.0, -8.0, 184.0), Vec3::new(8.0, 8.0, 200.0))
     );
     assert!(shape(4).brush);
     assert_eq!(
         shape(4).bounds,
-        [Vec3::new(224.0, -64.0, 0.0), Vec3::new(240.0, 64.0, 128.0)]
+        Bounds::new(Vec3::new(224.0, -64.0, 0.0), Vec3::new(240.0, 64.0, 128.0))
     );
     assert_eq!(
         scene.entities.len(),
@@ -89,11 +92,17 @@ fn the_selection_s_box_holds_its_entities_and_brushes() {
     let door = EntityIndex::new(4);
     assert_eq!(
         scene.bounds_of(core::iter::once(ogre), None),
-        Some([Vec3::new(88.0, 56.0, 16.0), Vec3::new(104.0, 72.0, 32.0)])
+        Some(Bounds::new(
+            Vec3::new(88.0, 56.0, 16.0),
+            Vec3::new(104.0, 72.0, 32.0)
+        ))
     );
     assert_eq!(
         scene.bounds_of([ogre, door].into_iter(), None),
-        Some([Vec3::new(88.0, -64.0, 0.0), Vec3::new(240.0, 72.0, 128.0)])
+        Some(Bounds::new(
+            Vec3::new(88.0, -64.0, 0.0),
+            Vec3::new(240.0, 72.0, 128.0)
+        ))
     );
     assert_eq!(
         scene.bounds_of(
@@ -103,7 +112,10 @@ fn the_selection_s_box_holds_its_entities_and_brushes() {
                 DVec3::new(0.0, 8.0, 300.0)
             ))
         ),
-        Some([Vec3::new(-16.0, 0.0, 0.0), Vec3::new(104.0, 72.0, 300.0)])
+        Some(Bounds::new(
+            Vec3::new(-16.0, 0.0, 0.0),
+            Vec3::new(104.0, 72.0, 300.0)
+        ))
     );
     assert_eq!(
         scene.bounds_of(core::iter::once(EntityIndex::new(0)), None),
@@ -288,7 +300,7 @@ fn a_bsp_brush_entity_is_boxed_by_its_submodel() {
     // Submodel 1's (0, 0, 0) to (64, 64, 8), widened by 1 as the engine loads it (BSP-15.4).
     assert_eq!(
         door.bounds,
-        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(65.0, 65.0, 9.0)]
+        Bounds::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(65.0, 65.0, 9.0))
     );
 }
 
@@ -351,7 +363,7 @@ fn an_instance_draws_its_map_in_place() {
     assert_eq!(lines, 6 * 4);
     let shape = scene.entities.iter().find(|s| s.index == instance).unwrap();
     // Turned a quarter about z, 32 along x becomes 32 along y; then moved 100 along x.
-    let [min, max] = shape.bounds;
+    let (min, max) = (shape.bounds.mins(), shape.bounds.maxs());
     let near = |a: Vec3, b: Vec3| (a - b).get().iter().all(|c| c.abs() < 1e-3);
     assert!(near(min, Vec3::new(92.0, 0.0, 0.0)), "{min:?}");
     assert!(near(max, Vec3::new(100.0, 32.0, 64.0)), "{max:?}");

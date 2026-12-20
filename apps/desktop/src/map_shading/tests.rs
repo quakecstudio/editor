@@ -260,7 +260,7 @@ fn point_entities_show_their_models_skinned() {
 
     let shape = |index: usize, model: &str, origin: Vec3, yaw: f32| crate::map_scene::EntityShape {
         index: EntityIndex::new(index),
-        bounds: [origin, origin],
+        bounds: qs_units::Bounds::at(origin),
         origin,
         yaw: Degrees::new(yaw),
         color: None,

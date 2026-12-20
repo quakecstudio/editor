@@ -472,7 +472,7 @@ impl Game {
                 .into_iter()
                 .filter_map(|number| bodies.iter().find(|body| body.number == number))
             {
-                let middle = foe.absmin.midpoint(foe.absmax);
+                let middle = foe.abs.mins().midpoint(foe.abs.maxs());
                 let (shot, aim) = self.gun_on(progs, (me.number, gun), foe.number, middle);
                 // AGPLAY-4.13.
                 self.agent.listed.insert(foe.number);
@@ -481,7 +481,7 @@ impl Game {
                     "classname": String::from_utf8_lossy(&foe.classname),
                     "health": foe.health,
                     "middle": middle,
-                    "distance": box_distance(me.origin, Bounds::new(foe.absmin, foe.absmax)),
+                    "distance": box_distance(me.origin, Bounds::new(foe.abs.mins(), foe.abs.maxs())),
                     "shot": shot,
                     "aim": aim,
                 }));

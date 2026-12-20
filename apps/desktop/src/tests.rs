@@ -5161,7 +5161,7 @@ fn an_instance_follows_its_file() {
             .iter()
             .find(|shape| shape.index == EntityIndex::new(1))
             .unwrap();
-        instance.bounds[1][Axis::Z]
+        instance.bounds.maxs()[Axis::Z]
     };
     assert!((top(&harness) - 64.0).abs() < 1e-3);
     let watched = harness
@@ -6445,8 +6445,7 @@ fn the_map_view_is_turned_orbited_panned_and_zoomed_from_the_keyboard() {
         let entities = shell.session().context().workbench.map().unwrap();
         let entities = entities.file().entities.len();
         let world = shell.map_editor().bounds(entities).unwrap();
-        let [low, high] = world;
-        let middle = low.midpoint(high) - turned.origin;
+        let middle = world.centre() - turned.origin;
         assert!(middle.dot(forward) > 0.0, "{view:?}");
         assert!(
             middle.dot(right).abs() < 0.01,

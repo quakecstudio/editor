@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::client::UserCmd;
@@ -255,7 +255,7 @@ impl SimCall<'_, '_, '_> {
             maxspeed,
             ..self.sim.quakeworld.movevars
         };
-        let reach = (
+        let reach = Bounds::new(
             pm.origin.map(|o| o - PMOVE_REACH),
             pm.origin.map(|o| o + PMOVE_REACH),
         );
@@ -289,9 +289,10 @@ impl SimCall<'_, '_, '_> {
         &self,
         node: usize,
         player: usize,
-        (mins, maxs): (Vec3, Vec3),
+        bounds: Bounds,
         physents: &mut Vec<PhysEnt>,
     ) -> Result<(), CollisionError> {
+        let (mins, maxs) = (bounds.mins(), bounds.maxs());
         let area = self.sim.collision.area();
         for &check in area.listed(node, false) {
             let Some(body) = self.body(check) else {
@@ -305,9 +306,9 @@ impl SimCall<'_, '_, '_> {
             {
                 continue;
             }
-            let apart = Axis::ALL
-                .iter()
-                .any(|&axis| body.absmin[axis] > maxs[axis] || body.absmax[axis] < mins[axis]);
+            let apart = Axis::ALL.iter().any(|&axis| {
+                body.abs.mins()[axis] > maxs[axis] || body.abs.maxs()[axis] < mins[axis]
+            });
             if apart {
                 continue;
             }
@@ -320,10 +321,7 @@ impl SimCall<'_, '_, '_> {
                     None => self.sim.quakeworld.pmove.next_box(physents),
                 }
             } else {
-                Shape::Box {
-                    mins: body.mins,
-                    maxs: body.maxs,
-                }
+                Shape::Box(body.bounds)
             };
             physents.push(PhysEnt {
                 origin: body.origin,
@@ -334,10 +332,10 @@ impl SimCall<'_, '_, '_> {
         // "recurse down both sides"
         if let Some((axis, dist, [front, back])) = area.split(node) {
             if maxs.get().get(axis).is_some_and(|&m| m > dist) {
-                self.add_links_to_pmove(front, player, (mins, maxs), physents)?;
+                self.add_links_to_pmove(front, player, bounds, physents)?;
             }
             if mins.get().get(axis).is_some_and(|&m| m < dist) {
-                self.add_links_to_pmove(back, player, (mins, maxs), physents)?;
+                self.add_links_to_pmove(back, player, bounds, physents)?;
             }
         }
         Ok(())

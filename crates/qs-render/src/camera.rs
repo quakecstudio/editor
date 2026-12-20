@@ -6,7 +6,7 @@
 use crate::FULL_TURN;
 use crate::sprite::angle_vectors;
 pub use qs_units::Degrees;
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 /// Where the camera is and where it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,11 +53,12 @@ impl Camera {
         [forward, right, up]
     }
 
-    /// Moves it back from the middle of the box `[min, max]` along the way it faces, far
+    /// Moves it back from the middle of `bounds` along the way it faces, far
     /// enough that the box's bounding sphere fits inside the narrower of its half fields of view
     /// in an image `aspect` times as wide as it is high, plus `margin` map units, keeping where
     /// it looks.
-    pub fn frame(&mut self, [min, max]: [Vec3; 2], aspect: f32, margin: f32) {
+    pub fn frame(&mut self, bounds: Bounds, aspect: f32, margin: f32) {
+        let (min, max) = (bounds.mins(), bounds.maxs());
         let middle = (min + max).map(|m| m / 2.0);
         let radius = (max - min).map(|h| h / 2.0).length();
         let across = (self.fov_x.to_radians() / 2.0).tan();
@@ -171,7 +172,7 @@ fn multiply(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
 
 #[cfg(test)]
 mod tests {
-    use qs_units::{Axis, Vec3};
+    use qs_units::{Axis, Bounds, Vec3};
 
     use super::Camera;
     use super::Degrees;
@@ -273,10 +274,10 @@ mod tests {
     fn a_framed_box_is_wholly_in_view() {
         let mut camera = Camera::new(Vec3::ZERO, Degrees::new(30.0));
         camera.pitch = super::Degrees::new(20.0);
-        let bounds = [
+        let bounds = Bounds::new(
             Vec3::new(1000.0, 2000.0, -50.0),
             Vec3::new(1100.0, 2032.0, 400.0),
-        ];
+        );
         let aspect = 16.0 / 9.0;
         camera.frame(bounds, aspect, 8.0);
         assert!(
@@ -287,10 +288,10 @@ mod tests {
         let across = (camera.fov_x.to_radians() / 2.0).tan();
         let down = across / aspect;
         for corner in 0..8_u8 {
-            let mut p = bounds[0];
+            let mut p = bounds.mins();
             for (bit, axis) in Axis::ALL.into_iter().enumerate() {
                 if corner & (1 << bit) != 0 {
-                    p[axis] = bounds[1][axis];
+                    p[axis] = bounds.maxs()[axis];
                 }
             }
             let v = p - camera.origin;

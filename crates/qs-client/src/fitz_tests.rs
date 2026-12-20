@@ -45,7 +45,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
-                bounds: (Vec3::ZERO, Vec3::ZERO),
+                bounds: qs_units::Bounds::at(Vec3::ZERO),
             }),
             _ => None,
         }

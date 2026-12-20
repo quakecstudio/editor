@@ -817,7 +817,7 @@ fn a_placed_model_moves_and_turns_its_corners() {
     assert_eq!(moved[1].texture, unmoved[1].texture);
     assert_eq!(moved[1].light, unmoved[1].light);
     // The first model added gives the bounds.
-    assert_eq!(mesh.maxs, Vec3::new(64.0, 32.0, 0.0));
+    assert_eq!(mesh.bounds.maxs(), Vec3::new(64.0, 32.0, 0.0));
     // The world's copy and the entity's are batches of their own (REND-1.11).
     assert_eq!(mesh.batches.len(), 2);
     assert_eq!(mesh.batches[0].count, 6);

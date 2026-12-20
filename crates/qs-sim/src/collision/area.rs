@@ -251,12 +251,7 @@ impl LeafTree {
     #[must_use]
     pub fn touched(&self, abs: Bounds) -> Vec<i32> {
         let mut leafs = Vec::new();
-        self.find(
-            0,
-            (abs.mins(), abs.maxs()),
-            (&mut leafs, MAX_ENT_LEAFS),
-            self.nodes.len(),
-        );
+        self.find(0, abs, (&mut leafs, MAX_ENT_LEAFS), self.nodes.len());
         leafs
     }
 
@@ -266,24 +261,13 @@ impl LeafTree {
     #[must_use]
     pub fn efrags(&self, abs: Bounds) -> usize {
         let mut leafs = Vec::new();
-        self.find(
-            0,
-            (abs.mins(), abs.maxs()),
-            (&mut leafs, usize::MAX),
-            self.nodes.len(),
-        );
+        self.find(0, abs, (&mut leafs, usize::MAX), self.nodes.len());
         leafs.len()
     }
 
     /// The walk from `child`, each leaf but a solid one added to `out` while it holds fewer
     /// than `cap`.
-    fn find(
-        &self,
-        child: i32,
-        bounds: (Vec3, Vec3),
-        (out, cap): (&mut Vec<i32>, usize),
-        depth: usize,
-    ) {
+    fn find(&self, child: i32, bounds: Bounds, (out, cap): (&mut Vec<i32>, usize), depth: usize) {
         let Ok(node) = usize::try_from(child) else {
             // A leaf, `-1 - child`.
             let leaf = child
@@ -322,7 +306,8 @@ impl LeafTree {
 /// `BOX_ON_PLANE_SIDE`: 1 when the box is in front of the plane, 2 when behind it, 3 when it
 /// crosses it (WORLD-6.4).
 #[must_use]
-pub fn box_on_plane_side((emins, emaxs): (Vec3, Vec3), p: &Plane) -> u8 {
+pub fn box_on_plane_side(bounds: Bounds, p: &Plane) -> u8 {
+    let (emins, emaxs) = (bounds.mins(), bounds.maxs());
     let axial = match p.plane_type {
         0 => Some(qs_units::Axis::X),
         1 => Some(qs_units::Axis::Y),
@@ -388,10 +373,11 @@ pub fn link_edict<H: Host + ?Sized>(
     };
     let (mut absmin, mut absmax) = if turned {
         let reach = body
-            .mins
+            .bounds
+            .mins()
             .get()
             .into_iter()
-            .zip(body.maxs.get())
+            .zip(body.bounds.maxs().get())
             .flat_map(|(min, max)| [min.abs(), max.abs()])
             .fold(0.0_f32, |reach, v| if v > reach { v } else { reach });
         (
@@ -399,7 +385,10 @@ pub fn link_edict<H: Host + ?Sized>(
             body.origin.map(|o| o + reach),
         )
     } else {
-        (body.origin + body.mins, body.origin + body.maxs)
+        (
+            body.origin + body.bounds.mins(),
+            body.origin + body.bounds.maxs(),
+        )
     };
     if body.flags & FL_ITEM != 0 {
         absmin = Vec3::new(absmin.x() - ITEM_REACH, absmin.y() - ITEM_REACH, absmin.z());
@@ -472,7 +461,7 @@ fn touch_links<H: Host + ?Sized>(
             && let (Some(trigger), Some(body)) = (host.body(touch), host.body(ent))
             && trigger.touch != 0
             && trigger.solid == Solid::Trigger
-            && overlaps((body.absmin, body.absmax), (trigger.absmin, trigger.absmax))
+            && overlaps(body.abs, trigger.abs)
         {
             host.touch(touch, ent)?;
         }
@@ -494,7 +483,10 @@ fn touch_links<H: Host + ?Sized>(
     let Some(body) = host.body(ent) else {
         return Ok(());
     };
-    let (to_front, to_back) = (axis.of(body.absmax) > dist, axis.of(body.absmin) < dist);
+    let (to_front, to_back) = (
+        axis.of(body.abs.maxs()) > dist,
+        axis.of(body.abs.mins()) < dist,
+    );
     if hexen2 {
         if to_back {
             touch_links(host, ent, back)?;
@@ -514,9 +506,9 @@ fn touch_links<H: Host + ?Sized>(
 }
 
 /// Whether two boxes overlap: neither's minimum is above the other's maximum on any axis.
-fn overlaps((amin, amax): (Vec3, Vec3), (bmin, bmax): (Vec3, Vec3)) -> bool {
+fn overlaps(a: Bounds, b: Bounds) -> bool {
     let above = |a: Vec3, b: Vec3| a.get().into_iter().zip(b.get()).any(|(a, b)| a > b);
-    !(above(amin, bmax) || above(bmin, amax))
+    !(above(a.mins(), b.maxs()) || above(b.mins(), a.maxs()))
 }
 
 /// The kind of move `SV_Move` makes (WORLD-7).
@@ -575,12 +567,12 @@ impl MoveKind {
 
 /// One move being clipped: id's `moveclip_t`.
 struct MoveClip {
-    boxmins: Vec3,
-    boxmaxs: Vec3,
-    mins: Vec3,
-    maxs: Vec3,
-    mins2: Vec3,
-    maxs2: Vec3,
+    /// `boxmins` and `boxmaxs`: the box the whole move sweeps.
+    swept: Bounds,
+    /// `mins` and `maxs`: the moving box.
+    size: Bounds,
+    /// `mins2` and `maxs2`: the moving box against a monster.
+    monster_size: Bounds,
     start: Vec3,
     end: Vec3,
     trace: Trace,
@@ -628,12 +620,9 @@ pub fn sv_move<H: Host + ?Sized>(
         };
     }
     let mut clip = MoveClip {
-        boxmins,
-        boxmaxs,
-        mins,
-        maxs,
-        mins2,
-        maxs2,
+        swept: Bounds::new(boxmins, boxmaxs),
+        size: Bounds::new(mins, maxs),
+        monster_size: Bounds::new(mins2, maxs2),
         start,
         end,
         trace,
@@ -671,7 +660,7 @@ impl MoveClip {
             if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
                 continue;
             }
-            if !overlaps((self.boxmins, self.boxmaxs), (touch.absmin, touch.absmax)) {
+            if !overlaps(self.swept, touch.abs) {
                 continue;
             }
             if let Some((_, p)) = &pass
@@ -689,17 +678,17 @@ impl MoveClip {
             {
                 continue;
             }
-            let (mins, maxs) = if touch.flags & FL_MONSTER != 0 {
-                (self.mins2, self.maxs2)
+            let size = if touch.flags & FL_MONSTER != 0 {
+                self.monster_size
             } else {
-                (self.mins, self.maxs)
+                self.size
             };
             // H2-11.4: each entity is clipped as its own `move_ent`.
             let trace = self.mover.for_entity(&touch).clip_move_to_entity(
                 (number, &touch),
                 collision.model(touch.modelindex),
                 &collision.sets,
-                (self.start, mins, maxs, self.end),
+                (self.start, size.mins(), size.maxs(), self.end),
             )?;
             // WORLD-7.4
             if trace.allsolid || trace.startsolid || trace.fraction < self.trace.fraction {
@@ -717,7 +706,10 @@ impl MoveClip {
         else {
             return Ok(());
         };
-        let (to_front, to_back) = (axis.of(self.boxmaxs) > dist, axis.of(self.boxmins) < dist);
+        let (to_front, to_back) = (
+            axis.of(self.swept.maxs()) > dist,
+            axis.of(self.swept.mins()) < dist,
+        );
         // H2-11.4: Hexen II goes down the back first.
         match collision.format() {
             BspFormat::Hexen2 => {
@@ -755,7 +747,12 @@ pub fn test_entity_position<H: Host + ?Sized>(
     };
     let trace = sv_move(
         host,
-        (body.origin, body.mins, body.maxs, body.origin),
+        (
+            body.origin,
+            body.bounds.mins(),
+            body.bounds.maxs(),
+            body.origin,
+        ),
         MoveKind::Normal,
         Some(ent),
     )?;

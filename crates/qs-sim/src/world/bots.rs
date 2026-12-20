@@ -9,7 +9,7 @@
 use qc_builtins::info::InfoTable;
 use qc_progs::{Game, Progs};
 use qc_vm::convert::float_to_int;
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::{Signon, World, WorldError};
 use crate::builtins::SimCall;
@@ -134,9 +134,7 @@ pub struct Body {
     /// `nextthink`, 0 when none is due.
     pub nextthink: f32,
     /// `absmin` and `absmax`: its box in the world.
-    pub absmin: Vec3,
-    /// `absmax`.
-    pub absmax: Vec3,
+    pub abs: Bounds,
     /// `view_ofs`: its eye above its origin.
     pub view_ofs: Vec3,
     /// `v_angle`: where a client looks.
@@ -228,21 +226,21 @@ impl Body {
         let floor = feet.z();
         self.is_across(feet, PLAYER_HALF_WIDTH + clear)
             && self.top() > floor
-            && self.absmin.z() + Self::LINK_MARGIN < floor + PLAYER_HEIGHT
+            && self.abs.mins().z() + Self::LINK_MARGIN < floor + PLAYER_HEIGHT
     }
 
     /// The height of its box's top.
     #[must_use]
     pub fn top(&self) -> f32 {
-        self.absmax.z() - Self::LINK_MARGIN
+        self.abs.maxs().z() - Self::LINK_MARGIN
     }
 
     /// Whether a box reaching `half` each way across from `at` is over or under its box, or
     /// meets it.
     #[must_use]
     pub fn is_across(&self, at: Vec3, half: f32) -> bool {
-        let min = self.absmin.map(|side| side + Self::LINK_MARGIN - half);
-        let max = self.absmax.map(|side| side - Self::LINK_MARGIN + half);
+        let min = self.abs.mins().map(|side| side + Self::LINK_MARGIN - half);
+        let max = self.abs.maxs().map(|side| side - Self::LINK_MARGIN + half);
         (min.x()..=max.x()).contains(&at.x()) && (min.y()..=max.y()).contains(&at.y())
     }
 }
@@ -586,8 +584,10 @@ impl World {
                 origin: Vec3::from(vector(n, "origin")),
                 velocity: Vec3::from(vector(n, "velocity")),
                 nextthink: float(n, "nextthink"),
-                absmin: Vec3::from(vector(n, "absmin")),
-                absmax: Vec3::from(vector(n, "absmax")),
+                abs: Bounds::new(
+                    Vec3::from(vector(n, "absmin")),
+                    Vec3::from(vector(n, "absmax")),
+                ),
                 view_ofs: Vec3::from(vector(n, "view_ofs")),
                 v_angle: vector(n, "v_angle"),
                 health: float(n, "health"),
