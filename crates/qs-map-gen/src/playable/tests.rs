@@ -17,9 +17,9 @@ use qs_sim::Motion;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
-    Avoid, CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
-    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
-    Sought, Starts, Stays, Through, Train, Volume, Wading,
+    Avoid, CLIMB, Crossing, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP,
+    Jumps, LEAP, LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search,
+    Skill, Sought, Starts, Stays, Through, Train, Volume, Wading,
 };
 
 mod locks;
@@ -33,6 +33,12 @@ const HIGH: f64 = 256.0;
 const WALL: f64 = 16.0;
 /// Where the player starts.
 const START: &str = "-400 0 24";
+/// A door where it is drawn, standing.
+const STILL: Mover = Mover {
+    origin: Vec3::ZERO,
+    nextthink: 0.0,
+    velocity: Vec3::ZERO,
+};
 
 fn rock() -> Surface {
     Surface {
@@ -1882,6 +1888,7 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
                 at.filter(|_| model == 2).map(|origin| Mover {
                     origin: Vec3::from(origin),
                     nextthink: 0.0,
+                    velocity: Vec3::ZERO,
                 })
             });
             graph
@@ -1969,6 +1976,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
                 Some(Mover {
                     origin: Vec3::new(0.0, 0.0, sunk),
                     nextthink: 1.0,
+                    velocity: Vec3::ZERO,
                 })
             });
             let route = graph.route_avoiding(start, on(goal), &away, Wading::Through);
@@ -2339,7 +2347,7 @@ fn a_shut_door_a_step_high_is_walked_over() {
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(Vec3::ZERO), |_| true);
+    let shut = graph.shut(|_| Some(STILL), |_| true);
     let avoid = Avoid::default().and_shut(shut);
     let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
     let over = route
@@ -2374,7 +2382,7 @@ fn routed_past_gate(format: BspFormat, pairs: &[(&str, &str)], stands: bool) -> 
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(Vec3::ZERO), |_| stands);
+    let shut = graph.shut(|_| Some(STILL), |_| stands);
     let avoid = Avoid::default().and_shut(shut);
     graph
         .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2413,7 +2421,7 @@ fn a_door_entered_twice_counts_the_triggers_near_each() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(Vec3::ZERO), |_| true);
+        let shut = graph.shut(|_| Some(STILL), |_| true);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2430,6 +2438,51 @@ fn a_door_entered_twice_counts_the_triggers_near_each() {
         ..gate
     });
     assert!(routed(&ground), "near its second entry");
+}
+
+// spec BOT-2.20: a move passes the triggers its crossings passed, each by its firing, and no other,
+// though one lies between them
+#[test]
+fn a_crossing_passes_only_its_own_triggers() {
+    let one = |n: usize, door: usize| Crossing {
+        opens: Held::door(door),
+        triggers: vec![n],
+    };
+    let both = one(3, 1).with(&one(1, 2));
+    assert_eq!(both.triggers, vec![1, 3]);
+    assert_eq!(both.opens, Held::door(1).with(Held::door(2)));
+    assert!(both.passes(1) && both.passes(3));
+    assert!(!both.passes(2), "between them");
+    assert!(!Crossing::default().passes(0));
+}
+
+// spec BOT-2.21: a door clears the way while it moves away from where it is drawn, from there or
+// from on its way; not while it moves back there, nor while it stands, with a move due or not
+#[test]
+fn a_door_clears_the_way_only_moving_away_from_where_it_is_drawn() {
+    let up = Vec3::new(0.0, 0.0, 100.0);
+    let mover = |origin: Vec3, velocity: Vec3, nextthink: f32| Mover {
+        origin,
+        nextthink,
+        velocity,
+    };
+    assert!(
+        mover(Vec3::ZERO, up, 1.0).clears(),
+        "from where it is drawn"
+    );
+    assert!(
+        mover(Vec3::new(0.0, 0.0, 40.0), up, 1.0).clears(),
+        "on its way"
+    );
+    assert!(
+        !mover(Vec3::new(0.0, 0.0, 40.0), -up, 1.0).clears(),
+        "coming back"
+    );
+    assert!(
+        !mover(Vec3::new(-16.0, 0.0, 0.0), Vec3::ZERO, 1.0).clears(),
+        "between moves"
+    );
+    assert!(!STILL.clears(), "standing");
 }
 
 // spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,
@@ -2672,7 +2725,7 @@ fn a_ride_opens_a_door_only_by_the_triggers_it_passes() {
     assert!(graph.point(to).unwrap().x() > 376.0, "past the door");
     let passed = |standing: Bounds| {
         let near = |a: Bounds| (a.mins() - standing.mins()).length() < 4.0;
-        let shut = graph.shut(|_| Some(Vec3::ZERO), near);
+        let shut = graph.shut(|_| Some(STILL), near);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)

@@ -750,7 +750,7 @@ enum Way {
 
 /// Where a move ends, how the player comes there, and the doors opened by what it set off on the
 /// way.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Landing {
     at: Vec3,
     way: Way,
@@ -758,32 +758,29 @@ struct Landing {
 }
 
 /// What a move sets off on its way (BOT-2.20): the doors that the triggers the player's box passes
-/// open, and the box round those triggers.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// open, and those triggers, each by its place in the ground's firings, in order.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Crossing {
     opens: Held,
-    triggers: Option<Bounds>,
+    triggers: Vec<usize>,
 }
 
 impl Crossing {
     /// It and `other` both.
-    fn with(self, other: Self) -> Self {
-        let triggers = match (self.triggers, other.triggers) {
-            (Some(a), Some(b)) => Some(a.joined(b)),
-            (Some(one), None) | (None, Some(one)) => Some(one),
-            (None, None) => None,
-        };
+    fn with(&self, other: &Self) -> Self {
+        let mut triggers = self.triggers.clone();
+        triggers.extend(&other.triggers);
+        triggers.sort_unstable();
+        triggers.dedup();
         Self {
             opens: self.opens.with(other.opens),
             triggers,
         }
     }
 
-    /// Whether the trigger whose box is `bounds` may be among those passed: its box is inside
-    /// the box round them.
-    fn passes(self, bounds: Bounds) -> bool {
-        self.triggers
-            .is_some_and(|round| round.holds(bounds.mins()) && round.holds(bounds.maxs()))
+    /// Whether it passes the trigger of the ground's firing `firing`.
+    fn passes(&self, firing: usize) -> bool {
+        self.triggers.binary_search(&firing).is_ok()
     }
 }
 
@@ -889,6 +886,30 @@ pub struct Mover {
     /// Its `nextthink`, 0 when nothing it does is due: a plat that moves, or that waits to go
     /// back down, has one, and one not yet fired has none.
     pub nextthink: f32,
+    /// Its `velocity`: the way it moves now, none when it stands.
+    pub velocity: Vec3,
+}
+
+impl Mover {
+    /// Whether, as a door that a player does not walk through, it is moving out of the way
+    /// (BOT-2.21): away from where it is drawn, where it stands in the way. A door that starts
+    /// open (`DOOR_START_OPEN`) is fired into that place too. One that stands, as a
+    /// `func_door_secret` between its moves, does not: what it does next does not show.
+    #[must_use]
+    pub fn clears(self) -> bool {
+        !self.velocity.is_zero() && self.velocity.dot(self.origin) >= 0.0
+    }
+}
+
+impl From<&qs_sim::Body> for Mover {
+    /// Where the game has `body`, a brush model's entity, and how it moves.
+    fn from(body: &qs_sim::Body) -> Self {
+        Self {
+            origin: body.origin,
+            nextthink: body.nextthink,
+            velocity: body.velocity,
+        }
+    }
 }
 
 /// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
@@ -2585,7 +2606,7 @@ impl<'a> Ground<'a> {
                     (Way::Sent(_) | Way::Leapt, Way::Gone | Way::Leapt) => landing.way,
                     (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
                 },
-                crossed: landing.crossed.with(slipped.crossed),
+                crossed: landing.crossed.with(&slipped.crossed),
             };
         }
         None
@@ -2849,7 +2870,7 @@ impl<'a> Ground<'a> {
             span.mins() - Vec3::new(HALF, HALF, FEET),
             span.maxs() + Vec3::new(HALF, HALF, HEAD),
         );
-        for firing in &self.firings {
+        for (n, firing) in self.firings.iter().enumerate() {
             let Where::Inside(volume) = firing.at else {
                 continue;
             };
@@ -2859,10 +2880,8 @@ impl<'a> Ground<'a> {
                     _ => false,
                 });
             if passed {
-                crossed = crossed.with(Crossing {
-                    opens: firing.opens,
-                    triggers: Some(volume.bounds),
-                });
+                crossed.opens = crossed.opens.with(firing.opens);
+                crossed.triggers.push(n);
             }
         }
         crossed
@@ -3054,6 +3073,7 @@ impl<'a> Ground<'a> {
                 };
                 // A ledge's last pace, which does not bear the player, is its edge.
                 let is_level = walked
+                    .clone()
                     .and_then(|landing| self.stands(held, landing))
                     .as_ref()
                     .is_some_and(level);
@@ -3094,12 +3114,15 @@ impl<'a> Ground<'a> {
         // A button come to may be pressed already, or go up or down with the player once it is.
         let pressed: Vec<Landing> = next
             .iter()
-            .copied()
+            .cloned()
             .chain([Landing::still(at)])
             .flat_map(|landing| {
                 self.buttons.iter().filter_map(move |button| {
                     let at = button.takes(self, held, landing.at)?;
-                    Some(Landing { at, ..landing })
+                    Some(Landing {
+                        at,
+                        ..landing.clone()
+                    })
                 })
             })
             .collect();
@@ -3227,7 +3250,7 @@ impl<'a> Ground<'a> {
                 explored.moves.push((next_id, id));
                 if crossed != Crossing::default() {
                     let all = explored.crossed.entry((next_id, id)).or_default();
-                    *all = all.with(crossed);
+                    *all = all.with(&crossed);
                 }
                 match way {
                     Way::Gone => {}

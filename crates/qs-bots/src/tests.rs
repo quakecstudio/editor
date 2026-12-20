@@ -3375,8 +3375,8 @@ fn a_bot_caught_on_a_corner_runs_aside() {
 }
 
 // spec BOT-2.21: a door that only a trigger opens is passed once the route passes a trigger that
-// still stands; a trigger that waits or is gone opens nothing; a door on its way, or with a move
-// due, keeps no move out, as it may be opening
+// still stands; a trigger that waits or is gone opens nothing; a door that moves out of the way
+// keeps no move out, and one that comes back or stands half open keeps out where it is
 #[test]
 fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
     let wall = vec![
@@ -3433,14 +3433,16 @@ fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
     assert!(routed(&[door.clone(), trigger]), "it stands");
     assert!(!routed(&[door.clone(), waits.clone()]), "it waits");
     assert!(!routed(std::slice::from_ref(&door)), "it is gone");
-    let rising = Body {
-        velocity: Vec3::new(0.0, 0.0, 100.0),
+    let moving = |velocity: f32| Body {
+        origin: Vec3::new(0.0, 0.0, 40.0),
+        velocity: Vec3::new(0.0, 0.0, velocity),
+        nextthink: 0.5,
         ..door.clone()
     };
-    assert!(routed(&[rising, waits.clone()]), "the door rises");
-    let due = Body {
-        nextthink: 0.5,
-        ..door
-    };
-    assert!(routed(&[due, waits]), "the door has a move due");
+    assert!(routed(&[moving(100.0), waits.clone()]), "the door rises");
+    assert!(
+        !routed(&[moving(-100.0), waits.clone()]),
+        "the door comes down"
+    );
+    assert!(!routed(&[moving(0.0), waits]), "the door stands half open");
 }

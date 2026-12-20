@@ -662,21 +662,24 @@ impl Graph {
 
     /// The doors a player does not walk through, where `now` has each (BOT-2.21), each with the
     /// moves that take the player's box more than [`THROUGH_DEPTH`] into its box, and where the
-    /// triggers that `stands` keeps open it. `now` gives how far the entity of a door's brush
-    /// model is from where it is drawn, its `origin`, `None` when it is gone or not solid.
-    /// `stands` says whether a trigger linked at a box is there and set off when touched.
+    /// triggers that `stands` keeps open it. `now` gives where the entity of a door's brush model
+    /// is and how it moves, `None` when it is gone or not solid; one that clears the way keeps no
+    /// move out ([`Mover::clears`]). `stands` says whether a trigger linked at a box is there and set off when touched.
     #[must_use]
     pub fn shut(
         &self,
-        now: impl Fn(usize) -> Option<Vec3>,
+        now: impl Fn(usize) -> Option<Mover>,
         stands: impl Fn(Bounds) -> bool,
     ) -> Shut {
         let mut doors = Vec::new();
         for gate in &self.gates {
-            let Some(origin) = now(gate.model) else {
+            let Some(mover) = now(gate.model) else {
                 continue;
             };
-            let door = gate.drawn.moved(origin);
+            if mover.clears() {
+                continue;
+            }
+            let door = gate.drawn.moved(mover.origin);
             let reach = Bounds::new(
                 door.mins() - Vec3::new(HALF, HALF, HEAD) + Vec3::splat(THROUGH_DEPTH),
                 door.maxs() + Vec3::new(HALF, HALF, FEET) - Vec3::splat(THROUGH_DEPTH),
@@ -1008,7 +1011,7 @@ impl Ground<'_> {
             for &(to, from) in &explored.moves {
                 let leapt = explored.leapt.contains(&(to, from));
                 let sent = explored.sent.get(&(to, from));
-                let passed = explored.crossed.get(&(to, from)).copied();
+                let passed = explored.crossed.get(&(to, from));
                 let held = usize::try_from(from)
                     .ok()
                     .and_then(|from| explored.nodes.get(from))
@@ -1154,17 +1157,16 @@ impl Ground<'_> {
                 continue;
             };
             let near = reach.grown(Vec3::splat(FIRED_NEAR));
-            for firing in &self.firings {
+            for (n, firing) in self.firings.iter().enumerate() {
                 let Where::Inside(volume) = firing.at else {
                     continue;
                 };
                 if !firing.opens.has(opener) || !volume.bounds.touches(near) {
                     continue;
                 }
-                // A door entered twice, as a door and its linked parts, adds to the triggers
-                // the first entry found.
-                let n = match gate.triggers.iter().position(|t| t.bounds == volume.bounds) {
-                    Some(n) => n,
+                // A door entered twice adds to the triggers the first entry found.
+                let index = match gate.triggers.iter().position(|t| t.bounds == volume.bounds) {
+                    Some(index) => index,
                     None => {
                         gate.triggers.push(GateTrigger {
                             bounds: volume.bounds,
@@ -1174,7 +1176,7 @@ impl Ground<'_> {
                         gate.triggers.len().saturating_sub(1)
                     }
                 };
-                let Some(trigger) = gate.triggers.get_mut(n) else {
+                let Some(trigger) = gate.triggers.get_mut(index) else {
                     continue;
                 };
                 let inside = graph
@@ -1187,7 +1189,7 @@ impl Ground<'_> {
                     let close = [from, to]
                         .into_iter()
                         .any(|n| point(n).is_some_and(|p| near.holds(p)));
-                    if close && passed.opens.has(opener) && passed.passes(volume.bounds) {
+                    if close && passed.passes(n) {
                         trigger.on.insert((from, to));
                     }
                 }
@@ -1436,6 +1438,7 @@ mod tests {
                 x.map(|x| Mover {
                     origin: Vec3::new(x, 0.0, 0.0),
                     nextthink: 1.0,
+                    velocity: Vec3::ZERO,
                 })
             });
             g.route_avoiding(Place(from), Place(2), &away, Wading::Through)
@@ -1466,6 +1469,7 @@ mod tests {
                 Some(Mover {
                     origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
+                    velocity: Vec3::ZERO,
                 })
             });
             g.route_avoiding(Place(0), Place(1), &away, Wading::Through)
@@ -1479,6 +1483,7 @@ mod tests {
                 Some(Mover {
                     origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
+                    velocity: Vec3::ZERO,
                 })
             })
         };

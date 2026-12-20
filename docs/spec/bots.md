@@ -384,8 +384,10 @@ opens them.
   or down at its lower end, as a step up and a fall do. So a step onto the door's top, or off it,
   does not pass into it. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
-  - A door on its way, or with a move due: it has a velocity, or `nextthink` above 0. The engine
-    sets `nextthink` to 0 before it runs the think (PHYS-3.1). Such a door may be opening.
+  - A door moving out of the way: its velocity takes it away from where it is drawn, which is
+    where it stands in the way. A door that starts open (`DOOR_START_OPEN`) is fired into that
+    place too. A door that moves back, or stands, keeps out the moves into where it is now. So
+    does a `func_door_secret` between its moves, as what it does next does not show.
 
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
   doors on its way (`MOST_SHUT`); the moves into any more are kept out.
