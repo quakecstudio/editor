@@ -24,7 +24,8 @@ use super::{Host, HostSpec, settled_as};
 /// `item_thing` is an item to walk to,
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
-/// and `slab` one 192 thick, the item and the slab with a model so the client is sent them; `pain`
+/// and `slab` one 192 thick, the item and the slab with a model so the client is sent them;
+/// `trigger_multiple` removes the `func_door` when a player touches it; `pain`
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
 /// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
 /// player then with no damage sent, and `ender` writes the game's `svc_intermission`
@@ -227,6 +228,18 @@ void() far_touch = {
         self = self.enemy;
         plat_go_up();
     }
+};
+void() gate_touch = {
+    local entity door;
+    door = find(world, classname, \"func_door\");
+    if (other.classname == \"player\")
+        if (door)
+            remove(door);
+};
+void() trigger_multiple = {
+    self.solid = 1;
+    setmodel(self, self.model);
+    self.touch = gate_touch;
 };
 void() func_plat = {
     self.solid = 4;
@@ -1230,6 +1243,31 @@ fn a_walk_goes_round_a_bridge_that_is_away() {
     }
 }
 
+// spec AGPLAY-4.25, BOT-2.22: a walkway two thirds of the way over a pool of slime leaves a gap
+// leapt to the far floor; a dry walk there has no route and stays on the walkway's side, and a
+// walk through leaps it, in each game
+#[test]
+fn a_dry_walk_makes_no_leap_over_slime() {
+    let walkway = cuboid([0.0, -32.0, -16.0], [160.0, 32.0, 0.0]);
+    let map = pool(vec![entity("func_group", &[], vec![walkway])]);
+    let over = [384.0, 0.0, 24.0];
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "walkway", &map);
+        let dry = json!({ "point": over, "wading": "dry" });
+        let (ended, _) = walked(&mut host, &dry);
+        assert_eq!(ended["end"], "no_route", "{game:?}, dry: {ended}");
+        assert!(host.origin()[0] < 0.0, "{game:?}: {:?}", host.origin());
+        let (ended, track) = walked(&mut host, &json!({ "point": over }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, through: {ended}");
+        let lowest = track
+            .iter()
+            .map(|(origin, _)| origin[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(lowest > -60.0, "{game:?}: it fell to {lowest}");
+    }
+}
+
 // spec BOT-2.7, AGPLAY-4.9: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
@@ -1829,6 +1867,82 @@ fn a_walk_goes_back_down_a_lift() {
         assert_eq!(down["end"], "arrived", "{game:?}: {down}");
         let health = |ended: &Value| ended["state"]["bar"]["health"].clone();
         assert_eq!(health(&down), health(&up), "{game:?}: {down}");
+    }
+}
+
+// spec BOT-2.20: a trigger in a lift's shaft, which the player passes through as the lift carries it
+// up, fires: the door it opens leads off the lift's top. From the raised lift a walk to the floor past
+// that door arrives, and a walk to an item there takes it, in each game. The level is e1m1's, whose
+// secret door by the green armour opens so (L-251)
+#[test]
+fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
+    let mut map = course();
+    for entity in &mut map.entities {
+        if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+            entity.set(b"spawnflags", b"128").unwrap();
+        }
+    }
+    let door = [("targetname", "gate"), ("angle", "-1")];
+    let slab = cuboid([992.0, -128.0, 128.0], [1008.0, 128.0, 256.0]);
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    // Inside the shaft, so a player who falls beside the lift does not touch it, and above where
+    // a jump from the lift at its bottom reaches, below its top.
+    let shaft = cuboid([880.0, -112.0, 112.0], [976.0, 112.0, 120.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![shaft],
+    ));
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "gate", &map);
+        let (mut ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        // Hexen II's slower player takes more than a walk's frames to get there.
+        if ended["end"] == "done" {
+            (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        }
+        assert_eq!(ended["end"], "arrived", "{game:?}, onto the lift: {ended}");
+        assert!(host.origin()[2] > 150.0, "{game:?}: {:?}", host.origin());
+        let item = spawned(&mut host, "item_thing", [1100.0, 64.0, 129.0]);
+        listed(&mut host, item);
+        let (ended, _) = walked(&mut host, &json!({ "point": [1100.0, -64.0, 152.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, off the lift: {ended}");
+        let (ended, _) = walked(&mut host, &json!({ "edict": item }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, to the item: {ended}");
+        let place = [1100.0, 64.0, 129.0 + 1.0 + 24.0];
+        assert!(
+            distance(host.origin(), place) < TOUCHING,
+            "{game:?}: {:?}",
+            host.origin()
+        );
+    }
+}
+
+// spec BOT-2.21: a door that only a trigger opens is not walked through while it stands closed,
+// though the trigger is in reach behind the start; once the player has touched the trigger and the
+// door is gone, the walk goes through, in each game (L-252)
+#[test]
+fn a_walk_keeps_out_of_a_door_only_a_trigger_opens() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+    let door = [("targetname", "gate"), ("angle", "-1")];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    let behind = cuboid([-500.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    map.push_entity(entity(
+        "trigger_multiple",
+        &[("target", "gate")],
+        vec![behind],
+    ));
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shut", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "no_route", "{game:?}, shut: {ended}");
+        let (ended, _) = walked(&mut host, &json!({ "point": [-490.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, to the trigger: {ended}");
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "arrived", "{game:?}, opened: {ended}");
     }
 }
 

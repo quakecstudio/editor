@@ -201,6 +201,36 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(behind("-200").exit, ExitReach::Reached);
 }
 
+// spec BOT-2.21: a door a touch does not open, one fired by name, one shot open or a secret door,
+// is kept as shut where the map places it; a door a touch opens and a key door are not
+#[test]
+fn the_doors_no_touch_opens_are_kept_as_shut() {
+    let shut = |classname: &str, pairs: &[(&str, &str)]| {
+        let (wall, mut door) = walled(pairs);
+        door.set(b"classname", classname.as_bytes()).unwrap();
+        let map = Room {
+            world: wall,
+            entities: vec![door],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        ground.shut.iter().map(|door| door.rest).collect::<Vec<_>>()
+    };
+    assert_eq!(shut("func_door", &[]), [], "a touch opens it");
+    assert_eq!(
+        shut("func_door", &[("spawnflags", "8")]),
+        [],
+        "a key opens it"
+    );
+    let rest = [Vec3::default()];
+    assert_eq!(shut("func_door", &[("targetname", "gate")]), rest);
+    assert_eq!(shut("func_door", &[("health", "10")]), rest);
+    assert_eq!(shut("func_door_secret", &[]), rest);
+}
+
 // spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
 // START_OFF never does, and one nothing names always does (hip_part.qc, blocker_use)
 #[test]

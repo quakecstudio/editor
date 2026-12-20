@@ -501,6 +501,15 @@ struct Door {
     starts: Starts,
 }
 
+/// A door that a player's touch does not open (BOT-2.21): only something firing it, a shot or a
+/// `killtarget` does. Its brush model, and its origin where the map places it, which is where it
+/// stands shut.
+#[derive(Clone, Copy, Debug)]
+struct ShutDoor {
+    model: usize,
+    rest: Vec3,
+}
+
 /// Where a door starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Starts {
@@ -1203,6 +1212,9 @@ pub struct Ground<'a> {
     /// What a jump reaches, if the moves have one: [`JUMP`] high, or [`QW_JUMP`] in QuakeWorld.
     jump: Option<Jumps>,
     doors: Vec<Door>,
+    /// The doors a player's touch does not open, which a route keeps out of while the game has
+    /// them shut (BOT-2.21).
+    shut: Vec<ShutDoor>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
     firings: Vec<Firing>,
@@ -1354,6 +1366,7 @@ impl<'a> Ground<'a> {
                 })
             }),
             doors: Vec::new(),
+            shut: Vec::new(),
             walls: Vec::new(),
             firings: Vec::new(),
             lifts: Vec::new(),
@@ -1487,6 +1500,16 @@ impl<'a> Ground<'a> {
                 } else {
                     Starts::Open
                 };
+                // `door_touch` opens only a key door, and `LinkDoors` spawns no trigger field for
+                // a door with a `targetname` or `health` ("shootable, fired, or key doors just
+                // needed the owner/enemy links, / they don't spawn a field"). A door that turns on
+                // its hinges keeps its origin, so where it stands does not show it shut.
+                if closed.contains(&group) && rules.needs(r).is_empty() && offset.is_some() {
+                    ground.shut.push(ShutDoor {
+                        model,
+                        rest: r.origin(),
+                    });
+                }
                 ground.doors.push(Door {
                     model,
                     from: NOT_MOVED,
@@ -1531,6 +1554,11 @@ impl<'a> Ground<'a> {
             for event in r.fired() {
                 chains.link(Event::Door(bit), event);
             }
+            // `secret_touch` only prints the door's message.
+            ground.shut.push(ShutDoor {
+                model,
+                rest: r.origin(),
+            });
             ground.doors.push(Door {
                 model,
                 from: NOT_MOVED,
@@ -1614,6 +1642,11 @@ impl<'a> Ground<'a> {
                 removed.insert(model, bit);
                 continue;
             }
+            // A wall a `killtarget` removes is gone from the game once it is.
+            ground.shut.push(ShutDoor {
+                model,
+                rest: r.origin(),
+            });
             ground.doors.push(Door {
                 model,
                 from: NOT_MOVED,
@@ -2451,11 +2484,7 @@ impl<'a> Ground<'a> {
             Vec3::new(x - HALF, y - HALF, z - FEET),
             Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
         );
-        let crossed = self
-            .firings
-            .iter()
-            .filter(|firing| matches!(firing.at, Where::Inside(volume) if volume.bounds.touches(column)))
-            .fold(Held::default(), |held, firing| held.with(firing.opens));
+        let crossed = self.crossed_in(column);
         let teleport = self
             .teleports
             .iter()
@@ -2476,6 +2505,32 @@ impl<'a> Ground<'a> {
             Some(_) | None => (Vec3::new(x, y, z), Way::Gone),
         };
         Landing { at, way, crossed }
+    }
+
+    /// The doors opened by the triggers a player's box touches as it passes through `swept`.
+    fn crossed_in(&self, swept: Bounds) -> Held {
+        self.firings
+            .iter()
+            .filter(
+                |firing| matches!(firing.at, Where::Inside(volume) if volume.bounds.touches(swept)),
+            )
+            .fold(Held::default(), |held, firing| held.with(firing.opens))
+    }
+
+    /// A ride from `from` to `to`, on a lift, a plat, a door or a train: the player's box sets
+    /// off every trigger it passes on the way, as in a fall (BOT-2.20). The way is taken as the
+    /// box round the player's box at both ends.
+    fn ridden(&self, from: Vec3, to: Vec3) -> Landing {
+        let player = |at: Vec3| {
+            Bounds::new(
+                Vec3::new(at.x() - HALF, at.y() - HALF, at.z() - FEET),
+                Vec3::new(at.x() + HALF, at.y() + HALF, at.z() + HEAD),
+            )
+        };
+        Landing {
+            crossed: self.crossed_in(player(from).joined(player(to))),
+            ..Landing::still(to)
+        }
     }
 
     /// Where a player at `from` stands after a pace along `step` that climbs at most `climb`;
@@ -2795,13 +2850,16 @@ impl<'a> Ground<'a> {
         } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
             // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
             // so the player is taken to be carried up, and not to walk off it while it rises.
-            next.push(Landing::still(up));
+            next.push(self.ridden(at, up));
         } else {
             // On a door that moves up or down, at its lower top, the player is carried up as by
             // a plat once it opens; but the door is taken as open where it passes, so the player
             // may as well stand under it, in its doorway, and walk on. A door in a doorway,
             // whose top is in the wall over it, carries no one.
-            next.extend(self.carried_up(held, at, Bears::Door).map(Landing::still));
+            next.extend(
+                self.carried_up(held, at, Bears::Door)
+                    .map(|up| self.ridden(at, up)),
+            );
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
             for step in flat {
@@ -2880,7 +2938,7 @@ impl<'a> Ground<'a> {
                         (at + *stop - stopped).with_z(top + stop.z() - stopped.z()),
                     );
                     if !self.blocked(held, to) {
-                        next.push(Landing::still(to));
+                        next.push(self.ridden(at, to));
                     }
                 }
             }

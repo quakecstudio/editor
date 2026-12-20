@@ -2043,6 +2043,65 @@ fn a_swimmer_dives_to_a_place_below() {
     assert!(dry.is_done(), "48 below is come to out of the water");
 }
 
+// spec BOT-4.19: falling the route's last place is not come to, though a place before it is;
+// landed out of its reach, as below a lip run over, the walk is not done; landed at it, or standing
+// on a monster there, it is
+#[test]
+fn the_last_place_is_come_to_only_once_landed() {
+    let route = vec![
+        Vec3::new(0.0, 0.0, 24.0),
+        Vec3::new(100.0, 0.0, 24.0),
+        Vec3::new(200.0, 0.0, 24.0),
+    ];
+    let aloft = |x: f32, z: f32| Body {
+        flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, -10.0),
+        ..body(2, Vec3::new(x, 0.0, z))
+    };
+    // Standing still on a monster or a player, off any brush, it has no FL_ONGROUND.
+    let mut on_a_monster = Walk::new(route.clone());
+    on_a_monster.advance(&aloft(0.0, 24.0));
+    on_a_monster.advance(&aloft(100.0, 24.0));
+    on_a_monster.advance(&Body {
+        flags: CLIENT,
+        ..body(2, Vec3::new(196.0, 0.0, 24.0))
+    });
+    assert!(on_a_monster.is_done(), "standing on a monster at it");
+    let mut walk = Walk::new(route);
+    walk.advance(&aloft(0.0, 24.0));
+    walk.advance(&aloft(100.0, 24.0));
+    assert_eq!(
+        walk.next_place(),
+        Some(Vec3::new(200.0, 0.0, 24.0)),
+        "a place before the last"
+    );
+    walk.advance(&aloft(196.0, 20.0));
+    assert!(!walk.is_done(), "in the air at the last place");
+    walk.advance(&body(2, Vec3::new(196.0, 0.0, -48.0)));
+    assert!(!walk.is_done(), "landed 72 below it");
+    walk.advance(&body(2, Vec3::new(196.0, 0.0, 24.0)));
+    assert!(walk.is_done(), "landed at it");
+}
+
+// spec BOT-4.19: a walker rising at the route's last place, as a push throws it up, has come to it
+#[test]
+fn the_last_place_is_come_to_rising() {
+    let route = vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 24.0)];
+    let thrown = |z: f32| Body {
+        flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, z),
+        ..body(2, Vec3::new(96.0, 0.0, 28.0))
+    };
+    let mut walk = Walk::new(route.clone());
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(-10.0));
+    assert!(!walk.is_done(), "falling");
+    let mut walk = Walk::new(route);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(400.0));
+    assert!(walk.is_done(), "rising");
+}
+
 // spec BOT-4.8: out of the water and off the ground, a ledge's place, whose move climbs more
 // than a step, is not come to, below it or above it beside its edge; on the ground a step under
 // it, it is; and in the air a place whose move climbs less is come to as on the ground

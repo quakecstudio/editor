@@ -337,6 +337,30 @@ opens them.
     and higher ones, and the graph has no moves for those. Such a jump rises past walls and
     ceilings that the measured one stays under, so the room the graph looks for along a leap would
     not be the room the jump needs.
+- **BOT-2.20** A ride sets off the triggers the player's box passes on the way, as a fall does. A
+  ride is a move made on a lift, a plat, a door that carries the player up, or a train. The way is
+  taken as the box round the player's box at both ends of the ride. So a trigger in a lift's shaft
+  opens the door it fires for the moves from the lift's top, as e1m1's secret door by the green
+  armour opens (L-251).
+- **BOT-2.21** A walk keeps out of a door that no touch opens while the door stands shut. Such a
+  door is one of these:
+  - a `func_door` that needs no key, in a group that gets no trigger field because one of its
+    doors has a `targetname` or `health` (`LinkDoors`, `doors.qc`: "shootable, fired, or key doors
+    just needed the owner/enemy links, / they don't spawn a field");
+  - a `func_door_secret`, whose touch opens nothing;
+  - a wall that a `killtarget` removes.
+
+  The graph keeps, for each such door, the moves that end inside the box the door stands in at
+  rest, where its origin key puts it. A walk leaves those moves out while the running game has the
+  door within 1 unit of that origin. A door that has moved away, or that is gone, keeps nothing
+  out. A Hexen II door that turns keeps nothing out, as its origin stays where it is when it is
+  open. A walk does not go to set off what opens the door: once the player has opened it, the walk
+  goes through (L-252).
+- **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap over a place that hurts. Such a leap has a
+  place that hurts below both of its ends and within a pace across of the line between them. A
+  player that falls short of the leap lands in it, so a dry walk does not leap a gap over slime or
+  lava. The graph keeps one move for each pair of places, so the move is judged as the graph first
+  found it. It is judged once the whole graph is made, so every place that hurts is known.
 
 ## BOT-3 What a bot sees
 
@@ -587,6 +611,12 @@ opens them.
 - **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
+- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or not
+  going down. A walker that runs over a lip toward it passes it in the air. It may then land far
+  below it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
+  walker rising there, as a `trigger_push` throws it up, is done there, as it does not land there.
+  So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
+  brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
 
 ## BOT-5 Aim
 

@@ -210,7 +210,7 @@ impl NewPlat {
         // The plat's top is known to a unit (BSP-15.4): the player is let down onto it.
         let arrive = |held: Held, up: f32| {
             let over = at.with_z(self.on(up) + FINE);
-            (!ground.blocked(held, over)).then(|| Landing::still(ground.rest(held, over)))
+            (!ground.blocked(held, over)).then(|| ground.ridden(at, ground.rest(held, over)))
         };
         let mut to = Vec::new();
         match self.moved {

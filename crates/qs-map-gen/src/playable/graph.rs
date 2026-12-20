@@ -49,6 +49,14 @@ const BEARS_WITHIN: f32 = 8.0;
 /// route goes round the thing where it can.
 const TAKEN_WEIGHT: f32 = 64.0;
 
+/// How far inside a shut door's box a player's box must come for a move to go into it
+/// (BOT-2.21), so a move along its face, or a step onto its top, does not.
+const THROUGH_DEPTH: f32 = 1.0;
+
+/// How near the origin the map places a door at the game has it for the door to stand shut
+/// (BOT-2.21).
+const SHUT_WITHIN: f32 = 1.0;
+
 /// What a route keeps out of (AGPLAY-4.21, BOT-2.7): moves, each a place and the place it moves
 /// to, and places, which it makes no move to or from; and places it goes round (BOT-2.15).
 #[derive(Clone, Debug, Default)]
@@ -133,6 +141,20 @@ pub struct Graph {
     /// The moves a teleporter makes, each from one place to another, and where the player comes to
     /// it (BOT-4.12).
     sent: HashMap<(u32, u32), Vec3>,
+    /// The leaps over a place that hurts, which a dry route does not make (BOT-2.22).
+    over_hurt: HashSet<(u32, u32)>,
+    /// The doors a player's touch does not open, with the moves into each where it stands shut
+    /// (BOT-2.21).
+    shut: Vec<ShutWays>,
+}
+
+/// A door a player's touch does not open, as a [`Graph`] keeps it (BOT-2.21): its brush model,
+/// the origin it stands shut at, and the moves of the graph that go into it there.
+#[derive(Clone, Debug)]
+struct ShutWays {
+    model: usize,
+    rest: Vec3,
+    moves: Vec<(u32, u32)>,
 }
 
 /// The square of the index `at` is over.
@@ -143,6 +165,17 @@ fn bucket(at: Vec3) -> [i32; 2] {
     )]
     let square = |c: f32| (c / BUCKET).floor() as i32;
     [square(at.x()), square(at.y())]
+}
+
+/// Whether a move from `a` to `b` meets the box `bounds`: across at the higher of its two
+/// heights, then up or down at its lower end, as a step up and a fall go (BOT-2.21).
+fn move_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
+    let corner = if a.z() >= b.z() {
+        b.with_z(a.z())
+    } else {
+        a.with_z(b.z())
+    };
+    line_meets_box(a, corner, bounds) || line_meets_box(corner, b, bounds)
 }
 
 /// Whether the line from `a` to `b` meets the box `bounds`, its faces included.
@@ -285,6 +318,65 @@ impl Graph {
         best.map(|(_, n)| Place(n))
     }
 
+    /// Whether a place that hurts lies under the leap from the place at `a` to the one at `b`
+    /// (BOT-2.22): below both, and within a pace across of the line between them.
+    fn hurts_under(&self, a: Vec3, b: Vec3) -> bool {
+        let below = a.z().min(b.z());
+        let line = (b - a).with_z(0.0);
+        let length = line.dot(line);
+        let span = Bounds::between(a, b).grown(Vec3::new(PACE, PACE, 0.0));
+        let ([x0, y0], [x1, y1]) = (bucket(span.mins()), bucket(span.maxs()));
+        let under = |n: u32| {
+            let Some(&p) = self.places.get(usize::try_from(n).unwrap_or(usize::MAX)) else {
+                return false;
+            };
+            let share = if length > 0.0 {
+                ((p - a).with_z(0.0).dot(line) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            p.z() < below && (p - (a + line * share)).with_z(0.0).length() <= PACE
+        };
+        (x0..=x1).any(|x| {
+            (y0..=y1).any(|y| {
+                self.buckets
+                    .get(&[x, y])
+                    .into_iter()
+                    .flatten()
+                    .any(|&n| self.hurting.contains(&n) && under(n))
+            })
+        })
+    }
+
+    /// The moves that go into the box `stands` of a door (BOT-2.21): the player's box comes
+    /// [`THROUGH_DEPTH`] into it on the way, as the move goes across at the higher of its two
+    /// heights and up or down at its lower end. A teleporter's move goes into nothing.
+    fn moves_into(&self, stands: Bounds) -> Vec<(u32, u32)> {
+        let across = super::HALF - THROUGH_DEPTH;
+        let reach = Bounds::new(
+            stands.mins() - Vec3::new(across, across, super::HEAD - THROUGH_DEPTH),
+            stands.maxs() + Vec3::new(across, across, super::FEET - THROUGH_DEPTH),
+        );
+        let mut into = Vec::new();
+        for (from, out) in (0_u32..).zip(&self.moves) {
+            let Some(&a) = self.places.get(usize::try_from(from).unwrap_or(usize::MAX)) else {
+                continue;
+            };
+            for &(to, _) in out {
+                let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
+                    continue;
+                };
+                if !self.sent.contains_key(&(from, to))
+                    && Bounds::between(a, b).touches(reach)
+                    && move_meets_box(a, b, reach)
+                {
+                    into.push((from, to));
+                }
+            }
+        }
+        into
+    }
+
     /// The length of the move from place `from` to place `to`, 0 when there is none.
     fn move_length(&self, from: u32, to: u32) -> f32 {
         self.moves
@@ -323,8 +415,18 @@ impl Graph {
         let there = |bearer: &Bearer| {
             now(bearer.model).is_some_and(|mover| bearer.bears(mover) || bearer.comes(mover))
         };
+        // A door a touch does not open keeps out the moves into it while it stands shut. One
+        // that has moved, or is gone from the game, keeps out none.
+        let shut = |door: &&ShutWays| {
+            now(door.model).is_some_and(|mover| (mover.origin - door.rest).length() <= SHUT_WITHIN)
+        };
         Avoid {
-            moves: HashSet::new(),
+            moves: self
+                .shut
+                .iter()
+                .filter(shut)
+                .flat_map(|door| door.moves.iter().map(|&(a, b)| (Place(a), Place(b))))
+                .collect(),
             taken: HashSet::new(),
             places: self
                 .borne
@@ -440,7 +542,11 @@ impl Graph {
                     continue;
                 }
                 match wading {
-                    Wading::Dry if self.hurting.contains(&next) => continue,
+                    Wading::Dry
+                        if self.hurting.contains(&next) || self.over_hurt.contains(&(n, next)) =>
+                    {
+                        continue;
+                    }
                     Wading::Dry | Wading::Through => {}
                 }
                 let weight = if avoid.taken.contains(&Place(next)) {
@@ -583,6 +689,7 @@ impl Ground<'_> {
         let mut cells: HashMap<Cell, u32> = HashMap::new();
         let mut drops: HashSet<u32> = HashSet::new();
         let mut floored: HashSet<u32> = HashSet::new();
+        let mut leaps: Vec<(u32, u32, Vec3, Vec3)> = Vec::new();
         for &start in starts {
             // A start a search already reached adds nothing: what it reaches was searched. The
             // places are a pace apart from the first start, so one within a pace across and a
@@ -655,6 +762,7 @@ impl Ground<'_> {
                     length *= HURT_WEIGHT;
                 }
                 if leapt {
+                    leaps.push((from, to, *a, *b));
                     length *= if self.scrapes(held, *a, *b) {
                         SCRAPE_WEIGHT
                     } else {
@@ -667,6 +775,24 @@ impl Ground<'_> {
                 }
             }
         }
+        graph.shut = self
+            .shut
+            .iter()
+            .filter_map(|door| {
+                let drawn = super::Volume::of_model(self.bsp, door.model)?;
+                Some(ShutWays {
+                    model: door.model,
+                    rest: door.rest,
+                    moves: graph.moves_into(drawn.bounds.moved(door.rest)),
+                })
+            })
+            .collect();
+        // Judged once every place that hurts is known.
+        graph.over_hurt = leaps
+            .into_iter()
+            .filter(|&(_, _, a, b)| graph.hurts_under(a, b))
+            .map(|(from, to, _, _)| (from, to))
+            .collect();
         graph.borne.retain(|n, _| !floored.contains(n));
         let brinks: HashSet<u32> = (0..u32::try_from(graph.moves.len()).ok()?)
             .zip(&graph.moves)
@@ -706,7 +832,7 @@ mod tests {
         reason = "test code: a failed unwrap or index is a failed test"
     )]
 
-    use super::{Avoid, Bearer, Graph, Mover, Place, Stays, Wading, bucket, nearer};
+    use super::{Avoid, Bearer, Graph, Mover, Place, ShutWays, Stays, Wading, bucket, nearer};
     use qs_units::{Bounds, Vec3};
 
     /// A graph of `points` and one way `moves`, each its length.
@@ -1008,6 +1134,81 @@ mod tests {
                 .is_none(),
             "a place that hurts is not gone to dry"
         );
+    }
+
+    // spec BOT-2.22: a place that hurts under a leap, below both its ends and within a pace of its
+    // line, is one a dry route does not leap over; one a pace and more to the side, or above, is not;
+    // a route through still makes the leap
+    #[test]
+    fn a_dry_route_makes_no_leap_over_what_hurts() {
+        let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(128.0, 0.0, 0.0));
+        let hurt_at = |at: Vec3| {
+            let mut g = graph(&[a, b, at], &[(0, 1)]);
+            g.hurting.insert(2);
+            g.hurts_under(a, b)
+        };
+        assert!(hurt_at(Vec3::new(64.0, 8.0, -40.0)), "under the line");
+        assert!(!hurt_at(Vec3::new(64.0, 24.0, -40.0)), "beside it");
+        assert!(!hurt_at(Vec3::new(64.0, 0.0, 8.0)), "above it");
+        assert!(!hurt_at(Vec3::new(160.0, 0.0, -40.0)), "past its end");
+        let mut g = graph(&[a, b], &[(0, 1)]);
+        g.over_hurt.insert((0, 1));
+        assert!(
+            g.route_avoiding(Place(0), Place(1), &Avoid::default(), Wading::Dry)
+                .is_none()
+        );
+        assert!(
+            g.route_avoiding(Place(0), Place(1), &Avoid::default(), Wading::Through)
+                .is_some()
+        );
+    }
+
+    // spec BOT-2.21: the moves into a shut door's box are those whose player's box comes into it,
+    // through it or ending in it; a move along its face, a step onto its top and a teleporter's move
+    // are not. A walk keeps out of them while the door is at its origin, and not once the door has
+    // moved or is gone
+    #[test]
+    fn a_shut_door_keeps_out_the_moves_into_it() {
+        let mut g = graph(
+            &[
+                Vec3::new(0.0, 0.0, 24.0),
+                Vec3::new(100.0, 0.0, 24.0),
+                Vec3::new(0.0, 66.0, 24.0),
+                Vec3::new(100.0, 66.0, 24.0),
+                Vec3::new(20.0, 0.0, 24.0),
+                Vec3::new(50.0, 0.0, 40.0),
+                Vec3::new(50.0, 0.0, 24.0),
+            ],
+            &[(0, 1), (2, 3), (4, 5), (0, 6), (6, 1)],
+        );
+        g.sent.insert((0, 6), Vec3::default());
+        let door = Bounds::new(Vec3::new(40.0, -50.0, 0.0), Vec3::new(60.0, 50.0, 16.0));
+        let mut into = g.moves_into(door.moved(Vec3::new(0.0, 0.0, 0.0)));
+        into.sort_unstable();
+        assert_eq!(
+            into,
+            [(0, 1), (6, 1)],
+            "through it and out of it, not by it or onto it"
+        );
+        g.shut = vec![ShutWays {
+            model: 7,
+            rest: Vec3::new(0.0, 0.0, 0.0),
+            moves: into,
+        }];
+        let goes = |origin: Option<f32>| {
+            let away = g.away(|model| {
+                (model == 7).then_some(()).and(origin).map(|x| Mover {
+                    origin: Vec3::new(0.0, 0.0, x),
+                    nextthink: 0.0,
+                })
+            });
+            g.route_avoiding(Place(0), Place(1), &away, Wading::Through)
+                .is_some()
+        };
+        assert!(!goes(Some(0.0)), "shut");
+        assert!(!goes(Some(1.0)), "within a unit of its origin");
+        assert!(goes(Some(-2.0)), "opening");
+        assert!(goes(None), "gone");
     }
 
     // spec AGPLAY-4.21: the moves through a box stuck at are those whose line meets it the way
