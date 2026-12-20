@@ -208,6 +208,8 @@ const LAVA: i32 = -5;
 const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 /// How far apart a walk's paces are, and how finely heights are tried.
 const PACE: f32 = 16.0;
+/// The four level paces a player takes from a place, along the axes.
+const FLAT: [[f32; 2]; 4] = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
 const FINE: f32 = 2.0;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
@@ -1407,6 +1409,8 @@ impl<'a> Ground<'a> {
         let mut locked: Vec<(Held, Vec<Event>)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
+        // The groups a door of which a key or piece opens: touching that door with it opens them.
+        let mut keyed: BTreeSet<usize> = BTreeSet::new();
         // The doors a player opens by coming to them, by their places in the lump.
         let mut touched: BTreeSet<usize> = BTreeSet::new();
         // The groups a player opens by a key or a shot, as often as it likes.
@@ -1420,6 +1424,9 @@ impl<'a> Ground<'a> {
                 continue;
             }
             closed.insert(group);
+            if needs.is_some() {
+                keyed.insert(group);
+            }
             if needs.is_some() || health {
                 shut_again.insert(group);
             }
@@ -1500,11 +1507,12 @@ impl<'a> Ground<'a> {
                 } else {
                     Starts::Open
                 };
-                // `door_touch` opens only a key door, and `LinkDoors` spawns no trigger field for
-                // a door with a `targetname` or `health` ("shootable, fired, or key doors just
-                // needed the owner/enemy links, / they don't spawn a field"). A door that turns on
-                // its hinges keeps its origin, so where it stands does not show it shut.
-                if closed.contains(&group) && rules.needs(r).is_empty() && offset.is_some() {
+                // `door_touch` opens only a key door, with the whole group linked to it, and
+                // `LinkDoors` spawns no trigger field for a door with a `targetname` or `health`
+                // ("shootable, fired, or key doors just needed the owner/enemy links, / they don't
+                // spawn a field"). A door that turns on its hinges keeps its origin, so where it
+                // stands does not show it shut.
+                if closed.contains(&group) && !keyed.contains(&group) && offset.is_some() {
                     ground.shut.push(ShutDoor {
                         model,
                         rest: r.origin(),
@@ -2769,6 +2777,64 @@ impl<'a> Ground<'a> {
         bears(&0) || self.walls.iter().any(bears)
     }
 
+    /// Where the trains a player at `at` holding `held` stands on carry it, round their corners
+    /// (`train_next`), and the steps it takes across their tops.
+    fn train_rides(&self, held: Held, at: Vec3) -> Vec<Landing> {
+        let across = |[dx, dy]: [f32; 2]| Vec3::new(at.x() + dx, at.y() + dy, at.z());
+        let mut rides = Vec::new();
+        for train in &self.trains {
+            let Some(on) = train.boarded(at, held).next() else {
+                continue;
+            };
+            let Some(&stopped) = train.stops.get(on) else {
+                continue;
+            };
+            let top = train.volume.bounds.maxs().z() + stopped.z() + FEET;
+            // A player on the train where it has stopped may step anywhere across its top
+            // (BOT-2.7). The search's collision has the train only at its first stop, where
+            // the map draws it. So an ordinary step at any other stop finds nothing under
+            // the player and falls.
+            for step in FLAT {
+                let to = across(step).with_z(top);
+                if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
+                    rides.push(Landing::still(to));
+                }
+            }
+            // It carries the player to its other stops only from where it alone holds the
+            // player up at this one (BOT-2.7). A player on the floor beside it is not
+            // carried, and a route makes no move from the floor while the train is away.
+            let carried = self
+                .bearers(held, at)
+                .is_some_and(|bearers| bearers.iter().any(|bearer| bearer.model == train.model));
+            if !carried {
+                continue;
+            }
+            // It goes round its corners in their order from the one it is at, so a ride to a
+            // stop passes every corner before it.
+            let made = train.stops_made(held);
+            let mut was = at;
+            let mut crossed = Held::default();
+            for stop in made
+                .iter()
+                .cycle()
+                .skip(on.saturating_add(1))
+                .take(made.len())
+            {
+                let riding = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
+                crossed = crossed.with(self.ridden(was, riding).crossed);
+                was = riding;
+                let to = self.on_lattice(held, riding);
+                if !self.blocked(held, to) {
+                    rides.push(Landing {
+                        crossed,
+                        ..Landing::still(to)
+                    });
+                }
+            }
+        }
+        rides
+    }
+
     /// The places a player at `at` holding `held` moves to in one move.
     fn moves(&self, held: Held, at: Vec3) -> Vec<Landing> {
         // A teleporter sends a player whose box touches it at once (`teleport_touch`).
@@ -2787,7 +2853,6 @@ impl<'a> Ground<'a> {
             .iter()
             .fold(held, |held, plat| plat.while_at(self, held, at));
         let mut next = Vec::new();
-        let flat = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
         // The point a level pace `[dx, dy]` from the player comes to.
         let across = |[dx, dy]: [f32; 2]| Vec3::new(at.x() + dx, at.y() + dy, at.z());
         if self.swimming(at) {
@@ -2799,7 +2864,7 @@ impl<'a> Ground<'a> {
                 reason = "the game holds heights in single precision"
             )]
             let reach = self.surface(at) + crate::CLIMB_OUT as f32 + FEET - at.z();
-            for step in flat {
+            for step in FLAT {
                 let climb = if self.jumps_out(held, at, step) {
                     reach.max(CLIMB)
                 } else {
@@ -2830,7 +2895,7 @@ impl<'a> Ground<'a> {
             // stays up while the player stands on it (`plat_center_touch`: "delay going down"),
             // so there is no way down but off its edge; its shaft is reached from beside it,
             // once it has gone down without the player (`plat_hit_top`).
-            for step in flat {
+            for step in FLAT {
                 let to = across(step);
                 if lift.holds(to) {
                     // Its top may reach under a wall beside its shaft, or stand a little lower
@@ -2862,7 +2927,7 @@ impl<'a> Ground<'a> {
             );
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
-            for step in flat {
+            for step in FLAT {
                 let walked = self.paced(held, at, step, CLIMB);
                 // At an edge, or a wall, a running jump may clear a gap: anywhere a pace does
                 // not land beside the player at about its height, as one into a teleporter.
@@ -2904,44 +2969,7 @@ impl<'a> Ground<'a> {
                 .filter_map(|landing| self.stands(held, landing))
                 .filter(|landing| !self.pushed_back(at, landing.gone_to()))
                 .collect();
-            // On a train, it carries the player round its corners (`train_next`).
-            for train in &self.trains {
-                let Some(on) = train.boarded(at, held).next() else {
-                    continue;
-                };
-                let Some(&stopped) = train.stops.get(on) else {
-                    continue;
-                };
-                let top = train.volume.bounds.maxs().z() + stopped.z() + FEET;
-                // A player on the train where it has stopped may step anywhere across its top
-                // (BOT-2.7). The search's collision has the train only at its first stop, where
-                // the map draws it. So an ordinary step at any other stop finds nothing under
-                // the player and falls.
-                for step in flat {
-                    let to = across(step).with_z(top);
-                    if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
-                        next.push(Landing::still(to));
-                    }
-                }
-                // It carries the player to its other stops only from where it alone holds the
-                // player up at this one (BOT-2.7). A player on the floor beside it is not
-                // carried, and a route makes no move from the floor while the train is away.
-                let carried = self.bearers(held, at).is_some_and(|bearers| {
-                    bearers.iter().any(|bearer| bearer.model == train.model)
-                });
-                if !carried {
-                    continue;
-                }
-                for stop in train.stops_made(held) {
-                    let to = self.on_lattice(
-                        held,
-                        (at + *stop - stopped).with_z(top + stop.z() - stopped.z()),
-                    );
-                    if !self.blocked(held, to) {
-                        next.push(self.ridden(at, to));
-                    }
-                }
-            }
+            next.extend(self.train_rides(held, at));
         }
         // On a `func_new_plat`, or under one that comes down, in the water or out of it.
         for plat in &self.new_plats {

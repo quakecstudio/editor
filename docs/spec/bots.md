@@ -339,12 +339,13 @@ opens them.
     not be the room the jump needs.
 - **BOT-2.20** A ride sets off the triggers the player's box passes on the way, as a fall does. A
   ride is a move made on a lift, a plat, a door that carries the player up, or a train. The way is
-  taken as the box round the player's box at both ends of the ride. So a trigger in a lift's shaft
+  taken as the box round the player's box at both ends of the ride. A train goes round its
+  corners in their order, so a ride on it passes the way to each corner before the stop it ends at. So a trigger in a lift's shaft
   opens the door it fires for the moves from the lift's top, as e1m1's secret door by the green
   armour opens (L-251).
 - **BOT-2.21** A walk keeps out of a door that no touch opens while the door stands shut. Such a
   door is one of these:
-  - a `func_door` that needs no key, in a group that gets no trigger field because one of its
+  - a `func_door` in a group that no key opens and that gets no trigger field, because one of its
     doors has a `targetname` or `health` (`LinkDoors`, `doors.qc`: "shootable, fired, or key doors
     just needed the owner/enemy links, / they don't spawn a field");
   - a `func_door_secret`, whose touch opens nothing;
@@ -357,10 +358,12 @@ opens them.
   open. A walk does not go to set off what opens the door: once the player has opened it, the walk
   goes through (L-252).
 - **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap over a place that hurts. Such a leap has a
-  place that hurts below both of its ends and within a pace across of the line between them. A
-  player that falls short of the leap lands in it, so a dry walk does not leap a gap over slime or
-  lava. The graph keeps one move for each pair of places, so the move is judged as the graph first
-  found it. It is judged once the whole graph is made, so every place that hurts is known.
+  place that hurts below both of its ends, between them along the line from one to the other, and
+  less than a pace across from that line. A place that hurts beside either end, as along the rim
+  of a pool, is not under the leap. A player that falls short of the leap lands in it, so a dry
+  walk does not leap a gap over slime or lava. The graph keeps one move for each pair of places, so
+  the move is judged as the graph first found it. It is judged once the whole graph is made, so
+  every place that hurts is known.
 
 ## BOT-3 What a bot sees
 

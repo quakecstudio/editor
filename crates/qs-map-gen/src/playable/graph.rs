@@ -319,23 +319,26 @@ impl Graph {
     }
 
     /// Whether a place that hurts lies under the leap from the place at `a` to the one at `b`
-    /// (BOT-2.22): below both, and within a pace across of the line between them.
+    /// (BOT-2.22): below both, between them along the line from one to the other, and less than
+    /// a pace across from it. A place that hurts beside either end, as at the rim of a pool, is
+    /// not under the leap.
     fn hurts_under(&self, a: Vec3, b: Vec3) -> bool {
         let below = a.z().min(b.z());
         let line = (b - a).with_z(0.0);
-        let length = line.dot(line);
+        let length = line.length();
+        if length <= 0.0 {
+            return false;
+        }
+        let along = line * length.recip();
         let span = Bounds::between(a, b).grown(Vec3::new(PACE, PACE, 0.0));
         let ([x0, y0], [x1, y1]) = (bucket(span.mins()), bucket(span.maxs()));
         let under = |n: u32| {
             let Some(&p) = self.places.get(usize::try_from(n).unwrap_or(usize::MAX)) else {
                 return false;
             };
-            let share = if length > 0.0 {
-                ((p - a).with_z(0.0).dot(line) / length).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            p.z() < below && (p - (a + line * share)).with_z(0.0).length() <= PACE
+            let off = (p - a).with_z(0.0);
+            let ahead = off.dot(along);
+            p.z() < below && ahead > 0.0 && ahead < length && (off - along * ahead).length() < PACE
         };
         (x0..=x1).any(|x| {
             (y0..=y1).any(|y| {
@@ -1136,9 +1139,9 @@ mod tests {
         );
     }
 
-    // spec BOT-2.22: a place that hurts under a leap, below both its ends and within a pace of its
-    // line, is one a dry route does not leap over; one a pace and more to the side, or above, is not;
-    // a route through still makes the leap
+    // spec BOT-2.22: a place that hurts under a leap, below both its ends, between them and less than
+    // a pace across from its line, is one a dry route does not leap over; one a pace to the side,
+    // above, past either end or beside an end along a rim is not; a route through still makes the leap
     #[test]
     fn a_dry_route_makes_no_leap_over_what_hurts() {
         let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(128.0, 0.0, 0.0));
@@ -1148,9 +1151,24 @@ mod tests {
             g.hurts_under(a, b)
         };
         assert!(hurt_at(Vec3::new(64.0, 8.0, -40.0)), "under the line");
-        assert!(!hurt_at(Vec3::new(64.0, 24.0, -40.0)), "beside it");
+        assert!(
+            hurt_at(Vec3::new(16.0, 0.0, -40.0)),
+            "a pace in from its start"
+        );
+        assert!(!hurt_at(Vec3::new(64.0, 16.0, -40.0)), "a pace beside it");
         assert!(!hurt_at(Vec3::new(64.0, 0.0, 8.0)), "above it");
-        assert!(!hurt_at(Vec3::new(160.0, 0.0, -40.0)), "past its end");
+        assert!(
+            !hurt_at(Vec3::new(144.0, 0.0, -40.0)),
+            "a pace past its end"
+        );
+        assert!(
+            !hurt_at(Vec3::new(-16.0, 0.0, -40.0)),
+            "a pace behind its start"
+        );
+        assert!(
+            !hurt_at(Vec3::new(0.0, 16.0, -40.0)),
+            "beside its start, along a rim"
+        );
         let mut g = graph(&[a, b], &[(0, 1)]);
         g.over_hurt.insert((0, 1));
         assert!(

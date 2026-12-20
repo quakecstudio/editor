@@ -231,6 +231,36 @@ fn the_doors_no_touch_opens_are_kept_as_shut() {
     assert_eq!(shut("func_door_secret", &[]), rest);
 }
 
+// spec BOT-2.21: doors linked to a key door are opened by touching it with the key, so neither half
+// of a key double door is kept as shut, though only one half names the key
+#[test]
+fn a_key_double_door_is_not_kept_as_shut() {
+    let (wall, _) = walled(&[]);
+    let half = |y: [f64; 2], pairs: &[(&str, &str)]| {
+        let mut door = entity(
+            "func_door",
+            pairs,
+            vec![cuboid([0.0, y[0], 0.0], [16.0, y[1], 128.0])],
+        );
+        door.set(b"angle", b"-1").unwrap();
+        door
+    };
+    let map = Room {
+        world: wall,
+        entities: vec![
+            half([-32.0, 0.0], &[("spawnflags", "8")]),
+            half([0.0, 32.0], &[]),
+        ],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    assert_eq!(ground.doors.len(), 2);
+    assert_eq!(ground.shut.len(), 0);
+}
+
 // spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
 // START_OFF never does, and one nothing names always does (hip_part.qc, blocker_use)
 #[test]
@@ -1924,6 +1954,59 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
             "{case}: in, elsewhere, gone"
         );
     }
+}
+
+// spec BOT-2.20: a ride on a train passes each corner on the way to the stop it ends at, in their
+// order, so it sets off a trigger at a corner between, though the trigger is outside the box round
+// the ride's two ends
+#[test]
+fn a_train_ride_sets_off_what_its_corners_pass() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let entities = vec![
+        entity(
+            "func_train",
+            &[("target", "west")],
+            vec![cuboid([-100.0, -64.0, 48.0], [100.0, 64.0, 64.0])],
+        ),
+        corner("west", "east", "-140 -64 -16"),
+        corner("east", "back", "200 -64 -16"),
+        corner("back", "west", "-60 -64 -16"),
+        entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([260.0, -32.0, 8.0], [340.0, 32.0, 56.0])],
+        ),
+        entity(
+            "func_door",
+            &[("targetname", "gate"), ("angle", "-1")],
+            vec![cuboid([-300.0, 96.0, 0.0], [-280.0, 128.0, 64.0])],
+        ),
+    ];
+    let map = Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-160.0, WIDE, 0.0]),
+            cuboid([-160.0, -WIDE, -HIGH], [LONG, WIDE, -200.0]),
+        ],
+        entities,
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let rides = ground.moves(Held::default(), Vec3::new(0.0, 0.0, 24.0));
+    let ride_to = |x: f32| {
+        rides
+            .iter()
+            .find(|landing| (landing.at.x() - x).abs() <= super::PACE && landing.at.z() > 0.0)
+            .unwrap()
+            .crossed
+    };
+    assert_ne!(ride_to(340.0), Held::default(), "to the corner it is at");
+    assert_ne!(ride_to(80.0), Held::default(), "past it to the next");
 }
 
 /// Whether the exit is reached past a pit too wide to leap whose bridge, a toggling door that
