@@ -16,7 +16,7 @@ use qs_bsp::BspFormat;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::spawn::{Deathmatch, Hexen2Play, Inhibit};
 use qs_sim::{Body, BotSkill, GameBody, Hexen2Body};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 use super::{bot, item, view};
 use crate::{Bots, Mind, Reach, Weapons};
@@ -390,8 +390,7 @@ fn a_hexen2_graph_keeps_what_the_game_keeps() {
 fn a_hexen2_bot_walks_its_route_from_its_feet() {
     // `setsize (self, '-16 -16 0', '16 16 56')`, and SV_LinkEdict's margin of 1.
     let me = Body {
-        absmin: Vec3::new(-17.0, -17.0, -1.0),
-        absmax: Vec3::new(17.0, 17.0, 57.0),
+        abs: Bounds::new(Vec3::new(-17.0, -17.0, -1.0), Vec3::new(17.0, 17.0, 57.0)),
         ..player(PlayerClass::PALADIN, 0.0, 0.0)
     };
     let me = Body {

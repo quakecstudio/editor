@@ -139,7 +139,7 @@ impl Goal {
         Self::Edict {
             number: body.number,
             at: standing_on(body),
-            abs: Bounds::new(body.absmin, body.absmax),
+            abs: Bounds::new(body.abs.mins(), body.abs.maxs()),
         }
     }
 
@@ -183,7 +183,7 @@ impl Goal {
     fn touched_by(self, me: &Body) -> bool {
         match self {
             Self::Point(_) => false,
-            Self::Edict { abs, .. } => Bounds::new(me.absmin, me.absmax).touches(abs),
+            Self::Edict { abs, .. } => Bounds::new(me.abs.mins(), me.abs.maxs()).touches(abs),
         }
     }
 }
@@ -222,7 +222,7 @@ struct Press {
 /// when `me` is over or under the box.
 fn nearest_across(me: &Body, body: &Body) -> Option<(Vec3, f32)> {
     let [x, y, z] = me.origin.get();
-    let ([low_x, low_y, _], [high_x, high_y, _]) = (body.absmin.get(), body.absmax.get());
+    let ([low_x, low_y, _], [high_x, high_y, _]) = (body.abs.mins().get(), body.abs.maxs().get());
     let at = Vec3::new(
         x.clamp(low_x + GROWN, (high_x - GROWN).max(low_x + GROWN)),
         y.clamp(low_y + GROWN, (high_y - GROWN).max(low_y + GROWN)),
@@ -289,7 +289,7 @@ impl Walking {
         let Some(press) = self.press else {
             self.press = Some(Press {
                 since: time,
-                absmin: body.absmin,
+                absmin: body.abs.mins(),
             });
             return true;
         };
@@ -299,7 +299,7 @@ impl Walking {
             .map(|axis| me.velocity[axis] * (at[axis] - me.origin[axis]) / away)
             .sum();
         let stopped = ran >= PRESS_LEAST && toward < PRESS_STOPPED;
-        let moved = box_distance(body.absmin, Bounds::at(press.absmin)) > 0.0;
+        let moved = box_distance(body.abs.mins(), Bounds::at(press.absmin)) > 0.0;
         ran < PRESS_MOST && !stopped && !moved
     }
 
@@ -344,7 +344,7 @@ fn floor_ahead(me: &Body, at: Vec3, away: f32) -> [Vec3; 2] {
     let (x, y) = (x + (at.x() - x) * part, y + (at.y() - y) * part);
     [
         Vec3::new(x, y, z),
-        Vec3::new(x, y, me.absmin.z() - STEP_HEIGHT),
+        Vec3::new(x, y, me.abs.mins().z() - STEP_HEIGHT),
     ]
 }
 
@@ -352,8 +352,9 @@ fn floor_ahead(me: &Body, at: Vec3, away: f32) -> [Vec3; 2] {
 /// a bot stands at on its feet (BOT-10.7), so a brush entity, whose origin is not where it is,
 /// is walked to where it is.
 fn standing_on(body: &Body) -> Vec3 {
-    body.absmin
-        .midpoint(body.absmax)
+    body.abs
+        .mins()
+        .midpoint(body.abs.maxs())
         .with_z(standing(body)[Axis::Z])
 }
 
@@ -383,8 +384,8 @@ impl Stuck {
             bodies.iter().any(|body| {
                 body.number == on.number
                     && body.stops_walkers()
-                    && box_distance(body.absmin, Bounds::at(on.abs.mins())) <= STUCK_REACH
-                    && box_distance(body.absmax, Bounds::at(on.abs.maxs())) <= STUCK_REACH
+                    && box_distance(body.abs.mins(), Bounds::at(on.abs.mins())) <= STUCK_REACH
+                    && box_distance(body.abs.maxs(), Bounds::at(on.abs.maxs())) <= STUCK_REACH
             })
         })
     }
@@ -397,7 +398,7 @@ impl Stuck {
 /// that cannot be made.
 fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
     let heading = to - from;
-    let middle = |body: &Body| body.absmin.midpoint(body.absmax);
+    let middle = |body: &Body| body.abs.mins().midpoint(body.abs.maxs());
     let here = middle(me);
     let ahead = |body: &Body| (middle(body) - here).dot(heading);
     let blocker = bodies
@@ -409,13 +410,13 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
     let on = blocker.map(|body| Blocker {
         number: body.number,
-        abs: Bounds::new(body.absmin, body.absmax),
+        abs: Bounds::new(body.abs.mins(), body.abs.maxs()),
     });
     let places = match blocker {
         // A player's origin is in the edict's box widened by the player's own box about it.
         Some(body) => Bounds::new(
-            body.absmin - (me.absmax - me.origin),
-            body.absmax - (me.absmin - me.origin),
+            body.abs.mins() - (me.abs.maxs() - me.origin),
+            body.abs.maxs() - (me.abs.mins() - me.origin),
         ),
         None => {
             let at = standing(me);
@@ -727,7 +728,7 @@ impl Game {
         if !self.in_air(progs, me.number) {
             return at;
         }
-        let bottom = me.absmin.z();
+        let bottom = me.abs.mins().z();
         let below = me.origin.with_z(me.origin.z() - LANDING_DEPTH);
         match self
             .world
@@ -856,7 +857,7 @@ impl Game {
                         .iter()
                         .find(|body| body.number == *foe)
                         .is_some_and(|body| {
-                            box_distance(me.origin, Bounds::new(body.absmin, body.absmax))
+                            box_distance(me.origin, Bounds::new(body.abs.mins(), body.abs.maxs()))
                                 <= KNOWN_FOE_NEAR
                         })
                 };
@@ -1021,7 +1022,7 @@ impl Game {
 mod tests {
     use qs_bots::Walk;
     use qs_sim::{Body, GameBody, Motion, Team};
-    use qs_units::{Axis, Vec3};
+    use qs_units::{Axis, Bounds, Vec3};
 
     use super::{Goal, Walking};
 
@@ -1033,8 +1034,7 @@ mod tests {
             origin: Vec3::ZERO,
             velocity: Vec3::ZERO,
             nextthink: 0.0,
-            absmin: Vec3::new(7.0, -33.0, -1.0),
-            absmax: Vec3::new(25.0, 33.0, 65.0),
+            abs: Bounds::new(Vec3::new(7.0, -33.0, -1.0), Vec3::new(25.0, 33.0, 65.0)),
             view_ofs: Vec3::ZERO,
             v_angle: [0.0; 3],
             health: 0.0,
@@ -1071,7 +1071,10 @@ mod tests {
         let mut walking = Walking::new(me.origin, &[], goal, Walk::new(Vec::new()));
         assert!(walking.presses(1.0, &me, std::slice::from_ref(&button)));
         let mut later = button;
-        later.absmin[Axis::X] += moved;
+        later.abs = Bounds::new(
+            later.abs.mins() + Vec3::along(Axis::X, moved),
+            later.abs.maxs(),
+        );
         walking.presses(1.0 + ran, &me, &[later])
     }
 

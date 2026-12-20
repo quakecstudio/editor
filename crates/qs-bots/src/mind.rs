@@ -282,7 +282,7 @@ pub(crate) fn apart(a: Vec3, b: Vec3) -> (f32, f32) {
 
 /// The middle of `body`'s box.
 pub(crate) fn middle(body: &Body) -> Vec3 {
-    body.absmin.midpoint(body.absmax)
+    body.abs.mins().midpoint(body.abs.maxs())
 }
 
 /// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
@@ -290,7 +290,7 @@ pub(crate) fn middle(body: &Body) -> Vec3 {
 #[must_use]
 pub fn standing(body: &Body) -> Vec3 {
     body.origin
-        .with_z(body.absmin.z() + Body::LINK_MARGIN + PLAYER_FEET)
+        .with_z(body.abs.mins().z() + Body::LINK_MARGIN + PLAYER_FEET)
 }
 
 /// `body`'s eye.

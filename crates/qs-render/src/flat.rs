@@ -101,7 +101,7 @@ impl MapMesh {
                 let light = [(f32_of(column) + TEXEL_CENTRE) / span, TEXEL_CENTRE];
                 let base = u32_of(mesh.vertices.len());
                 for &(point, texture) in &face.corners {
-                    bounds = Some(bounds.map_or(Bounds::at(point), |b| b.with(point)));
+                    bounds = Some(bounds.map_or_else(|| Bounds::at(point), |b| b.with(point)));
                     mesh.vertices.push(Vertex {
                         position: point.get(),
                         texture,
