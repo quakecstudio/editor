@@ -385,8 +385,8 @@ opens them.
   does not pass into it. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
-    where it stands in the way. Where it is drawn is its brush model moved by the origin its
-    entity spawns at, its `origin` key or 0. A door that starts open (`DOOR_START_OPEN`) is fired into that
+    where it stands in the way. The check takes a door, as every brush entity, where its brush
+    model's coordinates put it: it does not follow an `origin` key. A door that starts open (`DOOR_START_OPEN`) is fired into that
     place too. A door that moves back, or stands, keeps out the moves into where it is now. So
     does a `func_door_secret` between its moves, as what it does next does not show.
 

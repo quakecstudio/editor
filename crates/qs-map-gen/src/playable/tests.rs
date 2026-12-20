@@ -2457,8 +2457,8 @@ fn a_crossing_passes_only_its_own_triggers() {
 }
 
 // spec BOT-2.21: a door clears the way while it moves away from where it is drawn, from there or
-// from on its way, measured from the origin it spawns at; not while it moves back there, nor while
-// it stands, with a move due or not
+// from on its way, measured from its origin there; not while it moves back there, nor while it
+// stands, with a move due or not
 #[test]
 fn a_door_clears_the_way_only_moving_away_from_where_it_is_drawn() {
     let up = Vec3::new(0.0, 0.0, 100.0);
@@ -2483,48 +2483,6 @@ fn a_door_clears_the_way_only_moving_away_from_where_it_is_drawn() {
     let west = Vec3::new(-100.0, 0.0, 0.0);
     assert!(clears([480.0, 0.0, 0.0], west, rest), "from its own origin");
     assert!(!clears([480.0, 0.0, 0.0], -west, rest), "back to it");
-}
-
-// spec BOT-2.21: a door stands where its origin puts its brush model: one built away from the
-// doorway and moved into it by its origin key is kept out of there while it stands closed, and one
-// left away from it is not
-#[test]
-fn a_door_stands_where_its_origin_puts_it() {
-    let (world, _) = walled(&[]);
-    let away = cuboid([0.0, 968.0, 0.0], [16.0, 1032.0, 128.0]);
-    let moved = |origin: &str| {
-        let pairs = [("targetname", "gate"), ("angle", "-1"), ("origin", origin)];
-        let trigger = entity(
-            "trigger_multiple",
-            &[("target", "gate")],
-            vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])],
-        );
-        let map = Room {
-            world: world.clone(),
-            entities: vec![entity("func_door", &pairs, vec![away.clone()]), trigger],
-            ..Room::default()
-        }
-        .map();
-        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
-        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
-        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-        let start = ground.spawns()[0];
-        let graph = ground.graph(&[start]).unwrap();
-        let from = graph.nearest(start).unwrap();
-        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let origin: Vec<f32> = origin.split(' ').map(|c| c.parse().unwrap()).collect();
-        let now = Mover {
-            origin: Vec3::new(origin[0], origin[1], origin[2]),
-            ..STILL
-        };
-        let shut = graph.shut(|_| Some(now), |_| false);
-        let avoid = Avoid::default().and_shut(shut);
-        graph
-            .route_avoiding(from, to, &avoid, Wading::Through)
-            .is_some()
-    };
-    assert!(!moved("0 -1000 0"), "in the doorway");
-    assert!(moved("0 0 0"), "away from it");
 }
 
 // spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,

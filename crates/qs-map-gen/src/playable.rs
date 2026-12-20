@@ -498,9 +498,8 @@ struct Firing {
 #[derive(Clone, Copy, Debug)]
 struct Door {
     model: usize,
-    /// Its origin before it opens, how far it is from where its brush model's coordinates put it:
-    /// where its entity spawns, its `origin` key or 0, or for a train its first corner
-    /// (`func_train_find`).
+    /// How far it is from where it is drawn before it opens: a train spawns at its first
+    /// corner (`func_train_find`).
     from: Vec3,
     /// What opens it; `None` for one taken as open from the start.
     opener: Option<Held>,
@@ -1608,7 +1607,7 @@ impl<'a> Ground<'a> {
                 };
                 ground.doors.push(Door {
                     model,
-                    from: r.origin(),
+                    from: NOT_MOVED,
                     opener,
                     open,
                     stays,
@@ -1653,7 +1652,7 @@ impl<'a> Ground<'a> {
             }
             ground.doors.push(Door {
                 model,
-                from: r.origin(),
+                from: NOT_MOVED,
                 opener: Some(Held::door(bit)),
                 open: Open::Gone,
                 stays: Stays::Open,
@@ -1737,7 +1736,7 @@ impl<'a> Ground<'a> {
             }
             ground.doors.push(Door {
                 model,
-                from: r.origin(),
+                from: NOT_MOVED,
                 opener: Some(bit),
                 open: Open::Gone,
                 stays: Stays::Open,
@@ -1803,7 +1802,7 @@ impl<'a> Ground<'a> {
                         plat_bits.insert(model, bit);
                         ground.doors.push(Door {
                             model,
-                            from: r.origin(),
+                            from: NOT_MOVED,
                             opener: Some(bit),
                             open: Open::Gone,
                             stays: Stays::Open,
@@ -1832,7 +1831,7 @@ impl<'a> Ground<'a> {
                         (None, Starts::Shut) => ground.walls.push(model),
                         (Some(opener), starts) => ground.doors.push(Door {
                             model,
-                            from: r.origin(),
+                            from: NOT_MOVED,
                             opener: Some(opener),
                             open: Open::Gone,
                             stays: Stays::Returns,
@@ -1873,7 +1872,7 @@ impl<'a> Ground<'a> {
                     fired_bits.insert(r.place, bit);
                     ground.doors.push(Door {
                         model,
-                        from: r.origin(),
+                        from: NOT_MOVED,
                         opener: Some(bit),
                         open: Open::Gone,
                         stays: Stays::Open,

@@ -111,7 +111,8 @@ struct Gate {
     model: usize,
     /// Its brush model's bounds, at origin 0.
     drawn: Bounds,
-    /// Its origin where the map draws it.
+    /// Its origin where the map draws it: how far it is from where its brush model's coordinates
+    /// put it.
     rest: Vec3,
     /// The moves that pass where it may stand.
     moves: Vec<(u32, u32)>,
