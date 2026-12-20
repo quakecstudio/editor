@@ -358,7 +358,10 @@ opens them.
     a field", `doors.qc`, `qcc/v101qc`). `door_touch` opens only a key door ("`if (!self.items)
     return;`").
   - A `func_door_secret`. Its `secret_touch` only prints its message.
-  - A `func_togglewall`, a wall a `killtarget` removes, and a target a shot fires.
+  - A `func_togglewall`, a wall a `killtarget` removes, and a target a shot fires. A trigger with
+    `health` is such a target. `trigger_multiple` makes it `SOLID_BBOX` after `InitTrigger` set
+    its `modelindex` to 0, so the game's entity for it is found by its box, linked within 4 units
+    of its brush model's bounds.
 
   A route makes no move into the box of such a door, with one exception. A route that has passed a
   trigger that opens the door passes it, when both of these hold:
@@ -369,12 +372,22 @@ opens them.
     (self.nextthink > time) return;`", `triggers.qc`). That is the wait of a `trigger_multiple`,
     or the removal of a trigger that fires once.
 
+  A place passes a trigger in two cases, in the graph and in a route alike:
+  - The player's box there touches the trigger.
+  - The player walks straight across to it from there, a pace at most, and its box meets no solid
+    of the world or a wall where it touches the trigger. Places stand a pace apart, so a trigger
+    over a door or flush with it is touched only by a walker that comes up against the door.
+
   A ride counts only for the triggers that the player's box passes on its way. So a trigger just
   before a door opens it as the walker comes to it. These are not counted on:
   - A trigger farther off. The door may close again first, and a walker finds it by exploring.
   - An item. Once taken it is gone, and the door it opened may have closed again.
   - A button beside the route. A walker may pass it without pressing it.
   - A target that a shot or a sight fires.
+
+  A route keeps a door it has opened only while it stays within 128 units of where the door may
+  stand. Farther off, the door may close again before the route comes back. So a search keeps at
+  each place only the doors near it, and at most 64 sets of them (`MOST_LABELS`).
 
   A Hexen II door that turns on its hinges (`v_angle`) keeps no move out. Its origin stays where it
   is drawn when it opens, so where it stands does not show whether it is open.
@@ -654,9 +667,10 @@ opens them.
 - **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
-- **BOT-4.19** A walker comes to the last place of its route only on the ground or in water. A walker
-  that runs over a lip toward it passes it in the air. It may then land far below it. So the walk is
-  done only where the walker lands within reach of that place (BOT-4.8).
+- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or
+  rising. A walker that runs over a lip toward it passes it in the air. It may then land far below
+  it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
+  walker rising there, as a `trigger_push` throws it up, is done there, as it does not land there.
 
 ## BOT-5 Aim
 

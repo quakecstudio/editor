@@ -397,6 +397,13 @@ impl Volume {
         })
     }
 
+    /// The box moved by `by`.
+    fn moved(self, by: Vec3) -> Self {
+        Self {
+            bounds: self.bounds.moved(by),
+        }
+    }
+
     /// Whether `at` is over the box or under it, its sides grown by `margin`.
     fn reaches_across(&self, at: Vec3, margin: f32) -> bool {
         let (min, max) = (self.bounds.mins(), self.bounds.maxs());
@@ -873,6 +880,8 @@ impl Train {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bearer {
     model: usize,
+    /// The origin the game has its entity at where it bears the player: where its `origin` key
+    /// puts it, moved by as far as it has gone.
     moved: Vec3,
     /// Whether it stays where it goes, or comes back there by itself, as a plat once fired does.
     stays: Stays,
@@ -881,7 +890,7 @@ struct Bearer {
 /// Where a running game has a brush model's entity (BOT-2.7).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mover {
-    /// Its `origin`: how far it is from where it is drawn.
+    /// Its `origin`: its `origin` key, moved by as far as it has gone from where it is drawn.
     pub origin: Vec3,
     /// Its `nextthink`, 0 when nothing it does is due: a plat that moves, or that waits to go
     /// back down, has one, and one not yet fired has none.
@@ -1493,14 +1502,16 @@ impl<'a> Ground<'a> {
             most_places: MOST_PLACES,
         };
         let rules = Rules::of(inhibit);
-        // The doors, linked, each group a bit, and the names that fire them.
+        // The doors, linked, each group a bit, and the names that fire them. `LinkDoors` links
+        // doors whose boxes touch as `EntitiesTouching` compares their `mins` and `maxs`, in their
+        // models' own coordinates, whatever their `origin` keys.
         let mut chains = Chains::default();
         let doors: Vec<(usize, Volume, u32)> = read
             .iter()
             .enumerate()
             .filter(|(_, r)| r.classname == "func_door")
             .filter_map(|(at, r)| {
-                let volume = ground.volume(r.model?)?;
+                let volume = Volume::of_model(bsp, r.model?)?;
                 Some((at, volume, r.number(b"spawnflags")))
             })
             .collect();
@@ -1522,6 +1533,9 @@ impl<'a> Ground<'a> {
         let mut keyed: BTreeSet<usize> = BTreeSet::new();
         for (&(at, volume, _), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
+            let volume = r
+                .model
+                .map_or(volume, |model| volume.moved(ground.placed(model)));
             let needs = Held::all(&rules.needs(r), &pieces);
             let targetname = r.text(b"targetname");
             let health = r.set(b"health");
@@ -1550,6 +1564,9 @@ impl<'a> Ground<'a> {
         }
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
+            let volume = r
+                .model
+                .map_or(volume, |model| volume.moved(ground.placed(model)));
             let offset = rules.opens_by(r, volume);
             let open = offset.map_or(Open::Turns, Open::By);
             // `if (!self.wait) self.wait = 3`, and `if (self.items) self.wait = -1`.
@@ -2222,9 +2239,7 @@ impl<'a> Ground<'a> {
     /// The box of brush model `model`, where the `origin` key of the entity that has it puts it
     /// (BOT-2.21).
     fn volume(&self, model: usize) -> Option<Volume> {
-        Volume::of_model(self.bsp, model).map(|volume| Volume {
-            bounds: volume.bounds.moved(self.placed(model)),
-        })
+        Volume::of_model(self.bsp, model).map(|volume| volume.moved(self.placed(model)))
     }
 
     /// How far the `origin` key of the entity that has brush model `model` moves it (BOT-2.21).
@@ -2589,6 +2604,11 @@ impl<'a> Ground<'a> {
                     stays: Stays::Returns,
                 });
             }
+        }
+        // The game has each entity's origin where its `origin` key starts it, and moves it from
+        // there.
+        for bearer in &mut bearers {
+            bearer.moved += self.placed(bearer.model);
         }
         Some(bearers)
     }
@@ -3181,10 +3201,44 @@ impl<'a> Ground<'a> {
             Where::Item { at: points, below } => {
                 points.iter().any(|&point| item_touched(at, point, below))
             }
-            Where::Inside(volume) => volume.touched(at, 0.0),
+            Where::Inside(volume) => self.walks_into(volume, at),
             Where::Beside(volume) => volume.touched(at, PACE),
             Where::Seen(point) => self.sees(at, point),
         }
+    }
+
+    /// Whether a player at `at` touches the trigger of `volume`, or walks straight up to it within
+    /// a [`PACE`] across, through no solid of the world or a wall (BOT-2.21). Places stand a pace
+    /// apart, so a trigger over a door or flush with it is touched by a walker that comes up
+    /// against the door from the place before it, as no place stands touching it.
+    fn walks_into(&self, volume: Volume, at: Vec3) -> bool {
+        if volume.touched(at, 0.0) {
+            return true;
+        }
+        let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
+        let up_to = |side: f32, low: f32, high: f32| {
+            if side + HALF < low {
+                low - (side + HALF)
+            } else if side - HALF > high {
+                high - (side - HALF)
+            } else {
+                0.0
+            }
+        };
+        let step = Vec3::new(
+            up_to(at.x(), min.x(), max.x()),
+            up_to(at.y(), min.y(), max.y()),
+            0.0,
+        );
+        let to = at + step;
+        step.x().abs() <= PACE
+            && step.y().abs() <= PACE
+            && volume.touched(to, 0.0)
+            && !self.solid_in(PLAYER_HULL, 0, to)
+            && !self
+                .walls
+                .iter()
+                .any(|&model| self.solid_in(PLAYER_HULL, model, to))
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from

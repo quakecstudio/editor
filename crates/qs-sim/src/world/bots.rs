@@ -202,16 +202,28 @@ impl Body {
     /// removal of a trigger that fires once.
     #[must_use]
     pub fn fires_at(&self, bounds: Bounds, time: f64) -> bool {
+        Solid::from_float(self.solid) == Solid::Trigger
+            && self.is_linked_at(bounds)
+            && f64::from(self.nextthink) <= time
+    }
+
+    /// Whether it is a box a player cannot pass linked at the bounds `bounds` of a brush model
+    /// (BOT-2.21): a trigger with `health`, which `trigger_multiple` makes `SOLID_BBOX` after
+    /// `InitTrigger` set its `modelindex` to 0, so only its box names it.
+    #[must_use]
+    pub fn walls_off(&self, bounds: Bounds) -> bool {
+        Solid::from_float(self.solid) == Solid::BBox && self.is_linked_at(bounds)
+    }
+
+    /// Whether the engine has linked it at `bounds`, within [`Self::TRIGGER_SLACK`] on each side.
+    fn is_linked_at(&self, bounds: Bounds) -> bool {
         let near = |a: Vec3, b: Vec3| {
             (a - b)
                 .get()
                 .iter()
                 .all(|side| side.abs() <= Self::TRIGGER_SLACK)
         };
-        Solid::from_float(self.solid) == Solid::Trigger
-            && near(self.abs.mins(), bounds.mins())
-            && near(self.abs.maxs(), bounds.maxs())
-            && f64::from(self.nextthink) <= time
+        near(self.abs.mins(), bounds.mins()) && near(self.abs.maxs(), bounds.maxs())
     }
 
     /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.

@@ -62,6 +62,12 @@ const FIRED_NEAR: f32 = 128.0;
 /// door.
 const MOVE_NEAR: f32 = 256.0;
 
+/// How many sets of opened doors a search keeps at one place at most (BOT-2.21). A route keeps
+/// only the doors near each place, and each set none of the others holds is kept; the most any of
+/// 160 levels of Quake, its mission packs and its later episodes needs is 30. Past this, a state
+/// that opens a new set there is dropped, so a search still ends on a level with more doors.
+const MOST_LABELS: usize = 64;
+
 /// How many doors that a player does not walk through a route opens on its way at most
 /// (BOT-2.21), a bit each; the moves into any more stay kept out.
 const MOST_SHUT: u32 = 64;
@@ -87,6 +93,9 @@ pub struct Avoid {
     fires_at: HashMap<u32, u64>,
     /// The moves on which a route opens some of those doors, with their bits.
     fires_on: HashMap<(u32, u32), u64>,
+    /// The places at which a route keeps those doors opened, with their bits: within
+    /// [`FIRED_NEAR`] of each.
+    kept: HashMap<u32, u64>,
 }
 
 /// A door that a player does not walk through which stands closed now (BOT-2.21): the moves into
@@ -96,6 +105,7 @@ struct ShutDoor {
     moves: HashSet<(Place, Place)>,
     fired_at: HashSet<u32>,
     fired_on: HashSet<(u32, u32)>,
+    kept: Vec<u32>,
 }
 
 /// The doors that a player does not walk through which stand closed now (BOT-2.21): what
@@ -118,6 +128,9 @@ struct Gate {
     moves: Vec<(u32, u32)>,
     /// The triggers near it that open it.
     triggers: Vec<GateTrigger>,
+    /// The places within [`FIRED_NEAR`] of where it may stand, at which a route that opened it keeps
+    /// it opened.
+    kept: Vec<u32>,
 }
 
 /// A trigger near a [`Gate`] that opens it (BOT-2.21).
@@ -317,9 +330,11 @@ impl Labels {
                 best: length,
                 came,
             };
+            let kept = labels.len();
             match labels.iter_mut().find(|label| label.opened == opened) {
                 Some(found) => *found = label,
-                None => labels.push(label),
+                None if kept < MOST_LABELS => labels.push(label),
+                None => return false,
             }
         }
         true
@@ -368,18 +383,25 @@ impl Avoid {
             for way in door.fired_on {
                 *self.fires_on.entry(way).or_default() |= bit;
             }
+            for at in door.kept {
+                *self.kept.entry(at).or_default() |= bit;
+            }
         }
         self
     }
 
     /// The doors that a route at place `at`, come from `from`, has opened on its way, with
-    /// `opened` those it had opened before (BOT-2.21).
+    /// `opened` those it had opened before (BOT-2.21): of those, the ones it is within
+    /// [`FIRED_NEAR`] of. Farther off, the door may close again before the route comes back, so
+    /// a search keeps only the doors near each place.
     fn opened(&self, from: Option<u32>, at: u32, opened: u64) -> u64 {
         if self.gated.is_empty() {
             return opened;
         }
         let on = from.and_then(|from| self.fires_on.get(&(from, at)));
-        opened | self.fires_at.get(&at).copied().unwrap_or(0) | on.copied().unwrap_or(0)
+        let fired =
+            opened | self.fires_at.get(&at).copied().unwrap_or(0) | on.copied().unwrap_or(0);
+        fired & self.kept.get(&at).copied().unwrap_or(0)
     }
 
     /// Whether a route makes the move from `from` to `to`.
@@ -666,17 +688,19 @@ impl Graph {
     /// The doors a player does not walk through, where `now` has each (BOT-2.21), each with the
     /// moves that take the player's box more than [`THROUGH_DEPTH`] into its box, and where the
     /// triggers that `stands` keeps open it. `now` gives where the entity of a door's brush model
-    /// is and how it moves, `None` when it is gone or not solid; one that clears the way keeps no
-    /// move out ([`Mover::clears`]). `stands` says whether a trigger linked at a box is there and set off when touched.
+    /// is and how it moves, by the model and the box it has where it rests, `None` when it is gone
+    /// or not solid; one that clears the way keeps no move out ([`Mover::clears`]). A shootable
+    /// trigger has `modelindex` 0 (`InitTrigger`), so only its box names it. `stands` says whether
+    /// a trigger linked at a box is there and set off when touched.
     #[must_use]
     pub fn shut(
         &self,
-        now: impl Fn(usize) -> Option<Mover>,
+        now: impl Fn(usize, Bounds) -> Option<Mover>,
         stands: impl Fn(Bounds) -> bool,
     ) -> Shut {
         let mut doors = Vec::new();
         for gate in &self.gates {
-            let Some(mover) = now(gate.model) else {
+            let Some(mover) = now(gate.model, gate.drawn.moved(gate.rest)) else {
                 continue;
             };
             if mover.clears(gate.rest) {
@@ -702,6 +726,7 @@ impl Graph {
             }
             let mut door = ShutDoor {
                 moves,
+                kept: gate.kept.clone(),
                 ..ShutDoor::default()
             };
             for trigger in gate.triggers.iter().filter(|t| stands(t.bounds)) {
@@ -1139,6 +1164,7 @@ impl Ground<'_> {
                         rest,
                         moves: Vec::new(),
                         triggers: Vec::new(),
+                        kept: Vec::new(),
                     });
                     gates.len().saturating_sub(1)
                 }
@@ -1160,10 +1186,15 @@ impl Ground<'_> {
                     gate.moves.push((from, to));
                 }
             }
+            let near = reach.grown(Vec3::splat(FIRED_NEAR));
+            gate.kept.extend(
+                graph
+                    .places_over(near)
+                    .filter(|&at| point(at).is_some_and(|p| near.holds(p))),
+            );
             let Some(opener) = door.opener else {
                 continue;
             };
-            let near = reach.grown(Vec3::splat(FIRED_NEAR));
             for (n, firing) in self.firings.iter().enumerate() {
                 let Where::Inside(volume) = firing.at else {
                     continue;
@@ -1187,9 +1218,13 @@ impl Ground<'_> {
                     continue;
                 };
                 let inside = graph
-                    .places_over(volume.bounds.grown(Vec3::new(HALF, HALF, 0.0)))
+                    .places_over(
+                        volume
+                            .bounds
+                            .grown(Vec3::new(HALF + PACE, HALF + PACE, 0.0)),
+                    )
                     .filter(|&at| {
-                        point(at).is_some_and(|p| near.holds(p) && volume.touched(p, 0.0))
+                        point(at).is_some_and(|p| near.holds(p) && self.walks_into(volume, p))
                     });
                 trigger.at.extend(inside);
                 for (&(from, to), passed) in crossed {
@@ -1205,6 +1240,8 @@ impl Ground<'_> {
         for gate in &mut gates {
             gate.moves.sort_unstable();
             gate.moves.dedup();
+            gate.kept.sort_unstable();
+            gate.kept.dedup();
         }
         gates
     }
@@ -1232,8 +1269,8 @@ mod tests {
 
     use super::super::Held;
     use super::{
-        Avoid, Bearer, Graph, Labels, Leaps, Made, Mover, Place, Shut, ShutDoor, Stays, Wading,
-        bucket, nearer,
+        Avoid, Bearer, Graph, Labels, Leaps, MOST_LABELS, Made, Mover, Place, Shut, ShutDoor,
+        Stays, Wading, bucket, nearer,
     };
     use qs_units::{Bounds, Vec3};
 
@@ -1669,6 +1706,54 @@ mod tests {
         assert_eq!(over, HashSet::from([(0, 1)]), "4 to 5 is walked when open");
     }
 
+    // spec BOT-2.21: a search keeps at most MOST_LABELS sets of opened doors at a place, and still
+    // improves one it keeps
+    #[test]
+    fn a_place_keeps_a_bounded_number_of_door_sets() {
+        let mut labels = Labels::new(1);
+        // Sets of two doors each, none holding another.
+        let sets: Vec<u64> = (0..64_u64)
+            .flat_map(|a| (a + 1..64).map(move |b| (1 << a) | (1 << b)))
+            .take(MOST_LABELS + 1)
+            .collect();
+        for &opened in &sets[..MOST_LABELS] {
+            assert!(labels.improve((0, opened), 10.0, None));
+        }
+        assert!(
+            !labels.improve((0, sets[MOST_LABELS]), 10.0, None),
+            "past the most"
+        );
+        assert!(labels.improve((0, sets[0]), 5.0, None), "one it keeps");
+        assert!((labels.best((0, sets[0])) - 5.0).abs() < f32::EPSILON);
+    }
+
+    // spec BOT-2.21: a route keeps a door opened only while it stays within FIRED_NEAR of it: one
+    // that goes farther off between the trigger and the door does not pass the door
+    #[test]
+    fn a_route_keeps_a_door_opened_only_near_it() {
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(0.0, 64.0, 0.0),
+            Vec3::new(64.0, 0.0, 0.0),
+            Vec3::new(128.0, 0.0, 0.0),
+            Vec3::new(0.0, 1024.0, 0.0),
+        ];
+        let g = graph(&points, &[(0, 1), (1, 4), (4, 2), (2, 3)]);
+        let routed = |kept: Vec<u32>| {
+            let door = ShutDoor {
+                moves: HashSet::from([(Place(2), Place(3))]),
+                fired_at: HashSet::from([1]),
+                fired_on: HashSet::new(),
+                kept,
+            };
+            let avoid = Avoid::default().and_shut(Shut { doors: vec![door] });
+            g.route_avoiding(Place(0), Place(3), &avoid, Wading::Through)
+                .is_some()
+        };
+        assert!(routed(vec![0, 1, 2, 3, 4]), "near it all the way");
+        assert!(!routed(vec![0, 1, 2, 3]), "farther off between");
+    }
+
     // spec BOT-2.21: a route goes to a trigger and back to pass a door only the trigger opens, and
     // a way that has opened more doors at no greater length passes over one that has opened fewer
     #[test]
@@ -1684,6 +1769,7 @@ mod tests {
             moves: HashSet::from([(Place(2), Place(3))]),
             fired_at: HashSet::from([1]),
             fired_on: HashSet::new(),
+            kept: vec![0, 1, 2, 3],
         };
         let avoid = Avoid::default().and_shut(Shut { doors: vec![door] });
         let route = g

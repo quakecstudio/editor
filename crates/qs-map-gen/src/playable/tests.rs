@@ -2347,7 +2347,7 @@ fn a_shut_door_a_step_high_is_walked_over() {
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| true);
+    let shut = graph.shut(|_, _| Some(STILL), |_| true);
     let avoid = Avoid::default().and_shut(shut);
     let route = graph.route_avoiding(from, to, &avoid, Wading::Through);
     let over = route
@@ -2382,7 +2382,7 @@ fn routed_past_gate(format: BspFormat, pairs: &[(&str, &str)], stands: bool) -> 
     let graph = ground.graph(&[start]).unwrap();
     let from = graph.nearest(start).unwrap();
     let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-    let shut = graph.shut(|_| Some(STILL), |_| stands);
+    let shut = graph.shut(|_, _| Some(STILL), |_| stands);
     let avoid = Avoid::default().and_shut(shut);
     graph
         .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2421,7 +2421,7 @@ fn a_door_entered_twice_counts_the_triggers_near_each() {
         let graph = ground.graph(&[start]).unwrap();
         let from = graph.nearest(start).unwrap();
         let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
-        let shut = graph.shut(|_| Some(STILL), |_| true);
+        let shut = graph.shut(|_, _| Some(STILL), |_| true);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2521,7 +2521,7 @@ fn a_door_stands_where_its_origin_puts_it() {
             origin: Vec3::from(origin),
             ..STILL
         };
-        let shut = graph.shut(|_| Some(now), |_| false);
+        let shut = graph.shut(|_, _| Some(now), |_| false);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)
@@ -2529,6 +2529,49 @@ fn a_door_stands_where_its_origin_puts_it() {
     };
     assert!(!moved([0.0, -1000.0, 0.0]), "in the doorway");
     assert!(moved([0.0, 0.0, 0.0]), "away from it");
+}
+
+// spec BOT-2.21: a move into a door counts the triggers it touches itself, so a door with its
+// trigger over it is walked through wherever the wall stands against the places
+#[test]
+fn a_trigger_over_its_door_opens_it() {
+    let through = |dx: f64| {
+        let wall = vec![
+            cuboid([dx, -WIDE, 0.0], [dx + 16.0, -32.0, HIGH]),
+            cuboid([dx, 32.0, 0.0], [dx + 16.0, WIDE, HIGH]),
+            cuboid([dx, -32.0, 128.0], [dx + 16.0, 32.0, HIGH]),
+        ];
+        let door = cuboid([dx, -32.0, 0.0], [dx + 16.0, 32.0, 128.0]);
+        let map = Room {
+            world: wall,
+            entities: vec![
+                entity(
+                    "func_door",
+                    &[("targetname", "gate"), ("angle", "-1")],
+                    vec![door.clone()],
+                ),
+                entity("trigger_multiple", &[("target", "gate")], vec![door]),
+            ],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        let shut = graph.shut(|_, _| Some(STILL), |_| true);
+        let avoid = Avoid::default().and_shut(shut);
+        let past = graph.point(to).is_some_and(|at| at.x() > 100.0);
+        past && graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    for dx in [0.0, 1.0, 4.0, 8.0, 12.0, 15.0] {
+        assert!(through(dx), "the wall at {dx}");
+    }
 }
 
 // spec BOT-2.21: a plat stands where its origin key puts its brush model: one built above the room
@@ -2570,6 +2613,118 @@ fn a_plat_stands_where_its_origin_puts_it() {
     };
     assert!(bridges("0 0 -1000"), "moved onto the pit");
     assert!(!bridges("0 0 0"), "left above the room");
+}
+
+// spec BOT-2.21: a door that bears a player (BOT-2.7) is placed by its origin key, so the places on
+// it are not kept out of while the game has it at that origin; elsewhere they are
+#[test]
+fn a_door_bears_where_its_origin_puts_it() {
+    let bottom = -HIGH;
+    let floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [-64.0, WIDE, 0.0]),
+        cuboid([64.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        cuboid([-64.0, -WIDE, bottom], [64.0, WIDE, -200.0]),
+    ];
+    let door = entity(
+        "func_door",
+        &[
+            ("angle", "-2"),
+            ("targetname", "bridge"),
+            ("wait", "-1"),
+            ("origin", "0 0 -1000"),
+        ],
+        vec![cuboid([-64.0, -WIDE, 992.0], [64.0, WIDE, 1000.0])],
+    );
+    let trigger = entity(
+        "trigger_multiple",
+        &[("target", "bridge")],
+        vec![cuboid([-400.0, -WIDE, 0.0], [-384.0, WIDE, HIGH])],
+    );
+    let map = Room {
+        floor,
+        entities: vec![door, trigger],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let start = ground.spawns()[0];
+    let graph = ground.graph(&[start]).unwrap();
+    let from = graph.nearest(start).unwrap();
+    let over = Vec3::new(0.0, 0.0, 24.0);
+    let on = graph.nearest(over).unwrap();
+    assert!(
+        graph
+            .point(on)
+            .is_some_and(|at| (at - over).length() < 16.0)
+    );
+    let borne = |origin: Vec3| {
+        let avoid = graph.away(|_| Some(Mover { origin, ..STILL }));
+        graph
+            .route_avoiding(from, on, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(borne(Vec3::new(0.0, 0.0, -1000.0)), "at its origin key");
+    assert!(!borne(Vec3::ZERO), "at origin 0");
+}
+
+// No spec statement: doors are linked as `LinkDoors` compares their boxes (`EntitiesTouching`), in
+// their models' own coordinates: a door that touches another only once its origin key moves it is
+// not linked to it, so it opens to a touch while the other waits for its trigger
+#[test]
+fn doors_link_by_their_models_boxes() {
+    let wall = vec![
+        cuboid([0.0, -WIDE, 0.0], [16.0, -64.0, HIGH]),
+        cuboid([0.0, 64.0, 0.0], [16.0, WIDE, HIGH]),
+        cuboid([0.0, -64.0, 128.0], [16.0, 64.0, HIGH]),
+    ];
+    let linked = |origin: &str, built: f64| {
+        let fired = entity(
+            "func_door",
+            &[("targetname", "gate"), ("angle", "-1")],
+            vec![cuboid([0.0, -64.0, 0.0], [16.0, 0.0, 128.0])],
+        );
+        let touched = entity(
+            "func_door",
+            &[("angle", "-1"), ("origin", origin)],
+            vec![cuboid([0.0, built, 0.0], [16.0, built + 64.0, 128.0])],
+        );
+        let trigger = entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])],
+        );
+        let map = Room {
+            world: wall.clone(),
+            entities: vec![fired, touched, trigger],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        // The game has the touched door at its origin key, in the doorway's right half.
+        let at = |rests: Bounds| Mover {
+            origin: if rests.mins().y() > -32.0 {
+                Vec3::new(0.0, -built as f32, 0.0)
+            } else {
+                Vec3::ZERO
+            },
+            ..STILL
+        };
+        let shut = graph.shut(|_, rests| Some(at(rests)), |_| false);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_none()
+    };
+    assert!(!linked("0 -1000 0", 1000.0), "moved beside it");
+    assert!(linked("0 0 0", 0.0), "built beside it");
 }
 
 // spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,
@@ -2812,7 +2967,7 @@ fn a_ride_opens_a_door_only_by_the_triggers_it_passes() {
     assert!(graph.point(to).unwrap().x() > 376.0, "past the door");
     let passed = |standing: Bounds| {
         let near = |a: Bounds| (a.mins() - standing.mins()).length() < 4.0;
-        let shut = graph.shut(|_| Some(STILL), near);
+        let shut = graph.shut(|_, _| Some(STILL), near);
         let avoid = Avoid::default().and_shut(shut);
         graph
             .route_avoiding(from, to, &avoid, Wading::Through)

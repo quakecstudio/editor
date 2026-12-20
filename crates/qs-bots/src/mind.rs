@@ -144,10 +144,12 @@ pub struct View<'a> {
 pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision, time: f64) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
     let shut = graph.shut(
-        |model| {
+        |model, rest| {
             bodies
                 .iter()
-                .find(|body| is_model(body, model) && body.stops_walkers())
+                .find(|body| {
+                    (is_model(body, model) && body.stops_walkers()) || body.walls_off(rest)
+                })
                 .map(Mover::from)
         },
         |trigger| bodies.iter().any(|body| body.fires_at(trigger, time)),

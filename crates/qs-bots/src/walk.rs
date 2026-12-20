@@ -650,12 +650,15 @@ impl Walk {
             let past = leap.is_some() || flown_past;
             let too_low = dry && self.below_its_jump(at);
             let (across, up) = apart(at, point);
-            // BOT-4.19: the walk's end is where the walker lands, not where it passes in the air.
+            // BOT-4.19: the walk's end is where the walker lands, not where it falls past in the
+            // air; one a push throws up there does not land there.
             let last = self.next.saturating_add(1) >= self.route.len();
+            let falling = aloft && me.velocity.z() <= 0.0;
             if (across <= REACHED_ACROSS || past)
                 && !too_low
                 && (-below..=STEP_HEIGHT).contains(&up)
-                && !(aloft && (ledge || over || last))
+                && !(aloft && (ledge || over))
+                && !(falling && last)
             {
                 self.next = self.next.saturating_add(1);
             } else {

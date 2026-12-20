@@ -2072,6 +2072,25 @@ fn the_last_place_is_come_to_only_once_landed() {
     assert!(walk.is_done(), "landed at it");
 }
 
+// spec BOT-4.19: a walker rising at the route's last place, as a push throws it up, has come to it
+#[test]
+fn the_last_place_is_come_to_rising() {
+    let route = vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(100.0, 0.0, 24.0)];
+    let thrown = |z: f32| Body {
+        flags: CLIENT,
+        velocity: Vec3::new(0.0, 0.0, z),
+        ..body(2, Vec3::new(96.0, 0.0, 28.0))
+    };
+    let mut walk = Walk::new(route.clone());
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(-10.0));
+    assert!(!walk.is_done(), "falling");
+    let mut walk = Walk::new(route);
+    walk.advance(&body(2, Vec3::new(0.0, 0.0, 24.0)));
+    walk.advance(&thrown(400.0));
+    assert!(walk.is_done(), "rising");
+}
+
 // spec BOT-4.8: out of the water and off the ground, a ledge's place, whose move climbs more
 // than a step, is not come to, below it or above it beside its edge; on the ground a step under
 // it, it is; and in the air a place whose move climbs less is come to as on the ground
@@ -3445,4 +3464,42 @@ fn a_door_is_passed_by_a_standing_trigger_or_while_it_moves() {
         "the door comes down"
     );
     assert!(!routed(&[moving(0.0), waits]), "the door stands half open");
+}
+
+// spec BOT-2.21: a trigger with health, a box a player cannot pass until it is shot, is found by
+// its box, as `InitTrigger` sets its modelindex to 0: kept out of while it stands, passed once gone
+#[test]
+fn a_shootable_trigger_is_kept_out_of_while_it_stands() {
+    let wall = vec![
+        cuboid([0.0, -128.0, 0.0], [16.0, -32.0, 256.0]),
+        cuboid([0.0, 32.0, 0.0], [16.0, 128.0, 256.0]),
+        cuboid([0.0, -32.0, 128.0], [16.0, 32.0, 256.0]),
+    ];
+    let bsp = compiled(&sealed(
+        wall,
+        vec![entity(
+            "trigger_once",
+            &[("health", "1"), ("target", "nothing")],
+            vec![cuboid([0.0, -32.0, 0.0], [16.0, 32.0, 128.0])],
+        )],
+    ));
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    let shootable = Body {
+        classname: b"trigger_once".to_vec(),
+        solid: 2.0,
+        modelindex: 0.0,
+        abs: Bounds::new(Vec3::new(-1.0, -33.0, -1.0), Vec3::new(17.0, 33.0, 129.0)),
+        ..body(9, Vec3::ZERO)
+    };
+    let routed = |bodies: &[Body]| {
+        let away = crate::away(&graph, bodies, &NO_SHAPES, 10.0);
+        let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
+        let to = place(200.0);
+        graph.point(to).is_some_and(|at| at.x() > 100.0)
+            && graph
+                .route_avoiding(place(-400.0), to, &away, Wading::Through)
+                .is_some()
+    };
+    assert!(!routed(&[shootable]), "it stands");
+    assert!(routed(&[]), "it is shot and gone");
 }
