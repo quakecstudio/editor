@@ -9,7 +9,7 @@
 //! `docs/map-editor.md` maps TrenchBroom's bindings to these.
 
 use qs_render::Degrees;
-use qs_units::{Axis, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo};
@@ -1213,10 +1213,10 @@ impl MapEditor {
             ),
             Some(Framing::Place(point)) => {
                 let [x, y, z] = point.to_f32().get();
-                Some([
+                Some(Bounds::new(
                     Vec3::new(x - PLACE_REACH, y - PLACE_REACH, z - PLACE_REACH),
                     Vec3::new(x + PLACE_REACH, y + PLACE_REACH, z + PLACE_REACH),
-                ])
+                ))
             }
             None => None,
         };
@@ -2156,7 +2156,7 @@ impl MapEditor {
 
     /// The box around the map's first `entities` entities, as the standard views frame it.
     #[cfg(test)]
-    pub(crate) fn bounds(&self, entities: usize) -> Option<[Vec3; 2]> {
+    pub(crate) fn bounds(&self, entities: usize) -> Option<Bounds> {
         self.scene
             .bounds_of((0..entities).map(EntityIndex::new), None)
     }
@@ -2199,7 +2199,7 @@ impl MapEditor {
                             let [forward, _, _] = camera.axes();
                             camera.origin + forward * ORBIT_DISTANCE
                         },
-                        |[min, max]| min.midpoint(max),
+                        Bounds::centre,
                     );
                 camera.orbit(centre, Degrees::new(yaw), Degrees::new(pitch));
             }
@@ -2507,7 +2507,7 @@ fn fly(ui: &Ui, camera: &mut Camera, speed: f32) {
 /// The soft map bounds drawn as a guide in the 2D views (P7-08): TrenchBroom's for Quake, its
 /// `games/Quake/GameConfig.cfg`'s `"softMapBounds":"-4096 -4096 -4096 4096 4096 4096"`, where
 /// players, items and other entities can be.
-const SOFT_BOUNDS: [Vec3; 2] = [Vec3::splat(-4096.0), Vec3::splat(4096.0)];
+const SOFT_BOUNDS: Bounds = Bounds::new(Vec3::splat(-4096.0), Vec3::splat(4096.0));
 
 /// The width of the outline around the pane with the keyboard, in points.
 const FOCUS_WIDTH: f32 = 2.0;
@@ -2788,7 +2788,8 @@ fn selection_keys(ui: &Ui, camera: &Camera, entity: EntityIndex, grid: MapGrid) 
 }
 
 /// The twelve edges of a box.
-pub(crate) fn box_lines([min, max]: [Vec3; 2]) -> [Line; 12] {
+pub(crate) fn box_lines(bounds: Bounds) -> [Line; 12] {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     let corner = |x: bool, y: bool, z: bool| {
         Vec3::new(
             if x { max.x() } else { min.x() },

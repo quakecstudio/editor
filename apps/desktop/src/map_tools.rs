@@ -24,7 +24,7 @@ use qs_map::shapes::{
 use qs_map_edit::ExtrudeMode;
 use qs_map_edit::uv::{FaceRef, UvChoice};
 use qs_map_edit::{ArchWall, BrushIndex, Circle, Climb, EntityIndex, KeepPart, Lock, ShapeSpec};
-use qs_units::{Axis, DBounds, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::icons::{Icon, Toggled};
 use crate::keymap;
@@ -737,8 +737,8 @@ fn snapped_f32(point: Vec3, grid: MapGrid) -> Vec3 {
 }
 
 /// The box from `a` to `b` on the ground, `height` tall.
-fn ground_box(a: Vec3, b: Vec3, height: f32) -> [Vec3; 2] {
-    [a.min(b).with_z(a.z()), a.max(b).with_z(a.z() + height)]
+fn ground_box(a: Vec3, b: Vec3, height: f32) -> Bounds {
+    Bounds::new(a.min(b).with_z(a.z()), a.max(b).with_z(a.z() + height))
 }
 
 impl BrushTools {
@@ -1429,7 +1429,8 @@ impl BrushTools {
             }
             (MapTool::Brush, Drag::Ground(from)) => {
                 let to = at_height(ray, from.z())?;
-                let [min, max] = ground_box(from, to, BRUSH_HEIGHT);
+                let ground = ground_box(from, to, BRUSH_HEIGHT);
+                let (min, max) = (ground.mins(), ground.maxs());
                 Some(BrushAction::Create(
                     snapped(min, self.grid),
                     snapped(max, self.grid),
@@ -1437,7 +1438,8 @@ impl BrushTools {
             }
             (MapTool::Shape, Drag::Ground(from)) => {
                 let to = at_height(ray, from.z())?;
-                let [min, max] = ground_box(from, to, SHAPE_HEIGHT);
+                let ground = ground_box(from, to, SHAPE_HEIGHT);
+                let (min, max) = (ground.mins(), ground.maxs());
                 Some(BrushAction::Shape(
                     snapped(min, self.grid),
                     snapped(max, self.grid),

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use qs_map_edit::{BrushIndex, EntityIndex};
-use qs_units::{Axis, Vec3};
+use qs_units::{Axis, Bounds, Vec3};
 
 use crate::map_scene::{BrushShape, Line, Scene};
 
@@ -224,7 +224,8 @@ impl BrushShape {
 }
 
 /// The eight corners of the box `[min, max]`.
-fn box_corners([min, max]: [Vec3; 2]) -> Vec<Vec3> {
+fn box_corners(bounds: Bounds) -> Vec<Vec3> {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     let mut corners = Vec::new();
     for x in [min.x(), max.x()] {
         for y in [min.y(), max.y()] {
@@ -237,7 +238,8 @@ fn box_corners([min, max]: [Vec3; 2]) -> Vec<Vec3> {
 }
 
 /// The six face planes of the box `[min, max]`, each a normal pointing out and a distance.
-fn box_planes([min, max]: [Vec3; 2]) -> Vec<(Vec3, f32)> {
+fn box_planes(bounds: Bounds) -> Vec<(Vec3, f32)> {
+    let (min, max) = (bounds.mins(), bounds.maxs());
     vec![
         (Vec3::new(1.0, 0.0, 0.0), max.x()),
         (Vec3::new(-1.0, 0.0, 0.0), -min.x()),
