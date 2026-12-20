@@ -1315,6 +1315,10 @@ pub struct Ground<'a> {
     doors: Vec<Door>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
+    /// Where each brush model is moved to by the `origin` key of the entity that has it, by
+    /// model (BOT-2.21); a model with none is where its coordinates put it. A train is moved by its
+    /// corners instead (`func_train_find`), so it has none here.
+    placed: BTreeMap<usize, Vec3>,
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
     new_plats: Vec<NewPlat>,
@@ -1465,6 +1469,12 @@ impl<'a> Ground<'a> {
             }),
             doors: Vec::new(),
             walls: Vec::new(),
+            placed: read
+                .iter()
+                .filter(|r| r.classname != "func_train")
+                .filter_map(|r| Some((r.model?, r.origin())))
+                .filter(|&(model, origin)| model != 0 && !origin.is_zero())
+                .collect(),
             firings: Vec::new(),
             lifts: Vec::new(),
             new_plats: Vec::new(),
@@ -1490,7 +1500,7 @@ impl<'a> Ground<'a> {
             .enumerate()
             .filter(|(_, r)| r.classname == "func_door")
             .filter_map(|(at, r)| {
-                let volume = Volume::of_model(bsp, r.model?)?;
+                let volume = ground.volume(r.model?)?;
                 Some((at, volume, r.number(b"spawnflags")))
             })
             .collect();
@@ -1643,7 +1653,7 @@ impl<'a> Ground<'a> {
                 chains.link(Event::Name(name.clone()), Event::Door(bit));
             }
             if (targetname.is_none() || r.number(b"spawnflags") & SECRET_YES_SHOOT != 0)
-                && let Some(volume) = Volume::of_model(bsp, model)
+                && let Some(volume) = ground.volume(model)
             {
                 shot.insert(bit, volume);
             }
@@ -1749,7 +1759,7 @@ impl<'a> Ground<'a> {
         ground.buttons = read
             .iter()
             .filter(|r| BUTTONS.contains(&r.classname.as_str()))
-            .filter_map(|r| Button::new(r, bsp, removed.get(&r.model?).copied()))
+            .filter_map(|r| Button::new(r, &ground, removed.get(&r.model?).copied()))
             .collect();
         // A plat with a `targetname` waits at its top until fired (`plats.qc`: `self.state =
         // STATE_UP`), and a train spawns at its first corner, where it stays until fired
@@ -1842,7 +1852,7 @@ impl<'a> Ground<'a> {
                 }
                 "func_new_plat" => {
                     let mut left = true;
-                    let plat = NewPlat::new(r, bsp, &mut chains, || {
+                    let plat = NewPlat::new(r, &ground, &mut chains, || {
                         left = next_bit < MOST_DOORS;
                         let bit = left.then(|| Held::door(next_bit));
                         next_bit = next_bit.saturating_add(usize::from(left));
@@ -1882,7 +1892,7 @@ impl<'a> Ground<'a> {
                     next_bit = next_bit.saturating_add(1);
                 }
                 "trigger_push" => {
-                    let volume = Volume::of_model(bsp, model);
+                    let volume = ground.volume(model);
                     ground
                         .pushes
                         .extend(volume.and_then(|volume| Push::new(r, volume)));
@@ -1962,7 +1972,7 @@ impl<'a> Ground<'a> {
             .collect();
         for r in &read {
             let place = r.place;
-            let volume = r.model.and_then(|model| Volume::of_model(bsp, model));
+            let volume = r.model.and_then(|model| ground.volume(model));
             let class = r.classname.as_str();
             match (class, volume) {
                 ("info_player_start", _) => {
@@ -2185,8 +2195,7 @@ impl<'a> Ground<'a> {
     /// rides down with its floor (`MOVETYPE_TOSS`).
     fn carried(&self, point: Vec3) -> Vec3 {
         for door in &self.doors {
-            let (Open::By(by), Some(volume)) = (door.open, Volume::of_model(self.bsp, door.model))
-            else {
+            let (Open::By(by), Some(volume)) = (door.open, self.volume(door.model)) else {
                 continue;
             };
             // Where the door starts, and how far firing moves it: a door that starts open is
@@ -2210,6 +2219,19 @@ impl<'a> Ground<'a> {
         point
     }
 
+    /// The box of brush model `model`, where the `origin` key of the entity that has it puts it
+    /// (BOT-2.21).
+    fn volume(&self, model: usize) -> Option<Volume> {
+        Volume::of_model(self.bsp, model).map(|volume| Volume {
+            bounds: volume.bounds.moved(self.placed(model)),
+        })
+    }
+
+    /// How far the `origin` key of the entity that has brush model `model` moves it (BOT-2.21).
+    fn placed(&self, model: usize) -> Vec3 {
+        self.placed.get(&model).copied().unwrap_or(Vec3::ZERO)
+    }
+
     /// Hull `index` of brush model `model`, and its first node.
     fn hull(&self, index: usize, model: usize) -> Option<(Hull<'_>, i32)> {
         let heads = &self.bsp.models.get(model)?.headnode;
@@ -2219,6 +2241,8 @@ impl<'a> Ground<'a> {
     /// Whether `at` is in the solid of hull `index` of `model`; a hull that cannot be read is
     /// taken as solid.
     fn solid_in(&self, index: usize, model: usize, at: Vec3) -> bool {
+        // The hull is in the model's own coordinates, which the entity's origin moves.
+        let at = at - self.placed(model);
         // A brush entity's player hull is its bounds grown by the player's box: a point outside
         // that is out of it, and the hull need not be walked.
         if model != 0

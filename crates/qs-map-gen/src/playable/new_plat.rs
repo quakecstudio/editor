@@ -10,7 +10,6 @@
 //! [`Moved::Touched::away`] bit is held for the moves made from a place on it at its other stop,
 //! and never in a state of the search.
 
-use qs_bsp::Bsp;
 use qs_units::{Axis, Vec3};
 
 use super::{
@@ -61,12 +60,12 @@ impl NewPlat {
     /// moves it, `None` when there are none left, and then it never moves.
     pub(super) fn new(
         r: &Read<'_>,
-        bsp: &Bsp<'_>,
+        ground: &Ground<'_>,
         chains: &mut Chains,
         mut next_bit: impl FnMut() -> Option<Held>,
     ) -> Option<Self> {
         let model = r.model?;
-        let volume = Volume::of_model(bsp, model)?;
+        let volume = ground.volume(model)?;
         let given = r.float(b"height").unwrap_or(0.0);
         let height = if given == 0.0 {
             volume.bounds.maxs().z() - volume.bounds.mins().z() - PLAT_LIP

@@ -3,7 +3,6 @@
 //! The buttons of a level (`func_button`, `buttons.qc`, and Dissolution of Eternity's
 //! `func_elvtr_button`) as a player stands on them and walks round them (BOT-2.18).
 
-use qs_bsp::Bsp;
 use qs_units::{Axis, Vec3};
 
 use super::{
@@ -30,9 +29,9 @@ pub(super) struct Button {
 
 impl Button {
     /// The button `r` is, which `removed` removes; `None` when it has no brush model.
-    pub(super) fn new(r: &Read<'_>, bsp: &Bsp<'_>, removed: Option<Held>) -> Option<Self> {
+    pub(super) fn new(r: &Read<'_>, ground: &Ground<'_>, removed: Option<Held>) -> Option<Self> {
         let model = r.model?;
-        let volume = Volume::of_model(bsp, model)?;
+        let volume = ground.volume(model)?;
         Some(Self {
             model,
             volume,

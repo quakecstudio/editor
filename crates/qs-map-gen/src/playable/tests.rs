@@ -2485,6 +2485,93 @@ fn a_door_clears_the_way_only_moving_away_from_where_it_is_drawn() {
     assert!(!clears([480.0, 0.0, 0.0], -west, rest), "back to it");
 }
 
+// spec BOT-2.21: a door stands where its origin key puts its brush model: one built away from
+// the doorway and moved into it by its origin key is kept out of there while it stands closed, and
+// one left away from it is not
+#[test]
+fn a_door_stands_where_its_origin_puts_it() {
+    let (world, _) = walled(&[]);
+    let away = cuboid([0.0, 968.0, 0.0], [16.0, 1032.0, 128.0]);
+    let moved = |origin: [f32; 3]| {
+        let at = origin.map(|c| c.to_string()).join(" ");
+        let pairs = [
+            ("targetname", "gate"),
+            ("angle", "-1"),
+            ("origin", at.as_str()),
+        ];
+        let trigger = entity(
+            "trigger_multiple",
+            &[("target", "gate")],
+            vec![cuboid([-112.0, -WIDE, 0.0], [-96.0, WIDE, HIGH])],
+        );
+        let map = Room {
+            world: world.clone(),
+            entities: vec![entity("func_door", &pairs, vec![away.clone()]), trigger],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let from = graph.nearest(start).unwrap();
+        let to = graph.nearest(Vec3::new(200.0, 0.0, 24.0)).unwrap();
+        let now = Mover {
+            origin: Vec3::from(origin),
+            ..STILL
+        };
+        let shut = graph.shut(|_| Some(now), |_| false);
+        let avoid = Avoid::default().and_shut(shut);
+        graph
+            .route_avoiding(from, to, &avoid, Wading::Through)
+            .is_some()
+    };
+    assert!(!moved([0.0, -1000.0, 0.0]), "in the doorway");
+    assert!(moved([0.0, 0.0, 0.0]), "away from it");
+}
+
+// spec BOT-2.21: a plat stands where its origin key puts its brush model: one built above the room
+// and moved down by its origin key bridges the pit, and one left above it does not
+#[test]
+fn a_plat_stands_where_its_origin_puts_it() {
+    let bridges = |origin: &str| {
+        let bottom = -HIGH;
+        let floor = vec![
+            cuboid([-LONG, -WIDE, bottom], [-64.0, WIDE, 0.0]),
+            cuboid([64.0, -WIDE, bottom], [LONG, WIDE, 0.0]),
+            cuboid([-64.0, -WIDE, bottom], [64.0, WIDE, -200.0]),
+        ];
+        let plat = entity(
+            "func_plat",
+            &[
+                ("targetname", "lift"),
+                ("height", "190"),
+                ("origin", origin),
+            ],
+            vec![cuboid([-64.0, -WIDE, 992.0], [64.0, WIDE, 1000.0])],
+        );
+        let map = Room {
+            floor,
+            entities: vec![plat],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let start = ground.spawns()[0];
+        let graph = ground.graph(&[start]).unwrap();
+        let over = Vec3::new(0.0, 0.0, 24.0);
+        let place = graph.nearest(over).unwrap();
+        graph
+            .point(place)
+            .is_some_and(|at| (at - over).length() < 16.0)
+    };
+    assert!(bridges("0 0 -1000"), "moved onto the pit");
+    assert!(!bridges("0 0 0"), "left above the room");
+}
+
 // spec BOT-2.21: a Hexen II door that turns on its hinges stands where it is drawn, open or shut,
 // so a route is not kept out of it
 #[test]

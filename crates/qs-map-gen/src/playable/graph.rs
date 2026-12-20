@@ -1113,10 +1113,13 @@ impl Ground<'_> {
             .iter()
             .filter(|door| door.through == Through::Shut)
         {
+            // The box in the model's own coordinates, which the door's origin moves: where it
+            // rests, its `origin` key and how far it starts from there.
             let Some(drawn) = Volume::of_model(self.bsp, door.model) else {
                 continue;
             };
-            let at = drawn.bounds.moved(door.from);
+            let rest = self.placed(door.model) + door.from;
+            let at = drawn.bounds.moved(rest);
             let stands = match door.open {
                 Open::By(by) => at.joined(at.moved(by)),
                 Open::Gone => at,
@@ -1133,7 +1136,7 @@ impl Ground<'_> {
                     gates.push(Gate {
                         model: door.model,
                         drawn: drawn.bounds,
-                        rest: door.from,
+                        rest,
                         moves: Vec::new(),
                         triggers: Vec::new(),
                     });

@@ -385,9 +385,10 @@ opens them.
   does not pass into it. These doors keep no move out:
   - A door that is gone, or that no longer stops a player.
   - A door moving out of the way: its velocity takes it away from where it is drawn, which is
-    where it stands in the way. The check takes a door, as every brush entity, where its brush
-    model's coordinates put it: it does not follow an `origin` key. A door that starts open (`DOOR_START_OPEN`) is fired into that
-    place too. A door that moves back, or stands, keeps out the moves into where it is now. So
+    where it stands in the way. The check takes every brush entity where its `origin` key moves
+    its brush model, as the engine links its box at `origin + mins`; a train has its origin set
+    by its first corner instead (`func_train_find`). That origin is where a door is drawn. A
+    door that starts open (`DOOR_START_OPEN`) is fired into that place too. A door that moves back, or stands, keeps out the moves into where it is now. So
     does a `func_door_secret` between its moves, as what it does next does not show.
 
   An open door keeps out only the moves into where it stands open. A route opens at most 64 such
