@@ -61,8 +61,10 @@ const CHECKPOINT: &str = "smoke";
 /// How long one game command may take: a digest waits while a large map's graph is made.
 const CALL_WAIT: Duration = Duration::from_secs(600);
 
-/// The classnames, by prefix, of what the player walks to.
-const TARGETS: [&str; 14] = [
+/// The classnames, by prefix, of what the player walks to. Hexen II's spawn functions rename
+/// their entities: `func_button` sets `classname` to "button" (`buttons.hc`), as `func_door`
+/// does to "door" and `func_plat` to "plat".
+const TARGETS: [&str; 15] = [
     "item_",
     "weapon_",
     "wp_",
@@ -70,6 +72,7 @@ const TARGETS: [&str; 14] = [
     "puzzle_",
     "key_",
     "func_button",
+    "button",
     "door",
     "func_door",
     "plat",

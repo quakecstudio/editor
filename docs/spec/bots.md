@@ -372,7 +372,15 @@ opens them.
   origin key puts it. A move goes into the box when the player's box comes more than 1 unit into
   it on the way. A move that starts in the box and heads out through its nearest face, or along
   it, comes out of the box and is not one of these. So a player who stands in a door's reach is
-  not held there. The running game has the door in one of three states:
+  not held there.
+
+  Of those moves, a route keeps out only of the ones that come into the door's solid: the
+  player's box, on the way, meets the door's brush model's player hull at that origin. The box
+  only finds them quickly. A door across a passage on the diagonal has a box much larger than its
+  slab, taking in the floor on both sides of it. A player who stands there beside the slab is not
+  shut in by it.
+
+  The running game has the door in one of three states:
   - shut: still within 1 unit of that origin, or moving back toward it;
   - opening: moving away from that origin, or starting to from there;
   - open: still, away from that origin, or gone from the game.

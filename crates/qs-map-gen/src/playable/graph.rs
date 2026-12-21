@@ -812,6 +812,33 @@ impl Ground<'_> {
         &self.spawns
     }
 
+    /// Whether the player's box, on the move from `a` to `b`, comes into the solid of brush
+    /// model `model` standing at `rest` (BOT-2.23): its player hull, not its box, so a door
+    /// across a passage on the diagonal keeps out only the moves through it, and not the floor
+    /// on either side of it that its box takes in. The move goes across at the higher of its
+    /// two heights and up or down at its lower end, as [`Graph::moves_into`] takes it. A leg
+    /// that starts in the solid comes into it only when it stays in it. A hull that cannot be
+    /// read is taken as met.
+    fn move_meets_model(&self, model: usize, rest: Vec3, a: Vec3, b: Vec3) -> bool {
+        let Some((hull, head)) = self.hull(super::PLAYER_HULL, model) else {
+            return true;
+        };
+        let top = a.z().max(b.z());
+        [
+            (a, a.with_z(top)),
+            (a.with_z(top), b.with_z(top)),
+            (b.with_z(top), b),
+        ]
+        .into_iter()
+        .any(|(from, to)| {
+            let (from, to) = (from - rest, to - rest);
+            let mut trace = super::Trace::new(to);
+            super::recursive_hull_check(&hull, head, (from, to), &mut trace).is_err()
+                || trace.allsolid
+                || (trace.fraction < 1.0 && !trace.startsolid)
+        })
+    }
+
     /// Whether a player holding `held` that falls short of the leap from `a` to `b` lands where
     /// it hurts (BOT-2.22). It falls from the line between them, at the higher end's height, at
     /// each pace between the ends, and comes to rest in slime or lava. A point of that line in
@@ -936,7 +963,16 @@ impl Ground<'_> {
                 Some(ShutWays {
                     model: door.model,
                     rest: door.rest,
-                    moves: graph.moves_into(drawn.bounds.moved(door.rest)),
+                    moves: graph
+                        .moves_into(drawn.bounds.moved(door.rest))
+                        .into_iter()
+                        .filter(|&(from, to)| {
+                            let at = |n: u32| graph.point(Place(n));
+                            at(from).zip(at(to)).is_some_and(|(a, b)| {
+                                self.move_meets_model(door.model, door.rest, a, b)
+                            })
+                        })
+                        .collect(),
                 })
             })
             .collect();

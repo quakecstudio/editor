@@ -2104,6 +2104,77 @@ fn shaft() -> MapFile {
     file
 }
 
+/// A square room 512 across, cut corner to corner by a shut door: a slab 16 thick from its
+/// north-west corner to its south-east, named, so no touch opens it (`LinkDoors`), and fired by
+/// nothing. Its box is the whole room. The room's middle is [`DIAGONAL_MIDDLE`], so the
+/// player's start, at -448 0 24, is in its north-east half, inside the door's box.
+fn cut_corner_to_corner() -> MapFile {
+    let [mx, my] = DIAGONAL_MIDDLE;
+    let (half, high, wall) = (256.0, 256.0, 16.0);
+    let room = |min: [f64; 2], max: [f64; 2], z: [f64; 2]| {
+        cuboid(
+            [mx + min[0], my + min[1], z[0]],
+            [mx + max[0], my + max[1], z[1]],
+        )
+    };
+    let (out, wide) = (half + wall, [-half - wall, half + wall]);
+    let brushes = vec![
+        room([wide[0]; 2], [wide[1]; 2], [-wall, 0.0]),
+        room([wide[0]; 2], [wide[1]; 2], [high, high + wall]),
+        room([-out, -out], [-half, out], [0.0, high]),
+        room([half, -out], [out, out], [0.0, high]),
+        room([-half, -out], [half, -half], [0.0, high]),
+        room([-half, half], [half, out], [0.0, high]),
+    ];
+    let corners: Vec<DVec3> = [
+        [-half - 8.0, half],
+        [-half + 8.0, half],
+        [half - 8.0, -half],
+        [half + 8.0, -half],
+    ]
+    .into_iter()
+    .flat_map(|[x, y]| {
+        [
+            DVec3::new(mx + x, my + y, 0.0),
+            DVec3::new(mx + x, my + y, high),
+        ]
+    })
+    .collect();
+    let slab = Brush::convex_hull(&corners, &surface("rock")).unwrap();
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "func_door",
+        &[("targetname", "never"), ("angle", "-1")],
+        vec![slab],
+    ));
+    file
+}
+
+/// The middle of [`cut_corner_to_corner`]'s room.
+const DIAGONAL_MIDDLE: [f64; 2] = [-598.0, -150.0];
+
+// spec BOT-2.23: a shut door on the diagonal keeps out the moves through its slab, not every
+// move into its box, so a walk in its box on one side of it goes to another point on that side,
+// in each game (a generated Hexen II level's door across a passage on the diagonal)
+#[test]
+fn a_walk_beside_a_diagonal_door_goes_round_in_its_box() {
+    let map = cut_corner_to_corner();
+    let [mx, my] = DIAGONAL_MIDDLE;
+    let beside = json!({ "point": [mx + 200.0, my - 100.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "diagonal", &map);
+        let (ended, _) = walked(&mut host, &beside);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.30, BOT-11.1, BOT-2.7: a walk to the room under a door that a lever sends down
 // presses the lever, rides the door down and arrives, in each game (L-257, e1m1's lift)
 #[test]
