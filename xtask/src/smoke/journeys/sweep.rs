@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The sweep: every command of the registry called once on MCP, with the least parameters its
-//! schema takes, after the journeys. So a command no journey uses is still touched, and a new
+//! The sweep: every command of the registry called once on MCP and once on the command line,
+//! with the least parameters its schema takes, after the journeys. So a command no journey uses is still touched, and a new
 //! command is swept with no table to keep.
 //!
 //! The server opens the id 1.01 project, made a git repository of its own, with a generated
@@ -9,6 +9,13 @@
 //! before it left. A call passes when the command answers or refuses: a precondition not met
 //! or a parameter it cannot use is a refusal. A call fails when the server stops, breaks the
 //! protocol or gives no answer in time; the server is started again for the commands after it.
+//!
+//! With `--on-screen` the sweep runs in the desktop app too, over its socket, which serves the
+//! app window's own commands besides.
+//!
+//! On the command line each command runs in a process of its own over the project, so nothing
+//! carries between calls. A call fails there when the process panics or is killed, or runs past
+//! its time.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,10 +24,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::super::cli::Cli;
 use super::super::mcp::Mcp;
 use super::super::report::{Row, Verdict};
+use super::super::socket::Socket;
 use super::super::surface::{CallError, Surface};
-use super::super::{Journey, Project, Run, Setup, fail_start};
+use super::super::{Journey, Project, Run, Setup, Via, fail_start};
 use crate::commands;
 
 /// How long one command may take: the ones that build a project or compile a level take the
@@ -40,78 +49,116 @@ const LAST: [&str; 1] = ["preview.stop"];
 /// The seed of the level the sweep opens.
 const SEED: u64 = 1;
 
-/// Sweeps every command over the id 1.01 project and adds a row for each.
+/// Sweeps every command over the id 1.01 project, on MCP and then on the command line, and adds
+/// a row for each call.
 pub(crate) fn run(run: &mut Run, assets: &Path) -> Result<(), String> {
-    let registry = commands::registry()?;
-    let commands: Vec<(String, Value)> = registry
-        .commands()
-        .map(|info| (info.id().as_str().to_owned(), info.params().clone()))
-        .collect();
+    let commands = registered()?;
     let Some(setup) = Setup::new(run, Journey::Sweep, Project::Id1, assets) else {
         return Ok(());
     };
-    // A repository of the project's own, so the git commands never reach the one around it.
-    let made = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(&setup.project)
-        .status();
-    if !made.is_ok_and(|status| status.success()) {
-        fail_start(run, &setup.label, "git init failed".to_owned());
+    if let Err(why) = git_init(&setup.project) {
+        fail_start(run, &setup.label, why);
         return Ok(());
     }
-    let mut server = match open(run, &setup) {
+    let fixtures = Fixtures::of(&setup.project);
+    on_mcp(run, &setup, &commands, &fixtures);
+    on_cli(run, &setup, &commands, &fixtures);
+    Ok(())
+}
+
+/// The sweep on MCP, in the state `open` readies; the commands only it touched are reported.
+fn on_mcp(run: &mut Run, setup: &Setup, commands: &[(String, Value)], fixtures: &Fixtures) {
+    let mut server = match open(run, setup) {
         Ok(server) => server,
-        Err(why) => {
-            fail_start(run, &setup.label, why);
-            return Ok(());
-        }
+        Err(why) => return fail_start(run, &setup.label, why),
     };
     let offered = match server.tools() {
         Ok(tools) => tools,
+        Err(why) => return fail_start(run, &setup.label, format!("tools/list: {why}")),
+    };
+    let swept = sweep(
+        run,
+        Via::Mcp.name(),
+        commands,
+        &offered,
+        fixtures,
+        &mut server,
+        &mut |run| open(run, setup),
+    );
+    run.report.swept_only = offered.difference(&run.used).cloned().collect();
+    match swept {
+        Ok(()) => setup.stop(run, server),
+        Err(why) => fail_start(run, &setup.label, why),
+    }
+}
+
+/// The sweep on the command line, each command in a process of its own over the project.
+fn on_cli(run: &mut Run, setup: &Setup, commands: &[(String, Value)], fixtures: &Fixtures) {
+    let mut cli = Cli::new(&run.exe, &setup.project, &setup.install, &setup.home());
+    let offered = match cli.commands(WAIT) {
+        Ok(offered) => offered,
         Err(why) => {
-            fail_start(run, &setup.label, format!("tools/list: {why}"));
-            return Ok(());
+            return fail_start(run, &setup.label, format!("quakec-ide commands: {why}"));
         }
     };
-    let fixtures = Fixtures::of(&setup.project);
-    for (id, schema) in order(commands) {
+    let home = setup.home();
+    let (exe, project, install) = (
+        run.exe.clone(),
+        setup.project.clone(),
+        setup.install.clone(),
+    );
+    if let Err(why) = sweep(
+        run,
+        Via::Cli.name(),
+        commands,
+        &offered,
+        fixtures,
+        &mut cli,
+        &mut |_| Ok(Cli::new(&exe, &project, &install, &home)),
+    ) {
+        fail_start(run, &setup.label, why);
+    }
+}
+
+/// Calls each of `commands` that `offered` lists on `surface`, adding a row for each. After a
+/// call that broke the surface, `restart` makes a new one for the calls after it.
+fn sweep<S: Surface>(
+    run: &mut Run,
+    name: &str,
+    commands: &[(String, Value)],
+    offered: &BTreeSet<String>,
+    fixtures: &Fixtures,
+    surface: &mut S,
+    restart: &mut dyn FnMut(&Run) -> Result<S, String>,
+) -> Result<(), String> {
+    for (id, schema) in commands {
         let started = Instant::now();
         let (verdict, detail) = if OUTSIDE.contains(&id.as_str()) {
             (Verdict::NotRun, "reaches outside the machine".to_owned())
-        } else if !offered.contains(&id) {
-            (Verdict::NotRun, "MCP does not offer it".to_owned())
+        } else if !offered.contains(id) {
+            (Verdict::NotRun, format!("{name} does not offer it"))
         } else {
-            let params = fixtures.params(&id, &schema);
-            match server.call(&id, params.clone(), WAIT) {
+            let params = fixtures.params(id, schema);
+            match surface.call(id, params.clone(), WAIT) {
                 Ok(_) => (Verdict::Pass, "answered".to_owned()),
                 Err(CallError::Refused(why)) => (Verdict::Pass, format!("refused: {}", line(&why))),
                 Err(broken) => {
                     let detail = format!("{broken}, with {params}");
-                    // The server is gone or stuck: a new one serves the commands after it.
-                    match open(run, &setup) {
-                        Ok(fresh) => server = fresh,
-                        Err(why) => {
-                            fail_start(run, &setup.label, why);
-                            return Ok(());
-                        }
-                    }
+                    *surface = restart(run)?;
                     (Verdict::Fail, detail)
                 }
             }
         };
         run.add(Row {
             journey: Journey::Sweep.name().to_owned(),
-            case: id,
-            surface: "mcp".to_owned(),
+            case: id.clone(),
+            surface: name.to_owned(),
             verdict,
             detail,
             secs: started.elapsed().as_secs_f64(),
             finished: None,
         });
     }
-    let swept: BTreeSet<String> = offered.difference(&run.used).cloned().collect();
-    run.report.swept_only = swept.into_iter().collect();
-    setup.stop(run, server);
     Ok(())
 }
 
@@ -133,11 +180,17 @@ fn line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
-/// Starts the server and readies the state the sweep runs in: a generated level open and
-/// compiled, and the game running on it, paused.
+/// Starts the server and readies the state the sweep runs in.
 fn open(run: &Run, setup: &Setup) -> Result<Mcp, String> {
     let mut server = setup.start(run).map_err(|e| e.to_string())?;
-    let made = server
+    ready(&mut server)?;
+    Ok(server)
+}
+
+/// Readies the state the sweep runs in: a generated level open and compiled, and the game
+/// running on it, paused.
+fn ready(surface: &mut dyn Surface) -> Result<(), String> {
+    let made = surface
         .call(
             "map.generate",
             json!({ "size": "small", "seed": SEED }),
@@ -154,11 +207,77 @@ fn open(run: &Run, setup: &Setup) -> Result<Mcp, String> {
         ("preview.play", json!({ "map": map })),
         ("preview.pause", json!({})),
     ] {
-        server
+        surface
             .call(command, params, SETUP_WAIT)
             .map_err(|e| format!("{command}: {e}"))?;
     }
-    Ok(server)
+    Ok(())
+}
+
+/// The sweep in the desktop app, over its socket, which serves the app window's own commands
+/// too: the views, the editor's folds and the settings.
+pub(crate) fn on_app(run: &mut Run, assets: &Path) -> Result<(), String> {
+    let commands = registered()?;
+    let Some(setup) = Setup::new(run, Journey::Sweep, Project::Id1, assets) else {
+        return Ok(());
+    };
+    if let Err(why) = git_init(&setup.project) {
+        fail_start(run, &setup.label, why);
+        return Ok(());
+    }
+    let open_app = |run: &Run| -> Result<Socket, String> {
+        let mut app = setup.open_app(run)?;
+        ready(&mut app)?;
+        Ok(app)
+    };
+    let mut app = match open_app(run) {
+        Ok(app) => app,
+        Err(why) => {
+            fail_start(run, &setup.label, why);
+            return Ok(());
+        }
+    };
+    let offered = app.commands().clone();
+    let fixtures = Fixtures::of(&setup.project);
+    let swept = sweep(
+        run,
+        Via::Socket.name(),
+        &commands,
+        &offered,
+        &fixtures,
+        &mut app,
+        &mut |run| open_app(run),
+    );
+    if let Err(why) = swept {
+        fail_start(run, &setup.label, why);
+    }
+    Ok(())
+}
+
+/// Every command of the registry with its parameters' schema, in the order the sweep calls
+/// them.
+fn registered() -> Result<Vec<(String, Value)>, String> {
+    let registry = commands::registry()?;
+    Ok(order(
+        registry
+            .commands()
+            .map(|info| (info.id().as_str().to_owned(), info.params().clone()))
+            .collect(),
+    ))
+}
+
+/// Makes the project a git repository of its own, so the git commands never reach the one
+/// around it.
+fn git_init(project: &Path) -> Result<(), String> {
+    let made = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(project)
+        .status();
+    if made.is_ok_and(|status| status.success()) {
+        Ok(())
+    } else {
+        Err(format!("git init in {} failed", project.display()))
+    }
 }
 
 /// The files a parameter that names one is given.

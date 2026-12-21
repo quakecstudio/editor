@@ -37,6 +37,9 @@ pub(crate) struct Launch<'a> {
     /// (`qs-paths`), so its settings, cache and logs are the run's own and a command such as
     /// `settings.reset` never touches the user's.
     pub(crate) home: &'a Path,
+    /// The running app's socket, when the tools run in its session (`--connect`) rather than
+    /// in the server's own.
+    pub(crate) connect: Option<&'a Path>,
 }
 
 /// A running `quakec-ide mcp`.
@@ -56,8 +59,12 @@ impl Mcp {
             .map_err(|e| CallError::Transport(format!("{}: {e}", launch.home.display())))?;
         let stderr = std::fs::File::create(launch.stderr)
             .map_err(|e| CallError::Transport(format!("{}: {e}", launch.stderr.display())))?;
-        let mut child = Command::new(launch.exe)
-            .arg("mcp")
+        let mut command = Command::new(launch.exe);
+        command.arg("mcp");
+        if let Some(socket) = launch.connect {
+            command.arg("--connect").arg(socket);
+        }
+        let mut child = command
             .arg(launch.project)
             .arg("--write")
             .arg(launch.write)

@@ -4,7 +4,7 @@
 //! project, which is made a git repository of its own, in order:
 //!
 //! 1. `checkpoint.create` records the project as it came.
-//! 2. `file.replace_range` changes the player's starting health in `PutClientInServer`, and
+//! 2. `file.replace_range` changes the player's starting health in `SetNewParms`, and
 //!    `file.save` writes it.
 //! 3. A field misspelled after it: `project.check` reports the error, `code.actions` offers a
 //!    fix, `code.fix` takes it and `project.check` reports no error.
@@ -27,10 +27,11 @@ use super::super::{Journey, Project, Run, on_mcp};
 const BUILD_WAIT: Duration = Duration::from_secs(900);
 /// The file the journey edits.
 const FILE: &str = "client.qc";
-/// The function whose starting health is changed.
-const FUNCTION: &str = "void() PutClientInServer";
-/// The statement that gives the player its starting health in id 1.01.
-const HEALTH: &str = "self.health = 100;";
+/// The function that sets a new player's health, which `PutClientInServer` gives the player
+/// through `DecodeLevelParms`.
+const FUNCTION: &str = "void() SetNewParms";
+/// The statement that sets it in id 1.01.
+const HEALTH: &str = "parm2 = 100;";
 /// The health the journey gives instead, and id's.
 const NEW_HEALTH: &str = "77";
 const OLD_HEALTH: &str = "100";
@@ -44,28 +45,25 @@ const LOAD_FRAMES: u64 = 36;
 
 /// Runs the journey on the id 1.01 project and adds its row.
 pub(crate) fn run(run: &mut Run, assets: &Path) {
-    on_mcp(
-        run,
-        Journey::Mod,
-        Project::Id1,
-        assets,
-        &mut |run, surface, project| {
-            let started = Instant::now();
-            let (verdict, detail) = match journey(surface, project) {
-                Ok(detail) => (Verdict::Pass, detail),
-                Err(why) => (Verdict::Fail, why),
-            };
-            run.add(Row {
-                journey: Journey::Mod.name().to_owned(),
-                case: "edit, check, fix, play, commit, restore".to_owned(),
-                surface: "mcp".to_owned(),
-                verdict,
-                detail,
-                secs: started.elapsed().as_secs_f64(),
-                finished: None,
-            });
-        },
-    );
+    on_mcp(run, Journey::Mod, Project::Id1, assets, &mut cases);
+}
+
+/// The journey on `surface`, over the project at `project`, with its row.
+pub(crate) fn cases(run: &mut Run, surface: &mut dyn Surface, project: &Path) {
+    let started = Instant::now();
+    let (verdict, detail) = match journey(surface, project) {
+        Ok(detail) => (Verdict::Pass, detail),
+        Err(why) => (Verdict::Fail, why),
+    };
+    run.add(Row {
+        journey: Journey::Mod.name().to_owned(),
+        case: "edit, check, fix, play, commit, restore".to_owned(),
+        surface: run.via.name().to_owned(),
+        verdict,
+        detail,
+        secs: started.elapsed().as_secs_f64(),
+        finished: None,
+    });
 }
 
 fn call(surface: &mut dyn Surface, command: &str, params: Value) -> Result<Value, String> {
@@ -196,7 +194,7 @@ fn replace(
     .map(drop)
 }
 
-/// The byte offset of id's starting health, `100`, in `PutClientInServer`.
+/// The byte offset of id's starting health, `100`, in `SetNewParms`.
 fn health_at(text: &str) -> Option<usize> {
     let function = text.find(FUNCTION)?;
     let statement = text.get(function..)?.find(HEALTH)?;
@@ -243,15 +241,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_health_is_found_in_put_client_in_server_only() {
-        let text = "void() a = { self.health = 100; };\nvoid() PutClientInServer =\n{\n\tself.health = 100;\n};";
+    fn the_health_is_found_in_set_new_parms_only() {
+        let text = "void() a = { parm2 = 100; };\nvoid() SetNewParms =\n{\n\tparm2 = 100;\n};";
         let at = health_at(text).unwrap_or_default();
         assert_eq!(text.get(at..at + 3), Some("100"));
         assert!(at > text.find(FUNCTION).unwrap_or_default());
-        assert_eq!(
-            health_at("void() PutClientInServer = { self.health = 50; };"),
-            None
-        );
-        assert_eq!(health_at("self.health = 100;"), None);
+        assert_eq!(health_at("void() SetNewParms = { parm2 = 50; };"), None);
+        assert_eq!(health_at("parm2 = 100;"), None);
     }
 }

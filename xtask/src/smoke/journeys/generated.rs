@@ -77,7 +77,7 @@ pub(crate) fn run(run: &mut Run, game: Game, surface: &mut dyn Surface) {
             run.add(Row {
                 journey: "generated".to_owned(),
                 case,
-                surface: "mcp".to_owned(),
+                surface: run.via.name().to_owned(),
                 verdict,
                 detail,
                 secs: started.elapsed().as_secs_f64(),

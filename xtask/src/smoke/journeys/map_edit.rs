@@ -8,7 +8,7 @@
 //!    start in the first.
 //! 2. `map.brush_create` adds a pillar to the second hall, `map.brush_texture` retextures it
 //!    and `map.brush_move` moves it; `edit.undo` takes the move back and `edit.redo` makes it
-//!    again, each checked against `map.summary`.
+//!    again, each checked against `map.summary` and the brushes `map.brushes` lists there.
 //! 3. `map.save`, then `map.open`: the map read back is the one saved.
 //! 4. `map.compile`: sealed, with no leak and no texture missing.
 //! 5. `map.play_from_here` puts the player in the first hall, where `game.state` finds it.
@@ -37,6 +37,8 @@ const HEIGHT: f64 = 256.0;
 const PILLAR: [[f64; 3]; 2] = [[1088.0, -160.0, 0.0], [1152.0, -96.0, 128.0]];
 const PILLAR_MOVE: [f64; 3] = [0.0, -32.0, 0.0];
 const PILLAR_TEXTURE: &str = "city6_3";
+/// A box around the pillar before and after its move, clear of the hall's walls.
+const AROUND_PILLAR: [[f64; 3]; 2] = [[1056.0, -224.0, -16.0], [1184.0, -64.0, 144.0]];
 /// How far above the floor a standing player's eye is: `view_ofs`, 22 over an origin 24 up.
 const EYE: f64 = 22.0;
 /// The frames the game runs before the walk, while the bots' routes are made.
@@ -49,28 +51,25 @@ const NEAR: f64 = 32.0;
 
 /// Runs the journey on the id 1.01 project and adds its row.
 pub(crate) fn run(run: &mut Run, assets: &Path) {
-    on_mcp(
-        run,
-        Journey::Map,
-        Project::Id1,
-        assets,
-        &mut |run, surface, _| {
-            let started = Instant::now();
-            let (verdict, detail) = match journey(surface) {
-                Ok(detail) => (Verdict::Pass, detail),
-                Err(why) => (Verdict::Fail, why),
-            };
-            run.add(Row {
-                journey: Journey::Map.name().to_owned(),
-                case: "build, edit, save, compile, play from here, walk".to_owned(),
-                surface: "mcp".to_owned(),
-                verdict,
-                detail,
-                secs: started.elapsed().as_secs_f64(),
-                finished: None,
-            });
-        },
-    );
+    on_mcp(run, Journey::Map, Project::Id1, assets, &mut cases);
+}
+
+/// The journey on `surface`, over the project at `project`, with its row.
+pub(crate) fn cases(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
+    let started = Instant::now();
+    let (verdict, detail) = match journey(surface) {
+        Ok(detail) => (Verdict::Pass, detail),
+        Err(why) => (Verdict::Fail, why),
+    };
+    run.add(Row {
+        journey: Journey::Map.name().to_owned(),
+        case: "build, edit, save, compile, play from here, walk".to_owned(),
+        surface: run.via.name().to_owned(),
+        verdict,
+        detail,
+        secs: started.elapsed().as_secs_f64(),
+        finished: None,
+    });
 }
 
 fn call(surface: &mut dyn Surface, command: &str, params: Value) -> Result<Value, String> {
@@ -215,13 +214,15 @@ fn room(surface: &mut dyn Surface, middle: [f64; 2], door: &str) -> Result<Room,
     })
 }
 
-/// What `map.summary` says of the map, but its path.
+/// What `map.summary` says of the map, but its path, with the brushes `map.brushes` lists
+/// around the pillar, where it stands before and after its move.
 fn summary(surface: &mut dyn Surface) -> Result<Value, String> {
     let mut answer = call(surface, "map.summary", json!({}))?;
     if let Some(object) = answer.as_object_mut() {
         object.remove("path");
     }
-    Ok(answer)
+    let brushes = call(surface, "map.brushes", json!({ "within": AROUND_PILLAR }))?;
+    Ok(json!([answer, brushes]))
 }
 
 fn origin(state: Option<&Value>) -> Result<[f64; 3], String> {

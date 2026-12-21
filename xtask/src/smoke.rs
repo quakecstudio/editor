@@ -9,29 +9,36 @@
 //! - `real`: the levels the games ship, played ([`journeys::real`]).
 //! - `mod`: QuakeC edited, built and seen in the game ([`journeys::modding`]).
 //! - `map`: a level built by hand and played from the editor ([`journeys::map_edit`]).
+//! - `cli`: a project made, built, checked and tested on the command line
+//!   ([`journeys::command_line`]).
 //! - `sweep`: every command of the registry called once on each surface ([`journeys::sweep`]).
 //!
 //! Each case is a row of `target/smoke/<run>/report.md` and `report.json`. The run is compared
 //! with the last one, kept in the app's cache folder, and prints what got worse.
 
+mod cli;
 mod journeys;
 mod mcp;
 mod player;
 mod report;
+mod socket;
 mod surface;
 
 use std::collections::BTreeSet;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::corpus::asset_cache;
 use crate::release_host;
 use journeys::generated::{self, Size};
-use journeys::{map_edit, modding, real, sweep};
+use journeys::{command_line, map_edit, modding, real, sweep};
 use mcp::{Launch, Mcp};
 use report::{Report, Row, Verdict};
+use serde_json::json;
+use socket::Socket;
 use surface::Surface;
 
 /// The seeds every run plays, so a run is comparable with the last.
@@ -39,6 +46,10 @@ const SEEDS: [u64; 3] = [1, 2, 3];
 /// The folder the scratch project is copied to: a mod's own name, not a game's folder such as
 /// `id1` or `data1`, which the preview host refuses.
 const MOD: &str = "smokemod";
+/// How long the desktop app may take to open its project.
+const APP_WAIT: Duration = Duration::from_secs(120);
+/// How often the desktop app is asked whether its project is open.
+const APP_POLL: Duration = Duration::from_millis(500);
 
 /// A journey of the smoke test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -51,16 +62,19 @@ pub(crate) enum Journey {
     Mod,
     /// A level built by hand, edited, saved, compiled and played from the editor.
     Map,
+    /// A project made, built, checked and tested on the command line.
+    Cli,
     /// Every command called once, after the journeys.
     Sweep,
 }
 
 impl Journey {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Generated,
         Self::Real,
         Self::Mod,
         Self::Map,
+        Self::Cli,
         Self::Sweep,
     ];
 
@@ -70,6 +84,7 @@ impl Journey {
             Self::Real => "real",
             Self::Mod => "mod",
             Self::Map => "map",
+            Self::Cli => "cli",
             Self::Sweep => "sweep",
         }
     }
@@ -145,6 +160,30 @@ impl Project {
     }
 }
 
+/// The surface a journey runs on, as its rows name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// `quakec-ide mcp`, serving its own session.
+    Mcp,
+    /// `quakec-ide` on the command line.
+    Cli,
+    /// The desktop app's socket.
+    Socket,
+    /// `quakec-ide mcp --connect`, running its tools in the desktop app's session.
+    AppMcp,
+}
+
+impl Via {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Cli => "cli",
+            Self::Socket => "socket",
+            Self::AppMcp => "mcp --connect",
+        }
+    }
+}
+
 /// Whether an install was named with `--game` or is the run's own fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named {
@@ -171,6 +210,10 @@ pub(crate) struct Args {
     /// none is named.
     #[arg(long = "seed", value_delimiter = ',')]
     seeds: Vec<u64>,
+    /// Also run the generated, mod and map journeys and the sweep in the desktop app, which
+    /// opens its window on the screen: over its socket, and through `quakec-ide mcp --connect`.
+    #[arg(long)]
+    on_screen: bool,
 }
 
 fn game_dir(text: &str) -> Result<(Game, PathBuf), String> {
@@ -187,7 +230,11 @@ pub(crate) struct Run {
     /// `target/smoke/<run>`.
     pub(crate) dir: PathBuf,
     /// The release `quakec-ide`.
-    exe: PathBuf,
+    pub(crate) exe: PathBuf,
+    /// The release desktop app, built for `--on-screen`.
+    studio: Option<PathBuf>,
+    /// The surface the journey running now is on.
+    pub(crate) via: Via,
     /// Each game's install, with whether `--game` named it.
     installs: Vec<(Game, PathBuf, Named)>,
     /// The generated levels' sizes.
@@ -231,7 +278,7 @@ impl Run {
         self.add(Row {
             journey: journey.name().to_owned(),
             case: case.to_owned(),
-            surface: "mcp".to_owned(),
+            surface: self.via.name().to_owned(),
             verdict: Verdict::NotRun,
             detail: why,
             secs: 0.0,
@@ -243,6 +290,11 @@ impl Run {
 /// Runs the smoke test; true when no case failed.
 pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let exe = build(root)?;
+    let studio = if args.on_screen {
+        Some(build_studio(root, &exe)?)
+    } else {
+        None
+    };
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -266,6 +318,8 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let mut run = Run {
         dir,
         exe,
+        studio,
+        via: Via::Mcp,
         installs,
         sizes: if args.sizes.is_empty() {
             vec![Size::Small, Size::Medium, Size::Large]
@@ -298,8 +352,12 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             Journey::Real => real::run(&mut run, &assets),
             Journey::Mod => modding::run(&mut run, &assets),
             Journey::Map => map_edit::run(&mut run, &assets),
+            Journey::Cli => command_line::run(&mut run, &assets),
             Journey::Sweep => sweep::run(&mut run, &assets)?,
         }
+    }
+    if args.on_screen {
+        on_screen(&mut run, &assets, args)?;
     }
     finish(&run)
 }
@@ -324,7 +382,7 @@ pub(crate) struct Setup {
     /// The scratch project.
     pub(crate) project: PathBuf,
     /// The game's install.
-    install: PathBuf,
+    pub(crate) install: PathBuf,
 }
 
 impl Setup {
@@ -337,7 +395,7 @@ impl Setup {
         assets: &Path,
     ) -> Option<Self> {
         let game = project.game();
-        let label = format!("{} {}", journey.name(), project.name());
+        let label = format!("{} {} {}", journey.name(), project.name(), run.via.name());
         let Some((install, _)) = run.install(game) else {
             run.not_run(
                 journey,
@@ -355,7 +413,7 @@ impl Setup {
             );
             return None;
         }
-        let work = run.dir.join(label.replace(' ', "-"));
+        let work = run.dir.join(label.replace(' ', "-").replace("--", ""));
         match scratch_project(project, assets, &work) {
             Ok(dir) => Some(Self {
                 label,
@@ -370,6 +428,11 @@ impl Setup {
         }
     }
 
+    /// The home folder the programs run with, so their settings, cache and logs are the run's.
+    pub(crate) fn home(&self) -> PathBuf {
+        self.work.join("home")
+    }
+
     /// Starts `quakec-ide mcp` on the project, in a home folder of the run's own.
     pub(crate) fn start(&self, run: &Run) -> Result<Mcp, surface::CallError> {
         Mcp::start(&Launch {
@@ -378,7 +441,46 @@ impl Setup {
             game: &self.install,
             write: &self.work,
             stderr: &self.work.join("mcp.stderr"),
-            home: &self.work.join("home"),
+            home: &self.home(),
+            connect: None,
+        })
+    }
+
+    /// Opens the desktop app on the project, with the game's install chosen, once its project
+    /// is open.
+    pub(crate) fn open_app(&self, run: &Run) -> Result<Socket, String> {
+        let studio = run
+            .studio
+            .as_deref()
+            .ok_or("the desktop app was not built")?;
+        let mut app = Socket::start(studio, &self.project, &self.home())
+            .map_err(|e| format!("the desktop app: {e}"))?;
+        let started = Instant::now();
+        while let Err(why) = app.call("project.info", json!({}), APP_WAIT) {
+            if started.elapsed() > APP_WAIT {
+                return Err(format!("the desktop app opened no project: {why}"));
+            }
+            thread::sleep(APP_POLL);
+        }
+        app.call(
+            "preview.choose_game",
+            json!({ "path": self.install }),
+            APP_WAIT,
+        )
+        .map_err(|e| format!("preview.choose_game: {e}"))?;
+        Ok(app)
+    }
+
+    /// Starts `quakec-ide mcp --connect` on the app serving `socket`, in the same home folder.
+    fn start_connected(&self, run: &Run, socket: &Path) -> Result<Mcp, surface::CallError> {
+        Mcp::start(&Launch {
+            exe: &run.exe,
+            project: &self.project,
+            game: &self.install,
+            write: &self.work,
+            stderr: &self.work.join("mcp.stderr"),
+            home: &self.home(),
+            connect: Some(socket),
         })
     }
 
@@ -396,6 +498,86 @@ impl Setup {
     }
 }
 
+/// The journeys run in the desktop app, each in an app of its own: on its socket, then through
+/// `quakec-ide mcp --connect`. One generated level and the mod and map journeys run on both;
+/// the sweep runs on the socket, which also serves the app window's own commands.
+fn on_screen(run: &mut Run, assets: &Path, args: &Args) -> Result<(), String> {
+    let chosen = |journey: Journey| args.journeys.is_empty() || args.journeys.contains(&journey);
+    for via in [Via::Socket, Via::AppMcp] {
+        if chosen(Journey::Generated) {
+            let (sizes, seeds) = (run.sizes.clone(), run.seeds.clone());
+            run.sizes = vec![Size::Small];
+            run.seeds = seeds.first().copied().into_iter().collect();
+            on_app(
+                run,
+                via,
+                Journey::Generated,
+                Project::Id1,
+                assets,
+                &mut |run, surface, _| generated::run(run, Game::Quake, surface),
+            );
+            run.sizes = sizes;
+            run.seeds = seeds;
+        }
+        if chosen(Journey::Mod) {
+            on_app(
+                run,
+                via,
+                Journey::Mod,
+                Project::Id1,
+                assets,
+                &mut modding::cases,
+            );
+        }
+        if chosen(Journey::Map) {
+            on_app(
+                run,
+                via,
+                Journey::Map,
+                Project::Id1,
+                assets,
+                &mut map_edit::cases,
+            );
+        }
+    }
+    if chosen(Journey::Sweep) {
+        run.via = Via::Socket;
+        let swept = sweep::on_app(run, assets);
+        run.via = Via::Mcp;
+        swept?;
+    }
+    Ok(())
+}
+
+/// Copies `project`'s codebase into the run, opens the desktop app on it and runs `cases` on
+/// `via`: the app's socket, or `quakec-ide mcp --connect` to it.
+pub(crate) fn on_app(
+    run: &mut Run,
+    via: Via,
+    journey: Journey,
+    project: Project,
+    assets: &Path,
+    cases: &mut dyn FnMut(&mut Run, &mut dyn Surface, &Path),
+) {
+    run.via = via;
+    if let Some(setup) = Setup::new(run, journey, project, assets) {
+        match setup.open_app(run) {
+            Ok(mut app) => match via {
+                Via::AppMcp => match setup.start_connected(run, app.path()) {
+                    Ok(mut server) => {
+                        cases(run, &mut server, &setup.project);
+                        setup.stop(run, server);
+                    }
+                    Err(why) => fail_start(run, &setup.label, why.to_string()),
+                },
+                Via::Mcp | Via::Cli | Via::Socket => cases(run, &mut app, &setup.project),
+            },
+            Err(why) => fail_start(run, &setup.label, why),
+        }
+    }
+    run.via = Via::Mcp;
+}
+
 /// Copies `project`'s codebase into the run, starts `quakec-ide mcp` on it over its game's
 /// install and runs `cases` there, with the project's folder.
 pub(crate) fn on_mcp(
@@ -405,6 +587,7 @@ pub(crate) fn on_mcp(
     assets: &Path,
     cases: &mut dyn FnMut(&mut Run, &mut dyn Surface, &Path),
 ) {
+    run.via = Via::Mcp;
     let Some(setup) = Setup::new(run, journey, project, assets) else {
         return;
     };
@@ -420,7 +603,7 @@ pub(crate) fn fail_start(run: &mut Run, label: &str, why: String) {
     run.add(Row {
         journey: "setup".to_owned(),
         case: label.to_owned(),
-        surface: "mcp".to_owned(),
+        surface: run.via.name().to_owned(),
         verdict: Verdict::Fail,
         detail: why,
         secs: 0.0,
@@ -466,6 +649,26 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Builds the release desktop app beside `quakec-ide`; returns its path.
+fn build_studio(root: &Path, exe: &Path) -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args([
+            "build",
+            "--locked",
+            "--release",
+            "--package",
+            "quakec-studio",
+        ])
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("cannot build quakec-studio: {e}"))?;
+    if !status.success() {
+        return Err(format!("cargo build of quakec-studio failed: {status}"));
+    }
+    Ok(exe.with_file_name(format!("quakec-studio{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// Builds the release `quakec-ide` and the preview host it starts; returns `quakec-ide`'s path.

@@ -2,6 +2,7 @@
 
 //! The smoke test's journeys, each a thing a person or an agent does end to end.
 
+pub(crate) mod command_line;
 pub(crate) mod generated;
 pub(crate) mod map_edit;
 pub(crate) mod modding;
