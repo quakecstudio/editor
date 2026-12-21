@@ -7694,3 +7694,71 @@ groups:
     - 'The tests pass after the fix'
     verify:
     - 'The regression tests run in cargo xtask ci'
+  - key: L-254
+    title: Smoke-test every journey and command before a release tag
+    labels:
+    - repo
+    - area:release
+    - type:test
+    size: L
+    reqs:
+    - QA-18
+    summary: |
+      Before a release tag the checks are `make ci`, the regenerated compatibility list and a play-test round run by hand over MCP. That round's discovery-play script was never checked in, so each round rebuilds it. Nothing proves before a tag that what a modder does still works end to end. Justin asked for a test that does, on 2026-12-21. His answers:
+
+      - "API" means the app's socket (`quakec-ide mcp --connect`) and ACP.
+      - The test runs locally, before each tag. It adds no CI job.
+      - The IDE is covered headless on every run, and on screen when asked.
+      - Every command is covered.
+      - The test is not a mechanical list of calls. It proves that the map generator works and that levels can be played.
+
+      `cargo xtask smoke` runs five journeys. Each checks the outcome, not only that a call answered:
+
+      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a discovery player plays to `level_end`. The gating run has `god` and `notarget`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
+      2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot.
+      3. A mod: a QuakeC edit, a check, a quick fix, a build, and the change read back in the running game with `engine.inspect`; then undo, a checkpoint round trip and a git commit.
+      4. A map: rooms and a passage built by hand, edited, undone, saved, reopened, compiled and played with `map.play_from_here`, then walked through.
+      5. An agent over ACP: a scripted stub agent driven by `qs_acp::Agent` reads and writes through the client and runs journey 1's first steps through the MCP server `session/new` hands it. With `--live-agent`, a real agent runs the same; that costs tokens, so it is opt-in.
+
+      The journeys run on these surfaces:
+
+      - MCP (`quakec-ide mcp`): every journey.
+      - The command line: `new --from`, `build`, `check`, `test`, `doctor` and `run`.
+      - The app's socket, with `--on-screen`: journeys 1, 3 and 4, also through `quakec-ide mcp --connect`.
+      - The IDE headless, on the `egui_kittest` harness of `apps/desktop/src/snapshots.rs`: journeys 3 and 4, and every menu item and palette entry once.
+      - ACP: journey 5.
+
+      After the journeys, a sweep calls every command of the registry once on each surface that offers it. Its parameters are built from the command's JSON Schema. A refusal or a parameter error passes. A panic, a crash, a transport error or no answer in 30 s fails. So a new command is covered without a table to keep. The report lists the commands only the sweep touched.
+
+      The discovery player follows `docs/agents/play-testing.md`. It plays from `game.state` only, never from the map. Each step it does the first of these that applies:
+
+      1. It shoots the nearest foe whose shot is clear, with the best weapon it holds.
+      2. It walks to the nearest item, key, button, door, lift or train not yet taken or touched.
+      3. It walks to the nearest place seen and not visited.
+
+      It keeps checkpoints and restores one after a death. The next play-test rounds use it too.
+
+      Premises, each checked on main at ffb669a0c on 2026-12-21:
+
+      - No discovery player is checked in. The only code that reads `view.foes` is the game's agent (`crates/qs-game/src/game/agent/goto.rs`), its tests and the workbench's preview (`rg 'view\.foes'`).
+      - The registry has 291 commands (`rg -c '^## ' docs/commands.md`). xtask already builds it in-process (`xtask/src/commands.rs`).
+      - `god` and `notarget` are console commands of the host (`crates/qs-sim/src/console.rs`, line 129).
+      - `map.generate` takes `size`, `seed` and `path` (docs/commands.md).
+      - `qs_acp::Agent` starts any program as the agent (`crates/qs-acp/src/process.rs`, `AgentCommand`).
+      - The desktop app's tests already render it offscreen with `egui_kittest` (`apps/desktop/Cargo.toml`).
+
+      L-251, L-252 and L-253 may stop the discovery player on e1m1 and mg1. The first full run reports what it finds, and each new defect is filed as its own issue.
+    deliverable:
+    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the discovery player (`player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
+    - '`apps/desktop/src/smoke.rs`: the headless IDE journeys and the menu and palette sweep, run by `cargo nextest run -p quakec-studio smoke`'
+    - '`target/smoke/<run>/report.md` and `report.json` for each run, compared with the last run''s, kept in the cache directory'
+    - '`docs/releasing.md` runs the smoke test before a tag; `CLAUDE.md` lists the command; `docs/agents/play-testing.md` names the player as a round''s script'
+    acceptance:
+    - 'A full run on macOS with the GOG Quake and Hexen II installs and `--on-screen` passes, and its report, in the PR, shows each journey on each surface'
+    - 'Every generated level of the seed list reaches `level_end` in the gating run'
+    - 'The sweep calls every command of the registry on each surface that offers it'
+    - 'Each of these, made by hand and reverted, fails the run and is named in the report: `map.generate` with no exit, a leak in `qs-map-bsp`, a command that panics, and the stub agent without the MCP server'
+    - 'A second run with no change reports no regression'
+    verify:
+    - 'cargo xtask smoke --game quake=<install> --game hexen2=<install> --on-screen, its report in the PR'
+    - cargo xtask ci
