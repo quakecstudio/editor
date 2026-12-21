@@ -6,6 +6,10 @@
 //!
 //! - `generated`: generated levels made, compiled, checked and played to their exits
 //!   ([`journeys::generated`]).
+//! - `real`: the levels the games ship, played ([`journeys::real`]).
+//! - `mod`: QuakeC edited, built and seen in the game ([`journeys::modding`]).
+//! - `map`: a level built by hand and played from the editor ([`journeys::map_edit`]).
+//! - `sweep`: every command of the registry called once on each surface ([`journeys::sweep`]).
 //!
 //! Each case is a row of `target/smoke/<run>/report.md` and `report.json`. The run is compared
 //! with the last one, kept in the app's cache folder, and prints what got worse.
@@ -16,6 +20,8 @@ mod player;
 mod report;
 mod surface;
 
+use std::collections::BTreeSet;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,8 +29,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::corpus::asset_cache;
 use crate::release_host;
 use journeys::generated::{self, Size};
+use journeys::{map_edit, modding, real, sweep};
 use mcp::{Launch, Mcp};
 use report::{Report, Row, Verdict};
+use surface::Surface;
 
 /// The seeds every run plays, so a run is comparable with the last.
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -37,18 +45,48 @@ const MOD: &str = "smokemod";
 pub(crate) enum Journey {
     /// Generated levels, made and played to their exits.
     Generated,
+    /// The levels the games ship, played.
+    Real,
+    /// QuakeC edited, checked, fixed, played, committed and restored.
+    Mod,
+    /// A level built by hand, edited, saved, compiled and played from the editor.
+    Map,
+    /// Every command called once, after the journeys.
+    Sweep,
 }
 
-/// A game the journeys play.
+impl Journey {
+    const ALL: [Self; 5] = [
+        Self::Generated,
+        Self::Real,
+        Self::Mod,
+        Self::Map,
+        Self::Sweep,
+    ];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::Real => "real",
+            Self::Mod => "mod",
+            Self::Map => "map",
+            Self::Sweep => "sweep",
+        }
+    }
+}
+
+/// A game whose install the journeys play over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Game {
-    /// Quake, with id 1.01's QuakeC.
+    /// Quake.
     Quake,
-    /// Hexen II, with uHexen2's HexenC.
+    /// Hexen II.
     Hexen2,
 }
 
 impl Game {
+    const ALL: [Self; 2] = [Self::Quake, Self::Hexen2];
+
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Quake => "quake",
@@ -56,19 +94,64 @@ impl Game {
         }
     }
 
-    /// The corpus codebase the game's project is copied from (`corpus/manifest.toml`).
-    const fn codebase(self) -> &'static str {
+    /// The project generated levels are made in.
+    const fn project(self) -> Project {
         match self {
-            Self::Quake => "id-1.01",
-            Self::Hexen2 => "hexen2",
+            Self::Quake => Project::Id1,
+            Self::Hexen2 => Project::Hexen2,
         }
     }
 
     fn parse(name: &str) -> Option<Self> {
-        [Self::Quake, Self::Hexen2]
-            .into_iter()
-            .find(|game| game.name() == name)
+        Self::ALL.into_iter().find(|game| game.name() == name)
     }
+}
+
+/// A project a journey opens: a corpus codebase copied into the run, over a game's install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Project {
+    /// id's QuakeC 1.01.
+    Id1,
+    /// id's QuakeWorld QuakeC, read as QuakeWorld from its files.
+    QuakeWorld,
+    /// uHexen2's HexenC.
+    Hexen2,
+}
+
+impl Project {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Id1 => "id1",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
+        }
+    }
+
+    /// The corpus codebase the project is copied from (`corpus/manifest.toml`).
+    const fn codebase(self) -> &'static str {
+        match self {
+            Self::Id1 => "id-1.01",
+            Self::QuakeWorld => "quakeworld",
+            Self::Hexen2 => "hexen2",
+        }
+    }
+
+    /// The game whose install the project plays over.
+    pub(crate) const fn game(self) -> Game {
+        match self {
+            Self::Id1 | Self::QuakeWorld => Game::Quake,
+            Self::Hexen2 => Game::Hexen2,
+        }
+    }
+}
+
+/// Whether an install was named with `--game` or is the run's own fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// `--game` named it.
+    ByUser,
+    /// LibreQuake from the test assets, which has none of the games' own levels.
+    Fallback,
 }
 
 /// `cargo xtask smoke [--journey ...] [--game <game>=<dir>]... [--size ...] [--seed ...]`.
@@ -105,14 +188,26 @@ pub(crate) struct Run {
     pub(crate) dir: PathBuf,
     /// The release `quakec-ide`.
     exe: PathBuf,
+    /// Each game's install, with whether `--game` named it.
+    installs: Vec<(Game, PathBuf, Named)>,
     /// The generated levels' sizes.
     pub(crate) sizes: Vec<Size>,
     /// The generated levels' seeds, the fresh one last.
     pub(crate) seeds: Vec<u64>,
+    /// Every command a journey called, for the sweep's list of what only it touched.
+    used: BTreeSet<String>,
     report: Report,
 }
 
 impl Run {
+    /// The install `game` plays over, with whether it was named.
+    pub(crate) fn install(&self, game: Game) -> Option<(&Path, Named)> {
+        self.installs
+            .iter()
+            .find(|(which, _, _)| *which == game)
+            .map(|(_, dir, named)| (dir.as_path(), *named))
+    }
+
     /// Adds a case's row, printing it as it comes.
     pub(crate) fn add(&mut self, row: Row) {
         println!(
@@ -129,6 +224,19 @@ impl Run {
             row.detail
         );
         self.report.rows.push(row);
+    }
+
+    /// Adds a row for a case that was not run, and why.
+    pub(crate) fn not_run(&mut self, journey: Journey, case: &str, why: String) {
+        self.add(Row {
+            journey: journey.name().to_owned(),
+            case: case.to_owned(),
+            surface: "mcp".to_owned(),
+            verdict: Verdict::NotRun,
+            detail: why,
+            secs: 0.0,
+            finished: None,
+        });
     }
 }
 
@@ -148,91 +256,170 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     };
     // One seed drawn afresh each run, so the generator meets levels no run has played.
     seeds.push(stamp);
+    let assets = asset_cache().ok_or("no cache folder for the test assets")?;
+    let installs = Game::ALL
+        .into_iter()
+        .filter_map(|game| {
+            install(game, &args.games, &assets).map(|(dir, named)| (game, dir, named))
+        })
+        .collect();
     let mut run = Run {
         dir,
         exe,
+        installs,
         sizes: if args.sizes.is_empty() {
             vec![Size::Small, Size::Medium, Size::Large]
         } else {
             args.sizes.clone()
         },
         seeds,
+        used: BTreeSet::new(),
         report: Report::default(),
     };
-    let journeys = if args.journeys.is_empty() {
-        vec![Journey::Generated]
-    } else {
-        args.journeys.clone()
-    };
-    let assets = asset_cache().ok_or("no cache folder for the test assets")?;
-    for game in [Game::Quake, Game::Hexen2] {
-        let Some(install) = install(game, &args.games, &assets) else {
-            run.add(Row {
-                journey: "generated".to_owned(),
-                case: game.name().to_owned(),
-                surface: "mcp".to_owned(),
-                verdict: Verdict::NotRun,
-                detail: format!(
-                    "no {} install: give --game {}=<dir>",
-                    game.name(),
-                    game.name()
-                ),
-                secs: 0.0,
-                finished: None,
-            });
-            continue;
-        };
-        if journeys.contains(&Journey::Generated) {
-            on_mcp(&mut run, game, &install, &assets, generated::run);
+    // In the order of ALL, so the sweep comes last, in the state the journeys left.
+    let journeys = Journey::ALL
+        .into_iter()
+        .filter(|journey| args.journeys.is_empty() || args.journeys.contains(journey));
+    for journey in journeys {
+        match journey {
+            Journey::Generated => {
+                for game in Game::ALL {
+                    on_mcp(
+                        &mut run,
+                        journey,
+                        game.project(),
+                        &assets,
+                        &mut |run, surface, _| {
+                            generated::run(run, game, surface);
+                        },
+                    );
+                }
+            }
+            Journey::Real => real::run(&mut run, &assets),
+            Journey::Mod => modding::run(&mut run, &assets),
+            Journey::Map => map_edit::run(&mut run, &assets),
+            Journey::Sweep => sweep::run(&mut run, &assets)?,
         }
     }
     finish(&run)
 }
 
 /// The install `game` plays: the one `--game` names, else LibreQuake for Quake.
-fn install(game: Game, named: &[(Game, PathBuf)], assets: &Path) -> Option<PathBuf> {
+fn install(game: Game, named: &[(Game, PathBuf)], assets: &Path) -> Option<(PathBuf, Named)> {
     named
         .iter()
         .find(|(which, _)| *which == game)
-        .map(|(_, dir)| dir.clone())
-        .or_else(|| (game == Game::Quake).then(|| assets.join("librequake-lite")))
+        .map(|(_, dir)| (dir.clone(), Named::ByUser))
+        .or_else(|| {
+            (game == Game::Quake).then(|| (assets.join("librequake-lite"), Named::Fallback))
+        })
 }
 
-/// Copies the game's codebase into a scratch project, starts `quakec-ide mcp` on it and runs
-/// `journey` there. A server that cannot start fails the journey's row.
-fn on_mcp(
-    run: &mut Run,
-    game: Game,
-    install: &Path,
-    assets: &Path,
-    journey: fn(&mut Run, Game, &mut dyn surface::Surface),
-) {
-    let work = run.dir.join(game.name());
-    let project = match scratch_project(game, assets, &work) {
-        Ok(project) => project,
-        Err(why) => return fail_start(run, game, why),
-    };
-    let launch = Launch {
-        exe: &run.exe,
-        project: &project,
-        game: install,
-        write: &work,
-        stderr: &work.join("mcp.stderr"),
-    };
-    let mut server = match Mcp::start(&launch) {
-        Ok(server) => server,
-        Err(why) => return fail_start(run, game, why.to_string()),
-    };
-    journey(run, game, &mut server);
-    if let Err(why) = server.stop() {
-        fail_start(run, game, format!("the server did not stop cleanly: {why}"));
+/// A project copied into the run, over its game's install, ready for a server to open.
+pub(crate) struct Setup {
+    /// What the journey and project are called in the report.
+    pub(crate) label: String,
+    /// `target/smoke/<run>/<journey>-<project>`.
+    work: PathBuf,
+    /// The scratch project.
+    pub(crate) project: PathBuf,
+    /// The game's install.
+    install: PathBuf,
+}
+
+impl Setup {
+    /// Copies `project`'s codebase into the run. A journey whose game has no install is not
+    /// run, and one whose project cannot be made fails its setup: both add their row.
+    pub(crate) fn new(
+        run: &mut Run,
+        journey: Journey,
+        project: Project,
+        assets: &Path,
+    ) -> Option<Self> {
+        let game = project.game();
+        let label = format!("{} {}", journey.name(), project.name());
+        let Some((install, _)) = run.install(game) else {
+            run.not_run(
+                journey,
+                project.name(),
+                format!("no {0} install: give --game {0}=<dir>", game.name()),
+            );
+            return None;
+        };
+        let install = install.to_path_buf();
+        if !install.is_dir() {
+            fail_start(
+                run,
+                &label,
+                format!("{}: no such folder", install.display()),
+            );
+            return None;
+        }
+        let work = run.dir.join(label.replace(' ', "-"));
+        match scratch_project(project, assets, &work) {
+            Ok(dir) => Some(Self {
+                label,
+                work,
+                project: dir,
+                install,
+            }),
+            Err(why) => {
+                fail_start(run, &label, why);
+                None
+            }
+        }
+    }
+
+    /// Starts `quakec-ide mcp` on the project, in a home folder of the run's own.
+    pub(crate) fn start(&self, run: &Run) -> Result<Mcp, surface::CallError> {
+        Mcp::start(&Launch {
+            exe: &run.exe,
+            project: &self.project,
+            game: &self.install,
+            write: &self.work,
+            stderr: &self.work.join("mcp.stderr"),
+            home: &self.work.join("home"),
+        })
+    }
+
+    /// Stops `server`, keeping the commands it was called with as used by a journey; a server
+    /// that does not stop cleanly fails the setup.
+    pub(crate) fn stop(&self, run: &mut Run, server: Mcp) {
+        run.used.extend(server.used().iter().cloned());
+        if let Err(why) = server.stop() {
+            fail_start(
+                run,
+                &self.label,
+                format!("the server did not stop cleanly: {why}"),
+            );
+        }
     }
 }
 
-fn fail_start(run: &mut Run, game: Game, why: String) {
+/// Copies `project`'s codebase into the run, starts `quakec-ide mcp` on it over its game's
+/// install and runs `cases` there, with the project's folder.
+pub(crate) fn on_mcp(
+    run: &mut Run,
+    journey: Journey,
+    project: Project,
+    assets: &Path,
+    cases: &mut dyn FnMut(&mut Run, &mut dyn Surface, &Path),
+) {
+    let Some(setup) = Setup::new(run, journey, project, assets) else {
+        return;
+    };
+    let mut server = match setup.start(run) {
+        Ok(server) => server,
+        Err(why) => return fail_start(run, &setup.label, why.to_string()),
+    };
+    cases(run, &mut server, &setup.project);
+    setup.stop(run, server);
+}
+
+pub(crate) fn fail_start(run: &mut Run, label: &str, why: String) {
     run.add(Row {
         journey: "setup".to_owned(),
-        case: game.name().to_owned(),
+        case: label.to_owned(),
         surface: "mcp".to_owned(),
         verdict: Verdict::Fail,
         detail: why,
@@ -241,19 +428,19 @@ fn fail_start(run: &mut Run, game: Game, why: String) {
     });
 }
 
-/// The game's corpus codebase copied to `work/smokemod`, its project file's mod renamed.
-fn scratch_project(game: Game, assets: &Path, work: &Path) -> Result<PathBuf, String> {
-    let source = assets.join("codebase").join(game.codebase());
+/// The project's corpus codebase copied to `work/smokemod`, its project file's mod renamed.
+fn scratch_project(project: Project, assets: &Path, work: &Path) -> Result<PathBuf, String> {
+    let source = assets.join("codebase").join(project.codebase());
     if !source.is_dir() {
         return Err(format!(
             "{}: missing; run cargo xtask corpus fetch {}",
             source.display(),
-            game.codebase()
+            project.codebase()
         ));
     }
-    let project = work.join(MOD);
-    copy_tree(&source, &project)?;
-    let toml = project.join("quakec.toml");
+    let dir = work.join(MOD);
+    copy_tree(&source, &dir)?;
+    let toml = dir.join("quakec.toml");
     if let Ok(text) = fs::read_to_string(&toml) {
         let mut file: toml::Table = text
             .parse()
@@ -263,7 +450,7 @@ fn scratch_project(game: Game, assets: &Path, work: &Path) -> Result<PathBuf, St
         }
         fs::write(&toml, file.to_string()).map_err(|e| format!("{}: {e}", toml.display()))?;
     }
-    Ok(project)
+    Ok(dir)
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
@@ -335,13 +522,21 @@ mod tests {
         let assets = Path::new("/a");
         assert_eq!(
             install(Game::Quake, &[], assets),
-            Some(PathBuf::from("/a/librequake-lite"))
+            Some((PathBuf::from("/a/librequake-lite"), Named::Fallback))
         );
         assert_eq!(install(Game::Hexen2, &[], assets), None);
         let named = [(Game::Hexen2, PathBuf::from("/g/h2"))];
         assert_eq!(
             install(Game::Hexen2, &named, assets),
-            Some(PathBuf::from("/g/h2"))
+            Some((PathBuf::from("/g/h2"), Named::ByUser))
         );
+    }
+
+    #[test]
+    fn each_project_plays_over_its_games_install() {
+        assert_eq!(Project::Id1.game(), Game::Quake);
+        assert_eq!(Project::QuakeWorld.game(), Game::Quake);
+        assert_eq!(Project::Hexen2.game(), Game::Hexen2);
+        assert_eq!(Game::Hexen2.project(), Project::Hexen2);
     }
 }

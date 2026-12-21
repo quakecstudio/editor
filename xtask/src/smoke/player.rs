@@ -209,6 +209,24 @@ pub(crate) struct Tally {
     pub(crate) ends: BTreeMap<String, u32>,
     /// Places visited and places seen.
     pub(crate) places: (usize, usize),
+    /// The doors reached, each counted once.
+    pub(crate) doors: BTreeSet<u64>,
+    /// Each walk, in order: where from, what to and how it ended. A failure keeps it, so the
+    /// walk that broke can be found.
+    pub(crate) walks: Vec<String>,
+    /// The targets given up, as the play ended.
+    pub(crate) given_up: Vec<String>,
+}
+
+impl Tally {
+    /// The walks, then the targets given up, a line each.
+    pub(crate) fn log(&self) -> String {
+        let mut text = self.walks.join("\n");
+        text.push_str("\n\ngiven up:\n");
+        text.push_str(&self.given_up.join("\n"));
+        text.push('\n');
+        text
+    }
 }
 
 /// What the player learned of the level. A checkpoint keeps a copy and a restore puts it back,
@@ -271,6 +289,13 @@ impl<'s> Player<'s> {
                 .count(),
             self.memory.places.len(),
         );
+        self.tally.given_up = self
+            .memory
+            .failed
+            .iter()
+            .filter(|(_, failed)| **failed >= TRIES)
+            .map(|(target, _)| self.describe(*target))
+            .collect();
         Ok((outcome, self.tally, self.last))
     }
 
@@ -486,6 +511,24 @@ impl<'s> Player<'s> {
         nearest(places)
     }
 
+    /// A target in words: an edict's number, classname and middle, or a point.
+    fn describe(&self, target: Target) -> String {
+        match target {
+            Target::Edict(edict) => {
+                let entity = self.memory.seen.get(&edict);
+                format!(
+                    "edict {edict} {} at {}",
+                    entity.and_then(classname).unwrap_or("?"),
+                    entity
+                        .and_then(|entity| entity.get("middle"))
+                        .unwrap_or(&Value::Null)
+                )
+            }
+            Target::Gate(key) => format!("slipgate at {}", key.point().to_json()),
+            Target::Place(key) => format!("place at {}", key.point().to_json()),
+        }
+    }
+
     fn tries(&self, target: Target) -> bool {
         self.memory
             .failed
@@ -582,6 +625,7 @@ impl<'s> Player<'s> {
     }
 
     fn walk(&mut self, target: Target) -> Result<bool, CallError> {
+        let from = self.last.get("origin").cloned().unwrap_or(Value::Null);
         let mut params = json!({
             "frames": WALK_FRAMES,
             "foes": self.mode.foes(),
@@ -596,7 +640,11 @@ impl<'s> Player<'s> {
         }
         let answer = match self.call("game.goto", params) {
             Ok(answer) => answer,
-            Err(CallError::Refused(_)) => {
+            Err(CallError::Refused(why)) => {
+                self.tally.walks.push(format!(
+                    "from {from} to {}: refused: {why}",
+                    self.describe(target)
+                ));
                 self.fail(target);
                 return Ok(false);
             }
@@ -608,6 +656,12 @@ impl<'s> Player<'s> {
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
+        self.tally.walks.push(format!(
+            "from {from} to {}: {end} after {} frames, at {}",
+            self.describe(target),
+            answer.get("frames").unwrap_or(&Value::Null),
+            self.last.get("origin").unwrap_or(&Value::Null)
+        ));
         let count = self.tally.ends.entry(end.clone()).or_insert(0);
         *count = count.saturating_add(1);
         if ended(&answer) {
@@ -618,6 +672,7 @@ impl<'s> Player<'s> {
                 Target::Edict(edict) => {
                     self.memory.reached.insert(edict);
                     if self.memory.doors.contains(&edict) {
+                        self.tally.doors.insert(edict);
                         // Stand at the door while it opens, then look through it.
                         return self.wait();
                     }

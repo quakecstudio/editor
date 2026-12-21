@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::player::{Mode, Outcome, Player};
+use super::super::player::{Mode, Outcome, Player, Tally};
 use super::super::report::{Row, Verdict};
 use super::super::surface::{CallError, Surface};
 use super::super::{Game, Run};
@@ -113,18 +113,22 @@ fn level(
         .to_owned();
     // A seed whose level fails gives way to the seeds after it (map.generate).
     let made_seed = made.get("seed").and_then(Value::as_u64).unwrap_or(seed);
-    let keep = |why: String, last: &Value| -> String {
-        let kept = keep_failure(run, case, &path, last);
+    let keep = |why: String, last: &Value, tally: Option<&Tally>| -> String {
+        let kept = keep_failure(run, case, &path, last, tally);
         format!("{why} (seed {made_seed}; kept in {kept})")
     };
 
     let sealed = call(surface, "map.compile", json!({}))?;
     if let Some(problem) = compile_problem(&sealed) {
-        return Err(keep(format!("map.compile: {problem}"), &Value::Null));
+        return Err(keep(format!("map.compile: {problem}"), &Value::Null, None));
     }
     let full = call(surface, "map.run_profile", json!({}))?;
     if let Some(problem) = full.get("report").and_then(compile_problem) {
-        return Err(keep(format!("map.run_profile: {problem}"), &Value::Null));
+        return Err(keep(
+            format!("map.run_profile: {problem}"),
+            &Value::Null,
+            None,
+        ));
     }
     for lump in ["visibility", "lighting"] {
         let bytes = full
@@ -135,6 +139,7 @@ fn level(
             return Err(keep(
                 format!("map.run_profile: no {lump} data"),
                 &Value::Null,
+                None,
             ));
         }
     }
@@ -146,6 +151,7 @@ fn level(
                 playable.get("exit").unwrap_or(&Value::Null)
             ),
             &Value::Null,
+            None,
         ));
     }
 
@@ -166,6 +172,7 @@ fn level(
                 tally.ends
             ),
             &last,
+            Some(&tally),
         ));
     }
 
@@ -234,9 +241,9 @@ pub(crate) fn one_colour_check(surface: &mut dyn Surface) -> Result<(), String> 
     Ok(())
 }
 
-/// Copies the level's `.map` and `.bsp` and the last digest under the run's `failures`;
-/// returns where.
-fn keep_failure(run: &Run, case: &str, map: &str, last: &Value) -> String {
+/// Copies the level's `.map` and `.bsp`, the last digest and the walks under the run's
+/// `failures`; returns where.
+fn keep_failure(run: &Run, case: &str, map: &str, last: &Value, tally: Option<&Tally>) -> String {
     let dir = run.dir.join("failures").join(case.replace(' ', "-"));
     let _made = fs::create_dir_all(&dir);
     let map = Path::new(map);
@@ -250,6 +257,9 @@ fn keep_failure(run: &Run, case: &str, map: &str, last: &Value) -> String {
             dir.join("last-state.json"),
             serde_json::to_string_pretty(last).unwrap_or_default(),
         );
+    }
+    if let Some(tally) = tally {
+        let _written = fs::write(dir.join("walks.txt"), tally.log());
     }
     dir.display().to_string()
 }

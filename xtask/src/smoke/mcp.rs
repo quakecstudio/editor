@@ -3,6 +3,7 @@
 //! The MCP surface: `quakec-ide mcp` over stdio, one JSON-RPC message a line (`docs/mcp.md`),
 //! each tool call answered or given up after a time limit.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -32,6 +33,10 @@ pub(crate) struct Launch<'a> {
     pub(crate) write: &'a Path,
     /// Where the server's stderr is kept.
     pub(crate) stderr: &'a Path,
+    /// The home folder the server runs with, each platform's app folders under it
+    /// (`qs-paths`), so its settings, cache and logs are the run's own and a command such as
+    /// `settings.reset` never touches the user's.
+    pub(crate) home: &'a Path,
 }
 
 /// A running `quakec-ide mcp`.
@@ -40,11 +45,15 @@ pub(crate) struct Mcp {
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
     next: u64,
+    /// Every command called, for the report's list of what only the sweep touched.
+    used: BTreeSet<String>,
 }
 
 impl Mcp {
     /// Starts the server and opens the session as a legacy client (`initialize`).
     pub(crate) fn start(launch: &Launch<'_>) -> Result<Self, CallError> {
+        std::fs::create_dir_all(launch.home)
+            .map_err(|e| CallError::Transport(format!("{}: {e}", launch.home.display())))?;
         let stderr = std::fs::File::create(launch.stderr)
             .map_err(|e| CallError::Transport(format!("{}: {e}", launch.stderr.display())))?;
         let mut child = Command::new(launch.exe)
@@ -54,6 +63,13 @@ impl Mcp {
             .arg(launch.write)
             .arg("--game")
             .arg(launch.game)
+            .env("HOME", launch.home)
+            .env("APPDATA", launch.home.join("roaming"))
+            .env("LOCALAPPDATA", launch.home.join("local"))
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_STATE_HOME")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
@@ -78,6 +94,7 @@ impl Mcp {
             stdin,
             lines,
             next: 0,
+            used: BTreeSet::new(),
         };
         mcp.request(
             "initialize",
@@ -142,6 +159,26 @@ impl Mcp {
         CallError::Exited(status)
     }
 
+    /// The tools the server offers, by name (`tools/list`).
+    pub(crate) fn tools(&mut self) -> Result<BTreeSet<String>, CallError> {
+        let listed = self.request("tools/list", &json!({}), OPEN_WAIT)?;
+        Ok(listed
+            .get("tools")
+            .and_then(Value::as_array)
+            .map_or_default(|tools| {
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect()
+            }))
+    }
+
+    /// Every command called on this server.
+    pub(crate) const fn used(&self) -> &BTreeSet<String> {
+        &self.used
+    }
+
     /// Closes stdin and waits for the server to stop, as a client that has gone does.
     pub(crate) fn stop(mut self) -> Result<(), CallError> {
         drop(self.stdin.take());
@@ -159,6 +196,7 @@ impl Mcp {
 
 impl Surface for Mcp {
     fn call(&mut self, command: &str, params: Value, wait: Duration) -> Result<Value, CallError> {
+        self.used.insert(command.to_owned());
         let result = self.request(
             "tools/call",
             &json!({ "name": command, "arguments": params }),

@@ -69,6 +69,10 @@ impl Row {
 pub(crate) struct Report {
     /// The rows, in the order they ran.
     pub(crate) rows: Vec<Row>,
+    /// The commands only the sweep called, which no journey used: where new journeys should
+    /// come from.
+    #[serde(default)]
+    pub(crate) swept_only: Vec<String>,
 }
 
 impl Report {
@@ -144,6 +148,19 @@ impl Report {
                 row.detail.replace('|', "\\|").replace('\n', " ")
             );
         }
+        if !self.swept_only.is_empty() {
+            let _infallible = writeln!(
+                text,
+                "\n## Commands only the sweep called\n\nNo journey used these {}: each is a \
+                 journey still to write.\n\n{}",
+                self.swept_only.len(),
+                self.swept_only
+                    .iter()
+                    .map(|id| format!("`{id}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         text
     }
 
@@ -183,9 +200,11 @@ mod tests {
     #[test]
     fn a_pass_that_now_fails_is_a_regression() {
         let last = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::Pass, 1.0, None)],
         };
         let now = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::Fail, 1.0, None)],
         };
         assert_eq!(now.regressions(&last).len(), 1);
@@ -195,9 +214,11 @@ mod tests {
     #[test]
     fn a_failure_that_still_fails_or_a_new_case_is_none() {
         let last = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::Fail, 1.0, None)],
         };
         let now = Report {
+            swept_only: Vec::new(),
             rows: vec![
                 row("a", Verdict::Fail, 1.0, None),
                 row("b", Verdict::Fail, 1.0, None),
@@ -209,9 +230,11 @@ mod tests {
     #[test]
     fn a_level_no_longer_finished_is_a_regression() {
         let last = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::Pass, 1.0, Some(true))],
         };
         let now = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::Pass, 1.0, Some(false))],
         };
         assert_eq!(now.regressions(&last).len(), 1);
@@ -220,6 +243,7 @@ mod tests {
     #[test]
     fn only_a_timed_step_more_than_twice_as_slow_is_a_regression() {
         let last = Report {
+            swept_only: Vec::new(),
             rows: vec![
                 row("slow", Verdict::Pass, 10.0, None),
                 row("same", Verdict::Pass, 10.0, None),
@@ -227,6 +251,7 @@ mod tests {
             ],
         };
         let now = Report {
+            swept_only: Vec::new(),
             rows: vec![
                 row("slow", Verdict::Pass, 20.5, None),
                 row("same", Verdict::Pass, 20.0, None),
@@ -241,6 +266,7 @@ mod tests {
     #[test]
     fn not_run_is_not_a_failure() {
         let now = Report {
+            swept_only: Vec::new(),
             rows: vec![row("a", Verdict::NotRun, 0.0, None)],
         };
         assert!(now.passed());
