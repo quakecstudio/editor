@@ -7715,7 +7715,7 @@ groups:
       `cargo xtask smoke` runs five journeys. Each checks the outcome, not only that a call answered:
 
       1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a discovery player plays to `level_end`. The gating run has `god` and `notarget`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
-      2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot.
+      2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot. With a Quake install, every level of id's Quake too, from the start map through the four episodes and their secret levels to the end map: each played with `god` to its exit, and then the next level loads (Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels").
       3. A mod: a QuakeC edit, a check, a quick fix, a build, and the change read back in the running game with `engine.inspect`; then undo, a checkpoint round trip and a git commit.
       4. A map: rooms and a passage built by hand, edited, undone, saved, reopened, compiled and played with `map.play_from_here`, then walked through.
       5. An agent over ACP: a scripted stub agent driven by `qs_acp::Agent` reads and writes through the client and runs journey 1's first steps through the MCP server `session/new` hands it. With `--live-agent`, a real agent runs the same; that costs tokens, so it is opt-in.
@@ -7756,6 +7756,7 @@ groups:
     acceptance:
     - 'A full run on macOS with the GOG Quake and Hexen II installs and `--on-screen` passes, and its report, in the PR, shows each journey on each surface'
     - 'Every generated level of the seed list reaches `level_end` in the gating run'
+    - 'Every level of id''s Quake reaches `level_end` in the gating run, and the next level loads after each but the end map'
     - 'The sweep calls every command of the registry on each surface that offers it'
     - 'Each of these, made by hand and reverted, fails the run and is named in the report: `map.generate` with no exit, a leak in `qs-map-bsp`, a command that panics, and the stub agent without the MCP server'
     - 'A second run with no change reports no regression'

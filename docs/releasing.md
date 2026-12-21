@@ -414,6 +414,10 @@ in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP
 - **Real levels**, for each game whose install `--game` names: id 1.01's e1m1 to e1m2, e1m1 in
   coop with a bot, the rerelease's hip1m1 and mg1, QuakeWorld's dm3 with three bots, and Hexen
   II's demo1 with each class.
+- **id's levels**, with a Quake install: every level of id's Quake, from the start map through
+  the four episodes and their secret levels to the end map. The discovery player plays each with
+  `god` and must reach its exit, and then the next level must load. The end map is the one
+  exception: the game ends there, so reaching its end is enough. A full run takes hours.
 - **A mod**: QuakeC edited, checked, fixed with a quick fix, undone, played (the edit shows in
   the player's health), committed with git and restored from a checkpoint.
 - **A map built by hand**: rooms, a passage, a brush moved, undone, saved, reopened, compiled
