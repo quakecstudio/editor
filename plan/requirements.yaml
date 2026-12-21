@@ -300,3 +300,4 @@ sections:
       - {id: TEST-10, kind: stated, text: "Readiness numbers become CI ratchets so a ready layer cannot decay"}
       - {id: TEST-11, kind: stated, text: "A lower-layer defect found from above reopens that layer's readiness"}
       - {id: TEST-12, kind: stated, text: "No issue that builds on a lower layer starts until that layer's readiness issue passes (owner's rule, 2026-10-15)"}
+      - {id: TEST-13, kind: implied, text: "Memory budgets checked beside the time budgets: peak heap memory within its budget, and no growth when an operation is repeated; regressions over 10% fail"}
