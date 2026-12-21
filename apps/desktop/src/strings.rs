@@ -2414,7 +2414,7 @@ impl Text {
             Self::GameQuestionHeading => "Which game is this project for?",
             Self::GameQuestionWhy => {
                 "QuakeC Studio picked these from the project's files. Check them below. Saving \
-                 writes them to quakec.toml, so you are not asked again."
+                 writes them to quakec.toml."
             }
             Self::DialectQuestion => "Dialect",
             Self::NewProjectBuiltOn => "Built on",

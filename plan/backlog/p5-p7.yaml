@@ -7843,3 +7843,90 @@ groups:
     - 'The smoke test''s gating run finishes e1m1 and e1m2 follows (`cargo xtask smoke --journey real`)'
     verify:
     - 'The regression test runs in cargo xtask ci'
+  - key: L-258
+    title: Generated Hexen II levels end in a doorway and passage, as Raven's do
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-16
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21. `map.generate` builds every exit as a 64-unit `trigger_changelevel` between four posts under a light (`crates/qs-map-gen/src/lib.rs`, `exit`). It lays a slipgate floor under it only when the game has a texture whose name starts with `*tele` (`theme.rs`, `gate`), and Hexen II has none. A player who has never seen the level finds a Quake exit by its slipgate. A Hexen II exit made this way shows nothing that says it is the way out.
+
+      Raven's levels show what a Hexen II exit is. A survey of `data1/pak0.pak` and `pak1.pak` found 44 `trigger_changelevel` brushes:
+
+      - 42 are thin, 6 to 14 units deep, about 126 units wide and 102 to 134 high: a doorway's size;
+      - they stand across a doorway or a passage, most with the trigger texture `rtex114`, and the faces round them are the level's own walls, with no texture that marks them;
+      - two, in meso2 and meso5, are 98 by 98 by 126 boxes.
+
+      So a Hexen II player finds the exit as a way on: a doorway to walk through.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; Hexen II (GOG), `data1/pak0.pak` and `pak1.pak`
+    deliverable:
+    - 'crates/qs-map-gen: under Hexen II the exit room has a doorway onto a short passage, with a thin `trigger_changelevel` across the passage, sized as Raven''s; Quake''s exit stays as it is'
+    - 'a test'
+    acceptance:
+    - 'A test generates a Hexen II level and finds its exit trigger a doorway''s size, across a passage that leads out of the exit room, and fails before the change'
+    - '`map.playability` still answers that the level can be finished'
+    - 'The smoke test''s discovery player reaches the exit of a generated Hexen II level that it reaches every other part of (`cargo xtask smoke --journey generated --game hexen2=<dir>`)'
+    verify:
+    - 'The test runs in cargo xtask ci'
+  - key: L-259
+    title: A Hexen II walk finds no route down from a plat at its top
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 1}` under Hexen II (the generator gave way to seed 2), played with `god` and `notarget` by discovery over MCP. The level's way down is a `func_plat` over x -56 to 56, y -1312 to -928, drawn at its top, z 0, with `height` 128. uHexen2's `plats.hc` starts it at the bottom and sends it up when a player touches it, as id's does. The exit is on the floor below, at z -128.
+
+      The player rode the plat partway down and walked toward [-32, -960, -104], below the plat's top. That walk ended `stuck` after 292 frames, with the player at [-32, -964, 0], back on the plat at its top. From there, at [-32, -1296, 0], every walk to a place on the floor below answered `no_route` after 0 frames: [-32, -1344, -104], [32, -1344, -104], [-48, -1472, -104], [32, -1472, -104] and [64, -1584, -104]. The player gave the level up after 4751 frames.
+
+      L-251 (#1473) fixed this for Quake: a walk from a lift standing at its top. The same walk still finds no route in Hexen II, whose player's origin is at its feet (the walks above end at z 0 on a floor at z 0) where Quake's is 24 above them.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; the IDE's MCP server with the headless game; Hexen II (GOG) with uHexen2's HexenC built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies, for every game'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: under Hexen II, a walk from a plat standing at its top to a place on the floor below rides the plat down and arrives'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-260
+    title: The discovery player fights Hexen II's monsters with each class's weapons
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    - QA-18
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 1797875722}` under Hexen II, played as the Paladin with `god` and `notarget` by the smoke test's discovery player over MCP. The player ended at [-1776, 626, 0] among four live monsters, each listed in `view.foes`:
+
+      - a `monster_skull_wizard` (edict 49, health 65) 17 units away, shot clear;
+      - a `monster_imp_ice` (edict 46, health 26) 19 units away, shot clear;
+      - a `monster_mummy` (edict 47, health 185) 28 units away, shot blocked;
+      - a `monster_imp_fire` (edict 39, health 63) 85 units away, shot clear.
+
+      Its walk to [-1728, 576, 24], 73 units away, ended `stuck` three times, then `no_route`. It gave the level up after 4588 frames with 29 of 62 places visited.
+
+      The player chooses weapons from Quake's list alone (`xtask/src/smoke/player.rs`, `WEAPONS`), so under Hexen II it never changes from the class's first weapon. It leaves a foe after volleys that take no health. A person playing the Paladin fights through with the class's weapons and mana.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; the IDE's MCP server with the headless game; Hexen II (GOG) with uHexen2's HexenC built with our compiler
+    deliverable:
+    - 'xtask/src/smoke/player.rs: each game''s weapons, best first, and for Hexen II each class''s, with the mana each uses, read from what `game.state` shows'
+    - 'the player keeps at a foe in reach until it dies or the player must go back to a checkpoint'
+    - 'a test'
+    acceptance:
+    - 'A test of the player''s choice gives Hexen II''s best weapon held with mana for each class, and fails before the change'
+    - 'The smoke test''s gating run on the level above, with seed 1797875722, gets past this room'
+    verify:
+    - 'The test runs in cargo xtask ci'

@@ -111,7 +111,7 @@ not asked about. The app's `game-question` snapshot is this screen:
 Which game is this project for?
 
 QuakeC Studio picked these from the project's files. Check them below. Saving writes them
-to quakec.toml, so you are not asked again.
+to quakec.toml.
 
 progs
 (o) Quake  ( ) QuakeWorld  ( ) Hexen II
