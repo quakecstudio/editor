@@ -1676,7 +1676,7 @@ Parameters:
               "type": "object"
             },
             {
-              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.9).",
+              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.31).",
               "properties": {
                 "edict": {
                   "description": "Its number.",

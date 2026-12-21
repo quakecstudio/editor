@@ -37,7 +37,7 @@ const FL_JUMPRELEASED: i32 = 4096;
 const LANDING_DEPTH: f32 = 4096.0;
 
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
-/// (AGPLAY-4.9).
+/// (AGPLAY-4.31).
 const PLACE_REACH: f32 = 64.0;
 
 /// How slow across a player is let go at a walk's end, and for how many seconds at most it
@@ -93,7 +93,7 @@ struct Leg {
     then: Option<Goal>,
 }
 
-/// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
+/// How a walk ended before its frames ran (AGPLAY-4.31, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkEnd {
     /// No route leads there.
@@ -127,7 +127,7 @@ impl WalkEnd {
     }
 }
 
-/// A `goto` waiting for the bots' graph before its walk starts (AGPLAY-4.9): its request, the
+/// A `goto` waiting for the bots' graph before its walk starts (AGPLAY-4.31): its request, the
 /// place it goes to, the frames it asked for and the level it was asked on.
 #[derive(Clone, Debug)]
 pub(super) struct Routing {
@@ -142,7 +142,7 @@ pub(super) struct Routing {
     levels: u32,
 }
 
-/// What a walk goes to (AGPLAY-4.9): a point, or an edict's box, which a place of the graph
+/// What a walk goes to (AGPLAY-4.31): a point, or an edict's box, which a place of the graph
 /// may be within reach of, so a wide door is reached from the floor before it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Goal {
@@ -166,7 +166,7 @@ impl Goal {
         }
     }
 
-    /// Whether a sight line from `from` reaches it (AGPLAY-4.9): one to the point meets nothing
+    /// Whether a sight line from `from` reaches it (AGPLAY-4.31): one to the point meets nothing
     /// or stops within `AGPLAY_SURFACE_REACH` of it, one to the middle of the edict's box meets
     /// nothing or that edict.
     fn in_line(
@@ -188,25 +188,30 @@ impl Goal {
     }
 
     /// The places of `graph` within reach of it, nearest first, that a sight line from reaches it
-    /// (AGPLAY-4.9), so a place behind a wall is not gone to.
+    /// (AGPLAY-4.31), so a place behind a wall is not gone to. For an edict the nearest is the
+    /// nearest its box, so a button is walked to from the floor before its face.
     fn places_in_line(
         self,
         graph: &Graph,
         world: &mut qs_sim::World,
         progs: &Progs<'_>,
     ) -> Vec<Place> {
-        graph
+        let mut places: Vec<(f32, Place)> = graph
             .nearest_kept(self.at(), |point| self.distance(point) <= PLACE_REACH)
             .into_iter()
-            .filter(|&place| {
-                graph.point(place).is_some_and(|point| {
-                    self.in_line(world, progs, point).unwrap_or_else(|error| {
-                        tracing::warn!(%error, "the walk's goal was not traced");
-                        false
-                    })
-                })
+            .filter_map(|place| {
+                let point = graph.point(place)?;
+                let in_line = self.in_line(world, progs, point).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the walk's goal was not traced");
+                    false
+                });
+                in_line.then(|| (self.distance(point), place))
             })
-            .collect()
+            .collect();
+        if let Self::Edict { .. } = self {
+            places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        places.into_iter().map(|(_, place)| place).collect()
     }
 
     /// Where the walk aims: the point, or where a player stands on the edict.
@@ -418,7 +423,7 @@ fn floor_ahead(me: &Body, at: Vec3, away: f32) -> [Vec3; 2] {
     ]
 }
 
-/// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
+/// Where a player stands on `body` (AGPLAY-4.31): the middle of its box across, at the height
 /// a bot stands at on its feet (BOT-10.7), so a brush entity, whose origin is not where it is,
 /// is walked to where it is.
 fn standing_on(body: &Body) -> Vec3 {
@@ -583,7 +588,7 @@ impl Game {
         Ok(())
     }
 
-    /// The place `params` names (AGPLAY-4.17, AGPLAY-4.9): a finite `point`, or the standing
+    /// The place `params` names (AGPLAY-4.17, AGPLAY-4.31): a finite `point`, or the standing
     /// place of an `edict` in use.
     fn walk_target(&self, progs: &Progs<'_>, params: &Value) -> Result<Goal, RpcError> {
         match (params.get("point"), params.get("edict")) {
@@ -623,7 +628,7 @@ impl Game {
         }
     }
 
-    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.9): along the
+    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.31): along the
     /// route to its place, or answered with `no_route` when none leads there, or with an
     /// error when the map gives no graph.
     pub(super) fn start_walk(&mut self, client: &Client) {
@@ -715,7 +720,7 @@ impl Game {
     }
 
     /// The route of a walk to `goal` from where the player is now, wading as `wading` lets it
-    /// (AGPLAY-4.9, AGPLAY-4.29); or, when none leads there and `by_opener` allows it, the route
+    /// (AGPLAY-4.31, AGPLAY-4.29); or, when none leads there and `by_opener` allows it, the route
     /// to what opens the way first (AGPLAY-4.30); `None` when neither leads anywhere.
     fn route_to(
         &mut self,
@@ -832,7 +837,7 @@ impl Game {
         None
     }
 
-    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.9,
+    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.31,
     /// AGPLAY-4.10).
     fn walk_ended_at_once(&mut self, id: Id, end: WalkEnd) {
         let ended = json!({

@@ -95,7 +95,7 @@ pub(crate) struct AgentPlay {
     advance: Option<Advance>,
     waiting: Vec<Waiting>,
     checkpoints: BTreeMap<String, Checkpoint>,
-    /// A `goto` waiting for the bots' graph (AGPLAY-4.9).
+    /// A `goto` waiting for the bots' graph (AGPLAY-4.31).
     routing: Option<goto::Routing>,
     /// Whether a walk that ended still owes letting go of its buttons (AGPLAY-4.10).
     let_go: LetGo,

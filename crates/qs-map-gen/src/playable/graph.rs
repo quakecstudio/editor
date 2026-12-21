@@ -1052,7 +1052,7 @@ mod tests {
         assert_eq!(bucket(Vec3::new(-130.0, 200.0, 0.0)), [-3, 3]);
     }
 
-    // spec BOT-2.2, AGPLAY-4.9: the places kept, nearest first, a height counting twice, the
+    // spec BOT-2.2, AGPLAY-4.31: the places kept, nearest first, a height counting twice, the
     // first of two as near first
     #[test]
     fn the_places_kept_nearest_first() {
@@ -1409,6 +1409,29 @@ mod tests {
             None,
             "a move by it"
         );
+    }
+
+    // spec AGPLAY-4.30: the first place of a route whose move brings the player's box to a box is
+    // the one the move into it ends at, as a ride up a shaft through a trigger; a route that does
+    // not come to the box has none
+    #[test]
+    fn a_route_first_touches_a_box_where_its_move_meets_it() {
+        let g = graph(
+            &[
+                Vec3::new(0.0, 0.0, -300.0),
+                Vec3::new(100.0, 0.0, -300.0),
+                Vec3::new(100.0, 0.0, 100.0),
+                Vec3::new(200.0, 0.0, 100.0),
+            ],
+            &[(0, 1), (1, 2), (2, 3)],
+        );
+        let route = g
+            .route_avoiding(Place(0), Place(3), &Avoid::default(), Wading::Through)
+            .unwrap();
+        let shaft = Bounds::new(Vec3::new(80.0, -20.0, -1.0), Vec3::new(120.0, 20.0, 17.0));
+        assert_eq!(g.first_touching(&route, shaft), Some(Place(2)));
+        let aside = Bounds::new(Vec3::new(80.0, 200.0, -1.0), Vec3::new(120.0, 240.0, 17.0));
+        assert_eq!(g.first_touching(&route, aside), None);
     }
 
     // spec BOT-11.3: past the movers, a route goes through a shut door and over a place whose

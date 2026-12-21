@@ -47,7 +47,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 /// A screen fraction's default, the middle.
 const SCREEN_CENTRE: f32 = 0.5;
 
-/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.9).
+/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphMaking {
     /// It is not: made, or never asked for.
@@ -369,7 +369,7 @@ pub(crate) struct Game {
     /// made again for that map (AGPLAY-5.1).
     bot_graph_failed: Option<BotError>,
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
-    /// bots first needs it for an agent's walk (AGPLAY-4.9).
+    /// bots first needs it for an agent's walk (AGPLAY-4.31).
     map_bsp: Vec<u8>,
     /// Where an agent's player has stood on that map off the bots' graph, each a start of the
     /// graph made since (AGPLAY-4.22).
@@ -437,7 +437,7 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: a game with room for bots, or one whose graph
-    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
+    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.31).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
         self.stood.clear();
@@ -489,7 +489,7 @@ impl Game {
         }
     }
 
-    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.9), and whether it is still being
+    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.31), and whether it is still being
     /// made.
     fn take_bot_graph(&mut self) -> GraphMaking {
         let Some(receive) = &self.bot_graph else {
@@ -532,7 +532,7 @@ impl Game {
     }
 
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.9).
+    /// frame after it asked, whatever the thread's speed (AGPLAY-4.31).
     #[cfg(test)]
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {

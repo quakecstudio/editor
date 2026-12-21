@@ -925,7 +925,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 // spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
 // spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
-// spec AGPLAY-4.9, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
+// spec AGPLAY-4.31, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -1111,7 +1111,7 @@ fn the_player_jumps_pit_after_pit() {
     }
 }
 
-// spec AGPLAY-4.17, AGPLAY-4.9, AGPLAY-4.10: an edict is walked toward where a player stands on
+// spec AGPLAY-4.17, AGPLAY-4.31, AGPLAY-4.10: an edict is walked toward where a player stands on
 // it until the player touches it, and a second walk takes the graph the first made without
 // waiting, in each game
 #[test]
@@ -1172,7 +1172,7 @@ fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.9: a walk over a bridge that has not been brought in has no route, and
+// spec BOT-2.7, AGPLAY-4.31: a walk over a bridge that has not been brought in has no route, and
 // arrives once it is in, in each game
 #[test]
 fn a_walk_waits_for_a_bridge_to_be_in() {
@@ -1236,7 +1236,7 @@ fn a_walk_crosses_a_pit_over_a_button() {
     }
 }
 
-// spec AGPLAY-4.9, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
+// spec AGPLAY-4.31, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
 // away, and over the bridge once it is in, in each game
 #[test]
 fn a_walk_goes_round_a_bridge_that_is_away() {
@@ -1296,7 +1296,7 @@ fn a_dry_walk_makes_no_leap_over_slime() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.9: a train's deck is walked onto at the stop it is at, and off it only at
+// spec BOT-2.7, AGPLAY-4.31: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
 fn a_walk_leaves_a_train_only_at_its_stop() {
@@ -1334,7 +1334,7 @@ fn a_walk_leaves_a_train_only_at_its_stop() {
     }
 }
 
-// spec AGPLAY-4.9, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// spec AGPLAY-4.31, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
 // any place, a slab across the corridor, is walked to until the player touches its box
 #[test]
 fn the_player_walks_to_a_wide_edict() {
@@ -1848,7 +1848,7 @@ fn damage_comes_before_a_foe_seen_on_the_same_frame() {
     }
 }
 
-// spec AGPLAY-4.9: a graph a walk made is made again from the next compiled map the level
+// spec AGPLAY-4.31: a graph a walk made is made again from the next compiled map the level
 // runs, as map/swap gives it: with the lift gone, no route leads to the high floor, in each game
 #[test]
 fn the_graph_is_made_again_from_the_next_map() {
@@ -2053,6 +2053,104 @@ fn a_walk_sets_off_what_the_quakec_opens_its_way_with() {
     }
 }
 
+/// A floor whose way down to a room under it is a shaft 128 square at x 0 to 128, stopped by a
+/// door 16 thick at the floor's top that goes down 192 to the room's floor, with a lever at the
+/// start that sends it down: the room is reached only on the door.
+fn shaft() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -240.0],
+            [east + wall, wide + wall, -224.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, -224.0],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, -224.0],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, -224.0], [east, -wide, high]),
+        cuboid([west, wide, -224.0], [east, wide + wall, high]),
+        // The floor west of the shaft, the room's floor, the floor over the room, and the floor
+        // and wall east of the room.
+        cuboid([west, -wide, -224.0], [0.0, wide, 0.0]),
+        cuboid([0.0, -wide, -224.0], [384.0, wide, -208.0]),
+        cuboid([128.0, -wide, -96.0], [384.0, wide, 0.0]),
+        cuboid([384.0, -wide, -224.0], [east, wide, 0.0]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    let door = [
+        ("targetname", "gate"),
+        ("angle", "-2"),
+        ("lip", "-176"),
+        ("wait", "30"),
+    ];
+    let slab = cuboid([0.0, -wide, -16.0], [128.0, wide, 0.0]);
+    file.push_entity(entity("func_door", &door, vec![slab]));
+    let lever = cuboid([-512.0, -16.0, 0.0], [-496.0, 16.0, 48.0]);
+    file.push_entity(entity("func_lever", &[], vec![lever]));
+    file
+}
+
+// spec AGPLAY-4.30, BOT-11.1, BOT-2.7: a walk to the room under a door that a lever sends down
+// presses the lever, rides the door down and arrives, in each game (L-257, e1m1's lift)
+#[test]
+fn a_walk_rides_down_on_a_door_a_lever_lowers() {
+    let map = shaft();
+    let below = json!({ "point": [300.0, 0.0, -184.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shaft", &map);
+        let (ended, _) = walked(&mut host, &below);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, _, z] = host.origin();
+        assert!(x > 150.0 && z < -150.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec AGPLAY-4.31, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
+// to a ledge beside it nearer the button's place but walled off from it, and presses it, in each
+// game (e1m1's three buttons)
+#[test]
+fn a_walk_to_a_button_goes_before_its_face() {
+    // In sight of the button from the ledge, but in the way of a player's box.
+    let pillar = cuboid([-48.0, 20.0, 0.0], [-20.0, 28.0, 128.0]);
+    let ledge = cuboid([-64.0, 28.0, 0.0], [0.0, 96.0, 32.0]);
+    let button = cuboid([-8.0, -16.0, 40.0], [0.0, 16.0, 72.0]);
+    let map = halved(vec![
+        entity("func_group", &[], vec![pillar, ledge]),
+        entity("func_button", &[], vec![button]),
+    ]);
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "face", &map);
+        let state = super::view::state(&mut host, Some(4096.0));
+        let button = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["classname"] == "func_button")
+            .map(|entity| entity["edict"].as_u64().unwrap())
+            .unwrap();
+        let (ended, _) = walked(&mut host, &json!({ "edict": button }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, y, _] = host.origin();
+        assert!(x > -40.0 && y.abs() < 32.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
 // spec AGPLAY-4.27: a walk stuck at a door that shut again before it came there plans its route
 // again from where the player is, back by the trigger and through, in each game
 #[test]
@@ -2157,7 +2255,7 @@ fn a_walk_waits_for_a_fired_lift_to_come_back() {
     }
 }
 
-// spec AGPLAY-4.9: a map given while the graph is made is made again, so the walk routes on
+// spec AGPLAY-4.31: a map given while the graph is made is made again, so the walk routes on
 // it; spec AGPLAY-4.10: a level loaded while the graph is made ends the walk after no frame with
 // `level_change`, in each game
 #[test]
@@ -2259,7 +2357,7 @@ fn a_walk_at_its_place_already_runs_no_frame() {
     }
 }
 
-// spec AGPLAY-4.9: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
+// spec AGPLAY-4.31: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
 // from where the player stands to it, `goto` is answered after no frame with `no_route`;
 // spec AGPLAY-4.10: every button is let go as a walk ends, in each game
 #[test]
@@ -2362,7 +2460,7 @@ fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
     }
 }
 
-// spec AGPLAY-4.9: a point past a wall, though places of the start's room are within
+// spec AGPLAY-4.31: a point past a wall, though places of the start's room are within
 // AGPLAY_PLACE_REACH of it, has no place in line with it, so `goto` is answered after no frame
 // with `no_route`, while a point on the start's side of the wall is walked to, in each game
 #[test]

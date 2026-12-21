@@ -14,7 +14,7 @@
       "maxItems": 3
     },
     "edict": {
-      "description": "The edict to walk to, where a player stands on it (AGPLAY-4.9)",
+      "description": "The edict to walk to, where a player stands on it (AGPLAY-4.31)",
       "type": "integer",
       "minimum": 0
     },
