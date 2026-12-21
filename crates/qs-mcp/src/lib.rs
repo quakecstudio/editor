@@ -31,6 +31,7 @@ use qs_paths::arguments::{absolute_paths, collect_paths};
 use qs_paths::{lexical, lies_under};
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use qs_commands::params::read_parameters;
 use qs_commands::remote::{Client, Described, RemoteError};
@@ -89,6 +90,13 @@ const REPEAT_EDIT: &str = "edit.repeat";
 /// The workbench's commands that take back and make again the last change of the session's
 /// history, which may be an edit of the open map.
 const HISTORY: [&str; 2] = ["edit.undo", "edit.redo"];
+/// The workbench's commands that read what the running game and the terminals have sent: the
+/// app runs them every frame. Until one runs, what was sent is kept, so a session with no frame
+/// runs them itself (L-254: a game left unread grew the server by 9 MB a second).
+const READ_SENT: [&str; 2] = ["preview.poll", "terminal.poll"];
+/// How often a session waiting for a call reads what was sent, as often as the app's frame
+/// loop does while a game runs.
+const READ_SENT_EVERY: Duration = Duration::from_millis(50);
 
 impl Tool {
     /// Whether it changes the open map or writes its files.
@@ -331,6 +339,16 @@ pub trait Commands {
         info.get("root").and_then(Value::as_str).map(PathBuf::from)
     }
 
+    /// Reads what the running game and the terminals have sent since the last read, as the
+    /// app's frame does, so it is not kept for ever. A command the session lacks, or one whose
+    /// state is not met, has nothing to read.
+    fn read_sent(&mut self) {
+        for id in READ_SENT {
+            // A failure reads nothing; the next call or tick tries again.
+            let _read = self.run(id, Value::Object(serde_json::Map::new()));
+        }
+    }
+
     /// Writes the open map's unsaved edits, if it has any, to a backup beside it, as
     /// `map.backup` does (L-238): the backup's file. `None` with no map open, no edit unsaved,
     /// or a backup that could not be written.
@@ -382,6 +400,9 @@ impl Commands for Connected {
             .map_err(ToolError::Connection)?
             .map_err(ToolError::Remote)
     }
+
+    /// Nothing: the app's own frame reads what its game and terminals sent.
+    fn read_sent(&mut self) {}
 
     /// Nothing: the app keeps its open map, and its own backups of it.
     fn keep_unsaved(&mut self) -> Option<PathBuf> {
@@ -462,7 +483,15 @@ impl Server {
             if ready.send(Ok(offered)).is_err() {
                 return;
             }
-            while let Ok(job) = inbox.recv() {
+            loop {
+                let job = match inbox.recv_timeout(READ_SENT_EVERY) {
+                    Ok(job) => job,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        session.read_sent();
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                };
                 match job {
                     Job::Call {
                         tool,
@@ -473,6 +502,8 @@ impl Server {
                             Ok(output) => tool_result(output),
                             Err(why) => tool_error(&why.to_string()),
                         };
+                        // What the call made the game send is read before its answer goes.
+                        session.read_sent();
                         // A client that went away no longer waits for the result.
                         let _sent = reply.send(result);
                     }
