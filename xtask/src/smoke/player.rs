@@ -48,6 +48,11 @@ const TRIES: u32 = 2;
 const GATE_SPAN: f64 = 96.0;
 /// How far above the floor a standing player's origin is (AGPLAY-5.3).
 const STAND: f64 = 24.0;
+/// How far below a slipgate's middle each walk to it tries, in order. The digest gives a
+/// teleport surface's point and not which way it faces. A gate in the floor, as the generator
+/// lays one, is walked onto at its middle. One upright in a wall, as start's skill gates, has its
+/// point halfway up its face, and its floor is lower.
+const GATE_DROPS: [f64; 3] = [0.0, 2.0 * STAND, 4.0 * STAND];
 /// An item this close to the player that the digest no longer lists was taken.
 const TAKEN_WITHIN: f64 = 96.0;
 /// Steps between checkpoints in the reported run.
@@ -683,14 +688,34 @@ impl<'s> Player<'s> {
             "foes": self.mode.foes(),
             "wading": "dry",
         });
-        let goal = match target {
-            Target::Edict(edict) => ("edict", json!(edict)),
-            Target::Gate(key) | Target::Place(key) => ("point", key.point().to_json()),
+        let goals: Vec<(&str, Value)> = match target {
+            Target::Edict(edict) => vec![("edict", json!(edict))],
+            Target::Place(key) => vec![("point", key.point().to_json())],
+            Target::Gate(key) => GATE_DROPS
+                .iter()
+                .map(|drop| {
+                    let mut point = key.point();
+                    if let Some(z) = point.0.get_mut(2) {
+                        *z -= drop;
+                    }
+                    ("point", point.to_json())
+                })
+                .collect(),
         };
-        if let Some(object) = params.as_object_mut() {
-            object.insert(goal.0.to_owned(), goal.1);
+        let mut answered = Ok(Value::Null);
+        for (name, goal) in goals {
+            if let Some(object) = params.as_object_mut() {
+                object.insert(name.to_owned(), goal);
+            }
+            answered = self.call("game.goto", params.clone());
+            let no_route = answered
+                .as_ref()
+                .is_ok_and(|answer| answer.get("end").and_then(Value::as_str) == Some("no_route"));
+            if !no_route {
+                break;
+            }
         }
-        let answer = match self.call("game.goto", params) {
+        let answer = match answered {
             Ok(answer) => answer,
             Err(CallError::Refused(why)) => {
                 self.tally.walks.push(format!(
@@ -853,7 +878,62 @@ fn fights_close(bar: &Value, taken: &BTreeSet<String>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        clippy::panic_in_result_fn,
+        reason = "test code: a failed unwrap, index or assertion is a failed test"
+    )]
+
     use super::*;
+
+    /// A surface whose walks find a route only to a point at or below `floor`, and which keeps
+    /// the points walked to.
+    struct Gate {
+        floor: f64,
+        tried: Vec<Value>,
+    }
+
+    impl Surface for Gate {
+        fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            assert_eq!(command, "game.goto");
+            let point = params["point"].clone();
+            let end = if point[2].as_f64().unwrap() <= self.floor {
+                "arrived"
+            } else {
+                "no_route"
+            };
+            self.tried.push(point);
+            Ok(json!({ "end": end, "frames": 0, "state": {} }))
+        }
+    }
+
+    // No spec statement: L-254, a walk to a slipgate whose middle no route reaches tries lower,
+    // as start's skill gates stand upright with their point halfway up the face, and a gate in
+    // the floor is walked onto at its middle
+    #[test]
+    fn a_walk_to_a_slipgate_tries_lower_where_no_route_reaches() {
+        let gate = Point([544.0, 1384.0, 72.0]).key();
+        let mut upright = Gate {
+            floor: 24.0,
+            tried: Vec::new(),
+        };
+        Player::new(&mut upright, Mode::Gating, 1)
+            .walk(Target::Gate(gate))
+            .unwrap();
+        assert_eq!(
+            upright.tried,
+            [json!([544.0, 1384.0, 72.0]), json!([544.0, 1384.0, 24.0])]
+        );
+        let mut flat = Gate {
+            floor: 72.0,
+            tried: Vec::new(),
+        };
+        Player::new(&mut flat, Mode::Gating, 1)
+            .walk(Target::Gate(gate))
+            .unwrap();
+        assert_eq!(flat.tried, [json!([544.0, 1384.0, 72.0])]);
+    }
 
     fn taken(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
