@@ -7694,3 +7694,130 @@ groups:
     - 'The tests pass after the fix'
     verify:
     - 'The regression tests run in cargo xtask ci'
+  - key: L-261
+    title: Memory budgets beside the time budgets
+    labels:
+    - repo
+    - area:process
+    - type:test
+    size: M
+    reqs:
+    - TEST-13
+    - TEST-8
+    - PRIN-5
+    summary: |
+      Justin, 2026-12-21: add memory budgets to the plan. Every budget in docs/perf-budgets.md is a time, so nothing fails when the app holds more memory than it did.
+
+      What this rests on, each checked on main at ffb669a on 2026-12-21:
+
+      - `cargo xtask bench` reads times only. `rg -n '"ns"|"us"|"ms"' xtask/src/bench.rs` finds the unit table at lines 303 to 305, and it has no unit of size.
+      - No crate measures the heap. `rg -n 'dhat|global_allocator' --glob '*.toml' --glob '*.rs'` finds only mimalloc in apps/cli and apps/lsp.
+      - The heap can be counted with no `unsafe` of ours (the workspace denies it, Cargo.toml line 18). A throwaway crate with `unsafe_code = "deny"` and dhat 0.3.3 (MIT OR Apache-2.0) as its global allocator read `dhat::HeapStats`. A loop that kept 4,096 bytes a round showed 4,055,040 bytes of growth over 990 rounds, and the same loop keeping nothing showed 0. The peak, `max_bytes`, was read the same way.
+      - The operations to measure already run in the benchmark process: the headless app (`open_project_and_type`), the map compilers (`full_compile_e1m1`) and the preview host's game, which is the library `qs-game`.
+
+      Not checked:
+
+      - How much the heap count of the real app differs from run to run. Threads and hash maps may move it. The issue measures that first, since it decides the tolerance.
+      - Memory the GPU holds is outside the heap, so dhat does not count it. L-262 counts the renderer's resources.
+
+      No requirement names a number for memory. So each budget is proposed from the first measurement and is Justin's to change.
+    depends: []
+    deliverable:
+    - 'dhat in `[workspace.dependencies]`, a dev-dependency of crates/qs-bench only, so no shipped program changes its allocator'
+    - 'crates/qs-bench/benches/memory.rs, a benchmark target of its own with dhat as its global allocator: each measurement runs one operation and records the peak heap bytes and the heap bytes left when it ends'
+    - 'A second table in docs/perf-budgets.md, between `memory-budgets` markers, one row per measurement with its budget in MiB: `peak_open_project` (the 50,000-line project opened and its first check done), `peak_loaded_e1m1` and `peak_loaded_mg1` (the preview host''s game with the map loaded and a second of server frames run), `peak_full_compile_e1m1` (lq-e1m1 through the extended qbsp, full vis and full light)'
+    - 'xtask/src/bench.rs: `cargo xtask bench` runs the memory target, reads the memory table and judges each active row as it judges a time: over its budget fails, and more than 10% above the last passing run on the same host fails. The history records the bytes beside the times'
+    - 'docs/perf-budgets.md: how the heap is counted, what is left out (GPU memory, the windowed host''s own process), the spread measured between ten runs of each row, and each budget''s number with the measurement it was proposed from'
+    - 'docs/testing.md: TEST-13 in the bar''s table beside TEST-8'
+    acceptance:
+    - 'An xtask test fails when a row of the memory table has no measurement of the same name, as the time table''s test does'
+    - 'An xtask test: a recorded run over its memory budget fails, and one more than 10% above the last passing run on the same host fails'
+    - 'A qs-bench test proves the counting: an operation that keeps a known number of bytes reports that number, and one that frees everything reports none'
+    - 'docs/perf-budgets.md records ten runs of each row on one host and their spread; a row whose spread is over 10% has its cause found or its tolerance stated with the reason'
+    - 'Each of the four rows is active with a recorded passing run; the routes that need game data are pending without `QS_BENCH_GAME` or `QS_BENCH_RERELEASE`, as their time rows are'
+    verify:
+    - cargo xtask bench; cargo xtask bench history; make ci
+  - key: L-262
+    title: Soak the preview host for memory that reloads and map changes leave behind
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:test
+    size: M
+    reqs:
+    - TEST-13
+    - ENG-13
+    - ENG-18
+    summary: |
+      Justin, 2026-12-21: add soak tests to the plan. A soak test repeats one operation many times and fails when memory grows from round to round. Saving and reloading is the tool's main loop, and nothing checks that the old progs.dat, map, edicts and bot graph are freed each time.
+
+      What this rests on, each checked on main at ffb669a on 2026-12-21:
+
+      - No soak test exists. `rg -n -i 'soak' docs .github Makefile xtask/src` finds nothing.
+      - The game reloads through one method. `rg -n '"reload"' crates/qs-game/src` finds it in game.rs, and it ends in `World::reload` (crates/qs-sim/src/world/reload.rs).
+      - Each map makes a bot graph. crates/qs-bots/README.md says `Bots::graph_of` takes "seconds on a large map" and runs on a thread of its own.
+      - The host draws with no window in CI through Mesa's software Vulkan driver (docs/ci.md, Unit Tests).
+      - L-261's spike shows a loop's growth can be counted to the byte.
+
+      Not checked:
+
+      - Whether the heap is the same after each round once the game is warm. A cache that fills over the first rounds is why each loop compares with round 10, not round 1.
+      - Whether wgpu reports what it holds. So the renderer counts its own textures, buffers and bind groups.
+    depends:
+    - L-261
+    deliverable:
+    - 'crates/qs-bench/benches/memory.rs: a soak measurement runs an operation a stated number of rounds on the game with no window, and reports the heap bytes after round 10 and after the last round. Rounds are counted, never timed'
+    - '`soak_reload`: id 1.01''s QuakeC on a LibreQuake map; each round makes `id1_recompile`''s edit or takes it back, compiles and reloads, 1,000 rounds'
+    - '`soak_map_change`: a deathmatch game with four bots; each round changes to the other of two LibreQuake maps and runs a second of server frames, 100 rounds'
+    - 'crates/qs-render: a count of the textures, buffers and bind groups the renderer holds, read by the soak after each round'
+    - 'Rows for both loops in the memory table of docs/perf-budgets.md, the budget the growth allowed between round 10 and the last round: 0 bytes, or a number with its reason stated'
+    - 'Every leak the loops find fixed where it lies, with its test in the crate that leaked'
+    acceptance:
+    - '`soak_reload` and `soak_map_change` each end with no more heap than their row allows, and with the renderer''s counts equal to round 10''s'
+    - 'A test proves each loop can fail: a game made to keep each old progs fails `soak_reload`, and one made to keep each old bot graph fails `soak_map_change`'
+    - 'Twenty rounds of each loop run in cargo xtask ci; the full counts run in the weekly Benchmarks workflow'
+    - 'docs/perf-budgets.md lists what each loop found, and each fix names its regression test'
+    verify:
+    - cargo xtask bench; make ci
+  - key: L-263
+    title: Soak the editor, the language server and the agent for memory that grows with use
+    labels:
+    - L5-commands
+    - area:editor
+    - type:test
+    size: L
+    reqs:
+    - TEST-13
+    - PRIN-5
+    summary: |
+      Justin, 2026-12-21: add soak tests to the plan. A soak test repeats one operation many times and fails when memory grows from round to round. The app, the language server and an agent's session each run for hours, so a little kept on each edit adds up.
+
+      What this rests on, each checked on main at ffb669a on 2026-12-21:
+
+      - No soak test exists. `rg -n -i 'soak' docs .github Makefile xtask/src` finds nothing.
+      - The app runs with no window in the benchmark process (crates/qs-bench/benches/budgets.rs, `open_project_and_type`).
+      - The check after typing keeps its own copy of the analysis on its own thread (`Checker::spawn` in qs-workbench), and `qc-syntax` and `qc-sema` hold their trees in `Rc`. Two `Rc` values that point at each other are never freed.
+      - No command closes a project. `rg -n 'project\.close' crates` finds nothing, so the loop opens one project and then another.
+      - An agent's run can be scripted with no model, but only inside qs-agent: `struct Scripted` is private to crates/qs-agent/src/tests.rs.
+      - L-261's spike shows a loop's growth can be counted to the byte.
+
+      Not checked:
+
+      - Whether undo history, the agent's conversation or the log panel has a limit. A search for a limit constant found none. Where a history is meant to grow, the loop's row states the growth allowed for each round and why.
+    depends:
+    - L-261
+    deliverable:
+    - 'crates/qs-bench/benches/memory.rs: four soak measurements, each reporting the heap bytes after round 10 and after the last round, with rounds counted, never timed'
+    - '`soak_open_project`: the app with no window opens the 50,000-line project and then a small one, in turn, 200 rounds'
+    - '`soak_type_undo`: a line typed in the 50,000-line project, the check after typing taken, then the line undone, 1,000 rounds'
+    - '`soak_language_server`: the language server sent an edit, then completion, hover and references at the edit, 1,000 rounds'
+    - '`soak_agent_session`: one agent session with a scripted provider (qs-agent''s, made usable from the benchmark) that edits a file, compiles and takes a checkpoint each turn, 200 turns; the row states the bytes one turn may keep'
+    - 'Rows for the four loops in the memory table of docs/perf-budgets.md, the budget the growth allowed between round 10 and the last round: 0 bytes, or a number with its reason stated'
+    - 'Every leak the loops find fixed where it lies, with its test in the crate that leaked; a history found with no limit is given one, or is filed for Justin to decide'
+    acceptance:
+    - 'Each of the four loops ends with no more heap than its row allows'
+    - 'A test proves each loop can fail: an operation made to keep a known number of bytes a round fails its row'
+    - 'Twenty rounds of each loop run in cargo xtask ci; the full counts run in the weekly Benchmarks workflow'
+    - 'docs/perf-budgets.md lists what each loop found, and each fix names its regression test'
+    verify:
+    - cargo xtask bench; make ci
