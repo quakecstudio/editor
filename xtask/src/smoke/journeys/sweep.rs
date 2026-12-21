@@ -94,14 +94,14 @@ fn on_mcp(run: &mut Run, setup: &Setup, commands: &[(String, Value)], fixtures: 
 
 /// The sweep on the command line, each command in a process of its own over the project.
 fn on_cli(run: &mut Run, setup: &Setup, commands: &[(String, Value)], fixtures: &Fixtures) {
-    let mut cli = Cli::new(&run.exe, &setup.project, &setup.install, &setup.home());
+    let mut cli = Cli::new(&run.exe, &setup.project, &setup.install, setup.home());
     let offered = match cli.commands(WAIT) {
         Ok(offered) => offered,
         Err(why) => {
             return fail_start(run, &setup.label, format!("quakec-ide commands: {why}"));
         }
     };
-    let home = setup.home();
+    let home = setup.home().to_path_buf();
     let (exe, project, install) = (
         run.exe.clone(),
         setup.project.clone(),

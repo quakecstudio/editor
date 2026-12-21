@@ -383,6 +383,44 @@ pub(crate) struct Setup {
     pub(crate) project: PathBuf,
     /// The game's install.
     pub(crate) install: PathBuf,
+    /// The home folder the programs run with: `work/home`, reached on Unix through a short
+    /// link in `/tmp` ([`short_home`]).
+    home: PathBuf,
+}
+
+/// Where the short links to the programs' home folders go. The desktop app's socket lies
+/// under its home (`Library/Caches/QuakeC Studio/app.sock` on macOS, `qs-paths`), and a
+/// Unix socket's path fits in `sockaddr_un`'s `sun_path`: 104 bytes on macOS, 108 on Linux.
+/// A home deep in `target/smoke/<run>/` is past that, and the app then serves no socket.
+#[cfg(unix)]
+const SHORT_HOMES: &str = "/tmp";
+
+/// A short path to `home` for the setup `name` of the run `stamp`: on Unix a link in
+/// [`SHORT_HOMES`], elsewhere `home` itself, as a named pipe has no such limit.
+fn short_home(home: &Path, stamp: &str, name: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
+    #[cfg(unix)]
+    {
+        let link = Path::new(SHORT_HOMES).join(format!("qss-{stamp}-{name}"));
+        // A link left by an earlier run of the same second and setup is replaced.
+        let _stale = fs::remove_file(&link);
+        std::os::unix::fs::symlink(home, &link)
+            .map_err(|e| format!("{}: {e}", link.display()))?;
+        Ok(link)
+    }
+    #[cfg(not(unix))]
+    {
+        let _unused = (stamp, name);
+        Ok(home.to_path_buf())
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        if self.home != self.work.join("home") {
+            let _gone = fs::remove_file(&self.home);
+        }
+    }
 }
 
 impl Setup {
@@ -413,13 +451,21 @@ impl Setup {
             );
             return None;
         }
-        let work = run.dir.join(label.replace(' ', "-").replace("--", ""));
-        match scratch_project(project, assets, &work) {
-            Ok(dir) => Some(Self {
+        let name = label.replace(' ', "-").replace("--", "");
+        let work = run.dir.join(&name);
+        let stamp = run
+            .dir
+            .file_name()
+            .map_or_default(|stamp| stamp.to_string_lossy().into_owned());
+        let made = scratch_project(project, assets, &work)
+            .and_then(|dir| Ok((dir, short_home(&work.join("home"), &stamp, &name)?)));
+        match made {
+            Ok((dir, home)) => Some(Self {
                 label,
                 work,
                 project: dir,
                 install,
+                home,
             }),
             Err(why) => {
                 fail_start(run, &label, why);
@@ -429,8 +475,8 @@ impl Setup {
     }
 
     /// The home folder the programs run with, so their settings, cache and logs are the run's.
-    pub(crate) fn home(&self) -> PathBuf {
-        self.work.join("home")
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
     }
 
     /// Starts `quakec-ide mcp` on the project, in a home folder of the run's own.
@@ -441,7 +487,7 @@ impl Setup {
             game: &self.install,
             write: &self.work,
             stderr: &self.work.join("mcp.stderr"),
-            home: &self.home(),
+            home: &self.home,
             connect: None,
         })
     }
@@ -453,7 +499,7 @@ impl Setup {
             .studio
             .as_deref()
             .ok_or("the desktop app was not built")?;
-        let mut app = Socket::start(studio, &self.project, &self.home())
+        let mut app = Socket::start(studio, &self.project, &self.home)
             .map_err(|e| format!("the desktop app: {e}"))?;
         let started = Instant::now();
         while let Err(why) = app.call("project.info", json!({}), APP_WAIT) {
@@ -479,7 +525,7 @@ impl Setup {
             game: &self.install,
             write: &self.work,
             stderr: &self.work.join("mcp.stderr"),
-            home: &self.home(),
+            home: &self.home,
             connect: Some(socket),
         })
     }
