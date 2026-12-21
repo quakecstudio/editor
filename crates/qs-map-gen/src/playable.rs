@@ -3013,9 +3013,12 @@ impl<'a> Ground<'a> {
                 let to = across(step);
                 if lift.holds(to) {
                     // Its top may reach under a wall beside its shaft, or stand a little lower
-                    // than a floor there.
+                    // than a floor there. A floor a step higher that reaches over its edge is
+                    // stepped up onto as from a floor (BOT-2.25).
                     if !self.blocked(held, to) || !self.blocked(held, to.with_z(to.z() + FINE)) {
                         next.push(Landing::still(to));
+                    } else {
+                        next.extend(self.paced(held, at, step, CLIMB));
                     }
                     // A door holds nothing up for the player: where it may have moved from under
                     // the player's next pace, as a bridge lowered, that pace falls as from a floor.

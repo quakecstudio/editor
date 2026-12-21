@@ -399,6 +399,10 @@ opens them.
   solid blocks the plat (PHYS-3.5), and its `blocked`, `plat_crush`, turns it back down; e2m3's
   first lift does so in the game. So a player whose box hangs over the edge of a plat that rises
   through a hole its own size rides up and down and never reaches the top.
+- **BOT-2.25** A player on a plat at its top walks off it onto a floor up to a step higher whose
+  edge reaches over the plat's top, as from a floor. A plat stays at its top while a player stands in
+  its trigger (`plat_center_touch`), so a player carried up into a room whose only floor beside the
+  plat is that step would otherwise have no way off. e2m2's lift up to its health is one.
 
 ## BOT-3 What a bot sees
 

@@ -931,6 +931,26 @@ fn a_plat_through_a_ceiling_carries_only_a_player_clear_of_its_edge() {
     );
 }
 
+// spec BOT-2.25: a landing a step above a plat's top whose lip reaches over the plat's edge is
+// stepped up onto from the plat at its top, so a player carried up there walks off (e2m2's lift
+// to its health)
+#[test]
+fn a_plat_top_steps_up_onto_a_landing_over_its_edge() {
+    let mut map = MapFile::parse(&lift_beside_landing(-8.0)).unwrap();
+    let lip = cuboid([LIFT_WEST, -WIDE, -16.0], [LIFT_WEST + 16.0, WIDE, 0.0]);
+    map.entities[0].items.push(Item::Brush(lip));
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&map.to_bytes(), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let on_top = Vec3::new(0.0, 0.0, 16.0);
+    assert!(ground.riding(on_top).is_some());
+    let graph = ground.graph(&[on_top]).unwrap();
+    let landing = graph.nearest(Vec3::new(-200.0, 0.0, 24.0)).unwrap();
+    assert_eq!(graph.point(landing).map(Vec3::z), Some(24.0));
+}
+
 /// The west end of [`lift_beside_landing`]'s plat.
 const LIFT_WEST: f64 = -64.0;
 
