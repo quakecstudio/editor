@@ -86,6 +86,10 @@ const TARGETS: [&str; 13] = [
     "func_train",
     "trigger_",
 ];
+/// How many times the player, with nothing left to try, presses every button again and tries
+/// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
+/// fires only once both electrodes have moved, and Chthon takes three bolts.
+const PRESS_AGAIN: u32 = 12;
 /// The classnames, by prefix, of buttons: pressing one sends the player back to the doors.
 const BUTTONS: [&str; 2] = ["func_button", "button"];
 /// The classnames, by prefix, of doors: tried again whenever the items held change.
@@ -307,6 +311,8 @@ pub(crate) struct Player<'s> {
     saved: Option<Memory>,
     /// The last digest.
     last: Value,
+    /// How many times every button was made worth pressing again.
+    pressed_again: u32,
 }
 
 impl<'s> Player<'s> {
@@ -320,6 +326,7 @@ impl<'s> Player<'s> {
             memory: Memory::default(),
             saved: None,
             last: Value::Null,
+            pressed_again: 0,
         }
     }
 
@@ -367,7 +374,10 @@ impl<'s> Player<'s> {
                 continue;
             }
             let Some(choice) = self.choose_after_looking()? else {
-                return Ok(Outcome::NothingLeft);
+                if self.pressed_again >= PRESS_AGAIN || !self.press_again() {
+                    return Ok(Outcome::NothingLeft);
+                }
+                continue;
             };
             self.tally.steps = self.tally.steps.saturating_add(1);
             if self.step(choice)? {
@@ -460,6 +470,27 @@ impl<'s> Player<'s> {
         self.memory
             .failed
             .retain(|target, _| !matches!(target, Target::Edict(_)));
+    }
+
+    /// Makes every button seen worth pressing again, and the doors worth trying again; false
+    /// when no button was pressed, so pressing again changes nothing.
+    fn press_again(&mut self) -> bool {
+        self.pressed_again = self.pressed_again.saturating_add(1);
+        let buttons: Vec<u64> = self
+            .memory
+            .seen
+            .iter()
+            .filter(|(edict, entity)| {
+                self.memory.reached.contains(edict)
+                    && classname(entity).is_some_and(|name| starts_any(name, &BUTTONS))
+            })
+            .map(|(edict, _)| *edict)
+            .collect();
+        for button in &buttons {
+            self.memory.reached.remove(button);
+        }
+        self.retry_doors();
+        !buttons.is_empty()
     }
 
     fn finished(&self) -> bool {
@@ -961,6 +992,27 @@ mod tests {
             player.walk(Target::Edict(7)).unwrap();
             assert_eq!(!player.memory.reached.contains(&5), again, "{classname}");
         }
+    }
+
+    // No spec statement: L-254, with nothing left the player presses every button it pressed
+    // again and tries the doors again, as e1m7's lightning wants its buttons in an order; items
+    // taken stay taken, and with no button pressed there is nothing to press again
+    #[test]
+    fn with_nothing_left_every_button_is_pressed_again() {
+        let mut surface = Arrives;
+        let mut player = Player::new(&mut surface, Mode::Gating, 1);
+        assert!(!player.press_again());
+        for (edict, classname) in [(5, "func_door"), (6, "func_button"), (7, "item_health")] {
+            player
+                .memory
+                .seen
+                .insert(edict, json!({ "edict": edict, "classname": classname }));
+            player.memory.reached.insert(edict);
+        }
+        player.memory.doors.insert(5);
+        assert!(player.press_again());
+        assert_eq!(player.memory.reached, BTreeSet::from([7]));
+        assert_eq!(player.pressed_again, 2);
     }
 
     // No spec statement: L-254, a level ends at its intermission, or where a level is loaded
