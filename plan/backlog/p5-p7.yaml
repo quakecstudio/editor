@@ -7762,3 +7762,57 @@ groups:
     verify:
     - 'cargo xtask smoke --game quake=<install> --game hexen2=<install> --on-screen, its report in the PR'
     - cargo xtask ci
+  - key: L-255
+    title: A walk finds no route through a doorway a player walks through
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test's spike (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 6}`, played with `god` by discovery over MCP. The player fought in the doorway of the exit's room (room 4, a chamber at [-1536, -768, 152]) and stood at [-1249, -464, 152]. The corpses of seven monsters lay around it: hell knights 26 and 28, enforcers 25, 27 and 29, a fiend (30), and edicts 56 and 58 with no classname. Their health was from -2 to -31. From there:
+
+      - a `game.goto` to [-1296, -480, 152], beside the player, arrived in 11 frames;
+      - every `game.goto` into the room answered `no_route` after 0 frames. Among the points were [-1344, -576, 152], 150 units away on the same floor, and the four places nearest the slipgate;
+      - a `game.act` turned toward the slipgate holding `forward` walked into the room, onto the slipgate and into the intermission within 216 frames.
+
+      BOT-2.15 makes a thing standing in the level costly to route through, not impassable: "A route goes through the thing only when every other way is longer than that". So a `no_route` here is wrong whatever stands in the doorway. Seed 11 of the same size showed the same symptom after its gold door opened. That case was not separated from this one.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at ffb669a0c, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk through a doorway a player can walk through, with what stood in it on seed 6, arrives'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-256
+    title: A walk from the foot of a raised lift finds no route
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test's spike (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 13}`, played with `god` by discovery over MCP. The player dropped into the junction room (room 1, at [768, 0, -104]) and stood on its floor at [594, 0, -104], beside a `plat` (edict 48) whose middle was at [432, 0, -8], raised. From there:
+
+      - a `game.goto` to the lift, edict 48, ended `stuck` after 288 frames, and the next answered `no_route` after 0 frames;
+      - a `game.goto` to [576, 32, 24], the floor above, answered `no_route`;
+      - a `game.goto` to [448, 32, -104], on the player's own floor, answered `no_route`.
+
+      The player stayed there for the rest of the run. L-251 is the same kind of problem for a player standing on a lift at its top; this one is a player at the foot of a raised lift.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at ffb669a0c, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk from the foot of a raised lift to a place on the same floor arrives, and a walk to the floor above rides the lift'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
