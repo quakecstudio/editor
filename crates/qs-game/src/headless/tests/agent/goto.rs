@@ -73,6 +73,7 @@ void() veil_think = { self.solid = 0; setorigin(self, self.origin); };
 void() veil = { wall(); self.think = veil_think; self.nextthink = time + 12; };
 void() crate_think = { remove(self); };
 void() crate = { wall(); self.think = crate_think; self.nextthink = time + 12; };
+void() mob = { hedge(); self.think = crate_think; self.nextthink = time + 60; };
 void() slab = {
     self.solid = 2;
     setmodel(self, \"progs/player.mdl\");
@@ -1384,7 +1385,7 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
-// spec AGPLAY-4.21: where a walk was stuck, a wall across the only corridor, every move through it
+// spec AGPLAY-4.28: where a walk was stuck, a wall across the only corridor, every move through it
 // stays out of the routes, while the way back is open and after a walk to a point before it
 // arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
 // each game
@@ -1429,7 +1430,7 @@ fn a_place_a_thing_stands_on_is_not_listed() {
     }
 }
 
-// spec AGPLAY-4.21: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
+// spec AGPLAY-4.28: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
 // notes where the player stands under its jump, so the next walk tries another way up, in each game
 #[test]
 fn a_walk_stuck_in_a_jump_goes_another_way_next() {
@@ -1447,7 +1448,7 @@ fn a_walk_stuck_in_a_jump_goes_another_way_next() {
     }
 }
 
-// spec AGPLAY-4.21: a place behind what a walk was stuck on has no route while that stays, and
+// spec AGPLAY-4.28: a place behind what a walk was stuck on has no route while that stays, and
 // once it moved away, stopped being solid or was removed a walk goes through where it was, in
 // each game
 #[test]
@@ -1468,6 +1469,37 @@ fn what_opened_after_a_walk_was_stuck_on_it_is_walked_through() {
             assert_eq!(waited["end"], "done", "{game:?} {blocker}: {waited}");
             assert_eq!(end(&mut host), "arrived", "{game:?} {blocker}");
         }
+    }
+}
+
+// spec AGPLAY-4.28: a walk stuck on a crowd of monsters, no thing, notes a box with no edict; once
+// the crowd has gone, a walk through where it stood arrives, though no walk to an edict has, and
+// while it stands the walk goes that way again, there being no other, in each game
+#[test]
+fn a_walk_stuck_on_monsters_goes_that_way_again() {
+    /// The most frames one `advance` runs.
+    const ADVANCE_MOST: u32 = 720;
+    /// The advances that pass the 60 seconds the mob stands: a minute at 72 frames a second.
+    const ADVANCES_PAST_GONE: u32 = 6;
+    /// Walks into the mob: more than the ways past it, which are fewer than the mob's 256
+    /// units across over the 16-unit boxes noted.
+    const TRIES: usize = 6;
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        spawned(&mut host, "mob", [224.0, 0.0, 1.0]);
+        let far = json!({ "point": FAR });
+        let end = |host: &mut Host| walked(host, &far).0["end"].clone();
+        // Each walk stuck notes another box, till they cover every way past the mob; then it
+        // goes through them again rather than finding no route.
+        for walk in 0..TRIES * 2 {
+            assert_eq!(end(&mut host), "stuck", "{game:?}: walk {walk}");
+        }
+        for _ in 0..ADVANCES_PAST_GONE {
+            let (waited, _) = host.call("advance", &json!({ "frames": ADVANCE_MOST }));
+            assert_eq!(waited["end"], "done", "{game:?}: {waited}");
+        }
+        assert_eq!(end(&mut host), "arrived", "{game:?}");
     }
 }
 

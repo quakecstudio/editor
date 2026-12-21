@@ -32,7 +32,7 @@ const SCRAPE_WEIGHT: f32 = 4.0;
 const BUCKET: f32 = 64.0;
 
 /// Whether a route may go through places that hurt a player standing there (BOT-2.4,
-/// AGPLAY-4.11).
+/// AGPLAY-4.29).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wading {
     /// Through them, at their weight, as a bot goes.
@@ -57,7 +57,7 @@ const THROUGH_DEPTH: f32 = 1.0;
 /// (BOT-2.21).
 const SHUT_WITHIN: f32 = 1.0;
 
-/// What a route keeps out of (AGPLAY-4.21, BOT-2.7): moves, each a place and the place it moves
+/// What a route keeps out of (AGPLAY-4.28, BOT-2.7): moves, each a place and the place it moves
 /// to, and places, which it makes no move to or from; and places it goes round (BOT-2.15).
 #[derive(Clone, Debug, Default)]
 pub struct Avoid {
@@ -672,8 +672,8 @@ impl Graph {
         self.search(from, to, avoid, Wading::Through)
     }
 
-    /// The shortest route from `from` to `to` that keeps out of `avoid` (BOT-2.3, AGPLAY-4.21),
-    /// wading as `wading` lets it (AGPLAY-4.11).
+    /// The shortest route from `from` to `to` that keeps out of `avoid` (BOT-2.3, AGPLAY-4.28),
+    /// wading as `wading` lets it (AGPLAY-4.29).
     #[must_use]
     pub fn route_avoiding(
         &self,
@@ -689,7 +689,7 @@ impl Graph {
     }
 
     /// The moves that pass through the box `bounds` heading the way of `heading`, a
-    /// move whose direction makes less than a right angle with it (AGPLAY-4.21): every way
+    /// move whose direction makes less than a right angle with it (AGPLAY-4.28): every way
     /// through where a walk was stuck going that way, and none back from it.
     #[must_use]
     pub fn moves_through(&self, bounds: Bounds, heading: Vec3) -> Vec<(Place, Place)> {
@@ -762,9 +762,12 @@ impl Graph {
                 if !avoid.allows(Place(n), Place(next), opened) {
                     continue;
                 }
+                // AGPLAY-4.29: a dry route that starts in what hurts swims through it till it is
+                // out, and goes back into none.
                 match wading {
                     Wading::Dry
-                        if self.hurting.contains(&next) || self.over_hurt.contains(&(n, next)) =>
+                        if (self.hurting.contains(&next) && !self.hurting.contains(&n))
+                            || self.over_hurt.contains(&(n, next)) =>
                     {
                         continue;
                     }
@@ -1204,7 +1207,7 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
-    // spec AGPLAY-4.21: a route makes none of the moves to avoid, going round where the graph
+    // spec AGPLAY-4.28: a route makes none of the moves to avoid, going round where the graph
     // allows, and is none where it does not
     #[test]
     fn a_route_goes_round_the_moves_avoided() {
@@ -1334,7 +1337,7 @@ mod tests {
         assert_eq!(coming(0.0, 0.0, 2.5), None, "a place it does not bear");
     }
 
-    // spec AGPLAY-4.11: a dry route makes no move into a place that hurts, going round where the
+    // spec AGPLAY-4.29: a dry route makes no move into a place that hurts, going round where the
     // graph allows and none where it does not; one wading goes through it, the shorter way
     #[test]
     fn a_dry_route_keeps_out_of_what_hurts() {
@@ -1372,6 +1375,32 @@ mod tests {
             g.route_avoiding(Place(0), Place(1), &Avoid::default(), Wading::Dry)
                 .is_none(),
             "a place that hurts is not gone to dry"
+        );
+    }
+
+    // spec AGPLAY-4.29: a dry route from a place that hurts moves through what hurts till it is
+    // out, and goes back into none
+    #[test]
+    fn a_dry_route_from_what_hurts_wades_out() {
+        let mut g = graph(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                Vec3::new(30.0, 0.0, 0.0),
+                Vec3::new(40.0, 0.0, 0.0),
+            ],
+            &[(0, 1), (1, 2), (2, 3), (3, 4)],
+        );
+        g.hurting.extend([0, 1, 3]);
+        let out = g
+            .route_avoiding(Place(0), Place(2), &Avoid::default(), Wading::Dry)
+            .unwrap();
+        assert_eq!(out.points().len(), 3, "through the slime it stands in");
+        assert!(
+            g.route_avoiding(Place(0), Place(4), &Avoid::default(), Wading::Dry)
+                .is_none(),
+            "out, it goes back into none"
         );
     }
 
@@ -1541,7 +1570,7 @@ mod tests {
         );
     }
 
-    // spec AGPLAY-4.21: the moves through a box stuck at are those whose line meets it the way
+    // spec AGPLAY-4.28: the moves through a box stuck at are those whose line meets it the way
     // the walk was going, through it or ending in it, and none going back or passing by
     #[test]
     fn the_moves_through_a_box_go_its_way() {

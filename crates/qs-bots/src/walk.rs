@@ -116,11 +116,13 @@ struct Wait {
     since: f64,
 }
 
-/// What the plat a walker waits for does (BOT-4.10).
+/// What the plat a walker waits for does (BOT-4.10, BOT-4.22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HeldPlat {
     Rising,
     AtTop,
+    /// On its way down to the bottom, where the walker's next place is on it (BOT-4.22).
+    Lowering,
 }
 
 impl Hold {
@@ -373,6 +375,28 @@ impl Walk {
             .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, model)));
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
+        self.back_out(graph, me);
+    }
+
+    /// Gives a walker in a plat's trigger that it is to stand clear of, with no place of its route
+    /// behind it out of the trigger, the way over `graph` from where it stands to the nearest place
+    /// that is, as places of its route behind it (BOT-4.22). So one standing on a plat at its top,
+    /// or under it, steps off by the way the graph knows, not into the shaft's wall.
+    fn back_out(&mut self, graph: &Graph, me: &Body) {
+        let Some(hold) = self.hold else {
+            return;
+        };
+        let at = standing(me);
+        if hold.is_out(at) || self.off_trigger(&hold).is_some() {
+            return;
+        }
+        let way = graph
+            .nearest(at)
+            .and_then(|from| graph.way_over(from, is_walked, |place| hold.is_out(place)));
+        for place in way.into_iter().flatten() {
+            self.route.insert(0, place);
+            self.next = self.next.saturating_add(1);
+        }
     }
 
     /// Looks for the teleporter that makes the move to the next place, for a walker that stands at
@@ -431,6 +455,7 @@ impl Walk {
             return;
         };
         if at.z() - place.z() <= REACHED_HEIGHT {
+            self.watch_foot(bodies, place);
             return;
         }
         let Some((plat, rise)) = bodies
@@ -465,6 +490,40 @@ impl Walk {
             number: plat.number,
             plat: if plat.velocity.z() > 0.0 {
                 HeldPlat::Rising
+            } else {
+                HeldPlat::AtTop
+            },
+        });
+    }
+
+    /// Looks for a plat that is not down where the walker's next place, at the walker's own
+    /// height, is on its top at the bottom (BOT-4.22): one at its top, on its way up or on its
+    /// way down, that will move by itself. The walker stands clear of its trigger, for one that
+    /// touches the trigger holds the plat at its top, and one under it as it comes down turns it
+    /// back up.
+    fn watch_foot(&mut self, bodies: &[Body], place: Vec3) {
+        let up = |body: &&Body| {
+            let named = body.classname.as_slice();
+            (named == b"plat" || named == b"func_plat")
+                && body.nextthink > 0.0
+                && body.is_across(place, PLAYER_HALF_WIDTH)
+                && body.top() + PLAYER_FEET - place.z() > STEP_HEIGHT
+        };
+        let Some(plat) = bodies.iter().find(up) else {
+            return;
+        };
+        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.abs.mins().get(), plat.abs.maxs().get());
+        let vertical = plat.velocity.z();
+        self.hold = Some(Hold {
+            sides: [
+                [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
+                [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
+            ],
+            number: plat.number,
+            plat: if vertical > 0.0 {
+                HeldPlat::Rising
+            } else if vertical < 0.0 {
+                HeldPlat::Lowering
             } else {
                 HeldPlat::AtTop
             },
@@ -699,7 +758,7 @@ impl Walk {
             return false;
         };
         match hold.plat {
-            HeldPlat::Rising => true,
+            HeldPlat::Rising | HeldPlat::Lowering => true,
             HeldPlat::AtTop => {
                 let began = Wait {
                     number: hold.number,

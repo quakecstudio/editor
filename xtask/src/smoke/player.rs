@@ -55,9 +55,12 @@ const CHECKPOINT: &str = "smoke";
 const CALL_WAIT: Duration = Duration::from_secs(600);
 
 /// The classnames, by prefix, of what the player walks to.
-const TARGETS: [&str; 11] = [
+const TARGETS: [&str; 14] = [
     "item_",
     "weapon_",
+    "wp_",
+    "art_",
+    "puzzle_",
     "key_",
     "func_button",
     "door",
@@ -70,18 +73,38 @@ const TARGETS: [&str; 11] = [
 ];
 /// The classnames, by prefix, of doors: tried again whenever the items held change.
 const DOORS: [&str; 2] = ["door", "func_door"];
-/// The classnames, by prefix, of what is taken by walking onto it.
-const TAKEN: [&str; 2] = ["item_", "weapon_"];
+/// The classnames, by prefix, of what is taken by walking onto it: Quake's items and weapons,
+/// and Hexen II's weapons, artifacts and puzzle pieces.
+const TAKEN: [&str; 5] = ["item_", "weapon_", "wp_", "art_", "puzzle_"];
 
-/// Quake's weapons, best first: the name `bar.weapons` gives, the impulse that selects it and
-/// the ammunition it uses.
-const WEAPONS: [(&str, u8, &str); 6] = [
-    ("lightning", 8, "cells"),
-    ("rocket_launcher", 7, "rockets"),
-    ("super_nailgun", 5, "nails"),
-    ("super_shotgun", 3, "shells"),
+/// Quake's weapons, best first: the name `bar.weapons` gives each, its status bar picture's
+/// (`inv_<name>`, HUD-1.4, in `IT_SHOTGUN` to `IT_LIGHTNING`'s order), the impulse that selects
+/// it and the ammunition it uses.
+const WEAPONS: [(&str, u8, &str); 7] = [
+    ("lightng", 8, "cells"),
+    ("srlaunch", 7, "rockets"),
+    ("snailgun", 5, "nails"),
+    ("sshotgun", 3, "shells"),
     ("nailgun", 4, "nails"),
+    ("rlaunch", 6, "rockets"),
     ("shotgun", 2, "shells"),
+];
+/// Each Hexen II class, by the name `bar.class_name` gives, with the blue and the green mana its
+/// fourth, third and second weapons fire with, without the Tome of Power (BOT-10.3).
+const CLASS_MANA: [(&str, [[f64; 2]; 3]); 4] = [
+    ("Paladin", [[2.0, 2.0], [0.0, 2.0], [0.0, 0.0]]),
+    ("Crusader", [[2.0, 2.0], [0.0, 8.0], [1.0, 0.0]]),
+    ("Necromancer", [[8.0, 8.0], [0.0, 1.0], [2.0, 0.0]]),
+    ("Assassin", [[1.0, 1.0], [0.0, 3.0], [3.0, 0.0]]),
+];
+/// Hexen II's weapon impulses, best first, matching [`CLASS_MANA`]'s order (`W_ChangeWeapon`).
+const CLASS_IMPULSES: [u8; 3] = [4, 3, 2];
+/// The Hexen II pickups that give each weapon: the fourth's head and staff give it together
+/// (BOT-10.4).
+const WEAPON_PICKUPS: [(u8, &[&str]); 3] = [
+    (4, &["wp_weapon4_head", "wp_weapon4_staff"]),
+    (3, &["wp_weapon3"]),
+    (2, &["wp_weapon2"]),
 ];
 
 /// How the player plays.
@@ -249,6 +272,11 @@ struct Memory {
     volleys: BTreeMap<u64, (u32, Option<f64>)>,
     /// The items the bar showed last.
     items: Vec<String>,
+    /// The classnames of the pickups taken: a Hexen II player's weapons are known by these, as its
+    /// bar shows none.
+    taken: BTreeSet<String>,
+    /// The impulse last sent to change weapon.
+    wielded: Option<u8>,
 }
 
 /// The player of one level.
@@ -380,11 +408,17 @@ impl<'s> Player<'s> {
         }
         // An item the digest listed near the player, and lists no more, was taken.
         if let Some(origin) = Point::of(digest.get("origin")) {
+            let taken = &mut self.memory.taken;
             self.memory.seen.retain(|edict, entity| {
-                listed.contains(edict)
-                    || !classname(entity).is_some_and(|name| starts_any(name, &TAKEN))
+                let name = classname(entity);
+                let kept = listed.contains(edict)
+                    || !name.is_some_and(|name| starts_any(name, &TAKEN))
                     || Point::of(entity.get("middle"))
-                        .is_none_or(|middle| middle.distance(origin) >= TAKEN_WITHIN)
+                        .is_none_or(|middle| middle.distance(origin) >= TAKEN_WITHIN);
+                if !kept && let Some(name) = name {
+                    taken.insert(name.to_owned());
+                }
+                kept
             });
         }
         let items: Vec<String> = list(digest.get("bar").and_then(|bar| bar.get("items")))
@@ -594,34 +628,21 @@ impl<'s> Player<'s> {
             "buttons": ["attack"],
             "frames": VOLLEY_FRAMES,
         });
-        if let Some(impulse) = self.best_weapon()
+        let best = self
+            .last
+            .get("bar")
+            .and_then(|bar| best_weapon(bar, &self.memory.taken, self.memory.wielded));
+        if let Some(impulse) = best
             && let Some(object) = params.as_object_mut()
         {
             object.insert("impulse".to_owned(), json!(impulse));
+            self.memory.wielded = Some(impulse);
         }
         let answer = self.call("game.act", params)?;
         self.count_frames(&answer);
         let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
         self.count_frames(&released);
         Ok(ended(&answer) || ended(&released))
-    }
-
-    /// The impulse of the best weapon held with ammunition, when it is not the one in hand.
-    fn best_weapon(&self) -> Option<u8> {
-        let bar = self.last.get("bar")?;
-        let held = list(bar.get("weapons"));
-        let in_hand = bar.get("weapon").and_then(Value::as_str);
-        WEAPONS
-            .iter()
-            .find(|(name, _, ammo)| {
-                held.iter().any(|weapon| weapon.as_str() == Some(name))
-                    && bar
-                        .get(ammo)
-                        .and_then(Value::as_f64)
-                        .is_none_or(|left| left > 0.0)
-            })
-            .filter(|(name, _, _)| in_hand != Some(name))
-            .map(|(_, impulse, _)| *impulse)
     }
 
     fn walk(&mut self, target: Target) -> Result<bool, CallError> {
@@ -748,4 +769,118 @@ fn number(value: &Value, field: &str) -> f64 {
 
 fn starts_any(name: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// The impulse of the best weapon held that has the ammunition or mana to fire, when it is not
+/// the one in hand: under Quake by the bar's weapons and ammunition; under Hexen II, whose bar
+/// names the class, by the class's mana and the weapon pickups `taken`, the weapon in hand being
+/// the one last `wielded`. `None` when the best is in hand, or none is held.
+fn best_weapon(bar: &Value, taken: &BTreeSet<String>, wielded: Option<u8>) -> Option<u8> {
+    let count = |field: &str| bar.get(field).and_then(Value::as_f64).unwrap_or(0.0);
+    if let Some(class) = bar.get("class_name").and_then(Value::as_str) {
+        let (_, mana) = CLASS_MANA.iter().find(|(name, _)| *name == class)?;
+        let mana_left = [count("blue_mana"), count("green_mana")];
+        let holds = |weapon: u8| {
+            WEAPON_PICKUPS
+                .iter()
+                .find(|(number, _)| *number == weapon)
+                .is_some_and(|(_, pickups)| pickups.iter().all(|pickup| taken.contains(*pickup)))
+        };
+        let best = CLASS_IMPULSES
+            .iter()
+            .zip(mana)
+            .find(|&(&impulse, need)| {
+                holds(impulse) && mana_left.iter().zip(need).all(|(left, need)| left >= need)
+            })
+            .map_or(1, |(&impulse, _)| impulse);
+        return (wielded.unwrap_or(1) != best).then_some(best);
+    }
+    let held = list(bar.get("weapons"));
+    let in_hand = bar.get("weapon").and_then(Value::as_str);
+    WEAPONS
+        .iter()
+        .find(|(name, _, ammo)| {
+            held.iter().any(|weapon| weapon.as_str() == Some(name)) && count(ammo) > 0.0
+        })
+        .filter(|(name, _, _)| in_hand != Some(name))
+        .map(|(_, impulse, _)| *impulse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn quake_takes_its_best_weapon_with_ammunition_by_the_bars_names() {
+        let bar = json!({
+            "weapon": null, "weapons": ["shotgun", "sshotgun", "nailgun", "rlaunch", "srlaunch"],
+            "shells": 0, "nails": 0, "rockets": 58, "cells": 10,
+        });
+        assert_eq!(
+            best_weapon(&bar, &taken(&[]), None),
+            Some(7),
+            "the rocket launcher"
+        );
+        let bar = json!({ "weapon": "srlaunch", "weapons": ["srlaunch"], "rockets": 5 });
+        assert_eq!(
+            best_weapon(&bar, &taken(&[]), None),
+            None,
+            "in hand already"
+        );
+        let bar = json!({ "weapon": "axe", "weapons": ["shotgun"], "shells": 0 });
+        assert_eq!(best_weapon(&bar, &taken(&[]), None), None, "no ammunition");
+    }
+
+    #[test]
+    fn hexen2_takes_each_class_best_weapon_held_with_its_mana() {
+        let all = taken(&[
+            "wp_weapon2",
+            "wp_weapon3",
+            "wp_weapon4_head",
+            "wp_weapon4_staff",
+        ]);
+        for class in ["Paladin", "Crusader", "Necromancer", "Assassin"] {
+            let bar = json!({ "class_name": class, "blue_mana": 100, "green_mana": 100 });
+            assert_eq!(
+                best_weapon(&bar, &all, None),
+                Some(4),
+                "{class}: the fourth"
+            );
+            assert_eq!(best_weapon(&bar, &all, Some(4)), None, "{class}: in hand");
+            let half = taken(&["wp_weapon2", "wp_weapon3", "wp_weapon4_head"]);
+            assert_eq!(
+                best_weapon(&bar, &half, None),
+                Some(3),
+                "{class}: half the fourth"
+            );
+            let bar = json!({ "class_name": class, "blue_mana": 0, "green_mana": 0 });
+            let empty = if class == "Paladin" { 2 } else { 1 };
+            assert_eq!(
+                best_weapon(&bar, &all, Some(4)),
+                Some(empty),
+                "{class}: no mana"
+            );
+            assert_eq!(
+                best_weapon(&bar, &all, Some(empty)),
+                None,
+                "{class}: in hand, no mana"
+            );
+        }
+        let crusader = json!({ "class_name": "Crusader", "blue_mana": 5, "green_mana": 7 });
+        assert_eq!(
+            best_weapon(&crusader, &taken(&["wp_weapon2", "wp_weapon3"]), None),
+            Some(2),
+            "the third needs 8 green"
+        );
+        let paladin = json!({ "class_name": "Paladin", "blue_mana": 0, "green_mana": 0 });
+        assert_eq!(
+            best_weapon(&paladin, &taken(&["wp_weapon2"]), None),
+            Some(2),
+            "the Paladin's second needs none"
+        );
+    }
 }

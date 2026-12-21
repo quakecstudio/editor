@@ -461,7 +461,18 @@ through each game's own client and networking; it never moves the player itself.
   for the flag waits for a move without jump to have been read.
 - **AGPLAY-4.8** **Withdrawn** 2026-12-15: what a walk was stuck on stayed out of the routes
   after it opened, so a door shot open had `no_route` through it; replaced by AGPLAY-4.21.
-- **AGPLAY-4.21** A walk that ends `stuck` notes a box and the way the move of its route it was
+- **AGPLAY-4.21** **Withdrawn** 2026-12-21: a box noted with no edict in it kept every move
+  through it out of the routes until a walk to an edict arrived. A walk stuck in a fight, against
+  monsters, which are no things (BOT-2.15), then left the rest of the level with `no_route`, and no
+  walk could arrive. Replaced by AGPLAY-4.28.
+- **AGPLAY-4.29** `goto` takes `wading`, `through` (the default, when it is absent or null) or
+  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route makes
+  no move onto a place that hurts a player standing there (BOT-2.4: slime or lava) from one that
+  does not. So a place reached only through one has no route (`no_route`, AGPLAY-4.9). A dry route
+  from a place that hurts, as for a player who fell into slime, moves through what hurts until it
+  is out, and goes back into none. A route through goes through what hurts where that is shorter
+  for its weight. `game.goto` sends `wading` only when it is `dry`.
+- **AGPLAY-4.28** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of the
   nearest edict ahead of the player that meets two conditions:
   - It is a thing (BOT-2.15) or has the `solid` `SOLID_BSP`.
@@ -471,8 +482,9 @@ through each game's own client and networking; it never moves the player itself.
   player would touch it. With no such edict, the box is `AGPLAY_STUCK_REACH` each way from where the
   player is and from the point of that move nearest it. So it holds the move though the player is in
   the air, at a jump that cannot be made. The routes of later walks make none of the moves of the
-  graph whose line meets a box noted going its way, less than a right angle from it. That lasts
-  until one of these:
+  graph whose line meets a box noted going its way, less than a right angle from it, with one
+  exception: when no route keeps out of them all, a route may make the moves of the boxes noted with
+  no edict. The moves of a box stay out of the routes until one of these:
   - That edict moves more than `AGPLAY_STUCK_REACH`, stops being solid or is removed, as a door that
     opens or a wall switched off does.
   - A walk to an edict next ends `arrived`, as the button, door or item reached may open what it was
@@ -480,8 +492,9 @@ through each game's own client and networking; it never moves the player itself.
   - A level loads or a checkpoint is restored.
 
   So a door that stays shut, or a corner a walk is caught on, is gone round where the graph allows,
-  by none of the moves through it, while the way back stays open. A place only through it has no
-  route until it opens.
+  by none of the moves through it, while the way back stays open. A place only through a door, a
+  wall or a thing has no route until it opens. A place only through a box with no edict is walked
+  to through it again, as a crowd of monsters fought there may have moved or died.
 
 - **AGPLAY-4.22** When a walk starts, or a `state` is answered, the player may stand where the graph
   has no place near. The graph is then made again from the spawns and from there (BOT-2.4), when
@@ -552,11 +565,8 @@ through each game's own client and networking; it never moves the player itself.
   AGPLAY-1.6). Every button is let go as the walk ends. When it ends in a frame stopped at a
   statement, or under a load a stop in a spawn function holds, they are let go once that has ended,
   before any other `input` is held. So the console runs nothing in the middle of a frame.
-- **AGPLAY-4.11** `goto` takes `wading`, `through` (the default, when it is absent or null) or
-  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route makes
-  no move onto a place that hurts a player standing there (BOT-2.4: slime or lava). So a place
-  reached only through one has no route (`no_route`, AGPLAY-4.9). A route through goes through what
-  hurts where that is shorter for its weight. `game.goto` sends `wading` only when it is `dry`.
+- **AGPLAY-4.11** **Withdrawn** 2026-12-21: a dry route made no move onto a place that hurts,
+  so a player who had fallen into slime had no route out of it. Replaced by AGPLAY-4.29.
 - **AGPLAY-4.24** `goto` takes `foes`, `stop` (the default, when it is absent or null) or `pass`;
   another value is refused with `-32602` (invalid params) before any frame. A walk that passes does
   not end on `damage`, `foe` (AGPLAY-4.10) or `sound` (AGPLAY-4.20). The agent runs past foes, as a

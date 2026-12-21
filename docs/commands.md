@@ -2012,7 +2012,7 @@ Parameters:
       ]
     },
     "Wading": {
-      "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.11): `goto`'s `wading`.",
+      "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.29): `goto`'s `wading`.",
       "oneOf": [
         {
           "const": "through",

@@ -144,7 +144,7 @@ pub enum Place {
     },
 }
 
-/// Whether a walk's route may go through slime and lava (AGPLAY-4.11): `goto`'s `wading`.
+/// Whether a walk's route may go through slime and lava (AGPLAY-4.29): `goto`'s `wading`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Wading {

@@ -1489,7 +1489,7 @@ fn game_checkpoint_and_restore_send_the_name() {
 // spec AGPLAY-4.19: game.goto sends goto with the point or the edict and the frames, none when
 // absent, and answers its answer; both places, neither, a point that is not finite and frames
 // out of range are refused before anything is sent
-// spec AGPLAY-4.11: game.goto sends wading only when it is dry, and refuses another word
+// spec AGPLAY-4.29: game.goto sends wading only when it is dry, and refuses another word
 // spec AGPLAY-4.24: and foes only when it is pass
 #[test]
 fn game_go_to_sends_the_place() {

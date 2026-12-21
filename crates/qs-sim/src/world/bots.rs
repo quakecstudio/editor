@@ -190,7 +190,7 @@ impl Body {
             && self.velocity.is_zero()
     }
 
-    /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
+    /// Whether it stops a player that walks (AGPLAY-4.28): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {
         self.is_thing() || Solid::from_float(self.solid) == Solid::Bsp

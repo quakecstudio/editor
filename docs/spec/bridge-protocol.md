@@ -196,6 +196,14 @@ An event is a notification from the host. Each carries `time`, the server's cloc
   for the rest of its line. A first byte of 1 or 2 in a print is no character (CON-1.2). So
   QuakeC that prints a line in pieces, such as `sprint (self, "health ")` then
   `sprint (self, ftos (self.health))` then `sprint (self, "\n")`, makes one line.
+- **BRIDGE-3.9** The client keeps the events it has not read in a store whose size does not grow
+  with the time it goes unread. So an IDE whose window is hidden, and draws no frames, does not
+  fill its memory with a running game's events. The store keeps them in their order, with two
+  exceptions:
+  - An edict's `edict/changed` merges into its unread `edict/changed`, when no `edict/spawned` or
+    `edict/removed` of that edict came between them. A field in both takes the later value, and the
+    event takes the later time.
+  - Only the last 1000 `console/line` events are kept, as many as the IDE's console shows.
 
 ## BRIDGE-4 Commands
 

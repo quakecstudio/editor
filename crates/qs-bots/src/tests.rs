@@ -475,6 +475,84 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
 }
 
+// spec BOT-4.22: a walker whose next place, at its own height, is on a plat's bottom waits clear
+// of the plat's trigger while the plat is at its top, on its way up or on its way down, steps back
+// out of the trigger, and walks on once the plat is down
+#[test]
+fn a_walk_waits_at_the_foot_of_a_plat_that_is_up() {
+    let graph = plat_graph();
+    let plat = |top: f32, speed: f32, nextthink: f32| Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(
+            Vec3::new(-64.0, -64.0, top - 8.0),
+            Vec3::new(64.0, 64.0, top),
+        ),
+        velocity: Vec3::new(0.0, 0.0, speed),
+        nextthink,
+        ..body(3, Vec3::ZERO)
+    };
+    let (start, foot) = (Vec3::new(-104.0, 0.0, 24.0), Vec3::new(-72.0, 0.0, 24.0));
+    let (bottom, across) = (Vec3::new(-40.0, 0.0, 16.0), Vec3::new(-8.0, 0.0, 16.0));
+    let mut walk = Walk::new(vec![start, foot, bottom, across]);
+    walk.advance(&body(2, start));
+    let mut toward = |at: Vec3, plat: Body| {
+        let me = body(2, at);
+        walk.advance(&me);
+        walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+        stride_at(&mut walk, 0.0, &me)
+    };
+    let in_trigger = Vec3::new(-58.0, 0.0, 24.0);
+    for (held, top, speed) in [
+        ("at its top", 96.0, 0.0),
+        ("on its way up", 60.0, 150.0),
+        ("on its way down", 60.0, -150.0),
+    ] {
+        assert_eq!(toward(foot, plat(top, speed, 1.0)), None, "{held}");
+        assert_eq!(
+            toward(in_trigger, plat(top, speed, 1.0)),
+            Some(foot),
+            "{held}"
+        );
+    }
+    let on = toward(foot, plat(0.0, 0.0, 0.0));
+    assert!(
+        [Some(bottom), Some(across)].contains(&on),
+        "it is down: {on:?}"
+    );
+    for speed in [150.0, -150.0] {
+        let mut walk = Walk::new(vec![start, foot, bottom, across]);
+        walk.advance(&body(2, start));
+        let me = body(2, foot);
+        walk.advance(&me);
+        let moving = (0_u32..20).all(|half| {
+            walk.watch_lifts(&graph, &[me.clone(), plat(60.0, speed, 1.0)], &me);
+            walk.progress(f64::from(half) / 2.0, &me) != Progress::Stuck
+        });
+        assert!(moving, "not stuck while the plat moves at {speed}");
+    }
+}
+
+// spec BOT-4.22: a walker that stands in a plat's trigger it is to stand clear of, with no place
+// of its route behind it out of the trigger, steps out by the way the graph knows
+#[test]
+fn a_walk_backs_out_of_a_plat_it_is_to_stand_clear_of() {
+    let graph = plat_graph();
+    let plat = Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(Vec3::new(-64.0, -64.0, 88.0), Vec3::new(64.0, 64.0, 96.0)),
+        nextthink: 1.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let in_trigger = Vec3::new(-50.0, 0.0, 24.0);
+    let (bottom, across) = (Vec3::new(0.0, 0.0, 16.0), Vec3::new(40.0, 0.0, 16.0));
+    let mut walk = Walk::new(vec![bottom, across]);
+    let me = body(2, in_trigger);
+    walk.advance(&me);
+    walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+    let out = stride_at(&mut walk, 0.0, &me).unwrap();
+    assert!(out.x() <= -64.0 + 5.0, "it steps out to the west: {out:?}");
+}
+
 /// The graph of [`sealed`]'s room split by a wall at x 0, the start in the west and a teleporter 16
 /// deep on a ledge `high` above the floor there, which sends a player east, where another that nothing
 /// comes to sends it back.

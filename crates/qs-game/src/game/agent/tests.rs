@@ -720,7 +720,7 @@ fn a_walk_that_cannot_start_is_refused() {
     assert_eq!(refusal(walk), ErrorCode::InvalidParams);
 }
 
-// spec AGPLAY-4.11: goto with wading neither through nor dry is refused with -32602 and nothing
+// spec AGPLAY-4.29: goto with wading neither through nor dry is refused with -32602 and nothing
 // runs; through and dry are taken
 #[test]
 fn a_walk_wades_through_or_keeps_dry() {

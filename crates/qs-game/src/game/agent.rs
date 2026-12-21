@@ -112,7 +112,7 @@ pub(crate) struct AgentPlay {
     /// its sounds told was, which end no walk again (AGPLAY-4.20).
     heard: BTreeMap<usize, until::Heard>,
     /// Where walks were stuck since one last arrived at an edict, and the way each was going,
-    /// which routes go round (AGPLAY-4.21).
+    /// which routes go round (AGPLAY-4.28).
     avoided: Vec<goto::Stuck>,
     /// The last walk on the level, whose call of a plat the next goes on with (BOT-4.8).
     walked: Walk,

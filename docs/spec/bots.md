@@ -410,7 +410,7 @@ opens them.
   The time a door takes to open, and the time before it comes back, are not part of the route. A
   walker waits at a door that is opening (BOT-4.20), and a walk stuck at a door that has shut again
   plans its route again (AGPLAY-4.27).
-- **BOT-2.22** A dry route (AGPLAY-4.11) makes no leap that falls short into a place that hurts. A
+- **BOT-2.22** A dry route (AGPLAY-4.29) makes no leap that falls short into a place that hurts. A
   player that falls short of a leap falls straight down from the line between the leap's ends, at
   the higher end's height, and comes to rest on the first floor below, or in the first liquid. The
   leap falls short into a place that hurts when, at any pace between its ends, that rest is in
@@ -682,6 +682,18 @@ opens them.
 - **BOT-4.21** A bot's routes open no shut door (BOT-2.21). A bot chooses its goals by many route
   searches, and a route that opens doors searches a state for each set of doors opened. A bot
   blocked by a door is stuck, and chooses its goal again from where it stands (BOT-4.1).
+- **BOT-4.22** A walker waits at the foot of a plat that is up. This holds when its next place is
+  on the plat's bottom, within 48 of the walker's height, and the plat's top is more than 18 above
+  that place and will move by itself (its `nextthink` is above 0).
+  - While the plat is at its top, goes up or goes down, the walker waits clear of its trigger, as
+    in BOT-4.10. A player who touches the trigger holds the plat at its top, and one under the plat
+    as it comes down sends it back up
+    ("`plat_go_up ();`", `plats.qc`, `plat_crush`).
+  - The walker is not stuck while the plat goes up or down. While it stays at its top, BOT-4.10's
+    four seconds apply.
+  - Once the plat is down, the walker follows its route onto it.
+  - A walker that stands in the trigger it is to be clear of, with no place of its route behind it
+    out of the trigger, steps out by the way the graph knows to the nearest place that is out.
 
 ## BOT-5 Aim
 

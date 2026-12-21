@@ -25,7 +25,7 @@
       "maximum": 720
     },
     "wading": {
-      "description": "Whether the route may go through slime and lava: through (the default) or dry (AGPLAY-4.11)",
+      "description": "Whether the route may go through slime and lava: through (the default) or dry (AGPLAY-4.29)",
       "enum": [
         "through",
         "dry"
