@@ -33,8 +33,15 @@ const MAX_VOLLEYS: u32 = 6;
 /// Frames waited at a door after reaching it, and before giving up for lack of targets: two
 /// seconds, as long as a door of id's takes to open.
 const LOOK_AGAIN_FRAMES: u64 = 144;
-/// How many times the player waits and looks again before it gives up.
-const LOOKS: u32 = 3;
+/// How many times the player waits and looks again before it gives up: a turn of
+/// [`LOOK_TURN`] each time, so it has looked all round.
+const LOOKS: u32 = 4;
+/// The degrees the player turns each time it looks again: a foe is seen only within 90 degrees
+/// of where the player looks (AGPLAY-5.5).
+const LOOK_TURN: f64 = 90.0;
+/// The frames the player runs at a foe it can reach only with its first weapon, before a volley:
+/// two seconds.
+const CLOSE_IN_FRAMES: u64 = 144;
 /// Walks to one target that end short of it before the target is given up.
 const TRIES: u32 = 2;
 /// Teleport surface points this close together belong to one slipgate.
@@ -457,12 +464,27 @@ impl<'s> Player<'s> {
             if let Some(choice) = self.choose() {
                 return Ok(Some(choice));
             }
-            if self.wait()? {
+            if self.look_round()? {
                 return Ok(None);
             }
             self.look()?;
         }
         Ok(self.choose())
+    }
+
+    /// Turns a quarter with every button let go for the frames of a look again; true when the
+    /// level ended.
+    fn look_round(&mut self) -> Result<bool, CallError> {
+        let answer = self.call(
+            "game.act",
+            json!({
+                "buttons": [],
+                "turn": { "by": [0.0, LOOK_TURN] },
+                "frames": LOOK_AGAIN_FRAMES,
+            }),
+        )?;
+        self.count_frames(&answer);
+        Ok(ended(&answer))
     }
 
     /// Runs the frames of a look again with every button let go; true when the level ended.
@@ -628,10 +650,16 @@ impl<'s> Player<'s> {
             "buttons": ["attack"],
             "frames": VOLLEY_FRAMES,
         });
-        let best = self
-            .last
-            .get("bar")
-            .and_then(|bar| best_weapon(bar, &self.memory.taken, self.memory.wielded));
+        let bar = self.last.get("bar").cloned().unwrap_or(Value::Null);
+        if fights_close(&bar, &self.memory.taken) {
+            let params = json!({ "edict": edict, "frames": CLOSE_IN_FRAMES, "foes": "pass" });
+            let answer = self.call("game.goto", params)?;
+            self.count_frames(&answer);
+            if ended(&answer) {
+                return Ok(true);
+            }
+        }
+        let best = best_weapon(&bar, &self.memory.taken, self.memory.wielded);
         if let Some(impulse) = best
             && let Some(object) = params.as_object_mut()
         {
@@ -806,6 +834,20 @@ fn best_weapon(bar: &Value, taken: &BTreeSet<String>, wielded: Option<u8>) -> Op
         .map(|(_, impulse, _)| *impulse)
 }
 
+/// Whether the player fights with its first weapon, which reaches only a foe beside it: under
+/// Quake when it holds no weapon with ammunition, the axe; under Hexen II when its class's other
+/// weapons are not held or lack the mana.
+fn fights_close(bar: &Value, taken: &BTreeSet<String>) -> bool {
+    if bar.get("class_name").is_some() {
+        return best_weapon(bar, taken, Some(0)) == Some(1);
+    }
+    let count = |field: &str| bar.get(field).and_then(Value::as_f64).unwrap_or(0.0);
+    let held = list(bar.get("weapons"));
+    !WEAPONS.iter().any(|(name, _, ammo)| {
+        held.iter().any(|weapon| weapon.as_str() == Some(name)) && count(ammo) > 0.0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,6 +875,23 @@ mod tests {
         );
         let bar = json!({ "weapon": "axe", "weapons": ["shotgun"], "shells": 0 });
         assert_eq!(best_weapon(&bar, &taken(&[]), None), None, "no ammunition");
+    }
+
+    #[test]
+    fn the_player_fights_close_with_nothing_else_to_fire() {
+        let quake =
+            json!({ "weapons": ["shotgun", "nailgun"], "shells": 0, "nails": 0, "rockets": 30 });
+        assert!(fights_close(&quake, &taken(&[])), "rockets but no launcher");
+        let quake = json!({ "weapons": ["shotgun"], "shells": 5 });
+        assert!(!fights_close(&quake, &taken(&[])), "shells for the shotgun");
+        let empty = json!({ "class_name": "Crusader", "blue_mana": 0, "green_mana": 0 });
+        assert!(fights_close(&empty, &taken(&["wp_weapon2"])), "no mana");
+        let full = json!({ "class_name": "Crusader", "blue_mana": 50, "green_mana": 50 });
+        assert!(
+            !fights_close(&full, &taken(&["wp_weapon2"])),
+            "the second weapon"
+        );
+        assert!(fights_close(&full, &taken(&[])), "only the first held");
     }
 
     #[test]

@@ -15,6 +15,7 @@ mod aim;
 mod goals;
 mod menu;
 mod mind;
+mod openings;
 mod rng;
 #[cfg(test)]
 mod tests;
@@ -36,8 +37,9 @@ pub use aim::Aim;
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, away, route_start, standing};
+pub use openings::measured as measured_openings;
 pub use qs_map_gen::playable::{
-    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Place, Route, Wading,
+    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touched, Wading,
 };
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
@@ -55,6 +57,8 @@ pub struct InPlay {
     pub lifts: Vec<LiftTravel>,
     /// The numbers the level moves a player by (BOT-4.16).
     pub motion: Motion,
+    /// What touching each button and trigger moves, from the level's QuakeC (BOT-11.1).
+    pub openings: Vec<Opening>,
 }
 
 impl InPlay {
@@ -108,6 +112,7 @@ impl InPlay {
             stood,
             lifts,
             motion: world.motion(),
+            openings: Vec::new(),
         }
     }
 }
@@ -232,6 +237,7 @@ impl Bots {
         ground.fire_unjudged();
         ground.lifts_travel(&in_play.lifts);
         ground.moves_by(&in_play.motion);
+        ground.opened_in_play(&in_play.openings);
         let mut starts = ground.spawns().to_vec();
         starts.extend_from_slice(&in_play.stood);
         ground.graph(&starts).ok_or(BotError::TooLarge)

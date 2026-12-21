@@ -12,7 +12,7 @@ use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
     World, WorldError,
 };
-use qs_units::{Axis, Bounds, Vec3};
+use qs_units::{Axis, Vec3};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
@@ -142,21 +142,8 @@ pub struct View<'a> {
 #[must_use]
 pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
-    // A trigger's box in the game is its model's, grown by 1 each way (START-2.2).
-    let standing = |bounds: Bounds| {
-        bodies.iter().any(|body| {
-            let [low, high] = [
-                body.abs.mins() - bounds.mins(),
-                body.abs.maxs() - bounds.maxs(),
-            ];
-            Axis::ALL.iter().all(|&axis| {
-                (low[axis] + LINKED_GROWTH).abs() <= LINKED_SLACK
-                    && (high[axis] - LINKED_GROWTH).abs() <= LINKED_SLACK
-            })
-        })
-    };
     graph
-        .away_where(|model| mover(bodies, model), standing)
+        .away(|model| mover(bodies, model))
         .and_taken(graph.places_where(|at| {
             let mut feet = at;
             feet[Axis::Z] -= PLAYER_FEET;
@@ -165,13 +152,6 @@ pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
                 .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
         }))
 }
-
-/// How far `SV_LinkEdict` grows the box of a linked entity that is not an item, each way
-/// (START-2.2).
-const LINKED_GROWTH: f32 = 1.0;
-/// How far a trigger's box in the game may be from its model's grown by [`LINKED_GROWTH`], for
-/// the rounding of the two.
-const LINKED_SLACK: f32 = 0.5;
 
 /// Where `bodies` have the map's brush model `model` now, `None` when there is none.
 pub(crate) fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
@@ -586,8 +566,8 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        // BOT-4.21: a bot's routes open no shut door; one blocked by a door chooses again.
-        let away = away(graph, view.bodies, view.collision).opening_nothing();
+        // BOT-4.21: a bot's routes go through no shut door; one blocked by a door chooses again.
+        let away = away(graph, view.bodies, view.collision);
         let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase

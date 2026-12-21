@@ -576,11 +576,25 @@ through each game's own client and networking; it never moves the player itself.
 - **AGPLAY-4.25** A dry route makes no leap over a place that hurts, which the player would fall into
   if it fell short (BOT-2.22). So a place reached dry only by such a leap has no route
   (`no_route`, AGPLAY-4.9). A route through may leap it.
-- **AGPLAY-4.26** A walk goes by what opens a shut door (BOT-2.21) only when no place near the goal
-  (AGPLAY-4.9) has a route that opens none. So a walk to a point beside a shut door stops at a place
-  in front of it, rather than going round the level to the trigger that opens it.
-- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.21) plans its route again
-  from where the player is, as AGPLAY-4.9 and AGPLAY-4.26 say, instead of ending. So a walk whose
+- **AGPLAY-4.26** **Withdrawn** 2026-12-21: a walk went by what opened a shut door only as the
+  graph's rules for triggers had it, so a door that a button or a mod's QuakeC opens had no route.
+  Replaced by AGPLAY-4.30.
+- **AGPLAY-4.30** A walk with no route to its goal (AGPLAY-4.9) may have one past the level's movers
+  (BOT-11.3). Then the walk goes first to what opens the first mover in its way, and on to its goal
+  after:
+  - what opens a mover is a button or a trigger whose touch moves it, as the level's QuakeC has it
+    (BOT-11.1, BOT-11.2), measured once a level with the player in the game;
+  - of those the walk goes to the nearest, from where the player stands, that it has a route to;
+  - it walks to the button or trigger as to an edict (AGPLAY-4.10), so it presses a button and
+    comes into a trigger;
+  - then it walks to its goal once a route leads there, waiting for one where it stands for 5
+    seconds at most. With none by then it ends `no_route`.
+
+  A graph made before the player was in the game is made again, on the walk's own frame, with what
+  the buttons and triggers open. A walk with no route past the movers either, or with no opener of
+  the movers in its way, ends `no_route`.
+- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.23) plans its route again
+  from where the player is, as AGPLAY-4.9 and AGPLAY-4.30 say, instead of ending. So a walk whose
   door shut again before the player came to it goes back by the trigger that opens it. The walk
   plans again once for each move at a door: stuck again at a door on a move it planned again from,
   it ends as stuck. A walk with no route from where the player is ends as stuck too.

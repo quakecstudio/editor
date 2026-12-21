@@ -254,8 +254,18 @@ void() gate_touch = {
                 remove(door);
         }
 };
+// As id's `InitTrigger`: linked by its model, which it then clears.
 void() trigger_multiple = {
     self.solid = 1;
+    setmodel(self, self.model);
+    self.modelindex = 0;
+    self.model = \"\";
+    self.touch = gate_touch;
+};
+// A lever names no target: its touch opens the door as the gate's does.
+void() func_lever = {
+    self.solid = 4;
+    self.movetype = 7;
     setmodel(self, self.model);
     self.touch = gate_touch;
 };
@@ -1028,7 +1038,7 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11, AGPLAY-4.26: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
@@ -1967,9 +1977,9 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     }
 }
 
-// spec BOT-2.21: a door that only a trigger opens is gone through by a walk that passes the
-// trigger on its way: with the trigger across the corridor before the door, one walk passes it and
-// goes through; with it in a dead end behind the start, the walk goes there first, in each game
+// spec AGPLAY-4.30: a door that only a trigger opens is gone through by a walk that goes to the
+// trigger first: with the trigger across the corridor before the door, or in a dead end behind the
+// start, in each game
 // (L-252)
 #[test]
 fn a_walk_goes_through_a_shut_door_by_its_trigger() {
@@ -1986,8 +1996,7 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
         map
     };
     let before = course_with(cuboid([-300.0, -128.0, 0.0], [-260.0, 128.0, 64.0]));
-    // Thick enough that a walker that comes to a place in it surely touches it (BOT-2.21), and out
-    // of the start's reach.
+    // Out of the start's reach.
     let behind = course_with(cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]));
     let past = json!({ "point": [-100.0, 0.0, 24.0] });
     for spec in COURSES {
@@ -1996,6 +2005,50 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
             let mut host = on_map(spec, case, map);
             let (ended, _) = walked(&mut host, &past);
             assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
+        }
+    }
+}
+
+// spec AGPLAY-4.30, BOT-11.1, BOT-11.2, BOT-11.4: a door that only the level's QuakeC opens, from a
+// trigger or a lever in a dead end behind the start that names no target, is gone through by a walk
+// that goes to the opener first: one the touch removes, and one it moves away from where it was, in
+// each game
+#[test]
+fn a_walk_sets_off_what_the_quakec_opens_its_way_with() {
+    let course_with = |opener: Entity, wait: &str| {
+        let mut map = course();
+        let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+        let door = [("targetname", "gate"), ("angle", "-1"), ("wait", wait)];
+        map.push_entity(entity("func_door", &door, vec![slab]));
+        map.push_entity(opener);
+        map
+    };
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    let lever = cuboid([-512.0, -16.0, 0.0], [-496.0, 16.0, 48.0]);
+    let opener = |class: &str, brush: &Brush| entity(class, &[], vec![brush.clone()]);
+    let openers = [
+        (
+            "trigger",
+            course_with(opener("trigger_multiple", &trigger), "0"),
+        ),
+        ("lever", course_with(opener("func_lever", &lever), "0")),
+        (
+            "moved",
+            course_with(opener("trigger_multiple", &trigger), "30"),
+        ),
+    ];
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        for (case, map) in &openers {
+            let mut host = on_map(spec, case, map);
+            let (ended, _) = walked(&mut host, &past);
+            assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
+            assert!(
+                host.origin()[0] > -150.0,
+                "{game:?}, {case}: {:?}",
+                host.origin()
+            );
         }
     }
 }

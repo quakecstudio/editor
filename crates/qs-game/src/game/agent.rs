@@ -116,6 +116,9 @@ pub(crate) struct AgentPlay {
     avoided: Vec<goto::Stuck>,
     /// The last walk on the level, whose call of a plat the next goes on with (BOT-4.8).
     walked: Walk,
+    /// What touching each button and trigger of the level moves, measured from the level's
+    /// QuakeC once a walk first needs it (AGPLAY-4.30).
+    openings: Option<Vec<qs_bots::Opening>>,
     told: Told,
 }
 
@@ -154,6 +157,26 @@ impl Waiting {
 }
 
 impl AgentPlay {
+    /// What touching each button and trigger of the level moves, measured from its QuakeC in
+    /// `world` the first time it is asked for on the level with the player in the game, whom the
+    /// touches are by (AGPLAY-4.30); none before then.
+    pub(crate) fn openings(
+        &mut self,
+        world: &qs_sim::World,
+        progs: &qc_progs::Progs<'_>,
+    ) -> &[qs_bots::Opening] {
+        if self.openings.is_none() && world.is_spawned(qs_sim::ClientId::FIRST) {
+            self.openings = Some(qs_bots::measured_openings(world, progs));
+        }
+        self.openings.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the level's openings are still to be measured, the player in the game now
+    /// (AGPLAY-4.30): a graph made before it was has none of them.
+    pub(crate) fn openings_owed(&self, world: &qs_sim::World) -> bool {
+        self.openings.is_none() && world.is_spawned(qs_sim::ClientId::FIRST)
+    }
+
     /// A level was loaded, and the copies and what was asked go on to it (AGPLAY-1.5,
     /// AGPLAY-3.3, AGPLAY-3.8).
     pub(crate) fn level_loaded(&mut self) {
@@ -163,6 +186,7 @@ impl AgentPlay {
         self.heard.clear();
         self.avoided.clear();
         self.walked = Walk::default();
+        self.openings = None;
         // BOT-4.8: the walk going on ends, and is kept as the last, with no plat of the level's.
         if let Some(walk) = self
             .advance

@@ -11,6 +11,7 @@ use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, Rp
 use qs_bsp::ConsolePrint;
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
+use qs_sim::spawn::Inhibit;
 use qs_sim::{
     Arrival, EdictChange, EditError, Hexen2Save, HostCommand, HostState, MapPlace, RestartFrom,
     SaveStamp, SpawnParms, World, WorldError,
@@ -453,18 +454,39 @@ impl Game {
     /// Makes the bots' graph of the level's compiled map on a thread of its own, which can take
     /// seconds on a large map; until it is made, the bots stand where they are (BOT-7.2).
     fn make_bot_graph(&mut self) {
-        let bsp = self.map_bsp.clone();
-        let inhibit = self.world.inhibit();
-        let format = self.world.bsp_format();
-        let in_play = self
-            .with_progs(|game, progs| InPlay::of(&game.world, progs, game.stood.clone()))
-            .unwrap_or_default();
+        let made = self.bot_graph_making();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_from(&bsp, format, inhibit, &in_play)));
+            drop(send.send(made.make()));
         });
         self.bot_graph = Some(receive);
+    }
+
+    /// [`Game::make_bot_graph`] on this thread, the graph made before it returns, so a walk waits
+    /// no frame for it (AGPLAY-4.30).
+    pub(crate) fn make_bot_graph_now(&mut self) {
+        let (send, receive) = std::sync::mpsc::channel();
+        drop(send.send(self.bot_graph_making().make()));
+        self.bot_graph = Some(receive);
+    }
+
+    /// What the bots' graph is made from: the compiled map and what the running game tells of
+    /// its level.
+    fn bot_graph_making(&mut self) -> BotGraphMaking {
+        let in_play = self
+            .with_progs(|game, progs| {
+                let mut in_play = InPlay::of(&game.world, progs, game.stood.clone());
+                in_play.openings = game.agent.openings(&game.world, progs).to_vec();
+                in_play
+            })
+            .unwrap_or_default();
+        BotGraphMaking {
+            bsp: self.map_bsp.clone(),
+            format: self.world.bsp_format(),
+            inhibit: self.world.inhibit(),
+            in_play,
+        }
     }
 
     /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.9), and whether it is still being
@@ -1876,3 +1898,18 @@ fn local_stamp() -> SaveStamp {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// What the bots' graph of a level is made from (BOT-2.4).
+struct BotGraphMaking {
+    bsp: Vec<u8>,
+    format: qs_bsp::BspFormat,
+    inhibit: Inhibit,
+    in_play: InPlay,
+}
+
+impl BotGraphMaking {
+    /// The graph, or why it was not made.
+    fn make(&self) -> Result<Graph, BotError> {
+        Bots::graph_from(&self.bsp, self.format, self.inhibit, &self.in_play)
+    }
+}
