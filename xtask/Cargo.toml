@@ -28,6 +28,7 @@ qc-sema = { workspace = true }
 qc-syntax = { workspace = true }
 qc-trace = { workspace = true }
 qc-types = { workspace = true }
+qs-acp = { workspace = true }
 qs-agent = { workspace = true }
 qs-commands = { workspace = true }
 qs-engine = { workspace = true }

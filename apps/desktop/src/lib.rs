@@ -82,6 +82,8 @@ mod welcome;
 pub use about::ICON;
 
 #[cfg(test)]
+mod smoke;
+#[cfg(test)]
 mod snapshots;
 #[cfg(test)]
 mod tests;

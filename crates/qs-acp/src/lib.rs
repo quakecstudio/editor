@@ -32,6 +32,10 @@ pub use process::{Agent, AgentCommand};
 /// protocol version" (`initialization.mdx`, Protocol version).
 pub const PROTOCOL_VERSION: u64 = 1;
 
+/// Claude Code's ACP adapter, as `npx` runs it: the version the client was checked against
+/// (2026-11-20). The app's Use Claude Code runs it, and so does the smoke test's live agent.
+pub const CLAUDE_CODE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp@0.109.0";
+
 /// JSON-RPC's "Method not found", answered to a request for a method the client does not
 /// offer (JSON-RPC 2.0, section 5.1).
 const METHOD_NOT_FOUND: i64 = -32601;

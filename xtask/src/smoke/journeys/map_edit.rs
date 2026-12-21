@@ -55,9 +55,9 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
 }
 
 /// The journey on `surface`, over the project at `project`, with its row.
-pub(crate) fn cases(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
+pub(crate) fn cases(run: &mut Run, surface: &mut dyn Surface, project: &Path) {
     let started = Instant::now();
-    let (verdict, detail) = match journey(surface) {
+    let (verdict, detail) = match journey(surface, project) {
         Ok(detail) => (Verdict::Pass, detail),
         Err(why) => (Verdict::Fail, why),
     };
@@ -78,8 +78,11 @@ fn call(surface: &mut dyn Surface, command: &str, params: Value) -> Result<Value
         .map_err(|e| format!("{command}: {e}"))
 }
 
-fn journey(surface: &mut dyn Surface) -> Result<String, String> {
-    call(surface, "map.new", json!({ "path": MAP }))?;
+fn journey(surface: &mut dyn Surface, project: &Path) -> Result<String, String> {
+    // The project's own path: the app's socket takes a path as given, where MCP and the
+    // command line take a relative one from the project.
+    let map = project.join(MAP);
+    call(surface, "map.new", json!({ "path": map }))?;
     let first = room(surface, FIRST, "east")?;
     let second = room(surface, SECOND, "west")?;
     call(
@@ -128,7 +131,7 @@ fn journey(surface: &mut dyn Surface) -> Result<String, String> {
     }
 
     call(surface, "map.save", json!({}))?;
-    call(surface, "map.open", json!({ "path": MAP }))?;
+    call(surface, "map.open", json!({ "path": map }))?;
     if summary(surface)? != after {
         return Err("the map read back is not the map saved".to_owned());
     }

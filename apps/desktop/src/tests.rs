@@ -1079,7 +1079,7 @@ pub(crate) fn settle_playability(harness: &mut Harness<'static, Option<App>>) {
 }
 
 /// A kittest harness running the app with no file open, after its first frame.
-fn accessible() -> Harness<'static, Option<App>> {
+pub(crate) fn accessible() -> Harness<'static, Option<App>> {
     let mut harness = Harness::builder()
         .with_size([1440.0, 900.0])
         .with_max_steps(APP_STEPS)
@@ -2475,7 +2475,7 @@ fn notes_quick_fixes_inlay_hints_and_format_in_the_editor() {
 }
 
 /// A copy of the map editor's fixture project in a fresh directory named `name`.
-fn keep_copy(name: &str) -> PathBuf {
+pub(crate) fn keep_copy(name: &str) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/keep");
     let dir = std::env::temp_dir().join(format!("qs-desktop-keep-{name}-{}", std::process::id()));
     let _gone = fs::remove_dir_all(&dir);

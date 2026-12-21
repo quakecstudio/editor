@@ -11,11 +11,14 @@
 //! - `map`: a level built by hand and played from the editor ([`journeys::map_edit`]).
 //! - `cli`: a project made, built, checked and tested on the command line
 //!   ([`journeys::command_line`]).
+//! - `agent`: an agent working in the project over the Agent Client Protocol
+//!   ([`journeys::agent`]).
 //! - `sweep`: every command of the registry called once on each surface ([`journeys::sweep`]).
 //!
 //! Each case is a row of `target/smoke/<run>/report.md` and `report.json`. The run is compared
 //! with the last one, kept in the app's cache folder, and prints what got worse.
 
+mod acp_agent;
 mod cli;
 mod journeys;
 mod mcp;
@@ -33,6 +36,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::corpus::asset_cache;
 use crate::release_host;
+use journeys::agent::{self, Speaker};
 use journeys::generated::{self, Size};
 use journeys::{command_line, map_edit, modding, real, sweep};
 use mcp::{Launch, Mcp};
@@ -64,17 +68,20 @@ pub(crate) enum Journey {
     Map,
     /// A project made, built, checked and tested on the command line.
     Cli,
+    /// An agent working in the project over the Agent Client Protocol.
+    Agent,
     /// Every command called once, after the journeys.
     Sweep,
 }
 
 impl Journey {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Generated,
         Self::Real,
         Self::Mod,
         Self::Map,
         Self::Cli,
+        Self::Agent,
         Self::Sweep,
     ];
 
@@ -85,6 +92,7 @@ impl Journey {
             Self::Mod => "mod",
             Self::Map => "map",
             Self::Cli => "cli",
+            Self::Agent => "agent",
             Self::Sweep => "sweep",
         }
     }
@@ -171,6 +179,10 @@ pub(crate) enum Via {
     Socket,
     /// `quakec-ide mcp --connect`, running its tools in the desktop app's session.
     AppMcp,
+    /// An agent over the Agent Client Protocol, handed `quakec-ide mcp`.
+    Acp,
+    /// An agent over the Agent Client Protocol, handed `quakec-ide mcp --connect`.
+    AppAcp,
 }
 
 impl Via {
@@ -180,6 +192,8 @@ impl Via {
             Self::Cli => "cli",
             Self::Socket => "socket",
             Self::AppMcp => "mcp --connect",
+            Self::Acp => "acp",
+            Self::AppAcp => "acp --connect",
         }
     }
 }
@@ -214,6 +228,10 @@ pub(crate) struct Args {
     /// opens its window on the screen: over its socket, and through `quakec-ide mcp --connect`.
     #[arg(long)]
     on_screen: bool,
+    /// Also give the agent journey's task to Claude Code through its ACP adapter, which needs
+    /// Node and a signed-in `claude`, and costs tokens.
+    #[arg(long)]
+    live_agent: bool,
 }
 
 fn game_dir(text: &str) -> Result<(Game, PathBuf), String> {
@@ -287,6 +305,11 @@ impl Run {
     }
 }
 
+/// Runs the stub agent the agent journey starts ([`acp_agent`]).
+pub(crate) fn agent_main() -> Result<bool, String> {
+    acp_agent::main()
+}
+
 /// Runs the smoke test; true when no case failed.
 pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let exe = build(root)?;
@@ -353,6 +376,14 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             Journey::Mod => modding::run(&mut run, &assets),
             Journey::Map => map_edit::run(&mut run, &assets),
             Journey::Cli => command_line::run(&mut run, &assets),
+            Journey::Agent => {
+                let speakers: &[Speaker] = if args.live_agent {
+                    &[Speaker::Stub, Speaker::ClaudeCode]
+                } else {
+                    &[Speaker::Stub]
+                };
+                agent::run(&mut run, &assets, speakers);
+            }
             Journey::Sweep => sweep::run(&mut run, &assets)?,
         }
     }
@@ -388,6 +419,22 @@ pub(crate) struct Setup {
     home: PathBuf,
 }
 
+/// The environment that gives a program `home` as its home folder, each platform's app
+/// folders under it (`qs-paths`): so its settings, cache and logs are the run's own, and a
+/// command such as `settings.reset` never touches the user's. The XDG folders are set to their
+/// defaults under `home`, as an unset one falls back to.
+pub(crate) fn home_vars(home: &Path) -> [(&'static str, PathBuf); 7] {
+    [
+        ("HOME", home.to_path_buf()),
+        ("APPDATA", home.join("roaming")),
+        ("LOCALAPPDATA", home.join("local")),
+        ("XDG_CACHE_HOME", home.join(".cache")),
+        ("XDG_CONFIG_HOME", home.join(".config")),
+        ("XDG_DATA_HOME", home.join(".local").join("share")),
+        ("XDG_STATE_HOME", home.join(".local").join("state")),
+    ]
+}
+
 /// Where the short links to the programs' home folders go. The desktop app's socket lies
 /// under its home (`Library/Caches/QuakeC Studio/app.sock` on macOS, `qs-paths`), and a
 /// Unix socket's path fits in `sockaddr_un`'s `sun_path`: 104 bytes on macOS, 108 on Linux.
@@ -404,8 +451,7 @@ fn short_home(home: &Path, stamp: &str, name: &str) -> Result<PathBuf, String> {
         let link = Path::new(SHORT_HOMES).join(format!("qss-{stamp}-{name}"));
         // A link left by an earlier run of the same second and setup is replaced.
         let _stale = fs::remove_file(&link);
-        std::os::unix::fs::symlink(home, &link)
-            .map_err(|e| format!("{}: {e}", link.display()))?;
+        std::os::unix::fs::symlink(home, &link).map_err(|e| format!("{}: {e}", link.display()))?;
         Ok(link)
     }
     #[cfg(not(unix))]
@@ -586,6 +632,9 @@ fn on_screen(run: &mut Run, assets: &Path, args: &Args) -> Result<(), String> {
             );
         }
     }
+    if chosen(Journey::Agent) {
+        agent::on_app(run, assets);
+    }
     if chosen(Journey::Sweep) {
         run.via = Via::Socket;
         let swept = sweep::on_app(run, assets);
@@ -616,7 +665,9 @@ pub(crate) fn on_app(
                     }
                     Err(why) => fail_start(run, &setup.label, why.to_string()),
                 },
-                Via::Mcp | Via::Cli | Via::Socket => cases(run, &mut app, &setup.project),
+                Via::Mcp | Via::Cli | Via::Socket | Via::Acp | Via::AppAcp => {
+                    cases(run, &mut app, &setup.project)
+                }
             },
             Err(why) => fail_start(run, &setup.label, why),
         }

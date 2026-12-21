@@ -13,8 +13,9 @@ use std::sync::OnceLock;
 use eframe::egui::{self, RichText, Ui};
 use qc_project::normalize;
 use qs_acp::{
-    AcpError, Agent, AgentCommand, ClientInfo, Event, FileRequestId, Files, McpServer, OptionKind,
-    Outcome, PermissionId, PermissionOption, SessionId, StopReason, ToolCall, ToolStatus,
+    AcpError, Agent, AgentCommand, CLAUDE_CODE_ADAPTER, ClientInfo, Event, FileRequestId, Files,
+    McpServer, OptionKind, Outcome, PermissionId, PermissionOption, SessionId, StopReason,
+    ToolCall, ToolStatus,
 };
 use qs_agent::CheckpointNumber;
 use qs_commands::{Preconditions, Session};
@@ -26,10 +27,6 @@ use super::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
 use crate::markdown::Part;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
-
-/// The version of Claude Code's ACP adapter the panel's Use Claude Code runs: the one the
-/// client was checked against (2026-11-20).
-const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp@0.109.0";
 
 /// The command line program beside the app, which serves the IDE's tools over MCP.
 const TOOLS_PROGRAM: &str = "quakec-ide";
@@ -67,7 +64,7 @@ pub(crate) fn claude_code() -> ExternalAgent {
     ExternalAgent {
         name: Text::AgentClaudeCode.get().to_owned(),
         command: "npx".to_owned(),
-        args: vec!["-y".to_owned(), CLAUDE_ADAPTER.to_owned()],
+        args: vec!["-y".to_owned(), CLAUDE_CODE_ADAPTER.to_owned()],
         env: std::collections::BTreeMap::new(),
     }
 }

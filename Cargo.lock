@@ -6532,6 +6532,7 @@ dependencies = [
  "qc-syntax",
  "qc-trace",
  "qc-types",
+ "qs-acp",
  "qs-agent",
  "qs-bsp",
  "qs-bytes",

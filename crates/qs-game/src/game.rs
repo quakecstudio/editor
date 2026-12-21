@@ -326,6 +326,9 @@ pub(crate) struct Game {
     events: Vec<Event>,
     /// The console's lines since the window last took them, for the console on the screen.
     printed: Vec<Vec<u8>>,
+    /// The server's printed text after its last line feed, waiting for the rest of its line
+    /// (BRIDGE-3.8).
+    unfinished: Vec<u8>,
     /// Where the window last looked from, `None` before it has drawn.
     eye: Option<Eye>,
     /// The screenshots asked for since the last frame drawn.
@@ -402,6 +405,7 @@ impl Game {
             held: Vec::new(),
             events: Vec::new(),
             printed: Vec::new(),
+            unfinished: Vec::new(),
             eye: None,
             shots: Vec::new(),
             placement: None,
@@ -894,7 +898,17 @@ impl Game {
         }
         for event in events {
             if let qs_client::Event::Print(text) = event {
-                self.bridge_line(&String::from_utf8_lossy(text));
+                // BRIDGE-3.8: as `Con_Print` reads it, a first byte of 1 or 2 is no character
+                // (CON-1.2), and a line ends only at a line feed.
+                let text = match text.split_first() {
+                    Some((1 | 2, rest)) => rest,
+                    _ => text.as_slice(),
+                };
+                self.unfinished.extend_from_slice(text);
+                while let Some(end) = self.unfinished.iter().position(|&c| c == b'\n') {
+                    let line: Vec<u8> = self.unfinished.drain(..=end).collect();
+                    self.bridge_line(&String::from_utf8_lossy(&line));
+                }
             }
         }
     }

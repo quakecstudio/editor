@@ -2777,6 +2777,39 @@ fn what_the_server_prints_for_the_player_reaches_the_bridge() {
     );
 }
 
+// spec BRIDGE-3.8: the pieces the server prints make one console/line when a line feed ends
+// them, a print holding several lines makes one each, a talk marker is no character, and text
+// after the last line feed waits for the rest of its line
+#[test]
+fn printed_pieces_make_one_line_at_their_line_feed() {
+    let (mut game, _session) = game();
+    game.take_events();
+    let lines = |game: &mut Game, prints: &[&[u8]]| -> Vec<Value> {
+        let events: Vec<qs_client::Event> = prints
+            .iter()
+            .map(|text| qs_client::Event::Print(text.to_vec()))
+            .collect();
+        game.bridge_prints(&events);
+        game.take_events()
+            .into_iter()
+            .map(|(_, params)| params["text"].clone())
+            .collect()
+    };
+    assert_eq!(
+        lines(&mut game, &[b"health ", b"100", b"\n"]),
+        [json!("health 100")]
+    );
+    assert_eq!(
+        lines(&mut game, &[b"one\ntwo\nthr"]),
+        [json!("one"), json!("two")]
+    );
+    assert_eq!(lines(&mut game, &[b"ee\n"]), [json!("three")]);
+    assert_eq!(
+        lines(&mut game, &[b"\x01Dune: hi\n", b"\n"]),
+        [json!("Dune: hi"), json!("")]
+    );
+}
+
 /// Every model a brush's, for a QuakeWorld client signing on to the floor.
 pub(crate) struct Brushes;
 

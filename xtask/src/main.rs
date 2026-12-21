@@ -188,6 +188,10 @@ enum Task {
     Scenario(scenario::Args),
     /// The smoke test before a release tag: the user's journeys played end to end (L-254).
     Smoke(smoke::Args),
+    /// The smoke test's stub agent, which the agent journey starts over the Agent Client
+    /// Protocol; not run by hand.
+    #[command(name = "smoke-agent", hide = true)]
+    SmokeAgent,
     /// The agent's evals: check each task's scenario, or run the tasks on a model (P4-15).
     Evals(evals::Args),
     /// Write docs/compatibility.md from the conformance corpus (P4-21, COMP-9).
@@ -301,6 +305,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::Notices(args) => ("notices", notices::main(root, args)),
         Task::Scenario(args) => ("scenario", scenario::main(root, args)),
         Task::Smoke(args) => ("smoke", smoke::main(root, args)),
+        Task::SmokeAgent => ("smoke-agent", smoke::agent_main()),
         Task::Evals(args) => ("evals", evals::main(root, args)),
         Task::Compatibility(args) => ("compatibility", compatibility::main(root, args)),
         Task::Offline(args) => ("offline", offline::main(root, args)),

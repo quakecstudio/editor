@@ -190,6 +190,12 @@ An event is a notification from the host. Each carries `time`, the server's cloc
   `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`, `SV_BroadcastPrintf`: "`Sys_Printf
   ("%s", string); // print to the console`"), whose lines are sent, so the client's copy is not sent
   again. So `engine.console` and `game.add_bot` answer what the game printed in the three games.
+- **BRIDGE-3.8** A `console/line` is one line of the console, as `Con_Print` reads the text
+  (CON-1.2). The pieces of text the server prints join until a line feed ends the line. A print
+  that holds several line feeds makes a line for each. The text after the last line feed waits
+  for the rest of its line. A first byte of 1 or 2 in a print is no character (CON-1.2). So
+  QuakeC that prints a line in pieces, such as `sprint (self, "health ")` then
+  `sprint (self, ftos (self.health))` then `sprint (self, "\n")`, makes one line.
 
 ## BRIDGE-4 Commands
 

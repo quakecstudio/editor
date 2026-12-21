@@ -419,16 +419,21 @@ in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP
 - **A map built by hand**: rooms, a passage, a brush moved, undone, saved, reopened, compiled
   and played from the editor.
 - **The command line**: `new`, `build`, `check`, `test`, `doctor` and `run`.
+- **An agent over ACP**: a stub agent, built into xtask, is started as the agent panel starts
+  one. It reads and writes a file through the client, asks permission, and generates, compiles
+  and plays a level through the MCP server it is handed. `--live-agent` also gives Claude Code
+  the same kind of task through its ACP adapter. That needs Node and a signed-in `claude`, and
+  costs tokens.
 - **The sweep**: every command, called once on MCP and once on the command line with the least
   parameters its schema takes. A crash, a lost server or no answer in time fails; a refusal
   passes.
 
 ```bash
-cargo xtask smoke --game quake=<Quake dir> --game hexen2=<Hexen II dir> [--on-screen]
+cargo xtask smoke --game quake=<Quake dir> --game hexen2=<Hexen II dir> [--on-screen] [--live-agent]
 ```
 
 `--journey`, `--size` and `--seed` narrow the run. `--on-screen` also runs one generated level,
-the mod, the map and the sweep in the desktop app, whose window opens on the screen: through its
+the mod, the map, the stub agent and the sweep in the desktop app, whose window opens on the screen: through its
 socket, then through `quakec-ide mcp --connect`. Every server and app runs with its home and
 data folders in the run's scratch folder, so the run never touches the user's settings.
 

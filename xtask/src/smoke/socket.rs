@@ -44,15 +44,12 @@ impl Socket {
         let transport = |e: std::io::Error| CallError::Transport(e.to_string());
         std::fs::create_dir_all(home).map_err(transport)?;
         let log = File::create(home.join("app.log")).map_err(transport)?;
+        // In the run's own folder: the socket takes a relative path from the app's working
+        // folder, so a command the sweep gives a bare name writes there, not in the source tree.
         let child = Command::new(app)
             .arg(project)
-            .env("HOME", home)
-            .env("APPDATA", home.join("roaming"))
-            .env("LOCALAPPDATA", home.join("local"))
-            .env_remove("XDG_CACHE_HOME")
-            .env_remove("XDG_CONFIG_HOME")
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("XDG_STATE_HOME")
+            .current_dir(home)
+            .envs(super::home_vars(home))
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(transport)?)
             .stderr(log)
@@ -118,13 +115,12 @@ impl Socket {
 
 /// The app's folders when it runs with `home` as its home folder, as `start` runs it.
 fn app_dirs(home: &Path) -> Result<qs_paths::AppDirs, CallError> {
-    let home = home.as_os_str().to_owned();
+    let vars = super::home_vars(home);
     qs_paths::Platform::current()
-        .dirs(|name| match name {
-            "HOME" => Some(home.clone()),
-            "APPDATA" => Some(PathBuf::from(&home).join("roaming").into_os_string()),
-            "LOCALAPPDATA" => Some(PathBuf::from(&home).join("local").into_os_string()),
-            _ => None,
+        .dirs(|name| {
+            vars.iter()
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| value.clone().into_os_string())
         })
         .map_err(|e| CallError::Transport(e.to_string()))
 }

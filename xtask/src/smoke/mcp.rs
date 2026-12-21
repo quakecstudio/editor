@@ -64,24 +64,25 @@ impl Mcp {
         if let Some(socket) = launch.connect {
             command.arg("--connect").arg(socket);
         }
+        command.arg(launch.project).arg("--write").arg(launch.write);
+        // The app's session plays over the install it chose; `--connect` takes no `--game`.
+        if launch.connect.is_none() {
+            command.arg("--game").arg(launch.game);
+        }
+        command.envs(super::home_vars(launch.home)).stderr(stderr);
+        Self::open(command)
+    }
+
+    /// Starts the server `command` runs, its stderr as the command sets it, and opens the
+    /// session as a legacy client (`initialize`).
+    pub(crate) fn open(mut command: Command) -> Result<Self, CallError> {
         let mut child = command
-            .arg(launch.project)
-            .arg("--write")
-            .arg(launch.write)
-            .arg("--game")
-            .arg(launch.game)
-            .env("HOME", launch.home)
-            .env("APPDATA", launch.home.join("roaming"))
-            .env("LOCALAPPDATA", launch.home.join("local"))
-            .env_remove("XDG_CACHE_HOME")
-            .env_remove("XDG_CONFIG_HOME")
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("XDG_STATE_HOME")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr)
             .spawn()
-            .map_err(|e| CallError::Transport(format!("{}: {e}", launch.exe.display())))?;
+            .map_err(|e| {
+                CallError::Transport(format!("{}: {e}", command.get_program().display()))
+            })?;
         let stdout = child
             .stdout
             .take()
