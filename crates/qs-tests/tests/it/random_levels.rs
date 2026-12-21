@@ -450,6 +450,88 @@ fn nothing_a_level_places_stands_in_the_dark() {
     }
 }
 
+// No spec statement: L-258, a generated Hexen II level's exit is a way on, as in Raven's levels:
+// a trigger a doorway's size, thin, across a passage that leaves the exit's room, which the
+// player reaches from the start; the level is sealed and every room walked to
+#[test]
+fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
+    use qs_map_gen::playable::ExitReach;
+
+    let textures: Vec<String> = ID_TEXTURES.iter().map(|name| (*name).to_owned()).collect();
+    for seed in 0..seeds() {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let what = format!("hexen2 seed {seed} {size:?}");
+            let level = Request {
+                seed,
+                size,
+                textures: &textures,
+                classes: &Classes::Any,
+                name: "random",
+                roster: Roster::Hexen2,
+            }
+            .generate()
+            .unwrap();
+            check(&level, &what);
+            let [exit] = level
+                .map
+                .entities
+                .iter()
+                .filter(|entity| entity.classname() == Some(b"trigger_changelevel".as_slice()))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("{what}: not one exit");
+            };
+            let points: Vec<DVec3> = exit.brushes().flat_map(qs_map::Brush::vertices).collect();
+            let (min, max) = points.iter().fold(
+                (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+                |(min, max), &p| (min.min(p), max.max(p)),
+            );
+            let size_of = max - min;
+            let [dx, dy, high] = size_of.get();
+            let (thin, wide) = (dx.min(dy), dx.max(dy));
+            // Raven's: 6 to 14 deep, about 126 wide, 102 to 134 high.
+            assert!((6.0..=14.0).contains(&thin), "{what}: {thin} deep");
+            assert!((96.0..=128.0).contains(&wide), "{what}: {wide} wide");
+            assert!((102.0..=134.0).contains(&high), "{what}: {high} high");
+            let compiled = qs_map_bsp::Compiler::default()
+                .compile(&level.map.to_bytes(), None)
+                .unwrap();
+            let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+            let hulls = HullSet::new(&bsp);
+            let heads = bsp.models[0].headnode;
+            let drawn = hulls.hull(0, &heads);
+            let contents = |at: DVec3| drawn.point_contents(heads[0], at.to_f32()).unwrap();
+            let middle = (min + max) * 0.5;
+            // Across the passage: open where it stands, rock just past each of its ends.
+            let across = if dx < dy {
+                DVec3::new(0.0, wide / 2.0 + 8.0, 0.0)
+            } else {
+                DVec3::new(wide / 2.0 + 8.0, 0.0, 0.0)
+            };
+            assert_ne!(contents(middle), SOLID, "{what}: the exit is in rock");
+            assert_eq!(
+                contents(middle + across),
+                SOLID,
+                "{what}: open beside the exit"
+            );
+            assert_eq!(
+                contents(middle - across),
+                SOLID,
+                "{what}: open beside the exit"
+            );
+            let found = Ground::new(&bsp, Moves::Generator, Skill::Normal)
+                .unwrap()
+                .playability(Some)
+                .unwrap();
+            assert_eq!(
+                found.exit,
+                ExitReach::Reached,
+                "{what}: the exit is not reached"
+            );
+        }
+    }
+}
+
 // No spec statement: L-48, a generated level painted from id's textures compiles sealed, and a
 // player who walks reaches every room and the exit from the start
 #[test]
