@@ -894,6 +894,43 @@ fn a_plat_at_its_bottom_is_stepped_onto_and_ridden() {
     assert_eq!(shaft_plat("296"), ExitReach::Reached);
 }
 
+// spec BOT-2.24, PHYS-3.5: a plat that rises through a hole in a ceiling the size of its top
+// carries a player only from a place where the player's box, up to 4 off the place, clears the
+// hole's sides on the way up; one whose box may hang over the edge would block the plat, which
+// plat_crush sends back down (e2m3's first lift)
+#[test]
+fn a_plat_through_a_ceiling_carries_only_a_player_clear_of_its_edge() {
+    let ceiling =
+        |min: [f64; 2], max: [f64; 2]| cuboid([min[0], min[1], 112.0], [max[0], max[1], 160.0]);
+    let map = Room {
+        world: vec![
+            ceiling([-LONG, -WIDE], [0.0, WIDE]),
+            ceiling([128.0, -WIDE], [LONG, WIDE]),
+            ceiling([0.0, -WIDE], [128.0, -64.0]),
+            ceiling([0.0, 64.0], [128.0, WIDE]),
+        ],
+        entities: vec![entity(
+            "func_plat",
+            &[("height", "160")],
+            vec![cuboid([0.0, -64.0, 152.0], [128.0, 64.0, 160.0])],
+        )],
+        ..Room::default()
+    }
+    .map();
+    let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let carried = |x: f32| {
+        ground
+            .carried_up(Held::default(), Vec3::new(x, 0.0, 24.0), super::Bears::Plat)
+            .map(|up| up.z())
+    };
+    assert_eq!(
+        [96.0, 104.0, 108.0, 112.0].map(carried),
+        [Some(184.0), Some(184.0), None, None]
+    );
+}
+
 /// The west end of [`lift_beside_landing`]'s plat.
 const LIFT_WEST: f64 = -64.0;
 

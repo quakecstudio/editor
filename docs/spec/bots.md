@@ -392,6 +392,13 @@ opens them.
 
   A route opens nothing on its way. A walk goes first to what opens a door in its way
   (AGPLAY-4.30), and a walker waits at a door that is opening (BOT-4.20).
+- **BOT-2.24** A plat carries a player up from a place (BOT-2.13) only when the player's box rises
+  from the plat's bottom to its top without meeting the world or a wall. The box is tried at the
+  place and at each corner 4 units off it across, where a walker may stand (BOT-4.8). A corner
+  where the player's box does not fit at the bottom is skipped. A rider that the push leaves in
+  solid blocks the plat (PHYS-3.5), and its `blocked`, `plat_crush`, turns it back down; e2m3's
+  first lift does so in the game. So a player whose box hangs over the edge of a plat that rises
+  through a hole its own size rides up and down and never reaches the top.
 
 ## BOT-3 What a bot sees
 

@@ -2831,8 +2831,42 @@ impl<'a> Ground<'a> {
                 && lift.at_bottom(at)
                 && lift.sends_up(at)
                 && lift.opener.is_none_or(|opener| held.has(opener))
-                && !self.blocked(held, up))
+                && !self.blocked(held, up)
+                && self.rises_clear(held, at, up))
             .then_some(up)
+        })
+    }
+
+    /// Whether a player carried up from `at` to `up` meets nothing of the world or a wall on the
+    /// way, standing at `at` or anywhere up to [`ABOARD`] from it across where it can stand
+    /// (BOT-2.24). A rider the push leaves in solid blocks the lift (PHYS-3.5), and id's
+    /// `plat_crush` sends it back down, so a player whose box hangs over the lift's edge under a
+    /// ceiling rides up and down for good.
+    fn rises_clear(&self, held: Held, at: Vec3, up: Vec3) -> bool {
+        let rise = up.z() - at.z();
+        let swept_clear = |model: usize, from: Vec3| {
+            let to = from.with_z(from.z() + rise);
+            self.hull(PLAYER_HULL, model).is_some_and(|(hull, head)| {
+                let mut trace = Trace::new(to);
+                recursive_hull_check(&hull, head, (from, to), &mut trace).is_ok()
+                    && !trace.startsolid
+                    && trace.fraction >= 1.0
+            })
+        };
+        [
+            [0.0, 0.0],
+            [ABOARD, ABOARD],
+            [ABOARD, -ABOARD],
+            [-ABOARD, ABOARD],
+            [-ABOARD, -ABOARD],
+        ]
+        .into_iter()
+        .map(|[x, y]| Vec3::new(at.x() + x, at.y() + y, at.z()))
+        .filter(|from| !self.blocked(held, *from))
+        .all(|from| {
+            std::iter::once(0)
+                .chain(self.walls.iter().copied())
+                .all(|model| swept_clear(model, from))
         })
     }
 

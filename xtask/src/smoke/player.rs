@@ -68,8 +68,10 @@ const CALL_WAIT: Duration = Duration::from_secs(600);
 
 /// The classnames, by prefix, of what the player walks to. Hexen II's spawn functions rename
 /// their entities: `func_button` sets `classname` to "button" (`buttons.hc`), as `func_door`
-/// does to "door" and `func_plat` to "plat".
-const TARGETS: [&str; 15] = [
+/// does to "door". A plat is not walked to: a walk ends where the player first touches it, half
+/// on it, and the plat then carries the player up with its box over the edge, into whatever
+/// stands round the shaft (BOT-2.24). The routes to places seen above ride it from its middle.
+const TARGETS: [&str; 13] = [
     "item_",
     "weapon_",
     "wp_",
@@ -80,8 +82,6 @@ const TARGETS: [&str; 15] = [
     "button",
     "door",
     "func_door",
-    "plat",
-    "func_plat",
     "train",
     "func_train",
     "trigger_",
