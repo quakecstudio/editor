@@ -739,12 +739,9 @@ impl Game {
         let away = qs_bots::away(graph, &bodies, self.world.collision());
         let in_line = goal.places_in_line(graph, &mut self.world, progs);
         let from = qs_bots::route_start(graph, &bodies, start, &away)?;
-        // Each search goes to the first place in line that has a route.
-        let first = |avoid: &Avoid, places: &[Place]| {
-            places
-                .iter()
-                .find_map(|&to| graph.route_avoiding(from, to, avoid, wading))
-        };
+        // Each search goes to the first place in line that has a route, in one search.
+        let first =
+            |avoid: &Avoid, places: &[Place]| graph.route_to_first(from, places, avoid, wading);
         // AGPLAY-4.28: around where walks were stuck, and through where one was stuck on no
         // edict only when no other way leads there.
         let around = |stuck: &[&Stuck]| {

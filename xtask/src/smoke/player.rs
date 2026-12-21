@@ -800,8 +800,14 @@ impl<'s> Player<'s> {
 }
 
 /// Whether an answer of `game.act` or `game.goto` says the level's end showed.
+/// Whether a game command's answer ended the level: at its intermission (`level_end`), or by
+/// loading another level with none, as Hexen II's `trigger_changelevel` does in single player
+/// (`level_change`, AGPLAY-4.10).
 fn ended(answer: &Value) -> bool {
-    answer.get("end").and_then(Value::as_str) == Some("level_end")
+    matches!(
+        answer.get("end").and_then(Value::as_str),
+        Some("level_end" | "level_change")
+    )
 }
 
 fn list(value: Option<&Value>) -> &[Value] {
@@ -905,6 +911,20 @@ mod tests {
             };
             self.tried.push(point);
             Ok(json!({ "end": end, "frames": 0, "state": {} }))
+        }
+    }
+
+    // No spec statement: L-254, a level ends at its intermission, or where a level is loaded
+    // with none, as Hexen II's exits load one
+    #[test]
+    fn a_level_ends_at_its_intermission_or_a_level_loaded() {
+        for (end, over) in [
+            ("level_end", true),
+            ("level_change", true),
+            ("arrived", false),
+            ("no_route", false),
+        ] {
+            assert_eq!(ended(&json!({ "end": end })), over, "{end}");
         }
     }
 

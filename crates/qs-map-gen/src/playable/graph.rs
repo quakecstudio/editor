@@ -135,6 +135,16 @@ impl Avoid {
     }
 }
 
+/// When a search of several places ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Until {
+    /// Once every place is reached, or it has reached all it can.
+    Every,
+    /// Once the first place is reached, as only the first reached is wanted, or it has reached
+    /// all it can.
+    First,
+}
+
 /// A place of a [`Graph`], by its index in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place(u32);
@@ -573,7 +583,25 @@ impl Graph {
     /// for one not reached: one search, which ends once every place of `to` is reached.
     #[must_use]
     pub fn routes(&self, from: Place, to: &[Place], avoid: &Avoid) -> Vec<Option<Route>> {
-        self.search(from, to, avoid, Wading::Through)
+        self.search(from, to, avoid, Wading::Through, Until::Every)
+    }
+
+    /// The shortest route from `from` to the first place of `to` that one reaches, keeping out
+    /// of `avoid` and wading as `wading` lets it (BOT-2.3, AGPLAY-4.31): one search, which ends
+    /// once the first place is reached, or else has reached all it can. `None` when it reaches
+    /// none of them.
+    #[must_use]
+    pub fn route_to_first(
+        &self,
+        from: Place,
+        to: &[Place],
+        avoid: &Avoid,
+        wading: Wading,
+    ) -> Option<Route> {
+        self.search(from, to, avoid, wading, Until::First)
+            .into_iter()
+            .flatten()
+            .next()
     }
 
     /// The shortest route from `from` to `to` that keeps out of `avoid` (BOT-2.3, AGPLAY-4.28),
@@ -586,7 +614,7 @@ impl Graph {
         avoid: &Avoid,
         wading: Wading,
     ) -> Option<Route> {
-        self.search(from, &[to], avoid, wading)
+        self.search(from, &[to], avoid, wading, Until::Every)
             .into_iter()
             .next()
             .flatten()
@@ -632,13 +660,14 @@ impl Graph {
     }
 
     /// The shortest routes from `from` to each of `to`, keeping out of `avoid`, wading as
-    /// `wading` lets them.
+    /// `wading` lets them, searched until `until` says.
     fn search(
         &self,
         from: Place,
         to: &[Place],
         avoid: &Avoid,
         wading: Wading,
+        until: Until,
     ) -> Vec<Option<Route>> {
         let mut best = vec![f32::INFINITY; self.places.len()];
         let mut came: Vec<Option<u32>> = vec![None; self.places.len()];
@@ -660,8 +689,11 @@ impl Graph {
                     left = left.saturating_sub(1);
                 }
             }
-            if left == 0 {
-                break;
+            let first_reached = reached.first().copied().unwrap_or(true);
+            match until {
+                Until::First if first_reached => break,
+                Until::First | Until::Every if left == 0 => break,
+                Until::First | Until::Every => {}
             }
             for &(next, length) in self.moves.get(Place(n).index()).into_iter().flatten() {
                 if !avoid.allows(Place(n), Place(next)) {
@@ -1153,6 +1185,54 @@ mod tests {
 
     // spec BOT-2.3: the shortest route by length, not by moves; none against a move's way; one
     // search answers every place sought; of two as short, the one found first
+    // spec AGPLAY-4.31: a walk goes to the first place in line that has a route: one search
+    // gives the route to the first place reached in that order, the same as a search of each
+    // place in turn, and none when no place is reached
+    #[test]
+    fn one_search_finds_the_route_to_the_first_place_reached() {
+        let g = graph(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                Vec3::new(30.0, 0.0, 0.0),
+                Vec3::new(0.0, 50.0, 0.0),
+            ],
+            &[(0, 1), (1, 2), (2, 3)],
+        );
+        let each = |to: &[Place]| {
+            to.iter()
+                .find_map(|&to| g.route_avoiding(Place(0), to, &Avoid::default(), Wading::Through))
+        };
+        for to in [
+            vec![Place(3), Place(1)],
+            vec![Place(4), Place(2), Place(1)],
+            vec![Place(4)],
+            vec![],
+        ] {
+            let found = g.route_to_first(Place(0), &to, &Avoid::default(), Wading::Through);
+            assert_eq!(found, each(&to), "{to:?}");
+        }
+        let unreached = g.route_to_first(
+            Place(0),
+            &[Place(4), Place(2)],
+            &Avoid::default().and_moves([(Place(1), Place(2))]),
+            Wading::Through,
+        );
+        assert_eq!(unreached, None);
+        assert_eq!(
+            g.route_to_first(
+                Place(0),
+                &[Place(4), Place(3), Place(1)],
+                &Avoid::default(),
+                Wading::Through
+            )
+            .map(|route| route.points().last().copied()),
+            Some(Some(Vec3::new(30.0, 0.0, 0.0))),
+            "the first reached, not the nearest"
+        );
+    }
+
     // spec AGPLAY-4.28: a route makes none of the moves to avoid, going round where the graph
     // allows, and is none where it does not
     #[test]
