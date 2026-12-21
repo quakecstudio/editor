@@ -86,6 +86,8 @@ const TARGETS: [&str; 15] = [
     "func_train",
     "trigger_",
 ];
+/// The classnames, by prefix, of buttons: pressing one sends the player back to the doors.
+const BUTTONS: [&str; 2] = ["func_button", "button"];
 /// The classnames, by prefix, of doors: tried again whenever the items held change.
 const DOORS: [&str; 2] = ["door", "func_door"];
 /// The classnames, by prefix, of what is taken by walking onto it: Quake's items and weapons,
@@ -442,16 +444,22 @@ impl<'s> Player<'s> {
             .map(str::to_owned)
             .collect();
         if items != self.memory.items {
-            // A key taken or used: the doors tried before are worth trying again.
-            for door in &self.memory.doors {
-                self.memory.reached.remove(door);
-            }
-            self.memory
-                .failed
-                .retain(|target, _| !matches!(target, Target::Edict(_)));
+            // A key taken or used.
+            self.retry_doors();
             self.memory.items = items;
         }
         self.last = digest;
+    }
+
+    /// Makes the doors reached and the edicts given up worth trying again, once something may
+    /// have opened them: a key taken or used, or a button pressed.
+    fn retry_doors(&mut self) {
+        for door in &self.memory.doors {
+            self.memory.reached.remove(door);
+        }
+        self.memory
+            .failed
+            .retain(|target, _| !matches!(target, Target::Edict(_)));
     }
 
     fn finished(&self) -> bool {
@@ -748,6 +756,15 @@ impl<'s> Player<'s> {
             match target {
                 Target::Edict(edict) => {
                     self.memory.reached.insert(edict);
+                    let button = self
+                        .memory
+                        .seen
+                        .get(&edict)
+                        .and_then(classname)
+                        .is_some_and(|name| starts_any(name, &BUTTONS));
+                    if button {
+                        self.retry_doors();
+                    }
                     if self.memory.doors.contains(&edict) {
                         self.tally.doors.insert(edict);
                         // Stand at the door while it opens, then look through it.
@@ -911,6 +928,38 @@ mod tests {
             };
             self.tried.push(point);
             Ok(json!({ "end": end, "frames": 0, "state": {} }))
+        }
+    }
+
+    /// A surface on which every walk arrives.
+    struct Arrives;
+
+    impl Surface for Arrives {
+        fn call(&mut self, command: &str, _: Value, _: Duration) -> Result<Value, CallError> {
+            assert_eq!(command, "game.goto");
+            Ok(json!({ "end": "arrived", "frames": 1, "state": {} }))
+        }
+    }
+
+    // No spec statement: L-254, a button pressed sends the player back to the doors it reached,
+    // as a door the button opens was reached shut; reaching anything else does not
+    #[test]
+    fn a_button_pressed_sends_the_player_back_to_the_doors() {
+        for (classname, again) in [
+            ("func_button", true),
+            ("button", true),
+            ("item_health", false),
+        ] {
+            let mut surface = Arrives;
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.memory.doors.insert(5);
+            player.memory.reached.insert(5);
+            player
+                .memory
+                .seen
+                .insert(7, json!({ "edict": 7, "classname": classname }));
+            player.walk(Target::Edict(7)).unwrap();
+            assert_eq!(!player.memory.reached.contains(&5), again, "{classname}");
         }
     }
 
