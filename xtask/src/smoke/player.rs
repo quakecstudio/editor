@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The discovery player: plays a level as a person who has never seen it, from what
+//! `game.state` shows and never from the map (`docs/agents/play-testing.md`, AGPLAY-5). Each
+//! step it does the first of these that applies:
+//!
+//! 1. It shoots the nearest foe it has a clear shot at, with the best weapon it holds.
+//! 2. It walks to the nearest item, key, button, door, lift or train it has seen and not yet
+//!    reached.
+//! 3. It walks to the nearest slipgate it has seen: a teleport surface (AGPLAY-5.4), which is
+//!    how a level shows its exit.
+//! 4. It walks to the nearest place it has seen and not visited.
+//!
+//! Each rule below was found by a generated level the player could not finish without it (the
+//! spike of L-254, 2026-12-21).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::surface::{CallError, Surface};
+
+/// How far around the player a digest lists what it sees.
+const RADIUS: f64 = 2048.0;
+/// The most frames one walk runs (`game.goto`'s limit).
+const WALK_FRAMES: u64 = 720;
+/// The frames of one volley at a foe: a quarter of a second.
+const VOLLEY_FRAMES: u64 = 18;
+/// Volleys at one foe that take no health before the player leaves it: a zombie, or a foe
+/// out of the weapon's reach.
+const MAX_VOLLEYS: u32 = 6;
+/// Frames waited at a door after reaching it, and before giving up for lack of targets: two
+/// seconds, as long as a door of id's takes to open.
+const LOOK_AGAIN_FRAMES: u64 = 144;
+/// How many times the player waits and looks again before it gives up.
+const LOOKS: u32 = 3;
+/// Walks to one target that end short of it before the target is given up.
+const TRIES: u32 = 2;
+/// Teleport surface points this close together belong to one slipgate.
+const GATE_SPAN: f64 = 96.0;
+/// How far above the floor a standing player's origin is (AGPLAY-5.3).
+const STAND: f64 = 24.0;
+/// An item this close to the player that the digest no longer lists was taken.
+const TAKEN_WITHIN: f64 = 96.0;
+/// Steps between checkpoints in the reported run.
+const CHECKPOINT_EVERY: u32 = 6;
+/// The health the player keeps a checkpoint at, or more.
+const CHECKPOINT_HEALTH: f64 = 60.0;
+/// Deaths the reported run takes before it stops.
+const MAX_DEATHS: u32 = 10;
+/// The name the reported run keeps its checkpoint under.
+const CHECKPOINT: &str = "smoke";
+/// How long one game command may take: a digest waits while a large map's graph is made.
+const CALL_WAIT: Duration = Duration::from_secs(600);
+
+/// The classnames, by prefix, of what the player walks to.
+const TARGETS: [&str; 11] = [
+    "item_",
+    "weapon_",
+    "key_",
+    "func_button",
+    "door",
+    "func_door",
+    "plat",
+    "func_plat",
+    "train",
+    "func_train",
+    "trigger_",
+];
+/// The classnames, by prefix, of doors: tried again whenever the items held change.
+const DOORS: [&str; 2] = ["door", "func_door"];
+/// The classnames, by prefix, of what is taken by walking onto it.
+const TAKEN: [&str; 2] = ["item_", "weapon_"];
+
+/// Quake's weapons, best first: the name `bar.weapons` gives, the impulse that selects it and
+/// the ammunition it uses.
+const WEAPONS: [(&str, u8, &str); 6] = [
+    ("lightning", 8, "cells"),
+    ("rocket_launcher", 7, "rockets"),
+    ("super_nailgun", 5, "nails"),
+    ("super_shotgun", 3, "shells"),
+    ("nailgun", 4, "nails"),
+    ("shotgun", 2, "shells"),
+];
+
+/// How the player plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// With `god`, passing foes on every walk: proves the level can be finished in the engine.
+    /// Never `notarget`, because a monster that never moves blocks a doorway for good.
+    Gating,
+    /// With no cheat, stopping at foes and keeping checkpoints: how well the player does.
+    Reported,
+}
+
+impl Mode {
+    /// What a walk does about foes (`game.goto`'s `foes`).
+    const fn foes(self) -> &'static str {
+        match self {
+            Self::Gating => "pass",
+            Self::Reported => "stop",
+        }
+    }
+}
+
+/// How a level's play ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The level's end showed: the player reached the exit.
+    LevelEnd,
+    /// The player died more often than the run allows, or with no checkpoint to go back to.
+    Died,
+    /// Nothing seen was left to try.
+    NothingLeft,
+    /// The frame budget ran out.
+    Budget,
+}
+
+impl Outcome {
+    /// The outcome's name in the report.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::LevelEnd => "level_end",
+            Self::Died => "died",
+            Self::NothingLeft => "nothing_left",
+            Self::Budget => "budget",
+        }
+    }
+}
+
+/// A point in map units, as the digest gives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Point([f64; 3]);
+
+impl Point {
+    /// The point `value` holds, `[x, y, z]`.
+    fn of(value: Option<&Value>) -> Option<Self> {
+        let axes = value?.as_array()?;
+        let mut point = [0.0; 3];
+        for (axis, slot) in axes.iter().zip(point.iter_mut()) {
+            *slot = axis.as_f64()?;
+        }
+        (axes.len() == point.len()).then_some(Self(point))
+    }
+
+    fn distance(self, other: Self) -> f64 {
+        self.0
+            .iter()
+            .zip(other.0)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    /// The point to the nearest unit, as a key that compares exactly.
+    fn key(self) -> Key {
+        Key(self.0.map(|axis| axis.round().to_bits()))
+    }
+
+    fn to_json(self) -> Value {
+        json!(self.0)
+    }
+}
+
+/// A point rounded to the unit, ordered so it can key a map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Key([u64; 3]);
+
+impl Key {
+    fn point(self) -> Point {
+        Point(self.0.map(f64::from_bits))
+    }
+}
+
+/// What a step walks to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Target {
+    /// An edict the digest listed.
+    Edict(u64),
+    /// A slipgate's middle.
+    Gate(Key),
+    /// A place of the level's routes.
+    Place(Key),
+}
+
+/// One step's choice.
+enum Choice {
+    /// Shoot the foe: its edict, the view angles that aim at it and its health.
+    Shoot {
+        edict: u64,
+        aim: Value,
+        health: Option<f64>,
+    },
+    /// Walk to the target.
+    Walk(Target),
+}
+
+/// What a play counted.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tally {
+    /// Game frames run.
+    pub(crate) frames: u64,
+    /// Steps taken.
+    pub(crate) steps: u32,
+    /// Deaths.
+    pub(crate) deaths: u32,
+    /// How many walks ended each way (`game.goto`'s `end`).
+    pub(crate) ends: BTreeMap<String, u32>,
+    /// Places visited and places seen.
+    pub(crate) places: (usize, usize),
+}
+
+/// What the player learned of the level. A checkpoint keeps a copy and a restore puts it back,
+/// as the game forgets what it listed after the checkpoint (AGPLAY-4.13).
+#[derive(Clone, Debug, Default)]
+struct Memory {
+    /// Every place seen, and whether it was visited.
+    places: BTreeMap<Key, bool>,
+    /// Every edict seen that the player may walk to, as the digest last listed it.
+    seen: BTreeMap<u64, Value>,
+    /// The doors seen.
+    doors: BTreeSet<u64>,
+    /// Edicts reached.
+    reached: BTreeSet<u64>,
+    /// Walks that ended short of each target.
+    failed: BTreeMap<Target, u32>,
+    /// Every teleport surface point seen.
+    gate_points: BTreeSet<Key>,
+    /// Volleys at each foe that took no health, and its health after the last.
+    volleys: BTreeMap<u64, (u32, Option<f64>)>,
+    /// The items the bar showed last.
+    items: Vec<String>,
+}
+
+/// The player of one level.
+pub(crate) struct Player<'s> {
+    surface: &'s mut dyn Surface,
+    mode: Mode,
+    budget: u64,
+    tally: Tally,
+    memory: Memory,
+    /// The memory kept with the game's checkpoint, when one is kept.
+    saved: Option<Memory>,
+    /// The last digest.
+    last: Value,
+}
+
+impl<'s> Player<'s> {
+    /// A player on the running game through `surface`, playing at most `budget` frames.
+    pub(crate) fn new(surface: &'s mut dyn Surface, mode: Mode, budget: u64) -> Self {
+        Self {
+            surface,
+            mode,
+            budget,
+            tally: Tally::default(),
+            memory: Memory::default(),
+            saved: None,
+            last: Value::Null,
+        }
+    }
+
+    /// Plays the level until it ends, and says how, with what it counted.
+    pub(crate) fn play(mut self) -> Result<(Outcome, Tally, Value), CallError> {
+        let outcome = self.run()?;
+        self.tally.places = (
+            self.memory
+                .places
+                .values()
+                .filter(|visited| **visited)
+                .count(),
+            self.memory.places.len(),
+        );
+        Ok((outcome, self.tally, self.last))
+    }
+
+    fn run(&mut self) -> Result<Outcome, CallError> {
+        if self.mode == Mode::Gating {
+            self.call("engine.console", json!({ "command": "god" }))?;
+        }
+        self.look()?;
+        while self.tally.frames < self.budget {
+            if self.finished() {
+                return Ok(Outcome::LevelEnd);
+            }
+            if self.dead() {
+                self.tally.deaths = self.tally.deaths.saturating_add(1);
+                let Some(saved) = self.saved.clone() else {
+                    return Ok(Outcome::Died);
+                };
+                if self.tally.deaths >= MAX_DEATHS {
+                    return Ok(Outcome::Died);
+                }
+                self.call("game.restore", json!({ "name": CHECKPOINT }))?;
+                self.memory = saved;
+                self.look()?;
+                continue;
+            }
+            let Some(choice) = self.choose_after_looking()? else {
+                return Ok(Outcome::NothingLeft);
+            };
+            self.tally.steps = self.tally.steps.saturating_add(1);
+            if self.step(choice)? {
+                return Ok(Outcome::LevelEnd);
+            }
+            self.keep_checkpoint()?;
+            self.look()?;
+        }
+        Ok(Outcome::Budget)
+    }
+
+    fn call(&mut self, command: &str, params: Value) -> Result<Value, CallError> {
+        self.surface.call(command, params, CALL_WAIT)
+    }
+
+    /// Reads a digest and takes in what it shows.
+    fn look(&mut self) -> Result<(), CallError> {
+        let digest = self.call("game.state", json!({ "radius": RADIUS }))?;
+        self.take_in(digest);
+        Ok(())
+    }
+
+    fn take_in(&mut self, digest: Value) {
+        let view = digest.get("view");
+        for place in list(view.and_then(|view| view.get("places"))) {
+            let Some(point) = Point::of(place.get("point")) else {
+                continue;
+            };
+            if place.get("hurts").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let visited = place.get("visited").and_then(Value::as_bool) == Some(true);
+            let entry = self.memory.places.entry(point.key()).or_insert(false);
+            *entry = *entry || visited;
+        }
+        for surface in list(view.and_then(|view| view.get("surfaces"))) {
+            if surface.get("kind").and_then(Value::as_str) == Some("teleport")
+                && let Some(point) = Point::of(surface.get("point"))
+            {
+                self.memory.gate_points.insert(point.key());
+            }
+        }
+        let listed: BTreeSet<u64> = list(digest.get("entities"))
+            .iter()
+            .filter_map(edict_of)
+            .collect();
+        for entity in list(digest.get("entities")) {
+            let Some(edict) = edict_of(entity) else {
+                continue;
+            };
+            if classname(entity).is_some_and(|name| starts_any(name, &DOORS)) {
+                self.memory.doors.insert(edict);
+            }
+            self.memory.seen.insert(edict, entity.clone());
+        }
+        // An item the digest listed near the player, and lists no more, was taken.
+        if let Some(origin) = Point::of(digest.get("origin")) {
+            self.memory.seen.retain(|edict, entity| {
+                listed.contains(edict)
+                    || !classname(entity).is_some_and(|name| starts_any(name, &TAKEN))
+                    || Point::of(entity.get("middle"))
+                        .is_none_or(|middle| middle.distance(origin) >= TAKEN_WITHIN)
+            });
+        }
+        let items: Vec<String> = list(digest.get("bar").and_then(|bar| bar.get("items")))
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if items != self.memory.items {
+            // A key taken or used: the doors tried before are worth trying again.
+            for door in &self.memory.doors {
+                self.memory.reached.remove(door);
+            }
+            self.memory
+                .failed
+                .retain(|target, _| !matches!(target, Target::Edict(_)));
+            self.memory.items = items;
+        }
+        self.last = digest;
+    }
+
+    fn finished(&self) -> bool {
+        matches!(
+            self.last.get("player").and_then(Value::as_str),
+            Some("intermission" | "finale")
+        )
+    }
+
+    fn dead(&self) -> bool {
+        self.last.get("player").and_then(Value::as_str) == Some("dead")
+    }
+
+    /// The next choice; when there is none, waits and looks again a few times, since a door
+    /// may still be opening.
+    fn choose_after_looking(&mut self) -> Result<Option<Choice>, CallError> {
+        for _ in 0..LOOKS {
+            if let Some(choice) = self.choose() {
+                return Ok(Some(choice));
+            }
+            if self.wait()? {
+                return Ok(None);
+            }
+            self.look()?;
+        }
+        Ok(self.choose())
+    }
+
+    /// Runs the frames of a look again with every button let go; true when the level ended.
+    fn wait(&mut self) -> Result<bool, CallError> {
+        let answer = self.call(
+            "game.act",
+            json!({ "buttons": [], "frames": LOOK_AGAIN_FRAMES }),
+        )?;
+        self.count_frames(&answer);
+        Ok(ended(&answer))
+    }
+
+    fn choose(&self) -> Option<Choice> {
+        let origin = Point::of(self.last.get("origin"))?;
+        let foes = list(self.last.get("view").and_then(|view| view.get("foes")));
+        let foe = foes
+            .iter()
+            .filter(|foe| foe.get("shot").and_then(Value::as_str) == Some("clear"))
+            .filter(|foe| {
+                edict_of(foe).is_none_or(|edict| {
+                    self.memory
+                        .volleys
+                        .get(&edict)
+                        .is_none_or(|(volleys, _)| *volleys < MAX_VOLLEYS)
+                })
+            })
+            .min_by(|a, b| number(a, "distance").total_cmp(&number(b, "distance")));
+        if let Some(foe) = foe
+            && let Some(edict) = edict_of(foe)
+        {
+            return Some(Choice::Shoot {
+                edict,
+                aim: foe.get("aim").cloned().unwrap_or(Value::Null),
+                health: foe.get("health").and_then(Value::as_f64),
+            });
+        }
+        let nearest = |targets: Vec<(f64, Target)>| {
+            targets
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map(|(_, target)| Choice::Walk(target))
+        };
+        let things = self
+            .memory
+            .seen
+            .iter()
+            .filter(|(edict, entity)| {
+                classname(entity).is_some_and(|name| starts_any(name, &TARGETS))
+                    && !self.memory.reached.contains(edict)
+                    && self.tries(Target::Edict(**edict))
+            })
+            .filter_map(|(edict, entity)| {
+                let middle = Point::of(entity.get("middle"))?;
+                Some((middle.distance(origin), Target::Edict(*edict)))
+            })
+            .collect();
+        if let Some(choice) = nearest(things) {
+            return Some(choice);
+        }
+        let gates = self
+            .gate_middles()
+            .into_iter()
+            .map(|middle| Target::Gate(middle.key()))
+            .filter(|target| self.tries(*target))
+            .map(|target| match target {
+                Target::Gate(key) => (key.point().distance(origin), target),
+                Target::Edict(_) | Target::Place(_) => (f64::INFINITY, target),
+            })
+            .collect();
+        if let Some(choice) = nearest(gates) {
+            return Some(choice);
+        }
+        let places = self
+            .memory
+            .places
+            .iter()
+            .filter(|(key, visited)| !**visited && self.tries(Target::Place(**key)))
+            .map(|(key, _)| (key.point().distance(origin), Target::Place(*key)))
+            .collect();
+        nearest(places)
+    }
+
+    fn tries(&self, target: Target) -> bool {
+        self.memory
+            .failed
+            .get(&target)
+            .is_none_or(|failed| *failed < TRIES)
+    }
+
+    /// Each slipgate's middle: the teleport points within `GATE_SPAN` of one another,
+    /// centred, at a standing player's height over the highest. A walk to a surface's own
+    /// point finds no route, since no place stands on a face.
+    fn gate_middles(&self) -> Vec<Point> {
+        let mut groups: Vec<Vec<Point>> = Vec::new();
+        for point in self.memory.gate_points.iter().map(|key| key.point()) {
+            match groups
+                .iter_mut()
+                .find(|group| group.iter().any(|other| other.distance(point) <= GATE_SPAN))
+            {
+                Some(group) => group.push(point),
+                None => groups.push(vec![point]),
+            }
+        }
+        groups
+            .iter()
+            .filter_map(|group| {
+                let count = f64::from(u32::try_from(group.len()).ok()?);
+                let [x, y] = [0, 1].map(|axis| {
+                    group
+                        .iter()
+                        .filter_map(|point| point.0.get(axis))
+                        .sum::<f64>()
+                        / count
+                });
+                let top = group
+                    .iter()
+                    .filter_map(|point| point.0.get(2).copied())
+                    .fold(f64::NEG_INFINITY, f64::max);
+                Some(Point([x.round(), y.round(), (top + STAND).round()]))
+            })
+            .collect()
+    }
+
+    /// Takes one step; true when the level ended.
+    fn step(&mut self, choice: Choice) -> Result<bool, CallError> {
+        match choice {
+            Choice::Shoot { edict, aim, health } => self.shoot(edict, &aim, health),
+            Choice::Walk(target) => self.walk(target),
+        }
+    }
+
+    fn shoot(&mut self, edict: u64, aim: &Value, health: Option<f64>) -> Result<bool, CallError> {
+        let (volleys, before) = self
+            .memory
+            .volleys
+            .get(&edict)
+            .copied()
+            .unwrap_or((0, None));
+        // A volley that took health starts the count again; one that took none adds to it.
+        let hurt = matches!((before, health), (Some(before), Some(now)) if now < before);
+        let volleys = if hurt { 0 } else { volleys.saturating_add(1) };
+        self.memory.volleys.insert(edict, (volleys, health));
+        let mut params = json!({
+            "turn": { "to": aim },
+            "buttons": ["attack"],
+            "frames": VOLLEY_FRAMES,
+        });
+        if let Some(impulse) = self.best_weapon()
+            && let Some(object) = params.as_object_mut()
+        {
+            object.insert("impulse".to_owned(), json!(impulse));
+        }
+        let answer = self.call("game.act", params)?;
+        self.count_frames(&answer);
+        let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
+        self.count_frames(&released);
+        Ok(ended(&answer) || ended(&released))
+    }
+
+    /// The impulse of the best weapon held with ammunition, when it is not the one in hand.
+    fn best_weapon(&self) -> Option<u8> {
+        let bar = self.last.get("bar")?;
+        let held = list(bar.get("weapons"));
+        let in_hand = bar.get("weapon").and_then(Value::as_str);
+        WEAPONS
+            .iter()
+            .find(|(name, _, ammo)| {
+                held.iter().any(|weapon| weapon.as_str() == Some(name))
+                    && bar
+                        .get(ammo)
+                        .and_then(Value::as_f64)
+                        .is_none_or(|left| left > 0.0)
+            })
+            .filter(|(name, _, _)| in_hand != Some(name))
+            .map(|(_, impulse, _)| *impulse)
+    }
+
+    fn walk(&mut self, target: Target) -> Result<bool, CallError> {
+        let mut params = json!({
+            "frames": WALK_FRAMES,
+            "foes": self.mode.foes(),
+            "wading": "dry",
+        });
+        let goal = match target {
+            Target::Edict(edict) => ("edict", json!(edict)),
+            Target::Gate(key) | Target::Place(key) => ("point", key.point().to_json()),
+        };
+        if let Some(object) = params.as_object_mut() {
+            object.insert(goal.0.to_owned(), goal.1);
+        }
+        let answer = match self.call("game.goto", params) {
+            Ok(answer) => answer,
+            Err(CallError::Refused(_)) => {
+                self.fail(target);
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        self.count_frames(&answer);
+        let end = answer
+            .get("end")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        let count = self.tally.ends.entry(end.clone()).or_insert(0);
+        *count = count.saturating_add(1);
+        if ended(&answer) {
+            return Ok(true);
+        }
+        if end == "arrived" {
+            match target {
+                Target::Edict(edict) => {
+                    self.memory.reached.insert(edict);
+                    if self.memory.doors.contains(&edict) {
+                        // Stand at the door while it opens, then look through it.
+                        return self.wait();
+                    }
+                }
+                Target::Place(key) => {
+                    self.memory.places.insert(key, true);
+                }
+                Target::Gate(_) => {
+                    self.fail(target);
+                }
+            }
+        } else {
+            self.fail(target);
+        }
+        Ok(false)
+    }
+
+    fn fail(&mut self, target: Target) {
+        let failed = self.memory.failed.entry(target).or_insert(0);
+        *failed = failed.saturating_add(1);
+    }
+
+    /// Keeps a checkpoint every few steps in the reported run, while the player is healthy.
+    fn keep_checkpoint(&mut self) -> Result<(), CallError> {
+        let healthy = self
+            .last
+            .get("bar")
+            .and_then(|bar| bar.get("health"))
+            .and_then(Value::as_f64)
+            .is_some_and(|health| health >= CHECKPOINT_HEALTH);
+        if self.mode == Mode::Reported
+            && healthy
+            && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
+        {
+            self.call("game.checkpoint", json!({ "name": CHECKPOINT }))?;
+            self.saved = Some(self.memory.clone());
+        }
+        Ok(())
+    }
+
+    fn count_frames(&mut self, answer: &Value) {
+        let frames = answer.get("frames").and_then(Value::as_u64).unwrap_or(0);
+        self.tally.frames = self.tally.frames.saturating_add(frames);
+        if let Some(state) = answer.get("state") {
+            self.last = state.clone();
+        }
+    }
+}
+
+/// Whether an answer of `game.act` or `game.goto` says the level's end showed.
+fn ended(answer: &Value) -> bool {
+    answer.get("end").and_then(Value::as_str) == Some("level_end")
+}
+
+fn list(value: Option<&Value>) -> &[Value] {
+    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn edict_of(entity: &Value) -> Option<u64> {
+    entity.get("edict").and_then(Value::as_u64)
+}
+
+fn classname(entity: &Value) -> Option<&str> {
+    entity.get("classname").and_then(Value::as_str)
+}
+
+fn number(value: &Value, field: &str) -> f64 {
+    value
+        .get(field)
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::INFINITY)
+}
+
+fn starts_any(name: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|prefix| name.starts_with(prefix))
+}
