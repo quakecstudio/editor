@@ -289,8 +289,8 @@ pub enum Text {
     AgentKey,
     /// Under the key field: where the key goes.
     AgentKeyKept,
-    /// The provider form's button.
-    AgentSave,
+    /// A button that saves: the provider form's, and the game question's.
+    Save,
     /// A thread waiting on its model.
     AgentWorking,
     /// A run that finished with its work checked.
@@ -576,8 +576,6 @@ pub enum Text {
     GameQuestionHeading,
     /// Under it: why it is asked, and where the answer goes.
     GameQuestionWhy,
-    /// The button that writes the games chosen into quakec.toml.
-    GameQuestionSave,
     /// In the same question, for a project with no quakec.toml, above its dialects (PRJ-1.8).
     DialectQuestion,
     /// The New Project dialog's second question, under the rerelease, when the game data has
@@ -1442,7 +1440,7 @@ impl Text {
     }
 
     /// Every string, in the order above.
-    pub const ALL: [Self; 685] = [
+    pub const ALL: [Self; 684] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1512,7 +1510,7 @@ impl Text {
         Self::AgentBaseUrl,
         Self::AgentKey,
         Self::AgentKeyKept,
-        Self::AgentSave,
+        Self::Save,
         Self::AgentWorking,
         Self::AgentDone,
         Self::AgentNotDone,
@@ -1655,7 +1653,6 @@ impl Text {
         Self::ChangeInstall,
         Self::GameQuestionHeading,
         Self::GameQuestionWhy,
-        Self::GameQuestionSave,
         Self::DialectQuestion,
         Self::NewProjectBuiltOn,
         Self::AddOnNone,
@@ -2250,7 +2247,7 @@ impl Text {
             Self::AgentBaseUrl => "Address (optional)",
             Self::AgentKey => "API key",
             Self::AgentKeyKept => "Kept in the system keychain, never in a file.",
-            Self::AgentSave => "Save",
+            Self::Save => "Save",
             Self::AgentWorking => "Working\u{2026}",
             Self::AgentDone => "Done",
             Self::AgentNotDone => "Not done",
@@ -2414,13 +2411,12 @@ impl Text {
             Self::PlaysFrom => "Plays from",
             Self::NoInstallFound => "No install found",
             Self::ChangeInstall => "Change\u{2026}",
-            Self::GameQuestionHeading => "Which game does this project play?",
+            Self::GameQuestionHeading => "Which game is this project for?",
             Self::GameQuestionWhy => {
-                "The project does not say, so this is a guess from its files. Your answer is \
-                 saved in quakec.toml and not asked again."
+                "QuakeC Studio picked these from the project's files. Check them below. Saving \
+                 writes them to quakec.toml, so you are not asked again."
             }
-            Self::GameQuestionSave => "Save to quakec.toml",
-            Self::DialectQuestion => "Dialect, guessed from what the sources use",
+            Self::DialectQuestion => "Dialect",
             Self::NewProjectBuiltOn => "Built on",
             Self::AddOnNone => "The game alone",
             Self::AddOnHipnotic => "Scourge of Armagon",

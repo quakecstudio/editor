@@ -1150,7 +1150,7 @@ impl AgentPanel {
         if let Some(error) = &setup.error {
             ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
         }
-        ui.button(Text::AgentSave.get()).clicked()
+        ui.button(Text::Save.get()).clicked()
     }
 
     /// Saves the provider form: the key to `keys`, the rest to the configuration file.

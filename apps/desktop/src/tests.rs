@@ -8072,7 +8072,7 @@ fn opening_a_bare_project_asks_its_game_and_saves_it() {
     shell.open_paths([dir.clone()]);
     harness.run();
     harness.get_by_label(Text::GameQuestionHeading.get());
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     let manifest = fs::read_to_string(dir.join("quakec.toml")).unwrap();
     assert!(manifest.contains("game = \"quake\""), "{manifest}");
@@ -8117,7 +8117,7 @@ fn an_answer_not_written_is_said_on_the_toolbar() {
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell.open_paths([dir.clone()]);
     harness.run();
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     assert_eq!(
         harness

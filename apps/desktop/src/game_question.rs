@@ -102,7 +102,7 @@ impl GameQuestion {
             ui.add_space(theme.space(2));
             ui.horizontal(|ui| {
                 let later = ui.button(Text::NotNow.get()).clicked();
-                let save = ui.button(Text::GameQuestionSave.get()).clicked();
+                let save = ui.button(Text::Save.get()).clicked();
                 (later, save)
             })
             .inner

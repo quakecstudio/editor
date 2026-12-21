@@ -107,7 +107,7 @@ fn save_returns_the_games_chosen() {
     harness.get_by_label("net");
     harness.get_all_by_label("Hexen II").next().unwrap().click();
     harness.run();
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     let (question, saved) = harness.state();
     assert_eq!(*question, GameQuestion::Hidden);
@@ -136,7 +136,7 @@ fn a_guessed_dialect_is_asked_with_the_games() {
     info.guessed_dialect = Some(DialectName::Fteqcc);
     let mut harness = shown(&info);
     harness.get_by_label(Text::DialectQuestion.get());
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     let (_, saved) = harness.state();
     assert_eq!(saved.clone().unwrap().dialect, Some(DialectName::Fteqcc));
@@ -144,7 +144,7 @@ fn a_guessed_dialect_is_asked_with_the_games() {
     let mut harness = shown(&info);
     harness.get_by_label(DialectName::Vanilla.label()).click();
     harness.run();
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     let (_, saved) = harness.state();
     assert_eq!(saved.clone().unwrap().dialect, Some(DialectName::Vanilla));

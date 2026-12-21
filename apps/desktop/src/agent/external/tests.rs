@@ -548,7 +548,7 @@ fn the_provider_form_can_be_left_without_saving() {
     harness.get_by_label(Text::AgentSettings.get()).click();
     harness.run();
     assert!(harness.query_by_label(Text::AgentRun.get()).is_none());
-    harness.get_by_label(Text::AgentSave.get());
+    harness.get_by_label(Text::Save.get());
     harness.get_by_label(Text::PaletteCancel.get()).click();
     harness.run();
     harness.get_by_label(Text::AgentRun.get());
