@@ -26,7 +26,7 @@ use super::generated::one_colour_check;
 use crate::hexen2_play::CLASSES;
 
 /// How long a command that builds or loads may take.
-const LOAD_WAIT: Duration = Duration::from_secs(900);
+pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(900);
 /// The frames the player may run to finish e1m1: fifteen minutes.
 const E1M1_FRAMES: u64 = 64_800;
 /// The frames of discovery play on a level that is only checked to play.
@@ -35,9 +35,9 @@ const SHORT_FRAMES: u64 = 2_000;
 const HEXEN2_FRAMES: u64 = 3_000;
 /// The frames one wait for a level to load runs, or one press of the button after the
 /// intermission.
-const STEP_FRAMES: u64 = 36;
+pub(crate) const STEP_FRAMES: u64 = 36;
 /// How many such steps a level gets to load in, or to follow the intermission: ten seconds.
-const STEPS: u32 = 20;
+pub(crate) const STEPS: u32 = 20;
 /// The most frames one `game.act` runs: ten seconds.
 const ACT_FRAMES: u64 = 720;
 /// The acts of deathmatch played before the frags are read: a minute.
@@ -51,7 +51,7 @@ const DEATHMATCH_BOTS: u8 = 3;
 /// The edict of the first player after the local one: the coop bot.
 const BOT_EDICT: u64 = 2;
 /// The radius of a digest read only for the player and the level: the least one taken.
-const GLANCE: f64 = 1.0;
+pub(crate) const GLANCE: f64 = 1.0;
 /// How far the coop bot must have gone from where it started.
 const BOT_MOVES: f64 = 32.0;
 
@@ -68,7 +68,13 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
             Project::QuakeWorld,
             assets,
             &mut |run, surface, _| {
-                case(run, "quakeworld dm3 deathmatch", surface, deathmatch);
+                case(
+                    run,
+                    Journey::Real,
+                    "quakeworld dm3 deathmatch",
+                    surface,
+                    deathmatch,
+                );
             },
         );
     } else {
@@ -87,9 +93,13 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
         assets,
         &mut |run, surface, _| {
             for (class, name) in CLASSES {
-                case(run, &format!("hexen2 demo1 {name}"), surface, |surface| {
-                    hexen2_class(surface, class)
-                });
+                case(
+                    run,
+                    Journey::Real,
+                    &format!("hexen2 demo1 {name}"),
+                    surface,
+                    |surface| hexen2_class(surface, class),
+                );
             }
         },
     );
@@ -98,25 +108,40 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
 /// Quake's cases on the id 1.01 project.
 fn quake(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
     let kept = run.dir.join("failures").join("quake-e1m1");
-    case(run, "quake e1m1 to e1m2", surface, |surface| {
-        e1m1_to_e1m2(surface, &kept)
-    });
-    case(run, "quake e1m1 coop with a bot", surface, coop);
+    case(
+        run,
+        Journey::Real,
+        "quake e1m1 to e1m2",
+        surface,
+        |surface| e1m1_to_e1m2(surface, &kept),
+    );
+    case(
+        run,
+        Journey::Real,
+        "quake e1m1 coop with a bot",
+        surface,
+        coop,
+    );
     let Some((install, _)) = run.install(Game::Quake) else {
         return;
     };
     let install = install.display().to_string();
     for (folder, map) in [("hipnotic", "hip1m1"), ("mg1", "start")] {
-        case(run, &format!("quake {folder} {map}"), surface, |surface| {
-            installed(surface, &install, folder, map)
-        });
+        case(
+            run,
+            Journey::Real,
+            &format!("quake {folder} {map}"),
+            surface,
+            |surface| installed(surface, &install, folder, map),
+        );
     }
 }
 
 /// Runs one case and adds its row: what it measured and whether its reported run finished,
 /// or why it failed.
-fn case(
+pub(crate) fn case(
     run: &mut Run,
+    journey: Journey,
     name: &str,
     surface: &mut dyn Surface,
     play: impl FnOnce(&mut dyn Surface) -> Result<(String, Option<bool>), String>,
@@ -127,7 +152,7 @@ fn case(
         Err(why) => (Verdict::Fail, why, None),
     };
     run.add(Row {
-        journey: Journey::Real.name().to_owned(),
+        journey: journey.name().to_owned(),
         case: name.to_owned(),
         surface: "mcp".to_owned(),
         verdict,
@@ -137,14 +162,18 @@ fn case(
     });
 }
 
-fn call(surface: &mut dyn Surface, command: &str, params: Value) -> Result<Value, String> {
+pub(crate) fn call(
+    surface: &mut dyn Surface,
+    command: &str,
+    params: Value,
+) -> Result<Value, String> {
     surface
         .call(command, params, LOAD_WAIT)
         .map_err(|e| format!("{command}: {e}"))
 }
 
 /// Starts a level of the project with `game`'s options, pauses it and waits for it to load.
-fn start(surface: &mut dyn Surface, map: &str, game: &Value) -> Result<Value, String> {
+pub(crate) fn start(surface: &mut dyn Surface, map: &str, game: &Value) -> Result<Value, String> {
     call(surface, "preview.play", json!({ "map": map, "game": game }))?;
     call(surface, "preview.pause", json!({}))?;
     loaded(surface)
@@ -170,7 +199,7 @@ fn loaded(surface: &mut dyn Surface) -> Result<Value, String> {
     ))
 }
 
-fn map_of(digest: &Value) -> Option<&str> {
+pub(crate) fn map_of(digest: &Value) -> Option<&str> {
     digest.pointer("/level/map").and_then(Value::as_str)
 }
 
@@ -375,7 +404,7 @@ fn hexen2_class(surface: &mut dyn Surface, class: u8) -> Result<(String, Option<
 
 /// Writes the last digest as `last-state.json` under `dir`, and the walks and the targets given
 /// up as `walks.txt`; returns where.
-fn keep(dir: &Path, last: &Value, tally: &Tally) -> String {
+pub(crate) fn keep(dir: &Path, last: &Value, tally: &Tally) -> String {
     let _made = fs::create_dir_all(dir);
     let _written = fs::write(
         dir.join("last-state.json"),
@@ -386,7 +415,7 @@ fn keep(dir: &Path, last: &Value, tally: &Tally) -> String {
 }
 
 /// One line on how a play went.
-fn summary(outcome: Outcome, tally: &Tally) -> String {
+pub(crate) fn summary(outcome: Outcome, tally: &Tally) -> String {
     format!(
         "{} after {} frames, {} steps, {} deaths, {} doors, places {}/{}, walks {:?}",
         outcome.name(),

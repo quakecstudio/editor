@@ -5,6 +5,7 @@
 pub(crate) mod agent;
 pub(crate) mod command_line;
 pub(crate) mod generated;
+pub(crate) mod id_levels;
 pub(crate) mod map_edit;
 pub(crate) mod modding;
 pub(crate) mod real;

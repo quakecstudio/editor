@@ -7,6 +7,7 @@
 //! - `generated`: generated levels made, compiled, checked and played to their exits
 //!   ([`journeys::generated`]).
 //! - `real`: the levels the games ship, played ([`journeys::real`]).
+//! - `id`: every level of id's Quake played to its exit ([`journeys::id_levels`]).
 //! - `mod`: QuakeC edited, built and seen in the game ([`journeys::modding`]).
 //! - `map`: a level built by hand and played from the editor ([`journeys::map_edit`]).
 //! - `cli`: a project made, built, checked and tested on the command line
@@ -38,7 +39,7 @@ use crate::corpus::asset_cache;
 use crate::release_host;
 use journeys::agent::{self, Speaker};
 use journeys::generated::{self, Size};
-use journeys::{command_line, map_edit, modding, real, sweep};
+use journeys::{command_line, id_levels, map_edit, modding, real, sweep};
 use mcp::{Launch, Mcp};
 use report::{Report, Row, Verdict};
 use serde_json::json;
@@ -62,6 +63,8 @@ pub(crate) enum Journey {
     Generated,
     /// The levels the games ship, played.
     Real,
+    /// Every level of id's Quake, played to its exit.
+    Id,
     /// QuakeC edited, checked, fixed, played, committed and restored.
     Mod,
     /// A level built by hand, edited, saved, compiled and played from the editor.
@@ -75,9 +78,10 @@ pub(crate) enum Journey {
 }
 
 impl Journey {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Generated,
         Self::Real,
+        Self::Id,
         Self::Mod,
         Self::Map,
         Self::Cli,
@@ -89,6 +93,7 @@ impl Journey {
         match self {
             Self::Generated => "generated",
             Self::Real => "real",
+            Self::Id => "id",
             Self::Mod => "mod",
             Self::Map => "map",
             Self::Cli => "cli",
@@ -373,6 +378,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
                 }
             }
             Journey::Real => real::run(&mut run, &assets),
+            Journey::Id => id_levels::run(&mut run, &assets),
             Journey::Mod => modding::run(&mut run, &assets),
             Journey::Map => map_edit::run(&mut run, &assets),
             Journey::Cli => command_line::run(&mut run, &assets),
