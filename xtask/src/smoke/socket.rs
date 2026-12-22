@@ -143,11 +143,15 @@ impl Surface for Socket {
             )),
         }
     }
+
+    fn stop(&mut self) {
+        let _killed = self.app.kill();
+        let _reaped = self.app.wait();
+    }
 }
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        let _killed = self.app.kill();
-        let _reaped = self.app.wait();
+        self.stop();
     }
 }

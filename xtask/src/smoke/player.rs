@@ -51,6 +51,9 @@ const LOOKS: u32 = 4;
 /// The degrees the player turns each time it looks again: a foe is seen only within 90 degrees
 /// of where the player looks (AGPLAY-5.5).
 const LOOK_TURN: f64 = 90.0;
+/// How far off the nearest slime or lava in sight must be for the player to walk about: past what
+/// it runs in a look again, two seconds at 320 units a second.
+const WALK_ABOUT_CLEAR: f64 = 768.0;
 /// How many turns of [`LOOK_TURN`] go all the way round.
 const QUARTERS: u32 = 4;
 /// The frames the player runs at a foe it can reach only with its first weapon, before a volley:
@@ -309,6 +312,23 @@ enum Choice {
     Walk(Target),
 }
 
+/// What looking again came to.
+#[derive(Debug)]
+enum Looked {
+    Found(Choice),
+    /// Nothing is left to choose.
+    Nothing,
+    /// The player walked out of the level as it looked.
+    LevelEnd,
+}
+
+/// How the player looks again with nothing left to choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Looking {
+    Standing,
+    Walking,
+}
+
 impl Choice {
     /// What it walks to, if it is a walk.
     const fn walk(&self) -> Option<Target> {
@@ -367,7 +387,7 @@ struct Memory {
     reached: BTreeSet<u64>,
     /// Walks that ended short of each target.
     failed: BTreeMap<Target, u32>,
-    /// Where the player last stood as a walk to each target found no route, or ended stuck.
+    /// Where the player stood as its last walk to each target found no route, or was stuck.
     short_from: BTreeMap<Target, Point>,
     /// How many times each target was tried again from elsewhere.
     tried_again: BTreeMap<Target, u32>,
@@ -455,7 +475,12 @@ impl<'s> Player<'s> {
                 }
                 continue;
             }
-            let Some(choice) = self.choose_after_looking()? else {
+            let choice = match self.choose_after_looking()? {
+                Looked::Found(choice) => Some(choice),
+                Looked::LevelEnd => return Ok(Outcome::LevelEnd),
+                Looked::Nothing => None,
+            };
+            let Some(choice) = choice else {
                 // `god` keeps alive a player that slime or lava would have killed, at the bottom
                 // of what it cannot climb out of: a foe's shot still knocks it in, as id's
                 // `T_Damage` adds to its velocity before it looks at FL_GODMODE. That counts as
@@ -675,23 +700,41 @@ impl<'s> Player<'s> {
     }
 
     /// The next choice; when there is none, waits and looks again a few times, since a door
-    /// may still be opening.
-    fn choose_after_looking(&mut self) -> Result<Option<Choice>, CallError> {
-        for _ in 0..LOOKS {
-            if let Some(choice) = self.choose() {
-                return Ok(Some(choice));
+    /// may still be opening. Standing still first, and then walking about, when walks fell short
+    /// of something that a walk from elsewhere may reach.
+    fn choose_after_looking(&mut self) -> Result<Looked, CallError> {
+        for looking in [Looking::Standing, Looking::Walking] {
+            for _ in 0..LOOKS {
+                if let Some(choice) = self.choose() {
+                    return Ok(Looked::Found(choice));
+                }
+                if self.try_from_here()
+                    && let Some(choice) = self.choose()
+                {
+                    return Ok(Looked::Found(choice));
+                }
+                if looking == Looking::Walking && !self.may_walk_about() {
+                    return Ok(Looked::Nothing);
+                }
+                if self.look_round(looking)? {
+                    return Ok(Looked::LevelEnd);
+                }
+                self.look()?;
             }
-            if self.try_from_here()
-                && let Some(choice) = self.choose()
-            {
-                return Ok(Some(choice));
-            }
-            if self.look_round()? {
-                return Ok(None);
-            }
-            self.look()?;
         }
-        Ok(self.choose())
+        Ok(self.choose().map_or(Looked::Nothing, Looked::Found))
+    }
+
+    /// Whether walking about may help and does no harm: walks fell short of something, and no
+    /// slime or lava is in sight near enough to walk into without looking.
+    fn may_walk_about(&self) -> bool {
+        let surfaces = self.last.get("view").and_then(|view| view.get("surfaces"));
+        !self.memory.short_from.is_empty()
+            && !list(surfaces).iter().any(|surface| {
+                let kind = surface.get("kind").and_then(Value::as_str);
+                kind.is_some_and(|kind| HURTING.contains(&kind))
+                    && number(surface, "distance") <= WALK_ABOUT_CLEAR
+            })
     }
 
     /// Makes each target that walks from elsewhere fell short of worth trying from where the
@@ -742,18 +785,26 @@ impl<'s> Player<'s> {
                 return Ok(true);
             }
             self.look()?;
+            // One given up for its volleys, seen only now that the player faces it, is in the way
+            // of the walk too.
+            let digest = self.last.clone();
+            self.fight_again(&digest, Walked::Stuck);
         }
         Ok(false)
     }
 
-    /// Turns a quarter and walks that way for the frames of a look again; true when the level
-    /// ended. A person with nowhere to go moves about to look, and so comes off a sill beside a
-    /// lift's shaft that no route starts from (e1m1), or out from under a lift.
-    fn look_round(&mut self) -> Result<bool, CallError> {
+    /// Turns a quarter and stands, or walks that way, for the frames of a look again; true when
+    /// the level ended. A person with nowhere to go moves about to look, and so comes off a sill
+    /// beside a lift's shaft that no route starts from (e1m1), or out from under a lift.
+    fn look_round(&mut self, looking: Looking) -> Result<bool, CallError> {
+        let buttons: &[&str] = match looking {
+            Looking::Standing => &[],
+            Looking::Walking => &["forward"],
+        };
         let answer = self.call(
             "game.act",
             json!({
-                "buttons": ["forward"],
+                "buttons": buttons,
                 "turn": { "by": [0.0, LOOK_TURN] },
                 "frames": LOOK_AGAIN_FRAMES,
             }),
@@ -1042,9 +1093,9 @@ impl<'s> Player<'s> {
             return Ok(true);
         }
         if ["no_route", "stuck"].contains(&end.as_str())
-            && let Some(from) = Point::of(Some(&from))
+            && let Some(short) = Point::of(self.last.get("origin"))
         {
-            self.memory.short_from.insert(target, from);
+            self.memory.short_from.insert(target, short);
         }
         if end == "arrived" {
             match target {
@@ -1494,6 +1545,77 @@ mod tests {
         assert_eq!(surface.shots, 1);
     }
 
+    /// A room with nothing left to choose but one place that no walk gets to, a way out that the
+    /// player comes to when it walks about, and `surface` in sight.
+    struct Hall {
+        surface: Option<&'static str>,
+        walked: u32,
+    }
+
+    impl Surface for Hall {
+        fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            let walks = command == "game.act" && params["buttons"] == json!(["forward"]);
+            self.walked = self.walked.saturating_add(u32::from(walks));
+            let surfaces: Vec<Value> = self
+                .surface
+                .iter()
+                .map(|kind| json!({ "kind": kind, "point": [0.0, 200.0, 0.0], "distance": 200.0 }))
+                .collect();
+            let state = json!({
+                "player": "alive", "origin": [0.0, 0.0, 24.0], "liquid": null,
+                "on_ground": true, "bar": { "health": 100.0 },
+                "view": {
+                    "places": [{ "point": [300.0, 0.0, 24.0], "visited": false }],
+                    "surfaces": surfaces,
+                },
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            let end = match command {
+                "game.goto" => "no_route",
+                _ if walks => "level_change",
+                _ => "done",
+            };
+            Ok(json!({ "end": end, "frames": 1, "state": state }))
+        }
+    }
+
+    // No spec statement: L-254, a player with nothing left to choose walks about, and a level it
+    // walks out of so has ended; beside slime or lava it does not walk without looking
+    #[test]
+    fn a_level_walked_out_of_while_looking_has_ended() {
+        for (surface, outcome, walked) in [
+            (None, Outcome::LevelEnd, 1),
+            (Some("water"), Outcome::LevelEnd, 1),
+            (Some("lava"), Outcome::NothingLeft, 0),
+            (Some("slime"), Outcome::NothingLeft, 0),
+        ] {
+            let mut hall = Hall { surface, walked: 0 };
+            let player = Player::new(&mut hall, Mode::Gating, 1_000_000);
+            let (found, _, _) = player.play().unwrap();
+            assert_eq!(found, outcome, "{surface:?}");
+            assert_eq!(hall.walked, walked, "{surface:?}");
+        }
+    }
+
+    // No spec statement: L-260, a foe given up on, that then blocks a walk from behind, is fought
+    // again once the player has turned to it
+    #[test]
+    fn a_foe_given_up_on_is_fought_when_it_blocks_from_behind() {
+        let mut surface = Behind {
+            turned: 0,
+            foe: Some("monster_imp_ice"),
+            shots: 0,
+        };
+        let mut player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+        player.memory.volleys.insert(9, (MAX_VOLLEYS, Some(100.0)));
+        let (outcome, tally, _) = player.play().unwrap();
+        assert_eq!(outcome, Outcome::LevelEnd);
+        assert_eq!(tally.ends.get("stuck"), Some(&1));
+        assert_eq!(surface.shots, 1);
+    }
+
     /// A lift that holds the player at its top for `waits` waits, from which no route leads to the
     /// one place in sight, and from whose foot one does.
     struct Lifted {
@@ -1532,6 +1654,39 @@ mod tests {
             let (found, _, _) = player.play().unwrap();
             assert_eq!(found, outcome, "{waits}");
         }
+    }
+
+    /// A level where a walk from x 0 is stuck at x 400.
+    struct Snag {
+        x: f64,
+    }
+
+    impl Surface for Snag {
+        fn call(&mut self, command: &str, _: Value, _: Duration) -> Result<Value, CallError> {
+            if command == "game.goto" {
+                self.x = 400.0;
+            }
+            Ok(json!({
+                "end": if command == "game.goto" { "stuck" } else { "done" }, "frames": 1,
+                "state": {
+                    "player": "alive", "origin": [self.x, 0.0, 24.0], "liquid": null,
+                    "on_ground": true, "bar": { "health": 100.0 }, "view": {},
+                },
+            }))
+        }
+    }
+
+    // No spec statement: L-254, where a walk was stuck is not elsewhere, so the walk is not tried
+    // again from there, and is from where it set out
+    #[test]
+    fn a_stuck_walk_is_not_tried_again_from_where_it_was_stuck() {
+        let mut surface = Snag { x: 0.0 };
+        let mut player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+        player.last = json!({ "origin": [0.0, 0.0, 24.0] });
+        player.walk(Target::Edict(7)).unwrap();
+        assert!(!player.try_from_here());
+        player.last = json!({ "origin": [0.0, 0.0, 24.0] });
+        assert!(player.try_from_here());
     }
 
     // No spec statement: L-254, a walk with no dry route goes through slime or lava instead

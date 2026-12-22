@@ -160,6 +160,7 @@ fn sweep<S: Surface>(
         });
         // After its row, so a surface that does not start again hides no failure.
         if state == Usable::No {
+            surface.stop();
             *surface = restart(run)?;
         }
     }

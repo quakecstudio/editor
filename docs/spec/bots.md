@@ -875,7 +875,9 @@ opens them.
     steps out by the way the graph knows to the nearest place that is clear. The graph has a player
     on the plat's bottom carried up (BOT-2.13), and may have no way off it. The walker then goes
     straight to a place that is clear and from which the plat's bottom is walked on to, since
-    floors within a step of each other are walked both ways and the plat's bottom is level.
+    floors within a step of each other are walked both ways and the plat's bottom is level. That
+    place is as far off as the plat's own size needs, and is not in slime or lava. One straight out
+    from a side of the plat is taken before one round a corner of it.
 
 ## BOT-5 Aim
 

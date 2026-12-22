@@ -407,6 +407,7 @@ fn the_best_plan_is_kept() {
         let has = layout::Has {
             liquid: layout::Liquid::Water,
             sky: layout::Sky::There,
+            exit: layout::ExitBy::Room,
         };
         let mut rng = Rng::new(seed);
         let mut first = Plan::draw(Size::Large, has, &mut rng).unwrap();
@@ -594,6 +595,7 @@ fn a_towers_head_is_over_its_upper_doorway() {
     let has = layout::Has {
         liquid: layout::Liquid::Water,
         sky: layout::Sky::There,
+        exit: layout::ExitBy::Room,
     };
     let mut rises = Vec::new();
     for seed in 0..64 {
@@ -1991,4 +1993,30 @@ fn a_levels_monsters_are_split_by_skill() {
         (0.65..=0.85).contains(&share(normal)),
         "normal {normal} of {hard}"
     );
+}
+
+// No spec statement: L-258, the last room of a level left by a passage leaves rock past every wall
+// for one that is seen as a way on, however large the room is drawn; the same seed's room is as it
+// was where the level is left from inside the room
+#[test]
+fn a_last_room_left_by_a_passage_has_rock_for_it() {
+    let has = layout::Has {
+        liquid: layout::Liquid::Water,
+        sky: layout::Sky::There,
+        exit: layout::ExitBy::Passage,
+    };
+    let mut great = 0_usize;
+    for seed in 0..200 {
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let draw = |has| Plan::draw(size, has, &mut Rng::new(seed)).unwrap();
+            let halves = |plan: &Plan| plan.rooms[plan.path - 1].half;
+            let inside = halves(&draw(has.left_by(layout::ExitBy::Room)));
+            let left = halves(&draw(has));
+            assert_eq!(left, inside.map(|half| half.min(320.0)), "{seed} {size:?}");
+            let rock = layout::HALF_CELL - left[0].max(left[1]) - EXIT_WAY_ROCK;
+            assert!(rock >= EXIT_WAY_LEAST, "{seed} {size:?}: {rock}");
+            great += usize::from(inside[0].min(inside[1]) > 320.0);
+        }
+    }
+    assert!(great > 0, "no room as wide as its cell holds was drawn");
 }

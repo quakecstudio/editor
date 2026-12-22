@@ -35,7 +35,7 @@ pub use kit::{
     Arch, Door, KIT_MIN_WALL, KIT_WALL, KitError, Opening, PassageKit, PassageParts, RoomKit,
     RoomParts, Textures, WallLights,
 };
-use layout::{Doorway, Form, HALF_CELL, Has, Heading, Plan, RoomPlan, WallDoor};
+use layout::{Doorway, ExitBy, Form, HALF_CELL, Has, Heading, Plan, RoomPlan, WallDoor};
 pub use layout::{LevelForm, Side};
 use mass::{Coat, Mass};
 pub use mission::{LockKind, Report};
@@ -330,7 +330,7 @@ const EXIT_LIGHT: f64 = 300.0;
 /// inside the wall it starts, so it cuts through what stands at the wall; and the depth of its
 /// trigger. Raven's exit triggers are 6 to 14 units deep, across a doorway or passage.
 const EXIT_WAY_DEEP: f64 = 64.0;
-const EXIT_WAY_LEAST: f64 = 16.0;
+const EXIT_WAY_LEAST: f64 = 48.0;
 const EXIT_WAY_ROCK: f64 = 16.0;
 const EXIT_WAY_INSIDE: f64 = 8.0;
 const EXIT_TRIGGER_DEEP: f64 = 8.0;
@@ -1222,7 +1222,10 @@ impl Request<'_> {
     pub fn generate(&self) -> Result<Level, GenError> {
         let mut rng = Rng::new(self.seed);
         let paints = Paints::choose(self.textures, &mut rng)?;
-        let has = Has::of(&paints);
+        let has = Has::of(&paints).left_by(match self.roster {
+            Roster::Quake => ExitBy::Room,
+            Roster::Hexen2 => ExitBy::Passage,
+        });
         let (mut plan, report) = self.best(has, &mut rng)?;
         plan.place_doorways(&mut rng);
         plan.fit_passages();

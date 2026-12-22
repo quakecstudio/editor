@@ -561,6 +561,58 @@ fn a_walk_backs_out_of_a_plat_it_is_to_stand_clear_of() {
     );
 }
 
+/// Where a walker at `at`, under the plat of a lift that is up, makes for: in [`sealed`]'s room, a
+/// plat 384 long and 112 wide from x -192 to 192 between rock, whose bottom is the room's floor,
+/// with `beside` in the room.
+fn out_from_under(at: Vec3, beside: Vec<Brush>) -> Option<Vec3> {
+    let deck = cuboid([-192.0, -56.0, 112.0], [192.0, 56.0, 128.0]);
+    let mut world = vec![
+        cuboid([-192.0, -128.0, 0.0], [192.0, -56.0, 256.0]),
+        cuboid([-192.0, 56.0, 0.0], [192.0, 128.0, 256.0]),
+    ];
+    world.extend(beside);
+    let plat = entity("func_plat", &[("height", "128")], vec![deck]);
+    let bsp = compiled(&sealed(world, vec![plat]));
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    let up = Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(
+            Vec3::new(-193.0, -57.0, 111.0),
+            Vec3::new(193.0, 57.0, 129.0),
+        ),
+        nextthink: 1.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let me = body(2, at);
+    let mut walk = Walk::new(vec![at, at.with_z(at.z() + 128.0)]);
+    walk.advance(&me);
+    walk.watch_lifts(&graph, &[me.clone(), up], &me);
+    stride_at(&mut walk, 0.0, &me)
+}
+
+// spec BOT-4.22: a walker under a plat it holds up steps out, however long the plat is, and not
+// into slime or lava when another way out is dry
+#[test]
+fn a_walk_steps_out_from_under_a_long_plat_and_not_into_slime() {
+    let middle = Vec3::new(-16.0, 0.0, 24.0);
+    let out = out_from_under(middle, Vec::new()).unwrap();
+    assert!(out.x() < -192.0 - 20.0, "west, the nearer end: {out:?}");
+    // It starts between the first place clear of the column, at x -224, and the next one in.
+    let slime = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(-512.0, -128.0, 0.0),
+            DVec3::new(-216.0, 128.0, 12.0),
+        ),
+        &Surface {
+            texture: b"*slime0".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    let out = out_from_under(middle, vec![slime]).unwrap();
+    assert!(out.x() > 192.0 + 20.0, "east, away from the slime: {out:?}");
+}
+
 /// The graph of [`sealed`]'s room split by a wall at x 0, the start in the west and a teleporter 16
 /// deep on a ledge `high` above the floor there, which sends a player east, where another that nothing
 /// comes to sends it back.

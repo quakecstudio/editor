@@ -60,6 +60,11 @@ impl CallError {
 pub(crate) trait Surface {
     /// Runs `command` with `params`, waiting at most `wait` for its answer.
     fn call(&mut self, command: &str, params: Value, wait: Duration) -> Result<Value, CallError>;
+
+    /// Stops what runs the commands, before another is started in its place: two apps on one home
+    /// folder are one, the second handing its project to the first. Nothing by default, where each
+    /// is a process that shares nothing.
+    fn stop(&mut self) {}
 }
 
 #[cfg(test)]

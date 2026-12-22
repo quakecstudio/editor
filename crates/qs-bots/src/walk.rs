@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, Place, QW_JUMP};
 pub(crate) use qs_map_gen::playable::{REACHED_ACROSS, REACHED_HEIGHT};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
@@ -98,13 +98,13 @@ const CLEAR_OF_TRIGGER: f32 = 25.0 - PLAYER_HALF_WIDTH - ABOARD;
 /// plat's `blocked` sends it back up (`plat_crush`, `plats.qc`).
 const CLEAR_OF_COLUMN: f32 = PLAYER_HALF_WIDTH + ABOARD;
 
-/// How far across from a walker under a plat the place it steps out to may be (BOT-4.22): past
-/// the middle of a plat 256 wide, with a player's box and more to spare.
-const OUT_FROM_UNDER: f32 = 192.0;
+/// How far past the far corner of a plat's column the place a walker steps out to from under it
+/// may be (BOT-4.22): two places, 16 apart.
+const OUT_FROM_UNDER: f32 = 32.0;
 
 /// How many of the nearest clear places a way in from is sought, for a walker under a plat: enough
 /// to look past those a wall beside the shaft cuts off.
-const WAYS_IN_TRIED: usize = 16;
+const WAYS_IN_TRIED: usize = 64;
 
 /// The most places of such a way, 16 apart: a longer one goes round a wall, which a walker making
 /// straight for its end would run into.
@@ -149,6 +149,13 @@ impl Hold {
         let [x, y, _] = at.get();
         let [[west, east], [south, north]] = self.sides;
         x <= west || x >= east || y <= south || y >= north
+    }
+
+    /// Whether `at` is straight out from one of the column's sides, and not round a corner of it.
+    fn is_beside(&self, at: Vec3) -> bool {
+        let [[west, east], [south, north]] = self.sides;
+        (west + CLEAR_OF_COLUMN..=east - CLEAR_OF_COLUMN).contains(&at.x())
+            || (south + CLEAR_OF_COLUMN..=north - CLEAR_OF_COLUMN).contains(&at.y())
     }
 }
 
@@ -429,11 +436,19 @@ impl Walk {
     /// walking off it, but floors within a step of each other are walked both ways, and a plat's
     /// bottom is level, so a walker anywhere under the plat goes straight to its edge.
     fn way_in(graph: &Graph, at: Vec3, hold: &Hold) -> Option<Vec<Vec3>> {
-        let near = |place: Vec3| {
-            (place.z() - at.z()).abs() <= STEP_HEIGHT && apart(place, at).0 <= OUT_FROM_UNDER
-        };
+        let [across, along] = hold.sides.map(|[least, most]| most - least);
+        let reach = across.hypot(along) + OUT_FROM_UNDER;
+        let near =
+            |place: Vec3| (place.z() - at.z()).abs() <= STEP_HEIGHT && apart(place, at).0 <= reach;
         let clear = graph.nearest_kept(at, |place| near(place) && hold.is_out(place));
-        clear.into_iter().take(WAYS_IN_TRIED).find_map(|from| {
+        // The first place of a way is not looked at for what hurts, as the later ones are.
+        let dry = clear.into_iter().filter(|&place| !graph.hurts(place));
+        // One round a corner of the column comes last: the way straight to it may cross the wall of
+        // the shaft.
+        let (beside, round_corners): (Vec<Place>, Vec<Place>) = dry
+            .take(WAYS_IN_TRIED)
+            .partition(|&place| graph.point(place).is_some_and(|at| hold.is_beside(at)));
+        beside.into_iter().chain(round_corners).find_map(|from| {
             let walked = |a, b| is_walked(a, b) && near(b);
             let mut way = graph
                 .way_over(from, walked, |place| !hold.is_out(place))
