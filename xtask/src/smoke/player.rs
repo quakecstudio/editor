@@ -475,6 +475,7 @@ impl<'s> Player<'s> {
         }
         self.call("game.restore", json!({ "name": CHECKPOINT }))?;
         self.memory = saved;
+        self.footing = Footing::Safe;
         if let Some(target) = self.fell_for.take() {
             self.fail(target);
             self.saved = Some(self.memory.clone());
@@ -1016,7 +1017,8 @@ impl<'s> Player<'s> {
         *failed = failed.saturating_add(1);
     }
 
-    /// Keeps a checkpoint every few steps, while the player is healthy and out of what hurts.
+    /// Keeps a checkpoint every few steps, while the player is healthy and stands on ground out of
+    /// what hurts: one kept as it falls would only fall again.
     fn keep_checkpoint(&mut self) -> Result<(), CallError> {
         let healthy = self
             .last
@@ -1024,7 +1026,9 @@ impl<'s> Player<'s> {
             .and_then(|bar| bar.get("health"))
             .and_then(Value::as_f64)
             .is_some_and(|health| health >= CHECKPOINT_HEALTH);
+        let stands = self.last.get("on_ground").and_then(Value::as_bool) == Some(true);
         if healthy
+            && stands
             && self.footing == Footing::Safe
             && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
         {
@@ -1239,6 +1243,30 @@ mod tests {
                 return Ok(state);
             }
             Ok(json!({ "end": "arrived", "frames": 1, "state": state }))
+        }
+    }
+
+    // No spec statement: L-254, a checkpoint is kept only of a player standing on ground, out of
+    // slime and lava: one kept in a fall into lava goes back into the fall (e1m7)
+    #[test]
+    fn a_checkpoint_is_kept_only_on_ground_out_of_lava() {
+        for (liquid, on_ground, kept) in [
+            (None, true, true),
+            (None, false, false),
+            (Some("lava"), true, false),
+            (Some("water"), true, true),
+        ] {
+            let mut surface = LavaLedge {
+                liquid: None,
+                below: "lava",
+            };
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.last = json!({
+                "liquid": liquid, "on_ground": on_ground, "bar": { "health": 100.0 },
+            });
+            player.footing = Footing::Safe.after(&player.last);
+            player.keep_checkpoint().unwrap();
+            assert_eq!(player.saved.is_some(), kept, "{liquid:?} {on_ground}");
         }
     }
 
