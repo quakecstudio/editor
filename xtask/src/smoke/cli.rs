@@ -46,7 +46,7 @@ impl Ran {
                 self.status,
                 self.stderr.trim()
             ))),
-            Some(_) => Err(CallError::Refused(self.stderr.trim().to_owned())),
+            Some(_) => Err(CallError::answered(self.stderr.trim().to_owned())),
         }
     }
 }

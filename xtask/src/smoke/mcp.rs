@@ -221,7 +221,7 @@ impl Surface for Mcp {
                 .to_owned()
         };
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
-            return Err(CallError::Refused(text()));
+            return Err(CallError::answered(text()));
         }
         if let Some(structured) = result.get("structuredContent") {
             return Ok(structured.clone());

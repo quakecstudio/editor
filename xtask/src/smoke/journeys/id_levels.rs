@@ -27,7 +27,7 @@ pub(crate) const LEVELS: [&str; 32] = [
 /// The level where the game ends, after which no level loads.
 const LAST: &str = "end";
 /// The frames the player may run to finish one level: half an hour.
-const LEVEL_FRAMES: u64 = 129_600;
+pub(super) const LEVEL_FRAMES: u64 = 129_600;
 /// How many presses after the intermission another level gets to load in. An episode's last
 /// level shows the episode's closing text first, which takes presses of its own.
 const AFTER_INTERMISSION: u32 = STEPS * 3;

@@ -132,7 +132,7 @@ impl Surface for Socket {
             .map_err(|_| CallError::Transport("the connection's thread stopped".to_owned()))?;
         match self.told.recv_timeout(wait) {
             Ok(Ok(Ok(output))) => Ok(output),
-            Ok(Ok(Err(why))) => Err(CallError::Refused(why)),
+            Ok(Ok(Err(why))) => Err(CallError::answered(why)),
             Ok(Err(why)) => match self.app.try_wait() {
                 Ok(Some(status)) => Err(CallError::Exited(status.to_string())),
                 _ => Err(CallError::Transport(why)),

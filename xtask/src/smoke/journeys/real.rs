@@ -23,12 +23,11 @@ use super::super::report::{Row, Verdict};
 use super::super::surface::Surface;
 use super::super::{Game, Journey, Named, Project, Run, on_mcp};
 use super::generated::one_colour_check;
+use super::id_levels::LEVEL_FRAMES;
 use crate::hexen2_play::CLASSES;
 
 /// How long a command that builds or loads may take.
 pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(900);
-/// The frames the player may run to finish e1m1: fifteen minutes.
-const E1M1_FRAMES: u64 = 64_800;
 /// The frames of discovery play on a level that is only checked to play.
 const SHORT_FRAMES: u64 = 2_000;
 /// The frames of discovery play on Hexen II's demo1, with each class.
@@ -208,7 +207,7 @@ pub(crate) fn map_of(digest: &Value) -> Option<&str> {
 fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Option<bool>), String> {
     start(surface, "e1m1", &json!({ "mode": "single" }))?;
     one_colour_check(surface)?;
-    let (outcome, tally, last) = Player::new(surface, Mode::Gating, E1M1_FRAMES)
+    let (outcome, tally, last) = Player::new(surface, Mode::Gating, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
@@ -238,7 +237,7 @@ fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Optio
         ));
     }
     start(surface, "e1m1", &json!({ "mode": "single" }))?;
-    let (reported, played, _) = Player::new(surface, Mode::Reported, E1M1_FRAMES)
+    let (reported, played, _) = Player::new(surface, Mode::Reported, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("reported run: {e}"))?;
     Ok((
