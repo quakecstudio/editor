@@ -2498,6 +2498,48 @@ fn a_pit_is_crossed_over_a_button_in_it() {
     }
 }
 
+// spec BOT-2.18: a player steps off a button that stays pressed onto the floor round it, which
+// holds the player up as the button sinks: from 5 over the floor, in the floor's own cell of the
+// search, as e1m5's, and from 9 over it, in the cell above
+#[test]
+fn a_player_steps_off_a_button_sunk_in_the_floor() {
+    let hole = 32.0;
+    for (top, sunk) in [(5.0, -5.0), (9.0, -1.0)] {
+        let map = Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-hole, WIDE, 0.0]),
+                cuboid([hole, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+                cuboid([-hole, -WIDE, -HIGH], [hole, -hole, 0.0]),
+                cuboid([-hole, hole, -HIGH], [hole, WIDE, 0.0]),
+                cuboid([-hole, -hole, -HIGH], [hole, hole, -24.0]),
+            ],
+            entities: vec![entity(
+                "func_button",
+                &[("angle", "-2"), ("lip", "2"), ("wait", "-1")],
+                vec![cuboid([-hole, -hole, top - 12.0], [hole, hole, top])],
+            )],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let graph = ground.graph(&[Vec3::new(-400.0, 0.0, 24.0)]).unwrap();
+        let place = |x: f32, on: f32| graph.nearest(Vec3::new(x, 0.0, on + 24.0)).unwrap();
+        let away = graph.away(|_| {
+            Some(Mover {
+                touch: Touch::Shut,
+                origin: Vec3::new(0.0, 0.0, -10.0),
+                nextthink: 0.0,
+                velocity: Vec3::default(),
+            })
+        });
+        let (on, off) = (place(0.0, sunk), place(-400.0, 0.0));
+        let route = graph.route_avoiding(on, off, &away, Wading::Through);
+        assert!(route.is_some(), "from {top} over the floor");
+    }
+}
+
 // spec BOT-2.18: a button bears a player by its own shape, and not over a corner of its box that it
 // leaves empty, as the turned block in the slime of LibreQuake's lq_e0m1 does
 #[test]

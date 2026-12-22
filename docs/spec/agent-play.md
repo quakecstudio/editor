@@ -481,9 +481,11 @@ through each game's own client and networking; it never moves the player itself.
   for its weight. `game.goto` sends `wading` only when it is `dry`.
 - **AGPLAY-4.28** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of the
-  nearest edict ahead of the player that meets two conditions:
+  nearest edict ahead of the player that meets three conditions:
   - It is a thing (BOT-2.15) or has the `solid` `SOLID_BSP`.
   - Its box touches the player's.
+  - It is neither under the player's feet nor over the player's head, as a door sunk level with the
+    floor is.
 
   It is widened by the player's own box about its origin, so it holds every origin from which a
   player would touch it. With no such edict, the box is `AGPLAY_STUCK_REACH` each way from where the

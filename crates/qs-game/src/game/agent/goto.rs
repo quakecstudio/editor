@@ -509,8 +509,8 @@ impl Stuck {
 }
 
 /// The box a walk was stuck at as `me` made the move from `from` to `to` (AGPLAY-4.28), in places
-/// a player's origin may be: the box of the nearest edict that stops a player, touching `me` and
-/// ahead of it, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
+/// a player's origin may be: the box of the nearest edict that stops a player, touching `me`, ahead
+/// of it and neither under its feet nor over its head, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
 /// and the point of the move nearest it, so it holds that move though `me` is in the air, at a jump
 /// that cannot be made.
 fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
@@ -518,11 +518,13 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
     let middle = |body: &Body| body.abs.mins().midpoint(body.abs.maxs());
     let here = middle(me);
     let ahead = |body: &Body| (middle(body) - here).dot(heading);
+    let feet = me.origin.with_z(me.abs.mins().z() + Body::LINK_MARGIN);
     let blocker = bodies
         .iter()
         .filter(|body| body.number != CLIENT_EDICT && body.number != WORLD)
         .filter(|body| body.stops_walkers())
         .filter(|body| Goal::box_of(body).touched_by(me))
+        .filter(|body| body.meets(feet, Body::LINK_MARGIN))
         .filter(|body| ahead(body) > 0.0)
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
     let on = blocker.map(|body| Blocker {
@@ -1269,7 +1271,7 @@ mod tests {
     use qs_sim::{Body, GameBody, Motion, Team};
     use qs_units::{Axis, Bounds, Vec3};
 
-    use super::{Goal, Reach, Walking};
+    use super::{Goal, Reach, Walking, stuck_at};
 
     /// A brush model across the x axis from 8 to 24 that stops a player.
     fn button() -> Body {
@@ -1342,6 +1344,32 @@ mod tests {
         assert!(presses(0.9375, Vec3::from(runs), 0.0));
         assert!(!presses(1.0, Vec3::from(runs), 0.0), "held off");
     }
+
+    // spec AGPLAY-4.28: a walk is stuck on the edict beside the player that stops it, and on none
+    // that the player stands on or under, as e1m5's door sunk level with its floor, on which an
+    // ogre stood in the way
+    #[test]
+    fn a_walk_is_stuck_on_nothing_under_the_feet_or_over_the_head() {
+        let me = Body {
+            number: 1,
+            origin: Vec3::new(-8.0, 0.0, 24.0),
+            abs: Bounds::new(Vec3::new(-25.0, -17.0, -1.0), Vec3::new(9.0, 17.0, 57.0)),
+            ..button()
+        };
+        let made = (me.origin, me.origin + Vec3::along(Axis::X, 16.0));
+        let stuck_on = |low: f32, high: f32| {
+            let door = Body {
+                abs: Bounds::new(Vec3::new(7.0, -33.0, low), Vec3::new(25.0, 33.0, high)),
+                ..button()
+            };
+            stuck_at(&me, &[door], made).on.map(|on| on.number)
+        };
+        assert_eq!(stuck_on(-1.0, 65.0), Some(5), "beside the player");
+        assert_eq!(stuck_on(-160.0, 1.0), None, "level with its feet");
+        assert_eq!(stuck_on(-160.0, 9.0), Some(5), "a step over its feet");
+        assert_eq!(stuck_on(55.0, 200.0), None, "level with its head");
+    }
+
     // spec AGPLAY-4.32: a walk reaches by a shot only what a shot sets off: a solid thing that
     // takes damage and is neither a monster nor a client; a trigger a touch sets off, or a button
     // that takes no damage, is reached by touch

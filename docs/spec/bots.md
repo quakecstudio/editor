@@ -302,6 +302,9 @@ opens them.
   - A button that goes up or down bears a player on its top. It does so where it stands before it is
     pressed, and where pressing takes it. The button must still be under the player's box 8 to each
     side along the axes, by its own shape: a button may be turned.
+  - A place where a floor beside the button also holds the player's box, at a height in the same
+    cell of the search (BOT-2.4), is on that floor and not on the button. So a route goes over it
+    when the button is away, and a player steps off a button pressed for good into its floor.
   - A player that comes to its top is taken up or down with it. One that comes to the button while
     something holds it pressed is at its other height at once.
   - A button comes back by itself `wait` seconds later, unless its `wait` is below 0. It does not

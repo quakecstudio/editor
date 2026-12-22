@@ -2892,11 +2892,20 @@ impl<'a> Ground<'a> {
                 }
             }
         }
+        let others = bearers.len();
         bearers.extend(
             self.buttons
                 .iter()
                 .flat_map(|button| button.bearers(self, held, at)),
         );
+        // The search takes a floor beside a button and the button's top as one place when they are
+        // in one cell, so that place is on the floor, whether the button is there or away.
+        if bearers.len() > others {
+            let floor = self.rest_in_world(held, at);
+            if cell(floor) == cell(at) && self.floor_bears(floor) {
+                return None;
+            }
+        }
         // A plat that waits at its top until fired is under no one at its bottom until then.
         for lift in &self.lifts {
             if let (Some(model), Some(opener)) = (lift.plat, lift.opener)
