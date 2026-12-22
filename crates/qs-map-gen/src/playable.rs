@@ -452,6 +452,16 @@ impl Volume {
         );
         player.grown(Vec3::splat(margin)).touches(self.bounds)
     }
+
+    /// Whether a player's origin going straight from `from` to `to` touches the box with the
+    /// player's box on the way.
+    fn passed(&self, from: Vec3, to: Vec3) -> bool {
+        let origins = Bounds::new(
+            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
+            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
+        );
+        graph::line_meets_box(from, to, origins)
+    }
 }
 
 /// The doors a player holds open, a bit for each. Their order is only a route search's tie break.
@@ -913,19 +923,33 @@ struct Landing {
 }
 
 /// The doors opened by the triggers a move passes (BOT-2.20): those a player's box touches on the
-/// way.
+/// way; and whether it passes through an exit (BOT-2.39).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Crossed {
     touched: Held,
+    exit: Exit,
 }
 
 impl Crossed {
-    /// What either move opens.
+    /// What either move opens, and whether either passes through an exit.
     fn with(self, other: Self) -> Self {
         Self {
             touched: self.touched.with(other.touched),
+            exit: if self.exit == Exit::Touched {
+                Exit::Touched
+            } else {
+                other.exit
+            },
         }
     }
+}
+
+/// Whether a move passes through an exit, a `trigger_changelevel`, on its way (BOT-2.39).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Exit {
+    #[default]
+    Missed,
+    Touched,
 }
 
 impl Landing {
@@ -1221,6 +1245,8 @@ struct Explored {
     sent: HashMap<(u32, u32), Vec3>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
+    /// Whether a move to each state passes through an exit on its way (BOT-2.39).
+    exited: Vec<Exit>,
 }
 
 /// An entity of the lump as the check reads it.
@@ -2844,22 +2870,20 @@ impl<'a> Ground<'a> {
     }
 
     /// The doors opened by the triggers a player passes, its origin going straight from `from` to
-    /// `to`: those its box touches.
+    /// `to`: those its box touches; and whether it passes through an exit.
     fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
         let mut crossed = Crossed::default();
         for firing in &self.firings {
             let Where::Inside(volume) = firing.at else {
                 continue;
             };
-            // The origins at which the player's box touches the trigger.
-            let grown = Bounds::new(
-                volume.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
-                volume.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
-            );
-            if !graph::line_meets_box(from, to, grown) {
+            if !volume.passed(from, to) {
                 continue;
             }
             crossed.touched = crossed.touched.with(firing.opens);
+        }
+        if self.exits.iter().any(|(_, volume)| volume.passed(from, to)) {
+            crossed.exit = Exit::Touched;
         }
         crossed
     }
@@ -3595,6 +3619,7 @@ impl<'a> Ground<'a> {
             leapt: HashSet::new(),
             sent: HashMap::new(),
             dead: vec![false],
+            exited: vec![crossed.exit],
         };
         let mut queue = Queue::default();
         queue.push(0, start, search);
@@ -3653,10 +3678,18 @@ impl<'a> Ground<'a> {
                         slot.insert(new);
                         explored.nodes.push((next, to));
                         explored.dead.push(false);
+                        explored.exited.push(Exit::Missed);
                         queue.push(new, next, search);
                         new
                     }
                 };
+                if crossed.exit == Exit::Touched
+                    && let Some(exited) = usize::try_from(next_id)
+                        .ok()
+                        .and_then(|n| explored.exited.get_mut(n))
+                {
+                    *exited = Exit::Touched;
+                }
                 explored.moves.push((next_id, id));
                 match way {
                     Way::Gone => {}
@@ -3703,7 +3736,7 @@ impl<'a> Ground<'a> {
         }
         let goal = |at: Vec3| near(at, exit);
         match explored.regions(&goal).first() {
-            None if !explored.nodes.iter().any(|&(_, at)| goal(at)) => Err(Trap::NoExit),
+            None if !explored.reaches(&goal) => Err(Trap::NoExit),
             None => Ok(()),
             Some(region) => Err(Trap::Stuck(region.at)),
         }
@@ -3734,7 +3767,7 @@ impl<'a> Ground<'a> {
         let goal = |at: Vec3| exits.iter().any(|(_, volume)| volume.touched(at, 0.0));
         let exit = if exits.is_empty() {
             ExitReach::NoExit
-        } else if reached.iter().any(|&at| goal(at)) {
+        } else if explored.reaches(&goal) {
             ExitReach::Reached
         } else {
             ExitReach::NotReached
@@ -3783,11 +3816,26 @@ impl<'a> Ground<'a> {
 }
 
 impl Explored {
+    /// Whether each state is at the goal: at a place `goal` holds, or come to by a move that
+    /// passes through an exit on its way (BOT-2.39).
+    fn at_goal(&self, goal: &dyn Fn(Vec3) -> bool) -> Vec<bool> {
+        self.nodes
+            .iter()
+            .zip(&self.exited)
+            .map(|(&(_, at), exited)| *exited == Exit::Touched || goal(at))
+            .collect()
+    }
+
+    /// Whether any state reached is at the goal ([`Explored::at_goal`]).
+    fn reaches(&self, goal: &dyn Fn(Vec3) -> bool) -> bool {
+        self.at_goal(goal).contains(&true)
+    }
+
     /// The regions of places reached, alive, from which no place `goal` holds is reached, each
     /// a set of such places joined by moves; none when the start reaches no goal.
     fn regions(&self, goal: &dyn Fn(Vec3) -> bool) -> Vec<TrapRegion> {
         let count = self.nodes.len();
-        let mut leads: Vec<bool> = self.nodes.iter().map(|&(_, at)| goal(at)).collect();
+        let mut leads = self.at_goal(goal);
         if !leads.contains(&true) {
             return Vec::new();
         }

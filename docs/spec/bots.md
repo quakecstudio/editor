@@ -498,6 +498,11 @@ opens them.
   (`plat_center_touch`, `plats.qc`). So its top bears the player as a floor does. e4m8's way to
   the silver key is such a jump, from a plat's top across its shaft to a ledge the plat does not
   reach.
+- **BOT-2.39** A move reaches the exit when the player's box passes through a
+  `trigger_changelevel` on the way, as it sets off any trigger it passes (BOT-2.20). The place it
+  ends at counts as the exit. So an exit that is a thin plate in a pit is reached by falling
+  through it to the pit's bottom. e1m6's exit is such a plate, under a hole whose cover is a
+  `func_wall` only deathmatch spawns.
 
 ## BOT-3 What a bot sees
 

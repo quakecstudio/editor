@@ -3037,8 +3037,10 @@ fn a_leap_lands_on_and_off_a_train_away_from_where_it_starts() {
 // one that slides away too fast is not crossed, unless its trigger starts far enough out on it
 #[test]
 fn a_bridge_that_slides_away_is_crossed_at_a_run() {
-    /// Where the bridge ends and the floor across the pit begins.
-    const FAR: f64 = 448.0;
+    /// Where the bridge begins, from the floor before the pit, and where it ends, at the floor
+    /// across the pit, west of the room's exit.
+    const NEAR: f64 = -100.0;
+    const FAR: f64 = 348.0;
     let exit = |speed: &str, trigger_west: f64| {
         let bridge = entity(
             "func_door",
@@ -3049,16 +3051,19 @@ fn a_bridge_that_slides_away_is_crossed_at_a_run() {
                 ("lip", "-8"),
                 ("speed", speed),
             ],
-            vec![cuboid([0.0, -WIDE, -16.0], [FAR, WIDE, 0.0])],
+            vec![cuboid([NEAR, -WIDE, -16.0], [FAR, WIDE, 0.0])],
         );
         let trigger = entity(
             "trigger_multiple",
             &[("target", "bridge"), ("wait", "10")],
-            vec![cuboid([trigger_west, -WIDE, 16.0], [FAR, WIDE, 48.0])],
+            vec![cuboid(
+                [NEAR + trigger_west, -WIDE, 16.0],
+                [FAR, WIDE, 48.0],
+            )],
         );
         Room {
             floor: vec![
-                cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+                cuboid([-LONG, -WIDE, -HIGH], [NEAR, WIDE, 0.0]),
                 cuboid([FAR, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
             ],
             entities: vec![bridge, trigger],
@@ -3084,13 +3089,13 @@ fn a_bridge_that_slides_away_is_crossed_at_a_run() {
 // the ledge is not reached
 #[test]
 fn a_leap_leaves_a_plats_top() {
-    /// Where the plat's east edge, and the pit, are.
-    const PIT: f64 = 164.0;
+    /// Where the plat's east edge, and the pit, are: west of the room's exit.
+    const PIT: f64 = 14.0;
     let exit = |gap: f64| {
         let plat = entity(
             "func_plat",
             &[("height", "128")],
-            vec![cuboid([100.0, -32.0, 112.0], [PIT, 32.0, 128.0])],
+            vec![cuboid([PIT - 64.0, -32.0, 112.0], [PIT, 32.0, 128.0])],
         );
         Room {
             floor: vec![
@@ -3106,4 +3111,36 @@ fn a_leap_leaves_a_plats_top() {
     };
     assert_eq!(exit(112.0), ExitReach::Reached, "a jump across");
     assert_eq!(exit(280.0), ExitReach::NotReached, "wider than a jump");
+}
+
+// spec BOT-2.39: an exit that is a thin plate in a pit, under a hole in the floor, is reached by
+// falling through it to the pit's bottom; with the pit capped, it is not
+#[test]
+fn a_fall_through_an_exit_reaches_it() {
+    let exit = |capped: bool| {
+        let mut floor = vec![
+            cuboid([-LONG, -WIDE, -HIGH], [100.0, WIDE, 0.0]),
+            cuboid([200.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            cuboid([100.0, -WIDE, -HIGH], [200.0, WIDE, -160.0]),
+        ];
+        if capped {
+            floor.push(cuboid([100.0, -WIDE, -16.0], [200.0, WIDE, 0.0]));
+        }
+        let plate = entity(
+            "trigger_changelevel",
+            &[("map", "next")],
+            vec![cuboid([100.0, -WIDE, -40.0], [200.0, WIDE, -34.0])],
+        );
+        Room {
+            // The room's own exit is walled off.
+            world: vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, HIGH])],
+            floor,
+            entities: vec![plate],
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit(false), ExitReach::Reached, "a hole over it");
+    assert_eq!(exit(true), ExitReach::NotReached, "capped");
 }
