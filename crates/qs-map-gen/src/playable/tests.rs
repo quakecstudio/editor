@@ -3078,3 +3078,32 @@ fn a_bridge_that_slides_away_is_crossed_at_a_run() {
         "too fast, but the trigger is 100 in"
     );
 }
+
+// spec BOT-2.38: a running jump leaves a plat's top, where the plat has carried the player, as it
+// leaves a floor, across a pit to a ledge a little lower; across a pit wider than a jump clears,
+// the ledge is not reached
+#[test]
+fn a_leap_leaves_a_plats_top() {
+    /// Where the plat's east edge, and the pit, are.
+    const PIT: f64 = 164.0;
+    let exit = |gap: f64| {
+        let plat = entity(
+            "func_plat",
+            &[("height", "128")],
+            vec![cuboid([100.0, -32.0, 112.0], [PIT, 32.0, 128.0])],
+        );
+        Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [PIT, WIDE, 0.0]),
+                cuboid([PIT + gap, -WIDE, -HIGH], [LONG, WIDE, 112.0]),
+            ],
+            entities: vec![plat],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit(112.0), ExitReach::Reached, "a jump across");
+    assert_eq!(exit(280.0), ExitReach::NotReached, "wider than a jump");
+}

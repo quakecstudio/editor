@@ -235,6 +235,8 @@ const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 const PACE: f32 = 16.0;
 /// The four level paces a player takes from a place, along the axes.
 const FLAT: [[f32; 2]; 4] = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
+/// A pace each way across a corner, as a running player cuts it.
+const CORNERS: [[f32; 2]; 4] = [[PACE, PACE], [PACE, -PACE], [-PACE, PACE], [-PACE, -PACE]];
 const FINE: f32 = 2.0;
 /// How many paces a run that crosses a sliding door may take to come onto it (BOT-2.37): from a
 /// place beside it, the first.
@@ -3410,6 +3412,14 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, step, CLIMB));
                 }
             }
+            // Its top bears the player as a floor does while the player stands on it, so a
+            // running jump leaves it as one leaves a floor, across a corner too, toward a pace
+            // off it (BOT-2.38).
+            for step in FLAT.into_iter().chain(CORNERS) {
+                if !lift.holds(across(step)) {
+                    next.extend(self.leaps(held, at, step));
+                }
+            }
         } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
             // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
             // so the player is taken to be carried up, and not to walk off it while it rises.
@@ -3453,13 +3463,10 @@ impl<'a> Ground<'a> {
             }
             // Across a corner, as a running player cuts it: a diagonal leap wherever either of
             // the paces it is between leaves level ground.
-            for dx in [PACE, -PACE] {
-                for dy in [PACE, -PACE] {
-                    let corner =
-                        level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
-                    if !corner {
-                        next.extend(self.leaps(held, at, [dx, dy]));
-                    }
+            for [dx, dy] in CORNERS {
+                let corner = level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
+                if !corner {
+                    next.extend(self.leaps(held, at, [dx, dy]));
                 }
             }
             // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).

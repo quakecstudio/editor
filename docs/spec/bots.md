@@ -492,6 +492,12 @@ opens them.
   run ends in one of two ways:
   - on ground beyond the door at about its height;
   - in a running jump (BOT-2.34) from the last place the door still bears the player.
+- **BOT-2.38** A running jump (BOT-2.34) leaves a lift's top as it leaves a floor, in each of the
+  eight ways a pace goes, across a corner too, toward a pace off the lift. A plat at its top stays
+  there while a player stands on it: "`self.nextthink = self.ltime + 1;	// delay going down`"
+  (`plat_center_touch`, `plats.qc`). So its top bears the player as a floor does. e4m8's way to
+  the silver key is such a jump, from a plat's top across its shaft to a ledge the plat does not
+  reach.
 
 ## BOT-3 What a bot sees
 
