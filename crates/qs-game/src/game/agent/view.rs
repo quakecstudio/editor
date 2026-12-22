@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use qc_builtins::math::anglemod;
 use qc_progs::Progs;
-use qs_bots::{Graph, Mode};
+use qs_bots::{Avoid, Graph, Mode, Place};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
 use qs_sim::collision::Solid;
@@ -171,41 +171,62 @@ impl SurfaceKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Footing {
     Dry,
+    /// Dry, on a door, train, plat or button, which may be away.
+    Borne,
     Hurts,
 }
 
-/// A cube's point that stands for it: a place of the graph, or a surface's middle.
+/// The point that stands for a cube, and what is there.
 #[derive(Clone, Copy, Debug)]
 struct Seen<K> {
     what: K,
     point: Vec3,
 }
 
+/// A place of the graph that stands for a cube.
+#[derive(Clone, Copy, Debug)]
+struct Stand {
+    footing: Footing,
+    place: Place,
+}
+
 /// The cubes of a level's graph and of its turbulent surfaces, each with the point that stands
 /// for it (AGPLAY-5.2, AGPLAY-5.4), made once the graph is.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sights {
-    places: Vec<Seen<Footing>>,
+    /// In cube order, the places of a cube in the order they stand for it.
+    places: Vec<Seen<Stand>>,
     surfaces: Vec<Seen<SurfaceKind>>,
 }
 
 impl Sights {
     /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
     pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
-        let mut places: Vec<((Cell, Footing), f32, Vec3)> = Vec::new();
+        let mut places: Vec<InCube<(Cell, Footing), (Vec3, Place)>> = Vec::new();
         for place in (0..graph.len()).filter_map(|n| graph.place(n)) {
             if let Some(point) = graph.point(place) {
                 let cell = Cell::of(point);
                 let footing = if graph.hurts(place) {
                     Footing::Hurts
+                } else if graph.is_borne(place) {
+                    Footing::Borne
                 } else {
                     Footing::Dry
                 };
-                places.push(((cell, footing), (point - cell.middle()).length(), point));
+                let off = (point - cell.middle()).length();
+                places.push(((cell, footing), off, (point, place)));
             }
         }
+        // Of a cube's places, one on a floor and one that something that moves bears are both kept,
+        // as the second may be away: first of them the one that stands for it when both are there.
         let mut places = nearest_middles(places);
-        places.dedup_by_key(|((cell, _), _)| *cell);
+        places.sort_by(|((a, on_a), (at_a, _)), ((b, on_b), (at_b, _))| {
+            let hurts = |footing: &Footing| *footing == Footing::Hurts;
+            let off = |cell: &Cell, at: &Vec3| (*at - cell.middle()).length();
+            a.cmp(b)
+                .then(hurts(on_a).cmp(&hurts(on_b)))
+                .then(off(a, at_a).total_cmp(&off(b, at_b)))
+        });
         let mut surfaces: Vec<((SurfaceKind, Cell), f32, Vec3)> = Vec::new();
         if let Ok(map) = Bsp::read_format(bsp, BspLoader::default(), format, &[]) {
             let world = map.models.first();
@@ -234,7 +255,10 @@ impl Sights {
         Self {
             places: places
                 .into_iter()
-                .map(|((_, what), point)| Seen { what, point })
+                .map(|((_, footing), (point, place))| Seen {
+                    what: Stand { footing, place },
+                    point,
+                })
                 .collect(),
             surfaces: nearest_middles(surfaces)
                 .into_iter()
@@ -244,12 +268,14 @@ impl Sights {
     }
 
     /// The view from the player's eye in `world` within `radius` of its origin, with `visited`
-    /// the cubes it has been in (AGPLAY-5.2, AGPLAY-5.4).
+    /// the cubes it has been in and `away` what the level's movers keep a route out of now
+    /// (AGPLAY-5.2, AGPLAY-5.4).
     pub(crate) fn view(
         &self,
         world: &mut World,
         progs: &Progs<'_>,
         visited: &Visited,
+        away: &Avoid,
         radius: f64,
     ) -> Value {
         let player = |world: &World, name: &str| {
@@ -272,11 +298,13 @@ impl Sights {
                 .iter()
                 .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))
         };
-        let free: Vec<_> = self
+        let mut free: Vec<_> = self
             .places
             .iter()
-            .filter(|seen| within(seen.point) && is_free(seen.point))
+            .filter(|seen| within(seen.point) && !away.keeps_out(seen.what.place))
             .collect();
+        free.dedup_by_key(|seen| Cell::of(seen.point));
+        free.retain(|seen| is_free(seen.point));
         let mut places = Vec::new();
         for seen in free {
             if world
@@ -287,7 +315,7 @@ impl Sights {
                 places.push((
                     (origin - seen.point).length(),
                     seen.point,
-                    json!({ "visited": visited, "hurts": seen.what == Footing::Hurts }),
+                    json!({ "visited": visited, "hurts": seen.what.footing == Footing::Hurts }),
                 ));
             }
         }
@@ -328,10 +356,14 @@ impl Visited {
     }
 }
 
+/// A point in a cube: the cube and what else tells one group of points from another, how far the
+/// point is from the cube's middle, and the point.
+type InCube<K, P> = (K, f32, P);
+
 /// For each cube, the point in it nearest its middle, ties to the first; in cube order.
-fn nearest_middles<K: Ord + Copy>(mut points: Vec<(K, f32, Vec3)>) -> Vec<(K, Vec3)> {
+fn nearest_middles<K: Ord + Copy, P>(mut points: Vec<InCube<K, P>>) -> Vec<(K, P)> {
     points.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let mut kept: Vec<(K, Vec3)> = Vec::new();
+    let mut kept: Vec<(K, P)> = Vec::new();
     for (key, _, point) in points {
         if kept.last().is_none_or(|(last, _)| *last != key) {
             kept.push((key, point));
@@ -458,8 +490,13 @@ impl Game {
             .agent
             .sights
             .get_or_insert_with(|| Sights::of(graph, &self.map_bsp, format));
-        let mut view = sights.view(&mut self.world, progs, &self.agent.visited, radius);
         let bodies = self.world.bodies(progs);
+        let away = bodies
+            .iter()
+            .find(|body| body.number == CLIENT_EDICT)
+            .map_or_default(|me| qs_bots::movers_away(graph, &bodies, me));
+        let visited = &self.agent.visited;
+        let mut view = sights.view(&mut self.world, progs, visited, &away, radius);
         let mut foes: Vec<Value> = Vec::new();
         if let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) {
             let seen = self

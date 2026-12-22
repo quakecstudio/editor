@@ -732,8 +732,10 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 - **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the map's
   origin. A cube holding a place of the graph is seen by one place, the place of the graph in it
   nearest its middle. The place is chosen among those that do not hurt a player standing there
-  (BOT-2.4) when the cube has any, and otherwise among those that do. `places` lists the cubes whose
-  place is within the digest's radius of the player's origin and in sight. A place is in sight when
+  (BOT-2.4) when the cube has any, and otherwise among those that do. No place is chosen while what
+  bears a player there is away (BOT-2.7), as a bridge drawn back into a wall is. `places` lists the
+  cubes whose place is within the digest's radius of the player's origin and in sight. A place is in
+  sight when
   the line from the player's eye, its origin raised by its `view_ofs`, to the place raised by the
   same, meets nothing in the world or its brush models (`MOVE_NOMONSTERS`, WORLD-8.4). So a closed
   door hides what is behind it. A cube is not listed while a thing (BOT-2.15) stands on its place.

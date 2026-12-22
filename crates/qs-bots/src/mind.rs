@@ -142,15 +142,20 @@ pub struct View<'a> {
 #[must_use]
 pub fn away(graph: &Graph, bodies: &[Body], me: &Body, collision: &Collision) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
-    graph
-        .away(|model| mover(bodies, me, model))
-        .and_taken(graph.places_where(|at| {
-            let mut feet = at;
-            feet[Axis::Z] -= PLAYER_FEET;
-            things
-                .iter()
-                .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
-        }))
+    movers_away(graph, bodies, me).and_taken(graph.places_where(|at| {
+        let mut feet = at;
+        feet[Axis::Z] -= PLAYER_FEET;
+        things
+            .iter()
+            .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
+    }))
+}
+
+/// What a route of `graph` keeps out of for the level's movers alone (BOT-2.7): the places whose
+/// door, train or plat bears no player there now, and the doors shut to `me`.
+#[must_use]
+pub fn movers_away(graph: &Graph, bodies: &[Body], me: &Body) -> Avoid {
+    graph.away(|model| mover(bodies, me, model))
 }
 
 /// Where `bodies` have the map's brush model `model` now, and whether a touch of `me`'s opens it

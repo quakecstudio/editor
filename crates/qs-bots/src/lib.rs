@@ -36,7 +36,7 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View, away, route_start, standing};
+pub use mind::{Mind, Mode, View, away, movers_away, route_start, standing};
 pub use openings::measured as measured_openings;
 pub use qs_map_gen::playable::{
     Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touch, Touched,

@@ -121,8 +121,9 @@ impl Avoid {
         self
     }
 
-    /// Whether a route makes no move to or from `place`.
-    fn keeps_out(&self, place: Place) -> bool {
+    /// Whether a route makes no move to or from `place`, as its door or train is away.
+    #[must_use]
+    pub fn keeps_out(&self, place: Place) -> bool {
         self.places.contains_key(&place)
     }
 
@@ -479,6 +480,12 @@ impl Graph {
             .collect();
         kept.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         kept.into_iter().map(|(_, n)| Place(n)).collect()
+    }
+
+    /// Whether something that moves bears a player at `place`, so it may be away (BOT-2.7).
+    #[must_use]
+    pub fn is_borne(&self, Place(n): Place) -> bool {
+        self.borne.contains_key(&n)
     }
 
     /// The brush models of the doors and trains that bear a player somewhere (BOT-2.7), one as

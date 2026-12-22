@@ -1188,6 +1188,7 @@ fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
 
 // spec BOT-2.7, AGPLAY-4.31: a walk over a bridge that has not been brought in has no route, and
 // arrives once it is in, in each game
+// spec AGPLAY-5.2: the places on it are in the view only once it is in
 #[test]
 fn a_walk_waits_for_a_bridge_to_be_in() {
     let bridge = || {
@@ -1214,7 +1215,20 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         let over = json!({ "point": [384.0, 0.0, 24.0] });
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        let on_bridge = |host: &mut Host| {
+            let (state, _) = host.call("state", &json!({ "radius": 2048 }));
+            let places = state["view"]["places"].as_array().unwrap().clone();
+            places
+                .iter()
+                .filter_map(|place| {
+                    Some((place["point"][0].as_f64()?, place["point"][2].as_f64()?))
+                })
+                .filter(|(x, z)| (16.0..240.0).contains(x) && *z > 0.0)
+                .count()
+        };
+        assert_eq!(on_bridge(&mut host), 0, "{game:?}: away");
         spawned(&mut host, "bridge_in", [0.0; 3]);
+        assert_ne!(on_bridge(&mut host), 0, "{game:?}: in");
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         assert!(host.origin()[0] > 340.0, "{game:?}: {:?}", host.origin());

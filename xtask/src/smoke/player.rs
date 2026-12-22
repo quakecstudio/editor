@@ -73,6 +73,11 @@ const CHECKPOINT_EVERY: u32 = 6;
 const CHECKPOINT_HEALTH: f64 = 60.0;
 /// Deaths a run takes before it stops.
 const MAX_DEATHS: u32 = 10;
+/// The frames of one wait for a player in the air to land: a quarter of a second.
+const LANDING_FRAMES: u64 = 18;
+/// Waits for a player in the air to land before it plays on: five seconds, a fall of over 4,096
+/// units at id's gravity of 800, or a jump on e1m8 at 100.
+const LANDING_WAITS: u32 = 20;
 /// The liquids that hurt a player, as the digest names them (AGPLAY-2.8).
 const HURTING: [&str; 2] = ["slime", "lava"];
 /// The name a run keeps its checkpoint under.
@@ -296,6 +301,16 @@ enum Choice {
     Walk(Target),
 }
 
+impl Choice {
+    /// What it walks to, if it is a walk.
+    const fn walk(&self) -> Option<Target> {
+        match self {
+            Self::Walk(target) => Some(*target),
+            Self::Shoot { .. } => None,
+        }
+    }
+}
+
 /// What a play counted.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tally {
@@ -366,8 +381,8 @@ pub(crate) struct Player<'s> {
     memory: Memory,
     /// The memory kept with the game's checkpoint, when one is kept.
     saved: Option<Memory>,
-    /// What the player walked to when it last came into slime or lava.
-    fell_for: Option<Target>,
+    /// What the player has walked to since the checkpoint kept.
+    walked_to: BTreeSet<Target>,
     footing: Footing,
     /// The last digest.
     last: Value,
@@ -385,7 +400,7 @@ impl<'s> Player<'s> {
             tally: Tally::default(),
             memory: Memory::default(),
             saved: None,
-            fell_for: None,
+            walked_to: BTreeSet::new(),
             footing: Footing::default(),
             last: Value::Null,
             pressed_again: 0,
@@ -445,16 +460,13 @@ impl<'s> Player<'s> {
                 continue;
             };
             self.tally.steps = self.tally.steps.saturating_add(1);
-            let walked_to = match choice {
-                Choice::Walk(target) => Some(target),
-                Choice::Shoot { .. } => None,
-            };
-            let was_out = self.footing == Footing::Safe;
-            if self.step(choice)? {
+            let (walked_to, before) = (choice.walk(), self.tally.frames);
+            if self.step(choice)? || self.land()? {
                 return Ok(Outcome::LevelEnd);
             }
-            if was_out && self.footing == Footing::Hurting {
-                self.fell_for = walked_to;
+            // A walk with no route ran no frame, so it led the player nowhere.
+            if self.tally.frames > before {
+                self.walked_to.extend(walked_to);
             }
             self.keep_checkpoint()?;
             self.look()?;
@@ -462,9 +474,30 @@ impl<'s> Player<'s> {
         Ok(Outcome::Budget)
     }
 
+    /// Waits for a player in the air to land, or to come into a liquid; true when the level ended.
+    /// A walk starts from where the player lands (AGPLAY-4.15), so one that a foe's shot has thrown
+    /// off a ledge finds no route back to what it could walk to before, and would give it all up.
+    fn land(&mut self) -> Result<bool, CallError> {
+        for _ in 0..LANDING_WAITS {
+            let on_ground = self.last.get("on_ground").and_then(Value::as_bool);
+            let dry = self.last.get("liquid").is_none_or(Value::is_null);
+            if on_ground != Some(false) || !dry || self.dead() {
+                break;
+            }
+            let wait = json!({ "buttons": [], "frames": LANDING_FRAMES });
+            let answer = self.call("game.act", wait)?;
+            self.count_frames(&answer);
+            if ended(&answer) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// After a death, goes back to the checkpoint kept, with what the player knew then; false when
-    /// none is kept, or the run has had its deaths. A walk that ended in slime or lava counts as
-    /// one that failed, so the player does not go for the same place each time.
+    /// none is kept, or the run has had its deaths. Each walk made since then counts as one that
+    /// failed, so the player does not do the same each time: the one that led to its death may be
+    /// some before the last, as one down onto a shelf with lava all round.
     fn go_back(&mut self) -> Result<bool, CallError> {
         self.tally.deaths = self.tally.deaths.saturating_add(1);
         let Some(saved) = self.saved.clone() else {
@@ -476,10 +509,10 @@ impl<'s> Player<'s> {
         self.call("game.restore", json!({ "name": CHECKPOINT }))?;
         self.memory = saved;
         self.footing = Footing::Safe;
-        if let Some(target) = self.fell_for.take() {
+        for target in std::mem::take(&mut self.walked_to) {
             self.fail(target);
-            self.saved = Some(self.memory.clone());
         }
+        self.saved = Some(self.memory.clone());
         self.look()?;
         Ok(true)
     }
@@ -1034,6 +1067,7 @@ impl<'s> Player<'s> {
         {
             self.call("game.checkpoint", json!({ "name": CHECKPOINT }))?;
             self.saved = Some(self.memory.clone());
+            self.walked_to.clear();
         }
         Ok(())
     }
@@ -1243,6 +1277,40 @@ mod tests {
                 return Ok(state);
             }
             Ok(json!({ "end": "arrived", "frames": 1, "state": state }))
+        }
+    }
+
+    /// A player in the air until it has waited `left` more times.
+    struct Falling {
+        left: u32,
+        waits: u32,
+    }
+
+    impl Surface for Falling {
+        fn call(&mut self, command: &str, _: Value, _: Duration) -> Result<Value, CallError> {
+            assert_eq!(command, "game.act");
+            self.waits = self.waits.saturating_add(1);
+            self.left = self.left.saturating_sub(1);
+            let state = json!({ "liquid": null, "on_ground": self.left == 0 });
+            Ok(json!({ "end": "done", "frames": LANDING_FRAMES, "state": state }))
+        }
+    }
+
+    // No spec statement: L-254, a player thrown into the air plays on once it has landed, or is in
+    // a liquid, and waits no longer than LANDING_WAITS (e1m7)
+    #[test]
+    fn a_player_in_the_air_waits_to_land() {
+        for (liquid, on_ground, left, waits) in [
+            (None, false, 3, 3),
+            (None, true, 3, 0),
+            (Some("water"), false, 3, 0),
+            (None, false, u32::MAX, LANDING_WAITS),
+        ] {
+            let mut surface = Falling { left, waits: 0 };
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.last = json!({ "liquid": liquid, "on_ground": on_ground });
+            assert!(!player.land().unwrap());
+            assert_eq!(surface.waits, waits, "{liquid:?} {on_ground} {left}");
         }
     }
 
