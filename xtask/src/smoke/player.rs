@@ -90,6 +90,8 @@ const TARGETS: [&str; 13] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
+/// How long the player walks on into a slipgate its route ended before: a second.
+const STEP_INTO_FRAMES: u32 = 72;
 /// How far from a doorway the places are that the player visits again to look through it.
 const DOORWAY_REACH: f64 = 128.0;
 /// The classnames, by prefix, of buttons: pressing one sends the player back to the doors.
@@ -817,14 +819,40 @@ impl<'s> Player<'s> {
                 Target::Place(key) => {
                     self.memory.places.insert(key, true);
                 }
-                Target::Gate(_) => {
+                Target::Gate(key) => {
                     self.fail(target);
+                    // The graph has no place inside a teleporter, as it sends the player on: the
+                    // route ends before it, and the player walks on in.
+                    return self.step_into(key.point());
                 }
             }
         } else {
             self.fail(target);
         }
         Ok(false)
+    }
+
+    /// Turns to `point` from where the player stands and walks toward it for
+    /// [`STEP_INTO_FRAMES`], into a slipgate there; true when the level ended.
+    fn step_into(&mut self, point: Point) -> Result<bool, CallError> {
+        let Some(origin) = Point::of(self.last.get("origin")) else {
+            return Ok(false);
+        };
+        let [x, y, _] = point.0;
+        let [from_x, from_y, _] = origin.0;
+        let yaw = (y - from_y).atan2(x - from_x).to_degrees();
+        let answer = self.call(
+            "game.act",
+            json!({
+                "buttons": ["forward"],
+                "turn": { "to": [0.0, yaw] },
+                "frames": STEP_INTO_FRAMES,
+            }),
+        )?;
+        self.count_frames(&answer);
+        let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
+        self.count_frames(&released);
+        Ok(ended(&answer) || ended(&released))
     }
 
     fn fail(&mut self, target: Target) {
@@ -958,10 +986,15 @@ mod tests {
     struct Gate {
         floor: f64,
         tried: Vec<Value>,
+        acted: Vec<Value>,
     }
 
     impl Surface for Gate {
         fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            if command == "game.act" {
+                self.acted.push(params);
+                return Ok(json!({ "end": "done", "frames": 1, "state": {} }));
+            }
             assert_eq!(command, "game.goto");
             let point = params["point"].clone();
             let end = if point[2].as_f64().unwrap() <= self.floor {
@@ -970,7 +1003,7 @@ mod tests {
                 "no_route"
             };
             self.tried.push(point);
-            Ok(json!({ "end": end, "frames": 0, "state": {} }))
+            Ok(json!({ "end": end, "frames": 0, "state": { "origin": [544.0, 1333.0, -7.0] } }))
         }
     }
 
@@ -1069,6 +1102,7 @@ mod tests {
         let mut upright = Gate {
             floor: 24.0,
             tried: Vec::new(),
+            acted: Vec::new(),
         };
         Player::new(&mut upright, Mode::Gating, 1)
             .walk(Target::Gate(gate))
@@ -1080,11 +1114,30 @@ mod tests {
         let mut flat = Gate {
             floor: 72.0,
             tried: Vec::new(),
+            acted: Vec::new(),
         };
         Player::new(&mut flat, Mode::Gating, 1)
             .walk(Target::Gate(gate))
             .unwrap();
         assert_eq!(flat.tried, [json!([544.0, 1384.0, 72.0])]);
+    }
+
+    // No spec statement: L-254, a walk to a slipgate ends before it, as the graph has no place in
+    // a teleporter, so the player turns to the gate and walks on into it (start's skill gates)
+    #[test]
+    fn a_walk_to_a_slipgate_walks_on_into_it() {
+        let mut gate = Gate {
+            floor: 72.0,
+            tried: Vec::new(),
+            acted: Vec::new(),
+        };
+        Player::new(&mut gate, Mode::Gating, 1)
+            .walk(Target::Gate(Point([544.0, 1384.0, 72.0]).key()))
+            .unwrap();
+        assert_eq!(
+            gate.acted.first(),
+            Some(&json!({ "buttons": ["forward"], "turn": { "to": [0.0, 90.0] }, "frames": 72 }))
+        );
     }
 
     fn taken(names: &[&str]) -> BTreeSet<String> {
