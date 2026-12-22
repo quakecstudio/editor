@@ -2921,3 +2921,33 @@ fn a_bridge_that_sinks_back_bears_a_player_while_it_is_up() {
     assert_eq!(exit(true), ExitReach::Reached, "fired");
     assert_eq!(exit(false), ExitReach::NotReached, "never fired");
 }
+
+// spec BOT-2.34: a running jump across a gap 148 wide comes down under a lintel 91 high whose face
+// is 24 short of the far side, which its peak would meet, as the player jumps before the edge;
+// under a lintel lower than the player stands, no jump passes
+#[test]
+fn a_leap_comes_down_under_a_lintel_past_a_gap() {
+    let exit = |lintel: f64| {
+        Room {
+            world: vec![cuboid([120.0, -WIDE, lintel], [124.0, WIDE, HIGH])],
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+                cuboid([148.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(
+        exit(91.0),
+        ExitReach::Reached,
+        "a lintel as high as e4m2's window"
+    );
+    assert_eq!(
+        exit(48.0),
+        ExitReach::NotReached,
+        "a lintel lower than the player"
+    );
+}

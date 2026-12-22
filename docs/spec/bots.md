@@ -457,6 +457,15 @@ opens them.
   walks onto its top there stands on it. The check does not time the wait, as it does not for a
   door a player passes where either place leaves room (BOT-2.10). e3m3's silver key is past a
   bridge that rises out of a pit for 10 seconds when a button fires it.
+- **BOT-2.34** A running jump across a gap is taken at its peak, as high as it may be anywhere.
+  Past half of a level leap's length, `LEAP` less the box's width, the jump comes down on an arc,
+  `4 * h * s * (1 - s)` above where it began. Here `h` is how high a jump gets onto a ledge, and
+  `s` is how far it has flown over that length. Where something there meets the peak and not the
+  arc, as a lintel, the flight follows the arc from there on. A running player may jump up to half
+  that length before the edge, across level ground out of liquids. In `qs-sim`, a gap 148 wide
+  with a lintel 91 up, 24 short of the far side, is crossed by a jump 48 or 64 before the edge,
+  and not by one at the edge. e4m2's way on is such a jump through a window from the platform its
+  teleporter leads to.
 
 ## BOT-3 What a bot sees
 

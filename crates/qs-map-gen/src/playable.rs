@@ -199,7 +199,27 @@ impl Jumps {
             (self.width - HALF - HALF) * aloft + HALF + HALF
         })
     }
+
+    /// How far a level running jump flies, middle to middle (BOT-2.34).
+    fn flight(self) -> f32 {
+        self.width - HALF - HALF
+    }
+
+    /// How high above where it began a running jump is `across` on from there (BOT-2.34): on the
+    /// parabola through its start, its peak half a flight on and its end a flight on.
+    fn arc(self, across: f32) -> f32 {
+        let flown = across / self.flight();
+        PARABOLA_PEAK * self.height * flown * (1.0 - flown)
+    }
+
+    /// Whether a running jump `across` on from where it began is past its peak (BOT-2.34).
+    fn coming_down(self, across: f32) -> bool {
+        across + across > self.flight()
+    }
 }
+
+/// `s * (1 - s)` is a quarter at its peak, half way: four times it rises to 1 there.
+const PARABOLA_PEAK: f32 = 4.0;
 
 /// The most places and states a check visits before it stops, which a map larger than any
 /// id or LibreQuake map would pass.
@@ -2765,11 +2785,21 @@ impl<'a> Ground<'a> {
         Some(self.fall(held, Vec3::new(x, y, z)))
     }
 
+    /// Where a walker comes to from `from` a pace `step` on, when the ground there is about as
+    /// high and not too steep to stand on (BOT-2.16); `None` at an edge, a ledge or a wall.
+    fn level_pace(&self, held: Held, from: Vec3, [dx, dy]: [f32; 2]) -> Option<Vec3> {
+        let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
+        let level = (walked.x() - (from.x() + dx)).abs() <= FINE
+            && (walked.y() - (from.y() + dy)).abs() <= FINE
+            && walked.z() >= from.z() - CLIMB;
+        (level && self.slopes_toward(walked).is_empty()).then_some(walked)
+    }
+
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
     /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are
     /// at most [`LEAP`] less the box's width apart, or farther onto ground below (BOT-2.30); none
-    /// for the
-    /// generator's moves, which take no jump. It lands only past what a walker along `step` does
+    /// for the generator's moves, which take no jump. It flies an arc, from the edge or from up to
+    /// half a level leap before it (BOT-2.34). It lands only past what a walker along `step` does
     /// not pass, a gap, a ledge or a wall, up to the first ground past it about as high as it began
     /// or higher, and in a liquid or on ground below before that: over level ground a player runs,
     /// and a jump there would carry it on past the place it is for.
@@ -2790,53 +2820,79 @@ impl<'a> Ground<'a> {
         let widest = jump.onto(lowest - at.z()).unwrap_or(jump.width);
         // Paces of `step` while their length is within the gap a leap clears.
         let pace = dx.hypot(dy);
-        let mut over = [at.x(), at.y(), top];
-        let mut across = pace;
-        // Where a walker along `step` has come to, while the ground under the leap is level.
-        let mut walker = Some(at);
-        while across <= widest - HALF - HALF {
-            // A walker that comes to a gap farther than a level leap clears leaps from nearer.
-            if walker.is_some() && across > jump.width - HALF - HALF {
-                break;
-            }
-            over = [over[0] + dx, over[1] + dy, top];
-            if self.blocked(held, Vec3::from(over)) {
-                break;
-            }
-            walker = walker.and_then(|from| {
-                let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
-                let level = (walked.x() - (from.x() + dx)).abs() <= FINE
-                    && (walked.y() - (from.y() + dy)).abs() <= FINE
-                    && walked.z() >= from.z() - CLIMB;
-                // There is no walking on from a floor too steep to stand on (BOT-2.16).
-                (level && self.slopes_toward(walked).is_empty()).then_some(walked)
-            });
-            if walker.is_none() && self.floor_above(held, Vec3::from(over), lowest) {
-                let mut landing = self.fall(held, Vec3::from(over));
-                if landing.way == Way::Gone {
-                    landing.way = Way::Leapt;
-                }
-                let across_the_gap = landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
-                // The edge of the ground across the gap, which the box only just overhangs,
-                // does not bear the player (BOT-2.4): the leap carries it on past.
-                let on_edge = across_the_gap
-                    && !self.on_plat_down(held, landing.at)
-                    && !self.slips_toward(held, landing.at).is_empty();
-                let reached = jump
-                    .onto(landing.at.z() - at.z())
-                    .is_some_and(|widest| across <= widest - HALF - HALF);
-                // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
-                if !self.hurts(landing.at) && !on_edge && reached {
-                    landed.push(landing);
-                }
-                // The first ground across the gap, about as high as the leap began or higher,
-                // ends the leap: on from there the player runs. Ground below, as a pit's
-                // bottom, is fallen to, and the leap goes on over it.
-                if across_the_gap && !on_edge {
+        let flight = jump.flight();
+        // A running player may jump before the edge, from up to half a flight back across level
+        // ground out of liquids, so its arc comes down under a lintel past the edge (BOT-2.34).
+        let mut launches = vec![0.0];
+        let mut behind = at;
+        while let Some(last) = launches.last().copied()
+            && last + pace <= flight / 2.0
+            && let Some(back) = self.level_pace(held, behind, [-dx, -dy])
+            && !self.swimming(back)
+        {
+            launches.push(last + pace);
+            behind = back;
+        }
+        for back in launches {
+            let mut over = [at.x(), at.y(), top];
+            let mut across = back + pace;
+            // Where a walker along `step` has come to, while the ground under the leap is level.
+            let mut walker = Some(at);
+            // Whether the flight has come down under something its peak would meet: from there
+            // on it follows the arc.
+            let mut under = false;
+            while across <= widest - HALF - HALF {
+                // A walker that comes to a gap farther than a level leap clears leaps from nearer.
+                if walker.is_some() && across > jump.width - HALF - HALF {
                     break;
                 }
+                // The flight is taken at the jump's peak, as high as it may be anywhere. Past
+                // half of it, where the full run's arc comes down, something there may meet the
+                // peak and not the arc: the flight then follows the arc.
+                let arc = at.z() + jump.arc(across);
+                let [x, y, _] = over;
+                over = [x + dx, y + dy, if under { arc } else { top }];
+                if self.blocked(held, Vec3::from(over)) {
+                    over[2] = arc;
+                    if under
+                        || !jump.coming_down(across)
+                        || arc >= top
+                        || self.blocked(held, Vec3::from(over))
+                    {
+                        break;
+                    }
+                    under = true;
+                }
+                walker = walker.and_then(|from| self.level_pace(held, from, [dx, dy]));
+                if walker.is_none() && self.floor_above(held, Vec3::from(over), lowest) {
+                    let mut landing = self.fall(held, Vec3::from(over));
+                    if landing.way == Way::Gone {
+                        landing.way = Way::Leapt;
+                    }
+                    let across_the_gap =
+                        landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
+                    // The edge of the ground across the gap, which the box only just overhangs,
+                    // does not bear the player (BOT-2.4): the leap carries it on past.
+                    let on_edge = across_the_gap
+                        && !self.on_plat_down(held, landing.at)
+                        && !self.slips_toward(held, landing.at).is_empty();
+                    let reached = jump
+                        .onto(landing.at.z() - at.z())
+                        .is_some_and(|widest| across <= widest - HALF - HALF);
+                    // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
+                    let known = landed.iter().any(|known: &Landing| known.at == landing.at);
+                    if !self.hurts(landing.at) && !on_edge && reached && !known {
+                        landed.push(landing);
+                    }
+                    // The first ground across the gap, about as high as the leap began or higher,
+                    // ends the leap: on from there the player runs. Ground below, as a pit's
+                    // bottom, is fallen to, and the leap goes on over it.
+                    if across_the_gap && !on_edge {
+                        break;
+                    }
+                }
+                across += pace;
             }
-            across += pace;
         }
         landed
     }
