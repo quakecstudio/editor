@@ -68,10 +68,8 @@ const CALL_WAIT: Duration = Duration::from_secs(600);
 
 /// The classnames, by prefix, of what the player walks to. Hexen II's spawn functions rename
 /// their entities: `func_button` sets `classname` to "button" (`buttons.hc`), as `func_door`
-/// does to "door". A plat is not walked to: a walk ends where the player first touches it, half
-/// on it, and the plat then carries the player up with its box over the edge, into whatever
-/// stands round the shaft (BOT-2.24). The routes to places seen above ride it from its middle.
-const TARGETS: [&str; 13] = [
+/// does to "door" and `func_plat` to "plat".
+const TARGETS: [&str; 15] = [
     "item_",
     "weapon_",
     "wp_",
@@ -82,6 +80,8 @@ const TARGETS: [&str; 13] = [
     "button",
     "door",
     "func_door",
+    "plat",
+    "func_plat",
     "train",
     "func_train",
     "trigger_",
@@ -90,7 +90,13 @@ const TARGETS: [&str; 13] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
-/// How long the player walks on into a slipgate its route ended before: a second.
+/// The classnames, by prefix, of plats. A walk to one ends where the player first touches it,
+/// at its edge, where the plat would carry the player's box up over its edge into whatever
+/// stands round its shaft (BOT-2.24); the player walks on to its middle.
+const PLATS: [&str; 2] = ["plat", "func_plat"];
+/// How near across the player comes to a plat's middle before it stops there.
+const PLAT_MIDDLE: f64 = 32.0;
+/// How long the player walks on into a slipgate its route ended before, or onto a plat: a second.
 const STEP_INTO_FRAMES: u32 = 72;
 /// How far from a doorway the places are that the player visits again to look through it.
 const DOORWAY_REACH: f64 = 128.0;
@@ -810,6 +816,15 @@ impl<'s> Player<'s> {
                     if button {
                         self.retry_doors();
                     }
+                    let plat = self.memory.seen.get(&edict).and_then(|entity| {
+                        classname(entity)
+                            .is_some_and(|name| starts_any(name, &PLATS))
+                            .then(|| Point::of(entity.get("middle")))
+                            .flatten()
+                    });
+                    if let Some(middle) = plat {
+                        return self.step_into(middle, Some(PLAT_MIDDLE));
+                    }
                     if self.memory.doors.contains_key(&edict) {
                         self.tally.doors.insert(edict);
                         // Stand at the door while it opens, then look through it.
@@ -823,7 +838,7 @@ impl<'s> Player<'s> {
                     self.fail(target);
                     // The graph has no place inside a teleporter, as it sends the player on: the
                     // route ends before it, and the player walks on in.
-                    return self.step_into(key.point());
+                    return self.step_into(key.point(), None);
                 }
             }
         } else {
@@ -833,22 +848,29 @@ impl<'s> Player<'s> {
     }
 
     /// Turns to `point` from where the player stands and walks toward it for
-    /// [`STEP_INTO_FRAMES`], into a slipgate there; true when the level ended.
-    fn step_into(&mut self, point: Point) -> Result<bool, CallError> {
+    /// [`STEP_INTO_FRAMES`]: into a slipgate there, or with `near`, until it is that near to
+    /// `point` across, at its own height, as in a plat's middle; true when the level ended.
+    fn step_into(&mut self, point: Point, near: Option<f64>) -> Result<bool, CallError> {
         let Some(origin) = Point::of(self.last.get("origin")) else {
             return Ok(false);
         };
         let [x, y, _] = point.0;
-        let [from_x, from_y, _] = origin.0;
+        let [from_x, from_y, from_z] = origin.0;
         let yaw = (y - from_y).atan2(x - from_x).to_degrees();
-        let answer = self.call(
-            "game.act",
-            json!({
-                "buttons": ["forward"],
-                "turn": { "to": [0.0, yaw] },
-                "frames": STEP_INTO_FRAMES,
-            }),
-        )?;
+        let mut params = json!({
+            "buttons": ["forward"],
+            "turn": { "to": [0.0, yaw] },
+            "frames": STEP_INTO_FRAMES,
+        });
+        if let Some(distance) = near
+            && let Some(object) = params.as_object_mut()
+        {
+            object.insert(
+                "until".to_owned(),
+                json!([{ "on": "near", "point": [x, y, from_z], "distance": distance }]),
+            );
+        }
+        let answer = self.call("game.act", params)?;
         self.count_frames(&answer);
         let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
         self.count_frames(&released);
@@ -997,10 +1019,9 @@ mod tests {
             }
             assert_eq!(command, "game.goto");
             let point = params["point"].clone();
-            let end = if point[2].as_f64().unwrap() <= self.floor {
-                "arrived"
-            } else {
-                "no_route"
+            let end = match point[2].as_f64() {
+                Some(z) if z > self.floor => "no_route",
+                _ => "arrived",
             };
             self.tried.push(point);
             Ok(json!({ "end": end, "frames": 0, "state": { "origin": [544.0, 1333.0, -7.0] } }))
@@ -1138,6 +1159,38 @@ mod tests {
             gate.acted.first(),
             Some(&json!({ "buttons": ["forward"], "turn": { "to": [0.0, 90.0] }, "frames": 72 }))
         );
+    }
+
+    // No spec statement: L-254, a walk to a plat ends at its edge, as the graph boards it there;
+    // the player then walks on to its middle, at its own height, so it stands clear of the
+    // shaft's edge as the plat rises (BOT-2.24); any other edict is not stepped onto
+    #[test]
+    fn a_walk_to_a_plat_walks_on_to_its_middle() {
+        for (classname, steps) in [("func_plat", true), ("plat", true), ("func_door", false)] {
+            let mut gate = Gate {
+                floor: 72.0,
+                tried: Vec::new(),
+                acted: Vec::new(),
+            };
+            let mut player = Player::new(&mut gate, Mode::Gating, 1);
+            player.memory.seen.insert(
+                7,
+                json!({ "edict": 7, "classname": classname, "middle": [544.0, 1433.0, 40.0] }),
+            );
+            player.walk(Target::Edict(7)).unwrap();
+            let expected = json!({
+                "buttons": ["forward"],
+                "turn": { "to": [0.0, 90.0] },
+                "frames": 72,
+                "until": [{ "on": "near", "point": [544.0, 1433.0, -7.0], "distance": 32.0 }],
+            });
+            assert_eq!(
+                gate.acted.first() == Some(&expected),
+                steps,
+                "{classname}: {:?}",
+                gate.acted
+            );
+        }
     }
 
     fn taken(names: &[&str]) -> BTreeSet<String> {
