@@ -2859,13 +2859,13 @@ fn a_player_at_a_ledges_edge_does_not_slip_over_a_raised_bridge() {
     }
 }
 
-/// Whether a door that rises once out of a pit 200 deep, when a `trigger_once` over `[from, to]`
-/// along x fires it, takes a player up from the pit to the exit.
-fn raised_once(from: f64, to: f64) -> bool {
+/// Whether a door that rises out of a pit 200 deep and stays up for `wait`, when a `trigger_once`
+/// over `[from, to]` along x fires it, takes a player up from the pit to the exit.
+fn raised_by(wait: &str, from: f64, to: f64) -> bool {
     let pairs = [
         ("targetname", "lift"),
         ("angle", "-1"),
-        ("wait", "-1"),
+        ("wait", wait),
         ("lip", "-184"),
     ];
     let lift = entity(
@@ -2894,12 +2894,17 @@ fn raised_once(from: f64, to: f64) -> bool {
         == ExitReach::Reached
 }
 
-// spec BOT-2.48: a door that rises once and stays up carries a player who fires it from on it, and
-// none who fired it from beside it, for it is up by the time the player comes to it
+// spec BOT-2.48: a door that firing raises, whether it then stays up or comes back down, carries a
+// player who fires it from on it, and none who fired it from beside it
 #[test]
-fn a_door_that_rises_once_carries_who_fires_it_from_on_it() {
-    assert!(raised_once(40.0, 88.0), "fired from on it");
-    assert!(!raised_once(-200.0, -150.0), "fired from beside it");
+fn a_door_that_firing_raises_carries_who_fires_it_from_on_it() {
+    for wait in ["-1", "3"] {
+        assert!(raised_by(wait, 40.0, 88.0), "wait {wait}, from on it");
+        assert!(
+            !raised_by(wait, -200.0, -150.0),
+            "wait {wait}, from beside it"
+        );
+    }
 }
 
 // spec BOT-2.31: a push that is always on lets a player by one way only, a fan's wind in a corridor

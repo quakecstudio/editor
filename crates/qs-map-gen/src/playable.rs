@@ -768,10 +768,10 @@ struct Lift {
 /// When a lift that has been fired rises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rises {
-    /// Again and again: a plat, or a door that comes back by itself or at a touch.
+    /// After it has gone down: a plat, or a door that firing lowers and that comes back.
     Again,
-    /// Once, as it is fired: a door that then stays up. It carries only a player who fires it
-    /// from on it (BOT-2.48).
+    /// As it is fired, a door that firing raises. It carries only a player who fires it from on
+    /// it, by a touch or otherwise (BOT-2.48).
     AsFired,
 }
 
@@ -1904,7 +1904,8 @@ impl<'a> Ground<'a> {
             };
             if let Some([0.0, 0.0, up]) = offset.map(Vec3::get)
                 && up != 0.0
-                && ((up > 0.0) != (flags & DOOR_START_OPEN != 0) || rises_again)
+                && let raised = (up > 0.0) != (flags & DOOR_START_OPEN != 0)
+                && (raised || rises_again)
             {
                 let drawn = volume.bounds.maxs().z();
                 ground.lifts.push(Lift {
@@ -1917,11 +1918,7 @@ impl<'a> Ground<'a> {
                     down: up.min(0.0),
                     depth: volume.bounds.maxs().z() - volume.bounds.mins().z(),
                     trigger: None,
-                    rises: if rises_again {
-                        Rises::Again
-                    } else {
-                        Rises::AsFired
-                    },
+                    rises: if raised { Rises::AsFired } else { Rises::Again },
                 });
             }
             // A door that slides sideways and comes back by itself bears a player standing on it

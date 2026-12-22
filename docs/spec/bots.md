@@ -591,9 +591,10 @@ opens them.
   to from it, and a player at that ledge's edge does not slip off it, for the door is under the
   player.
 
-  A door that firing raises, and that then stays up, rises once. It carries up only a player who
-  fires it from on it. For any other player it is up already. e2m6's bridge over the slime is of
-  such doors: triggers raise its parts out of the slime, and the player walks over them.
+  A door that firing raises carries up only a player who fires it from on it, by a touch or in
+  another way. By the time any other player comes to it, it is up, or on its way back down. e2m6's
+  bridge over the slime is of such doors: triggers raise its parts out of the slime, and the player
+  walks over them.
 
 ## BOT-3 What a bot sees
 
