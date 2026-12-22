@@ -783,23 +783,32 @@ fn read_through(messages: &[Message]) -> Vec<(String, Value)> {
 // until the edict is spawned or removed; the other events keep their order
 #[test]
 fn an_edicts_unread_changes_merge_into_one() {
-    let changed = |edict: u32, fields: Value, time: u32| {
+    // As the host sends them: `event.edict.changed.json`'s array of a name and a value each.
+    let listed = |fields: &[(&str, u32)]| -> Value {
+        fields
+            .iter()
+            .map(|(name, value)| {
+                json!({ "name": name, "value": { "type": "float", "value": value } })
+            })
+            .collect()
+    };
+    let changed = |edict: u32, fields: &[(&str, u32)], time: u32| {
         event(
             "edict/changed",
-            json!({ "edict": edict, "fields": fields, "time": time }),
+            json!({ "edict": edict, "fields": listed(fields), "time": time }),
         )
     };
     let events = read_through(&[
-        changed(1, json!({ "health": 100, "frags": 0 }), 0),
-        changed(2, json!({ "health": 50 }), 0),
-        changed(1, json!({ "health": 90, "armorvalue": 5 }), 1),
+        changed(1, &[("health", 100), ("frags", 0)], 0),
+        changed(2, &[("health", 50)], 0),
+        changed(1, &[("health", 90), ("armorvalue", 5)], 1),
         event("edict/removed", json!({ "edict": 1, "time": 1 })),
-        changed(1, json!({ "health": 30 }), 2),
+        changed(1, &[("health", 30)], 2),
         event(
             "console/line",
             json!({ "text": "x", "level": "print", "time": 2 }),
         ),
-        changed(1, json!({ "frags": 1 }), 3),
+        changed(1, &[("frags", 1)], 3),
     ]);
     let fields = |n: usize| {
         (
@@ -814,13 +823,13 @@ fn an_edicts_unread_changes_merge_into_one() {
         (
             "edict/changed",
             json!(1),
-            json!({ "health": 90, "frags": 0, "armorvalue": 5 })
+            listed(&[("health", 90), ("frags", 0), ("armorvalue", 5)])
         )
     );
     assert_eq!(events[0].1["time"], 1);
     assert_eq!(
         fields(1),
-        ("edict/changed", json!(2), json!({ "health": 50 }))
+        ("edict/changed", json!(2), listed(&[("health", 50)]))
     );
     assert_eq!(events[2].0, "edict/removed");
     assert_eq!(
@@ -828,7 +837,7 @@ fn an_edicts_unread_changes_merge_into_one() {
         (
             "edict/changed",
             json!(1),
-            json!({ "health": 30, "frags": 1 })
+            listed(&[("health", 30), ("frags", 1)])
         )
     );
     assert_eq!(events[3].1["time"], 3);
@@ -843,7 +852,7 @@ fn an_unread_client_holds_a_bounded_number_of_events() {
     for n in 0..3000_u32 {
         messages.push(event(
             "edict/changed",
-            json!({ "edict": n % 3, "fields": { "frame": n }, "time": n }),
+            json!({ "edict": n % 3, "fields": [{ "name": "frame", "value": n }], "time": n }),
         ));
         messages.push(event(
             "console/line",
@@ -865,7 +874,7 @@ fn an_unread_client_holds_a_bounded_number_of_events() {
     let changes: Vec<&Value> = events
         .iter()
         .filter(|(method, _)| method == "edict/changed")
-        .map(|(_, params)| &params["fields"]["frame"])
+        .map(|(_, params)| &params["fields"][0]["value"])
         .collect();
     assert_eq!(changes, [&json!(2997), &json!(2998), &json!(2999)]);
 }

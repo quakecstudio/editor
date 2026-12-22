@@ -576,7 +576,11 @@ through each game's own client and networking; it never moves the player itself.
   (BOT-11.3). Then the walk goes first to what opens the first mover in its way, and on to its goal
   after:
   - what opens a mover is a button or a trigger whose touch moves it, as the level's QuakeC has it
-    (BOT-11.1, BOT-11.2), measured once a level with the player in the game;
+    (BOT-11.1, BOT-11.2), measured with the player in the game when it is first needed on a level,
+    and anew for another compiled map (BRIDGE-4.15). A button pressed in as it is measured moves
+    nothing. So a walk that would end `no_route` measures them again, `AGPLAY_MEASURE_AGAIN` after
+    the last time at the soonest, and adds what it finds to what was known. When that is more, the
+    graph is made again with it and the route is sought once more;
   - of those the walk goes to the nearest, from where the player stands, that it has a route to;
   - it walks to the button or trigger as to an edict (AGPLAY-4.10), so it presses a button and
     comes into a trigger;
@@ -698,6 +702,7 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_PRESS_LEAST` | 0.1 | this design: the seconds a move made takes to reach the server and run, so a player already against a button presses it |
 | `AGPLAY_PRESS_MOST` | 1 | this design: the seconds in which a running player crosses `AGPLAY_PLACE_REACH` several times over, so one that is not stopped by then is held off by something else |
 | `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
+| `AGPLAY_MEASURE_AGAIN` | 5 | this design: seconds of the server's time, longer than the 1 a button with no `wait` stays in ("`if (!self.wait) self.wait = 1;`", `buttons.qc`), so walks asked for one after another measure once |
 | `AGPLAY_STOPPED` | 100 | `sv_stopspeed` (`sv_phys.c`: `{"sv_stopspeed","100"}`), below which `SV_UserFriction` takes a fixed 400 a second off, which stops a player within 13 units |
 | `AGPLAY_STOP_MOST` | 0.25 | this design: twice as long as a player at 320 takes to stop, so one that a push or a slope keeps moving is let go |
 | `AGPLAY_SHOT_REACH` | 2048 | id's `FireBullets` (`weapons.qc`): "`traceline (src, src + direction*2048, FALSE, self);`", as far as a bullet goes |

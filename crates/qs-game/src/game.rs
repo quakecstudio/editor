@@ -443,6 +443,7 @@ impl Game {
         self.stood.clear();
         self.unwalkable.clear();
         self.bot_graph_failed = None;
+        self.agent.map_changed();
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
             || self.bot_graph.is_some()

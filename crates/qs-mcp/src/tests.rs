@@ -1668,3 +1668,45 @@ fn a_waiting_session_reads_what_was_sent() {
     let read = std::iter::from_fn(|| runs.recv_timeout(limit).ok()).any(|id| id == "terminal.poll");
     assert!(read, "nothing read what was sent while the session waited");
 }
+
+// No spec statement: L-254, what the server's own reads take that a command tells only once waits
+// for the client's own call: that a terminal changed, and the edict picked last, told once
+#[test]
+fn what_the_server_read_is_told_when_the_client_asks() {
+    let mut unread = super::Unread::default();
+    unread.keep("terminal.poll", &json!(true));
+    unread.keep("terminal.poll", &json!(false));
+    unread.keep(
+        "preview.poll",
+        &json!({ "state": "paused", "picked": "door" }),
+    );
+    unread.keep("preview.poll", &json!({ "state": "playing" }));
+    let mut told = |id: &str, answer: Value| {
+        let mut answer = answer;
+        unread.tell(id, &mut answer);
+        answer
+    };
+    assert_eq!(
+        told("terminal.read", json!({ "text": "" })),
+        json!({ "text": "" })
+    );
+    assert_eq!(told("terminal.poll", json!(false)), json!(true));
+    assert_eq!(
+        told("terminal.poll", json!(false)),
+        json!(false),
+        "told once"
+    );
+    assert_eq!(
+        told("preview.poll", json!({ "state": "playing" })),
+        json!({ "state": "playing", "picked": "door" })
+    );
+    assert_eq!(
+        told("preview.poll", json!({ "state": "playing" })),
+        json!({ "state": "playing" }),
+        "told once"
+    );
+    unread.keep("preview.poll", &json!({ "picked": "door" }));
+    let mut answer = json!({ "picked": "button" });
+    unread.tell("preview.poll", &mut answer);
+    assert_eq!(answer, json!({ "picked": "button" }), "the later pick");
+}

@@ -189,9 +189,10 @@ fn case(run: &mut Run, speaker: Speaker, project: &Path, server: McpServer) {
     });
 }
 
-/// Whether `path` lies in `project`, so the agent never reads or writes outside it.
+/// Whether `path` lies in `project`, its `..`s followed, so the agent never reads or writes
+/// outside it.
 fn inside(path: &Path, project: &Path) -> bool {
-    path.starts_with(project)
+    qc_project::normalize(path).starts_with(qc_project::normalize(project))
 }
 
 /// Starts the agent, opens a session in `project` with `server`, gives it the task and answers
@@ -379,6 +380,9 @@ mod tests {
         assert!(inside(&project.join("progs.src"), project));
         assert!(!inside(Path::new("/work/other/progs.src"), project));
         assert!(!inside(Path::new("/work/smokemod2/progs.src"), project));
+        assert!(inside(&project.join("qc/../progs.src"), project));
+        assert!(!inside(&project.join("../other/progs.src"), project));
+        assert!(!inside(&project.join("qc/../../../src/main.rs"), project));
     }
 
     // No spec statement: L-254, the stub's turn passes only when every part arrived

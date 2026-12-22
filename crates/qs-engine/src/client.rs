@@ -282,12 +282,18 @@ impl BridgeEvent {
     /// Adds a later `edict/changed`'s fields and time to this one's (BRIDGE-3.9): a field in
     /// both takes the later value.
     fn merge_changes(&mut self, later: &Value) {
-        if let (Some(fields), Some(Value::Object(new))) = (
-            self.params.get_mut("fields").and_then(Value::as_object_mut),
-            later.get("fields"),
+        if let (Some(fields), Some(new)) = (
+            self.params.get_mut("fields").and_then(Value::as_array_mut),
+            later.get("fields").and_then(Value::as_array),
         ) {
-            for (name, value) in new {
-                fields.insert(name.clone(), value.clone());
+            for field in new {
+                let kept = fields
+                    .iter_mut()
+                    .find(|kept| kept.get("name") == field.get("name"));
+                match kept {
+                    Some(kept) => *kept = field.clone(),
+                    None => fields.push(field.clone()),
+                }
             }
         }
         if let (Some(params), Some(time)) = (self.params.as_object_mut(), later.get("time")) {

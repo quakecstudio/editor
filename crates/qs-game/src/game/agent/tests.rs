@@ -21,7 +21,7 @@ use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::goto::{Goal, WalkEnd, Walking};
-use super::{Advance, AdvanceEnd, LetGo};
+use super::{Advance, AdvanceEnd, LetGo, Openings};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
 
@@ -894,4 +894,14 @@ fn a_level_loaded_forgets_the_plat_called() {
     let mut next = Walk::after(before, route, 1.0);
     let stands = strides(&mut next, &[1.0, 1.1, 1.2]);
     assert_eq!(stands, Some(Stride::Wait), "it calls the plat anew");
+}
+
+// spec AGPLAY-4.30: another compiled map numbers its brush models and edicts anew, so what opened
+// the ways of the map before is forgotten with it
+#[test]
+fn another_compiled_map_forgets_what_opened_the_last() {
+    let (mut game, _) = game_with("");
+    game.agent.openings = Some(Openings::default());
+    game.set_map_bsp(Vec::new());
+    assert!(game.agent.openings.is_none());
 }

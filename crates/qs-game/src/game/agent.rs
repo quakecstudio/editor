@@ -118,8 +118,44 @@ pub(crate) struct AgentPlay {
     walked: Walk,
     /// What touching each button and trigger of the level moves, measured from the level's
     /// QuakeC once a walk first needs it (AGPLAY-4.30).
-    openings: Option<Vec<qs_bots::Opening>>,
+    openings: Option<Openings>,
     told: Told,
+}
+
+/// What touching each button and trigger of the level moves (AGPLAY-4.30).
+#[derive(Clone, Debug, Default)]
+struct Openings {
+    known: Vec<qs_bots::Opening>,
+    /// The server's time when they were measured last, in seconds.
+    measured: f64,
+}
+
+impl Openings {
+    /// How long after a measurement what opens nothing then is measured again, in seconds
+    /// (`AGPLAY_MEASURE_AGAIN`): a button may have been pressed in as it was measured.
+    const AGAIN: f64 = 5.0;
+
+    /// Takes in what `found` moves, with what was known before: whether any of it is new.
+    fn learn(&mut self, found: Vec<qs_bots::Opening>) -> bool {
+        let mut is_new = false;
+        for opening in found {
+            match self.known.iter_mut().find(|known| known.by == opening.by) {
+                Some(known) => {
+                    for model in opening.moves {
+                        if !known.moves.contains(&model) {
+                            known.moves.push(model);
+                            is_new = true;
+                        }
+                    }
+                }
+                None => {
+                    self.known.push(opening);
+                    is_new = true;
+                }
+            }
+        }
+        is_new
+    }
 }
 
 /// How much of what the player's client had read when a digest last gave it: the next gives
@@ -166,9 +202,40 @@ impl AgentPlay {
         progs: &qc_progs::Progs<'_>,
     ) -> &[qs_bots::Opening] {
         if self.openings.is_none() && world.is_spawned(qs_sim::ClientId::FIRST) {
-            self.openings = Some(qs_bots::measured_openings(world, progs));
+            self.openings = Some(Openings {
+                known: qs_bots::measured_openings(world, progs),
+                measured: world.time(),
+            });
         }
-        self.openings.as_deref().unwrap_or_default()
+        self.openings
+            .as_ref()
+            .map_or(&[], |openings| openings.known.as_slice())
+    }
+
+    /// Measures the level's openings again, for a walk that found no way (AGPLAY-4.30), and keeps
+    /// what each was known to move before: whether it learned of any more. It measures once in
+    /// [`Openings::AGAIN`] of the server's time.
+    pub(crate) fn measure_again(
+        &mut self,
+        world: &qs_sim::World,
+        progs: &qc_progs::Progs<'_>,
+    ) -> bool {
+        let now = world.time();
+        let Some(openings) = self
+            .openings
+            .as_mut()
+            .filter(|openings| now - openings.measured >= Openings::AGAIN)
+        else {
+            return false;
+        };
+        openings.measured = now;
+        openings.learn(qs_bots::measured_openings(world, progs))
+    }
+
+    /// The level runs another compiled map, whose brush models and edicts are numbered anew: what
+    /// opens its ways is measured again when it is next asked for.
+    pub(crate) fn map_changed(&mut self) {
+        self.openings = None;
     }
 
     /// Whether the level's openings are still to be measured, the player in the game now

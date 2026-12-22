@@ -301,9 +301,10 @@ pub(super) struct Walking {
     stopping: Option<f64>,
     /// The run at the edict gone to, once the walk has come to it (AGPLAY-4.10).
     press: Option<Press>,
-    /// The goal the walk goes on to once it has set off what it goes to, which opens the way
-    /// there, and since when it has waited for that way to open (AGPLAY-4.30).
-    then: Option<Goal>,
+    /// The goals the walk goes on to in turn, the last first, each once it has set off what it
+    /// goes to, which opens the way there, and since when it has waited for that way to open
+    /// (AGPLAY-4.30).
+    then: Vec<Goal>,
     waited: Option<f64>,
 }
 
@@ -348,15 +349,33 @@ impl Walking {
             held: None,
             stopping: None,
             press: None,
-            then: None,
+            then: Vec::new(),
             waited: None,
         }
     }
 
     /// The walk going on to `then` once it has come to its goal (AGPLAY-4.30).
-    const fn then(mut self, then: Option<Goal>) -> Self {
-        self.then = then;
+    fn then(mut self, then: Option<Goal>) -> Self {
+        self.then.extend(then);
         self
+    }
+
+    /// The walk planned again to go to `to`, and then on to `then` before the goals it was to go
+    /// on to already.
+    fn goes_by(&mut self, to: Goal, then: Option<Goal>) {
+        self.to = to;
+        self.then.extend(then);
+        self.press = None;
+    }
+
+    /// The walk going on to its next goal, a way there being open; `None` when it has none.
+    fn goes_on(&mut self) -> Option<Goal> {
+        let next = self.then.pop()?;
+        self.to = next;
+        self.waited = None;
+        self.press = None;
+        self.stopping = None;
+        Some(next)
     }
 
     /// The walk doing as `foes` says about the foes it meets (AGPLAY-4.24).
@@ -724,12 +743,26 @@ impl Game {
             .unwrap_or_default()
             .into_iter()
             .find(|body| body.number == CLIENT_EDICT);
-        let route = self
-            .with_progs(|game, progs| {
+        let route_to = |game: &mut Self| {
+            game.with_progs(|game, progs| {
                 game.route_to(progs, routing.to, routing.wading, ByOpener::Allowed)
             })
             .ok()
-            .flatten();
+            .flatten()
+        };
+        let mut route = route_to(self);
+        // AGPLAY-4.30: a button pressed in as the level's openings were measured was told to move
+        // nothing, so neither the graph nor the walk had it.
+        if route.is_none()
+            && self
+                .with_progs(|game, progs| game.agent.measure_again(&game.world, progs))
+                .is_ok_and(|learned| learned)
+        {
+            self.make_bot_graph_now();
+            if self.take_bot_graph() != GraphMaking::Failed {
+                route = route_to(self);
+            }
+        }
         let Some(Leg { route, to, then }) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
@@ -1121,18 +1154,14 @@ impl Game {
             }
             // AGPLAY-4.30: come to what opens its way, the walk goes on to its goal once a route
             // leads there, waiting no longer than `OPEN_WAIT`.
-            if let Some(then) = walking.then {
+            if let Some(&then) = walking.then.last() {
                 let since = *walking.waited.get_or_insert(time);
                 let wading = walking.wading;
                 self.agent.avoided.clear();
                 match self.route_to(progs, then, wading, ByOpener::Not) {
                     Some(Leg { route, .. }) => {
                         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
-                        walking.to = then;
-                        walking.then = None;
-                        walking.waited = None;
-                        walking.press = None;
-                        walking.stopping = None;
+                        walking.goes_on();
                         walking.route.follow(route.points().to_vec(), time);
                         if let Some(graph) = self.bots.graph() {
                             walking.route.start_clear(graph);
@@ -1170,10 +1199,7 @@ impl Game {
                     let (to, wading) = (walking.to, walking.wading);
                     if let Some(leg) = self.route_to(progs, to, wading, ByOpener::Allowed) {
                         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
-                        // A walk already on its way to an opener keeps the goal it goes on to.
-                        walking.then = walking.then.or(leg.then);
-                        walking.to = leg.to;
-                        walking.press = None;
+                        walking.goes_by(leg.to, leg.then);
                         walking.route.follow(leg.route.points().to_vec(), time);
                         if let Some(graph) = self.bots.graph() {
                             walking.route.start_clear(graph);
@@ -1272,6 +1298,25 @@ mod tests {
     use qs_units::{Axis, Bounds, Vec3};
 
     use super::{Goal, Reach, Walking, stuck_at};
+
+    // spec AGPLAY-4.27, AGPLAY-4.30: a walk on its way to a button that opens its way, planned
+    // again by way of another that opens the way to the first, goes to both and then to its goal
+    #[test]
+    fn a_walk_planned_again_goes_by_each_opener_in_turn() {
+        let at = |x: f32| Goal::Point(Vec3::new(x, 0.0, 24.0));
+        let x = |goal: Goal| goal.at().x();
+        let [goal, first, second] = [300.0, 200.0, 100.0].map(at);
+        let mut walking =
+            Walking::new(Vec3::ZERO, &[], first, Walk::new(Vec::new())).then(Some(goal));
+        walking.goes_by(second, Some(first));
+        assert_eq!(x(walking.to), 100.0);
+        assert_eq!(walking.goes_on().map(x), Some(200.0));
+        assert_eq!(x(walking.to), 200.0);
+        // Planned again with a way straight there, it has no other to go to first.
+        walking.goes_by(first, None);
+        assert_eq!(walking.goes_on().map(x), Some(300.0));
+        assert_eq!(walking.goes_on().map(x), None);
+    }
 
     /// A brush model across the x axis from 8 to 24 that stops a player.
     fn button() -> Body {

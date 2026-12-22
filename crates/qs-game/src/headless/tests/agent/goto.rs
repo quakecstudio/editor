@@ -2245,6 +2245,33 @@ fn a_walk_rides_down_on_a_door_a_lever_lowers() {
     }
 }
 
+// spec AGPLAY-4.30: a lever that did nothing as the level's openings were measured, the door it
+// lowers being down already, is measured again by a walk that needs it once the door has come back,
+// in each game
+#[test]
+fn a_lever_in_use_when_first_measured_is_found_later() {
+    let mut map = shaft();
+    for entity in &mut map.entities {
+        if entity.value(b"classname") == Some(b"func_door".as_slice()) {
+            entity.set(b"wait", b"3").unwrap();
+            entity.set(b"again", b"1").unwrap();
+        }
+    }
+    let below = json!({ "point": [300.0, 0.0, -184.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shaft", &map);
+        // Back into the lever, before any walk or digest measures it.
+        host.call("input", &json!({ "buttons": ["back"] }));
+        host.call("advance", &json!({ "frames": 60 }));
+        host.call("input", &json!({ "buttons": [] }));
+        super::view::state(&mut host, None);
+        host.call("advance", &json!({ "frames": 500 }));
+        let (ended, _) = walked(&mut host, &below);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
 // spec AGPLAY-4.31, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
 // to a ledge beside it nearer the button's place but walled off from it, and presses it, in each
 // game (e1m1's three buttons)

@@ -93,7 +93,11 @@ const HISTORY: [&str; 2] = ["edit.undo", "edit.redo"];
 /// The workbench's commands that read what the running game and the terminals have sent: the
 /// app runs them every frame. Until one runs, what was sent is kept, so a session with no frame
 /// runs them itself (L-254: a game left unread grew the server by 9 MB a second).
-const READ_SENT: [&str; 2] = ["preview.poll", "terminal.poll"];
+const READ_SENT: [&str; 2] = [PREVIEW_POLL, TERMINAL_POLL];
+const PREVIEW_POLL: &str = "preview.poll";
+const TERMINAL_POLL: &str = "terminal.poll";
+/// The field of `preview.poll`'s answer that names the edict picked since the last.
+const PICKED: &str = "picked";
 /// How often a session waiting for a call reads what was sent, as often as the app's frame
 /// loop does while a game runs.
 const READ_SENT_EVERY: Duration = Duration::from_millis(50);
@@ -317,6 +321,51 @@ impl std::fmt::Display for ToolError {
 
 impl std::error::Error for ToolError {}
 
+/// What the server's own reads of [`READ_SENT`] took that a command tells only once, until the
+/// client's own call of it asks: that a terminal tab changed, and the edict last picked in the
+/// game's window.
+#[derive(Debug, Default)]
+pub struct Unread {
+    terminals: Changed,
+    picked: Option<Value>,
+}
+
+/// Whether a terminal tab changed since the client last asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Changed {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Unread {
+    /// Keeps what `answer`, `id`'s to the server, tells once.
+    fn keep(&mut self, id: &str, answer: &Value) {
+        if id == TERMINAL_POLL && *answer == Value::Bool(true) {
+            self.terminals = Changed::Yes;
+        }
+        if id == PREVIEW_POLL
+            && let Some(picked) = answer.get(PICKED)
+        {
+            self.picked = Some(picked.clone());
+        }
+    }
+
+    /// Adds what was kept to `answer`, `id`'s to the client, which has then been told it.
+    fn tell(&mut self, id: &str, answer: &mut Value) {
+        if id == TERMINAL_POLL && std::mem::take(&mut self.terminals) == Changed::Yes {
+            *answer = Value::Bool(true);
+        }
+        if id == PREVIEW_POLL
+            && let Some(picked) = self.picked.take()
+            && let Some(status) = answer.as_object_mut()
+        {
+            // One picked since is the later.
+            status.entry(PICKED).or_insert(picked);
+        }
+    }
+}
+
 /// What the server's tools run on.
 pub trait Commands {
     /// Every command: its id, summary, parameter schema and whether it only reads.
@@ -341,11 +390,14 @@ pub trait Commands {
 
     /// Reads what the running game and the terminals have sent since the last read, as the
     /// app's frame does, so it is not kept for ever. A command the session lacks, or one whose
-    /// state is not met, has nothing to read.
-    fn read_sent(&mut self) {
+    /// state is not met, has nothing to read. What it answers is kept in `unread`, for the
+    /// client's own call of the command.
+    fn read_sent(&mut self, unread: &mut Unread) {
         for id in READ_SENT {
             // A failure reads nothing; the next call or tick tries again.
-            let _read = self.run(id, Value::Object(serde_json::Map::new()));
+            if let Ok(answer) = self.run(id, Value::Object(serde_json::Map::new())) {
+                unread.keep(id, &answer);
+            }
         }
     }
 
@@ -402,7 +454,7 @@ impl Commands for Connected {
     }
 
     /// Nothing: the app's own frame reads what its game and terminals sent.
-    fn read_sent(&mut self) {}
+    fn read_sent(&mut self, _: &mut Unread) {}
 
     /// Nothing: the app keeps its open map, and its own backups of it.
     fn keep_unsaved(&mut self) -> Option<PathBuf> {
@@ -483,11 +535,12 @@ impl Server {
             if ready.send(Ok(offered)).is_err() {
                 return;
             }
+            let mut unread = Unread::default();
             loop {
                 let job = match inbox.recv_timeout(READ_SENT_EVERY) {
                     Ok(job) => job,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        session.read_sent();
+                        session.read_sent(&mut unread);
                         continue;
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -499,11 +552,14 @@ impl Server {
                         reply,
                     } => {
                         let result = match shared.call(&mut session, &tool, arguments) {
-                            Ok(output) => tool_result(output),
+                            Ok(mut output) => {
+                                unread.tell(&tool.id, &mut output);
+                                tool_result(output)
+                            }
                             Err(why) => tool_error(&why.to_string()),
                         };
                         // What the call made the game send is read before its answer goes.
-                        session.read_sent();
+                        session.read_sent(&mut unread);
                         // A client that went away no longer waits for the result.
                         let _sent = reply.send(result);
                     }
