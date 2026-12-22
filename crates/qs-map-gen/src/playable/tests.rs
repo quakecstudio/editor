@@ -954,6 +954,52 @@ fn a_plat_top_steps_up_onto_a_landing_over_its_edge() {
 /// The west end of [`lift_beside_landing`]'s plat.
 const LIFT_WEST: f64 = -64.0;
 
+// spec BOT-2.26: a graph made in a running game takes a fired door that stays open, which the game
+// has where firing moves it, as open from every start, so a player standing where the door was
+// drawn has moves; a door the game has shut, part way, or that comes back, keeps its place
+#[test]
+fn a_door_the_game_has_opened_for_good_is_open_from_every_start() {
+    let gate = |wait: &str| {
+        let door = entity(
+            "func_door",
+            &[
+                ("targetname", "gate"),
+                ("angle", "-2"),
+                ("lip", "-16"),
+                ("wait", wait),
+            ],
+            vec![cuboid([0.0, -WIDE, 0.0], [16.0, WIDE, 128.0])],
+        );
+        let map = Room {
+            entities: vec![door],
+            ..Room::default()
+        }
+        .map();
+        qs_map_bsp::Compiler::default()
+            .compile(&map, None)
+            .unwrap()
+            .bsp
+    };
+    let at = Vec3::new(8.0, 0.0, 24.0);
+    let places = |bytes: &[u8], moved: Option<f32>| {
+        let bsp = Bsp::read(bytes, BspLoader::default()).unwrap();
+        let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let door = ground.doors.first().copied().unwrap();
+        let by = match door.open {
+            super::Open::By(by) => by,
+            super::Open::Gone => Vec3::ZERO,
+        };
+        let origin = moved.map_or(by, |part| by * part);
+        ground.opened_now(&[(door.model, origin)]);
+        ground.graph(&[at]).unwrap().len()
+    };
+    let stays = gate("-1");
+    assert!(places(&stays, None) > 1, "open where firing moves it");
+    assert_eq!(places(&stays, Some(0.0)), 1, "shut");
+    assert_eq!(places(&stays, Some(0.5)), 1, "part way down");
+    assert_eq!(places(&gate("3"), None), 1, "it comes back");
+}
+
 /// The room with a landing at height 0 west of x -64 and a plat from there to x 160, 112 wide, whose
 /// top is at `top` and which goes down 128, with the room's floor at -128 round and past it.
 fn lift_beside_landing(top: f64) -> Vec<u8> {

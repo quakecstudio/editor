@@ -571,6 +571,20 @@ impl Door {
         }
     }
 
+    /// What firing the door gave, when the door stays where firing moves it and a running game has
+    /// its entity there, `origin` from where it is drawn (BOT-2.26); `None` otherwise.
+    fn fired_at(&self, origin: Vec3) -> Option<Held> {
+        let (Stays::Open, Open::By(by), Some(opener)) = (self.stays, self.open, self.opener) else {
+            return None;
+        };
+        let fired = match self.starts {
+            Starts::Shut => self.from + by,
+            Starts::Open => self.from,
+        };
+        let [x, y, z] = (origin - fired).get();
+        (x.abs().max(y.abs()).max(z.abs()) <= FINE).then_some(opener)
+    }
+
     /// Where a door that something fires, and that then stays, may stand with `held`, each as how
     /// far it is from where it is drawn (BOT-2.7): where it starts, and once fired where that
     /// moves it; `None` for any other door.
@@ -1303,6 +1317,8 @@ pub struct Ground<'a> {
     /// The most places and states a search takes before it gives up: [`MOST_PLACES`] unless
     /// [`Ground::with_most_places`] lowers it.
     most_places: usize,
+    /// What a running game has opened for good (BOT-2.26): each search starts holding it.
+    open_now: Held,
 }
 
 impl<'a> Ground<'a> {
@@ -1320,6 +1336,20 @@ impl<'a> Ground<'a> {
     /// then. The check itself never does, so what it finds stays what it follows.
     pub fn fire_unjudged(&mut self) {
         self.firings.append(&mut self.unjudged_firings);
+    }
+
+    /// Takes each door that stays open, and that the running game has where firing moves it, to
+    /// be open from every start (BOT-2.26). `origins` gives each brush model's entity in the game
+    /// and its `origin`. Such a door does not shut again, so a graph made from where the player
+    /// stands does not take the player to stand in it.
+    pub fn opened_now(&mut self, origins: &[(usize, Vec3)]) {
+        for &(model, origin) in origins {
+            for door in self.doors.iter().filter(|door| door.model == model) {
+                if let Some(opener) = door.fired_at(origin) {
+                    self.open_now = self.open_now.with(opener);
+                }
+            }
+        }
     }
 
     /// Takes each of `openings`, measured in the running game, to open the doors it moves once a
@@ -1463,6 +1493,7 @@ impl<'a> Ground<'a> {
             unjudged_firings: Vec::new(),
             locks: Vec::new(),
             most_places: MOST_PLACES,
+            open_now: Held::default(),
         };
         let rules = Rules::of(inhibit);
         // The doors, linked, each group a bit, and the names that fire them.
@@ -3147,13 +3178,16 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: Vec3| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let landed = self.fall(Held::default(), self.on_lattice(Held::default(), start));
+        let landed = self.fall(self.open_now, self.on_lattice(self.open_now, start));
         let Landing {
             at: first, crossed, ..
         } = landed;
         let start: Node = (
             cell(first),
-            opened_at(first).with(crossed.touched).unlocked(&self.locks),
+            opened_at(first)
+                .with(self.open_now)
+                .with(crossed.touched)
+                .unlocked(&self.locks),
         );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {

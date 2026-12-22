@@ -403,6 +403,13 @@ opens them.
   edge reaches over the plat's top, as from a floor. A plat stays at its top while a player stands in
   its trigger (`plat_center_touch`), so a player carried up into a room whose only floor beside the
   plat is that step would otherwise have no way off. e2m2's lift up to its health is one.
+- **BOT-2.26** A graph made in a running game takes each door that stays open, and that the game has
+  where firing moves it, as open from every start. The game tells the graph where the entity of each
+  brush model is. Such a door does not shut again: `doors.qc` documents its `wait` as "`wait before
+  returning (3 default, -1 = never return)`". So a player who stands where the door was drawn, after
+  the door has moved away, has the moves of that place. e1m4's walls that sink into the floor, fired
+  by a trigger the player passed, are such doors. A door part way there, shut, or that comes back
+  keeps the place it is drawn at.
 
 ## BOT-3 What a bot sees
 

@@ -59,6 +59,9 @@ pub struct InPlay {
     pub motion: Motion,
     /// What touching each button and trigger moves, from the level's QuakeC (BOT-11.1).
     pub openings: Vec<Opening>,
+    /// Each brush model's entity in the game and its `origin`, by which the graph takes the doors
+    /// the game has opened for good as open (BOT-2.26).
+    pub origins: Vec<(usize, Vec3)>,
 }
 
 impl InPlay {
@@ -83,6 +86,7 @@ impl InPlay {
             }
         }
         let mut lifts = Vec::new();
+        let mut origins = Vec::new();
         for n in 0..world.num_edicts() {
             let field = |name| world.edict_field(progs, n, name);
             let Some(QcValue::String(classname)) = field("classname") else {
@@ -94,6 +98,9 @@ impl InPlay {
             let model = core::str::from_utf8(&model)
                 .ok()
                 .and_then(|model| model.strip_prefix('*')?.parse().ok());
+            if let (Some(model), Some(QcValue::Vector(origin))) = (model, field("origin")) {
+                origins.push((model, Vec3::from_array(origin)));
+            }
             if let ("func_plat", Some(model)) = (&*String::from_utf8_lossy(&classname), model)
                 && let Some(QcValue::Vector([_, _, up])) = field("pos1")
                 && let Some(QcValue::Vector([_, _, down])) = field("pos2")
@@ -113,6 +120,7 @@ impl InPlay {
             lifts,
             motion: world.motion(),
             openings: Vec::new(),
+            origins,
         }
     }
 }
@@ -238,6 +246,7 @@ impl Bots {
         ground.lifts_travel(&in_play.lifts);
         ground.moves_by(&in_play.motion);
         ground.opened_in_play(&in_play.openings);
+        ground.opened_now(&in_play.origins);
         let mut starts = ground.spawns().to_vec();
         starts.extend_from_slice(&in_play.stood);
         ground.graph(&starts).ok_or(BotError::TooLarge)

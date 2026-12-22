@@ -904,7 +904,7 @@ impl Ground<'_> {
             // A start a search already reached adds nothing: what it reaches was searched. The
             // places are a pace apart from the first start, so one within a pace across and a
             // step up or down of where another lands is where it stands.
-            let held = super::Held::default();
+            let held = self.open_now;
             let landed = self.fall(held, self.on_lattice(held, start)).at;
             let reached = graph.nearest(landed).and_then(|place| graph.point(place));
             if reached.is_some_and(|point| {
