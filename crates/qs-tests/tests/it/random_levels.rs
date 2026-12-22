@@ -509,6 +509,15 @@ fn a_hexen2_levels_exit_is_a_doorway_across_a_passage() {
                 DVec3::new(wide / 2.0 + 8.0, 0.0, 0.0)
             };
             assert_ne!(contents(middle), SOLID, "{what}: the exit is in rock");
+            // The passage goes on past it, more than a player's width, so it is seen as a way on.
+            let along = if dx < dy {
+                DVec3::new(40.0, 0.0, 0.0)
+            } else {
+                DVec3::new(0.0, 40.0, 0.0)
+            };
+            for past in [middle + along, middle - along] {
+                assert_ne!(contents(past), SOLID, "{what}: the way out is a stub");
+            }
             assert_eq!(
                 contents(middle + across),
                 SOLID,

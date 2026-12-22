@@ -1092,17 +1092,22 @@ impl Assembly<'_> {
 
     /// The wall of the exit's room that its way out leaves by, and how far that way runs past
     /// the wall, for a game whose exits are a way on: Hexen II's, whose players find the exit
-    /// as a doorway to walk through, as in Raven's levels (L-258). It is a wall with no doorway
-    /// in `doors`, with room in the cell's rock past it. `None` for Quake, whose exit stands in
+    /// as a doorway to walk through, as in Raven's levels (L-258). It is the wall with no doorway
+    /// in `doors` past which the way out runs furthest in the cell's rock, the first of several
+    /// as good: a stub looks like the end of the room, and not like a way on. `None` for Quake, whose exit stands in
     /// the room on its slipgate, and when no wall has room.
     fn exit_way(&self, room: &RoomPlan, doors: &[WallDoor]) -> Option<(Side, f64)> {
         match self.request.roster {
             Roster::Quake => None,
-            Roster::Hexen2 => Side::ALL.into_iter().find_map(|side| {
-                let deep = (HALF_CELL - room.reach(side) - EXIT_WAY_ROCK).min(EXIT_WAY_DEEP);
-                (deep >= EXIT_WAY_LEAST && doors.iter().all(|door| door.side != side))
-                    .then_some((side, deep))
-            }),
+            Roster::Hexen2 => Side::ALL
+                .into_iter()
+                .filter(|&side| doors.iter().all(|door| door.side != side))
+                .map(|side| {
+                    let rock = HALF_CELL - room.reach(side) - EXIT_WAY_ROCK;
+                    (side, rock.min(EXIT_WAY_DEEP))
+                })
+                .filter(|&(_, deep)| deep >= EXIT_WAY_LEAST)
+                .reduce(|best, next| if next.1 > best.1 { next } else { best }),
         }
     }
 
