@@ -229,6 +229,10 @@ pub(crate) struct Args {
     /// none is named.
     #[arg(long = "seed", value_delimiter = ',')]
     seeds: Vec<u64>,
+    /// The id levels the id journey plays, such as e1m3; every one, in the game's order, when
+    /// none is named.
+    #[arg(long = "level", value_delimiter = ',', value_parser = id_level)]
+    levels: Vec<&'static str>,
     /// Also run the generated, mod and map journeys and the sweep in the desktop app, which
     /// opens its window on the screen: over its socket, and through `quakec-ide mcp --connect`.
     #[arg(long)]
@@ -237,6 +241,13 @@ pub(crate) struct Args {
     /// Node and a signed-in `claude`, and costs tokens.
     #[arg(long)]
     live_agent: bool,
+}
+
+fn id_level(text: &str) -> Result<&'static str, String> {
+    journeys::id_levels::LEVELS
+        .into_iter()
+        .find(|level| *level == text)
+        .ok_or_else(|| format!("{text}: not one of id's levels, start, e1m1 to e4m8 and end"))
 }
 
 fn game_dir(text: &str) -> Result<(Game, PathBuf), String> {
@@ -264,6 +275,8 @@ pub(crate) struct Run {
     pub(crate) sizes: Vec<Size>,
     /// The generated levels' seeds, the fresh one last.
     pub(crate) seeds: Vec<u64>,
+    /// The id levels to play; every one when empty.
+    pub(crate) levels: Vec<&'static str>,
     /// Every command a journey called, for the sweep's list of what only it touched.
     used: BTreeSet<String>,
     report: Report,
@@ -355,6 +368,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             args.sizes.clone()
         },
         seeds,
+        levels: args.levels.clone(),
         used: BTreeSet::new(),
         report: Report::default(),
     };
@@ -812,6 +826,15 @@ fn finish(run: &Run) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // No spec statement: L-254, --level names one of id's levels and refuses any other name
+    #[test]
+    fn an_id_level_is_named_as_the_game_names_it() {
+        assert_eq!(id_level("e1m3"), Ok("e1m3"));
+        assert_eq!(id_level("end"), Ok("end"));
+        assert!(id_level("e5m1").is_err());
+        assert!(id_level("E1M3").is_err());
+    }
 
     #[test]
     fn a_game_install_is_named_as_game_equals_dir() {

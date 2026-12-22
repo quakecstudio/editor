@@ -19,7 +19,7 @@ use super::real::{GLANCE, STEP_FRAMES, STEPS, call, case, keep, map_of, start, s
 
 /// id's levels in the order the game reaches them: the start map, the four episodes with each
 /// one's secret level, and the end map.
-const LEVELS: [&str; 32] = [
+pub(crate) const LEVELS: [&str; 32] = [
     "start", "e1m1", "e1m2", "e1m3", "e1m4", "e1m5", "e1m6", "e1m7", "e1m8", "e2m1", "e2m2",
     "e2m3", "e2m4", "e2m5", "e2m6", "e2m7", "e3m1", "e3m2", "e3m3", "e3m4", "e3m5", "e3m6", "e3m7",
     "e4m1", "e4m2", "e4m3", "e4m4", "e4m5", "e4m6", "e4m7", "e4m8", "end",
@@ -51,7 +51,11 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
         Project::Id1,
         assets,
         &mut |run, surface, _| {
-            for level in LEVELS {
+            let levels: Vec<&str> = LEVELS
+                .into_iter()
+                .filter(|level| run.levels.is_empty() || run.levels.contains(level))
+                .collect();
+            for level in levels {
                 let kept = run.dir.join("failures").join(format!("id-{level}"));
                 case(
                     run,
