@@ -239,6 +239,7 @@ enum Target {
 }
 
 /// One step's choice.
+#[derive(Debug)]
 enum Choice {
     /// Shoot the foe: its edict, the view angles that aim at it and its health.
     Shoot {
@@ -566,27 +567,44 @@ impl<'s> Player<'s> {
 
     fn choose(&self) -> Option<Choice> {
         let origin = Point::of(self.last.get("origin"))?;
-        let foes = list(self.last.get("view").and_then(|view| view.get("foes")));
-        let foe = foes
-            .iter()
-            .filter(|foe| foe.get("shot").and_then(Value::as_str) == Some("clear"))
-            .filter(|foe| {
-                edict_of(foe).is_none_or(|edict| {
+        let in_shot = |entity: &&Value| {
+            entity.get("shot").and_then(Value::as_str) == Some("clear")
+                && edict_of(entity).is_none_or(|edict| {
                     self.memory
                         .volleys
                         .get(&edict)
                         .is_none_or(|(volleys, _)| *volleys < MAX_VOLLEYS)
                 })
+        };
+        let nearest_shot = |listed: &[Value]| {
+            listed
+                .iter()
+                .filter(in_shot)
+                .min_by(|a, b| number(a, "distance").total_cmp(&number(b, "distance")))
+                .and_then(|entity| {
+                    Some(Choice::Shoot {
+                        edict: edict_of(entity)?,
+                        aim: entity.get("aim").cloned().unwrap_or(Value::Null),
+                        health: entity.get("health").and_then(Value::as_f64),
+                    })
+                })
+        };
+        let foes = list(self.last.get("view").and_then(|view| view.get("foes")));
+        if let Some(shoot) = nearest_shot(foes) {
+            return Some(shoot);
+        }
+        // A button that takes damage is listed with `shot` and `aim` (AGPLAY-2.15): id's opens
+        // when shot and has no touch ("`self.th_die = button_killed;`", `buttons.qc`).
+        let buttons: Vec<Value> = list(self.last.get("entities"))
+            .iter()
+            .filter(|entity| {
+                classname(entity).is_some_and(|name| starts_any(name, &BUTTONS))
+                    && entity.get("aim").is_some_and(|aim| !aim.is_null())
             })
-            .min_by(|a, b| number(a, "distance").total_cmp(&number(b, "distance")));
-        if let Some(foe) = foe
-            && let Some(edict) = edict_of(foe)
-        {
-            return Some(Choice::Shoot {
-                edict,
-                aim: foe.get("aim").cloned().unwrap_or(Value::Null),
-                health: foe.get("health").and_then(Value::as_f64),
-            });
+            .cloned()
+            .collect();
+        if let Some(shoot) = nearest_shot(&buttons) {
+            return Some(shoot);
         }
         let nearest = |targets: Vec<(f64, Target)>| {
             targets
@@ -737,6 +755,15 @@ impl<'s> Player<'s> {
         self.count_frames(&answer);
         let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
         self.count_frames(&released);
+        let button = self
+            .memory
+            .seen
+            .get(&edict)
+            .and_then(classname)
+            .is_some_and(|name| starts_any(name, &BUTTONS));
+        if button {
+            self.retry_doors();
+        }
         Ok(ended(&answer) || ended(&released))
     }
 
@@ -1189,6 +1216,34 @@ mod tests {
                 steps,
                 "{classname}: {:?}",
                 gate.acted
+            );
+        }
+    }
+
+    // spec AGPLAY-2.15: a button that takes damage is listed with `shot` and `aim`; the player
+    // shoots one in a clear shot, as id's opens when shot and has no touch (e1m3's stairs, L-254),
+    // and leaves a pressed button, one with no aim and one out of shot to be walked to
+    #[test]
+    fn the_player_shoots_a_button_listed_with_a_clear_shot() {
+        let button = |edict: u64, aim: Value, shot: &str| {
+            json!({
+                "edict": edict, "classname": "func_button", "distance": 120.0,
+                "middle": [0.0, 0.0, 100.0], "aim": aim, "shot": shot, "health": 1.0,
+            })
+        };
+        for (entity, shoots) in [
+            (button(9, json!([10.0, 90.0]), "clear"), true),
+            (button(9, Value::Null, "clear"), false),
+            (button(9, json!([10.0, 90.0]), "blocked"), false),
+        ] {
+            let mut surface = Arrives;
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.last = json!({ "origin": [0.0, 0.0, 24.0], "entities": [entity] });
+            let chosen = player.choose();
+            assert_eq!(
+                matches!(chosen, Some(Choice::Shoot { edict: 9, ref aim, .. }) if *aim == json!([10.0, 90.0])),
+                shoots,
+                "{entity}: {chosen:?}"
             );
         }
     }
