@@ -51,8 +51,9 @@
 //! - a train (`func_train`) spawns at its first corner (`func_train_find`) and waits there
 //!   when it has a `targetname` until fired; a player on it, or a step below its top at a
 //!   corner, rides it to each of its corners. Where it is between corners is not followed: it
-//!   is taken to be out of the way once it moves. On its way up to its next corner it carries a
-//!   player who stands or swims over it there (BOT-2.28).
+//!   is taken to be out of the way once it moves, until it comes to a corner with a `wait` below
+//!   0, where it stays (BOT-2.45). On its way up to its next corner it carries a player who
+//!   stands or swims over it there (BOT-2.28).
 //!
 //! - a plat of Dissolution of Eternity (`func_new_plat`, `newplats.qc`) moves as its kind does,
 //!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
@@ -332,6 +333,23 @@ const NOT_MOVED: Vec3 = Vec3::ZERO;
 const MORE_TARGETS: [&[u8]; 3] = [b"target2", b"target3", b"target4"];
 /// The most corners a train's path is followed round.
 const MOST_STOPS: usize = 64;
+
+/// What a train does at a `path_corner` it comes to (`train_wait`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AtCorner {
+    /// It goes on, after the corner's `wait`.
+    Passes,
+    /// It stays for good: a `wait` below 0 sets its next think before its own time, which
+    /// `SV_Physics_Pusher` never runs (BOT-2.45).
+    Parks,
+}
+
+/// A `path_corner`: where it is, the next corner's name, and what a train does there.
+struct Corner {
+    origin: Vec3,
+    next: Option<String>,
+    at: AtCorner,
+}
 /// The most doors a check follows; one past them is taken as open and listed as not judged.
 const MOST_DOORS: usize = 128;
 
@@ -2020,10 +2038,22 @@ impl<'a> Ground<'a> {
         // STATE_UP`), and a train spawns at its first corner, where it stays until fired
         // when it has one (`func_train_find`), and is out of the way once it moves.
         // Each corner: where it is, and the corner after it.
-        let corners: BTreeMap<String, (Vec3, Option<String>)> = read
+        let corners: BTreeMap<String, Corner> = read
             .iter()
             .filter(|r| r.classname == "path_corner")
-            .filter_map(|r| Some((r.text(b"targetname")?, (r.origin(), r.text(b"target")))))
+            .filter_map(|r| {
+                let at = if r.float(b"wait").is_some_and(|wait| wait < 0.0) {
+                    AtCorner::Parks
+                } else {
+                    AtCorner::Passes
+                };
+                let corner = Corner {
+                    origin: r.origin(),
+                    next: r.text(b"target"),
+                    at,
+                };
+                Some((r.text(b"targetname")?, corner))
+            })
             .collect();
         let mut plat_bits: BTreeMap<usize, Held> = BTreeMap::new();
         // What starts each teleporter with a `targetname`, and what shooting each trigger with
@@ -2151,19 +2181,29 @@ impl<'a> Ground<'a> {
                 }
                 "func_train" => {
                     // Its corners in the order it goes round them (`train_next`), each as how
-                    // far it is from where it is drawn: `targ.origin - self.mins`.
+                    // far it is from where it is drawn: `targ.origin - self.mins`, up to the
+                    // first it comes to and stays at (BOT-2.45). A corner's `wait` is kept as
+                    // the train comes to it, so not that of the one it spawns at.
                     let Some(volume) = Volume::of_model(bsp, model) else {
                         continue;
                     };
                     let mut stops: Vec<Vec3> = Vec::new();
+                    let mut parked = None;
                     let mut name = r.text(b"target");
-                    while let Some((corner, next)) = name.as_ref().and_then(|n| corners.get(n)) {
-                        let stop = *corner - volume.bounds.mins();
+                    while let Some(corner) = name.as_ref().and_then(|n| corners.get(n)) {
+                        let stop = corner.origin - volume.bounds.mins();
+                        if !stops.is_empty() && corner.at == AtCorner::Parks {
+                            if !stops.contains(&stop) {
+                                stops.push(stop);
+                            }
+                            parked = Some(stop);
+                            break;
+                        }
                         if stops.contains(&stop) || stops.len() >= MOST_STOPS {
                             break;
                         }
                         stops.push(stop);
-                        name.clone_from(next);
+                        name.clone_from(&corner.next);
                     }
                     let Some(&first) = stops.first() else {
                         continue;
@@ -2178,7 +2218,7 @@ impl<'a> Ground<'a> {
                         model,
                         from: first,
                         opener,
-                        open: Open::Gone,
+                        open: parked.map_or(Open::Gone, |parked| Open::By(parked - first)),
                         stays: Stays::Open,
                         starts: Starts::Shut,
                     });

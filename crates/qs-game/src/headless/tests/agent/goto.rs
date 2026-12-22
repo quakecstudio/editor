@@ -2942,3 +2942,29 @@ fn a_leap_follows_the_games_gravity_and_speed() {
         }
     }
 }
+
+// spec BOT-2.45: a train that comes to a corner with a `wait` below 0 stays there as solid as a
+// ledge: its deck, a jump above the floor, is jumped onto, not walked into, in each game
+#[test]
+fn a_walk_jumps_onto_a_train_parked_for_good() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut map = ledged(1.0);
+        let deck = cuboid([0.0, -64.0, 1.0], [128.0, 64.0, 31.0]);
+        map.push_entity(entity("func_train", &[("target", "stop")], vec![deck]));
+        map.push_entity(entity(
+            "path_corner",
+            &[
+                ("targetname", "stop"),
+                ("target", "stop"),
+                ("wait", "-1"),
+                ("origin", "0 -64 1"),
+            ],
+            Vec::new(),
+        ));
+        let mut host = on_map(spec, "parked", &map);
+        let (ended, _) = walked(&mut host, &json!({ "point": [64.0, 0.0, 55.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(host.origin()[2] > 50.0, "{game:?}: {:?}", host.origin());
+    }
+}

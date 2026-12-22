@@ -3305,3 +3305,46 @@ fn a_jump_onto_a_narrow_ledge_ends_against_its_wall() {
     .unwrap();
     assert_eq!(found.exit, ExitReach::Reached);
 }
+
+// spec BOT-2.45: a train that comes to a corner with a `wait` below 0 stays there, and fills the
+// way it stands in; one that goes on round its corners is taken to be out of the way
+#[test]
+fn a_train_parked_in_a_doorway_shuts_it() {
+    let exit = |wait: &str| {
+        let corner = |name: &str, next: &str, origin: &str, wait: &str| {
+            entity(
+                "path_corner",
+                &[
+                    ("targetname", name),
+                    ("target", next),
+                    ("origin", origin),
+                    ("wait", wait),
+                ],
+                Vec::new(),
+            )
+        };
+        Room {
+            // A wall across the room with a doorway 64 wide in its middle.
+            world: vec![
+                cuboid([0.0, -WIDE, 0.0], [16.0, -32.0, HIGH]),
+                cuboid([0.0, 32.0, 0.0], [16.0, WIDE, HIGH]),
+            ],
+            entities: vec![
+                // Drawn in the doorway, it spawns in the wall beside it and comes back.
+                entity(
+                    "func_train",
+                    &[("target", "aside")],
+                    vec![cuboid([0.0, -32.0, 0.0], [16.0, 32.0, HIGH])],
+                ),
+                corner("aside", "doorway", "0 48 0", "0"),
+                corner("doorway", "aside", "0 -32 0", wait),
+            ],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit("-1"), ExitReach::NotReached, "parks in the doorway");
+    assert_eq!(exit("0"), ExitReach::Reached, "goes on");
+}

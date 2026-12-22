@@ -541,6 +541,15 @@ opens them.
   it when the player stands at the same height at the nearest point of the lattice its box fits
   at. So a pace off such a ledge comes back onto the lattice, and the places on it are not
   searched twice. e2m6's left tower is climbed by such ledges.
+- **BOT-2.45** A `func_train` that comes to a `path_corner` whose `wait` is below 0 stays there for
+  good. It keeps the corner's `wait` as it comes to it (`train_next`), then sets its next think
+  that far after its own time: "`self.nextthink = self.ltime + self.wait;`" (`train_wait`,
+  `plats.qc`). That time is already past. The engine runs a pusher's think only "`if (thinktime >
+  oldltime && thinktime <= ent->v.ltime)`" (`SV_Physics_Pusher`, `sv_phys.c`), so the train never
+  moves again. Once something fires it, or at once when nothing need, the train stands solid at
+  that corner, and its stops end there. A corner's `wait` counts only when the train comes to it:
+  not at the corner it spawns at. A train that goes on round its corners is still taken to be out
+  of the way. e1m4's train parks for good at the floor of a pit, a jump below its deck.
 
 ## BOT-3 What a bot sees
 
