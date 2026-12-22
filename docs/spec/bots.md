@@ -466,6 +466,11 @@ opens them.
   with a lintel 91 up, 24 short of the far side, is crossed by a jump 48 or 64 before the edge,
   and not by one at the edge. e4m2's way on is such a jump through a window from the platform its
   teleporter leads to.
+- **BOT-2.35** A falling or jumping player lands on a `func_train` at any stop it makes, not only at
+  the first, where the map draws it. The player stands there when the middle of its box is over the
+  train's top, though the box overhangs the edge. From there the player moves as from any floor, and
+  a running jump leaps off the train's edge. e4m4's way on is a jump onto a moving bridge where it
+  stops away from its start.
 
 ## BOT-3 What a bot sees
 

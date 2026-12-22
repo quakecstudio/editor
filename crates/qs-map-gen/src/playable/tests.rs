@@ -2951,3 +2951,50 @@ fn a_leap_comes_down_under_a_lintel_past_a_gap() {
         "a lintel lower than the player"
     );
 }
+
+// spec BOT-2.35: a running jump lands on a train at a stop other than the one the search's
+// collision has it at, and leaps off it there; the train carries the player across a pit between,
+// which with no train is not crossed
+#[test]
+fn a_leap_lands_on_and_off_a_train_away_from_where_it_starts() {
+    let exit = |corners: Option<[&str; 2]>| {
+        let corner = |name: &str, next: &str, origin: &str| {
+            let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+            entity("path_corner", &pairs, Vec::new())
+        };
+        let entities = corners.map_or_else(Vec::new, |[first, second]| {
+            vec![
+                entity(
+                    "func_train",
+                    &[("target", "first")],
+                    vec![cuboid([0.0, -32.0, -16.0], [64.0, 32.0, 0.0])],
+                ),
+                corner("first", "second", first),
+                corner("second", "first", second),
+            ]
+        });
+        Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+                cuboid([400.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    let (near, far) = ("80 -32 -16", "260 -32 -16");
+    assert_eq!(
+        exit(Some([far, near])),
+        ExitReach::Reached,
+        "landed on away from its start"
+    );
+    assert_eq!(
+        exit(Some([near, far])),
+        ExitReach::Reached,
+        "leapt off away from its start"
+    );
+    assert_eq!(exit(None), ExitReach::NotReached, "no train");
+}

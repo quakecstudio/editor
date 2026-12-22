@@ -565,10 +565,12 @@ enum Starts {
 enum Stays {
     /// It does: `wait -1`, which a key door always has, or a `DOOR_TOGGLE` fired once at most.
     Open,
-    /// It comes back after `wait` seconds, or at its next firing for `DOOR_TOGGLE`
-    /// (`door_hit_top`) when there can be one (BOT-2.10), so a player passes where either place
+    /// It comes back after `wait` seconds (`door_hit_top`), so a player passes where either place
     /// leaves room.
     Returns,
+    /// A `DOOR_TOGGLE` comes back at its next firing when there can be one (BOT-2.10), so a
+    /// player passes where either place leaves room.
+    Toggles,
 }
 
 /// Where a door is when open.
@@ -594,7 +596,9 @@ impl Door {
         match (self.starts, fired, self.stays) {
             (Starts::Shut, false, _) | (Starts::Open, true, Stays::Open) => drawn(),
             (Starts::Shut, true, Stays::Open) | (Starts::Open, false, _) => moved(),
-            (Starts::Shut | Starts::Open, true, Stays::Returns) => drawn() && moved(),
+            (Starts::Shut | Starts::Open, true, Stays::Returns | Stays::Toggles) => {
+                drawn() && moved()
+            }
         }
     }
 
@@ -947,6 +951,22 @@ impl Train {
                         .contains(&at.z()))
                 .then_some(stop)
             })
+    }
+
+    /// Where a player falling from `at` comes down on the train at one of the stops it makes
+    /// with `held` (BOT-2.35): the highest of its tops there under the player's middle, as a
+    /// running jump onto a moving bridge lands.
+    fn catches(&self, held: Held, at: Vec3) -> Option<f32> {
+        let (min, max) = (self.volume.bounds.mins(), self.volume.bounds.maxs());
+        self.stops_made(held)
+            .iter()
+            .filter(|by| {
+                let [x, y, _] = (at - **by).get();
+                (min.x()..=max.x()).contains(&x) && (min.y()..=max.y()).contains(&y)
+            })
+            .map(|by| max.z() + by.z() + FEET)
+            .filter(|&on| on <= at.z() + FINE)
+            .max_by(f32::total_cmp)
     }
 }
 
@@ -1673,7 +1693,7 @@ impl<'a> Ground<'a> {
                     {
                         Stays::Open
                     }
-                    (Some(_) | None, _) => Stays::Returns,
+                    (Some(_) | None, _) => Stays::Toggles,
                 }
             } else if !rules.needs(r).is_empty() || r.waits_forever() {
                 Stays::Open
@@ -2444,6 +2464,13 @@ impl<'a> Ground<'a> {
             .map_or(below, |on| Vec3::new(x, y, on))
     }
 
+    /// Whether something that moves, as a train at a stop, catches a player at `at` there and
+    /// bears it whole, though its box overhangs the edge (BOT-2.35).
+    fn is_caught(&self, held: Held, at: Vec3) -> bool {
+        self.caught(held, at)
+            .is_some_and(|on| (on - at.z()).abs() < FINE)
+    }
+
     /// Where a player falling from `at` lands on the highest plat or button under it.
     fn caught(&self, held: Held, at: Vec3) -> Option<f32> {
         self.plats_down(held, at)
@@ -2462,6 +2489,11 @@ impl<'a> Ground<'a> {
                 self.doors
                     .iter()
                     .filter_map(|door| door.catches(self, held, at)),
+            )
+            .chain(
+                self.trains
+                    .iter()
+                    .filter_map(|train| train.catches(held, at)),
             )
             .filter(|&on| on <= at.z() + FINE)
             .max_by(f32::total_cmp)
@@ -2678,7 +2710,11 @@ impl<'a> Ground<'a> {
         for _ in 0..=MOST_SLIPS {
             let at = landing.at;
             let [x, y, z] = at.get();
-            if self.swimming(at) || self.riding(at).is_some() || self.on_plat_down(held, at) {
+            if self.swimming(at)
+                || self.riding(at).is_some()
+                || self.on_plat_down(held, at)
+                || self.is_caught(held, at)
+            {
                 return Some(landing);
             }
             let ways = self.slips_toward(held, at);
@@ -2875,6 +2911,7 @@ impl<'a> Ground<'a> {
                     // does not bear the player (BOT-2.4): the leap carries it on past.
                     let on_edge = across_the_gap
                         && !self.on_plat_down(held, landing.at)
+                        && !self.is_caught(held, landing.at)
                         && !self.slips_toward(held, landing.at).is_empty();
                     let reached = jump
                         .onto(landing.at.z() - at.z())

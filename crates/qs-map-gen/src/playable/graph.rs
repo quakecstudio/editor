@@ -317,7 +317,7 @@ impl Bearer {
     /// something next, which one not yet fired does not.
     fn comes(&self, mover: Mover) -> bool {
         match self.stays {
-            Stays::Open => false,
+            Stays::Open | Stays::Toggles => false,
             Stays::Returns => mover.nextthink > 0.0,
         }
     }
