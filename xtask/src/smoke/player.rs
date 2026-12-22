@@ -67,13 +67,15 @@ const STAND: f64 = 24.0;
 const GATE_DROPS: [f64; 3] = [0.0, 2.0 * STAND, 4.0 * STAND];
 /// An item this close to the player that the digest no longer lists was taken.
 const TAKEN_WITHIN: f64 = 96.0;
-/// Steps between checkpoints in the reported run.
+/// Steps between checkpoints.
 const CHECKPOINT_EVERY: u32 = 6;
 /// The health the player keeps a checkpoint at, or more.
 const CHECKPOINT_HEALTH: f64 = 60.0;
-/// Deaths the reported run takes before it stops.
+/// Deaths a run takes before it stops.
 const MAX_DEATHS: u32 = 10;
-/// The name the reported run keeps its checkpoint under.
+/// The liquids that hurt a player, as the digest names them (AGPLAY-2.8).
+const HURTING: [&str; 2] = ["slime", "lava"];
+/// The name a run keeps its checkpoint under.
 const CHECKPOINT: &str = "smoke";
 /// How long one game command may take: a digest waits while a large map's graph is made.
 const CALL_WAIT: Duration = Duration::from_secs(600);
@@ -162,7 +164,7 @@ pub(crate) enum Mode {
     /// With `god`, passing foes on every walk: proves the level can be finished in the engine.
     /// Never `notarget`, because a monster that never moves blocks a doorway for good.
     Gating,
-    /// With no cheat, stopping at foes and keeping checkpoints: how well the player does.
+    /// With no cheat, stopping at foes: how well the player does.
     Reported,
 }
 
@@ -339,6 +341,8 @@ pub(crate) struct Player<'s> {
     memory: Memory,
     /// The memory kept with the game's checkpoint, when one is kept.
     saved: Option<Memory>,
+    /// What the player walked to when it last came into slime or lava.
+    fell_for: Option<Target>,
     /// The last digest.
     last: Value,
     /// How many times every button was made worth pressing again.
@@ -355,6 +359,7 @@ impl<'s> Player<'s> {
             tally: Tally::default(),
             memory: Memory::default(),
             saved: None,
+            fell_for: None,
             last: Value::Null,
             pressed_again: 0,
         }
@@ -391,32 +396,72 @@ impl<'s> Player<'s> {
                 return Ok(Outcome::LevelEnd);
             }
             if self.dead() {
-                self.tally.deaths = self.tally.deaths.saturating_add(1);
-                let Some(saved) = self.saved.clone() else {
-                    return Ok(Outcome::Died);
-                };
-                if self.tally.deaths >= MAX_DEATHS {
+                if !self.go_back()? {
                     return Ok(Outcome::Died);
                 }
-                self.call("game.restore", json!({ "name": CHECKPOINT }))?;
-                self.memory = saved;
-                self.look()?;
                 continue;
             }
             let Some(choice) = self.choose_after_looking()? else {
+                // `god` keeps alive a player that slime or lava would have killed, at the bottom
+                // of what it cannot climb out of: a foe's shot still knocks it in, as id's
+                // `T_Damage` adds to its velocity before it looks at FL_GODMODE. That counts as
+                // the death it is without `god`. A player stuck anywhere else has nothing left.
+                if self.in_what_hurts() && self.saved.is_some() {
+                    if !self.go_back()? {
+                        return Ok(Outcome::Died);
+                    }
+                    continue;
+                }
                 if self.pressed_again >= PRESS_AGAIN || !self.press_again() {
                     return Ok(Outcome::NothingLeft);
                 }
                 continue;
             };
             self.tally.steps = self.tally.steps.saturating_add(1);
+            let walked_to = match choice {
+                Choice::Walk(target) => Some(target),
+                Choice::Shoot { .. } => None,
+            };
+            let was_out = !self.in_what_hurts();
             if self.step(choice)? {
                 return Ok(Outcome::LevelEnd);
+            }
+            if was_out && self.in_what_hurts() {
+                self.fell_for = walked_to;
             }
             self.keep_checkpoint()?;
             self.look()?;
         }
         Ok(Outcome::Budget)
+    }
+
+    /// After a death, goes back to the checkpoint kept, with what the player knew then; false when
+    /// none is kept, or the run has had its deaths. A walk that ended in slime or lava counts as
+    /// one that failed, so the player does not go for the same place each time.
+    fn go_back(&mut self) -> Result<bool, CallError> {
+        self.tally.deaths = self.tally.deaths.saturating_add(1);
+        let Some(saved) = self.saved.clone() else {
+            return Ok(false);
+        };
+        if self.tally.deaths >= MAX_DEATHS {
+            return Ok(false);
+        }
+        self.call("game.restore", json!({ "name": CHECKPOINT }))?;
+        self.memory = saved;
+        if let Some(target) = self.fell_for.take() {
+            self.fail(target);
+            self.saved = Some(self.memory.clone());
+        }
+        self.look()?;
+        Ok(true)
+    }
+
+    /// Whether the player's feet are in slime or lava.
+    fn in_what_hurts(&self) -> bool {
+        self.last
+            .get("liquid")
+            .and_then(Value::as_str)
+            .is_some_and(|liquid| HURTING.contains(&liquid))
     }
 
     fn call(&mut self, command: &str, params: Value) -> Result<Value, CallError> {
@@ -951,7 +996,7 @@ impl<'s> Player<'s> {
         *failed = failed.saturating_add(1);
     }
 
-    /// Keeps a checkpoint every few steps in the reported run, while the player is healthy.
+    /// Keeps a checkpoint every few steps, while the player is healthy and out of what hurts.
     fn keep_checkpoint(&mut self) -> Result<(), CallError> {
         let healthy = self
             .last
@@ -959,8 +1004,8 @@ impl<'s> Player<'s> {
             .and_then(|bar| bar.get("health"))
             .and_then(Value::as_f64)
             .is_some_and(|health| health >= CHECKPOINT_HEALTH);
-        if self.mode == Mode::Reported
-            && healthy
+        if healthy
+            && !self.in_what_hurts()
             && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
         {
             self.call("game.checkpoint", json!({ "name": CHECKPOINT }))?;
@@ -1125,6 +1170,54 @@ mod tests {
                 "no_route"
             };
             Ok(json!({ "end": end, "frames": 1, "state": {} }))
+        }
+    }
+
+    /// A ledge with one place in sight, a walk to which ends in lava with nothing left to do.
+    struct LavaLedge {
+        liquid: Option<&'static str>,
+        /// What the walk ends in.
+        below: &'static str,
+    }
+
+    impl Surface for LavaLedge {
+        fn call(&mut self, command: &str, _: Value, _: Duration) -> Result<Value, CallError> {
+            match command {
+                "game.goto" => self.liquid = Some(self.below),
+                "game.restore" => self.liquid = None,
+                _ => {}
+            }
+            let places = if self.liquid.is_none() {
+                json!([{ "point": [64.0, 0.0, 24.0], "visited": false }])
+            } else {
+                json!([])
+            };
+            let state = json!({
+                "player": "alive", "origin": [0.0, 0.0, 24.0], "liquid": self.liquid,
+                "bar": { "health": 100.0 }, "view": { "places": places },
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            Ok(json!({ "end": "arrived", "frames": 1, "state": state }))
+        }
+    }
+
+    // No spec statement: L-254, a player that `god` keeps alive in slime or lava goes back to its
+    // checkpoint, as a death there does, and gives up the place it fell in for after TRIES falls;
+    // one stuck in water has nothing left, with no death
+    #[test]
+    fn a_player_stuck_in_lava_goes_back_as_after_a_death() {
+        for (below, deaths) in [("lava", TRIES), ("slime", TRIES), ("water", 0)] {
+            let mut surface = LavaLedge {
+                liquid: None,
+                below,
+            };
+            let mut player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+            player.saved = Some(Memory::default());
+            let (outcome, tally, _) = player.play().unwrap();
+            assert_eq!(outcome, Outcome::NothingLeft, "{below}");
+            assert_eq!(tally.deaths, deaths, "{below}");
         }
     }
 
