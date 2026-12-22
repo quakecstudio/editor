@@ -293,6 +293,9 @@ const DESTINATION_LIFT: f32 = 27.0;
 /// How far across, each way, the ground under a place still bears the player: a walker comes
 /// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
 const FOOTING: f32 = 8.0;
+/// How many times a pace a wall stops is halved to find where the player's box meets the wall:
+/// to within half a unit of a pace.
+const WALL_HALVINGS: u32 = 5;
 /// How far up a plane's normal points, past which the engine takes it for ground (PHYS-7.2).
 const FLOOR_NORMAL: f32 = 0.7;
 /// The most paces a player is followed slipping down: 2048 units across.
@@ -2842,11 +2845,7 @@ impl<'a> Ground<'a> {
         for _ in 0..=MOST_SLIPS {
             let at = landing.at;
             let [x, y, z] = at.get();
-            if self.swimming(at)
-                || self.riding(at).is_some()
-                || self.on_plat_down(held, at)
-                || self.is_caught(held, at)
-            {
+            if self.held_up(held, at) {
                 return Some(landing);
             }
             let ways = self.slips_toward(held, at);
@@ -2868,6 +2867,20 @@ impl<'a> Ground<'a> {
             };
         }
         None
+    }
+
+    /// Whether something other than the ground under it holds a player at `at` where it is: a
+    /// liquid, a lift at its top, a plat at its bottom, or something that moves and catches it.
+    fn held_up(&self, held: Held, at: Vec3) -> bool {
+        self.swimming(at)
+            || self.riding(at).is_some()
+            || self.on_plat_down(held, at)
+            || self.is_caught(held, at)
+    }
+
+    /// Whether a player that comes down at `at` stays there (`Ground::stands`).
+    fn stays(&self, held: Held, at: Vec3) -> bool {
+        self.held_up(held, at) || self.slips_toward(held, at).is_empty()
     }
 
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
@@ -2948,7 +2961,58 @@ impl<'a> Ground<'a> {
             }
             z = (z - PACE).max(from.z());
         }
-        Some(self.fall(held, Vec3::new(x, y, z)))
+        let landing = self.fall(held, Vec3::new(x, y, z));
+        // Up on a ledge too narrow to stand on, the player presses on to the wall behind it.
+        if landing.at.z() > from.z() + FINE && !self.stays(held, landing.at) {
+            return Some(
+                self.pressed_to_wall(held, landing.at, step)
+                    .unwrap_or(landing),
+            );
+        }
+        Some(landing)
+    }
+
+    /// `landing` moved onto the lattice ([`Ground::on_lattice`]) when it is off it, as a pace
+    /// from a ledge against a wall leaves it, and the player stands at the same height there: so
+    /// the places off the lattice stay on the ledges that need them (BOT-2.44).
+    fn back_on_lattice(&self, held: Held, landing: Landing) -> Landing {
+        let at = landing.at;
+        let across = |along: f32| (along / PACE).fract().abs() > f32::EPSILON;
+        if !across(at.x()) && !across(at.y()) {
+            return landing;
+        }
+        let snapped = self.rest(held, self.on_lattice(held, at));
+        if (snapped.z() - at.z()).abs() <= FINE && self.stays(held, snapped) {
+            Landing {
+                at: snapped,
+                ..landing
+            }
+        } else {
+            landing
+        }
+    }
+
+    /// Where a player that lands at `at` from a pace along `step` comes to when it presses on
+    /// until a wall within a further pace stops it: against the wall, as the engine moves the
+    /// player's box up to what it meets (`SV_FlyMove`). `None` when no wall stops it there, or
+    /// it does not stand at the height it landed (BOT-2.44).
+    fn pressed_to_wall(&self, held: Held, at: Vec3, [dx, dy]: [f32; 2]) -> Option<Landing> {
+        let along = |share: f32| Vec3::new(at.x() + dx * share, at.y() + dy * share, at.z());
+        if !self.blocked(held, along(1.0)) {
+            return None;
+        }
+        let (mut fits, mut stops) = (0.0_f32, 1.0_f32);
+        for _ in 0..WALL_HALVINGS {
+            let middle = (fits + stops) / 2.0;
+            if self.blocked(held, along(middle)) {
+                stops = middle;
+            } else {
+                fits = middle;
+            }
+        }
+        let landing = self.fall(held, along(fits));
+        let stands = (landing.at.z() - at.z()).abs() <= FINE && self.stays(held, landing.at);
+        stands.then_some(landing)
     }
 
     /// Where a walker comes to from `from` a pace `step` on, when the ground there is about as
@@ -3562,7 +3626,9 @@ impl<'a> Ground<'a> {
             })
             .collect();
         next.extend(pressed);
-        next
+        next.into_iter()
+            .map(|landing| self.back_on_lattice(held, landing))
+            .collect()
     }
 
     /// Whether a push stops a player that goes from `from` to `to` (BOT-2.31): up to the higher

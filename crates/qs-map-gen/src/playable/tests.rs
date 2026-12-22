@@ -3281,3 +3281,27 @@ fn shub_niggurath_dies_only_by_the_teleporter() {
         "no Shub-Niggurath"
     );
 }
+
+// spec BOT-2.44: a jump onto a ledge too narrow for a pace's place to stand on carries the player
+// on to the wall behind the ledge, where it stands, and from there along the ledge
+#[test]
+fn a_jump_onto_a_narrow_ledge_ends_against_its_wall() {
+    let found = Room {
+        // A pit across the room, and past it a floor too high to jump onto, with the exit.
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [192.0, WIDE, 0.0]),
+            cuboid([384.0, -WIDE, -HIGH], [LONG, WIDE, 70.0]),
+        ],
+        world: vec![
+            // A wall along the room's side, and two ledges against it, 16 and 14 wide: a jump up
+            // from the floor, and a jump up from that, along the pit to the floor past it.
+            cuboid([-LONG, 122.0, -HIGH], [LONG, WIDE, HIGH]),
+            cuboid([-LONG, 106.0, 0.0], [192.0, 122.0, 32.0]),
+            cuboid([192.0, 108.0, -HIGH], [384.0, 122.0, 70.0]),
+        ],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap();
+    assert_eq!(found.exit, ExitReach::Reached);
+}

@@ -532,6 +532,15 @@ opens them.
   with a `target` is. The check does not follow the train: it takes the train to be running when
   the player comes to the teleporter. `end`, the last map, ends at such a teleporter in single
   player.
+- **BOT-2.44** A pace onto ground higher than where it starts, where the player does not stand
+  (BOT-2.4), goes on along its way until a wall a pace further on stops the player's box. The
+  engine moves a box up to what it meets: "`{	// actually covered some distance`", then
+  "`VectorCopy (trace.endpos, ent->v.origin);`" (`SV_FlyMove`, `sv_phys.c`). The pace ends
+  against the wall when the player stands there, at the height it landed. So a ledge narrower
+  than a pace, against a wall, is stood on. A place off the lattice of paces is moved back onto
+  it when the player stands at the same height at the nearest point of the lattice its box fits
+  at. So a pace off such a ledge comes back onto the lattice, and the places on it are not
+  searched twice. e2m6's left tower is climbed by such ledges.
 
 ## BOT-3 What a bot sees
 
