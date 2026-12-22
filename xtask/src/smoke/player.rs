@@ -109,11 +109,11 @@ const TARGETS: [&str; 15] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
-/// How far the player must be from where a walk found no route for the target to be worth another
-/// try from where it is.
+/// How far the player must be from where a walk fell short for its target to be worth another try
+/// from where it is.
 const ELSEWHERE: f64 = 64.0;
-/// How many times a target no route led to is tried again from elsewhere, so that places no route
-/// leads to from anywhere do not keep the player at them for ever.
+/// How many times a target walks fell short of is tried again from elsewhere, so that places out
+/// of reach from anywhere do not keep the player at them for ever.
 const TRIES_ELSEWHERE: u32 = 3;
 /// The classnames, by prefix, of plats. A walk to one ends where the player first touches it,
 /// at its edge, where the plat would carry the player's box up over its edge into whatever
@@ -365,8 +365,8 @@ struct Memory {
     reached: BTreeSet<u64>,
     /// Walks that ended short of each target.
     failed: BTreeMap<Target, u32>,
-    /// Where the player last stood as a walk to each target found no route.
-    unrouted: BTreeMap<Target, Point>,
+    /// Where the player last stood as a walk to each target found no route, or ended stuck.
+    short_from: BTreeMap<Target, Point>,
     /// How many times each target was tried again from elsewhere.
     tried_again: BTreeMap<Target, u32>,
     /// Every teleport surface point seen.
@@ -692,7 +692,7 @@ impl<'s> Player<'s> {
         Ok(self.choose())
     }
 
-    /// Makes each target given up for want of a route from elsewhere worth trying from where the
+    /// Makes each target that walks from elsewhere fell short of worth trying from where the
     /// player is now: whether there is any. A walk finds none while a lift holds the player up by
     /// a door that has shut, as e1m1's lift to its secret does, and may once the lift has gone
     /// down again.
@@ -702,7 +702,7 @@ impl<'s> Player<'s> {
         };
         let memory = &mut self.memory;
         let again: Vec<Target> = memory
-            .unrouted
+            .short_from
             .iter()
             .filter(|(target, from)| {
                 from.distance(origin) > ELSEWHERE
@@ -714,7 +714,7 @@ impl<'s> Player<'s> {
             .map(|(target, _)| *target)
             .collect();
         for target in &again {
-            memory.unrouted.remove(target);
+            memory.short_from.remove(target);
             memory.failed.remove(target);
             let tries = memory.tried_again.entry(*target).or_insert(0);
             *tries = tries.saturating_add(1);
@@ -722,13 +722,14 @@ impl<'s> Player<'s> {
         !again.is_empty()
     }
 
-    /// Turns a quarter with every button let go for the frames of a look again; true when the
-    /// level ended.
+    /// Turns a quarter and walks that way for the frames of a look again; true when the level
+    /// ended. A person with nowhere to go moves about to look, and so comes off a sill beside a
+    /// lift's shaft that no route starts from (e1m1), or out from under a lift.
     fn look_round(&mut self) -> Result<bool, CallError> {
         let answer = self.call(
             "game.act",
             json!({
-                "buttons": [],
+                "buttons": ["forward"],
                 "turn": { "by": [0.0, LOOK_TURN] },
                 "frames": LOOK_AGAIN_FRAMES,
             }),
@@ -1016,10 +1017,10 @@ impl<'s> Player<'s> {
         if ended(&answer) {
             return Ok(true);
         }
-        if end == "no_route"
+        if ["no_route", "stuck"].contains(&end.as_str())
             && let Some(from) = Point::of(Some(&from))
         {
-            self.memory.unrouted.insert(target, from);
+            self.memory.short_from.insert(target, from);
         }
         if end == "arrived" {
             match target {
