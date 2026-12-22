@@ -994,17 +994,49 @@ impl Landing {
     }
 }
 
+/// Whether a train goes round its corners for ever, or comes to one it stays at (BOT-2.45).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Round {
+    /// It goes on from every corner.
+    Loops,
+    /// It stays at the stop of this index once it comes there: its corner's `wait` is below 0.
+    ParksAt(usize),
+}
+
 /// A train (`func_train`): its brush model's bounds as drawn, each corner it stops at as how
-/// far it is then from where it is drawn, and what starts it when it waits to be fired.
+/// far it is then from where it is drawn, what starts it when it waits to be fired, and whether
+/// it comes to a stop it stays at.
 #[derive(Clone, Debug)]
 struct Train {
     model: usize,
     volume: Volume,
     stops: Vec<Vec3>,
     opener: Option<Held>,
+    round: Round,
 }
 
 impl Train {
+    /// The indexes of the stops of `made` the train comes to after the one of index `from`, in
+    /// order (`train_next`): round to `from` again, or up to the one it stays at (BOT-2.45). It
+    /// goes on from none once it stays.
+    fn onward(&self, made: &[Vec3], from: usize) -> impl Iterator<Item = usize> {
+        let parks = match self.round {
+            Round::ParksAt(at) if at < made.len() => Some(at),
+            Round::ParksAt(_) | Round::Loops => None,
+        };
+        let count = if parks == Some(from) { 0 } else { made.len() };
+        (0..made.len())
+            .cycle()
+            .skip(from.saturating_add(1))
+            .take(count)
+            .scan(false, move |parked, stop| {
+                (!*parked).then(|| {
+                    *parked = parks == Some(stop);
+                    stop
+                })
+            })
+    }
+
     /// The stops it comes to with `held`: its first alone until what it waits for fires it.
     fn stops_made(&self, held: Held) -> &[Vec3] {
         if self.opener.is_none_or(|opener| held.has(opener)) {
@@ -1038,9 +1070,12 @@ impl Train {
     fn rises_under(&self, at: Vec3, held: Held) -> Option<usize> {
         let (min, max) = (self.volume.bounds.mins(), self.volume.bounds.maxs());
         let made = self.stops_made(held);
-        let next = made.iter().cycle().skip(1);
         (0..)
-            .zip(made.iter().zip(next))
+            .zip(made)
+            .filter_map(|(stop, by)| {
+                let then = made.get(self.onward(made, stop).next()?)?;
+                Some((stop, (by, then)))
+            })
             .find_map(|(stop, (by, then))| {
                 let [x, y, _] = (at - *by).get();
                 ((min.x()..=max.x()).contains(&x)
@@ -2189,12 +2224,16 @@ impl<'a> Ground<'a> {
                     };
                     let mut stops: Vec<Vec3> = Vec::new();
                     let mut parked = None;
+                    let mut round = Round::Loops;
                     let mut name = r.text(b"target");
                     while let Some(corner) = name.as_ref().and_then(|n| corners.get(n)) {
                         let stop = corner.origin - volume.bounds.mins();
                         if !stops.is_empty() && corner.at == AtCorner::Parks {
                             if !stops.contains(&stop) {
                                 stops.push(stop);
+                            }
+                            if let Some(at) = stops.iter().position(|&made| made == stop) {
+                                round = Round::ParksAt(at);
                             }
                             parked = Some(stop);
                             break;
@@ -2227,6 +2266,7 @@ impl<'a> Ground<'a> {
                         volume,
                         stops,
                         opener,
+                        round,
                     });
                 }
                 _ => {}
@@ -3462,12 +3502,7 @@ impl<'a> Ground<'a> {
             let made = train.stops_made(held);
             let mut was = at;
             let mut crossed = Crossed::default();
-            for stop in made
-                .iter()
-                .cycle()
-                .skip(on.saturating_add(1))
-                .take(made.len())
-            {
+            for stop in train.onward(made, on).filter_map(|stop| made.get(stop)) {
                 let riding = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
                 crossed = crossed.with(self.ridden(was, riding).crossed);
                 was = riding;

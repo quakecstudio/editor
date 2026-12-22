@@ -547,9 +547,10 @@ opens them.
   `plats.qc`). That time is already past. The engine runs a pusher's think only "`if (thinktime >
   oldltime && thinktime <= ent->v.ltime)`" (`SV_Physics_Pusher`, `sv_phys.c`), so the train never
   moves again. Once something fires it, or at once when nothing need, the train stands solid at
-  that corner, and its stops end there. A corner's `wait` counts only when the train comes to it:
-  not at the corner it spawns at. A train that goes on round its corners is still taken to be out
-  of the way. e1m4's train parks for good at the floor of a pit, a jump below its deck.
+  that corner, and its stops end there. From that corner it carries no player on to another, and
+  it does not rise from there under a player over it (BOT-2.28). A corner's `wait` counts only
+  when the train comes to it: not at the corner it spawns at. A train that goes on round its
+  corners is still taken to be out of the way. e1m4's train parks for good at the floor of a pit, a jump below its deck.
 
 ## BOT-3 What a bot sees
 

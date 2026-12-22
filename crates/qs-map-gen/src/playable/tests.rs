@@ -18,8 +18,8 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
-    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
-    Sought, Starts, Stays, Touch, Train, Volume, Wading,
+    LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Round, Search,
+    Skill, Sought, Starts, Stays, Touch, Train, Volume, Wading,
 };
 
 mod locks;
@@ -2763,6 +2763,7 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
             Vec3::new(10.0, 20.0, 300.0),
         ],
         opener: Some(fired),
+        round: Round::Loops,
     };
     let on = |at: [f32; 3], held: Held| train.boarded(Vec3::from(at), held).collect::<Vec<usize>>();
     let top = 64.0 + 30.0 + FEET;
@@ -2786,6 +2787,39 @@ fn a_train_is_boarded_at_each_stop_the_player_is_over() {
         assert_eq!(on(at, fired), Vec::<usize>::new(), "{at:?}");
     }
     assert_eq!(on([180.0, 300.0, top + 270.0], fired), vec![2]);
+}
+
+// spec BOT-2.45, BOT-2.28: a train goes on from each corner round to it again, but one that parks
+// goes on from no corner after the one it parks at, and does not rise from there under a player
+// over it (e1m4's bridge, which sinks for good)
+#[test]
+fn a_train_that_parks_goes_on_from_no_corner_after() {
+    let stops = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, -400.0),
+        Vec3::new(0.0, 0.0, -200.0),
+    ];
+    let train = |round: Round| Train {
+        model: 1,
+        volume: Volume {
+            bounds: Bounds::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 30.0)),
+        },
+        stops: stops.clone(),
+        opener: None,
+        round,
+    };
+    let onward =
+        |round: Round, from: usize| train(round).onward(&stops, from).collect::<Vec<usize>>();
+    assert_eq!(onward(Round::Loops, 1), vec![2, 0, 1]);
+    assert_eq!(onward(Round::ParksAt(1), 0), vec![1]);
+    assert_eq!(onward(Round::ParksAt(1), 1), Vec::<usize>::new());
+    assert_eq!(onward(Round::ParksAt(1), 2), vec![0, 1]);
+    assert_eq!(onward(Round::ParksAt(0), 1), vec![2, 0]);
+    // Over the train at its lowest stop, below where a player stands on it at its first.
+    let over = Vec3::new(50.0, 50.0, -200.0);
+    let rises = |round: Round| train(round).rises_under(over, Held::default());
+    assert_eq!(rises(Round::Loops), Some(1));
+    assert_eq!(rises(Round::ParksAt(1)), None);
 }
 
 // No spec statement: L-241, a search past the places it may take gives up, with no graph, and
