@@ -64,6 +64,11 @@ pub(crate) trait Surface {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
     use qs_commands::{CommandError, CommandId};
 
     use super::*;
