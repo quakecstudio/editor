@@ -599,6 +599,15 @@ through each game's own client and networking; it never moves the player itself.
   floor beside it nearer its place. With no such place, or no route, `goto` is answered at once,
   after no frame, with `end` `no_route`.
 
+- **AGPLAY-4.32** A walk to a brush entity whose `takedamage` is above 0 reaches it from where it
+  can be shot, not from beside it. Such an entity opens when shot: id's button and door with
+  `health` set `takedamage` to `DAMAGE_YES` and `th_die`, and the button sets no `touch`
+  (`buttons.qc`). The last place of its route is any within `AGPLAY_SHOT_REACH` of its box, not
+  `AGPLAY_PLACE_REACH`. The place is in line when a line from the player's gun there
+  (AGPLAY-5.6) to the middle of the box meets nothing or that entity. The walk does not run at
+  the entity at its end (AGPLAY-4.10). So a button high on a wall, as e1m4's two that bring its
+  bridge, is walked to a floor it can be shot from.
+
 - **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.23) plans its route again
   from where the player is, as AGPLAY-4.31 and AGPLAY-4.30 say, instead of ending. So a walk whose
   door shut again before the player came to it goes back by the trigger that opens it. The walk
@@ -676,6 +685,7 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
 | `AGPLAY_STOPPED` | 100 | `sv_stopspeed` (`sv_phys.c`: `{"sv_stopspeed","100"}`), below which `SV_UserFriction` takes a fixed 400 a second off, which stops a player within 13 units |
 | `AGPLAY_STOP_MOST` | 0.25 | this design: twice as long as a player at 320 takes to stop, so one that a push or a slope keeps moving is let go |
+| `AGPLAY_SHOT_REACH` | 2048 | id's `FireBullets` (`weapons.qc`): "`traceline (src, src + direction*2048, FALSE, self);`", as far as a bullet goes |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees

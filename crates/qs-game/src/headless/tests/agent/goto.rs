@@ -213,7 +213,10 @@ void() func_button = {
     self.movetype = 7;
     setmodel(self, self.model);
     self.pos2 = '0 0 4' - '0 0 1' * self.size_z;
-    self.touch = sink_touch;
+    if (self.health)
+        self.takedamage = 1;
+    else
+        self.touch = sink_touch;
 };
 void() plat_crush = {
     if (self.state == 3)
@@ -2256,6 +2259,41 @@ fn a_walk_to_a_button_goes_before_its_face() {
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         let [x, y, _] = host.origin();
         assert!(x > -40.0 && y.abs() < 32.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec AGPLAY-4.32: a walk to a button that opens when shot, high on a wall with no floor within
+// reach of it, goes to a place the player's gun has a clear shot at it from, in each game (e1m4's
+// two buttons that bring its bridge)
+#[test]
+fn a_walk_to_a_shot_button_goes_where_it_is_shot_from() {
+    let button = cuboid([-216.0, 120.0, 200.0], [-184.0, 128.0, 232.0]);
+    let map = halved(vec![entity(
+        "func_button",
+        &[("health", "1")],
+        vec![button],
+    )]);
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shot", &map);
+        let state = super::view::state(&mut host, Some(4096.0));
+        let button = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["classname"] == "func_button")
+            .map(|entity| entity["edict"].as_u64().unwrap())
+            .unwrap();
+        let (ended, _) = walked(&mut host, &json!({ "edict": button }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let state = super::view::state(&mut host, Some(4096.0));
+        let shot = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["edict"] == button)
+            .map(|entity| entity["shot"].clone());
+        assert_eq!(shot, Some(json!("clear")), "{game:?}: {:?}", host.origin());
     }
 }
 

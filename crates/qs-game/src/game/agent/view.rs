@@ -78,7 +78,7 @@ impl Axis {
 
 /// Whether a shot from the player's gun would reach a foe it sees (AGPLAY-5.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shot {
+pub(super) enum Shot {
     /// The line from the gun meets the foe first, or nothing.
     Clear,
     /// The line from the gun meets something else first: a ledge, a wall or another body.
@@ -87,7 +87,7 @@ enum Shot {
 
 impl Shot {
     /// The shot along the line `hit` traced to `foe`.
-    fn of(hit: &qs_sim::LineHit, foe: usize) -> Self {
+    pub(super) fn of(hit: &qs_sim::LineHit, foe: usize) -> Self {
         if hit.point.is_none() || hit.edict.map(|e| e.index()) == Some(foe) {
             Self::Clear
         } else {

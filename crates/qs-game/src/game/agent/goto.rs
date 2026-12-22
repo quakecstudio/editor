@@ -17,6 +17,7 @@ use qs_bridge::{
     self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
 use qs_client::Client;
+use qs_sim::collision::Solid;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Value, json};
@@ -39,6 +40,11 @@ const LANDING_DEPTH: f32 = 4096.0;
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
 /// (AGPLAY-4.31).
 const PLACE_REACH: f32 = 64.0;
+
+/// How far from a brush entity that opens when shot a place it is shot from may be,
+/// `AGPLAY_SHOT_REACH` (AGPLAY-4.32): as far as id's bullets go, "`traceline (src, src +
+/// direction*2048, FALSE, self);`" (`FireBullets`, `weapons.qc`).
+const SHOT_REACH: f32 = 2048.0;
 
 /// How slow across a player is let go at a walk's end, and for how many seconds at most it
 /// stops, `AGPLAY_STOPPED` and `AGPLAY_STOP_MOST` (AGPLAY-4.23).
@@ -142,33 +148,51 @@ pub(super) struct Routing {
     levels: u32,
 }
 
+/// How a walk reaches an edict (AGPLAY-4.31, AGPLAY-4.32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// From a place within reach of its box, as a player touches it.
+    Touch,
+    /// From a place the player's gun has a clear shot at it from: a brush entity the game lets be
+    /// hurt, which opens when shot.
+    Shot,
+}
+
 /// What a walk goes to (AGPLAY-4.31): a point, or an edict's box, which a place of the graph
 /// may be within reach of, so a wide door is reached from the floor before it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Goal {
     /// A point.
     Point(Vec3),
-    /// An edict: its number, where a player stands on it, and its box, `absmin` to `absmax`.
+    /// An edict: its number, where a player stands on it, its box, `absmin` to `absmax`, and how
+    /// it is reached.
     Edict {
         number: usize,
         at: Vec3,
         abs: Bounds,
+        reach: Reach,
     },
 }
 
 impl Goal {
-    /// The goal of walking to `body`'s box.
+    /// The goal of walking to `body`'s box: one shot from afar when it is a brush entity whose
+    /// `takedamage` is above 0 (AGPLAY-4.32), as id's button and door with `health` are
+    /// ("`self.takedamage = DAMAGE_YES;`" by "`self.th_die = button_killed;`", `buttons.qc`).
     fn box_of(body: &Body) -> Self {
+        let shot = Solid::from_float(body.solid) == Solid::Bsp && body.takedamage > 0.0;
         Self::Edict {
             number: body.number,
             at: standing_on(body),
             abs: Bounds::new(body.abs.mins(), body.abs.maxs()),
+            reach: if shot { Reach::Shot } else { Reach::Touch },
         }
     }
 
     /// Whether a sight line from `from` reaches it (AGPLAY-4.31): one to the point meets nothing
     /// or stops within `AGPLAY_SURFACE_REACH` of it, one to the middle of the edict's box meets
     /// nothing or that edict.
+    /// An edict reached by a shot is in line when the player's gun, there, has a clear shot at the
+    /// middle of its box (AGPLAY-4.32, AGPLAY-5.6).
     fn in_line(
         self,
         world: &mut qs_sim::World,
@@ -177,6 +201,16 @@ impl Goal {
     ) -> Result<bool, qs_sim::WorldError> {
         let (to, edict) = match self {
             Self::Point(at) => (at, None),
+            Self::Edict {
+                number,
+                abs,
+                reach: Reach::Shot,
+                ..
+            } => {
+                let gun = from.with_z(from.z() + view::GUN_HEIGHT);
+                let hit = world.trace_line_past(progs, gun, abs.centre(), CLIENT_EDICT)?;
+                return Ok(view::Shot::of(&hit, number) == view::Shot::Clear);
+            }
             Self::Edict { number, abs, .. } => (abs.centre(), Some(number)),
         };
         let hit = world.sight_line(progs, from, to)?;
@@ -196,8 +230,14 @@ impl Goal {
         world: &mut qs_sim::World,
         progs: &Progs<'_>,
     ) -> Vec<Place> {
+        let reach = match self {
+            Self::Edict {
+                reach: Reach::Shot, ..
+            } => SHOT_REACH,
+            Self::Point(_) | Self::Edict { .. } => PLACE_REACH,
+        };
         let mut places: Vec<(f32, Place)> = graph
-            .nearest_kept(self.at(), |point| self.distance(point) <= PLACE_REACH)
+            .nearest_kept(self.at(), |point| self.distance(point) <= reach)
             .into_iter()
             .filter_map(|place| {
                 let point = graph.point(place)?;
@@ -345,7 +385,12 @@ impl Walking {
     /// The edict of `bodies` the walk goes to, when it stops a player and is not over or under
     /// `me`, with the point of its box nearest across and how far that is (AGPLAY-4.10).
     fn ahead<'a>(&self, me: &Body, bodies: &'a [Body]) -> Option<(&'a Body, Vec3, f32)> {
-        let Goal::Edict { number, .. } = self.to else {
+        let Goal::Edict {
+            number,
+            reach: Reach::Touch,
+            ..
+        } = self.to
+        else {
             return None;
         };
         let body = bodies
