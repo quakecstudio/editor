@@ -9,7 +9,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use qs_units::{Axis, Bounds, Vec3};
 
-use super::{Bearer, CLIMB, Cell, Ground, Held, Mover, PACE, Search, Stays, cell};
+use super::{Bearer, CLIMB, Cell, Ground, Held, Mover, PACE, Search, Stays, Touch, cell};
 
 /// How many times a height apart counts against a distance across (BOT-2.2).
 const HEIGHT_WEIGHT: f32 = 2.0;
@@ -214,8 +214,12 @@ struct ShutWays {
 impl ShutWays {
     /// How it stands as `mover` has it now (BOT-2.23); `None` when it is open: still, away from
     /// where the map places it. One still there, or moving back there, is shut. One moving away,
-    /// or starting to from there, is opening.
+    /// or starting to from there, is opening. A key door whose key the walker holds is open to it,
+    /// as its touch opens it (BOT-2.27).
     fn now(&self, mover: Mover) -> Option<Doorway> {
+        if mover.touch == Touch::Opens {
+            return None;
+        }
         let off = mover.origin - self.rest;
         let there = off.length() <= SHUT_WITHIN;
         let moving = mover.velocity.length() > 0.0;
@@ -1048,7 +1052,7 @@ mod tests {
     )]
 
     use super::{
-        Avoid, Bearer, Doorway, Graph, Mover, Place, ShutWays, Stays, Wading, bucket, nearer,
+        Avoid, Bearer, Doorway, Graph, Mover, Place, ShutWays, Stays, Touch, Wading, bucket, nearer,
     };
     use qs_units::{Bounds, Vec3};
 
@@ -1306,6 +1310,7 @@ mod tests {
                 let x = if model == 3 { third } else { fourth };
                 // What stays where it goes is away while it moves.
                 x.map(|x| Mover {
+                    touch: Touch::Shut,
                     origin: Vec3::new(x, 0.0, 0.0),
                     nextthink: 1.0,
                     velocity: Vec3::default(),
@@ -1337,6 +1342,7 @@ mod tests {
         let goes = |z: f32, nextthink: f32| {
             let away = g.away(|_| {
                 Some(Mover {
+                    touch: Touch::Shut,
                     origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
                     velocity: Vec3::default(),
@@ -1351,6 +1357,7 @@ mod tests {
         let coming = |x: f32, z: f32, nextthink: f32| {
             g.coming(Vec3::new(x, 0.0, 0.0), |_| {
                 Some(Mover {
+                    touch: Touch::Shut,
                     origin: Vec3::new(0.0, 0.0, z),
                     nextthink,
                     velocity: Vec3::default(),
@@ -1483,6 +1490,7 @@ mod tests {
             moves: into,
         }];
         let mover = |z: f32, up: f32| Mover {
+            touch: Touch::Shut,
             origin: Vec3::new(0.0, 0.0, z),
             nextthink: 0.0,
             velocity: Vec3::new(0.0, 0.0, up),
@@ -1578,6 +1586,7 @@ mod tests {
         );
         let away = g.away(|model| {
             Some(Mover {
+                touch: Touch::Shut,
                 origin: Vec3::new(0.0, 0.0, if model == 9 { -500.0 } else { 0.0 }),
                 nextthink: 0.0,
                 velocity: Vec3::default(),

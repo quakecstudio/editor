@@ -410,6 +410,12 @@ opens them.
   the door has moved away, has the moves of that place. e1m4's walls that sink into the floor, fired
   by a trigger the player passed, are such doors. A door part way there, shut, or that comes back
   keeps the place it is drawn at.
+- **BOT-2.27** A route keeps out of a key door while the door is shut and the walker lacks its key,
+  as it keeps out of a door no touch opens (BOT-2.23). The running game tells which: `door_touch`
+  opens a key door only to a player that holds the key. Quake's refuses a player where "`(self.items
+  & other.items) != self.items`". Hexen II's refuses a player that lacks any puzzle piece the door
+  names (`check_puzzle_pieces`, `client_has_piece`). A walker that holds the key walks into the
+  door, and its touch opens it. e2m1's and e4m1's gold key doors are such doors.
 
 ## BOT-3 What a bot sees
 

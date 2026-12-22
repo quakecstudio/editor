@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Wading};
+use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Touch, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
@@ -253,7 +253,12 @@ fn a_brush_that_breaks_takes_up_its_own_shape() {
         ..body(9, Vec3::ZERO)
     };
     let is_free = |classname: &[u8], at: Vec3| {
-        let away = crate::away(&graph, &[body(classname)], &shapes);
+        let away = crate::away(
+            &graph,
+            &[body(classname)],
+            &self::body(1, Vec3::ZERO),
+            &shapes,
+        );
         graph.nearest_free(at, &away) == graph.nearest(at)
     };
     assert!(
@@ -290,7 +295,7 @@ fn a_route_goes_round_a_standing_thing() {
         ..body(9, Vec3::new(-300.0, 0.0, 0.0))
     };
     let nearest = |thing: Body| {
-        let away = crate::away(&graph, &[thing], &NO_SHAPES);
+        let away = crate::away(&graph, &[thing], &self::body(1, Vec3::ZERO), &NO_SHAPES);
         let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
         let route = graph
             .route_avoiding(place(-400.0), place(-200.0), &away, Wading::Through)
@@ -306,7 +311,7 @@ fn a_route_goes_round_a_standing_thing() {
     assert!(nearest(thing(25.0, 19.0)) < 16.0, "a step high");
     let on_top = Vec3::new(-300.0, 0.0, 60.0 + 24.0);
     let bodies = [tombstone.clone()];
-    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let away = crate::away(&graph, &bodies, &self::body(1, Vec3::ZERO), &NO_SHAPES);
     let start = crate::route_start(&graph, &bodies, on_top, &away).unwrap();
     assert!(
         apart(graph.point(start).unwrap(), on_top).0 >= 48.0,
@@ -1241,10 +1246,12 @@ fn a_walk_waits_for_a_door_to_open() {
     let door = |z: f32, up: f32| Body {
         classname: b"door".to_vec(),
         modelindex: 2.0,
+        items: 0.0,
         velocity: Vec3::new(0.0, 0.0, up),
         ..body(3, Vec3::new(0.0, 0.0, z))
     };
     let shut = Mover {
+        touch: Touch::Shut,
         origin: Vec3::ZERO,
         nextthink: 0.0,
         velocity: Vec3::ZERO,
@@ -1311,6 +1318,7 @@ fn a_bot_goes_through_no_shut_door() {
         let door = Body {
             classname: b"door".to_vec(),
             modelindex: 2.0,
+            items: 0.0,
             ..body(3, Vec3::new(0.0, 0.0, z))
         };
         let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket.clone(), door];
@@ -1439,7 +1447,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     };
     let starts = |down: f32, at: Vec3| {
         let bodies = [bridge(down)];
-        let away = crate::away(&graph, &bodies, &NO_SHAPES);
+        let away = crate::away(&graph, &bodies, &self::body(1, Vec3::ZERO), &NO_SHAPES);
         let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
         graph.point(place).unwrap()
     };
@@ -1467,7 +1475,12 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
         modelindex: 3.0,
         ..bridge(20.0)
     };
-    let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES);
+    let away = crate::away(
+        &graph,
+        std::slice::from_ref(&other),
+        &self::body(1, Vec3::ZERO),
+        &NO_SHAPES,
+    );
     let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
     assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[Axis::X]));
     for (beside, at) in [
@@ -1519,6 +1532,7 @@ fn body(n: usize, origin: Vec3) -> Body {
         waterlevel: 0.0,
         motion: Motion::DECLARED,
         game: GameBody::Quake,
+        pieces: Vec::new(),
     }
 }
 
@@ -3593,4 +3607,39 @@ fn a_bot_caught_on_a_corner_runs_aside() {
         ..caught
     };
     assert_eq!(yaws(&moving), [0.0; 16], "10 a second is moving");
+}
+
+// spec BOT-2.27: a key door opens to the touch of a player that holds its key: in Quake every key
+// bit of the door's `items`, in Hexen II every puzzle piece the door names. A door with no key, a
+// player without it, or one holding only some of the pieces, it does not open to
+#[test]
+fn a_key_door_opens_to_a_player_with_its_key() {
+    // `defs.qc`: "`float IT_KEY1 = 131072;`" and "`float IT_KEY2 = 262144;`".
+    const IT_KEY1: f32 = 131_072.0;
+    const IT_KEY2: f32 = 262_144.0;
+    let door = |items: f32, pieces: &[&[u8]]| Body {
+        items,
+        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
+        ..body(9, Vec3::ZERO)
+    };
+    let player = |items: f32, pieces: &[&[u8]]| Body {
+        items,
+        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
+        ..body(1, Vec3::ZERO)
+    };
+    let gold = door(IT_KEY2, &[]);
+    assert!(gold.opens_to(&player(IT_KEY2, &[])), "the gold key");
+    assert!(gold.opens_to(&player(IT_KEY1 + IT_KEY2, &[])), "both keys");
+    assert!(!gold.opens_to(&player(IT_KEY1, &[])), "the silver key");
+    assert!(!gold.opens_to(&player(0.0, &[])), "no key");
+    assert!(
+        !door(0.0, &[]).opens_to(&player(IT_KEY2, &[b"gem"])),
+        "no key door"
+    );
+    let gems = door(0.0, &[b"gem", b"crown"]);
+    assert!(
+        gems.opens_to(&player(0.0, &[b"crown", b"gem", b"cup"])),
+        "every piece"
+    );
+    assert!(!gems.opens_to(&player(0.0, &[b"gem"])), "one piece");
 }

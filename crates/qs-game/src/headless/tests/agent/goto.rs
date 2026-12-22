@@ -25,6 +25,8 @@ use super::{Host, HostSpec, settled_as};
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
 /// and `slab` one 192 thick, the item and the slab with a model so the client is sent them;
+/// `func_door` with `spawnflags` 8 is a gold key door, which a player's touch moves 384 up
+/// when it holds the gold key, as `key_give` makes it;
 /// `trigger_multiple` removes the `func_door` when a player touches it, or for one with a `wait`,
 /// the first time moves it 192 down and back `wait` seconds later; `pain`
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
@@ -81,6 +83,11 @@ void() slab = {
     setorigin(self, self.origin);
 };
 .float spawnflags;
+void() key_touch = {
+    if ((self.items & other.items) == self.items)
+        setorigin(self, '0 0 384');
+};
+void() key_give = { the_player.items = the_player.items | 262144; };
 void() func_door = {
     self.solid = 4;
     self.movetype = 7;
@@ -88,6 +95,10 @@ void() func_door = {
     self.pos2 = '0 0 -64';
     if (self.spawnflags & 1)
         setorigin(self, self.pos2);
+    if (self.spawnflags & 8) {
+        self.items = 262144;
+        self.touch = key_touch;
+    }
 };
 void() func_train = {
     self.solid = 4;
@@ -1975,6 +1986,31 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
             "{game:?}: {:?}",
             host.origin()
         );
+    }
+}
+
+// spec BOT-2.27: a gold key door across the corridor, with its key on the start's side, is shut to
+// a player without the key: a walk past it has no route and stays on the start's side. Once the
+// player holds the key, the walk
+// touches the door open and arrives, in Quake and QuakeWorld (e2m1, e4m1)
+#[test]
+fn a_walk_goes_through_a_key_door_only_with_its_key() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 384.0]);
+    let door = [("spawnflags", "8"), ("angle", "-1")];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    // The key lies on the start's side, so the level holds the way past the door.
+    map.push_entity(entity("item_key2", &[("origin", "-400 96 24")], Vec::new()));
+    let past = json!({ "point": [-96.0, 0.0, 24.0] });
+    for spec in COURSES.iter().filter(|spec| spec.game != GameKind::Hexen2) {
+        let game = spec.game;
+        let mut host = on_map(*spec, "key", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "no_route", "{game:?}, no key: {ended}");
+        assert!(host.origin()[0] < -208.0, "{game:?}: {:?}", host.origin());
+        spawned(&mut host, "key_give", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "arrived", "{game:?}, with the key: {ended}");
     }
 }
 

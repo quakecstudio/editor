@@ -371,14 +371,14 @@ impl Walk {
             if across > LIFT_AHEAD {
                 break;
             }
-            if (-STEP_HEIGHT..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, place, at) {
+            if (-STEP_HEIGHT..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, me, place) {
                 self.coming.push(place);
             }
         }
         self.watch_teleporter(graph, at);
         self.door = self
             .move_made()
-            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, model)));
+            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, me, model)));
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
         self.back_out(graph, me);

@@ -736,7 +736,7 @@ impl Game {
         // AGPLAY-4.15: a player in the air walks from where it lands.
         let start = self.landing(progs, me);
         let graph = self.bots.graph()?;
-        let away = qs_bots::away(graph, &bodies, self.world.collision());
+        let away = qs_bots::away(graph, &bodies, me, self.world.collision());
         let in_line = goal.places_in_line(graph, &mut self.world, progs);
         let from = qs_bots::route_start(graph, &bodies, start, &away)?;
         // Each search goes to the first place in line that has a route, in one search.
@@ -1255,6 +1255,7 @@ mod tests {
             waterlevel: 0.0,
             motion: Motion::DECLARED,
             game: GameBody::Quake,
+            pieces: Vec::new(),
         }
     }
 

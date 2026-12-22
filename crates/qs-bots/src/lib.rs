@@ -39,7 +39,8 @@ pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View, away, route_start, standing};
 pub use openings::measured as measured_openings;
 pub use qs_map_gen::playable::{
-    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touched, Wading,
+    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touch, Touched,
+    Wading,
 };
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};

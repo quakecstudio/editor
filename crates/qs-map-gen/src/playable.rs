@@ -885,6 +885,18 @@ pub struct Mover {
     /// Its `velocity`: `SUB_CalcMove` sets it as the entity moves, and `SUB_CalcMoveDone` sets it
     /// to `'0 0 0'` once it is there.
     pub velocity: Vec3,
+    /// Whether the walker's touch opens it (BOT-2.27).
+    pub touch: Touch,
+}
+
+/// Whether a walker's touch opens a door, as the game's `door_touch` has it (BOT-2.27).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Touch {
+    /// It does not: the door has no key, or the walker lacks it.
+    #[default]
+    Shut,
+    /// It does: a key door, and the walker holds its key.
+    Opens,
 }
 
 /// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
@@ -1517,8 +1529,6 @@ impl<'a> Ground<'a> {
         let mut locked: Vec<(Held, Vec<Event>)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
-        // The groups a door of which a key or piece opens: touching that door with it opens them.
-        let mut keyed: BTreeSet<usize> = BTreeSet::new();
         // The doors a player opens by coming to them, by their places in the lump.
         let mut touched: BTreeSet<usize> = BTreeSet::new();
         // The groups a player opens by a key or a shot, as often as it likes.
@@ -1532,9 +1542,6 @@ impl<'a> Ground<'a> {
                 continue;
             }
             closed.insert(group);
-            if needs.is_some() {
-                keyed.insert(group);
-            }
             if needs.is_some() || health {
                 shut_again.insert(group);
             }
@@ -1615,18 +1622,15 @@ impl<'a> Ground<'a> {
                 } else {
                     Starts::Open
                 };
-                // `door_touch` opens only a key door, with the whole group linked to it, and
-                // `LinkDoors` spawns no trigger field for a door with a `targetname` or `health`
+                // `door_touch` opens only a key door, with the whole group linked to it, and only
+                // to a player with its key, which the running game tells (BOT-2.27). `LinkDoors`
+                // spawns no trigger field for a door with a `targetname` or `health`
                 // ("shootable, fired, or key doors just needed the owner/enemy links, / they don't
                 // spawn a field"). A door that turns on its hinges keeps its origin, so where it
                 // stands does not show it shut.
                 // One past `MOST_DOORS` has no opener, and is left unjudged. Firing one that starts
                 // open (`DOOR_START_OPEN`) moves it to where it is drawn, which shuts it.
-                if opener.is_some()
-                    && starts == Starts::Shut
-                    && !keyed.contains(&group)
-                    && offset.is_some()
-                {
+                if opener.is_some() && starts == Starts::Shut && offset.is_some() {
                     ground.shut.push(ShutDoor {
                         model,
                         rest: r.origin(),

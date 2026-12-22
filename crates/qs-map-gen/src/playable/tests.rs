@@ -19,7 +19,7 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
     LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Search, Skill,
-    Sought, Starts, Stays, Train, Volume, Wading,
+    Sought, Starts, Stays, Touch, Train, Volume, Wading,
 };
 
 mod locks;
@@ -201,9 +201,10 @@ fn a_key_behind_its_own_door_keeps_the_exit_out_of_reach() {
     assert_eq!(behind("-200").exit, ExitReach::Reached);
 }
 
-// spec BOT-2.23: a door a touch does not open, one fired by name, one shot open or a secret door,
-// is kept as shut where the map places it; a door a touch opens, a key door and one that starts
-// open, which firing shuts, are not
+// spec BOT-2.23, BOT-2.27: a door a touch does not open, one fired by name, one shot open or a
+// secret door, is kept as shut where the map places it, and so is a key door, which the running
+// game tells is shut to a walker without its key; a door a touch opens and one that starts open,
+// which firing shuts, are not
 #[test]
 fn the_doors_no_touch_opens_are_kept_as_shut() {
     let shut = |classname: &str, pairs: &[(&str, &str)]| {
@@ -221,12 +222,12 @@ fn the_doors_no_touch_opens_are_kept_as_shut() {
         ground.shut.iter().map(|door| door.rest).collect::<Vec<_>>()
     };
     assert_eq!(shut("func_door", &[]), [], "a touch opens it");
+    let rest = [Vec3::default()];
     assert_eq!(
         shut("func_door", &[("spawnflags", "8")]),
-        [],
+        rest,
         "a key opens it"
     );
-    let rest = [Vec3::default()];
     assert_eq!(shut("func_door", &[("targetname", "gate")]), rest);
     assert_eq!(shut("func_door", &[("health", "10")]), rest);
     assert_eq!(shut("func_door_secret", &[]), rest);
@@ -263,10 +264,11 @@ fn a_door_past_the_most_is_not_kept_as_shut() {
     assert_eq!(ground.unjudged.len(), 1, "{:?}", ground.unjudged);
 }
 
-// spec BOT-2.23: doors linked to a key door are opened by touching it with the key, so neither half
-// of a key double door is kept as shut, though only one half names the key
+// spec BOT-2.27: both halves of a key double door are kept as shut where the map places them,
+// though only one half names the key: touching that half with the key opens both (`LinkDoors`),
+// and the other's own touch opens nothing
 #[test]
-fn a_key_double_door_is_not_kept_as_shut() {
+fn a_key_double_door_is_kept_as_shut() {
     let (wall, _) = walled(&[]);
     let half = |y: [f64; 2], pairs: &[(&str, &str)]| {
         let mut door = entity(
@@ -290,7 +292,7 @@ fn a_key_double_door_is_not_kept_as_shut() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     assert_eq!(ground.doors.len(), 2);
-    assert_eq!(ground.shut.len(), 0);
+    assert_eq!(ground.shut.len(), 2);
 }
 
 // spec BOT-2.6: Hipnotic's func_togglewall blocks the way until a button fires it, one with
@@ -2146,6 +2148,7 @@ fn a_pit_is_crossed_only_while_its_bridge_is_in() {
         let goes = |at: Option<[f32; 3]>| {
             let away = graph.away(|model| {
                 at.filter(|_| model == 2).map(|origin| Mover {
+                    touch: Touch::Shut,
                     origin: Vec3::from(origin),
                     nextthink: 0.0,
                     velocity: Vec3::default(),
@@ -2288,6 +2291,7 @@ fn a_pit_is_crossed_over_a_button_in_it() {
         for (sunk, goal, reached) in [(0.0, 0.0, true), (0.0, -36.0, false), (-36.0, 0.0, false)] {
             let away = graph.away(|_| {
                 Some(Mover {
+                    touch: Touch::Shut,
                     origin: Vec3::new(0.0, 0.0, sunk),
                     nextthink: 1.0,
                     velocity: Vec3::default(),
