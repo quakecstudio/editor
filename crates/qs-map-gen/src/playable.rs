@@ -308,6 +308,8 @@ const PLAYER_HULL: usize = 1;
 const DRAWN_HULL: usize = 0;
 
 /// `spawnflags` of a door (`doors.qc`).
+/// Shub-Niggurath, whose death is the end of the game (`oldone.qc`).
+const OLD_ONE: &str = "monster_oldone";
 const DOOR_START_OPEN: u32 = 1;
 const DOOR_DONT_LINK: u32 = 4;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
@@ -2210,6 +2212,16 @@ impl<'a> Ground<'a> {
                 Some((r.text(b"targetname")?, at))
             })
             .collect();
+        // The trains that a teleporter sends a player into, to telefrag Shub-Niggurath, on a map
+        // that has it: its death is the end of the game (BOT-2.43).
+        let finale_trains: BTreeSet<String> = if read.iter().any(|r| r.classname == OLD_ONE) {
+            read.iter()
+                .filter(|r| r.classname == "misc_teleporttrain")
+                .filter_map(|r| r.text(b"targetname"))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for r in &read {
             let place = r.place;
             let volume = r.model.and_then(|model| Volume::of_model(bsp, model));
@@ -2254,6 +2266,12 @@ impl<'a> Ground<'a> {
                             [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
                         )),
                     });
+                }
+                ("trigger_teleport", Some(volume))
+                    if r.text(b"target")
+                        .is_some_and(|name| finale_trains.contains(&name)) =>
+                {
+                    ground.exits.push((place, volume));
                 }
                 ("trigger_teleport", Some(volume)) => {
                     match r.text(b"target").and_then(|name| destinations.get(&name)) {
@@ -2377,8 +2395,10 @@ impl<'a> Ground<'a> {
                 }
                 // One whose `targetname` something's `target` names waits in a closet and dies
                 // once fired (the relays); any other, a name only a `killtarget` uses included,
-                // once a player sees it.
+                // once a player sees it. Shub-Niggurath dies only by a telefrag, which ends the
+                // game (BOT-2.43).
                 _ if class.starts_with("monster_")
+                    && class != OLD_ONE
                     && r.targets().next().is_some()
                     && !r
                         .text(b"targetname")

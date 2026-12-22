@@ -3221,3 +3221,63 @@ fn a_touch_door_that_starts_open_is_a_ledge() {
     assert_eq!(exit("1"), ExitReach::Reached, "starts open");
     assert_eq!(exit("0"), ExitReach::NotReached, "starts shut");
 }
+
+// spec BOT-2.43: with Shub-Niggurath in the map, the teleporter into the train that circles it ends
+// the game, and Shub-Niggurath is not taken to die when a player sees it
+#[test]
+fn shub_niggurath_dies_only_by_the_teleporter() {
+    let exit = |entities: Vec<Entity>| {
+        Room {
+            // The room's own exit is walled off, behind a door only `gate` opens.
+            world: vec![cuboid([300.0, -WIDE, 0.0], [316.0, 64.0, HIGH])],
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    let gate = || {
+        entity(
+            "func_door",
+            &[("targetname", "gate"), ("angle", "-1")],
+            vec![cuboid([300.0, 64.0, 0.0], [316.0, WIDE, HIGH])],
+        )
+    };
+    let shub = || {
+        entity(
+            "monster_oldone",
+            &[("origin", "200 0 24"), ("target", "gate")],
+            Vec::new(),
+        )
+    };
+    let teleporter = || {
+        entity(
+            "trigger_teleport",
+            &[("target", "train")],
+            vec![cuboid([-100.0, -32.0, 0.0], [-60.0, 32.0, 64.0])],
+        )
+    };
+    let train = || {
+        entity(
+            "misc_teleporttrain",
+            &[("targetname", "train"), ("origin", "200 0 64")],
+            Vec::new(),
+        )
+    };
+    assert_eq!(
+        exit(vec![gate(), shub(), teleporter(), train()]),
+        ExitReach::Reached,
+        "the teleporter"
+    );
+    assert_eq!(
+        exit(vec![gate(), shub()]),
+        ExitReach::NotReached,
+        "seen only"
+    );
+    assert_eq!(
+        exit(vec![gate(), teleporter(), train()]),
+        ExitReach::NotReached,
+        "no Shub-Niggurath"
+    );
+}

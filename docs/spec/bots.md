@@ -523,6 +523,15 @@ opens them.
   reset top wait time`", then "`self.nextthink = self.ltime + self.wait;`" (`door_go_up`). e2m5's
   wall ledges are such doors. Each slides out as the player comes to it, up to the platforms
   above.
+- **BOT-2.43** On a map with Shub-Niggurath (`monster_oldone`), a `trigger_teleport` whose target
+  is a `misc_teleporttrain` counts as the exit. The train circles through Shub-Niggurath, and a
+  player sent to it telefrags it. That is the only way it dies: "`self.health = 40000;		// kill
+  by telefrag`". Its death ends the game: "`self.th_die = finale_1;`" (`monster_oldone`,
+  `oldone.qc`, id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73,
+  `qcc/v101qc/`). So Shub-Niggurath is not taken to die when a player sees it, as another monster
+  with a `target` is. The check does not follow the train: it takes the train to be running when
+  the player comes to the teleporter. `end`, the last map, ends at such a teleporter in single
+  player.
 
 ## BOT-3 What a bot sees
 
