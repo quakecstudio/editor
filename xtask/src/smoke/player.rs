@@ -30,6 +30,18 @@ const VOLLEY_FRAMES: u64 = 18;
 /// Volleys at one foe that take no health before the player leaves it: a zombie, or a foe
 /// out of the weapon's reach.
 const MAX_VOLLEYS: u32 = 6;
+/// How near the player, the nearest point of its box, a foe that blocks is in the way of a walk
+/// that ended `stuck`: within a stride of the player's own box, 16 units across.
+const FOE_IN_THE_WAY: f64 = 48.0;
+
+/// How a call that moved the player ended, for what it says of the foes about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Walked {
+    /// It went on, or ended for another reason.
+    On,
+    /// A walk ended `stuck`.
+    Stuck,
+}
 /// Frames waited at a door after reaching it, and before giving up for lack of targets: two
 /// seconds, as long as a door of id's takes to open.
 const LOOK_AGAIN_FRAMES: u64 = 144;
@@ -472,7 +484,27 @@ impl<'s> Player<'s> {
             self.retry_doors();
             self.memory.items = items;
         }
+        self.fight_again(&digest, Walked::On);
         self.last = digest;
+    }
+
+    /// Lets the player fight again, with a fresh count of volleys, each foe in `digest` that
+    /// shows the volleys were not for nothing, or that is in its way. Either of these is enough:
+    /// - The game has put it down (AGPLAY-5.8), though its health came back, as id's zombie's
+    ///   does ("`self.health = 60;		// allways reset health`", `zombie_pain`).
+    /// - The walk ended `stuck` and it blocks within [`FOE_IN_THE_WAY`] of the player.
+    fn fight_again(&mut self, digest: &Value, walked: Walked) {
+        for foe in list(digest.get("view").and_then(|view| view.get("foes"))) {
+            let Some(edict) = edict_of(foe) else {
+                continue;
+            };
+            let blocks = foe.get("blocks").and_then(Value::as_bool) != Some(false);
+            let in_the_way =
+                walked == Walked::Stuck && blocks && number(foe, "distance") <= FOE_IN_THE_WAY;
+            if !blocks || in_the_way {
+                self.memory.volleys.remove(&edict);
+            }
+        }
     }
 
     /// Makes the doors reached and the edicts given up worth trying again, once something may
@@ -757,14 +789,6 @@ impl<'s> Player<'s> {
         self.count_frames(&answer);
         let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
         self.count_frames(&released);
-        // A foe the volleys put down, though its health came back as id's zombie's does, was not
-        // shot for nothing: it is shot afresh once it is up.
-        let down = list(self.last.get("view").and_then(|view| view.get("foes")))
-            .iter()
-            .any(|foe| edict_of(foe) == Some(edict) && foe.get("blocks") == Some(&json!(false)));
-        if down {
-            self.memory.volleys.remove(&edict);
-        }
         let button = self
             .memory
             .seen
@@ -941,6 +965,12 @@ impl<'s> Player<'s> {
         let frames = answer.get("frames").and_then(Value::as_u64).unwrap_or(0);
         self.tally.frames = self.tally.frames.saturating_add(frames);
         if let Some(state) = answer.get("state") {
+            let walked = if answer.get("end").and_then(Value::as_str) == Some("stuck") {
+                Walked::Stuck
+            } else {
+                Walked::On
+            };
+            self.fight_again(state, walked);
             self.last = state.clone();
         }
     }
@@ -1280,6 +1310,29 @@ mod tests {
                 matches!(chosen, Some(Choice::Shoot { edict: 7, .. })),
                 shoots,
                 "blocks {blocks}: {chosen:?}"
+            );
+        }
+    }
+
+    // spec AGPLAY-5.8: a foe given up on is fought again once a digest shows it down, or once a
+    // walk ends stuck with it blocking beside the player, and not for one farther off
+    #[test]
+    fn a_foe_given_up_on_is_fought_again_when_down_or_in_the_way() {
+        let digest = |blocks: bool, distance: f64| json!({ "view": { "foes": [{ "edict": 7, "blocks": blocks, "distance": distance }] } });
+        for (blocks, distance, walked, again) in [
+            (false, 200.0, Walked::On, true),
+            (true, 20.0, Walked::Stuck, true),
+            (true, 200.0, Walked::Stuck, false),
+            (true, 20.0, Walked::On, false),
+        ] {
+            let mut surface = Arrives;
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.memory.volleys.insert(7, (MAX_VOLLEYS, Some(60.0)));
+            player.fight_again(&digest(blocks, distance), walked);
+            assert_eq!(
+                !player.memory.volleys.contains_key(&7),
+                again,
+                "blocks {blocks}, {distance} away, {walked:?}"
             );
         }
     }
