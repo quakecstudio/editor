@@ -1854,9 +1854,11 @@ impl<'a> Ground<'a> {
                 Some(_) | None => None,
             };
             // A door that moves up or down carries a player standing on it, as a lift does:
-            // from the lower of its tops to the higher, once whatever opens it has.
+            // from the lower of its tops to the higher, once whatever opens it has. One that
+            // opens down and stays open never rises again (BOT-2.46).
             if let Some([0.0, 0.0, up]) = offset.map(Vec3::get)
                 && up != 0.0
+                && (up > 0.0 || stays != Stays::Open)
             {
                 let drawn = volume.bounds.maxs().z();
                 ground.lifts.push(Lift {

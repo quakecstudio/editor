@@ -1072,6 +1072,8 @@ enum SunkLift {
     /// A door that fills its shaft from its floor up to 0 and goes down when touched, as id's
     /// doors do, by its height less its lip of 8, to a top at -96.
     Door,
+    /// The same door with a `wait` of -1, which stays where touching it leaves it.
+    DoorThatStays,
 }
 
 /// The room with a landing at height 0 west of x -64 and a lift from there to x 160, 112 wide,
@@ -1111,6 +1113,11 @@ fn sunk_lift(flooded: bool, lift: SunkLift) -> Vec<u8> {
         SunkLift::Door => entity(
             "func_door",
             &[("angle", "-2")],
+            vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
+        ),
+        SunkLift::DoorThatStays => entity(
+            "func_door",
+            &[("angle", "-2"), ("wait", "-1")],
             vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
         ),
     };
@@ -1159,6 +1166,18 @@ fn carried_out(flooded: bool, lift: SunkLift) -> bool {
 fn a_door_sunk_under_water_carries_a_swimmer_up() {
     for flooded in [false, true] {
         assert!(carried_out(flooded, SunkLift::Door), "flooded {flooded}");
+    }
+}
+
+// spec BOT-2.46: a door that moves down when touched and stays there carries no player back up:
+// here the player in its shaft has no way out
+#[test]
+fn a_door_that_sinks_for_good_carries_no_one_up() {
+    for flooded in [false, true] {
+        assert!(
+            !carried_out(flooded, SunkLift::DoorThatStays),
+            "flooded {flooded}"
+        );
     }
 }
 

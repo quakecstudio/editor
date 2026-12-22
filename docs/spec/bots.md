@@ -550,7 +550,16 @@ opens them.
   that corner, and its stops end there. From that corner it carries no player on to another, and
   it does not rise from there under a player over it (BOT-2.28). A corner's `wait` counts only
   when the train comes to it: not at the corner it spawns at. A train that goes on round its
-  corners is still taken to be out of the way. e1m4's train parks for good at the floor of a pit, a jump below its deck.
+  corners is still taken to be out of the way. e1m4's train parks for good at the floor of a pit, a
+  jump below its deck.
+- **BOT-2.46** A `func_door` that moves down when fired, and stays where firing leaves it, carries
+  no player back up. Such a door is either of these:
+  - one whose `wait` is below 0, which never thinks again, as a train at such a corner (BOT-2.45);
+  - a toggle door fired only once: "`if (self.spawnflags & DOOR_TOGGLE)`" then "`return;
+    // don't come down automatically`" (`door_hit_top`, `doors.qc`).
+
+  A player who rides it down stays at its bottom, unless another way leads out. e4m3's floor that
+  sinks when its trigger fires is such a door.
 
 ## BOT-3 What a bot sees
 
