@@ -158,6 +158,31 @@ const WEAPON_PICKUPS: [(u8, &[&str]); 3] = [
     (2, &["wp_weapon2"]),
 ];
 
+/// Whether the player is safe from slime and lava.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Footing {
+    /// It has stood on ground since it was last in either, or was in neither.
+    #[default]
+    Safe,
+    /// It is in one of them, or has come off the top of one and not stood on ground since: a
+    /// swimmer's feet leave the liquid for a moment each time it bobs up.
+    Hurting,
+}
+
+impl Footing {
+    /// The footing after `digest`, from the footing before it.
+    fn after(self, digest: &Value) -> Self {
+        let liquid = digest.get("liquid").and_then(Value::as_str);
+        if liquid.is_some_and(|liquid| HURTING.contains(&liquid)) {
+            Self::Hurting
+        } else if digest.get("on_ground").and_then(Value::as_bool) == Some(true) {
+            Self::Safe
+        } else {
+            self
+        }
+    }
+}
+
 /// How the player plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -343,6 +368,7 @@ pub(crate) struct Player<'s> {
     saved: Option<Memory>,
     /// What the player walked to when it last came into slime or lava.
     fell_for: Option<Target>,
+    footing: Footing,
     /// The last digest.
     last: Value,
     /// How many times every button was made worth pressing again.
@@ -360,6 +386,7 @@ impl<'s> Player<'s> {
             memory: Memory::default(),
             saved: None,
             fell_for: None,
+            footing: Footing::default(),
             last: Value::Null,
             pressed_again: 0,
         }
@@ -406,7 +433,7 @@ impl<'s> Player<'s> {
                 // of what it cannot climb out of: a foe's shot still knocks it in, as id's
                 // `T_Damage` adds to its velocity before it looks at FL_GODMODE. That counts as
                 // the death it is without `god`. A player stuck anywhere else has nothing left.
-                if self.in_what_hurts() && self.saved.is_some() {
+                if self.footing == Footing::Hurting && self.saved.is_some() {
                     if !self.go_back()? {
                         return Ok(Outcome::Died);
                     }
@@ -422,11 +449,11 @@ impl<'s> Player<'s> {
                 Choice::Walk(target) => Some(target),
                 Choice::Shoot { .. } => None,
             };
-            let was_out = !self.in_what_hurts();
+            let was_out = self.footing == Footing::Safe;
             if self.step(choice)? {
                 return Ok(Outcome::LevelEnd);
             }
-            if was_out && self.in_what_hurts() {
+            if was_out && self.footing == Footing::Hurting {
                 self.fell_for = walked_to;
             }
             self.keep_checkpoint()?;
@@ -454,14 +481,6 @@ impl<'s> Player<'s> {
         }
         self.look()?;
         Ok(true)
-    }
-
-    /// Whether the player's feet are in slime or lava.
-    fn in_what_hurts(&self) -> bool {
-        self.last
-            .get("liquid")
-            .and_then(Value::as_str)
-            .is_some_and(|liquid| HURTING.contains(&liquid))
     }
 
     fn call(&mut self, command: &str, params: Value) -> Result<Value, CallError> {
@@ -536,6 +555,7 @@ impl<'s> Player<'s> {
             self.memory.items = items;
         }
         self.fight_again(&digest, Walked::On);
+        self.footing = self.footing.after(&digest);
         self.last = digest;
     }
 
@@ -1005,7 +1025,7 @@ impl<'s> Player<'s> {
             .and_then(Value::as_f64)
             .is_some_and(|health| health >= CHECKPOINT_HEALTH);
         if healthy
-            && !self.in_what_hurts()
+            && self.footing == Footing::Safe
             && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
         {
             self.call("game.checkpoint", json!({ "name": CHECKPOINT }))?;
@@ -1024,6 +1044,7 @@ impl<'s> Player<'s> {
                 Walked::On
             };
             self.fight_again(state, walked);
+            self.footing = self.footing.after(state);
             self.last = state.clone();
         }
     }
@@ -1173,6 +1194,23 @@ mod tests {
         }
     }
 
+    // No spec statement: L-254, a swimmer that bobs up out of lava is not out of it until it stands
+    // on ground, so no checkpoint is kept over the lava (e1m7)
+    #[test]
+    fn a_player_is_out_of_lava_once_it_stands_on_ground() {
+        let digest = |liquid: Option<&str>, on_ground: bool| json!({ "liquid": liquid, "on_ground": on_ground });
+        let bobbing = Footing::Safe
+            .after(&digest(Some("lava"), false))
+            .after(&digest(None, false));
+        assert_eq!(bobbing, Footing::Hurting);
+        assert_eq!(bobbing.after(&digest(None, true)), Footing::Safe);
+        assert_eq!(
+            Footing::Safe.after(&digest(None, false)),
+            Footing::Safe,
+            "a jump"
+        );
+    }
+
     /// A ledge with one place in sight, a walk to which ends in lava with nothing left to do.
     struct LavaLedge {
         liquid: Option<&'static str>,
@@ -1194,6 +1232,7 @@ mod tests {
             };
             let state = json!({
                 "player": "alive", "origin": [0.0, 0.0, 24.0], "liquid": self.liquid,
+                "on_ground": self.liquid.is_none(),
                 "bar": { "health": 100.0 }, "view": { "places": places },
             });
             if command == "game.state" {
