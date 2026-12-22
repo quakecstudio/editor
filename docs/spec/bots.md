@@ -478,6 +478,20 @@ opens them.
   rises, it pushes up a player whose box it comes into (PHYS-3.3). So a door that sinks under water
   when fired lifts a swimmer over it out of the water when it comes back. e3m4's way on is such a
   pillar, which a trigger under the water sinks, up to the floor by a lift's button.
+- **BOT-2.37** A `func_door` that slides sideways and comes back by itself is crossed at a run
+  once fired, while it still bears the player. It moves at its `speed`, 100 with none ("`if
+  (!self.speed) self.speed = 100;`", `func_door`, `doors.qc`). `SV_PushMove` carries a player
+  standing on it (PHYS-3.3) until a wall stops the player, since the push is traced (PHYS-3.6).
+  The door then slides on from under the player, and bears the player until its back edge passes
+  the far side of the player's box. A trigger over the door fires it only where the player's box
+  touches the trigger, and both boxes are widened by 1 for that (WORLD-6.2). Short of the trigger
+  the door is a floor, so the run starts at the trigger's edge. e4m3's way back from the silver
+  key is such a bridge over lava. It slides its width and 8 more into a wall at speed 75 when its
+  trigger is touched, and a run alone back from the key falls short of the far side. From the
+  trigger's edge the player runs across the door's top in a straight line, at `sv_maxspeed`. The
+  run ends in one of two ways:
+  - on ground beyond the door at about its height;
+  - in a running jump (BOT-2.34) from the last place the door still bears the player.
 
 ## BOT-3 What a bot sees
 

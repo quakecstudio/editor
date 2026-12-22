@@ -236,6 +236,9 @@ const PACE: f32 = 16.0;
 /// The four level paces a player takes from a place, along the axes.
 const FLAT: [[f32; 2]; 4] = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
 const FINE: f32 = 2.0;
+/// How many paces a run that crosses a sliding door may take to come onto it (BOT-2.37): from a
+/// place beside it, the first.
+const PACES_ONTO: usize = 2;
 /// How many fine steps make a pace: a walk toward a trigger from a place tries each short of it.
 const WALKED_INTO: u8 = 8;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
@@ -841,6 +844,52 @@ impl Lift {
     }
 }
 
+/// A `func_door` that comes back by itself and slides sideways when fired, as a bridge drawn
+/// back into a wall (BOT-2.37).
+#[derive(Clone, Copy, Debug)]
+struct Slide {
+    /// What fires it.
+    opener: Held,
+    /// Its box where it is drawn, as it starts.
+    bounds: Bounds,
+    /// Which way firing moves it, and how far.
+    by: Vec3,
+    /// How fast it moves: its `speed`, or [`Slide::SPEED`].
+    speed: f32,
+}
+
+impl Slide {
+    /// How fast a door with no `speed` moves: "`if (!self.speed) self.speed = 100;`"
+    /// (`func_door`, `doors.qc`).
+    const SPEED: f32 = 100.0;
+
+    /// Whether a player at `at` stands at the height of its top where it is drawn.
+    fn level(&self, at: Vec3) -> bool {
+        (at.z() - (self.bounds.maxs().z() + FEET)).abs() < FINE
+    }
+
+    /// The least of its corners along `ahead`: its back edge as it moves that way.
+    fn back(&self, ahead: Vec3) -> f32 {
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        [
+            [min.x(), min.y()],
+            [min.x(), max.y()],
+            [max.x(), min.y()],
+            [max.x(), max.y()],
+        ]
+        .into_iter()
+        .map(|[x, y]| Vec3::new(x, y, 0.0).dot(ahead))
+        .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Whether a player's box at `at` is over its top where it is drawn.
+    fn under(&self, at: Vec3) -> bool {
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        (min.x() - HALF..max.x() + HALF).contains(&at.x())
+            && (min.y() - HALF..max.y() + HALF).contains(&at.y())
+    }
+}
+
 /// How a player comes to where a move ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {
@@ -1417,6 +1466,9 @@ pub struct Ground<'a> {
     walls: Vec<usize>,
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
+    slides: Vec<Slide>,
+    /// How fast a player runs: `sv_maxspeed` (BOT-2.19).
+    run: f32,
     new_plats: Vec<NewPlat>,
     buttons: Vec<Button>,
     trains: Vec<Train>,
@@ -1502,6 +1554,7 @@ impl<'a> Ground<'a> {
     /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.19).
     pub fn moves_by(&mut self, motion: &Motion) {
         self.jump = self.jump.map(|jump| jump.under(motion));
+        self.run = motion.max_speed;
     }
 
     /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
@@ -1605,6 +1658,8 @@ impl<'a> Ground<'a> {
             walls: Vec::new(),
             firings: Vec::new(),
             lifts: Vec::new(),
+            slides: Vec::new(),
+            run: Motion::DECLARED.max_speed,
             new_plats: Vec::new(),
             buttons: Vec::new(),
             trains: Vec::new(),
@@ -1728,6 +1783,23 @@ impl<'a> Ground<'a> {
                     down: up.min(0.0),
                     depth: volume.bounds.maxs().z() - volume.bounds.mins().z(),
                     trigger: None,
+                });
+            }
+            // A door that slides sideways and comes back by itself bears a player standing on it
+            // for a time once fired (BOT-2.37).
+            if let (Some(by), Some(opener), Stays::Returns) = (offset, opener, stays)
+                && by.z() == 0.0
+                && !by.is_zero()
+                && flags & DOOR_START_OPEN == 0
+            {
+                ground.slides.push(Slide {
+                    opener,
+                    bounds: volume.bounds,
+                    by,
+                    speed: r
+                        .float(b"speed")
+                        .filter(|speed| *speed > 0.0)
+                        .unwrap_or(Slide::SPEED),
                 });
             }
             if let Some(model) = r.model {
@@ -3093,6 +3165,76 @@ impl<'a> Ground<'a> {
         })
     }
 
+    /// Where a player at `at` runs to across a door that slides sideways, onto which the run
+    /// sets out at the height of its top (BOT-2.37). The player fires it there, and it is back
+    /// where it is drawn each time, as it comes back by itself. A player who fires it by a
+    /// trigger over it walks out on it to the trigger first, as on a floor. `SV_PushMove` carries the
+    /// player with the door until a wall stops the player (PHYS-3.3, PHYS-3.6). The door then
+    /// slides from under the player, and bears the player until its back edge passes the
+    /// player's box. Meanwhile the player runs at [`Ground::run`] across its top in a straight
+    /// line. The run ends on ground beyond the door at about its height, or in a running jump
+    /// from the last place the door still bears the player (`Ground::leaps`). A door that carries
+    /// the player all the way bears the player where it stops (BOT-2.33), and makes no such run.
+    fn slid(&self, held: Held, at: Vec3) -> Vec<Landing> {
+        let mut landings = Vec::new();
+        for slide in self.slides.iter().filter(|slide| slide.level(at)) {
+            let fired = held.with(slide.opener);
+            let (ahead, length) = slide.by.normalize();
+            let back = slide.back(ahead);
+            for [dx, dy] in FLAT {
+                let step = Vec3::new(dx, dy, 0.0);
+                let paces = |from: f32| {
+                    std::iter::successors(Some(from), |run| Some(run + PACE))
+                        .map(move |run| at.scaled_add(run / PACE, step))
+                };
+                // Where the run comes onto the door, and how far a wall lets the door carry the
+                // player from there.
+                let Some(on) = paces(0.0)
+                    .take_while(|to| !self.blocked(fired, *to))
+                    .take(PACES_ONTO)
+                    .find(|to| slide.under(*to))
+                else {
+                    continue;
+                };
+                let mut carried = 0.0;
+                while carried < length && !self.blocked(fired, on.scaled_add(carried + FINE, ahead))
+                {
+                    carried += FINE;
+                }
+                if carried >= length {
+                    continue;
+                }
+                let lane = ahead * carried;
+                let reach = self.run * (on.scaled_add(carried, ahead).dot(ahead) + HALF - back)
+                    / slide.speed;
+                // The last place on the door within the time it bears the player, from which a
+                // running jump carries on past it.
+                let mut last_on = None;
+                for to in paces(PACE).map(|to| to + lane) {
+                    if self.blocked(fired, to) {
+                        break;
+                    }
+                    if (to - lane - at).length() - (on - at).length() > reach {
+                        break;
+                    }
+                    if !slide.under(to) {
+                        let landing = self.fall(fired, to);
+                        if landing.at.z() >= to.z() - CLIMB {
+                            landings.push(landing);
+                        }
+                        last_on = None;
+                        break;
+                    }
+                    last_on = Some(to);
+                }
+                if let Some(from) = last_on {
+                    landings.extend(self.leaps(fired, from, [dx, dy]));
+                }
+            }
+        }
+        landings
+    }
+
     /// The lift whose top `at` stands on, if any.
     fn riding(&self, at: Vec3) -> Option<&Lift> {
         if self.floor_bears(at) {
@@ -3281,6 +3423,7 @@ impl<'a> Ground<'a> {
                 self.carried_up(held, at, Bears::Door)
                     .map(|up| self.ridden(at, up)),
             );
+            next.extend(self.slid(held, at));
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
             for step in FLAT {

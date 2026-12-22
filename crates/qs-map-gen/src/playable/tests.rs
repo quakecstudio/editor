@@ -3031,3 +3031,50 @@ fn a_leap_lands_on_and_off_a_train_away_from_where_it_starts() {
     );
     assert_eq!(exit(None), ExitReach::NotReached, "no train");
 }
+
+// spec BOT-2.37: a bridge that slides into a wall when its trigger is touched, and comes back
+// after its wait, is crossed by a run that ends in a running jump while it still bears the player;
+// one that slides away too fast is not crossed, unless its trigger starts far enough out on it
+#[test]
+fn a_bridge_that_slides_away_is_crossed_at_a_run() {
+    /// Where the bridge ends and the floor across the pit begins.
+    const FAR: f64 = 448.0;
+    let exit = |speed: &str, trigger_west: f64| {
+        let bridge = entity(
+            "func_door",
+            &[
+                ("targetname", "bridge"),
+                ("angle", "270"),
+                ("wait", "10"),
+                ("lip", "-8"),
+                ("speed", speed),
+            ],
+            vec![cuboid([0.0, -WIDE, -16.0], [FAR, WIDE, 0.0])],
+        );
+        let trigger = entity(
+            "trigger_multiple",
+            &[("target", "bridge"), ("wait", "10")],
+            vec![cuboid([trigger_west, -WIDE, 16.0], [FAR, WIDE, 48.0])],
+        );
+        Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+                cuboid([FAR, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            entities: vec![bridge, trigger],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    // At 300 a second the bridge bears the player for 320 * 256 / 300, about 273 units of run:
+    // a jump carries the player the rest of the way across.
+    assert_eq!(exit("300", 0.0), ExitReach::Reached, "a run, then a jump");
+    assert_eq!(exit("400", 0.0), ExitReach::NotReached, "too fast");
+    assert_eq!(
+        exit("400", 100.0),
+        ExitReach::Reached,
+        "too fast, but the trigger is 100 in"
+    );
+}
