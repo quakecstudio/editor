@@ -3198,3 +3198,26 @@ fn a_trigger_round_a_solid_altar_is_shot() {
     assert_eq!(exit(true), ExitReach::Reached, "the altar shot");
     assert_eq!(exit(false), ExitReach::NotReached, "nothing to shoot");
 }
+
+// spec BOT-2.42: a ledge that is a touch door starting open slides out of the wall as a player
+// comes to it and bears the player up to a shelf; one that does not start open slides away
+#[test]
+fn a_touch_door_that_starts_open_is_a_ledge() {
+    let exit = |spawnflags: &str| {
+        let ledge = entity(
+            "func_door",
+            &[("spawnflags", spawnflags), ("angle", "90"), ("lip", "-8")],
+            vec![cuboid([100.0, 96.0, 24.0], [200.0, WIDE, 36.0])],
+        );
+        Room {
+            world: vec![cuboid([200.0, -WIDE, 0.0], [LONG, WIDE, 72.0])],
+            entities: vec![ledge],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit("1"), ExitReach::Reached, "starts open");
+    assert_eq!(exit("0"), ExitReach::NotReached, "starts shut");
+}

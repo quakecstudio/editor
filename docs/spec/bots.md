@@ -514,6 +514,15 @@ opens them.
   trace stops on its box before anything inside it. e4m6's altar is such a trigger, closed round a
   solid altar whose middle is inside the world. Shooting it opens the wall in front of the silver
   key.
+- **BOT-2.42** A `func_door` that starts open (`DOOR_START_OPEN`, 1) and that a player's touch
+  moves stands where it is drawn for a player beside it or on it. It spawns moved: "`setorigin
+  (self, self.pos2);`" (`func_door`, `doors.qc`). Its trigger field is its drawn box grown by 60
+  across and 8 up and down: "`setsize (trigger, t1 - '60 60 8', t2 + '60 60 8');`"
+  (`spawn_field`). A player in the field moves the door back to where it is drawn. The door waits
+  there while the player stays in the field, since each touch at its top restarts the wait: "`//
+  reset top wait time`", then "`self.nextthink = self.ltime + self.wait;`" (`door_go_up`). e2m5's
+  wall ledges are such doors. Each slides out as the player comes to it, up to the platforms
+  above.
 
 ## BOT-3 What a bot sees
 

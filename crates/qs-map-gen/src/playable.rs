@@ -1850,14 +1850,22 @@ impl<'a> Ground<'a> {
                         rest: r.origin(),
                     });
                 }
-                ground.doors.push(Door {
-                    model,
-                    from: NOT_MOVED,
-                    opener,
-                    open,
-                    stays,
-                    starts,
-                });
+                // One a player's touch moves, that starts open, comes to where it is drawn as a
+                // player comes within its trigger field, and stays there while the player is in
+                // the field: so it stands where it is drawn for a player beside it or on it
+                // (BOT-2.42).
+                if opener.is_none() && starts == Starts::Open && !closed.contains(&group) {
+                    ground.walls.push(model);
+                } else {
+                    ground.doors.push(Door {
+                        model,
+                        from: NOT_MOVED,
+                        opener,
+                        open,
+                        stays,
+                        starts,
+                    });
+                }
             }
             let Some(bit) = bit.filter(|_| opener.is_some()) else {
                 if !closed.contains(&group) {
