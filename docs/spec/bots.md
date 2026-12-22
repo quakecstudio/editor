@@ -416,6 +416,13 @@ opens them.
   & other.items) != self.items`". Hexen II's refuses a player that lacks any puzzle piece the door
   names (`check_puzzle_pieces`, `client_has_piece`). A walker that holds the key walks into the
   door, and its touch opens it. e2m1's and e4m1's gold key doors are such doors.
+- **BOT-2.28** A plat carries up a player who stands or swims over it in its shaft, below where it
+  stops at its top, as it carries one on it at its bottom (BOT-2.13). A plat moves through the
+  world: `SV_PushMove` moves its origin with no trace (PHYS-3.2). As it rises, it pushes up a player
+  whose box it comes into (PHYS-3.3). A `func_plat` with no `height` goes down by its own height
+  less 8: "`self.pos2_z = self.origin_z - self.size_z + 8;`" (`plats.qc`). So its top at the bottom
+  may lie under the floor of its shaft. e2m5's plat rises so from under the water at the foot of its
+  shaft.
 
 ## BOT-3 What a bot sees
 

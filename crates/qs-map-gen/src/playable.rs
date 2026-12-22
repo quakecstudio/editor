@@ -763,11 +763,13 @@ impl Lift {
         self.holds(at) && (at.z() - (self.top + FEET)).abs() < FINE
     }
 
-    /// Whether a player at `at` stands on the lift down: on it, or on the floor of its shaft
-    /// at most a step below its top, from where a player steps onto it.
+    /// Whether a player at `at` stands on the lift down: on it, on the floor of its shaft at
+    /// most a step below its top, from where a player steps onto it, or on a floor over it below
+    /// where it stops at its top (BOT-2.28). A lift passes through the world (`MOVETYPE_PUSH`),
+    /// and as it rises it pushes up a player standing over it.
     fn at_bottom(&self, at: Vec3) -> bool {
         let on = self.bottom + FEET;
-        self.holds(at) && (on - CLIMB - self.depth..=on + FINE).contains(&at.z())
+        self.holds(at) && (on - CLIMB - self.depth..self.top + FEET - FINE).contains(&at.z())
     }
 }
 
@@ -3038,6 +3040,11 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
+            // A plat that rises out of the water under the swimmer carries it up (BOT-2.28).
+            next.extend(
+                self.carried_up(held, at, Bears::Plat)
+                    .map(|up| self.ridden(at, up)),
+            );
             next.retain(|landing| !self.pushed_back(at, landing.gone_to()));
         } else if let Some(lift) = self.riding(at) {
             // On a lift at its top: across it at its height, or off it as from a floor. It

@@ -1063,6 +1063,72 @@ fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
     assert!(ground.riding(Vec3::new(west, 0.0, 23.0)).is_some());
 }
 
+/// The room with a landing at height 0 west of x -64 and a plat from there to x 160, 112 wide, whose
+/// top is at 0 and which goes down 128; the floor of its shaft is at -104, 24 over the plat at its
+/// bottom, and with `flooded` the shaft holds water up to -48.
+fn sunk_plat(flooded: bool) -> Vec<u8> {
+    const EAST: f64 = 160.0;
+    const SIDE: f64 = 56.0;
+    let bottom = -HIGH;
+    let mut floor = vec![
+        cuboid([-LONG, -WIDE, bottom], [LIFT_WEST, WIDE, 0.0]),
+        cuboid([EAST, -WIDE, bottom], [LONG, WIDE, 0.0]),
+        cuboid([LIFT_WEST, -WIDE, bottom], [EAST, -SIDE, 0.0]),
+        cuboid([LIFT_WEST, SIDE, bottom], [EAST, WIDE, 0.0]),
+        cuboid([LIFT_WEST, -SIDE, bottom], [EAST, SIDE, -104.0]),
+    ];
+    if flooded {
+        let water = Brush::cuboid(
+            DBounds::new(
+                DVec3::new(LIFT_WEST, -SIDE, -104.0),
+                DVec3::new(EAST, SIDE, -48.0),
+            ),
+            &Surface {
+                texture: b"*water1".to_vec(),
+                ..rock()
+            },
+        )
+        .unwrap();
+        floor.push(water);
+    }
+    let plat = entity(
+        "func_plat",
+        &[("height", "128")],
+        vec![cuboid([LIFT_WEST, -SIDE, -16.0], [EAST, SIDE, 0.0])],
+    );
+    Room {
+        floor,
+        entities: vec![plat],
+        ..Room::default()
+    }
+    .map()
+}
+
+// spec BOT-2.28: a plat whose bottom is under the floor of its shaft carries up a player who stands
+// on that floor over it, and one who swims in the water over it: the plat passes through the world
+// as it rises and pushes the player up to its top
+#[test]
+fn a_plat_sunk_under_its_shafts_floor_carries_a_player_up() {
+    for flooded in [false, true] {
+        let compiled = qs_map_bsp::Compiler::default()
+            .compile(&sunk_plat(flooded), None)
+            .unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let graph = ground.graph(&[Vec3::new(48.0, 0.0, -80.0)]).unwrap();
+        let carried = (0..graph.len())
+            .filter_map(|n| graph.place(n))
+            .filter(|&place| graph.point(place).is_some_and(|at| at.z() < -24.0))
+            .any(|place| {
+                graph
+                    .moves_from(place)
+                    .filter_map(|to| graph.point(to))
+                    .any(|to| (to.z() - 24.0).abs() < FINE)
+            });
+        assert!(carried, "flooded {flooded}");
+    }
+}
+
 /// The room with stairs of ten steps of 8 from x -320, each 32 deep, under a ceiling 80 above
 /// each step: room for a step of 8 at a step's edge, under the one before, and not for a whole
 /// climb of 18; and the floor past them at the stairs' top.
