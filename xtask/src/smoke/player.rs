@@ -112,6 +112,10 @@ const PLAT_MIDDLE: f64 = 32.0;
 const STEP_INTO_FRAMES: u32 = 72;
 /// How far from a doorway the places are that the player visits again to look through it.
 const DOORWAY_REACH: f64 = 128.0;
+/// How the player's walks wade, in the order tried (AGPLAY-4.29): first a route that keeps out of
+/// slime and lava, then, when none leads there, one through them, as e1m4's lift is reached
+/// across a slime floor.
+const WADINGS: [&str; 2] = ["dry", "through"];
 /// The classnames, by prefix, of what the player presses or shoots to open something: buttons,
 /// and triggers, which the digest lists only when a shot sets them off (AGPLAY-2.19). Setting
 /// one off sends the player back to the doors.
@@ -808,7 +812,6 @@ impl<'s> Player<'s> {
         let mut params = json!({
             "frames": WALK_FRAMES,
             "foes": self.mode.foes(),
-            "wading": "dry",
         });
         let goals: Vec<(&str, Value)> = match target {
             Target::Edict(edict) => vec![("edict", json!(edict))],
@@ -825,16 +828,19 @@ impl<'s> Player<'s> {
                 .collect(),
         };
         let mut answered = Ok(Value::Null);
-        for (name, goal) in goals {
-            if let Some(object) = params.as_object_mut() {
-                object.insert(name.to_owned(), goal);
-            }
-            answered = self.call("game.goto", params.clone());
-            let no_route = answered
-                .as_ref()
-                .is_ok_and(|answer| answer.get("end").and_then(Value::as_str) == Some("no_route"));
-            if !no_route {
-                break;
+        'wadings: for wading in WADINGS {
+            for (name, goal) in &goals {
+                if let Some(object) = params.as_object_mut() {
+                    object.insert((*name).to_owned(), goal.clone());
+                    object.insert("wading".to_owned(), json!(wading));
+                }
+                answered = self.call("game.goto", params.clone());
+                let no_route = answered.as_ref().is_ok_and(|answer| {
+                    answer.get("end").and_then(Value::as_str) == Some("no_route")
+                });
+                if !no_route {
+                    break 'wadings;
+                }
             }
         }
         let answer = match answered {
@@ -1105,6 +1111,30 @@ mod tests {
             assert_eq!(command, "game.goto");
             Ok(json!({ "end": "arrived", "frames": 1, "state": {} }))
         }
+    }
+
+    /// Ends a walk with no route unless it may wade through what hurts.
+    struct DryWay;
+
+    impl Surface for DryWay {
+        fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            assert_eq!(command, "game.goto");
+            let end = if params["wading"] == "through" {
+                "arrived"
+            } else {
+                "no_route"
+            };
+            Ok(json!({ "end": end, "frames": 1, "state": {} }))
+        }
+    }
+
+    // No spec statement: L-254, a walk with no dry route goes through slime or lava instead
+    #[test]
+    fn a_walk_with_no_dry_route_wades_through() {
+        let mut surface = DryWay;
+        let mut player = Player::new(&mut surface, Mode::Gating, 1);
+        player.walk(Target::Edict(7)).unwrap();
+        assert!(player.memory.reached.contains(&7));
     }
 
     // No spec statement: L-254, a button pressed sends the player back to the doors it reached,
