@@ -69,6 +69,7 @@ void() monster_thing = {
     setorigin(self, self.origin);
 };
 void() downed = { monster_thing(); self.solid = 0; };
+void() hidden_mark = { mark(); self.modelindex = 0; self.model = \"\"; };
 void(entity e, float chan, string samp, float vol, float atten) sound = #8;
 entity(entity e) nextent = #47;
 void() wakes = { sound(self, 2, \"ogre/ogwake.wav\", 1, 1); };
@@ -665,6 +666,29 @@ fn what_takes_damage_is_listed_with_the_guns_lay() {
         assert!(
             other.get("shot").is_none() && other.get("aim").is_none(),
             "{other}"
+        );
+    }
+}
+
+// spec AGPLAY-2.19: what a shot sets off is listed though the client is not sent it, with the gun's
+// lay, as id's trigger with `health`; a monster the client is not sent is not, in each game
+#[test]
+fn what_a_shot_sets_off_is_listed_though_not_sent() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        let mark = spawned(&mut host, "hidden_mark", [-200.0, -40.0, 60.0]);
+        let ghost = spawned(&mut host, "ghost", [-200.0, 40.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let entities = digest["entities"].as_array().unwrap();
+        let listed = entities.iter().find(|entity| entity["edict"] == mark);
+        let listed = listed.unwrap_or_else(|| panic!("{game:?}: {mark} not listed: {digest}"));
+        assert_eq!(listed["shot"], "clear", "{game:?}: {listed}");
+        assert_eq!(listed["classname"], "hidden_mark", "{game:?}: {listed}");
+        assert!(
+            !entities.iter().any(|entity| entity["edict"] == ghost),
+            "{game:?}: {digest}"
         );
     }
 }

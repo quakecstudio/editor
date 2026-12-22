@@ -112,8 +112,10 @@ const PLAT_MIDDLE: f64 = 32.0;
 const STEP_INTO_FRAMES: u32 = 72;
 /// How far from a doorway the places are that the player visits again to look through it.
 const DOORWAY_REACH: f64 = 128.0;
-/// The classnames, by prefix, of buttons: pressing one sends the player back to the doors.
-const BUTTONS: [&str; 2] = ["func_button", "button"];
+/// The classnames, by prefix, of what the player presses or shoots to open something: buttons,
+/// and triggers, which the digest lists only when a shot sets them off (AGPLAY-2.19). Setting
+/// one off sends the player back to the doors.
+const BUTTONS: [&str; 3] = ["func_button", "button", "trigger_"];
 /// The classnames, by prefix, of doors: tried again whenever the items held change.
 const DOORS: [&str; 2] = ["door", "func_door"];
 /// The classnames, by prefix, of what is taken by walking onto it: Quake's items and weapons,
@@ -1112,6 +1114,7 @@ mod tests {
         for (classname, again) in [
             ("func_button", true),
             ("button", true),
+            ("trigger_once", true),
             ("item_health", false),
         ] {
             let mut surface = Arrives;

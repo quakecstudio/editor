@@ -194,6 +194,18 @@ impl Body {
             && self.velocity.is_zero()
     }
 
+    /// Whether a shot is what sets it off (AGPLAY-4.32): it takes damage (`takedamage` above 0),
+    /// stops a shot (`solid` neither `SOLID_NOT` nor `SOLID_TRIGGER`), and is neither a client
+    /// nor a monster by its `flags`. Such are id's button and door with `health`, and a trigger
+    /// with `health`, which `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" with
+    /// "`self.takedamage = DAMAGE_YES;`" (`triggers.qc`).
+    #[must_use]
+    pub fn opens_when_shot(&self) -> bool {
+        self.takedamage > 0.0
+            && Solid::from_float(self.solid).clips()
+            && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
+    }
+
     /// Whether a touch of `player`'s opens it, a key door, as `door_touch` has it (BOT-2.27). A
     /// door with no key returns before it opens. Quake's opens to a player that holds every key
     /// bit of its `items`: "`if ( (self.items & other.items) != self.items )`" refuses any other.

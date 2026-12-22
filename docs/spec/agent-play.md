@@ -287,6 +287,13 @@ from the server what the client does not hold, so an agent's reading agrees with
   true for the player's own, which the bar brackets. A QuakeWorld spectator is not in it. In a game
   of one, where no frags are drawn, it is empty. It tells nothing else of another player: no screen
   shows what another holds.
+- **AGPLAY-2.19** The entities listed (AGPLAY-2.5) take in what a shot sets off (AGPLAY-4.32)
+  though the client is not sent it, when the player sees it within the radius, as a sent entity is
+  seen (AGPLAY-2.9). It has `classname`, `health`, `origin`, `middle`, `distance`, `shot` and `aim`
+  as a sent entity has them; its `model` is empty and its `frame` 0. id's trigger with `health` is
+  such: `InitTrigger` sets "`self.modelindex = 0;`" (`triggers.qc`), so
+  `SV_WriteEntitiesToClient` sends it to no client. Its brushes are drawn by the world's faces
+  behind it, which a player sees and shoots: e4m3's way on opens when one is shot.
 
 ### Constants
 
@@ -599,14 +606,20 @@ through each game's own client and networking; it never moves the player itself.
   floor beside it nearer its place. With no such place, or no route, `goto` is answered at once,
   after no frame, with `end` `no_route`.
 
-- **AGPLAY-4.32** A walk to a brush entity whose `takedamage` is above 0 reaches it from where it
-  can be shot, not from beside it. Such an entity opens when shot: id's button and door with
-  `health` set `takedamage` to `DAMAGE_YES` and `th_die`, and the button sets no `touch`
-  (`buttons.qc`). The last place of its route is any within `AGPLAY_SHOT_REACH` of its box, not
-  `AGPLAY_PLACE_REACH`. The place is in line when a line from the player's gun there
-  (AGPLAY-5.6) to the middle of the box meets nothing or that entity. The walk does not run at
-  the entity at its end (AGPLAY-4.10). So a button high on a wall, as e1m4's two that bring its
-  bridge, is walked to a floor it can be shot from.
+- **AGPLAY-4.32** A walk to what a shot sets off reaches it from where it can be shot, not from
+  beside it. A shot sets off an entity that meets all of these:
+  - its `takedamage` is above 0;
+  - its `solid` is neither `SOLID_NOT` nor `SOLID_TRIGGER`, so a shot stops on it;
+  - its `flags` hold neither `FL_CLIENT` nor `FL_MONSTER`.
+
+  Such are id's button and door with `health`, which set `takedamage` to `DAMAGE_YES` and
+  `th_die`, the button with no `touch` (`buttons.qc`). So is id's trigger with `health`, which
+  `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" (`triggers.qc`). The last place of the
+  route is any within `AGPLAY_SHOT_REACH` of the entity's box, not `AGPLAY_PLACE_REACH`. The place
+  is in line when a line from the player's gun there (AGPLAY-5.6) to the middle of the box meets
+  nothing or that entity. The walk does not run at the entity at its end (AGPLAY-4.10). So a
+  button high on a wall, as e1m4's two that bring its bridge, is walked to a floor it can be shot
+  from.
 
 - **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.23) plans its route again
   from where the player is, as AGPLAY-4.31 and AGPLAY-4.30 say, instead of ending. So a walk whose

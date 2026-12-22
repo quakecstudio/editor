@@ -17,7 +17,6 @@ use qs_bridge::{
     self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
 use qs_client::Client;
-use qs_sim::collision::Solid;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Value, json};
@@ -153,8 +152,7 @@ pub(super) struct Routing {
 pub(super) enum Reach {
     /// From a place within reach of its box, as a player touches it.
     Touch,
-    /// From a place the player's gun has a clear shot at it from: a brush entity the game lets be
-    /// hurt, which opens when shot.
+    /// From a place the player's gun has a clear shot at it from: what a shot sets off.
     Shot,
 }
 
@@ -175,11 +173,10 @@ pub(super) enum Goal {
 }
 
 impl Goal {
-    /// The goal of walking to `body`'s box: one shot from afar when it is a brush entity whose
-    /// `takedamage` is above 0 (AGPLAY-4.32), as id's button and door with `health` are
-    /// ("`self.takedamage = DAMAGE_YES;`" by "`self.th_die = button_killed;`", `buttons.qc`).
+    /// The goal of walking to `body`'s box: one shot from afar when a shot is what sets it off
+    /// (AGPLAY-4.32).
     fn box_of(body: &Body) -> Self {
-        let shot = Solid::from_float(body.solid) == Solid::Bsp && body.takedamage > 0.0;
+        let shot = body.opens_when_shot();
         Self::Edict {
             number: body.number,
             at: standing_on(body),
@@ -1272,7 +1269,7 @@ mod tests {
     use qs_sim::{Body, GameBody, Motion, Team};
     use qs_units::{Axis, Bounds, Vec3};
 
-    use super::{Goal, Walking};
+    use super::{Goal, Reach, Walking};
 
     /// A brush model across the x axis from 8 to 24 that stops a player.
     fn button() -> Body {
@@ -1344,5 +1341,28 @@ mod tests {
         assert!(presses(0.125, Vec3::new(10.0, 0.0, 0.0), 0.0));
         assert!(presses(0.9375, Vec3::from(runs), 0.0));
         assert!(!presses(1.0, Vec3::from(runs), 0.0), "held off");
+    }
+    // spec AGPLAY-4.32: a walk reaches by a shot only what a shot sets off: a solid thing that
+    // takes damage and is neither a monster nor a client; a trigger a touch sets off, or a button
+    // that takes no damage, is reached by touch
+    #[test]
+    fn a_walk_reaches_by_a_shot_only_what_a_shot_sets_off() {
+        let reach = |body: Body| match Goal::box_of(&body) {
+            Goal::Edict { reach, .. } => Some(reach),
+            Goal::Point(_) => None,
+        };
+        let hurt = |solid: f32, flags: f32| Body {
+            solid,
+            flags,
+            takedamage: 1.0,
+            ..button()
+        };
+        assert_eq!(reach(button()), Some(Reach::Touch));
+        assert_eq!(reach(hurt(4.0, 0.0)), Some(Reach::Shot));
+        assert_eq!(reach(hurt(2.0, 0.0)), Some(Reach::Shot));
+        assert_eq!(reach(hurt(1.0, 0.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(0.0, 0.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(2.0, 32.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(3.0, 8.0)), Some(Reach::Touch));
     }
 }
