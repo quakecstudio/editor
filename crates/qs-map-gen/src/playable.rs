@@ -3232,10 +3232,13 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
-            // A plat or a train that rises out of the water under the swimmer carries it up
-            // (BOT-2.28); a train under a walker does so with the walker's other moves.
+            // A plat, a door that moves up or down, or a train that rises out of the water under
+            // the swimmer carries it up (BOT-2.28, BOT-2.36); a train under a walker does so with
+            // the walker's other moves.
             next.extend(
-                self.carried_up(held, at, Bears::Plat)
+                [Bears::Plat, Bears::Door]
+                    .into_iter()
+                    .filter_map(|bears| self.carried_up(held, at, bears))
                     .map(|up| self.ridden(at, up)),
             );
             next.extend(self.train_rides(held, at));

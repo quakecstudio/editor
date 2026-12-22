@@ -1063,10 +1063,21 @@ fn the_edge_of_a_lifts_landing_is_beside_the_lift() {
     assert!(ground.riding(Vec3::new(west, 0.0, 23.0)).is_some());
 }
 
-/// The room with a landing at height 0 west of x -64 and a plat from there to x 160, 112 wide, whose
-/// top is at 0 and which goes down 128; the floor of its shaft is at -104, 24 over the plat at its
-/// bottom, and with `flooded` the shaft holds water up to -48.
-fn sunk_plat(flooded: bool) -> Vec<u8> {
+/// The lifts of [`sunk_lift`].
+#[derive(Clone, Copy, Debug)]
+enum SunkLift {
+    /// A plat whose top is at 0 and which goes down 128: the floor of its shaft is 24 over it at
+    /// its bottom.
+    Plat,
+    /// A door that fills its shaft from its floor up to 0 and goes down when touched, as id's
+    /// doors do, by its height less its lip of 8, to a top at -96.
+    Door,
+}
+
+/// The room with a landing at height 0 west of x -64 and a lift from there to x 160, 112 wide,
+/// whose top is at 0; the floor of its shaft is at -104, and with `flooded` the shaft holds water
+/// up to -48.
+fn sunk_lift(flooded: bool, lift: SunkLift) -> Vec<u8> {
     const EAST: f64 = 160.0;
     const SIDE: f64 = 56.0;
     let bottom = -HIGH;
@@ -1091,14 +1102,21 @@ fn sunk_plat(flooded: bool) -> Vec<u8> {
         .unwrap();
         floor.push(water);
     }
-    let plat = entity(
-        "func_plat",
-        &[("height", "128")],
-        vec![cuboid([LIFT_WEST, -SIDE, -16.0], [EAST, SIDE, 0.0])],
-    );
+    let lift = match lift {
+        SunkLift::Plat => entity(
+            "func_plat",
+            &[("height", "128")],
+            vec![cuboid([LIFT_WEST, -SIDE, -16.0], [EAST, SIDE, 0.0])],
+        ),
+        SunkLift::Door => entity(
+            "func_door",
+            &[("angle", "-2")],
+            vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
+        ),
+    };
     Room {
         floor,
-        entities: vec![plat],
+        entities: vec![lift],
         ..Room::default()
     }
     .map()
@@ -1110,22 +1128,37 @@ fn sunk_plat(flooded: bool) -> Vec<u8> {
 #[test]
 fn a_plat_sunk_under_its_shafts_floor_carries_a_player_up() {
     for flooded in [false, true] {
-        let compiled = qs_map_bsp::Compiler::default()
-            .compile(&sunk_plat(flooded), None)
-            .unwrap();
-        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
-        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-        let graph = ground.graph(&[Vec3::new(48.0, 0.0, -80.0)]).unwrap();
-        let carried = (0..graph.len())
-            .filter_map(|n| graph.place(n))
-            .filter(|&place| graph.point(place).is_some_and(|at| at.z() < -24.0))
-            .any(|place| {
-                graph
-                    .moves_from(place)
-                    .filter_map(|to| graph.point(to))
-                    .any(|to| (to.z() - 24.0).abs() < FINE)
-            });
-        assert!(carried, "flooded {flooded}");
+        assert!(carried_out(flooded, SunkLift::Plat), "flooded {flooded}");
+    }
+}
+
+/// Whether a player starting in the shaft of [`sunk_lift`] makes a move from under the floor
+/// beside it up onto the lift's top at 0.
+fn carried_out(flooded: bool, lift: SunkLift) -> bool {
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&sunk_lift(flooded, lift), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+    let graph = ground.graph(&[Vec3::new(48.0, 0.0, -80.0)]).unwrap();
+    (0..graph.len())
+        .filter_map(|n| graph.place(n))
+        .filter(|&place| graph.point(place).is_some_and(|at| at.z() < -24.0))
+        .any(|place| {
+            graph
+                .moves_from(place)
+                .filter_map(|to| graph.point(to))
+                .any(|to| (to.z() - 24.0).abs() < FINE)
+        })
+}
+
+// spec BOT-2.36: a door that moves down when touched and comes back carries up a player who swims
+// over it where it has gone, as it does one who stands on it: here it fills its shaft up to the
+// floor beside it, and the water is too far under that floor to climb out of
+#[test]
+fn a_door_sunk_under_water_carries_a_swimmer_up() {
+    for flooded in [false, true] {
+        assert!(carried_out(flooded, SunkLift::Door), "flooded {flooded}");
     }
 }
 

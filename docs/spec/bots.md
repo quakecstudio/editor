@@ -471,6 +471,13 @@ opens them.
   train's top, though the box overhangs the edge. From there the player moves as from any floor, and
   a running jump leaps off the train's edge. e4m4's way on is a jump onto a moving bridge where it
   stops away from its start.
+- **BOT-2.36** A `func_door` that moves up or down carries up a player who swims over it, as it
+  carries one who stands on it (BOT-2.28). Once fired, such a door goes to where firing moves it,
+  waits its `wait`, and comes back: "`self.think = door_go_down;`" (`door_hit_top`), then
+  "`SUB_CalcMove (self.pos1, self.speed, door_hit_bottom);`" (`door_go_down`, `doors.qc`). As it
+  rises, it pushes up a player whose box it comes into (PHYS-3.3). So a door that sinks under water
+  when fired lifts a swimmer over it out of the water when it comes back. e3m4's way on is such a
+  pillar, which a trigger under the water sinks, up to the floor by a lift's button.
 
 ## BOT-3 What a bot sees
 
