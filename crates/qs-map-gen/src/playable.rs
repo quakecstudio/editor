@@ -247,6 +247,12 @@ const WALKED_INTO: u8 = 8;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
+/// How far a plat's trigger reaches over its top ("`tmax = self.maxs - '25 25 -8';`",
+/// `plat_spawn_inside_trigger`).
+const TRIGGER_OVER: f32 = 8.0;
+/// The `spawnflags` bit of a plat whose trigger stays low ("`float PLAT_LOW_TRIGGER = 1;`",
+/// `plats.qc`).
+const PLAT_LOW_TRIGGER: u32 = 1;
 /// How near across a walker comes to a place of its route for the place to be come to (BOT-4.8).
 pub const REACHED_ACROSS: f32 = 24.0;
 /// How far below a walker may stand and still have come to a place of its route (BOT-4.8), at most
@@ -755,20 +761,27 @@ struct Lift {
     trigger: Option<LiftTrigger>,
 }
 
-/// The box across of the trigger that sends a plat up from its bottom (BOT-2.13).
+/// The box of the trigger that sends a plat up from its bottom (BOT-2.13).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiftTrigger {
-    /// Its least x and y.
-    pub min: [f32; 2],
-    /// Its greatest x and y.
-    pub max: [f32; 2],
+    /// Its least and greatest corners.
+    pub bounds: Bounds,
+}
+
+/// How high a plat's trigger reaches (`PLAT_LOW_TRIGGER`, `plats.qc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TriggerReach {
+    /// To [`TRIGGER_OVER`] over the plat's top where it stands up.
+    Travel,
+    /// To [`TRIGGER_OVER`] over its top where it stands down ("`tmax_z = tmin_z + 8;`").
+    Low,
 }
 
 impl LiftTrigger {
-    /// Id's, of a plat whose `mins` and `maxs` are `min` and `max`: [`TRIGGER_INSET`] within its
-    /// edge, or a unit wide in its middle along an axis where that leaves nothing
-    /// (`plat_spawn_inside_trigger`).
-    fn of_plat([min_x, min_y]: [f32; 2], [max_x, max_y]: [f32; 2]) -> Self {
+    /// Id's, of a plat drawn as `plat` that goes down `height`: [`TRIGGER_INSET`] within its
+    /// edge, or a unit wide in its middle along an axis where that leaves nothing, and from its
+    /// top where it stands down as high as `reach` has it (`plat_spawn_inside_trigger`).
+    fn of_plat(plat: Bounds, height: f32, reach: TriggerReach) -> Self {
         let along = |min: f32, max: f32| {
             if max - min <= 2.0 * TRIGGER_INSET {
                 let middle = min.midpoint(max);
@@ -777,19 +790,29 @@ impl LiftTrigger {
                 (min + TRIGGER_INSET, max - TRIGGER_INSET)
             }
         };
+        let ([min_x, min_y, _], [max_x, max_y, top]) = (plat.mins().get(), plat.maxs().get());
         let ((low_x, high_x), (low_y, high_y)) = (along(min_x, max_x), along(min_y, max_y));
+        let low = top - height;
+        let high = match reach {
+            TriggerReach::Travel => top + TRIGGER_OVER,
+            TriggerReach::Low => low + TRIGGER_OVER,
+        };
         Self {
-            min: [low_x, low_y],
-            max: [high_x, high_y],
+            bounds: Bounds::new(
+                Vec3::new(low_x, low_y, low),
+                Vec3::new(high_x, high_y, high),
+            ),
         }
     }
 
-    /// Whether the box of a player anywhere within [`ABOARD`] of `[x, y, _]` touches it.
+    /// Whether the box of a player anywhere within [`ABOARD`] across of `at` touches it.
     fn touched_near(&self, at: Vec3) -> bool {
-        let [x, y, _] = at.get();
         let reach = HALF - ABOARD;
-        let ([min_x, min_y], [max_x, max_y]) = (self.min, self.max);
-        (min_x - reach..=max_x + reach).contains(&x) && (min_y - reach..=max_y + reach).contains(&y)
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        (min.x() - reach..=max.x() + reach).contains(&at.x())
+            && (min.y() - reach..=max.y() + reach).contains(&at.y())
+            && at.z() - FEET <= max.z()
+            && at.z() + HEAD >= min.z()
     }
 }
 
@@ -2343,6 +2366,11 @@ impl<'a> Ground<'a> {
                         });
                     let min = [volume.bounds.mins().x(), volume.bounds.mins().y()];
                     let max = [volume.bounds.maxs().x(), volume.bounds.maxs().y()];
+                    let reach = if r.number(b"spawnflags") & PLAT_LOW_TRIGGER == 0 {
+                        TriggerReach::Travel
+                    } else {
+                        TriggerReach::Low
+                    };
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
                         plat: r.model,
@@ -2353,10 +2381,7 @@ impl<'a> Ground<'a> {
                         down: -height,
                         depth: 0.0,
                         // The QuakeC reads the bounds the engine has, its brushes' own.
-                        trigger: Some(LiftTrigger::of_plat(
-                            [volume.bounds.mins().x(), volume.bounds.mins().y()],
-                            [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
-                        )),
+                        trigger: Some(LiftTrigger::of_plat(volume.bounds, height, reach)),
                     });
                 }
                 ("trigger_teleport", Some(volume))

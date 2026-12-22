@@ -19,7 +19,7 @@ use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 use super::{
     CLIMB, Door, ExitReach, Explored, FEET, FINE, Graph, Ground, Held, JUMP, Jumps, LEAP,
     LiftTravel, LiftTrigger, Mover, Moves, Open, PlayError, Playability, Push, Round, Search,
-    Skill, Sought, Starts, Stays, Touch, Train, Volume, Wading,
+    Skill, Sought, Starts, Stays, Touch, Train, TriggerReach, Volume, Wading,
 };
 
 mod locks;
@@ -830,11 +830,16 @@ fn shaft_plat(height: &str) -> ExitReach {
 }
 
 // spec BOT-2.13: a plat's trigger is 25 within its edge, or a unit wide in its middle when it is 50
-// wide or less, and sends it up for a player within 4 of a place where its box touches it
+// wide or less, and sends it up for a player within 4 of a place where its box touches it; it
+// reaches 8 over the plat's top where it stands up, or down for one with PLAT_LOW_TRIGGER
 #[test]
 fn a_plat_is_sent_up_from_within_its_trigger() {
+    let of = |width: f32, reach| {
+        let plat = Bounds::new(Vec3::ZERO, Vec3::new(width, 200.0, 128.0));
+        LiftTrigger::of_plat(plat, 128.0, reach)
+    };
     let touched = |width: f32, x: f32| {
-        LiftTrigger::of_plat([0.0, 0.0], [width, 200.0]).touched_near(Vec3::new(x, 100.0, 24.0))
+        of(width, TriggerReach::Travel).touched_near(Vec3::new(x, 100.0, 24.0))
     };
     for (x, sent) in [(12.0, false), (13.0, true), (187.0, true), (188.0, false)] {
         assert_eq!(touched(200.0, x), sent, "{x}");
@@ -842,13 +847,18 @@ fn a_plat_is_sent_up_from_within_its_trigger() {
     for (x, sent) in [(12.0, false), (13.0, true), (38.0, true), (39.0, false)] {
         assert_eq!(touched(50.0, x), sent, "narrow, {x}");
     }
-    let aside = |y: f32| {
-        LiftTrigger::of_plat([0.0, 0.0], [200.0, 200.0]).touched_near(Vec3::new(100.0, y, 24.0))
-    };
+    let aside = |y: f32| of(200.0, TriggerReach::Travel).touched_near(Vec3::new(100.0, y, 24.0));
     assert_eq!(
         [12.0, 13.0, 187.0, 188.0].map(aside),
         [false, true, true, false]
     );
+    // How high a player's feet are over the plat where it stands down.
+    let over =
+        |reach, feet: f32| of(200.0, reach).touched_near(Vec3::new(100.0, 100.0, feet + 24.0));
+    for (feet, low) in [(0.0, true), (8.0, true), (9.0, false), (120.0, false)] {
+        assert!(over(TriggerReach::Travel, feet), "{feet}");
+        assert_eq!(over(TriggerReach::Low, feet), low, "low, {feet}");
+    }
 }
 
 // spec BOT-2.13: the bounds the trigger is measured from are the engine's, so a plat whose `size`
@@ -870,8 +880,7 @@ fn a_plat_stands_where_the_game_has_it() {
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
     let trigger = LiftTrigger {
-        min: [-75.0, 0.0],
-        max: [75.0, 1.0],
+        bounds: Bounds::new(Vec3::new(-75.0, 0.0, -120.0), Vec3::new(75.0, 1.0, 16.0)),
     };
     assert_eq!(ground.lifts[0].trigger, Some(trigger));
     let model = ground.lifts[0].plat.unwrap();

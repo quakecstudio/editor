@@ -235,7 +235,11 @@ opens them.
   is 25 within the plat's `mins` and `maxs` ("`tmin = self.mins + '25 25 0';`", "`tmax = self.maxs -
   '25 25 -8';`", `plat_spawn_inside_trigger`). Along an axis where the plat's `size` is 50 or less
   it is a unit wide in its middle ("`tmin_x = (self.mins_x + self.maxs_x) / 2;`", "`tmax_x =
-  tmin_x + 1;`"). Nearer its edge the player walks on it as on a floor, for nothing sends it up. In
+  tmin_x + 1;`"). It reaches up from the plat's top where it stands down to 8 over its top where it
+  stands up. With `PLAT_LOW_TRIGGER` in its `spawnflags` it reaches only 8 up ("`tmax_z = tmin_z +
+  8;`"). So a player on a floor over such a plat does not send it up. e3m1's secret door shut over
+  the plat in its shaft is such a floor.
+  Nearer its edge the player walks on it as on a floor, for nothing sends it up. In
   a running game the trigger is the edict with `solid` 1 whose `enemy` is the plat ("`trigger.enemy
   = self;`"), where there is one: Copper's plat with a `target` takes the trigger of that name in
   place of its own (`plat_try_find_trigger`). The `mins`, `maxs` and `size` are the engine's, which

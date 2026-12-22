@@ -30,7 +30,7 @@ use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
 use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 pub use aim::Aim;
 #[cfg(test)]
@@ -75,15 +75,8 @@ impl InPlay {
                 && let Some(QcValue::Entity(plat)) = world.edict_field(progs, body.number, "enemy")
                 && plat != 0
             {
-                let ([min_x, min_y, _], [max_x, max_y, _]) =
-                    (body.abs.mins().get(), body.abs.maxs().get());
-                triggers.insert(
-                    plat,
-                    LiftTrigger {
-                        min: [min_x, min_y],
-                        max: [max_x, max_y],
-                    },
-                );
+                let bounds = Bounds::new(body.abs.mins(), body.abs.maxs());
+                triggers.insert(plat, LiftTrigger { bounds });
             }
         }
         let mut lifts = Vec::new();
