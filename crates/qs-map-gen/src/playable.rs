@@ -170,7 +170,7 @@ impl Jumps {
         }
     }
 
-    /// The same jumps where a player moves by `motion` (BOT-2.19): a stronger gravity ends them
+    /// The same jumps where a player moves by `motion` (BOT-2.40): a stronger gravity ends them
     /// sooner, so they are lower and shorter, and a slower run makes them shorter. They are no
     /// higher and no wider than measured under a weaker gravity or a faster run, where each of them
     /// still comes down on its far side.
@@ -1495,8 +1495,8 @@ pub struct Ground<'a> {
     firings: Vec<Firing>,
     lifts: Vec<Lift>,
     slides: Vec<Slide>,
-    /// How fast a player runs: `sv_maxspeed` (BOT-2.19).
-    run: f32,
+    /// The numbers a player moves by: the gravity, and how fast it runs (BOT-2.40).
+    motion: Motion,
     new_plats: Vec<NewPlat>,
     buttons: Vec<Button>,
     trains: Vec<Train>,
@@ -1579,10 +1579,10 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.19).
+    /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.40).
     pub fn moves_by(&mut self, motion: &Motion) {
         self.jump = self.jump.map(|jump| jump.under(motion));
-        self.run = motion.max_speed;
+        self.motion = *motion;
     }
 
     /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
@@ -1687,7 +1687,7 @@ impl<'a> Ground<'a> {
             firings: Vec::new(),
             lifts: Vec::new(),
             slides: Vec::new(),
-            run: Motion::DECLARED.max_speed,
+            motion: Motion::DECLARED,
             new_plats: Vec::new(),
             buttons: Vec::new(),
             trains: Vec::new(),
@@ -3197,7 +3197,7 @@ impl<'a> Ground<'a> {
     /// trigger over it walks out on it to the trigger first, as on a floor. `SV_PushMove` carries the
     /// player with the door until a wall stops the player (PHYS-3.3, PHYS-3.6). The door then
     /// slides from under the player, and bears the player until its back edge passes the
-    /// player's box. Meanwhile the player runs at [`Ground::run`] across its top in a straight
+    /// player's box. Meanwhile the player runs at its top speed across its top in a straight
     /// line. The run ends on ground beyond the door at about its height, or in a running jump
     /// from the last place the door still bears the player (`Ground::leaps`). A door that carries
     /// the player all the way bears the player where it stops (BOT-2.33), and makes no such run.
@@ -3231,7 +3231,8 @@ impl<'a> Ground<'a> {
                     continue;
                 }
                 let lane = ahead * carried;
-                let reach = self.run * (on.scaled_add(carried, ahead).dot(ahead) + HALF - back)
+                let reach = self.motion.max_speed
+                    * (on.scaled_add(carried, ahead).dot(ahead) + HALF - back)
                     / slide.speed;
                 // The last place on the door within the time it bears the player, from which a
                 // running jump carries on past it.
@@ -3439,11 +3440,15 @@ impl<'a> Ground<'a> {
             // Its top bears the player as a floor does while the player stands on it, so a
             // running jump leaves it as one leaves a floor, across a corner too, toward a pace
             // off it (BOT-2.38).
-            for step in FLAT.into_iter().chain(CORNERS) {
-                if !lift.holds(across(step)) {
-                    next.extend(self.leaps(held, at, step));
-                }
+            let edges: Vec<[f32; 2]> = FLAT
+                .into_iter()
+                .chain(CORNERS)
+                .filter(|&step| !lift.holds(across(step)))
+                .collect();
+            for &step in &edges {
+                next.extend(self.leaps(held, at, step));
             }
+            next.extend(self.jumps(held, at, &edges));
         } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
             // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
             // so the player is taken to be carried up, and not to walk off it while it rises.
@@ -3460,6 +3465,8 @@ impl<'a> Ground<'a> {
             next.extend(self.slid(held, at));
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
+            // The paces a leap is tried along.
+            let mut edges: Vec<[f32; 2]> = Vec::new();
             for step in FLAT {
                 let walked = self.paced(held, at, step, CLIMB);
                 // At an edge, or a wall, a running jump may clear a gap: anywhere a pace does
@@ -3479,6 +3486,7 @@ impl<'a> Ground<'a> {
                 }
                 if !is_level {
                     next.extend(self.leaps(held, at, step));
+                    edges.push(step);
                 }
                 next.extend(walked);
                 if let Some(jump) = self.jump {
@@ -3491,8 +3499,10 @@ impl<'a> Ground<'a> {
                 let corner = level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
                 if !corner {
                     next.extend(self.leaps(held, at, [dx, dy]));
+                    edges.push([dx, dy]);
                 }
             }
+            next.extend(self.jumps(held, at, &edges));
             // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
             next = next
                 .into_iter()

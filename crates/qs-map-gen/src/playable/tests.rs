@@ -2114,7 +2114,7 @@ fn a_leap_is_as_wide_as_the_time_over_its_landing() {
     assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
 }
 
-// spec BOT-2.19: at twice the gravity a jump is half of its 45.56 up lower and a leap half as far,
+// spec BOT-2.40: at twice the gravity a jump is half of its 45.56 up lower and a leap half as far,
 // at half the top speed a leap is half as far and a jump as high, and at less gravity or more speed
 // both are as measured
 #[test]
@@ -3143,4 +3143,27 @@ fn a_fall_through_an_exit_reaches_it() {
     };
     assert_eq!(exit(false), ExitReach::Reached, "a hole over it");
     assert_eq!(exit(true), ExitReach::NotReached, "capped");
+}
+
+// spec BOT-2.40: under e1m8's gravity of 100 a running jump, followed through the air, reaches a
+// ledge 120 high that no jump under the gravity of 800 reaches
+#[test]
+fn a_jump_under_a_weak_gravity_reaches_a_high_ledge() {
+    let exit = |gravity: f32| {
+        let map = Room {
+            world: vec![cuboid([300.0, -WIDE, 0.0], [LONG, WIDE, 120.0])],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let mut ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        ground.moves_by(&qs_sim::Motion {
+            gravity,
+            ..qs_sim::Motion::DECLARED
+        });
+        ground.playability(lump).unwrap().exit
+    };
+    assert_eq!(exit(100.0), ExitReach::Reached, "e1m8's gravity");
+    assert_eq!(exit(800.0), ExitReach::NotReached, "the declared gravity");
 }

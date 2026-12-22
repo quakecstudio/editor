@@ -19,6 +19,15 @@ const AIR_STEER: f32 = 30.0;
 /// The ways a player in the air may steer: none, and each way along an axis.
 const STEERS: [[f32; 2]; 5] = [[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
 
+/// How a flight starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launch {
+    /// On the ground or falling: it is a flight once a push carries the player.
+    ByPush,
+    /// By a jump, already off the ground.
+    Jumped,
+}
+
 impl Ground<'_> {
     /// Where the pushes carry a player at `at` holding `held` (BOT-2.32): one whose box touches
     /// a push already, and one who jumps into a push over it. Each flight is followed once for
@@ -39,7 +48,7 @@ impl Ground<'_> {
         };
         for [x, y] in STEERS {
             flights.extend(
-                self.fly(held, at, velocity, Vec3::new(x, y, 0.0))
+                self.fly(held, at, velocity, Vec3::new(x, y, 0.0), Launch::ByPush)
                     .map(|landing| Landing {
                         way: match landing.way {
                             Way::Gone => way,
@@ -52,25 +61,60 @@ impl Ground<'_> {
         flights
     }
 
+    /// Where a running jump carries a player at `at` holding `held`, under a gravity weaker than
+    /// the one the measured jumps hold for (BOT-2.40): none under that gravity or a stronger one,
+    /// where the measured jumps are the player's. The player runs at its top speed
+    /// along each pace of `steps` and jumps, [`JUMP_SPEED`] up: those a leap is tried along, as no
+    /// pace there lands on level ground. It holds that way in the air, and the flight is followed
+    /// to where it lands.
+    pub(super) fn jumps(&self, held: Held, at: Vec3, steps: &[[f32; 2]]) -> Vec<Landing> {
+        if self.jump.is_none() || self.motion.gravity >= Motion::DECLARED.gravity {
+            return Vec::new();
+        }
+        steps
+            .iter()
+            .filter_map(|&[x, y]| {
+                let (way, _) = Vec3::new(x, y, 0.0).normalize();
+                let velocity = way * self.motion.max_speed + Vec3::new(0.0, 0.0, JUMP_SPEED);
+                let landing = self.fly(held, at, velocity, way, Launch::Jumped)?;
+                Some(Landing {
+                    way: match landing.way {
+                        Way::Gone => Way::Leapt,
+                        Way::Leapt | Way::Sent(_) => landing.way,
+                    },
+                    ..landing
+                })
+            })
+            .collect()
+    }
+
     /// A flight from `from` at `velocity`, the player asking to go along `steer`: where it lands
-    /// once a push has carried it, as `SV_Physics_Client` moves it. Each frame, in order:
+    /// once it has been launched, by a jump or a push, as `SV_Physics_Client` moves it. Each
+    /// frame, in order:
     /// 1. A push the player's box touches sets its velocity (`trigger_push_touch`).
     /// 2. The player steers (`SV_AirAccelerate`).
     /// 3. Gravity pulls it down (`SV_AddGravity`).
     /// 4. It moves, sliding along what it meets (`SV_FlyMove`).
     ///
-    /// `None` when no push touches it, it lands in lava, or it is still in the air after
+    /// `None` when nothing launches it, it lands in lava, or it is still in the air after
     /// [`MOST_FRAMES`].
-    fn fly(&self, held: Held, from: Vec3, mut velocity: Vec3, steer: Vec3) -> Option<Landing> {
-        let motion = Motion::DECLARED;
+    fn fly(
+        &self,
+        held: Held,
+        from: Vec3,
+        mut velocity: Vec3,
+        steer: Vec3,
+        launch: Launch,
+    ) -> Option<Landing> {
+        let motion = self.motion;
         let mut at = from;
-        let mut pushed = false;
+        let mut launched = launch == Launch::Jumped;
         let mut crossed = Crossed::default();
         for _ in 0..MOST_FRAMES {
             let push = self.pushes.iter().find(|push| push.volume.touched(at, 0.0));
             if let Some(push) = push {
                 velocity = push.velocity;
-                pushed = true;
+                launched = true;
             }
             let along = velocity.x() * steer.x() + velocity.y() * steer.y();
             let add = AIR_STEER - along;
@@ -103,7 +147,7 @@ impl Ground<'_> {
                 .find(|teleport| teleport.works(held) && teleport.volume.touched(at, 0.0))
             {
                 let sent = self.fall(held, self.on_lattice(held, teleport.to));
-                return pushed.then_some(Landing {
+                return launched.then_some(Landing {
                     way: Way::Sent(at),
                     crossed: crossed.with(sent.crossed),
                     ..sent
@@ -112,7 +156,7 @@ impl Ground<'_> {
             let in_push = self.pushes.iter().any(|push| push.volume.touched(at, 0.0));
             let down = velocity.z() <= 0.0;
             let grounded = self.blocked(held, at.with_z(at.z() - FINE));
-            if pushed && !in_push && down && (grounded || self.swimming(at)) {
+            if launched && !in_push && down && (grounded || self.swimming(at)) {
                 let landed = self.fall(held, self.on_lattice(held, at));
                 return Some(Landing {
                     crossed: crossed.with(landed.crossed),

@@ -2909,7 +2909,7 @@ fn on_map_with(spec: HostSpec, map: &MapFile, settings: &[(&str, f32)]) -> Host 
     host
 }
 
-// spec BOT-2.19, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
+// spec BOT-2.40, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
 // past it, or on one that goes on, 40 up or level, at a gravity of 100 and 50 and with a run of 200.
 // So it does over a gap a leap clears at a gravity of 1600, and it has no route across a wider one
 // there, in each game

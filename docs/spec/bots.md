@@ -314,18 +314,9 @@ opens them.
     is a floor only where it stands both before it is pressed and after.
   - A player passes where the button leaves room in either place. So no route goes through a button
     in a wall, which goes most of the way into the wall and no farther.
-- **BOT-2.19** The jumps of a map's graph (BOT-2.4) follow the game's gravity and top speed
-  (BOT-4.16), as the level has them when the graph is made. They were measured at a gravity of 800
-  and a top speed of 320.
-  - Under a stronger gravity a jump is lower, by as much as its speed up, 270, rises less: 270
-    squared over twice the gravity. A leap is also shorter, as it is in the air for 800 over the
-    gravity of the time.
-  - At a lower top speed a leap is shorter by that speed's share of 320.
-  - Under a weaker gravity, or at a higher top speed, the jumps stay as measured. A player still
-    makes each of them, since it is in the air for longer or runs faster. It could also make longer
-    and higher ones, and the graph has no moves for those. Such a jump rises past walls and
-    ceilings that the measured one stays under, so the room the graph looks for along a leap would
-    not be the room the jump needs.
+- **BOT-2.19** **Withdrawn** 2026-12-22: it said that under a weaker gravity the graph has no move
+  for a jump longer or higher than the measured one. So e1m8, whose gravity is 100, could not be
+  finished. Replaced by BOT-2.40.
 - **BOT-2.20** A ride sets off the triggers the player's box passes on the way, as a fall does. A
   ride is a move made on a lift, a plat, a door that carries the player up, or a train. The way is
   taken as the line from the player's origin at one end of the ride to the other. A train goes
@@ -503,6 +494,19 @@ opens them.
   ends at counts as the exit. So an exit that is a thin plate in a pit is reached by falling
   through it to the pit's bottom. e1m6's exit is such a plate, under a hole whose cover is a
   `func_wall` only deathmatch spawns.
+- **BOT-2.40** The jumps of a map's graph (BOT-2.4) follow the game's gravity and top speed
+  (BOT-4.16), as the level has them when the graph is made. They were measured at a gravity of 800
+  and a top speed of 320. e1m8's QuakeC sets a gravity of 100: "`if (self.model ==
+  "maps/e1m8.bsp")`", then "`cvar_set ("sv_gravity", "100");`" (`worldspawn`,
+  `qw-qc/world.qc`).
+  - Under a stronger gravity a jump is lower, by as much as its speed up, 270, rises less: 270
+    squared over twice the gravity. A leap is also shorter, as it is in the air for 800 over the
+    gravity of the time.
+  - At a lower top speed a leap is shorter by that speed's share of 320.
+  - Under a weaker gravity the measured jumps stay, since a player still makes each of them. A
+    running jump is also followed through the air, frame by frame as `SV_Physics_Client` moves the
+    player, to where it lands. It is taken at the top speed with the jump's speed up, in each way
+    a leap is tried from a place, and the player holds that way in the air.
 
 ## BOT-3 What a bot sees
 
