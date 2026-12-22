@@ -90,6 +90,8 @@ const TARGETS: [&str; 13] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
+/// How far from a doorway the places are that the player visits again to look through it.
+const DOORWAY_REACH: f64 = 128.0;
 /// The classnames, by prefix, of buttons: pressing one sends the player back to the doors.
 const BUTTONS: [&str; 2] = ["func_button", "button"];
 /// The classnames, by prefix, of doors: tried again whenever the items held change.
@@ -281,8 +283,9 @@ struct Memory {
     places: BTreeMap<Key, bool>,
     /// Every edict seen that the player may walk to, as the digest last listed it.
     seen: BTreeMap<u64, Value>,
-    /// The doors seen.
-    doors: BTreeSet<u64>,
+    /// The doors seen, each with its middle when first seen: where its doorway is, though the
+    /// door moves away from it as it opens.
+    doors: BTreeMap<u64, Point>,
     /// Edicts reached.
     reached: BTreeSet<u64>,
     /// Walks that ended short of each target.
@@ -428,8 +431,10 @@ impl<'s> Player<'s> {
             let Some(edict) = edict_of(entity) else {
                 continue;
             };
-            if classname(entity).is_some_and(|name| starts_any(name, &DOORS)) {
-                self.memory.doors.insert(edict);
+            if classname(entity).is_some_and(|name| starts_any(name, &DOORS))
+                && let Some(middle) = Point::of(entity.get("middle"))
+            {
+                self.memory.doors.entry(edict).or_insert(middle);
             }
             self.memory.seen.insert(edict, entity.clone());
         }
@@ -462,10 +467,17 @@ impl<'s> Player<'s> {
     }
 
     /// Makes the doors reached and the edicts given up worth trying again, once something may
-    /// have opened them: a key taken or used, or a button pressed.
+    /// have opened them: a key taken or used, or a button pressed. The places by each doorway are
+    /// worth visiting again too, so the player looks through a door that opened while it was
+    /// away, as one that rises into the ceiling is no longer walked to.
     fn retry_doors(&mut self) {
-        for door in &self.memory.doors {
+        for (door, doorway) in &self.memory.doors {
             self.memory.reached.remove(door);
+            for (place, visited) in &mut self.memory.places {
+                if place.point().distance(*doorway) <= DOORWAY_REACH {
+                    *visited = false;
+                }
+            }
         }
         self.memory
             .failed
@@ -796,7 +808,7 @@ impl<'s> Player<'s> {
                     if button {
                         self.retry_doors();
                     }
-                    if self.memory.doors.contains(&edict) {
+                    if self.memory.doors.contains_key(&edict) {
                         self.tally.doors.insert(edict);
                         // Stand at the door while it opens, then look through it.
                         return self.wait();
@@ -983,7 +995,7 @@ mod tests {
         ] {
             let mut surface = Arrives;
             let mut player = Player::new(&mut surface, Mode::Gating, 1);
-            player.memory.doors.insert(5);
+            player.memory.doors.insert(5, Point([0.0; 3]));
             player.memory.reached.insert(5);
             player
                 .memory
@@ -992,6 +1004,25 @@ mod tests {
             player.walk(Target::Edict(7)).unwrap();
             assert_eq!(!player.memory.reached.contains(&5), again, "{classname}");
         }
+    }
+
+    // No spec statement: L-254, a door retried makes the places by its doorway worth visiting
+    // again, so the player looks through a door that rose out of reach while it was away (a
+    // Hexen II generated level's gate); places farther off stay visited
+    #[test]
+    fn a_door_retried_sends_the_player_back_to_its_doorway() {
+        let mut surface = Arrives;
+        let mut player = Player::new(&mut surface, Mode::Gating, 1);
+        player.memory.doors.insert(5, Point([100.0, 0.0, 64.0]));
+        for x in [0.0, 300.0] {
+            player
+                .memory
+                .places
+                .insert(Point([x, 0.0, 24.0]).key(), true);
+        }
+        player.retry_doors();
+        let visited: Vec<bool> = player.memory.places.values().copied().collect();
+        assert_eq!(visited, [false, true]);
     }
 
     // No spec statement: L-254, with nothing left the player presses every button it pressed
@@ -1009,7 +1040,7 @@ mod tests {
                 .insert(edict, json!({ "edict": edict, "classname": classname }));
             player.memory.reached.insert(edict);
         }
-        player.memory.doors.insert(5);
+        player.memory.doors.insert(5, Point([0.0; 3]));
         assert!(player.press_again());
         assert_eq!(player.memory.reached, BTreeSet::from([7]));
         assert_eq!(player.pressed_again, 2);
