@@ -2413,6 +2413,43 @@ fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
     }
 }
 
+// spec BOT-4.22: from under a lift that was sent up, whose trigger the player touches and so holds
+// it there, a walk to a place on the same floor and one to the floor above step clear, let the lift
+// come down and arrive, in each game (L-256)
+#[test]
+fn a_walk_from_under_a_raised_lift_steps_clear_of_it() {
+    for spec in COURSES {
+        let game = spec.game;
+        for point in [[760.0, 96.0, 24.0], FAR] {
+            let mut map = course();
+            for entity in &mut map.entities {
+                if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                    entity.set(b"spawnflags", b"128").unwrap();
+                }
+            }
+            let mut host = on_map(spec, "under", &map);
+            let (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+            assert_eq!(ended["end"], "arrived", "{game:?}, to the foot: {ended}");
+            spawned(&mut host, "lift_up", [0.0; 3]);
+            host.call("advance", &json!({ "frames": 100 }));
+            let under = json!({ "type": "vector", "value": [928.0, 0.0, host.origin()[2]] });
+            let put = json!({ "edict": 1, "field": "origin", "value": under });
+            let id = Id::Number(8000);
+            assert!(matches!(
+                host.world.game.call(&id, "field/set", &put),
+                Answer::Now(Ok(_))
+            ));
+            host.call("advance", &json!({ "frames": 20 }));
+            assert!(host.origin()[2] < 60.0, "{game:?}: {:?}", host.origin());
+            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
+            if ended["end"] == "done" {
+                (ended, _) = walked(&mut host, &json!({ "point": point }));
+            }
+            assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
+        }
+    }
+}
+
 // No spec statement: L-259, a walk from a plat standing at its top, with a wall over the shaft's
 // low side so that riding is the only way down, rides the plat down and arrives on the floor
 // below, in each game: Hexen II's player has its origin at its feet, where Quake's is 24 above

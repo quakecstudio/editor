@@ -98,6 +98,18 @@ const CLEAR_OF_TRIGGER: f32 = 25.0 - PLAYER_HALF_WIDTH - ABOARD;
 /// plat's `blocked` sends it back up (`plat_crush`, `plats.qc`).
 const CLEAR_OF_COLUMN: f32 = PLAYER_HALF_WIDTH + ABOARD;
 
+/// How far across from a walker under a plat the place it steps out to may be (BOT-4.22): past
+/// the middle of a plat 256 wide, with a player's box and more to spare.
+const OUT_FROM_UNDER: f32 = 192.0;
+
+/// How many of the nearest clear places a way in from is sought, for a walker under a plat: enough
+/// to look past those a wall beside the shaft cuts off.
+const WAYS_IN_TRIED: usize = 16;
+
+/// The most places of such a way, 16 apart: a longer one goes round a wall, which a walker making
+/// straight for its end would run into.
+const WAY_IN_PLACES: usize = 4;
+
 /// How long a walker waits for a plat that stays at its top (BOT-4.10): the three seconds
 /// `plat_hit_top` leaves it there (`self.nextthink = self.ltime + 3`) and one more.
 const PLAT_REST: f64 = 4.0;
@@ -401,13 +413,34 @@ impl Walk {
         if hold.is_out(at) || self.off_trigger(&hold).is_some() {
             return;
         }
-        let way = graph
-            .nearest(at)
-            .and_then(|from| graph.way_over(from, is_walked, |place| hold.is_out(place)));
+        let way = graph.nearest(at).and_then(|from| {
+            graph
+                .way_over(from, is_walked, |place| hold.is_out(place))
+                .or_else(|| Self::way_in(graph, at, &hold))
+        });
         for place in way.into_iter().flatten() {
             self.route.insert(0, place);
             self.next = self.next.saturating_add(1);
         }
+    }
+
+    /// The way walked in to the column of `hold` from a place near `at` that is clear of it, from
+    /// the column back to there. The graph has a player on a plat's bottom carried up and never
+    /// walking off it, but floors within a step of each other are walked both ways, and a plat's
+    /// bottom is level, so a walker anywhere under the plat goes straight to its edge.
+    fn way_in(graph: &Graph, at: Vec3, hold: &Hold) -> Option<Vec<Vec3>> {
+        let near = |place: Vec3| {
+            (place.z() - at.z()).abs() <= STEP_HEIGHT && apart(place, at).0 <= OUT_FROM_UNDER
+        };
+        let clear = graph.nearest_kept(at, |place| near(place) && hold.is_out(place));
+        clear.into_iter().take(WAYS_IN_TRIED).find_map(|from| {
+            let walked = |a, b| is_walked(a, b) && near(b);
+            let mut way = graph
+                .way_over(from, walked, |place| !hold.is_out(place))
+                .filter(|way| way.len() <= WAY_IN_PLACES)?;
+            way.reverse();
+            Some(way)
+        })
     }
 
     /// Looks for the teleporter that makes the move to the next place, for a walker that stands at
@@ -466,7 +499,18 @@ impl Walk {
             return;
         };
         if at.z() - place.z() <= REACHED_HEIGHT {
-            self.watch_foot(bodies, place);
+            // A ride up starts at the plat's bottom, where a walker under the plat holds it up.
+            let ride = self.move_made().filter(|&(from, to)| {
+                to.z() - from.z() > JUMP_HEIGHT && apart(from, to).0 <= REACHED_ACROSS
+            });
+            let foot = ride.map_or(place, |(from, _)| from.with_z(from.z().max(at.z())));
+            self.watch_foot(bodies, foot);
+            if ride.is_some()
+                && self.hold.is_none()
+                && let Some(back) = held.and_then(|hold| self.off_trigger(&hold))
+            {
+                self.next = back.saturating_add(1);
+            }
             return;
         }
         let Some((plat, rise)) = bodies
@@ -508,7 +552,7 @@ impl Walk {
     }
 
     /// Looks for a plat that is not down where the walker's next place, at the walker's own
-    /// height, is on its top at the bottom (BOT-4.22): one at its top, on its way up or on its
+    /// height, or the place its ride up starts from, is on its top at the bottom (BOT-4.22): one at its top, on its way up or on its
     /// way down, that will move by itself. The walker stands with its box clear of the plat's
     /// column, so clear of its trigger too: one that touches the trigger holds the plat at its
     /// top, and one under any of it as it comes down turns it back up.
