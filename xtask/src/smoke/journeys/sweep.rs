@@ -19,7 +19,6 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -30,6 +29,7 @@ use super::super::report::{Row, Verdict};
 use super::super::socket::Socket;
 use super::super::surface::{CallError, Surface};
 use super::super::{Journey, Project, Run, Setup, Via, fail_start};
+use super::git_init;
 use crate::commands;
 
 /// How long one command may take: the ones that build a project or compile a level take the
@@ -286,20 +286,6 @@ fn registered() -> Result<Vec<(String, Value)>, String> {
             .map(|info| (info.id().as_str().to_owned(), info.params().clone()))
             .collect(),
     ))
-}
-
-/// Makes the project a git repository of its own, so the git commands never reach the one
-/// around it.
-fn git_init(project: &Path) -> Result<(), String> {
-    let made = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(project)
-        .status();
-    if made.is_ok_and(|status| status.success()) {
-        Ok(())
-    } else {
-        Err(format!("git init in {} failed", project.display()))
-    }
 }
 
 /// The files a parameter that names one is given.

@@ -14,7 +14,6 @@
 //! 7. `checkpoint.restore` puts the project back: the health is id's again.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use serde_json::{Value, json};
 use super::super::report::{Row, Verdict};
 use super::super::surface::Surface;
 use super::super::{Journey, Project, Run, on_mcp};
+use super::git_init;
 
 /// How long a command that builds may take.
 const BUILD_WAIT: Duration = Duration::from_secs(900);
@@ -73,13 +73,7 @@ fn call(surface: &mut dyn Surface, command: &str, params: Value) -> Result<Value
 }
 
 fn journey(surface: &mut dyn Surface, project: &Path) -> Result<String, String> {
-    let made = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(project)
-        .status();
-    if !made.is_ok_and(|status| status.success()) {
-        return Err(format!("git init in {} failed", project.display()));
-    }
+    git_init(project)?;
     let path = project.join(FILE).display().to_string();
     let checkpoint = call(surface, "checkpoint.create", json!({ "label": "smoke" }))?;
     let number = checkpoint

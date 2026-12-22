@@ -2317,6 +2317,20 @@ fn git_cli(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Makes `dir` a git repository with its own author, which signs nothing, so a commit needs
+/// nothing of the machine's git settings.
+pub(crate) fn git_init(dir: &Path) {
+    git_cli(dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [
+        ("user.name", "Tester"),
+        ("user.email", "tester@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        git_cli(dir, &["config", key, value]);
+    }
+}
+
 // No spec statement: P4-35, UI-19: the Git tab lists a changed file, stages it and commits
 // with a message, and git status then says what the tab says; the editor marks the file's
 // change against HEAD in its gutter
@@ -2328,15 +2342,7 @@ fn the_git_tab_stages_and_commits_and_the_gutter_marks_changes() {
     fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
     fs::write(project.join("world.qc"), "void() worldspawn = {};\n").unwrap();
     fs::write(project.join(".gitignore"), "build/\n").unwrap();
-    git_cli(&project, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Tester"),
-        ("user.email", "tester@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("core.autocrlf", "false"),
-    ] {
-        git_cli(&project, &["config", key, value]);
-    }
+    git_init(&project);
     git_cli(&project, &["add", "-A"]);
     git_cli(&project, &["commit", "-q", "-m", "first"]);
     fs::write(

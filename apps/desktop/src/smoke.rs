@@ -16,14 +16,13 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use egui_kittest::Harness;
 use serde_json::{Value, json};
 
 use crate::App;
 use crate::menu::{self, Chosen, Item, MenuChoice};
-use crate::tests::{accessible, keep_copy};
+use crate::tests::{accessible, git_init, keep_copy};
 
 /// The file the mod journey edits, and the statement it changes there.
 const FILE: &str = "world.qc";
@@ -72,16 +71,6 @@ fn replace(harness: &mut Harness<'static, Option<App>>, path: &Path, old: &str, 
         "file.replace_range",
         json!({ "path": path, "start": at, "end": at + old.len(), "text": new }),
     );
-}
-
-/// A git repository of the project's own, so the journey commits there.
-fn git_init(project: &Path) {
-    let made = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(project)
-        .status()
-        .unwrap();
-    assert!(made.success());
 }
 
 // No spec statement: L-254, journey 3 in the IDE: a field's value edited and saved, a
