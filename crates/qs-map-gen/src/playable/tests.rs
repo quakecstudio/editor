@@ -2692,10 +2692,10 @@ fn a_button_is_no_way_through() {
     }
 }
 
-// spec BOT-2.10: a bridge that toggles is a floor once fired in when nothing can fire it out
-// again, and none when something can: fired twice, by two, by its key or by a shot
+// spec BOT-2.10, BOT-2.48: a bridge that toggles is a floor once fired in, though something can
+// fire it out again: fired twice, by two, by its key or by a shot
 #[test]
-fn a_toggled_bridge_stays_in_when_fired_once() {
+fn a_toggled_bridge_is_crossed_once_fired_in() {
     let near = || vec![cuboid([-380.0, -WIDE, 0.0], [-360.0, WIDE, 64.0])];
     let fires = |class: &str, name: &str, wait: &str, flags: &str| {
         let pairs = [("target", name), ("wait", wait), ("spawnflags", flags)];
@@ -2753,7 +2753,7 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
         assert!(toggled_in(&[], firers.clone()), "{class}");
         // The same with a second that fires it.
         let two = firers.into_iter().chain([button("bridge", "-1")]);
-        assert!(!toggled_in(&[], two.collect()), "two, {class}");
+        assert!(toggled_in(&[], two.collect()), "two, {class}");
     }
     let again = [
         vec![button("bridge", "1")],
@@ -2769,12 +2769,12 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
         )],
     ];
     for firers in again {
-        assert!(!toggled_in(&[], firers.clone()), "{firers:?}");
+        assert!(toggled_in(&[], firers.clone()), "{firers:?}");
     }
     let shot = [("health", "1")];
-    assert!(!toggled_in(&shot, vec![button("bridge", "-1")]), "shot");
+    assert!(toggled_in(&shot, vec![button("bridge", "-1")]), "shot");
     let keyed = [("spawnflags", "41")];
-    assert!(!toggled_in(&keyed, vec![button("bridge", "-1")]), "its key");
+    assert!(toggled_in(&keyed, vec![button("bridge", "-1")]), "its key");
     // Linked with another that has a name, it is fired by both.
     let other = entity(
         "func_door",
@@ -2782,9 +2782,124 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
         vec![cuboid([-200.0, 64.0, -16.0], [200.0, 80.0, 0.0])],
     );
     assert!(
-        !toggled_in(&[], vec![button("bridge", "-1"), other]),
+        toggled_in(&[], vec![button("bridge", "-1"), other]),
         "linked"
     );
+}
+
+/// The room with a pit too wide to leap whose bridge a toggle door fired up out of it makes,
+/// `under` the ledge on its far side, from x 200 on.
+fn raised_under(under: f64) -> Room {
+    let deck = cuboid([-200.0, -64.0, -48.0 - under], [208.0, 64.0, -under]);
+    let bridge = entity(
+        "func_door",
+        &[
+            ("targetname", "bridge"),
+            ("spawnflags", "33"),
+            ("angle", "-2"),
+            ("lip", "-300"),
+        ],
+        vec![deck],
+    );
+    let button = |y: f64| {
+        let block = cuboid([-300.0, y, 0.0], [-284.0, y + 16.0, 64.0]);
+        entity(
+            "func_button",
+            &[("target", "bridge"), ("angle", "-1")],
+            vec![block],
+        )
+    };
+    Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-200.0, WIDE, -under]),
+            cuboid([200.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+        ],
+        entities: vec![bridge, button(100.0), button(-116.0)],
+        ..Room::default()
+    }
+}
+
+// spec BOT-2.48: a ledge a step over a toggled bridge, whose end is under it, is stepped on to
+// from the bridge, as e2m6's is 16 over its own; one higher than a step but in reach of a jump is
+// jumped on to, and one out of reach is not
+#[test]
+fn a_ledge_a_step_over_a_raised_bridge_is_stepped_on_to() {
+    for (under, crossed) in [(0.0, true), (16.0, true), (40.0, true), (64.0, false)] {
+        let exit = raised_under(under).checked(Moves::Player).unwrap().exit;
+        assert_eq!(
+            exit == ExitReach::Reached,
+            crossed,
+            "{under} under the ledge"
+        );
+    }
+}
+
+// spec BOT-2.48: a player at the edge of a ledge does not slip off it over a raised bridge a step
+// under it, and does over one further down or not raised yet
+#[test]
+fn a_player_at_a_ledges_edge_does_not_slip_over_a_raised_bridge() {
+    for (under, raised, stays) in [
+        (16.0, true, true),
+        (40.0, true, false),
+        (16.0, false, false),
+    ] {
+        let map = raised_under(under).map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let fired = ground.doors.iter().filter_map(|door| door.opener);
+        let held = if raised {
+            fired.fold(Held::default(), Held::with)
+        } else {
+            Held::default()
+        };
+        // Its box is 4 over the ledge.
+        let edge = Vec3::new(188.0, 0.0, 24.0);
+        assert_eq!(ground.stays(held, edge), stays, "{under} under, {raised}");
+    }
+}
+
+/// Whether a door that rises once out of a pit 200 deep, when a `trigger_once` over `[from, to]`
+/// along x fires it, takes a player up from the pit to the exit.
+fn raised_once(from: f64, to: f64) -> bool {
+    let pairs = [
+        ("targetname", "lift"),
+        ("angle", "-1"),
+        ("wait", "-1"),
+        ("lip", "-184"),
+    ];
+    let lift = entity(
+        "func_door",
+        &pairs,
+        vec![cuboid([0.0, -64.0, -216.0], [128.0, 64.0, -200.0])],
+    );
+    let trigger = entity(
+        "trigger_once",
+        &[("target", "lift")],
+        vec![cuboid([from, -WIDE, -200.0], [to, WIDE, -150.0])],
+    );
+    Room {
+        floor: vec![
+            cuboid([-LONG, -WIDE, -HIGH], [-256.0, WIDE, 0.0]),
+            cuboid([-256.0, -WIDE, -HIGH], [0.0, WIDE, -200.0]),
+            cuboid([0.0, -WIDE, -HIGH], [128.0, WIDE, -216.0]),
+            cuboid([128.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+        ],
+        entities: vec![lift, trigger],
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap()
+    .exit
+        == ExitReach::Reached
+}
+
+// spec BOT-2.48: a door that rises once and stays up carries a player who fires it from on it, and
+// none who fired it from beside it, for it is up by the time the player comes to it
+#[test]
+fn a_door_that_rises_once_carries_who_fires_it_from_on_it() {
+    assert!(raised_once(40.0, 88.0), "fired from on it");
+    assert!(!raised_once(-200.0, -150.0), "fired from beside it");
 }
 
 // spec BOT-2.31: a push that is always on lets a player by one way only, a fan's wind in a corridor

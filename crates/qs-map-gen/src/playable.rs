@@ -646,10 +646,12 @@ impl Door {
         }
     }
 
-    /// Where a door that comes back by itself stands while it is away (BOT-2.33), as how far it is
-    /// from where it is drawn, once `held` has fired it; `None` for any other door.
+    /// Where a door that comes back, by itself or at its next firing, stands while it is away
+    /// (BOT-2.33, BOT-2.48), as how far it is from where it is drawn, once `held` has fired it;
+    /// `None` for any other door.
     fn away(&self, held: Held) -> Option<Vec3> {
-        let (Stays::Returns, Open::By(by), Some(opener)) = (self.stays, self.open, self.opener)
+        let (Stays::Returns | Stays::Toggles, Open::By(by), Some(opener)) =
+            (self.stays, self.open, self.opener)
         else {
             return None;
         };
@@ -659,8 +661,9 @@ impl Door {
         })
     }
 
-    /// Where a player falling from `at` comes down on a door that comes back by itself, where
-    /// firing moved it (BOT-2.33): a bridge that rises for its `wait` bears the player meanwhile.
+    /// Where a player falling from `at` comes down on a door that comes back, where firing moved it
+    /// (BOT-2.33, BOT-2.48): a bridge that rises for its `wait`, or until it is fired again, bears
+    /// the player meanwhile.
     fn catches(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> Option<f32> {
         let away = self.away(held)?;
         let on = Volume::of_model(ground.bsp, self.model)?.bounds.maxs().z() + away.z() + FEET;
@@ -759,6 +762,17 @@ struct Lift {
     depth: f32,
     /// What sends a plat up (BOT-2.13); a door has none.
     trigger: Option<LiftTrigger>,
+    rises: Rises,
+}
+
+/// When a lift that has been fired rises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rises {
+    /// Again and again: a plat, or a door that comes back by itself or at a touch.
+    Again,
+    /// Once, as it is fired: a door that then stays up. It carries only a player who fires it
+    /// from on it (BOT-2.48).
+    AsFired,
 }
 
 /// The box of the trigger that sends a plat up from its bottom (BOT-2.13).
@@ -1903,6 +1917,11 @@ impl<'a> Ground<'a> {
                     down: up.min(0.0),
                     depth: volume.bounds.maxs().z() - volume.bounds.mins().z(),
                     trigger: None,
+                    rises: if rises_again {
+                        Rises::Again
+                    } else {
+                        Rises::AsFired
+                    },
                 });
             }
             // A door that slides sideways and comes back by itself bears a player standing on it
@@ -2390,6 +2409,7 @@ impl<'a> Ground<'a> {
                         depth: 0.0,
                         // The QuakeC reads the bounds the engine has, its brushes' own.
                         trigger: Some(LiftTrigger::of_plat(volume.bounds, height, reach)),
+                        rises: Rises::Again,
                     });
                 }
                 ("trigger_teleport", Some(volume))
@@ -2833,8 +2853,10 @@ impl<'a> Ground<'a> {
     /// The ways a player that comes down at `at` may slip from there, none when it stands: down a
     /// floor too steep to stand on (`Ground::slopes_toward`), or off the edge of a ledge, the first
     /// of the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
-    /// it within a step down, as on a slope, and it meets no wall. A walker comes near a place
-    /// and not onto it, so a ledge the box overhangs by less than that does not bear it.
+    /// it within a step down, as on a slope, and it meets no wall. What moves and catches the
+    /// player there is under it too, as a bridge fired in a step below the ledge. A walker comes
+    /// near a place and not onto it, so a ledge the box overhangs by less than that does not bear
+    /// it.
     fn slips_toward(&self, held: Held, at: Vec3) -> Vec<[f32; 2]> {
         let [x, y, z] = at.get();
         let down = self.slopes_toward(at);
@@ -2844,10 +2866,10 @@ impl<'a> Ground<'a> {
         [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
             .into_iter()
             .find(|[dx, dy]| {
-                !self.blocked(
-                    held,
-                    Vec3::new(x + dx * FOOTING, y + dy * FOOTING, z - CLIMB),
-                )
+                let beside = Vec3::new(x + dx * FOOTING, y + dy * FOOTING, z);
+                let step_down = z - CLIMB;
+                !self.blocked(held, beside.with_z(step_down))
+                    && self.caught(held, beside).is_none_or(|on| on < step_down)
             })
             .into_iter()
             .collect()
@@ -2899,7 +2921,11 @@ impl<'a> Ground<'a> {
                     bearers.push(Bearer {
                         model: door.model,
                         moved: away,
-                        stays: Stays::Returns,
+                        stays: match door.stays {
+                            // One due back is waited for; a toggle is not due anywhere.
+                            Stays::Returns => Stays::Returns,
+                            Stays::Toggles | Stays::Open => Stays::Open,
+                        },
                     });
                 }
                 continue;
@@ -3378,7 +3404,10 @@ impl<'a> Ground<'a> {
             (lift.bears() == bears
                 && lift.at_bottom(at)
                 && lift.sends_up(at)
-                && lift.opener.is_none_or(|opener| held.has(opener))
+                && lift.opener.is_none_or(|opener| {
+                    held.has(opener)
+                        && (lift.rises == Rises::Again || self.opened_at(at).has(opener))
+                })
                 && !self.blocked(held, up)
                 && self.rises_clear(held, at, up))
             .then_some(up)

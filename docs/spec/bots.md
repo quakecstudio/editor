@@ -216,7 +216,8 @@ opens them.
   - a monster, which dies once;
   - a `trigger_relay` itself fired once at most.
 
-  Any other is, once fired, at either place, and a player passes where one of them leaves room.
+  Any other is, once fired, at either place. A player passes where one of them leaves room, and
+  stands on it where firing it moved it (BOT-2.48).
 - **BOT-2.11** In a running game a `func_plat` goes between its `pos1` and `pos2`, not between where
   it is drawn and `height` below. Its spawn function sets them ("`self.pos1 = self.origin;`",
   "`self.pos2_z = self.origin_z - self.height;`", `plats.qc`). This holds where those are fields of
@@ -583,6 +584,16 @@ opens them.
   - There are more entities in the map to tell apart than the check has room for.
 
   e1m4's exit is behind such a door, which two triggers open.
+- **BOT-2.48** A `func_door` with `DOOR_TOGGLE` that something fires is moved back only by its next
+  firing (BOT-2.10). So it bears a player where its firing moved it, as a door that comes back by
+  itself does (BOT-2.33), whatever else could fire it again. A route in a running game goes over it
+  only while the game has it there (BOT-2.7). A ledge up to a step over such a door is stepped on
+  to from it, and a player at that ledge's edge does not slip off it, for the door is under the
+  player.
+
+  A door that firing raises, and that then stays up, rises once. It carries up only a player who
+  fires it from on it. For any other player it is up already. e2m6's bridge over the slime is of
+  such doors: triggers raise its parts out of the slime, and the player walks over them.
 
 ## BOT-3 What a bot sees
 
