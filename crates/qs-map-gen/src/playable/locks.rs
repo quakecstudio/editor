@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use qs_sim::spawn::Inhibit;
 use qs_units::Vec3;
 
-use super::{Held, Read, Volume, movedir};
+use super::{Event, Held, Read, Volume, movedir};
 
 /// What opens to a player once it has all it needs.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Lock {
-    /// The bits it needs.
-    pub(super) needs: Held,
+    /// The bits it takes.
+    pub(super) of: Held,
+    /// How many of them it needs: all, for a key or a puzzle piece.
+    pub(super) least: u32,
     /// What it opens, through every chain.
     pub(super) opens: Held,
 }
@@ -164,6 +166,88 @@ impl Rules {
     }
 }
 
+impl Lock {
+    /// What needs all of `needs`.
+    pub(super) const fn all(needs: Held, opens: Held) -> Self {
+        Self {
+            of: needs,
+            least: needs.0.count_ones(),
+            opens,
+        }
+    }
+
+    /// Whether a player holding `held` has what it needs.
+    const fn is_met(&self, held: Held) -> bool {
+        (held.0 & self.of.0).count_ones() >= self.least
+    }
+}
+
+/// The `trigger_counter`s that need more than one of what fires them (BOT-2.47).
+#[derive(Debug, Default)]
+pub(super) struct Tallies {
+    /// The bit of each entity that fires one, by its place in the lump.
+    pub(super) by: BTreeMap<usize, usize>,
+    /// Each counter's place, the bits of what fires it, and how many firings it needs.
+    pub(super) counters: BTreeMap<usize, (Held, u32)>,
+}
+
+impl Tallies {
+    /// What a counter with no `count` needs ("`if (!self.count) self.count = 2;`",
+    /// `trigger_counter`).
+    const COUNT: f32 = 2.0;
+
+    /// The tallies of the counters in `read`, each firer's bit from `next` on, below `most`. A
+    /// counter is left out when its bits do not fit, or when fewer entities fire it than it
+    /// counts, as one that fires it more than once does.
+    pub(super) fn of(read: &[Read<'_>], next: usize, most: usize) -> Self {
+        let mut tallies = Self::default();
+        let mut free = next;
+        for counter in read.iter().filter(|r| r.classname == "trigger_counter") {
+            let Some(name) = counter.text(b"targetname") else {
+                continue;
+            };
+            let count = counter.float(b"count").filter(|count| *count != 0.0);
+            let count = count.unwrap_or(Self::COUNT);
+            let by: Vec<usize> = read
+                .iter()
+                .filter(|r| r.targets().any(|target| target == name))
+                .map(|r| r.place)
+                .collect();
+            let Some(least) = (2..=by.len())
+                .filter_map(|n| u16::try_from(n).ok())
+                .find(|n| f32::from(*n) >= count)
+                .filter(|_| count > 1.0 && !counter.fired().is_empty())
+            else {
+                continue;
+            };
+            let new = by.iter().filter(|at| !tallies.by.contains_key(at)).count();
+            if free.saturating_add(new) > most {
+                continue;
+            }
+            let mut of = Held::default();
+            for at in by {
+                let bit = *tallies.by.entry(at).or_insert_with(|| {
+                    let bit = free;
+                    free = free.saturating_add(1);
+                    bit
+                });
+                of = of.with(Held::door(bit));
+            }
+            tallies
+                .counters
+                .insert(counter.place, (of, u32::from(least)));
+        }
+        tallies
+    }
+
+    /// What firing `r` fires: its targets, and its own tally with a counter it fires.
+    pub(super) fn fired(&self, r: &Read<'_>) -> Vec<Event> {
+        let mut fired = r.fired();
+        fired.extend(self.by.get(&r.place).copied().map(Event::Door));
+        fired
+    }
+}
+
 impl Held {
     /// The bits of `names` in `pieces`, `None` for no names.
     pub(super) fn all(names: &BTreeSet<String>, pieces: &BTreeMap<String, usize>) -> Option<Self> {
@@ -179,7 +263,7 @@ impl Held {
         loop {
             let opened = locks
                 .iter()
-                .filter(|lock| self.covers(lock.needs))
+                .filter(|lock| lock.is_met(self))
                 .fold(self, |held, lock| held.with(lock.opens));
             if opened == self {
                 return self;

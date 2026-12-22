@@ -41,8 +41,8 @@
 //!   one whose `targetname` something's `target` names, which waits in a closet until fired,
 //!   once it is fired.
 //! - a mod's `target2`, `target3` and `target4` are fired as `target` is (BOT-2.12).
-//! - a relay, a counter, a trigger, a button or a door that is fired fires its own targets (a
-//!   counter is taken to fire at its first firing: the check does not count).
+//! - a relay, a trigger, a button or a door that is fired fires its own targets, and a counter
+//!   does once as many of what fires it have as it counts.
 //! - a `func_wall` and a `func_bossgate` are solid; a `func_episodegate` is not in a new game
 //!   (`misc.qc`: `if (!(serverflags & self.spawnflags)) return`).
 //! - Hipnotic's `func_togglewall` (`hip_part.qc`), drawn or not, is solid until it is fired, or
@@ -92,7 +92,7 @@ mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
 pub use graph::{Avoid, Doorway, Graph, Place, Route, Wading};
-use locks::{Lock, Rules};
+use locks::{Lock, Rules, Tallies};
 use new_plat::NewPlat;
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
@@ -1838,6 +1838,8 @@ impl<'a> Ground<'a> {
                     .or_insert(volume);
             }
         }
+        let doors_end = pieces.len().saturating_add(bits.len());
+        let tallies = Tallies::of(&read, doors_end, MOST_DOORS);
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             let offset = rules.opens_by(r, volume);
@@ -1963,11 +1965,11 @@ impl<'a> Ground<'a> {
                 }
                 continue;
             };
-            for event in r.fired() {
+            for event in tallies.fired(r) {
                 chains.link(Event::Door(bit), event);
             }
         }
-        let mut next_bit = pieces.len().saturating_add(bits.len());
+        let mut next_bit = doors_end.saturating_add(tallies.by.len());
         for r in &read {
             if r.classname != "func_door_secret" {
                 continue;
@@ -1989,7 +1991,7 @@ impl<'a> Ground<'a> {
             {
                 shot.insert(bit, volume);
             }
-            for event in r.fired() {
+            for event in tallies.fired(r) {
                 chains.link(Event::Door(bit), event);
             }
             // `secret_touch` only prints the door's message.
@@ -2039,7 +2041,7 @@ impl<'a> Ground<'a> {
             }
             let bit = Held::door(next_bit);
             tried.insert(r.place, bit);
-            locked.push((needs.with(bit), r.fired()));
+            locked.push((needs.with(bit), tallies.fired(r)));
             next_bit = next_bit.saturating_add(1);
         }
         for r in read.iter().filter(|r| !tried.contains_key(&r.place)) {
@@ -2049,10 +2051,13 @@ impl<'a> Ground<'a> {
             let fired_monster = r.classname.starts_with("monster_")
                 && r.text(b"targetname")
                     .is_some_and(|name| targeted.contains(&name));
+            // A counter fires once enough of what fires it has, by its lock.
+            let counts = tallies.counters.contains_key(&r.place);
             if (RELAYS.contains(&r.classname.as_str()) || fired_monster)
+                && !counts
                 && let Some(name) = r.text(b"targetname")
             {
-                for event in r.fired() {
+                for event in tallies.fired(r) {
                     chains.link(Event::Name(name.clone()), event);
                 }
             }
@@ -2306,16 +2311,19 @@ impl<'a> Ground<'a> {
         }
         ground.locks = locked
             .into_iter()
-            .map(|(needs, events)| Lock {
-                needs,
-                opens: chains.opens(events),
-            })
+            .map(|(needs, events)| Lock::all(needs, chains.opens(events)))
             .collect();
+        for r in &read {
+            if let Some(&(of, least)) = tallies.counters.get(&r.place) {
+                let opens = chains.opens(tallies.fired(r));
+                ground.locks.push(Lock { of, least, opens });
+            }
+        }
         let fires = |r: &Read<'_>| {
             tried
                 .get(&r.place)
                 .copied()
-                .unwrap_or_else(|| chains.opens(r.fired()))
+                .unwrap_or_else(|| chains.opens(tallies.fired(r)))
         };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, Vec3> = read

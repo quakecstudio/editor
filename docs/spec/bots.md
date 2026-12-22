@@ -574,6 +574,15 @@ opens them.
   where firing moves it: "`setorigin (self, self.pos2);`" (`func_door`, under `DOOR_START_OPEN`).
   So firing such a door that is drawn above where it spawns moves it up, and it carries a player
   on it up as any door that rises does.
+- **BOT-2.47** A `trigger_counter` that something fires fires its own targets once as many of the
+  entities whose `target` names it have fired it as its `count` ("`self.count = self.count - 1;`",
+  `counter_use`, `triggers.qc`), which is 2 when it has none ("`if (!self.count) self.count = 2;`",
+  `trigger_counter`). Each of those entities counts once. A counter is taken to fire at its first
+  firing when either of these holds:
+  - Fewer entities fire it than it counts, so one of them has to fire it more than once.
+  - There are more entities in the map to tell apart than the check has room for.
+
+  e1m4's exit is behind such a door, which two triggers open.
 
 ## BOT-3 What a bot sees
 

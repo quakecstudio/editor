@@ -1297,6 +1297,61 @@ fn stairs_under_a_low_ceiling_are_climbed() {
     assert_eq!(low_stairs(), ExitReach::Reached);
 }
 
+/// Whether the exit is reached past a door that a `trigger_counter` of `count` opens, with `near`
+/// buttons that fire it before the door and `far` behind it.
+fn counted(count: &str, near: u8, far: u8) -> bool {
+    let (wall, door) = walled(&[("targetname", "gate")]);
+    let button = |x: f64, n: u8| {
+        let y = f64::from(n) * 48.0 - 100.0;
+        let block = cuboid([x, y, 0.0], [x + 16.0, y + 16.0, 64.0]);
+        entity(
+            "func_button",
+            &[("target", "count"), ("angle", "-1")],
+            vec![block],
+        )
+    };
+    let counter = entity(
+        "trigger_counter",
+        &[
+            ("targetname", "count"),
+            ("target", "gate"),
+            ("count", count),
+            ("origin", "-300 0 200"),
+        ],
+        Vec::new(),
+    );
+    let mut entities = vec![door, counter];
+    entities.extend((0..near).map(|n| button(-300.0, n)));
+    entities.extend((0..far).map(|n| button(200.0, n)));
+    Room {
+        world: wall,
+        entities,
+        ..Room::default()
+    }
+    .checked(Moves::Player)
+    .unwrap()
+    .exit
+        == ExitReach::Reached
+}
+
+// spec BOT-2.47: a counter opens a door once as many of what fires it have as it counts, 2 with no
+// count, whichever they are; one with fewer to fire it than it counts is taken to be fired enough
+#[test]
+fn a_counter_opens_a_door_once_enough_fire_it() {
+    for (count, near, far, opens) in [
+        ("2", 1, 1, false),
+        ("2", 2, 0, true),
+        ("0", 1, 1, false),
+        ("0", 2, 0, true),
+        ("1", 1, 1, true),
+        ("2", 2, 1, true),
+        ("3", 2, 1, false),
+        ("3", 1, 0, true),
+    ] {
+        assert_eq!(counted(count, near, far), opens, "{count}: {near}, {far}");
+    }
+}
+
 // No spec statement: L-77, a monster whose targetname something fires waits in a closet until
 // fired, and is not taken to die, firing its target, because a player sees it: here the relay
 // that would release it is never fired
