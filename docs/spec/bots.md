@@ -451,6 +451,12 @@ opens them.
   The flight lands where the player, out of every push, comes down onto the ground or into a
   liquid. A flight into lava lands nowhere. A teleporter on the way sends the player on. e3m5's way
   on is a wind tunnel, which lifts a player up a shaft 1000 high.
+- **BOT-2.33** A fired `func_door` that comes back by itself bears a player where firing moved it.
+  Such a door waits there for its `wait` before it goes back ("`self.think = door_go_down;`",
+  "`self.nextthink = self.ltime + self.wait;`", `doors.qc`, `door_hit_top`). A player that falls or
+  walks onto its top there stands on it. The check does not time the wait, as it does not for a
+  door a player passes where either place leaves room (BOT-2.10). e3m3's silver key is past a
+  bridge that rises out of a pit for 10 seconds when a button fires it.
 
 ## BOT-3 What a bot sees
 

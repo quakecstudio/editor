@@ -578,6 +578,43 @@ impl Door {
         }
     }
 
+    /// Where a door that comes back by itself stands while it is away (BOT-2.33), as how far it is
+    /// from where it is drawn, once `held` has fired it; `None` for any other door.
+    fn away(&self, held: Held) -> Option<Vec3> {
+        let (Stays::Returns, Open::By(by), Some(opener)) = (self.stays, self.open, self.opener)
+        else {
+            return None;
+        };
+        held.has(opener).then_some(match self.starts {
+            Starts::Shut => self.from + by,
+            Starts::Open => self.from,
+        })
+    }
+
+    /// Where a player falling from `at` comes down on a door that comes back by itself, where
+    /// firing moved it (BOT-2.33): a bridge that rises for its `wait` bears the player meanwhile.
+    fn catches(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> Option<f32> {
+        let away = self.away(held)?;
+        let on = Volume::of_model(ground.bsp, self.model)?.bounds.maxs().z() + away.z() + FEET;
+        let [x, y, _] = at.get();
+        (on <= at.z() + FINE
+            && [
+                [FOOTING, 0.0],
+                [-FOOTING, 0.0],
+                [0.0, FOOTING],
+                [0.0, -FOOTING],
+            ]
+            .into_iter()
+            .all(|[dx, dy]| {
+                ground.solid_in(
+                    PLAYER_HULL,
+                    self.model,
+                    Vec3::new(x + dx, y + dy, on - FINE) - away,
+                )
+            }))
+        .then_some(on)
+    }
+
     /// What firing the door gave, when the door stays where firing moves it and a running game has
     /// its entity there, `origin` from where it is drawn (BOT-2.26); `None` otherwise.
     fn fired_at(&self, origin: Vec3) -> Option<Held> {
@@ -2401,6 +2438,11 @@ impl<'a> Ground<'a> {
                     .iter()
                     .filter_map(|button| button.catches(self, held, at)),
             )
+            .chain(
+                self.doors
+                    .iter()
+                    .filter_map(|door| door.catches(self, held, at)),
+            )
             .filter(|&on| on <= at.z() + FINE)
             .max_by(f32::total_cmp)
     }
@@ -2541,6 +2583,15 @@ impl<'a> Ground<'a> {
             let Some(stands) = door.stands(held) else {
                 if door.holds(self, held, under) {
                     return None;
+                }
+                if let Some(away) = door.away(held)
+                    && self.solid_in(PLAYER_HULL, door.model, under - away)
+                {
+                    bearers.push(Bearer {
+                        model: door.model,
+                        moved: away,
+                        stays: Stays::Returns,
+                    });
                 }
                 continue;
             };

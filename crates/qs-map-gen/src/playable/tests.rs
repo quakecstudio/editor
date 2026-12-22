@@ -2882,3 +2882,42 @@ fn a_push_up_a_shaft_lifts_a_player_onto_a_ledge() {
     assert!(lifted("30"), "300 up");
     assert!(!lifted("12"), "120 up");
 }
+
+// spec BOT-2.33: a bridge that rises out of a pit when fired and sinks back after its wait bears a
+// player across while it is up; with nothing to fire it the pit is not crossed
+#[test]
+fn a_bridge_that_sinks_back_bears_a_player_while_it_is_up() {
+    let exit = |fired: bool| {
+        let bridge = entity(
+            "func_door",
+            &[
+                ("targetname", "bridge"),
+                ("angle", "-1"),
+                ("wait", "10"),
+                ("lip", "-168"),
+            ],
+            vec![cuboid([0.0, -WIDE, -200.0], [384.0, WIDE, -184.0])],
+        );
+        let mut entities = vec![bridge];
+        if fired {
+            entities.push(entity(
+                "trigger_once",
+                &[("target", "bridge")],
+                vec![cuboid([-100.0, -WIDE, 0.0], [-80.0, WIDE, 64.0])],
+            ));
+        }
+        Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [0.0, WIDE, 0.0]),
+                cuboid([384.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit(true), ExitReach::Reached, "fired");
+    assert_eq!(exit(false), ExitReach::NotReached, "never fired");
+}
