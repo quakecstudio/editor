@@ -491,7 +491,7 @@ impl<'s> Player<'s> {
     /// Lets the player fight again, with a fresh count of volleys, each foe in `digest` that
     /// shows the volleys were not for nothing, or that is in its way. Either of these is enough:
     /// - The game has put it down (AGPLAY-5.8), though its health came back, as id's zombie's
-    ///   does ("`self.health = 60;		// allways reset health`", `zombie_pain`).
+    ///   does ("`self.health = 60;`", `zombie_pain`).
     /// - The walk ended `stuck` and it blocks within [`FOE_IN_THE_WAY`] of the player.
     fn fight_again(&mut self, digest: &Value, walked: Walked) {
         for foe in list(digest.get("view").and_then(|view| view.get("foes"))) {
