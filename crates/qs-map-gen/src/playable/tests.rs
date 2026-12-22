@@ -2065,8 +2065,9 @@ fn a_gap_is_leapt_onto_higher_ground_when_narrower() {
     assert!(!leapt(180.0, 32.0), "a wide one, higher");
 }
 
-// spec BOT-2.4: a jump clears LEAP onto level or lower ground, less onto higher, and nothing above
-// JUMP: three quarters of the way its box flies where it has a quarter of the jump's height left
+// spec BOT-2.4: a jump clears LEAP onto level ground, less onto higher, and nothing above JUMP:
+// three quarters of the way its box flies where it has a quarter of the jump's height left
+// spec BOT-2.30: and onto ground three jumps lower, the way it flies down to there
 #[test]
 fn a_leap_is_as_wide_as_the_time_over_its_landing() {
     let near = |rise: f32, wide: f32| {
@@ -2074,7 +2075,7 @@ fn a_leap_is_as_wide_as_the_time_over_its_landing() {
         assert!((leapt - wide).abs() < FINE, "{rise}: {leapt}, not {wide}");
     };
     near(0.0, LEAP);
-    near(-40.0, LEAP);
+    near(-JUMP * 3.0, (LEAP - 32.0) * 1.5 + 32.0);
     near(JUMP * 0.75, (LEAP - 32.0) * 0.75 + 32.0);
     near(JUMP, (LEAP - 32.0) * 0.5 + 32.0);
     assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
@@ -2552,7 +2553,7 @@ fn a_toggled_bridge_stays_in_when_fired_once() {
     );
 }
 
-// spec BOT-2.8: a push that is always on lets a player by one way only, a fan's wind in a corridor
+// spec BOT-2.31: a push that is always on lets a player by one way only, a fan's wind in a corridor
 // as one leapt from in the air, and one that may be off, that is weak, or whose way is across
 // stops none
 #[test]
@@ -2601,7 +2602,7 @@ fn a_push_is_not_gone_against() {
     );
 }
 
-// spec BOT-2.8, BOT-2.4: a push between a teleporter and where it sends the player stops no one
+// spec BOT-2.31, BOT-2.4: a push between a teleporter and where it sends the player stops no one
 // that takes it, and what stands there does not make the way longer, as it does a leap's
 #[test]
 fn a_teleporter_passes_what_is_between() {
@@ -2640,7 +2641,7 @@ fn a_teleporter_passes_what_is_between() {
     );
 }
 
-// spec BOT-2.8: a move is against a push where it goes back along its way by any part, and the
+// spec BOT-2.31: a move is against a push where it goes back along its way by any part, and the
 // player's box touches its volume at any pace of the move, or at its end
 #[test]
 fn a_move_is_stopped_by_a_push_anywhere_on_it() {
@@ -2654,6 +2655,7 @@ fn a_move_is_stopped_by_a_push_anywhere_on_it() {
         Push {
             volume,
             way: Vec3::from(way),
+            velocity: Vec3::from(way) * 1000.0,
         }
         .stops(Vec3::from(from), Vec3::from(to))
     };
@@ -2769,4 +2771,114 @@ fn a_search_past_its_cap_gives_up() {
     let ground = ground.with_most_places(places - 1);
     assert!(ground.reached(start).is_none());
     assert!(ground.graph(&[start]).is_none());
+}
+
+/// A wall 4 thick across the room at x 8 to 12, with a door named `gate` in its middle that opens
+/// upward, and a `trigger_once` 6 thick that fires `gate`, from `trigger_x` to 6 past it.
+fn gate_fired_at(trigger_x: f64) -> Room {
+    let wall = vec![
+        cuboid([8.0, -WIDE, 0.0], [12.0, -32.0, HIGH]),
+        cuboid([8.0, 32.0, 0.0], [12.0, WIDE, HIGH]),
+        cuboid([8.0, -32.0, 128.0], [12.0, 32.0, HIGH]),
+    ];
+    let door = entity(
+        "func_door",
+        &[("targetname", "gate"), ("angle", "-1"), ("wait", "-1")],
+        vec![cuboid([8.0, -32.0, 0.0], [12.0, 32.0, 128.0])],
+    );
+    let trigger = entity(
+        "trigger_once",
+        &[("target", "gate")],
+        vec![cuboid(
+            [trigger_x, -32.0, 0.0],
+            [trigger_x + 6.0, 32.0, 64.0],
+        )],
+    );
+    Room {
+        world: wall,
+        entities: vec![door, trigger],
+        ..Room::default()
+    }
+}
+
+// spec BOT-2.29: a trigger laid against a door's face, which no place's box reaches, is touched by
+// a walk up to the door; one just behind the shut door, less than a pace on, is not, as the door
+// stops the walk
+#[test]
+fn a_trigger_against_a_door_is_walked_into() {
+    let exit = |trigger_x: f64| {
+        gate_fired_at(trigger_x)
+            .checked(Moves::Player)
+            .unwrap()
+            .exit
+    };
+    // The place nearest the door is at x -16, whose box ends at x 0.
+    assert_eq!(exit(2.0), ExitReach::Reached, "in front of the door");
+    assert_eq!(exit(13.0), ExitReach::NotReached, "behind it");
+}
+
+// spec BOT-2.28: a train that rises through the floor from under it carries a player standing over
+// it up to its next stop, onto a ledge it could not climb to
+#[test]
+fn a_train_rising_from_under_the_floor_carries_a_player_up() {
+    let corner = |name: &str, next: &str, origin: &str| {
+        let pairs = [("targetname", name), ("target", next), ("origin", origin)];
+        entity("path_corner", &pairs, Vec::new())
+    };
+    let ledge = cuboid([164.0, -WIDE, 0.0], [LONG, WIDE, 192.0]);
+    let lift = |entities: Vec<Entity>| {
+        let map = Room {
+            world: vec![ledge.clone()],
+            entities,
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let reached = ground.reached(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
+        reached
+            .iter()
+            .any(|at| at.x() > 200.0 && (at.z() - 216.0).abs() < FINE)
+    };
+    let train = vec![
+        entity(
+            "func_train",
+            &[("target", "down")],
+            vec![cuboid([100.0, -32.0, -56.0], [164.0, 32.0, -40.0])],
+        ),
+        corner("down", "up", "100 -32 -56"),
+        corner("up", "down", "100 -32 176"),
+    ];
+    assert!(lift(train), "with the train");
+    assert!(!lift(Vec::new()), "without");
+}
+
+// spec BOT-2.32: a push up a shaft lifts a player who jumps into it, and the player steers onto a
+// ledge beside the shaft's top; one too weak to lift the player over the ledge does not
+#[test]
+fn a_push_up_a_shaft_lifts_a_player_onto_a_ledge() {
+    let ledge = cuboid([200.0, -WIDE, 0.0], [LONG, WIDE, 160.0]);
+    let lifted = |speed: &str| {
+        let push = entity(
+            "trigger_push",
+            &[("angle", "-1"), ("speed", speed)],
+            vec![cuboid([150.0, -32.0, 40.0], [200.0, 32.0, 140.0])],
+        );
+        let map = Room {
+            world: vec![ledge.clone()],
+            entities: vec![push],
+            ..Room::default()
+        }
+        .map();
+        let compiled = qs_map_bsp::Compiler::default().compile(&map, None).unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
+        let reached = ground.reached(Vec3::new(-400.0, 0.0, 24.0)).unwrap();
+        reached
+            .iter()
+            .any(|at| at.x() > 216.0 && (at.z() - 184.0).abs() < FINE)
+    };
+    assert!(lifted("30"), "300 up");
+    assert!(!lifted("12"), "120 up");
 }

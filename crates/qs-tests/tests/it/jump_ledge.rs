@@ -131,7 +131,7 @@ const GAPS: std::ops::RangeInclusive<u32> = 32..=64;
 const GAP_STEP: f64 = 4.0;
 
 /// A floor with a gap `width` wide across it, a pit below, its near edge at x 0, the player
-/// start [`RUN_UP`] back from it and its far side `rise` higher.
+/// start [`RUN_UP`] back from it and its far side `rise` higher, or lower when `rise` is below 0.
 fn gap(width: f64, rise: f64) -> Vec<u8> {
     let mut file = MapFile::parse(
         format!(
@@ -153,7 +153,10 @@ fn gap(width: f64, rise: f64) -> Vec<u8> {
     let brushes = [
         cuboid([-512.0, -128.0, -528.0], [512.0 + width, 128.0, -512.0]),
         cuboid([-512.0, -128.0, -16.0], [0.0, 128.0, 0.0]),
-        cuboid([width, -128.0, -16.0], [512.0 + width, 128.0, rise]),
+        cuboid(
+            [width, -128.0, rise.min(0.0) - 16.0],
+            [512.0 + width, 128.0, rise],
+        ),
     ];
     file.entities[0]
         .items
@@ -202,7 +205,7 @@ fn leaps(width: f64, rise: f32) -> bool {
         if f64::from(eye.x()) > width + 16.0 && eye.z() > rise + 24.0 + EYE - 1.0 {
             return true;
         }
-        if eye.z() < 0.0 {
+        if eye.z() < rise.min(0.0) {
             return false;
         }
     }
@@ -234,16 +237,24 @@ fn a_running_jump_clears_a_gap_up_to_leap_and_not_wider() {
 #[test]
 fn a_running_jump_onto_higher_ground_clears_less() {
     assert_eq!(Jumps::measured(JUMP).onto(0.0), Some(LEAP));
-    assert_eq!(
-        Jumps::measured(JUMP).onto(-200.0),
-        Some(LEAP),
-        "no farther down"
-    );
     assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
     for rise in [8.0, 16.0, 24.0, 32.0, 40.0] {
         let widest = f64::from(Jumps::measured(JUMP).onto(rise).unwrap());
         let cleared = (widest / GAP_STEP).floor() * GAP_STEP;
         assert!(leaps(cleared, rise), "{rise} up: {cleared}");
         assert!(!leaps(cleared + 8.0, rise), "{rise} up: {cleared} and 8");
+    }
+}
+
+// spec BOT-2.30: a running jump clears a gap as wide as `Jumps::onto` says onto a far side 40 to 200
+// lower, wider than LEAP, and not one 8 wider
+#[test]
+fn a_running_jump_onto_lower_ground_clears_more() {
+    for rise in [-40.0, -100.0, -200.0] {
+        let widest = f64::from(Jumps::measured(JUMP).onto(rise).unwrap());
+        assert!(widest > f64::from(LEAP), "{rise} down: {widest}");
+        let cleared = (widest / GAP_STEP).floor() * GAP_STEP;
+        assert!(leaps(cleared, rise), "{rise} down: {cleared}");
+        assert!(!leaps(cleared + 8.0, rise), "{rise} down: {cleared} and 8");
     }
 }

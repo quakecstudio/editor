@@ -51,7 +51,8 @@
 //! - a train (`func_train`) spawns at its first corner (`func_train_find`) and waits there
 //!   when it has a `targetname` until fired; a player on it, or a step below its top at a
 //!   corner, rides it to each of its corners. Where it is between corners is not followed: it
-//!   is taken to be out of the way once it moves.
+//!   is taken to be out of the way once it moves. On its way up to its next corner it carries a
+//!   player who stands or swims over it there (BOT-2.28).
 //!
 //! - a plat of Dissolution of Eternity (`func_new_plat`, `newplats.qc`) moves as its kind does,
 //!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
@@ -60,12 +61,14 @@
 //! - a button is pressed from beside it, and one that goes up or down bears a player on its top
 //!   (`Button`, BOT-2.18).
 //!
-//! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.8).
+//! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.31),
+//!   and carries a player who touches it or jumps into it, frame by frame, to where it lands
+//!   (BOT-2.32).
 //!
 //! An entity of any other class, a mod's or id's `misc_teleporttrain`, which moves a player in
 //! ways the check does not follow, is listed as not judged (PRIN-8), and so is a train, whose
-//! rides between corners the check does not follow, and a `trigger_push`, which may carry a
-//! player where it could not go itself.
+//! rides between corners the check does not follow, and a `trigger_push`, whose flights the check
+//! follows only for one that is always on.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -82,6 +85,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod button;
+mod flight;
 mod graph;
 mod locks;
 mod new_plat;
@@ -184,11 +188,12 @@ impl Jumps {
     }
 
     /// How wide a gap a running jump clears, in map units, edge to edge, onto ground `rise` above
-    /// where it began (BOT-2.4): its whole width when it is no higher, less when it is, as the jump
-    /// is over its landing for a shorter time on its way down; `None` higher than it reaches.
+    /// where it began: its whole width when it is level, less when it is higher (BOT-2.4), more
+    /// when it is lower (BOT-2.30), by the time the jump takes to come down to it; `None` higher
+    /// than it reaches.
     #[must_use]
     pub fn onto(self, rise: f32) -> Option<f32> {
-        let left = 1.0 - rise.max(0.0) / self.height;
+        let left = 1.0 - rise / self.height;
         (left >= 0.0).then(|| {
             let aloft = left.sqrt().midpoint(1.0);
             (self.width - HALF - HALF) * aloft + HALF + HALF
@@ -211,6 +216,8 @@ const PACE: f32 = 16.0;
 /// The four level paces a player takes from a place, along the axes.
 const FLAT: [[f32; 2]; 4] = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
 const FINE: f32 = 2.0;
+/// How many fine steps make a pace: a walk toward a trigger from a place tries each short of it.
+const WALKED_INTO: u8 = 8;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
@@ -864,6 +871,26 @@ impl Train {
                 .then_some(stop)
             })
     }
+
+    /// The stop from which the train, on its way up to its next, comes under a player at `at`
+    /// and carries it (BOT-2.28): the player is over its top there, and below where a player
+    /// stands on it at the next. A train moves through the world (PHYS-3.2), so it may rise from
+    /// under a floor.
+    fn rises_under(&self, at: Vec3, held: Held) -> Option<usize> {
+        let (min, max) = (self.volume.bounds.mins(), self.volume.bounds.maxs());
+        let made = self.stops_made(held);
+        let next = made.iter().cycle().skip(1);
+        (0..)
+            .zip(made.iter().zip(next))
+            .find_map(|(stop, (by, then))| {
+                let [x, y, _] = (at - *by).get();
+                ((min.x()..=max.x()).contains(&x)
+                    && (min.y()..=max.y()).contains(&y)
+                    && (max.z() + by.z() + FEET - FINE..max.z() + then.z() + FEET)
+                        .contains(&at.z()))
+                .then_some(stop)
+            })
+    }
 }
 
 /// A door, a train, a plat or a button that alone bears a player at a place (BOT-2.7): its brush
@@ -901,11 +928,14 @@ pub enum Touch {
     Opens,
 }
 
-/// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
+/// A push that is always on (`trigger_push`, BOT-2.31): its volume, and the way it pushes.
 #[derive(Clone, Copy, Debug)]
 struct Push {
     volume: Volume,
     way: Vec3,
+    /// The velocity each touch gives a player: "`other.velocity = self.speed * self.movedir *
+    /// 10;`" (BOT-2.32).
+    velocity: Vec3,
 }
 
 impl Push {
@@ -919,6 +949,8 @@ impl Push {
     /// The `speed` at which its speed, ten times that, is more than a player gets back in a
     /// frame: `sv_accelerate` 10 times `sv_maxspeed` 320 in 1/72 s is 44, its friction less.
     const LEAST: f32 = 10.0;
+    /// How many times its `speed` a push's velocity is.
+    const TIMES: f32 = 10.0;
 
     /// The push `r` makes; `None` when a firing or a flag may turn it off, or a player may go
     /// against it.
@@ -929,9 +961,12 @@ impl Push {
         // `InitTrigger`: "`if (self.angles != '0 0 0') SetMovedir ();`".
         let turned = r.angles().iter().any(|angle| angle.abs() > 0.0);
         let speed = r.float(b"speed").filter(|speed| speed.abs() > 0.0);
-        (!off && turned && speed.unwrap_or(Self::SPEED) > Self::LEAST).then(|| Self {
+        let speed = speed.unwrap_or(Self::SPEED);
+        let way = movedir(r.angles());
+        (!off && turned && speed > Self::LEAST).then(|| Self {
             volume,
-            way: movedir(r.angles()),
+            way,
+            velocity: way * (speed * Self::TIMES),
         })
     }
 
@@ -2681,7 +2716,8 @@ impl<'a> Ground<'a> {
 
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
     /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are
-    /// at most [`LEAP`] less the box's width apart, and not more than [`LEAP`] below; none for the
+    /// at most [`LEAP`] less the box's width apart, or farther onto ground below (BOT-2.30); none
+    /// for the
     /// generator's moves, which take no jump. It lands only past what a walker along `step` does
     /// not pass, a gap, a ledge or a wall, up to the first ground past it about as high as it began
     /// or higher, and in a liquid or on ground below before that: over level ground a player runs,
@@ -2698,14 +2734,20 @@ impl<'a> Ground<'a> {
                 return landed;
             }
         }
-        let lowest = at.z() - LEAP;
+        // A leap down to the bottom of the world flies farthest (BOT-2.30).
+        let lowest = self.world.bounds.mins().z();
+        let widest = jump.onto(lowest - at.z()).unwrap_or(jump.width);
         // Paces of `step` while their length is within the gap a leap clears.
         let pace = dx.hypot(dy);
         let mut over = [at.x(), at.y(), top];
         let mut across = pace;
         // Where a walker along `step` has come to, while the ground under the leap is level.
         let mut walker = Some(at);
-        while across <= jump.width - HALF - HALF {
+        while across <= widest - HALF - HALF {
+            // A walker that comes to a gap farther than a level leap clears leaps from nearer.
+            if walker.is_some() && across > jump.width - HALF - HALF {
+                break;
+            }
             over = [over[0] + dx, over[1] + dy, top];
             if self.blocked(held, Vec3::from(over)) {
                 break;
@@ -2934,7 +2976,10 @@ impl<'a> Ground<'a> {
         let across = |[dx, dy]: [f32; 2]| Vec3::new(at.x() + dx, at.y() + dy, at.z());
         let mut rides = Vec::new();
         for train in &self.trains {
-            let Some(on) = train.boarded(at, held).next() else {
+            let boarded = train.boarded(at, held).next();
+            // A train that rises to its next stop carries a player over it on the way, who
+            // stands or swims there (BOT-2.28).
+            let Some(on) = boarded.or_else(|| train.rises_under(at, held)) else {
                 continue;
             };
             let Some(&stopped) = train.stops.get(on) else {
@@ -2945,18 +2990,21 @@ impl<'a> Ground<'a> {
             // (BOT-2.7). The search's collision has the train only at its first stop, where
             // the map draws it. So an ordinary step at any other stop finds nothing under
             // the player and falls.
-            for step in FLAT {
-                let to = across(step).with_z(top);
-                if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
-                    rides.push(Landing::still(to));
+            if boarded.is_some() {
+                for step in FLAT {
+                    let to = across(step).with_z(top);
+                    if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
+                        rides.push(Landing::still(to));
+                    }
                 }
             }
             // It carries the player to its other stops only from where it alone holds the
             // player up at this one (BOT-2.7). A player on the floor beside it is not
             // carried, and a route makes no move from the floor while the train is away.
-            let carried = self
-                .bearers(held, at)
-                .is_some_and(|bearers| bearers.iter().any(|bearer| bearer.model == train.model));
+            let carried = boarded.is_none()
+                || self.bearers(held, at).is_some_and(|bearers| {
+                    bearers.iter().any(|bearer| bearer.model == train.model)
+                });
             if !carried {
                 continue;
             }
@@ -3040,11 +3088,13 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
-            // A plat that rises out of the water under the swimmer carries it up (BOT-2.28).
+            // A plat or a train that rises out of the water under the swimmer carries it up
+            // (BOT-2.28); a train under a walker does so with the walker's other moves.
             next.extend(
                 self.carried_up(held, at, Bears::Plat)
                     .map(|up| self.ridden(at, up)),
             );
+            next.extend(self.train_rides(held, at));
             next.retain(|landing| !self.pushed_back(at, landing.gone_to()));
         } else if let Some(lift) = self.riding(at) {
             // On a lift at its top: across it at its height, or off it as from a floor. It
@@ -3134,6 +3184,8 @@ impl<'a> Ground<'a> {
         for plat in &self.new_plats {
             next.extend(plat.rides(self, held, at));
         }
+        // Into a push, which carries the player where it may not go itself (BOT-2.32).
+        next.extend(self.flights(held, at));
         // A button come to may be pressed already, or go up or down with the player once it is.
         let pressed: Vec<Landing> = next
             .iter()
@@ -3150,7 +3202,7 @@ impl<'a> Ground<'a> {
         next
     }
 
-    /// Whether a push stops a player that goes from `from` to `to` (BOT-2.8): up to the higher
+    /// Whether a push stops a player that goes from `from` to `to` (BOT-2.31): up to the higher
     /// of the two, across, and down.
     fn pushed_back(&self, from: Vec3, to: Vec3) -> bool {
         let top = from.z().max(to.z());
@@ -3176,10 +3228,49 @@ impl<'a> Ground<'a> {
             Where::Item { at: points, below } => {
                 points.iter().any(|&point| item_touched(at, point, below))
             }
-            Where::Inside(volume) => volume.touched(at, 0.0),
+            Where::Inside(volume) => self.walks_into(at, volume),
             Where::Beside(volume) => volume.touched(at, PACE),
             Where::Seen(point) => self.sees(at, point),
         }
+    }
+
+    /// Whether a player at `at` touches the trigger `volume` there, or on a walk straight toward
+    /// it of less than a pace, until something stops the walk (BOT-2.29). A place is on the
+    /// lattice, and a player stands anywhere between places, up to where a wall or a door stops
+    /// its box.
+    fn walks_into(&self, at: Vec3, volume: Volume) -> bool {
+        if volume.touched(at, 0.0) {
+            return true;
+        }
+        if !volume.touched(at, PACE) {
+            return false;
+        }
+        let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
+        let toward = |from: f32, low: f32, high: f32| {
+            if from + HALF < low {
+                FINE
+            } else if from - HALF > high {
+                -FINE
+            } else {
+                0.0
+            }
+        };
+        let step = Vec3::new(
+            toward(at.x(), min.x(), max.x()),
+            toward(at.y(), min.y(), max.y()),
+            0.0,
+        );
+        let mut there = at;
+        for _ in 1..WALKED_INTO {
+            there += step;
+            if self.blocked(Held::default(), there) {
+                return false;
+            }
+            if volume.touched(there, 0.0) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from

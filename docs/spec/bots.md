@@ -197,20 +197,9 @@ opens them.
   a train that bears a player somewhere, its feet at the top of its box, starts from the nearest of
   all. So from a boat between its stops no route leads. A door that opens when touched, and one that
   comes back by itself, is taken as BOT-2.4 has it.
-- **BOT-2.8** No move goes against a `trigger_push` that is always on. Such a push has:
-  - no `targetname` and no `target`;
-  - none of the first eight `spawnflags`, by which a mod's turns off or only adds to a player's
-    speed;
-  - a `speed`, 1000 when it has none, above 10;
-  - `angles`.
-
-  Each touch sets the player's velocity ("`other.velocity = self.speed * self.movedir * 10;`",
-  `triggers.qc`, `trigger_push_touch`), which a player running at it takes back no more than 44 of
-  in a frame (PHYS-9.4), so a walk into a fan's wind ends where it began. A move is taken to go up
-  to the higher of its two places, across and down. It goes against a push when the player's box
-  touches the push on one of those with any part of that way opposite the push's. A move into a
-  teleporter goes only as far as the teleporter. Where a push carries a player it could not go
-  itself is not followed.
+- **BOT-2.8** **Withdrawn** 2026-12-21: it said a push is not followed where it carries a player
+  that could not go there itself. e3m5's way on is up a wind tunnel, so its exit was never
+  reached. Replaced by BOT-2.31, which keeps the rest, and BOT-2.32, which follows the push.
 - **BOT-2.9** A `func_door` with a `movedir` key of its own opens by that much, as the rerelease's
   add-ons take it ("`self.pos2 = self.pos1 + self.movedir;`", Dimension of the Machine's
   `doors.qc`, `func_door`), whatever its `angles`, size and `lip`. id's own `SetMovedir` sets
@@ -417,12 +406,51 @@ opens them.
   names (`check_puzzle_pieces`, `client_has_piece`). A walker that holds the key walks into the
   door, and its touch opens it. e2m1's and e4m1's gold key doors are such doors.
 - **BOT-2.28** A plat carries up a player who stands or swims over it in its shaft, below where it
-  stops at its top, as it carries one on it at its bottom (BOT-2.13). A plat moves through the
-  world: `SV_PushMove` moves its origin with no trace (PHYS-3.2). As it rises, it pushes up a player
-  whose box it comes into (PHYS-3.3). A `func_plat` with no `height` goes down by its own height
-  less 8: "`self.pos2_z = self.origin_z - self.size_z + 8;`" (`plats.qc`). So its top at the bottom
-  may lie under the floor of its shaft. e2m5's plat rises so from under the water at the foot of its
-  shaft.
+  stops at its top, as it carries one on it at its bottom (BOT-2.13). A train carries a player who
+  stands or swims over it in the same way, on its way up to its next stop, to that stop and on
+  round its corners. A plat or a train moves through the world: `SV_PushMove` moves its origin with
+  no trace (PHYS-3.2). As it rises, it pushes up a player whose box it comes into (PHYS-3.3). A
+  `func_plat` with no `height` goes down by its own height less 8: "`self.pos2_z = self.origin_z -
+  self.size_z + 8;`" (`plats.qc`). So its top at the bottom may lie under the floor of its shaft.
+  e2m5's plat rises so from under the water at the foot of its shaft. e4m1's train waits under the
+  floor of a flooded pit, and rises through it to the level above.
+- **BOT-2.29** A player touches a trigger from a place when its box touches the trigger there, or
+  on a walk of less than a pace straight toward the trigger that nothing stops. `SV_TouchLinks`
+  fires a trigger whose box the player's box comes into (`world.c`). Places are a pace apart, so a
+  player stands anywhere between them, up to where a wall or a door stops its box. e1m3's exit door
+  opens from a trigger 6 thick, laid against the door, that no place's box reaches.
+- **BOT-2.30** A running jump onto ground below where it began clears more than `LEAP`. Its box
+  flies 208 times (1 + sqrt (1 - rise / `JUMP`)) / 2, as onto higher ground (BOT-2.4), with the
+  rise below 0. That is the time the jump takes to come down to the landing, at the speed of the
+  run. It is measured in `qs-sim` for falls of 40 to 200. A leap may land as far below as the
+  bottom of the map.
+- **BOT-2.31** No move goes against a `trigger_push` that is always on. Such a push has:
+  - no `targetname` and no `target`;
+  - none of the first eight `spawnflags`, by which a mod's turns off or only adds to a player's
+    speed;
+  - a `speed`, 1000 when it has none, above 10;
+  - `angles`.
+
+  Each touch sets the player's velocity ("`other.velocity = self.speed * self.movedir * 10;`",
+  `triggers.qc`, `trigger_push_touch`), which a player running at it takes back no more than 44 of
+  in a frame (PHYS-9.4), so a walk into a fan's wind ends where it began. A move is taken to go up
+  to the higher of its two places, across and down. It goes against a push when the player's box
+  touches the push on one of those with any part of that way opposite the push's. A move into a
+  teleporter goes only as far as the teleporter.
+- **BOT-2.32** A push that is always on (BOT-2.31) carries a player whose box touches it, and one
+  who jumps into it from below. The flight is followed a frame at a time, 72 frames to the second,
+  for at most 10 seconds. Each frame does these, in order:
+  - A push the player's box touches sets the player's velocity: "`other.velocity = self.speed *
+    self.movedir * 10;`" (`triggers.qc`, `trigger_push_touch`).
+  - The player steers along one axis, or not at all, and each is followed. Its speed along that
+    way grows to 30 at most: "`if (wishspd > 30) wishspd = 30;`" (`sv_user.c`,
+    `SV_AirAccelerate`).
+  - Gravity, 800, slows its rise (`SV_AddGravity`).
+  - The player moves, and stops along an axis where it meets something.
+
+  The flight lands where the player, out of every push, comes down onto the ground or into a
+  liquid. A flight into lava lands nowhere. A teleporter on the way sends the player on. e3m5's way
+  on is a wind tunnel, which lifts a player up a shaft 1000 high.
 
 ## BOT-3 What a bot sees
 
