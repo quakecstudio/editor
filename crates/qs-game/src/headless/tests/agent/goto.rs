@@ -1484,7 +1484,8 @@ fn what_opened_after_a_walk_was_stuck_on_it_is_walked_through() {
 
 // spec AGPLAY-4.28: a walk stuck on a crowd of monsters, no thing, notes a box with no edict; once
 // the crowd has gone, a walk through where it stood arrives, though no walk to an edict has, and
-// while it stands the walk goes that way again, there being no other, in each game
+// while it stands the walk goes that way again, there being no other, in each game; L-255: no walk
+// answers no_route through a doorway that monsters stood in
 #[test]
 fn a_walk_stuck_on_monsters_goes_that_way_again() {
     /// The most frames one `advance` runs.
