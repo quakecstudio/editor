@@ -109,6 +109,12 @@ const TARGETS: [&str; 15] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
+/// How far the player must be from where a walk found no route for the target to be worth another
+/// try from where it is.
+const ELSEWHERE: f64 = 64.0;
+/// How many times a target no route led to is tried again from elsewhere, so that places no route
+/// leads to from anywhere do not keep the player at them for ever.
+const TRIES_ELSEWHERE: u32 = 3;
 /// The classnames, by prefix, of plats. A walk to one ends where the player first touches it,
 /// at its edge, where the plat would carry the player's box up over its edge into whatever
 /// stands round its shaft (BOT-2.24); the player walks on to its middle.
@@ -359,6 +365,10 @@ struct Memory {
     reached: BTreeSet<u64>,
     /// Walks that ended short of each target.
     failed: BTreeMap<Target, u32>,
+    /// Where the player last stood as a walk to each target found no route.
+    unrouted: BTreeMap<Target, Point>,
+    /// How many times each target was tried again from elsewhere.
+    tried_again: BTreeMap<Target, u32>,
     /// Every teleport surface point seen.
     gate_points: BTreeSet<Key>,
     /// Volleys at each foe that took no health, and its health after the last.
@@ -669,12 +679,47 @@ impl<'s> Player<'s> {
             if let Some(choice) = self.choose() {
                 return Ok(Some(choice));
             }
+            if self.try_from_here()
+                && let Some(choice) = self.choose()
+            {
+                return Ok(Some(choice));
+            }
             if self.look_round()? {
                 return Ok(None);
             }
             self.look()?;
         }
         Ok(self.choose())
+    }
+
+    /// Makes each target given up for want of a route from elsewhere worth trying from where the
+    /// player is now: whether there is any. A walk finds none while a lift holds the player up by
+    /// a door that has shut, as e1m1's lift to its secret does, and may once the lift has gone
+    /// down again.
+    fn try_from_here(&mut self) -> bool {
+        let Some(origin) = Point::of(self.last.get("origin")) else {
+            return false;
+        };
+        let memory = &mut self.memory;
+        let again: Vec<Target> = memory
+            .unrouted
+            .iter()
+            .filter(|(target, from)| {
+                from.distance(origin) > ELSEWHERE
+                    && memory
+                        .tried_again
+                        .get(target)
+                        .is_none_or(|tries| *tries < TRIES_ELSEWHERE)
+            })
+            .map(|(target, _)| *target)
+            .collect();
+        for target in &again {
+            memory.unrouted.remove(target);
+            memory.failed.remove(target);
+            let tries = memory.tried_again.entry(*target).or_insert(0);
+            *tries = tries.saturating_add(1);
+        }
+        !again.is_empty()
     }
 
     /// Turns a quarter with every button let go for the frames of a look again; true when the
@@ -970,6 +1015,11 @@ impl<'s> Player<'s> {
         *count = count.saturating_add(1);
         if ended(&answer) {
             return Ok(true);
+        }
+        if end == "no_route"
+            && let Some(from) = Point::of(Some(&from))
+        {
+            self.memory.unrouted.insert(target, from);
         }
         if end == "arrived" {
             match target {
@@ -1353,6 +1403,46 @@ mod tests {
             let (outcome, tally, _) = player.play().unwrap();
             assert_eq!(outcome, Outcome::NothingLeft, "{below}");
             assert_eq!(tally.deaths, deaths, "{below}");
+        }
+    }
+
+    /// A lift that holds the player at its top for `waits` waits, from which no route leads to the
+    /// one place in sight, and from whose foot one does.
+    struct Lifted {
+        waits: u32,
+    }
+
+    impl Surface for Lifted {
+        fn call(&mut self, command: &str, _: Value, _: Duration) -> Result<Value, CallError> {
+            if command == "game.act" {
+                self.waits = self.waits.saturating_sub(1);
+            }
+            let up = self.waits > 0;
+            let state = json!({
+                "player": "alive", "origin": [0.0, 0.0, if up { 400.0 } else { 0.0 }],
+                "liquid": null, "on_ground": true, "bar": { "health": 100.0 },
+                "view": { "places": [{ "point": [300.0, 0.0, 0.0], "visited": false }] },
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            let end = if up { "no_route" } else { "level_end" };
+            Ok(json!({
+                "end": if command == "game.goto" { end } else { "done" },
+                "frames": 1, "state": state,
+            }))
+        }
+    }
+
+    // No spec statement: L-254, a place no route led to from a lift's top is tried again once the
+    // lift has gone down, and not for ever from a lift that never does (e1m1)
+    #[test]
+    fn a_place_with_no_route_is_tried_again_from_elsewhere() {
+        for (waits, outcome) in [(3, Outcome::LevelEnd), (u32::MAX, Outcome::NothingLeft)] {
+            let mut surface = Lifted { waits };
+            let player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+            let (found, _, _) = player.play().unwrap();
+            assert_eq!(found, outcome, "{waits}");
         }
     }
 
