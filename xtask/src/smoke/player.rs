@@ -1235,6 +1235,8 @@ mod tests {
         assert!(fights_close(&full, &taken(&[])), "only the first held");
     }
 
+    // No spec statement: L-260, under Hexen II the player takes the best weapon its class holds
+    // with the mana that weapon uses, so it fights through with each class's weapons
     #[test]
     fn hexen2_takes_each_class_best_weapon_held_with_its_mana() {
         let all = taken(&[

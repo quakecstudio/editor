@@ -669,15 +669,16 @@ opens them.
 - **BOT-4.22** A walker waits at the foot of a plat that is up. This holds when its next place is
   on the plat's bottom, within 48 of the walker's height, and the plat's top is more than 18 above
   that place and will move by itself (its `nextthink` is above 0).
-  - While the plat is at its top, goes up or goes down, the walker waits clear of its trigger, as
-    in BOT-4.10. A player who touches the trigger holds the plat at its top, and one under the plat
-    as it comes down sends it back up
+  - While the plat is at its top, goes up or goes down, the walker waits with its box clear of the
+    plat's column, standing up to 4 off its place. So it is clear of the trigger too, which is 25
+    inside the plat's edge (BOT-2.13). A player who touches the trigger holds the plat at its top,
+    and one under any of the plat as it comes down sends it back up
     ("`plat_go_up ();`", `plats.qc`, `plat_crush`).
   - The walker is not stuck while the plat goes up or down. While it stays at its top, BOT-4.10's
     four seconds apply.
   - Once the plat is down, the walker follows its route onto it.
-  - A walker that stands in the trigger it is to be clear of, with no place of its route behind it
-    out of the trigger, steps out by the way the graph knows to the nearest place that is out.
+  - A walker that stands over the plat's column, with no place of its route behind it clear of it,
+    steps out by the way the graph knows to the nearest place that is clear.
 
 ## BOT-5 Aim
 

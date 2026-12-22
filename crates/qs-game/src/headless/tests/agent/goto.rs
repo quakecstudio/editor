@@ -2273,6 +2273,56 @@ fn a_walk_plans_again_once_at_a_door() {
     }
 }
 
+// No spec statement: L-256, from the foot of a lift that was sent up, a walk to another place on
+// the same floor arrives, and a walk to the floor above waits for the lift and rides it, in each
+// game
+#[test]
+fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, to the foot: {ended}");
+        spawned(&mut host, "lift_up", [0.0; 3]);
+        host.call("advance", &json!({ "frames": 100 }));
+        for point in [[760.0, 96.0, 24.0], FAR] {
+            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
+            if ended["end"] == "done" {
+                (ended, _) = walked(&mut host, &json!({ "point": point }));
+            }
+            assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
+        }
+        let [x, _, z] = host.origin();
+        assert!(x > 1100.0 && z > 150.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// No spec statement: L-259, a walk from a plat standing at its top, with a wall over the shaft's
+// low side so that riding is the only way down, rides the plat down and arrives on the floor
+// below, in each game: Hexen II's player has its origin at its feet, where Quake's is 24 above
+#[test]
+fn a_walk_rides_a_plat_down_from_its_top() {
+    let mut walled = course();
+    let wall = cuboid([848.0, -128.0, 112.0], [864.0, 128.0, 384.0]);
+    if let Some(world) = walled.entities.first_mut() {
+        world.items.push(Item::Brush(wall));
+    }
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "walled", &walled);
+        let (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, up: {ended}");
+        assert!(host.origin()[2] > 120.0, "{game:?}: {:?}", host.origin());
+        let (mut ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        if ended["end"] == "done" {
+            (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        }
+        assert_eq!(ended["end"], "arrived", "{game:?}, down: {ended}");
+        let [x, _, z] = host.origin();
+        assert!(x < 864.0 && z < 40.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
 // spec BOT-2.7: a lift that waits at its top until something fires it is not walked under, so there
 // is no route up by it until it is down, in each game
 #[test]

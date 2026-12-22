@@ -475,9 +475,9 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
 }
 
-// spec BOT-4.22: a walker whose next place, at its own height, is on a plat's bottom waits clear
-// of the plat's trigger while the plat is at its top, on its way up or on its way down, steps back
-// out of the trigger, and walks on once the plat is down
+// spec BOT-4.22: a walker whose next place, at its own height, is on a plat's bottom waits with its
+// box clear of the plat's column while the plat is at its top, on its way up or on its way down,
+// steps back out from over the plat, and walks on once the plat is down
 #[test]
 fn a_walk_waits_at_the_foot_of_a_plat_that_is_up() {
     let graph = plat_graph();
@@ -491,7 +491,7 @@ fn a_walk_waits_at_the_foot_of_a_plat_that_is_up() {
         nextthink,
         ..body(3, Vec3::ZERO)
     };
-    let (start, foot) = (Vec3::new(-104.0, 0.0, 24.0), Vec3::new(-72.0, 0.0, 24.0));
+    let (start, foot) = (Vec3::new(-120.0, 0.0, 24.0), Vec3::new(-88.0, 0.0, 24.0));
     let (bottom, across) = (Vec3::new(-40.0, 0.0, 16.0), Vec3::new(-8.0, 0.0, 16.0));
     let mut walk = Walk::new(vec![start, foot, bottom, across]);
     walk.advance(&body(2, start));
@@ -532,8 +532,8 @@ fn a_walk_waits_at_the_foot_of_a_plat_that_is_up() {
     }
 }
 
-// spec BOT-4.22: a walker that stands in a plat's trigger it is to stand clear of, with no place
-// of its route behind it out of the trigger, steps out by the way the graph knows
+// spec BOT-4.22: a walker that stands over a plat it is to stand clear of, with no place of its
+// route behind it clear, steps out by the way the graph knows
 #[test]
 fn a_walk_backs_out_of_a_plat_it_is_to_stand_clear_of() {
     let graph = plat_graph();
@@ -550,7 +550,10 @@ fn a_walk_backs_out_of_a_plat_it_is_to_stand_clear_of() {
     walk.advance(&me);
     walk.watch_lifts(&graph, &[me.clone(), plat], &me);
     let out = stride_at(&mut walk, 0.0, &me).unwrap();
-    assert!(out.x() <= -64.0 + 5.0, "it steps out to the west: {out:?}");
+    assert!(
+        out.x() <= -64.0 - 20.0,
+        "it steps out to the west, its box clear of the plat: {out:?}"
+    );
 }
 
 /// The graph of [`sealed`]'s room split by a wall at x 0, the start in the west and a teleporter 16

@@ -92,6 +92,12 @@ const CLEAR_OF_LIFT: f32 = 40.0;
 /// a side, and it stands up to 4 off its place.
 const CLEAR_OF_TRIGGER: f32 = 25.0 - PLAYER_HALF_WIDTH - ABOARD;
 
+/// How far outside a plat's edge a walker's middle stays while it waits at the plat's foot
+/// (BOT-4.22): far enough that its box, 16 to a side, is clear of the plat's column though it
+/// stands up to 4 off its place. A box over the column blocks the plat on its way down, and the
+/// plat's `blocked` sends it back up (`plat_crush`, `plats.qc`).
+const CLEAR_OF_COLUMN: f32 = PLAYER_HALF_WIDTH + ABOARD;
+
 /// How long a walker waits for a plat that stays at its top (BOT-4.10): the three seconds
 /// `plat_hit_top` leaves it there (`self.nextthink = self.ltime + 3`) and one more.
 const PLAT_REST: f64 = 4.0;
@@ -378,9 +384,9 @@ impl Walk {
         self.back_out(graph, me);
     }
 
-    /// Gives a walker in a plat's trigger that it is to stand clear of, with no place of its route
-    /// behind it out of the trigger, the way over `graph` from where it stands to the nearest place
-    /// that is, as places of its route behind it (BOT-4.22). So one standing on a plat at its top,
+    /// Gives a walker over a plat that it is to stand clear of, with no place of its route behind
+    /// it clear, the way over `graph` from where it stands to the nearest place that is, as places
+    /// of its route behind it (BOT-4.22). So one standing on a plat at its top,
     /// or under it, steps off by the way the graph knows, not into the shaft's wall.
     fn back_out(&mut self, graph: &Graph, me: &Body) {
         let Some(hold) = self.hold else {
@@ -498,9 +504,9 @@ impl Walk {
 
     /// Looks for a plat that is not down where the walker's next place, at the walker's own
     /// height, is on its top at the bottom (BOT-4.22): one at its top, on its way up or on its
-    /// way down, that will move by itself. The walker stands clear of its trigger, for one that
-    /// touches the trigger holds the plat at its top, and one under it as it comes down turns it
-    /// back up.
+    /// way down, that will move by itself. The walker stands with its box clear of the plat's
+    /// column, so clear of its trigger too: one that touches the trigger holds the plat at its
+    /// top, and one under any of it as it comes down turns it back up.
     fn watch_foot(&mut self, bodies: &[Body], place: Vec3) {
         let up = |body: &&Body| {
             let named = body.classname.as_slice();
@@ -516,8 +522,8 @@ impl Walk {
         let vertical = plat.velocity.z();
         self.hold = Some(Hold {
             sides: [
-                [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
-                [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
+                [min_x - CLEAR_OF_COLUMN, max_x + CLEAR_OF_COLUMN],
+                [min_y - CLEAR_OF_COLUMN, max_y + CLEAR_OF_COLUMN],
             ],
             number: plat.number,
             plat: if vertical > 0.0 {
