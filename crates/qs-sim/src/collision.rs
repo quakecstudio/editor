@@ -122,6 +122,14 @@ impl Solid {
             _ => Self::Other(value),
         }
     }
+
+    /// Whether it clips what moves into it: id links an edict whose `solid` is `SOLID_NOT` nowhere
+    /// and one whose `solid` is `SOLID_TRIGGER` only among the triggers, and clips a move against
+    /// every other (`SV_LinkEdict`, `SV_ClipToLinks`, `world.c`).
+    #[must_use]
+    pub const fn clips(self) -> bool {
+        !matches!(self, Self::Not | Self::Trigger)
+    }
 }
 
 /// The hull of a player's box in every game (WORLD-1.4, H2-11.2).

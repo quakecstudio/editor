@@ -768,6 +768,13 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   A line 6.6 degrees up in Quake arrives as 5.625. So a shot aimed along the line from the eye, 22
   units above the origin (`client.qc`'s `self.view_ofs = '0 0 22';`), lands low twice over: the gun
   is below the eye, and the move's angle is cut toward level.
+- **AGPLAY-5.8** Each foe of AGPLAY-5.5 has `blocks`: whether a move into it is clipped. It is
+  false when the foe's `solid` is `SOLID_NOT` or `SOLID_TRIGGER`. id links an edict with
+  `SOLID_NOT` nowhere: "`if (ent->v.solid == SOLID_NOT)`" then "`return;`" (`SV_LinkEdict`,
+  `world.c`). It links one with `SOLID_TRIGGER` only among the triggers. `SV_ClipToLinks` clips a
+  move against the rest. So a foe the game has put down for a while, as id's zombie is after two
+  hits ("`// hit again, so drop down`", `zombie_pain`, `zombie.qc`), is walked through until it
+  gets up.
 
 ### Constants
 

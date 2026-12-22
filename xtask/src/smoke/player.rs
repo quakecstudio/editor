@@ -567,8 +567,10 @@ impl<'s> Player<'s> {
 
     fn choose(&self) -> Option<Choice> {
         let origin = Point::of(self.last.get("origin"))?;
+        // A foe the game has put down for a while does not block (AGPLAY-5.8): it is walked past.
         let in_shot = |entity: &&Value| {
             entity.get("shot").and_then(Value::as_str) == Some("clear")
+                && entity.get("blocks").and_then(Value::as_bool) != Some(false)
                 && edict_of(entity).is_none_or(|edict| {
                     self.memory
                         .volleys
@@ -755,6 +757,14 @@ impl<'s> Player<'s> {
         self.count_frames(&answer);
         let released = self.call("game.act", json!({ "buttons": [], "frames": 1 }))?;
         self.count_frames(&released);
+        // A foe the volleys put down, though its health came back as id's zombie's does, was not
+        // shot for nothing: it is shot afresh once it is up.
+        let down = list(self.last.get("view").and_then(|view| view.get("foes")))
+            .iter()
+            .any(|foe| edict_of(foe) == Some(edict) && foe.get("blocks") == Some(&json!(false)));
+        if down {
+            self.memory.volleys.remove(&edict);
+        }
         let button = self
             .memory
             .seen
@@ -1244,6 +1254,32 @@ mod tests {
                 matches!(chosen, Some(Choice::Shoot { edict: 9, ref aim, .. }) if *aim == json!([10.0, 90.0])),
                 shoots,
                 "{entity}: {chosen:?}"
+            );
+        }
+    }
+
+    // spec AGPLAY-5.8: a foe in shot is shot while it blocks, and not once it is down, as a zombie
+    // two hits knocked over, so the player walks past it
+    #[test]
+    fn the_player_shoots_a_foe_only_while_it_blocks() {
+        let foe = |blocks: bool| {
+            json!({
+                "edict": 7, "classname": "monster_zombie", "distance": 40.0, "health": 60.0,
+                "middle": [40.0, 0.0, 24.0], "aim": [0.0, 0.0], "shot": "clear", "blocks": blocks,
+            })
+        };
+        for (blocks, shoots) in [(true, true), (false, false)] {
+            let mut surface = Arrives;
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.last = json!({
+                "origin": [0.0, 0.0, 24.0],
+                "view": { "foes": [foe(blocks)] },
+            });
+            let chosen = player.choose();
+            assert_eq!(
+                matches!(chosen, Some(Choice::Shoot { edict: 7, .. })),
+                shoots,
+                "blocks {blocks}: {chosen:?}"
             );
         }
     }

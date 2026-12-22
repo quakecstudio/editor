@@ -68,6 +68,7 @@ void() monster_thing = {
     setmodel(self, \"progs/player.mdl\");
     setorigin(self, self.origin);
 };
+void() downed = { monster_thing(); self.solid = 0; };
 void(entity e, float chan, string samp, float vol, float atten) sound = #8;
 entity(entity e) nextent = #47;
 void() wakes = { sound(self, 2, \"ogre/ogwake.wav\", 1, 1); };
@@ -577,6 +578,35 @@ fn a_foe_the_client_was_not_sent_is_not_in_sight() {
             .map(|foe| foe["edict"].clone())
             .collect();
         assert_eq!(foes, [json!(seen)], "{game:?}: {ghost} is not sent");
+    }
+}
+
+// spec AGPLAY-5.8: a foe in sight blocks while its `solid` clips a move, and does not once it is
+// `SOLID_NOT`, as a zombie that was knocked down, in each game
+#[test]
+fn a_foe_that_is_down_does_not_block() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        if game == GameKind::QuakeWorld {
+            host.call("console", &json!({ "command": "deathmatch 0" }));
+            host.call("console", &json!({ "command": "map rooms" }));
+            advanced_state(&mut host, 72);
+        }
+        let up = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
+        let down = spawned(&mut host, "downed", [-128.0, -64.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let blocks = |edict: u64| {
+            digest["view"]["foes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|foe| foe["edict"] == json!(edict))
+                .map(|foe| foe["blocks"].clone())
+        };
+        assert_eq!(blocks(up), Some(json!(true)), "{game:?}: {digest}");
+        assert_eq!(blocks(down), Some(json!(false)), "{game:?}: {digest}");
     }
 }
 

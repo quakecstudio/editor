@@ -13,6 +13,7 @@ use qc_progs::Progs;
 use qs_bots::{Graph, Mode};
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
+use qs_sim::collision::Solid;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
 use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
@@ -484,6 +485,8 @@ impl Game {
                     "distance": box_distance(me.origin, Bounds::new(foe.abs.mins(), foe.abs.maxs())),
                     "shot": shot,
                     "aim": aim,
+                    // AGPLAY-5.8.
+                    "blocks": Solid::from_float(foe.solid).clips(),
                 }));
             }
         }
