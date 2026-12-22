@@ -1854,11 +1854,18 @@ impl<'a> Ground<'a> {
                 Some(_) | None => None,
             };
             // A door that moves up or down carries a player standing on it, as a lift does:
-            // from the lower of its tops to the higher, once whatever opens it has. One that
-            // opens down and stays open never rises again (BOT-2.46).
+            // from the lower of its tops to the higher, once whatever opens it has. One whose
+            // firing moves it down rises again only by itself, or by a touch of the player on it
+            // that fires a toggle door again (BOT-2.46). A door that starts open spawns where
+            // firing moves it, and firing moves it back to where it is drawn.
+            let rises_again = match stays {
+                Stays::Returns => true,
+                Stays::Toggles => !closed.contains(&group),
+                Stays::Open => false,
+            };
             if let Some([0.0, 0.0, up]) = offset.map(Vec3::get)
                 && up != 0.0
-                && (up > 0.0 || stays != Stays::Open)
+                && ((up > 0.0) != (flags & DOOR_START_OPEN != 0) || rises_again)
             {
                 let drawn = volume.bounds.maxs().z();
                 ground.lifts.push(Lift {

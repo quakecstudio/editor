@@ -552,14 +552,21 @@ opens them.
   when the train comes to it: not at the corner it spawns at. A train that goes on round its
   corners is still taken to be out of the way. e1m4's train parks for good at the floor of a pit, a
   jump below its deck.
-- **BOT-2.46** A `func_door` that moves down when fired, and stays where firing leaves it, carries
-  no player back up. Such a door is either of these:
-  - one whose `wait` is below 0, which never thinks again, as a train at such a corner (BOT-2.45);
-  - a toggle door fired only once: "`if (self.spawnflags & DOOR_TOGGLE)`" then "`return;
-    // don't come down automatically`" (`door_hit_top`, `doors.qc`).
+- **BOT-2.46** A `func_door` that moves down when fired carries a player on it back up only when it
+  rises again. It rises again in either of these cases:
+  - It comes back by itself, as BOT-2.36 says.
+  - It is a toggle door that a touch fires. The player standing on it at its bottom touches it, and
+    that fires it again: "`if (self.spawnflags & DOOR_TOGGLE)`" then "`door_go_down ();`" when its
+    state is up or at its top (`door_fire`, `doors.qc`).
 
-  A player who rides it down stays at its bottom, unless another way leads out. e4m3's floor that
-  sinks when its trigger fires is such a door.
+  A door whose `wait` is below 0 never thinks again, as a train at such a corner does (BOT-2.45). A
+  toggle door does not come back by itself: "`return; // don't come down automatically`"
+  (`door_hit_top`). A toggle door that something else fires is taken to stay down, since what fires
+  it may be out of reach from its bottom. e4m3's floor that sinks when a button above it is pressed
+  is such a door. A player who rides it down leaves on the plat in the pit. A door that starts open spawns
+  where firing moves it: "`setorigin (self, self.pos2);`" (`func_door`, under `DOOR_START_OPEN`).
+  So firing such a door that is drawn above where it spawns moves it up, and it carries a player
+  on it up as any door that rises does.
 
 ## BOT-3 What a bot sees
 

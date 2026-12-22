@@ -1074,6 +1074,12 @@ enum SunkLift {
     Door,
     /// The same door with a `wait` of -1, which stays where touching it leaves it.
     DoorThatStays,
+    /// The same door, a toggle door that a button fires, out of reach of a player in its shaft.
+    ToggledByButton,
+    /// The same door, a toggle door that a touch fires.
+    ToggledByTouch,
+    /// The same door with a `wait` of -1, which starts open: sunk, until a touch fires it up.
+    StartsOpen,
 }
 
 /// The room with a landing at height 0 west of x -64 and a lift from there to x 160, 112 wide,
@@ -1104,7 +1110,7 @@ fn sunk_lift(flooded: bool, lift: SunkLift) -> Vec<u8> {
         .unwrap();
         floor.push(water);
     }
-    let lift = match lift {
+    let made = match lift {
         SunkLift::Plat => entity(
             "func_plat",
             &[("height", "128")],
@@ -1120,10 +1126,43 @@ fn sunk_lift(flooded: bool, lift: SunkLift) -> Vec<u8> {
             &[("angle", "-2"), ("wait", "-1")],
             vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
         ),
+        SunkLift::ToggledByButton => entity(
+            "func_door",
+            &[
+                ("angle", "-2"),
+                ("spawnflags", "32"),
+                ("targetname", "sink"),
+            ],
+            vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
+        ),
+        SunkLift::ToggledByTouch => entity(
+            "func_door",
+            &[("angle", "-2"), ("spawnflags", "32")],
+            vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
+        ),
+        SunkLift::StartsOpen => entity(
+            "func_door",
+            &[("angle", "-2"), ("wait", "-1"), ("spawnflags", "1")],
+            vec![cuboid([LIFT_WEST, -SIDE, -104.0], [EAST, SIDE, 0.0])],
+        ),
     };
+    let mut entities = vec![made];
+    // Fired by two, so firing it again is not ruled out.
+    if let SunkLift::ToggledByButton = lift {
+        for y in [-WIDE + 8.0, WIDE - 24.0] {
+            entities.push(entity(
+                "func_button",
+                &[("target", "sink")],
+                vec![cuboid(
+                    [-LONG + 8.0, y, 40.0],
+                    [-LONG + 24.0, y + 16.0, 56.0],
+                )],
+            ));
+        }
+    }
     Room {
         floor,
-        entities: vec![lift],
+        entities,
         ..Room::default()
     }
     .map()
@@ -1139,15 +1178,24 @@ fn a_plat_sunk_under_its_shafts_floor_carries_a_player_up() {
     }
 }
 
-/// Whether a player starting in the shaft of [`sunk_lift`] makes a move from under the floor
-/// beside it up onto the lift's top at 0.
+/// Whether a player starting in the shaft of [`sunk_lift`], or on its landing for a door its
+/// buttons fire, makes a move from under the floor beside it up onto the lift's top at 0.
 fn carried_out(flooded: bool, lift: SunkLift) -> bool {
     let compiled = qs_map_bsp::Compiler::default()
         .compile(&sunk_lift(flooded, lift), None)
         .unwrap();
     let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
     let ground = Ground::new(&bsp, Moves::Player, Skill::Normal).unwrap();
-    let graph = ground.graph(&[Vec3::new(48.0, 0.0, -80.0)]).unwrap();
+    // A player fires a toggle door from the landing, where its buttons are, and drops in.
+    let start = match lift {
+        SunkLift::ToggledByButton => Vec3::new(-200.0, 0.0, 24.0),
+        SunkLift::Plat
+        | SunkLift::Door
+        | SunkLift::DoorThatStays
+        | SunkLift::ToggledByTouch
+        | SunkLift::StartsOpen => Vec3::new(48.0, 0.0, -80.0),
+    };
+    let graph = ground.graph(&[start]).unwrap();
     (0..graph.len())
         .filter_map(|n| graph.place(n))
         .filter(|&place| graph.point(place).is_some_and(|at| at.z() < -24.0))
@@ -1176,6 +1224,34 @@ fn a_door_that_sinks_for_good_carries_no_one_up() {
     for flooded in [false, true] {
         assert!(
             !carried_out(flooded, SunkLift::DoorThatStays),
+            "flooded {flooded}"
+        );
+    }
+}
+
+// spec BOT-2.46: a toggle door that moves down when fired carries no player back up when only a
+// button out of reach of its shaft fires it again, and carries one up when a touch fires it
+#[test]
+fn a_toggle_door_that_sinks_rises_again_only_by_a_touch() {
+    for flooded in [false, true] {
+        assert!(
+            !carried_out(flooded, SunkLift::ToggledByButton),
+            "flooded {flooded}"
+        );
+        assert!(
+            carried_out(flooded, SunkLift::ToggledByTouch),
+            "flooded {flooded}"
+        );
+    }
+}
+
+// spec BOT-2.46: a door drawn filling its shaft that starts open spawns sunk, and firing it
+// carries a player on it up to where it is drawn, though it stays there
+#[test]
+fn a_door_that_starts_open_below_rises_when_fired() {
+    for flooded in [false, true] {
+        assert!(
+            carried_out(flooded, SunkLift::StartsOpen),
             "flooded {flooded}"
         );
     }
