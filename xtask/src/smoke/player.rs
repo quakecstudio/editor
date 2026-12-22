@@ -51,6 +51,8 @@ const LOOKS: u32 = 4;
 /// The degrees the player turns each time it looks again: a foe is seen only within 90 degrees
 /// of where the player looks (AGPLAY-5.5).
 const LOOK_TURN: f64 = 90.0;
+/// How many turns of [`LOOK_TURN`] go all the way round.
+const QUARTERS: u32 = 4;
 /// The frames the player runs at a foe it can reach only with its first weapon, before a volley:
 /// two seconds.
 const CLOSE_IN_FRAMES: u64 = 144;
@@ -722,6 +724,28 @@ impl<'s> Player<'s> {
         !again.is_empty()
     }
 
+    /// Turns round a quarter at a time, up to the whole way, until a foe can be shot; true when the
+    /// level ended. A walk may be stuck on foes the player does not face, which are listed only
+    /// within 90 degrees of where it looks (AGPLAY-5.5): a crowd that follows it into a lift's
+    /// shaft keeps the lift from ever arriving (Hexen II, seed 1797875722).
+    fn face_a_foe(&mut self) -> Result<bool, CallError> {
+        for _ in 0..QUARTERS {
+            if matches!(self.choose(), Some(Choice::Shoot { .. })) {
+                break;
+            }
+            let answer = self.call(
+                "game.act",
+                json!({ "buttons": [], "turn": { "by": [0.0, LOOK_TURN] }, "frames": 1 }),
+            )?;
+            self.count_frames(&answer);
+            if ended(&answer) {
+                return Ok(true);
+            }
+            self.look()?;
+        }
+        Ok(false)
+    }
+
     /// Turns a quarter and walks that way for the frames of a look again; true when the level
     /// ended. A person with nowhere to go moves about to look, and so comes off a sill beside a
     /// lift's shaft that no route starts from (e1m1), or out from under a lift.
@@ -1062,6 +1086,9 @@ impl<'s> Player<'s> {
             }
         } else {
             self.fail(target);
+            if end == "stuck" {
+                return self.face_a_foe();
+            }
         }
         Ok(false)
     }
@@ -1405,6 +1432,66 @@ mod tests {
             assert_eq!(outcome, Outcome::NothingLeft, "{below}");
             assert_eq!(tally.deaths, deaths, "{below}");
         }
+    }
+
+    /// A place no walk gets to for a foe that stands behind the player, seen once it has turned
+    /// half round, until it is shot.
+    struct Behind {
+        turned: u32,
+        foe: Option<&'static str>,
+        shots: u32,
+    }
+
+    impl Surface for Behind {
+        fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            if params["turn"]["by"].is_array() {
+                self.turned = self.turned.saturating_add(1);
+            }
+            if command == "game.act" && params["buttons"] == json!(["attack"]) {
+                self.shots = self.shots.saturating_add(1);
+                self.foe = None;
+            }
+            let foes = match self.foe {
+                Some(classname) if self.turned >= 2 => json!([{
+                    "edict": 9, "classname": classname, "distance": 40.0, "health": 100.0,
+                    "aim": [0.0, 180.0], "shot": "clear", "blocks": true,
+                }]),
+                _ => json!([]),
+            };
+            let state = json!({
+                "player": "alive", "origin": [0.0, 0.0, 24.0], "liquid": null,
+                "on_ground": true, "bar": { "health": 100.0, "weapon": "shotgun" },
+                "view": {
+                    "places": [{ "point": [300.0, 0.0, 24.0], "visited": false }], "foes": foes,
+                },
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            let end = match (command, self.foe) {
+                ("game.goto", Some(_)) => "stuck",
+                ("game.goto", None) => "level_end",
+                _ => "done",
+            };
+            Ok(json!({ "end": end, "frames": 1, "state": state }))
+        }
+    }
+
+    // No spec statement: L-260, a player stuck on a foe behind it turns round and shoots it
+    #[test]
+    fn a_player_stuck_on_a_foe_behind_it_turns_and_shoots() {
+        let mut surface = Behind {
+            turned: 0,
+            foe: Some("monster_imp_ice"),
+            shots: 0,
+        };
+        // One walk stuck, and no more before the foe is shot.
+        let (outcome, tally, _) = Player::new(&mut surface, Mode::Gating, 1_000_000)
+            .play()
+            .unwrap();
+        assert_eq!(outcome, Outcome::LevelEnd);
+        assert_eq!(tally.ends.get("stuck"), Some(&1));
+        assert_eq!(surface.shots, 1);
     }
 
     /// A lift that holds the player at its top for `waits` waits, from which no route leads to the
