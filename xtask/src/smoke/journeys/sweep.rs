@@ -133,6 +133,7 @@ fn sweep<S: Surface>(
 ) -> Result<(), String> {
     for (id, schema) in commands {
         let started = Instant::now();
+        let mut state = Usable::Yes;
         let (verdict, detail) = if OUTSIDE.contains(&id.as_str()) {
             (Verdict::NotRun, "reaches outside the machine".to_owned())
         } else if !offered.contains(id) {
@@ -143,9 +144,8 @@ fn sweep<S: Surface>(
                 Ok(_) => (Verdict::Pass, "answered".to_owned()),
                 Err(CallError::Refused(why)) => (Verdict::Pass, format!("refused: {}", line(&why))),
                 Err(broken) => {
-                    let detail = format!("{broken}, with {params}");
-                    *surface = restart(run)?;
-                    (Verdict::Fail, detail)
+                    state = Usable::No;
+                    (Verdict::Fail, format!("{broken}, with {params}"))
                 }
             }
         };
@@ -158,8 +158,20 @@ fn sweep<S: Surface>(
             secs: started.elapsed().as_secs_f64(),
             finished: None,
         });
+        // After its row, so a surface that does not start again hides no failure.
+        if state == Usable::No {
+            *surface = restart(run)?;
+        }
     }
     Ok(())
+}
+
+/// Whether the surface can take the calls after this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Usable {
+    Yes,
+    /// The call broke it, or left its session in part of a change.
+    No,
 }
 
 /// The commands in id order, the ones of `LAST` moved to the end.
@@ -183,17 +195,26 @@ fn line(text: &str) -> &str {
 /// Starts the server and readies the state the sweep runs in.
 fn open(run: &Run, setup: &Setup) -> Result<Mcp, String> {
     let mut server = setup.start(run).map_err(|e| e.to_string())?;
-    ready(&mut server)?;
+    ready(&mut server, &setup.project)?;
     Ok(server)
+}
+
+/// A map file `project` has none of yet: the state is readied again after a call that broke the
+/// surface, and `map.generate` refuses a file that is there.
+fn free_map(project: &Path) -> String {
+    (1_u32..)
+        .map(|n| format!("maps/sweep_{n}.map"))
+        .find(|map| !project.join(map).exists())
+        .unwrap_or_default()
 }
 
 /// Readies the state the sweep runs in: a generated level open and compiled, and the game
 /// running on it, paused.
-fn ready(surface: &mut dyn Surface) -> Result<(), String> {
+fn ready(surface: &mut dyn Surface, project: &Path) -> Result<(), String> {
     let made = surface
         .call(
             "map.generate",
-            json!({ "size": "small", "seed": SEED }),
+            json!({ "size": "small", "seed": SEED, "path": free_map(project) }),
             SETUP_WAIT,
         )
         .map_err(|e| format!("map.generate: {e}"))?;
@@ -227,7 +248,7 @@ pub(crate) fn on_app(run: &mut Run, assets: &Path) -> Result<(), String> {
     }
     let open_app = |run: &Run| -> Result<Socket, String> {
         let mut app = setup.open_app(run)?;
-        ready(&mut app)?;
+        ready(&mut app, &setup.project)?;
         Ok(app)
     };
     let mut app = match open_app(run) {
@@ -492,5 +513,18 @@ mod tests {
             .to_vec();
         let ids: Vec<String> = order(commands).into_iter().map(|(id, _)| id).collect();
         assert_eq!(ids, ["a.b", "z.z", "preview.stop"]);
+    }
+
+    // No spec statement: L-254, the sweep's state is readied again after a call that broke the
+    // surface, though the level of the time before is still there
+    #[test]
+    fn a_level_made_before_is_not_made_again() {
+        let project = std::env::temp_dir().join(format!("qs-sweep-{}", std::process::id()));
+        let maps = project.join("maps");
+        assert!(std::fs::create_dir_all(&maps).is_ok());
+        assert_eq!(free_map(&project), "maps/sweep_1.map");
+        assert!(std::fs::write(maps.join("sweep_1.map"), b"").is_ok());
+        assert_eq!(free_map(&project), "maps/sweep_2.map");
+        let _gone = std::fs::remove_dir_all(&project);
     }
 }
