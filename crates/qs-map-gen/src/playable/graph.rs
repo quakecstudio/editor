@@ -250,7 +250,7 @@ fn move_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
     } else {
         a.with_z(b.z())
     };
-    line_meets_box(a, corner, bounds) || line_meets_box(corner, b, bounds)
+    line_enters_box(a, corner, bounds).is_some() || line_enters_box(corner, b, bounds).is_some()
 }
 
 /// Whether the move from `a`, in the box `bounds`, to `b` comes out of it (BOT-2.23): `b` is out of
@@ -284,8 +284,9 @@ fn comes_out(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
 /// How near in distance two faces of a box are taken as one for [`comes_out`].
 const FACE_TIE: f32 = 0.5;
 
-/// Whether the line from `a` to `b` meets the box `bounds`, its faces included.
-pub(super) fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
+/// How far along the line from `a` to `b`, from 0 at `a` to 1 at `b`, it first meets the box
+/// `bounds`, its faces included; `None` when it misses the box.
+pub(super) fn line_enters_box(a: Vec3, b: Vec3, bounds: Bounds) -> Option<f32> {
     let (min, max) = (bounds.mins(), bounds.maxs());
     let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
     for axis in Axis::ALL {
@@ -293,7 +294,7 @@ pub(super) fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
         let along = to - from;
         if along == 0.0 {
             if from < low || from > high {
-                return false;
+                return None;
             }
             continue;
         }
@@ -301,10 +302,10 @@ pub(super) fn line_meets_box(a: Vec3, b: Vec3, bounds: Bounds) -> bool {
         enter = enter.max(near.min(far));
         leave = leave.min(near.max(far));
         if enter > leave {
-            return false;
+            return None;
         }
     }
-    true
+    Some(enter)
 }
 
 impl Bearer {
@@ -655,7 +656,7 @@ impl Graph {
                 let Some(&b) = self.places.get(usize::try_from(to).unwrap_or(usize::MAX)) else {
                     continue;
                 };
-                if (b - a).dot(heading) > 0.0 && line_meets_box(a, b, bounds) {
+                if (b - a).dot(heading) > 0.0 && line_enters_box(a, b, bounds).is_some() {
                     through.push((Place(from), Place(to)));
                 }
             }

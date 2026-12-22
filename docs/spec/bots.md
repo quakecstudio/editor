@@ -507,6 +507,13 @@ opens them.
     running jump is also followed through the air, frame by frame as `SV_Physics_Client` moves the
     player, to where it lands. It is taken at the top speed with the jump's speed up, in each way
     a leap is tried from a place, and the player holds that way in the air.
+- **BOT-2.41** A player shoots a box it sees: a shootable trigger, a button with `health` or a
+  monster. A line from the player's eye toward the middle of the box must meet nothing of the
+  world before it meets the box. A trigger with `health` is solid to a shot: "`self.takedamage =
+  DAMAGE_YES;`" then "`self.solid = SOLID_BBOX;`" (`trigger_multiple`, `triggers.qc`). So a shot's
+  trace stops on its box before anything inside it. e4m6's altar is such a trigger, closed round a
+  solid altar whose middle is inside the world. Shooting it opens the wall in front of the silver
+  key.
 
 ## BOT-3 What a bot sees
 

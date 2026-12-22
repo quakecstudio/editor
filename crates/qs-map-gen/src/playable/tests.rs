@@ -3167,3 +3167,34 @@ fn a_jump_under_a_weak_gravity_reaches_a_high_ledge() {
     assert_eq!(exit(100.0), ExitReach::Reached, "e1m8's gravity");
     assert_eq!(exit(800.0), ExitReach::NotReached, "the declared gravity");
 }
+
+// spec BOT-2.41: a trigger with `health` whose box closes round a solid altar is shot where a line
+// toward its middle meets its box, and the door it fires opens the way to the exit
+#[test]
+fn a_trigger_round_a_solid_altar_is_shot() {
+    let exit = |shot: bool| {
+        let gate = entity(
+            "func_door",
+            &[("targetname", "gate"), ("angle", "-1")],
+            vec![cuboid([300.0, -WIDE, 0.0], [316.0, WIDE, HIGH])],
+        );
+        let mut entities = vec![gate];
+        if shot {
+            entities.push(entity(
+                "trigger_once",
+                &[("target", "gate"), ("health", "50")],
+                vec![cuboid([-108.0, -40.0, 0.0], [-52.0, 40.0, 56.0])],
+            ));
+        }
+        Room {
+            world: vec![cuboid([-100.0, -32.0, 0.0], [-60.0, 32.0, 48.0])],
+            entities,
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit(true), ExitReach::Reached, "the altar shot");
+    assert_eq!(exit(false), ExitReach::NotReached, "nothing to shoot");
+}

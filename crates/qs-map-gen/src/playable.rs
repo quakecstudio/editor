@@ -460,7 +460,7 @@ impl Volume {
             self.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
             self.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
         );
-        graph::line_meets_box(from, to, origins)
+        graph::line_enters_box(from, to, origins).is_some()
     }
 }
 
@@ -522,8 +522,8 @@ enum Where {
     Inside(Volume),
     /// Beside a solid volume, as a button is pressed: within a pace of it.
     Beside(Volume),
-    /// Where a player sees a point, to shoot what is there.
-    Seen(Vec3),
+    /// Where a player sees a box, to shoot what is there: a point's box is the point.
+    Seen(Bounds),
 }
 
 /// What a player opens by reaching a place.
@@ -2259,7 +2259,7 @@ impl<'a> Ground<'a> {
                 }
                 ("func_button" | "func_elvtr_button", Some(volume)) => {
                     let at = if r.set(b"health") {
-                        Where::Seen(volume.bounds.centre())
+                        Where::Seen(volume.bounds)
                     } else {
                         Where::Beside(volume)
                     };
@@ -2282,7 +2282,7 @@ impl<'a> Ground<'a> {
                 ) => {
                     let shot = r.set(b"health");
                     let at = if shot {
-                        Some(Where::Seen(volume.bounds.centre()))
+                        Some(Where::Seen(volume.bounds))
                     } else if r.number(b"spawnflags") & NOTOUCH == 0 {
                         Some(Where::Inside(volume))
                     } else {
@@ -2298,7 +2298,7 @@ impl<'a> Ground<'a> {
                             kind: Sought::Secret,
                             classname: r.classname.clone(),
                             at: if shot {
-                                Where::Seen(volume.bounds.centre())
+                                Where::Seen(volume.bounds)
                             } else {
                                 Where::Inside(volume)
                             },
@@ -2378,7 +2378,7 @@ impl<'a> Ground<'a> {
                 {
                     ground
                         .firings
-                        .push(Firing::new(Where::Seen(r.origin()), fires(r)));
+                        .push(Firing::new(Where::Seen(Bounds::at(r.origin())), fires(r)));
                 }
                 _ => {}
             }
@@ -2386,7 +2386,7 @@ impl<'a> Ground<'a> {
                 ground.unjudged.push((place, r.classname.clone()));
                 if !r.fired().is_empty() {
                     ground.unjudged_firings.push(Firing::new(
-                        Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
+                        Where::Seen(volume.map_or_else(|| Bounds::at(r.origin()), |v| v.bounds)),
                         fires(r),
                     ));
                 }
@@ -2394,7 +2394,7 @@ impl<'a> Ground<'a> {
         }
         for (bit, volume) in shot {
             ground.firings.push(Firing::new(
-                Where::Seen(volume.bounds.centre()),
+                Where::Seen(volume.bounds),
                 chains.opens([Event::Door(bit)]),
             ));
         }
@@ -2540,13 +2540,17 @@ impl<'a> Ground<'a> {
         false
     }
 
-    /// Whether a player whose origin is at `at` sees `point`: nothing of the world's drawn hull
-    /// between its eye and it.
-    fn sees(&self, at: Vec3, point: Vec3) -> bool {
+    /// Whether a player whose origin is at `at` sees the box `target`, to shoot it: nothing of
+    /// the world's drawn hull on the line from its eye toward the box's middle before the line
+    /// meets the box (BOT-2.41).
+    fn sees(&self, at: Vec3, target: Bounds) -> bool {
         let Some((hull, head)) = self.hull(DRAWN_HULL, 0) else {
             return false;
         };
         let eye = at.with_z(at.z() + EYE);
+        let middle = target.centre();
+        let point = graph::line_enters_box(eye, middle, target)
+            .map_or(middle, |along| eye.scaled_add(along, middle - eye));
         let mut trace = Trace::new(point);
         recursive_hull_check(&hull, head, (eye, point), &mut trace).is_ok()
             && !trace.startsolid
@@ -3561,7 +3565,7 @@ impl<'a> Ground<'a> {
             }
             Where::Inside(volume) => self.walks_into(at, volume),
             Where::Beside(volume) => volume.touched(at, PACE),
-            Where::Seen(point) => self.sees(at, point),
+            Where::Seen(target) => self.sees(at, target),
         }
     }
 
