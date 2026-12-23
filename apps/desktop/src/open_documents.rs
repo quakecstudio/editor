@@ -24,17 +24,9 @@ use objc2_foundation::{NSArray, NSURL};
 /// The class winit 0.30 registers as the app delegate (`platform_impl/macos/app_state.rs`).
 const WINIT_DELEGATE: &CStr = c"WinitApplicationDelegate";
 
-/// Whether macOS has asked for files that [`take`] has not given yet.
-pub(crate) fn waits() -> bool {
-    !OPENED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty()
-}
-
 /// The Objective-C type encoding of `-application:openURLs:`: returns nothing, and takes the
 /// receiver, the selector and two objects.
-const OPEN_URLS_TYPES: &CStr = c"v@:pub fn take() -> Vec<PathBuf> {";
+const OPEN_URLS_TYPES: &CStr = c"v@:@@";
 
 /// The files macOS has asked the app to open since [`take`] last ran. A static, since the
 /// Objective-C runtime calls the delegate method with no Rust state.
@@ -92,6 +84,14 @@ pub fn install() -> Result<(), OpenDocumentsError> {
 pub fn set_context(ctx: &egui::Context) {
     // A second call keeps the first context: the app has one window.
     CONTEXT.get_or_init(|| ctx.clone());
+}
+
+/// Whether macOS has asked for files that [`take`] has not given yet.
+pub(crate) fn waits() -> bool {
+    !OPENED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
 }
 
 /// The files macOS has asked the app to open since the last call, in the order it sent them.
@@ -244,6 +244,20 @@ mod tests {
         assert!(add_open_urls(class));
         assert!(responds(&delegate));
         assert!(!add_open_urls(class));
+        // The runtime reads the signature back as the four arguments the function takes.
+        let method = class.instance_method(sel!(application:openURLs:)).unwrap();
+        let arguments: Vec<String> = (0..method.arguments_count())
+            .map(|n| {
+                method
+                    .argument_type(n)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(arguments, ["@", ":", "@", "@"]);
+        assert_eq!(method.return_type().to_str().unwrap(), "v");
     }
 
     // What AppKit sends waits for the next frame, in order; nothing queues for no files

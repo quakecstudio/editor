@@ -699,9 +699,10 @@ impl<'s> Player<'s> {
     /// worth visiting again too, so the player looks through a door that opened while it was
     /// away, as one that rises into the ceiling is no longer walked to.
     fn retry_doors(&mut self) {
-        for (door, doorway) in &self.memory.doors {
-            self.memory.reached.remove(door);
-            for (place, visited) in &mut self.memory.places {
+        let memory = &mut self.memory;
+        for (door, doorway) in &memory.doors {
+            memory.reached.remove(door);
+            for (place, visited) in memory.places.iter_mut().chain(&mut memory.close) {
                 if place.point().distance(*doorway) <= DOORWAY_REACH {
                     *visited = false;
                 }
@@ -1172,13 +1173,11 @@ impl<'s> Player<'s> {
                     }
                 }
                 Target::Place(key) => {
+                    // In each look that has it: a place may stand for a cube of both.
                     let memory = &mut self.memory;
-                    let places = if memory.close.contains_key(&key) {
-                        &mut memory.close
-                    } else {
-                        &mut memory.places
-                    };
-                    places.insert(key, true);
+                    for places in [&mut memory.places, &mut memory.close] {
+                        places.entry(key).and_modify(|visited| *visited = true);
+                    }
                 }
                 Target::Gate(key) => {
                     self.fail(target);

@@ -1594,14 +1594,16 @@ impl Shell {
         }
     }
 
-    /// Whether something waits that only a frame does, so a window that others cover, or that is
-    /// minimized, must run one all the same: a command sent over the socket (AGT-7), an agent's run,
-    /// or a game in a process of its own, whose events pile up unless they are read.
-    #[must_use]
-    pub fn has_work(&self) -> bool {
-        let preview = &self.session.context().preview;
+    /// Whether a command sent over the socket waits for a frame to run it (AGT-7).
+    pub(crate) fn is_asked(&self) -> bool {
         self.host.as_ref().is_some_and(Host::is_asked)
-            || self.features.agent.panel.running() > 0
+    }
+
+    /// Whether something runs whose events only a frame reads: an agent, or a game in a process of
+    /// its own.
+    pub(crate) fn has_events(&self) -> bool {
+        let preview = &self.session.context().preview;
+        self.features.agent.panel.running() > 0
             || (preview.state() != PlayState::Stopped && !preview.is_embedded())
     }
 
