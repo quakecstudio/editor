@@ -1440,6 +1440,7 @@ impl<'s> Player<'s> {
         if healthy
             && stands
             && self.walked == Walked::On
+            && (self.still, self.no_routes) == (0, 0)
             && self.footing == Footing::Safe
             && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
         {
@@ -2192,6 +2193,11 @@ mod tests {
             player.saved = None;
             player.keep_checkpoint().unwrap();
             assert!(player.saved.is_none(), "stuck, it keeps none");
+            player.walked = Walked::On;
+            player.no_routes = 1;
+            player.keep_checkpoint().unwrap();
+            assert!(player.saved.is_none(), "nor with no route from there");
+            player.no_routes = 0;
             player.saved = Some(Memory::default());
         }
         assert!(player.is_trapped());
