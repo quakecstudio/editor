@@ -477,7 +477,7 @@ mod tests {
         });
         assert_eq!(
             fixtures().params("file.open", &schema),
-            json!({ "path": "/p/client.qc", "install": "/p" })
+            json!({ "path": Path::new("/p").join("client.qc"), "install": "/p" })
         );
         assert_eq!(
             fixtures().params("map.open", &schema),
