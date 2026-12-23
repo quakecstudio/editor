@@ -34,7 +34,7 @@ fn rock() -> Surface {
     }
 }
 
-fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
+pub(crate) fn cuboid(min: [f64; 3], max: [f64; 3]) -> Brush {
     let bounds = DBounds::new(DVec3::from_array(min), DVec3::from_array(max));
     Brush::cuboid(bounds, &rock()).unwrap()
 }

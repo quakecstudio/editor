@@ -9,13 +9,13 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use qs_sim::Motion;
 use qs_units::Vec3;
 
 use super::{JUMP, Making, Mover};
-use crate::areas::tests::{areas, slab};
+use crate::areas::tests::{areas, cuboid, slab};
 use crate::moves::{Move, Travel};
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
@@ -102,19 +102,55 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     assert!(!on(x, z, true), "still on the first");
 }
 
-// spec NAV-2.5: between two floors there is one move of each way, the shortest
+// spec NAV-2.5: between two floors there are at most three moves of each way, the shortest, and none
+// starts by another
 #[test]
-fn there_is_one_move_of_each_way_between_two_floors() {
+fn there_are_three_moves_of_each_way_between_two_floors() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(120.0, 256.0, 0.0)]);
     let moves = level.moves(&Motion::DECLARED);
-    let kinds: BTreeSet<_> = moves
-        .iter()
-        .map(|made| (made.from, made.to, made.travel))
-        .collect();
-    assert_eq!(kinds.len(), moves.len());
-    let leaps = moves.iter().filter(|made| made.travel == Travel::Leap);
-    let level_leaps = leaps.filter(|made| (made.end.z() - made.start.z()).abs() < 1.0);
-    let shortest = level_leaps.map(Move::across).reduce(f32::min).unwrap();
+    let mut kinds: BTreeMap<_, Vec<Move>> = BTreeMap::new();
+    for made in moves {
+        let kind = (made.from, made.to, made.travel);
+        kinds.entry(kind).or_default().push(made);
+    }
+    assert!(kinds.values().any(|kind| kind.len() == 3));
+    for kind in kinds.values() {
+        assert!(kind.len() <= 3, "{kind:?}");
+        for (n, one) in kind.iter().enumerate() {
+            let apart = |other: &Move| (one.start - other.start).length() >= 16.0;
+            assert!(kind.iter().skip(n + 1).all(apart), "{kind:?}");
+        }
+    }
+    let leaps = kinds
+        .values()
+        .flatten()
+        .filter(|made| made.travel == Travel::Leap && (made.end.z() - made.start.z()).abs() < 1.0);
+    let shortest = leaps.map(Move::across).reduce(f32::min).unwrap();
     // The pit is 88 across between where the player's middle leaves one floor and comes to the other.
     assert!(shortest > 88.0 && shortest < 180.0, "{shortest}");
+}
+
+// spec NAV-2.3: a floor 40 wide between walls meets the middle of one 512 wide, between two of the points
+// that moves are proposed from on the wide one's edge, and a player goes both ways
+#[test]
+fn a_narrow_way_is_proposed_both_in_and_out() {
+    // The player's middle has 8 to go along, from y 4 to 12, past the wide floor's points at 0 and 48.
+    let level = areas(vec![
+        slab(-256.0, 0.0, 0.0),
+        cuboid([0.0, -256.0, -256.0], [256.0, -12.0, 256.0]),
+        cuboid([0.0, 28.0, -256.0], [256.0, 256.0, 256.0]),
+        cuboid([0.0, -12.0, -256.0], [256.0, 28.0, 8.0]),
+    ]);
+    let (wide, narrow) = (
+        level.place_at(Vec3::new(-100.0, 0.0, 25.0)).unwrap(),
+        level.place_at(Vec3::new(100.0, 8.0, 33.0)).unwrap(),
+    );
+    assert_ne!(wide, narrow);
+    let moves = level.moves(&Motion::DECLARED);
+    let goes = |from, to| {
+        let mut ways = moves.iter().map(|made| (made.from, made.to));
+        ways.any(|way| way == (from, to))
+    };
+    assert!(goes(narrow, wide), "out");
+    assert!(goes(wide, narrow), "in");
 }

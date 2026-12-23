@@ -37,6 +37,10 @@ pub(crate) const OVER: f32 = 0.05;
 const HALF: f64 = 0.5;
 /// The shortest edge that a move is proposed over.
 const SHORTEST: f64 = 1.0;
+/// The most moves of one kind between two floors.
+const WAYS: usize = 3;
+/// How far apart, at least, the starts of two of them are.
+const APART: f32 = 16.0;
 /// How wide a square of the index of the places a leap may land on is.
 const SQUARE: f64 = 128.0;
 /// How many squares off a leap may land.
@@ -67,6 +71,22 @@ pub enum Travel {
     Swim,
     /// It climbs out of a liquid over a rim.
     ClimbOut,
+}
+
+impl Travel {
+    /// How a player gets over an edge to a floor that is up by `rise`, `None` past a jump's reach
+    /// (NAV-2.1).
+    fn over_edge(rise: f32) -> Option<Self> {
+        if rise > JUMP_RISE {
+            None
+        } else if rise > STEP_HEIGHT {
+            Some(Self::Jump)
+        } else if rise < -STEP_HEIGHT {
+            Some(Self::Fall)
+        } else {
+            Some(Self::Walk)
+        }
+    }
 }
 
 /// A move from one floor to another.
@@ -108,17 +128,27 @@ fn points_of(length: f64) -> u32 {
         .unwrap_or(1)
 }
 
-/// The moves proposed so far, the shortest of each kind between two floors.
+/// The moves proposed so far: of each kind between two floors the shortest few, apart from one another,
+/// as one may fail where another does not (NAV-2.5).
 #[derive(Default)]
-pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel), Move>);
+pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel), Vec<Move>>);
 
 impl Proposed {
     pub(crate) fn add(&mut self, proposed: Move) {
         let kind = (proposed.from, proposed.to, proposed.travel);
-        let kept = self.0.entry(kind).or_insert(proposed);
-        if proposed.across() < kept.across() {
-            *kept = proposed;
+        let kept = self.0.entry(kind).or_default();
+        if let Some(near) = kept
+            .iter_mut()
+            .find(|kept| (kept.start - proposed.start).length() < APART)
+        {
+            if proposed.across() < near.across() {
+                *near = proposed;
+            }
+            return;
         }
+        kept.push(proposed);
+        kept.sort_by(|a, b| a.across().total_cmp(&b.across()));
+        kept.truncate(WAYS);
     }
 }
 
@@ -181,7 +211,7 @@ impl Areas {
             }
         }
         self.swim_out(&mut found);
-        found.0.into_values().collect()
+        found.0.into_values().flatten().collect()
     }
 
     /// Where a player falling from `over` to a floor at `height` first swims.
@@ -230,27 +260,26 @@ impl Areas {
             let end = self
                 .wet_above(over, height)
                 .unwrap_or_else(|| over.with_z(height + OVER));
-            let rise = end.z() - start.z();
             let Some(to) = self.place_at(end).filter(|&to| to != floor) else {
                 continue;
             };
-            let travel = if rise > JUMP_RISE {
-                continue;
-            } else if rise > STEP_HEIGHT {
-                Travel::Jump
-            } else if rise < -STEP_HEIGHT {
-                Travel::Fall
-            } else {
-                Travel::Walk
-            };
-            found.add(Move {
-                from: floor,
-                to,
-                travel,
-                start,
-                end,
-                edge: 0.0,
-            });
+            let over = [(floor, to, start, end), (to, floor, end, start)];
+            for (from, to, start, end) in over {
+                if let Some(travel) = Travel::over_edge(end.z() - start.z()) {
+                    found.add(Move {
+                        from,
+                        to,
+                        travel,
+                        start,
+                        end,
+                        edge: 0.0,
+                    });
+                }
+                // Nobody steps back out of a liquid as onto a floor (NAV-2.6).
+                if self.swims(end) {
+                    break;
+                }
+            }
         }
     }
 }

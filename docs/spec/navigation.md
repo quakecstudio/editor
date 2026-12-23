@@ -40,7 +40,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-1.8** A player swims where the point 1 above its feet and the middle of its box are both in
   water, slime or lava (PHYS-8.4, BOT-2.49), as the world's hull 0 has them, and its box fits. There it
   goes between points of the liquid, not floors: one in each cube of 48 units on a side in which it
-  swims at the cube's middle, or else at a point 16 aside of that along one axis or more. A swimmer is
+  swims at the cube's middle, or else at a point off that by 16 aside, or by 8, 16 or 23 up or down, or
+  by several of these. A swimmer is
   at the nearest of these, in its cube or one of the 26 round it, that it swims straight to. A level
   has at most 200,000 of them.
 
@@ -65,13 +66,15 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   from it, or 24, 10 or 3, for the player to run at the edge.
 - **NAV-2.3** Out over each point of an edge, 2, 8, 16 and 24 units, the player is put at the lowest of
   these heights over the edge at which it fits: 1, a step, a jump. The move goes to where it comes down
-  from there, when that is on another floor and no more than a jump up.
+  from there, when that is on another floor and no more than a jump up. The way back between the same
+  two places is proposed too, as a narrow floor's edge may lie between the points of a wide one's.
 - **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more than a step.
   It goes to the middle of another floor, or to a point beside one of its corners, that is
   no more than 60 degrees aside of straight out from the edge. A player at its top speed gets there
   before it falls to that height, and fits along the way at each tenth of the flight. The 14 nearest
   are proposed from each point.
-- **NAV-2.5** Of the moves of one way between the same two floors, the shortest is proposed.
+- **NAV-2.5** Of the moves of one way between the same two floors, the three shortest are proposed whose
+  starts are 16 units or more apart: one may fail where another does not.
 - **NAV-2.6** From each point of a liquid, a swim is proposed to each point in the 26 cubes round it
   that the player swims straight to. From one no more than 64 units under the surface, a climb out is
   proposed in each of 16 directions. It goes to the nearest floor 24, 40, 56 or 72 units across, that

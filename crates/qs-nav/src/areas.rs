@@ -220,7 +220,10 @@ impl Areas {
     #[must_use]
     pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         if self.swims(point) {
-            return self.water_at(point);
+            // In a corner of the water with no point near, it may stand on the bottom.
+            if let Some(water) = self.water_at(point) {
+                return Some(water);
+            }
         }
         let height = self.floor_under(point, STANDS_OVER)?;
         // Just over the floor, as a sloped one may have another area over it than `point`'s.

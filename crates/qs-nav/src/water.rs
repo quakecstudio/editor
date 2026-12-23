@@ -22,12 +22,14 @@ const CONTENTS_SOLID: i32 = -2;
 const CUBE: f32 = 48.0;
 /// The points of a cube tried for its place, by how far from its middle along each axis.
 const OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
+/// The same along the height, closer together, as in a shallow pool a player swims in a thin layer.
+const HEIGHTS: [f32; 7] = [0.0, -8.0, 8.0, -16.0, 16.0, -23.0, 23.0];
 /// Where a player's feet and its middle are, from its origin: with a liquid 1 over the one and at the
 /// other, it swims (PHYS-8.4).
 const FEET: f32 = -23.0;
 const MIDDLE: f32 = 4.0;
 /// How far apart the points of a way through a liquid are that are looked at.
-const LOOK: f32 = 8.0;
+const LOOK: f32 = 4.0;
 /// How far a player swims up to the surface from a place that it climbs out from.
 const TO_SURFACE: f32 = 64.0;
 /// How far across a rim that a player climbs out over is from the place.
@@ -213,7 +215,7 @@ impl Areas {
         let found = OFFSETS
             .iter()
             .flat_map(|&x| OFFSETS.iter().map(move |&y| (x, y)))
-            .flat_map(|(x, y)| OFFSETS.iter().map(move |&z| Vec3::new(x, y, z)))
+            .flat_map(|(x, y)| HEIGHTS.iter().map(move |&z| Vec3::new(x, y, z)))
             .map(|off| middle + off)
             .find(|&point| self.swims(point));
         if let Some(point) = found {
