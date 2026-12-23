@@ -36,6 +36,7 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
         at: Vec3::from_array(at),
         velocity: Vec3::from_array(velocity),
         on_ground,
+        swims: false,
         motion: Motion::DECLARED,
     }
 }

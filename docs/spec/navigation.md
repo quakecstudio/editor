@@ -37,6 +37,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-1.7** A player stands on the floor that is no more than 20 units below its origin's place on
   it, in one of the areas over that place, and that the place is on or at most 1 unit outside. Of
   several it is the one the place is farthest inside.
+- **NAV-1.8** A player swims where the point 1 above its feet and the middle of its box are both in
+  water, slime or lava (PHYS-8.4, BOT-2.49), as the world's hull 0 has them, and its box fits. There it
+  goes between points of the liquid, not floors: one in each cube of 48 units on a side in which it
+  swims at the cube's middle, or else at a point 16 aside of that along one axis or more. A swimmer is
+  at the nearest of these, in its cube or one of the 26 round it, that it swims straight to. A level
+  has at most 200,000 of them.
 
 ## NAV-2 Moves proposed
 
@@ -50,7 +56,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   - a walk, whose end is at most a step, 18, above or below its start;
   - a jump, up more than a step and at most 45;
   - a fall, down more than a step;
-  - a leap, a running jump over a drop.
+  - a leap, a running jump over a drop;
+  - a swim, through a liquid;
+  - a climb out of a liquid, over a rim.
 - **NAV-2.2** Moves are proposed from points along each edge of each floor, one for each 48 units of the
   edge, and at least one and at most 8. A walk, a jump or a fall starts 12 units back from the point,
   or 4 or 1 where the player does not stand on the same floor 12 back. A leap starts 40 units back
@@ -64,6 +72,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   before it falls to that height, and fits along the way at each tenth of the flight. The 14 nearest
   are proposed from each point.
 - **NAV-2.5** Of the moves of one way between the same two floors, the shortest is proposed.
+- **NAV-2.6** From each point of a liquid, a swim is proposed to each point in the 26 cubes round it
+  that the player swims straight to. From one no more than 64 units under the surface, a climb out is
+  proposed in each of 16 directions. It goes to the nearest floor 24, 40, 56 or 72 units across, that
+  is under the lowest of 20, 40 and 64 units over a player at the surface at which the player fits,
+  and no more than 24 under that player. A fall into a liquid ends where the player first swims.
 
 ## NAV-3 Moves made
 
@@ -92,6 +105,10 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
   start.
+
+- **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
+  of the end's height. One that climbs out swims up with the jump held until it is out, as id's
+  `CheckWaterJump` lifts it over a rim that it faces (QW-10.11).
 
 ## NAV-4 The way from one floor to another
 

@@ -18,6 +18,8 @@ use crate::moves::{Move, Travel};
 
 /// `FL_ONGROUND`.
 const FL_ONGROUND: f32 = 512.0;
+/// The `waterlevel` from which a player swims (PHYS-8.4).
+const WAIST_DEEP: f32 = 2.0;
 /// The speed a player asks for, more than any game lets it run at.
 const RUN: f32 = 400.0;
 /// The button a jump holds.
@@ -38,6 +40,8 @@ const SENT: f32 = 60.0;
 const AT_START: f32 = 8.0;
 /// The slowest a player is taken to run, to time a move by.
 const SLOWEST: f32 = 100.0;
+/// How near its end's height a swimmer is at it.
+const LEVEL: f32 = 2.0;
 /// How far past its end a player in the air may be carried before it runs back.
 const PAST: f32 = 8.0;
 
@@ -50,6 +54,8 @@ pub struct Mover {
     pub velocity: Vec3,
     /// Whether it stands on something.
     pub on_ground: bool,
+    /// Whether it swims: waist deep in a liquid or deeper.
+    pub swims: bool,
     /// The numbers the level moves it by.
     pub motion: Motion,
 }
@@ -66,12 +72,17 @@ impl Mover {
             Some(QcValue::Float(flags)) => flags,
             Some(_) | None => return None,
         };
+        let depth = match world.edict_field(progs, id.edict(), "waterlevel") {
+            Some(QcValue::Float(depth)) => depth,
+            Some(_) | None => 0.0,
+        };
         let raised = vector("mins")?.z() + PLAYER_FEET;
         let origin = vector("origin")?;
         Some(Self {
             at: origin.with_z(origin.z() + raised),
             velocity: vector("velocity")?,
             on_ground: (flags / FL_ONGROUND).rem_euclid(2.0) >= 1.0,
+            swims: depth >= WAIST_DEEP,
             motion: world.motion(),
         })
     }
@@ -140,7 +151,7 @@ impl Making {
 
     /// The command of the next frame, for the player as `me` has it (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, me: &Mover) -> UserCmd {
-        if self.stage == Stage::ToStart {
+        if self.stage == Stage::ToStart && !me.swims {
             let way = (self.made.start - me.at).with_z(0.0);
             if way.length() > AT_START {
                 self.holds_jump = false;
@@ -150,14 +161,14 @@ impl Making {
                     ..UserCmd::default()
                 };
             }
-            self.stage = Stage::Making;
         }
+        self.stage = Stage::Making;
         let end = self.made.end;
         let way = (end - me.at).with_z(0.0);
         let far = way.length();
         let level = (me.at.z() - end.z()).abs() < STEP_HEIGHT;
         let mut forward = RUN;
-        if !me.on_ground && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
+        if !me.on_ground && !me.swims && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
             // How fast it closes on the end, over how long it falls to it.
             let carried = me.velocity.dot(way) / far * me.falls_for(end.z());
             if carried > far + PAST {
@@ -167,16 +178,28 @@ impl Making {
         let jumps = me.on_ground
             && !self.holds_jump
             && match self.made.travel {
-                Travel::Walk | Travel::Fall => false,
+                Travel::Walk | Travel::Fall | Travel::Swim | Travel::ClimbOut => false,
                 Travel::Jump => !level,
                 Travel::Leap => !self.leapt && self.along(me.at) >= self.made.edge,
             };
         self.leapt |= jumps;
         self.holds_jump = jumps;
+        // In a liquid it swims up or down to its end's height, and out of it up over the rim.
+        let climbs = self.made.travel == Travel::ClimbOut;
+        let up = if !me.swims && !climbs {
+            0.0
+        } else if climbs || me.at.z() < end.z() - LEVEL {
+            RUN
+        } else if me.at.z() > end.z() + LEVEL {
+            -RUN
+        } else {
+            0.0
+        };
         UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
             forward,
-            buttons: if jumps { JUMP } else { 0 },
+            up,
+            buttons: if jumps || up > 0.0 { JUMP } else { 0 },
             ..UserCmd::default()
         }
     }
@@ -191,7 +214,9 @@ impl Making {
     /// (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, areas: &Areas, me: &Mover) -> bool {
-        self.stage == Stage::Making && me.on_ground && areas.stands_on(me.at) == Some(self.made.to)
+        self.stage == Stage::Making
+            && (me.on_ground || me.swims)
+            && areas.place_at(me.at) == Some(self.made.to)
     }
 
     /// Makes the rest of the move with client `id` in a copy of `world`, from where the player is and as
@@ -288,7 +313,9 @@ impl Move {
         let raised = before.at.z() - height;
         let origin = self.start.with_z(self.start.z() - raised);
         let velocity = match self.travel {
-            Travel::Walk | Travel::Jump | Travel::Fall => Vec3::ZERO,
+            Travel::Walk | Travel::Jump | Travel::Fall | Travel::Swim | Travel::ClimbOut => {
+                Vec3::ZERO
+            }
             Travel::Leap => {
                 let (way, _) = (self.end - self.start).with_z(0.0).normalize();
                 way * before.motion.run_speed(RUN)

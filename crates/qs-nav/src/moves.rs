@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{Axis, DVec3, Vec3};
 
-use crate::areas::{Areas, Floor, FloorId};
+use crate::areas::{Areas, Floor, PlaceId};
 
 /// How high a ledge a player jumps onto: what [`JUMP_SPEED`] under id's gravity rises, 45.6, less
 /// what the game's frames take off it.
@@ -63,15 +63,19 @@ pub enum Travel {
     Fall,
     /// It jumps across a gap at a run.
     Leap,
+    /// It swims.
+    Swim,
+    /// It climbs out of a liquid over a rim.
+    ClimbOut,
 }
 
 /// A move from one floor to another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Move {
     /// The floor it starts on.
-    pub from: FloorId,
+    pub from: PlaceId,
     /// The floor it goes to.
-    pub to: FloorId,
+    pub to: PlaceId,
     /// How it is made.
     pub travel: Travel,
     /// Where the player's origin is as it starts.
@@ -106,10 +110,10 @@ fn points_of(length: f64) -> u32 {
 
 /// The moves proposed so far, the shortest of each kind between two floors.
 #[derive(Default)]
-struct Proposed(BTreeMap<(FloorId, FloorId, Travel), Move>);
+pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel), Move>);
 
 impl Proposed {
-    fn add(&mut self, proposed: Move) {
+    pub(crate) fn add(&mut self, proposed: Move) {
         let kind = (proposed.from, proposed.to, proposed.travel);
         let kept = self.0.entry(kind).or_insert(proposed);
         if proposed.across() < kept.across() {
@@ -176,20 +180,33 @@ impl Areas {
                 landings.leaps(self, id, &edge, motion, &mut found);
             }
         }
+        self.swim_out(&mut found);
         found.0.into_values().collect()
     }
 
+    /// Where a player falling from `over` to a floor at `height` first swims.
+    fn wet_above(&self, over: Vec3, height: f32) -> Option<Vec3> {
+        let mut at = over;
+        while at.z() > height {
+            if self.swims(at) {
+                return Some(at);
+            }
+            at = at.with_z(at.z() - STEP_HEIGHT);
+        }
+        None
+    }
+
     /// Where a player on `floor` stands, `back` from the point of its edge (NAV-2.2).
-    fn stands_by(&self, floor: FloorId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
+    fn stands_by(&self, floor: PlaceId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
         let point = (edge.at - way * back).to_f32();
         let over = point.with_z(point.z() + STEP_HEIGHT / 2.0);
         let height = self.floor_under(over, BY_EDGE)? + OVER;
         let start = over.with_z(height);
-        (self.stands_on(start) == Some(floor)).then_some(start)
+        (self.place_at(start) == Some(floor)).then_some(start)
     }
 
     /// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
-    fn step_out(&self, floor: FloorId, edge: &Edge, found: &mut Proposed) {
+    fn step_out(&self, floor: PlaceId, edge: &Edge, found: &mut Proposed) {
         let Some(start) = BACK
             .iter()
             .find_map(|&back| self.stands_by(floor, edge, back, edge.out))
@@ -209,9 +226,12 @@ impl Areas {
             let Some(height) = self.floor_under(over, FALL) else {
                 continue;
             };
-            let end = over.with_z(height + OVER);
+            // One that falls into a liquid swims where it comes to it.
+            let end = self
+                .wet_above(over, height)
+                .unwrap_or_else(|| over.with_z(height + OVER));
             let rise = end.z() - start.z();
-            let Some(to) = self.stands_on(end).filter(|&to| to != floor) else {
+            let Some(to) = self.place_at(end).filter(|&to| to != floor) else {
                 continue;
             };
             let travel = if rise > JUMP_RISE {
@@ -237,13 +257,13 @@ impl Areas {
 
 /// The places a leap may land on, by the square of the level they are in.
 struct Landings {
-    squares: HashMap<[i32; 2], Vec<(FloorId, DVec3)>>,
+    squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>>,
 }
 
 impl Landings {
     /// The middle of each floor and a point by each of its corners.
     fn of(areas: &Areas) -> Self {
-        let mut squares: HashMap<[i32; 2], Vec<(FloorId, DVec3)>> = HashMap::new();
+        let mut squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>> = HashMap::new();
         for (id, floor) in areas.named_floors() {
             let middle = floor.middle();
             let corners = floor
@@ -262,7 +282,7 @@ impl Landings {
     fn leaps(
         &self,
         areas: &Areas,
-        floor: FloorId,
+        floor: PlaceId,
         edge: &Edge,
         motion: &Motion,
         found: &mut Proposed,
@@ -274,7 +294,7 @@ impl Landings {
         if !drops {
             return;
         }
-        let mut leaps: Vec<(f64, FloorId, Flight)> = Vec::new();
+        let mut leaps: Vec<(f64, PlaceId, Flight)> = Vec::new();
         let [x, y] = square(edge.at);
         for east in -SQUARES..=SQUARES {
             for north in -SQUARES..=SQUARES {

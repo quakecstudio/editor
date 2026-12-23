@@ -15,6 +15,7 @@ use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_units::{Axis, DVec3, Vec3};
 
 use crate::moves::OVER;
+use crate::water::Water;
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
@@ -48,13 +49,19 @@ impl AreaId {
     }
 }
 
-/// A floor of a level, by its place among [`Areas::floors`]: the place a player goes between, as it
-/// walks straight from any point of one to any other (NAV-1.6).
+/// A place a player goes between (NAV-1.6): a floor, by its place among [`Areas::floors`], as it walks
+/// straight from any point of one to any other; or, numbered after the floors, a point of the water
+/// ([`Areas::waters`], NAV-1.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FloorId(u32);
+pub struct PlaceId(u32);
 
-impl FloorId {
-    /// Its place among the level's floors, from 0.
+impl PlaceId {
+    /// The place numbered `number`.
+    pub(crate) fn numbered(number: usize) -> Option<Self> {
+        u32::try_from(number).ok().map(Self)
+    }
+
+    /// Its number, from 0.
     #[must_use]
     pub fn index(self) -> usize {
         usize::try_from(self.0).unwrap_or(usize::MAX)
@@ -148,7 +155,8 @@ pub struct Areas {
     areas: HashMap<Leaf, AreaId>,
     floors: Vec<Floor>,
     /// The floors of each area.
-    floors_of: HashMap<AreaId, Vec<FloorId>>,
+    floors_of: HashMap<AreaId, Vec<PlaceId>>,
+    water: Water,
 }
 
 impl Areas {
@@ -170,8 +178,10 @@ impl Areas {
             areas: HashMap::new(),
             floors: Vec::new(),
             floors_of: HashMap::new(),
+            water: Water::none_in(bsp),
         };
         areas.cut()?;
+        areas.flood(bsp)?;
         Ok(areas)
     }
 
@@ -194,20 +204,24 @@ impl Areas {
     }
 
     /// The floors with the name of each.
-    pub fn named_floors(&self) -> impl Iterator<Item = (FloorId, &Floor)> {
-        (0..).map(FloorId).zip(&self.floors)
+    pub fn named_floors(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
+        (0..).map(PlaceId).zip(&self.floors)
     }
 
     /// The floor `id`.
     #[must_use]
-    pub fn floor(&self, id: FloorId) -> Option<&Floor> {
+    pub fn floor(&self, id: PlaceId) -> Option<&Floor> {
         self.floors.get(id.index())
     }
 
     /// The floor that a player whose origin is at `point` stands on, or is at most a step over;
-    /// `None` in the air and in solid (NAV-1.7).
+    /// `None` in the air and in solid (NAV-1.7). One that swims is at the point of the water nearest it
+    /// (NAV-1.8).
     #[must_use]
-    pub fn stands_on(&self, point: Vec3) -> Option<FloorId> {
+    pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
+        if self.swims(point) {
+            return self.water_at(point);
+        }
         let height = self.floor_under(point, STANDS_OVER)?;
         // Just over the floor, as a sloped one may have another area over it than `point`'s.
         let near = [
@@ -281,6 +295,16 @@ impl Areas {
         None
     }
 
+    /// The water of the level.
+    pub(crate) const fn water(&self) -> &Water {
+        &self.water
+    }
+
+    /// The same, to fill.
+    pub(crate) const fn water_mut(&mut self) -> &mut Water {
+        &mut self.water
+    }
+
     fn node(&self, node: usize) -> Result<(ClipNode, Plane), NavError> {
         let clip = *self.nodes.get(node).ok_or(NavError::BadNode)?;
         let plane = usize::try_from(clip.planenum)
@@ -351,7 +375,7 @@ impl Areas {
             for (_, contents, corners) in self.leaves_on(below, node, piece, pieces)? {
                 if contents == CONTENTS_SOLID {
                     let id = u32::try_from(self.floors.len()).map_err(|_| NavError::TooLarge)?;
-                    self.floors_of.entry(area).or_default().push(FloorId(id));
+                    self.floors_of.entry(area).or_default().push(PlaceId(id));
                     self.floors.push(Floor { area, corners });
                 }
             }

@@ -14,7 +14,7 @@ use qc_progs::Progs;
 use qs_sim::{ClientId, UserCmd, World};
 use qs_units::Vec3;
 
-use crate::areas::{Areas, FloorId};
+use crate::areas::{Areas, PlaceId};
 use crate::making::{Making, Mover, Trial};
 use crate::moves::{Move, Travel};
 
@@ -71,7 +71,7 @@ struct Under {
 pub struct Journey {
     moves: Vec<Move>,
     /// The moves from each floor, by their places in `moves`.
-    from: BTreeMap<FloorId, Vec<usize>>,
+    from: BTreeMap<PlaceId, Vec<usize>>,
     failed: BTreeMap<usize, Failed>,
     under: Option<Under>,
 }
@@ -80,7 +80,7 @@ impl Journey {
     /// A journey in a level that has `moves`.
     #[must_use]
     pub fn new(moves: Vec<Move>) -> Self {
-        let mut from: BTreeMap<FloorId, Vec<usize>> = BTreeMap::new();
+        let mut from: BTreeMap<PlaceId, Vec<usize>> = BTreeMap::new();
         for (way, made) in moves.iter().enumerate() {
             from.entry(made.from).or_default().push(way);
         }
@@ -118,10 +118,10 @@ impl Journey {
             }
         }
         // It plans from where it lands.
-        if !me.on_ground {
+        if !me.on_ground && !me.swims {
             return Step::Go(UserCmd::default());
         }
-        let (Some(here), Some(goal)) = (areas.stands_on(me.at), areas.stands_on(to)) else {
+        let (Some(here), Some(goal)) = (areas.place_at(me.at), areas.place_at(to)) else {
             return Step::NoWay;
         };
         if here == goal {
@@ -177,8 +177,8 @@ impl Journey {
 
     /// The moves of the quickest route from `here` to `goal` at `now`, none when there is none
     /// (NAV-4.2).
-    fn route(&self, here: FloorId, goal: FloorId, now: f64) -> Vec<usize> {
-        let mut came: BTreeMap<FloorId, usize> = BTreeMap::new();
+    fn route(&self, here: PlaceId, goal: PlaceId, now: f64) -> Vec<usize> {
+        let mut came: BTreeMap<PlaceId, usize> = BTreeMap::new();
         let mut done = BTreeSet::new();
         let mut left = BinaryHeap::from([(Reverse(0_u32), here, None)]);
         while let Some((Reverse(cost), floor, by)) = left.pop() {
@@ -211,9 +211,9 @@ impl Journey {
     /// The moves that came to `goal` from `here`, the first first.
     fn back_from(
         &self,
-        goal: FloorId,
-        here: FloorId,
-        came: &BTreeMap<FloorId, usize>,
+        goal: PlaceId,
+        here: PlaceId,
+        came: &BTreeMap<PlaceId, usize>,
     ) -> Vec<usize> {
         let mut route = Vec::new();
         let mut floor = goal;
@@ -242,8 +242,8 @@ impl Move {
         )]
         let runs = (self.across() / RUNS * MILLIS) as u32;
         runs.saturating_add(match self.travel {
-            Travel::Walk | Travel::Fall => STEP_COST,
-            Travel::Jump => JUMP_COST,
+            Travel::Walk | Travel::Fall | Travel::Swim => STEP_COST,
+            Travel::Jump | Travel::ClimbOut => JUMP_COST,
             Travel::Leap => LEAP_COST,
         })
     }

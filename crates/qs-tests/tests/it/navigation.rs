@@ -21,7 +21,8 @@ use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
 
-/// A player that jumps as id's `PlayerJump` does: on the ground, with the button let go since.
+/// A player that jumps as id's `PlayerJump` does: on the ground, with the button let go since; and out of
+/// the water as id's `CheckWaterJump` (`client.qc`) has it, before a wall it can see over.
 const GAME: &str = "\
 void(entity e, vector o) setorigin = #2;
 void(entity e, string m) setmodel = #3;
@@ -53,7 +54,28 @@ void() PutClientInServer = {
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, spot.origin);
 };
+void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
+void(vector ang) makevectors = #1;
+void() water_jump = {
+    local vector start;
+    makevectors(self.angles);
+    v_forward_z = 0;
+    start = self.origin + '0 0 8';
+    traceline(start, start + v_forward * 24, 1, self);
+    if (trace_fraction == 1)
+        return;
+    self.movedir = trace_plane_normal * -50;
+    start_z = start_z + self.maxs_z - 8;
+    traceline(start, start + v_forward * 24, 1, self);
+    if (trace_fraction < 1)
+        return;
+    self.flags = self.flags | 2048;
+    self.velocity_z = 225;
+    self.teleport_time = time + 2;
+};
 void() PlayerPreThink = {
+    if (self.waterlevel == 2)
+        water_jump();
     if (!self.button2) {
         self.flags = self.flags | 4096;
         return;
@@ -303,6 +325,41 @@ fn a_player_with_no_way_says_so() {
     assert!(at.z() > 20.0 && at.x() < 0.0, "{at:?}");
 }
 
+// spec NAV-1.8, NAV-2.6, NAV-3.8: a player falls into a pool across the room, swims it and climbs out
+// over its far rim, 16 over the water
+#[test]
+fn a_player_swims_a_pool_and_climbs_out() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([256.0, 512.0], 0.0)], None);
+    let water = Surface {
+        texture: b"*water1".to_vec(),
+        texdef: TexDef::Standard {
+            shift: [0.0; 2],
+            rotate: 0.0,
+            scale: [1.0; 2],
+        },
+    };
+    let low = DVec3::new(0.0, -128.0, -256.0);
+    let pool = DBounds::new(low, DVec3::new(256.0, 128.0, -16.0));
+    let mut group = Entity::new();
+    group.set(b"classname", b"func_group").unwrap();
+    group
+        .items
+        .push(Item::Brush(Brush::cuboid(pool, &water).unwrap()));
+    map.push_entity(group);
+    let to = Vec3::new(450.0, 40.0, 24.0);
+    let bsp = compiled(&map);
+    let (end, at) = travelled(&progs, &bsp, to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+    let level = Areas::of(&Bsp::read(&bsp, BspLoader::default()).unwrap()).unwrap();
+    let count = level.waters().len();
+    assert!(count > 60 && count < 250, "one in each cube of 48: {count}");
+    let deep = Vec3::new(120.0, 0.0, -100.0);
+    let place = level.place_at(deep);
+    assert!(place.is_some_and(|place| place.index() >= level.floors().len()));
+}
+
 /// A room with a step at x 216, whose way there `wall` stands in.
 fn walled(wall: f64) -> Vec<u8> {
     let east = [([0.0, 216.0], 0.0), ([216.0, 512.0], 16.0)];
@@ -317,7 +374,7 @@ fn a_wall_the_areas_do_not_show_is_found_by_trying() {
     let progs = Progs::read(&progs_bytes).unwrap();
     let (end, at) = travelled(&progs, &walled(128.0), Vec3::new(400.0, 0.0, 40.0), 144);
     assert_eq!(end, Some(Step::NoWay), "{at:?}");
-    assert!(at.x() < 150.0, "it did not run at the wall: {at:?}");
+    assert!(at.x() < -380.0, "it did not set out for the wall: {at:?}");
 }
 
 // spec NAV-4.1: in the air a player waits to land, and then goes on its way
