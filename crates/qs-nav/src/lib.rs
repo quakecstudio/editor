@@ -11,6 +11,7 @@ mod journey;
 mod making;
 mod movers;
 mod moves;
+mod round;
 mod water;
 
 pub use areas::{AreaId, Areas, Floor, NavError, PlaceId};

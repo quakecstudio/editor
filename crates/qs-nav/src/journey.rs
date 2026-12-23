@@ -18,6 +18,7 @@ use crate::areas::{Areas, PlaceId};
 use crate::making::{Making, Mover, Trial, Trying};
 use crate::movers::{Rests, Scene};
 use crate::moves::{Lands, Move, Travel};
+use crate::round::Round;
 
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
 /// (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
@@ -138,6 +139,8 @@ pub struct Journey {
     trying: Option<(Option<usize>, Box<Trying>)>,
     /// How many ways back to a place have failed since the player was last at one.
     lost: usize,
+    /// How it runs over the floor that it is on.
+    round: Round,
     /// How many frames of trials it has left this frame.
     left: u8,
     /// The things that move, as the player has seen them, and when it looks again.
@@ -157,6 +160,7 @@ impl Journey {
             ahead: None,
             trying: None,
             lost: 0,
+            round: Round::NEW,
             left: 0,
             rests: Rests::default(),
             looks: 0.0,
@@ -198,7 +202,7 @@ impl Journey {
         let goal = scene.place_at(to);
         let is_there = goal.is_some() && scene.place_at(me.at) == goal;
         if self.under.is_none() && is_there {
-            return Self::over_floor(&me, to);
+            return self.over_floor(&game, &me, to);
         }
         let choose = |journey: &Self, scene: &Scene<'_>, here| {
             journey.route(scene, here, |place| Some(place) == goal, |_| true)
@@ -206,7 +210,7 @@ impl Journey {
         match self.advance(&game, &me, &choose) {
             Some(command) => Step::Go(command),
             // The move that it was making has just brought it there.
-            None if is_there => Self::over_floor(&me, to),
+            None if is_there => self.over_floor(&game, &me, to),
             None => Step::NoWay,
         }
     }
@@ -394,17 +398,15 @@ impl Journey {
         Some(command)
     }
 
-    /// Runs straight over the floor that the player and the place are both on.
-    pub(crate) fn over_floor(me: &Mover, to: Vec3) -> Step {
+    /// Runs over the floor that the player and the place are both on.
+    pub(crate) fn over_floor(&mut self, game: &Game<'_>, me: &Mover, to: Vec3) -> Step {
         let way = (to - me.at).with_z(0.0);
         if way.length() < THERE {
             return Step::Arrived;
         }
-        Step::Go(UserCmd {
-            angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
-            forward: RUNS,
-            ..UserCmd::default()
-        })
+        let scene = game.scene(&self.rests);
+        let is_let_by = || scene.moves_beside(me.at);
+        Step::Go(self.round.command(me, way, is_let_by))
     }
 
     /// The quickest route from `here` to a place that `is_goal`, `None` when there is none (NAV-4.2). It

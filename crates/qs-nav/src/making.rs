@@ -16,6 +16,7 @@ use qs_units::Vec3;
 use crate::areas::PlaceId;
 use crate::movers::{Scene, is_moving, middle_of};
 use crate::moves::{Lands, Move, Travel};
+use crate::round::Round;
 
 /// `FL_ONGROUND`.
 const FL_ONGROUND: f32 = 512.0;
@@ -156,6 +157,7 @@ pub struct Making {
     leapt: bool,
     /// Whether the player still goes to the move's start.
     stage: Stage,
+    round: Round,
 }
 
 /// How far a move being made is (NAV-3.7).
@@ -176,6 +178,7 @@ impl Making {
             holds_jump: false,
             leapt: false,
             stage: Stage::Making,
+            round: Round::NEW,
         }
     }
 
@@ -215,22 +218,22 @@ impl Making {
             self.holds_jump = false;
             return me.holds_on();
         }
-        self.steer(me, || scene.place_at(me.at))
+        self.runs_to_start(me, || scene.moves_beside(me.at))
+            .unwrap_or_else(|| self.steer(me, || scene.place_at(me.at)))
     }
 
-    /// The command of a player that does not wait, `here` being the place that it is at.
-    fn steer(&mut self, me: &Mover, here: impl FnOnce() -> Option<PlaceId>) -> UserCmd {
-        if self.stage == Stage::ToStart && !me.swims {
-            let way = (self.made.start - me.at).with_z(0.0);
-            if way.length() > AT_START {
-                self.holds_jump = false;
-                return UserCmd {
-                    angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
-                    forward: RUN,
-                    ..UserCmd::default()
-                };
-            }
+    /// The command of a player that still goes over the floor to the move's start, `None` at it (NAV-3.7).
+    fn runs_to_start(&mut self, me: &Mover, is_let_by: impl FnOnce() -> bool) -> Option<UserCmd> {
+        let way = (self.made.start - me.at).with_z(0.0);
+        if self.stage == Stage::Making || me.swims || way.length() <= AT_START {
+            return None;
         }
+        self.holds_jump = false;
+        Some(self.round.command(me, way, is_let_by))
+    }
+
+    /// The command of a player that makes the move from its start, `here` being the place that it is at.
+    fn steer(&mut self, me: &Mover, here: impl FnOnce() -> Option<PlaceId>) -> UserCmd {
         self.stage = Stage::Making;
         let end = self.made.end;
         let way = (end - me.at).with_z(0.0);

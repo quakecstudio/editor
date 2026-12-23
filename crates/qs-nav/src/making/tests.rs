@@ -93,9 +93,12 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     let step = step.unwrap();
     let mut making = Making::from_floor(step);
     let [x, y, z] = step.start.get();
-    let command = making.steer(&mover([x, y - 50.0, z], [0.0; 3], true), || None);
+    let short = mover([x, y - 50.0, z], [0.0; 3], true);
+    let command = making.runs_to_start(&short, || false).unwrap();
     assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
-    let command = making.steer(&mover([x, y, z], [0.0; 3], true), || None);
+    let there = mover([x, y, z], [0.0; 3], true);
+    assert_eq!(making.runs_to_start(&there, || false), None);
+    let command = making.steer(&there, || None);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
     let on = |x: f32, z: f32| making.ends_at(level.place_at(Vec3::new(x, y, z)));

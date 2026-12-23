@@ -271,7 +271,7 @@ impl Explorer {
         let is_done = using.edict.is_some_and(|n| using.what.is_done(game, n));
         let is_over = is_done || game.world.time() > using.until;
         let Some(edict) = using.edict else {
-            let Step::Go(command) = Journey::over_floor(me, using.at) else {
+            let Step::Go(command) = self.journey.over_floor(game, me, using.at) else {
                 self.using = None;
                 self.known.covers(using.at);
                 return None;
@@ -302,7 +302,7 @@ impl Explorer {
         // First to where it is touched from, then at it.
         let thing = self.known.things.get(&edict)?;
         if using.what == Use::Shoot {
-            let Step::Go(command) = Journey::over_floor(me, using.at) else {
+            let Step::Go(command) = self.journey.over_floor(game, me, using.at) else {
                 return Some(UserCmd::default());
             };
             return Some(command);

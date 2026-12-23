@@ -787,6 +787,23 @@ fn a_player_thinks_ahead() {
     assert!(!stood[first..].contains(&true));
 }
 
+// spec NAV-3.10: a crate on the way over a floor, to a move's start or to a point, is gone round
+#[test]
+fn a_player_goes_round_a_crate() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    let mut block = Entity::new();
+    block.set(b"classname", b"misc_crate").unwrap();
+    block.set(b"origin", b"-200 0 0").unwrap();
+    map.push_entity(block);
+    let bsp = compiled(&map);
+    for to in [[-90.0, 0.0, 24.0], [300.0, 0.0, 40.0]].map(Vec3::from_array) {
+        let (end, at) = travelled(&progs, &bsp, to, 720);
+        assert_eq!(end, Some(Step::Arrived), "{to:?} {at:?}");
+    }
+}
+
 // spec NAV-4.6: a player on top of a crate, which is no place, steps off it and goes on its way
 #[test]
 fn a_player_at_no_place_steps_off_to_one() {
