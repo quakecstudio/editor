@@ -155,6 +155,17 @@ pub enum Wading {
     Dry,
 }
 
+/// How closely the digest's view lists the places in sight (AGPLAY-5.9): `state`'s `look`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// A place to each cube of 128 units, to explore a level by.
+    #[default]
+    Wide,
+    /// A place to each cube of 32 units, to search a room for what a wide look passes over.
+    Close,
+}
+
 /// What a walk does about the foes it meets (AGPLAY-4.24): `goto`'s `foes`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

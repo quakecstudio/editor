@@ -18,8 +18,8 @@ use qc_progs::Game;
 use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, Foes,
-    InspectWhat, LaunchError, LaunchSpec, Place, PlayerInput, RunRoot, RunRootError, StepKind,
-    Until, Wading, WindowPlacement, locate_host, prepare_run_root,
+    InspectWhat, LaunchError, LaunchSpec, Look, Place, PlayerInput, RunRoot, RunRootError,
+    StepKind, Until, Wading, WindowPlacement, locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1272,13 +1272,13 @@ impl Preview {
     }
 
     /// The running game's state digest (AGPLAY-2.7), the entities within `radius` of the
-    /// player, the host's own radius when `None`.
+    /// player, the host's own radius when `None`, and the places in sight listed as `look` says.
     ///
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn game_state(&mut self, radius: Option<f64>) -> Result<Value, PreviewError> {
-        Ok(self.live_client()?.state(radius)?)
+    pub fn game_state(&mut self, radius: Option<f64>, look: Look) -> Result<Value, PreviewError> {
+        Ok(self.live_client()?.state(radius, look)?)
     }
 
     /// Walks the player to `to` (AGPLAY-4.19) for at most `frames`, the host's own most when

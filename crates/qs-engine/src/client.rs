@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
-    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Foes, Id, Message, Place,
+    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Foes, Id, Look, Message, Place,
     PlayerInput, Until, Wading, is_flagged, read_frame, write_frame,
 };
 use serde_json::{Value, json};
@@ -962,13 +962,18 @@ impl Client {
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the
-    /// host's own radius when `None`.
+    /// host's own radius when `None`, and the places in sight listed as `look` says.
     ///
     /// # Errors
     ///
     /// The request's [`ClientError`].
-    pub fn state(&mut self, radius: Option<f64>) -> Result<Value, ClientError> {
-        let params = radius.map_or_else(|| json!({}), |radius| json!({ "radius": radius }));
+    pub fn state(&mut self, radius: Option<f64>, look: Look) -> Result<Value, ClientError> {
+        let mut params = radius.map_or_else(|| json!({}), |radius| json!({ "radius": radius }));
+        if look == Look::Close
+            && let Some(object) = params.as_object_mut()
+        {
+            object.insert("look".to_owned(), json!(look));
+        }
         self.request("state", params)
     }
 

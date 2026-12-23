@@ -1157,6 +1157,8 @@ impl Shell {
             self.centre_tab = CentreTab::Editor;
         }
         if opened.opened > 0 {
+            // A minimized window takes no focus on macOS.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         // A file opened in the project already open does not ask again.
@@ -1590,6 +1592,19 @@ impl Shell {
         {
             tracing::warn!(%error, "layout not saved");
         }
+    }
+
+    /// Whether a command sent over the socket waits for a frame to run it (AGT-7).
+    pub(crate) fn is_asked(&self) -> bool {
+        self.host.as_ref().is_some_and(Host::is_asked)
+    }
+
+    /// Whether something runs whose events only a frame reads: an agent, or a game in a process of
+    /// its own.
+    pub(crate) fn has_events(&self) -> bool {
+        let preview = &self.session.context().preview;
+        self.features.agent.panel.running() > 0
+            || (preview.state() != PlayState::Stopped && !preview.is_embedded())
     }
 
     /// Draws the window for one frame.

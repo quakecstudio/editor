@@ -14,7 +14,8 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use interprocess::local_socket::traits::{Listener as _, Stream as _};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsName as _};
@@ -145,6 +146,27 @@ struct Call {
 /// [`Host::answer`] runs them in a session.
 pub struct Host {
     calls: mpsc::Receiver<Call>,
+    waiting: Waiting,
+}
+
+/// How many requests wait for the host's thread, counted by the connections' threads and it.
+#[derive(Clone, Default)]
+struct Waiting(Arc<AtomicUsize>);
+
+impl Waiting {
+    /// Counts a request before it is sent, so the host never runs one that is not counted.
+    fn add(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A request is about to run.
+    fn take(&self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn any(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
 }
 
 impl Host {
@@ -176,27 +198,40 @@ impl Host {
             .try_overwrite(true)
             .create_sync()?;
         let (calls, inbox) = mpsc::channel();
-        let wake = std::sync::Arc::new(wake);
+        let waiting = Waiting::default();
+        let counted = waiting.clone();
+        let wake = Arc::new(wake);
         std::thread::spawn(move || {
             loop {
                 let Ok(stream) = listener.accept() else {
                     continue;
                 };
                 let calls = calls.clone();
-                let wake = std::sync::Arc::clone(&wake);
+                let wake = Arc::clone(&wake);
+                let waiting = counted.clone();
                 std::thread::spawn(move || {
                     // A client that hangs up or breaks the protocol only ends its connection.
-                    let _ended = connection(stream, &calls, &*wake);
+                    let _ended = connection(stream, (&calls, &waiting), &*wake);
                 });
             }
         });
-        Ok(Self { calls: inbox })
+        Ok(Self {
+            calls: inbox,
+            waiting,
+        })
+    }
+
+    /// Whether a request waits for [`Host::answer`].
+    #[must_use]
+    pub fn is_asked(&self) -> bool {
+        self.waiting.any()
     }
 
     /// Runs every request that has arrived in `session`, answering each; returns how many.
     pub fn answer<C: Preconditions + 'static>(&self, session: &mut Session<C>) -> usize {
         let mut answered: usize = 0;
         while let Ok(call) = self.calls.try_recv() {
+            self.waiting.take();
             call.run(session);
             answered = answered.saturating_add(1);
         }
@@ -208,6 +243,7 @@ impl Host {
     pub fn answer_next<C: Preconditions + 'static>(&self, session: &mut Session<C>) -> bool {
         match self.calls.recv() {
             Ok(call) => {
+                self.waiting.take();
                 call.run(session);
                 true
             }
@@ -236,7 +272,7 @@ impl Call {
 /// Serves one client: each line a request, passed to the host's thread, its answer a line back.
 fn connection(
     stream: Stream,
-    calls: &mpsc::Sender<Call>,
+    (calls, waiting): (&mpsc::Sender<Call>, &Waiting),
     wake: &dyn Fn(),
 ) -> Result<(), RemoteError> {
     let mut reader = BufReader::new(stream);
@@ -249,6 +285,7 @@ fn connection(
         let answer = match serde_json::from_str::<Request>(&line) {
             Ok(request) => {
                 let (reply, answered) = mpsc::channel();
+                waiting.add();
                 calls
                     .send(Call { request, reply })
                     .map_err(|_| RemoteError::Protocol("the host stopped".to_owned()))?;

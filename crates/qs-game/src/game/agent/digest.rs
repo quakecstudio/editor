@@ -8,6 +8,7 @@
 //! Implements AGPLAY-2.
 
 use qc_progs::Progs;
+use qs_bridge::Look;
 use qs_client::{
     BarReading, Client, Hexen2Reading, IntermissionKind, ModelIndex, PlayerReading, SentEntity,
     Whose,
@@ -22,6 +23,23 @@ use super::view::GUN_HEIGHT;
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;
+
+/// What a digest lists: the entities within `radius` of the player (AGPLAY-2.6), and the places in
+/// sight as closely as `look` says (AGPLAY-5.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Listing {
+    pub(super) radius: f64,
+    pub(super) look: Look,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self {
+            radius: DEFAULT_RADIUS,
+            look: Look::Wide,
+        }
+    }
+}
 
 /// How far each corner of an entity's box is moved toward its middle before the line from the
 /// player's eye to it is traced (AGPLAY-2.9), so a corner on a wall's face is not inside it.
@@ -210,8 +228,9 @@ impl Game {
     }
 
     /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the
-    /// last frame's messages, listing the entities it was sent within `radius` of the player.
-    pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
+    /// last frame's messages, listing the entities it was sent and the places as `listing` says.
+    pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, listing: Listing) -> Value {
+        let radius = listing.radius;
         let status = self.player_status(client);
         let level = json!({
             "map": self.world.map(),
@@ -228,7 +247,7 @@ impl Game {
             | PlayerStatus::Intermission
             | PlayerStatus::Finale => {}
         }
-        let view = self.view(progs, client, radius);
+        let view = self.view(progs, client, listing);
         let reading = client.reading();
         let player = |name: &str| self.world.edict_field(progs, CLIENT_EDICT, name);
         let origin = vector(player("origin").as_ref());

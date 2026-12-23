@@ -89,13 +89,14 @@ mod snapshots;
 mod tests;
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use eframe::egui;
 use qs_layout::Layout;
 use qs_workbench::{CheckAfterTyping, Config};
 
 use crate::display::Display;
-use crate::shell::Shell;
+use crate::shell::{PREVIEW_POLL, Shell};
 use crate::theme::Theme;
 
 /// Whether the app's look follows the system's display settings (P7-12).
@@ -131,6 +132,8 @@ pub struct App {
     /// The display settings the look was made for.
     display: Display,
     follow: Follow,
+    /// When a hidden window last asked for a frame.
+    hidden_frame: Option<Instant>,
 }
 
 impl App {
@@ -220,6 +223,7 @@ impl App {
             shell,
             display,
             follow: Follow::Fixed,
+            hidden_frame: None,
         })
     }
 
@@ -416,6 +420,31 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs before each frame, and alone while the window is covered or minimized, when eframe
+    /// draws none: then it asks for a frame when something waits for one.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let hidden = ctx.input(|input| input.viewport().visible()) == Some(false);
+        #[cfg(target_os = "macos")]
+        let opened = open_documents::waits();
+        #[cfg(not(target_os = "macos"))]
+        let opened = false;
+        if !hidden {
+            return;
+        }
+        // What a person or an agent waits on has its frame at once. What only has to be read now
+        // and then has one each PREVIEW_POLL: nothing on screen paces a hidden window's frames.
+        let since = self.hidden_frame.map(|at| at.elapsed());
+        let due = since.is_none_or(|since| since >= PREVIEW_POLL);
+        if opened || self.shell.is_asked() || (due && self.shell.has_events()) {
+            self.hidden_frame = Some(Instant::now());
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        } else if self.shell.has_events() {
+            let left = PREVIEW_POLL.saturating_sub(since.unwrap_or_default());
+            ctx.request_repaint_after(left);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
         help::open_links(ui.ctx());
