@@ -91,6 +91,7 @@ mod graph;
 mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
+use flight::Launch;
 pub use graph::{Avoid, Doorway, Graph, Place, Route, Wading};
 use locks::{Lock, Rules, Tallies};
 use new_plat::NewPlat;
@@ -971,6 +972,8 @@ enum Way {
     Leapt,
     /// Sent there by a teleporter, which it came to at this place.
     Sent(Vec3),
+    /// Carried there by a `trigger_push`, having walked or jumped into it (BOT-2.32).
+    Flown(Launch),
 }
 
 /// Where a move ends, how the player comes there, and the doors opened by what it set off on the
@@ -1026,7 +1029,7 @@ impl Landing {
     const fn gone_to(&self) -> Vec3 {
         match self.way {
             Way::Sent(from) => from,
-            Way::Gone | Way::Leapt => self.at,
+            Way::Gone | Way::Leapt | Way::Flown(_) => self.at,
         }
     }
 }
@@ -1338,6 +1341,8 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
+    /// Those that a push makes (BOT-2.32).
+    flown: HashSet<(u32, u32)>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
     /// Whether a move to each state passes through an exit on its way (BOT-2.39).
@@ -2685,9 +2690,12 @@ impl<'a> Ground<'a> {
             .unwrap_or(CONTENTS_SOLID)
     }
 
-    /// Whether the player's middle at `at` is in a liquid: waist deep (PHYS-8.4).
+    /// Whether the player at `at` is waist deep in a liquid (PHYS-8.4): 1 above its feet, without
+    /// which it is in none, and at its middle (BOT-2.49).
     fn swimming(&self, at: Vec3) -> bool {
-        LIQUIDS.contains(&self.contents(at.with_z(at.z() + WAIST)))
+        [1.0 - FEET, WAIST]
+            .into_iter()
+            .all(|up| LIQUIDS.contains(&self.contents(at.with_z(at.z() + up))))
     }
 
     /// Whether a player whose origin is at `at` is hurt where it stands: the contents 1 above
@@ -3014,8 +3022,8 @@ impl<'a> Ground<'a> {
             landing = Landing {
                 at: slipped.at,
                 way: match (landing.way, slipped.way) {
-                    (Way::Sent(_) | Way::Leapt, Way::Gone | Way::Leapt) => landing.way,
-                    (Way::Gone, Way::Gone | Way::Leapt) | (_, Way::Sent(_)) => slipped.way,
+                    (_, Way::Sent(_)) | (Way::Gone, _) => slipped.way,
+                    (Way::Sent(_) | Way::Leapt | Way::Flown(_), _) => landing.way,
                 },
                 crossed: landing.crossed.with(slipped.crossed),
             };
@@ -3878,6 +3886,7 @@ impl<'a> Ground<'a> {
             moves: Vec::new(),
             leapt: HashSet::new(),
             sent: HashMap::new(),
+            flown: HashSet::new(),
             dead: vec![false],
             exited: vec![crossed.exit],
         };
@@ -3958,6 +3967,12 @@ impl<'a> Ground<'a> {
                     }
                     Way::Sent(from) => {
                         explored.sent.entry((next_id, id)).or_insert(from);
+                    }
+                    Way::Flown(launch) => {
+                        explored.flown.insert((next_id, id));
+                        if launch == Launch::Jumped {
+                            explored.leapt.insert((next_id, id));
+                        }
                     }
                 }
             }

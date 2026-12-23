@@ -6,7 +6,7 @@
 //!
 //! Implements AGPLAY-5.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qc_builtins::math::anglemod;
 use qc_progs::Progs;
@@ -212,6 +212,9 @@ pub(crate) struct Sights {
     /// As `wide`, for the cubes of a close look.
     close: Vec<Seen<Stand>>,
     surfaces: Vec<Seen<SurfaceKind>>,
+    /// The cube of a wide look that each flight ends in, with where the flights there start, one
+    /// for each cube of a close look (AGPLAY-5.10); in cube order.
+    flights: BTreeMap<Cell, Vec<Vec3>>,
 }
 
 impl Sights {
@@ -221,7 +224,39 @@ impl Sights {
             wide: Self::places(graph, Look::Wide),
             close: Self::places(graph, Look::Close),
             surfaces: Self::surfaces(bsp, format),
+            flights: Self::flights(graph),
         }
+    }
+
+    /// Where the flights of `graph` start, by the cube of a wide look each ends in, a flight within
+    /// one cube left out.
+    fn flights(graph: &Graph) -> BTreeMap<Cell, Vec<Vec3>> {
+        let mut feet: BTreeMap<(Cell, Cell), Vec3> = BTreeMap::new();
+        for (from, to) in graph.flights() {
+            let (Some(from), Some(to)) = (graph.point(from), graph.point(to)) else {
+                continue;
+            };
+            let end = Cell::of(to, Look::Wide);
+            if Cell::of(from, Look::Wide) == end {
+                continue;
+            }
+            let start = Cell::of(from, Look::Close);
+            let off = |at: Vec3| (at - start.middle(Look::Close)).length();
+            feet.entry((end, start))
+                .and_modify(|kept| {
+                    let nearer = off(from).total_cmp(&off(*kept));
+                    let order = nearer.then_with(|| from.z().total_cmp(&kept.z()));
+                    if order.is_lt() {
+                        *kept = from;
+                    }
+                })
+                .or_insert(from);
+        }
+        let mut flights: BTreeMap<Cell, Vec<Vec3>> = BTreeMap::new();
+        for ((end, _), from) in feet {
+            flights.entry(end).or_default().push(from);
+        }
+        flights
     }
 
     /// The places of `graph` that stand for the cubes of `look`.
@@ -318,6 +353,30 @@ impl Sights {
         let within = |point: Vec3| f64::from((origin - point).length()) <= radius;
         let mut things = world.bodies(progs);
         things.retain(qs_sim::Body::is_thing);
+        let cubes = match look {
+            Look::Wide => &self.wide,
+            Look::Close => &self.close,
+        };
+        let in_sight = |world: &mut World, point: Vec3| {
+            within(point)
+                && world
+                    .sight_line(progs, eye, raised(point))
+                    .is_ok_and(|hit| hit.point.is_none())
+        };
+        // AGPLAY-5.10: a wind in sight shows where it leads.
+        let led_to: BTreeSet<Cell> = self
+            .flights
+            .iter()
+            .filter(|(_, feet)| feet.iter().any(|&foot| in_sight(world, foot)))
+            .map(|(&end, _)| end)
+            .collect();
+        let is_led_to = |point: Vec3| led_to.contains(&Cell::of(point, Look::Wide));
+        let mut free: Vec<_> = cubes
+            .iter()
+            .filter(|seen| within(seen.point) || is_led_to(seen.point))
+            .filter(|seen| !away.keeps_out(seen.what.place))
+            .collect();
+        free.dedup_by_key(|seen| Cell::of(seen.point, look));
         // AGPLAY-5.2: a place a thing stands on is none to walk to.
         let is_free = |point: Vec3| {
             let feet = point.with_z(point.z() - PLAYER_FEET);
@@ -325,22 +384,10 @@ impl Sights {
                 .iter()
                 .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))
         };
-        let cubes = match look {
-            Look::Wide => &self.wide,
-            Look::Close => &self.close,
-        };
-        let mut free: Vec<_> = cubes
-            .iter()
-            .filter(|seen| within(seen.point) && !away.keeps_out(seen.what.place))
-            .collect();
-        free.dedup_by_key(|seen| Cell::of(seen.point, look));
         free.retain(|seen| is_free(seen.point));
         let mut places = Vec::new();
         for seen in free {
-            if world
-                .sight_line(progs, eye, raised(seen.point))
-                .is_ok_and(|hit| hit.point.is_none())
-            {
+            if is_led_to(seen.point) || in_sight(world, seen.point) {
                 let visited = visited.holds(seen.point, look);
                 places.push((
                     (origin - seen.point).length(),

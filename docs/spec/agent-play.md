@@ -814,6 +814,12 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   not. A close look finds what a wide one passes over: a doorway, or a corner, in a cube the player
   has crossed. `look` changes nothing else in the digest. `game.state` takes `look` and sends it.
 
+- **AGPLAY-5.10** A cube is listed too, seen or not, when a `trigger_push` carries the player to a
+  place in it (BOT-2.32) from a place in another cube that is within the radius and in sight, as
+  AGPLAY-5.2 has it. A wind has no face to see, and a person finds where it leads by stepping or
+  jumping into it. e3m5's way on is a wind tunnel, whose top, 1500 up, is not in sight from its
+  foot. Nothing else of the digest lists the tunnel.
+
 ### Constants
 
 | Name | Value | Source |

@@ -595,6 +595,11 @@ opens them.
   another way. By the time any other player comes to it, it is up, or on its way back down. e2m6's
   bridge over the slime is of such doors: triggers raise its parts out of the slime, and the player
   walks over them.
+- **BOT-2.49** A player swims only where the point 1 above its feet and the middle of its box are both
+  in a liquid. id's `SV_CheckWater` looks above the feet first and, with no liquid there, leaves
+  `waterlevel` at 0 (PHYS-8.4). So a sheet of water thinner than from a player's feet to its middle,
+  27 units, with air under it, bears no one: the player falls through it. e4m2 has one 16 thick
+  over a shaft 370 deep.
 
 ## BOT-3 What a bot sees
 

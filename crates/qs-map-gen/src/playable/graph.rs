@@ -196,6 +196,8 @@ pub struct Graph {
     /// The moves a teleporter makes, each from one place to another, and where the player comes to
     /// it (BOT-4.12).
     sent: HashMap<(u32, u32), Vec3>,
+    /// The moves a push makes, each from one place to another (BOT-2.32).
+    flown: HashSet<(u32, u32)>,
     /// The leaps over a place that hurts, which a dry route does not make (BOT-2.22).
     over_hurt: HashSet<(u32, u32)>,
     /// The doors a player's touch does not open, with the moves into each where it stands shut
@@ -370,6 +372,14 @@ impl Graph {
     pub fn sent(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
         let (Place(from), Place(to)) = (self.nearest(from)?, self.nearest(to)?);
         self.sent.get(&(from, to)).copied()
+    }
+
+    /// The moves in which a push carries the player, as a wind tunnel does (BOT-2.32): where from
+    /// and where to, in no order.
+    pub fn flights(&self) -> impl Iterator<Item = (Place, Place)> + '_ {
+        self.flown
+            .iter()
+            .map(|&(from, to)| (Place(from), Place(to)))
     }
 
     /// Whether `place` hurts a player standing there: its feet in slime or lava (BOT-2.4).
@@ -994,6 +1004,9 @@ impl Ground<'_> {
                     };
                 }
                 out.push((to, length));
+                if explored.flown.contains(&(to, from)) {
+                    graph.flown.insert((from, to));
+                }
                 if let Some(&entry) = sent {
                     graph.sent.insert((from, to), entry);
                 }

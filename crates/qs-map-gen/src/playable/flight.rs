@@ -21,7 +21,7 @@ const STEERS: [[f32; 2]; 5] = [[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], 
 
 /// How a flight starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Launch {
+pub(super) enum Launch {
     /// On the ground or falling: it is a flight once a push carries the player.
     ByPush,
     /// By a jump, already off the ground.
@@ -39,10 +39,10 @@ impl Ground<'_> {
             let top = at.with_z(at.z() + jump.height);
             !touching && self.pushes.iter().any(|push| push.volume.touched(top, 0.0))
         });
-        let (velocity, way) = if touching {
-            (Vec3::splat(0.0), Way::Gone)
+        let (velocity, launch) = if touching {
+            (Vec3::splat(0.0), Launch::ByPush)
         } else if jumped {
-            (Vec3::new(0.0, 0.0, JUMP_SPEED), Way::Leapt)
+            (Vec3::new(0.0, 0.0, JUMP_SPEED), Launch::Jumped)
         } else {
             return flights;
         };
@@ -51,8 +51,8 @@ impl Ground<'_> {
                 self.fly(held, at, velocity, Vec3::new(x, y, 0.0), Launch::ByPush)
                     .map(|landing| Landing {
                         way: match landing.way {
-                            Way::Gone => way,
-                            Way::Leapt | Way::Sent(_) => landing.way,
+                            Way::Gone => Way::Flown(launch),
+                            Way::Leapt | Way::Sent(_) | Way::Flown(_) => landing.way,
                         },
                         ..landing
                     }),
@@ -80,7 +80,7 @@ impl Ground<'_> {
                 Some(Landing {
                     way: match landing.way {
                         Way::Gone => Way::Leapt,
-                        Way::Leapt | Way::Sent(_) => landing.way,
+                        Way::Leapt | Way::Sent(_) | Way::Flown(_) => landing.way,
                     },
                     ..landing
                 })

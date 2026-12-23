@@ -1940,6 +1940,39 @@ fn a_swimmer_climbs_out_beside_a_bridge_not_under_it() {
     );
 }
 
+// spec BOT-2.49: a sheet of water over a gap 512 across bears a player only when it is thick enough
+// to be both over the feet and at the middle, as id's `SV_CheckWater` has it; through a thinner one
+// the player falls into the pit
+#[test]
+fn a_thin_sheet_of_water_bears_no_swimmer() {
+    let exit = |thick: f64| {
+        let sheet = Brush::cuboid(
+            DBounds::new(
+                DVec3::new(-256.0, -WIDE, -8.0 - thick),
+                DVec3::new(256.0, WIDE, -8.0),
+            ),
+            &Surface {
+                texture: b"*water1".to_vec(),
+                ..rock()
+            },
+        )
+        .unwrap();
+        Room {
+            floor: vec![
+                cuboid([-LONG, -WIDE, -HIGH], [-256.0, WIDE, 0.0]),
+                cuboid([256.0, -WIDE, -HIGH], [LONG, WIDE, 0.0]),
+            ],
+            world: vec![sheet],
+            ..Room::default()
+        }
+        .checked(Moves::Player)
+        .unwrap()
+        .exit
+    };
+    assert_eq!(exit(96.0), ExitReach::Reached, "swum");
+    assert_eq!(exit(16.0), ExitReach::NotReached, "fallen through");
+}
+
 /// How many of the places a route from the start to the room's east end passes hurt.
 fn hurt_on_the_way(ground: &Ground<'_>) -> usize {
     let start = ground.spawns()[0];

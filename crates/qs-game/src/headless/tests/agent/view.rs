@@ -146,15 +146,16 @@ fn pool(texture: &str, x: f64, y: f64) -> Brush {
 /// The rooms: the first from x -512 to 0, the second from 16 to 528, each 512 wide and 256 high,
 /// the doorway 128 wide and 128 high in the middle of the wall, the door in it.
 fn rooms() -> MapFile {
+    rooms_under(vec![cuboid([-528.0, -272.0, 256.0], [544.0, 272.0, 272.0])])
+}
+
+/// The rooms with `over` for their ceiling.
+fn rooms_under(over: Vec<Brush>) -> MapFile {
     let (west, east, wide, high, thick) = (-512.0, 528.0, 256.0, 256.0, 16.0);
-    let brushes = vec![
+    let mut brushes = vec![
         cuboid(
             [west - thick, -wide - thick, -thick],
             [east + thick, wide + thick, 0.0],
-        ),
-        cuboid(
-            [west - thick, -wide - thick, high],
-            [east + thick, wide + thick, high + thick],
         ),
         cuboid(
             [west - thick, -wide - thick, 0.0],
@@ -175,6 +176,7 @@ fn rooms() -> MapFile {
         // and y 128 to 256.
         cuboid([-320.0, 32.0, 0.0], [-288.0, wide, high]),
     ];
+    brushes.extend(over);
     let mut file = MapFile::new();
     file.push_entity(entity("worldspawn", &[], brushes));
     file.push_entity(entity(
@@ -221,6 +223,11 @@ fn wad() -> Vec<u8> {
 
 /// A settled host of `spec` in the rooms, the door still closed.
 pub(super) fn in_rooms(spec: HostSpec) -> Host {
+    in_map(spec, &rooms())
+}
+
+/// As [`in_rooms`], in `map` in place of the rooms.
+fn in_map(spec: HostSpec, map: &MapFile) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",
@@ -230,7 +237,7 @@ pub(super) fn in_rooms(spec: HostSpec) -> Host {
         host._install.0.join(format!("{base}/maps/rooms.bsp")),
         qs_map_bsp::Compiler::default()
             .for_game(BspFormat::from(spec.game))
-            .compile(&rooms().to_bytes(), Some(&wad()))
+            .compile(&map.to_bytes(), Some(&wad()))
             .unwrap()
             .bsp,
     )
@@ -446,6 +453,49 @@ fn a_close_look_lists_what_a_visited_cube_still_holds() {
             spec.game
         );
     }
+}
+
+/// The rooms with a wind up a shaft to a loft over the first room's ceiling, out of sight from the
+/// room: x -480 to -352 and y -64 to 64, its foot in front of the player, and the loft to the east of
+/// the shaft's top.
+fn windy() -> MapFile {
+    let (low, high) = (256.0, 640.0);
+    let mut map = rooms_under(vec![
+        cuboid([-528.0, -272.0, low], [-480.0, 272.0, low + 16.0]),
+        cuboid([-352.0, -272.0, low], [544.0, 272.0, low + 16.0]),
+        cuboid([-480.0, -272.0, low], [-352.0, -64.0, low + 16.0]),
+        cuboid([-480.0, 64.0, low], [-352.0, 272.0, low + 16.0]),
+        cuboid([-496.0, -80.0, low + 16.0], [-480.0, 80.0, high]),
+        cuboid([-496.0, -80.0, low + 16.0], [0.0, -64.0, high]),
+        cuboid([-496.0, 64.0, low + 16.0], [0.0, 80.0, high]),
+        cuboid([-16.0, -80.0, low + 16.0], [0.0, 80.0, high]),
+        cuboid([-496.0, -80.0, high], [0.0, 80.0, high + 16.0]),
+        cuboid([-352.0, -64.0, low + 16.0], [-16.0, 64.0, 400.0]),
+    ]);
+    map.push_entity(entity(
+        "trigger_push",
+        &[("angle", "-1"), ("speed", "60")],
+        vec![cuboid([-448.0, -32.0, 32.0], [-384.0, 32.0, 420.0])],
+    ));
+    map
+}
+
+// spec AGPLAY-5.10: where a wind leads is listed from its foot, though the top of its shaft is out of
+// sight, and not from the next room, which its foot cannot be seen from
+#[test]
+fn where_a_wind_leads_is_listed_from_its_foot() {
+    let mut host = in_map(GAMES[0], &windy());
+    let up = |place: &Value| place["point"][2].as_f64().unwrap() > 400.0;
+    let digest = state(&mut host, None);
+    let loft: Vec<Value> = places(&digest).into_iter().filter(up).collect();
+    assert!(!loft.is_empty(), "{digest}");
+    assert!(
+        loft.iter().all(|place| place["visited"] == false),
+        "{loft:?}"
+    );
+    // From close by, its foot is past the radius.
+    let near = state(&mut host, Some(8.0));
+    assert!(!places(&near).iter().any(up), "{near}");
 }
 
 // spec AGPLAY-5.3: the cube the player stands in is visited and the rest not, those passed before
