@@ -114,6 +114,9 @@ const TARGETS: [&str; 15] = [
 /// every door again. A level's machinery may want its buttons in an order: e1m7's lightning
 /// fires only once both electrodes have moved, and Chthon takes three bolts.
 const PRESS_AGAIN: u32 = 12;
+/// How many of those times come before it searches the level closely, which takes far more walks:
+/// Chthon's three bolts.
+const PRESS_BEFORE_SEARCH: u32 = 3;
 /// How far the player must be from where a walk fell short for its target to be worth another try
 /// from where it is.
 const ELSEWHERE: f64 = 64.0;
@@ -515,7 +518,10 @@ impl<'s> Player<'s> {
                     continue;
                 }
                 if self.search == Search::Wide {
-                    self.search = Search::Close;
+                    let presses = self.pressed_again < PRESS_BEFORE_SEARCH && self.press_again();
+                    if !presses {
+                        self.search = Search::Close;
+                    }
                     continue;
                 }
                 if self.pressed_again >= PRESS_AGAIN || !self.press_again() {
@@ -592,13 +598,12 @@ impl<'s> Player<'s> {
         Ok(())
     }
 
-    /// Looks closely at the places in sight, and gives the nearest it has not been to.
-    fn look_closely(&mut self) -> Result<Option<Choice>, CallError> {
+    /// Looks closely at the places in sight.
+    fn look_closely(&mut self) -> Result<(), CallError> {
         let asked = json!({ "radius": RADIUS, "look": "close" });
         let digest = self.call("game.state", asked)?;
         self.take_in(digest, Search::Close);
-        let origin = Point::of(self.last.get("origin"));
-        Ok(origin.and_then(|origin| self.nearest_place(&self.memory.close, origin)))
+        Ok(())
     }
 
     fn take_in(&mut self, digest: Value, search: Search) {
@@ -743,13 +748,8 @@ impl<'s> Player<'s> {
     /// may still be opening. Standing still first, and then walking about, when walks fell short
     /// of something that a walk from elsewhere may reach.
     fn choose_after_looking(&mut self) -> Result<Looked, CallError> {
-        if self.search == Search::Close {
-            if let Some(choice) = self.choose() {
-                return Ok(Looked::Found(choice));
-            }
-            if let Some(choice) = self.look_closely()? {
-                return Ok(Looked::Found(choice));
-            }
+        if self.search == Search::Close && self.choose().is_none() {
+            self.look_closely()?;
         }
         for looking in [Looking::Standing, Looking::Walking] {
             for _ in 0..LOOKS {
@@ -945,6 +945,7 @@ impl<'s> Player<'s> {
             return Some(choice);
         }
         self.nearest_place(&self.memory.places, origin)
+            .or_else(|| self.nearest_place(&self.memory.close, origin))
     }
 
     /// The nearest to `origin` of `places` that the player has not been to nor given up.
@@ -1171,7 +1172,13 @@ impl<'s> Player<'s> {
                     }
                 }
                 Target::Place(key) => {
-                    self.memory.places.insert(key, true);
+                    let memory = &mut self.memory;
+                    let places = if memory.close.contains_key(&key) {
+                        &mut memory.close
+                    } else {
+                        &mut memory.places
+                    };
+                    places.insert(key, true);
                 }
                 Target::Gate(key) => {
                     self.fail(target);
@@ -1701,8 +1708,9 @@ mod tests {
         }
     }
 
-    /// A room whose one place in a wide look was visited, with a doorway out that a close look
-    /// alone lists.
+    /// A room whose one place in a wide look was visited. The first close look lists a corner and
+    /// the doorway out behind it; the later ones list the corner no more, as when a thing has
+    /// come to stand there.
     struct Alcove {
         close: u32,
     }
@@ -1712,6 +1720,9 @@ mod tests {
             let close = params["look"] == json!("close");
             self.close = self.close.saturating_add(u32::from(close));
             let mut places = vec![json!({ "point": [64.0, 64.0, 24.0], "visited": true })];
+            if close && self.close == 1 {
+                places.push(json!({ "point": [100.0, 0.0, 24.0], "visited": false }));
+            }
             if close {
                 places.push(json!({ "point": [176.0, 48.0, 24.0], "visited": false }));
             }
@@ -1723,20 +1734,29 @@ mod tests {
                 return Ok(state);
             }
             let out = command == "game.goto" && params["point"][0] == json!(176.0);
-            let end = if out { "level_change" } else { "done" };
+            let end = match command {
+                _ if out => "level_change",
+                "game.goto" => "arrived",
+                _ => "done",
+            };
             Ok(json!({ "end": end, "frames": 1, "state": state }))
         }
     }
 
     // No spec statement: L-254, with nothing left to go to by a wide look, the player looks
-    // closely, and so finds the doorway out of a room it has crossed (Hexen II, seed 1797988966)
+    // closely, goes to each place once, and so finds the doorway out of a room it has crossed
+    // (Hexen II, seed 1797988966)
     #[test]
     fn a_doorway_a_wide_look_passes_over_is_found_by_a_close_one() {
         let mut surface = Alcove { close: 0 };
-        let player = Player::new(&mut surface, Mode::Gating, 1_000_000);
-        let (outcome, _, _) = player.play().unwrap();
+        let player = Player::new(&mut surface, Mode::Gating, 10_000);
+        let (outcome, tally, _) = player.play().unwrap();
         assert_eq!(outcome, Outcome::LevelEnd);
-        assert_eq!(surface.close, 1);
+        assert_eq!(
+            tally.ends.get("arrived"),
+            Some(&1),
+            "the corner is gone to once"
+        );
     }
 
     /// A level where a walk from x 0 is stuck at x 400.

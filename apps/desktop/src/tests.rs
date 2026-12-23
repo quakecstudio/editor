@@ -165,13 +165,14 @@ fn every_panel_toggles() {
     assert!(app.shell.resize(Panel::Bottom, 10.0).is_err());
 }
 
-/// Sends the app a command over a socket of its own, named by `name`, has `show` run what eframe
-/// runs of the app once the command wakes it, and checks that it was carried out and answered.
-fn answers_the_socket(name: &str, show: impl FnOnce(&egui::Context, &mut App)) {
-    let dir = TempDir::new(name);
+// No spec statement: AGT-7, a command another process sends over the app's socket runs in the
+// window's session on the next frame, and its answer goes back
+#[test]
+fn a_command_sent_over_the_socket_runs_in_the_window() {
+    let dir = TempDir::new("socket");
     let socket = if cfg!(windows) {
         PathBuf::from(format!(
-            r"\\.\pipe\quakec-studio-test-{name}-{}",
+            r"\\.\pipe\quakec-studio-test-{}",
             std::process::id()
         ))
     } else {
@@ -191,33 +192,35 @@ fn answers_the_socket(name: &str, show: impl FnOnce(&egui::Context, &mut App)) {
             .execute("view.toggle_panel", json!({ "panel": "left" }))
             .unwrap()
     });
+    // L-254: while others cover the window eframe draws nothing and runs the app's logic alone,
+    // which asks for a frame once a command waits, and not before or after.
+    let hidden_logic = |app: &mut App, occluded| {
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.minimized = Some(false);
+        window.occluded = Some(occluded);
+        let mut native = eframe::Frame::_new_kittest();
+        let output = ctx.run_logic(&input, |ctx| eframe::App::logic(app, ctx, &mut native));
+        let sent = output.viewport_commands.get(&egui::ViewportId::ROOT);
+        sent.is_some_and(|sent| sent.contains(&egui::ViewportCommand::RequestPaintWhileHidden))
+    };
     wake.recv().unwrap();
-    show(&ctx, &mut app);
-    // First, as the client waits for ever for a command that did not run.
-    assert!(!app.shell().layout().panel(Panel::Left).visible);
+    assert!(
+        !hidden_logic(&mut app, false),
+        "a window in sight is drawn anyway"
+    );
+    assert!(
+        hidden_logic(&mut app, true),
+        "a covered one asks for a frame"
+    );
+    frame(&ctx, &mut app);
     let shown = client.join().unwrap().unwrap();
     assert_eq!(shown.get("visible"), Some(&json!(false)), "{shown}");
-}
-
-// No spec statement: AGT-7, a command another process sends over the app's socket runs in the
-// window's session on the next frame, and its answer goes back
-#[test]
-fn a_command_sent_over_the_socket_runs_in_the_window() {
-    answers_the_socket("socket", |ctx, app| {
-        frame(ctx, app);
-    });
-}
-
-// No spec statement: L-254, AGT-7, a window that others cover, for which eframe draws nothing and
-// runs the app's logic alone, answers a command sent over its socket
-#[test]
-fn a_covered_window_answers_its_socket() {
-    answers_the_socket("covered", |ctx, app| {
-        let mut native = eframe::Frame::_new_kittest();
-        let _output = ctx.run_logic(&egui::RawInput::default(), |ctx| {
-            eframe::App::logic(app, ctx, &mut native);
-        });
-    });
+    assert!(!app.shell().layout().panel(Panel::Left).visible);
+    assert!(
+        !hidden_logic(&mut app, true),
+        "nothing waits once it is answered"
+    );
 }
 
 // UI-15: both themes have every colour the app draws with, from docs/design/tokens.toml.

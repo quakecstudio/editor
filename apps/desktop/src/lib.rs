@@ -417,9 +417,17 @@ impl App {
 
 impl eframe::App for App {
     /// Runs before each frame, and alone while the window is covered or minimized, when eframe
-    /// draws none.
+    /// draws none: then it asks for a frame when something waits for one.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.shell.take_work(ctx);
+        let hidden = ctx.input(|input| input.viewport().visible()) == Some(false);
+        #[cfg(target_os = "macos")]
+        let opened = open_documents::waits();
+        #[cfg(not(target_os = "macos"))]
+        let opened = false;
+        if hidden && (opened || self.shell.has_work()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

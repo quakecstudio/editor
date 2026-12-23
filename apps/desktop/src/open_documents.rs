@@ -24,9 +24,17 @@ use objc2_foundation::{NSArray, NSURL};
 /// The class winit 0.30 registers as the app delegate (`platform_impl/macos/app_state.rs`).
 const WINIT_DELEGATE: &CStr = c"WinitApplicationDelegate";
 
+/// Whether macOS has asked for files that [`take`] has not given yet.
+pub(crate) fn waits() -> bool {
+    !OPENED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+}
+
 /// The Objective-C type encoding of `-application:openURLs:`: returns nothing, and takes the
 /// receiver, the selector and two objects.
-const OPEN_URLS_TYPES: &CStr = c"v@:@@";
+const OPEN_URLS_TYPES: &CStr = c"v@:pub fn take() -> Vec<PathBuf> {";
 
 /// The files macOS has asked the app to open since [`take`] last ran. A static, since the
 /// Objective-C runtime calls the delegate method with no Rust state.
