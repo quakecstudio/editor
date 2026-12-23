@@ -4090,6 +4090,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qs-nav"
+version = "2026.12.1"
+dependencies = [
+ "qs-bsp",
+ "qs-map",
+ "qs-map-bsp",
+ "qs-sim",
+ "qs-units",
+]
+
+[[package]]
 name = "qs-pak"
 version = "2026.12.1"
 dependencies = [

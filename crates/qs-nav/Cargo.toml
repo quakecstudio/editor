@@ -1,0 +1,24 @@
+[package]
+name = "qs-nav"
+description = "How a player gets round a level: the areas it can be in, for bots, agents and the player alike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The compiled map, whose player's hull the areas are cut from.
+qs-bsp = { workspace = true }
+qs-units = { workspace = true }
+
+[dev-dependencies]
+# The tests compile the rooms they cut.
+qs-map = { workspace = true }
+qs-map-bsp = { workspace = true }
+# The engine's own walk of the hull, which the areas are compared with.
+qs-sim = { workspace = true }
+
+[lints]
+workspace = true
