@@ -416,6 +416,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs before each frame, and alone while the window is covered or minimized, when eframe
+    /// draws none.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.shell.take_work(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
         help::open_links(ui.ctx());

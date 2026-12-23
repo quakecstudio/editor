@@ -347,7 +347,20 @@ fn state_takes_a_radius_above_zero_and_answers_later() {
         };
         assert_eq!(refused.code, ErrorCode::InvalidParams);
     }
-    for params in [json!({}), json!({ "radius": 64.5 })] {
+    // spec AGPLAY-5.9: a look that is neither wide nor close is refused at once too
+    for look in [json!("hard"), json!(32), json!(true)] {
+        let Answer::Now(Err(refused)) =
+            game.call(&Id::Number(1), "state", &json!({ "look": look }))
+        else {
+            panic!("look {look} is refused at once");
+        };
+        assert_eq!(refused.code, ErrorCode::InvalidParams);
+    }
+    for params in [
+        json!({}),
+        json!({ "radius": 64.5 }),
+        json!({ "look": "close" }),
+    ] {
         assert!(matches!(
             game.call(&Id::Number(2), "state", &params),
             Answer::Later

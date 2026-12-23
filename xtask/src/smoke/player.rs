@@ -322,11 +322,30 @@ enum Looked {
     LevelEnd,
 }
 
+/// How closely the player looks at the places in sight (AGPLAY-5.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Search {
+    /// Widely, exploring.
+    #[default]
+    Wide,
+    /// Closely as well, once a wide look left it nothing: for a way on beside where it walked, as
+    /// the exit's doorway in the wall of a room it has crossed (Hexen II, seed 1797988966).
+    Close,
+}
+
 /// How the player looks again with nothing left to choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Looking {
     Standing,
     Walking,
+}
+
+/// A walk to the nearest of `targets`, each with its distance.
+fn nearest(targets: Vec<(f64, Target)>) -> Option<Choice> {
+    targets
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, target)| Choice::Walk(target))
 }
 
 impl Choice {
@@ -378,6 +397,8 @@ impl Tally {
 struct Memory {
     /// Every place seen, and whether it was visited.
     places: BTreeMap<Key, bool>,
+    /// As `places`, of the close looks.
+    close: BTreeMap<Key, bool>,
     /// Every edict seen that the player may walk to, as the digest last listed it.
     seen: BTreeMap<u64, Value>,
     /// The doors seen, each with its middle when first seen: where its doorway is, though the
@@ -420,6 +441,7 @@ pub(crate) struct Player<'s> {
     last: Value,
     /// How many times every button was made worth pressing again.
     pressed_again: u32,
+    search: Search,
 }
 
 impl<'s> Player<'s> {
@@ -436,6 +458,7 @@ impl<'s> Player<'s> {
             footing: Footing::default(),
             last: Value::Null,
             pressed_again: 0,
+            search: Search::Wide,
         }
     }
 
@@ -489,6 +512,10 @@ impl<'s> Player<'s> {
                     if !self.go_back()? {
                         return Ok(Outcome::Died);
                     }
+                    continue;
+                }
+                if self.search == Search::Wide {
+                    self.search = Search::Close;
                     continue;
                 }
                 if self.pressed_again >= PRESS_AGAIN || !self.press_again() {
@@ -561,12 +588,25 @@ impl<'s> Player<'s> {
     /// Reads a digest and takes in what it shows.
     fn look(&mut self) -> Result<(), CallError> {
         let digest = self.call("game.state", json!({ "radius": RADIUS }))?;
-        self.take_in(digest);
+        self.take_in(digest, Search::Wide);
         Ok(())
     }
 
-    fn take_in(&mut self, digest: Value) {
+    /// Looks closely at the places in sight, and gives the nearest it has not been to.
+    fn look_closely(&mut self) -> Result<Option<Choice>, CallError> {
+        let asked = json!({ "radius": RADIUS, "look": "close" });
+        let digest = self.call("game.state", asked)?;
+        self.take_in(digest, Search::Close);
+        let origin = Point::of(self.last.get("origin"));
+        Ok(origin.and_then(|origin| self.nearest_place(&self.memory.close, origin)))
+    }
+
+    fn take_in(&mut self, digest: Value, search: Search) {
         let view = digest.get("view");
+        let places = match search {
+            Search::Wide => &mut self.memory.places,
+            Search::Close => &mut self.memory.close,
+        };
         for place in list(view.and_then(|view| view.get("places"))) {
             let Some(point) = Point::of(place.get("point")) else {
                 continue;
@@ -575,7 +615,7 @@ impl<'s> Player<'s> {
                 continue;
             }
             let visited = place.get("visited").and_then(Value::as_bool) == Some(true);
-            let entry = self.memory.places.entry(point.key()).or_insert(false);
+            let entry = places.entry(point.key()).or_insert(false);
             *entry = *entry || visited;
         }
         for surface in list(view.and_then(|view| view.get("surfaces"))) {
@@ -703,6 +743,14 @@ impl<'s> Player<'s> {
     /// may still be opening. Standing still first, and then walking about, when walks fell short
     /// of something that a walk from elsewhere may reach.
     fn choose_after_looking(&mut self) -> Result<Looked, CallError> {
+        if self.search == Search::Close {
+            if let Some(choice) = self.choose() {
+                return Ok(Looked::Found(choice));
+            }
+            if let Some(choice) = self.look_closely()? {
+                return Ok(Looked::Found(choice));
+            }
+        }
         for looking in [Looking::Standing, Looking::Walking] {
             for _ in 0..LOOKS {
                 if let Some(choice) = self.choose() {
@@ -866,12 +914,6 @@ impl<'s> Player<'s> {
         if let Some(shoot) = nearest_shot(&buttons) {
             return Some(shoot);
         }
-        let nearest = |targets: Vec<(f64, Target)>| {
-            targets
-                .into_iter()
-                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-                .map(|(_, target)| Choice::Walk(target))
-        };
         let things = self
             .memory
             .seen
@@ -902,14 +944,17 @@ impl<'s> Player<'s> {
         if let Some(choice) = nearest(gates) {
             return Some(choice);
         }
-        let places = self
-            .memory
-            .places
+        self.nearest_place(&self.memory.places, origin)
+    }
+
+    /// The nearest to `origin` of `places` that the player has not been to nor given up.
+    fn nearest_place(&self, places: &BTreeMap<Key, bool>, origin: Point) -> Option<Choice> {
+        let left = places
             .iter()
             .filter(|(key, visited)| !**visited && self.tries(Target::Place(**key)))
             .map(|(key, _)| (key.point().distance(origin), Target::Place(*key)))
             .collect();
-        nearest(places)
+        nearest(left)
     }
 
     /// A target in words: an edict's number, classname and middle, or a point.
@@ -1654,6 +1699,44 @@ mod tests {
             let (found, _, _) = player.play().unwrap();
             assert_eq!(found, outcome, "{waits}");
         }
+    }
+
+    /// A room whose one place in a wide look was visited, with a doorway out that a close look
+    /// alone lists.
+    struct Alcove {
+        close: u32,
+    }
+
+    impl Surface for Alcove {
+        fn call(&mut self, command: &str, params: Value, _: Duration) -> Result<Value, CallError> {
+            let close = params["look"] == json!("close");
+            self.close = self.close.saturating_add(u32::from(close));
+            let mut places = vec![json!({ "point": [64.0, 64.0, 24.0], "visited": true })];
+            if close {
+                places.push(json!({ "point": [176.0, 48.0, 24.0], "visited": false }));
+            }
+            let state = json!({
+                "player": "alive", "origin": [0.0, 0.0, 24.0], "liquid": null,
+                "on_ground": true, "bar": { "health": 100.0 }, "view": { "places": places },
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            let out = command == "game.goto" && params["point"][0] == json!(176.0);
+            let end = if out { "level_change" } else { "done" };
+            Ok(json!({ "end": end, "frames": 1, "state": state }))
+        }
+    }
+
+    // No spec statement: L-254, with nothing left to go to by a wide look, the player looks
+    // closely, and so finds the doorway out of a room it has crossed (Hexen II, seed 1797988966)
+    #[test]
+    fn a_doorway_a_wide_look_passes_over_is_found_by_a_close_one() {
+        let mut surface = Alcove { close: 0 };
+        let player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+        let (outcome, _, _) = player.play().unwrap();
+        assert_eq!(outcome, Outcome::LevelEnd);
+        assert_eq!(surface.close, 1);
     }
 
     /// A level where a walk from x 0 is stuck at x 400.

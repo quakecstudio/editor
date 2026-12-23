@@ -416,6 +416,38 @@ fn a_closed_door_hides_the_places_behind_it() {
     }
 }
 
+// spec AGPLAY-5.9: a close look lists one place to each cube of 32 units, and as not visited those
+// the player was not in, though they are in a cube a wide look lists as visited; what is no look is
+// refused, in each game
+#[test]
+fn a_close_look_lists_what_a_visited_cube_still_holds() {
+    let cube = |place: &Value, side: f64| {
+        [0, 1, 2].map(|axis| (place["point"][axis].as_f64().unwrap() / side).floor() as i64)
+    };
+    for spec in GAMES {
+        let mut host = in_rooms(spec);
+        let wide = places(&state(&mut host, None));
+        let (answer, _) = host.call("state", &json!({ "look": "close" }));
+        check_schema("state.result", &answer).unwrap();
+        let close = places(&answer);
+        let cubes: BTreeSet<[i64; 3]> = close.iter().map(|place| cube(place, 32.0)).collect();
+        assert_eq!(cubes.len(), close.len(), "{:?}: one to a cube", spec.game);
+        assert!(close.len() > wide.len() * 4, "{:?}: {close:?}", spec.game);
+        let been = |place: &&Value| place["visited"] == true;
+        let stood = cube(wide.iter().find(been).unwrap(), 128.0);
+        let beside: Vec<&Value> = close
+            .iter()
+            .filter(|place| cube(place, 128.0) == stood)
+            .collect();
+        assert!(beside.iter().any(been), "{:?}: {beside:?}", spec.game);
+        assert!(
+            beside.iter().any(|place| !been(place)),
+            "{:?}: {beside:?}",
+            spec.game
+        );
+    }
+}
+
 // spec AGPLAY-5.3: the cube the player stands in is visited and the rest not, those passed before
 // the graph came on included; a walk visits the cubes it passes, a restore puts back what was
 // visited, and a level loaded forgets it, in each game

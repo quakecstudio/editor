@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
-    BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, MOST_ADVANCE_FRAMES,
+    BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, Look, MOST_ADVANCE_FRAMES,
     MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
@@ -252,6 +252,10 @@ pub(crate) struct GameStateParams {
     /// host's own 1024 when absent.
     #[serde(default)]
     pub radius: Option<f64>,
+    /// How closely the view lists the places in sight: `wide` (the default), one to a cube of 128
+    /// units, to explore by, or `close`, one to a cube of 32, to search a room by.
+    #[serde(default)]
+    pub look: Look,
 }
 
 impl GameStateParams {
@@ -728,7 +732,9 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
         sounds are those the player heard since the last answer. Each has the edict it came from, \
         where, how far and how loud on the left and the right. To explore by, it has what the \
         player sees. The places of the level's routes in sight within the radius come one to each \
-        cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, \
+        cube of 128 units, each visited or not and whether it is in slime or lava. With look \
+        close they come one to each cube of 32 units: with nothing left to explore, that finds \
+        a doorway or a corner beside a way already walked. The teleport, \
         lava, slime and water surfaces in sight are listed, and the foes in sight, each with the \
         shot and the aim. This waits while the level's routes are made, up to ten minutes on a \
         large map; the view is null when the map gives none.";
@@ -744,7 +750,9 @@ impl<C: HasPreview + 'static> Command<C> for GameStateCommand {
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let (_, preview) = context.workbench_and_preview();
         let radius = params.radius()?;
-        Ok(Outcome::outside_history(preview.game_state(radius)?))
+        Ok(Outcome::outside_history(
+            preview.game_state(radius, params.look)?,
+        ))
     }
 }
 

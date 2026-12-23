@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use qc_progs::Game as GameKind;
 use qs_bots::Walk;
 use qs_bridge::{
-    ErrorCode, Id, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
+    ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
 use serde_json::{Value, json};
 
@@ -71,8 +71,8 @@ struct Seen {
 /// AGPLAY-3.7).
 #[derive(Clone, Debug)]
 enum Waiting {
-    /// `state`, listing the entities within `radius`.
-    State { id: Id, radius: f64 },
+    /// `state`, with what its digest lists.
+    State { id: Id, listing: digest::Listing },
     /// An `advance` that ended, with its answer but the digest.
     Advance { id: Id, ended: Value },
     /// `checkpoint` of `name`.
@@ -564,7 +564,8 @@ impl Game {
     }
 
     /// `state` (AGPLAY-2.1): answered with the digest once the client has read the frame's
-    /// messages, listing the entities within `radius`, [`digest::DEFAULT_RADIUS`] when absent.
+    /// messages, listing the entities within `radius`, [`digest::DEFAULT_RADIUS`] when absent,
+    /// and the places in sight as `look` says (AGPLAY-5.9).
     pub(super) fn ask_state(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         let radius = match params.get("radius") {
             None | Some(Value::Null) => digest::DEFAULT_RADIUS,
@@ -575,9 +576,14 @@ impl Game {
                     RpcError::new(ErrorCode::InvalidParams, "radius is a number above 0")
                 })?,
         };
+        let look = match params.get("look") {
+            None | Some(Value::Null) => Look::Wide,
+            Some(look) => serde_json::from_value(look.clone())
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "look is wide or close"))?,
+        };
         self.agent.waiting.push(Waiting::State {
             id: id.clone(),
-            radius,
+            listing: digest::Listing { radius, look },
         });
         Ok(())
     }
@@ -610,20 +616,20 @@ impl Game {
             let answered = match waiting {
                 // AGPLAY-5.1: `state` waits for the graph its view is made of, and what was
                 // asked after it waits behind it.
-                Waiting::State { id, radius } if making == GraphMaking::Busy => {
-                    self.agent.waiting.push(Waiting::State { id, radius });
+                Waiting::State { id, listing } if making == GraphMaking::Busy => {
+                    self.agent.waiting.push(Waiting::State { id, listing });
                     self.agent.waiting.extend(left);
                     break;
                 }
-                Waiting::State { id, radius } => {
+                Waiting::State { id, listing } => {
                     let digest =
-                        self.with_progs(|game, progs| game.digest(progs, side.client(), radius));
+                        self.with_progs(|game, progs| game.digest(progs, side.client(), listing));
                     (id, digest)
                 }
                 Waiting::Advance { id, mut ended } => {
                     // AGPLAY-2.2: progs that do not read leave the frames and the end.
                     let digest = self.with_progs(|game, progs| {
-                        game.digest(progs, side.client(), digest::DEFAULT_RADIUS)
+                        game.digest(progs, side.client(), digest::Listing::default())
                     });
                     if let (Ok(state), Some(fields)) = (digest, ended.as_object_mut()) {
                         fields.insert("state".to_owned(), state);
@@ -644,7 +650,7 @@ impl Game {
                         {
                             self.agent.waiting.push(Waiting::State {
                                 id,
-                                radius: digest::DEFAULT_RADIUS,
+                                listing: digest::Listing::default(),
                             });
                             self.agent.waiting.extend(left);
                             break;

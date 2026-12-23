@@ -1592,29 +1592,37 @@ impl Shell {
         }
     }
 
-    /// Draws the window for one frame.
-    pub fn ui(&mut self, ui: &mut Ui) {
-        self.follow_zoom(ui.ctx());
+    /// Does what came for the window since the last frame and needs nothing drawn: what the
+    /// agent's models sent, the commands sent over the socket and the paths another launch handed
+    /// over. A window that others cover, or that is minimized, is not drawn, and does this all
+    /// the same: an agent connected to it is answered, and its own agent goes on.
+    pub fn take_work(&mut self, ctx: &egui::Context) {
         // P4-09: what the agent's models sent since the last frame; their calls run here.
         if self.features.agent.panel.pump(&mut self.session) {
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
         // A test drives the models by hand, outside a frame: what they named is taken here.
-        if let Some(request) = self.features.agent.after(self.session.context(), ui.ctx()) {
+        if let Some(request) = self.features.agent.after(self.session.context(), ctx) {
             self.request(request);
-        }
-        self.ctx = Some(ui.ctx().clone());
-        if let Some(answer) = self.features.agent.take_inline() {
-            self.show_inline(answer);
-            ui.ctx().request_repaint();
         }
         // AGT-7: commands sent over the socket run first, so the frame draws what they did.
         if let Some(host) = &self.host
             && host.answer(&mut self.session) > 0
         {
+            ctx.request_repaint();
+        }
+        self.follow_opened_paths(ctx);
+    }
+
+    /// Draws the window for one frame.
+    pub fn ui(&mut self, ui: &mut Ui) {
+        self.follow_zoom(ui.ctx());
+        self.take_work(ui.ctx());
+        self.ctx = Some(ui.ctx().clone());
+        if let Some(answer) = self.features.agent.take_inline() {
+            self.show_inline(answer);
             ui.ctx().request_repaint();
         }
-        self.follow_opened_paths(ui.ctx());
         if self.session.context().preview.state() != PlayState::Stopped {
             let polled: Option<PreviewStatus> = self.run(POLL, &serde_json::json!({}));
             // BRIDGE-3.5: a click in the paused game picked an edict; open its spawn function.

@@ -740,7 +740,9 @@ fn input_and_advance_move_the_player(client: &mut Client) -> Result<(), String> 
     let walked = walk(client, vec![PlayerButton::Forward])?;
     walk(client, Vec::new())?;
     // AGPLAY-2.1, AGPLAY-2.5: the digest's origin is the player's on the server.
-    let digest = client.state(None).map_err(|e| format!("state: {e}"))?;
+    let digest = client
+        .state(None, qs_engine::Look::Wide)
+        .map_err(|e| format!("state: {e}"))?;
     let origin = player_origin(client)?;
     let read: Option<Vec<f64>> = digest
         .get("origin")
