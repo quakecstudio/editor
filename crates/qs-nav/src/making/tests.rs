@@ -157,3 +157,30 @@ fn a_narrow_way_is_proposed_both_in_and_out() {
     assert!(goes(narrow, wide), "out");
     assert!(goes(wide, narrow), "in");
 }
+
+// spec NAV-3.9: near the end of its move a player stops once it is on the floor that the move goes to, and
+// runs on while it is still on the one it came from
+#[test]
+fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
+    let made = east(Travel::Walk, 0.0);
+    let near = mover([96.0, 0.0, 0.0], [0.0; 3], true);
+    let runs = |here| Making::new(made).steer(&near, || Some(here)).forward;
+    assert!(runs(made.from) > 0.0);
+    assert!(runs(made.to).abs() < 1.0);
+}
+
+// spec NAV-5.7: a player that something carries goes to the middle of it, and stands there; one that
+// nothing carries stands where it is
+#[test]
+fn a_carried_player_goes_to_the_middle_of_what_carries_it() {
+    let carried = |x: f32| Mover {
+        carried_by: Some(5),
+        carried_at: Some(Vec3::new(64.0, 0.0, -90.0)),
+        ..mover([x, 0.0, 0.0], [0.0; 3], true)
+    };
+    let command = carried(130.0).holds_on();
+    assert!(command.forward > 0.0 && (command.angles[1].abs() - 180.0).abs() < 0.1);
+    assert!(carried(70.0).holds_on().forward.abs() < 1.0);
+    let alone = mover([130.0, 0.0, 0.0], [0.0; 3], true);
+    assert!(alone.holds_on().forward.abs() < 1.0);
+}

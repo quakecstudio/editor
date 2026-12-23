@@ -101,8 +101,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it.
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
   at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
-  or where it ended. It ends when the player was sent more than 60 units in a frame, when the level
-  ended, when the player stood still for more than 40 frames, or after 160 frames and as many as a
+  or where it ended. It ends when the player was sent more than 60 units in a frame and has landed, when
+  the level ended, when the player stood still for more than 40 frames, or after 160 frames and as many as a
   jump is in the air. The game it was copied from does not change. A player sent in the first frame was
   put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was
   not tried.
@@ -113,6 +113,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
   `CheckWaterJump` lifts it over a rim that it faces (QW-10.11).
+- **NAV-3.9** A player on the ground stops within 6 units of its move's end once it is on the floor that
+  the move goes to. Short of that floor it runs on, as a floor may be narrower than 6 units.
 
 ## NAV-4 The way from one floor to another
 
@@ -122,7 +124,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 
 - **NAV-4.1** A player on its way makes one move after another. Before each it tries the move in a copy
   of the game as it is then, from where it is (NAV-3.7), and makes the move only when the trial made
-  it, ended the level, or was sent somewhere. So the trial has in it what a door or a lift does at
+  it or ended the level. So the trial has in it what a door or a lift does at
   that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
   floor of the place it goes to it runs straight there, and has arrived within 24 units.
 - **NAV-4.2** The route is the quickest over the moves proposed, tried or not. A move takes the time to
@@ -130,8 +132,18 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   and 0.9 for a leap, as each is more likely to fail.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, then 12, and twice as long each time up to 96. Quake III keeps a
-  move out for 6 (`AVOIDREACH_TIME`). A player tries at most 4 moves a frame. With no route left it
-  has no way there.
+  move out for 6 (`AVOIDREACH_TIME`). With no route left it has no way there.
+- **NAV-4.4** A player's frame has in it at most 24 frames of trials, so that no frame of the game waits
+  on a long trial. The trial goes on in the player's next frame. These rules keep the player moving
+  meanwhile:
+  - While it makes a move, the player tries the next one. It does so in the game as the trial of the
+    first move left it.
+  - What a trial says holds only for a player that is within 24 units of where the trial began, and
+    within 60 units a second of its velocity then. Otherwise the move is tried again.
+- **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
+  that it did not know or past a teleporter. The player then knows a new move, which leads to that
+  place. It makes the new move as it was tried and waits for nothing first. The new move costs 3
+  seconds more than the first.
 
 ## NAV-5 Things that move
 
@@ -162,3 +174,40 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
 - **NAV-5.6** In a trial a player may wait for up to 10 seconds besides the time of NAV-3.6. It waits for
   a thing as NAV-5.5 has it. It also waits while it is stopped and a thing moves within 64 units of it,
   as a door that opens.
+- **NAV-5.7** A player that waits while something carries it goes to the middle of that thing. Over the
+  thing's edge its box may catch on what the thing goes by, and id's `plat_crush` (`plats.qc`) turns a
+  lift back each time.
+
+## NAV-6 Finding the way through a level
+
+**Source:** this design. Quake III's bots know the whole level from its AAS file. Here a player knows only
+what it has seen, as a person does, so that a bot does not cheat and a way found shows that a person
+can find one.
+
+### Behaviour
+
+- **NAV-6.1** A player knows a place once a line from its eye to the middle of the place meets nothing,
+  within 2048 units. It knows a thing once such a line to the middle of its box meets nothing but that
+  thing. It looks ten times a second, at up to 256 places each time. What it knows, it knows until the
+  level ends.
+- **NAV-6.2** A route goes only through places that the player knows. It may end at one that it does not
+  know. The player goes to the first of these that has a route:
+  1. an exit, a `trigger_changelevel`, that it knows;
+  2. the nearest place that it does not know, or thing that it has not used;
+  3. the nearest part of a floor where it has not been.
+- **NAV-6.3** These are the things that a player uses, each in its way:
+  - An exit and an item, a trigger with a model, are run over.
+  - A brush model with a `touch` function is run against, as a door or a button.
+  - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
+    button that no one reaches.
+  - The top of a thing that moves is stood on.
+- **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
+  move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
+  at one for 6. It stops sooner when the thing moves, when an item is touched or gone, or when a thing
+  shot at takes no more damage.
+- **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
+  has worked for the first time since, the player goes back to each that did nothing.
+- **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
+  that goes over all of them.
+- **NAV-6.7** With nothing left, the player uses each thing but an item again, as what a thing does may
+  depend on the time. It has no way out when it knows no such thing.

@@ -16,6 +16,13 @@ use crate::weapons::{Reach, Weapons};
 /// (BOT-5.1, BOT-6.2).
 const ERROR_TIME: f64 = 0.5;
 const IMPULSE_TIME: f64 = 0.5;
+/// How high over a player's origin its shots start: `src_z = self.absmin_z + self.size_z * 0.7`
+/// (`weapons.qc`, `W_FireShotgun`).
+const GUN: f32 = 14.2;
+/// The steps of a circle that a client's angles are sent in (`MSG_WriteAngle`).
+const ANGLE_STEPS: f32 = 256.0;
+/// Degrees in a circle.
+const CIRCLE: f32 = 360.0;
 /// How far off a thing that does not move a bot may look, in degrees, as it shoots at it.
 const ON_TARGET: f32 = 1.0;
 /// No aim error.
@@ -161,7 +168,8 @@ impl Fight {
         self.pick_foe(view);
         if let Some(target) = target.filter(|_| self.foe.is_none() && is_still(&going)) {
             // It takes its time over what does not move, and does not miss.
-            let want = angles_to(eye(view.me), middle(target));
+            let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
+            let want = angles_to(gun, middle(target)).map(sent);
             let [pitch, yaw] = self.turns(view, want);
             let mut cmd = looking(going, [pitch, yaw, 0.0]);
             self.acts(view, weapons, None, &mut cmd);
@@ -183,6 +191,13 @@ impl Fight {
         self.acts(view, weapons, aim, &mut cmd);
         cmd
     }
+}
+
+/// The whole degrees that reach the server as the step nearest `angle`: `MSG_WriteAngle` cuts an angle down
+/// to whole degrees, and those to a step (PHYS-9.6).
+fn sent(angle: f32) -> f32 {
+    let step = CIRCLE / ANGLE_STEPS;
+    ((angle.abs() / step).round() * step).ceil().copysign(angle)
 }
 
 /// Whether `cmd` leaves a player where it is.

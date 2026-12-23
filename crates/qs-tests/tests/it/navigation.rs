@@ -13,10 +13,11 @@
 use std::rc::Rc;
 
 use qc_progs::Progs;
+use qs_bots::{Mind, Mode, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_nav::{Areas, Journey, Making, Move, Mover, Rests, Scene, Step, Travel, Trial};
-use qs_sim::{ClientId, LoadOptions, QcValue, UserCmd, World};
+use qs_nav::{Areas, Explorer, Journey, Making, Move, Mover, Rests, Scene, Step, Travel, Trial};
+use qs_sim::{BotSkill, ClientId, LoadOptions, QcValue, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
@@ -28,6 +29,8 @@ void(entity e, vector o) setorigin = #2;
 void(entity e, string m) setmodel = #3;
 void(entity e, vector min, vector max) setsize = #4;
 entity(entity start, .string fld, string match) find = #18;
+void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
+void(vector ang) makevectors = #1;
 string(string s) precache_model = #20;
 void() main = {};
 void() StartFrame = {};
@@ -66,6 +69,75 @@ void() door_opens = {
 };
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
+.float has_key;
+void() opens_door = {
+    local entity door;
+    door = find(world, targetname, \"door\");
+    if (door.origin_z == 0) {
+        door.velocity = '0 0 -140';
+        door.think = door_stops;
+        door.nextthink = door.ltime + 1.5;
+    }
+};
+void() func_door = { func_wall(); };
+void() func_shot = { func_wall(); self.takedamage = 1; self.health = 1; };
+void() is_unlocked = { if (other.has_key) door_opens(); };
+void() func_locked = { func_wall(); self.touch = is_unlocked; };
+void() is_taken = {
+    if (other.classname != \"player\")
+        return;
+    other.has_key = 1;
+    self.solid = 0;
+    self.modelindex = 0;
+};
+void() item_key = {
+    self.solid = 1;
+    self.touch = is_taken;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-16 -16 -24', '16 16 32');
+    setorigin(self, self.origin);
+};
+void(void() touches) becomes_trigger = {
+    self.solid = 1;
+    self.touch = touches;
+    setmodel(self, self.model);
+    self.modelindex = 0;
+};
+void() is_crossed = { if (other.classname == \"player\") opens_door(); };
+void() trigger_once = { becomes_trigger(is_crossed); };
+void() leaves = {
+    if (other.classname != \"player\")
+        return;
+    other.solid = 0;
+    other.movetype = 0;
+};
+void() trigger_changelevel = { becomes_trigger(leaves); };
+void() plat_falls = {
+    self.velocity = '0 0 -160';
+    self.think = door_stops;
+    self.nextthink = self.ltime + 1;
+};
+void() plat_waits = {
+    self.velocity = '0 0 0';
+    self.think = plat_falls;
+    self.nextthink = self.ltime + 3;
+};
+void() plat_rises = {
+    if (self.velocity_z == 0 && self.origin_z < 1) {
+        self.velocity = '0 0 160';
+        self.think = plat_waits;
+        self.nextthink = self.ltime + 1;
+    }
+};
+void() func_plat = { func_wall(); self.touch = plat_rises; };
+void() shoots = {
+    makevectors(self.v_angle);
+    traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * 2048, 0, self);
+    if (trace_ent.takedamage) {
+        trace_ent.takedamage = 0;
+        opens_door();
+    }
+};
 void() PutClientInServer = {
     local entity spot;
     spot = find(world, classname, \"info_player_start\");
@@ -80,8 +152,6 @@ void() PutClientInServer = {
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, spot.origin);
 };
-void(vector v1, vector v2, float nomonsters, entity forent) traceline = #16;
-void(vector ang) makevectors = #1;
 void() water_jump = {
     local vector start;
     makevectors(self.angles);
@@ -100,6 +170,8 @@ void() water_jump = {
     self.teleport_time = time + 2;
 };
 void() PlayerPreThink = {
+    if (self.button0)
+        shoots();
     if (self.waterlevel == 2)
         water_jump();
     if (!self.button2) {
@@ -483,4 +555,228 @@ fn a_trial_waits_for_a_door_that_opens() {
     let to = Vec3::new(400.0, 0.0, 40.0);
     let (end, at) = travelled(&progs, &compiled(&map), to, 1080);
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+/// How a player that explores a level came out.
+struct Explored {
+    /// Whether it left the level, and in what frame, or in which it was last seen.
+    left: bool,
+    frame: u32,
+    /// How many places it knew after six frames, and at the end.
+    known: [usize; 2],
+    /// Whether it had the key at the end.
+    has_key: bool,
+}
+
+/// The game of `map`, with a player in it that knows nothing of it and shoots at what its explorer has it
+/// shoot at, until it is out of the level or `frames` are over.
+fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32) -> Explored {
+    let id = ClientId::FIRST;
+    let (mut world, areas, _) = played(progs, &compiled(map));
+    let mut explorer = Explorer::new(&areas, &Mover::of(&world, progs, id).unwrap());
+    let mut bot = Mind::new(id, BotSkill::Hard, 1);
+    let float = |world: &World, name| match world.edict_field(progs, id.edict(), name) {
+        Some(QcValue::Float(value)) => value,
+        other => panic!("{name}: {other:?}"),
+    };
+    let mut result = Explored {
+        left: false,
+        frame: 0,
+        known: [0; 2],
+        has_key: false,
+    };
+    while result.frame < frames && !result.left {
+        let bodies = world.bodies(progs);
+        let view = View {
+            me: bodies
+                .iter()
+                .find(|body| body.number == id.edict())
+                .unwrap(),
+            bodies: &bodies,
+            collision: world.collision(),
+            seen: &[],
+            mode: Mode::Coop,
+            time: world.time(),
+            frametime: FRAME,
+        };
+        let game = (&areas, &world, progs);
+        let command = bot.explore(&view, &Weapons::id(), &mut explorer, game);
+        world.set_command(id, command);
+        world.frame(progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+        result.frame = result.frame.saturating_add(1);
+        result.known[usize::from(result.frame > 6)] = explorer.known().0;
+        result.left = float(&world, "solid").abs() < 1.0;
+    }
+    result.has_key = float(&world, "has_key") > 0.0;
+    result
+}
+
+/// Puts an entity of `class` with the brush from `min` to `max` in `map`.
+fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
+    let mut entity = Entity::new();
+    entity.set(b"classname", class).unwrap();
+    entity
+        .set(
+            b"targetname",
+            if class == b"func_door" { b"door" } else { b"" },
+        )
+        .unwrap();
+    entity.items.push(Item::Brush(cuboid(min, max, "rock")));
+    map.push_entity(entity);
+}
+
+/// A room with a door across it at x 0 that something opens, and the way out at its far end.
+fn shut_room() -> MapFile {
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_door",
+        [0.0, -127.0, 0.0],
+        [16.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    map
+}
+
+// spec NAV-6.1, NAV-6.2, NAV-6.3, NAV-6.4: a player that knows nothing of a level does not know what is
+// behind its shut door; it shoots a button that it cannot reach, which opens the door, and leaves by the
+// way out
+#[test]
+fn an_explorer_shoots_a_button_it_cannot_reach() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"func_shot",
+        [-60.0, 110.0, 130.0],
+        [-30.0, 127.0, 160.0],
+    );
+    let explored = explored(&progs, &map, 1440);
+    assert!(explored.left);
+    assert_eq!(explored.known[0], 1, "the floor before the door");
+    assert!(explored.known[1] > 1);
+}
+
+// spec NAV-6.3, NAV-6.5: a player runs at a door that stays shut, takes the key that lies further off, and
+// goes back to the door, which opens now
+#[test]
+fn an_explorer_goes_back_to_a_door_with_its_key() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_locked",
+        [-300.0, -127.0, 0.0],
+        [-284.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let mut key = Entity::new();
+    key.set(b"classname", b"item_key").unwrap();
+    key.set(b"origin", b"-480 -100 32").unwrap();
+    map.push_entity(key);
+    let explored = explored(&progs, &map, 1440);
+    assert!(explored.left && explored.has_key);
+}
+
+// spec NAV-6.2, NAV-6.6: a player with nothing else to go to walks all over a room, and so crosses the
+// trigger in its corner, which it does not see and which opens the door
+#[test]
+fn an_explorer_walks_all_over_a_room() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"trigger_once",
+        [-508.0, 80.0, 0.0],
+        [-470.0, 124.0, 60.0],
+    );
+    assert!(explored(&progs, &map, 2880).left);
+}
+
+// spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor that
+// nothing else leads to, and leaves by the way out there
+#[test]
+fn an_explorer_finds_where_a_lift_goes() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 128.0], -16.0), ([128.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"func_plat",
+        [2.0, -126.0, -16.0],
+        [126.0, 126.0, 0.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [400.0, -120.0, 160.0],
+        [510.0, 120.0, 250.0],
+    );
+    assert!(explored(&progs, &map, 2880).left);
+}
+
+// spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it
+#[test]
+fn an_explorer_with_no_way_out_says_so() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let (mut world, areas, _) = played(&progs, &room(&[([0.0, 512.0], 0.0)]));
+    let mut explorer = Explorer::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let mut last = None;
+    for _ in 0..4320 {
+        let Step::Go(command) = explorer.step(&areas, &world, &progs, id) else {
+            last = Some(explorer.known().1);
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    let been = last.unwrap();
+    assert!(
+        been >= 60,
+        "16 by 4 squares, but for some by the walls: {been}"
+    );
+}
+
+// spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and
+// does not stand again before it arrives, as it tries each next move while it makes one
+#[test]
+fn a_player_thinks_ahead() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let east = room(&[([0.0, 200.0], 16.0), ([200.0, 512.0], 32.0)]);
+    let (mut world, areas, moves) = played(&progs, &east);
+    let mut journey = Journey::new(moves);
+    let to = Vec3::new(400.0, 0.0, 56.0);
+    let mut stood = Vec::new();
+    for _ in 0..720 {
+        let Step::Go(command) = journey.step(&areas, &world, &progs, id, to) else {
+            break;
+        };
+        stood.push(command == UserCmd::default());
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    let first = stood.iter().take_while(|&&stands| stands).count();
+    // It is 400 to the step at 320 a second: about 90 frames.
+    assert!((3..=6).contains(&first), "{first}");
+    assert!(!stood[first..].contains(&true));
 }

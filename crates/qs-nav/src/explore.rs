@@ -432,7 +432,7 @@ impl Known {
         let mut things = self.things.values_mut();
         while let Some(thing) = things.find(|thing| thing.what != Use::Take) {
             any |= thing.is_tried;
-            thing.is_tried = false;
+            thing.is_tried = thing.from.is_empty();
         }
         any
     }
@@ -537,9 +537,15 @@ impl Known {
         looking: &mut Looking<'_>,
     ) {
         let Some(what) = Use::of(body, scene) else {
-            // What was taken is there no more, and its edict may be another thing's soon.
+            // What was taken is there no more, and its edict may be another thing's soon. What was shot
+            // has done its work, until it takes damage again.
             if self.is(body.number, Use::Take) {
                 self.things.remove(&body.number);
+            } else if self.is(body.number, Use::Shoot)
+                && let Some(thing) = self.things.get_mut(&body.number)
+            {
+                thing.from.clear();
+                thing.is_tried = true;
             }
             return;
         };
