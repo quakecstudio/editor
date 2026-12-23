@@ -151,7 +151,8 @@ cargo xtask map-corpus <dir>...           # every .map round-trips
 cargo xtask pack-corpus [--write] [<pack>...]  # every map, model and picture of the map packs reads; what stops each engine (L-96; network, GBs)
 cargo xtask differential [--fast|--full]  # the VM differential suite against the oracle: the CI subset, or every scenario
 cargo xtask evals --check|--run           # the agent's evals: each task's scenario checked (CI), or the tasks run on a model
-cargo xtask bench [--accept]              # the performance budgets (docs/perf-budgets.md) against their history
+cargo xtask bench [--accept]              # the time and memory budgets (docs/perf-budgets.md) against their history
+cargo xtask bench soak [--rounds n]       # the memory table's soaks alone, each also leaking on purpose, which must fail (TEST-13)
 cargo xtask contrast                      # the theme's colours meet their contrast ratios
 
 scripts/refresh-specs.sh --verify         # cached specs match specs/manifest.tsv (offline)
