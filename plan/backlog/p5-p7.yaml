@@ -8087,7 +8087,7 @@ groups:
     depends:
     - L-263
     deliverable:
-    - 'docs/adr/00NN-undo-history-limit.md: an ADR that measures the bytes a day of typing and a day of map edits keep, and records the option Justin picks'
+    - 'docs/adr/0035-undo-history-limit.md: an ADR that measures the bytes a day of typing and a day of map edits keep, and records the option Justin picks'
     acceptance:
     - 'The ADR is Accepted, and a limit it chooses is filed in plan/ as its own issue'
     verify:
@@ -8118,4 +8118,29 @@ groups:
     - 'docs/releasing.md runs it before a tag, ahead of the discovery run'
     verify:
     - cargo xtask smoke --journey routes --game quake=<install>, its report in the PR
+    - cargo xtask ci
+  - key: L-266
+    title: Keep only what a map edit changed in its undo step
+    labels:
+    - L5-commands
+    - area:map
+    - type:feature
+    size: M
+    reqs:
+    - TEST-13
+    - PRIN-3
+    summary: |
+      ADR-0035 (Justin, 2026-12-23: "we need to follow what Zed does in their IDE"): an undo history has no limit, and a step holds what the edit changed. A map edit's step holds a copy of the whole map (`MapStep` in crates/qs-map-edit/src/lib.rs). A copy of LibreQuake's e2m5 is 24.9 MB and one of its e1m1 11.3 MB, measured on 2026-12-23 with an allocator that counts `MapFile::clone`. So a hundred edits of e2m5 keep about 2.5 GB.
+    depends:
+    - L-264
+    deliverable:
+    - '`MapStep` holds the entities that the edit changed, added or removed with their places, the selection, and the review snapshot only when the edit changed it'
+    - 'The steps of a map are dropped when its file is closed, as a text file''s are'
+    - 'A soak of map edits in crates/qs-bench/benches/memory.rs, with its budget in docs/perf-budgets.md'
+    acceptance:
+    - 'A property test: any run of map edits, undone and then redone, gives the map back byte for byte at each step'
+    - 'Moving one brush of LibreQuake''s e2m5 a hundred times keeps under 10 MB'
+    - 'The soak fails when a step keeps a copy of the map'
+    verify:
+    - cargo xtask bench soak
     - cargo xtask ci
