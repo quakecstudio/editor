@@ -7,8 +7,11 @@
 //! decided face by face (MAP-5.2), numbers as doubles (MAP-3.3), tokens of any length.
 //! [`MapFile::check`] reports what id's qbsp or the game would make of it otherwise.
 
+mod change;
 #[cfg(test)]
 mod tests;
+
+pub use change::MapChange;
 
 use core::fmt;
 use qs_units::DVec3;

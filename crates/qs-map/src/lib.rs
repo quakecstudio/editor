@@ -36,7 +36,8 @@ pub use align::Alignment;
 pub use brush_edit::{Affine, BrushError, BrushFace, MAP_MAX_CHAMFER_FACES, Surface, TextureLock};
 pub use check::{Diagnostic, DiagnosticKind, MAP_MAX_SOUNDS};
 pub use document::{
-    Brush, BrushModel, Compiler, Entity, Face, Item, MapError, MapFile, Pair, TexDef, is_tool_key,
+    Brush, BrushModel, Compiler, Entity, Face, Item, MapChange, MapError, MapFile, Pair, TexDef,
+    is_tool_key,
 };
 pub use external::{
     EXTERNAL_CLASSNAME_KEY, EXTERNAL_MAP_CLASS, EXTERNAL_MAP_KEY, ExternalMapError,

@@ -38,6 +38,8 @@ mod maps;
 use heap::{Held, Rounds, counted, soaked};
 use id1::Id1;
 use qs_game::{BenchGame, Drawn};
+use qs_map_edit::MAP_BRUSH_MOVE;
+use qs_map_edit::testing::MapContext;
 use qs_render::GpuHeld;
 use quakec_studio::App;
 
@@ -76,7 +78,7 @@ enum Measure {
 }
 
 /// Every measurement by its row's name.
-const MEASUREMENTS: [(&str, Measure); 10] = [
+const MEASUREMENTS: [(&str, Measure); 11] = [
     ("peak_open_project", Measure::Peak(peak_open_project)),
     ("peak_loaded_e1m1", Measure::Peak(|| peak_loaded(&E1M1))),
     ("peak_loaded_mg1", Measure::Peak(|| peak_loaded(&MG1))),
@@ -93,6 +95,7 @@ const MEASUREMENTS: [(&str, Measure); 10] = [
         Measure::Soak(1000, soak_language_server),
     ),
     ("soak_agent_session", Measure::Soak(200, agent::soak)),
+    ("soak_map_edit", Measure::Soak(100, soak_map_edit)),
 ];
 
 /// The 50,000-line project opened in the app with no window, a file of it shown, and checked.
@@ -320,6 +323,32 @@ fn soak_type_undo(rounds: u32, freed: Rounds) -> Held {
         assert_eq!(length(&app), before, "the line is undone");
         checked(&mut app);
     })
+}
+
+/// The variable naming the source of LibreQuake's e2m5, its largest map, which `cargo xtask bench`
+/// fetches into the asset cache and sets.
+const LARGE_MAP_FILE: &str = "QS_BENCH_LARGE_MAP";
+
+/// One brush of LibreQuake's e2m5 moved again and again: what each undo step keeps (ADR-0035).
+fn soak_map_edit(rounds: u32, freed: Rounds) -> Held {
+    let path = std::env::var_os(LARGE_MAP_FILE).unwrap_or_else(|| {
+        panic!("{LARGE_MAP_FILE} is not set: run the benchmarks through cargo xtask bench")
+    });
+    let mut session = MapContext::opened(path.as_ref());
+    let mut kept = Vec::new();
+    let held = soaked(rounds, || {
+        freed.keep(&mut kept, || {
+            let map = session.context().map().expect("the map is open");
+            map.file().clone()
+        });
+        let by = json!({ "entity": 0, "brushes": [0], "by": [16.0, 0.0, 0.0] });
+        session
+            .execute(MAP_BRUSH_MOVE, by)
+            .expect("the brush moves");
+    });
+    let steps = u32::try_from(session.undo_depth()).expect("few steps");
+    assert_eq!(steps, rounds, "each move can be undone");
+    held
 }
 
 /// The language server on the 50,000-line project.

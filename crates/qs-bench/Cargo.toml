@@ -24,7 +24,8 @@ qs-game = { workspace = true }
 # memory: an agent's run, and the session it works in.
 qs-agent = { workspace = true }
 qs-commands = { workspace = true }
-qs-map-edit = { workspace = true }
+# memory: a session with a map open and nothing else.
+qs-map-edit = { workspace = true, features = ["testing"] }
 # play_from_here_e1m1: Play from here's compile and light of lq-e1m1 (P6-37).
 qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }

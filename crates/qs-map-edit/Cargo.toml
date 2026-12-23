@@ -38,6 +38,8 @@ tracing = { workspace = true, features = ["std"] }
 testing = []
 
 [dev-dependencies]
+# Runs of edits, undone and redone.
+proptest = { workspace = true, features = ["std"] }
 # Hexen II's demo pak, which its search path opens over (H2-30.1).
 qs-vfs = { workspace = true, features = ["testing"] }
 

@@ -16,7 +16,7 @@ use qs_map::{Alignment, Brush, BrushError, Entity, Item, MapFile, Surface, TexDe
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{EntityIndex, MapDocument, edit_map};
+use super::{EntityIndex, MapDocument, edit_map_from};
 use crate::{HasMap, MapEditError};
 
 /// What a brush tool answers: the brushes it left of the entity it worked on, so the next tool
@@ -84,18 +84,17 @@ fn brushes_of(file: &MapFile, entity: EntityIndex) -> Vec<&Brush> {
 }
 
 /// Runs a brush tool's `edit` on the open map of `context`, as [`edit_map`] does, and answers
-/// what it left of `entity`'s brushes ([`BrushesEdited`]), told from the map as it was, which
-/// the undo step keeps.
+/// what it left of `entity`'s brushes ([`BrushesEdited`]), told from the map as it was.
 pub(crate) fn edit_brushes<C: HasMap + 'static>(
     context: &mut C,
     entity: EntityIndex,
     edit: impl FnOnce(&mut MapDocument) -> Result<(), MapEditError>,
 ) -> Result<Outcome<BrushesEdited, C>, MapEditError> {
-    let ((), step) = edit_map(context, edit)?;
+    let ((), step, before) = edit_map_from(context, edit)?;
     let document = context.map_store().map_mut()?;
     let edited = BrushesEdited::of(
         entity,
-        &brushes_of(&step.other.0, entity),
+        &brushes_of(&before, entity),
         &brushes_of(&document.file, entity),
     );
     Ok(Outcome::undoable(edited, step))

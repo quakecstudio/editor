@@ -3994,6 +3994,7 @@ name = "qs-map-edit"
 version = "2026.12.1"
 dependencies = [
  "image",
+ "proptest",
  "qs-bsp",
  "qs-commands",
  "qs-diff",

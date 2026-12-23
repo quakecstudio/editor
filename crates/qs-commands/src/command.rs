@@ -256,4 +256,10 @@ pub trait UndoStep<C>: Send + 'static {
     /// Why it could not. A step that fails leaves the context as it found it, and stays next
     /// in line to be redone.
     fn redo(&mut self, context: &mut C) -> Result<(), BoxError>;
+
+    /// Whether what it changed has been closed, so that it can never be taken back or made again.
+    /// The session then drops it (ADR-0035).
+    fn is_over(&self, _context: &mut C) -> bool {
+        false
+    }
 }

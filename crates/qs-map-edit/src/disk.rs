@@ -180,7 +180,7 @@ pub fn map_put_back<C: HasMap>(context: &mut C) -> Result<MapOnDisk, MapEditErro
         store.reopen_map(&path)?;
         out_of_step(context);
     } else {
-        store.document = None;
+        store.close_map();
     }
     Ok(MapOnDisk::Reloaded)
 }
