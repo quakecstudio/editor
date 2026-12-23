@@ -75,15 +75,13 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.1** A move is made from how the player moves now: where it is, taken 24 above its feet
   whatever its game, as a Quake player's origin is; how fast it moves; whether it stands on something;
   and the numbers the level moves it by (BOT-4.16).
-- **NAV-3.2** Each frame the player faces the end of the move and runs, until it is within 3 units of the
-  end across and a step of its height.
+- **NAV-3.2** Each frame the player faces the end of the move and runs.
 - **NAV-3.3** In the air, no more than a step below the end's height, it runs back when its speed
   would carry it more than 8 units past the end by the time it falls to that height.
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
   pressed once, on the ground, when the player is as far along the move as the edge. Neither is
   pressed in two frames in a row, as id's `PlayerJump` wants the button let go first.
-- **NAV-3.5** A move is made once the player stands within 12 units of its end across and in height, or
-  within 24 of a leap's.
+- **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it.
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
   at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
   or where it ended. It ends when the player was sent more than 60 units in a frame, when the level
@@ -91,3 +89,25 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   jump is in the air. The game it was copied from does not change. A player sent in the first frame was
   put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was
   not tried.
+- **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
+  the player moves then. The player first runs straight over the floor to within 8 units of the move's
+  start.
+
+## NAV-4 The way from one floor to another
+
+**Source:** this design, after `code/botlib/be_ai_move.c` (`BotMoveToGoal`, `BotAddToAvoidReach`).
+
+### Behaviour
+
+- **NAV-4.1** A player on its way makes one move after another. Before each it tries the move in a copy
+  of the game as it is then, from where it is (NAV-3.7), and makes the move only when the trial made
+  it, ended the level, or was sent somewhere. So the trial has in it what a door or a lift does at
+  that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
+  floor of the place it goes to it runs straight there, and has arrived within 24 units.
+- **NAV-4.2** The route is the quickest over the moves proposed, tried or not. A move takes the time to
+  run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
+  and 0.9 for a leap, as each is more likely to fail.
+- **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
+  out of its routes for 6 seconds, then 12, and twice as long each time up to 96. Quake III keeps a
+  move out for 6 (`AVOIDREACH_TIME`). A player tries at most 4 moves a frame. With no route left it
+  has no way there.

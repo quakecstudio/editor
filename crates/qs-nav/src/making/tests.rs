@@ -76,19 +76,29 @@ fn a_jump_is_let_go_before_it_is_pressed_again() {
     assert!(!pressed(&mut leap, [43.0, 0.0, 0.0], true), "once");
 }
 
-// spec NAV-3.2, NAV-3.5: it faces the end and runs, and lets go within 3 of it at its height, by when
-// the move is made; it is not made in the air
+// spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on, then
+// faces the end and runs; the move is made once it stands on the floor it goes to, not in the air over
+// it nor by its edge
 #[test]
-fn a_player_lets_go_at_the_end() {
-    let mut walk = Making::new(east(Travel::Walk, 0.0));
-    let command = walk.command(&mover([100.0, -50.0, 0.0], [0.0; 3], true));
-    assert!((command.angles[1] - 90.0).abs() < 0.01 && command.forward > 0.0);
-    let there = mover([98.0, 0.0, 0.0], [0.0; 3], true);
-    assert!(walk.command(&there).forward.abs() < 0.01);
-    assert!(walk.is_made(&there));
-    assert!(!walk.is_made(&mover([98.0, 0.0, 0.0], [0.0; 3], false)));
-    assert!(!walk.is_made(&mover([80.0, 0.0, 0.0], [0.0; 3], true)));
-    assert!(!walk.is_made(&mover([98.0, 0.0, 13.0], [0.0; 3], true)));
+fn a_move_is_made_on_the_floor_it_goes_to() {
+    let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
+    let up = |made: &&Move| made.end.z() > made.start.z() + 1.0;
+    let step = level.moves(&Motion::DECLARED).iter().find(up).copied();
+    let step = step.unwrap();
+    let mut making = Making::from_floor(step);
+    let [x, y, z] = step.start.get();
+    let command = making.command(&mover([x, y - 50.0, z], [0.0; 3], true));
+    assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
+    let command = making.command(&mover([x, y, z], [0.0; 3], true));
+    assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
+    let end = step.end;
+    let on = |x: f32, z: f32, on_ground: bool| {
+        making.is_made(&level, &mover([x, y, z], [0.0; 3], on_ground))
+    };
+    assert!(on(end.x(), end.z(), true));
+    assert!(on(end.x() + 60.0, end.z(), true), "anywhere on it");
+    assert!(!on(end.x(), end.z(), false), "in the air");
+    assert!(!on(x, z, true), "still on the first");
 }
 
 // spec NAV-2.5: between two floors there is one move of each way, the shortest

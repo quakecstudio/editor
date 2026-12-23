@@ -6,9 +6,11 @@
 //! kept once it was made in a copy of the game ([`Move::tried`]).
 
 mod areas;
+mod journey;
 mod making;
 mod moves;
 
 pub use areas::{AreaId, Areas, Floor, FloorId, NavError};
+pub use journey::{Journey, Step};
 pub use making::{Making, Mover, Trial};
 pub use moves::{Move, Travel};

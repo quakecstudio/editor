@@ -13,6 +13,7 @@ use qc_progs::Progs;
 use qs_sim::{ClientId, Motion, PLAYER_FEET, QcValue, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
+use crate::areas::Areas;
 use crate::moves::{Move, Travel};
 
 /// `FL_ONGROUND`.
@@ -33,12 +34,10 @@ const STILL_FRAMES: u16 = 40;
 const STILL: f32 = 0.2;
 /// How far a player goes in a frame at most, unless something sends it.
 const SENT: f32 = 60.0;
-/// How near its end across, and how near in height, a player has made a move.
-const ARRIVED: f32 = 12.0;
-/// The same for a leap, which lands at a run.
-const LANDED: f32 = 24.0;
-/// How near its end across a player lets go, at its height.
-const THERE: f32 = 3.0;
+/// How near a move's start across a player is at it.
+const AT_START: f32 = 8.0;
+/// The slowest a player is taken to run, to time a move by.
+const SLOWEST: f32 = 100.0;
 /// How far past its end a player in the air may be carried before it runs back.
 const PAST: f32 = 8.0;
 
@@ -98,6 +97,17 @@ pub struct Making {
     holds_jump: bool,
     /// Whether a leap has left the ground.
     leapt: bool,
+    /// Whether the player still goes to the move's start.
+    stage: Stage,
+}
+
+/// How far a move being made is (NAV-3.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The player goes over the floor to the move's start.
+    ToStart,
+    /// It makes the move.
+    Making,
 }
 
 impl Making {
@@ -108,6 +118,17 @@ impl Making {
             made,
             holds_jump: false,
             leapt: false,
+            stage: Stage::Making,
+        }
+    }
+
+    /// `made`, from anywhere on the floor that it starts on: the player goes to its start first
+    /// (NAV-3.7).
+    #[must_use]
+    pub const fn from_floor(made: Move) -> Self {
+        Self {
+            stage: Stage::ToStart,
+            ..Self::new(made)
         }
     }
 
@@ -119,11 +140,23 @@ impl Making {
 
     /// The command of the next frame, for the player as `me` has it (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, me: &Mover) -> UserCmd {
+        if self.stage == Stage::ToStart {
+            let way = (self.made.start - me.at).with_z(0.0);
+            if way.length() > AT_START {
+                self.holds_jump = false;
+                return UserCmd {
+                    angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
+                    forward: RUN,
+                    ..UserCmd::default()
+                };
+            }
+            self.stage = Stage::Making;
+        }
         let end = self.made.end;
         let way = (end - me.at).with_z(0.0);
         let far = way.length();
         let level = (me.at.z() - end.z()).abs() < STEP_HEIGHT;
-        let mut forward = if far < THERE && level { 0.0 } else { RUN };
+        let mut forward = RUN;
         if !me.on_ground && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
             // How fast it closes on the end, over how long it falls to it.
             let carried = me.velocity.dot(way) / far * me.falls_for(end.z());
@@ -154,15 +187,65 @@ impl Making {
         (at - self.made.start).with_z(0.0).dot(way)
     }
 
-    /// Whether the player has made the move (NAV-3.5).
+    /// Whether the player has made the move: it stands on the floor of `areas` that the move goes to
+    /// (NAV-3.5).
     #[must_use]
-    pub fn is_made(&self, me: &Mover) -> bool {
-        let off = me.at - self.made.end;
-        let near = match self.made.travel {
-            Travel::Walk | Travel::Jump | Travel::Fall => ARRIVED,
-            Travel::Leap => LANDED,
+    pub fn is_made(&self, areas: &Areas, me: &Mover) -> bool {
+        self.stage == Stage::Making && me.on_ground && areas.stands_on(me.at) == Some(self.made.to)
+    }
+
+    /// Makes the rest of the move with client `id` in a copy of `world`, from where the player is and as
+    /// it moves now, and leaves `world` as it was (NAV-3.7).
+    #[must_use]
+    pub fn tried(self, areas: &Areas, world: &World, progs: &Progs<'_>, id: ClientId) -> Trial {
+        self.run(areas, world.clone(), progs, id)
+    }
+
+    /// Makes the move in `copy` to its end (NAV-3.6).
+    fn run(mut self, areas: &Areas, mut copy: World, progs: &Progs<'_>, id: ClientId) -> Trial {
+        let Some(mut me) = Mover::of(&copy, progs, id) else {
+            return Trial::Untried;
         };
-        me.on_ground && off.with_z(0.0).length() < near && off.z().abs() < near
+        let way = (self.made.start - me.at).with_z(0.0).length() + self.made.across();
+        let running = way / me.motion.run_speed(RUN).max(SLOWEST);
+        let most = f32::from(FRAMES) + (me.motion.jump_time() + running) * FRAMES_A_SECOND;
+        let frametime = f64::from(1.0 / FRAMES_A_SECOND);
+        let (mut frames, mut still) = (0.0_f32, 0_u16);
+        while frames < most {
+            copy.set_command(id, self.command(&me));
+            if copy.frame(progs, frametime).is_err() {
+                return Trial::Untried;
+            }
+            frames += 1.0;
+            let Some(now) = Mover::of(&copy, progs, id) else {
+                return Trial::Untried;
+            };
+            let moved = now.at - me.at;
+            me = now;
+            if has_ended(&mut copy, progs, id) {
+                return Trial::LevelEnd;
+            }
+            if moved.with_z(0.0).length() > SENT {
+                // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
+                return if frames < FIRST_FRAME {
+                    Trial::Untried
+                } else {
+                    Trial::Sent(me.at)
+                };
+            }
+            if self.is_made(areas, &me) {
+                return Trial::Made(frames / FRAMES_A_SECOND);
+            }
+            still = if moved.length() < STILL {
+                still.saturating_add(1)
+            } else {
+                0
+            };
+            if still > STILL_FRAMES {
+                break;
+            }
+        }
+        Trial::Missed(me.at)
     }
 }
 
@@ -184,7 +267,7 @@ pub enum Trial {
 impl Move {
     /// Tries it with client `id` in a copy of `world`, which it leaves as it was (NAV-3.6).
     #[must_use]
-    pub fn tried(&self, world: &World, progs: &Progs<'_>, id: ClientId) -> Trial {
+    pub fn tried(&self, areas: &Areas, world: &World, progs: &Progs<'_>, id: ClientId) -> Trial {
         let mut copy = world.clone();
         let Some(before) = Mover::of(&copy, progs, id) else {
             return Trial::Untried;
@@ -192,50 +275,7 @@ impl Move {
         if !self.place(&mut copy, progs, id, &before) {
             return Trial::Untried;
         }
-        let mut making = Making::new(*self);
-        let aloft = before.motion.jump_time() * FRAMES_A_SECOND;
-        let most = f32::from(FRAMES) + aloft;
-        let frametime = f64::from(1.0 / FRAMES_A_SECOND);
-        let (mut frames, mut still) = (0.0_f32, 0_u16);
-        let mut last = self.start;
-        while frames < most {
-            let Some(me) = Mover::of(&copy, progs, id) else {
-                return Trial::Untried;
-            };
-            copy.set_command(id, making.command(&me));
-            if copy.frame(progs, frametime).is_err() {
-                return Trial::Untried;
-            }
-            frames += 1.0;
-            let Some(now) = Mover::of(&copy, progs, id) else {
-                return Trial::Untried;
-            };
-            let moved = now.at - me.at;
-            last = now.at;
-            if has_ended(&mut copy, progs, id) {
-                return Trial::LevelEnd;
-            }
-            if moved.with_z(0.0).length() > SENT {
-                // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
-                return if frames < FIRST_FRAME {
-                    Trial::Untried
-                } else {
-                    Trial::Sent(now.at)
-                };
-            }
-            if making.is_made(&now) {
-                return Trial::Made(frames / FRAMES_A_SECOND);
-            }
-            still = if moved.length() < STILL {
-                still.saturating_add(1)
-            } else {
-                0
-            };
-            if still > STILL_FRAMES {
-                break;
-            }
-        }
-        Trial::Missed(last)
+        Making::new(*self).run(areas, copy, progs, id)
     }
 
     /// Puts the player at its start, at rest or, for a leap, at the run it needs; false when the

@@ -14,10 +14,10 @@ use std::rc::Rc;
 
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspLoader};
-use qs_map::{Brush, Item, MapFile, Surface, TexDef};
-use qs_nav::{Areas, Making, Move, Mover, Travel, Trial};
-use qs_sim::{ClientId, LoadOptions, World};
-use qs_units::{DBounds, DVec3};
+use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
+use qs_nav::{Areas, Journey, Making, Move, Mover, Step, Travel, Trial};
+use qs_sim::{ClientId, LoadOptions, QcValue, UserCmd, World};
+use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::shape_stairs::{FRAME, progs_of};
 
@@ -38,6 +38,7 @@ void() SetNewParms = {};
 void() SetChangeParms = {};
 void() worldspawn = { precache_model(\"progs/player.mdl\"); };
 void() info_player_start = {};
+void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };
 void() PutClientInServer = {
     local entity spot;
     spot = find(world, classname, \"info_player_start\");
@@ -67,6 +68,12 @@ void() PlayerPreThink = {
 
 /// The room, compiled: 1024 long, 256 wide, with a pit 256 deep wherever `east` leaves no floor.
 fn room(east: &[([f64; 2], f64)]) -> Vec<u8> {
+    compiled(&room_map(east, None))
+}
+
+/// The map of [`room`], with a `func_wall` across the room from x 200 to 216 in it, from the south wall
+/// to `wall`: the areas, cut from the world alone, have nothing there.
+fn room_map(east: &[([f64; 2], f64)], wall: Option<f64>) -> MapFile {
     let mut file = MapFile::parse(
         b"{\n\"classname\" \"worldspawn\"\n}\n\
           {\n\"classname\" \"info_player_start\"\n\"origin\" \"-400 0 32\"\n}\n",
@@ -99,12 +106,23 @@ fn room(east: &[([f64; 2], f64)]) -> Vec<u8> {
     file.entities[0]
         .items
         .extend(brushes.into_iter().map(Item::Brush));
+    if let Some(north) = wall {
+        let mut entity = Entity::new();
+        entity.set(b"classname", b"func_wall").unwrap();
+        let across = cuboid([200.0, -128.0, -256.0], [216.0, north, 256.0]);
+        entity.items.push(Item::Brush(across));
+        file.push_entity(entity);
+    }
+    file
+}
+
+fn compiled(file: &MapFile) -> Vec<u8> {
     let compiled = qs_map_bsp::Compiler::default().compile(&file.to_bytes(), None);
     compiled.unwrap().bsp
 }
 
-/// The room's game with its player standing in it, and the moves proposed in the room.
-fn played(progs: &Progs<'_>, bsp: &[u8]) -> (World, Vec<Move>) {
+/// The room's game with its player standing in it, its areas and the moves proposed in it.
+fn played(progs: &Progs<'_>, bsp: &[u8]) -> (World, Areas, Vec<Move>) {
     let bsp = Bsp::read(bsp, BspLoader::default()).unwrap();
     let files = Rc::new(|_: &str| None);
     let mut world = World::load(progs, "room", &bsp, files, LoadOptions::default()).unwrap();
@@ -114,8 +132,9 @@ fn played(progs: &Progs<'_>, bsp: &[u8]) -> (World, Vec<Move>) {
         world.frame(progs, FRAME).unwrap();
         drop(world.take_messages(ClientId::FIRST));
     }
-    let moves = Areas::of(&bsp).unwrap().moves(&world.motion());
-    (world, moves)
+    let areas = Areas::of(&bsp).unwrap();
+    let moves = areas.moves(&world.motion());
+    (world, areas, moves)
 }
 
 /// The moves of `travel` that go east from the west floor, whose edge a player's middle, 16 from the
@@ -138,18 +157,18 @@ fn a_step_a_ledge_and_a_drop_are_each_got_over_in_their_way() {
         (40.0, Travel::Jump),
         (-100.0, Travel::Fall),
     ] {
-        let (world, moves) = played(&progs, &room(&[([0.0, 512.0], top)]));
+        let (world, areas, moves) = played(&progs, &room(&[([0.0, 512.0], top)]));
         let found = over(&moves, travel);
         assert!(!found.is_empty(), "{top}: {moves:?}");
         for made in found {
-            let trial = made.tried(&world, &progs, ClientId::FIRST);
+            let trial = made.tried(&areas, &world, &progs, ClientId::FIRST);
             assert!(
                 matches!(trial, Trial::Made(time) if time < 3.0),
                 "{top}: {trial:?} {made:?}"
             );
         }
     }
-    let (_, moves) = played(&progs, &room(&[([0.0, 512.0], 60.0)]));
+    let (_, _, moves) = played(&progs, &room(&[([0.0, 512.0], 60.0)]));
     let up = moves
         .iter()
         .filter(|made| made.end.z() > 60.0 && made.start.z() < 60.0);
@@ -162,14 +181,19 @@ fn a_step_a_ledge_and_a_drop_are_each_got_over_in_their_way() {
 fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (world, moves) = played(&progs, &room(&[([160.0, 512.0], 0.0)]));
+    let (world, areas, moves) = played(&progs, &room(&[([160.0, 512.0], 0.0)]));
     let leaps = over(&moves, Travel::Leap);
     let made = leaps
         .iter()
         .filter(|leap| leap.end.z() > 0.0)
-        .filter(|leap| matches!(leap.tried(&world, &progs, ClientId::FIRST), Trial::Made(_)));
+        .filter(|leap| {
+            matches!(
+                leap.tried(&areas, &world, &progs, ClientId::FIRST),
+                Trial::Made(_)
+            )
+        });
     assert!(made.count() > 0, "{leaps:?}");
-    let (_, moves) = played(&progs, &room(&[([300.0, 512.0], 0.0)]));
+    let (_, _, moves) = played(&progs, &room(&[([300.0, 512.0], 0.0)]));
     let mut far = over(&moves, Travel::Leap);
     far.retain(|leap| leap.end.z() > 0.0);
     assert_eq!(far, [], "one into the pit is no way over it");
@@ -181,7 +205,7 @@ fn a_pit_is_leapt_when_a_running_jump_clears_it() {
 fn a_trial_changes_nothing_and_says_where_the_player_ended() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (world, moves) = played(&progs, &room(&[([160.0, 512.0], 0.0)]));
+    let (world, areas, moves) = played(&progs, &room(&[([160.0, 512.0], 0.0)]));
     let before = Mover::of(&world, &progs, ClientId::FIRST).unwrap();
     let leaps = over(&moves, Travel::Leap);
     let leap = *leaps.iter().find(|leap| leap.end.z() > 0.0).unwrap();
@@ -189,7 +213,7 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
         travel: Travel::Walk,
         ..leap
     };
-    let trial = walk.tried(&world, &progs, ClientId::FIRST);
+    let trial = walk.tried(&areas, &world, &progs, ClientId::FIRST);
     let Trial::Missed(ended) = trial else {
         panic!("{trial:?}");
     };
@@ -203,13 +227,13 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
 fn a_move_that_starts_in_solid_is_not_tried() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (world, moves) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
+    let (world, areas, moves) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
     let step = over(&moves, Travel::Walk)[0];
     let buried = Move {
         start: step.end.with_z(step.end.z() - 24.0),
         ..step
     };
-    let trial = buried.tried(&world, &progs, ClientId::FIRST);
+    let trial = buried.tried(&areas, &world, &progs, ClientId::FIRST);
     assert_eq!(trial, Trial::Untried);
 }
 
@@ -219,7 +243,7 @@ fn a_move_that_starts_in_solid_is_not_tried() {
 fn a_move_is_made_in_the_game_as_it_was_tried() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let (mut world, moves) = played(&progs, &room(&[([0.0, 512.0], 40.0)]));
+    let (mut world, areas, moves) = played(&progs, &room(&[([0.0, 512.0], 40.0)]));
     let jump = over(&moves, Travel::Jump)[0];
     let mut making = Making::new(jump);
     assert_eq!(making.made(), &jump);
@@ -228,7 +252,89 @@ fn a_move_is_made_in_the_game_as_it_was_tried() {
         world.set_command(ClientId::FIRST, making.command(&me));
         world.frame(&progs, FRAME).unwrap();
         drop(world.take_messages(ClientId::FIRST));
-        making.is_made(&Mover::of(&world, &progs, ClientId::FIRST).unwrap())
+        making.is_made(&areas, &Mover::of(&world, &progs, ClientId::FIRST).unwrap())
     });
     assert!(made, "{:?}", Mover::of(&world, &progs, ClientId::FIRST));
+}
+
+/// Plays `frames` of the game of `bsp`, its player on its way to `to`, and says how that ended with
+/// where the player is; `None` when it was still on its way.
+fn travelled(progs: &Progs<'_>, bsp: &[u8], to: Vec3, frames: u16) -> (Option<Step>, Vec3) {
+    let (mut world, areas, moves) = played(progs, bsp);
+    let mut journey = Journey::new(moves);
+    let at = |world: &World| Mover::of(world, progs, ClientId::FIRST).unwrap().at;
+    for _ in 0..frames {
+        match journey.step(&areas, &world, progs, ClientId::FIRST, to) {
+            Step::Go(command) => world.set_command(ClientId::FIRST, command),
+            end => return (Some(end), at(&world)),
+        }
+        world.frame(progs, FRAME).unwrap();
+        drop(world.take_messages(ClientId::FIRST));
+    }
+    (None, at(&world))
+}
+
+// spec NAV-3.7, NAV-4.1, NAV-4.2: a player goes up a step, over a pit by a running jump and up a ledge
+// to the far end of the room, each move tried from where it is and then made
+#[test]
+fn a_player_travels_over_a_step_a_pit_and_a_ledge() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let east = room(&[
+        ([0.0, 128.0], 16.0),
+        ([260.0, 384.0], 16.0),
+        ([384.0, 512.0], 56.0),
+    ]);
+    let to = Vec3::new(450.0, 60.0, 56.0 + 24.0);
+    let (end, at) = travelled(&progs, &east, to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+    assert!((at - to).length() < 30.0, "{at:?}");
+}
+
+// spec NAV-4.3: with a pit no jump clears before the place it goes to, the player finds no way, having
+// tried what there is, and stays out of the pit
+#[test]
+fn a_player_with_no_way_says_so() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let east = room(&[([330.0, 512.0], 0.0)]);
+    let (end, at) = travelled(&progs, &east, Vec3::new(450.0, 0.0, 24.0), 1440);
+    assert_eq!(end, Some(Step::NoWay));
+    assert!(at.z() > 20.0 && at.x() < 0.0, "{at:?}");
+}
+
+/// A room with a step at x 216, whose way there `wall` stands in.
+fn walled(wall: f64) -> Vec<u8> {
+    let east = [([0.0, 216.0], 0.0), ([216.0, 512.0], 16.0)];
+    compiled(&room_map(&east, Some(wall)))
+}
+
+// spec NAV-4.1, NAV-4.3: a wall that the areas do not show stops the trial of the step past it, so the
+// player does not go to make it; it keeps the step out of its routes and soon says that it has no way
+#[test]
+fn a_wall_the_areas_do_not_show_is_found_by_trying() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (end, at) = travelled(&progs, &walled(128.0), Vec3::new(400.0, 0.0, 40.0), 144);
+    assert_eq!(end, Some(Step::NoWay), "{at:?}");
+    assert!(at.x() < 150.0, "it did not run at the wall: {at:?}");
+}
+
+// spec NAV-4.1: in the air a player waits to land, and then goes on its way
+#[test]
+fn a_player_in_the_air_waits_to_land() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (mut world, areas, moves) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
+    let up = QcValue::Vector([-400.0, 0.0, 120.0]);
+    let id = ClientId::FIRST;
+    world
+        .set_field_value(&progs, id.edict(), "origin", &up)
+        .unwrap();
+    world.set_command(id, UserCmd::default());
+    world.frame(&progs, FRAME).unwrap();
+    let mut journey = Journey::new(moves);
+    let to = Vec3::new(400.0, 0.0, 40.0);
+    let step = journey.step(&areas, &world, &progs, id, to);
+    assert_eq!(step, Step::Go(UserCmd::default()));
 }
