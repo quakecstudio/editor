@@ -130,6 +130,110 @@ benchmark that measures each one, and lists the machines the numbers hold on. TE
   textured at once; 10.4 ms on ref-mac on 2026-11-15. The GPU upload and the frame are the
   renderer's, as for the map view.
 
+## The memory budgets
+
+A program that keeps more memory than it needs, or keeps a little more each time a person saves, is
+slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the table between the
+`memory-budgets` markers as it reads the one above, with two differences:
+
+- The budget is a size: a number and `B`, `KiB` or `MiB`.
+- The statistic is one of these:
+  - `peak`: the most heap one operation holds at once.
+  - `growth`: the heap a soak gains from its tenth round to its last. A soak repeats one operation.
+    The rounds before the tenth fill caches that stay full.
+  - `growth per round`: the same, divided by the rounds between. It is for an operation that is meant
+    to keep something each time.
+
+<!-- memory-budgets -->
+| Benchmark | Requirement | Budget | Statistic | Filled in by | Status |
+| --- | --- | --- | --- | --- | --- |
+| `peak_open_project` | TEST-13 | 240 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_loaded_e1m1` | TEST-13 | 80 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_loaded_mg1` | TEST-13 | 500 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_full_compile_e1m1` | TEST-13 | 1000 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `soak_reload` | TEST-13 | 32 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
+| `soak_map_change` | TEST-13 | 16 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
+| `soak_open_project` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_type_undo` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_language_server` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_agent_session` | TEST-13 | 5 KiB | growth per round | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+<!-- /memory-budgets -->
+
+- **`peak_open_project`:** the 50,000-line project of `open_project_and_type` opened in the app with
+  no window, a file of it shown, and the project checked.
+- **`peak_loaded_e1m1` and `peak_loaded_mg1`:** the preview host's game with the map loaded and a
+  second of server frames run, nothing drawn. The first plays the game `QS_BENCH_GAME` names and the
+  second the one `QS_BENCH_RERELEASE` names. Without its game a row is judged as pending.
+- **`peak_full_compile_e1m1`:** the compile that `full_compile_e1m1` times.
+- **`soak_reload`:** id 1.01's QuakeC on LibreQuake's start map, 1,000 rounds. Each round makes
+  `id1_recompile`'s edit or takes it back, compiles, reloads the progs in the running game, and runs
+  and draws a frame.
+- **`soak_map_change`:** deathmatch with four bots, 100 rounds. Each round changes to the other of
+  LibreQuake's `start` and `lq_e0m1`, runs a second of server frames and draws one.
+- **`soak_open_project`:** the app with no window opens the 50,000-line project and a small one in
+  turn, 200 rounds.
+- **`soak_type_undo`:** a line typed in the 50,000-line project, the check after typing taken, then
+  the line undone and checked, 1,000 rounds.
+- **`soak_language_server`:** the language server on the 50,000-line project, 1,000 rounds. Each
+  round sends an edit, then asks for completion, hover and references at the edit.
+- **`soak_agent_session`:** one agent's run, its replies written in the benchmark, 200 turns. Each
+  turn edits a file and compiles, and then the edit is accepted and a checkpoint is taken.
+
+### How the heap is counted
+
+The measurements are in `crates/qs-bench/benches/memory.rs`. Its global allocator is `peak_alloc`,
+which adds up the bytes the program takes and frees, and keeps the most it held. It is a dependency
+of `qs-bench` alone, so no program that ships counts anything. Each row runs in a process of its own,
+so no row finds a cache that another has filled.
+
+Two things are not in the count:
+
+- **The GPU's memory.** The two soaks that draw also hold the renderer to its count of texture views,
+  buffers and bind groups, those dropped and not yet freed included, as wgpu counts them. The count after each round must be the one the same
+  map had in the first ten rounds.
+- **What a library takes from the system by itself**, such as a graphics driver.
+
+A `peak` is judged as a time is: against its budget on a reference machine, and against the last
+passing run on every machine. A soak is held to its budget on every machine, because what an operation
+keeps does not depend on how fast the machine is.
+
+`cargo xtask bench soak` runs the soaks alone, 20 rounds each, and `cargo xtask ci` runs it. It then
+runs each one again with `--leaking`, which keeps something of every round: each old progs, each old
+bot graph, or a few KiB. That run must fail its row, so a soak that could not see a leak fails the
+check.
+
+### Where the peaks' budgets come from
+
+Each peak was measured ten times on ref-mac (Apple M5, 24 GB) on 2026-12-22. The ten counts of each
+row are the same to the byte, so the spread is 0%. That holds for the compile too, which runs on every
+core. Each budget is the measurement and about 15% more, and is Justin's to change:
+
+| Row | Peak, ten runs | Left when it ends |
+| --- | --- | --- |
+| `peak_open_project` | 205.7 MiB | 115 KiB |
+| `peak_loaded_e1m1` | 66.3 MiB | 6 KiB |
+| `peak_loaded_mg1` | 432.6 MiB | 6 KiB |
+| `peak_full_compile_e1m1` | 874.7 MiB | 45 KiB |
+
+What is left is what a process makes once and keeps, such as a table built when it is first read.
+
+### What the soaks found
+
+| Soak | Found |
+| --- | --- |
+| `soak_reload` | No leak. On ref-mac the heap after 1,000 rounds is the heap after 20, to the byte, and one buffer of 592 B grows after the tenth round. On Linux it is the same to the byte after 100, 500, 1,000, 2,000 and 4,000 rounds (2026-12-23, `ubuntu-latest`). There it first grows by 11 KiB, and once by 15.5 KiB from a tenth round that held less. dhat finds that growth in the lists of barriers that wgpu-hal's Vulkan encoders keep to use again, and with nothing drawn it is 592 B. So the budget is 32 KiB, which over 1,000 rounds is a leak of 33 B a round. |
+| `soak_map_change` | No leak. The heap after 100 rounds is no more than after ten. What a level holds differs by a few KiB with how its bots have played, so the budget is 16 KiB. |
+| `soak_open_project`, `soak_type_undo`, `soak_language_server` | No leak, and no growth at all. |
+| `soak_agent_session` | No leak. The run keeps its conversation, about 4.2 KiB a turn here, and drops the oldest of it at 80% of the model's context (P4-31). Without the run, the session holds the same bytes after 20, 60 and 200 turns. |
+
+The editor's undo and the commands' undo have no limit. They keep what a person may still take back.
+Whether to limit them is [#1491](https://github.com/quakecstudio/editor/issues/1491).
+
+The first measurement of `peak_loaded_mg1` found something that was no leak: 1,531 MB, of which 1,082
+MB were the PVS rows of the hub's 65,000 leaves, all unpacked when the map loads. The server now
+unpacks a leaf's row when it reads it, as id's `Mod_LeafPVS` does. The peak is 454 MB. The rows are
+held to the BSP's own by `each_leafs_row_is_the_maps` in `crates/qs-sim/src/messages/pvs.rs`.
+
 ### QuakeSpasm's numbers
 
 ENG-17 holds the frame time to QuakeSpasm's on the same route and machine. QuakeSpasm is built by
@@ -163,8 +267,8 @@ reference machines, are measured in P4-24.
 
 ## How the harness works
 
-The benchmarks are in `crates/qs-bench/benches/budgets.rs`, one criterion benchmark per row, all
-in the criterion group `budgets`. A test in `xtask` fails when a row has no benchmark of the same
+The benchmarks are in `crates/qs-bench/benches/budgets.rs`, one criterion benchmark per row of the
+first table, all in the criterion group `budgets`. A test in `xtask` fails when a row has no benchmark of the same
 name.
 
 `cargo xtask bench` (or `make bench`):

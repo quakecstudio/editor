@@ -31,7 +31,7 @@ pub(crate) enum Step {
 }
 
 /// The steps, cheapest first.
-pub(crate) const STEPS: [Step; 19] = [
+pub(crate) const STEPS: [Step; 20] = [
     Step::Cargo(&["fmt", "--all", "--check"]),
     Step::Program("plan", "python3", &["plan/check.py"]),
     Step::Program(
@@ -125,6 +125,9 @@ pub(crate) const STEPS: [Step; 19] = [
         "cargo",
         &["xtask", "differential", "--fast"],
     ),
+    // TEST-13: twenty rounds of each soak grow by no more than their row, and fail it when they
+    // leak on purpose. They play LibreQuake, so CI runs them in `Test Assets (linux)` too.
+    Step::Program("soak", "cargo", &["xtask", "bench", "soak"]),
 ];
 
 impl Step {
@@ -424,6 +427,7 @@ mod tests {
                 "keymap",
                 "fuzz-build",
                 "differential",
+                "soak",
             ]
         );
     }
@@ -495,8 +499,8 @@ mod tests {
             quoted,
             [
                 "refs/heads/main",
-                "clippy,nextest,differential",
-                "fmt,clippy,nextest,deny,differential"
+                "clippy,nextest,differential,soak",
+                "fmt,clippy,nextest,deny,differential,soak"
             ]
         );
         let lists = quoted.get(1..).unwrap_or_default();
