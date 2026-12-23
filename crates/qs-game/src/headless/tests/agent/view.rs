@@ -68,6 +68,8 @@ void() monster_thing = {
     setmodel(self, \"progs/player.mdl\");
     setorigin(self, self.origin);
 };
+void() downed = { monster_thing(); self.solid = 0; };
+void() hidden_mark = { mark(); self.modelindex = 0; self.model = \"\"; };
 void(entity e, float chan, string samp, float vol, float atten) sound = #8;
 entity(entity e) nextent = #47;
 void() wakes = { sound(self, 2, \"ogre/ogwake.wav\", 1, 1); };
@@ -580,6 +582,35 @@ fn a_foe_the_client_was_not_sent_is_not_in_sight() {
     }
 }
 
+// spec AGPLAY-5.8: a foe in sight blocks while its `solid` clips a move, and does not once it is
+// `SOLID_NOT`, as a zombie that was knocked down, in each game
+#[test]
+fn a_foe_that_is_down_does_not_block() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        if game == GameKind::QuakeWorld {
+            host.call("console", &json!({ "command": "deathmatch 0" }));
+            host.call("console", &json!({ "command": "map rooms" }));
+            advanced_state(&mut host, 72);
+        }
+        let up = spawned(&mut host, "monster_thing", [-128.0, 64.0, 24.0]);
+        let down = spawned(&mut host, "downed", [-128.0, -64.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let blocks = |edict: u64| {
+            digest["view"]["foes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|foe| foe["edict"] == json!(edict))
+                .map(|foe| foe["blocks"].clone())
+        };
+        assert_eq!(blocks(up), Some(json!(true)), "{game:?}: {digest}");
+        assert_eq!(blocks(down), Some(json!(false)), "{game:?}: {digest}");
+    }
+}
+
 // spec AGPLAY-5.6: a foe in sight has a clear shot from the player's gun, 16 above its origin,
 // until a ledge rises between the gun's line and the eye's, which the player still sees over,
 // in each game
@@ -635,6 +666,29 @@ fn what_takes_damage_is_listed_with_the_guns_lay() {
         assert!(
             other.get("shot").is_none() && other.get("aim").is_none(),
             "{other}"
+        );
+    }
+}
+
+// spec AGPLAY-2.19: what a shot sets off is listed though the client is not sent it, with the gun's
+// lay, as id's trigger with `health`; a monster the client is not sent is not, in each game
+#[test]
+fn what_a_shot_sets_off_is_listed_though_not_sent() {
+    for spec in GAMES {
+        let game = spec.game;
+        let mut host = in_rooms(spec);
+        let mark = spawned(&mut host, "hidden_mark", [-200.0, -40.0, 60.0]);
+        let ghost = spawned(&mut host, "ghost", [-200.0, 40.0, 24.0]);
+        advanced_state(&mut host, SENDS);
+        let digest = state(&mut host, None);
+        let entities = digest["entities"].as_array().unwrap();
+        let listed = entities.iter().find(|entity| entity["edict"] == mark);
+        let listed = listed.unwrap_or_else(|| panic!("{game:?}: {mark} not listed: {digest}"));
+        assert_eq!(listed["shot"], "clear", "{game:?}: {listed}");
+        assert_eq!(listed["classname"], "hidden_mark", "{game:?}: {listed}");
+        assert!(
+            !entities.iter().any(|entity| entity["edict"] == ghost),
+            "{game:?}: {digest}"
         );
     }
 }

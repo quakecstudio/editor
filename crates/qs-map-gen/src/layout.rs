@@ -30,6 +30,9 @@ const WIDE_HALVES: &[f64] = &[224.0, 256.0];
 /// The halves of a great room, as wide as its cell holds with a wall of 32 to spare; two side
 /// by side are 64 apart, so the passage between them is an arch in a thick wall.
 const GREAT_HALVES: &[f64] = &[288.0, 320.0, 352.0];
+/// The most a half of the last room is in a level left by a passage past its wall: a room as wide
+/// as its cell holds leaves rock for a stub 16 deep, and this one for 48.
+const EXIT_BY_PASSAGE_HALF: f64 = 320.0;
 /// A great room's height above an ordinary one's.
 const GREAT_RISE: f64 = 64.0;
 /// The chances in [`CHANCES`] that a room, and a courtyard, is a great one.
@@ -849,6 +852,17 @@ pub(crate) struct Has {
     pub(crate) liquid: Liquid,
     /// Whether the game has a sky.
     pub(crate) sky: Sky,
+    /// How a level of the game is left.
+    pub(crate) exit: ExitBy,
+}
+
+/// How a level is left, which its last room is sized for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExitBy {
+    /// From inside the room: Quake's slipgate.
+    Room,
+    /// By a passage past one of its walls (L-258): Hexen II's.
+    Passage,
 }
 
 /// Whether the game has a liquid texture, and whether a player who falls in it lives.
@@ -885,7 +899,13 @@ impl Has {
             } else {
                 Sky::Missing
             },
+            exit: ExitBy::Room,
         }
+    }
+
+    /// It, for a level that is left by `exit`.
+    pub(crate) const fn left_by(self, exit: ExitBy) -> Self {
+        Self { exit, ..self }
     }
 }
 
@@ -1337,6 +1357,9 @@ impl Plan {
                 room.height = climbs.rise + TOWER_HEAD;
             }
             room.tower = tower;
+            if place.saturating_add(1) == path && has.exit == ExitBy::Passage {
+                room.half = room.half.map(|half| half.min(EXIT_BY_PASSAGE_HALF));
+            }
             plan.rooms.push(room);
         }
         for (place, pair) in walk.steps.windows(2).enumerate() {

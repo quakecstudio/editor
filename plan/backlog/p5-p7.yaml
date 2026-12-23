@@ -7694,6 +7694,243 @@ groups:
     - 'The tests pass after the fix'
     verify:
     - 'The regression tests run in cargo xtask ci'
+  - key: L-254
+    title: Smoke-test every journey and command before a release tag
+    labels:
+    - repo
+    - area:release
+    - type:test
+    size: L
+    reqs:
+    - QA-18
+    summary: |
+      Before a release tag the checks are `make ci`, the regenerated compatibility list and a play-test round run by hand over MCP. That round's discovery-play script was never checked in, so each round rebuilds it. Nothing proves before a tag that what a modder does still works end to end. Justin asked for a test that does, on 2026-12-21. His answers:
+
+      - "API" means the app's socket (`quakec-ide mcp --connect`) and ACP.
+      - The test runs locally, before each tag. It adds no CI job.
+      - The IDE is covered headless on every run, and on screen when asked.
+      - Every command is covered.
+      - The test is not a mechanical list of calls. It proves that the map generator works and that levels can be played.
+
+      `cargo xtask smoke` runs five journeys. Each checks the outcome, not only that a call answered:
+
+      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a discovery player plays to `level_end`. The gating run has `god` and `notarget`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
+      2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot. With a Quake install, every level of id's Quake too, from the start map through the four episodes and their secret levels to the end map: each played with `god` to its exit, and then the next level loads (Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels").
+      3. A mod: a QuakeC edit, a check, a quick fix, a build, and the change read back in the running game with `engine.inspect`; then undo, a checkpoint round trip and a git commit.
+      4. A map: rooms and a passage built by hand, edited, undone, saved, reopened, compiled and played with `map.play_from_here`, then walked through.
+      5. An agent over ACP: a scripted stub agent driven by `qs_acp::Agent` reads and writes through the client and runs journey 1's first steps through the MCP server `session/new` hands it. With `--live-agent`, a real agent runs the same; that costs tokens, so it is opt-in.
+
+      The journeys run on these surfaces:
+
+      - MCP (`quakec-ide mcp`): every journey.
+      - The command line: `new --from`, `build`, `check`, `test`, `doctor` and `run`.
+      - The app's socket, with `--on-screen`: journeys 1, 3 and 4, also through `quakec-ide mcp --connect`.
+      - The IDE headless, on the `egui_kittest` harness of `apps/desktop/src/snapshots.rs`: journeys 3 and 4, and every menu item and palette entry once.
+      - ACP: journey 5.
+
+      After the journeys, a sweep calls every command of the registry once on each surface that offers it. Its parameters are built from the command's JSON Schema. A refusal or a parameter error passes. A panic, a crash, a transport error or no answer in 30 s fails. So a new command is covered without a table to keep. The report lists the commands only the sweep touched.
+
+      The discovery player follows `docs/agents/play-testing.md`. It plays from `game.state` only, never from the map. Each step it does the first of these that applies:
+
+      1. It shoots the nearest foe whose shot is clear, with the best weapon it holds.
+      2. It walks to the nearest item, key, button, door, lift or train not yet taken or touched.
+      3. It walks to the nearest place seen and not visited.
+
+      It keeps checkpoints and restores one after a death. The next play-test rounds use it too.
+
+      Premises, each checked on main at ffb669a0c on 2026-12-21:
+
+      - No discovery player is checked in. The only code that reads `view.foes` is the game's agent (`crates/qs-game/src/game/agent/goto.rs`), its tests and the workbench's preview (`rg 'view\.foes'`).
+      - The registry has 291 commands (`rg -c '^## ' docs/commands.md`). xtask already builds it in-process (`xtask/src/commands.rs`).
+      - `god` and `notarget` are console commands of the host (`crates/qs-sim/src/console.rs`, line 129).
+      - `map.generate` takes `size`, `seed` and `path` (docs/commands.md).
+      - `qs_acp::Agent` starts any program as the agent (`crates/qs-acp/src/process.rs`, `AgentCommand`).
+      - The desktop app's tests already render it offscreen with `egui_kittest` (`apps/desktop/Cargo.toml`).
+
+      L-251, L-252 and L-253 may stop the discovery player on e1m1 and mg1. The first full run reports what it finds, and each new defect is filed as its own issue.
+    deliverable:
+    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the discovery player (`player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
+    - '`apps/desktop/src/smoke.rs`: the headless IDE journeys and the menu and palette sweep, run by `cargo nextest run -p quakec-studio smoke`'
+    - '`target/smoke/<run>/report.md` and `report.json` for each run, compared with the last run''s, kept in the cache directory'
+    - '`docs/releasing.md` runs the smoke test before a tag; `CLAUDE.md` lists the command; `docs/agents/play-testing.md` names the player as a round''s script'
+    acceptance:
+    - 'A full run on macOS with the GOG Quake and Hexen II installs and `--on-screen` passes, and its report, in the PR, shows each journey on each surface'
+    - 'Every generated level of the seed list reaches `level_end` in the gating run'
+    - 'Every level of id''s Quake reaches `level_end` in the gating run, and the next level loads after each but the end map'
+    - 'The sweep calls every command of the registry on each surface that offers it'
+    - 'Each of these, made by hand and reverted, fails the run and is named in the report: `map.generate` with no exit, a leak in `qs-map-bsp`, a command that panics, and the stub agent without the MCP server'
+    - 'A second run with no change reports no regression'
+    verify:
+    - 'cargo xtask smoke --game quake=<install> --game hexen2=<install> --on-screen, its report in the PR'
+    - cargo xtask ci
+  - key: L-255
+    title: A walk finds no route through a doorway a player walks through
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test's spike (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 6}`, played with `god` by discovery over MCP. The player fought in the doorway of the exit's room (room 4, a chamber at [-1536, -768, 152]) and stood at [-1249, -464, 152]. The corpses of seven monsters lay around it: hell knights 26 and 28, enforcers 25, 27 and 29, a fiend (30), and edicts 56 and 58 with no classname. Their health was from -2 to -31. From there:
+
+      - a `game.goto` to [-1296, -480, 152], beside the player, arrived in 11 frames;
+      - every `game.goto` into the room answered `no_route` after 0 frames. Among the points were [-1344, -576, 152], 150 units away on the same floor, and the four places nearest the slipgate;
+      - a `game.act` turned toward the slipgate holding `forward` walked into the room, onto the slipgate and into the intermission within 216 frames.
+
+      BOT-2.15 makes a thing standing in the level costly to route through, not impassable: "A route goes through the thing only when every other way is longer than that". So a `no_route` here is wrong whatever stands in the doorway. Seed 11 of the same size showed the same symptom after its gold door opened. That case was not separated from this one.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at ffb669a0c, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk through a doorway a player can walk through, with what stood in it on seed 6, arrives'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-256
+    title: A walk from the foot of a raised lift finds no route
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test's spike (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 13}`, played with `god` by discovery over MCP. The player dropped into the junction room (room 1, at [768, 0, -104]) and stood on its floor at [594, 0, -104], beside a `plat` (edict 48) whose middle was at [432, 0, -8], raised. From there:
+
+      - a `game.goto` to the lift, edict 48, ended `stuck` after 288 frames, and the next answered `no_route` after 0 frames;
+      - a `game.goto` to [576, 32, 24], the floor above, answered `no_route`;
+      - a `game.goto` to [448, 32, -104], on the player's own floor, answered `no_route`.
+
+      The player stayed there for the rest of the run. L-251 is the same kind of problem for a player standing on a lift at its top; this one is a player at the foot of a raised lift.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; main at ffb669a0c, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk from the foot of a raised lift to a place on the same floor arrives, and a walk to the floor above rides the lift'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-257
+    title: A walk finds no route down on a door that a button lowers
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21, playing e1m1 of the Quake rerelease with id 1.01's codebase built by our compiler, with `god`, by discovery over MCP. e1m1's way to its lower level is a `door` (edict 12, `targetname` `t1`, `mins` [-64, 512, -240], `maxs` [64, 640, 0], `pos2` [0, 0, -232], `wait` 5): its top is the floor beside the `func_button` that targets it (edict 13, `target` `t1`). The button sends the door down 232 units, carrying whoever stands on it, and it rises again 5 seconds later. From beside the door, at [107, 563, 24]:
+
+      - before the button is pressed, a `game.goto` to [-64, 704, -200], a place of the lower level, answers `no_route` after 0 frames;
+      - in the smoke test's gating run, the player stood on the door when it went down, reached the lower level, and saw 13 places there. Every later walk to one of them, from the start at [456, -400, 88], answered `no_route`, so the player gave the level up after 3926 frames.
+
+      A person presses the button, steps onto the door, rides it down and walks on. A walk should do the same.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke at 3ac1ae697, release build; the IDE's MCP server with the headless game; the Quake rerelease (GOG) with id 1.01's codebase built with our compiler
+    deliverable:
+    - 'the walk replayed on e1m1 in the headless host; the cause fixed where it lies'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: a walk from beside a door that a button lowers, to a place below it, presses the button, rides the door down and arrives'
+    - 'The test passes after the fix'
+    - 'The smoke test''s gating run finishes e1m1 and e1m2 follows (`cargo xtask smoke --journey real`)'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-258
+    title: Generated Hexen II levels end in a doorway and passage, as Raven's do
+    labels:
+    - L4-bridges
+    - area:map
+    - type:bug
+    size: S
+    reqs:
+    - MAP-16
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21. `map.generate` builds every exit as a 64-unit `trigger_changelevel` between four posts under a light (`crates/qs-map-gen/src/lib.rs`, `exit`). It lays a slipgate floor under it only when the game has a texture whose name starts with `*tele` (`theme.rs`, `gate`), and Hexen II has none. A player who has never seen the level finds a Quake exit by its slipgate. A Hexen II exit made this way shows nothing that says it is the way out.
+
+      Raven's levels show what a Hexen II exit is. A survey of `data1/pak0.pak` and `pak1.pak` found 44 `trigger_changelevel` brushes:
+
+      - 42 are thin, 6 to 14 units deep, about 126 units wide and 102 to 134 high: a doorway's size;
+      - they stand across a doorway or a passage, most with the trigger texture `rtex114`, and the faces round them are the level's own walls, with no texture that marks them;
+      - two, in meso2 and meso5, are 98 by 98 by 126 boxes.
+
+      So a Hexen II player finds the exit as a way on: a doorway to walk through.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; Hexen II (GOG), `data1/pak0.pak` and `pak1.pak`
+    deliverable:
+    - 'crates/qs-map-gen: under Hexen II the exit room has a doorway onto a short passage, with a thin `trigger_changelevel` across the passage, sized as Raven''s; Quake''s exit stays as it is'
+    - 'a test'
+    acceptance:
+    - 'A test generates a Hexen II level and finds its exit trigger a doorway''s size, across a passage that leads out of the exit room, and fails before the change'
+    - '`map.playability` still answers that the level can be finished'
+    - 'The smoke test''s discovery player reaches the exit of a generated Hexen II level that it reaches every other part of (`cargo xtask smoke --journey generated --game hexen2=<dir>`)'
+    verify:
+    - 'The test runs in cargo xtask ci'
+  - key: L-259
+    title: A Hexen II walk finds no route down from a plat at its top
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 1}` under Hexen II (the generator gave way to seed 2), played with `god` and `notarget` by discovery over MCP. The level's way down is a `func_plat` over x -56 to 56, y -1312 to -928, drawn at its top, z 0, with `height` 128. uHexen2's `plats.hc` starts it at the bottom and sends it up when a player touches it, as id's does. The exit is on the floor below, at z -128.
+
+      The player rode the plat partway down and walked toward [-32, -960, -104], below the plat's top. That walk ended `stuck` after 292 frames, with the player at [-32, -964, 0], back on the plat at its top. From there, at [-32, -1296, 0], every walk to a place on the floor below answered `no_route` after 0 frames: [-32, -1344, -104], [32, -1344, -104], [-48, -1472, -104], [32, -1472, -104] and [64, -1584, -104]. The player gave the level up after 4751 frames.
+
+      L-251 (#1473) fixed this for Quake: a walk from a lift standing at its top. The same walk still finds no route in Hexen II, whose player's origin is at its feet (the walks above end at z 0 on a floor at z 0) where Quake's is 24 above them.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; the IDE's MCP server with the headless game; Hexen II (GOG) with uHexen2's HexenC built with our compiler
+    deliverable:
+    - 'the walk replayed on the generated level in the headless host; the cause fixed where it lies, for every game'
+    - 'a test'
+    acceptance:
+    - 'A test reproduces the problem and fails before the fix: under Hexen II, a walk from a plat standing at its top to a place on the floor below rides the plat down and arrives'
+    - 'The test passes after the fix'
+    verify:
+    - 'The regression test runs in cargo xtask ci'
+  - key: L-260
+    title: The discovery player fights Hexen II's monsters with each class's weapons
+    labels:
+    - L4-bridges
+    - area:agent
+    - type:bug
+    size: S
+    reqs:
+    - AGT-11
+    - QA-18
+    summary: |
+      Found by the smoke test (L-254) on 2026-12-21, on a level of `map.generate` with `{"size": "small", "seed": 1797875722}` under Hexen II, played as the Paladin with `god` and `notarget` by the smoke test's discovery player over MCP. The player ended at [-1776, 626, 0] among four live monsters, each listed in `view.foes`:
+
+      - a `monster_skull_wizard` (edict 49, health 65) 17 units away, shot clear;
+      - a `monster_imp_ice` (edict 46, health 26) 19 units away, shot clear;
+      - a `monster_mummy` (edict 47, health 185) 28 units away, shot blocked;
+      - a `monster_imp_fire` (edict 39, health 63) 85 units away, shot clear.
+
+      Its walk to [-1728, 576, 24], 73 units away, ended `stuck` three times, then `no_route`. It gave the level up after 4588 frames with 29 of 62 places visited.
+
+      The player chooses weapons from Quake's list alone (`xtask/src/smoke/player.rs`, `WEAPONS`), so under Hexen II it never changes from the class's first weapon. It leaves a foe after volleys that take no health. A person playing the Paladin fights through with the class's weapons and mana.
+    environment: |
+      macOS (Darwin 27.3), Apple silicon; branch test/1479-smoke, release build; the IDE's MCP server with the headless game; Hexen II (GOG) with uHexen2's HexenC built with our compiler
+    deliverable:
+    - 'xtask/src/smoke/player.rs: each game''s weapons, best first, and for Hexen II each class''s, with the mana each uses, read from what `game.state` shows'
+    - 'the player keeps at a foe in reach until it dies or the player must go back to a checkpoint'
+    - 'a test'
+    acceptance:
+    - 'A test of the player''s choice gives Hexen II''s best weapon held with mana for each class, and fails before the change'
+    - 'The smoke test''s gating run on the level above, with seed 1797875722, gets past this room'
+    verify:
+    - 'The test runs in cargo xtask ci'
   - key: L-261
     title: Memory budgets beside the time budgets
     labels:

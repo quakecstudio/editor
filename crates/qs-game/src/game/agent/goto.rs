@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qc_vm::convert::float_to_int;
-use qs_bots::{Avoid, Doorway, Leap, Place, Progress, Route, Stride, Swim, Wading, Walk, standing};
+use qs_bots::{
+    Avoid, Doorway, Graph, Leap, Place, Progress, Route, Stride, Swim, Wading, Walk, standing,
+};
 use qs_bridge::{
     self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
 };
@@ -35,8 +37,13 @@ const FL_JUMPRELEASED: i32 = 4096;
 const LANDING_DEPTH: f32 = 4096.0;
 
 /// How far from the place gone to the graph's place nearest it may be, `AGPLAY_PLACE_REACH`
-/// (AGPLAY-4.9).
+/// (AGPLAY-4.31).
 const PLACE_REACH: f32 = 64.0;
+
+/// How far from a brush entity that opens when shot a place it is shot from may be,
+/// `AGPLAY_SHOT_REACH` (AGPLAY-4.32): as far as id's bullets go, "`traceline (src, src +
+/// direction*2048, FALSE, self);`" (`FireBullets`, `weapons.qc`).
+const SHOT_REACH: f32 = 2048.0;
 
 /// How slow across a player is let go at a walk's end, and for how many seconds at most it
 /// stops, `AGPLAY_STOPPED` and `AGPLAY_STOP_MOST` (AGPLAY-4.23).
@@ -44,7 +51,7 @@ const STOPPED: f32 = 100.0;
 const STOP_MOST: f64 = 0.25;
 
 /// How far each way from where a walk was stuck on the world a move of the graph passes to be
-/// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.21): half a player's width.
+/// left out of later routes, `AGPLAY_STUCK_REACH` (AGPLAY-4.28): half a player's width.
 const STUCK_REACH: f32 = PLAYER_HALF_WIDTH;
 
 /// How near the player a foe a digest has listed comes, in sight, to end a walk again,
@@ -70,7 +77,28 @@ const GROWN: f32 = 1.0;
 /// feet (AGPLAY-4.10).
 const FLOOR_AHEAD: f32 = 24.0;
 
-/// How a walk ended before its frames ran (AGPLAY-4.9, AGPLAY-4.10).
+/// How long a walk that has set off what opens its way waits for a route to open, in seconds
+/// (AGPLAY-4.30).
+const OPEN_WAIT: f64 = 5.0;
+
+/// Whether a route may go first to what opens the way (AGPLAY-4.30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ByOpener {
+    /// It may, when no route leads to the goal as the level stands.
+    Allowed,
+    /// It goes to the goal or nowhere.
+    Not,
+}
+
+/// A route a walk takes (AGPLAY-4.30): to its goal, or to what opens the way there first, with the
+/// goal it goes on to then.
+struct Leg {
+    route: Route,
+    to: Goal,
+    then: Option<Goal>,
+}
+
+/// How a walk ended before its frames ran (AGPLAY-4.31, AGPLAY-4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WalkEnd {
     /// No route leads there.
@@ -104,13 +132,13 @@ impl WalkEnd {
     }
 }
 
-/// A `goto` waiting for the bots' graph before its walk starts (AGPLAY-4.9): its request, the
+/// A `goto` waiting for the bots' graph before its walk starts (AGPLAY-4.31): its request, the
 /// place it goes to, the frames it asked for and the level it was asked on.
 #[derive(Clone, Debug)]
 pub(super) struct Routing {
     id: Id,
     to: Goal,
-    /// Whether the route may go through slime and lava (AGPLAY-4.11).
+    /// Whether the route may go through slime and lava (AGPLAY-4.29).
     wading: Wading,
     /// Whether it goes on past the foes it meets (AGPLAY-4.24).
     foes: Foes,
@@ -119,33 +147,49 @@ pub(super) struct Routing {
     levels: u32,
 }
 
-/// What a walk goes to (AGPLAY-4.9): a point, or an edict's box, which a place of the graph
+/// How a walk reaches an edict (AGPLAY-4.31, AGPLAY-4.32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// From a place within reach of its box, as a player touches it.
+    Touch,
+    /// From a place the player's gun has a clear shot at it from: what a shot sets off.
+    Shot,
+}
+
+/// What a walk goes to (AGPLAY-4.31): a point, or an edict's box, which a place of the graph
 /// may be within reach of, so a wide door is reached from the floor before it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Goal {
     /// A point.
     Point(Vec3),
-    /// An edict: its number, where a player stands on it, and its box, `absmin` to `absmax`.
+    /// An edict: its number, where a player stands on it, its box, `absmin` to `absmax`, and how
+    /// it is reached.
     Edict {
         number: usize,
         at: Vec3,
         abs: Bounds,
+        reach: Reach,
     },
 }
 
 impl Goal {
-    /// The goal of walking to `body`'s box.
+    /// The goal of walking to `body`'s box: one shot from afar when a shot is what sets it off
+    /// (AGPLAY-4.32).
     fn box_of(body: &Body) -> Self {
+        let shot = body.opens_when_shot();
         Self::Edict {
             number: body.number,
             at: standing_on(body),
             abs: Bounds::new(body.abs.mins(), body.abs.maxs()),
+            reach: if shot { Reach::Shot } else { Reach::Touch },
         }
     }
 
-    /// Whether a sight line from `from` reaches it (AGPLAY-4.9): one to the point meets nothing
+    /// Whether a sight line from `from` reaches it (AGPLAY-4.31): one to the point meets nothing
     /// or stops within `AGPLAY_SURFACE_REACH` of it, one to the middle of the edict's box meets
     /// nothing or that edict.
+    /// An edict reached by a shot is in line when the player's gun, there, has a clear shot at the
+    /// middle of its box (AGPLAY-4.32, AGPLAY-5.6).
     fn in_line(
         self,
         world: &mut qs_sim::World,
@@ -154,6 +198,16 @@ impl Goal {
     ) -> Result<bool, qs_sim::WorldError> {
         let (to, edict) = match self {
             Self::Point(at) => (at, None),
+            Self::Edict {
+                number,
+                abs,
+                reach: Reach::Shot,
+                ..
+            } => {
+                let gun = from.with_z(from.z() + view::GUN_HEIGHT);
+                let hit = world.trace_line_past(progs, gun, abs.centre(), CLIENT_EDICT)?;
+                return Ok(view::Shot::of(&hit, number) == view::Shot::Clear);
+            }
             Self::Edict { number, abs, .. } => (abs.centre(), Some(number)),
         };
         let hit = world.sight_line(progs, from, to)?;
@@ -162,6 +216,39 @@ impl Goal {
             (Some(_), Some(number)) => hit.edict.is_some_and(|hit| hit.index() == number),
             (Some(stop), None) => box_distance(stop, Bounds::at(to)) <= view::SURFACE_REACH,
         })
+    }
+
+    /// The places of `graph` within reach of it, nearest first, that a sight line from reaches it
+    /// (AGPLAY-4.31), so a place behind a wall is not gone to. For an edict the nearest is the
+    /// nearest its box, so a button is walked to from the floor before its face.
+    fn places_in_line(
+        self,
+        graph: &Graph,
+        world: &mut qs_sim::World,
+        progs: &Progs<'_>,
+    ) -> Vec<Place> {
+        let reach = match self {
+            Self::Edict {
+                reach: Reach::Shot, ..
+            } => SHOT_REACH,
+            Self::Point(_) | Self::Edict { .. } => PLACE_REACH,
+        };
+        let mut places: Vec<(f32, Place)> = graph
+            .nearest_kept(self.at(), |point| self.distance(point) <= reach)
+            .into_iter()
+            .filter_map(|place| {
+                let point = graph.point(place)?;
+                let in_line = self.in_line(world, progs, point).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the walk's goal was not traced");
+                    false
+                });
+                in_line.then(|| (self.distance(point), place))
+            })
+            .collect();
+        if let Self::Edict { .. } = self {
+            places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        places.into_iter().map(|(_, place)| place).collect()
     }
 
     /// Where the walk aims: the point, or where a player stands on the edict.
@@ -195,7 +282,7 @@ pub(super) struct Walking {
     to: Goal,
     /// Whether it goes on past the foes it meets (AGPLAY-4.24).
     foes: Foes,
-    /// Whether its route may go through slime and lava (AGPLAY-4.11), as it is planned again
+    /// Whether its route may go through slime and lava (AGPLAY-4.29), as it is planned again
     /// (AGPLAY-4.27).
     wading: Wading,
     /// The moves at a shut door it was stuck on and planned again from (AGPLAY-4.27).
@@ -214,6 +301,11 @@ pub(super) struct Walking {
     stopping: Option<f64>,
     /// The run at the edict gone to, once the walk has come to it (AGPLAY-4.10).
     press: Option<Press>,
+    /// The goals the walk goes on to in turn, the last first, each once it has set off what it
+    /// goes to, which opens the way there, and since when it has waited for that way to open
+    /// (AGPLAY-4.30).
+    then: Vec<Goal>,
+    waited: Option<f64>,
 }
 
 /// A run at an edict that stops a player (AGPLAY-4.10): since when, and the edict's `absmin` then.
@@ -257,7 +349,33 @@ impl Walking {
             held: None,
             stopping: None,
             press: None,
+            then: Vec::new(),
+            waited: None,
         }
+    }
+
+    /// The walk going on to `then` once it has come to its goal (AGPLAY-4.30).
+    fn then(mut self, then: Option<Goal>) -> Self {
+        self.then.extend(then);
+        self
+    }
+
+    /// The walk planned again to go to `to`, and then on to `then` before the goals it was to go
+    /// on to already.
+    fn goes_by(&mut self, to: Goal, then: Option<Goal>) {
+        self.to = to;
+        self.then.extend(then);
+        self.press = None;
+    }
+
+    /// The walk going on to its next goal, a way there being open; `None` when it has none.
+    fn goes_on(&mut self) -> Option<Goal> {
+        let next = self.then.pop()?;
+        self.to = next;
+        self.waited = None;
+        self.press = None;
+        self.stopping = None;
+        Some(next)
     }
 
     /// The walk doing as `foes` says about the foes it meets (AGPLAY-4.24).
@@ -266,7 +384,7 @@ impl Walking {
         self
     }
 
-    /// The walk whose route wades as `wading` lets it (AGPLAY-4.11).
+    /// The walk whose route wades as `wading` lets it (AGPLAY-4.29).
     pub(super) const fn wading(mut self, wading: Wading) -> Self {
         self.wading = wading;
         self
@@ -283,7 +401,12 @@ impl Walking {
     /// The edict of `bodies` the walk goes to, when it stops a player and is not over or under
     /// `me`, with the point of its box nearest across and how far that is (AGPLAY-4.10).
     fn ahead<'a>(&self, me: &Body, bodies: &'a [Body]) -> Option<(&'a Body, Vec3, f32)> {
-        let Goal::Edict { number, .. } = self.to else {
+        let Goal::Edict {
+            number,
+            reach: Reach::Touch,
+            ..
+        } = self.to
+        else {
             return None;
         };
         let body = bodies
@@ -361,7 +484,7 @@ fn floor_ahead(me: &Body, at: Vec3, away: f32) -> [Vec3; 2] {
     ]
 }
 
-/// Where a player stands on `body` (AGPLAY-4.9): the middle of its box across, at the height
+/// Where a player stands on `body` (AGPLAY-4.31): the middle of its box across, at the height
 /// a bot stands at on its feet (BOT-10.7), so a brush entity, whose origin is not where it is,
 /// is walked to where it is.
 fn standing_on(body: &Body) -> Vec3 {
@@ -371,7 +494,7 @@ fn standing_on(body: &Body) -> Vec3 {
         .with_z(standing(body)[Axis::Z])
 }
 
-/// Where a walk was stuck (AGPLAY-4.21): a box of places a player's origin may be at, and the
+/// Where a walk was stuck (AGPLAY-4.28): a box of places a player's origin may be at, and the
 /// way the move it was making goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stuck {
@@ -382,7 +505,7 @@ pub(super) struct Stuck {
     on: Option<Blocker>,
 }
 
-/// An edict a walk was stuck on (AGPLAY-4.21): its number and the box it had then.
+/// An edict a walk was stuck on (AGPLAY-4.28): its number and the box it had then.
 #[derive(Clone, Copy, Debug)]
 struct Blocker {
     number: usize,
@@ -390,7 +513,7 @@ struct Blocker {
 }
 
 impl Stuck {
-    /// Whether it still stands (AGPLAY-4.21): the edict it was stuck on, if any, is where it
+    /// Whether it still stands (AGPLAY-4.28): the edict it was stuck on, if any, is where it
     /// was and still stops a player.
     fn stands(&self, bodies: &[Body]) -> bool {
         self.on.is_none_or(|on| {
@@ -404,9 +527,9 @@ impl Stuck {
     }
 }
 
-/// The box a walk was stuck at as `me` made the move from `from` to `to` (AGPLAY-4.21), in places
-/// a player's origin may be: the box of the nearest edict that stops a player, touching `me` and
-/// ahead of it, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
+/// The box a walk was stuck at as `me` made the move from `from` to `to` (AGPLAY-4.28), in places
+/// a player's origin may be: the box of the nearest edict that stops a player, touching `me`, ahead
+/// of it and neither under its feet nor over its head, widened by `me`'s own box; else `AGPLAY_STUCK_REACH` each way from where `me` is
 /// and the point of the move nearest it, so it holds that move though `me` is in the air, at a jump
 /// that cannot be made.
 fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
@@ -414,11 +537,13 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
     let middle = |body: &Body| body.abs.mins().midpoint(body.abs.maxs());
     let here = middle(me);
     let ahead = |body: &Body| (middle(body) - here).dot(heading);
+    let feet = me.origin.with_z(me.abs.mins().z() + Body::LINK_MARGIN);
     let blocker = bodies
         .iter()
         .filter(|body| body.number != CLIENT_EDICT && body.number != WORLD)
         .filter(|body| body.stops_walkers())
         .filter(|body| Goal::box_of(body).touched_by(me))
+        .filter(|body| body.meets(feet, Body::LINK_MARGIN))
         .filter(|body| ahead(body) > 0.0)
         .min_by(|a, b| ahead(a).total_cmp(&ahead(b)));
     let on = blocker.map(|body| Blocker {
@@ -526,7 +651,7 @@ impl Game {
         Ok(())
     }
 
-    /// The place `params` names (AGPLAY-4.17, AGPLAY-4.9): a finite `point`, or the standing
+    /// The place `params` names (AGPLAY-4.17, AGPLAY-4.31): a finite `point`, or the standing
     /// place of an `edict` in use.
     fn walk_target(&self, progs: &Progs<'_>, params: &Value) -> Result<Goal, RpcError> {
         match (params.get("point"), params.get("edict")) {
@@ -566,7 +691,7 @@ impl Game {
         }
     }
 
-    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.9): along the
+    /// The walk waiting for the bots' graph started once it is made (AGPLAY-4.31): along the
     /// route to its place, or answered with `no_route` when none leads there, or with an
     /// error when the map gives no graph.
     pub(super) fn start_walk(&mut self, client: &Client) {
@@ -604,17 +729,41 @@ impl Game {
         if self.graph_from_here() == GraphMaking::Busy {
             return;
         }
+        // AGPLAY-4.30: a graph made before the player was in the game is made again with what the
+        // level's buttons and triggers open.
+        if self.agent.openings_owed(&self.world) {
+            self.make_bot_graph_now();
+            if self.take_bot_graph() == GraphMaking::Failed {
+                tracing::warn!("the graph with the level's openings was not made");
+            }
+        }
         self.agent.routing = None;
         let player = self
             .with_progs(|game, progs| game.world.bodies(progs))
             .unwrap_or_default()
             .into_iter()
             .find(|body| body.number == CLIENT_EDICT);
-        let route = self
-            .with_progs(|game, progs| game.route_to(progs, routing.to, routing.wading))
+        let route_to = |game: &mut Self| {
+            game.with_progs(|game, progs| {
+                game.route_to(progs, routing.to, routing.wading, ByOpener::Allowed)
+            })
             .ok()
-            .flatten();
-        let Some(route) = route else {
+            .flatten()
+        };
+        let mut route = route_to(self);
+        // AGPLAY-4.30: a button pressed in as the level's openings were measured was told to move
+        // nothing, so neither the graph nor the walk had it.
+        if route.is_none()
+            && self
+                .with_progs(|game, progs| game.agent.measure_again(&game.world, progs))
+                .is_ok_and(|learned| learned)
+        {
+            self.make_bot_graph_now();
+            if self.take_bot_graph() != GraphMaking::Failed {
+                route = route_to(self);
+            }
+        }
+        let Some(Leg { route, to, then }) = route else {
             self.walk_ended_at_once(routing.id, WalkEnd::NoRoute);
             return;
         };
@@ -630,7 +779,8 @@ impl Game {
             checked: 0,
             until: Vec::new(),
             walk: player.as_ref().map(|me| {
-                Walking::new(me.origin, route.points(), routing.to, walk)
+                Walking::new(me.origin, route.points(), to, walk)
+                    .then(then)
                     .meeting(routing.foes)
                     .wading(routing.wading)
             }),
@@ -647,53 +797,121 @@ impl Game {
     }
 
     /// The route of a walk to `goal` from where the player is now, wading as `wading` lets it
-    /// (AGPLAY-4.9, AGPLAY-4.11); `None` when none leads there.
-    fn route_to(&mut self, progs: &Progs<'_>, goal: Goal, wading: Wading) -> Option<Route> {
+    /// (AGPLAY-4.31, AGPLAY-4.29); or, when none leads there and `by_opener` allows it, the route
+    /// to what opens the way first (AGPLAY-4.30); `None` when neither leads anywhere.
+    fn route_to(
+        &mut self,
+        progs: &Progs<'_>,
+        goal: Goal,
+        wading: Wading,
+        by_opener: ByOpener,
+    ) -> Option<Leg> {
         let bodies = self.world.bodies(progs);
-        // AGPLAY-4.21: what opened or went away since a walk was stuck on it stops none now.
+        // AGPLAY-4.28: what opened or went away since a walk was stuck on it stops none now.
         self.agent.avoided.retain(|stuck| stuck.stands(&bodies));
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;
         // AGPLAY-4.15: a player in the air walks from where it lands.
         let start = self.landing(progs, me);
         let graph = self.bots.graph()?;
-        let away = qs_bots::away(graph, &bodies, self.world.collision());
-        // AGPLAY-4.9: the places within reach of the goal, nearest first, and of those the ones
-        // in line with it, so a place behind a wall is not gone to.
-        let near: Vec<(Place, Vec3)> = graph
-            .nearest_kept(goal.at(), |point| goal.distance(point) <= PLACE_REACH)
-            .into_iter()
-            .filter_map(|place| Some((place, graph.point(place)?)))
-            .collect();
-        let in_line: Vec<Place> = near
-            .iter()
-            .filter(|(_, point)| {
-                goal.in_line(&mut self.world, progs, *point)
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(%error, "the walk's goal was not traced");
-                        false
-                    })
-            })
-            .map(|(place, _)| *place)
-            .collect();
+        let away = qs_bots::away(graph, &bodies, me, self.world.collision());
+        let in_line = goal.places_in_line(graph, &mut self.world, progs);
         let from = qs_bots::route_start(graph, &bodies, start, &away)?;
-        // AGPLAY-4.21: around where walks were stuck.
-        let stuck_on = self
-            .agent
-            .avoided
-            .iter()
-            .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading));
-        let avoid = away.and_moves(stuck_on);
-        // AGPLAY-4.26: by what opens a shut door only when no place near the goal is reached
-        // without. Each search goes to the first place in line that has a route.
-        let first = |avoid: &Avoid| {
-            in_line
-                .iter()
-                .find_map(|&to| graph.route_avoiding(from, to, avoid, wading))
+        // Each search goes to the first place in line that has a route, in one search.
+        let first =
+            |avoid: &Avoid, places: &[Place]| graph.route_to_first(from, places, avoid, wading);
+        // AGPLAY-4.28: around where walks were stuck, and through where one was stuck on no
+        // edict only when no other way leads there.
+        let around = |stuck: &[&Stuck]| {
+            away.clone().and_moves(
+                stuck
+                    .iter()
+                    .flat_map(|stuck| graph.moves_through(stuck.places, stuck.heading)),
+            )
         };
-        first(&avoid.clone().opening_nothing()).or_else(|| first(&avoid))
+        let every: Vec<&Stuck> = self.agent.avoided.iter().collect();
+        let firm: Vec<&Stuck> = every
+            .iter()
+            .copied()
+            .filter(|stuck| stuck.on.is_some())
+            .collect();
+        let route = first(&around(&every), &in_line).or_else(|| {
+            (firm.len() < every.len())
+                .then(|| first(&around(&firm), &in_line))
+                .flatten()
+        });
+        if let Some(route) = route {
+            return Some(Leg {
+                route,
+                to: goal,
+                then: None,
+            });
+        }
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            tracing::debug!(
+                ?from,
+                start = ?graph.point(from),
+                in_line = in_line.len(),
+                stuck = every.len(),
+                firm = firm.len(),
+                without_stuck = first(&away, &in_line).is_some(),
+                "a walk found no route"
+            );
+        }
+        if by_opener == ByOpener::Not {
+            return None;
+        }
+        // AGPLAY-4.30: past the level's movers a route may lead there. The walk goes first to the
+        // nearest button or trigger the level's QuakeC moves the first of those in its way with.
+        let through = first(&away.clone().past_movers(), &in_line)?;
+        let in_the_way = away.in_the_way(&through);
+        let openings = self.agent.openings(&self.world, progs);
+        for model in in_the_way {
+            let mut openers: Vec<(f32, Goal, Bounds)> = openings
+                .iter()
+                .filter(|opening| opening.moves.contains(&model))
+                .filter_map(|opening| {
+                    let body = bodies.iter().find(|body| body.number == opening.by)?;
+                    Some((Goal::box_of(body), body.abs))
+                })
+                .map(|(opener, abs)| (opener.distance(start), opener, abs))
+                .collect();
+            openers.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, opener, abs) in openers {
+                let near = opener.places_in_line(graph, &mut self.world, progs);
+                // A trigger no place is within reach of, as one in a lift's shaft, is come into
+                // where the route past the movers first touches it.
+                let (route, to) = match first(&away, &near) {
+                    Some(route) => (route, opener),
+                    None => {
+                        let Some(touching) = graph.first_touching(&through, abs) else {
+                            continue;
+                        };
+                        let Some(route) = first(&away, &[touching]) else {
+                            continue;
+                        };
+                        let Some(point) = graph.point(touching) else {
+                            continue;
+                        };
+                        (route, Goal::Point(point))
+                    }
+                };
+                tracing::debug!(
+                    model,
+                    ?opener,
+                    points = ?route.points(),
+                    "a walk goes first to what opens its way"
+                );
+                return Some(Leg {
+                    route,
+                    to,
+                    then: Some(goal),
+                });
+            }
+        }
+        None
     }
 
-    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.9,
+    /// The walk of request `id` answered after no frame, ended by `end` (AGPLAY-4.31,
     /// AGPLAY-4.10).
     fn walk_ended_at_once(&mut self, id: Id, end: WalkEnd) {
         let ended = json!({
@@ -934,7 +1152,27 @@ impl Game {
                     Some(Ok(_)) | None => {}
                 }
             }
-            // AGPLAY-4.21: an edict reached may have opened what a walk was stuck on.
+            // AGPLAY-4.30: come to what opens its way, the walk goes on to its goal once a route
+            // leads there, waiting no longer than `OPEN_WAIT`.
+            if let Some(&then) = walking.then.last() {
+                let since = *walking.waited.get_or_insert(time);
+                let wading = walking.wading;
+                self.agent.avoided.clear();
+                match self.route_to(progs, then, wading, ByOpener::Not) {
+                    Some(Leg { route, .. }) => {
+                        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+                        walking.goes_on();
+                        walking.route.follow(route.points().to_vec(), time);
+                        if let Some(graph) = self.bots.graph() {
+                            walking.route.start_clear(graph);
+                        }
+                        return None;
+                    }
+                    None if time - since < OPEN_WAIT => return None,
+                    None => return Some(WalkEnd::NoRoute),
+                }
+            }
+            // AGPLAY-4.28: an edict reached may have opened what a walk was stuck on.
             match walking.to {
                 Goal::Edict { .. } => self.agent.avoided.clear(),
                 // AGPLAY-5.3: the player may stop beside the place it walked to, in another cube.
@@ -950,7 +1188,8 @@ impl Game {
             Progress::Stuck => {
                 let made = walking.route.move_made();
                 // AGPLAY-4.27: stuck at a door that has shut, the walk plans again from where
-                // the player is, once for each move at a door.
+                // the player is, once for each move at a door, by what opens the door when no
+                // other way leads there (AGPLAY-4.30).
                 let again = made.filter(|made| {
                     walking.route.door_ahead() == Some(Doorway::Shut)
                         && !walking.planned_again.contains(made)
@@ -958,9 +1197,10 @@ impl Game {
                 if let Some(made) = again {
                     walking.planned_again.push(made);
                     let (to, wading) = (walking.to, walking.wading);
-                    if let Some(route) = self.route_to(progs, to, wading) {
+                    if let Some(leg) = self.route_to(progs, to, wading, ByOpener::Allowed) {
                         let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
-                        walking.route.follow(route.points().to_vec(), time);
+                        walking.goes_by(leg.to, leg.then);
+                        walking.route.follow(leg.route.points().to_vec(), time);
                         if let Some(graph) = self.bots.graph() {
                             walking.route.start_clear(graph);
                         }
@@ -1057,7 +1297,26 @@ mod tests {
     use qs_sim::{Body, GameBody, Motion, Team};
     use qs_units::{Axis, Bounds, Vec3};
 
-    use super::{Goal, Walking};
+    use super::{Goal, Reach, Walking, stuck_at};
+
+    // spec AGPLAY-4.27, AGPLAY-4.30: a walk on its way to a button that opens its way, planned
+    // again by way of another that opens the way to the first, goes to both and then to its goal
+    #[test]
+    fn a_walk_planned_again_goes_by_each_opener_in_turn() {
+        let at = |x: f32| Goal::Point(Vec3::new(x, 0.0, 24.0));
+        let x = |goal: Goal| goal.at().x();
+        let [goal, first, second] = [300.0, 200.0, 100.0].map(at);
+        let mut walking =
+            Walking::new(Vec3::ZERO, &[], first, Walk::new(Vec::new())).then(Some(goal));
+        walking.goes_by(second, Some(first));
+        assert_eq!(x(walking.to), 100.0);
+        assert_eq!(walking.goes_on().map(x), Some(200.0));
+        assert_eq!(x(walking.to), 200.0);
+        // Planned again with a way straight there, it has no other to go to first.
+        walking.goes_by(first, None);
+        assert_eq!(walking.goes_on().map(x), Some(300.0));
+        assert_eq!(walking.goes_on().map(x), None);
+    }
 
     /// A brush model across the x axis from 8 to 24 that stops a player.
     fn button() -> Body {
@@ -1085,6 +1344,7 @@ mod tests {
             waterlevel: 0.0,
             motion: Motion::DECLARED,
             game: GameBody::Quake,
+            pieces: Vec::new(),
         }
     }
 
@@ -1128,5 +1388,54 @@ mod tests {
         assert!(presses(0.125, Vec3::new(10.0, 0.0, 0.0), 0.0));
         assert!(presses(0.9375, Vec3::from(runs), 0.0));
         assert!(!presses(1.0, Vec3::from(runs), 0.0), "held off");
+    }
+
+    // spec AGPLAY-4.28: a walk is stuck on the edict beside the player that stops it, and on none
+    // that the player stands on or under, as e1m5's door sunk level with its floor, on which an
+    // ogre stood in the way
+    #[test]
+    fn a_walk_is_stuck_on_nothing_under_the_feet_or_over_the_head() {
+        let me = Body {
+            number: 1,
+            origin: Vec3::new(-8.0, 0.0, 24.0),
+            abs: Bounds::new(Vec3::new(-25.0, -17.0, -1.0), Vec3::new(9.0, 17.0, 57.0)),
+            ..button()
+        };
+        let made = (me.origin, me.origin + Vec3::along(Axis::X, 16.0));
+        let stuck_on = |low: f32, high: f32| {
+            let door = Body {
+                abs: Bounds::new(Vec3::new(7.0, -33.0, low), Vec3::new(25.0, 33.0, high)),
+                ..button()
+            };
+            stuck_at(&me, &[door], made).on.map(|on| on.number)
+        };
+        assert_eq!(stuck_on(-1.0, 65.0), Some(5), "beside the player");
+        assert_eq!(stuck_on(-160.0, 1.0), None, "level with its feet");
+        assert_eq!(stuck_on(-160.0, 9.0), Some(5), "a step over its feet");
+        assert_eq!(stuck_on(55.0, 200.0), None, "level with its head");
+    }
+
+    // spec AGPLAY-4.32: a walk reaches by a shot only what a shot sets off: a solid thing that
+    // takes damage and is neither a monster nor a client; a trigger a touch sets off, or a button
+    // that takes no damage, is reached by touch
+    #[test]
+    fn a_walk_reaches_by_a_shot_only_what_a_shot_sets_off() {
+        let reach = |body: Body| match Goal::box_of(&body) {
+            Goal::Edict { reach, .. } => Some(reach),
+            Goal::Point(_) => None,
+        };
+        let hurt = |solid: f32, flags: f32| Body {
+            solid,
+            flags,
+            takedamage: 1.0,
+            ..button()
+        };
+        assert_eq!(reach(button()), Some(Reach::Touch));
+        assert_eq!(reach(hurt(4.0, 0.0)), Some(Reach::Shot));
+        assert_eq!(reach(hurt(2.0, 0.0)), Some(Reach::Shot));
+        assert_eq!(reach(hurt(1.0, 0.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(0.0, 0.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(2.0, 32.0)), Some(Reach::Touch));
+        assert_eq!(reach(hurt(3.0, 8.0)), Some(Reach::Touch));
     }
 }

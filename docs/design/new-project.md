@@ -108,15 +108,15 @@ not asked about. The app's `game-question` snapshot is this screen:
 [`apps/desktop/snapshots/game-question.png`](../../apps/desktop/snapshots/game-question.png).
 
 ```
-Which game does this project play?
+Which game is this project for?
 
-The project does not say, so this is a guess from its files. Your answer is saved in
-quakec.toml and not asked again.
+QuakeC Studio picked these from the project's files. Check them below. Saving writes them
+to quakec.toml.
 
 progs
 (o) Quake  ( ) QuakeWorld  ( ) Hexen II
 
-[Not now] [Save to quakec.toml]
+[Not now] [Save]
 ```
 
 The toolbar's module picker names each module with its game, "lan - QuakeWorld", and adds

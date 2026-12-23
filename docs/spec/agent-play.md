@@ -107,7 +107,7 @@ its hands on the keys and the clock in its control.
   - an `advance` running (AGPLAY-1.5);
   - a `state`, `checkpoint` or `restore` answered once the client has read a frame (AGPLAY-2.1,
     AGPLAY-3.7);
-  - a `goto` waiting for the bots' graph (AGPLAY-4.9).
+  - a `goto` waiting for the bots' graph (AGPLAY-4.31).
 
   A paused game's frame runs no server frame, so the clock stays stopped; without it, those answers
   would wait for a frame the waiting thread never draws.
@@ -287,6 +287,13 @@ from the server what the client does not hold, so an agent's reading agrees with
   true for the player's own, which the bar brackets. A QuakeWorld spectator is not in it. In a game
   of one, where no frags are drawn, it is empty. It tells nothing else of another player: no screen
   shows what another holds.
+- **AGPLAY-2.19** The entities listed (AGPLAY-2.5) take in what a shot sets off (AGPLAY-4.32)
+  though the client is not sent it, when the player sees it within the radius, as a sent entity is
+  seen (AGPLAY-2.9). It has `classname`, `health`, `origin`, `middle`, `distance`, `shot` and `aim`
+  as a sent entity has them; its `model` is empty and its `frame` 0. id's trigger with `health` is
+  such: `InitTrigger` sets "`self.modelindex = 0;`" (`triggers.qc`), so
+  `SV_WriteEntitiesToClient` sends it to no client. Its brushes are drawn by the world's faces
+  behind it, which a player sees and shoots: e4m3's way on opens when one is shot.
 
 ### Constants
 
@@ -461,18 +468,32 @@ through each game's own client and networking; it never moves the player itself.
   for the flag waits for a move without jump to have been read.
 - **AGPLAY-4.8** **Withdrawn** 2026-12-15: what a walk was stuck on stayed out of the routes
   after it opened, so a door shot open had `no_route` through it; replaced by AGPLAY-4.21.
-- **AGPLAY-4.21** A walk that ends `stuck` notes a box and the way the move of its route it was
+- **AGPLAY-4.21** **Withdrawn** 2026-12-21: a box noted with no edict in it kept every move
+  through it out of the routes until a walk to an edict arrived. A walk stuck in a fight, against
+  monsters, which are no things (BOT-2.15), then left the rest of the level with `no_route`, and no
+  walk could arrive. Replaced by AGPLAY-4.28.
+- **AGPLAY-4.29** `goto` takes `wading`, `through` (the default, when it is absent or null) or
+  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route makes
+  no move onto a place that hurts a player standing there (BOT-2.4: slime or lava) from one that
+  does not. So a place reached only through one has no route (`no_route`, AGPLAY-4.31). A dry route
+  from a place that hurts, as for a player who fell into slime, moves through what hurts until it
+  is out, and goes back into none. A route through goes through what hurts where that is shorter
+  for its weight. `game.goto` sends `wading` only when it is `dry`.
+- **AGPLAY-4.28** A walk that ends `stuck` notes a box and the way the move of its route it was
   making goes, from the place it came to last to the place it walked to next. The box is that of the
-  nearest edict ahead of the player that meets two conditions:
+  nearest edict ahead of the player that meets three conditions:
   - It is a thing (BOT-2.15) or has the `solid` `SOLID_BSP`.
   - Its box touches the player's.
+  - It is neither under the player's feet nor over the player's head, as a door sunk level with the
+    floor is.
 
   It is widened by the player's own box about its origin, so it holds every origin from which a
   player would touch it. With no such edict, the box is `AGPLAY_STUCK_REACH` each way from where the
   player is and from the point of that move nearest it. So it holds the move though the player is in
   the air, at a jump that cannot be made. The routes of later walks make none of the moves of the
-  graph whose line meets a box noted going its way, less than a right angle from it. That lasts
-  until one of these:
+  graph whose line meets a box noted going its way, less than a right angle from it, with one
+  exception: when no route keeps out of them all, a route may make the moves of the boxes noted with
+  no edict. The moves of a box stay out of the routes until one of these:
   - That edict moves more than `AGPLAY_STUCK_REACH`, stops being solid or is removed, as a door that
     opens or a wall switched off does.
   - A walk to an edict next ends `arrived`, as the button, door or item reached may open what it was
@@ -480,8 +501,9 @@ through each game's own client and networking; it never moves the player itself.
   - A level loads or a checkpoint is restored.
 
   So a door that stays shut, or a corner a walk is caught on, is gone round where the graph allows,
-  by none of the moves through it, while the way back stays open. A place only through it has no
-  route until it opens.
+  by none of the moves through it, while the way back stays open. A place only through a door, a
+  wall or a thing has no route until it opens. A place only through a box with no edict is walked
+  to through it again, as a crowd of monsters fought there may have moved or died.
 
 - **AGPLAY-4.22** When a walk starts, or a `state` is answered, the player may stand where the graph
   has no place near. The graph is then made again from the spawns and from there (BOT-2.4), when
@@ -489,31 +511,15 @@ through each game's own client and networking; it never moves the player itself.
   - The player is on the world or in a liquid, not on an entity, which may not stay where it is.
   - The graph has places but none within `AGPLAY_PLACE_REACH` of where the player stands.
 
-  The walk or the answer waits for it as for the first (AGPLAY-4.9, AGPLAY-5.1). So a floor the
+  The walk or the answer waits for it as for the first (AGPLAY-4.31, AGPLAY-5.1). So a floor the
   moves of BOT-2.4 do not lead to, as one stepped on to from a lift partway up, is walked on once
   the player has got there. The places it was made from are kept until another map is put in, and
   none is asked for twice. The graph may not be made from a place, for the map has too many places
   with it. That leaves the graph as it was, and the next is not made from that place. A player off
   the ground is on no entity, whatever its `groundentity` says, which the game leaves as it was.
-- **AGPLAY-4.9** The walk goes along the bots' graph of the level's map (BOT-2.4). A game with room
-  for bots has it made as the level loads (BOT-9.1). Any other has it made the first time a walk
-  asks for it, beside the game, and keeps it. It is made again when `map/swap` puts in a new map,
-  even while it is being made, and the walk waits for the new map's. While it is made no frame runs;
-  a map the graph cannot be made of answers `goto` with `-32603` (internal error), and a level
-  loaded while it is made answers it after no frame with `end` `level_change`. An edict's place is
-  the middle of its box across, 24 units above the bottom of its box, where a player's origin is
-  when it stands where the edict stands (BOT-10.7). The route is the shortest from the graph's place
-  nearest where the player stands to its place nearest the place gone to (BOT-2.3). That last place
-  must be near and in line:
-  - It is within `AGPLAY_PLACE_REACH` of the place gone to, or of an edict's box (its `absmin` to
-    `absmax`). So a door wider or taller than a player is reached from the floor before it.
-  - A sight line (AGPLAY-2.9) from it to the point meets nothing or stops within
-    `AGPLAY_SURFACE_REACH` of the point. For an edict, one to the middle of the edict's box meets
-    nothing or that edict.
-
-  Of those, the route goes to the nearest (BOT-2.2) that it leads to, so a place beside a wall is
-  not gone to for a point behind it. With no such place, or no route, `goto` is answered at once,
-  after no frame, with `end` `no_route`.
+- **AGPLAY-4.9** **Withdrawn** 2026-12-21: for an edict, the walk went to the place nearest the
+  edict's place, so on e1m1 it went to a raised floor beside a button, not the floor before its face,
+  and stopped short of it. Replaced by AGPLAY-4.31.
 - **AGPLAY-4.10** The walk ends, after a frame's read, on the first of these that holds, in this
   order:
 
@@ -552,11 +558,8 @@ through each game's own client and networking; it never moves the player itself.
   AGPLAY-1.6). Every button is let go as the walk ends. When it ends in a frame stopped at a
   statement, or under a load a stop in a spawn function holds, they are let go once that has ended,
   before any other `input` is held. So the console runs nothing in the middle of a frame.
-- **AGPLAY-4.11** `goto` takes `wading`, `through` (the default, when it is absent or null) or
-  `dry`; another value is refused with `-32602` (invalid params) before any frame. A dry route makes
-  no move onto a place that hurts a player standing there (BOT-2.4: slime or lava). So a place
-  reached only through one has no route (`no_route`, AGPLAY-4.9). A route through goes through what
-  hurts where that is shorter for its weight. `game.goto` sends `wading` only when it is `dry`.
+- **AGPLAY-4.11** **Withdrawn** 2026-12-21: a dry route made no move onto a place that hurts,
+  so a player who had fallen into slime had no route out of it. Replaced by AGPLAY-4.29.
 - **AGPLAY-4.24** `goto` takes `foes`, `stop` (the default, when it is absent or null) or `pass`;
   another value is refused with `-32602` (invalid params) before any frame. A walk that passes does
   not end on `damage`, `foe` (AGPLAY-4.10) or `sound` (AGPLAY-4.20). The agent runs past foes, as a
@@ -565,12 +568,67 @@ through each game's own client and networking; it never moves the player itself.
   sends `foes` only when it is `pass`.
 - **AGPLAY-4.25** A dry route makes no leap over a place that hurts, which the player would fall into
   if it fell short (BOT-2.22). So a place reached dry only by such a leap has no route
-  (`no_route`, AGPLAY-4.9). A route through may leap it.
-- **AGPLAY-4.26** A walk goes by what opens a shut door (BOT-2.21) only when no place near the goal
-  (AGPLAY-4.9) has a route that opens none. So a walk to a point beside a shut door stops at a place
-  in front of it, rather than going round the level to the trigger that opens it.
-- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.21) plans its route again
-  from where the player is, as AGPLAY-4.9 and AGPLAY-4.26 say, instead of ending. So a walk whose
+  (`no_route`, AGPLAY-4.31). A route through may leap it.
+- **AGPLAY-4.26** **Withdrawn** 2026-12-21: a walk went by what opened a shut door only as the
+  graph's rules for triggers had it, so a door that a button or a mod's QuakeC opens had no route.
+  Replaced by AGPLAY-4.30.
+- **AGPLAY-4.30** A walk with no route to its goal (AGPLAY-4.31) may have one past the level's movers
+  (BOT-11.3). Then the walk goes first to what opens the first mover in its way, and on to its goal
+  after:
+  - what opens a mover is a button or a trigger whose touch moves it, as the level's QuakeC has it
+    (BOT-11.1, BOT-11.2), measured with the player in the game when it is first needed on a level,
+    and anew for another compiled map (BRIDGE-4.15). A button pressed in as it is measured moves
+    nothing. So a walk that would end `no_route` measures them again, `AGPLAY_MEASURE_AGAIN` after
+    the last time at the soonest, and adds what it finds to what was known. When that is more, the
+    graph is made again with it and the route is sought once more;
+  - of those the walk goes to the nearest, from where the player stands, that it has a route to;
+  - it walks to the button or trigger as to an edict (AGPLAY-4.10), so it presses a button and
+    comes into a trigger;
+  - then it walks to its goal once a route leads there, waiting for one where it stands for 5
+    seconds at most. With none by then it ends `no_route`.
+
+  A graph made before the player was in the game is made again, on the walk's own frame, with what
+  the buttons and triggers open. A walk with no route past the movers either, or with no opener of
+  the movers in its way, ends `no_route`.
+- **AGPLAY-4.31** The walk goes along the bots' graph of the level's map (BOT-2.4). A game with room
+  for bots has it made as the level loads (BOT-9.1). Any other has it made the first time a walk
+  asks for it, beside the game, and keeps it. It is made again when `map/swap` puts in a new map,
+  even while it is being made, and the walk waits for the new map's. While it is made no frame runs;
+  a map the graph cannot be made of answers `goto` with `-32603` (internal error), and a level
+  loaded while it is made answers it after no frame with `end` `level_change`. An edict's place is
+  the middle of its box across, 24 units above the bottom of its box, where a player's origin is
+  when it stands where the edict stands (BOT-10.7). The route is the shortest from the graph's place
+  nearest where the player stands to its place nearest the place gone to (BOT-2.3). That last place
+  must be near and in line:
+  - It is within `AGPLAY_PLACE_REACH` of the place gone to, or of an edict's box (its `absmin` to
+    `absmax`). So a door wider or taller than a player is reached from the floor before it.
+  - A sight line (AGPLAY-2.9) from it to the point meets nothing or stops within
+    `AGPLAY_SURFACE_REACH` of the point. For an edict, one to the middle of the edict's box meets
+    nothing or that edict.
+
+  Of those, the route goes to the nearest that it leads to, so a place beside a wall is not gone to
+  for a point behind it. For a point, the nearest is as BOT-2.2 weighs it. For an edict, it is the
+  nearest to the edict's box, so a button is walked to from the floor before its face, not from a
+  floor beside it nearer its place. With no such place, or no route, `goto` is answered at once,
+  after no frame, with `end` `no_route`.
+
+- **AGPLAY-4.32** A walk to what a shot sets off reaches it from where it can be shot, not from
+  beside it. A shot sets off an entity that meets all of these:
+  - its `takedamage` is above 0;
+  - its `solid` is neither `SOLID_NOT` nor `SOLID_TRIGGER`, so a shot stops on it;
+  - its `flags` hold neither `FL_CLIENT` nor `FL_MONSTER`.
+
+  Such are id's button and door with `health`, which set `takedamage` to `DAMAGE_YES` and
+  `th_die`, the button with no `touch` (`buttons.qc`). So is id's trigger with `health`, which
+  `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" (`triggers.qc`). The last place of the
+  route is any within `AGPLAY_SHOT_REACH` of the entity's box, not `AGPLAY_PLACE_REACH`. The place
+  is in line when a line from the player's gun there (AGPLAY-5.6) to the middle of the box meets
+  nothing or that entity. The walk does not run at the entity at its end (AGPLAY-4.10). So a
+  button high on a wall, as e1m4's two that bring its bridge, is walked to a floor it can be shot
+  from.
+
+- **AGPLAY-4.27** A walk stuck (AGPLAY-4.10) at a door that is shut (BOT-2.23) plans its route again
+  from where the player is, as AGPLAY-4.31 and AGPLAY-4.30 say, instead of ending. So a walk whose
   door shut again before the player came to it goes back by the trigger that opens it. The walk
   plans again once for each move at a door: stuck again at a door on a move it planned again from,
   it ends as stuck. A walk with no route from where the player is ends as stuck too.
@@ -605,7 +663,7 @@ through each game's own client and networking; it never moves the player itself.
   at a full run, 320, slides about 70 units on, off the ledge it was to stand on; stopped so it goes
   about 15.
 - **AGPLAY-4.15** A walk may be asked for while the player is in the air, neither on the ground nor
-  in water. It starts its route (AGPLAY-4.9) from the graph's place nearest where the player will
+  in water. It starts its route (AGPLAY-4.31) from the graph's place nearest where the player will
   land. That is the point where the player stands, moved down by how far a line traced straight down
   finds the floor below the bottom of its box. The line goes from its origin through
   `AGPLAY_LANDING_DEPTH` units, passing through the player and meeting the world, a brush model or
@@ -644,14 +702,16 @@ through each game's own client and networking; it never moves the player itself.
 | `AGPLAY_PRESS_LEAST` | 0.1 | this design: the seconds a move made takes to reach the server and run, so a player already against a button presses it |
 | `AGPLAY_PRESS_MOST` | 1 | this design: the seconds in which a running player crosses `AGPLAY_PLACE_REACH` several times over, so one that is not stopped by then is held off by something else |
 | `AGPLAY_PRESS_STOPPED` | 10 | this design: units a second, a small part of the 320 a player runs at and the speed below which a walker is taken to be caught on a corner (BOT-4.8) |
+| `AGPLAY_MEASURE_AGAIN` | 5 | this design: seconds of the server's time, longer than the 1 a button with no `wait` stays in ("`if (!self.wait) self.wait = 1;`", `buttons.qc`), so walks asked for one after another measure once |
 | `AGPLAY_STOPPED` | 100 | `sv_stopspeed` (`sv_phys.c`: `{"sv_stopspeed","100"}`), below which `SV_UserFriction` takes a fixed 400 a second off, which stops a player within 13 units |
 | `AGPLAY_STOP_MOST` | 0.25 | this design: twice as long as a player at 320 takes to stop, so one that a push or a slope keeps moving is let go |
+| `AGPLAY_SHOT_REACH` | 2048 | id's `FireBullets` (`weapons.qc`): "`traceline (src, src + direction*2048, FALSE, self);`", as far as a bullet goes |
 | `AGPLAY_PLACE_REACH` | 64 | this design: four of the graph's 16-unit steps, so a point given on the floor, below where a player's origin is, or beside a wall still has a place; a place farther off is somewhere else |
 
 ## AGPLAY-5 What the player sees
 
 **Source:** this design, over BOT-2 (the bots' graph), AGPLAY-2 (the state digest) and
-AGPLAY-4.9 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
+AGPLAY-4.31 (the graph a walk is made on). Decided by Justin on 2026-12-14: an agent plays a
 level by discovery, from what the player sees, never from the map's entities. The prior art is
 the frontier exploration of robot mapping (Yamauchi, 1997): go to the nearest edge between what
 has been seen and what has not.
@@ -665,20 +725,22 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 
 - **AGPLAY-5.1** The digest of a level that plays, whose player is alive, dead, at an intermission
   or at the finale (AGPLAY-2.3), has a `view`: `null` while the bots' graph of the level's map is
-  being made, or when the map gives none (AGPLAY-4.9); otherwise an object of `places`, `surfaces`
+  being made, or when the map gives none (AGPLAY-4.31); otherwise an object of `places`, `surfaces`
   and `foes`. `state`, and a `restore` that put its copy back (AGPLAY-3.6), have the graph made as a
   walk does when the game has none. They are answered once it is made or could not be, what was
   asked after them waiting behind them. A `restore` refused is answered as before. A map whose graph
   could not be made has none made again until a map loads. So the next `state` is answered at once
-  with a `null` view, and a walk is answered with `-32603` (internal error, AGPLAY-4.9) without
+  with a `null` view, and a walk is answered with `-32603` (internal error, AGPLAY-4.31) without
   waiting on one. The bridge client waits `AGPLAY_GRAPH_WAITS` times as long as for another request
   for the answer to a `state`, a `restore` or a `goto`, so a large map's graph is made before it
   gives up.
 - **AGPLAY-5.2** The level is cut into cubes of `AGPLAY_VIEW_CELL` units on a side, from the map's
   origin. A cube holding a place of the graph is seen by one place, the place of the graph in it
   nearest its middle. The place is chosen among those that do not hurt a player standing there
-  (BOT-2.4) when the cube has any, and otherwise among those that do. `places` lists the cubes whose
-  place is within the digest's radius of the player's origin and in sight. A place is in sight when
+  (BOT-2.4) when the cube has any, and otherwise among those that do. No place is chosen while what
+  bears a player there is away (BOT-2.7), as a bridge drawn back into a wall is. `places` lists the
+  cubes whose place is within the digest's radius of the player's origin and in sight. A place is in
+  sight when
   the line from the player's eye, its origin raised by its `view_ofs`, to the place raised by the
   same, meets nothing in the world or its brush models (`MOVE_NOMONSTERS`, WORLD-8.4). So a closed
   door hides what is behind it. A cube is not listed while a thing (BOT-2.15) stands on its place.
@@ -738,6 +800,13 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   A line 6.6 degrees up in Quake arrives as 5.625. So a shot aimed along the line from the eye, 22
   units above the origin (`client.qc`'s `self.view_ofs = '0 0 22';`), lands low twice over: the gun
   is below the eye, and the move's angle is cut toward level.
+- **AGPLAY-5.8** Each foe of AGPLAY-5.5 has `blocks`: whether a move into it is clipped. It is
+  false when the foe's `solid` is `SOLID_NOT` or `SOLID_TRIGGER`. id links an edict with
+  `SOLID_NOT` nowhere: "`if (ent->v.solid == SOLID_NOT)`" then "`return;`" (`SV_LinkEdict`,
+  `world.c`). It links one with `SOLID_TRIGGER` only among the triggers. `SV_ClipToLinks` clips a
+  move against the rest. So a foe the game has put down for a while, as id's zombie is after two
+  hits ("`// hit again, so drop down`", `zombie_pain`, `zombie.qc`), is walked through until it
+  gets up.
 
 ### Constants
 

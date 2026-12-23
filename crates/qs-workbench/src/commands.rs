@@ -829,12 +829,15 @@ impl<C: HasWorkbench + 'static> Command<C> for CodeFix {
                 path: params.path.clone(),
                 offset,
             })?;
-        workbench.apply_action(action)?;
-        Ok(Outcome::outside_history(ActionInfo {
-            title: action.title.clone(),
-            code: action.code.as_str().to_owned(),
-            path: action.edit.path.clone(),
-        }))
+        let change = workbench.apply_action(action)?;
+        Ok(Outcome::undoable(
+            ActionInfo {
+                title: action.title.clone(),
+                code: action.code.as_str().to_owned(),
+                path: action.edit.path.clone(),
+            },
+            TextStep::new(vec![change], Saved::Unsaved),
+        ))
     }
 }
 

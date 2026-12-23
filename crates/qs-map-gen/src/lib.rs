@@ -35,7 +35,7 @@ pub use kit::{
     Arch, Door, KIT_MIN_WALL, KIT_WALL, KitError, Opening, PassageKit, PassageParts, RoomKit,
     RoomParts, Textures, WallLights,
 };
-use layout::{Doorway, Form, Has, Heading, Plan, RoomPlan};
+use layout::{Doorway, ExitBy, Form, HALF_CELL, Has, Heading, Plan, RoomPlan, WallDoor};
 pub use layout::{LevelForm, Side};
 use mass::{Coat, Mass};
 pub use mission::{LockKind, Report};
@@ -325,6 +325,15 @@ const GATE_DEPTH: f64 = 4.0;
 /// How far above the floor the exit's light is, and how bright.
 const EXIT_LIGHT_LIFT: f64 = 96.0;
 const EXIT_LIGHT: f64 = 300.0;
+/// A Hexen II exit's way out (L-258): how far its passage runs past the exit room's wall at
+/// most, and at least; how much rock is left past its end, inside the room's cell; how far
+/// inside the wall it starts, so it cuts through what stands at the wall; and the depth of its
+/// trigger. Raven's exit triggers are 6 to 14 units deep, across a doorway or passage.
+const EXIT_WAY_DEEP: f64 = 64.0;
+const EXIT_WAY_LEAST: f64 = 48.0;
+const EXIT_WAY_ROCK: f64 = 16.0;
+const EXIT_WAY_INSIDE: f64 = 8.0;
+const EXIT_TRIGGER_DEEP: f64 = 8.0;
 
 /// A button: half its width and height, how far it stands out of its wall, and how far above
 /// the floor its bottom is, at a standing player's chest.
@@ -776,7 +785,13 @@ impl Assembly<'_> {
         let mut muster = Muster::default();
         for (place, room_plan) in plan.rooms.iter().enumerate() {
             let part = if place == exit { Part::Exit } else { Part::Way };
-            let doors = plan.doors_of(place);
+            let mut doors = plan.doors_of(place);
+            let exit_way = if place == exit {
+                self.exit_way(room_plan, &doors)
+            } else {
+                None
+            };
+            doors.extend(exit_way.map(|(side, _)| WallDoor { side, offset: 0.0 }));
             let mut dress = self.paints.world.parts().to_vec();
             rng.shuffle(&mut dress);
             dress.truncate(rng.below(dress.len()).saturating_add(1));
@@ -907,7 +922,10 @@ impl Assembly<'_> {
                 Wake::OnAlarm
             };
             if place == exit {
-                self.exit(stand)?;
+                match exit_way {
+                    Some((side, deep)) => self.exit_doorway(room_plan, side, deep, &paints)?,
+                    None => self.exit(stand)?,
+                }
             }
             let depth = Depth {
                 rooms: room_plan.depth,
@@ -1072,6 +1090,79 @@ impl Assembly<'_> {
         Ok(made)
     }
 
+    /// The wall of the exit's room that its way out leaves by, and how far that way runs past
+    /// the wall, for a game whose exits are a way on: Hexen II's, whose players find the exit
+    /// as a doorway to walk through, as in Raven's levels (L-258). It is the wall with no doorway
+    /// in `doors` past which the way out runs furthest in the cell's rock, the first of several
+    /// as good: a stub looks like the end of the room, and not like a way on. `None` for Quake, whose exit stands in
+    /// the room on its slipgate, and when no wall has room.
+    fn exit_way(&self, room: &RoomPlan, doors: &[WallDoor]) -> Option<(Side, f64)> {
+        match self.request.roster {
+            Roster::Quake => None,
+            Roster::Hexen2 => Side::ALL
+                .into_iter()
+                .filter(|&side| doors.iter().all(|door| door.side != side))
+                .map(|side| {
+                    let rock = HALF_CELL - room.reach(side) - EXIT_WAY_ROCK;
+                    (side, rock.min(EXIT_WAY_DEEP))
+                })
+                .filter(|&(_, deep)| deep >= EXIT_WAY_LEAST)
+                .reduce(|best, next| if next.1 > best.1 { next } else { best }),
+        }
+    }
+
+    /// The exit as a way on (L-258): a passage `deep` past the middle of `room`'s wall on
+    /// `side`, a doorway's width and height, with a thin trigger across its doorway back to the
+    /// level's own start, and a light there.
+    fn exit_doorway(
+        &mut self,
+        room: &RoomPlan,
+        side: Side,
+        deep: f64,
+        paints: &Paints,
+    ) -> Result<(), GenError> {
+        let [mx, my] = room.middle;
+        let [fx, fy] = side.facing();
+        let reach = room.reach(side);
+        let floor = room.door_floor(Heading::Wall(side));
+        let height = [floor, floor + passage::HEIGHT];
+        let across = [
+            (fy * passage::HALF_WIDTH).abs(),
+            (fx * passage::HALF_WIDTH).abs(),
+        ];
+        let span = |[from, to]: [f64; 2]| {
+            let [a, b] = [
+                [mx + fx * from, my + fy * from],
+                [mx + fx * to, my + fy * to],
+            ];
+            DBounds::new(
+                DVec3::new(
+                    a[0].min(b[0]) - across[0],
+                    a[1].min(b[1]) - across[1],
+                    height[0],
+                ),
+                DVec3::new(
+                    a[0].max(b[0]) + across[0],
+                    a[1].max(b[1]) + across[1],
+                    height[1],
+                ),
+            )
+        };
+        let space = Coat::space(&paints.floor, &paints.ceiling, &paints.wall);
+        self.mass
+            .carve(&space.boxed(span([reach - EXIT_WAY_INSIDE, reach + deep]))?)?;
+        // Across the doorway, just past the wall, so a player who steps into it leaves however
+        // short the passage is.
+        let trigger =
+            Coat::all(self.paints.trigger()).boxed(span([reach, reach + EXIT_TRIGGER_DEEP]))?;
+        self.place_brush(CHANGE_LEVEL, trigger, &[("map", self.request.name)])?;
+        self.light((
+            DVec3::new(mx + fx * reach, my + fy * reach, floor + EXIT_LIGHT_LIFT),
+            EXIT_LIGHT,
+        ))?;
+        Ok(())
+    }
+
     /// The exit at `stand`: a trigger back to the level's own start, between four posts
     /// under a light, on a slipgate when the game has one.
     fn exit(&mut self, point: DVec3) -> Result<(), GenError> {
@@ -1131,7 +1222,10 @@ impl Request<'_> {
     pub fn generate(&self) -> Result<Level, GenError> {
         let mut rng = Rng::new(self.seed);
         let paints = Paints::choose(self.textures, &mut rng)?;
-        let has = Has::of(&paints);
+        let has = Has::of(&paints).left_by(match self.roster {
+            Roster::Quake => ExitBy::Room,
+            Roster::Hexen2 => ExitBy::Passage,
+        });
         let (mut plan, report) = self.best(has, &mut rng)?;
         plan.place_doorways(&mut rng);
         plan.fit_passages();

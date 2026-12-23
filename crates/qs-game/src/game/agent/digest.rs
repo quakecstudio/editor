@@ -9,7 +9,8 @@
 
 use qc_progs::Progs;
 use qs_client::{
-    BarReading, Client, Hexen2Reading, IntermissionKind, PlayerReading, SentEntity, Whose,
+    BarReading, Client, Hexen2Reading, IntermissionKind, ModelIndex, PlayerReading, SentEntity,
+    Whose,
 };
 use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
 use qs_units::{Axis, Bounds, Vec3};
@@ -359,7 +360,23 @@ impl Game {
         (origin, eye): (Vec3, Vec3),
         radius: f64,
     ) -> Vec<Value> {
-        let sent = client.sent_entities();
+        let mut sent = client.sent_entities();
+        // AGPLAY-2.19: what a shot sets off is listed though the client is not sent it, as a
+        // trigger with `health`, whose `InitTrigger` sets "`self.modelindex = 0;`".
+        let unsent: Vec<SentEntity> = self
+            .world
+            .bodies(progs)
+            .into_iter()
+            .filter(|body| body.opens_when_shot())
+            .filter(|body| !sent.iter().any(|sent| sent.number == body.number))
+            .map(|body| SentEntity {
+                number: body.number,
+                origin: body.origin,
+                model: ModelIndex::NONE,
+                frame: 0,
+            })
+            .collect();
+        sent.extend(unsent);
         let mut gun = origin;
         gun[Axis::Z] += GUN_HEIGHT;
         let mut near: Vec<(f32, SentEntity, Bounds)> = Vec::new();

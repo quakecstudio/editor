@@ -33,7 +33,7 @@ const START_MAP: &str = "demo1";
 const NEXT_MAP: &str = "demo2";
 /// The classes of `data1`, `CLASS_PALADIN` (1) to `CLASS_ASSASSIN` (4) in uHexen2's
 /// `gamecode/hc/h2/constant.hc`, with their names.
-const CLASSES: [(u8, &str); 4] = [
+pub(crate) const CLASSES: [(u8, &str); 4] = [
     (1, "Paladin"),
     (2, "Crusader"),
     (3, "Necromancer"),

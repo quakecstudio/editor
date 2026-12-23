@@ -25,6 +25,8 @@ use super::{Host, HostSpec, settled_as};
 /// `monster_thing` a monster that can be hurt, `wall` a box that fills the corridor, `gate`, `veil`
 /// and `crate` one that moves away, stops being solid and is removed 12 seconds after it spawns,
 /// and `slab` one 192 thick, the item and the slab with a model so the client is sent them;
+/// `func_door` with `spawnflags` 8 is a gold key door, which a player's touch moves 384 up
+/// when it holds the gold key, as `key_give` makes it;
 /// `trigger_multiple` removes the `func_door` when a player touches it, or for one with a `wait`,
 /// the first time moves it 192 down and back `wait` seconds later; `pain`
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
@@ -73,6 +75,7 @@ void() veil_think = { self.solid = 0; setorigin(self, self.origin); };
 void() veil = { wall(); self.think = veil_think; self.nextthink = time + 12; };
 void() crate_think = { remove(self); };
 void() crate = { wall(); self.think = crate_think; self.nextthink = time + 12; };
+void() mob = { hedge(); self.think = crate_think; self.nextthink = time + 60; };
 void() slab = {
     self.solid = 2;
     setmodel(self, \"progs/player.mdl\");
@@ -80,6 +83,11 @@ void() slab = {
     setorigin(self, self.origin);
 };
 .float spawnflags;
+void() key_touch = {
+    if ((self.items & other.items) == self.items)
+        setorigin(self, '0 0 384');
+};
+void() key_give = { the_player.items = the_player.items | 262144; };
 void() func_door = {
     self.solid = 4;
     self.movetype = 7;
@@ -87,6 +95,10 @@ void() func_door = {
     self.pos2 = '0 0 -64';
     if (self.spawnflags & 1)
         setorigin(self, self.pos2);
+    if (self.spawnflags & 8) {
+        self.items = 262144;
+        self.touch = key_touch;
+    }
 };
 void() func_train = {
     self.solid = 4;
@@ -201,7 +213,10 @@ void() func_button = {
     self.movetype = 7;
     setmodel(self, self.model);
     self.pos2 = '0 0 4' - '0 0 1' * self.size_z;
-    self.touch = sink_touch;
+    if (self.health)
+        self.takedamage = 1;
+    else
+        self.touch = sink_touch;
 };
 void() plat_crush = {
     if (self.state == 3)
@@ -253,8 +268,18 @@ void() gate_touch = {
                 remove(door);
         }
 };
+// As id's `InitTrigger`: linked by its model, which it then clears.
 void() trigger_multiple = {
     self.solid = 1;
+    setmodel(self, self.model);
+    self.modelindex = 0;
+    self.model = \"\";
+    self.touch = gate_touch;
+};
+// A lever names no target: its touch opens the door as the gate's does.
+void() func_lever = {
+    self.solid = 4;
+    self.movetype = 7;
     setmodel(self, self.model);
     self.touch = gate_touch;
 };
@@ -914,7 +939,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 // spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
 // spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
-// spec AGPLAY-4.9, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
+// spec AGPLAY-4.31, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -1027,7 +1052,7 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11, AGPLAY-4.26: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
@@ -1100,7 +1125,7 @@ fn the_player_jumps_pit_after_pit() {
     }
 }
 
-// spec AGPLAY-4.17, AGPLAY-4.9, AGPLAY-4.10: an edict is walked toward where a player stands on
+// spec AGPLAY-4.17, AGPLAY-4.31, AGPLAY-4.10: an edict is walked toward where a player stands on
 // it until the player touches it, and a second walk takes the graph the first made without
 // waiting, in each game
 #[test]
@@ -1161,8 +1186,9 @@ fn a_walk_to_a_button_over_a_pit_stops_at_the_edge() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.9: a walk over a bridge that has not been brought in has no route, and
+// spec BOT-2.7, AGPLAY-4.31: a walk over a bridge that has not been brought in has no route, and
 // arrives once it is in, in each game
+// spec AGPLAY-5.2: the places on it are in the view only once it is in
 #[test]
 fn a_walk_waits_for_a_bridge_to_be_in() {
     let bridge = || {
@@ -1189,7 +1215,20 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         let over = json!({ "point": [384.0, 0.0, 24.0] });
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        let on_bridge = |host: &mut Host| {
+            let (state, _) = host.call("state", &json!({ "radius": 2048 }));
+            let places = state["view"]["places"].as_array().unwrap().clone();
+            places
+                .iter()
+                .filter_map(|place| {
+                    Some((place["point"][0].as_f64()?, place["point"][2].as_f64()?))
+                })
+                .filter(|(x, z)| (16.0..240.0).contains(x) && *z > 0.0)
+                .count()
+        };
+        assert_eq!(on_bridge(&mut host), 0, "{game:?}: away");
         spawned(&mut host, "bridge_in", [0.0; 3]);
+        assert_ne!(on_bridge(&mut host), 0, "{game:?}: in");
         let (ended, _) = walked(&mut host, &over);
         assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
         assert!(host.origin()[0] > 340.0, "{game:?}: {:?}", host.origin());
@@ -1225,7 +1264,7 @@ fn a_walk_crosses_a_pit_over_a_button() {
     }
 }
 
-// spec AGPLAY-4.9, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
+// spec AGPLAY-4.31, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
 // away, and over the bridge once it is in, in each game
 #[test]
 fn a_walk_goes_round_a_bridge_that_is_away() {
@@ -1285,7 +1324,7 @@ fn a_dry_walk_makes_no_leap_over_slime() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.9: a train's deck is walked onto at the stop it is at, and off it only at
+// spec BOT-2.7, AGPLAY-4.31: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
 fn a_walk_leaves_a_train_only_at_its_stop() {
@@ -1323,7 +1362,7 @@ fn a_walk_leaves_a_train_only_at_its_stop() {
     }
 }
 
-// spec AGPLAY-4.9, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// spec AGPLAY-4.31, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
 // any place, a slab across the corridor, is walked to until the player touches its box
 #[test]
 fn the_player_walks_to_a_wide_edict() {
@@ -1384,7 +1423,7 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
-// spec AGPLAY-4.21: where a walk was stuck, a wall across the only corridor, every move through it
+// spec AGPLAY-4.28: where a walk was stuck, a wall across the only corridor, every move through it
 // stays out of the routes, while the way back is open and after a walk to a point before it
 // arrives, so the far point has no route; a walk to an edict that arrives lets them back in, in
 // each game
@@ -1429,7 +1468,7 @@ fn a_place_a_thing_stands_on_is_not_listed() {
     }
 }
 
-// spec AGPLAY-4.21: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
+// spec AGPLAY-4.28: a walk stuck jumping for a ledge, held off it by what is no edict it notes,
 // notes where the player stands under its jump, so the next walk tries another way up, in each game
 #[test]
 fn a_walk_stuck_in_a_jump_goes_another_way_next() {
@@ -1447,7 +1486,7 @@ fn a_walk_stuck_in_a_jump_goes_another_way_next() {
     }
 }
 
-// spec AGPLAY-4.21: a place behind what a walk was stuck on has no route while that stays, and
+// spec AGPLAY-4.28: a place behind what a walk was stuck on has no route while that stays, and
 // once it moved away, stopped being solid or was removed a walk goes through where it was, in
 // each game
 #[test]
@@ -1468,6 +1507,38 @@ fn what_opened_after_a_walk_was_stuck_on_it_is_walked_through() {
             assert_eq!(waited["end"], "done", "{game:?} {blocker}: {waited}");
             assert_eq!(end(&mut host), "arrived", "{game:?} {blocker}");
         }
+    }
+}
+
+// spec AGPLAY-4.28: a walk stuck on a crowd of monsters, no thing, notes a box with no edict; once
+// the crowd has gone, a walk through where it stood arrives, though no walk to an edict has, and
+// while it stands the walk goes that way again, there being no other, in each game; L-255: no walk
+// answers no_route through a doorway that monsters stood in
+#[test]
+fn a_walk_stuck_on_monsters_goes_that_way_again() {
+    /// The most frames one `advance` runs.
+    const ADVANCE_MOST: u32 = 720;
+    /// The advances that pass the 60 seconds the mob stands: a minute at 72 frames a second.
+    const ADVANCES_PAST_GONE: u32 = 6;
+    /// Walks into the mob: more than the ways past it, which are fewer than the mob's 256
+    /// units across over the 16-unit boxes noted.
+    const TRIES: usize = 6;
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        spawned(&mut host, "mob", [224.0, 0.0, 1.0]);
+        let far = json!({ "point": FAR });
+        let end = |host: &mut Host| walked(host, &far).0["end"].clone();
+        // Each walk stuck notes another box, till they cover every way past the mob; then it
+        // goes through them again rather than finding no route.
+        for walk in 0..TRIES * 2 {
+            assert_eq!(end(&mut host), "stuck", "{game:?}: walk {walk}");
+        }
+        for _ in 0..ADVANCES_PAST_GONE {
+            let (waited, _) = host.call("advance", &json!({ "frames": ADVANCE_MOST }));
+            assert_eq!(waited["end"], "done", "{game:?}: {waited}");
+        }
+        assert_eq!(end(&mut host), "arrived", "{game:?}");
     }
 }
 
@@ -1806,7 +1877,7 @@ fn damage_comes_before_a_foe_seen_on_the_same_frame() {
     }
 }
 
-// spec AGPLAY-4.9: a graph a walk made is made again from the next compiled map the level
+// spec AGPLAY-4.31: a graph a walk made is made again from the next compiled map the level
 // runs, as map/swap gives it: with the lift gone, no route leads to the high floor, in each game
 #[test]
 fn the_graph_is_made_again_from_the_next_map() {
@@ -1935,9 +2006,34 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     }
 }
 
-// spec BOT-2.21: a door that only a trigger opens is gone through by a walk that passes the
-// trigger on its way: with the trigger across the corridor before the door, one walk passes it and
-// goes through; with it in a dead end behind the start, the walk goes there first, in each game
+// spec BOT-2.27: a gold key door across the corridor, with its key on the start's side, is shut to
+// a player without the key: a walk past it has no route and stays on the start's side. Once the
+// player holds the key, the walk
+// touches the door open and arrives, in Quake and QuakeWorld (e2m1, e4m1)
+#[test]
+fn a_walk_goes_through_a_key_door_only_with_its_key() {
+    let mut map = course();
+    let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 384.0]);
+    let door = [("spawnflags", "8"), ("angle", "-1")];
+    map.push_entity(entity("func_door", &door, vec![slab]));
+    // The key lies on the start's side, so the level holds the way past the door.
+    map.push_entity(entity("item_key2", &[("origin", "-400 96 24")], Vec::new()));
+    let past = json!({ "point": [-96.0, 0.0, 24.0] });
+    for spec in COURSES.iter().filter(|spec| spec.game != GameKind::Hexen2) {
+        let game = spec.game;
+        let mut host = on_map(*spec, "key", &map);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "no_route", "{game:?}, no key: {ended}");
+        assert!(host.origin()[0] < -208.0, "{game:?}: {:?}", host.origin());
+        spawned(&mut host, "key_give", [0.0; 3]);
+        let (ended, _) = walked(&mut host, &past);
+        assert_eq!(ended["end"], "arrived", "{game:?}, with the key: {ended}");
+    }
+}
+
+// spec AGPLAY-4.30: a door that only a trigger opens is gone through by a walk that goes to the
+// trigger first: with the trigger across the corridor before the door, or in a dead end behind the
+// start, in each game
 // (L-252)
 #[test]
 fn a_walk_goes_through_a_shut_door_by_its_trigger() {
@@ -1954,8 +2050,7 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
         map
     };
     let before = course_with(cuboid([-300.0, -128.0, 0.0], [-260.0, 128.0, 64.0]));
-    // Thick enough that a walker that comes to a place in it surely touches it (BOT-2.21), and out
-    // of the start's reach.
+    // Out of the start's reach.
     let behind = course_with(cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]));
     let past = json!({ "point": [-100.0, 0.0, 24.0] });
     for spec in COURSES {
@@ -1965,6 +2060,281 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
             let (ended, _) = walked(&mut host, &past);
             assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
         }
+    }
+}
+
+// spec AGPLAY-4.30, BOT-11.1, BOT-11.2, BOT-11.4: a door that only the level's QuakeC opens, from a
+// trigger or a lever in a dead end behind the start that names no target, is gone through by a walk
+// that goes to the opener first: one the touch removes, and one it moves away from where it was, in
+// each game
+#[test]
+fn a_walk_sets_off_what_the_quakec_opens_its_way_with() {
+    let course_with = |opener: Entity, wait: &str| {
+        let mut map = course();
+        let slab = cuboid([-208.0, -128.0, 0.0], [-192.0, 128.0, 192.0]);
+        let door = [("targetname", "gate"), ("angle", "-1"), ("wait", wait)];
+        map.push_entity(entity("func_door", &door, vec![slab]));
+        map.push_entity(opener);
+        map
+    };
+    let trigger = cuboid([-528.0, -64.0, 0.0], [-480.0, 64.0, 64.0]);
+    let lever = cuboid([-512.0, -16.0, 0.0], [-496.0, 16.0, 48.0]);
+    let opener = |class: &str, brush: &Brush| entity(class, &[], vec![brush.clone()]);
+    let openers = [
+        (
+            "trigger",
+            course_with(opener("trigger_multiple", &trigger), "0"),
+        ),
+        ("lever", course_with(opener("func_lever", &lever), "0")),
+        (
+            "moved",
+            course_with(opener("trigger_multiple", &trigger), "30"),
+        ),
+    ];
+    let past = json!({ "point": [-100.0, 0.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        for (case, map) in &openers {
+            let mut host = on_map(spec, case, map);
+            let (ended, _) = walked(&mut host, &past);
+            assert_eq!(ended["end"], "arrived", "{game:?}, {case}: {ended}");
+            assert!(
+                host.origin()[0] > -150.0,
+                "{game:?}, {case}: {:?}",
+                host.origin()
+            );
+        }
+    }
+}
+
+/// A floor whose way down to a room under it is a shaft 128 square at x 0 to 128, stopped by a
+/// door 16 thick at the floor's top that goes down 192 to the room's floor, with a lever at the
+/// start that sends it down: the room is reached only on the door.
+fn shaft() -> MapFile {
+    let (west, east, wide, high, wall) = (-512.0, 512.0, 128.0, 256.0, 16.0);
+    let brushes = vec![
+        cuboid(
+            [west - wall, -wide - wall, -240.0],
+            [east + wall, wide + wall, -224.0],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, high],
+            [east + wall, wide + wall, high + wall],
+        ),
+        cuboid(
+            [west - wall, -wide - wall, -224.0],
+            [west, wide + wall, high],
+        ),
+        cuboid(
+            [east, -wide - wall, -224.0],
+            [east + wall, wide + wall, high],
+        ),
+        cuboid([west, -wide - wall, -224.0], [east, -wide, high]),
+        cuboid([west, wide, -224.0], [east, wide + wall, high]),
+        // The floor west of the shaft, the room's floor, the floor over the room, and the floor
+        // and wall east of the room.
+        cuboid([west, -wide, -224.0], [0.0, wide, 0.0]),
+        cuboid([0.0, -wide, -224.0], [384.0, wide, -208.0]),
+        cuboid([128.0, -wide, -96.0], [384.0, wide, 0.0]),
+        cuboid([384.0, -wide, -224.0], [east, wide, 0.0]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    let door = [
+        ("targetname", "gate"),
+        ("angle", "-2"),
+        ("lip", "-176"),
+        ("wait", "30"),
+    ];
+    let slab = cuboid([0.0, -wide, -16.0], [128.0, wide, 0.0]);
+    file.push_entity(entity("func_door", &door, vec![slab]));
+    let lever = cuboid([-512.0, -16.0, 0.0], [-496.0, 16.0, 48.0]);
+    file.push_entity(entity("func_lever", &[], vec![lever]));
+    file
+}
+
+/// A square room 512 across, cut corner to corner by a shut door: a slab 16 thick from its
+/// north-west corner to its south-east, named, so no touch opens it (`LinkDoors`), and fired by
+/// nothing. Its box is the whole room. The room's middle is [`DIAGONAL_MIDDLE`], so the
+/// player's start, at -448 0 24, is in its north-east half, inside the door's box.
+fn cut_corner_to_corner() -> MapFile {
+    let [mx, my] = DIAGONAL_MIDDLE;
+    let (half, high, wall) = (256.0, 256.0, 16.0);
+    let room = |min: [f64; 2], max: [f64; 2], z: [f64; 2]| {
+        cuboid(
+            [mx + min[0], my + min[1], z[0]],
+            [mx + max[0], my + max[1], z[1]],
+        )
+    };
+    let (out, wide) = (half + wall, [-half - wall, half + wall]);
+    let brushes = vec![
+        room([wide[0]; 2], [wide[1]; 2], [-wall, 0.0]),
+        room([wide[0]; 2], [wide[1]; 2], [high, high + wall]),
+        room([-out, -out], [-half, out], [0.0, high]),
+        room([half, -out], [out, out], [0.0, high]),
+        room([-half, -out], [half, -half], [0.0, high]),
+        room([-half, half], [half, out], [0.0, high]),
+    ];
+    let corners: Vec<DVec3> = [
+        [-half - 8.0, half],
+        [-half + 8.0, half],
+        [half - 8.0, -half],
+        [half + 8.0, -half],
+    ]
+    .into_iter()
+    .flat_map(|[x, y]| {
+        [
+            DVec3::new(mx + x, my + y, 0.0),
+            DVec3::new(mx + x, my + y, high),
+        ]
+    })
+    .collect();
+    let slab = Brush::convex_hull(&corners, &surface("rock")).unwrap();
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "func_door",
+        &[("targetname", "never"), ("angle", "-1")],
+        vec![slab],
+    ));
+    file
+}
+
+/// The middle of [`cut_corner_to_corner`]'s room.
+const DIAGONAL_MIDDLE: [f64; 2] = [-598.0, -150.0];
+
+// spec BOT-2.23: a shut door on the diagonal keeps out the moves through its slab, not every
+// move into its box, so a walk in its box on one side of it goes to another point on that side,
+// in each game (a generated Hexen II level's door across a passage on the diagonal)
+#[test]
+fn a_walk_beside_a_diagonal_door_goes_round_in_its_box() {
+    let map = cut_corner_to_corner();
+    let [mx, my] = DIAGONAL_MIDDLE;
+    let beside = json!({ "point": [mx + 200.0, my - 100.0, 24.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "diagonal", &map);
+        let (ended, _) = walked(&mut host, &beside);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.30, BOT-11.1, BOT-2.7: a walk to the room under a door that a lever sends down
+// presses the lever, rides the door down and arrives, in each game (L-257, e1m1's lift)
+#[test]
+fn a_walk_rides_down_on_a_door_a_lever_lowers() {
+    let map = shaft();
+    let below = json!({ "point": [300.0, 0.0, -184.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shaft", &map);
+        let (ended, _) = walked(&mut host, &below);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, _, z] = host.origin();
+        assert!(x > 150.0 && z < -150.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec AGPLAY-4.30: a lever that did nothing as the level's openings were measured, the door it
+// lowers being down already, is measured again by a walk that needs it once the door has come back,
+// in each game
+#[test]
+fn a_lever_in_use_when_first_measured_is_found_later() {
+    let mut map = shaft();
+    for entity in &mut map.entities {
+        if entity.value(b"classname") == Some(b"func_door".as_slice()) {
+            entity.set(b"wait", b"3").unwrap();
+            entity.set(b"again", b"1").unwrap();
+        }
+    }
+    let below = json!({ "point": [300.0, 0.0, -184.0] });
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shaft", &map);
+        // Back into the lever, before any walk or digest measures it.
+        host.call("input", &json!({ "buttons": ["back"] }));
+        host.call("advance", &json!({ "frames": 60 }));
+        host.call("input", &json!({ "buttons": [] }));
+        super::view::state(&mut host, None);
+        host.call("advance", &json!({ "frames": 500 }));
+        let (ended, _) = walked(&mut host, &below);
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+    }
+}
+
+// spec AGPLAY-4.31, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
+// to a ledge beside it nearer the button's place but walled off from it, and presses it, in each
+// game (e1m1's three buttons)
+#[test]
+fn a_walk_to_a_button_goes_before_its_face() {
+    // In sight of the button from the ledge, but in the way of a player's box.
+    let pillar = cuboid([-48.0, 20.0, 0.0], [-20.0, 28.0, 128.0]);
+    let ledge = cuboid([-64.0, 28.0, 0.0], [0.0, 96.0, 32.0]);
+    let button = cuboid([-8.0, -16.0, 40.0], [0.0, 16.0, 72.0]);
+    let map = halved(vec![
+        entity("func_group", &[], vec![pillar, ledge]),
+        entity("func_button", &[], vec![button]),
+    ]);
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "face", &map);
+        let state = super::view::state(&mut host, Some(4096.0));
+        let button = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["classname"] == "func_button")
+            .map(|entity| entity["edict"].as_u64().unwrap())
+            .unwrap();
+        let (ended, _) = walked(&mut host, &json!({ "edict": button }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let [x, y, _] = host.origin();
+        assert!(x > -40.0 && y.abs() < 32.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec AGPLAY-4.32: a walk to a button that opens when shot, high on a wall with no floor within
+// reach of it, goes to a place the player's gun has a clear shot at it from, in each game (e1m4's
+// two buttons that bring its bridge)
+#[test]
+fn a_walk_to_a_shot_button_goes_where_it_is_shot_from() {
+    let button = cuboid([-216.0, 120.0, 200.0], [-184.0, 128.0, 232.0]);
+    let map = halved(vec![entity(
+        "func_button",
+        &[("health", "1")],
+        vec![button],
+    )]);
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "shot", &map);
+        let state = super::view::state(&mut host, Some(4096.0));
+        let button = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["classname"] == "func_button")
+            .map(|entity| entity["edict"].as_u64().unwrap())
+            .unwrap();
+        let (ended, _) = walked(&mut host, &json!({ "edict": button }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        let state = super::view::state(&mut host, Some(4096.0));
+        let shot = state["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entity| entity["edict"] == button)
+            .map(|entity| entity["shot"].clone());
+        assert_eq!(shot, Some(json!("clear")), "{game:?}: {:?}", host.origin());
     }
 }
 
@@ -2016,6 +2386,93 @@ fn a_walk_plans_again_once_at_a_door() {
         let mut host = on_map(spec, "shuts", &map);
         let (ended, _) = walked(&mut host, &past);
         assert_eq!(ended["end"], "stuck", "{game:?}: {ended}");
+    }
+}
+
+// No spec statement: L-256, from the foot of a lift that was sent up, a walk to another place on
+// the same floor arrives, and a walk to the floor above waits for the lift and rides it, in each
+// game
+#[test]
+fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_course(spec);
+        let (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, to the foot: {ended}");
+        spawned(&mut host, "lift_up", [0.0; 3]);
+        host.call("advance", &json!({ "frames": 100 }));
+        for point in [[760.0, 96.0, 24.0], FAR] {
+            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
+            if ended["end"] == "done" {
+                (ended, _) = walked(&mut host, &json!({ "point": point }));
+            }
+            assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
+        }
+        let [x, _, z] = host.origin();
+        assert!(x > 1100.0 && z > 150.0, "{game:?}: {:?}", host.origin());
+    }
+}
+
+// spec BOT-4.22: from under a lift that was sent up, whose trigger the player touches and so holds
+// it there, a walk to a place on the same floor and one to the floor above step clear, let the lift
+// come down and arrive, in each game (L-256)
+#[test]
+fn a_walk_from_under_a_raised_lift_steps_clear_of_it() {
+    for spec in COURSES {
+        let game = spec.game;
+        for point in [[760.0, 96.0, 24.0], FAR] {
+            let mut map = course();
+            for entity in &mut map.entities {
+                if entity.value(b"classname") == Some(b"func_plat".as_slice()) {
+                    entity.set(b"spawnflags", b"128").unwrap();
+                }
+            }
+            let mut host = on_map(spec, "under", &map);
+            let (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+            assert_eq!(ended["end"], "arrived", "{game:?}, to the foot: {ended}");
+            spawned(&mut host, "lift_up", [0.0; 3]);
+            host.call("advance", &json!({ "frames": 100 }));
+            let under = json!({ "type": "vector", "value": [928.0, 0.0, host.origin()[2]] });
+            let put = json!({ "edict": 1, "field": "origin", "value": under });
+            let id = Id::Number(8000);
+            assert!(matches!(
+                host.world.game.call(&id, "field/set", &put),
+                Answer::Now(Ok(_))
+            ));
+            host.call("advance", &json!({ "frames": 20 }));
+            assert!(host.origin()[2] < 60.0, "{game:?}: {:?}", host.origin());
+            let (mut ended, _) = walked(&mut host, &json!({ "point": point }));
+            if ended["end"] == "done" {
+                (ended, _) = walked(&mut host, &json!({ "point": point }));
+            }
+            assert_eq!(ended["end"], "arrived", "{game:?}, to {point:?}: {ended}");
+        }
+    }
+}
+
+// No spec statement: L-259, a walk from a plat standing at its top, with a wall over the shaft's
+// low side so that riding is the only way down, rides the plat down and arrives on the floor
+// below, in each game: Hexen II's player has its origin at its feet, where Quake's is 24 above
+#[test]
+fn a_walk_rides_a_plat_down_from_its_top() {
+    let mut walled = course();
+    let wall = cuboid([848.0, -128.0, 112.0], [864.0, 128.0, 384.0]);
+    if let Some(world) = walled.entities.first_mut() {
+        world.items.push(Item::Brush(wall));
+    }
+    for spec in COURSES {
+        let game = spec.game;
+        let mut host = on_map(spec, "walled", &walled);
+        let (ended, _) = walked(&mut host, &json!({ "point": [928.0, 0.0, 152.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}, up: {ended}");
+        assert!(host.origin()[2] > 120.0, "{game:?}: {:?}", host.origin());
+        let (mut ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        if ended["end"] == "done" {
+            (ended, _) = walked(&mut host, &json!({ "point": [800.0, 0.0, 24.0] }));
+        }
+        assert_eq!(ended["end"], "arrived", "{game:?}, down: {ended}");
+        let [x, _, z] = host.origin();
+        assert!(x < 864.0 && z < 40.0, "{game:?}: {:?}", host.origin());
     }
 }
 
@@ -2072,7 +2529,7 @@ fn a_walk_waits_for_a_fired_lift_to_come_back() {
     }
 }
 
-// spec AGPLAY-4.9: a map given while the graph is made is made again, so the walk routes on
+// spec AGPLAY-4.31: a map given while the graph is made is made again, so the walk routes on
 // it; spec AGPLAY-4.10: a level loaded while the graph is made ends the walk after no frame with
 // `level_change`, in each game
 #[test]
@@ -2174,7 +2631,7 @@ fn a_walk_at_its_place_already_runs_no_frame() {
     }
 }
 
-// spec AGPLAY-4.9: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
+// spec AGPLAY-4.31: with no place of the graph within AGPLAY_PLACE_REACH of the place, or no route
 // from where the player stands to it, `goto` is answered after no frame with `no_route`;
 // spec AGPLAY-4.10: every button is let go as a walk ends, in each game
 #[test]
@@ -2277,7 +2734,7 @@ fn a_swimmer_is_walked_from_where_it_is_and_not_stopped() {
     }
 }
 
-// spec AGPLAY-4.9: a point past a wall, though places of the start's room are within
+// spec AGPLAY-4.31: a point past a wall, though places of the start's room are within
 // AGPLAY_PLACE_REACH of it, has no place in line with it, so `goto` is answered after no frame
 // with `no_route`, while a point on the start's side of the wall is walked to, in each game
 #[test]
@@ -2568,7 +3025,7 @@ fn on_map_with(spec: HostSpec, map: &MapFile, settings: &[(&str, f32)]) -> Host 
     host
 }
 
-// spec BOT-2.19, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
+// spec BOT-2.40, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
 // past it, or on one that goes on, 40 up or level, at a gravity of 100 and 50 and with a run of 200.
 // So it does over a gap a leap clears at a gravity of 1600, and it has no route across a wider one
 // there, in each game
@@ -2599,5 +3056,31 @@ fn a_leap_follows_the_games_gravity_and_speed() {
             assert!(lowest > 0.0, "{case}: it fell into the gap: {ended}");
             assert_eq!(ended["end"], end, "{case}: {ended}");
         }
+    }
+}
+
+// spec BOT-2.45: a train that comes to a corner with a `wait` below 0 stays there as solid as a
+// ledge: its deck, a jump above the floor, is jumped onto, not walked into, in each game
+#[test]
+fn a_walk_jumps_onto_a_train_parked_for_good() {
+    for spec in COURSES {
+        let game = spec.game;
+        let mut map = ledged(1.0);
+        let deck = cuboid([0.0, -64.0, 1.0], [128.0, 64.0, 31.0]);
+        map.push_entity(entity("func_train", &[("target", "stop")], vec![deck]));
+        map.push_entity(entity(
+            "path_corner",
+            &[
+                ("targetname", "stop"),
+                ("target", "stop"),
+                ("wait", "-1"),
+                ("origin", "0 -64 1"),
+            ],
+            Vec::new(),
+        ));
+        let mut host = on_map(spec, "parked", &map);
+        let (ended, _) = walked(&mut host, &json!({ "point": [64.0, 0.0, 55.0] }));
+        assert_eq!(ended["end"], "arrived", "{game:?}: {ended}");
+        assert!(host.origin()[2] > 50.0, "{game:?}: {:?}", host.origin());
     }
 }

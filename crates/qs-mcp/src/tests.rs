@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 use qc_project::FsLoader;
-use qs_commands::remote::Host;
+use qs_commands::remote::{Described, Host};
 use qs_commands::{Registry, Session};
 use qs_workbench::reference::Topic;
 use qs_workbench::{
@@ -19,7 +21,7 @@ use qs_workbench::{
 };
 use serde_json::{Value, json};
 
-use super::{Access, Connected, ProjectUse, Server, ServerSettings};
+use super::{Access, Commands, Connected, ProjectUse, Server, ServerSettings, ToolError};
 
 /// A fresh project on disk for test `name`: a `progs.src` and a `world.qc` of `world`.
 fn project(name: &str, world: &str) -> PathBuf {
@@ -1592,4 +1594,119 @@ fn unsaved_map_edits_are_kept_when_the_client_goes() {
             .unwrap()
             .contains("left unsaved")
     );
+}
+
+/// A session that offers `project.info` alone and tells `ran` the id of each command it runs.
+struct Recording {
+    ran: Sender<String>,
+}
+
+impl Commands for Recording {
+    fn offered(&self) -> Vec<Described> {
+        vec![
+            serde_json::from_value(json!({
+                "id": "project.info", "summary": "The open project.",
+                "params": { "type": "object" }, "access": "read"
+            }))
+            .unwrap(),
+        ]
+    }
+
+    fn run(&mut self, id: &str, _arguments: Value) -> Result<Value, ToolError> {
+        // A test that has ended no longer reads what ran.
+        let _sent = self.ran.send(id.to_owned());
+        Ok(json!({}))
+    }
+}
+
+/// A server over a [`Recording`] session, and the ids it runs.
+fn recording() -> (Server, Receiver<String>) {
+    let (ran, runs) = channel();
+    let root = std::env::temp_dir();
+    let settings = ServerSettings {
+        project: root.clone(),
+        read: vec![root],
+        write: Vec::new(),
+        project_use: ProjectUse::Read,
+        name: "quakec-ide".to_owned(),
+        version: "0".to_owned(),
+    };
+    (
+        Server::start(move || Ok(Recording { ran }), settings).unwrap(),
+        runs,
+    )
+}
+
+// No spec statement: L-254, what the game and the terminals sent is read after each call, before
+// its answer, as the app's frame reads it: unread, a game's edict events grew the server by about
+// 87 MB a `game.act` of 720 frames
+#[test]
+fn each_call_reads_what_the_game_and_terminals_sent() {
+    let (server, runs) = recording();
+    let [init, initialized] = opening("2025-11-25");
+    let answers = exchange(
+        server,
+        &[init, initialized, call(1, "project.info", &json!({}))],
+    );
+    assert_eq!(answers["1"]["result"]["isError"], false, "{}", answers["1"]);
+    let ran: Vec<String> = runs.try_iter().collect();
+    let called = ran.iter().rposition(|id| id == "project.info").unwrap();
+    assert_eq!(
+        ran.get(called + 1..called + 3),
+        Some(&["preview.poll".to_owned(), "terminal.poll".to_owned()][..]),
+        "{ran:?}"
+    );
+}
+
+// No spec statement: L-254, a session waiting for a call still reads what was sent, as a game left
+// running grew the server by about 9 MB a second
+#[test]
+fn a_waiting_session_reads_what_was_sent() {
+    let (_server, runs) = recording();
+    // The limit only ends a failing run: the first read comes after 50 ms.
+    let limit = Duration::from_secs(10);
+    let read = std::iter::from_fn(|| runs.recv_timeout(limit).ok()).any(|id| id == "terminal.poll");
+    assert!(read, "nothing read what was sent while the session waited");
+}
+
+// No spec statement: L-254, what the server's own reads take that a command tells only once waits
+// for the client's own call: that a terminal changed, and the edict picked last, told once
+#[test]
+fn what_the_server_read_is_told_when_the_client_asks() {
+    let mut unread = super::Unread::default();
+    unread.keep("terminal.poll", &json!(true));
+    unread.keep("terminal.poll", &json!(false));
+    unread.keep(
+        "preview.poll",
+        &json!({ "state": "paused", "picked": "door" }),
+    );
+    unread.keep("preview.poll", &json!({ "state": "playing" }));
+    let mut told = |id: &str, answer: Value| {
+        let mut answer = answer;
+        unread.tell(id, &mut answer);
+        answer
+    };
+    assert_eq!(
+        told("terminal.read", json!({ "text": "" })),
+        json!({ "text": "" })
+    );
+    assert_eq!(told("terminal.poll", json!(false)), json!(true));
+    assert_eq!(
+        told("terminal.poll", json!(false)),
+        json!(false),
+        "told once"
+    );
+    assert_eq!(
+        told("preview.poll", json!({ "state": "playing" })),
+        json!({ "state": "playing", "picked": "door" })
+    );
+    assert_eq!(
+        told("preview.poll", json!({ "state": "playing" })),
+        json!({ "state": "playing" }),
+        "told once"
+    );
+    unread.keep("preview.poll", &json!({ "picked": "door" }));
+    let mut answer = json!({ "picked": "button" });
+    unread.tell("preview.poll", &mut answer);
+    assert_eq!(answer, json!({ "picked": "button" }), "the later pick");
 }

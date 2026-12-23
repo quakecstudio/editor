@@ -632,9 +632,16 @@ fn quick_fixes_and_inlay_hints_through_the_commands() {
         serde_json::json!({ "path": world, "offset": at }),
     )
     .unwrap();
-    let open = s.context().open().unwrap();
-    assert!(!String::from_utf8_lossy(open.text()).contains("local float x"));
+    let has_local = |s: &qs_commands::Session<crate::Workbench<qc_project::FsLoader>>| {
+        String::from_utf8_lossy(s.context().open().unwrap().text()).contains("local float x")
+    };
+    assert!(!has_local(&s));
     assert!(!warned(&s), "the warning went with the local");
+    // Undo takes the fix back and redo makes it again, as for any other edit.
+    assert_eq!(s.undo().unwrap().as_str(), crate::CODE_FIX);
+    assert!(has_local(&s));
+    assert_eq!(s.redo().unwrap().as_str(), crate::CODE_FIX);
+    assert!(!has_local(&s));
     assert!(
         s.execute(
             crate::CODE_FIX,

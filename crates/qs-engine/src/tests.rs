@@ -741,6 +741,144 @@ fn a_wait_keeps_the_events_before_the_one_it_waits_for() {
     assert_eq!(kept, [json!("a"), json!("b"), json!("c")]);
 }
 
+/// A host's frames, read to their end, then a flag set that says so.
+struct ReadThrough {
+    frames: std::io::Cursor<Vec<u8>>,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::io::Read for ReadThrough {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.frames.read(buf)?;
+        if read == 0 {
+            self.done.store(true, Ordering::SeqCst);
+        }
+        Ok(read)
+    }
+}
+
+/// The events a client reads from `frames`, all read before it takes any.
+fn read_through(messages: &[Message]) -> Vec<(String, Value)> {
+    let mut frames = Vec::new();
+    for message in messages {
+        write_frame(&mut frames, &message.to_bytes()).unwrap();
+    }
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let read = ReadThrough {
+        frames: std::io::Cursor::new(frames),
+        done: done.clone(),
+    };
+    let mut client = Client::over(read, std::io::sink());
+    while !done.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    client
+        .take_events()
+        .into_iter()
+        .map(|event| (event.method, event.params))
+        .collect()
+}
+
+// spec BRIDGE-3.9: an edict's unread changes merge into one, the later value and time taken,
+// until the edict is spawned or removed; the other events keep their order
+#[test]
+fn an_edicts_unread_changes_merge_into_one() {
+    // As the host sends them: `event.edict.changed.json`'s array of a name and a value each.
+    let listed = |fields: &[(&str, u32)]| -> Value {
+        fields
+            .iter()
+            .map(|(name, value)| {
+                json!({ "name": name, "value": { "type": "float", "value": value } })
+            })
+            .collect()
+    };
+    let changed = |edict: u32, fields: &[(&str, u32)], time: u32| {
+        event(
+            "edict/changed",
+            json!({ "edict": edict, "fields": listed(fields), "time": time }),
+        )
+    };
+    let events = read_through(&[
+        changed(1, &[("health", 100), ("frags", 0)], 0),
+        changed(2, &[("health", 50)], 0),
+        changed(1, &[("health", 90), ("armorvalue", 5)], 1),
+        event("edict/removed", json!({ "edict": 1, "time": 1 })),
+        changed(1, &[("health", 30)], 2),
+        event(
+            "console/line",
+            json!({ "text": "x", "level": "print", "time": 2 }),
+        ),
+        changed(1, &[("frags", 1)], 3),
+    ]);
+    let fields = |n: usize| {
+        (
+            events[n].0.as_str(),
+            events[n].1["edict"].clone(),
+            events[n].1["fields"].clone(),
+        )
+    };
+    assert_eq!(events.len(), 5, "{events:?}");
+    assert_eq!(
+        fields(0),
+        (
+            "edict/changed",
+            json!(1),
+            listed(&[("health", 90), ("frags", 0), ("armorvalue", 5)])
+        )
+    );
+    assert_eq!(events[0].1["time"], 1);
+    assert_eq!(
+        fields(1),
+        ("edict/changed", json!(2), listed(&[("health", 50)]))
+    );
+    assert_eq!(events[2].0, "edict/removed");
+    assert_eq!(
+        fields(3),
+        (
+            "edict/changed",
+            json!(1),
+            listed(&[("health", 30), ("frags", 1)])
+        )
+    );
+    assert_eq!(events[3].1["time"], 3);
+    assert_eq!(events[4].0, "console/line");
+}
+
+// spec BRIDGE-3.9: a client that is not read holds no more than its last console lines and one
+// change for each edict, however long the host sends
+#[test]
+fn an_unread_client_holds_a_bounded_number_of_events() {
+    let mut messages = Vec::new();
+    for n in 0..3000_u32 {
+        messages.push(event(
+            "edict/changed",
+            json!({ "edict": n % 3, "fields": [{ "name": "frame", "value": n }], "time": n }),
+        ));
+        messages.push(event(
+            "console/line",
+            json!({ "text": n.to_string(), "level": "print", "time": n }),
+        ));
+    }
+    let events = read_through(&messages);
+    let lines: Vec<&Value> = events
+        .iter()
+        .filter(|(method, _)| method == "console/line")
+        .map(|(_, params)| &params["text"])
+        .collect();
+    assert!(
+        (1000..=2000).contains(&lines.len()),
+        "{} lines kept",
+        lines.len()
+    );
+    assert_eq!(lines.last(), Some(&&json!("2999")), "the last are kept");
+    let changes: Vec<&Value> = events
+        .iter()
+        .filter(|(method, _)| method == "edict/changed")
+        .map(|(_, params)| &params["fields"][0]["value"])
+        .collect();
+    assert_eq!(changes, [&json!(2997), &json!(2998), &json!(2999)]);
+}
+
 // spec BRIDGE-3.1: polling takes the events already read without waiting for more, and a
 // closed connection is an error once every event before it is taken
 #[test]

@@ -437,7 +437,7 @@ impl SimCall<'_, '_, '_> {
                 if mins_n.x().to_bits() == maxs_n.x().to_bits() {
                     continue;
                 }
-                if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
+                if !self.solid(n).clips() {
                     // "corpse"
                     let flat = Vec3::new(0.0, 0.0, mins_n.z());
                     self.set_vector(n, "mins", flat);
@@ -479,7 +479,7 @@ impl SimCall<'_, '_, '_> {
         let end = origin + push;
         let kind = if self.movetype(ent) == MoveType::FlyMissile {
             MoveKind::Missile
-        } else if matches!(self.solid(ent), Solid::Trigger | Solid::Not) {
+        } else if !self.solid(ent).clips() {
             MoveKind::NoMonsters
         } else {
             MoveKind::Normal

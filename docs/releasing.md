@@ -16,9 +16,11 @@ and so is each MSI around them. A run by hand leaves both unsigned, since Azure 
 1. Set `version` in the root `Cargo.toml` to the release's, and merge it. The version is
    `YYYY.MM.N`: the year, the month, and the month's release counted from 1, such as `2026.11.1`
    (`docs/conventions.md`).
-2. Push a tag naming it: `v2026.11.1`, or `v2026.11.1-rc1` for a pre-release. The workflow
+2. Run [the smoke test](#the-smoke-test) on the merged commit, with the games' installs. Every
+   failure it reports is either fixed or already filed in `plan/` before the tag.
+3. Push a tag naming it: `v2026.11.1`, or `v2026.11.1-rc1` for a pre-release. The workflow
    fails a tag that does not name the workspace's version.
-3. The **release** workflow builds, signs, checks and publishes:
+4. The **release** workflow builds, signs, checks and publishes:
    - A tag with a `-` is published as a pre-release. It reaches none of the package managers.
    - Any other tag is published as a release, which then goes to
      [the package managers](#the-package-managers).
@@ -399,6 +401,49 @@ cargo xtask compatibility
 
 `corpus/compatibility.toml` records what the list cannot measure: why a codebase is not
 compared in the compiler differential, and the issues that track each gap.
+
+## The smoke test
+
+`cargo xtask smoke` runs what a modder does, end to end, before a tag. It runs locally only, not
+in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP unless named:
+
+- **Generated levels**: `map.generate`, a full `map.compile`, `map.playability`, then
+  `preview.play`. A discovery player plays the level twice from `game.state` alone:
+  - with `god` and `notarget`, when it must reach the exit;
+  - with no cheats, when the report only records how far it got.
+- **Real levels**, for each game whose install `--game` names: id 1.01's e1m1 to e1m2, e1m1 in
+  coop with a bot, the rerelease's hip1m1 and mg1, QuakeWorld's dm3 with three bots, and Hexen
+  II's demo1 with each class.
+- **id's levels**, with a Quake install: every level of id's Quake, from the start map through
+  the four episodes and their secret levels to the end map. The discovery player plays each with
+  `god` and must reach its exit, and then the next level must load. The end map is the one
+  exception: the game ends there, so reaching its end is enough. A full run takes hours.
+- **A mod**: QuakeC edited, checked, fixed with a quick fix, undone, played (the edit shows in
+  the player's health), committed with git and restored from a checkpoint.
+- **A map built by hand**: rooms, a passage, a brush moved, undone, saved, reopened, compiled
+  and played from the editor.
+- **The command line**: `new`, `build`, `check`, `test`, `doctor` and `run`.
+- **An agent over ACP**: a stub agent, built into xtask, is started as the agent panel starts
+  one. It reads and writes a file through the client, asks permission, and generates, compiles
+  and plays a level through the MCP server it is handed. `--live-agent` also gives Claude Code
+  the same kind of task through its ACP adapter. That needs Node and a signed-in `claude`, and
+  costs tokens.
+- **The sweep**: every command, called once on MCP and once on the command line with the least
+  parameters its schema takes. A crash, a lost server or no answer in time fails; a refusal
+  passes.
+
+```bash
+cargo xtask smoke --game quake=<Quake dir> --game hexen2=<Hexen II dir> [--on-screen] [--live-agent]
+```
+
+`--journey`, `--size` and `--seed` narrow the run. `--on-screen` also runs one generated level,
+the mod, the map, the stub agent and the sweep in the desktop app, whose window opens on the screen: through its
+socket, then through `quakec-ide mcp --connect`. Every server and app runs with its home and
+data folders in the run's scratch folder, so the run never touches the user's settings.
+
+The run writes `target/smoke/<run>/report.md` and `report.json`, and keeps each failure's files
+under `failures/`. It compares the report with the last run's, kept as `smoke/last.json` in the
+app's cache folder, and lists each case that passed then and fails now.
 
 ## Removing QuakeC Studio from a Mac
 

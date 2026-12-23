@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Wading};
+use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Touch, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
@@ -253,7 +253,12 @@ fn a_brush_that_breaks_takes_up_its_own_shape() {
         ..body(9, Vec3::ZERO)
     };
     let is_free = |classname: &[u8], at: Vec3| {
-        let away = crate::away(&graph, &[body(classname)], &shapes);
+        let away = crate::away(
+            &graph,
+            &[body(classname)],
+            &self::body(1, Vec3::ZERO),
+            &shapes,
+        );
         graph.nearest_free(at, &away) == graph.nearest(at)
     };
     assert!(
@@ -290,7 +295,7 @@ fn a_route_goes_round_a_standing_thing() {
         ..body(9, Vec3::new(-300.0, 0.0, 0.0))
     };
     let nearest = |thing: Body| {
-        let away = crate::away(&graph, &[thing], &NO_SHAPES);
+        let away = crate::away(&graph, &[thing], &self::body(1, Vec3::ZERO), &NO_SHAPES);
         let place = |x: f32| graph.nearest(Vec3::new(x, 0.0, 24.0)).unwrap();
         let route = graph
             .route_avoiding(place(-400.0), place(-200.0), &away, Wading::Through)
@@ -306,7 +311,7 @@ fn a_route_goes_round_a_standing_thing() {
     assert!(nearest(thing(25.0, 19.0)) < 16.0, "a step high");
     let on_top = Vec3::new(-300.0, 0.0, 60.0 + 24.0);
     let bodies = [tombstone.clone()];
-    let away = crate::away(&graph, &bodies, &NO_SHAPES);
+    let away = crate::away(&graph, &bodies, &self::body(1, Vec3::ZERO), &NO_SHAPES);
     let start = crate::route_start(&graph, &bodies, on_top, &away).unwrap();
     assert!(
         apart(graph.point(start).unwrap(), on_top).0 >= 48.0,
@@ -473,6 +478,139 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");
     let aboard = Vec3::new(40.0, 0.0, 144.0);
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
+}
+
+// spec BOT-4.22: a walker whose next place, at its own height, is on a plat's bottom waits with its
+// box clear of the plat's column while the plat is at its top, on its way up or on its way down,
+// steps back out from over the plat, and walks on once the plat is down
+#[test]
+fn a_walk_waits_at_the_foot_of_a_plat_that_is_up() {
+    let graph = plat_graph();
+    let plat = |top: f32, speed: f32, nextthink: f32| Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(
+            Vec3::new(-64.0, -64.0, top - 8.0),
+            Vec3::new(64.0, 64.0, top),
+        ),
+        velocity: Vec3::new(0.0, 0.0, speed),
+        nextthink,
+        ..body(3, Vec3::ZERO)
+    };
+    let (start, foot) = (Vec3::new(-120.0, 0.0, 24.0), Vec3::new(-88.0, 0.0, 24.0));
+    let (bottom, across) = (Vec3::new(-40.0, 0.0, 16.0), Vec3::new(-8.0, 0.0, 16.0));
+    let mut walk = Walk::new(vec![start, foot, bottom, across]);
+    walk.advance(&body(2, start));
+    let mut toward = |at: Vec3, plat: Body| {
+        let me = body(2, at);
+        walk.advance(&me);
+        walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+        stride_at(&mut walk, 0.0, &me)
+    };
+    let in_trigger = Vec3::new(-58.0, 0.0, 24.0);
+    for (held, top, speed) in [
+        ("at its top", 96.0, 0.0),
+        ("on its way up", 60.0, 150.0),
+        ("on its way down", 60.0, -150.0),
+    ] {
+        assert_eq!(toward(foot, plat(top, speed, 1.0)), None, "{held}");
+        assert_eq!(
+            toward(in_trigger, plat(top, speed, 1.0)),
+            Some(foot),
+            "{held}"
+        );
+    }
+    let on = toward(foot, plat(0.0, 0.0, 0.0));
+    assert!(
+        [Some(bottom), Some(across)].contains(&on),
+        "it is down: {on:?}"
+    );
+    for speed in [150.0, -150.0] {
+        let mut walk = Walk::new(vec![start, foot, bottom, across]);
+        walk.advance(&body(2, start));
+        let me = body(2, foot);
+        walk.advance(&me);
+        let moving = (0_u32..20).all(|half| {
+            walk.watch_lifts(&graph, &[me.clone(), plat(60.0, speed, 1.0)], &me);
+            walk.progress(f64::from(half) / 2.0, &me) != Progress::Stuck
+        });
+        assert!(moving, "not stuck while the plat moves at {speed}");
+    }
+}
+
+// spec BOT-4.22: a walker that stands over a plat it is to stand clear of, with no place of its
+// route behind it clear, steps out by the way the graph knows
+#[test]
+fn a_walk_backs_out_of_a_plat_it_is_to_stand_clear_of() {
+    let graph = plat_graph();
+    let plat = Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(Vec3::new(-64.0, -64.0, 88.0), Vec3::new(64.0, 64.0, 96.0)),
+        nextthink: 1.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let in_trigger = Vec3::new(-50.0, 0.0, 24.0);
+    let (bottom, across) = (Vec3::new(0.0, 0.0, 16.0), Vec3::new(40.0, 0.0, 16.0));
+    let mut walk = Walk::new(vec![bottom, across]);
+    let me = body(2, in_trigger);
+    walk.advance(&me);
+    walk.watch_lifts(&graph, &[me.clone(), plat], &me);
+    let out = stride_at(&mut walk, 0.0, &me).unwrap();
+    assert!(
+        out.x() <= -64.0 - 20.0,
+        "it steps out to the west, its box clear of the plat: {out:?}"
+    );
+}
+
+/// Where a walker at `at`, under the plat of a lift that is up, makes for: in [`sealed`]'s room, a
+/// plat 384 long and 112 wide from x -192 to 192 between rock, whose bottom is the room's floor,
+/// with `beside` in the room.
+fn out_from_under(at: Vec3, beside: Vec<Brush>) -> Option<Vec3> {
+    let deck = cuboid([-192.0, -56.0, 112.0], [192.0, 56.0, 128.0]);
+    let mut world = vec![
+        cuboid([-192.0, -128.0, 0.0], [192.0, -56.0, 256.0]),
+        cuboid([-192.0, 56.0, 0.0], [192.0, 128.0, 256.0]),
+    ];
+    world.extend(beside);
+    let plat = entity("func_plat", &[("height", "128")], vec![deck]);
+    let bsp = compiled(&sealed(world, vec![plat]));
+    let graph = Bots::graph_of(&bsp, BspFormat::Quake, quake(Deathmatch::Off)).unwrap();
+    let up = Body {
+        classname: b"plat".to_vec(),
+        abs: Bounds::new(
+            Vec3::new(-193.0, -57.0, 111.0),
+            Vec3::new(193.0, 57.0, 129.0),
+        ),
+        nextthink: 1.0,
+        ..body(3, Vec3::ZERO)
+    };
+    let me = body(2, at);
+    let mut walk = Walk::new(vec![at, at.with_z(at.z() + 128.0)]);
+    walk.advance(&me);
+    walk.watch_lifts(&graph, &[me.clone(), up], &me);
+    stride_at(&mut walk, 0.0, &me)
+}
+
+// spec BOT-4.22: a walker under a plat it holds up steps out, however long the plat is, and not
+// into slime or lava when another way out is dry
+#[test]
+fn a_walk_steps_out_from_under_a_long_plat_and_not_into_slime() {
+    let middle = Vec3::new(-16.0, 0.0, 24.0);
+    let out = out_from_under(middle, Vec::new()).unwrap();
+    assert!(out.x() < -192.0 - 20.0, "west, the nearer end: {out:?}");
+    // It starts between the first place clear of the column, at x -224, and the next one in.
+    let slime = Brush::cuboid(
+        DBounds::new(
+            DVec3::new(-512.0, -128.0, 0.0),
+            DVec3::new(-216.0, 128.0, 12.0),
+        ),
+        &Surface {
+            texture: b"*slime0".to_vec(),
+            ..rock()
+        },
+    )
+    .unwrap();
+    let out = out_from_under(middle, vec![slime]).unwrap();
+    assert!(out.x() > 192.0 + 20.0, "east, away from the slime: {out:?}");
 }
 
 /// The graph of [`sealed`]'s room split by a wall at x 0, the start in the west and a teleporter 16
@@ -1160,10 +1298,12 @@ fn a_walk_waits_for_a_door_to_open() {
     let door = |z: f32, up: f32| Body {
         classname: b"door".to_vec(),
         modelindex: 2.0,
+        items: 0.0,
         velocity: Vec3::new(0.0, 0.0, up),
         ..body(3, Vec3::new(0.0, 0.0, z))
     };
     let shut = Mover {
+        touch: Touch::Shut,
         origin: Vec3::ZERO,
         nextthink: 0.0,
         velocity: Vec3::ZERO,
@@ -1201,107 +1341,6 @@ fn a_walk_waits_for_a_door_to_open() {
     assert!(stuck_at(&|_| door(8.0, 100.0)).is_some(), "held back");
 }
 
-// spec BOT-2.21: a trigger that removes itself once it fires opens a shut door for a route only
-// while the game has it, its box grown by the 1 SV_LinkEdict adds; a lasting trigger, whether or
-// not it is seen
-#[test]
-fn a_route_goes_by_a_trigger_once_only_while_it_stands() {
-    let reached = |class: &str, standing: Option<f32>| {
-        let mut file = MapFile::parse(&lift_and_door()).unwrap();
-        for door in &mut file.entities {
-            if door.classname() == Some(&b"func_door"[..]) {
-                door.set(b"targetname", b"gate").unwrap();
-            }
-        }
-        file.push_entity(entity(
-            class,
-            &[("target", "gate")],
-            vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
-        ));
-        let graph = Bots::graph_of(
-            &compiled(&file.to_bytes()),
-            BspFormat::Quake,
-            quake(Deathmatch::Off),
-        )
-        .unwrap();
-        let door = Body {
-            classname: b"door".to_vec(),
-            modelindex: 2.0,
-            ..body(3, Vec3::ZERO)
-        };
-        let mut bodies = vec![body(2, Vec3::new(-400.0, 0.0, 24.0)), door];
-        if let Some(grown) = standing {
-            bodies.push(Body {
-                classname: class.as_bytes().to_vec(),
-                abs: Bounds::new(
-                    Vec3::new(-300.0 - grown, -128.0 - grown, -grown),
-                    Vec3::new(-200.0 + grown, 128.0 + grown, 64.0 + grown),
-                ),
-                ..body(4, Vec3::ZERO)
-            });
-        }
-        let away = crate::away(&graph, &bodies, &NO_SHAPES);
-        let (start, beyond) = (
-            graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
-            graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
-        );
-        graph
-            .route_avoiding(start, beyond, &away, Wading::Through)
-            .is_some()
-    };
-    assert!(reached("trigger_once", Some(1.0)), "standing");
-    assert!(!reached("trigger_once", None), "gone");
-    assert!(!reached("trigger_once", Some(8.0)), "another box");
-    assert!(reached("trigger_multiple", None), "lasting");
-}
-
-// spec BOT-2.21: a door that a gone trigger_once and a lasting trigger both open is opened only by
-// the lasting one: a route goes round by it, not through the gone one's box
-#[test]
-fn a_route_goes_by_the_trigger_that_still_stands() {
-    let mut file = MapFile::parse(&lift_and_door()).unwrap();
-    for door in &mut file.entities {
-        if door.classname() == Some(&b"func_door"[..]) {
-            door.set(b"targetname", b"gate").unwrap();
-        }
-    }
-    file.push_entity(entity(
-        "trigger_once",
-        &[("target", "gate")],
-        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
-    ));
-    file.push_entity(entity(
-        "trigger_multiple",
-        &[("target", "gate")],
-        vec![cuboid([-120.0, 80.0, 0.0], [-60.0, 128.0, 64.0])],
-    ));
-    let graph = Bots::graph_of(
-        &compiled(&file.to_bytes()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let door = Body {
-        classname: b"door".to_vec(),
-        modelindex: 2.0,
-        ..body(3, Vec3::ZERO)
-    };
-    let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), door];
-    let away = crate::away(&graph, &bodies, &NO_SHAPES);
-    let (start, beyond) = (
-        graph.nearest(Vec3::new(-400.0, 0.0, 24.0)).unwrap(),
-        graph.nearest(Vec3::new(100.0, 0.0, 24.0)).unwrap(),
-    );
-    let route = graph
-        .route_avoiding(start, beyond, &away, Wading::Through)
-        .unwrap();
-    let by_the_lasting = route
-        .points()
-        .iter()
-        .any(|point| (-120.0..=-60.0).contains(&point.x()) && point.y() >= 64.0);
-    assert!(by_the_lasting, "{:?}", route.points());
-}
-
 // spec BOT-4.21: a bot's routes open no shut door, so an item behind a door that only a trigger opens
 // is not its goal until the door is open
 #[test]
@@ -1331,6 +1370,7 @@ fn a_bot_goes_through_no_shut_door() {
         let door = Body {
             classname: b"door".to_vec(),
             modelindex: 2.0,
+            items: 0.0,
             ..body(3, Vec3::new(0.0, 0.0, z))
         };
         let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket.clone(), door];
@@ -1459,7 +1499,7 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
     };
     let starts = |down: f32, at: Vec3| {
         let bodies = [bridge(down)];
-        let away = crate::away(&graph, &bodies, &NO_SHAPES);
+        let away = crate::away(&graph, &bodies, &self::body(1, Vec3::ZERO), &NO_SHAPES);
         let place = crate::route_start(&graph, &bodies, at, &away).unwrap();
         graph.point(place).unwrap()
     };
@@ -1487,7 +1527,12 @@ fn a_route_starts_from_the_ground_beside_a_bridge_that_is_away() {
         modelindex: 3.0,
         ..bridge(20.0)
     };
-    let away = crate::away(&graph, std::slice::from_ref(&other), &NO_SHAPES);
+    let away = crate::away(
+        &graph,
+        std::slice::from_ref(&other),
+        &self::body(1, Vec3::ZERO),
+        &NO_SHAPES,
+    );
     let place = crate::route_start(&graph, &[other], borne, &away).unwrap();
     assert!(!(8.0..112.0).contains(&graph.point(place).unwrap()[Axis::X]));
     for (beside, at) in [
@@ -1539,6 +1584,7 @@ fn body(n: usize, origin: Vec3) -> Body {
         waterlevel: 0.0,
         motion: Motion::DECLARED,
         game: GameBody::Quake,
+        pieces: Vec::new(),
     }
 }
 
@@ -3613,4 +3659,39 @@ fn a_bot_caught_on_a_corner_runs_aside() {
         ..caught
     };
     assert_eq!(yaws(&moving), [0.0; 16], "10 a second is moving");
+}
+
+// spec BOT-2.27: a key door opens to the touch of a player that holds its key: in Quake every key
+// bit of the door's `items`, in Hexen II every puzzle piece the door names. A door with no key, a
+// player without it, or one holding only some of the pieces, it does not open to
+#[test]
+fn a_key_door_opens_to_a_player_with_its_key() {
+    // `defs.qc`: "`float IT_KEY1 = 131072;`" and "`float IT_KEY2 = 262144;`".
+    const IT_KEY1: f32 = 131_072.0;
+    const IT_KEY2: f32 = 262_144.0;
+    let door = |items: f32, pieces: &[&[u8]]| Body {
+        items,
+        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
+        ..body(9, Vec3::ZERO)
+    };
+    let player = |items: f32, pieces: &[&[u8]]| Body {
+        items,
+        pieces: pieces.iter().map(|piece| piece.to_vec()).collect(),
+        ..body(1, Vec3::ZERO)
+    };
+    let gold = door(IT_KEY2, &[]);
+    assert!(gold.opens_to(&player(IT_KEY2, &[])), "the gold key");
+    assert!(gold.opens_to(&player(IT_KEY1 + IT_KEY2, &[])), "both keys");
+    assert!(!gold.opens_to(&player(IT_KEY1, &[])), "the silver key");
+    assert!(!gold.opens_to(&player(0.0, &[])), "no key");
+    assert!(
+        !door(0.0, &[]).opens_to(&player(IT_KEY2, &[b"gem"])),
+        "no key door"
+    );
+    let gems = door(0.0, &[b"gem", b"crown"]);
+    assert!(
+        gems.opens_to(&player(0.0, &[b"crown", b"gem", b"cup"])),
+        "every piece"
+    );
+    assert!(!gems.opens_to(&player(0.0, &[b"gem"])), "one piece");
 }

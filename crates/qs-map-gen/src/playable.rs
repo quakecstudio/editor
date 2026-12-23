@@ -41,8 +41,8 @@
 //!   one whose `targetname` something's `target` names, which waits in a closet until fired,
 //!   once it is fired.
 //! - a mod's `target2`, `target3` and `target4` are fired as `target` is (BOT-2.12).
-//! - a relay, a counter, a trigger, a button or a door that is fired fires its own targets (a
-//!   counter is taken to fire at its first firing: the check does not count).
+//! - a relay, a trigger, a button or a door that is fired fires its own targets, and a counter
+//!   does once as many of what fires it have as it counts.
 //! - a `func_wall` and a `func_bossgate` are solid; a `func_episodegate` is not in a new game
 //!   (`misc.qc`: `if (!(serverflags & self.spawnflags)) return`).
 //! - Hipnotic's `func_togglewall` (`hip_part.qc`), drawn or not, is solid until it is fired, or
@@ -51,7 +51,9 @@
 //! - a train (`func_train`) spawns at its first corner (`func_train_find`) and waits there
 //!   when it has a `targetname` until fired; a player on it, or a step below its top at a
 //!   corner, rides it to each of its corners. Where it is between corners is not followed: it
-//!   is taken to be out of the way once it moves.
+//!   is taken to be out of the way once it moves, until it comes to a corner with a `wait` below
+//!   0, where it stays (BOT-2.45). On its way up to its next corner it carries a player who
+//!   stands or swims over it there (BOT-2.28).
 //!
 //! - a plat of Dissolution of Eternity (`func_new_plat`, `newplats.qc`) moves as its kind does,
 //!   from stop to stop (`NewPlat`, BOT-2.5), and its `func_elvtr_button` fires as a button does,
@@ -60,12 +62,14 @@
 //! - a button is pressed from beside it, and one that goes up or down bears a player on its top
 //!   (`Button`, BOT-2.18).
 //!
-//! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.8).
+//! - a `trigger_push` that is always on is not moved through against the way it pushes (BOT-2.31),
+//!   and carries a player who touches it or jumps into it, frame by frame, to where it lands
+//!   (BOT-2.32).
 //!
 //! An entity of any other class, a mod's or id's `misc_teleporttrain`, which moves a player in
 //! ways the check does not follow, is listed as not judged (PRIN-8), and so is a train, whose
-//! rides between corners the check does not follow, and a `trigger_push`, which may carry a
-//! player where it could not go itself.
+//! rides between corners the check does not follow, and a `trigger_push`, whose flights the check
+//! follows only for one that is always on.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -82,12 +86,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod button;
+mod flight;
 mod graph;
 mod locks;
 mod new_plat;
 use button::{BUTTONS, Button};
 pub use graph::{Avoid, Doorway, Graph, Place, Route, Wading};
-use locks::{Lock, Rules};
+use locks::{Lock, Rules, Tallies};
 use new_plat::NewPlat;
 
 /// The skill a map is played at, the `skill` setting (DIFF-3.2), which decides the entities the
@@ -166,7 +171,7 @@ impl Jumps {
         }
     }
 
-    /// The same jumps where a player moves by `motion` (BOT-2.19): a stronger gravity ends them
+    /// The same jumps where a player moves by `motion` (BOT-2.40): a stronger gravity ends them
     /// sooner, so they are lower and shorter, and a slower run makes them shorter. They are no
     /// higher and no wider than measured under a weaker gravity or a faster run, where each of them
     /// still comes down on its far side.
@@ -184,17 +189,38 @@ impl Jumps {
     }
 
     /// How wide a gap a running jump clears, in map units, edge to edge, onto ground `rise` above
-    /// where it began (BOT-2.4): its whole width when it is no higher, less when it is, as the jump
-    /// is over its landing for a shorter time on its way down; `None` higher than it reaches.
+    /// where it began: its whole width when it is level, less when it is higher (BOT-2.4), more
+    /// when it is lower (BOT-2.30), by the time the jump takes to come down to it; `None` higher
+    /// than it reaches.
     #[must_use]
     pub fn onto(self, rise: f32) -> Option<f32> {
-        let left = 1.0 - rise.max(0.0) / self.height;
+        let left = 1.0 - rise / self.height;
         (left >= 0.0).then(|| {
             let aloft = left.sqrt().midpoint(1.0);
             (self.width - HALF - HALF) * aloft + HALF + HALF
         })
     }
+
+    /// How far a level running jump flies, middle to middle (BOT-2.34).
+    fn flight(self) -> f32 {
+        self.width - HALF - HALF
+    }
+
+    /// How high above where it began a running jump is `across` on from there (BOT-2.34): on the
+    /// parabola through its start, its peak half a flight on and its end a flight on.
+    fn arc(self, across: f32) -> f32 {
+        let flown = across / self.flight();
+        PARABOLA_PEAK * self.height * flown * (1.0 - flown)
+    }
+
+    /// Whether a running jump `across` on from where it began is past its peak (BOT-2.34).
+    fn coming_down(self, across: f32) -> bool {
+        across + across > self.flight()
+    }
 }
+
+/// `s * (1 - s)` is a quarter at its peak, half way: four times it rises to 1 there.
+const PARABOLA_PEAK: f32 = 4.0;
 
 /// The most places and states a check visits before it stops, which a map larger than any
 /// id or LibreQuake map would pass.
@@ -210,10 +236,23 @@ const LIQUIDS: std::ops::RangeInclusive<i32> = LAVA..=WATER;
 const PACE: f32 = 16.0;
 /// The four level paces a player takes from a place, along the axes.
 const FLAT: [[f32; 2]; 4] = [[PACE, 0.0], [-PACE, 0.0], [0.0, PACE], [0.0, -PACE]];
+/// A pace each way across a corner, as a running player cuts it.
+const CORNERS: [[f32; 2]; 4] = [[PACE, PACE], [PACE, -PACE], [-PACE, PACE], [-PACE, -PACE]];
 const FINE: f32 = 2.0;
+/// How many paces a run that crosses a sliding door may take to come onto it (BOT-2.37): from a
+/// place beside it, the first.
+const PACES_ONTO: usize = 2;
+/// How many fine steps make a pace: a walk toward a trigger from a place tries each short of it.
+const WALKED_INTO: u8 = 8;
 /// How far within a plat's edge its trigger is (`plat_spawn_inside_trigger`: "`tmin = self.mins +
 /// '25 25 0';`").
 const TRIGGER_INSET: f32 = 25.0;
+/// How far a plat's trigger reaches over its top ("`tmax = self.maxs - '25 25 -8';`",
+/// `plat_spawn_inside_trigger`).
+const TRIGGER_OVER: f32 = 8.0;
+/// The `spawnflags` bit of a plat whose trigger stays low ("`float PLAT_LOW_TRIGGER = 1;`",
+/// `plats.qc`).
+const PLAT_LOW_TRIGGER: u32 = 1;
 /// How near across a walker comes to a place of its route for the place to be come to (BOT-4.8).
 pub const REACHED_ACROSS: f32 = 24.0;
 /// How far below a walker may stand and still have come to a place of its route (BOT-4.8), at most
@@ -261,6 +300,9 @@ const DESTINATION_LIFT: f32 = 27.0;
 /// How far across, each way, the ground under a place still bears the player: a walker comes
 /// near a place, not onto it, so the edge of a ledge the box only just overhangs is not one.
 const FOOTING: f32 = 8.0;
+/// How many times a pace a wall stops is halved to find where the player's box meets the wall:
+/// to within half a unit of a pace.
+const WALL_HALVINGS: u32 = 5;
 /// How far up a plane's normal points, past which the engine takes it for ground (PHYS-7.2).
 const FLOOR_NORMAL: f32 = 0.7;
 /// The most paces a player is followed slipping down: 2048 units across.
@@ -276,6 +318,8 @@ const PLAYER_HULL: usize = 1;
 const DRAWN_HULL: usize = 0;
 
 /// `spawnflags` of a door (`doors.qc`).
+/// Shub-Niggurath, whose death is the end of the game (`oldone.qc`).
+const OLD_ONE: &str = "monster_oldone";
 const DOOR_START_OPEN: u32 = 1;
 const DOOR_DONT_LINK: u32 = 4;
 /// `spawnflags` of a secret door that is shot open even when it is fired (`doors.qc`).
@@ -295,6 +339,23 @@ const NOT_MOVED: Vec3 = Vec3::ZERO;
 const MORE_TARGETS: [&[u8]; 3] = [b"target2", b"target3", b"target4"];
 /// The most corners a train's path is followed round.
 const MOST_STOPS: usize = 64;
+
+/// What a train does at a `path_corner` it comes to (`train_wait`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AtCorner {
+    /// It goes on, after the corner's `wait`.
+    Passes,
+    /// It stays for good: a `wait` below 0 sets its next think before its own time, which
+    /// `SV_Physics_Pusher` never runs (BOT-2.45).
+    Parks,
+}
+
+/// A `path_corner`: where it is, the next corner's name, and what a train does there.
+struct Corner {
+    origin: Vec3,
+    next: Option<String>,
+    at: AtCorner,
+}
 /// The most doors a check follows; one past them is taken as open and listed as not judged.
 const MOST_DOORS: usize = 128;
 
@@ -420,6 +481,16 @@ impl Volume {
         );
         player.grown(Vec3::splat(margin)).touches(self.bounds)
     }
+
+    /// Whether a player's origin going straight from `from` to `to` touches the box with the
+    /// player's box on the way.
+    fn passed(&self, from: Vec3, to: Vec3) -> bool {
+        let origins = Bounds::new(
+            self.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
+            self.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
+        );
+        graph::line_enters_box(from, to, origins).is_some()
+    }
 }
 
 /// The doors a player holds open, a bit for each. Their order is only a route search's tie break.
@@ -447,63 +518,6 @@ impl Held {
 
     fn covers(self, other: Self) -> bool {
         self.0 & other.0 == other.0
-    }
-
-    /// The doors both hold.
-    fn shared(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-}
-
-/// The touch triggers that remove themselves once they fire, a bit for each by its place in
-/// [`Ground`]'s list of them, up to [`MOST_DOORS`] (BOT-2.21).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-struct Onces(u128);
-
-impl Onces {
-    /// Trigger `n`'s bit; none past [`MOST_DOORS`].
-    fn one(n: usize) -> Self {
-        Self(
-            u32::try_from(n)
-                .ok()
-                .and_then(|n| 1u128.checked_shl(n))
-                .unwrap_or(0),
-        )
-    }
-
-    fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Whether it holds trigger `n`.
-    fn has(self, n: usize) -> bool {
-        self.0 & Self::one(n).0 != 0
-    }
-}
-
-/// What a walker surely opens on a move (BOT-2.21): the doors that lasting triggers open, and
-/// the triggers it sets off that remove themselves once they fire, whose doors it opens only
-/// while the game has them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-struct Sure {
-    doors: Held,
-    once: Onces,
-}
-
-impl Sure {
-    /// The doors `doors` opened by lasting triggers.
-    const fn doors(doors: Held) -> Self {
-        Self {
-            doors,
-            once: Onces(0),
-        }
-    }
-
-    fn with(self, other: Self) -> Self {
-        Self {
-            doors: self.doors.with(other.doors),
-            once: self.once.with(other.once),
-        }
     }
 }
 
@@ -537,8 +551,8 @@ enum Where {
     Inside(Volume),
     /// Beside a solid volume, as a button is pressed: within a pace of it.
     Beside(Volume),
-    /// Where a player sees a point, to shoot what is there.
-    Seen(Vec3),
+    /// Where a player sees a box, to shoot what is there: a point's box is the point.
+    Seen(Bounds),
 }
 
 /// What a player opens by reaching a place.
@@ -546,22 +560,12 @@ enum Where {
 struct Firing {
     at: Where,
     opens: Held,
-    /// What it opens at once (BOT-2.21): less what waits on a `trigger_counter`'s count or a
-    /// monster's death.
-    surely: Held,
-    /// Its place among the touch triggers that remove themselves once they fire, if it is one.
-    once: Option<usize>,
 }
 
 impl Firing {
-    /// A firing that opens all of `opens` at once.
+    /// A firing at `at` that opens `opens`.
     const fn new(at: Where, opens: Held) -> Self {
-        Self {
-            at,
-            opens,
-            surely: opens,
-            once: None,
-        }
+        Self { at, opens }
     }
 }
 
@@ -582,14 +586,12 @@ struct Door {
     starts: Starts,
 }
 
-/// A door that a player's touch does not open (BOT-2.21): only something firing it, a shot or a
+/// A door that a player's touch does not open (BOT-2.23): only something firing it, a shot or a
 /// `killtarget` does. Its brush model, and its origin where the map places it, which is where it
 /// stands shut.
 #[derive(Clone, Copy, Debug)]
 struct ShutDoor {
     model: usize,
-    /// What opens it.
-    opener: Held,
     rest: Vec3,
 }
 
@@ -607,10 +609,12 @@ enum Starts {
 enum Stays {
     /// It does: `wait -1`, which a key door always has, or a `DOOR_TOGGLE` fired once at most.
     Open,
-    /// It comes back after `wait` seconds, or at its next firing for `DOOR_TOGGLE`
-    /// (`door_hit_top`) when there can be one (BOT-2.10), so a player passes where either place
+    /// It comes back after `wait` seconds (`door_hit_top`), so a player passes where either place
     /// leaves room.
     Returns,
+    /// A `DOOR_TOGGLE` comes back at its next firing when there can be one (BOT-2.10), so a
+    /// player passes where either place leaves room.
+    Toggles,
 }
 
 /// Where a door is when open.
@@ -636,8 +640,64 @@ impl Door {
         match (self.starts, fired, self.stays) {
             (Starts::Shut, false, _) | (Starts::Open, true, Stays::Open) => drawn(),
             (Starts::Shut, true, Stays::Open) | (Starts::Open, false, _) => moved(),
-            (Starts::Shut | Starts::Open, true, Stays::Returns) => drawn() && moved(),
+            (Starts::Shut | Starts::Open, true, Stays::Returns | Stays::Toggles) => {
+                drawn() && moved()
+            }
         }
+    }
+
+    /// Where a door that comes back, by itself or at its next firing, stands while it is away
+    /// (BOT-2.33, BOT-2.48), as how far it is from where it is drawn, once `held` has fired it;
+    /// `None` for any other door.
+    fn away(&self, held: Held) -> Option<Vec3> {
+        let (Stays::Returns | Stays::Toggles, Open::By(by), Some(opener)) =
+            (self.stays, self.open, self.opener)
+        else {
+            return None;
+        };
+        held.has(opener).then_some(match self.starts {
+            Starts::Shut => self.from + by,
+            Starts::Open => self.from,
+        })
+    }
+
+    /// Where a player falling from `at` comes down on a door that comes back, where firing moved it
+    /// (BOT-2.33, BOT-2.48): a bridge that rises for its `wait`, or until it is fired again, bears
+    /// the player meanwhile.
+    fn catches(&self, ground: &Ground<'_>, held: Held, at: Vec3) -> Option<f32> {
+        let away = self.away(held)?;
+        let on = Volume::of_model(ground.bsp, self.model)?.bounds.maxs().z() + away.z() + FEET;
+        let [x, y, _] = at.get();
+        (on <= at.z() + FINE
+            && [
+                [FOOTING, 0.0],
+                [-FOOTING, 0.0],
+                [0.0, FOOTING],
+                [0.0, -FOOTING],
+            ]
+            .into_iter()
+            .all(|[dx, dy]| {
+                ground.solid_in(
+                    PLAYER_HULL,
+                    self.model,
+                    Vec3::new(x + dx, y + dy, on - FINE) - away,
+                )
+            }))
+        .then_some(on)
+    }
+
+    /// What firing the door gave, when the door stays where firing moves it and a running game has
+    /// its entity there, `origin` from where it is drawn (BOT-2.26); `None` otherwise.
+    fn fired_at(&self, origin: Vec3) -> Option<Held> {
+        let (Stays::Open, Open::By(by), Some(opener)) = (self.stays, self.open, self.opener) else {
+            return None;
+        };
+        let fired = match self.starts {
+            Starts::Shut => self.from + by,
+            Starts::Open => self.from,
+        };
+        let [x, y, z] = (origin - fired).get();
+        (x.abs().max(y.abs()).max(z.abs()) <= FINE).then_some(opener)
     }
 
     /// Where a door that something fires, and that then stays, may stand with `held`, each as how
@@ -702,22 +762,40 @@ struct Lift {
     depth: f32,
     /// What sends a plat up (BOT-2.13); a door has none.
     trigger: Option<LiftTrigger>,
+    rises: Rises,
 }
 
-/// The box across of the trigger that sends a plat up from its bottom (BOT-2.13).
+/// When a lift that has been fired rises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rises {
+    /// After it has gone down: a plat, or a door that firing lowers and that comes back.
+    Again,
+    /// As it is fired, a door that firing raises. It carries only a player who fires it from on
+    /// it, by a touch or otherwise (BOT-2.48).
+    AsFired,
+}
+
+/// The box of the trigger that sends a plat up from its bottom (BOT-2.13).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiftTrigger {
-    /// Its least x and y.
-    pub min: [f32; 2],
-    /// Its greatest x and y.
-    pub max: [f32; 2],
+    /// Its least and greatest corners.
+    pub bounds: Bounds,
+}
+
+/// How high a plat's trigger reaches (`PLAT_LOW_TRIGGER`, `plats.qc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TriggerReach {
+    /// To [`TRIGGER_OVER`] over the plat's top where it stands up.
+    Travel,
+    /// To [`TRIGGER_OVER`] over its top where it stands down ("`tmax_z = tmin_z + 8;`").
+    Low,
 }
 
 impl LiftTrigger {
-    /// Id's, of a plat whose `mins` and `maxs` are `min` and `max`: [`TRIGGER_INSET`] within its
-    /// edge, or a unit wide in its middle along an axis where that leaves nothing
-    /// (`plat_spawn_inside_trigger`).
-    fn of_plat([min_x, min_y]: [f32; 2], [max_x, max_y]: [f32; 2]) -> Self {
+    /// Id's, of a plat drawn as `plat` that goes down `height`: [`TRIGGER_INSET`] within its
+    /// edge, or a unit wide in its middle along an axis where that leaves nothing, and from its
+    /// top where it stands down as high as `reach` has it (`plat_spawn_inside_trigger`).
+    fn of_plat(plat: Bounds, height: f32, reach: TriggerReach) -> Self {
         let along = |min: f32, max: f32| {
             if max - min <= 2.0 * TRIGGER_INSET {
                 let middle = min.midpoint(max);
@@ -726,19 +804,29 @@ impl LiftTrigger {
                 (min + TRIGGER_INSET, max - TRIGGER_INSET)
             }
         };
+        let ([min_x, min_y, _], [max_x, max_y, top]) = (plat.mins().get(), plat.maxs().get());
         let ((low_x, high_x), (low_y, high_y)) = (along(min_x, max_x), along(min_y, max_y));
+        let low = top - height;
+        let high = match reach {
+            TriggerReach::Travel => top + TRIGGER_OVER,
+            TriggerReach::Low => low + TRIGGER_OVER,
+        };
         Self {
-            min: [low_x, low_y],
-            max: [high_x, high_y],
+            bounds: Bounds::new(
+                Vec3::new(low_x, low_y, low),
+                Vec3::new(high_x, high_y, high),
+            ),
         }
     }
 
-    /// Whether the box of a player anywhere within [`ABOARD`] of `[x, y, _]` touches it.
+    /// Whether the box of a player anywhere within [`ABOARD`] across of `at` touches it.
     fn touched_near(&self, at: Vec3) -> bool {
-        let [x, y, _] = at.get();
         let reach = HALF - ABOARD;
-        let ([min_x, min_y], [max_x, max_y]) = (self.min, self.max);
-        (min_x - reach..=max_x + reach).contains(&x) && (min_y - reach..=max_y + reach).contains(&y)
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        (min.x() - reach..=max.x() + reach).contains(&at.x())
+            && (min.y() - reach..=max.y() + reach).contains(&at.y())
+            && at.z() - FEET <= max.z()
+            && at.z() + HEAD >= min.z()
     }
 }
 
@@ -754,6 +842,31 @@ pub struct LiftTravel {
     pub down: f32,
     /// The trigger that sends it up, when the game has one of its own for it (BOT-2.13).
     pub trigger: Option<LiftTrigger>,
+}
+
+/// A button or trigger of a running game, and the brush models touching it moves, as the level's
+/// QuakeC does it (BOT-11.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening {
+    /// The edict touched.
+    pub by: usize,
+    /// How a player sets it off.
+    pub touched: Touched,
+    /// Its box in the world, `absmin` to `absmax`: where a player's box touches it
+    /// (`SV_TouchLinks`). Its brush model's name is no guide, as id's `InitTrigger` clears a
+    /// trigger's `model` once it is linked.
+    pub at: Bounds,
+    /// The brush models the touch moves or removes.
+    pub moves: Vec<usize>,
+}
+
+/// How a player sets off what it touches (BOT-11.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touched {
+    /// By coming into its box, as a trigger (`SOLID_TRIGGER`).
+    Inside,
+    /// By running into it, as a button (`SOLID_BSP`).
+    Beside,
 }
 
 /// What a lift is built from, which says whether a player at its bottom can only be carried
@@ -793,11 +906,59 @@ impl Lift {
         self.holds(at) && (at.z() - (self.top + FEET)).abs() < FINE
     }
 
-    /// Whether a player at `at` stands on the lift down: on it, or on the floor of its shaft
-    /// at most a step below its top, from where a player steps onto it.
+    /// Whether a player at `at` stands on the lift down: on it, on the floor of its shaft at
+    /// most a step below its top, from where a player steps onto it, or on a floor over it below
+    /// where it stops at its top (BOT-2.28). A lift passes through the world (`MOVETYPE_PUSH`),
+    /// and as it rises it pushes up a player standing over it.
     fn at_bottom(&self, at: Vec3) -> bool {
         let on = self.bottom + FEET;
-        self.holds(at) && (on - CLIMB - self.depth..=on + FINE).contains(&at.z())
+        self.holds(at) && (on - CLIMB - self.depth..self.top + FEET - FINE).contains(&at.z())
+    }
+}
+
+/// A `func_door` that comes back by itself and slides sideways when fired, as a bridge drawn
+/// back into a wall (BOT-2.37).
+#[derive(Clone, Copy, Debug)]
+struct Slide {
+    /// What fires it.
+    opener: Held,
+    /// Its box where it is drawn, as it starts.
+    bounds: Bounds,
+    /// Which way firing moves it, and how far.
+    by: Vec3,
+    /// How fast it moves: its `speed`, or [`Slide::SPEED`].
+    speed: f32,
+}
+
+impl Slide {
+    /// How fast a door with no `speed` moves: "`if (!self.speed) self.speed = 100;`"
+    /// (`func_door`, `doors.qc`).
+    const SPEED: f32 = 100.0;
+
+    /// Whether a player at `at` stands at the height of its top where it is drawn.
+    fn level(&self, at: Vec3) -> bool {
+        (at.z() - (self.bounds.maxs().z() + FEET)).abs() < FINE
+    }
+
+    /// The least of its corners along `ahead`: its back edge as it moves that way.
+    fn back(&self, ahead: Vec3) -> f32 {
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        [
+            [min.x(), min.y()],
+            [min.x(), max.y()],
+            [max.x(), min.y()],
+            [max.x(), max.y()],
+        ]
+        .into_iter()
+        .map(|[x, y]| Vec3::new(x, y, 0.0).dot(ahead))
+        .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Whether a player's box at `at` is over its top where it is drawn.
+    fn under(&self, at: Vec3) -> bool {
+        let (min, max) = (self.bounds.mins(), self.bounds.maxs());
+        (min.x() - HALF..max.x() + HALF).contains(&at.x())
+            && (min.y() - HALF..max.y() + HALF).contains(&at.y())
     }
 }
 
@@ -822,22 +983,33 @@ struct Landing {
 }
 
 /// The doors opened by the triggers a move passes (BOT-2.20): those a player's box touches on the
-/// way, and those a walker surely touches, from wherever it is within [`REACHED_ACROSS`] of the
-/// places it comes to (BOT-2.21).
+/// way; and whether it passes through an exit (BOT-2.39).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Crossed {
     touched: Held,
-    surely: Sure,
+    exit: Exit,
 }
 
 impl Crossed {
-    /// What either move opens.
+    /// What either move opens, and whether either passes through an exit.
     fn with(self, other: Self) -> Self {
         Self {
             touched: self.touched.with(other.touched),
-            surely: self.surely.with(other.surely),
+            exit: if self.exit == Exit::Touched {
+                Exit::Touched
+            } else {
+                other.exit
+            },
         }
     }
+}
+
+/// Whether a move passes through an exit, a `trigger_changelevel`, on its way (BOT-2.39).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Exit {
+    #[default]
+    Missed,
+    Touched,
 }
 
 impl Landing {
@@ -859,17 +1031,49 @@ impl Landing {
     }
 }
 
+/// Whether a train goes round its corners for ever, or comes to one it stays at (BOT-2.45).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Round {
+    /// It goes on from every corner.
+    Loops,
+    /// It stays at the stop of this index once it comes there: its corner's `wait` is below 0.
+    ParksAt(usize),
+}
+
 /// A train (`func_train`): its brush model's bounds as drawn, each corner it stops at as how
-/// far it is then from where it is drawn, and what starts it when it waits to be fired.
+/// far it is then from where it is drawn, what starts it when it waits to be fired, and whether
+/// it comes to a stop it stays at.
 #[derive(Clone, Debug)]
 struct Train {
     model: usize,
     volume: Volume,
     stops: Vec<Vec3>,
     opener: Option<Held>,
+    round: Round,
 }
 
 impl Train {
+    /// The indexes of the stops of `made` the train comes to after the one of index `from`, in
+    /// order (`train_next`): round to `from` again, or up to the one it stays at (BOT-2.45). It
+    /// goes on from none once it stays.
+    fn onward(&self, made: &[Vec3], from: usize) -> impl Iterator<Item = usize> {
+        let parks = match self.round {
+            Round::ParksAt(at) if at < made.len() => Some(at),
+            Round::ParksAt(_) | Round::Loops => None,
+        };
+        let count = if parks == Some(from) { 0 } else { made.len() };
+        (0..made.len())
+            .cycle()
+            .skip(from.saturating_add(1))
+            .take(count)
+            .scan(false, move |parked, stop| {
+                (!*parked).then(|| {
+                    *parked = parks == Some(stop);
+                    stop
+                })
+            })
+    }
+
     /// The stops it comes to with `held`: its first alone until what it waits for fires it.
     fn stops_made(&self, held: Held) -> &[Vec3] {
         if self.opener.is_none_or(|opener| held.has(opener)) {
@@ -895,6 +1099,45 @@ impl Train {
                 .then_some(stop)
             })
     }
+
+    /// The stop from which the train, on its way up to its next, comes under a player at `at`
+    /// and carries it (BOT-2.28): the player is over its top there, and below where a player
+    /// stands on it at the next. A train moves through the world (PHYS-3.2), so it may rise from
+    /// under a floor.
+    fn rises_under(&self, at: Vec3, held: Held) -> Option<usize> {
+        let (min, max) = (self.volume.bounds.mins(), self.volume.bounds.maxs());
+        let made = self.stops_made(held);
+        (0..)
+            .zip(made)
+            .filter_map(|(stop, by)| {
+                let then = made.get(self.onward(made, stop).next()?)?;
+                Some((stop, (by, then)))
+            })
+            .find_map(|(stop, (by, then))| {
+                let [x, y, _] = (at - *by).get();
+                ((min.x()..=max.x()).contains(&x)
+                    && (min.y()..=max.y()).contains(&y)
+                    && (max.z() + by.z() + FEET - FINE..max.z() + then.z() + FEET)
+                        .contains(&at.z()))
+                .then_some(stop)
+            })
+    }
+
+    /// Where a player falling from `at` comes down on the train at one of the stops it makes
+    /// with `held` (BOT-2.35): the highest of its tops there under the player's middle, as a
+    /// running jump onto a moving bridge lands.
+    fn catches(&self, held: Held, at: Vec3) -> Option<f32> {
+        let (min, max) = (self.volume.bounds.mins(), self.volume.bounds.maxs());
+        self.stops_made(held)
+            .iter()
+            .filter(|by| {
+                let [x, y, _] = (at - **by).get();
+                (min.x()..=max.x()).contains(&x) && (min.y()..=max.y()).contains(&y)
+            })
+            .map(|by| max.z() + by.z() + FEET)
+            .filter(|&on| on <= at.z() + FINE)
+            .max_by(f32::total_cmp)
+    }
 }
 
 /// A door, a train, a plat or a button that alone bears a player at a place (BOT-2.7): its brush
@@ -918,13 +1161,28 @@ pub struct Mover {
     /// Its `velocity`: `SUB_CalcMove` sets it as the entity moves, and `SUB_CalcMoveDone` sets it
     /// to `'0 0 0'` once it is there.
     pub velocity: Vec3,
+    /// Whether the walker's touch opens it (BOT-2.27).
+    pub touch: Touch,
 }
 
-/// A push that is always on (`trigger_push`, BOT-2.8): its volume, and the way it pushes.
+/// Whether a walker's touch opens a door, as the game's `door_touch` has it (BOT-2.27).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Touch {
+    /// It does not: the door has no key, or the walker lacks it.
+    #[default]
+    Shut,
+    /// It does: a key door, and the walker holds its key.
+    Opens,
+}
+
+/// A push that is always on (`trigger_push`, BOT-2.31): its volume, and the way it pushes.
 #[derive(Clone, Copy, Debug)]
 struct Push {
     volume: Volume,
     way: Vec3,
+    /// The velocity each touch gives a player: "`other.velocity = self.speed * self.movedir *
+    /// 10;`" (BOT-2.32).
+    velocity: Vec3,
 }
 
 impl Push {
@@ -938,6 +1196,8 @@ impl Push {
     /// The `speed` at which its speed, ten times that, is more than a player gets back in a
     /// frame: `sv_accelerate` 10 times `sv_maxspeed` 320 in 1/72 s is 44, its friction less.
     const LEAST: f32 = 10.0;
+    /// How many times its `speed` a push's velocity is.
+    const TIMES: f32 = 10.0;
 
     /// The push `r` makes; `None` when a firing or a flag may turn it off, or a player may go
     /// against it.
@@ -948,9 +1208,12 @@ impl Push {
         // `InitTrigger`: "`if (self.angles != '0 0 0') SetMovedir ();`".
         let turned = r.angles().iter().any(|angle| angle.abs() > 0.0);
         let speed = r.float(b"speed").filter(|speed| speed.abs() > 0.0);
-        (!off && turned && speed.unwrap_or(Self::SPEED) > Self::LEAST).then(|| Self {
+        let speed = speed.unwrap_or(Self::SPEED);
+        let way = movedir(r.angles());
+        (!off && turned && speed > Self::LEAST).then(|| Self {
             volume,
-            way: movedir(r.angles()),
+            way,
+            velocity: way * (speed * Self::TIMES),
         })
     }
 
@@ -1075,11 +1338,10 @@ struct Explored {
     leapt: HashSet<(u32, u32)>,
     /// Where the player comes to the teleporter that makes the move, for those that one does.
     sent: HashMap<(u32, u32), Vec3>,
-    /// What each move surely opens as a walker makes it, for those that open anything: what is
-    /// touched near where it ends and what it passes on the way (BOT-2.21).
-    opens: HashMap<(u32, u32), Sure>,
     /// Whether each state is in lava, where the player died.
     dead: Vec<bool>,
+    /// Whether a move to each state passes through an exit on its way (BOT-2.39).
+    exited: Vec<Exit>,
 }
 
 /// An entity of the lump as the check reads it.
@@ -1249,15 +1511,13 @@ impl Class {
 }
 
 /// What is fired: a name, the elevators of a name by an elevator's button, the entities of a name
-/// removed (`killtarget`, `SUB_UseTargets`), a door opened, or what an entity at a place in the
-/// lump fires only later, a counter once counted or a monster once dead (BOT-2.21).
+/// removed (`killtarget`, `SUB_UseTargets`), or a door opened.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Event {
     Name(String),
     Floor(String),
     Kill(String),
     Door(usize),
-    Later(usize),
 }
 
 /// What firing each name or opening each door fires in turn.
@@ -1271,16 +1531,6 @@ impl Chains {
 
     /// The doors `events` open, through every chain.
     fn opens(&self, events: impl IntoIterator<Item = Event>) -> Held {
-        self.opens_through(events, Chained::Later)
-    }
-
-    /// The doors `events` open at once (BOT-2.21): through every chain but what fires later.
-    fn opens_at_once(&self, events: impl IntoIterator<Item = Event>) -> Held {
-        self.opens_through(events, Chained::AtOnce)
-    }
-
-    /// The doors `events` open through the chains `chained` follows.
-    fn opens_through(&self, events: impl IntoIterator<Item = Event>, chained: Chained) -> Held {
         let mut seen = BTreeSet::new();
         let mut queue: Vec<Event> = events.into_iter().collect();
         let mut held = Held::default();
@@ -1291,31 +1541,10 @@ impl Chains {
             if let Event::Door(n) = event {
                 held = held.with(Held::door(n));
             }
-            if matches!((chained, &event), (Chained::AtOnce, Event::Later(_))) {
-                continue;
-            }
             queue.extend(self.0.get(&event).into_iter().flatten().cloned());
         }
         held
     }
-}
-
-/// How a player passes along a way, for the triggers it surely sets off (BOT-2.21).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Passing {
-    /// Walking: it comes to the way's places from anywhere a walker reaches them from.
-    Reaching,
-    /// Carried or falling: its origin passes every height of the way.
-    Carried,
-}
-
-/// Which chains a walk through [`Chains`] follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Chained {
-    /// Only what fires at once.
-    AtOnce,
-    /// What fires later too.
-    Later,
 }
 
 /// Each `func_door`'s group of linked doors (`LinkDoors`): those that touch, unless one is
@@ -1354,15 +1583,15 @@ pub struct Ground<'a> {
     jump: Option<Jumps>,
     doors: Vec<Door>,
     /// The doors a player's touch does not open, which a route keeps out of while the game has
-    /// them shut (BOT-2.21).
+    /// them shut (BOT-2.23).
     shut: Vec<ShutDoor>,
     /// The brush models that are always solid.
     walls: Vec<usize>,
     firings: Vec<Firing>,
-    /// The touch triggers that remove themselves once they fire, each with its box and what it
-    /// surely opens (BOT-2.21).
-    once: Vec<(Bounds, Held)>,
     lifts: Vec<Lift>,
+    slides: Vec<Slide>,
+    /// The numbers a player moves by: the gravity, and how fast it runs (BOT-2.40).
+    motion: Motion,
     new_plats: Vec<NewPlat>,
     buttons: Vec<Button>,
     trains: Vec<Train>,
@@ -1389,6 +1618,8 @@ pub struct Ground<'a> {
     /// The most places and states a search takes before it gives up: [`MOST_PLACES`] unless
     /// [`Ground::with_most_places`] lowers it.
     most_places: usize,
+    /// What a running game has opened for good (BOT-2.26): each search starts holding it.
+    open_now: Held,
 }
 
 impl<'a> Ground<'a> {
@@ -1408,9 +1639,45 @@ impl<'a> Ground<'a> {
         self.firings.append(&mut self.unjudged_firings);
     }
 
-    /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.19).
+    /// Takes each door that stays open, and that the running game has where firing moves it, to
+    /// be open from every start (BOT-2.26). `origins` gives each brush model's entity in the game
+    /// and its `origin`. Such a door does not shut again, so a graph made from where the player
+    /// stands does not take the player to stand in it.
+    pub fn opened_now(&mut self, origins: &[(usize, Vec3)]) {
+        for &(model, origin) in origins {
+            for door in self.doors.iter().filter(|door| door.model == model) {
+                if let Some(opener) = door.fired_at(origin) {
+                    self.open_now = self.open_now.with(opener);
+                }
+            }
+        }
+    }
+
+    /// Takes each of `openings`, measured in the running game, to open the doors it moves once a
+    /// player reaches it (BOT-11.4), besides what the check reads from the entities.
+    pub fn opened_in_play(&mut self, openings: &[Opening]) {
+        for opening in openings {
+            let opens = self
+                .doors
+                .iter()
+                .filter(|door| opening.moves.contains(&door.model))
+                .filter_map(|door| door.opener)
+                .fold(Held::default(), Held::with);
+            let volume = Volume { bounds: opening.at };
+            if opens != Held::default() {
+                let at = match opening.touched {
+                    Touched::Inside => Where::Inside(volume),
+                    Touched::Beside => Where::Beside(volume),
+                };
+                self.firings.push(Firing::new(at, opens));
+            }
+        }
+    }
+
+    /// Takes a player to move by `motion`, the numbers of the running game (BOT-2.40).
     pub fn moves_by(&mut self, motion: &Motion) {
         self.jump = self.jump.map(|jump| jump.under(motion));
+        self.motion = *motion;
     }
 
     /// Takes each lift of `travels` to be sent up by the trigger the running game has for it
@@ -1513,8 +1780,9 @@ impl<'a> Ground<'a> {
             shut: Vec::new(),
             walls: Vec::new(),
             firings: Vec::new(),
-            once: Vec::new(),
             lifts: Vec::new(),
+            slides: Vec::new(),
+            motion: Motion::DECLARED,
             new_plats: Vec::new(),
             buttons: Vec::new(),
             trains: Vec::new(),
@@ -1529,6 +1797,7 @@ impl<'a> Ground<'a> {
             unjudged_firings: Vec::new(),
             locks: Vec::new(),
             most_places: MOST_PLACES,
+            open_now: Held::default(),
         };
         let rules = Rules::of(inhibit);
         // The doors, linked, each group a bit, and the names that fire them.
@@ -1552,8 +1821,6 @@ impl<'a> Ground<'a> {
         let mut locked: Vec<(Held, Vec<Event>)> = Vec::new();
         let mut shot: BTreeMap<usize, Volume> = BTreeMap::new();
         let mut closed: BTreeSet<usize> = BTreeSet::new();
-        // The groups a door of which a key or piece opens: touching that door with it opens them.
-        let mut keyed: BTreeSet<usize> = BTreeSet::new();
         // The doors a player opens by coming to them, by their places in the lump.
         let mut touched: BTreeSet<usize> = BTreeSet::new();
         // The groups a player opens by a key or a shot, as often as it likes.
@@ -1567,9 +1834,6 @@ impl<'a> Ground<'a> {
                 continue;
             }
             closed.insert(group);
-            if needs.is_some() {
-                keyed.insert(group);
-            }
             if needs.is_some() || health {
                 shut_again.insert(group);
             }
@@ -1588,6 +1852,8 @@ impl<'a> Ground<'a> {
                     .or_insert(volume);
             }
         }
+        let doors_end = pieces.len().saturating_add(bits.len());
+        let tallies = Tallies::of(&read, doors_end, MOST_DOORS);
         for (&(at, volume, flags), &group) in doors.iter().zip(&groups) {
             let Some(r) = read.get(at) else { continue };
             let offset = rules.opens_by(r, volume);
@@ -1607,7 +1873,7 @@ impl<'a> Ground<'a> {
                     {
                         Stays::Open
                     }
-                    (Some(_) | None, _) => Stays::Returns,
+                    (Some(_) | None, _) => Stays::Toggles,
                 }
             } else if !rules.needs(r).is_empty() || r.waits_forever() {
                 Stays::Open
@@ -1627,9 +1893,19 @@ impl<'a> Ground<'a> {
                 Some(_) | None => None,
             };
             // A door that moves up or down carries a player standing on it, as a lift does:
-            // from the lower of its tops to the higher, once whatever opens it has.
+            // from the lower of its tops to the higher, once whatever opens it has. One whose
+            // firing moves it down rises again only by itself, or by a touch of the player on it
+            // that fires a toggle door again (BOT-2.46). A door that starts open spawns where
+            // firing moves it, and firing moves it back to where it is drawn.
+            let rises_again = match stays {
+                Stays::Returns => true,
+                Stays::Toggles => !closed.contains(&group),
+                Stays::Open => false,
+            };
             if let Some([0.0, 0.0, up]) = offset.map(Vec3::get)
                 && up != 0.0
+                && let raised = (up > 0.0) != (flags & DOOR_START_OPEN != 0)
+                && (raised || rises_again)
             {
                 let drawn = volume.bounds.maxs().z();
                 ground.lifts.push(Lift {
@@ -1642,6 +1918,24 @@ impl<'a> Ground<'a> {
                     down: up.min(0.0),
                     depth: volume.bounds.maxs().z() - volume.bounds.mins().z(),
                     trigger: None,
+                    rises: if raised { Rises::AsFired } else { Rises::Again },
+                });
+            }
+            // A door that slides sideways and comes back by itself bears a player standing on it
+            // for a time once fired (BOT-2.37).
+            if let (Some(by), Some(opener), Stays::Returns) = (offset, opener, stays)
+                && by.z() == 0.0
+                && !by.is_zero()
+                && flags & DOOR_START_OPEN == 0
+            {
+                ground.slides.push(Slide {
+                    opener,
+                    bounds: volume.bounds,
+                    by,
+                    speed: r
+                        .float(b"speed")
+                        .filter(|speed| *speed > 0.0)
+                        .unwrap_or(Slide::SPEED),
                 });
             }
             if let Some(model) = r.model {
@@ -1650,32 +1944,36 @@ impl<'a> Ground<'a> {
                 } else {
                     Starts::Open
                 };
-                // `door_touch` opens only a key door, with the whole group linked to it, and
-                // `LinkDoors` spawns no trigger field for a door with a `targetname` or `health`
+                // `door_touch` opens only a key door, with the whole group linked to it, and only
+                // to a player with its key, which the running game tells (BOT-2.27). `LinkDoors`
+                // spawns no trigger field for a door with a `targetname` or `health`
                 // ("shootable, fired, or key doors just needed the owner/enemy links, / they don't
                 // spawn a field"). A door that turns on its hinges keeps its origin, so where it
                 // stands does not show it shut.
                 // One past `MOST_DOORS` has no opener, and is left unjudged. Firing one that starts
                 // open (`DOOR_START_OPEN`) moves it to where it is drawn, which shuts it.
-                if let Some(opener) = opener
-                    && starts == Starts::Shut
-                    && !keyed.contains(&group)
-                    && offset.is_some()
-                {
+                if opener.is_some() && starts == Starts::Shut && offset.is_some() {
                     ground.shut.push(ShutDoor {
                         model,
-                        opener,
                         rest: r.origin(),
                     });
                 }
-                ground.doors.push(Door {
-                    model,
-                    from: NOT_MOVED,
-                    opener,
-                    open,
-                    stays,
-                    starts,
-                });
+                // One a player's touch moves, that starts open, comes to where it is drawn as a
+                // player comes within its trigger field, and stays there while the player is in
+                // the field: so it stands where it is drawn for a player beside it or on it
+                // (BOT-2.42).
+                if opener.is_none() && starts == Starts::Open && !closed.contains(&group) {
+                    ground.walls.push(model);
+                } else {
+                    ground.doors.push(Door {
+                        model,
+                        from: NOT_MOVED,
+                        opener,
+                        open,
+                        stays,
+                        starts,
+                    });
+                }
             }
             let Some(bit) = bit.filter(|_| opener.is_some()) else {
                 if !closed.contains(&group) {
@@ -1683,11 +1981,11 @@ impl<'a> Ground<'a> {
                 }
                 continue;
             };
-            for event in r.fired() {
+            for event in tallies.fired(r) {
                 chains.link(Event::Door(bit), event);
             }
         }
-        let mut next_bit = pieces.len().saturating_add(bits.len());
+        let mut next_bit = doors_end.saturating_add(tallies.by.len());
         for r in &read {
             if r.classname != "func_door_secret" {
                 continue;
@@ -1709,13 +2007,12 @@ impl<'a> Ground<'a> {
             {
                 shot.insert(bit, volume);
             }
-            for event in r.fired() {
+            for event in tallies.fired(r) {
                 chains.link(Event::Door(bit), event);
             }
             // `secret_touch` only prints the door's message.
             ground.shut.push(ShutDoor {
                 model,
-                opener: Held::door(bit),
                 rest: r.origin(),
             });
             ground.doors.push(Door {
@@ -1760,7 +2057,7 @@ impl<'a> Ground<'a> {
             }
             let bit = Held::door(next_bit);
             tried.insert(r.place, bit);
-            locked.push((needs.with(bit), r.fired()));
+            locked.push((needs.with(bit), tallies.fired(r)));
             next_bit = next_bit.saturating_add(1);
         }
         for r in read.iter().filter(|r| !tried.contains_key(&r.place)) {
@@ -1770,22 +2067,14 @@ impl<'a> Ground<'a> {
             let fired_monster = r.classname.starts_with("monster_")
                 && r.text(b"targetname")
                     .is_some_and(|name| targeted.contains(&name));
+            // A counter fires once enough of what fires it has, by its lock.
+            let counts = tallies.counters.contains_key(&r.place);
             if (RELAYS.contains(&r.classname.as_str()) || fired_monster)
+                && !counts
                 && let Some(name) = r.text(b"targetname")
             {
-                // What fires only later: a `trigger_counter` fires its targets once it has been
-                // used `count` times, 2 unless set ("`if (!self.count) self.count = 2;`",
-                // `trigger_counter`), and a fired monster as it dies. Another entity of the same
-                // name still fires at once.
-                let counted = r.classname == "trigger_counter" && r.number(b"count") != 1;
-                let from = if counted || fired_monster {
-                    chains.link(Event::Name(name), Event::Later(r.place));
-                    Event::Later(r.place)
-                } else {
-                    Event::Name(name)
-                };
-                for event in r.fired() {
-                    chains.link(from.clone(), event);
+                for event in tallies.fired(r) {
+                    chains.link(Event::Name(name.clone()), event);
                 }
             }
         }
@@ -1815,7 +2104,6 @@ impl<'a> Ground<'a> {
             // A wall a `killtarget` removes is gone from the game once it is.
             ground.shut.push(ShutDoor {
                 model,
-                opener: bit,
                 rest: r.origin(),
             });
             ground.doors.push(Door {
@@ -1838,10 +2126,22 @@ impl<'a> Ground<'a> {
         // STATE_UP`), and a train spawns at its first corner, where it stays until fired
         // when it has one (`func_train_find`), and is out of the way once it moves.
         // Each corner: where it is, and the corner after it.
-        let corners: BTreeMap<String, (Vec3, Option<String>)> = read
+        let corners: BTreeMap<String, Corner> = read
             .iter()
             .filter(|r| r.classname == "path_corner")
-            .filter_map(|r| Some((r.text(b"targetname")?, (r.origin(), r.text(b"target")))))
+            .filter_map(|r| {
+                let at = if r.float(b"wait").is_some_and(|wait| wait < 0.0) {
+                    AtCorner::Parks
+                } else {
+                    AtCorner::Passes
+                };
+                let corner = Corner {
+                    origin: r.origin(),
+                    next: r.text(b"target"),
+                    at,
+                };
+                Some((r.text(b"targetname")?, corner))
+            })
             .collect();
         let mut plat_bits: BTreeMap<usize, Held> = BTreeMap::new();
         // What starts each teleporter with a `targetname`, and what shooting each trigger with
@@ -1969,19 +2269,33 @@ impl<'a> Ground<'a> {
                 }
                 "func_train" => {
                     // Its corners in the order it goes round them (`train_next`), each as how
-                    // far it is from where it is drawn: `targ.origin - self.mins`.
+                    // far it is from where it is drawn: `targ.origin - self.mins`, up to the
+                    // first it comes to and stays at (BOT-2.45). A corner's `wait` is kept as
+                    // the train comes to it, so not that of the one it spawns at.
                     let Some(volume) = Volume::of_model(bsp, model) else {
                         continue;
                     };
                     let mut stops: Vec<Vec3> = Vec::new();
+                    let mut parked = None;
+                    let mut round = Round::Loops;
                     let mut name = r.text(b"target");
-                    while let Some((corner, next)) = name.as_ref().and_then(|n| corners.get(n)) {
-                        let stop = *corner - volume.bounds.mins();
+                    while let Some(corner) = name.as_ref().and_then(|n| corners.get(n)) {
+                        let stop = corner.origin - volume.bounds.mins();
+                        if !stops.is_empty() && corner.at == AtCorner::Parks {
+                            if !stops.contains(&stop) {
+                                stops.push(stop);
+                            }
+                            if let Some(at) = stops.iter().position(|&made| made == stop) {
+                                round = Round::ParksAt(at);
+                            }
+                            parked = Some(stop);
+                            break;
+                        }
                         if stops.contains(&stop) || stops.len() >= MOST_STOPS {
                             break;
                         }
                         stops.push(stop);
-                        name.clone_from(next);
+                        name.clone_from(&corner.next);
                     }
                     let Some(&first) = stops.first() else {
                         continue;
@@ -1996,7 +2310,7 @@ impl<'a> Ground<'a> {
                         model,
                         from: first,
                         opener,
-                        open: Open::Gone,
+                        open: parked.map_or(Open::Gone, |parked| Open::By(parked - first)),
                         stays: Stays::Open,
                         starts: Starts::Shut,
                     });
@@ -2005,6 +2319,7 @@ impl<'a> Ground<'a> {
                         volume,
                         stops,
                         opener,
+                        round,
                     });
                 }
                 _ => {}
@@ -2012,22 +2327,19 @@ impl<'a> Ground<'a> {
         }
         ground.locks = locked
             .into_iter()
-            .map(|(needs, events)| Lock {
-                needs,
-                opens: chains.opens(events),
-            })
+            .map(|(needs, events)| Lock::all(needs, chains.opens(events)))
             .collect();
+        for r in &read {
+            if let Some(&(of, least)) = tallies.counters.get(&r.place) {
+                let opens = chains.opens(tallies.fired(r));
+                ground.locks.push(Lock { of, least, opens });
+            }
+        }
         let fires = |r: &Read<'_>| {
             tried
                 .get(&r.place)
                 .copied()
-                .unwrap_or_else(|| chains.opens(r.fired()))
-        };
-        let fires_surely = |r: &Read<'_>| {
-            tried
-                .get(&r.place)
-                .copied()
-                .unwrap_or_else(|| chains.opens_at_once(r.fired()))
+                .unwrap_or_else(|| chains.opens(tallies.fired(r)))
         };
         // The teleporters' destinations.
         let destinations: BTreeMap<String, Vec3> = read
@@ -2039,6 +2351,16 @@ impl<'a> Ground<'a> {
                 Some((r.text(b"targetname")?, at))
             })
             .collect();
+        // The trains that a teleporter sends a player into, to telefrag Shub-Niggurath, on a map
+        // that has it: its death is the end of the game (BOT-2.43).
+        let finale_trains: BTreeSet<String> = if read.iter().any(|r| r.classname == OLD_ONE) {
+            read.iter()
+                .filter(|r| r.classname == "misc_teleporttrain")
+                .filter_map(|r| r.text(b"targetname"))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for r in &read {
             let place = r.place;
             let volume = r.model.and_then(|model| Volume::of_model(bsp, model));
@@ -2068,6 +2390,11 @@ impl<'a> Ground<'a> {
                         });
                     let min = [volume.bounds.mins().x(), volume.bounds.mins().y()];
                     let max = [volume.bounds.maxs().x(), volume.bounds.maxs().y()];
+                    let reach = if r.number(b"spawnflags") & PLAT_LOW_TRIGGER == 0 {
+                        TriggerReach::Travel
+                    } else {
+                        TriggerReach::Low
+                    };
                     ground.lifts.push(Lift {
                         opener: r.model.and_then(|model| plat_bits.get(&model).copied()),
                         plat: r.model,
@@ -2078,11 +2405,15 @@ impl<'a> Ground<'a> {
                         down: -height,
                         depth: 0.0,
                         // The QuakeC reads the bounds the engine has, its brushes' own.
-                        trigger: Some(LiftTrigger::of_plat(
-                            [volume.bounds.mins().x(), volume.bounds.mins().y()],
-                            [volume.bounds.maxs().x(), volume.bounds.maxs().y()],
-                        )),
+                        trigger: Some(LiftTrigger::of_plat(volume.bounds, height, reach)),
+                        rises: Rises::Again,
                     });
+                }
+                ("trigger_teleport", Some(volume))
+                    if r.text(b"target")
+                        .is_some_and(|name| finale_trains.contains(&name)) =>
+                {
+                    ground.exits.push((place, volume));
                 }
                 ("trigger_teleport", Some(volume)) => {
                     match r.text(b"target").and_then(|name| destinations.get(&name)) {
@@ -2096,7 +2427,7 @@ impl<'a> Ground<'a> {
                 }
                 ("func_button" | "func_elvtr_button", Some(volume)) => {
                     let at = if r.set(b"health") {
-                        Where::Seen(volume.bounds.centre())
+                        Where::Seen(volume.bounds)
                     } else {
                         Where::Beside(volume)
                     };
@@ -2119,7 +2450,7 @@ impl<'a> Ground<'a> {
                 ) => {
                     let shot = r.set(b"health");
                     let at = if shot {
-                        Some(Where::Seen(volume.bounds.centre()))
+                        Some(Where::Seen(volume.bounds))
                     } else if r.number(b"spawnflags") & NOTOUCH == 0 {
                         Some(Where::Inside(volume))
                     } else {
@@ -2127,32 +2458,7 @@ impl<'a> Ground<'a> {
                     };
                     if let Some(at) = at {
                         let gone = fired_bits.get(&place).copied().unwrap_or_default();
-                        // BOT-2.21: one with `angles` fires only for a player facing its way
-                        // (`multi_touch`), so a walker does not surely set it off.
-                        let one_way =
-                            class != "trigger_onlyregistered" && !Vec3::from(r.angles()).is_zero();
-                        let surely = if one_way {
-                            Held::default()
-                        } else {
-                            fires_surely(r).with(gone)
-                        };
-                        // One whose `wait` is not above 0 removes itself once it fires
-                        // (`multi_trigger`, `trigger_onlyregistered_touch`). Past the most the
-                        // graph tells apart, it surely opens nothing.
-                        let goes = matches!(
-                            class,
-                            "trigger_once" | "trigger_secret" | "trigger_onlyregistered"
-                        ) || r.float(b"wait").is_some_and(|wait| wait < 0.0);
-                        let once = (goes && matches!(at, Where::Inside(_))).then(|| {
-                            ground.once.push((volume.bounds, surely));
-                            ground.once.len().saturating_sub(1)
-                        });
-                        ground.firings.push(Firing {
-                            at,
-                            opens: fires(r).with(gone),
-                            surely,
-                            once,
-                        });
+                        ground.firings.push(Firing::new(at, fires(r).with(gone)));
                     }
                     if class == "trigger_secret" {
                         ground.wanted.push(Wanted {
@@ -2160,7 +2466,7 @@ impl<'a> Ground<'a> {
                             kind: Sought::Secret,
                             classname: r.classname.clone(),
                             at: if shot {
-                                Where::Seen(volume.bounds.centre())
+                                Where::Seen(volume.bounds)
                             } else {
                                 Where::Inside(volume)
                             },
@@ -2231,8 +2537,10 @@ impl<'a> Ground<'a> {
                 }
                 // One whose `targetname` something's `target` names waits in a closet and dies
                 // once fired (the relays); any other, a name only a `killtarget` uses included,
-                // once a player sees it.
+                // once a player sees it. Shub-Niggurath dies only by a telefrag, which ends the
+                // game (BOT-2.43).
                 _ if class.starts_with("monster_")
+                    && class != OLD_ONE
                     && r.targets().next().is_some()
                     && !r
                         .text(b"targetname")
@@ -2240,7 +2548,7 @@ impl<'a> Ground<'a> {
                 {
                     ground
                         .firings
-                        .push(Firing::new(Where::Seen(r.origin()), fires(r)));
+                        .push(Firing::new(Where::Seen(Bounds::at(r.origin())), fires(r)));
                 }
                 _ => {}
             }
@@ -2248,7 +2556,7 @@ impl<'a> Ground<'a> {
                 ground.unjudged.push((place, r.classname.clone()));
                 if !r.fired().is_empty() {
                     ground.unjudged_firings.push(Firing::new(
-                        Where::Seen(volume.map_or_else(|| r.origin(), |v| v.bounds.centre())),
+                        Where::Seen(volume.map_or_else(|| Bounds::at(r.origin()), |v| v.bounds)),
                         fires(r),
                     ));
                 }
@@ -2256,7 +2564,7 @@ impl<'a> Ground<'a> {
         }
         for (bit, volume) in shot {
             ground.firings.push(Firing::new(
-                Where::Seen(volume.bounds.centre()),
+                Where::Seen(volume.bounds),
                 chains.opens([Event::Door(bit)]),
             ));
         }
@@ -2402,13 +2710,17 @@ impl<'a> Ground<'a> {
         false
     }
 
-    /// Whether a player whose origin is at `at` sees `point`: nothing of the world's drawn hull
-    /// between its eye and it.
-    fn sees(&self, at: Vec3, point: Vec3) -> bool {
+    /// Whether a player whose origin is at `at` sees the box `target`, to shoot it: nothing of
+    /// the world's drawn hull on the line from its eye toward the box's middle before the line
+    /// meets the box (BOT-2.41).
+    fn sees(&self, at: Vec3, target: Bounds) -> bool {
         let Some((hull, head)) = self.hull(DRAWN_HULL, 0) else {
             return false;
         };
         let eye = at.with_z(at.z() + EYE);
+        let middle = target.centre();
+        let point = graph::line_enters_box(eye, middle, target)
+            .map_or(middle, |along| eye.scaled_add(along, middle - eye));
         let mut trace = Trace::new(point);
         recursive_hull_check(&hull, head, (eye, point), &mut trace).is_ok()
             && !trace.startsolid
@@ -2426,6 +2738,13 @@ impl<'a> Ground<'a> {
             .map_or(below, |on| Vec3::new(x, y, on))
     }
 
+    /// Whether something that moves, as a train at a stop, catches a player at `at` there and
+    /// bears it whole, though its box overhangs the edge (BOT-2.35).
+    fn is_caught(&self, held: Held, at: Vec3) -> bool {
+        self.caught(held, at)
+            .is_some_and(|on| (on - at.z()).abs() < FINE)
+    }
+
     /// Where a player falling from `at` lands on the highest plat or button under it.
     fn caught(&self, held: Held, at: Vec3) -> Option<f32> {
         self.plats_down(held, at)
@@ -2439,6 +2758,16 @@ impl<'a> Ground<'a> {
                 self.buttons
                     .iter()
                     .filter_map(|button| button.catches(self, held, at)),
+            )
+            .chain(
+                self.doors
+                    .iter()
+                    .filter_map(|door| door.catches(self, held, at)),
+            )
+            .chain(
+                self.trains
+                    .iter()
+                    .filter_map(|train| train.catches(held, at)),
             )
             .filter(|&on| on <= at.z() + FINE)
             .max_by(f32::total_cmp)
@@ -2521,8 +2850,10 @@ impl<'a> Ground<'a> {
     /// The ways a player that comes down at `at` may slip from there, none when it stands: down a
     /// floor too steep to stand on (`Ground::slopes_toward`), or off the edge of a ledge, the first
     /// of the four along the axes in which, with its box moved `FOOTING` that way, nothing is under
-    /// it within a step down, as on a slope, and it meets no wall. A walker comes near a place
-    /// and not onto it, so a ledge the box overhangs by less than that does not bear it.
+    /// it within a step down, as on a slope, and it meets no wall. What moves and catches the
+    /// player there is under it too, as a bridge fired in a step below the ledge. A walker comes
+    /// near a place and not onto it, so a ledge the box overhangs by less than that does not bear
+    /// it.
     fn slips_toward(&self, held: Held, at: Vec3) -> Vec<[f32; 2]> {
         let [x, y, z] = at.get();
         let down = self.slopes_toward(at);
@@ -2532,10 +2863,10 @@ impl<'a> Ground<'a> {
         [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
             .into_iter()
             .find(|[dx, dy]| {
-                !self.blocked(
-                    held,
-                    Vec3::new(x + dx * FOOTING, y + dy * FOOTING, z - CLIMB),
-                )
+                let beside = Vec3::new(x + dx * FOOTING, y + dy * FOOTING, z);
+                let step_down = z - CLIMB;
+                !self.blocked(held, beside.with_z(step_down))
+                    && self.caught(held, beside).is_none_or(|on| on < step_down)
             })
             .into_iter()
             .collect()
@@ -2581,6 +2912,19 @@ impl<'a> Ground<'a> {
                 if door.holds(self, held, under) {
                     return None;
                 }
+                if let Some(away) = door.away(held)
+                    && self.solid_in(PLAYER_HULL, door.model, under - away)
+                {
+                    bearers.push(Bearer {
+                        model: door.model,
+                        moved: away,
+                        stays: match door.stays {
+                            // One due back is waited for; a toggle is not due anywhere.
+                            Stays::Returns => Stays::Returns,
+                            Stays::Toggles | Stays::Open => Stays::Open,
+                        },
+                    });
+                }
                 continue;
             };
             for moved in stands {
@@ -2604,11 +2948,20 @@ impl<'a> Ground<'a> {
                 }
             }
         }
+        let others = bearers.len();
         bearers.extend(
             self.buttons
                 .iter()
                 .flat_map(|button| button.bearers(self, held, at)),
         );
+        // The search takes a floor beside a button and the button's top as one place when they are
+        // in one cell, so that place is on the floor, whether the button is there or away.
+        if bearers.len() > others {
+            let floor = self.rest_in_world(held, at);
+            if cell(floor) == cell(at) && self.floor_bears(floor) {
+                return None;
+            }
+        }
         // A plat that waits at its top until fired is under no one at its bottom until then.
         for lift in &self.lifts {
             if let (Some(model), Some(opener)) = (lift.plat, lift.opener)
@@ -2646,7 +2999,7 @@ impl<'a> Ground<'a> {
         for _ in 0..=MOST_SLIPS {
             let at = landing.at;
             let [x, y, z] = at.get();
-            if self.swimming(at) || self.riding(at).is_some() || self.on_plat_down(held, at) {
+            if self.held_up(held, at) {
                 return Some(landing);
             }
             let ways = self.slips_toward(held, at);
@@ -2670,6 +3023,20 @@ impl<'a> Ground<'a> {
         None
     }
 
+    /// Whether something other than the ground under it holds a player at `at` where it is: a
+    /// liquid, a lift at its top, a plat at its bottom, or something that moves and catches it.
+    fn held_up(&self, held: Held, at: Vec3) -> bool {
+        self.swimming(at)
+            || self.riding(at).is_some()
+            || self.on_plat_down(held, at)
+            || self.is_caught(held, at)
+    }
+
+    /// Whether a player that comes down at `at` stays there (`Ground::stands`).
+    fn stays(&self, held: Held, at: Vec3) -> bool {
+        self.held_up(held, at) || self.slips_toward(held, at).is_empty()
+    }
+
     /// A fall from `top`: where it comes to rest, and the triggers the player falls through on
     /// the way; a teleporter on the way, the highest, sends the player on (`teleport_touch`).
     fn fall(&self, held: Held, top: Vec3) -> Landing {
@@ -2678,7 +3045,7 @@ impl<'a> Ground<'a> {
             Vec3::new(x - HALF, y - HALF, z - FEET),
             Vec3::new(x + HALF, y + HALF, top.z() + HEAD),
         );
-        let crossed = self.crossed_in(top, Vec3::new(x, y, z), Passing::Carried);
+        let crossed = self.crossed_in(top, Vec3::new(x, y, z));
         let teleport = self
             .teleports
             .iter()
@@ -2702,48 +3069,20 @@ impl<'a> Ground<'a> {
     }
 
     /// The doors opened by the triggers a player passes, its origin going straight from `from` to
-    /// `to` as `passing` has it: those its box touches, and those a walker surely touches
-    /// (BOT-2.21). A walker comes to a place from anywhere within [`REACHED_ACROSS`] across of it,
-    /// from [`CLIMB`] below it to [`REACHED_HEIGHT`] above; one carried or falling passes every
-    /// height of its way. So it surely touches a trigger only where its way passes through the
-    /// trigger drawn in by those, less the player's box.
-    fn crossed_in(&self, from: Vec3, to: Vec3, passing: Passing) -> Crossed {
-        let slack = REACHED_ACROSS - HALF;
+    /// `to`: those its box touches; and whether it passes through an exit.
+    fn crossed_in(&self, from: Vec3, to: Vec3) -> Crossed {
         let mut crossed = Crossed::default();
         for firing in &self.firings {
             let Where::Inside(volume) = firing.at else {
                 continue;
             };
-            // The origins at which the player's box touches the trigger.
-            let grown = Bounds::new(
-                volume.bounds.mins() - Vec3::new(HALF, HALF, HEAD),
-                volume.bounds.maxs() + Vec3::new(HALF, HALF, FEET),
-            );
-            if !graph::line_meets_box(from, to, grown) {
+            if !volume.passed(from, to) {
                 continue;
             }
             crossed.touched = crossed.touched.with(firing.opens);
-            let [below, above] = match passing {
-                Passing::Reaching => [CLIMB - HEAD, REACHED_HEIGHT - FEET],
-                Passing::Carried => [-HEAD, -FEET],
-            };
-            let inner = Bounds::new(
-                volume.bounds.mins() + Vec3::new(slack, slack, below),
-                volume.bounds.maxs() - Vec3::new(slack, slack, above),
-            );
-            let [low, high] = [inner.mins(), inner.maxs()];
-            if Axis::ALL.iter().all(|&axis| low[axis] <= high[axis])
-                && graph::line_meets_box(from, to, inner)
-            {
-                let sure = match firing.once {
-                    Some(n) => Sure {
-                        doors: Held::default(),
-                        once: Onces::one(n),
-                    },
-                    None => Sure::doors(firing.surely),
-                };
-                crossed.surely = crossed.surely.with(sure);
-            }
+        }
+        if self.exits.iter().any(|(_, volume)| volume.passed(from, to)) {
+            crossed.exit = Exit::Touched;
         }
         crossed
     }
@@ -2753,7 +3092,7 @@ impl<'a> Ground<'a> {
     /// line from its origin at one end to the other.
     fn ridden(&self, from: Vec3, to: Vec3) -> Landing {
         Landing {
-            crossed: self.crossed_in(from, to, Passing::Carried),
+            crossed: self.crossed_in(from, to),
             ..Landing::still(to)
         }
     }
@@ -2776,24 +3115,75 @@ impl<'a> Ground<'a> {
             }
             z = (z - PACE).max(from.z());
         }
-        let mut landing = self.fall(held, Vec3::new(x, y, z));
-        // BOT-2.21: the climb is a bound, not the walker's way. A walker surely touches only what
-        // its way from where it stands to where it goes passes, to a teleporter that sends it on.
-        // Off a ledge it runs on past the lip as it falls (BOT-4.19), so its way there is not
-        // known, and it surely touches nothing on it.
-        let end = landing.gone_to();
-        landing.crossed.surely = if end.z() < from.z() - CLIMB {
-            Sure::default()
-        } else {
-            self.crossed_in(from, end, Passing::Reaching).surely
-        };
+        let landing = self.fall(held, Vec3::new(x, y, z));
+        // Up on a ledge too narrow to stand on, the player presses on to the wall behind it.
+        if landing.at.z() > from.z() + FINE && !self.stays(held, landing.at) {
+            return Some(
+                self.pressed_to_wall(held, landing.at, step)
+                    .unwrap_or(landing),
+            );
+        }
         Some(landing)
+    }
+
+    /// `landing` moved onto the lattice ([`Ground::on_lattice`]) when it is off it, as a pace
+    /// from a ledge against a wall leaves it, and the player stands at the same height there: so
+    /// the places off the lattice stay on the ledges that need them (BOT-2.44).
+    fn back_on_lattice(&self, held: Held, landing: Landing) -> Landing {
+        let at = landing.at;
+        let across = |along: f32| (along / PACE).fract().abs() > f32::EPSILON;
+        if !across(at.x()) && !across(at.y()) {
+            return landing;
+        }
+        let snapped = self.rest(held, self.on_lattice(held, at));
+        if (snapped.z() - at.z()).abs() <= FINE && self.stays(held, snapped) {
+            Landing {
+                at: snapped,
+                ..landing
+            }
+        } else {
+            landing
+        }
+    }
+
+    /// Where a player that lands at `at` from a pace along `step` comes to when it presses on
+    /// until a wall within a further pace stops it: against the wall, as the engine moves the
+    /// player's box up to what it meets (`SV_FlyMove`). `None` when no wall stops it there, or
+    /// it does not stand at the height it landed (BOT-2.44).
+    fn pressed_to_wall(&self, held: Held, at: Vec3, [dx, dy]: [f32; 2]) -> Option<Landing> {
+        let along = |share: f32| Vec3::new(at.x() + dx * share, at.y() + dy * share, at.z());
+        if !self.blocked(held, along(1.0)) {
+            return None;
+        }
+        let (mut fits, mut stops) = (0.0_f32, 1.0_f32);
+        for _ in 0..WALL_HALVINGS {
+            let middle = (fits + stops) / 2.0;
+            if self.blocked(held, along(middle)) {
+                stops = middle;
+            } else {
+                fits = middle;
+            }
+        }
+        let landing = self.fall(held, along(fits));
+        let stands = (landing.at.z() - at.z()).abs() <= FINE && self.stays(held, landing.at);
+        stands.then_some(landing)
+    }
+
+    /// Where a walker comes to from `from` a pace `step` on, when the ground there is about as
+    /// high and not too steep to stand on (BOT-2.16); `None` at an edge, a ledge or a wall.
+    fn level_pace(&self, held: Held, from: Vec3, [dx, dy]: [f32; 2]) -> Option<Vec3> {
+        let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
+        let level = (walked.x() - (from.x() + dx)).abs() <= FINE
+            && (walked.y() - (from.y() + dy)).abs() <= FINE
+            && walked.z() >= from.z() - CLIMB;
+        (level && self.slopes_toward(walked).is_empty()).then_some(walked)
     }
 
     /// Where a running jump from `at` along `step`, a pace or a diagonal one, lands across a gap:
     /// up to [`JUMP`] high, on ground across a gap whose sides, as the player's box meets them, are
-    /// at most [`LEAP`] less the box's width apart, and not more than [`LEAP`] below; none for the
-    /// generator's moves, which take no jump. It lands only past what a walker along `step` does
+    /// at most [`LEAP`] less the box's width apart, or farther onto ground below (BOT-2.30); none
+    /// for the generator's moves, which take no jump. It flies an arc, from the edge or from up to
+    /// half a level leap before it (BOT-2.34). It lands only past what a walker along `step` does
     /// not pass, a gap, a ledge or a wall, up to the first ground past it about as high as it began
     /// or higher, and in a liquid or on ground below before that: over level ground a player runs,
     /// and a jump there would carry it on past the place it is for.
@@ -2809,52 +3199,85 @@ impl<'a> Ground<'a> {
                 return landed;
             }
         }
-        let lowest = at.z() - LEAP;
+        // A leap down to the bottom of the world flies farthest (BOT-2.30).
+        let lowest = self.world.bounds.mins().z();
+        let widest = jump.onto(lowest - at.z()).unwrap_or(jump.width);
         // Paces of `step` while their length is within the gap a leap clears.
         let pace = dx.hypot(dy);
-        let mut over = [at.x(), at.y(), top];
-        let mut across = pace;
-        // Where a walker along `step` has come to, while the ground under the leap is level.
-        let mut walker = Some(at);
-        while across <= jump.width - HALF - HALF {
-            over = [over[0] + dx, over[1] + dy, top];
-            if self.blocked(held, Vec3::from(over)) {
-                break;
-            }
-            walker = walker.and_then(|from| {
-                let walked = self.paced(held, from, [dx, dy], CLIMB)?.at;
-                let level = (walked.x() - (from.x() + dx)).abs() <= FINE
-                    && (walked.y() - (from.y() + dy)).abs() <= FINE
-                    && walked.z() >= from.z() - CLIMB;
-                // There is no walking on from a floor too steep to stand on (BOT-2.16).
-                (level && self.slopes_toward(walked).is_empty()).then_some(walked)
-            });
-            if walker.is_none() && self.floor_above(held, Vec3::from(over), lowest) {
-                let mut landing = self.fall(held, Vec3::from(over));
-                if landing.way == Way::Gone {
-                    landing.way = Way::Leapt;
-                }
-                let across_the_gap = landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
-                // The edge of the ground across the gap, which the box only just overhangs,
-                // does not bear the player (BOT-2.4): the leap carries it on past.
-                let on_edge = across_the_gap
-                    && !self.on_plat_down(held, landing.at)
-                    && !self.slips_toward(held, landing.at).is_empty();
-                let reached = jump
-                    .onto(landing.at.z() - at.z())
-                    .is_some_and(|widest| across <= widest - HALF - HALF);
-                // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
-                if !self.hurts(landing.at) && !on_edge && reached {
-                    landed.push(landing);
-                }
-                // The first ground across the gap, about as high as the leap began or higher,
-                // ends the leap: on from there the player runs. Ground below, as a pit's
-                // bottom, is fallen to, and the leap goes on over it.
-                if across_the_gap && !on_edge {
+        let flight = jump.flight();
+        // A running player may jump before the edge, from up to half a flight back across level
+        // ground out of liquids, so its arc comes down under a lintel past the edge (BOT-2.34).
+        let mut launches = vec![0.0];
+        let mut behind = at;
+        while let Some(last) = launches.last().copied()
+            && last + pace <= flight / 2.0
+            && let Some(back) = self.level_pace(held, behind, [-dx, -dy])
+            && !self.swimming(back)
+        {
+            launches.push(last + pace);
+            behind = back;
+        }
+        for back in launches {
+            let mut over = [at.x(), at.y(), top];
+            let mut across = back + pace;
+            // Where a walker along `step` has come to, while the ground under the leap is level.
+            let mut walker = Some(at);
+            // Whether the flight has come down under something its peak would meet: from there
+            // on it follows the arc.
+            let mut under = false;
+            while across <= widest - HALF - HALF {
+                // A walker that comes to a gap farther than a level leap clears leaps from nearer.
+                if walker.is_some() && across > jump.width - HALF - HALF {
                     break;
                 }
+                // The flight is taken at the jump's peak, as high as it may be anywhere. Past
+                // half of it, where the full run's arc comes down, something there may meet the
+                // peak and not the arc: the flight then follows the arc.
+                let arc = at.z() + jump.arc(across);
+                let [x, y, _] = over;
+                over = [x + dx, y + dy, if under { arc } else { top }];
+                if self.blocked(held, Vec3::from(over)) {
+                    over[2] = arc;
+                    if under
+                        || !jump.coming_down(across)
+                        || arc >= top
+                        || self.blocked(held, Vec3::from(over))
+                    {
+                        break;
+                    }
+                    under = true;
+                }
+                walker = walker.and_then(|from| self.level_pace(held, from, [dx, dy]));
+                if walker.is_none() && self.floor_above(held, Vec3::from(over), lowest) {
+                    let mut landing = self.fall(held, Vec3::from(over));
+                    if landing.way == Way::Gone {
+                        landing.way = Way::Leapt;
+                    }
+                    let across_the_gap =
+                        landing.at.z() >= at.z() - CLIMB && !self.swimming(landing.at);
+                    // The edge of the ground across the gap, which the box only just overhangs,
+                    // does not bear the player (BOT-2.4): the leap carries it on past.
+                    let on_edge = across_the_gap
+                        && !self.on_plat_down(held, landing.at)
+                        && !self.is_caught(held, landing.at)
+                        && !self.slips_toward(held, landing.at).is_empty();
+                    let reached = jump
+                        .onto(landing.at.z() - at.z())
+                        .is_some_and(|widest| across <= widest - HALF - HALF);
+                    // No one leaps into slime or lava (BOT-2.4): the player steps or falls in.
+                    let known = landed.iter().any(|known: &Landing| known.at == landing.at);
+                    if !self.hurts(landing.at) && !on_edge && reached && !known {
+                        landed.push(landing);
+                    }
+                    // The first ground across the gap, about as high as the leap began or higher,
+                    // ends the leap: on from there the player runs. Ground below, as a pit's
+                    // bottom, is fallen to, and the leap goes on over it.
+                    if across_the_gap && !on_edge {
+                        break;
+                    }
+                }
+                across += pace;
             }
-            across += pace;
         }
         landed
     }
@@ -2978,10 +3401,118 @@ impl<'a> Ground<'a> {
             (lift.bears() == bears
                 && lift.at_bottom(at)
                 && lift.sends_up(at)
-                && lift.opener.is_none_or(|opener| held.has(opener))
-                && !self.blocked(held, up))
+                && lift.opener.is_none_or(|opener| {
+                    held.has(opener)
+                        && (lift.rises == Rises::Again || self.opened_at(at).has(opener))
+                })
+                && !self.blocked(held, up)
+                && self.rises_clear(held, at, up))
             .then_some(up)
         })
+    }
+
+    /// Whether a player carried up from `at` to `up` meets nothing of the world or a wall on the
+    /// way, standing at `at` or anywhere up to [`ABOARD`] from it across where it can stand
+    /// (BOT-2.24). A rider the push leaves in solid blocks the lift (PHYS-3.5), and id's
+    /// `plat_crush` sends it back down, so a player whose box hangs over the lift's edge under a
+    /// ceiling rides up and down for good.
+    fn rises_clear(&self, held: Held, at: Vec3, up: Vec3) -> bool {
+        let rise = up.z() - at.z();
+        let swept_clear = |model: usize, from: Vec3| {
+            let to = from.with_z(from.z() + rise);
+            self.hull(PLAYER_HULL, model).is_some_and(|(hull, head)| {
+                let mut trace = Trace::new(to);
+                recursive_hull_check(&hull, head, (from, to), &mut trace).is_ok()
+                    && !trace.startsolid
+                    && trace.fraction >= 1.0
+            })
+        };
+        [
+            [0.0, 0.0],
+            [ABOARD, ABOARD],
+            [ABOARD, -ABOARD],
+            [-ABOARD, ABOARD],
+            [-ABOARD, -ABOARD],
+        ]
+        .into_iter()
+        .map(|[x, y]| Vec3::new(at.x() + x, at.y() + y, at.z()))
+        .filter(|from| !self.blocked(held, *from))
+        .all(|from| {
+            std::iter::once(0)
+                .chain(self.walls.iter().copied())
+                .all(|model| swept_clear(model, from))
+        })
+    }
+
+    /// Where a player at `at` runs to across a door that slides sideways, onto which the run
+    /// sets out at the height of its top (BOT-2.37). The player fires it there, and it is back
+    /// where it is drawn each time, as it comes back by itself. A player who fires it by a
+    /// trigger over it walks out on it to the trigger first, as on a floor. `SV_PushMove` carries the
+    /// player with the door until a wall stops the player (PHYS-3.3, PHYS-3.6). The door then
+    /// slides from under the player, and bears the player until its back edge passes the
+    /// player's box. Meanwhile the player runs at its top speed across its top in a straight
+    /// line. The run ends on ground beyond the door at about its height, or in a running jump
+    /// from the last place the door still bears the player (`Ground::leaps`). A door that carries
+    /// the player all the way bears the player where it stops (BOT-2.33), and makes no such run.
+    fn slid(&self, held: Held, at: Vec3) -> Vec<Landing> {
+        let mut landings = Vec::new();
+        for slide in self.slides.iter().filter(|slide| slide.level(at)) {
+            let fired = held.with(slide.opener);
+            let (ahead, length) = slide.by.normalize();
+            let back = slide.back(ahead);
+            for [dx, dy] in FLAT {
+                let step = Vec3::new(dx, dy, 0.0);
+                let paces = |from: f32| {
+                    std::iter::successors(Some(from), |run| Some(run + PACE))
+                        .map(move |run| at.scaled_add(run / PACE, step))
+                };
+                // Where the run comes onto the door, and how far a wall lets the door carry the
+                // player from there.
+                let Some(on) = paces(0.0)
+                    .take_while(|to| !self.blocked(fired, *to))
+                    .take(PACES_ONTO)
+                    .find(|to| slide.under(*to))
+                else {
+                    continue;
+                };
+                let mut carried = 0.0;
+                while carried < length && !self.blocked(fired, on.scaled_add(carried + FINE, ahead))
+                {
+                    carried += FINE;
+                }
+                if carried >= length {
+                    continue;
+                }
+                let lane = ahead * carried;
+                let reach = self.motion.max_speed
+                    * (on.scaled_add(carried, ahead).dot(ahead) + HALF - back)
+                    / slide.speed;
+                // The last place on the door within the time it bears the player, from which a
+                // running jump carries on past it.
+                let mut last_on = None;
+                for to in paces(PACE).map(|to| to + lane) {
+                    if self.blocked(fired, to) {
+                        break;
+                    }
+                    if (to - lane - at).length() - (on - at).length() > reach {
+                        break;
+                    }
+                    if !slide.under(to) {
+                        let landing = self.fall(fired, to);
+                        if landing.at.z() >= to.z() - CLIMB {
+                            landings.push(landing);
+                        }
+                        last_on = None;
+                        break;
+                    }
+                    last_on = Some(to);
+                }
+                if let Some(from) = last_on {
+                    landings.extend(self.leaps(fired, from, [dx, dy]));
+                }
+            }
+        }
+        landings
     }
 
     /// The lift whose top `at` stands on, if any.
@@ -3011,7 +3542,10 @@ impl<'a> Ground<'a> {
         let across = |[dx, dy]: [f32; 2]| Vec3::new(at.x() + dx, at.y() + dy, at.z());
         let mut rides = Vec::new();
         for train in &self.trains {
-            let Some(on) = train.boarded(at, held).next() else {
+            let boarded = train.boarded(at, held).next();
+            // A train that rises to its next stop carries a player over it on the way, who
+            // stands or swims there (BOT-2.28).
+            let Some(on) = boarded.or_else(|| train.rises_under(at, held)) else {
                 continue;
             };
             let Some(&stopped) = train.stops.get(on) else {
@@ -3022,18 +3556,21 @@ impl<'a> Ground<'a> {
             // (BOT-2.7). The search's collision has the train only at its first stop, where
             // the map draws it. So an ordinary step at any other stop finds nothing under
             // the player and falls.
-            for step in FLAT {
-                let to = across(step).with_z(top);
-                if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
-                    rides.push(Landing::still(to));
+            if boarded.is_some() {
+                for step in FLAT {
+                    let to = across(step).with_z(top);
+                    if train.boarded(to, held).any(|stop| stop == on) && !self.blocked(held, to) {
+                        rides.push(Landing::still(to));
+                    }
                 }
             }
             // It carries the player to its other stops only from where it alone holds the
             // player up at this one (BOT-2.7). A player on the floor beside it is not
             // carried, and a route makes no move from the floor while the train is away.
-            let carried = self
-                .bearers(held, at)
-                .is_some_and(|bearers| bearers.iter().any(|bearer| bearer.model == train.model));
+            let carried = boarded.is_none()
+                || self.bearers(held, at).is_some_and(|bearers| {
+                    bearers.iter().any(|bearer| bearer.model == train.model)
+                });
             if !carried {
                 continue;
             }
@@ -3042,12 +3579,7 @@ impl<'a> Ground<'a> {
             let made = train.stops_made(held);
             let mut was = at;
             let mut crossed = Crossed::default();
-            for stop in made
-                .iter()
-                .cycle()
-                .skip(on.saturating_add(1))
-                .take(made.len())
-            {
+            for stop in train.onward(made, on).filter_map(|stop| made.get(stop)) {
                 let riding = (at + *stop - stopped).with_z(top + stop.z() - stopped.z());
                 crossed = crossed.with(self.ridden(was, riding).crossed);
                 was = riding;
@@ -3117,6 +3649,16 @@ impl<'a> Ground<'a> {
                     next.push(self.fall(held, to));
                 }
             }
+            // A plat, a door that moves up or down, or a train that rises out of the water under
+            // the swimmer carries it up (BOT-2.28, BOT-2.36); a train under a walker does so with
+            // the walker's other moves.
+            next.extend(
+                [Bears::Plat, Bears::Door]
+                    .into_iter()
+                    .filter_map(|bears| self.carried_up(held, at, bears))
+                    .map(|up| self.ridden(at, up)),
+            );
+            next.extend(self.train_rides(held, at));
             next.retain(|landing| !self.pushed_back(at, landing.gone_to()));
         } else if let Some(lift) = self.riding(at) {
             // On a lift at its top: across it at its height, or off it as from a floor. It
@@ -3127,9 +3669,12 @@ impl<'a> Ground<'a> {
                 let to = across(step);
                 if lift.holds(to) {
                     // Its top may reach under a wall beside its shaft, or stand a little lower
-                    // than a floor there.
+                    // than a floor there. A floor a step higher that reaches over its edge is
+                    // stepped up onto as from a floor (BOT-2.25).
                     if !self.blocked(held, to) || !self.blocked(held, to.with_z(to.z() + FINE)) {
                         next.push(Landing::still(to));
+                    } else {
+                        next.extend(self.paced(held, at, step, CLIMB));
                     }
                     // A door holds nothing up for the player: where it may have moved from under
                     // the player's next pace, as a bridge lowered, that pace falls as from a floor.
@@ -3140,6 +3685,18 @@ impl<'a> Ground<'a> {
                     next.extend(self.paced(held, at, step, CLIMB));
                 }
             }
+            // Its top bears the player as a floor does while the player stands on it, so a
+            // running jump leaves it as one leaves a floor, across a corner too, toward a pace
+            // off it (BOT-2.38).
+            let edges: Vec<[f32; 2]> = FLAT
+                .into_iter()
+                .chain(CORNERS)
+                .filter(|&step| !lift.holds(across(step)))
+                .collect();
+            for &step in &edges {
+                next.extend(self.leaps(held, at, step));
+            }
+            next.extend(self.jumps(held, at, &edges));
         } else if let Some(up) = self.carried_up(held, at, Bears::Plat) {
             // On a plat at its bottom: it takes the player up at once (`plat_center_touch`),
             // so the player is taken to be carried up, and not to walk off it while it rises.
@@ -3153,8 +3710,11 @@ impl<'a> Ground<'a> {
                 self.carried_up(held, at, Bears::Door)
                     .map(|up| self.ridden(at, up)),
             );
+            next.extend(self.slid(held, at));
             // The paces that land beside the player at about its height.
             let mut level_steps: Vec<[f32; 2]> = Vec::new();
+            // The paces a leap is tried along.
+            let mut edges: Vec<[f32; 2]> = Vec::new();
             for step in FLAT {
                 let walked = self.paced(held, at, step, CLIMB);
                 // At an edge, or a wall, a running jump may clear a gap: anywhere a pace does
@@ -3174,6 +3734,7 @@ impl<'a> Ground<'a> {
                 }
                 if !is_level {
                     next.extend(self.leaps(held, at, step));
+                    edges.push(step);
                 }
                 next.extend(walked);
                 if let Some(jump) = self.jump {
@@ -3182,15 +3743,14 @@ impl<'a> Ground<'a> {
             }
             // Across a corner, as a running player cuts it: a diagonal leap wherever either of
             // the paces it is between leaves level ground.
-            for dx in [PACE, -PACE] {
-                for dy in [PACE, -PACE] {
-                    let corner =
-                        level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
-                    if !corner {
-                        next.extend(self.leaps(held, at, [dx, dy]));
-                    }
+            for [dx, dy] in CORNERS {
+                let corner = level_steps.contains(&[dx, 0.0]) && level_steps.contains(&[0.0, dy]);
+                if !corner {
+                    next.extend(self.leaps(held, at, [dx, dy]));
+                    edges.push([dx, dy]);
                 }
             }
+            next.extend(self.jumps(held, at, &edges));
             // A walker slips off the edge of a ledge it barely stands on (BOT-2.4).
             next = next
                 .into_iter()
@@ -3203,6 +3763,8 @@ impl<'a> Ground<'a> {
         for plat in &self.new_plats {
             next.extend(plat.rides(self, held, at));
         }
+        // Into a push, which carries the player where it may not go itself (BOT-2.32).
+        next.extend(self.flights(held, at));
         // A button come to may be pressed already, or go up or down with the player once it is.
         let pressed: Vec<Landing> = next
             .iter()
@@ -3216,10 +3778,12 @@ impl<'a> Ground<'a> {
             })
             .collect();
         next.extend(pressed);
-        next
+        next.into_iter()
+            .map(|landing| self.back_on_lattice(held, landing))
+            .collect()
     }
 
-    /// Whether a push stops a player that goes from `from` to `to` (BOT-2.8): up to the higher
+    /// Whether a push stops a player that goes from `from` to `to` (BOT-2.31): up to the higher
     /// of the two, across, and down.
     fn pushed_back(&self, from: Vec3, to: Vec3) -> bool {
         let top = from.z().max(to.z());
@@ -3229,12 +3793,6 @@ impl<'a> Ground<'a> {
                 || push.stops(Vec3::from(up), Vec3::from(over))
                 || push.stops(Vec3::from(over), to)
         })
-    }
-
-    /// What a walker that comes to `at` surely opens there (BOT-2.21): the triggers its box
-    /// touches from anywhere within [`REACHED_ACROSS`] of `at`, where it comes to the place.
-    fn surely_opened_at(&self, at: Vec3) -> Sure {
-        self.crossed_in(at, at, Passing::Reaching).surely
     }
 
     /// What a player at `at` opens there, whatever it holds.
@@ -3251,10 +3809,49 @@ impl<'a> Ground<'a> {
             Where::Item { at: points, below } => {
                 points.iter().any(|&point| item_touched(at, point, below))
             }
-            Where::Inside(volume) => volume.touched(at, 0.0),
+            Where::Inside(volume) => self.walks_into(at, volume),
             Where::Beside(volume) => volume.touched(at, PACE),
-            Where::Seen(point) => self.sees(at, point),
+            Where::Seen(target) => self.sees(at, target),
         }
+    }
+
+    /// Whether a player at `at` touches the trigger `volume` there, or on a walk straight toward
+    /// it of less than a pace, until something stops the walk (BOT-2.29). A place is on the
+    /// lattice, and a player stands anywhere between places, up to where a wall or a door stops
+    /// its box.
+    fn walks_into(&self, at: Vec3, volume: Volume) -> bool {
+        if volume.touched(at, 0.0) {
+            return true;
+        }
+        if !volume.touched(at, PACE) {
+            return false;
+        }
+        let (min, max) = (volume.bounds.mins(), volume.bounds.maxs());
+        let toward = |from: f32, low: f32, high: f32| {
+            if from + HALF < low {
+                FINE
+            } else if from - HALF > high {
+                -FINE
+            } else {
+                0.0
+            }
+        };
+        let step = Vec3::new(
+            toward(at.x(), min.x(), max.x()),
+            toward(at.y(), min.y(), max.y()),
+            0.0,
+        );
+        let mut there = at;
+        for _ in 1..WALKED_INTO {
+            there += step;
+            if self.blocked(Held::default(), there) {
+                return false;
+            }
+            if volume.touched(there, 0.0) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Every place and state a player at `start` reaches, each with those it is reached from
@@ -3264,19 +3861,16 @@ impl<'a> Ground<'a> {
         let mut opened: HashMap<Cell, Held> = HashMap::new();
         let mut opened_at =
             |at: Vec3| *opened.entry(cell(at)).or_insert_with(|| self.opened_at(at));
-        let mut surely: HashMap<Cell, Sure> = HashMap::new();
-        let mut sure = |at: Vec3| {
-            *surely
-                .entry(cell(at))
-                .or_insert_with(|| self.surely_opened_at(at))
-        };
-        let landed = self.fall(Held::default(), self.on_lattice(Held::default(), start));
+        let landed = self.fall(self.open_now, self.on_lattice(self.open_now, start));
         let Landing {
             at: first, crossed, ..
         } = landed;
         let start: Node = (
             cell(first),
-            opened_at(first).with(crossed.touched).unlocked(&self.locks),
+            opened_at(first)
+                .with(self.open_now)
+                .with(crossed.touched)
+                .unlocked(&self.locks),
         );
         let mut ids: HashMap<Node, u32> = HashMap::from([(start, 0)]);
         let mut explored = Explored {
@@ -3284,8 +3878,8 @@ impl<'a> Ground<'a> {
             moves: Vec::new(),
             leapt: HashSet::new(),
             sent: HashMap::new(),
-            opens: HashMap::new(),
             dead: vec![false],
+            exited: vec![crossed.exit],
         };
         let mut queue = Queue::default();
         queue.push(0, start, search);
@@ -3313,12 +3907,6 @@ impl<'a> Ground<'a> {
                     crossed,
                 } = landing;
                 let opened = held.with(opened_at(to)).with(crossed.touched);
-                // BOT-2.21: a leap may carry the walker far past its place (BOT-4.17), so it
-                // surely sets off nothing.
-                let opens = match way {
-                    Way::Leapt => Sure::default(),
-                    Way::Gone | Way::Sent(_) => sure(to).with(crossed.surely),
-                };
                 let mut next: Node = (cell(to), opened.unlocked(&self.locks));
                 match search {
                     Search::Whole => {}
@@ -3350,15 +3938,19 @@ impl<'a> Ground<'a> {
                         slot.insert(new);
                         explored.nodes.push((next, to));
                         explored.dead.push(false);
+                        explored.exited.push(Exit::Missed);
                         queue.push(new, next, search);
                         new
                     }
                 };
-                explored.moves.push((next_id, id));
-                if opens != Sure::default() {
-                    let made = explored.opens.entry((next_id, id)).or_default();
-                    *made = made.with(opens);
+                if crossed.exit == Exit::Touched
+                    && let Some(exited) = usize::try_from(next_id)
+                        .ok()
+                        .and_then(|n| explored.exited.get_mut(n))
+                {
+                    *exited = Exit::Touched;
                 }
+                explored.moves.push((next_id, id));
                 match way {
                     Way::Gone => {}
                     Way::Leapt => {
@@ -3404,7 +3996,7 @@ impl<'a> Ground<'a> {
         }
         let goal = |at: Vec3| near(at, exit);
         match explored.regions(&goal).first() {
-            None if !explored.nodes.iter().any(|&(_, at)| goal(at)) => Err(Trap::NoExit),
+            None if !explored.reaches(&goal) => Err(Trap::NoExit),
             None => Ok(()),
             Some(region) => Err(Trap::Stuck(region.at)),
         }
@@ -3435,7 +4027,7 @@ impl<'a> Ground<'a> {
         let goal = |at: Vec3| exits.iter().any(|(_, volume)| volume.touched(at, 0.0));
         let exit = if exits.is_empty() {
             ExitReach::NoExit
-        } else if reached.iter().any(|&at| goal(at)) {
+        } else if explored.reaches(&goal) {
             ExitReach::Reached
         } else {
             ExitReach::NotReached
@@ -3484,11 +4076,26 @@ impl<'a> Ground<'a> {
 }
 
 impl Explored {
+    /// Whether each state is at the goal: at a place `goal` holds, or come to by a move that
+    /// passes through an exit on its way (BOT-2.39).
+    fn at_goal(&self, goal: &dyn Fn(Vec3) -> bool) -> Vec<bool> {
+        self.nodes
+            .iter()
+            .zip(&self.exited)
+            .map(|(&(_, at), exited)| *exited == Exit::Touched || goal(at))
+            .collect()
+    }
+
+    /// Whether any state reached is at the goal ([`Explored::at_goal`]).
+    fn reaches(&self, goal: &dyn Fn(Vec3) -> bool) -> bool {
+        self.at_goal(goal).contains(&true)
+    }
+
     /// The regions of places reached, alive, from which no place `goal` holds is reached, each
     /// a set of such places joined by moves; none when the start reaches no goal.
     fn regions(&self, goal: &dyn Fn(Vec3) -> bool) -> Vec<TrapRegion> {
         let count = self.nodes.len();
-        let mut leads: Vec<bool> = self.nodes.iter().map(|&(_, at)| goal(at)).collect();
+        let mut leads = self.at_goal(goal);
         if !leads.contains(&true) {
             return Vec::new();
         }

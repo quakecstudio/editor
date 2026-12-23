@@ -6,13 +6,13 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Wading};
+use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Touch, Wading};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
     World, WorldError,
 };
-use qs_units::{Axis, Bounds, Vec3};
+use qs_units::{Axis, Vec3};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::goals::{choose, follow_need};
@@ -136,45 +136,31 @@ pub struct View<'a> {
 }
 
 /// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
-/// door, train or plat is none of `bodies` where it bears a player there, or on its way back. It goes
-/// round the places that a thing standing in the level takes up (BOT-2.15), a brush model as
-/// `collision` has its shape.
+/// door, train or plat is none of `bodies` where it bears a player there, or on its way back, and
+/// the doors shut to `me` (BOT-2.23, BOT-2.27). It goes round the places that a thing standing in
+/// the level takes up (BOT-2.15), a brush model as `collision` has its shape.
 #[must_use]
-pub fn away(graph: &Graph, bodies: &[Body], collision: &Collision) -> Avoid {
+pub fn away(graph: &Graph, bodies: &[Body], me: &Body, collision: &Collision) -> Avoid {
     let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
-    // A trigger's box in the game is its model's, grown by 1 each way (START-2.2).
-    let standing = |bounds: Bounds| {
-        bodies.iter().any(|body| {
-            let [low, high] = [
-                body.abs.mins() - bounds.mins(),
-                body.abs.maxs() - bounds.maxs(),
-            ];
-            Axis::ALL.iter().all(|&axis| {
-                (low[axis] + LINKED_GROWTH).abs() <= LINKED_SLACK
-                    && (high[axis] - LINKED_GROWTH).abs() <= LINKED_SLACK
-            })
-        })
-    };
-    graph
-        .away_where(|model| mover(bodies, model), standing)
-        .and_taken(graph.places_where(|at| {
-            let mut feet = at;
-            feet[Axis::Z] -= PLAYER_FEET;
-            things
-                .iter()
-                .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
-        }))
+    movers_away(graph, bodies, me).and_taken(graph.places_where(|at| {
+        let mut feet = at;
+        feet[Axis::Z] -= PLAYER_FEET;
+        things
+            .iter()
+            .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
+    }))
 }
 
-/// How far `SV_LinkEdict` grows the box of a linked entity that is not an item, each way
-/// (START-2.2).
-const LINKED_GROWTH: f32 = 1.0;
-/// How far a trigger's box in the game may be from its model's grown by [`LINKED_GROWTH`], for
-/// the rounding of the two.
-const LINKED_SLACK: f32 = 0.5;
+/// What a route of `graph` keeps out of for the level's movers alone (BOT-2.7): the places whose
+/// door, train or plat bears no player there now, and the doors shut to `me`.
+#[must_use]
+pub fn movers_away(graph: &Graph, bodies: &[Body], me: &Body) -> Avoid {
+    graph.away(|model| mover(bodies, me, model))
+}
 
-/// Where `bodies` have the map's brush model `model` now, `None` when there is none.
-pub(crate) fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
+/// Where `bodies` have the map's brush model `model` now, and whether a touch of `me`'s opens it
+/// (BOT-2.27); `None` when there is none.
+pub(crate) fn mover(bodies: &[Body], me: &Body, model: usize) -> Option<Mover> {
     bodies
         .iter()
         .find(|body| is_model(body, model))
@@ -182,19 +168,25 @@ pub(crate) fn mover(bodies: &[Body], model: usize) -> Option<Mover> {
             origin: body.origin,
             nextthink: body.nextthink,
             velocity: body.velocity,
+            touch: if body.opens_to(me) {
+                Touch::Opens
+            } else {
+                Touch::Shut
+            },
         })
 }
 
 /// Whether a plat on its way back down will bear a walker that stands at `at` at the point
-/// `place` of `graph`, and is not under it already (BOT-4.9).
-pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], place: Vec3, at: Vec3) -> bool {
+/// `place` of `graph`, and is not under it already (BOT-4.9). `me` is the walker.
+pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], me: &Body, place: Vec3) -> bool {
+    let at = standing(me);
     let ridden = |model| {
         bodies
             .iter()
             .any(|body| is_model(body, model) && is_under(body, at))
     };
     graph
-        .coming(place, |model| mover(bodies, model))
+        .coming(place, |model| mover(bodies, me, model))
         .is_some_and(|model| !ridden(model))
 }
 
@@ -586,8 +578,8 @@ impl Mind {
         chase: Option<&Body>,
     ) -> Option<(Goal, Route)> {
         let me = view.me;
-        // BOT-4.21: a bot's routes open no shut door; one blocked by a door chooses again.
-        let away = away(graph, view.bodies, view.collision).opening_nothing();
+        // BOT-4.21: a bot's routes go through no shut door; one blocked by a door chooses again.
+        let away = away(graph, view.bodies, me, view.collision);
         let from = route_start(graph, view.bodies, standing(me), &away)?;
         let way = |to: Place| graph.route_avoiding(from, to, &away, Wading::Through);
         if let Some(foe) = chase

@@ -15,7 +15,7 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{ErrorKind, RunError};
 use qs_units::{Axis, Vec3};
 
-use super::{MoveType, Solid, test_entity_position};
+use super::{MoveType, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use qs_bytes::crc::crc_block;
 
@@ -368,7 +368,7 @@ impl SimCall<'_, '_, '_> {
                 self.link(n, false)?;
                 continue;
             }
-            if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
+            if !self.solid(n).clips() {
                 // "corpse"
                 let corpse = Vec3::new(0.0, 0.0, mins_n.z());
                 self.set_vector(n, "mins", corpse);

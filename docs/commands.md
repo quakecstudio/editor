@@ -1676,7 +1676,7 @@ Parameters:
               "type": "object"
             },
             {
-              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.9).",
+              "description": "An edict: its box, `absmin` to `absmax`, for `near`; where a player stands on it for\n`goto` (AGPLAY-4.31).",
               "properties": {
                 "edict": {
                   "description": "Its number.",
@@ -2012,7 +2012,7 @@ Parameters:
       ]
     },
     "Wading": {
-      "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.11): `goto`'s `wading`.",
+      "description": "Whether a walk's route may go through slime and lava (AGPLAY-4.29): `goto`'s `wading`.",
       "oneOf": [
         {
           "const": "through",

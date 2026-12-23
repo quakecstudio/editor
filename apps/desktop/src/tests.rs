@@ -1079,7 +1079,7 @@ pub(crate) fn settle_playability(harness: &mut Harness<'static, Option<App>>) {
 }
 
 /// A kittest harness running the app with no file open, after its first frame.
-fn accessible() -> Harness<'static, Option<App>> {
+pub(crate) fn accessible() -> Harness<'static, Option<App>> {
     let mut harness = Harness::builder()
         .with_size([1440.0, 900.0])
         .with_max_steps(APP_STEPS)
@@ -2317,6 +2317,20 @@ fn git_cli(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Makes `dir` a git repository with its own author, which signs nothing, so a commit needs
+/// nothing of the machine's git settings.
+pub(crate) fn git_init(dir: &Path) {
+    git_cli(dir, &["init", "-q", "-b", "main"]);
+    for (key, value) in [
+        ("user.name", "Tester"),
+        ("user.email", "tester@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        git_cli(dir, &["config", key, value]);
+    }
+}
+
 // No spec statement: P4-35, UI-19: the Git tab lists a changed file, stages it and commits
 // with a message, and git status then says what the tab says; the editor marks the file's
 // change against HEAD in its gutter
@@ -2328,15 +2342,7 @@ fn the_git_tab_stages_and_commits_and_the_gutter_marks_changes() {
     fs::write(project.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
     fs::write(project.join("world.qc"), "void() worldspawn = {};\n").unwrap();
     fs::write(project.join(".gitignore"), "build/\n").unwrap();
-    git_cli(&project, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Tester"),
-        ("user.email", "tester@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("core.autocrlf", "false"),
-    ] {
-        git_cli(&project, &["config", key, value]);
-    }
+    git_init(&project);
     git_cli(&project, &["add", "-A"]);
     git_cli(&project, &["commit", "-q", "-m", "first"]);
     fs::write(
@@ -2475,7 +2481,7 @@ fn notes_quick_fixes_inlay_hints_and_format_in_the_editor() {
 }
 
 /// A copy of the map editor's fixture project in a fresh directory named `name`.
-fn keep_copy(name: &str) -> PathBuf {
+pub(crate) fn keep_copy(name: &str) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/keep");
     let dir = std::env::temp_dir().join(format!("qs-desktop-keep-{name}-{}", std::process::id()));
     let _gone = fs::remove_dir_all(&dir);
@@ -8072,7 +8078,7 @@ fn opening_a_bare_project_asks_its_game_and_saves_it() {
     shell.open_paths([dir.clone()]);
     harness.run();
     harness.get_by_label(Text::GameQuestionHeading.get());
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     let manifest = fs::read_to_string(dir.join("quakec.toml")).unwrap();
     assert!(manifest.contains("game = \"quake\""), "{manifest}");
@@ -8117,7 +8123,7 @@ fn an_answer_not_written_is_said_on_the_toolbar() {
     let shell = &mut harness.state_mut().as_mut().unwrap().shell;
     shell.open_paths([dir.clone()]);
     harness.run();
-    harness.get_by_label(Text::GameQuestionSave.get()).click();
+    harness.get_by_label(Text::Save.get()).click();
     harness.run();
     assert_eq!(
         harness

@@ -235,6 +235,7 @@ sections:
       - {id: QA-15, kind: stated, text: "Export a mod as a zip players can install: progs.dat, maps and the project's own assets, optionally packed into a PAK, with a README and license notices, never id's game data"}
       - {id: QA-16, kind: implied, text: "Inline help: every icon has a tooltip, and each panel, tool and dialog has a ? button with a short explanation linking to the website guide"}
       - {id: QA-17, kind: implied, text: "A release is installable with the platform's package manager: an APT and YUM/DNF repository at packages.quakecstudio.com, a Homebrew tap and winget"}
+      - {id: QA-18, kind: implied, text: "A smoke test run before each release tag plays the user's journeys end to end (generated and shipped levels played to the exit, a mod edited, built and played, a map edited and played, an agent over ACP) through the command line, MCP, the app's socket and the IDE, and calls every command once"}
 
   - id: MVP
     title: MVP scope and milestones

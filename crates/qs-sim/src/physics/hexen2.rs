@@ -141,7 +141,7 @@ impl SimCall<'_, '_, '_> {
         let solid = self.solid(ent);
         let kind = if matches!(movetype, MoveType::FlyMissile | MoveType::BounceMissile) {
             MoveKind::Missile
-        } else if matches!(solid, Solid::Trigger | Solid::Not) {
+        } else if !solid.clips() {
             MoveKind::NoMonsters
         } else if movetype == MoveType::Swim {
             MoveKind::Water
@@ -321,7 +321,7 @@ impl SimCall<'_, '_, '_> {
         if point {
             return Ok(false);
         }
-        if matches!(self.solid(n), Solid::Not | Solid::Trigger) {
+        if !self.solid(n).clips() {
             // "corpse"
             let flat = Vec3::new(0.0, 0.0, mins.z());
             self.set_vector(n, "mins", flat);

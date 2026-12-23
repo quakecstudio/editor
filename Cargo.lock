@@ -6515,6 +6515,7 @@ version = "2026.12.1"
 dependencies = [
  "cc",
  "clap",
+ "image",
  "miniz_oxide 0.9.1",
  "qc-builtins",
  "qc-codegen",
@@ -6531,6 +6532,7 @@ dependencies = [
  "qc-syntax",
  "qc-trace",
  "qc-types",
+ "qs-acp",
  "qs-agent",
  "qs-bsp",
  "qs-bytes",
@@ -6547,6 +6549,7 @@ dependencies = [
  "qs-mdl",
  "qs-models",
  "qs-pak",
+ "qs-paths",
  "qs-render",
  "qs-settings",
  "qs-sim",

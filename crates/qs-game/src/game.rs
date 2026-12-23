@@ -11,6 +11,7 @@ use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, Rp
 use qs_bsp::ConsolePrint;
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
+use qs_sim::spawn::Inhibit;
 use qs_sim::{
     Arrival, EdictChange, EditError, Hexen2Save, HostCommand, HostState, MapPlace, RestartFrom,
     SaveStamp, SpawnParms, World, WorldError,
@@ -46,7 +47,7 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 /// A screen fraction's default, the middle.
 const SCREEN_CENTRE: f32 = 0.5;
 
-/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.9).
+/// Whether the bots' graph is being made beside the game (BOT-9.1, AGPLAY-4.31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphMaking {
     /// It is not: made, or never asked for.
@@ -326,6 +327,9 @@ pub(crate) struct Game {
     events: Vec<Event>,
     /// The console's lines since the window last took them, for the console on the screen.
     printed: Vec<Vec<u8>>,
+    /// The server's printed text after its last line feed, waiting for the rest of its line
+    /// (BRIDGE-3.8).
+    unfinished: Vec<u8>,
     /// Where the window last looked from, `None` before it has drawn.
     eye: Option<Eye>,
     /// The screenshots asked for since the last frame drawn.
@@ -365,7 +369,7 @@ pub(crate) struct Game {
     /// made again for that map (AGPLAY-5.1).
     bot_graph_failed: Option<BotError>,
     /// The compiled map the level runs, which the bots' graph is made of when a game with no
-    /// bots first needs it for an agent's walk (AGPLAY-4.9).
+    /// bots first needs it for an agent's walk (AGPLAY-4.31).
     map_bsp: Vec<u8>,
     /// Where an agent's player has stood on that map off the bots' graph, each a start of the
     /// graph made since (AGPLAY-4.22).
@@ -402,6 +406,7 @@ impl Game {
             held: Vec::new(),
             events: Vec::new(),
             printed: Vec::new(),
+            unfinished: Vec::new(),
             eye: None,
             shots: Vec::new(),
             placement: None,
@@ -432,12 +437,13 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: a game with room for bots, or one whose graph
-    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.9).
+    /// an agent's walk made or is making, has the bots' graph of it made (BOT-9.1, AGPLAY-4.31).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
         self.stood.clear();
         self.unwalkable.clear();
         self.bot_graph_failed = None;
+        self.agent.map_changed();
         if self.world.maxplayers().is_multiplayer()
             || self.bots.graph().is_some()
             || self.bot_graph.is_some()
@@ -449,21 +455,42 @@ impl Game {
     /// Makes the bots' graph of the level's compiled map on a thread of its own, which can take
     /// seconds on a large map; until it is made, the bots stand where they are (BOT-7.2).
     fn make_bot_graph(&mut self) {
-        let bsp = self.map_bsp.clone();
-        let inhibit = self.world.inhibit();
-        let format = self.world.bsp_format();
-        let in_play = self
-            .with_progs(|game, progs| InPlay::of(&game.world, progs, game.stood.clone()))
-            .unwrap_or_default();
+        let made = self.bot_graph_making();
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(Bots::graph_from(&bsp, format, inhibit, &in_play)));
+            drop(send.send(made.make()));
         });
         self.bot_graph = Some(receive);
     }
 
-    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.9), and whether it is still being
+    /// [`Game::make_bot_graph`] on this thread, the graph made before it returns, so a walk waits
+    /// no frame for it (AGPLAY-4.30).
+    pub(crate) fn make_bot_graph_now(&mut self) {
+        let (send, receive) = std::sync::mpsc::channel();
+        drop(send.send(self.bot_graph_making().make()));
+        self.bot_graph = Some(receive);
+    }
+
+    /// What the bots' graph is made from: the compiled map and what the running game tells of
+    /// its level.
+    fn bot_graph_making(&mut self) -> BotGraphMaking {
+        let in_play = self
+            .with_progs(|game, progs| {
+                let mut in_play = InPlay::of(&game.world, progs, game.stood.clone());
+                in_play.openings = game.agent.openings(&game.world, progs).to_vec();
+                in_play
+            })
+            .unwrap_or_default();
+        BotGraphMaking {
+            bsp: self.map_bsp.clone(),
+            format: self.world.bsp_format(),
+            inhibit: self.world.inhibit(),
+            in_play,
+        }
+    }
+
+    /// The bots' graph once it is made (BOT-9.1, AGPLAY-4.31), and whether it is still being
     /// made.
     fn take_bot_graph(&mut self) -> GraphMaking {
         let Some(receive) = &self.bot_graph else {
@@ -506,7 +533,7 @@ impl Game {
     }
 
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.9).
+    /// frame after it asked, whatever the thread's speed (AGPLAY-4.31).
     #[cfg(test)]
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {
@@ -894,7 +921,17 @@ impl Game {
         }
         for event in events {
             if let qs_client::Event::Print(text) = event {
-                self.bridge_line(&String::from_utf8_lossy(text));
+                // BRIDGE-3.8: as `Con_Print` reads it, a first byte of 1 or 2 is no character
+                // (CON-1.2), and a line ends only at a line feed.
+                let text = match text.split_first() {
+                    Some((1 | 2, rest)) => rest,
+                    _ => text.as_slice(),
+                };
+                self.unfinished.extend_from_slice(text);
+                while let Some(end) = self.unfinished.iter().position(|&c| c == b'\n') {
+                    let line: Vec<u8> = self.unfinished.drain(..=end).collect();
+                    self.bridge_line(&String::from_utf8_lossy(&line));
+                }
             }
         }
     }
@@ -1862,3 +1899,18 @@ fn local_stamp() -> SaveStamp {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// What the bots' graph of a level is made from (BOT-2.4).
+struct BotGraphMaking {
+    bsp: Vec<u8>,
+    format: qs_bsp::BspFormat,
+    inhibit: Inhibit,
+    in_play: InPlay,
+}
+
+impl BotGraphMaking {
+    /// The graph, or why it was not made.
+    fn make(&self) -> Result<Graph, BotError> {
+        Bots::graph_from(&self.bsp, self.format, self.inhibit, &self.in_play)
+    }
+}

@@ -169,6 +169,10 @@ pub struct Body {
     pub motion: Motion,
     /// What its game keeps of it besides (BOT-10.2).
     pub game: GameBody,
+    /// The Hexen II puzzle pieces it names, each once and none empty (BOT-2.27): those a door
+    /// needs before a touch opens it (`puzzle_piece_1` to `puzzle_piece_4`), or those a player
+    /// holds (`puzzle_inv1` to `puzzle_inv8`). Empty in Quake.
+    pub pieces: Vec<Vec<u8>>,
 }
 
 impl Body {
@@ -190,7 +194,37 @@ impl Body {
             && self.velocity.is_zero()
     }
 
-    /// Whether it stops a player that walks (AGPLAY-4.21): a thing or a brush model.
+    /// Whether a shot is what sets it off (AGPLAY-4.32): it takes damage (`takedamage` above 0),
+    /// stops a shot (`solid` neither `SOLID_NOT` nor `SOLID_TRIGGER`), and is neither a client
+    /// nor a monster by its `flags`. Such are id's button and door with `health`, and a trigger
+    /// with `health`, which `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" with
+    /// "`self.takedamage = DAMAGE_YES;`" (`triggers.qc`).
+    #[must_use]
+    pub fn opens_when_shot(&self) -> bool {
+        self.takedamage > 0.0
+            && Solid::from_float(self.solid).clips()
+            && float_to_int(self.flags) & (FL_CLIENT | FL_MONSTER) == 0
+    }
+
+    /// Whether a touch of `player`'s opens it, a key door, as `door_touch` has it (BOT-2.27). A
+    /// door with no key returns before it opens. Quake's opens to a player that holds every key
+    /// bit of its `items`: "`if ( (self.items & other.items) != self.items )`" refuses any other.
+    /// Hexen II's opens to a player that holds every puzzle piece it names
+    /// (`check_puzzle_pieces`).
+    #[must_use]
+    pub fn opens_to(&self, player: &Body) -> bool {
+        let keys = float_to_int(self.items);
+        if keys != 0 {
+            return keys & float_to_int(player.items) == keys;
+        }
+        !self.pieces.is_empty()
+            && self
+                .pieces
+                .iter()
+                .all(|piece| player.pieces.contains(piece))
+    }
+
+    /// Whether it stops a player that walks (AGPLAY-4.28): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {
         self.is_thing() || Solid::from_float(self.solid) == Solid::Bsp
@@ -293,6 +327,24 @@ const H2_BODY_FIELDS: [&str; 11] = [
     "armor_bracer",
     "armor_breastplate",
     "armor_helmet",
+];
+
+/// The fields that name Hexen II puzzle pieces (BOT-2.27): those a door or trigger needs
+/// (`puzzle_piece_1` to `puzzle_piece_4`, `check_puzzle_pieces`) and those a player holds
+/// (`puzzle_inv1` to `puzzle_inv8`, `client_has_piece`). An edict has the fields of both.
+const PIECE_FIELDS: [&str; 12] = [
+    "puzzle_piece_1",
+    "puzzle_piece_2",
+    "puzzle_piece_3",
+    "puzzle_piece_4",
+    "puzzle_inv1",
+    "puzzle_inv2",
+    "puzzle_inv3",
+    "puzzle_inv4",
+    "puzzle_inv5",
+    "puzzle_inv6",
+    "puzzle_inv7",
+    "puzzle_inv8",
 ];
 
 /// The fields of a Hexen II player a bot's mind reads besides [`Body`]'s (BOT-10.2), each as
@@ -522,6 +574,26 @@ impl World {
             Game::Hexen2 => Some(H2_BODY_FIELDS.map(|name| self.field_slot(name))),
             Game::Quake | Game::QuakeWorld => None,
         };
+        // BOT-2.27: the fields that name Hexen II puzzle pieces, each resolved once.
+        let pieces = match self.game() {
+            Game::Hexen2 => PIECE_FIELDS
+                .iter()
+                .filter_map(|name| self.field_slot(name))
+                .collect(),
+            Game::Quake | Game::QuakeWorld => Vec::new(),
+        };
+        let pieces_of = |n: usize| {
+            let mut named: Vec<Vec<u8>> = Vec::new();
+            for &slot in &pieces {
+                let piece = self
+                    .string_value(progs, self.slot_of(n, FieldOffset::new(slot)))
+                    .unwrap_or_default();
+                if !piece.is_empty() && !named.contains(&piece) {
+                    named.push(piece);
+                }
+            }
+            named
+        };
         let clients = self.builtins.messages.clients.max().get();
         let level = self.motion();
         let hexen2_body = |n: usize| {
@@ -614,6 +686,7 @@ impl World {
                     Game::QuakeWorld => GameBody::QuakeWorld,
                     Game::Hexen2 => GameBody::Hexen2(hexen2_body(n)),
                 },
+                pieces: pieces_of(n),
             })
             .collect()
     }

@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use interprocess::local_socket::traits::Stream as _;
@@ -183,10 +183,131 @@ impl EntityTarget {
     }
 }
 
+/// What the reader thread hands the client over its channel: the host's answers and the
+/// connection's end. Events wait in the [`Inbox`] instead, and the channel only says when it has
+/// some.
+enum Incoming {
+    /// An answer, or a request the host never sends.
+    Message(Message),
+    /// The inbox, empty before, has an event.
+    Events,
+    /// The connection ended, or sent what does not read.
+    Closed,
+}
+
+/// How many `console/line` events wait unread at most (BRIDGE-3.9): as many as the IDE's console
+/// shows.
+const PENDING_LINES: usize = 1000;
+
+/// The events received and not yet read, kept to a size that does not grow with the time the
+/// client goes unread (BRIDGE-3.9): an edict's `edict/changed` events merge into one, and only
+/// the last [`PENDING_LINES`] console lines are kept.
+#[derive(Default)]
+struct Inbox {
+    events: VecDeque<BridgeEvent>,
+    /// Where in `events` each edict's unread `edict/changed` is, while no `edict/spawned` or
+    /// `edict/removed` of it came after.
+    changed: BTreeMap<u64, usize>,
+    /// How many of `events` are console lines.
+    lines: usize,
+}
+
+impl Inbox {
+    /// Keeps `event`; returns whether the inbox was empty before.
+    fn push(&mut self, event: BridgeEvent) -> bool {
+        let was_empty = self.events.is_empty();
+        let edict = event.params.get("edict").and_then(Value::as_u64);
+        match (event.method.as_str(), edict) {
+            ("edict/changed", Some(edict)) => {
+                if let Some(kept) = self
+                    .changed
+                    .get(&edict)
+                    .and_then(|&at| self.events.get_mut(at))
+                {
+                    kept.merge_changes(&event.params);
+                    return was_empty;
+                }
+                self.changed.insert(edict, self.events.len());
+            }
+            ("edict/spawned" | "edict/removed", Some(edict)) => {
+                self.changed.remove(&edict);
+            }
+            ("console/line", _) => self.lines = self.lines.saturating_add(1),
+            _ => {}
+        }
+        self.events.push_back(event);
+        if self.lines > PENDING_LINES.saturating_mul(2) {
+            self.drop_old_lines();
+        }
+        was_empty
+    }
+
+    /// Drops the oldest console lines down to [`PENDING_LINES`], and finds each edict's change
+    /// again.
+    fn drop_old_lines(&mut self) {
+        let mut excess = self.lines.saturating_sub(PENDING_LINES);
+        let dropped = excess;
+        self.events.retain(|event| {
+            let old = excess > 0 && event.method == "console/line";
+            if old {
+                excess = excess.saturating_sub(1);
+            }
+            !old
+        });
+        self.lines = self.lines.saturating_sub(dropped);
+        let edicts: Vec<(u64, usize)> = self
+            .events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| event.method == "edict/changed")
+            .filter_map(|(at, event)| Some((event.params.get("edict")?.as_u64()?, at)))
+            .collect();
+        for (edict, at) in edicts {
+            if let Some(kept) = self.changed.get_mut(&edict) {
+                *kept = at;
+            }
+        }
+        tracing::debug!(dropped, "console lines not read in time were dropped");
+    }
+
+    /// Every event kept, oldest first; the inbox is empty after.
+    fn take(&mut self) -> VecDeque<BridgeEvent> {
+        self.changed.clear();
+        self.lines = 0;
+        core::mem::take(&mut self.events)
+    }
+}
+
+impl BridgeEvent {
+    /// Adds a later `edict/changed`'s fields and time to this one's (BRIDGE-3.9): a field in
+    /// both takes the later value.
+    fn merge_changes(&mut self, later: &Value) {
+        if let (Some(fields), Some(new)) = (
+            self.params.get_mut("fields").and_then(Value::as_array_mut),
+            later.get("fields").and_then(Value::as_array),
+        ) {
+            for field in new {
+                let kept = fields
+                    .iter_mut()
+                    .find(|kept| kept.get("name") == field.get("name"));
+                match kept {
+                    Some(kept) => *kept = field.clone(),
+                    None => fields.push(field.clone()),
+                }
+            }
+        }
+        if let (Some(params), Some(time)) = (self.params.as_object_mut(), later.get("time")) {
+            params.insert("time".to_owned(), time.clone());
+        }
+    }
+}
+
 /// A connection to the preview host's bridge.
 pub struct Client {
     write: Box<dyn Write + Send>,
-    incoming: Receiver<Option<Message>>,
+    incoming: Receiver<Incoming>,
+    /// The events the reader thread received and the client has not read (BRIDGE-3.9).
+    inbox: Arc<Mutex<Inbox>>,
     next_id: i64,
     events: VecDeque<BridgeEvent>,
     capabilities: BTreeMap<String, bool>,
@@ -229,10 +350,13 @@ impl Client {
     /// A client over a connection read from `read` and written to `write`.
     pub fn over(read: impl Read + Send + 'static, write: impl Write + Send + 'static) -> Self {
         let (sender, incoming) = channel();
-        std::thread::spawn(move || read_messages(read, &sender));
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let filled = Arc::clone(&inbox);
+        std::thread::spawn(move || read_messages(read, &sender, &filled));
         Self {
             write: Box::new(write),
             incoming,
+            inbox,
             next_id: 0,
             events: VecDeque::new(),
             capabilities: BTreeMap::new(),
@@ -341,7 +465,8 @@ impl Client {
         let deadline = deadline_after(self.waits_for(method));
         loop {
             let message = match self.next_message(deadline) {
-                Ok(message) => message,
+                Ok(Some(message)) => message,
+                Ok(None) => continue,
                 Err(ClientError::Timeout) => {
                     self.overdue = Some(id);
                     return Err(ClientError::Timeout);
@@ -358,27 +483,27 @@ impl Client {
                         message: error.message,
                     });
                 }
-                Message::Notification { method, params } => {
-                    self.events.push_back(BridgeEvent { method, params });
-                }
                 // A response to another request, or a request from the host, which this
-                // protocol never sends, is not this one's answer.
-                Message::Response { .. } | Message::Request { .. } => {}
+                // protocol never sends, is not this one's answer. Events wait in the inbox.
+                Message::Response { .. }
+                | Message::Request { .. }
+                | Message::Notification { .. } => {}
             }
         }
     }
 
     /// The next message, waiting until `deadline`: the whole wait's limit, so a host that
-    /// keeps sending other messages does not stretch it.
-    fn next_message(&mut self, deadline: Instant) -> Result<Message, ClientError> {
+    /// keeps sending other messages does not stretch it. `None` when events came to the inbox.
+    fn next_message(&mut self, deadline: Instant) -> Result<Option<Message>, ClientError> {
         if let Some(pump) = &mut self.pump {
             // The host answers only when pumped, and its answer crosses two reader threads, so
             // each pump is followed by a short wait for it rather than a spin.
             loop {
                 pump();
                 match self.incoming.recv_timeout(PUMP_WAIT) {
-                    Ok(Some(message)) => return Ok(message),
-                    Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                    Ok(Incoming::Message(message)) => return Ok(Some(message)),
+                    Ok(Incoming::Events) => return Ok(None),
+                    Ok(Incoming::Closed) | Err(RecvTimeoutError::Disconnected) => {
                         return Err(ClientError::Closed);
                     }
                     Err(RecvTimeoutError::Timeout) => {}
@@ -393,8 +518,9 @@ impl Client {
             return Err(ClientError::Timeout);
         }
         match self.incoming.recv_timeout(left) {
-            Ok(Some(message)) => Ok(message),
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => Err(ClientError::Closed),
+            Ok(Incoming::Message(message)) => Ok(Some(message)),
+            Ok(Incoming::Events) => Ok(None),
+            Ok(Incoming::Closed) | Err(RecvTimeoutError::Disconnected) => Err(ClientError::Closed),
             Err(RecvTimeoutError::Timeout) => Err(ClientError::Timeout),
         }
     }
@@ -408,7 +534,18 @@ impl Client {
 
     /// The events received so far, oldest first.
     pub fn take_events(&mut self) -> Vec<BridgeEvent> {
+        self.read_inbox();
         self.events.drain(..).collect()
+    }
+
+    /// Moves the inbox's events to the client's own, after those already there.
+    fn read_inbox(&mut self) {
+        let taken = self
+            .inbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.events.extend(taken);
     }
 
     /// The events received so far and those waiting to be read, oldest first, without waiting
@@ -422,21 +559,19 @@ impl Client {
         let mut closed = false;
         loop {
             match self.incoming.try_recv() {
-                Ok(Some(Message::Notification { method, params })) => {
-                    self.events.push_back(BridgeEvent { method, params });
-                }
-                Ok(Some(Message::Response {
+                Ok(Incoming::Message(Message::Response {
                     id: Some(Id::Number(answered)),
                     ..
                 })) if self.overdue == Some(answered) => self.overdue = None,
-                Ok(Some(Message::Response { .. } | Message::Request { .. })) => {}
-                Ok(None) | Err(TryRecvError::Disconnected) => {
+                Ok(Incoming::Message(_) | Incoming::Events) => {}
+                Ok(Incoming::Closed) | Err(TryRecvError::Disconnected) => {
                     closed = true;
                     break;
                 }
                 Err(TryRecvError::Empty) => break,
             }
         }
+        self.read_inbox();
         if closed && self.events.is_empty() {
             return Err(ClientError::Closed);
         }
@@ -454,22 +589,16 @@ impl Client {
         method: &str,
         within: Duration,
     ) -> Result<BridgeEvent, ClientError> {
-        if let Some(at) = self.events.iter().position(|e| e.method == method)
-            && let Some(event) = self.events.remove(at)
-        {
-            return Ok(event);
-        }
         let deadline = deadline_after(within);
         loop {
-            match self.next_message(deadline)? {
-                Message::Notification { method: m, params } if m == method => {
-                    return Ok(BridgeEvent { method: m, params });
-                }
-                Message::Notification { method: m, params } => {
-                    self.events.push_back(BridgeEvent { method: m, params });
-                }
-                Message::Response { .. } | Message::Request { .. } => {}
+            self.read_inbox();
+            if let Some(at) = self.events.iter().position(|e| e.method == method)
+                && let Some(event) = self.events.remove(at)
+            {
+                return Ok(event);
             }
+            // An answer to a request that timed out is read past; events wake the loop.
+            self.next_message(deadline)?;
         }
     }
 
@@ -891,7 +1020,7 @@ impl Write for Shared {
 
 /// Reads frames from `read` until it ends, handing each message over; `None` once the
 /// connection is gone or sends what does not read.
-fn read_messages(read: impl Read, sender: &Sender<Option<Message>>) {
+fn read_messages(read: impl Read, sender: &Sender<Incoming>, inbox: &Mutex<Inbox>) {
     let mut reader = BufReader::new(read);
     loop {
         let message = match read_frame(&mut reader) {
@@ -907,8 +1036,22 @@ fn read_messages(read: impl Read, sender: &Sender<Option<Message>>) {
                 None
             }
         };
-        let closed = message.is_none();
-        if sender.send(message).is_err() || closed {
+        let incoming = match message {
+            Some(Message::Notification { method, params }) => {
+                let first = inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(BridgeEvent { method, params });
+                if !first {
+                    continue;
+                }
+                Incoming::Events
+            }
+            Some(message) => Incoming::Message(message),
+            None => Incoming::Closed,
+        };
+        let closed = matches!(incoming, Incoming::Closed);
+        if sender.send(incoming).is_err() || closed {
             return;
         }
     }

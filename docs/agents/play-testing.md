@@ -99,7 +99,7 @@ What it may know is what the player knows:
   button's face, a sign, a crack in a wall, a ledge.
 - A `game.goto` goes only to a place or an edict the agent has seen; an edict no
   `game.state` has listed on the level is refused (AGPLAY-4.13). With `"wading": "dry"`
-  it keeps out of slime and lava (AGPLAY-4.11); a walk through them is the agent's choice.
+  it keeps out of slime and lava (AGPLAY-4.29); a walk through them is the agent's choice.
   With `"foes": "pass"` it runs on past foes and through damage (AGPLAY-4.24), for leaving a
   crowd; ask for few `frames`, since nothing but death then stops it.
 - Never the `.map`, the BSP's entity lump, `map.playability` or the level's source on disk, and
@@ -124,3 +124,17 @@ level:
 
 Rounds are run by an agent in a session, not in CI. A bug found is filed through `plan/`
 (`/plan-change`), and the run names it.
+
+The smoke test's discovery player (`xtask/src/smoke/player.rs`) plays by these rules, as code. It
+does the first of these that applies, in order:
+
+1. It shoots the nearest foe it has a clear shot at, with the best weapon it holds.
+2. It walks to the nearest item, key, button, door, lift or train it has seen and not reached.
+3. It walks to the nearest slipgate it has seen.
+4. It walks to the nearest place it has seen and not visited.
+
+It gives up on a target after two walks to it fail.
+
+A round can start from it: `cargo xtask smoke --journey generated,real` plays the same levels the
+same way each time, and keeps each walk of a level that failed in `walks.txt`
+([`docs/releasing.md`](../releasing.md#the-smoke-test)).

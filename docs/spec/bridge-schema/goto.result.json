@@ -10,7 +10,7 @@
       "minimum": 0
     },
     "end": {
-      "description": "Why the walk ended (AGPLAY-4.9, AGPLAY-4.10, AGPLAY-4.20)",
+      "description": "Why the walk ended (AGPLAY-4.31, AGPLAY-4.10, AGPLAY-4.20)",
       "enum": [
         "no_route",
         "level_change",

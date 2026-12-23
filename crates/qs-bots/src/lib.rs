@@ -15,6 +15,7 @@ mod aim;
 mod goals;
 mod menu;
 mod mind;
+mod openings;
 mod rng;
 #[cfg(test)]
 mod tests;
@@ -29,15 +30,17 @@ use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
 use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
-use qs_units::Vec3;
+use qs_units::{Bounds, Vec3};
 
 pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View, away, route_start, standing};
+pub use mind::{Mind, Mode, View, away, movers_away, route_start, standing};
+pub use openings::measured as measured_openings;
 pub use qs_map_gen::playable::{
-    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Place, Route, Wading,
+    Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touch, Touched,
+    Wading,
 };
 pub use rng::BotRng;
 pub use walk::{Leap, Progress, Stride, Swim, Walk};
@@ -55,6 +58,11 @@ pub struct InPlay {
     pub lifts: Vec<LiftTravel>,
     /// The numbers the level moves a player by (BOT-4.16).
     pub motion: Motion,
+    /// What touching each button and trigger moves, from the level's QuakeC (BOT-11.1).
+    pub openings: Vec<Opening>,
+    /// Each brush model's entity in the game and its `origin`, by which the graph takes the doors
+    /// the game has opened for good as open (BOT-2.26).
+    pub origins: Vec<(usize, Vec3)>,
 }
 
 impl InPlay {
@@ -67,18 +75,12 @@ impl InPlay {
                 && let Some(QcValue::Entity(plat)) = world.edict_field(progs, body.number, "enemy")
                 && plat != 0
             {
-                let ([min_x, min_y, _], [max_x, max_y, _]) =
-                    (body.abs.mins().get(), body.abs.maxs().get());
-                triggers.insert(
-                    plat,
-                    LiftTrigger {
-                        min: [min_x, min_y],
-                        max: [max_x, max_y],
-                    },
-                );
+                let bounds = Bounds::new(body.abs.mins(), body.abs.maxs());
+                triggers.insert(plat, LiftTrigger { bounds });
             }
         }
         let mut lifts = Vec::new();
+        let mut origins = Vec::new();
         for n in 0..world.num_edicts() {
             let field = |name| world.edict_field(progs, n, name);
             let Some(QcValue::String(classname)) = field("classname") else {
@@ -90,6 +92,9 @@ impl InPlay {
             let model = core::str::from_utf8(&model)
                 .ok()
                 .and_then(|model| model.strip_prefix('*')?.parse().ok());
+            if let (Some(model), Some(QcValue::Vector(origin))) = (model, field("origin")) {
+                origins.push((model, Vec3::from_array(origin)));
+            }
             if let ("func_plat", Some(model)) = (&*String::from_utf8_lossy(&classname), model)
                 && let Some(QcValue::Vector([_, _, up])) = field("pos1")
                 && let Some(QcValue::Vector([_, _, down])) = field("pos2")
@@ -108,6 +113,8 @@ impl InPlay {
             stood,
             lifts,
             motion: world.motion(),
+            openings: Vec::new(),
+            origins,
         }
     }
 }
@@ -232,6 +239,8 @@ impl Bots {
         ground.fire_unjudged();
         ground.lifts_travel(&in_play.lifts);
         ground.moves_by(&in_play.motion);
+        ground.opened_in_play(&in_play.openings);
+        ground.opened_now(&in_play.origins);
         let mut starts = ground.spawns().to_vec();
         starts.extend_from_slice(&in_play.stood);
         ground.graph(&starts).ok_or(BotError::TooLarge)

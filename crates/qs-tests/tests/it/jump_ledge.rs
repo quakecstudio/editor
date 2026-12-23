@@ -131,8 +131,10 @@ const GAPS: std::ops::RangeInclusive<u32> = 32..=64;
 const GAP_STEP: f64 = 4.0;
 
 /// A floor with a gap `width` wide across it, a pit below, its near edge at x 0, the player
-/// start [`RUN_UP`] back from it and its far side `rise` higher.
-fn gap(width: f64, rise: f64) -> Vec<u8> {
+/// start [`RUN_UP`] back from it and its far side `rise` higher, or lower when `rise` is below 0.
+/// A `lintel`, when there is one, is a wall 4 thick over the gap from its first height up, its far
+/// face its second short of the far side.
+fn gap(width: f64, rise: f64, lintel: Option<(f64, f64)>) -> Vec<u8> {
     let mut file = MapFile::parse(
         format!(
             "{{\n\"classname\" \"worldspawn\"\n}}\n\
@@ -153,19 +155,35 @@ fn gap(width: f64, rise: f64) -> Vec<u8> {
     let brushes = [
         cuboid([-512.0, -128.0, -528.0], [512.0 + width, 128.0, -512.0]),
         cuboid([-512.0, -128.0, -16.0], [0.0, 128.0, 0.0]),
-        cuboid([width, -128.0, -16.0], [512.0 + width, 128.0, rise]),
+        cuboid(
+            [width, -128.0, rise.min(0.0) - 16.0],
+            [512.0 + width, 128.0, rise],
+        ),
     ];
     file.entities[0]
         .items
         .extend(brushes.into_iter().map(Item::Brush));
+    if let Some((lintel, short)) = lintel {
+        let wall = cuboid(
+            [width - short - 4.0, -128.0, lintel],
+            [width - short, 128.0, 512.0],
+        );
+        file.entities[0].items.push(Item::Brush(wall));
+    }
     file.to_bytes()
 }
 
 /// Whether a player running at a gap `width` wide, and jumping as its box's middle reaches the
 /// edge, lands on the far side, `rise` higher.
 fn leaps(width: f64, rise: f32) -> bool {
+    leaps_from(width, rise, None, 16.0)
+}
+
+/// Whether a player running at a gap `width` wide, with a `lintel` over its far side, and jumping
+/// once its middle is past x `jump_at`, lands on the far side, `rise` higher.
+fn leaps_from(width: f64, rise: f32, lintel: Option<(f64, f64)>, jump_at: f64) -> bool {
     let compiled = qs_map_bsp::Compiler::default()
-        .compile(&gap(width, f64::from(rise)), None)
+        .compile(&gap(width, f64::from(rise), lintel), None)
         .unwrap();
     let bytes: &'static [u8] = Box::leak(compiled.bsp.into_boxed_slice());
     let bsp = Bsp::read(bytes, BspLoader::default()).unwrap();
@@ -183,8 +201,9 @@ fn leaps(width: f64, rise: f32) -> bool {
     world.connect(&progs).unwrap();
     for _ in 0..FRAMES {
         let (eye, _) = world.player_view(qs_sim::ClientId::FIRST).unwrap();
-        // Jump from the last moment the box still stands on the edge: its back 16 short of it.
-        let buttons = if f64::from(eye.x()) >= 16.0 - GAP_STEP {
+        // Jump from the last moment the box still stands on the edge, its back 16 short of it,
+        // or from `jump_at`.
+        let buttons = if f64::from(eye.x()) >= jump_at - GAP_STEP {
             2
         } else {
             0
@@ -202,7 +221,7 @@ fn leaps(width: f64, rise: f32) -> bool {
         if f64::from(eye.x()) > width + 16.0 && eye.z() > rise + 24.0 + EYE - 1.0 {
             return true;
         }
-        if eye.z() < 0.0 {
+        if eye.z() < rise.min(0.0) {
             return false;
         }
     }
@@ -234,11 +253,6 @@ fn a_running_jump_clears_a_gap_up_to_leap_and_not_wider() {
 #[test]
 fn a_running_jump_onto_higher_ground_clears_less() {
     assert_eq!(Jumps::measured(JUMP).onto(0.0), Some(LEAP));
-    assert_eq!(
-        Jumps::measured(JUMP).onto(-200.0),
-        Some(LEAP),
-        "no farther down"
-    );
     assert_eq!(Jumps::measured(JUMP).onto(JUMP + 1.0), None);
     for rise in [8.0, 16.0, 24.0, 32.0, 40.0] {
         let widest = f64::from(Jumps::measured(JUMP).onto(rise).unwrap());
@@ -246,4 +260,29 @@ fn a_running_jump_onto_higher_ground_clears_less() {
         assert!(leaps(cleared, rise), "{rise} up: {cleared}");
         assert!(!leaps(cleared + 8.0, rise), "{rise} up: {cleared} and 8");
     }
+}
+
+// spec BOT-2.30: a running jump clears a gap as wide as `Jumps::onto` says onto a far side 40 to 200
+// lower, wider than LEAP, and not one 8 wider
+#[test]
+fn a_running_jump_onto_lower_ground_clears_more() {
+    for rise in [-40.0, -100.0, -200.0] {
+        let widest = f64::from(Jumps::measured(JUMP).onto(rise).unwrap());
+        assert!(widest > f64::from(LEAP), "{rise} down: {widest}");
+        let cleared = (widest / GAP_STEP).floor() * GAP_STEP;
+        assert!(leaps(cleared, rise), "{rise} down: {cleared}");
+        assert!(!leaps(cleared + 8.0, rise), "{rise} down: {cleared} and 8");
+    }
+}
+
+// spec BOT-2.34: a running jump across a gap 148 wide, under a lintel 91 above the floor whose face
+// is 24 short of the far side, meets the lintel and falls short when the player jumps at the edge,
+// and passes under it on the way down when the player jumps 48 or 64 before the edge
+#[test]
+fn a_running_jump_comes_down_under_a_lintel_when_jumped_before_the_edge() {
+    let lintel = Some((91.0, 24.0));
+    assert!(leaps_from(148.0, 0.0, None, 16.0), "no lintel");
+    assert!(!leaps_from(148.0, 0.0, lintel, 16.0), "jumped at the edge");
+    assert!(leaps_from(148.0, 0.0, lintel, -48.0), "jumped 48 before it");
+    assert!(leaps_from(148.0, 0.0, lintel, -64.0), "jumped 64 before it");
 }

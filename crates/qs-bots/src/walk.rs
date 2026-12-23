@@ -7,7 +7,7 @@
 //! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
 
 use qc_progs::Progs;
-use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, QW_JUMP};
+use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, Place, QW_JUMP};
 pub(crate) use qs_map_gen::playable::{REACHED_ACROSS, REACHED_HEIGHT};
 use qs_sim::{
     Body, JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, World, WorldError,
@@ -92,6 +92,24 @@ const CLEAR_OF_LIFT: f32 = 40.0;
 /// a side, and it stands up to 4 off its place.
 const CLEAR_OF_TRIGGER: f32 = 25.0 - PLAYER_HALF_WIDTH - ABOARD;
 
+/// How far outside a plat's edge a walker's middle stays while it waits at the plat's foot
+/// (BOT-4.22): far enough that its box, 16 to a side, is clear of the plat's column though it
+/// stands up to 4 off its place. A box over the column blocks the plat on its way down, and the
+/// plat's `blocked` sends it back up (`plat_crush`, `plats.qc`).
+const CLEAR_OF_COLUMN: f32 = PLAYER_HALF_WIDTH + ABOARD;
+
+/// How far past the far corner of a plat's column the place a walker steps out to from under it
+/// may be (BOT-4.22): two places, 16 apart.
+const OUT_FROM_UNDER: f32 = 32.0;
+
+/// How many of the nearest clear places a way in from is sought, for a walker under a plat: enough
+/// to look past those a wall beside the shaft cuts off.
+const WAYS_IN_TRIED: usize = 64;
+
+/// The most places of such a way, 16 apart: a longer one goes round a wall, which a walker making
+/// straight for its end would run into.
+const WAY_IN_PLACES: usize = 4;
+
 /// How long a walker waits for a plat that stays at its top (BOT-4.10): the three seconds
 /// `plat_hit_top` leaves it there (`self.nextthink = self.ltime + 3`) and one more.
 const PLAT_REST: f64 = 4.0;
@@ -116,11 +134,13 @@ struct Wait {
     since: f64,
 }
 
-/// What the plat a walker waits for does (BOT-4.10).
+/// What the plat a walker waits for does (BOT-4.10, BOT-4.22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HeldPlat {
     Rising,
     AtTop,
+    /// On its way down to the bottom, where the walker's next place is on it (BOT-4.22).
+    Lowering,
 }
 
 impl Hold {
@@ -129,6 +149,13 @@ impl Hold {
         let [x, y, _] = at.get();
         let [[west, east], [south, north]] = self.sides;
         x <= west || x >= east || y <= south || y >= north
+    }
+
+    /// Whether `at` is straight out from one of the column's sides, and not round a corner of it.
+    fn is_beside(&self, at: Vec3) -> bool {
+        let [[west, east], [south, north]] = self.sides;
+        (west + CLEAR_OF_COLUMN..=east - CLEAR_OF_COLUMN).contains(&at.x())
+            || (south + CLEAR_OF_COLUMN..=north - CLEAR_OF_COLUMN).contains(&at.y())
     }
 }
 
@@ -204,8 +231,12 @@ enum Held {
     /// (BOT-4.8).
     RunUpBlocked(usize),
     /// The walker running up from there has come to the end of its floor (BOT-4.8): it leaps
-    /// however slow it is.
+    /// however slow it is, and wherever it is along the move. Coming at the gap aslant, it may be
+    /// short of the place before and leave the floor before its next stride.
     RunUpSpent(usize),
+    /// The walker turning back for a run-up would have gone over the edge before it stopped
+    /// (BOT-4.14): it runs on, and leaps at the gap's near side.
+    RunUpGivenUp(usize),
 }
 
 /// Whether a walker's run moves it (BOT-4.8).
@@ -347,7 +378,8 @@ impl Walk {
             | Held::RunUp(_)
             | Held::RanUp(_)
             | Held::RunUpBlocked(_)
-            | Held::RunUpSpent(_) => Held::Nothing,
+            | Held::RunUpSpent(_)
+            | Held::RunUpGivenUp(_) => Held::Nothing,
             Held::JumpFor(_) | Held::FlownFor(_) | Held::JumpBefore => Held::JumpBefore,
         };
     }
@@ -363,16 +395,67 @@ impl Walk {
             if across > LIFT_AHEAD {
                 break;
             }
-            if (-STEP_HEIGHT..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, place, at) {
+            if (-STEP_HEIGHT..=JUMP_HEIGHT).contains(&up) && lift_comes(graph, bodies, me, place) {
                 self.coming.push(place);
             }
         }
         self.watch_teleporter(graph, at);
         self.door = self
             .move_made()
-            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, model)));
+            .and_then(|(from, to)| graph.door_ahead(from, to, |model| mover(bodies, me, model)));
         self.pass_sunk_plat(bodies, me);
         self.watch_descent(bodies, me);
+        self.back_out(graph, me);
+    }
+
+    /// Gives a walker over a plat that it is to stand clear of, with no place of its route behind
+    /// it clear, the way over `graph` from where it stands to the nearest place that is, as places
+    /// of its route behind it (BOT-4.22). So one standing on a plat at its top,
+    /// or under it, steps off by the way the graph knows, not into the shaft's wall.
+    fn back_out(&mut self, graph: &Graph, me: &Body) {
+        let Some(hold) = self.hold else {
+            return;
+        };
+        let at = standing(me);
+        if hold.is_out(at) || self.off_trigger(&hold).is_some() {
+            return;
+        }
+        let way = graph.nearest(at).and_then(|from| {
+            graph
+                .way_over(from, is_walked, |place| hold.is_out(place))
+                .or_else(|| Self::way_in(graph, at, &hold))
+        });
+        for place in way.into_iter().flatten() {
+            self.route.insert(0, place);
+            self.next = self.next.saturating_add(1);
+        }
+    }
+
+    /// The way walked in to the column of `hold` from a place near `at` that is clear of it, from
+    /// the column back to there. The graph has a player on a plat's bottom carried up and never
+    /// walking off it, but floors within a step of each other are walked both ways, and a plat's
+    /// bottom is level, so a walker anywhere under the plat goes straight to its edge.
+    fn way_in(graph: &Graph, at: Vec3, hold: &Hold) -> Option<Vec<Vec3>> {
+        let [across, along] = hold.sides.map(|[least, most]| most - least);
+        let reach = across.hypot(along) + OUT_FROM_UNDER;
+        let near =
+            |place: Vec3| (place.z() - at.z()).abs() <= STEP_HEIGHT && apart(place, at).0 <= reach;
+        let clear = graph.nearest_kept(at, |place| near(place) && hold.is_out(place));
+        // The first place of a way is not looked at for what hurts, as the later ones are.
+        let dry = clear.into_iter().filter(|&place| !graph.hurts(place));
+        // One round a corner of the column comes last: the way straight to it may cross the wall of
+        // the shaft.
+        let (beside, round_corners): (Vec<Place>, Vec<Place>) = dry
+            .take(WAYS_IN_TRIED)
+            .partition(|&place| graph.point(place).is_some_and(|at| hold.is_beside(at)));
+        beside.into_iter().chain(round_corners).find_map(|from| {
+            let walked = |a, b| is_walked(a, b) && near(b);
+            let mut way = graph
+                .way_over(from, walked, |place| !hold.is_out(place))
+                .filter(|way| way.len() <= WAY_IN_PLACES)?;
+            way.reverse();
+            Some(way)
+        })
     }
 
     /// Looks for the teleporter that makes the move to the next place, for a walker that stands at
@@ -431,6 +514,18 @@ impl Walk {
             return;
         };
         if at.z() - place.z() <= REACHED_HEIGHT {
+            // A ride up starts at the plat's bottom, where a walker under the plat holds it up.
+            let ride = self.move_made().filter(|&(from, to)| {
+                to.z() - from.z() > JUMP_HEIGHT && apart(from, to).0 <= REACHED_ACROSS
+            });
+            let foot = ride.map_or(place, |(from, _)| from.with_z(from.z().max(at.z())));
+            self.watch_foot(bodies, foot);
+            if ride.is_some()
+                && self.hold.is_none()
+                && let Some(back) = held.and_then(|hold| self.off_trigger(&hold))
+            {
+                self.next = back.saturating_add(1);
+            }
             return;
         }
         let Some((plat, rise)) = bodies
@@ -465,6 +560,40 @@ impl Walk {
             number: plat.number,
             plat: if plat.velocity.z() > 0.0 {
                 HeldPlat::Rising
+            } else {
+                HeldPlat::AtTop
+            },
+        });
+    }
+
+    /// Looks for a plat that is not down where the walker's next place, at the walker's own
+    /// height, or the place its ride up starts from, is on its top at the bottom (BOT-4.22): one at its top, on its way up or on its
+    /// way down, that will move by itself. The walker stands with its box clear of the plat's
+    /// column, so clear of its trigger too: one that touches the trigger holds the plat at its
+    /// top, and one under any of it as it comes down turns it back up.
+    fn watch_foot(&mut self, bodies: &[Body], place: Vec3) {
+        let up = |body: &&Body| {
+            let named = body.classname.as_slice();
+            (named == b"plat" || named == b"func_plat")
+                && body.nextthink > 0.0
+                && body.is_across(place, PLAYER_HALF_WIDTH)
+                && body.top() + PLAYER_FEET - place.z() > STEP_HEIGHT
+        };
+        let Some(plat) = bodies.iter().find(up) else {
+            return;
+        };
+        let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.abs.mins().get(), plat.abs.maxs().get());
+        let vertical = plat.velocity.z();
+        self.hold = Some(Hold {
+            sides: [
+                [min_x - CLEAR_OF_COLUMN, max_x + CLEAR_OF_COLUMN],
+                [min_y - CLEAR_OF_COLUMN, max_y + CLEAR_OF_COLUMN],
+            ],
+            number: plat.number,
+            plat: if vertical > 0.0 {
+                HeldPlat::Rising
+            } else if vertical < 0.0 {
+                HeldPlat::Lowering
             } else {
                 HeldPlat::AtTop
             },
@@ -699,7 +828,7 @@ impl Walk {
             return false;
         };
         match hold.plat {
-            HeldPlat::Rising => true,
+            HeldPlat::Rising | HeldPlat::Lowering => true,
             HeldPlat::AtTop => {
                 let began = Wait {
                     number: hold.number,
@@ -834,15 +963,24 @@ impl Walk {
         // One that could not go back, or is on floor farther over, runs across it before it leaps.
         let running_up = self.held == Held::RunUpBlocked(self.next);
         let leaps = gap.as_ref().is_some_and(|gap| {
-            gap.along >= 0.0 && (!running_up || (gap.along <= GAP && gap.speed >= gap.needs))
+            self.held == Held::RunUpSpent(self.next)
+                || gap.along >= 0.0 && (!running_up || (gap.along <= GAP && gap.speed >= gap.needs))
         });
         // A walker on floor farther over, as at the ledge's foot, jumps for it as for any ledge.
         let near_a_ledge = ledge && gap.as_ref().is_none_or(|gap| gap.along > GAP);
-        let leap = if leaps || near_a_ledge {
+        // A jump pressed for this place stays held until it lands short or the place changes
+        // (BOT-4.7): a game that reads the buttons less often than the walker strides has not
+        // jumped yet.
+        let held_for_it =
+            matches!(self.held, Held::JumpFor(place) | Held::FlownFor(place) if place == self.next);
+        let leap = if leaps || near_a_ledge || held_for_it {
             self.press_jump(me)
         } else {
             self.held = match self.held {
-                Held::RanUp(place) | Held::RunUpBlocked(place) | Held::RunUpSpent(place)
+                Held::RanUp(place)
+                | Held::RunUpBlocked(place)
+                | Held::RunUpSpent(place)
+                | Held::RunUpGivenUp(place)
                     if place == self.next =>
                 {
                     self.held
@@ -854,7 +992,8 @@ impl Walk {
                 | Held::RunUp(_)
                 | Held::RanUp(_)
                 | Held::RunUpBlocked(_)
-                | Held::RunUpSpent(_) => Held::Nothing,
+                | Held::RunUpSpent(_)
+                | Held::RunUpGivenUp(_) => Held::Nothing,
             };
             Leap::Run
         };
@@ -943,7 +1082,7 @@ impl Walk {
                 } else if let Some(stop) = stops_at(from, to, me)
                     && !floor_at(stop - PLAYER_HALF_WIDTH)?
                 {
-                    self.held = Held::RunUpSpent(place);
+                    self.held = Held::RunUpGivenUp(place);
                 }
             }
             Held::RunUpBlocked(place) => {
@@ -956,7 +1095,8 @@ impl Walk {
             | Held::FlownFor(_)
             | Held::JumpBefore
             | Held::RanUp(_)
-            | Held::RunUpSpent(_) => {}
+            | Held::RunUpSpent(_)
+            | Held::RunUpGivenUp(_) => {}
         }
         Ok(())
     }
@@ -1136,12 +1276,15 @@ impl Walk {
                 }
             }
             Held::RunUpBlocked(place) if place == self.next => gap.onto_line(),
-            Held::RunUpSpent(place) if place == self.next => None,
+            Held::RunUpSpent(place) | Held::RunUpGivenUp(place) if place == self.next => None,
             Held::RunUp(place) if place == self.next => {
                 self.held = Held::RanUp(place);
                 None
             }
-            Held::RunUp(_) | Held::RunUpBlocked(_) | Held::RunUpSpent(_) => {
+            Held::RunUp(_)
+            | Held::RunUpBlocked(_)
+            | Held::RunUpSpent(_)
+            | Held::RunUpGivenUp(_) => {
                 self.held = Held::Nothing;
                 None
             }
@@ -1197,7 +1340,10 @@ impl Walk {
                 self.held = Held::JumpFor(self.next);
                 Leap::Jump
             }
-            Held::RanUp(place) | Held::RunUpBlocked(place) | Held::RunUpSpent(place)
+            Held::RanUp(place)
+            | Held::RunUpBlocked(place)
+            | Held::RunUpSpent(place)
+            | Held::RunUpGivenUp(place)
                 if place == self.next && grounded =>
             {
                 self.held = Held::JumpFor(place);
@@ -1210,7 +1356,8 @@ impl Walk {
             | Held::RunUp(_)
             | Held::RanUp(_)
             | Held::RunUpBlocked(_)
-            | Held::RunUpSpent(_) => {
+            | Held::RunUpSpent(_)
+            | Held::RunUpGivenUp(_) => {
                 self.held = Held::Nothing;
                 Leap::Run
             }
