@@ -3,6 +3,7 @@
 use super::{Baseline, EntityState, Send, Vis};
 use crate::clients::connection::Msg;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
+use crate::messages::Pvs;
 use crate::pmove::MoveCmd;
 use qs_units::Vec3;
 
@@ -13,7 +14,7 @@ fn two_rooms(front: i32) -> Vis {
         nodes: vec![(0, [front, -3])],
         planes: vec![(Vec3::new(1.0, 0.0, 0.0), 0.0)],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
-        pvs: vec![vec![0xff], vec![0b01], vec![0b10]],
+        pvs: Pvs::of_rows(&[vec![0xff], vec![0b01], vec![0b10]]),
         phs: Vec::new(),
         row: 1,
     }
@@ -24,7 +25,7 @@ fn two_rooms(front: i32) -> Vis {
 #[test]
 fn the_phs_adds_what_each_visible_leaf_sees() {
     let mut vis = Vis {
-        pvs: vec![vec![0b0000_0001], vec![0b0000_0010], vec![0b1000_0100]],
+        pvs: Pvs::of_rows(&[vec![0b0000_0001], vec![0b0000_0010], vec![0b1000_0100]]),
         ..two_rooms(-2)
     };
     vis.calc_phs();

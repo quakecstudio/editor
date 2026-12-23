@@ -321,8 +321,9 @@ impl Vis {
     /// passed over, `if (index >= num) continue;`.
     pub(crate) fn calc_phs(&mut self) {
         let num = self.pvs.len();
+        let pvs: Vec<Vec<u8>> = (0..num).filter_map(|leaf| self.pvs.row(leaf)).collect();
         let mut phs = Vec::with_capacity(num);
-        for scan in &self.pvs {
+        for scan in &pvs {
             let mut dest = scan.clone();
             for (j, &bitbyte) in scan.iter().enumerate() {
                 for k in 0..=BIT_MASK {
@@ -334,7 +335,7 @@ impl Vis {
                     if index >= num {
                         continue;
                     }
-                    if let Some(src) = self.pvs.get(index) {
+                    if let Some(src) = pvs.get(index) {
                         for (d, s) in dest.iter_mut().zip(src) {
                             *d |= s;
                         }
@@ -1113,15 +1114,16 @@ impl SimCall<'_, '_, '_> {
     ) -> Result<(), RunError> {
         let vis = &self.sim.messages.vis;
         let leaf = vis.point_in_leaf(origin).unwrap_or(0);
-        let rows = match kind {
-            Multicast::All => &vis.pvs,
-            Multicast::Phs => &vis.phs,
-            Multicast::Pvs => &vis.pvs,
+        let row_at = |leaf: usize| match kind {
+            Multicast::All | Multicast::Pvs => vis.pvs.row(leaf),
+            Multicast::Phs => vis.phs.get(leaf).cloned(),
         };
         let row_of = match kind {
             Multicast::All => 0,
             Multicast::Phs | Multicast::Pvs => leaf,
         };
+        let row = row_at(row_of).unwrap_or_default();
+        let before = row_of.checked_sub(1).and_then(row_at);
         let mut targets = Vec::new();
         for id in self.sim.messages.clients.max().ids() {
             if !self
@@ -1138,12 +1140,7 @@ impl SimCall<'_, '_, '_> {
                 targets.push(id);
                 continue;
             }
-            let row = rows.get(row_of).map_or(&[][..], Vec::as_slice);
-            let before = row_of
-                .checked_sub(1)
-                .and_then(|n| rows.get(n))
-                .map(Vec::as_slice);
-            if vis.sees(row, before, at) {
+            if vis.sees(&row, before.as_deref(), at) {
                 targets.push(id);
             }
         }

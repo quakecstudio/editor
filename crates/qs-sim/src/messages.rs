@@ -50,6 +50,7 @@ use crate::protocol::{
 use crate::settings::Setting;
 use crate::spawn::c_atof;
 use crate::{HALF, POINT};
+use pvs::Pvs;
 
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
 pub const NET_MAX_DATAGRAM: usize = 1024;
@@ -393,7 +394,7 @@ impl Message {
 }
 
 /// What the world keeps of its BSP for the fat PVS (NET-3.1): the nodes, their planes, each
-/// leaf's contents and each leaf's PVS, decompressed.
+/// leaf's contents and each leaf's PVS.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Vis {
     /// Each node's plane and children: a node when 0 or more, else leaf `-1 - c`.
@@ -402,7 +403,7 @@ pub(crate) struct Vis {
     /// Each leaf's contents.
     leafs: Vec<i32>,
     /// Each leaf's PVS row.
-    pvs: Vec<Vec<u8>>,
+    pvs: Pvs,
     /// Each leaf's PHS row, QuakeWorld's alone (`SV_CalcPHS`, QW-13.4).
     phs: Vec<Vec<u8>>,
     row: usize,
@@ -413,16 +414,6 @@ impl Vis {
     pub(crate) fn new(bsp: &Bsp<'_>, game: qc_progs::Game) -> Self {
         // `fatbytes = (numleafs + 31) >> 3`; a map without visibility sees everything.
         let row = bsp.leafs.len().saturating_add(ROW_ROUND_UP) >> BYTE_SHIFT;
-        let pvs = (0..bsp.leafs.len())
-            .map(|i| {
-                let mut found = bsp.leaf_pvs(i).unwrap_or_default();
-                if found.is_empty() {
-                    found = vec![0xFF; row];
-                }
-                found.resize(row, 0);
-                found
-            })
-            .collect();
         let mut vis = Self {
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
             planes: bsp
@@ -431,7 +422,7 @@ impl Vis {
                 .map(|p| (Vec3::from(p.normal), p.dist))
                 .collect(),
             leafs: bsp.leafs.iter().map(|l| l.contents).collect(),
-            pvs,
+            pvs: Pvs::new(bsp, row),
             phs: Vec::new(),
             row,
         };
@@ -459,8 +450,8 @@ impl Vis {
     }
 
     /// Leaf `leaf`'s PVS row, `Mod_LeafPVS` (BSP-6.2): every leaf's for leaf 0.
-    pub(crate) fn leaf_row(&self, leaf: usize) -> Option<&[u8]> {
-        self.pvs.get(leaf).map(Vec::as_slice)
+    pub(crate) fn leaf_row(&self, leaf: usize) -> Option<Vec<u8>> {
+        self.pvs.row(leaf)
     }
 
     /// `SV_FatPVS (org)`: the PVS of every non-solid leaf within 8 units of `org` (NET-3.1).
@@ -475,9 +466,9 @@ impl Vis {
                 // A leaf: `-1 - c`.
                 let leaf = usize::try_from((-1_i32).wrapping_sub(child)).unwrap_or(usize::MAX);
                 if self.leafs.get(leaf).copied() != Some(CONTENTS_SOLID)
-                    && let Some(row) = self.pvs.get(leaf)
+                    && let Some(row) = self.pvs.row(leaf)
                 {
-                    for (byte, bit) in fat.iter_mut().zip(row) {
+                    for (byte, bit) in fat.iter_mut().zip(&row) {
                         *byte |= bit;
                     }
                 }
@@ -2307,6 +2298,7 @@ pub struct ClientMessages {
 
 pub(crate) mod hexen2;
 pub(crate) use hexen2::Inventory;
+mod pvs;
 mod quakeworld;
 pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 

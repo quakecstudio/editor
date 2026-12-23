@@ -21,9 +21,9 @@ use crate::ClientId;
 use crate::LoadOptions;
 use crate::builtins::SimCall;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
-use crate::messages::Vis;
 use crate::messages::hexen2::EntityFrames;
 use crate::messages::{Inventory, NET_MAX_DATAGRAM, Overflow};
+use crate::messages::{Pvs, Vis};
 use crate::world::tests::hexen2::{FIRST, hexen2_ledge, hexen2_with};
 use crate::world::tests::{Running, entity, ledge, running_with};
 
@@ -559,7 +559,7 @@ fn hexen2_entities_send_what_the_eye_sees() {
             (Vec3::new(0.0, 0.0, 1.0), 25.0),
         ],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
-        pvs: vec![Vec::new(), seen, unseen],
+        pvs: Pvs::of_rows(&[Vec::new(), seen, unseen]),
         phs: Vec::new(),
         row,
     };

@@ -10,7 +10,7 @@ use super::*;
 use crate::parse_cli;
 use crate::test_dirs::fresh;
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -47,7 +47,7 @@ fn result(name: &str, status: Status, statistic: Statistic, ns: f64) -> BenchRes
     }
 }
 
-fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
+pub(super) fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
     Run {
         unix_time: 0,
         commit: None,
@@ -61,6 +61,7 @@ fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
         passed,
         accepted: false,
         results,
+        memory: Vec::new(),
     }
 }
 
@@ -116,9 +117,12 @@ fn every_game_budget_is_listed_with_its_game() {
             budget.name
         );
     }
-    for (name, variable) in GAME_BUDGETS {
+    let timed = GAME_BUDGETS
+        .iter()
+        .filter(|(name, _)| !name.starts_with("peak_"));
+    for (name, variable) in timed {
         assert!(
-            budgets.iter().any(|budget| budget.name == name),
+            budgets.iter().any(|budget| budget.name == *name),
             "{name} has no row"
         );
         assert!(
@@ -424,6 +428,11 @@ fn arguments_parse_and_bad_ones_are_rejected() {
         "--accept only applies to a run"
     );
     assert!(parse_cli::<Args, _>(&["--fast"]).is_err());
+    let soak = |rounds: &str| parse_cli::<Args, _>(&["soak", "--rounds", rounds]);
+    assert_eq!(soak("12").unwrap().show, Some(Show::Soak { rounds: 12 }));
+    for bad in ["10", "13", "0", "-2", "x"] {
+        assert!(soak(bad).is_err(), "{bad}");
+    }
     assert!(parse_cli::<Args, _>(&["history", "history"]).is_err());
     assert!(parse_cli::<Args, _>(&["--history", "a", "--history", "b"]).is_err());
 }

@@ -8,6 +8,8 @@
 //! own rather than sharing the workbench's.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 
@@ -63,6 +65,8 @@ pub(crate) struct FileFacts {
 pub(crate) struct Checker {
     jobs: Sender<Job>,
     results: Receiver<Checked>,
+    /// The jobs sent that the thread is not done with.
+    left: Arc<AtomicUsize>,
     _thread: JoinHandle<()>,
 }
 
@@ -71,11 +75,19 @@ impl Checker {
     pub(crate) fn spawn<L: Loader + Send + 'static>(loader: L, config: Config) -> Self {
         let (jobs, inbox) = channel::<Job>();
         let (outbox, results) = channel::<Checked>();
-        let thread =
-            std::thread::spawn(move || run(AnalysisHost::new(loader, config), &inbox, &outbox));
+        let left = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&left);
+        let thread = std::thread::spawn(move || {
+            run(
+                AnalysisHost::new(loader, config),
+                &inbox,
+                (&outbox, &counted),
+            );
+        });
         Self {
             jobs,
             results,
+            left,
             _thread: thread,
         }
     }
@@ -100,7 +112,13 @@ impl Checker {
         });
     }
 
+    /// Whether the thread is still at a job, or has one waiting.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.left.load(Ordering::SeqCst) > 0
+    }
+
     fn send(&self, job: Job) {
+        self.left.fetch_add(1, Ordering::SeqCst);
         if self.jobs.send(job).is_err() {
             tracing::warn!("the background check has stopped");
         }
@@ -126,11 +144,16 @@ impl Checker {
 
 /// The thread: each time a job comes, it takes every job waiting, so a burst of typing is
 /// checked once, then sends what the changes left.
-fn run<L: Loader>(mut host: AnalysisHost<L>, inbox: &Receiver<Job>, outbox: &Sender<Checked>) {
+fn run<L: Loader>(
+    mut host: AnalysisHost<L>,
+    inbox: &Receiver<Job>,
+    (outbox, left): (&Sender<Checked>, &AtomicUsize),
+) {
     let mut generation = 0;
     let mut open: Option<PathBuf> = None;
     while let Ok(first) = inbox.recv() {
         let mut job = Some(first);
+        let mut done = 0_usize;
         let mut changed_text = false;
         while let Some(next) = job.take() {
             match next {
@@ -155,9 +178,11 @@ fn run<L: Loader>(mut host: AnalysisHost<L>, inbox: &Receiver<Job>, outbox: &Sen
                     changed_text = true;
                 }
             }
+            done = done.saturating_add(1);
             job = inbox.try_recv().ok();
         }
         if !changed_text {
+            left.fetch_sub(done, Ordering::SeqCst);
             continue;
         }
         let file = open.as_ref().map(|path| FileFacts {
@@ -173,7 +198,9 @@ fn run<L: Loader>(mut host: AnalysisHost<L>, inbox: &Receiver<Job>, outbox: &Sen
             symbols: host.workspace_symbols(),
             file,
         };
-        if outbox.send(checked).is_err() {
+        let sent = outbox.send(checked);
+        left.fetch_sub(done, Ordering::SeqCst);
+        if sent.is_err() {
             return;
         }
     }

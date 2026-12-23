@@ -42,11 +42,12 @@ jobs:
           shared-key: bench-${{ runner.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # qs-bench builds the desktop app, whose game links ALSA through cpal on Linux; the
-      # runner image has pkg-config but not ALSA's headers.
-      - name: Install ALSA's headers for the game's sound
+      # runner image has pkg-config but not ALSA's headers. The soaks draw through Mesa's software
+      # Vulkan driver (TEST-13).
+      - name: Install ALSA's headers and Mesa's Vulkan driver
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers
       - name: Restore the benchmark history
         uses: actions/cache/restore@v6.1.0
         with:

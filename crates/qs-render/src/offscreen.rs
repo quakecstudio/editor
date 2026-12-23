@@ -44,6 +44,19 @@ pub struct Pixels {
     pub rgba: Vec<u8>,
 }
 
+/// How many GPU resources of each kind that a frame is drawn with are held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuHeld {
+    /// The views of textures, each of which holds its texture. wgpu-hal 30.0.2 counts no texture that
+    /// its Vulkan backend makes, and yet takes one off when it frees it (`create_texture` and
+    /// `destroy_texture` in vulkan/device.rs), so the textures themselves are no count.
+    pub texture_views: isize,
+    /// The buffers.
+    pub buffers: isize,
+    /// The bind groups.
+    pub bind_groups: isize,
+}
+
 /// A wgpu device with no window, and egui's renderer on it.
 pub struct Offscreen {
     state: RenderState,
@@ -113,6 +126,19 @@ impl Offscreen {
             state,
             depth,
             targets: None,
+        }
+    }
+
+    /// The GPU resources this device holds, those that were dropped and are not freed yet included
+    /// (TEST-13): none of it is in the heap. wgpu counts them only with its `counters` feature, and
+    /// says 0 of each without it.
+    #[must_use]
+    pub fn held(&self) -> GpuHeld {
+        let counters = self.state.device.get_internal_counters().hal;
+        GpuHeld {
+            texture_views: counters.texture_views.read(),
+            buffers: counters.buffers.read(),
+            bind_groups: counters.bind_groups.read(),
         }
     }
 
@@ -459,7 +485,7 @@ mod tests {
     fn a_dropped_buffer_is_freed_with_no_frame() {
         let offscreen = Offscreen::new(wgpu::TextureFormat::Depth32Float).unwrap();
         let state = offscreen.state();
-        let buffers = || state.device.get_internal_counters().hal.buffers.read();
+        let buffers = || offscreen.held().buffers;
         // The device's own setup writes are sent first, so only the test's buffer is counted.
         offscreen.free_dropped().unwrap();
         offscreen.finish().unwrap();

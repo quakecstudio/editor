@@ -7958,10 +7958,12 @@ groups:
       - Memory the GPU holds is outside the heap, so dhat does not count it. L-262 counts the renderer's resources.
 
       No requirement names a number for memory. So each budget is proposed from the first measurement and is Justin's to change.
+
+      Measured on 2026-12-22, and so changed: dhat records a call stack for every allocation, and opening the 50,000-line project took 99 to 154 s with it. peak_alloc 0.3.0 (MIT) adds up the same bytes and nothing else. It counted the same peak to the byte, 215,662,625, in under 1 s.
     depends: []
     deliverable:
-    - 'dhat in `[workspace.dependencies]`, a dev-dependency of crates/qs-bench only, so no shipped program changes its allocator'
-    - 'crates/qs-bench/benches/memory.rs, a benchmark target of its own with dhat as its global allocator: each measurement runs one operation and records the peak heap bytes and the heap bytes left when it ends'
+    - 'peak_alloc in `[workspace.dependencies]`, a dev-dependency of crates/qs-bench only, so no shipped program changes its allocator'
+    - 'crates/qs-bench/benches/memory.rs, a benchmark target of its own with peak_alloc as its global allocator: each measurement runs one operation and records the peak heap bytes and the heap bytes left when it ends'
     - 'A second table in docs/perf-budgets.md, between `memory-budgets` markers, one row per measurement with its budget in MiB: `peak_open_project` (the 50,000-line project opened and its first check done), `peak_loaded_e1m1` and `peak_loaded_mg1` (the preview host''s game with the map loaded and a second of server frames run), `peak_full_compile_e1m1` (lq-e1m1 through the extended qbsp, full vis and full light)'
     - 'xtask/src/bench.rs: `cargo xtask bench` runs the memory target, reads the memory table and judges each active row as it judges a time: over its budget fails, and more than 10% above the last passing run on the same host fails. The history records the bytes beside the times'
     - 'docs/perf-budgets.md: how the heap is counted, what is left out (GPU memory, the windowed host''s own process), the spread measured between ten runs of each row, and each budget''s number with the measurement it was proposed from'
@@ -8048,7 +8050,7 @@ groups:
     - '`soak_open_project`: the app with no window opens the 50,000-line project and then a small one, in turn, 200 rounds'
     - '`soak_type_undo`: a line typed in the 50,000-line project, the check after typing taken, then the line undone, 1,000 rounds'
     - '`soak_language_server`: the language server sent an edit, then completion, hover and references at the edit, 1,000 rounds'
-    - '`soak_agent_session`: one agent session with a scripted provider (qs-agent''s, made usable from the benchmark) that edits a file, compiles and takes a checkpoint each turn, 200 turns; the row states the bytes one turn may keep'
+    - '`soak_agent_session`: one agent session, its replies written in the benchmark in place of a model''s, that edits a file, compiles and takes a checkpoint each turn, 200 turns; the row states the bytes one turn may keep'
     - 'Rows for the four loops in the memory table of docs/perf-budgets.md, the budget the growth allowed between round 10 and the last round: 0 bytes, or a number with its reason stated'
     - 'Every leak the loops find fixed where it lies, with its test in the crate that leaked; a history found with no limit is given one, or is filed for Justin to decide'
     acceptance:
@@ -8058,3 +8060,35 @@ groups:
     - 'docs/perf-budgets.md lists what each loop found, and each fix names its regression test'
     verify:
     - cargo xtask bench; make ci
+  - key: L-264
+    title: Decide whether the undo histories have a limit
+    labels:
+    - L5-commands
+    - area:editor
+    - type:decision
+    - needs:human
+    size: S
+    reqs:
+    - TEST-13
+    - PRIN-3
+    summary: |
+      L-263 looked for a limit on every history that grows with use. The game's console keeps 1,000 lines (`CONSOLE_LINES`), the terminal 1 MiB (`KEPT_OUTPUT`), and an agent's conversation is compacted at 80% of its model's context. Two histories have no limit:
+
+      - The editor's undo of each open file: `History::record` in crates/qs-editor-view/src/history.rs only ever adds a step.
+      - The commands' undo, map edits among them: `Session` in crates/qs-commands/src/session.rs only ever adds a change.
+
+      Neither is a leak. Each keeps what a person may still take back, and one that types and undoes grows by nothing (`soak_type_undo`). Whether a day's edits may be forgotten to save memory is a choice about the product, so it is Justin's.
+
+      The options, the recommended one first:
+
+      1. Leave both without a limit. A step holds the text that changed, not a copy of the file.
+      2. Limit each to a number of steps, and forget the oldest.
+      3. Limit each to a number of bytes, and forget the oldest.
+    depends:
+    - L-263
+    deliverable:
+    - 'docs/adr/00NN-undo-history-limit.md: an ADR that measures the bytes a day of typing and a day of map edits keep, and records the option Justin picks'
+    acceptance:
+    - 'The ADR is Accepted, and a limit it chooses is filed in plan/ as its own issue'
+    verify:
+    - ADR link
