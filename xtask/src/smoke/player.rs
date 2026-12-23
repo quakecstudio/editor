@@ -406,6 +406,8 @@ struct Memory {
     close: BTreeMap<Key, bool>,
     /// The places of the wide looks that the player has looked closely from, or near.
     searched: BTreeSet<Key>,
+    /// Walks to a place that the player had been to, to look closely from it.
+    search_walks: BTreeMap<Key, u32>,
     /// Every edict seen that the player may walk to, as the digest last listed it.
     seen: BTreeMap<u64, Value>,
     /// The doors seen, each with its middle when first seen: where its doorway is, though the
@@ -525,6 +527,8 @@ impl<'s> Player<'s> {
                     let presses = self.pressed_again < PRESS_BEFORE_SEARCH && self.press_again();
                     if !presses {
                         self.search = Search::Close;
+                        // A door that something but a button opens is worth one more try.
+                        self.retry_doors();
                     }
                     continue;
                 }
@@ -604,14 +608,19 @@ impl<'s> Player<'s> {
 
     /// Looks closely at the places in sight. The places near by need no close look of their own.
     fn look_closely(&mut self) -> Result<(), CallError> {
+        // Those in sight and near: one behind a wall or a shut door has a room of its own to search.
+        let origin = Point::of(self.last.get("origin"));
+        let view = self.last.get("view").and_then(|view| view.get("places"));
+        let near: Vec<Key> = list(view)
+            .iter()
+            .filter_map(|place| Point::of(place.get("point")))
+            .filter(|point| origin.is_some_and(|from| point.distance(from) <= SEARCHED_WITHIN))
+            .map(Point::key)
+            .collect();
+        self.memory.searched.extend(near);
         let asked = json!({ "radius": RADIUS, "look": "close" });
         let digest = self.call("game.state", asked)?;
         self.take_in(digest, Search::Close);
-        if let Some(origin) = Point::of(self.last.get("origin")) {
-            let near = |key: &&Key| key.point().distance(origin) <= SEARCHED_WITHIN;
-            let near: Vec<Key> = self.memory.places.keys().filter(near).copied().collect();
-            self.memory.searched.extend(near);
-        }
         Ok(())
     }
 
@@ -714,6 +723,9 @@ impl<'s> Player<'s> {
             for (place, visited) in memory.places.iter_mut().chain(&mut memory.close) {
                 if place.point().distance(*doorway) <= DOORWAY_REACH {
                     *visited = false;
+                    // What it shows closely may have changed too.
+                    memory.searched.remove(place);
+                    memory.search_walks.remove(place);
                 }
             }
         }
@@ -962,31 +974,34 @@ impl<'s> Player<'s> {
         if let Some(choice) = nearest(gates) {
             return Some(choice);
         }
-        self.nearest_place(&self.memory.places, origin)
-            .or_else(|| self.nearest_place(&self.memory.close, origin))
+        // Of both looks, the nearest first: the player searches the room it is in before another.
+        let left = [&self.memory.places, &self.memory.close]
+            .into_iter()
+            .flatten()
+            .filter(|(key, visited)| !**visited && self.tries(Target::Place(**key)))
+            .map(|(key, _)| (key.point().distance(origin), Target::Place(*key)))
+            .collect();
+        nearest(left)
     }
 
-    /// The nearest of the places the player has been to and not looked closely from, once it searches: a room it searched none of may hold the way on.
+    /// The nearest of the places the player has been to and not looked closely from, once it
+    /// searches: a room it searched none of may hold the way on.
     fn nearest_unsearched(&self) -> Option<Choice> {
-        if self.search == Search::Wide {
+        // One in slime or lava goes back to its checkpoint first.
+        if self.search == Search::Wide || self.footing == Footing::Hurting {
             return None;
         }
         let origin = Point::of(self.last.get("origin"))?;
         let left = self
             .memory
             .places
-            .keys()
-            .filter(|key| !self.memory.searched.contains(key) && self.tries(Target::Place(**key)))
-            .map(|key| (key.point().distance(origin), Target::Place(*key)))
-            .collect();
-        nearest(left)
-    }
-
-    /// The nearest to `origin` of `places` that the player has not been to nor given up.
-    fn nearest_place(&self, places: &BTreeMap<Key, bool>, origin: Point) -> Option<Choice> {
-        let left = places
             .iter()
-            .filter(|(key, visited)| !**visited && self.tries(Target::Place(**key)))
+            .filter(|(key, visited)| {
+                let walks = self.memory.search_walks.get(key);
+                **visited
+                    && !self.memory.searched.contains(key)
+                    && walks.is_none_or(|walks| *walks < TRIES)
+            })
             .map(|(key, _)| (key.point().distance(origin), Target::Place(*key)))
             .collect();
         nearest(left)
@@ -1109,6 +1124,12 @@ impl<'s> Player<'s> {
 
     fn walk(&mut self, target: Target) -> Result<bool, CallError> {
         let from = self.last.get("origin").cloned().unwrap_or(Value::Null);
+        if let Target::Place(key) = target
+            && self.memory.places.get(&key) == Some(&true)
+        {
+            let walks = self.memory.search_walks.entry(key).or_insert(0);
+            *walks = walks.saturating_add(1);
+        }
         let mut params = json!({
             "frames": WALK_FRAMES,
             "foes": self.mode.foes(),
@@ -1833,6 +1854,33 @@ mod tests {
         let player = Player::new(&mut surface, Mode::Gating, 10_000);
         let (outcome, _, _) = player.play().unwrap();
         assert_eq!(outcome, Outcome::LevelEnd);
+    }
+
+    // No spec statement: L-254, a place counts as searched when it is near and in sight; a door opened
+    // makes those by it worth searching again; and a player in lava searches nothing
+    #[test]
+    fn what_is_searched_is_near_and_in_sight() {
+        let mut surface = TwoRooms { x: 0.0 };
+        let mut player = Player::new(&mut surface, Mode::Gating, 1_000);
+        player.search = Search::Close;
+        let behind_a_wall = Point([0.0, 60.0, 24.0]).key();
+        player.memory.places.insert(behind_a_wall, true);
+        player.look().unwrap();
+        player.look_closely().unwrap();
+        let here = Point([0.0, 0.0, 24.0]).key();
+        assert!(player.memory.searched.contains(&here));
+        assert!(!player.memory.searched.contains(&behind_a_wall));
+        let next =
+            |player: &Player<'_>| player.nearest_unsearched().and_then(|choice| choice.walk());
+        assert_eq!(next(&player), Some(Target::Place(behind_a_wall)));
+        player.memory.search_walks.insert(behind_a_wall, TRIES);
+        let other = Target::Place(Point([900.0, 0.0, 24.0]).key());
+        assert_eq!(next(&player), Some(other), "after TRIES walks to the first");
+        player.memory.doors.insert(5, Point([0.0, 0.0, 24.0]));
+        player.retry_doors();
+        assert!(player.memory.searched.is_empty() && player.memory.search_walks.is_empty());
+        player.footing = Footing::Hurting;
+        assert!(player.nearest_unsearched().is_none());
     }
 
     /// A level where a walk from x 0 is stuck at x 400.
