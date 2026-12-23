@@ -313,10 +313,8 @@ impl Game {
             self.state = State::Paused;
             self.state_changed(Some(Reason::Pause), None);
         }
-        Restored::Done(
-            self.with_progs(|game, progs| {
-                game.digest(progs, side.client(), digest::DEFAULT_RADIUS)
-            }),
-        )
+        Restored::Done(self.with_progs(|game, progs| {
+            game.digest(progs, side.client(), digest::Listing::default())
+        }))
     }
 }

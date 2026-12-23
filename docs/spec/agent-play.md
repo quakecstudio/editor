@@ -807,6 +807,12 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
   move against the rest. So a foe the game has put down for a while, as id's zombie is after two
   hits ("`// hit again, so drop down`", `zombie_pain`, `zombie.qc`), is walked through until it
   gets up.
+- **AGPLAY-5.9** `state` takes an optional `look`, `wide` or `close`, and `wide` when absent. Any other
+  `look` is answered with `-32602` (invalid params). With `close`, `places` lists the level by cubes of
+  `AGPLAY_CLOSE_CELL` units on a side, and is otherwise as AGPLAY-5.2 has it. A close cube is visited
+  by the rule of AGPLAY-5.3, so a cube of a wide look may be visited while close cubes in it are
+  not. A close look finds what a wide one passes over: a doorway, or a corner, in a cube the player
+  has crossed. `look` changes nothing else in the digest. `game.state` takes `look` and sends it.
 
 ### Constants
 
@@ -814,6 +820,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | --- | --- | --- |
 | `AGPLAY_GRAPH_WAITS` | 20 | this design: ten minutes of the client's 30 seconds; the graph's search stops at 4,000,000 places and states, which r1m1 reached in 180 seconds of a release build before its places shared one lattice |
 | `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
+| `AGPLAY_CLOSE_CELL` | 32 | this design: as far across as a player's box, two places of the graph |
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
 | `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
 | `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |

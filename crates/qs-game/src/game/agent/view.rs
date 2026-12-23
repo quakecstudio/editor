@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use qc_builtins::math::anglemod;
 use qc_progs::Progs;
 use qs_bots::{Avoid, Graph, Mode, Place};
+use qs_bridge::Look;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
 use qs_sim::collision::Solid;
@@ -19,10 +20,22 @@ use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::super::Game;
+use super::digest::Listing;
 use super::until::{box_distance, vector};
 
 /// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;
+
+/// The side of a cube in a close look (AGPLAY-5.9, `AGPLAY_CLOSE_CELL`).
+pub(crate) const CLOSE_CELL: f32 = 32.0;
+
+/// The side of the cubes `look` lists places by.
+const fn side(look: Look) -> f32 {
+    match look {
+        Look::Wide => VIEW_CELL,
+        Look::Close => CLOSE_CELL,
+    }
+}
 
 /// How short of a surface's middle a line may stop and still see it (AGPLAY-5.4,
 /// `AGPLAY_SURFACE_REACH`).
@@ -109,22 +122,22 @@ impl Shot {
 pub(crate) struct Cell([i32; 3]);
 
 impl Cell {
-    /// The cube `point` is in.
+    /// The cube, of those of `look`, that `point` is in.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "AGPLAY-5.2: a floored float saturates into i32, and a level's cubes fit"
     )]
-    fn of(point: Vec3) -> Self {
-        Self(point.get().map(|axis| (axis / VIEW_CELL).floor() as i32))
+    fn of(point: Vec3, look: Look) -> Self {
+        Self(point.get().map(|axis| (axis / side(look)).floor() as i32))
     }
 
-    /// Its middle.
+    /// Its middle, a cube of `look`.
     #[expect(
         clippy::cast_precision_loss,
         reason = "AGPLAY-5.2: a level's cubes are numbered far inside f32's whole numbers"
     )]
-    fn middle(self) -> Vec3 {
-        Vec3::from(self.0.map(|n| (n as f32 + TO_MIDDLE) * VIEW_CELL))
+    fn middle(self, look: Look) -> Vec3 {
+        Vec3::from(self.0.map(|n| (n as f32 + TO_MIDDLE) * side(look)))
     }
 }
 
@@ -195,17 +208,28 @@ struct Stand {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sights {
     /// In cube order, the places of a cube in the order they stand for it.
-    places: Vec<Seen<Stand>>,
+    wide: Vec<Seen<Stand>>,
+    /// As `wide`, for the cubes of a close look.
+    close: Vec<Seen<Stand>>,
     surfaces: Vec<Seen<SurfaceKind>>,
 }
 
 impl Sights {
     /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
     pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
+        Self {
+            wide: Self::places(graph, Look::Wide),
+            close: Self::places(graph, Look::Close),
+            surfaces: Self::surfaces(bsp, format),
+        }
+    }
+
+    /// The places of `graph` that stand for the cubes of `look`.
+    fn places(graph: &Graph, look: Look) -> Vec<Seen<Stand>> {
         let mut places: Vec<InCube<(Cell, Footing), (Vec3, Place)>> = Vec::new();
         for place in (0..graph.len()).filter_map(|n| graph.place(n)) {
             if let Some(point) = graph.point(place) {
-                let cell = Cell::of(point);
+                let cell = Cell::of(point, look);
                 let footing = if graph.hurts(place) {
                     Footing::Hurts
                 } else if graph.is_borne(place) {
@@ -213,7 +237,7 @@ impl Sights {
                 } else {
                     Footing::Dry
                 };
-                let off = (point - cell.middle()).length();
+                let off = (point - cell.middle(look)).length();
                 places.push(((cell, footing), off, (point, place)));
             }
         }
@@ -222,11 +246,22 @@ impl Sights {
         let mut places = nearest_middles(places);
         places.sort_by(|((a, on_a), (at_a, _)), ((b, on_b), (at_b, _))| {
             let hurts = |footing: &Footing| *footing == Footing::Hurts;
-            let off = |cell: &Cell, at: &Vec3| (*at - cell.middle()).length();
+            let off = |cell: &Cell, at: &Vec3| (*at - cell.middle(look)).length();
             a.cmp(b)
                 .then(hurts(on_a).cmp(&hurts(on_b)))
                 .then(off(a, at_a).total_cmp(&off(b, at_b)))
         });
+        places
+            .into_iter()
+            .map(|((_, footing), (point, place))| Seen {
+                what: Stand { footing, place },
+                point,
+            })
+            .collect()
+    }
+
+    /// The turbulent surfaces of the world's faces in `bsp`, a map of `format` (AGPLAY-5.4).
+    fn surfaces(bsp: &[u8], format: BspFormat) -> Vec<Seen<SurfaceKind>> {
         let mut surfaces: Vec<((SurfaceKind, Cell), f32, Vec3)> = Vec::new();
         if let Ok(map) = Bsp::read_format(bsp, BspLoader::default(), format, &[]) {
             let world = map.models.first();
@@ -247,36 +282,28 @@ impl Sights {
                     .map(Vec3::from)
                     .collect();
                 if let (Some(kind), Some(middle)) = (kind, mean(&corners)) {
-                    let cell = Cell::of(middle);
-                    surfaces.push(((kind, cell), (middle - cell.middle()).length(), middle));
+                    let cell = Cell::of(middle, Look::Wide);
+                    let off = (middle - cell.middle(Look::Wide)).length();
+                    surfaces.push(((kind, cell), off, middle));
                 }
             }
         }
-        Self {
-            places: places
-                .into_iter()
-                .map(|((_, footing), (point, place))| Seen {
-                    what: Stand { footing, place },
-                    point,
-                })
-                .collect(),
-            surfaces: nearest_middles(surfaces)
-                .into_iter()
-                .map(|((what, _), point)| Seen { what, point })
-                .collect(),
-        }
+        nearest_middles(surfaces)
+            .into_iter()
+            .map(|((what, _), point)| Seen { what, point })
+            .collect()
     }
 
-    /// The view from the player's eye in `world` within `radius` of its origin, with `visited`
+    /// The view from the player's eye in `world` of what `listing` asks for, with `visited`
     /// the cubes it has been in and `away` what the level's movers keep a route out of now
-    /// (AGPLAY-5.2, AGPLAY-5.4).
-    pub(crate) fn view(
+    /// (AGPLAY-5.2, AGPLAY-5.4, AGPLAY-5.9).
+    pub(super) fn view(
         &self,
         world: &mut World,
         progs: &Progs<'_>,
         visited: &Visited,
         away: &Avoid,
-        radius: f64,
+        Listing { radius, look }: Listing,
     ) -> Value {
         let player = |world: &World, name: &str| {
             vector(world.edict_field(progs, CLIENT_EDICT, name).as_ref())
@@ -298,12 +325,15 @@ impl Sights {
                 .iter()
                 .any(|thing| thing.blocks_at(world.collision(), feet, 0.0))
         };
-        let mut free: Vec<_> = self
-            .places
+        let cubes = match look {
+            Look::Wide => &self.wide,
+            Look::Close => &self.close,
+        };
+        let mut free: Vec<_> = cubes
             .iter()
             .filter(|seen| within(seen.point) && !away.keeps_out(seen.what.place))
             .collect();
-        free.dedup_by_key(|seen| Cell::of(seen.point));
+        free.dedup_by_key(|seen| Cell::of(seen.point, look));
         free.retain(|seen| is_free(seen.point));
         let mut places = Vec::new();
         for seen in free {
@@ -311,7 +341,7 @@ impl Sights {
                 .sight_line(progs, eye, raised(seen.point))
                 .is_ok_and(|hit| hit.point.is_none())
             {
-                let visited = visited.cells.contains(&Cell::of(seen.point));
+                let visited = visited.holds(seen.point, look);
                 places.push((
                     (origin - seen.point).length(),
                     seen.point,
@@ -341,18 +371,30 @@ impl Sights {
 /// The cubes the player has been in on the level (AGPLAY-5.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Visited {
-    cells: BTreeSet<Cell>,
+    wide: BTreeSet<Cell>,
+    close: BTreeSet<Cell>,
 }
 
 impl Visited {
     /// The player's origin was at `origin` after a frame's read.
     pub(crate) fn stood(&mut self, origin: Vec3) {
-        self.cells.insert(Cell::of(origin));
+        self.wide.insert(Cell::of(origin, Look::Wide));
+        self.close.insert(Cell::of(origin, Look::Close));
+    }
+
+    /// Whether the player was in the cube of `look` that `point` is in.
+    fn holds(&self, point: Vec3, look: Look) -> bool {
+        match look {
+            Look::Wide => &self.wide,
+            Look::Close => &self.close,
+        }
+        .contains(&Cell::of(point, look))
     }
 
     /// A level loaded: nothing of it is visited yet.
     pub(crate) fn forget(&mut self) {
-        self.cells.clear();
+        self.wide.clear();
+        self.close.clear();
     }
 }
 
@@ -475,10 +517,10 @@ impl Game {
             .unwrap_or(whole)
     }
 
-    /// The view of the digest within `radius` (AGPLAY-5.1): `null` while the graph is made or
+    /// The view of the digest, of what `listing` asks for (AGPLAY-5.1): `null` while the graph is made or
     /// when the map gives none, the sights made of the graph the first time they are asked for,
     /// and the foes in sight (AGPLAY-5.5).
-    pub(super) fn view(&mut self, progs: &Progs<'_>, client: &Client, radius: f64) -> Value {
+    pub(super) fn view(&mut self, progs: &Progs<'_>, client: &Client, listing: Listing) -> Value {
         if self.bot_graph.is_some() {
             return Value::Null;
         }
@@ -496,7 +538,7 @@ impl Game {
             .find(|body| body.number == CLIENT_EDICT)
             .map_or_default(|me| qs_bots::movers_away(graph, &bodies, me));
         let visited = &self.agent.visited;
-        let mut view = sights.view(&mut self.world, progs, visited, &away, radius);
+        let mut view = sights.view(&mut self.world, progs, visited, &away, listing);
         let mut foes: Vec<Value> = Vec::new();
         if let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) {
             let seen = self
@@ -548,18 +590,23 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::{Cell, mean};
+    use qs_bridge::Look;
     use qs_units::Vec3;
 
-    // spec AGPLAY-5.2: a cube's middle is half a cube past its corner on each axis, on either
+    // spec AGPLAY-5.2, AGPLAY-5.9: a cube's middle is half a cube past its corner on each axis, on either
     // side of the origin
     #[test]
     fn a_cube_has_its_middle_half_a_cube_in() {
         assert_eq!(
-            Cell::of(Vec3::new(130.0, 0.0, -1.0)).middle(),
+            Cell::of(Vec3::new(130.0, 0.0, -1.0), Look::Wide).middle(Look::Wide),
             Vec3::new(192.0, 64.0, -64.0)
         );
         assert_eq!(
-            Cell::of(Vec3::new(-256.0, 255.0, 128.0)).middle(),
+            Cell::of(Vec3::new(130.0, 0.0, -1.0), Look::Close).middle(Look::Close),
+            Vec3::new(144.0, 16.0, -16.0)
+        );
+        assert_eq!(
+            Cell::of(Vec3::new(-256.0, 255.0, 128.0), Look::Wide).middle(Look::Wide),
             Vec3::new(-192.0, 192.0, 192.0)
         );
     }

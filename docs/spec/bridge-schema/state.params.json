@@ -8,6 +8,13 @@
       "description": "How far from the player the entities are listed, 1024 when absent (AGPLAY-2.6)",
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "look": {
+      "description": "How closely the view lists the places in sight: wide (the default), one to a cube of 128 units, or close, one to a cube of 32 (AGPLAY-5.9)",
+      "enum": [
+        "wide",
+        "close"
+      ]
     }
   }
 }

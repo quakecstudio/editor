@@ -52,7 +52,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`game.play_installed`](#gameplay_installed) | Starts a game installed on this machine in the preview host, its base game or one of its game folders, with no project and nothing built or written into the install, stopping a game already running. |
 | [`game.remove_bot`](#gameremove_bot) | Drops a bot from the running game, the one named or the last brought in, and answers what the console printed. |
 | [`game.restore`](#gamerestore) | Puts back the copy of the game game.checkpoint kept under the name, its level loaded first when another is running, and leaves the game paused; the same game.act calls from it then run as they did from the checkpoint. The copy stays kept. Answers the state digest, as game.state answers it. |
-| [`game.state`](#gamestate) | Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
+| [`game.state`](#gamestate) | Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. With look close they come one to each cube of 32 units: with nothing left to explore, that finds a doorway or a corner beside a way already walked. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none. |
 | [`git.blame`](#gitblame) | Says who last changed each line of a file, and in which commit. |
 | [`git.branches`](#gitbranches) | Lists the repository's local branches, the checked-out one marked. |
 | [`git.commit`](#gitcommit) | Commits what is staged with a message; the new commit's id. |
@@ -2359,7 +2359,7 @@ Parameters:
 
 ## `game.state`
 
-Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none.
+Reads the running game's state as its player sees it. The level is its map, title and time. The player is alive, dead, intermission, finale, loading or no_level. The status bar shows health, armour, ammunition, weapon, ammunition counts and items, or Hexen II's class, health, armour class, mana, level and inventory. The player has an origin, velocity, view angles, footing and water level. The entities are those the player's client was sent within the radius that the player could see, nearest first. Each has its edict, classname, health, origin, model and distance. One that takes damage also has whether a shot from the gun reaches it and the turn that aims the gun at it. The sounds are those the player heard since the last answer. Each has the edict it came from, where, how far and how loud on the left and the right. To explore by, it has what the player sees. The places of the level's routes in sight within the radius come one to each cube of 128 units, each visited or not and whether it is in slime or lava. With look close they come one to each cube of 32 units: with nothing left to explore, that finds a doorway or a corner beside a way already walked. The teleport, lava, slime and water surfaces in sight are listed, and the foes in sight, each with the shot and the aim. This waits while the level's routes are made, up to ten minutes on a large map; the view is null when the map gives none.
 
 Needs the game running: press Play (preview.play).
 
@@ -2367,10 +2367,32 @@ Parameters:
 
 ```json
 {
+  "$defs": {
+    "Look": {
+      "description": "How closely the digest's view lists the places in sight (AGPLAY-5.9): `state`'s `look`.",
+      "oneOf": [
+        {
+          "const": "wide",
+          "description": "A place to each cube of 128 units, to explore a level by.",
+          "type": "string"
+        },
+        {
+          "const": "close",
+          "description": "A place to each cube of 32 units, to search a room for what a wide look passes over.",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "The parameters of `game.state` (AGPLAY-2.7).",
   "properties": {
+    "look": {
+      "$ref": "#/$defs/Look",
+      "default": "wide",
+      "description": "How closely the view lists the places in sight: `wide` (the default), one to a cube of 128\nunits, to explore by, or `close`, one to a cube of 32, to search a room by."
+    },
     "radius": {
       "default": null,
       "description": "How far from the player, in map units, the entities are listed: a number above 0; the\nhost's own 1024 when absent.",

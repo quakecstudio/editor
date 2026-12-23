@@ -1560,7 +1560,8 @@ fn game_go_to_sends_the_place() {
     );
 }
 
-// spec AGPLAY-2.7: game.state sends state with the radius asked, none when absent, and answers
+// spec AGPLAY-2.7: game.state sends state with the radius and the look asked, neither when
+// absent, and answers
 // the digest; a radius not above 0 is refused before anything is sent
 #[test]
 fn game_state_reads_the_digest() {
@@ -1577,7 +1578,14 @@ fn game_state_reads_the_digest() {
     session
         .execute(GAME_STATE, json!({ "radius": 256.5 }))
         .unwrap();
-    for refused in [json!({ "radius": 0 }), json!({ "radius": -3 })] {
+    session
+        .execute(GAME_STATE, json!({ "look": "close" }))
+        .unwrap();
+    for refused in [
+        json!({ "radius": 0 }),
+        json!({ "radius": -3 }),
+        json!({ "look": "hard" }),
+    ] {
         assert!(
             session.execute(GAME_STATE, refused.clone()).is_err(),
             "{refused}"
@@ -1589,5 +1597,12 @@ fn game_state_reads_the_digest() {
         .filter(|(method, _)| method == "state")
         .map(|(_, params)| params)
         .collect();
-    assert_eq!(states, [&json!({}), &json!({ "radius": 256.5 })]);
+    assert_eq!(
+        states,
+        [
+            &json!({}),
+            &json!({ "radius": 256.5 }),
+            &json!({ "look": "close" }),
+        ]
+    );
 }
