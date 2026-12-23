@@ -1018,7 +1018,10 @@ impl Walk {
             .copied();
         // A ledge is a move of the graph that climbs more than a step: up a slope, where each
         // move climbs less, a place ahead is more than a step above the walker and no ledge.
-        let ledge = before.is_none_or(|from| point.z() - from.z() > STEP_HEIGHT)
+        // One caught still below a place no step reaches jumps for it all the same (BOT-4.24): the
+        // floor may have moved since the graph was made.
+        let caught = matches!(self.stall, Stall::Aside { .. });
+        let ledge = (caught || before.is_none_or(|from| point.z() - from.z() > STEP_HEIGHT))
             && up > STEP_HEIGHT
             && up <= JUMP_HEIGHT
             && across <= JUMP_NEAR;

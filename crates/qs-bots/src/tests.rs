@@ -483,6 +483,35 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
     assert_eq!(toward(aboard, plat(120.0, -150.0)), Some(across), "aboard");
 }
 
+// spec BOT-4.24: a walker that stands still at the foot of a step the graph has as 16 high, and that
+// is 24 up from where it stands, jumps for it; one that moves, or stands under one no jump reaches,
+// does not
+#[test]
+fn a_walk_caught_under_a_step_jumps_for_it() {
+    let jumps = |up: f32, speed: f32| {
+        let from = Vec3::new(0.0, 0.0, 8.0);
+        let mut walk = Walk::new(vec![from, Vec3::new(30.0, 0.0, up)]);
+        let me = Body {
+            flags: 512.0,
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            ..body(2, Vec3::ZERO)
+        };
+        walk.advance(&me);
+        (0..12).any(|_| {
+            matches!(
+                walk.stride(&me),
+                Some(Stride::Run {
+                    leap: Leap::Jump,
+                    ..
+                })
+            )
+        })
+    };
+    assert!(jumps(24.0, 0.0), "caught");
+    assert!(!jumps(24.0, 200.0), "it moves");
+    assert!(!jumps(16.0, 0.0), "a step walks it up");
+}
+
 // spec BOT-4.22: a walker whose next place, at its own height, is on a plat's bottom waits with its
 // box clear of the plat's column while the plat is at its top, on its way up or on its way down,
 // steps back out from over the plat, and walks on once the plat is down

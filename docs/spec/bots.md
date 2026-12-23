@@ -896,6 +896,12 @@ opens them.
   - A walker that a plat carried back up runs on for the way off while the plat rises. At the top it
     steps clear of the trigger and waits, as before its first ride. The place it steps back to is
     within 48 of its own height, and so not one at the plat's foot.
+- **BOT-4.24** A walker caught still on the ground (BOT-4.8) below its next place jumps for that place
+  when it is more than a step, 18, and at most 48 above the walker, and within 64 across. It does so
+  though the graph has the move there as a step. The graph has a place both on a door's top where it
+  starts and on its top where firing moves it. A move between two such places may be higher in the
+  game: e2m7's stairs rise out of a pool for 5 seconds, and their first step is then 22 up, where
+  the graph has 16.
 
 ## BOT-5 Aim
 
