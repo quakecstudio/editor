@@ -25,6 +25,8 @@ const JUMP: u8 = 2;
 const FRAMES_A_SECOND: f32 = 72.0;
 /// The most frames of a trial besides those a jump is in the air: over two seconds.
 const FRAMES: u16 = 160;
+/// Under this many frames, a trial has run one.
+const FIRST_FRAME: f32 = 1.5;
 /// How many frames in a row a player may stand still before the trial has failed.
 const STILL_FRAMES: u16 = 40;
 /// How far a player moves in a frame, at least, not to be still.
@@ -179,86 +181,88 @@ pub enum Trial {
     Untried,
 }
 
-/// Tries `made` with client `id` in a copy of `world`, which it leaves as it was (NAV-3.6).
-#[must_use]
-pub fn tried(world: &World, progs: &Progs<'_>, id: ClientId, made: &Move) -> Trial {
-    let mut copy = world.clone();
-    let Some(before) = Mover::of(&copy, progs, id) else {
-        return Trial::Untried;
-    };
-    if !placed(&mut copy, progs, id, made, &before) {
-        return Trial::Untried;
-    }
-    let mut making = Making::new(*made);
-    let aloft = before.motion.jump_time() * FRAMES_A_SECOND;
-    let most = f32::from(FRAMES) + aloft;
-    let frametime = f64::from(1.0 / FRAMES_A_SECOND);
-    let (mut frames, mut still) = (0.0_f32, 0_u16);
-    let mut last = made.start;
-    while frames < most {
-        let Some(me) = Mover::of(&copy, progs, id) else {
+impl Move {
+    /// Tries it with client `id` in a copy of `world`, which it leaves as it was (NAV-3.6).
+    #[must_use]
+    pub fn tried(&self, world: &World, progs: &Progs<'_>, id: ClientId) -> Trial {
+        let mut copy = world.clone();
+        let Some(before) = Mover::of(&copy, progs, id) else {
             return Trial::Untried;
         };
-        copy.set_command(id, making.command(&me));
-        if copy.frame(progs, frametime).is_err() {
+        if !self.place(&mut copy, progs, id, &before) {
             return Trial::Untried;
         }
-        frames += 1.0;
-        let Some(now) = Mover::of(&copy, progs, id) else {
-            return Trial::Untried;
-        };
-        let moved = now.at - me.at;
-        last = now.at;
-        if has_ended(&mut copy, progs, id) {
-            return Trial::LevelEnd;
-        }
-        if moved.with_z(0.0).length() > SENT {
-            // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
-            return if frames < 1.5 {
-                Trial::Untried
-            } else {
-                Trial::Sent(now.at)
+        let mut making = Making::new(*self);
+        let aloft = before.motion.jump_time() * FRAMES_A_SECOND;
+        let most = f32::from(FRAMES) + aloft;
+        let frametime = f64::from(1.0 / FRAMES_A_SECOND);
+        let (mut frames, mut still) = (0.0_f32, 0_u16);
+        let mut last = self.start;
+        while frames < most {
+            let Some(me) = Mover::of(&copy, progs, id) else {
+                return Trial::Untried;
             };
+            copy.set_command(id, making.command(&me));
+            if copy.frame(progs, frametime).is_err() {
+                return Trial::Untried;
+            }
+            frames += 1.0;
+            let Some(now) = Mover::of(&copy, progs, id) else {
+                return Trial::Untried;
+            };
+            let moved = now.at - me.at;
+            last = now.at;
+            if has_ended(&mut copy, progs, id) {
+                return Trial::LevelEnd;
+            }
+            if moved.with_z(0.0).length() > SENT {
+                // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
+                return if frames < FIRST_FRAME {
+                    Trial::Untried
+                } else {
+                    Trial::Sent(now.at)
+                };
+            }
+            if making.is_made(&now) {
+                return Trial::Made(frames / FRAMES_A_SECOND);
+            }
+            still = if moved.length() < STILL {
+                still.saturating_add(1)
+            } else {
+                0
+            };
+            if still > STILL_FRAMES {
+                break;
+            }
         }
-        if making.is_made(&now) {
-            return Trial::Made(frames / FRAMES_A_SECOND);
-        }
-        still = if moved.length() < STILL {
-            still.saturating_add(1)
-        } else {
-            0
-        };
-        if still > STILL_FRAMES {
-            break;
-        }
+        Trial::Missed(last)
     }
-    Trial::Missed(last)
-}
 
-/// Puts the player at the start of `made`, at rest or, for a leap, at the run it needs; false when the
-/// game does not take it.
-fn placed(world: &mut World, progs: &Progs<'_>, id: ClientId, made: &Move, before: &Mover) -> bool {
-    let Some(QcValue::Vector([_, _, height])) = world.edict_field(progs, id.edict(), "origin")
-    else {
-        return false;
-    };
-    let raised = before.at.z() - height;
-    let origin = made.start.with_z(made.start.z() - raised);
-    let velocity = match made.travel {
-        Travel::Walk | Travel::Jump | Travel::Fall => Vec3::ZERO,
-        Travel::Leap => {
-            let (way, _) = (made.end - made.start).with_z(0.0).normalize();
-            way * before.motion.run_speed(RUN)
-        }
-    };
-    [("origin", origin), ("velocity", velocity)]
-        .into_iter()
-        .all(|(field, value)| {
-            let value = QcValue::Vector(value.get());
-            world
-                .set_field_value(progs, id.edict(), field, &value)
-                .is_ok()
-        })
+    /// Puts the player at its start, at rest or, for a leap, at the run it needs; false when the
+    /// game does not take it.
+    fn place(&self, world: &mut World, progs: &Progs<'_>, id: ClientId, before: &Mover) -> bool {
+        let Some(QcValue::Vector([_, _, height])) = world.edict_field(progs, id.edict(), "origin")
+        else {
+            return false;
+        };
+        let raised = before.at.z() - height;
+        let origin = self.start.with_z(self.start.z() - raised);
+        let velocity = match self.travel {
+            Travel::Walk | Travel::Jump | Travel::Fall => Vec3::ZERO,
+            Travel::Leap => {
+                let (way, _) = (self.end - self.start).with_z(0.0).normalize();
+                way * before.motion.run_speed(RUN)
+            }
+        };
+        [("origin", origin), ("velocity", velocity)]
+            .into_iter()
+            .all(|(field, value)| {
+                let value = QcValue::Vector(value.get());
+                world
+                    .set_field_value(progs, id.edict(), field, &value)
+                    .is_ok()
+            })
+    }
 }
 
 /// Whether the level has ended for client `id`: another is to load, or the intermission holds the

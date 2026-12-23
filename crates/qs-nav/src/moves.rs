@@ -32,7 +32,11 @@ const BY_EDGE: f32 = 60.0;
 /// How far down a player may fall: the height of a map.
 const FALL: f32 = 8192.0;
 /// How far over a floor a point is, to be in the area over it.
-const OVER: f32 = 0.05;
+pub(crate) const OVER: f32 = 0.05;
+/// The middle of a part of an edge.
+const HALF: f64 = 0.5;
+/// The shortest edge that a move is proposed over.
+const SHORTEST: f64 = 1.0;
 /// How wide a square of the index of the places a leap may land on is.
 const SQUARE: f64 = 128.0;
 /// How many squares off a leap may land.
@@ -92,58 +96,12 @@ struct Edge {
     out: DVec3,
 }
 
-/// The points of `floor`'s edges.
-fn edges(floor: &Floor) -> Vec<Edge> {
-    let middle = middle(floor);
-    let mut edges = Vec::new();
-    for (&a, &b) in floor
-        .corners
-        .iter()
-        .zip(floor.corners.iter().cycle().skip(1))
-    {
-        let along = (b - a).with(Axis::Z, 0.0);
-        let (way, length) = along.normalize();
-        if length < 1.0 {
-            continue;
-        }
-        let side = DVec3::new(way.y(), -way.x(), 0.0);
-        let out = if side.dot(middle - a) > 0.0 {
-            -side
-        } else {
-            side
-        };
-        let points = points_of(length);
-        for n in 0..points {
-            let share = (f64::from(n) + 0.5) / f64::from(points);
-            edges.push(Edge {
-                at: a + (b - a) * share,
-                out,
-            });
-        }
-    }
-    edges
-}
-
 /// How many points of an edge `length` long moves are proposed from.
 fn points_of(length: f64) -> u32 {
     (1..=EDGE_POINTS)
         .rev()
         .find(|&points| f64::from(points) * EDGE_STEP <= length)
         .unwrap_or(1)
-}
-
-fn middle(floor: &Floor) -> DVec3 {
-    let mut sum = DVec3::splat(0.0);
-    let mut count = 0.0;
-    for &corner in &floor.corners {
-        sum += corner;
-        count += 1.0;
-    }
-    if count > 0.0 {
-        sum * (1.0 / count)
-    } else {
-        sum
-    }
 }
 
 /// The moves proposed so far, the shortest of each kind between two floors.
@@ -160,73 +118,120 @@ impl Proposed {
     }
 }
 
-/// The moves that may lead from each floor of `areas` to another, for a player that the level moves by
-/// `motion` (NAV-2).
-#[must_use]
-pub fn proposed(areas: &Areas, motion: &Motion) -> Vec<Move> {
-    let mut found = Proposed::default();
-    let landings = Landings::of(areas);
-    for (id, floor) in areas.named_floors() {
-        for edge in edges(floor) {
-            step_out(areas, id, &edge, &mut found);
-            landings.leaps(areas, id, &edge, motion, &mut found);
+impl Floor {
+    /// The points of its edges.
+    fn edges(&self) -> Vec<Edge> {
+        let middle = self.middle();
+        let mut edges = Vec::new();
+        for (&a, &b) in self.corners.iter().zip(self.corners.iter().cycle().skip(1)) {
+            let along = (b - a).with(Axis::Z, 0.0);
+            let (way, length) = along.normalize();
+            if length < SHORTEST {
+                continue;
+            }
+            let side = DVec3::new(way.y(), -way.x(), 0.0);
+            let out = if side.dot(middle - a) > 0.0 {
+                -side
+            } else {
+                side
+            };
+            let points = points_of(length);
+            for n in 0..points {
+                let share = (f64::from(n) + HALF) / f64::from(points);
+                edges.push(Edge {
+                    at: a + (b - a) * share,
+                    out,
+                });
+            }
+        }
+        edges
+    }
+
+    /// The mean of its corners.
+    fn middle(&self) -> DVec3 {
+        let mut sum = DVec3::splat(0.0);
+        let mut count = 0.0;
+        for &corner in &self.corners {
+            sum += corner;
+            count += 1.0;
+        }
+        if count > 0.0 {
+            sum * (1.0 / count)
+        } else {
+            sum
         }
     }
-    found.0.into_values().collect()
 }
 
-/// Where a player on `floor` stands, `back` from the point of its edge (NAV-2.2).
-fn stands_by(areas: &Areas, floor: FloorId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
-    let point = (edge.at - way * back).to_f32();
-    let over = point.with_z(point.z() + STEP_HEIGHT / 2.0);
-    let height = areas.floor_under(over, BY_EDGE)? + OVER;
-    let start = over.with_z(height);
-    (areas.stands_on(start) == Some(floor)).then_some(start)
-}
+impl Areas {
+    /// The moves that may lead from each floor to another, for a player that the level moves by
+    /// `motion` (NAV-2).
+    #[must_use]
+    pub fn moves(&self, motion: &Motion) -> Vec<Move> {
+        let mut found = Proposed::default();
+        let landings = Landings::of(self);
+        for (id, floor) in self.named_floors() {
+            for edge in floor.edges() {
+                self.step_out(id, &edge, &mut found);
+                landings.leaps(self, id, &edge, motion, &mut found);
+            }
+        }
+        found.0.into_values().collect()
+    }
 
-/// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
-fn step_out(areas: &Areas, floor: FloorId, edge: &Edge, found: &mut Proposed) {
-    let Some(start) = BACK
-        .iter()
-        .find_map(|&back| stands_by(areas, floor, edge, back, edge.out))
-    else {
-        return;
-    };
-    for out in OUT {
-        let point = (edge.at + edge.out * out).to_f32();
-        // As high as it stands, up a step or up a jump: the lowest at which the player fits.
-        let Some(over) = [1.0, STEP_HEIGHT, JUMP_RISE]
-            .map(|up| point.with_z(point.z() + up))
-            .into_iter()
-            .find(|&over| areas.at(over).is_some())
+    /// Where a player on `floor` stands, `back` from the point of its edge (NAV-2.2).
+    fn stands_by(&self, floor: FloorId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
+        let point = (edge.at - way * back).to_f32();
+        let over = point.with_z(point.z() + STEP_HEIGHT / 2.0);
+        let height = self.floor_under(over, BY_EDGE)? + OVER;
+        let start = over.with_z(height);
+        (self.stands_on(start) == Some(floor)).then_some(start)
+    }
+
+    /// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
+    fn step_out(&self, floor: FloorId, edge: &Edge, found: &mut Proposed) {
+        let Some(start) = BACK
+            .iter()
+            .find_map(|&back| self.stands_by(floor, edge, back, edge.out))
         else {
-            continue;
+            return;
         };
-        let Some(height) = areas.floor_under(over, FALL) else {
-            continue;
-        };
-        let end = over.with_z(height + OVER);
-        let rise = end.z() - start.z();
-        let Some(to) = areas.stands_on(end).filter(|&to| to != floor) else {
-            continue;
-        };
-        let travel = if rise > JUMP_RISE {
-            continue;
-        } else if rise > STEP_HEIGHT {
-            Travel::Jump
-        } else if rise < -STEP_HEIGHT {
-            Travel::Fall
-        } else {
-            Travel::Walk
-        };
-        found.add(Move {
-            from: floor,
-            to,
-            travel,
-            start,
-            end,
-            edge: 0.0,
-        });
+        for out in OUT {
+            let point = (edge.at + edge.out * out).to_f32();
+            // As high as it stands, up a step or up a jump: the lowest at which the player fits.
+            let Some(over) = [1.0, STEP_HEIGHT, JUMP_RISE]
+                .map(|up| point.with_z(point.z() + up))
+                .into_iter()
+                .find(|&over| self.at(over).is_some())
+            else {
+                continue;
+            };
+            let Some(height) = self.floor_under(over, FALL) else {
+                continue;
+            };
+            let end = over.with_z(height + OVER);
+            let rise = end.z() - start.z();
+            let Some(to) = self.stands_on(end).filter(|&to| to != floor) else {
+                continue;
+            };
+            let travel = if rise > JUMP_RISE {
+                continue;
+            } else if rise > STEP_HEIGHT {
+                Travel::Jump
+            } else if rise < -STEP_HEIGHT {
+                Travel::Fall
+            } else {
+                Travel::Walk
+            };
+            found.add(Move {
+                from: floor,
+                to,
+                travel,
+                start,
+                end,
+                edge: 0.0,
+            });
+        }
     }
 }
 
@@ -240,7 +245,7 @@ impl Landings {
     fn of(areas: &Areas) -> Self {
         let mut squares: HashMap<[i32; 2], Vec<(FloorId, DVec3)>> = HashMap::new();
         for (id, floor) in areas.named_floors() {
-            let middle = middle(floor);
+            let middle = floor.middle();
             let corners = floor
                 .corners
                 .iter()
@@ -298,7 +303,7 @@ impl Landings {
             let way = (flight.to - edge.at).with(Axis::Z, 0.0) * (1.0 / length);
             let run = RUN
                 .iter()
-                .find_map(|&run| Some((run, stands_by(areas, floor, edge, run, way)?)));
+                .find_map(|&run| Some((run, areas.stands_by(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
             found.add(Move {
                 from: floor,

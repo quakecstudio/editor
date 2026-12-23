@@ -16,12 +16,12 @@ use qs_units::Vec3;
 
 use super::{JUMP, Making, Mover};
 use crate::areas::tests::{areas, slab};
-use crate::moves::{Move, Travel, proposed};
+use crate::moves::{Move, Travel};
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
 fn east(travel: Travel, rise: f32) -> Move {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
-    let floors = proposed(&level, &Motion::DECLARED)[0];
+    let floors = level.moves(&Motion::DECLARED)[0];
     Move {
         travel,
         start: Vec3::ZERO,
@@ -95,7 +95,7 @@ fn a_player_lets_go_at_the_end() {
 #[test]
 fn there_is_one_move_of_each_way_between_two_floors() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(120.0, 256.0, 0.0)]);
-    let moves = proposed(&level, &Motion::DECLARED);
+    let moves = level.moves(&Motion::DECLARED);
     let kinds: BTreeSet<_> = moves
         .iter()
         .map(|made| (made.from, made.to, made.travel))

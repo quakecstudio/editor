@@ -15,7 +15,7 @@ use std::rc::Rc;
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
-use qs_nav::{Areas, Making, Move, Mover, Travel, Trial, proposed, tried};
+use qs_nav::{Areas, Making, Move, Mover, Travel, Trial};
 use qs_sim::{ClientId, LoadOptions, World};
 use qs_units::{DBounds, DVec3};
 
@@ -114,7 +114,7 @@ fn played(progs: &Progs<'_>, bsp: &[u8]) -> (World, Vec<Move>) {
         world.frame(progs, FRAME).unwrap();
         drop(world.take_messages(ClientId::FIRST));
     }
-    let moves = proposed(&Areas::of(&bsp).unwrap(), &world.motion());
+    let moves = Areas::of(&bsp).unwrap().moves(&world.motion());
     (world, moves)
 }
 
@@ -142,7 +142,7 @@ fn a_step_a_ledge_and_a_drop_are_each_got_over_in_their_way() {
         let found = over(&moves, travel);
         assert!(!found.is_empty(), "{top}: {moves:?}");
         for made in found {
-            let trial = tried(&world, &progs, ClientId::FIRST, &made);
+            let trial = made.tried(&world, &progs, ClientId::FIRST);
             assert!(
                 matches!(trial, Trial::Made(time) if time < 3.0),
                 "{top}: {trial:?} {made:?}"
@@ -167,7 +167,7 @@ fn a_pit_is_leapt_when_a_running_jump_clears_it() {
     let made = leaps
         .iter()
         .filter(|leap| leap.end.z() > 0.0)
-        .filter(|leap| matches!(tried(&world, &progs, ClientId::FIRST, leap), Trial::Made(_)));
+        .filter(|leap| matches!(leap.tried(&world, &progs, ClientId::FIRST), Trial::Made(_)));
     assert!(made.count() > 0, "{leaps:?}");
     let (_, moves) = played(&progs, &room(&[([300.0, 512.0], 0.0)]));
     let mut far = over(&moves, Travel::Leap);
@@ -189,7 +189,7 @@ fn a_trial_changes_nothing_and_says_where_the_player_ended() {
         travel: Travel::Walk,
         ..leap
     };
-    let trial = tried(&world, &progs, ClientId::FIRST, &walk);
+    let trial = walk.tried(&world, &progs, ClientId::FIRST);
     let Trial::Missed(ended) = trial else {
         panic!("{trial:?}");
     };
@@ -209,7 +209,7 @@ fn a_move_that_starts_in_solid_is_not_tried() {
         start: step.end.with_z(step.end.z() - 24.0),
         ..step
     };
-    let trial = tried(&world, &progs, ClientId::FIRST, &buried);
+    let trial = buried.tried(&world, &progs, ClientId::FIRST);
     assert_eq!(trial, Trial::Untried);
 }
 

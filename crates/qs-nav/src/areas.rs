@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_units::{Axis, DVec3, Vec3};
 
+use crate::moves::OVER;
+
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
 /// `CONTENTS_SOLID`.
@@ -211,7 +213,7 @@ impl Areas {
         let near = [
             point,
             point.with_z(height + 1.0),
-            point.with_z(height + 0.05),
+            point.with_z(height + OVER),
         ];
         let at = DVec3::from(point.with_z(height));
         near.into_iter()
