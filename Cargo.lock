@@ -4093,6 +4093,7 @@ dependencies = [
 name = "qs-nav"
 version = "2026.12.1"
 dependencies = [
+ "qc-progs",
  "qs-bsp",
  "qs-map",
  "qs-map-bsp",
@@ -4224,6 +4225,7 @@ dependencies = [
  "qs-map-light",
  "qs-map-vis",
  "qs-mdl",
+ "qs-nav",
  "qs-pak",
  "qs-paths",
  "qs-render",

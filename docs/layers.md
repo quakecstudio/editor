@@ -102,7 +102,7 @@ README says more.
 | L4 | `qs-map-gen` | The level maker: a random playable map from a seed, its rooms and passages taken out of solid blocks |
 | L4 | `qs-map-light` | The light compiler: each face's lightmaps from the map's lights, as id's light finds them in the id dialect and as ericw-tools' light does in the extended one |
 | L4 | `qs-map-vis` | The visibility compiler: each leaf's potentially visible set and ambient sound levels, as id's vis finds them |
-| L4 | `qs-nav` | How a player gets round a level: the areas it can be in, for bots, agents and the player alike |
+| L4 | `qs-nav` | How a player gets round a level: the floors it goes between and the moves that lead there, for bots, agents and the player alike |
 | L4 | `qs-sim` | The preview host's server simulation: a map's entities spawned through the progs, and the world they live in |
 | L4 | `qs-sound` | The preview host's sound engine: channels, spatialization, ambient and static sounds, and the mixer, as id's snd_dma.c and snd_mix.c play them |
 | L5 | `qs-commands` | The QuakeC Studio command engine: one registry of commands with stable ids, JSON Schema parameters, undo steps and a panic guard |

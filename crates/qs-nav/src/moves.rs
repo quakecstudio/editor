@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The moves that may lead from one floor to another (NAV-2), proposed out over the edges of each
+//! floor, as Quake III links its areas by the edges of their ground faces
+//! (`AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge`, `AAS_Reachability_Jump`). A move
+//! proposed is no more than a guess: the game says whether it can be made (NAV-3).
+//!
+//! Implements NAV-2.
+
+use std::collections::{BTreeMap, HashMap};
+
+use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
+use qs_units::{Axis, DVec3, Vec3};
+
+use crate::areas::{Areas, Floor, FloorId};
+
+/// How high a ledge a player jumps onto: what [`JUMP_SPEED`] under id's gravity rises, 45.6, less
+/// what the game's frames take off it.
+const JUMP_RISE: f32 = 45.0;
+/// How far apart the points of an edge that a move is proposed from are.
+const EDGE_STEP: f64 = 48.0;
+/// The most points of one edge.
+const EDGE_POINTS: u32 = 8;
+/// How far back from an edge a move starts, the farthest first that is over the same floor.
+const BACK: [f64; 3] = [12.0, 4.0, 1.0];
+/// How far out over an edge a move goes, in the order tried.
+const OUT: [f64; 4] = [2.0, 8.0, 16.0, 24.0];
+/// How far back from an edge a leap starts, to jump at the edge at a run.
+const RUN: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
+/// How far below the height it was sought at a floor is taken for the one by an edge.
+const BY_EDGE: f32 = 60.0;
+/// How far down a player may fall: the height of a map.
+const FALL: f32 = 8192.0;
+/// How far over a floor a point is, to be in the area over it.
+const OVER: f32 = 0.05;
+/// How wide a square of the index of the places a leap may land on is.
+const SQUARE: f64 = 128.0;
+/// How many squares off a leap may land.
+const SQUARES: i32 = 3;
+/// The shortest leap: a shorter one is a step or a fall.
+const LEAP_LEAST: f64 = 24.0;
+/// The most leaps proposed from one point of an edge, the shortest first.
+const LEAPS: usize = 14;
+/// How far to a side of straight out from an edge a leap may go: half its length.
+const LEAP_ASIDE: f64 = 0.5;
+/// The points of a leap's flight at which it is looked whether the player fits there.
+const FLIGHT_POINTS: u16 = 10;
+/// How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner.
+const DRAWN_IN: f64 = 0.3;
+
+/// How a player makes a move (NAV-2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Travel {
+    /// It runs there, up or down a step at most.
+    Walk,
+    /// It jumps onto a ledge.
+    Jump,
+    /// It runs off an edge.
+    Fall,
+    /// It jumps across a gap at a run.
+    Leap,
+}
+
+/// A move from one floor to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Move {
+    /// The floor it starts on.
+    pub from: FloorId,
+    /// The floor it goes to.
+    pub to: FloorId,
+    /// How it is made.
+    pub travel: Travel,
+    /// Where the player's origin is as it starts.
+    pub start: Vec3,
+    /// Where it is once the move is made.
+    pub end: Vec3,
+    /// How far along the way from the start a leap leaves the ground.
+    pub edge: f32,
+}
+
+impl Move {
+    /// How far it goes across.
+    #[must_use]
+    pub fn across(&self) -> f32 {
+        (self.end - self.start).with_z(0.0).length()
+    }
+}
+
+/// A point of a floor's edge, and the way straight out over it.
+struct Edge {
+    at: DVec3,
+    out: DVec3,
+}
+
+/// The points of `floor`'s edges.
+fn edges(floor: &Floor) -> Vec<Edge> {
+    let middle = middle(floor);
+    let mut edges = Vec::new();
+    for (&a, &b) in floor
+        .corners
+        .iter()
+        .zip(floor.corners.iter().cycle().skip(1))
+    {
+        let along = (b - a).with(Axis::Z, 0.0);
+        let (way, length) = along.normalize();
+        if length < 1.0 {
+            continue;
+        }
+        let side = DVec3::new(way.y(), -way.x(), 0.0);
+        let out = if side.dot(middle - a) > 0.0 {
+            -side
+        } else {
+            side
+        };
+        let points = points_of(length);
+        for n in 0..points {
+            let share = (f64::from(n) + 0.5) / f64::from(points);
+            edges.push(Edge {
+                at: a + (b - a) * share,
+                out,
+            });
+        }
+    }
+    edges
+}
+
+/// How many points of an edge `length` long moves are proposed from.
+fn points_of(length: f64) -> u32 {
+    (1..=EDGE_POINTS)
+        .rev()
+        .find(|&points| f64::from(points) * EDGE_STEP <= length)
+        .unwrap_or(1)
+}
+
+fn middle(floor: &Floor) -> DVec3 {
+    let mut sum = DVec3::splat(0.0);
+    let mut count = 0.0;
+    for &corner in &floor.corners {
+        sum += corner;
+        count += 1.0;
+    }
+    if count > 0.0 {
+        sum * (1.0 / count)
+    } else {
+        sum
+    }
+}
+
+/// The moves proposed so far, the shortest of each kind between two floors.
+#[derive(Default)]
+struct Proposed(BTreeMap<(FloorId, FloorId, Travel), Move>);
+
+impl Proposed {
+    fn add(&mut self, proposed: Move) {
+        let kind = (proposed.from, proposed.to, proposed.travel);
+        let kept = self.0.entry(kind).or_insert(proposed);
+        if proposed.across() < kept.across() {
+            *kept = proposed;
+        }
+    }
+}
+
+/// The moves that may lead from each floor of `areas` to another, for a player that the level moves by
+/// `motion` (NAV-2).
+#[must_use]
+pub fn proposed(areas: &Areas, motion: &Motion) -> Vec<Move> {
+    let mut found = Proposed::default();
+    let landings = Landings::of(areas);
+    for (id, floor) in areas.named_floors() {
+        for edge in edges(floor) {
+            step_out(areas, id, &edge, &mut found);
+            landings.leaps(areas, id, &edge, motion, &mut found);
+        }
+    }
+    found.0.into_values().collect()
+}
+
+/// Where a player on `floor` stands, `back` from the point of its edge (NAV-2.2).
+fn stands_by(areas: &Areas, floor: FloorId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
+    let point = (edge.at - way * back).to_f32();
+    let over = point.with_z(point.z() + STEP_HEIGHT / 2.0);
+    let height = areas.floor_under(over, BY_EDGE)? + OVER;
+    let start = over.with_z(height);
+    (areas.stands_on(start) == Some(floor)).then_some(start)
+}
+
+/// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
+fn step_out(areas: &Areas, floor: FloorId, edge: &Edge, found: &mut Proposed) {
+    let Some(start) = BACK
+        .iter()
+        .find_map(|&back| stands_by(areas, floor, edge, back, edge.out))
+    else {
+        return;
+    };
+    for out in OUT {
+        let point = (edge.at + edge.out * out).to_f32();
+        // As high as it stands, up a step or up a jump: the lowest at which the player fits.
+        let Some(over) = [1.0, STEP_HEIGHT, JUMP_RISE]
+            .map(|up| point.with_z(point.z() + up))
+            .into_iter()
+            .find(|&over| areas.at(over).is_some())
+        else {
+            continue;
+        };
+        let Some(height) = areas.floor_under(over, FALL) else {
+            continue;
+        };
+        let end = over.with_z(height + OVER);
+        let rise = end.z() - start.z();
+        let Some(to) = areas.stands_on(end).filter(|&to| to != floor) else {
+            continue;
+        };
+        let travel = if rise > JUMP_RISE {
+            continue;
+        } else if rise > STEP_HEIGHT {
+            Travel::Jump
+        } else if rise < -STEP_HEIGHT {
+            Travel::Fall
+        } else {
+            Travel::Walk
+        };
+        found.add(Move {
+            from: floor,
+            to,
+            travel,
+            start,
+            end,
+            edge: 0.0,
+        });
+    }
+}
+
+/// The places a leap may land on, by the square of the level they are in.
+struct Landings {
+    squares: HashMap<[i32; 2], Vec<(FloorId, DVec3)>>,
+}
+
+impl Landings {
+    /// The middle of each floor and a point by each of its corners.
+    fn of(areas: &Areas) -> Self {
+        let mut squares: HashMap<[i32; 2], Vec<(FloorId, DVec3)>> = HashMap::new();
+        for (id, floor) in areas.named_floors() {
+            let middle = middle(floor);
+            let corners = floor
+                .corners
+                .iter()
+                .map(|&corner| corner + (middle - corner) * DRAWN_IN);
+            for point in corners.chain([middle]) {
+                let square = squares.entry(square(point)).or_default();
+                square.push((id, point));
+            }
+        }
+        Self { squares }
+    }
+
+    /// Proposes the leaps from `edge`, when there is a drop past it (NAV-2.4).
+    fn leaps(
+        &self,
+        areas: &Areas,
+        floor: FloorId,
+        edge: &Edge,
+        motion: &Motion,
+        found: &mut Proposed,
+    ) {
+        let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
+        let over = past.with_z(past.z() + 1.0);
+        let drops =
+            areas.at(over).is_some() && areas.floor_under(over, STEP_HEIGHT + 1.0).is_none();
+        if !drops {
+            return;
+        }
+        let mut leaps: Vec<(f64, FloorId, Flight)> = Vec::new();
+        let [x, y] = square(edge.at);
+        for east in -SQUARES..=SQUARES {
+            for north in -SQUARES..=SQUARES {
+                let near = [x.saturating_add(east), y.saturating_add(north)];
+                for &(landing, point) in self.squares.get(&near).into_iter().flatten() {
+                    let way = (point - edge.at).with(Axis::Z, 0.0);
+                    let length = way.length();
+                    if landing == floor
+                        || length < LEAP_LEAST
+                        || way.dot(edge.out) < length * LEAP_ASIDE
+                    {
+                        continue;
+                    }
+                    if let Some(flight) = Flight::of(edge.at, point, motion) {
+                        leaps.push((length, landing, flight));
+                    }
+                }
+            }
+        }
+        leaps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        leaps.dedup_by_key(|leap| leap.1);
+        for (length, to, flight) in leaps.into_iter().take(LEAPS) {
+            if !flight.is_clear(areas) {
+                continue;
+            }
+            let way = (flight.to - edge.at).with(Axis::Z, 0.0) * (1.0 / length);
+            let run = RUN
+                .iter()
+                .find_map(|&run| Some((run, stands_by(areas, floor, edge, run, way)?)));
+            let Some((run, start)) = run else { continue };
+            found.add(Move {
+                from: floor,
+                to,
+                travel: Travel::Leap,
+                start,
+                end: flight.to.to_f32(),
+                edge: DVec3::splat(run).to_f32().x(),
+            });
+        }
+    }
+}
+
+fn square(point: DVec3) -> [i32; 2] {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a map's coordinates are far inside i32's range"
+    )]
+    let square = |part: f64| (part / SQUARE).floor() as i32;
+    [square(point.x()), square(point.y())]
+}
+
+/// The flight of a running jump from one point to another.
+struct Flight {
+    from: DVec3,
+    to: DVec3,
+    /// How long it is in the air, in seconds.
+    time: f64,
+    gravity: f64,
+}
+
+impl Flight {
+    /// The flight, `None` when a player at its top speed does not get there.
+    fn of(from: DVec3, to: DVec3, motion: &Motion) -> Option<Self> {
+        let gravity = f64::from(motion.gravity);
+        let up = f64::from(JUMP_SPEED);
+        let rise = to.z() - from.z();
+        let peak = up * up - 2.0 * gravity * rise;
+        if gravity <= 0.0 || peak < 0.0 {
+            return None;
+        }
+        let time = (up + peak.sqrt()) / gravity;
+        let across = (to - from).with(Axis::Z, 0.0).length();
+        (across <= f64::from(motion.max_speed) * time).then_some(Self {
+            from,
+            to,
+            time,
+            gravity,
+        })
+    }
+
+    /// Whether the player fits all the way along it.
+    fn is_clear(&self, areas: &Areas) -> bool {
+        (1..FLIGHT_POINTS).all(|n| {
+            let share = f64::from(n) / f64::from(FLIGHT_POINTS);
+            let time = self.time * share;
+            let up = f64::from(JUMP_SPEED) * time - self.gravity * time * time / 2.0;
+            let along = self.from + (self.to - self.from) * share;
+            let at = along.with(Axis::Z, self.from.z() + up + f64::from(OVER));
+            areas.at(at.to_f32()).is_some()
+        })
+    }
+}

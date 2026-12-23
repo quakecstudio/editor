@@ -68,12 +68,12 @@ fn room(floor: Vec<Brush>) -> Vec<u8> {
         .bsp
 }
 
-fn areas(floor: Vec<Brush>) -> Areas {
+pub(crate) fn areas(floor: Vec<Brush>) -> Areas {
     Areas::of(&Bsp::read(&room(floor), BspLoader::default()).unwrap()).unwrap()
 }
 
 /// A floor from `west` to `east` whose top is at `top`.
-fn slab(west: f64, east: f64, top: f64) -> Brush {
+pub(crate) fn slab(west: f64, east: f64, top: f64) -> Brush {
     cuboid([west, -LONG, -HIGH], [east, LONG, top])
 }
 
@@ -202,6 +202,28 @@ fn a_slope_too_steep_to_stand_on_is_no_floor() {
         });
         assert_eq!(sloped, stands, "{height} up in 128");
     }
+}
+
+// spec NAV-1.6, NAV-1.7: the floors on the two sides of a pit are two, though the air over both is one
+// area; a player stands on the one under it, and on none over the pit
+#[test]
+fn a_player_stands_on_the_floor_under_it() {
+    let areas = areas(vec![slab(-LONG, -40.0, 0.0), slab(60.0, LONG, 0.0)]);
+    let point = |x: f32| Vec3::new(x, 0.0, STANDS + 8.0);
+    assert_eq!(areas.at(point(-100.0)), areas.at(point(100.0)), "one area");
+    let (west, east) = (
+        areas.stands_on(point(-100.0)),
+        areas.stands_on(point(100.0)),
+    );
+    assert!(west.is_some() && east.is_some() && west != east);
+    assert_eq!(areas.stands_on(point(10.0)), None, "over the pit");
+    assert_eq!(areas.stands_on(point(-200.0)), west, "all along it");
+    let high = Vec3::new(-100.0, 0.0, STANDS + 30.0);
+    assert_eq!(areas.stands_on(high), None, "in the air");
+    let floor = areas.floor(west.unwrap()).unwrap();
+    assert!(floor.corners.iter().all(|corner| corner.x() < 0.0));
+    let named = areas.named_floors().find(|(id, _)| Some(*id) == west);
+    assert_eq!(named.map(|(_, named)| named), Some(floor));
 }
 
 // spec NAV-1.4: a player falls to the first solid under it, and nowhere from a point in solid or when

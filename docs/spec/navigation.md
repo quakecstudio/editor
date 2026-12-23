@@ -30,3 +30,64 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   origin in hull 1. In a point in solid it falls nowhere.
 - **NAV-1.5** A map with no hull 1, or whose clipnodes are no tree, has no areas. Neither has one
   whose floors come to more than 4,000,000 pieces.
+- **NAV-1.6** A player goes between floors, not areas. One area may be over two floors with a pit
+  between them, so a straight line in it is no way to walk. A floor is flat and has no gap, so a
+  player walks from any point of it to any other. Quake III cuts such an area in two instead
+  (`AAS_GravitationalSubdivision`).
+- **NAV-1.7** A player stands on the floor that is no more than 20 units below its origin's place on
+  it, in one of the areas over that place, and that the place is on or at most 1 unit outside. Of
+  several it is the one the place is farthest inside.
+
+## NAV-2 Moves proposed
+
+**Source:** this design, after `code/botlib/be_aas_reach.c`
+(`AAS_Reachability_Step_Barrier_WaterJump_WalkOffLedge`, `AAS_Reachability_Jump`).
+
+### Behaviour
+
+- **NAV-2.1** A move leads from a place on one floor to a place on another. It is made in one
+  of these ways:
+  - a walk, whose end is at most a step, 18, above or below its start;
+  - a jump, up more than a step and at most 45;
+  - a fall, down more than a step;
+  - a leap, a running jump over a drop.
+- **NAV-2.2** Moves are proposed from points along each edge of each floor, one for each 48 units of the
+  edge, and at least one and at most 8. A walk, a jump or a fall starts 12 units back from the point,
+  or 4 or 1 where the player does not stand on the same floor 12 back. A leap starts 40 units back
+  from it, or 24, 10 or 3, for the player to run at the edge.
+- **NAV-2.3** Out over each point of an edge, 2, 8, 16 and 24 units, the player is put at the lowest of
+  these heights over the edge at which it fits: 1, a step, a jump. The move goes to where it comes down
+  from there, when that is on another floor and no more than a jump up.
+- **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more than a step.
+  It goes to the middle of another floor, or to a point beside one of its corners, that is
+  no more than 60 degrees aside of straight out from the edge. A player at its top speed gets there
+  before it falls to that height, and fits along the way at each tenth of the flight. The 14 nearest
+  are proposed from each point.
+- **NAV-2.5** Of the moves of one way between the same two floors, the shortest is proposed.
+
+## NAV-3 Moves made
+
+**Source:** this design. Quake III tries a jump before it keeps it (`code/botlib/be_aas_move.c`,
+`AAS_PredictClientMovement`), with movement code of its own. Here the game itself makes the move.
+
+### Behaviour
+
+- **NAV-3.1** A move is made from how the player moves now: where it is, taken 24 above its feet
+  whatever its game, as a Quake player's origin is; how fast it moves; whether it stands on something;
+  and the numbers the level moves it by (BOT-4.16).
+- **NAV-3.2** Each frame the player faces the end of the move and runs, until it is within 3 units of the
+  end across and a step of its height.
+- **NAV-3.3** In the air, no more than a step below the end's height, it runs back when its speed
+  would carry it more than 8 units past the end by the time it falls to that height.
+- **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
+  pressed once, on the ground, when the player is as far along the move as the edge. Neither is
+  pressed in two frames in a row, as id's `PlayerJump` wants the button let go first.
+- **NAV-3.5** A move is made once the player stands within 12 units of its end across and in height, or
+  within 24 of a leap's.
+- **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
+  at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
+  or where it ended. It ends when the player was sent more than 60 units in a frame, when the level
+  ended, when the player stood still for more than 40 frames, or after 160 frames and as many as a
+  jump is in the air. The game it was copied from does not change. A player sent in the first frame was
+  put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was
+  not tried.

@@ -7,12 +7,12 @@
 //! Implements NAV-1.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashMap;
 
 use qs_bsp::{Bsp, ClipNode, Plane};
-use qs_units::{DVec3, Vec3};
+use qs_units::{Axis, DVec3, Vec3};
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
@@ -27,6 +27,10 @@ const FAR: f64 = 65_536.0;
 const ON_PLANE: f64 = 0.02;
 /// The corners of the least winding that has an area.
 const CORNERS: usize = 3;
+/// How far down a player that stands on a floor may be above it, as on a step's edge.
+const STANDS_OVER: f32 = 20.0;
+/// How far outside a floor's edge a point is still taken to be over it, in units.
+const EDGE: f64 = 1.0;
 /// The most pieces the floors are cut into before the map is refused.
 const MOST_PIECES: usize = 4_000_000;
 
@@ -42,6 +46,19 @@ impl AreaId {
     }
 }
 
+/// A floor of a level, by its place among [`Areas::floors`]: the place a player goes between, as it
+/// walks straight from any point of one to any other (NAV-1.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FloorId(u32);
+
+impl FloorId {
+    /// Its place among the level's floors, from 0.
+    #[must_use]
+    pub fn index(self) -> usize {
+        usize::try_from(self.0).unwrap_or(usize::MAX)
+    }
+}
+
 /// A floor of an area, where a player's origin is as it stands on it (NAV-1.3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Floor {
@@ -49,6 +66,41 @@ pub struct Floor {
     pub area: AreaId,
     /// Its corners, in order round it.
     pub corners: Vec<DVec3>,
+}
+
+impl Floor {
+    /// How far `at` is outside its edges, across, or how far off its plane when that is more; below 0
+    /// inside. A point far under or over it is far off.
+    fn off(&self, at: DVec3) -> f64 {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            self.corners.first(),
+            self.corners.get(1),
+            self.corners.get(2),
+        ) else {
+            return f64::INFINITY;
+        };
+        let (normal, _) = (b - a).cross(c - a).normalize();
+        let turn = if normal.z() < 0.0 { -1.0 } else { 1.0 };
+        let next = self.corners.iter().cycle().skip(1);
+        let outside = self
+            .corners
+            .iter()
+            .zip(next)
+            .filter_map(|(&from, &to)| {
+                let way = (to - from).with(Axis::Z, 0.0);
+                let length = way.length();
+                let past = at - from;
+                (length > ON_PLANE)
+                    .then(|| turn * (way.y() * past.x() - way.x() * past.y()) / length)
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        let height = normal.dot(at - a).abs();
+        if height > EDGE {
+            outside.max(height)
+        } else {
+            outside
+        }
+    }
 }
 
 /// Why a level has no areas.
@@ -93,6 +145,8 @@ pub struct Areas {
     head: i32,
     areas: HashMap<Leaf, AreaId>,
     floors: Vec<Floor>,
+    /// The floors of each area.
+    floors_of: HashMap<AreaId, Vec<FloorId>>,
 }
 
 impl Areas {
@@ -113,6 +167,7 @@ impl Areas {
             head,
             areas: HashMap::new(),
             floors: Vec::new(),
+            floors_of: HashMap::new(),
         };
         areas.cut()?;
         Ok(areas)
@@ -134,6 +189,38 @@ impl Areas {
     #[must_use]
     pub fn floors(&self) -> &[Floor] {
         &self.floors
+    }
+
+    /// The floors with the name of each.
+    pub fn named_floors(&self) -> impl Iterator<Item = (FloorId, &Floor)> {
+        (0..).map(FloorId).zip(&self.floors)
+    }
+
+    /// The floor `id`.
+    #[must_use]
+    pub fn floor(&self, id: FloorId) -> Option<&Floor> {
+        self.floors.get(id.index())
+    }
+
+    /// The floor that a player whose origin is at `point` stands on, or is at most a step over;
+    /// `None` in the air and in solid (NAV-1.7).
+    #[must_use]
+    pub fn stands_on(&self, point: Vec3) -> Option<FloorId> {
+        let height = self.floor_under(point, STANDS_OVER)?;
+        // Just over the floor, as a sloped one may have another area over it than `point`'s.
+        let near = [
+            point,
+            point.with_z(height + 1.0),
+            point.with_z(height + 0.05),
+        ];
+        let at = DVec3::from(point.with_z(height));
+        near.into_iter()
+            .filter_map(|over| self.floors_of.get(&self.at(over)?))
+            .flatten()
+            .filter_map(|&id| Some((self.floor(id)?.off(at), id)))
+            .filter(|&(off, _)| off <= EDGE)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
     }
 
     /// The area that a player whose origin is at `point` is in, `None` in solid (NAV-1.2).
@@ -261,6 +348,8 @@ impl Areas {
             };
             for (_, contents, corners) in self.leaves_on(below, node, piece, pieces)? {
                 if contents == CONTENTS_SOLID {
+                    let id = u32::try_from(self.floors.len()).map_err(|_| NavError::TooLarge)?;
+                    self.floors_of.entry(area).or_default().push(FloorId(id));
                     self.floors.push(Floor { area, corners });
                 }
             }

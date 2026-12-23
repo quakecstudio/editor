@@ -230,6 +230,7 @@ qs-commands = { path = "crates/qs-commands" }
 qs-mcp = { path = "crates/qs-mcp" }
 qs-acp = { path = "crates/qs-acp" }
 qs-models = { path = "crates/qs-models" }
+qs-nav = { path = "crates/qs-nav" }
 qs-diff = { path = "crates/qs-diff" }
 qs-editor-view = { path = "crates/qs-editor-view" }
 qs-engine = { path = "crates/qs-engine" }

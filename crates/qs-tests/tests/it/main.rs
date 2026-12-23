@@ -16,6 +16,7 @@ mod inventory;
 mod jump_ledge;
 mod map_entities;
 mod map_tools;
+mod navigation;
 mod no_trap;
 mod pak_written;
 mod paths;
