@@ -76,8 +76,17 @@ const TAKEN_WITHIN: f64 = 96.0;
 const CHECKPOINT_EVERY: u32 = 6;
 /// The health the player keeps a checkpoint at, or more.
 const CHECKPOINT_HEALTH: f64 = 60.0;
-/// Deaths a run takes before it stops.
+/// Deaths the reported run takes before it stops, and the falls into lava or slime that count as
+/// deaths of the gating run, whose frames are its limit: Chthon knocks the player in time and again.
 const MAX_DEATHS: u32 = 10;
+const MAX_FALLS: u32 = 60;
+/// Walks in a row that find no route from slime or lava before the player goes back: the nearest it
+/// may climb out to come first.
+const TRAPPED_AFTER: u32 = 4;
+/// Walks in a row that run and leave the player within [`STILL`] units of where it stood before it
+/// goes back: one that `god` keeps alive in a crusher holds it where it is, as in e2m2.
+const WEDGED_AFTER: u32 = 6;
+const STILL: f64 = 8.0;
 /// The frames of one wait for a player in the air to land: a quarter of a second.
 const LANDING_FRAMES: u64 = 18;
 /// Waits for a player in the air to land before it plays on: five seconds, a fall of over 4,096
@@ -222,6 +231,14 @@ impl Mode {
             Self::Reported => "stop",
         }
     }
+
+    /// The deaths its run takes before it stops.
+    const fn deaths(self) -> u32 {
+        match self {
+            Self::Gating => MAX_FALLS,
+            Self::Reported => MAX_DEATHS,
+        }
+    }
 }
 
 /// How a level's play ended.
@@ -349,6 +366,16 @@ enum DoorsAgain {
     Tried,
 }
 
+/// Whether the player goes to the doors after each button it presses, or presses every button in a
+/// row first. A door that a button opens may shut again in seconds. Machinery may want two buttons
+/// pressed within seconds of each other, as e1m7's electrodes, which stay up for 20.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pressing {
+    #[default]
+    DoorsAfterEach,
+    InARow,
+}
+
 /// How the player looks again with nothing left to choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Looking {
@@ -454,6 +481,15 @@ pub(crate) struct Player<'s> {
     saved: Option<Memory>,
     /// What the player has walked to since the checkpoint kept.
     walked_to: BTreeSet<Target>,
+    /// What it walked to last, and the walks that ended in a death, which no checkpoint forgets.
+    last_walk: Option<Target>,
+    deadly: BTreeMap<Target, u32>,
+    /// The walks in a row that found no route, and those that ran and did not move it.
+    no_routes: u32,
+    still: u32,
+    /// How its last walk went.
+    walked: Walked,
+    pressing: Pressing,
     footing: Footing,
     /// The last digest.
     last: Value,
@@ -474,6 +510,12 @@ impl<'s> Player<'s> {
             memory: Memory::default(),
             saved: None,
             walked_to: BTreeSet::new(),
+            last_walk: None,
+            deadly: BTreeMap::new(),
+            no_routes: 0,
+            still: 0,
+            walked: Walked::On,
+            pressing: Pressing::DoorsAfterEach,
             footing: Footing::default(),
             last: Value::Null,
             pressed_again: 0,
@@ -518,6 +560,13 @@ impl<'s> Player<'s> {
                 }
                 continue;
             }
+            if self.is_trapped() {
+                if !self.go_back()? {
+                    return Ok(Outcome::Died);
+                }
+                continue;
+            }
+            self.end_the_row();
             let choice = match self.choose_after_looking()? {
                 Looked::Found(choice) => Some(choice),
                 Looked::LevelEnd => return Ok(Outcome::LevelEnd),
@@ -556,6 +605,7 @@ impl<'s> Player<'s> {
             };
             self.tally.steps = self.tally.steps.saturating_add(1);
             let (walked_to, before) = (choice.walk(), self.tally.frames);
+            let stood = Point::of(self.last.get("origin"));
             if self.step(choice)? || self.land()? {
                 return Ok(Outcome::LevelEnd);
             }
@@ -563,10 +613,40 @@ impl<'s> Player<'s> {
             if self.tally.frames > before {
                 self.walked_to.extend(walked_to);
             }
+            if let Some(target) = walked_to {
+                self.note_walk(target, stood, before);
+            }
             self.keep_checkpoint()?;
             self.look()?;
         }
         Ok(Outcome::Budget)
+    }
+
+    /// Whether the player is held where `god` alone keeps it alive, with a checkpoint to go back to:
+    /// at the bottom of slime or lava it cannot climb out of, or in a crusher.
+    const fn is_trapped(&self) -> bool {
+        let drowned = matches!(self.footing, Footing::Hurting) && self.no_routes >= TRAPPED_AFTER;
+        self.saved.is_some() && (drowned || self.still >= WEDGED_AFTER)
+    }
+
+    /// Counts a walk to `target` from `stood`, at frame `before`, among those that did not move the
+    /// player, or notes it as the last that did.
+    fn note_walk(&mut self, target: Target, stood: Option<Point>, before: u64) {
+        let moved = Point::of(self.last.get("origin"))
+            .zip(stood)
+            .is_none_or(|(now, stood)| now.distance(stood) > STILL);
+        if moved {
+            self.last_walk = Some(target);
+            self.no_routes = 0;
+            self.still = 0;
+        } else if self.tally.frames > before {
+            self.still = match self.walked {
+                Walked::Stuck => self.still.saturating_add(1),
+                Walked::On => 0,
+            };
+        } else {
+            self.no_routes = self.no_routes.saturating_add(1);
+        }
     }
 
     /// Waits for a player in the air to land, or to come into a liquid; true when the level ended.
@@ -592,15 +672,22 @@ impl<'s> Player<'s> {
     /// After a death, goes back to the checkpoint kept, with what the player knew then; false when
     /// none is kept, or the run has had its deaths. Each walk made since then counts as one that
     /// failed, so the player does not do the same each time: the one that led to its death may be
-    /// some before the last, as one down onto a shelf with lava all round.
+    /// some before the last, as one down onto a shelf with lava all round. The last walk counts as
+    /// deadly besides, which no button pressed since makes worth trying again.
     fn go_back(&mut self) -> Result<bool, CallError> {
         self.tally.deaths = self.tally.deaths.saturating_add(1);
         let Some(saved) = self.saved.clone() else {
             return Ok(false);
         };
-        if self.tally.deaths >= MAX_DEATHS {
+        if self.tally.deaths >= self.mode.deaths() {
             return Ok(false);
         }
+        if let Some(target) = self.last_walk.take() {
+            let deaths = self.deadly.entry(target).or_insert(0);
+            *deaths = deaths.saturating_add(1);
+        }
+        self.no_routes = 0;
+        self.still = 0;
         self.call("game.restore", json!({ "name": CHECKPOINT }))?;
         self.memory = saved;
         self.footing = Footing::Safe;
@@ -752,8 +839,35 @@ impl<'s> Player<'s> {
             .retain(|target, _| !matches!(target, Target::Edict(_)));
     }
 
-    /// Makes every button seen worth pressing again, and the doors worth trying again; false
-    /// when no button was pressed, so pressing again changes nothing.
+    /// The buttons seen and not pressed that are still worth a try.
+    fn unpressed(&self) -> bool {
+        self.memory.seen.iter().any(|(edict, entity)| {
+            classname(entity).is_some_and(|name| starts_any(name, &BUTTONS))
+                && !self.memory.reached.contains(edict)
+                && self.tries(Target::Edict(*edict))
+        })
+    }
+
+    /// Makes the doors worth trying again after a button, or with every button pressed in a row, once
+    /// none is left ([`Pressing`]).
+    fn pressed(&mut self) {
+        match self.pressing {
+            Pressing::DoorsAfterEach => self.retry_doors(),
+            Pressing::InARow => self.end_the_row(),
+        }
+    }
+
+    /// Goes back to the doors once every button of a row was pressed or given up.
+    fn end_the_row(&mut self) {
+        if self.pressing == Pressing::InARow && !self.unpressed() {
+            self.pressing = Pressing::DoorsAfterEach;
+            self.retry_doors();
+        }
+    }
+
+    /// Makes every button seen worth pressing again, though one led to a death, in a row the first
+    /// time and every other time after, and otherwise the doors worth trying again too; false when no
+    /// button was pressed, so pressing again changes nothing.
     fn press_again(&mut self) -> bool {
         self.pressed_again = self.pressed_again.saturating_add(1);
         let buttons: Vec<u64> = self
@@ -771,8 +885,15 @@ impl<'s> Player<'s> {
         }
         for button in &buttons {
             self.memory.reached.remove(button);
+            self.memory.failed.remove(&Target::Edict(*button));
+            self.deadly.remove(&Target::Edict(*button));
         }
-        self.retry_doors();
+        if self.pressed_again.checked_rem(2) == Some(1) {
+            self.pressing = Pressing::InARow;
+        } else {
+            self.pressing = Pressing::DoorsAfterEach;
+            self.retry_doors();
+        }
         true
     }
 
@@ -1048,10 +1169,9 @@ impl<'s> Player<'s> {
     }
 
     fn tries(&self, target: Target) -> bool {
-        self.memory
-            .failed
-            .get(&target)
-            .is_none_or(|failed| *failed < TRIES)
+        [&self.memory.failed, &self.deadly]
+            .iter()
+            .all(|ends| ends.get(&target).is_none_or(|ended| *ended < TRIES))
     }
 
     /// Each slipgate's middle: the teleport points within `GATE_SPAN` of one another,
@@ -1139,13 +1259,14 @@ impl<'s> Player<'s> {
             .and_then(classname)
             .is_some_and(|name| starts_any(name, &BUTTONS));
         if button {
-            self.retry_doors();
+            self.pressed();
         }
         Ok(ended(&answer) || ended(&released))
     }
 
     fn walk(&mut self, target: Target) -> Result<bool, CallError> {
         let from = self.last.get("origin").cloned().unwrap_or(Value::Null);
+        self.walked = Walked::On;
         let mut params = json!({
             "frames": WALK_FRAMES,
             "foes": self.mode.foes(),
@@ -1225,7 +1346,7 @@ impl<'s> Player<'s> {
                         .and_then(classname)
                         .is_some_and(|name| starts_any(name, &BUTTONS));
                     if button {
-                        self.retry_doors();
+                        self.pressed();
                     }
                     let plat = self.memory.seen.get(&edict).and_then(|entity| {
                         classname(entity)
@@ -1264,6 +1385,7 @@ impl<'s> Player<'s> {
         } else {
             self.fail(target);
             if end == "stuck" {
+                self.walked = Walked::Stuck;
                 return self.face_a_foe();
             }
         }
@@ -1317,6 +1439,7 @@ impl<'s> Player<'s> {
         let stands = self.last.get("on_ground").and_then(Value::as_bool) == Some(true);
         if healthy
             && stands
+            && self.walked == Walked::On
             && self.footing == Footing::Safe
             && self.tally.steps.checked_rem(CHECKPOINT_EVERY) == Some(0)
         {
@@ -2023,13 +2146,19 @@ mod tests {
             if command == "game.goto" {
                 self.x = 400.0;
             }
-            Ok(json!({
-                "end": if command == "game.goto" { "stuck" } else { "done" }, "frames": 1,
-                "state": {
-                    "player": "alive", "origin": [self.x, 0.0, 24.0], "liquid": null,
-                    "on_ground": true, "bar": { "health": 100.0 }, "view": {},
-                },
-            }))
+            let state = json!({
+                "player": "alive", "origin": [self.x, 0.0, 24.0], "liquid": null,
+                "on_ground": true, "bar": { "health": 100.0 }, "view": {},
+            });
+            if command == "game.state" {
+                return Ok(state);
+            }
+            let end = if command == "game.goto" {
+                "stuck"
+            } else {
+                "done"
+            };
+            Ok(json!({ "end": end, "frames": 1, "state": state }))
         }
     }
 
@@ -2044,6 +2173,31 @@ mod tests {
         assert!(!player.try_from_here());
         player.last = json!({ "origin": [0.0, 0.0, 24.0] });
         assert!(player.try_from_here());
+    }
+
+    // No spec statement: L-254, a player that walk after walk leaves where it is, as one `god` keeps
+    // alive in e2m2's crusher, goes back to its checkpoint, and keeps none while it is stuck
+    #[test]
+    fn a_player_wedged_where_it_is_goes_back() {
+        let mut surface = Snag { x: 400.0 };
+        let mut player = Player::new(&mut surface, Mode::Gating, 1_000_000);
+        player.saved = Some(Memory::default());
+        player.look().unwrap();
+        let stood = Point::of(player.last.get("origin"));
+        for walk in 0..WEDGED_AFTER {
+            assert!(!player.is_trapped(), "after {walk} walks");
+            let before = player.tally.frames;
+            player.walk(Target::Edict(7)).unwrap();
+            player.note_walk(Target::Edict(7), stood, before);
+            player.saved = None;
+            player.keep_checkpoint().unwrap();
+            assert!(player.saved.is_none(), "stuck, it keeps none");
+            player.saved = Some(Memory::default());
+        }
+        assert!(player.is_trapped());
+        player.note_walk(Target::Edict(7), Some(Point([0.0; 3])), player.tally.frames);
+        assert!(!player.is_trapped(), "once a walk moves it");
+        assert_eq!(player.last_walk, Some(Target::Edict(7)));
     }
 
     // No spec statement: L-254, a walk with no dry route goes through slime or lava instead
@@ -2120,6 +2274,57 @@ mod tests {
         assert!(player.press_again());
         assert_eq!(player.memory.reached, BTreeSet::from([7]));
         assert_eq!(player.pressed_again, 2);
+    }
+
+    // No spec statement: L-254, pressing every button again, the player presses them in a row before
+    // it goes back to a door, as two that raise e1m7's electrodes have to be pressed within 20
+    // seconds, and the next time goes to the door after each, as one a button opens may shut soon
+    #[test]
+    fn buttons_are_pressed_in_a_row_every_other_time() {
+        for (round, in_a_row) in [(1, true), (2, false), (3, true)] {
+            let mut surface = Arrives;
+            let mut player = Player::new(&mut surface, Mode::Gating, 1);
+            player.memory.doors.insert(5, Point([0.0; 3]));
+            for edict in [5, 6, 7] {
+                let classname = if edict == 5 {
+                    "func_door"
+                } else {
+                    "func_button"
+                };
+                let entity = json!({ "edict": edict, "classname": classname });
+                player.memory.seen.insert(edict, entity);
+                player.memory.reached.insert(edict);
+            }
+            player.pressed_again = round - 1;
+            assert!(player.press_again());
+            let door = |player: &Player<'_>| player.memory.reached.contains(&5);
+            player.walk(Target::Edict(6)).unwrap();
+            assert_eq!(door(&player), in_a_row, "round {round}");
+            player.walk(Target::Edict(7)).unwrap();
+            assert!(!door(&player), "round {round}, every button pressed");
+        }
+    }
+
+    // No spec statement: L-254, a walk that ended in a death twice stays given up though a button is
+    // pressed, as to e1m7's floor beside the lava, and a button is pressed again all the same
+    #[test]
+    fn a_deadly_walk_stays_given_up_when_a_button_is_pressed() {
+        let mut surface = TwoRooms { x: 0.0 };
+        let mut player = Player::new(&mut surface, Mode::Gating, 1);
+        player.saved = Some(Memory::default());
+        let (door, button) = (Target::Edict(5), Target::Edict(6));
+        for target in [door, button] {
+            for _ in 0..TRIES {
+                player.last_walk = Some(target);
+                assert!(player.go_back().unwrap());
+            }
+            assert!(!player.tries(target));
+        }
+        let entity = json!({ "edict": 6, "classname": "func_button" });
+        player.memory.seen.insert(6, entity);
+        player.memory.reached.insert(6);
+        assert!(player.press_again());
+        assert!(player.tries(button) && !player.tries(door));
     }
 
     // No spec statement: L-254, a level ends at its intermission, or where a level is loaded
