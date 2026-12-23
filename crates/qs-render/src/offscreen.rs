@@ -47,8 +47,10 @@ pub struct Pixels {
 /// How many GPU resources of each kind that a frame is drawn with are held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuHeld {
-    /// The textures.
-    pub textures: isize,
+    /// The views of textures, each of which holds its texture. wgpu-hal 30.0.2 counts no texture that
+    /// its Vulkan backend makes, and yet takes one off when it frees it (`create_texture` and
+    /// `destroy_texture` in vulkan/device.rs), so the textures themselves are no count.
+    pub texture_views: isize,
     /// The buffers.
     pub buffers: isize,
     /// The bind groups.
@@ -134,7 +136,7 @@ impl Offscreen {
     pub fn held(&self) -> GpuHeld {
         let counters = self.state.device.get_internal_counters().hal;
         GpuHeld {
-            textures: counters.textures.read(),
+            texture_views: counters.texture_views.read(),
             buffers: counters.buffers.read(),
             bind_groups: counters.bind_groups.read(),
         }

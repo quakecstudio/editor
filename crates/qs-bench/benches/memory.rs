@@ -169,7 +169,7 @@ fn librequake(line: &[&str]) -> BenchGame {
     BenchGame::load(&args, Drawn::Offscreen).expect("the level loads and is drawn offscreen")
 }
 
-/// Holds the renderer to the textures, buffers and bind groups it held on the same map in the
+/// Holds the renderer to the texture views, buffers and bind groups it held on the same map in the
 /// rounds up to [`heap::WARM`]: the GPU's memory is not in the heap.
 struct GpuSteady {
     round: u32,
@@ -189,7 +189,7 @@ impl GpuSteady {
     fn check(&mut self, game: &BenchGame) {
         self.round = self.round.saturating_add(1);
         let held = game.gpu_held().expect("the device is not lost");
-        let counted = held.is_some_and(|held| held.textures > 0 && held.buffers > 0);
+        let counted = held.is_some_and(|held| held.texture_views > 0 && held.buffers > 0);
         assert!(counted, "wgpu counts nothing without its counters feature");
         let map = game.map();
         if self.round <= heap::WARM {

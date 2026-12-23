@@ -188,7 +188,7 @@ so no row finds a cache that another has filled.
 
 Two things are not in the count:
 
-- **The GPU's memory.** The two soaks that draw also hold the renderer to its count of textures,
+- **The GPU's memory.** The two soaks that draw also hold the renderer to its count of texture views,
   buffers and bind groups, those dropped and not yet freed included, as wgpu counts them. The count after each round must be the one the same
   map had in the first ten rounds.
 - **What a library takes from the system by itself**, such as a graphics driver.
