@@ -15,17 +15,18 @@ use qs_sim::{ClientId, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
-use crate::making::{Making, Mover, Trial};
+use crate::making::{Making, Mover, Trial, Trying};
 use crate::movers::{Rests, Scene};
-use crate::moves::{Move, Travel};
+use crate::moves::{Lands, Move, Travel};
 
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
 /// (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
 const KEPT_OUT: f64 = 6.0;
 /// The most times that is doubled.
 const DOUBLED: u32 = 5;
-/// The most moves tried in a frame: with none made of them, the player stands and tries more in the next.
-const TRIALS: u8 = 4;
+/// The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in
+/// its next (NAV-4.4).
+const FRAMES_TRIED: u8 = 24;
 /// How much longer than its trial a move may take before it has failed.
 const LONGER: f64 = 1.0;
 /// How near the place it goes to a player is there, across.
@@ -91,15 +92,48 @@ struct Under {
     until: f64,
 }
 
+/// The game that a player is in.
+#[derive(Clone, Copy)]
+pub(crate) struct Game<'a> {
+    pub(crate) areas: &'a Areas,
+    pub(crate) world: &'a World,
+    pub(crate) progs: &'a Progs<'a>,
+    pub(crate) id: ClientId,
+}
+
+impl<'a> Game<'a> {
+    /// The game with what a player knows of its things.
+    pub(crate) fn scene(self, rests: &'a Rests) -> Scene<'a> {
+        Scene {
+            areas: self.areas,
+            rests,
+            world: self.world,
+            progs: self.progs,
+        }
+    }
+}
+
+/// The start of a route: the first of its moves, by its place among those the player goes by.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Route {
+    first: usize,
+}
+
 /// One player's way round a level (NAV-4): the moves of the level, those that have failed the player
 /// lately, and the one it is making.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Journey {
     moves: Vec<Move>,
     /// The moves from each floor, by their places in `moves`.
     from: BTreeMap<PlaceId, Vec<usize>>,
     failed: Failures,
     under: Option<Under>,
+    /// The game as the trial of the move being made left it, from which the next is planned.
+    ahead: Option<Box<World>>,
+    /// The trial of the move that it makes next, by that move's place in `moves`.
+    trying: Option<(usize, Box<Trying>)>,
+    /// How many frames of trials it has left this frame.
+    left: u8,
     /// The things that move, as the player has seen them, and when it looks again.
     rests: Rests,
     looks: f64,
@@ -114,6 +148,9 @@ impl Journey {
             from: BTreeMap::new(),
             failed: Failures::default(),
             under: None,
+            ahead: None,
+            trying: None,
+            left: 0,
             rests: Rests::default(),
             looks: 0.0,
         };
@@ -140,69 +177,200 @@ impl Journey {
         id: ClientId,
         to: Vec3,
     ) -> Step {
+        let game = Game {
+            areas,
+            world,
+            progs,
+            id,
+        };
         let Some(me) = Mover::of(world, progs, id) else {
             return Step::NoWay;
         };
-        if world.time() >= self.looks {
-            self.looks = world.time() + LOOKS;
-            let seen = self.rests.look(areas, world, progs, &me.motion);
-            self.learn(seen);
-        }
-        let scene = Scene {
-            areas,
-            rests: &self.rests,
-            world,
-            progs,
-        };
-        if let Some(under) = &mut self.under {
-            if under.making.is_made(&scene, &me) {
-                self.failed.0.remove(&under.way);
-                self.under = None;
-            } else if world.time() > under.until {
-                let way = under.way;
-                self.under = None;
-                self.failed.add(way, world.time());
-            } else {
-                return Step::Go(under.making.command(&scene, &me));
-            }
-        }
-        // It plans from where it lands, or where it is taken.
-        if me.carried || (!me.on_ground && !me.swims) {
-            return Step::Go(UserCmd::default());
-        }
-        let (Some(here), Some(goal)) = (scene.place_at(me.at), scene.place_at(to)) else {
-            return Step::NoWay;
-        };
-        if here == goal {
+        self.look(&game, &me);
+        let scene = game.scene(&self.rests);
+        let goal = scene.place_at(to);
+        if self.under.is_none() && goal.is_some() && scene.place_at(me.at) == goal {
             return Self::over_floor(&me, to);
         }
-        for _ in 0..TRIALS {
-            let next = self.route(&scene, here, goal).first().copied();
-            let Some((way, &made)) = next.and_then(|way| Some((way, self.moves.get(way)?))) else {
-                return Step::NoWay;
-            };
-            let mut making = Making::from_floor(made);
-            match making.tried(&scene, id) {
-                Trial::Made(time) => {
-                    let command = making.command(&scene, &me);
-                    let until = world.time() + f64::from(time) + LONGER;
-                    self.under = Some(Under { way, making, until });
-                    return Step::Go(command);
-                }
-                Trial::LevelEnd | Trial::Sent(_) => {
-                    let command = making.command(&scene, &me);
-                    let until = world.time() + LONGER;
-                    self.under = Some(Under { way, making, until });
-                    return Step::Go(command);
-                }
-                Trial::Missed(_) | Trial::Untried => self.failed.add(way, world.time()),
+        let choose = |journey: &Self, scene: &Scene<'_>, here| {
+            journey.route(scene, here, |place| Some(place) == goal, |_| true)
+        };
+        self.advance(&game, &me, &choose)
+            .map_or(Step::NoWay, Step::Go)
+    }
+
+    /// Looks where the things of the level are, a few times a second (NAV-5.2), and has its frame's
+    /// share of trials again.
+    pub(crate) fn look(&mut self, game: &Game<'_>, me: &Mover) {
+        self.left = FRAMES_TRIED;
+        if game.world.time() >= self.looks {
+            // It looks again in the next frame while it finds something.
+            match self
+                .rests
+                .look(game.areas, game.world, game.progs, &me.motion)
+            {
+                Some(moves) => self.learn(moves),
+                None => self.looks = game.world.time() + LOOKS,
             }
         }
-        Step::Go(UserCmd::default())
+    }
+
+    /// The things that move, as the player has seen them.
+    pub(crate) const fn rests(&self) -> &Rests {
+        &self.rests
+    }
+
+    /// The command of a player that makes the moves that `choose` gives from each place it comes to, `None`
+    /// when that gives it none from where it is (NAV-4.1). While it makes one it tries the next, from
+    /// the game as the trial of the one left it (NAV-4.4).
+    pub(crate) fn advance(
+        &mut self,
+        game: &Game<'_>,
+        me: &Mover,
+        choose: &dyn Fn(&Self, &Scene<'_>, PlaceId) -> Option<Route>,
+    ) -> Option<UserCmd> {
+        if let Some(command) = self.makes_on(game, me) {
+            if let Some(ahead) = self.ahead.take() {
+                let from = Game {
+                    world: &ahead,
+                    ..*game
+                };
+                self.tries(&from, choose);
+                self.ahead = Some(ahead);
+            }
+            return Some(command);
+        }
+        // It plans from where it lands, or where it is taken.
+        if me.carried_by.is_some() || (!me.on_ground && !me.swims) {
+            self.trying = None;
+            return Some(me.holds_on());
+        }
+        if self
+            .trying
+            .as_ref()
+            .is_some_and(|(_, trying)| !trying.holds_for(me))
+        {
+            self.trying = None;
+        }
+        if !self.tries(game, choose) {
+            return None;
+        }
+        Some(self.sets_out(game, me).unwrap_or_default())
+    }
+
+    /// The command that goes on with the move being made, `None` when there is none, or it is made or has
+    /// failed.
+    fn makes_on(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
+        let now = game.world.time();
+        let under = self.under.as_mut()?;
+        let scene = game.scene(&self.rests);
+        if under.making.is_made(&scene, me) {
+            self.failed.0.remove(&under.way);
+        } else if now > under.until {
+            self.failed.add(under.way, now);
+        } else {
+            return Some(under.making.command(&scene, me));
+        }
+        self.under = None;
+        self.ahead = None;
+        None
+    }
+
+    /// Tries the moves that `choose` gives from the player's place in `game` until one can be made or
+    /// this frame's share is used up; false when `choose` gives none.
+    fn tries(
+        &mut self,
+        game: &Game<'_>,
+        choose: &dyn Fn(&Self, &Scene<'_>, PlaceId) -> Option<Route>,
+    ) -> bool {
+        loop {
+            if self.trying.is_none() {
+                let scene = game.scene(&self.rests);
+                let Some(me) = Mover::of(game.world, game.progs, game.id) else {
+                    return false;
+                };
+                let route = scene
+                    .place_at(me.at)
+                    .and_then(|here| choose(self, &scene, here));
+                let Some(way) = route.map(|route| route.first) else {
+                    return false;
+                };
+                let making = self.moves.get(way).copied().map(Making::from_floor);
+                self.trying = making
+                    .and_then(|making| Trying::new(making, &scene, game.world.clone(), game.id))
+                    .map(|trying| (way, Box::new(trying)));
+            }
+            let scene = game.scene(&self.rests);
+            let Some((way, trying)) = &mut self.trying else {
+                return false;
+            };
+            while trying.came_to.is_none() {
+                if self.left == 0 {
+                    return true;
+                }
+                self.left = self.left.saturating_sub(1);
+                trying.goes_on(&scene);
+            }
+            if !matches!(trying.came_to, Some(Trial::Missed(_) | Trial::Untried)) {
+                return true;
+            }
+            let way = *way;
+            self.failed.add(way, game.world.time());
+            if let Some((_, trying)) = self.trying.take() {
+                self.finds(game, way, &trying);
+            }
+        }
+    }
+
+    /// Learns where the move `way` leads when its trial ended in another place than it was to: up on a lift
+    /// that the player did not know, or past a teleporter (NAV-4.5).
+    fn finds(&mut self, game: &Game<'_>, way: usize, trying: &Trying) {
+        let Some((&made, ended)) = self.moves.get(way).zip(trying.ended()) else {
+            return;
+        };
+        let after = Game {
+            world: trying.world(),
+            ..*game
+        };
+        while let Some(moves) =
+            self.rests
+                .look(after.areas, after.world, after.progs, &ended.motion)
+        {
+            self.learn(moves);
+        }
+        let Some(to) = after.scene(&self.rests).place_at(ended.at) else {
+            return;
+        };
+        let ways = self.from.get(&made.from).into_iter().flatten();
+        let is_known = ways
+            .filter_map(|&way| self.moves.get(way))
+            .any(|known| known.to == to && known.lands == Lands::Elsewhere);
+        if to != made.from && !is_known {
+            self.learn(vec![Move {
+                to,
+                lands: Lands::Elsewhere,
+                ..made
+            }]);
+        }
+    }
+
+    /// Begins to make the move whose trial said that it can be made; `None` while that is not over.
+    fn sets_out(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
+        self.trying.as_ref()?.1.came_to?;
+        let (way, trying) = self.trying.take()?;
+        let mut making = Making::from_floor(*trying.making.made());
+        let command = making.command(&game.scene(&self.rests), me);
+        self.under = Some(Under {
+            way,
+            making,
+            until: game.world.time() + trying.time() + LONGER,
+        });
+        self.ahead = Some(Box::new(trying.into_world()));
+        Some(command)
     }
 
     /// Runs straight over the floor that the player and the place are both on.
-    fn over_floor(me: &Mover, to: Vec3) -> Step {
+    pub(crate) fn over_floor(me: &Mover, to: Vec3) -> Step {
         let way = (to - me.at).with_z(0.0);
         if way.length() < THERE {
             return Step::Arrived;
@@ -214,60 +382,48 @@ impl Journey {
         })
     }
 
-    /// The moves of the quickest route from `here` to `goal` as `scene` is, none when there is none
-    /// (NAV-4.2).
-    fn route(&self, scene: &Scene<'_>, here: PlaceId, goal: PlaceId) -> Vec<usize> {
+    /// The quickest route from `here` to a place that `is_goal`, `None` when there is none (NAV-4.2). It
+    /// goes only through places that the player `knows`.
+    pub(crate) fn route(
+        &self,
+        scene: &Scene<'_>,
+        here: PlaceId,
+        is_goal: impl Fn(PlaceId) -> bool,
+        knows: impl Fn(PlaceId) -> bool,
+    ) -> Option<Route> {
         let now = scene.world.time();
-        let mut came: BTreeMap<PlaceId, usize> = BTreeMap::new();
         let mut done = BTreeSet::new();
+        // Each place still to go on from, with the first move of the way there.
         let mut left = BinaryHeap::from([(Reverse(0_u32), here, None)]);
-        while let Some((Reverse(cost), floor, by)) = left.pop() {
-            if !done.insert(floor) {
+        while let Some((Reverse(cost), place, first)) = left.pop() {
+            if !done.insert(place) {
                 continue;
             }
-            if let Some(by) = by {
-                came.insert(floor, by);
+            if let Some(first) = first.filter(|_| is_goal(place)) {
+                return Some(Route { first });
             }
-            if floor == goal {
-                return self.back_from(goal, here, &came);
+            if !knows(place) && place != here {
+                continue;
             }
-            for &way in self.from.get(&floor).into_iter().flatten() {
-                let kept_out = self.failed.keep_out(way, now);
-                if let Some(made) = self.moves.get(way).filter(|_| !kept_out) {
-                    let is_there = made.travel == Travel::Ride || scene.is_there(made.to);
-                    if !is_there && !scene.may_come(made.to) {
-                        continue;
-                    }
-                    let waits = if is_there { 0 } else { RIDE_COST };
-                    let cost = cost.saturating_add(made.cost()).saturating_add(waits);
-                    left.push((Reverse(cost), made.to, Some(way)));
+            for &way in self.from.get(&place).into_iter().flatten() {
+                let Some(made) = self.moves.get(way) else {
+                    continue;
+                };
+                if done.contains(&made.to) || self.failed.keep_out(way, now) {
+                    continue;
                 }
+                let is_there = made.travel == Travel::Ride
+                    || made.lands == Lands::Elsewhere
+                    || scene.is_there(made.to);
+                if !is_there && !scene.may_come(made.to) {
+                    continue;
+                }
+                let waits = if is_there { 0 } else { RIDE_COST };
+                let cost = cost.saturating_add(made.cost()).saturating_add(waits);
+                left.push((Reverse(cost), made.to, first.or(Some(way))));
             }
         }
-        Vec::new()
-    }
-
-    /// The moves that came to `goal` from `here`, the first first.
-    fn back_from(
-        &self,
-        goal: PlaceId,
-        here: PlaceId,
-        came: &BTreeMap<PlaceId, usize>,
-    ) -> Vec<usize> {
-        let mut route = Vec::new();
-        let mut floor = goal;
-        while floor != here {
-            let Some((&way, made)) = came
-                .get(&floor)
-                .and_then(|way| Some((way, self.moves.get(*way)?)))
-            else {
-                return Vec::new();
-            };
-            route.push(way);
-            floor = made.from;
-        }
-        route.reverse();
-        route
+        None
     }
 }
 
@@ -280,11 +436,16 @@ impl Move {
             reason = "a length is not below 0, and a map's is far inside u32's range"
         )]
         let runs = (self.across() / RUNS * MILLIS) as u32;
-        runs.saturating_add(match self.travel {
-            Travel::Walk | Travel::Fall | Travel::Swim => STEP_COST,
-            Travel::Jump | Travel::ClimbOut => JUMP_COST,
-            Travel::Leap => LEAP_COST,
-            Travel::Ride => RIDE_COST,
-        })
+        let taken = match self.lands {
+            Lands::AtEnd => 0,
+            Lands::Elsewhere => RIDE_COST,
+        };
+        runs.saturating_add(taken)
+            .saturating_add(match self.travel {
+                Travel::Walk | Travel::Fall | Travel::Swim => STEP_COST,
+                Travel::Jump | Travel::ClimbOut => JUMP_COST,
+                Travel::Leap => LEAP_COST,
+                Travel::Ride => RIDE_COST,
+            })
     }
 }

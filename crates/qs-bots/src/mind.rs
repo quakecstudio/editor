@@ -7,6 +7,7 @@
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Touch, Wading};
+use qs_nav::{Areas, Explorer, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
@@ -14,15 +15,15 @@ use qs_sim::{
 };
 use qs_units::{Axis, Vec3};
 
-use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
+use crate::aim::{angle_between, angles_to};
+use crate::fight::Fight;
 use crate::goals::{choose, follow_need};
-use crate::menu;
 use crate::rng::BotRng;
 use crate::walk::{Leap, Progress, REACHED_ACROSS, REACHED_HEIGHT, Stride, Swim, Walk};
-use crate::weapons::{Reach, Weapons};
+use crate::weapons::Weapons;
 
 /// The buttons of a move (PHYS-9.6): attack, and jump.
-const ATTACK: u8 = 1;
+pub(crate) const ATTACK: u8 = 1;
 const JUMP: u8 = 2;
 /// How fast a bot asks to move (BOT-7.1), in units a second, and to swim up.
 pub(crate) const RUN: f32 = 400.0;
@@ -37,18 +38,11 @@ const VISITED: f64 = 10.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
-/// How long apart a bot draws a fresh aim error, and sends a weapon's impulse, in seconds
-/// (BOT-5.1, BOT-6.2).
-const ERROR_TIME: f64 = 0.5;
-const IMPULSE_TIME: f64 = 0.5;
 /// How far a route keeps the side of a walker's box from a thing that stands in its way (BOT-2.15): half a pace of the
 /// graph, as a walker passes near the places of its route and not through them.
 const THING_CLEAR: f32 = 8.0;
 /// How many places a bot with nothing to go to tries at random (BOT-4.1).
 const WANDER_TRIES: usize = 4;
-/// No aim error.
-const NO_ERROR: [f32; 2] = [0.0, 0.0];
-
 /// Which kind of game a bot plays, from the `deathmatch` and `teamplay` settings (BOT-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -230,7 +224,7 @@ fn is_under(body: &Body, at: Vec3) -> bool {
 
 impl<'a> View<'a> {
     /// The frame's length as an `f32`.
-    fn seconds(&self) -> f32 {
+    pub(crate) fn seconds(&self) -> f32 {
         double_to_float(self.frametime)
     }
 
@@ -262,21 +256,13 @@ enum Goal {
 pub struct Mind {
     id: ClientId,
     skill: BotSkill,
-    aim: Aim,
+    fight: Fight,
     rng: BotRng,
     /// The route it walks, and the place of it it goes to next (BOT-4.8).
     walk: Walk,
     goal: Option<Goal>,
     /// When it chose.
     chosen_at: f64,
-    /// The foe it fights, and since when it has seen it.
-    foe: Option<(usize, f64)>,
-    /// Its aim's error, and when it was drawn.
-    error: ([f32; 2], f64),
-    /// When it last sent a weapon's impulse.
-    impulse_at: f64,
-    /// The impulse of the menu's choice it took and has not yet sent (BOT-7.3).
-    choice: Option<u8>,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
     /// The items it reached, each with when (BOT-4.5).
@@ -325,15 +311,11 @@ impl Mind {
         Self {
             id,
             skill,
-            aim: Aim::of(skill),
+            fight: Fight::new(skill),
             rng: BotRng::new(seed, id),
             walk: Walk::default(),
             goal: None,
             chosen_at: f64::NEG_INFINITY,
-            foe: None,
-            error: (NO_ERROR, f64::NEG_INFINITY),
-            impulse_at: f64::NEG_INFINITY,
-            choice: None,
             pressed: false,
             visited: Vec::new(),
             stale: true,
@@ -356,10 +338,7 @@ impl Mind {
     /// Reads the `text` a `centerprint` shows it: of a menu it takes one choice at random, which
     /// its next move that may send an impulse sends (BOT-7.3).
     pub fn read(&mut self, text: &[u8]) {
-        let choices = menu::choices(text);
-        if !choices.is_empty() {
-            self.choice = choices.get(self.rng.below(choices.len())).copied();
-        }
+        self.fight.read(text, &mut self.rng);
     }
 
     /// The move it sends this frame (BOT-3 to BOT-7).
@@ -370,13 +349,12 @@ impl Mind {
         }
         self.pressed = false;
         let look = [me.v_angle[0], me.v_angle[1]];
-        let step = self.aim.turn * view.seconds();
         let mut cmd = UserCmd::default();
         // What to fight (BOT-3.2): the foe it fights while it still sees it, else the nearest.
-        self.foe = self.pick_foe(view);
-        let aim = self.aim_at(view);
+        self.fight.pick_foe(view);
+        let aim = self.fight.aim_at(view, &mut self.rng);
         // Where to go (BOT-4), after the foe it fights with a blade in hand (BOT-6.4).
-        let chase = self.chased(view, weapons);
+        let chase = self.fight.chased(view, weapons);
         if let Some(graph) = graph {
             self.walk(view, graph, weapons, chase, &mut cmd);
         }
@@ -388,7 +366,7 @@ impl Mind {
                 [0.0, yaw]
             })
         });
-        let [pitch, yaw] = turned(look, want, step);
+        let [pitch, yaw] = self.fight.turns(view, want);
         cmd.angles = [pitch, yaw, 0.0];
         // The move asked for is where it goes, from where it now looks (BOT-7.1): straight at
         // the foe it chases once it is close and level (BOT-6.4), else along its route.
@@ -399,46 +377,8 @@ impl Mind {
             }
             None => self.steer(me, yaw, &mut cmd),
         }
-        // Fire (BOT-5.3).
-        if let (Some(aim), Some((_, since))) = (aim, self.foe) {
-            let seen_long = view.time - since >= f64::from(self.aim.reaction);
-            let on_target = angle_between(yaw, aim[1]).abs() <= FIRE_CONE
-                && angle_between(pitch, aim[0]).abs() <= FIRE_CONE;
-            if seen_long && on_target {
-                cmd.buttons |= ATTACK;
-            }
-        }
-        // A menu's choice (BOT-7.3), else a flask (BOT-10.5), else the weapon (BOT-6.2).
-        if view.time - self.impulse_at >= IMPULSE_TIME {
-            let impulse = if let Some(choice) = self.choice.take() {
-                Some(choice)
-            } else if drinks(me) {
-                Some(IMPULSE_FLASK)
-            } else {
-                weapons
-                    .best(me)
-                    .filter(|best| !best.in_hand(me))
-                    .map(|best| best.impulse)
-            };
-            if let Some(impulse) = impulse {
-                cmd.impulse = impulse;
-                self.impulse_at = view.time;
-            }
-        }
+        self.fight.acts(view, weapons, aim, &mut cmd);
         cmd
-    }
-
-    /// Where it aims, pitch and yaw, at the foe it fights (BOT-5.1): the middle of the foe's box
-    /// from its eye, off by its error, drawn afresh every half second.
-    pub(crate) fn aim_at(&mut self, view: &View<'_>) -> Option<[f32; 2]> {
-        let (foe, _) = self.foe?;
-        let body = view.bodies.iter().find(|b| b.number == foe)?;
-        let [pitch, yaw] = angles_to(eye(view.me), middle(body));
-        if view.time - self.error.1 >= ERROR_TIME {
-            self.error = (self.aim.draw_error(&mut self.rng), view.time);
-        }
-        let [ep, ey] = self.error.0;
-        Some([pitch + ep, yaw + ey])
     }
 
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
@@ -446,29 +386,12 @@ impl Mind {
         self.pressed = !self.pressed;
         self.walk = Walk::default();
         self.stale = true;
-        self.foe = None;
+        self.fight.forget();
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
             ..UserCmd::default()
         }
-    }
-
-    /// The foe it fights (BOT-3.2): the one it fights when it still sees it, else the nearest
-    /// it sees, with since when it has seen it.
-    fn pick_foe(&self, view: &View<'_>) -> Option<(usize, f64)> {
-        if let Some((foe, since)) = self.foe
-            && view.seen.contains(&foe)
-        {
-            return Some((foe, since));
-        }
-        let me = view.me.origin;
-        view.seen
-            .iter()
-            .filter_map(|&n| view.bodies.iter().find(|b| b.number == n))
-            .map(|body| (body.number, distance(me, body.origin)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(n, _)| (n, view.time))
     }
 
     /// Walks its route, choosing a goal and a route to it when it needs one (BOT-4.1,
@@ -512,6 +435,38 @@ impl Mind {
             self.choose(view, graph, weapons, chase);
         }
         self.walk.watch_lifts(graph, view.bodies, me);
+    }
+
+    /// The move it sends this frame as it goes where `explorer` takes it through the level `areas` of
+    /// `world`, fighting the foes it sees on the way.
+    pub fn explore(
+        &mut self,
+        view: &View<'_>,
+        weapons: &Weapons,
+        explorer: &mut Explorer,
+        (areas, world, progs): (&Areas, &World, &Progs<'_>),
+    ) -> UserCmd {
+        if view.me.deadflag != 0.0 {
+            return self.respawn(view.me);
+        }
+        self.pressed = false;
+        let going = match explorer.step(areas, world, progs, self.id) {
+            Step::Go(going) => going,
+            Step::Arrived | Step::NoWay => UserCmd {
+                angles: view.me.v_angle,
+                ..UserCmd::default()
+            },
+        };
+        let target = explorer.target();
+        let target = target.and_then(|n| view.bodies.iter().find(|body| body.number == n));
+        self.fight
+            .on_the_way(view, weapons, &mut self.rng, going, target)
+    }
+
+    /// Where it aims at the foe it fights.
+    #[cfg(test)]
+    pub(crate) fn aim_at(&mut self, view: &View<'_>) -> Option<[f32; 2]> {
+        self.fight.aim_at(view, &mut self.rng)
     }
 
     /// Walks `route` from its start, as though it had chosen it.
@@ -634,16 +589,6 @@ impl Mind {
         None
     }
 
-    /// The foe it fights, when its weapon in hand strikes only within reach, so it chases it
-    /// (BOT-6.4).
-    fn chased<'a>(&self, view: &View<'a>, weapons: &Weapons) -> Option<&'a Body> {
-        let (foe, _) = self.foe?;
-        weapons
-            .in_hand(view.me)
-            .filter(|weapon| weapon.reach == Reach::Melee)?;
-        view.bodies.iter().find(|body| body.number == foe)
-    }
-
     /// Looks for floor behind it as it goes back to run up to a gap (BOT-4.8).
     ///
     /// # Errors
@@ -721,17 +666,13 @@ pub(crate) fn alive(body: &Body) -> bool {
     body.deadflag == 0.0 && body.health > 0.0
 }
 
-/// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
-/// `INV_HP_BOOST` 2 (`impulse.hc`, BOT-10.5).
-const IMPULSE_FLASK: u8 = 101;
-
 /// `FL_CHAINED` of `flags2` (`constant.hc`), held by chains: `UseInventoryItem` refuses the
 /// flask then.
 const FL_CHAINED: u32 = 2048;
 
 /// Whether a Hexen II player `me` drinks a flask (BOT-10.5): it carries one, its health is
 /// below half its `max_health`, and it is not held by chains.
-fn drinks(me: &Body) -> bool {
+pub(crate) fn drinks(me: &Body) -> bool {
     match &me.game {
         GameBody::Hexen2(h2) => h2.as_ref(),
         GameBody::Quake | GameBody::QuakeWorld => None,

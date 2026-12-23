@@ -198,7 +198,7 @@ impl Areas {
         for (id, floor) in (0..).map(PlaceId).zip(&areas.floors) {
             areas.floors_of.entry(floor.area).or_default().push(id);
         }
-        areas.landings = Landings::of(areas.named_floors());
+        areas.landings = Landings::of(&areas, areas.named_floors());
         for model in bsp.models.iter().skip(1) {
             let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
             let floors = areas.cut(head)?;

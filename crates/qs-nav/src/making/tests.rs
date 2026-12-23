@@ -36,7 +36,8 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
         at: Vec3::from_array(at),
         velocity: Vec3::from_array(velocity),
         on_ground,
-        carried: false,
+        carried_by: None,
+        carried_at: None,
         swims: false,
         motion: Motion::DECLARED,
     }
@@ -50,7 +51,7 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
     // From 64 up it falls for 0.4 seconds.
     let mut runs = |speed: f32, height: f32| {
         let me = mover([0.0, 0.0, height], [speed, 0.0, 0.0], false);
-        making.steer(&me).forward
+        making.steer(&me, || None).forward
     };
     assert!(runs(200.0, 64.0) > 0.0, "80 along of 100");
     assert!(runs(260.0, 64.0) > 0.0, "104 along: no more than 8 past");
@@ -63,7 +64,10 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
 #[test]
 fn a_jump_is_let_go_before_it_is_pressed_again() {
     let pressed = |making: &mut Making, at: [f32; 3], on_ground: bool| {
-        making.steer(&mover(at, [0.0; 3], on_ground)).buttons == JUMP
+        making
+            .steer(&mover(at, [0.0; 3], on_ground), || None)
+            .buttons
+            == JUMP
     };
     let mut jump = Making::new(east(Travel::Jump, 40.0));
     let under = [90.0, 0.0, 0.0];
@@ -89,9 +93,9 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     let step = step.unwrap();
     let mut making = Making::from_floor(step);
     let [x, y, z] = step.start.get();
-    let command = making.steer(&mover([x, y - 50.0, z], [0.0; 3], true));
+    let command = making.steer(&mover([x, y - 50.0, z], [0.0; 3], true), || None);
     assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
-    let command = making.steer(&mover([x, y, z], [0.0; 3], true));
+    let command = making.steer(&mover([x, y, z], [0.0; 3], true), || None);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
     let on = |x: f32, z: f32| making.ends_at(level.place_at(Vec3::new(x, y, z)));

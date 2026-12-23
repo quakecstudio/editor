@@ -8,11 +8,11 @@
 //! Implements NAV-5.
 
 use qc_progs::Progs;
-use qs_sim::{Motion, QcValue, World};
+use qs_sim::{EdictNumber, Motion, QcValue, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, Floor, PlaceId, STANDS_OVER, Shape};
-use crate::moves::{Landings, Move, Proposed, Travel};
+use crate::moves::{Landings, Lands, Move, Proposed, Travel};
 
 /// `SOLID_BSP`.
 const SOLID_BSP: f32 = 4.0;
@@ -22,6 +22,8 @@ const AT_REST: f32 = 1.0;
 const MOST_RESTS: usize = 8;
 /// How far across from a thing the floors lie that moves lead on to it from: a running jump's length.
 const NEAR: f64 = 300.0;
+/// How far across from a thing a floor has a corner that may have an edge as near as that.
+const FAR: f64 = 1500.0;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
 
@@ -38,6 +40,12 @@ pub(crate) fn is_moving(world: &World, progs: &Progs<'_>, n: usize) -> bool {
     vector(world, progs, n, "velocity").is_some_and(|velocity| !velocity.is_zero())
 }
 
+/// The middle of edict `n`'s box.
+pub(crate) fn middle_of(world: &World, progs: &Progs<'_>, n: usize) -> Option<Vec3> {
+    let low = vector(world, progs, n, "absmin")?;
+    Some(low.midpoint(vector(world, progs, n, "absmax")?))
+}
+
 /// A thing that moves, at one of the places where it was seen at rest (NAV-5.2).
 #[derive(Clone, Debug)]
 pub(crate) struct Rest {
@@ -47,8 +55,10 @@ pub(crate) struct Rest {
     origin: Vec3,
     /// The number of the place that its first floor is.
     first: usize,
-    /// Its floors, where they are in the level.
+    /// Its floors that a player fits on at this rest, where they are in the level.
     floors: Vec<Floor>,
+    /// The number of each among all that its model has.
+    numbers: Vec<usize>,
     bounds: DBounds,
 }
 
@@ -88,6 +98,10 @@ pub struct Rests {
 impl Rests {
     /// The rest that has `place`, `None` for a place of the world.
     fn of(&self, place: PlaceId) -> Option<&Rest> {
+        // Most places are the world's, and they are numbered before any of these.
+        if self.all.first()?.first > place.index() {
+            return None;
+        }
         self.all.iter().find(|rest| {
             place
                 .index()
@@ -101,17 +115,48 @@ impl Rests {
         self.all.iter().filter(|rest| rest.edict == edict).count()
     }
 
+    /// The thing that `place` is on, by its edict; `None` for a place of the world.
+    pub(crate) fn thing(&self, place: PlaceId) -> Option<usize> {
+        self.of(place).map(|rest| rest.edict)
+    }
+
+    /// The level with each of the rests in it alone, `None` for those of `edict` itself.
+    pub(crate) fn grounds<'a>(
+        &'a self,
+        areas: &'a Areas,
+        edict: EdictNumber,
+    ) -> impl Iterator<Item = Option<Ground<'a>>> {
+        self.all
+            .iter()
+            .map(move |rest| (rest.edict != edict.index()).then(|| Ground::new(areas, vec![rest])))
+    }
+
+    /// The places on things, each with its floor.
+    pub(crate) fn places(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
+        self.all.iter().flat_map(Rest::places)
+    }
+
+    /// The number after the last place's.
+    pub(crate) fn end(&self, areas: &Areas) -> usize {
+        self.all.last().map_or_else(
+            || areas.floors().len().saturating_add(areas.waters().len()),
+            |last| last.first.saturating_add(last.floors.len()),
+        )
+    }
+
     /// Looks where the things of `world` are, and gives the moves that come of each that is at a rest
-    /// for the first time (NAV-5.2 to NAV-5.4).
+    /// for the first time (NAV-5.2 to NAV-5.4), `None` when there is none.
     pub(crate) fn look(
         &mut self,
         areas: &Areas,
         world: &World,
         progs: &Progs<'_>,
         motion: &Motion,
-    ) -> Vec<Move> {
+    ) -> Option<Vec<Move>> {
         let mut found = Proposed::default();
         self.things.clear();
+        // One new rest at a time, as finding the moves of each takes a while.
+        let mut is_new = true;
         for entity in world.entities() {
             let n = entity.number.index();
             let Some(model) = entity
@@ -130,34 +175,24 @@ impl Rests {
             };
             let is_known =
                 |rest: &Rest| rest.edict == n && (rest.origin - entity.origin).length() < AT_REST;
-            if self.all.iter().any(is_known)
+            if !is_new
+                || self.all.iter().any(is_known)
                 || self.known(n) >= MOST_RESTS
                 || is_moving(world, progs, n)
             {
                 continue;
             }
-            if let Some(rest) = self.seen(areas, shape, n, model, entity.origin) {
-                self.propose(areas, world, progs, motion, &rest, &mut found);
-                self.all.push(rest);
-            }
+            is_new = false;
+            let rest = self.seen(areas, shape, n, model, entity.origin);
+            self.propose(areas, world, progs, motion, &rest, &mut found);
+            self.all.push(rest);
         }
-        found.into_moves()
+        (!is_new).then(|| found.into_moves())
     }
 
     /// The thing `edict` at a rest of its own, whose floors are the next places.
-    fn seen(
-        &self,
-        areas: &Areas,
-        shape: &Shape,
-        edict: usize,
-        model: usize,
-        origin: Vec3,
-    ) -> Option<Rest> {
-        let first = self.all.last().map_or_else(
-            || areas.floors().len().checked_add(areas.waters().len()),
-            |last| last.first.checked_add(last.floors.len()),
-        )?;
-        let floors: Vec<Floor> = shape
+    fn seen(&self, areas: &Areas, shape: &Shape, edict: usize, model: usize, origin: Vec3) -> Rest {
+        let (numbers, floors): (Vec<usize>, Vec<Floor>) = shape
             .floors
             .iter()
             .map(|floor| Floor {
@@ -168,19 +203,29 @@ impl Rests {
                     .map(|&corner| corner + DVec3::from(origin))
                     .collect(),
             })
-            .collect();
+            .enumerate()
+            // The top of a shut door is mostly in the wall over it.
+            .filter(|(_, floor)| {
+                floor.landings().iter().any(|point| {
+                    areas
+                        .at((*point + DVec3::new(0.0, 0.0, EDGE)).to_f32())
+                        .is_some()
+                })
+            })
+            .unzip();
         let corners: Vec<DVec3> = floors
             .iter()
             .flat_map(|floor| floor.corners.iter().copied())
             .collect();
-        Some(Rest {
+        Rest {
             edict,
             model,
             origin,
-            first,
-            bounds: DBounds::around(&corners)?,
+            first: self.end(areas),
+            bounds: DBounds::around(&corners).unwrap_or_else(|| DBounds::at(DVec3::from(origin))),
             floors,
-        })
+            numbers,
+        }
     }
 
     /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from it and
@@ -207,7 +252,11 @@ impl Rests {
             }
         }
         for other in self.all.iter().filter(|other| other.edict == rest.edict) {
-            for ((here, floor), (there, moved)) in rest.places().zip(other.places()) {
+            let pairs = rest.places().zip(&rest.numbers).filter_map(|(here, n)| {
+                let at = other.numbers.iter().position(|number| number == n)?;
+                Some((here, other.places().nth(at)?))
+            });
+            for ((here, floor), (there, moved)) in pairs {
                 let (one, two) = (floor.middle().to_f32(), moved.middle().to_f32());
                 for (from, to, start, end) in [(here, there, one, two), (there, here, two, one)] {
                     found.add(Move {
@@ -217,6 +266,7 @@ impl Rests {
                         start,
                         end,
                         edge: 0.0,
+                        lands: Lands::AtEnd,
                     });
                 }
             }
@@ -304,9 +354,12 @@ impl<'a> Ground<'a> {
                 self.areas.landings().leaps(self, id, &edge, motion, found);
             }
         }
-        let tops = Landings::of(rest.places());
+        let tops = Landings::of(self.areas, rest.places());
         let mut near = Proposed::default();
         for (id, floor) in self.areas.named_floors() {
+            if !floor.corners.iter().any(|&corner| rest.is_by(corner, FAR)) {
+                continue;
+            }
             for edge in floor.edges() {
                 if rest.is_by(edge.at, NEAR) {
                     self.step_out(id, &edge, &mut near);
@@ -327,7 +380,7 @@ impl<'a> Ground<'a> {
     fn moves_between(&self, one: &Rest, two: &Rest, motion: &Motion, found: &mut Proposed) {
         let mut near = Proposed::default();
         for (from, to) in [(one, two), (two, one)] {
-            let tops = Landings::of(to.places());
+            let tops = Landings::of(self.areas, to.places());
             for (id, floor) in from.places() {
                 for edge in floor.edges().iter().filter(|edge| to.is_by(edge.at, NEAR)) {
                     self.step_out(id, edge, &mut near);
@@ -373,6 +426,21 @@ impl Scene<'_> {
             .filter(|rest| rest.is_by(at, EDGE) && rest.is_there(self.world, self.progs))
             .collect();
         Ground::new(self.areas, near).place_at(point)
+    }
+
+    /// The middle of `place`, `None` when its thing is not there.
+    pub(crate) fn middle_of(&self, place: PlaceId) -> Option<Vec3> {
+        if let Some(floor) = self.areas.floor(place) {
+            return Some(floor.middle().to_f32());
+        }
+        let water = place.index().checked_sub(self.areas.floors().len())?;
+        if let Some(&point) = self.areas.waters().get(water) {
+            return Some(point);
+        }
+        let rest = self.rests.of(place)?;
+        let (_, floor) = rest.places().find(|(id, _)| *id == place)?;
+        rest.is_there(self.world, self.progs)
+            .then(|| floor.middle().to_f32())
     }
 
     /// Whether `place` can be stood on now: it is the world's, or its thing is there.

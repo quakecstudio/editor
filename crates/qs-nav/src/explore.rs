@@ -1,0 +1,697 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a player knows of a level, and where it goes to find out more (NAV-6). It knows the places and the
+//! things that it has had in sight. It goes to the nearest place that it has not seen, or thing that it
+//! has not tried, until it sees a way out of the level, and then it goes there.
+//!
+//! Implements NAV-6.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use qc_progs::Progs;
+use qs_sim::{Body, ClientId, EdictNumber, QcValue, UserCmd, World};
+use qs_units::{Bounds, Vec3};
+
+use crate::areas::{Areas, PlaceId};
+use crate::journey::{Game, Journey, Route, Step};
+use crate::making::Mover;
+use crate::movers::{Ground, Rests, is_moving};
+
+/// How often, in seconds, a player looks about.
+const LOOKS: f64 = 0.1;
+/// The most places a look is cast at.
+const CASTS: usize = 256;
+/// How far a player sees a place, in units.
+const SIGHT: f32 = 2048.0;
+/// `SOLID_TRIGGER` and `SOLID_BSP`.
+const SOLID_TRIGGER: f32 = 1.0;
+const SOLID_BSP: f32 = 4.0;
+/// The class of what ends a level, in each of the games.
+const EXIT: &[u8] = b"trigger_changelevel";
+/// How far to the side of a thing's box a player's origin is as it touches it, and a little more.
+const TOUCHES: f32 = 20.0;
+/// How far to the side of it a player's origin is with its box in it.
+const TOUCHED: f32 = 15.0;
+/// How far under and over a thing's box a player's origin is as it touches it.
+const UNDER: f32 = 32.0;
+const OVER: f32 = 24.0;
+/// How far apart the points round a thing that a player may touch it from are.
+const APART: f32 = 12.0;
+/// The most of those points along one side.
+const POINTS: u16 = 24;
+/// The most squares along a floor.
+const SQUARES: u16 = 128;
+/// The side of the squares that a player goes over a level by.
+const SQUARE: f32 = 64.0;
+/// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
+const PRESSES: f64 = 1.5;
+const STANDS: f64 = 3.0;
+/// How long, in seconds, it shoots at a thing.
+const SHOOTS: f64 = 6.0;
+/// `FL_CLIENT` and `FL_MONSTER`.
+const FL_CLIENT: f32 = 8.0;
+const FL_MONSTER: f32 = 32.0;
+/// How near the point that it touches a thing from a player turns to the thing.
+const THERE: f32 = 6.0;
+/// The speed it runs at a thing by.
+const RUNS: f32 = 400.0;
+
+/// Something that a player goes to for what it does (NAV-6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// It leaves the level by it.
+    Exit,
+    /// It runs against it, as a button or a door.
+    Press,
+    /// It stands on it, as a lift.
+    Stand,
+    /// It runs over it to have it, as a key.
+    Take,
+    /// It shoots at it, as a button that no one reaches.
+    Shoot,
+    /// It walks over a part of a floor where it has not been.
+    Cover,
+}
+
+impl Use {
+    /// What a player uses `body` by, `None` when it is nothing to use (NAV-6.3).
+    fn of(body: &Body, scene: &crate::Scene<'_>) -> Option<Self> {
+        let has = |flag: f32| (body.flags / flag).rem_euclid(2.0) >= 1.0;
+        if has(FL_CLIENT) || has(FL_MONSTER) {
+            return None;
+        }
+        let is_model = body.modelindex > 1.0;
+        let is_brush = is_model && body.solid.total_cmp(&SOLID_BSP).is_eq();
+        if body.solid.total_cmp(&SOLID_TRIGGER).is_eq() {
+            return if body.classname == EXIT {
+                Some(Self::Exit)
+            } else {
+                is_model.then_some(Self::Take)
+            };
+        }
+        // A box that bursts is shot by no one who only looks for a way.
+        if body.takedamage > 0.0 && (is_brush || !is_model) {
+            return Some(Self::Shoot);
+        }
+        let is_touched = matches!(
+            scene.world.edict_field(scene.progs, body.number, "touch"),
+            Some(QcValue::Function(name)) if !name.is_empty()
+        );
+        (is_brush && is_touched).then_some(Self::Press)
+    }
+
+    /// Whether the thing `edict` has done what the player uses it for.
+    fn is_done(self, game: &Game<'_>, edict: usize) -> bool {
+        let is_zero = |name| {
+            matches!(
+                game.world.edict_field(game.progs, edict, name),
+                Some(QcValue::Float(value)) if value.abs() < 1.0
+            )
+        };
+        match self {
+            Self::Take => is_zero("solid"),
+            Self::Shoot => is_zero("takedamage"),
+            Self::Exit | Self::Press | Self::Stand | Self::Cover => false,
+        }
+    }
+}
+
+/// A thing that a player has seen.
+#[derive(Clone, Debug)]
+struct Thing {
+    what: Use,
+    bounds: Bounds,
+    /// Where the player goes to touch it, one point in each place that it is touched from.
+    from: BTreeMap<PlaceId, Vec3>,
+    /// How many of the rests of things that move have been looked at for such a point.
+    rests: usize,
+    is_tried: bool,
+    /// Whether it did something when it was tried.
+    has_worked: bool,
+}
+
+impl Thing {
+    /// Finds where it is touched from on the tops of the things that move, those of `rests` not looked at
+    /// yet; `edict` is its own.
+    fn touched_on(&mut self, areas: &Areas, rests: &Rests, edict: EdictNumber) {
+        for ground in rests.grounds(areas, edict).skip(self.rests) {
+            self.rests = self.rests.saturating_add(1);
+            for (place, at) in ground.into_iter().flat_map(|g| g.touched_from(self.bounds)) {
+                self.from.entry(place).or_insert(at);
+            }
+        }
+    }
+}
+
+/// A thing being used, and until when.
+#[derive(Clone, Copy, Debug)]
+struct Using {
+    /// The edict of the thing, `None` for a floor.
+    edict: Option<usize>,
+    what: Use,
+    at: Vec3,
+    until: f64,
+}
+
+/// What a player has seen of a level (NAV-6.1).
+#[derive(Clone, Debug, Default)]
+struct Known {
+    seen: BTreeSet<PlaceId>,
+    /// The squares of the level that it has been in.
+    been: BTreeSet<[i32; 3]>,
+    /// The points to go to on each place that it has seen to have been all over it, those left.
+    left: BTreeMap<PlaceId, Vec<Vec3>>,
+    things: BTreeMap<usize, Thing>,
+    /// The things that the player has stood on.
+    ridden: BTreeSet<usize>,
+    /// Whether something has worked since the player last went back to what did not.
+    has_changed: bool,
+    /// Where among the level's places the next look begins, and when that is.
+    next: usize,
+    looks: f64,
+}
+
+/// A player that finds its way through a level it has not seen (NAV-6).
+#[derive(Clone)]
+pub struct Explorer {
+    journey: Journey,
+    known: Known,
+    using: Option<Using>,
+}
+
+impl Explorer {
+    /// A player that has just come into the level `areas`, in a game that moves it as `me` has it.
+    #[must_use]
+    pub fn new(areas: &Areas, me: &Mover) -> Self {
+        Self {
+            journey: Journey::new(areas.moves(&me.motion)),
+            known: Known::default(),
+            using: None,
+        }
+    }
+
+    /// How many places the player has seen, and how many squares of the level it has been in.
+    #[must_use]
+    pub fn known(&self) -> (usize, usize) {
+        (self.known.seen.len(), self.known.been.len())
+    }
+
+    /// What client `id` of `world` does this frame to find its way out of the level `areas` (NAV-6.2).
+    /// It has no way when it has been everywhere that it can and tried all it has seen.
+    pub fn step(&mut self, areas: &Areas, world: &World, progs: &Progs<'_>, id: ClientId) -> Step {
+        let game = Game {
+            areas,
+            world,
+            progs,
+            id,
+        };
+        let Some(me) = Mover::of(world, progs, id) else {
+            return Step::NoWay;
+        };
+        self.journey.look(&game, &me);
+        self.known.look(&game, self.journey.rests(), &me);
+        if let Some(command) = self.uses(&game, &me) {
+            return Step::Go(command);
+        }
+        let known = &self.known;
+        let choose =
+            |journey: &Journey, scene: &crate::Scene<'_>, here| known.choose(journey, scene, here);
+        if let Some(command) = self.journey.advance(&game, &me, &choose) {
+            return Step::Go(command);
+        }
+        // Where it is may be where it wants to be.
+        let scene = game.scene(self.journey.rests());
+        let Some(here) = scene.place_at(me.at) else {
+            return Step::NoWay;
+        };
+        if let Some((&edict, thing)) = self.known.wanted_at(here) {
+            let lasts = match thing.what {
+                Use::Exit | Use::Press => PRESSES,
+                Use::Stand | Use::Cover | Use::Take => STANDS,
+                Use::Shoot => SHOOTS,
+            };
+            self.using = Some(Using {
+                edict: Some(edict),
+                what: thing.what,
+                at: thing.from.get(&here).copied().unwrap_or(me.at),
+                until: world.time() + lasts,
+            });
+            return Step::Go(UserCmd::default());
+        }
+        if self.known.goes_back() {
+            return Step::Go(UserCmd::default());
+        }
+        if let Some(at) = self.known.left_on(here, me.at) {
+            self.using = Some(Using {
+                edict: None,
+                what: Use::Cover,
+                at,
+                until: world.time() + STANDS,
+            });
+            return Step::Go(UserCmd::default());
+        }
+        if self.known.try_again() {
+            return Step::Go(UserCmd::default());
+        }
+        Step::NoWay
+    }
+
+    /// The edict of what the player shoots at now, if anything (NAV-6.4).
+    #[must_use]
+    pub fn target(&self) -> Option<usize> {
+        self.using
+            .filter(|using| using.what == Use::Shoot)
+            .and_then(|using| using.edict)
+    }
+
+    /// The command that goes on with using a thing, `None` when none is used or that is over
+    /// (NAV-6.4).
+    fn uses(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
+        let using = self.using?;
+        let is_done = using.edict.is_some_and(|n| using.what.is_done(game, n));
+        let is_over = is_done || game.world.time() > using.until;
+        let Some(edict) = using.edict else {
+            let Step::Go(command) = Journey::over_floor(me, using.at) else {
+                self.using = None;
+                self.known.covers(using.at);
+                return None;
+            };
+            if is_over || !me.on_ground {
+                self.using = None;
+                self.known.covers(using.at);
+                return None;
+            }
+            return Some(command);
+        };
+        let moves = is_moving(game.world, game.progs, edict);
+        let is_touched = using.what == Use::Take && self.known.is_touched(edict, me);
+        if is_over || is_touched || (moves && using.what != Use::Exit) {
+            if let Some(thing) = self.known.things.get_mut(&edict) {
+                thing.is_tried = true;
+                // A door that opens each time is news once.
+                let works = !thing.has_worked && (moves || is_done);
+                thing.has_worked |= works;
+                self.known.has_changed |= works;
+            }
+            self.using = None;
+            return None;
+        }
+        if using.what == Use::Stand {
+            return Some(me.holds_on());
+        }
+        // First to where it is touched from, then at it.
+        let thing = self.known.things.get(&edict)?;
+        if using.what == Use::Shoot {
+            let Step::Go(command) = Journey::over_floor(me, using.at) else {
+                return Some(UserCmd::default());
+            };
+            return Some(command);
+        }
+        let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
+        let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
+        let there = (using.at - me.at).with_z(0.0);
+        let beside = (nearest - me.at).with_z(0.0).length() <= TOUCHES + 1.0;
+        let way = if beside && there.length() < THERE {
+            (middle - me.at).with_z(0.0)
+        } else {
+            there
+        };
+        Some(UserCmd {
+            angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
+            forward: RUNS,
+            ..UserCmd::default()
+        })
+    }
+}
+
+impl Known {
+    /// The first move of the way to what the player wants most (NAV-6.2).
+    fn choose(&self, journey: &Journey, scene: &crate::Scene<'_>, here: PlaceId) -> Option<Route> {
+        let seen = |place| self.seen.contains(&place);
+        let used = |is_wanted: &dyn Fn(&Thing) -> bool| -> BTreeSet<PlaceId> {
+            let things = self.things.values().filter(|thing| is_wanted(thing));
+            things
+                .flat_map(|thing| thing.from.keys().copied())
+                .collect()
+        };
+        let exits = used(&|thing| thing.what == Use::Exit && !thing.is_tried);
+        if exits.contains(&here) {
+            return None;
+        }
+        if !exits.is_empty()
+            && let Some(route) = journey.route(scene, here, |place| exits.contains(&place), seen)
+        {
+            return Some(route);
+        }
+        let wanted = used(&|thing| !thing.is_tried);
+        if wanted.contains(&here) {
+            return None;
+        }
+        journey
+            .route(
+                scene,
+                here,
+                |place| !seen(place) || wanted.contains(&place),
+                seen,
+            )
+            .or_else(|| {
+                if self.has_changed {
+                    return None;
+                }
+                // What is left of the floor it is on comes before another's.
+                let is_left = |place| self.left.contains_key(&place);
+                (!is_left(here)).then(|| journey.route(scene, here, is_left, seen))?
+            })
+    }
+
+    /// What the player wants that it can use from `here`, an exit before anything else.
+    fn wanted_at(&self, here: PlaceId) -> Option<(&usize, &Thing)> {
+        self.things
+            .iter()
+            .filter(|(_, thing)| !thing.is_tried && thing.from.contains_key(&here))
+            .min_by_key(|(_, thing)| thing.what != Use::Exit)
+    }
+
+    /// The player has seen `place`.
+    fn sees(&mut self, scene: &crate::Scene<'_>, place: PlaceId) {
+        if self.seen.insert(place) {
+            let mut points = scene.points_over(place);
+            points.retain(|&point| !self.been.contains(&square(point)));
+            if !points.is_empty() {
+                self.left.insert(place, points);
+            }
+        }
+    }
+
+    /// The player has been at `at`, or has tried to come there.
+    fn covers(&mut self, at: Vec3) {
+        let here = square(at);
+        if self.been.insert(here) {
+            self.left.retain(|_, points| {
+                points.retain(|&point| square(point) != here);
+                !points.is_empty()
+            });
+        }
+    }
+
+    /// The nearest point of `here` to `at` in a square where the player has not been.
+    fn left_on(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
+        let far = |point: &Vec3| (*point - at).length();
+        let points = self.left.get(&here)?.iter().copied();
+        points.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Whether the player's box is in that of the thing `edict`.
+    fn is_touched(&self, edict: usize, me: &Mover) -> bool {
+        self.things.get(&edict).is_some_and(|thing| {
+            let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
+            let [x, y, z] = (nearest - me.at).get().map(f32::abs);
+            x < TOUCHED && y < TOUCHED && z < OVER
+        })
+    }
+
+    /// Has the player go back to what did nothing when it tried it, once something else has worked since:
+    /// a door may need the key that it has now (NAV-6.5). False when there is nothing.
+    fn goes_back(&mut self) -> bool {
+        if !std::mem::take(&mut self.has_changed) {
+            return false;
+        }
+        let mut any = false;
+        for thing in self.things.values_mut() {
+            if thing.is_tried && !thing.has_worked && thing.what != Use::Take {
+                thing.is_tried = false;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Has the player try once more what it has tried; false when there is nothing.
+    fn try_again(&mut self) -> bool {
+        let mut any = false;
+        let mut things = self.things.values_mut();
+        while let Some(thing) = things.find(|thing| thing.what != Use::Take) {
+            any |= thing.is_tried;
+            thing.is_tried = false;
+        }
+        any
+    }
+
+    /// Looks about from where the player is (NAV-6.1).
+    fn look(&mut self, game: &Game<'_>, rests: &Rests, me: &Mover) {
+        let scene = game.scene(rests);
+        self.ridden.extend(me.carried_by);
+        if let Some(here) = scene.place_at(me.at).filter(|_| me.on_ground || me.swims) {
+            self.sees(&scene, here);
+            self.covers(me.at);
+        }
+        if game.world.time() < self.looks {
+            return;
+        }
+        self.looks = game.world.time() + LOOKS;
+        let Some((eye, _)) = game.world.player_view(game.id) else {
+            return;
+        };
+        let mut looking = Looking {
+            // A line is cast through a game that may change, though this does not.
+            world: game.world.clone(),
+            progs: game.progs,
+            eye,
+        };
+        self.look_at_places(game, rests, &mut looking);
+        for body in game.world.bodies(game.progs) {
+            self.look_at(&body, &scene, me.at, &mut looking);
+        }
+        for (&edict, thing) in &mut self.things {
+            if matches!(thing.what, Use::Exit | Use::Press | Use::Take) {
+                thing.touched_on(game.areas, rests, EdictNumber::new(edict));
+            }
+        }
+        for (place, _) in rests.places() {
+            let Some(edict) = rests.thing(place).filter(|_| self.seen.contains(&place)) else {
+                continue;
+            };
+            let bounds = looking.bounds_of(edict);
+            let Some((bounds, middle)) = bounds.zip(scene.middle_of(place)) else {
+                continue;
+            };
+            let is_tried = self.ridden.contains(&edict);
+            // A lift's number is its button's too when it is both; standing on it is another use.
+            let thing = self.things.entry(edict).or_insert_with(|| Thing {
+                what: Use::Stand,
+                bounds,
+                from: BTreeMap::new(),
+                rests: 0,
+                is_tried,
+                has_worked: is_tried,
+            });
+            if thing.what == Use::Stand {
+                thing.from.insert(place, middle);
+            }
+        }
+    }
+
+    /// Looks at the next of the places that the player has not seen.
+    fn look_at_places(&mut self, game: &Game<'_>, rests: &Rests, looking: &mut Looking<'_>) {
+        let scene = game.scene(rests);
+        let count = rests.end(game.areas);
+        let mut casts = 0..CASTS;
+        for _ in 0..count {
+            let n = self.next;
+            self.next = n.saturating_add(1);
+            if self.next >= count {
+                self.next = 0;
+            }
+            let Some(place) = PlaceId::numbered(n).filter(|place| !self.seen.contains(place))
+            else {
+                continue;
+            };
+            let Some(at) = scene
+                .middle_of(place)
+                .filter(|&at| (at - looking.eye).length() < SIGHT)
+            else {
+                continue;
+            };
+            if looking.sees(at, None) {
+                self.sees(&scene, place);
+            }
+            if casts.next().is_none() {
+                break;
+            }
+        }
+    }
+
+    /// Whether the player knows the thing `edict` as one to use by `what`.
+    fn is(&self, edict: usize, what: Use) -> bool {
+        self.things
+            .get(&edict)
+            .is_some_and(|thing| thing.what == what)
+    }
+
+    /// Looks at `body`, which may be something to use (NAV-6.3).
+    fn look_at(
+        &mut self,
+        body: &Body,
+        scene: &crate::Scene<'_>,
+        me: Vec3,
+        looking: &mut Looking<'_>,
+    ) {
+        let Some(what) = Use::of(body, scene) else {
+            // What was taken is there no more, and its edict may be another thing's soon.
+            if self.is(body.number, Use::Take) {
+                self.things.remove(&body.number);
+            }
+            return;
+        };
+        // What is shot at is shot from where it was seen.
+        if what != Use::Shoot
+            && self
+                .things
+                .get(&body.number)
+                .is_some_and(|thing| thing.what == what)
+        {
+            return;
+        }
+        let middle = body.abs.mins().midpoint(body.abs.maxs());
+        if !looking.sees(middle, Some(body.number)) {
+            return;
+        }
+        if what == Use::Shoot {
+            let Some(here) = scene.place_at(me).filter(|_| {
+                self.things
+                    .get(&body.number)
+                    .is_none_or(|thing| thing.what != Use::Shoot || !thing.is_tried)
+            }) else {
+                return;
+            };
+            let thing = self.things.entry(body.number).or_insert_with(|| Thing {
+                what,
+                bounds: body.abs,
+                from: BTreeMap::new(),
+                rests: 0,
+                is_tried: false,
+                has_worked: false,
+            });
+            let far = |at: Vec3| (at - middle).length();
+            let best = thing.from.entry(here).or_insert(me);
+            if far(me) < far(*best) {
+                *best = me;
+            }
+            return;
+        }
+        let thing = Thing {
+            what,
+            bounds: body.abs,
+            from: Ground::new(scene.areas, Vec::new()).touched_from(body.abs),
+            rests: 0,
+            is_tried: false,
+            has_worked: false,
+        };
+        self.things.insert(body.number, thing);
+    }
+}
+
+/// The square of the level that `point` is in.
+fn square(point: Vec3) -> [i32; 3] {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a map's coordinates are far inside i32's range"
+    )]
+    point.get().map(|part| (part / SQUARE).floor() as i32)
+}
+
+/// A look about from a player's eye.
+struct Looking<'a> {
+    world: World,
+    progs: &'a Progs<'a>,
+    eye: Vec3,
+}
+
+impl Looking<'_> {
+    /// Whether nothing but `edict` is between the eye and `at`.
+    fn sees(&mut self, at: Vec3, edict: Option<usize>) -> bool {
+        self.world
+            .sight_line(self.progs, self.eye, at)
+            .is_ok_and(|hit| {
+                hit.point.is_none()
+                    || (edict.is_some() && hit.edict.map(EdictNumber::index) == edict)
+            })
+    }
+
+    fn bounds_of(&self, edict: usize) -> Option<Bounds> {
+        let vector = |name| match self.world.edict_field(self.progs, edict, name) {
+            Some(QcValue::Vector(value)) => Some(Vec3::from_array(value)),
+            Some(_) | None => None,
+        };
+        Some(Bounds::new(vector("absmin")?, vector("absmax")?))
+    }
+}
+
+impl crate::Scene<'_> {
+    /// Points of `place` in each of the squares that it lies in: its middle, and those of a grid that are
+    /// on it.
+    fn points_over(&self, place: PlaceId) -> Vec<Vec3> {
+        let mut points: Vec<Vec3> = self.middle_of(place).into_iter().collect();
+        let Some(floor) = self.areas.floor(place) else {
+            return points;
+        };
+        let corners: Vec<Vec3> = floor.corners.iter().map(|corner| corner.to_f32()).collect();
+        let Some(bounds) = Bounds::around(&corners) else {
+            return points;
+        };
+        let along = |low: f32, high: f32| {
+            (0..=SQUARES)
+                .map(move |n| ((low / SQUARE).floor() + f32::from(n)) * SQUARE + SQUARE / 2.0)
+                .skip_while(move |&at| at < low)
+                .take_while(move |&at| at < high)
+        };
+        let (low, high) = (bounds.mins(), bounds.maxs());
+        for x in along(low.x(), high.x()) {
+            for y in along(low.y(), high.y()) {
+                let over = Vec3::new(x, y, high.z() + 1.0);
+                let height = self.areas.floor_under(over, high.z() - low.z() + 2.0);
+                let at = height.map(|height| over.with_z(height));
+                points.extend(at.filter(|&at| self.areas.place_at(at) == Some(place)));
+            }
+        }
+        points
+    }
+}
+
+impl Ground<'_> {
+    /// The places from which a player touches a thing in `bounds`, with a point in each (NAV-6.3).
+    fn touched_from(&self, bounds: Bounds) -> BTreeMap<PlaceId, Vec3> {
+        let low = bounds.mins() - Vec3::new(TOUCHES, TOUCHES, UNDER);
+        let high = bounds.maxs() + Vec3::new(TOUCHES, TOUCHES, OVER);
+        let along = |low: f32, high: f32| {
+            (0..=POINTS)
+                .map(move |n| low + f32::from(n) * APART)
+                .take_while(move |&at| at < high)
+                .chain([high])
+        };
+        let middle = bounds.mins().midpoint(bounds.maxs());
+        // From straight before it, as by its corner a player may miss it.
+        let across = |at: Vec3| (at - middle).with_z(0.0).length();
+        let mut found = BTreeMap::new();
+        for x in along(low.x(), high.x()) {
+            for y in along(low.y(), high.y()) {
+                // The highest first, as a thing may have more than one floor beside it.
+                for z in [high.z(), low.z().midpoint(high.z())] {
+                    let over = Vec3::new(x, y, z);
+                    let Some(height) = self.floor_under(over, z - low.z()) else {
+                        continue;
+                    };
+                    let at = over.with_z(height);
+                    let Some(place) = self.place_at(at) else {
+                        continue;
+                    };
+                    let best = found.entry(place).or_insert(at);
+                    if across(at) < across(*best) {
+                        *best = at;
+                    }
+                }
+            }
+        }
+        found
+    }
+}

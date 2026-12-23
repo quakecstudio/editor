@@ -14,8 +14,8 @@ use qs_sim::{ClientId, Motion, PLAYER_FEET, QcValue, STEP_HEIGHT, UserCmd, World
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::movers::{Scene, is_moving};
-use crate::moves::{Move, Travel};
+use crate::movers::{Scene, is_moving, middle_of};
+use crate::moves::{Lands, Move, Travel};
 
 /// `FL_ONGROUND`.
 const FL_ONGROUND: f32 = 512.0;
@@ -33,6 +33,9 @@ const FRAMES: u16 = 160;
 const FIRST_FRAME: f32 = 1.5;
 /// How many frames in a row a player may stand still before the trial has failed.
 const STILL_FRAMES: u16 = 40;
+/// How near where a trial began, and how near its speed, a player is for the trial to hold for it.
+const SAME_PLACE: f32 = 24.0;
+const SAME_SPEED: f32 = 60.0;
 /// The most frames of a trial that the player waits in, for a thing to come, to take it along or to let
 /// it by: ten seconds.
 const WAITS: f32 = 720.0;
@@ -42,6 +45,10 @@ const STILL: f32 = 0.2;
 const SENT: f32 = 60.0;
 /// How near a move's start across a player is at it.
 const AT_START: f32 = 8.0;
+/// How near its end across a player on the ground stops.
+const AT_END: f32 = 6.0;
+/// How near the middle of what carries it a player stands.
+const NEAR_MIDDLE: f32 = 24.0;
 /// The slowest a player is taken to run, to time a move by.
 const SLOWEST: f32 = 100.0;
 /// How near its end's height a swimmer is at it.
@@ -58,8 +65,10 @@ pub struct Mover {
     pub velocity: Vec3,
     /// Whether it stands on something.
     pub on_ground: bool,
-    /// Whether what it stands on moves.
-    pub carried: bool,
+    /// The thing that it stands on and that moves, by its edict.
+    pub carried_by: Option<usize>,
+    /// The middle of that thing.
+    pub carried_at: Option<Vec3>,
     /// Whether it swims: waist deep in a liquid or deeper.
     pub swims: bool,
     /// The numbers the level moves it by.
@@ -87,16 +96,33 @@ impl Mover {
             Some(QcValue::Entity(under)) => under,
             Some(_) | None => 0,
         };
+        let carried_by = Some(stands_on)
+            .filter(|&under| on_ground && under > 0 && is_moving(world, progs, under));
         let raised = vector("mins")?.z() + PLAYER_FEET;
         let origin = vector("origin")?;
         Some(Self {
             at: origin.with_z(origin.z() + raised),
             velocity: vector("velocity")?,
             on_ground,
-            carried: on_ground && stands_on > 0 && is_moving(world, progs, stands_on),
+            carried_by,
+            carried_at: carried_by.and_then(|n| middle_of(world, progs, n)),
             swims: depth >= WAIST_DEEP,
             motion: world.motion(),
         })
+    }
+
+    /// The command of a player that waits. One that is carried goes to the middle of what carries it, as
+    /// over its edge it may catch on what the thing goes by, and turn it back (NAV-5.7).
+    pub(crate) fn holds_on(&self) -> UserCmd {
+        let way = self.carried_at.map(|middle| (middle - self.at).with_z(0.0));
+        let Some(way) = way.filter(|way| way.length() > NEAR_MIDDLE) else {
+            return UserCmd::default();
+        };
+        UserCmd {
+            angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
+            forward: RUN,
+            ..UserCmd::default()
+        }
     }
 
     /// How long it takes to fall from here to `height`, 0 when it is never there.
@@ -168,7 +194,8 @@ impl Making {
         match (self.stage, self.made.travel) {
             (_, Travel::Ride) => at_start || !scene.is_there(self.made.from),
             (Stage::ToStart, _) => {
-                !scene.is_there(self.made.from) || (at_start && !scene.is_there(self.made.to))
+                let comes = self.made.lands == Lands::AtEnd && !scene.is_there(self.made.to);
+                !scene.is_there(self.made.from) || (at_start && comes)
             }
             (Stage::Making, _) => false,
         }
@@ -178,13 +205,13 @@ impl Making {
     pub fn command(&mut self, scene: &Scene<'_>, me: &Mover) -> UserCmd {
         if self.waits(scene, me) {
             self.holds_jump = false;
-            return UserCmd::default();
+            return me.holds_on();
         }
-        self.steer(me)
+        self.steer(me, || scene.place_at(me.at))
     }
 
-    /// The command of a player that does not wait.
-    fn steer(&mut self, me: &Mover) -> UserCmd {
+    /// The command of a player that does not wait, `here` being the place that it is at.
+    fn steer(&mut self, me: &Mover, here: impl FnOnce() -> Option<PlaceId>) -> UserCmd {
         if self.stage == Stage::ToStart && !me.swims {
             let way = (self.made.start - me.at).with_z(0.0);
             if way.length() > AT_START {
@@ -218,6 +245,11 @@ impl Making {
                 Travel::Jump => !level,
                 Travel::Leap => !self.leapt && self.along(me.at) >= self.made.edge,
             };
+        // Near its end it may still be on the floor that it came from, when either is narrow.
+        let is_there = || here().is_none_or(|place| place == self.made.to);
+        if me.on_ground && !jumps && far < AT_END && is_there() {
+            forward = 0.0;
+        }
         self.leapt |= jumps;
         self.holds_jump = jumps;
         // In a liquid it swims up or down to its end's height, and out of it up over the rim.
@@ -249,7 +281,7 @@ impl Making {
     /// Whether the player has made the move: it stands on the floor that the move goes to (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Mover) -> bool {
-        (me.on_ground || me.swims) && !me.carried && self.ends_at(scene.place_at(me.at))
+        (me.on_ground || me.swims) && me.carried_by.is_none() && self.ends_at(scene.place_at(me.at))
     }
 
     /// Whether a player that has come to rest at `place` has made the move.
@@ -262,71 +294,158 @@ impl Making {
     /// player is and as it moves now, and leaves that game as it was (NAV-3.7).
     #[must_use]
     pub fn tried(self, scene: &Scene<'_>, id: ClientId) -> Trial {
-        self.run(scene, scene.world.clone(), id)
+        Trying::new(self, scene, scene.world.clone(), id)
+            .map_or(Trial::Untried, |trying| trying.whole(scene))
+    }
+}
+
+/// A trial under way (NAV-3.6), which may be left and gone on with (NAV-4.4).
+#[derive(Clone)]
+pub(crate) struct Trying {
+    pub(crate) making: Making,
+    copy: World,
+    id: ClientId,
+    /// The player as the trial began, and as it is now in the copy.
+    began: Mover,
+    me: Mover,
+    /// What the trial came to, once it is over.
+    pub(crate) came_to: Option<Trial>,
+    /// The frames made, and those of them that the player waited in.
+    frames: f32,
+    waited: f32,
+    /// The most frames besides those waited in.
+    most: f32,
+    /// How many frames in a row the player has stood still.
+    still: u16,
+    /// Whether something sent the player elsewhere, as a teleporter does.
+    is_sent: bool,
+}
+
+impl Trying {
+    /// The trial of `making` in `copy`, a copy of the game of `scene`, `None` without a player.
+    pub(crate) fn new(
+        making: Making,
+        scene: &Scene<'_>,
+        copy: World,
+        id: ClientId,
+    ) -> Option<Self> {
+        let me = Mover::of(&copy, scene.progs, id)?;
+        let way = (making.made.start - me.at).with_z(0.0).length() + making.made.across();
+        let running = way / me.motion.run_speed(RUN).max(SLOWEST);
+        Some(Self {
+            making,
+            copy,
+            id,
+            began: me,
+            me,
+            came_to: None,
+            frames: 0.0,
+            waited: 0.0,
+            most: f32::from(FRAMES) + (me.motion.jump_time() + running) * FRAMES_A_SECOND,
+            still: 0,
+            is_sent: false,
+        })
     }
 
-    /// Makes the move in `copy` to its end (NAV-3.6).
-    fn run(mut self, scene: &Scene<'_>, mut copy: World, id: ClientId) -> Trial {
-        let progs = scene.progs;
-        let Some(mut me) = Mover::of(&copy, progs, id) else {
-            return Trial::Untried;
-        };
-        let way = (self.made.start - me.at).with_z(0.0).length() + self.made.across();
-        let running = way / me.motion.run_speed(RUN).max(SLOWEST);
-        let most = f32::from(FRAMES) + (me.motion.jump_time() + running) * FRAMES_A_SECOND;
-        let frametime = f64::from(1.0 / FRAMES_A_SECOND);
-        let (mut frames, mut still, mut waited) = (0.0_f32, 0_u16, 0.0_f32);
-        while frames < most + waited {
-            let now = Scene {
-                world: &copy,
-                ..*scene
-            };
-            let waits =
-                waited < WAITS && (self.waits(&now, &me) || (still > 0 && now.moves_beside(me.at)));
-            let command = self.command(&now, &me);
-            copy.set_command(id, command);
-            if copy.frame(progs, frametime).is_err() {
-                return Trial::Untried;
-            }
-            frames += 1.0;
-            if waits {
-                waited += 1.0;
-            }
-            let Some(now) = Mover::of(&copy, progs, id) else {
-                return Trial::Untried;
-            };
-            let moved = now.at - me.at;
-            me = now;
-            if has_ended(&mut copy, progs, id) {
-                return Trial::LevelEnd;
-            }
-            if moved.with_z(0.0).length() > SENT {
-                // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
-                return if frames < FIRST_FRAME {
-                    Trial::Untried
-                } else {
-                    Trial::Sent(me.at)
-                };
-            }
-            let now = Scene {
-                world: &copy,
-                ..*scene
-            };
-            if self.is_made(&now, &me) {
-                return Trial::Made(frames / FRAMES_A_SECOND);
-            }
-            still = if waits {
-                still
-            } else if moved.length() < STILL {
-                still.saturating_add(1)
-            } else {
-                0
-            };
-            if still > STILL_FRAMES {
-                break;
+    /// How long the player has been at it, in seconds.
+    pub(crate) fn time(&self) -> f64 {
+        f64::from(self.frames / FRAMES_A_SECOND)
+    }
+
+    /// Whether what the trial says holds for the player as `me` has it: it began from about there and
+    /// moving about so (NAV-4.4).
+    pub(crate) fn holds_for(&self, me: &Mover) -> bool {
+        (me.at - self.began.at).length() < SAME_PLACE
+            && (me.velocity - self.began.velocity).length() < SAME_SPEED
+    }
+
+    /// How the player is as the trial left it, when it has come to rest or was sent there.
+    pub(crate) fn ended(&self) -> Option<&Mover> {
+        let is_there = (self.me.on_ground || self.me.swims) && self.me.carried_by.is_none();
+        (is_there && (self.still > STILL_FRAMES || self.is_sent)).then_some(&self.me)
+    }
+
+    /// The game as the trial has it.
+    pub(crate) const fn world(&self) -> &World {
+        &self.copy
+    }
+
+    /// The game as the trial left it.
+    pub(crate) fn into_world(self) -> World {
+        self.copy
+    }
+
+    /// The whole trial.
+    fn whole(mut self, scene: &Scene<'_>) -> Trial {
+        loop {
+            self.goes_on(scene);
+            if let Some(trial) = self.came_to {
+                return trial;
             }
         }
-        Trial::Missed(me.at)
+    }
+
+    /// Makes one frame more. `scene` is the player's own game, for what it knows.
+    pub(crate) fn goes_on(&mut self, scene: &Scene<'_>) {
+        self.came_to = self.frame(scene);
+    }
+
+    /// Makes one frame more, and says what the trial came to when that ended it.
+    fn frame(&mut self, scene: &Scene<'_>) -> Option<Trial> {
+        if self.frames >= self.most + self.waited {
+            return Some(Trial::Missed(self.me.at));
+        }
+        let progs = scene.progs;
+        let now = Scene {
+            world: &self.copy,
+            ..*scene
+        };
+        let waits = self.waited < WAITS
+            && (self.me.carried_by.is_some()
+                || self.making.waits(&now, &self.me)
+                || (self.still > 0 && now.moves_beside(self.me.at)));
+        let command = self.making.command(&now, &self.me);
+        self.copy.set_command(self.id, command);
+        let frametime = f64::from(1.0 / FRAMES_A_SECOND);
+        if self.copy.frame(progs, frametime).is_err() {
+            return Some(Trial::Untried);
+        }
+        drop(self.copy.take_messages(self.id));
+        self.frames += 1.0;
+        if waits {
+            self.waited += 1.0;
+        }
+        let Some(me) = Mover::of(&self.copy, progs, self.id) else {
+            return Some(Trial::Untried);
+        };
+        let moved = me.at - self.me.at;
+        self.me = me;
+        if has_ended(&mut self.copy, progs, self.id) {
+            return Some(Trial::LevelEnd);
+        }
+        if moved.with_z(0.0).length() > SENT {
+            // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
+            if self.frames < FIRST_FRAME {
+                return Some(Trial::Untried);
+            }
+            self.is_sent = true;
+        }
+        if self.is_sent && (me.on_ground || me.swims) {
+            return Some(Trial::Missed(me.at));
+        }
+        let now = Scene {
+            world: &self.copy,
+            ..*scene
+        };
+        if self.making.is_made(&now, &me) {
+            return Some(Trial::Made(self.frames / FRAMES_A_SECOND));
+        }
+        if moved.length() >= STILL {
+            self.still = 0;
+        } else if !waits {
+            self.still = self.still.saturating_add(1);
+        }
+        (self.still > STILL_FRAMES).then_some(Trial::Missed(me.at))
     }
 }
 
@@ -337,8 +456,6 @@ pub enum Trial {
     Made(f32),
     /// The player ended here instead.
     Missed(Vec3),
-    /// Something sent the player here, as a teleporter does.
-    Sent(Vec3),
     /// The level ended.
     LevelEnd,
     /// The game did not put the player at the start, or stopped.
@@ -357,7 +474,8 @@ impl Move {
         if !self.place(&mut copy, progs, id, &before) {
             return Trial::Untried;
         }
-        Making::new(*self).run(scene, copy, id)
+        Trying::new(Making::new(*self), scene, copy, id)
+            .map_or(Trial::Untried, |trying| trying.whole(scene))
     }
 
     /// Puts the player at its start, at rest or, for a leap, at the run it needs; false when the

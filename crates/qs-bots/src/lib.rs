@@ -12,6 +12,7 @@
 //! (BOT-3.3). Each bot draws its own random numbers (BOT-8).
 
 mod aim;
+mod fight;
 mod goals;
 mod menu;
 mod mind;

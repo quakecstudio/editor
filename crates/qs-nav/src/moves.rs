@@ -92,6 +92,15 @@ impl Travel {
     }
 }
 
+/// Where a player that makes a move comes to rest (NAV-4.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lands {
+    /// At the move's end.
+    AtEnd,
+    /// Where something took it that it met on the way, a lift or a teleporter.
+    Elsewhere,
+}
+
 /// A move from one floor to another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Move {
@@ -107,6 +116,8 @@ pub struct Move {
     pub end: Vec3,
     /// How far along the way from the start a leap leaves the ground.
     pub edge: f32,
+    /// Where the player comes to rest.
+    pub lands: Lands,
 }
 
 impl Move {
@@ -186,6 +197,16 @@ impl Floor {
             }
         }
         edges
+    }
+
+    /// The points of it that a leap may land on: one beside each corner and the middle.
+    pub(crate) fn landings(&self) -> Vec<DVec3> {
+        let middle = self.middle();
+        let corners = self.corners.iter();
+        corners
+            .map(|&corner| corner + (middle - corner) * DRAWN_IN)
+            .chain([middle])
+            .collect()
     }
 
     /// The mean of its corners.
@@ -283,6 +304,7 @@ impl Ground<'_> {
                         start,
                         end,
                         edge: 0.0,
+                        lands: Lands::AtEnd,
                     });
                 }
                 // Nobody steps back out of a liquid as onto a floor (NAV-2.6).
@@ -301,16 +323,18 @@ pub(crate) struct Landings {
 }
 
 impl Landings {
-    /// The middle of each floor and a point by each of its corners.
-    pub(crate) fn of<'f>(floors: impl Iterator<Item = (PlaceId, &'f Floor)>) -> Self {
+    /// The middle of each floor and a point by each of its corners, but those under water, where a
+    /// player swims and does not land.
+    pub(crate) fn of<'f>(
+        areas: &Areas,
+        floors: impl Iterator<Item = (PlaceId, &'f Floor)>,
+    ) -> Self {
         let mut squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>> = HashMap::new();
         for (id, floor) in floors {
-            let middle = floor.middle();
-            let corners = floor
-                .corners
-                .iter()
-                .map(|&corner| corner + (middle - corner) * DRAWN_IN);
-            for point in corners.chain([middle]) {
+            for point in floor.landings() {
+                if areas.swims(point.to_f32()) {
+                    continue;
+                }
                 let square = squares.entry(square(point)).or_default();
                 square.push((id, point));
             }
@@ -371,6 +395,7 @@ impl Landings {
                 start,
                 end: flight.to.to_f32(),
                 edge: DVec3::splat(run).to_f32().x(),
+                lands: Lands::AtEnd,
             });
         }
     }
