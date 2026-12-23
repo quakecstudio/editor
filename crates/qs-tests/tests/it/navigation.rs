@@ -138,6 +138,12 @@ void() shoots = {
         opens_door();
     }
 };
+void() misc_crate = {
+    self.solid = 2;
+    setmodel(self, \"progs/player.mdl\");
+    setsize(self, '-32 -32 0', '32 32 64');
+    setorigin(self, self.origin);
+};
 void() PutClientInServer = {
     local entity spot;
     spot = find(world, classname, \"info_player_start\");
@@ -779,4 +785,36 @@ fn a_player_thinks_ahead() {
     // It is 400 to the step at 320 a second: about 90 frames.
     assert!((3..=6).contains(&first), "{first}");
     assert!(!stood[first..].contains(&true));
+}
+
+// spec NAV-4.6: a player on top of a crate, which is no place, steps off it and goes on its way
+#[test]
+fn a_player_at_no_place_steps_off_to_one() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    let mut block = Entity::new();
+    block.set(b"classname", b"misc_crate").unwrap();
+    block.set(b"origin", b"-200 0 0").unwrap();
+    map.push_entity(block);
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let up = QcValue::Vector([-200.0, 0.0, 90.0]);
+    world
+        .set_field_value(&progs, id.edict(), "origin", &up)
+        .unwrap();
+    let mut journey = Journey::new(moves);
+    let to = Vec3::new(-400.0, 60.0, 24.0);
+    let mut end = None;
+    for _ in 0..1080 {
+        let step = journey.step(&areas, &world, &progs, id, to);
+        let Step::Go(command) = step else {
+            end = Some(step);
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    assert_eq!(end, Some(Step::Arrived));
 }

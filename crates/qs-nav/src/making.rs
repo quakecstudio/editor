@@ -47,6 +47,8 @@ const SENT: f32 = 60.0;
 const AT_START: f32 = 8.0;
 /// How near its end across a player on the ground stops.
 const AT_END: f32 = 6.0;
+/// Under this speed a player that is not on the ground stands on something all the same.
+const STILL_SPEED: f32 = 1.0;
 /// How near the middle of what carries it a player stands.
 const NEAR_MIDDLE: f32 = 24.0;
 /// The slowest a player is taken to run, to time a move by.
@@ -109,6 +111,12 @@ impl Mover {
             swims: depth >= WAIST_DEEP,
             motion: world.motion(),
         })
+    }
+
+    /// Whether it flies or falls. One that stands on what is no brush model, as a crate or a monster, is
+    /// not on the ground for the game, but does not move either.
+    pub(crate) fn is_in_the_air(&self) -> bool {
+        !self.on_ground && !self.swims && self.velocity.length() >= STILL_SPEED
     }
 
     /// The command of a player that waits. One that is carried goes to the middle of what carries it, as

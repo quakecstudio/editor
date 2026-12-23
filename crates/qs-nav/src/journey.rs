@@ -11,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use qc_progs::Progs;
-use qs_sim::{ClientId, UserCmd, World};
+use qs_sim::{ClientId, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
@@ -31,6 +31,9 @@ const FRAMES_TRIED: u8 = 24;
 const LONGER: f64 = 1.0;
 /// How near the place it goes to a player is there, across.
 const THERE: f32 = 24.0;
+/// How far a player at no place looks for one, and the most points that it tries in turn.
+const BACK: f32 = 256.0;
+const WAYS_BACK: usize = 64;
 /// The speed a move's length is turned into a time by.
 const RUNS: f32 = 320.0;
 /// What a move is taken to cost, in milliseconds besides its length, by how likely it is to fail.
@@ -87,7 +90,8 @@ impl Failures {
 /// A move being made, and when it has taken too long.
 #[derive(Clone, Copy, Debug)]
 struct Under {
-    way: usize,
+    /// The move's place among those the player goes by, `None` for one back to a place (NAV-4.6).
+    way: Option<usize>,
     making: Making,
     until: f64,
 }
@@ -130,8 +134,10 @@ pub struct Journey {
     under: Option<Under>,
     /// The game as the trial of the move being made left it, from which the next is planned.
     ahead: Option<Box<World>>,
-    /// The trial of the move that it makes next, by that move's place in `moves`.
-    trying: Option<(usize, Box<Trying>)>,
+    /// The trial of the move that it makes next, by that move's place in `moves` as [`Under`] has it.
+    trying: Option<(Option<usize>, Box<Trying>)>,
+    /// How many ways back to a place have failed since the player was last at one.
+    lost: usize,
     /// How many frames of trials it has left this frame.
     left: u8,
     /// The things that move, as the player has seen them, and when it looks again.
@@ -150,6 +156,7 @@ impl Journey {
             under: None,
             ahead: None,
             trying: None,
+            lost: 0,
             left: 0,
             rests: Rests::default(),
             looks: 0.0,
@@ -189,14 +196,19 @@ impl Journey {
         self.look(&game, &me);
         let scene = game.scene(&self.rests);
         let goal = scene.place_at(to);
-        if self.under.is_none() && goal.is_some() && scene.place_at(me.at) == goal {
+        let is_there = goal.is_some() && scene.place_at(me.at) == goal;
+        if self.under.is_none() && is_there {
             return Self::over_floor(&me, to);
         }
         let choose = |journey: &Self, scene: &Scene<'_>, here| {
             journey.route(scene, here, |place| Some(place) == goal, |_| true)
         };
-        self.advance(&game, &me, &choose)
-            .map_or(Step::NoWay, Step::Go)
+        match self.advance(&game, &me, &choose) {
+            Some(command) => Step::Go(command),
+            // The move that it was making has just brought it there.
+            None if is_there => Self::over_floor(&me, to),
+            None => Step::NoWay,
+        }
     }
 
     /// Looks where the things of the level are, a few times a second (NAV-5.2), and has its frame's
@@ -241,7 +253,7 @@ impl Journey {
             return Some(command);
         }
         // It plans from where it lands, or where it is taken.
-        if me.carried_by.is_some() || (!me.on_ground && !me.swims) {
+        if me.carried_by.is_some() || me.is_in_the_air() {
             self.trying = None;
             return Some(me.holds_on());
         }
@@ -265,9 +277,14 @@ impl Journey {
         let under = self.under.as_mut()?;
         let scene = game.scene(&self.rests);
         if under.making.is_made(&scene, me) {
-            self.failed.0.remove(&under.way);
+            if let Some(way) = under.way {
+                self.failed.0.remove(&way);
+            }
         } else if now > under.until {
-            self.failed.add(under.way, now);
+            match under.way {
+                Some(way) => self.failed.add(way, now),
+                None => self.lost = self.lost.saturating_add(1),
+            }
         } else {
             return Some(under.making.command(&scene, me));
         }
@@ -289,13 +306,16 @@ impl Journey {
                 let Some(me) = Mover::of(game.world, game.progs, game.id) else {
                     return false;
                 };
-                let route = scene
-                    .place_at(me.at)
-                    .and_then(|here| choose(self, &scene, here));
-                let Some(way) = route.map(|route| route.first) else {
-                    return false;
+                let (way, making) = if let Some(here) = scene.place_at(me.at) {
+                    self.lost = 0;
+                    let Some(way) = choose(self, &scene, here).map(|route| route.first) else {
+                        return false;
+                    };
+                    let made = self.moves.get(way).copied();
+                    (Some(way), made.map(Making::from_floor))
+                } else {
+                    (None, scene.way_back(me.at, self.lost).map(Making::new))
                 };
-                let making = self.moves.get(way).copied().map(Making::from_floor);
                 self.trying = making
                     .and_then(|making| Trying::new(making, &scene, game.world.clone(), game.id))
                     .map(|trying| (way, Box::new(trying)));
@@ -315,8 +335,13 @@ impl Journey {
                 return true;
             }
             let way = *way;
+            let trying = self.trying.take();
+            let Some(way) = way else {
+                self.lost = self.lost.saturating_add(1);
+                continue;
+            };
             self.failed.add(way, game.world.time());
-            if let Some((_, trying)) = self.trying.take() {
+            if let Some((_, trying)) = trying {
                 self.finds(game, way, &trying);
             }
         }
@@ -424,6 +449,39 @@ impl Journey {
             }
         }
         None
+    }
+}
+
+impl Scene<'_> {
+    /// The move from `at`, which is at no place, to the nearest point that a player may land on, leaving out
+    /// the first `failed` of those and beginning again after the last (NAV-4.6).
+    fn way_back(&self, at: Vec3, failed: usize) -> Option<Move> {
+        let floors = self.areas.named_floors().chain(self.rests.places());
+        let mut points: Vec<(PlaceId, Vec3)> = floors
+            .filter(|&(place, _)| self.is_there(place))
+            .flat_map(|(place, floor)| {
+                let points = floor.landings();
+                points.into_iter().map(move |point| (place, point.to_f32()))
+            })
+            .chain(self.areas.named_waters())
+            .filter(|&(_, point)| (point - at).length() < BACK)
+            .collect();
+        points.sort_by(|a, b| (a.1 - at).length().total_cmp(&(b.1 - at).length()));
+        points.truncate(WAYS_BACK);
+        let (to, end) = *points.get(failed.checked_rem(points.len())?)?;
+        Some(Move {
+            from: to,
+            to,
+            travel: if end.z() - at.z() > STEP_HEIGHT {
+                Travel::Jump
+            } else {
+                Travel::Walk
+            },
+            start: at,
+            end,
+            edge: 0.0,
+            lands: Lands::AtEnd,
+        })
     }
 }
 

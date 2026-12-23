@@ -150,6 +150,12 @@ impl Areas {
         &self.water().points
     }
 
+    /// The same with the name of each.
+    pub(crate) fn named_waters(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
+        let names = (self.floors().len()..).map_while(PlaceId::numbered);
+        names.zip(self.waters().iter().copied())
+    }
+
     /// The place of the water numbered `water`, after the floors.
     fn water_id(&self, water: usize) -> Option<PlaceId> {
         PlaceId::numbered(self.floors().len().checked_add(water)?)

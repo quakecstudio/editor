@@ -144,6 +144,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   that it did not know or past a teleporter. The player then knows a new move, which leads to that
   place. It makes the new move as it was tried and waits for nothing first. The new move costs 3
   seconds more than the first.
+- **NAV-4.6** A player on the ground or swimming may be at no place, as on top of a crate or of a door that
+  has no floor of its own. It then goes straight to the nearest point of a place, by a move that it
+  tries first. When that fails it tries the next nearest, up to 64 of them within 256 units, and then
+  begins again. The game does not count a player on top of a crate or a monster as on the ground, so
+  one that does not move counts as standing here.
 
 ## NAV-5 Things that move
 
