@@ -180,7 +180,16 @@ pub(crate) struct Args {
     accept: bool,
 }
 
-/// `bench`'s one subcommand.
+/// The rounds a soak may run: more than the ten it warms up in, and an even number, since each row
+/// goes between two states and the tenth round ends in the second.
+fn soak_rounds(text: &str) -> Result<u32, String> {
+    text.parse()
+        .ok()
+        .filter(|rounds: &u32| *rounds > 10 && rounds.is_multiple_of(2))
+        .ok_or_else(|| "a soak runs an even number of rounds above 10".to_owned())
+}
+
+/// `bench`'s subcommands.
 #[derive(clap::Subcommand, Debug, PartialEq, Eq)]
 enum Show {
     /// Print the recorded runs.
@@ -188,7 +197,7 @@ enum Show {
     /// Run only the memory table's soaks, briefly, and check that each fails when it leaks.
     Soak {
         /// The rounds of each.
-        #[arg(long, default_value_t = SOAK_ROUNDS)]
+        #[arg(long, default_value_t = SOAK_ROUNDS, value_parser = soak_rounds)]
         rounds: u32,
     },
 }
@@ -407,7 +416,7 @@ fn fetch_id1(root: &Path) -> Result<PathBuf, String> {
 
 /// Fetches LibreQuake's lite release into the asset cache and returns its game root.
 fn fetch_librequake(root: &Path) -> Result<PathBuf, String> {
-    if !corpus::precache(root)? {
+    if !corpus::fetch_assets(root)? {
         return Err("cannot fetch LibreQuake for the soaks".to_owned());
     }
     Ok(corpus::cache_dest(root, None)?.join("librequake-lite"))

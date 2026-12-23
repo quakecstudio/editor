@@ -54,9 +54,6 @@ impl Rounds {
     }
 }
 
-/// The bytes a kept round holds, where it holds nothing of its own.
-pub(crate) const KEPT_BYTES: usize = 4096;
-
 /// A soak's count: what the heap held after round [`WARM`], and after the last, what was held
 /// before the first included.
 pub(crate) struct Soak {
@@ -83,9 +80,10 @@ impl Soak {
     /// What was held, now that the last round has ended.
     pub(crate) fn held(&self) -> Held {
         let last = peak_alloc::PeakAlloc.current_usage();
+        // Each row goes between two states, and round WARM ends in the second.
         assert!(
-            self.rounds > WARM,
-            "a soak runs more than {WARM} rounds, not {}",
+            self.rounds > WARM && self.rounds.is_multiple_of(2),
+            "a soak runs an even number of rounds above {WARM}, not {}",
             self.rounds
         );
         Held::Growth {

@@ -193,8 +193,8 @@ rfd = { version = "=0.18.0", default-features = false }
 # The desktop app on macOS builds eframe's event loop itself, to add the open-documents
 # method to winit's delegate between building it and running it; eframe does not re-export it.
 # An upgrade has to keep winit's WinitApplicationDelegate class or replace that (ADR-0024).
-# The GPU API egui-wgpu re-exports, named directly only so qs-render's tests can turn on its
-# resource counters; the same version egui-wgpu locks.
+# The GPU API egui-wgpu re-exports, named directly only so qs-render's tests and qs-bench can turn
+# on its resource counters; the same version egui-wgpu locks.
 wgpu = { version = "=30.0.2", default-features = false }
 winit = { version = "=0.30.13", default-features = false }
 # The desktop app's build script embeds its icon and version information in the Windows .exe,

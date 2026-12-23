@@ -43,6 +43,8 @@ qs-workbench = { workspace = true }
 # The routes: the preview host's --timerefresh report (P3-29).
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
+# memory: wgpu's count of what the soaks' renderer holds.
+wgpu = { workspace = true, features = ["counters"] }
 
 [[bench]]
 name = "budgets"

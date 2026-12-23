@@ -3743,6 +3743,7 @@ dependencies = [
  "quakec-studio",
  "serde",
  "serde_json",
+ "wgpu",
 ]
 
 [[package]]

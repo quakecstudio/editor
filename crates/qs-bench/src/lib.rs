@@ -16,44 +16,44 @@ mod heap;
 mod tests {
     use std::hint::black_box;
 
-    use super::heap::{Held, KEPT_BYTES, Rounds, WARM, counted, soaked};
+    use super::heap::{Held, Rounds, WARM, counted, soaked};
 
     #[global_allocator]
     static HEAP: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
 
-    /// The bytes the test's operations take.
+    /// The bytes the test's operations take, and how many more or fewer the count may say: the test
+    /// harness's own thread allocates a little meanwhile.
     const TAKEN: usize = 1 << 20;
+    const SLACK: usize = 1 << 16;
+
+    fn near(counted: usize, bytes: usize) -> bool {
+        counted.abs_diff(bytes) < SLACK
+    }
 
     // No spec statement: TEST-13, an operation that frees everything leaves nothing, and one that
-    // keeps bytes leaves that many; both peak at what they took. One test: another would allocate
-    // while it counts.
+    // keeps bytes leaves that many; both peak at what they took. A soak that frees each round grows
+    // by nothing, and one that keeps them by every round. One test: another would allocate while it
+    // counts.
     #[test]
     fn an_operation_leaves_what_it_keeps() {
-        let peak = TAKEN;
         let freed = counted(|| drop(black_box(vec![1_u8; TAKEN])));
-        assert_eq!(freed, Held::Peak { peak, left: 0 });
         let given = counted(|| black_box(vec![1_u8; TAKEN]));
-        assert_eq!(
-            given,
-            Held::Peak { peak, left: 0 },
-            "what it gives is dropped"
-        );
         let kept = counted(|| Box::leak(black_box(vec![1_u8; TAKEN]).into_boxed_slice()).len());
-        assert_eq!(kept, Held::Peak { peak, left: TAKEN });
-        let mut last = Vec::new();
-        let growth = |held| match held {
-            Held::Growth { early, last, .. } => last.checked_sub(early),
-            Held::Peak { .. } => None,
-        };
-        let steady = soaked(WARM * 2, || last = black_box(vec![1_u8; TAKEN]));
-        assert_eq!(growth(steady), Some(0), "each round frees the one before's");
-        drop(last);
-        for (freed, grows) in [(Rounds::Freed, 0), (Rounds::Kept, KEPT_BYTES * 10)] {
-            let mut kept = Vec::with_capacity(20);
+        for (held, stays) in [(freed, 0), (given, 0), (kept, TAKEN)] {
+            assert!(
+                matches!(held, Held::Peak { peak, left } if near(peak, TAKEN) && near(left, stays)),
+                "{held:?}, not {stays} left"
+            );
+        }
+        for (freed, grows) in [(Rounds::Freed, 0), (Rounds::Kept, TAKEN * 10)] {
+            let mut kept = Vec::new();
             let held = soaked(WARM * 2, || {
-                freed.keep(&mut kept, || black_box(vec![1_u8; KEPT_BYTES]));
+                freed.keep(&mut kept, || black_box(vec![1_u8; TAKEN]));
             });
-            assert_eq!(growth(held), Some(grows), "{freed:?}");
+            assert!(
+                matches!(held, Held::Growth { early, last, .. } if near(last, early + grows)),
+                "{freed:?}: {held:?}"
+            );
         }
     }
 }

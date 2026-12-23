@@ -624,10 +624,13 @@ impl<L: Loader> Workbench<L> {
         self.apply(checked)
     }
 
-    /// Whether the background check has the latest edit still, its result not taken.
+    /// Whether the background check is at work, on a project just opened or an edit, or has a result
+    /// of the latest edit that is not taken.
     #[must_use]
-    pub const fn is_checking(&self) -> bool {
-        self.checker.is_some() && self.checked != self.sent
+    pub fn is_checking(&self) -> bool {
+        self.checker
+            .as_ref()
+            .is_some_and(|checker| checker.is_busy() || self.checked != self.sent)
     }
 
     /// Waits for the background check to finish the latest edit and takes its result, as

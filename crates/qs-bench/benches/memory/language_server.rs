@@ -9,7 +9,8 @@ use qs_workbench::FsLoader;
 use quakec_lsp::uri;
 use serde_json::{Value, json};
 
-use crate::heap::{Held, KEPT_BYTES, Rounds, Soak};
+use crate::KEPT_BYTES;
+use crate::heap::{Held, Rounds, Soak};
 
 /// The client's side of the server's input: the messages that open the project, then a round's at
 /// a time. The server reads the next round once it has answered the one before, so that is when a

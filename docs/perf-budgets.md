@@ -153,7 +153,7 @@ slow in a way no time budget shows (TEST-13). `cargo xtask bench` reads the tabl
 | `peak_full_compile_e1m1` | TEST-13 | 1000 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
 | `soak_reload` | TEST-13 | 1 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
 | `soak_map_change` | TEST-13 | 16 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
-| `soak_open_project` | TEST-13 | 1 KiB | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_open_project` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
 | `soak_type_undo` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
 | `soak_language_server` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
 | `soak_agent_session` | TEST-13 | 5 KiB | growth per round | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
@@ -189,7 +189,7 @@ so no row finds a cache that another has filled.
 Two things are not in the count:
 
 - **The GPU's memory.** The two soaks that draw also hold the renderer to its count of textures,
-  buffers and bind groups, as wgpu reports them. The count after each round must be the one the same
+  buffers and bind groups, those dropped and not yet freed included, as wgpu counts them. The count after each round must be the one the same
   map had in the first ten rounds.
 - **What a library takes from the system by itself**, such as a graphics driver.
 
@@ -223,8 +223,7 @@ What is left is what a process makes once and keeps, such as a table built when 
 | --- | --- |
 | `soak_reload` | No leak. The heap after 1,000 rounds is the heap after 20, to the byte. One buffer of 592 B grows once after the tenth round, so the budget is 1 KiB. |
 | `soak_map_change` | No leak. The heap after 100 rounds is no more than after ten. What a level holds differs by a few KiB with how its bots have played, so the budget is 16 KiB. |
-| `soak_open_project` | No leak. Seven runs, one of 400 rounds, grew by nothing. One of 200 rounds counted 77 B more. The check after typing has a thread of its own, which is told of each project, and the count can fall while it still holds what it was told. So the budget is 1 KiB. |
-| `soak_type_undo`, `soak_language_server` | No leak, and no growth at all. |
+| `soak_open_project`, `soak_type_undo`, `soak_language_server` | No leak, and no growth at all. |
 | `soak_agent_session` | No leak. The run keeps its conversation, about 4.2 KiB a turn here, and drops the oldest of it at 80% of the model's context (P4-31). Without the run, the session holds the same bytes after 20, 60 and 200 turns. |
 
 The editor's undo and the commands' undo have no limit. They keep what a person may still take back.

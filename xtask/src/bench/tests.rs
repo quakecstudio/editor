@@ -428,6 +428,11 @@ fn arguments_parse_and_bad_ones_are_rejected() {
         "--accept only applies to a run"
     );
     assert!(parse_cli::<Args, _>(&["--fast"]).is_err());
+    let soak = |rounds: &str| parse_cli::<Args, _>(&["soak", "--rounds", rounds]);
+    assert_eq!(soak("12").unwrap().show, Some(Show::Soak { rounds: 12 }));
+    for bad in ["10", "13", "0", "-2", "x"] {
+        assert!(soak(bad).is_err(), "{bad}");
+    }
     assert!(parse_cli::<Args, _>(&["history", "history"]).is_err());
     assert!(parse_cli::<Args, _>(&["--history", "a", "--history", "b"]).is_err());
 }

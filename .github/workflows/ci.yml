@@ -993,12 +993,13 @@ jobs:
               -basedir "$QS_TEST_ASSETS/librequake-lite"
           done
       # TEST-13: twenty rounds of each soak of docs/perf-budgets.md grow by no more than their row,
-      # and fail it when they leak on purpose. The dev profile, optimized here, shares the build of
-      # the steps above.
+      # and fail it when they leak on purpose. They are optimized in every run, which the steps
+      # above are not: the bots' graph takes a minute to make unoptimized, and a round makes one.
       - name: Soak the game, the editor, the language server and the agent
         if: env.CI_PATH == 'full' && github.event_name != 'push' && runner.os == 'Linux'
         env:
           QS_SOAK_PROFILE: dev
+          CARGO_PROFILE_DEV_OPT_LEVEL: 3
         run: cargo xtask bench soak
       - uses: actions/cache/save@v6.1.0
         if: env.CI_PATH == 'full' && github.ref == 'refs/heads/main' && steps.downloads-cache.outputs.cache-hit != 'true'

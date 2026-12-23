@@ -141,6 +141,6 @@ impl BenchGame {
         };
         drawer.finish()?;
         drawer.free_dropped()?;
-        Ok(drawer.offscreen().held())
+        Ok(Some(drawer.offscreen().held()))
     }
 }

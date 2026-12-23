@@ -14,7 +14,8 @@ use qs_workbench::{
 };
 use serde_json::{Value, json};
 
-use crate::heap::{Held, KEPT_BYTES, Rounds, soaked};
+use crate::KEPT_BYTES;
+use crate::heap::{Held, Rounds, soaked};
 
 /// What the agent's session works on, as the app's does: the workbench and the preview.
 struct Context {

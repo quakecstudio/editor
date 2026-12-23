@@ -48,19 +48,16 @@ pub struct Pixels {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuHeld {
     /// The textures.
-    pub textures: usize,
+    pub textures: isize,
     /// The buffers.
-    pub buffers: usize,
+    pub buffers: isize,
     /// The bind groups.
-    pub bind_groups: usize,
+    pub bind_groups: isize,
 }
 
 /// A wgpu device with no window, and egui's renderer on it.
 pub struct Offscreen {
     state: RenderState,
-    /// The instance the device is of, which counts what the device holds; `None` for a state made
-    /// elsewhere.
-    instance: Option<wgpu::Instance>,
     depth: wgpu::TextureFormat,
     /// The colour and depth targets of the last size drawn, kept for the next frame of that
     /// size, as a swapchain keeps its images.
@@ -114,7 +111,6 @@ impl Offscreen {
         .map_err(|error| OffscreenError::Device(error.to_string()))?;
         Ok(Self {
             state,
-            instance: Some(instance),
             depth,
             targets: None,
         })
@@ -126,24 +122,22 @@ impl Offscreen {
     pub const fn from_state(state: RenderState, depth: wgpu::TextureFormat) -> Self {
         Self {
             state,
-            instance: None,
             depth,
             targets: None,
         }
     }
 
-    /// The GPU resources held on the instance of this device, as wgpu counts them (TEST-13): a
-    /// renderer that is dropped and still held shows here and not in the heap. `None` for a state
-    /// made elsewhere.
+    /// The GPU resources this device holds, those that were dropped and are not freed yet included
+    /// (TEST-13): none of it is in the heap. wgpu counts them only with its `counters` feature, and
+    /// says 0 of each without it.
     #[must_use]
-    pub fn held(&self) -> Option<GpuHeld> {
-        let report = self.instance.as_ref()?.generate_report()?;
-        let hub = report.hub_report();
-        Some(GpuHeld {
-            textures: hub.textures.num_kept_from_user,
-            buffers: hub.buffers.num_kept_from_user,
-            bind_groups: hub.bind_groups.num_kept_from_user,
-        })
+    pub fn held(&self) -> GpuHeld {
+        let counters = self.state.device.get_internal_counters().hal;
+        GpuHeld {
+            textures: counters.textures.read(),
+            buffers: counters.buffers.read(),
+            bind_groups: counters.bind_groups.read(),
+        }
     }
 
     /// The device, its queue, the target format and egui's renderer, whose callback resources
@@ -489,7 +483,7 @@ mod tests {
     fn a_dropped_buffer_is_freed_with_no_frame() {
         let offscreen = Offscreen::new(wgpu::TextureFormat::Depth32Float).unwrap();
         let state = offscreen.state();
-        let buffers = || state.device.get_internal_counters().hal.buffers.read();
+        let buffers = || offscreen.held().buffers;
         // The device's own setup writes are sent first, so only the test's buffer is counted.
         offscreen.free_dropped().unwrap();
         offscreen.finish().unwrap();

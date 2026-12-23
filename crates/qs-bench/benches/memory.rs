@@ -35,7 +35,7 @@ mod language_server;
 #[path = "shared/maps.rs"]
 mod maps;
 
-use heap::{Held, KEPT_BYTES, Rounds, counted, soaked};
+use heap::{Held, Rounds, counted, soaked};
 use id1::Id1;
 use qs_game::{BenchGame, Drawn};
 use qs_render::GpuHeld;
@@ -63,6 +63,9 @@ struct Args {
     #[arg(long, hide = true)]
     bench: bool,
 }
+
+/// The bytes a kept round holds, where it holds nothing of its own.
+pub(crate) const KEPT_BYTES: usize = 4096;
 
 /// How one row is measured.
 enum Measure {
@@ -185,7 +188,9 @@ impl GpuSteady {
     /// Checks `game` after a round that drew it.
     fn check(&mut self, game: &BenchGame) {
         self.round = self.round.saturating_add(1);
-        let held = game.gpu_held().expect("the device counts what it holds");
+        let held = game.gpu_held().expect("the device is not lost");
+        let counted = held.is_some_and(|held| held.textures > 0 && held.buffers > 0);
+        assert!(counted, "wgpu counts nothing without its counters feature");
         let map = game.map();
         if self.round <= heap::WARM {
             self.warm.insert(map.to_owned(), held);
@@ -262,10 +267,21 @@ fn soak_open_project(rounds: u32, freed: Rounds) -> Held {
             .open_project(dir)
             .expect("the project opens");
         app::frame(&ctx, &mut app, Vec::new());
+        checked(&mut app);
     });
     drop(app);
     fs::remove_dir_all(&small).expect("the small project is removed");
     held
+}
+
+/// Waits for `app`'s check after typing, on its own thread, and takes what it found.
+fn checked(app: &mut App) {
+    while app.shell().workbench().is_checking() {
+        app.shell_mut()
+            .execute("project.take_checked", json!({}))
+            .expect("the check is taken");
+        std::thread::yield_now();
+    }
 }
 
 /// The line typed each round.
@@ -283,14 +299,6 @@ fn soak_type_undo(rounds: u32, freed: Rounds) -> Held {
     };
     let before = length(&app);
     let mut time = 0.0_f64;
-    let checked = |app: &mut App| {
-        while app.shell().workbench().is_checking() {
-            app.shell_mut()
-                .execute("project.take_checked", json!({}))
-                .expect("the check is taken");
-            std::thread::yield_now();
-        }
-    };
     let mut kept = Vec::new();
     soaked(rounds, || {
         freed.keep(&mut kept, || vec![1_u8; KEPT_BYTES]);
