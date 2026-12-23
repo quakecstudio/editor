@@ -2175,28 +2175,7 @@ impl<'a> Bsp<'a> {
         if leaf == 0 || self.visibility.is_empty() {
             return Ok(vec![0xFF; row]);
         }
-        let truncated = BspError::VisTruncated { leaf };
-        let mut input = self
-            .visibility
-            .get(start..)
-            .ok_or_else(|| truncated.clone())?
-            .iter();
-        let mut out = Vec::new();
-        // A do-while in id's code: at least one byte or run is read.
-        loop {
-            let byte = *input.next().ok_or_else(|| truncated.clone())?;
-            if byte == 0 {
-                let count = *input.next().ok_or_else(|| truncated.clone())?;
-                out.extend(core::iter::repeat_n(0, usize::from(count)));
-            } else {
-                out.push(byte);
-            }
-            if out.len() >= row {
-                break;
-            }
-        }
-        out.truncate(row);
-        Ok(out)
+        unpacked_vis(self.visibility, start, row).ok_or(BspError::VisTruncated { leaf })
     }
 
     /// How many faces a player in `leaf` may see: those of the leaf and of every leaf its PVS
@@ -2491,6 +2470,29 @@ impl<'a> Reader<'a> {
             BspVersion::Bsp2Psb | BspVersion::Bsp2 => true,
         }
     }
+}
+
+/// The row of `row` bytes packed from `start` in the visibility lump `lump`, id's
+/// `Mod_DecompressVis` (BSP-6.3); `None` when it runs past the lump (BSP-6.5).
+#[must_use]
+pub fn unpacked_vis(lump: &[u8], start: usize, row: usize) -> Option<Vec<u8>> {
+    let mut input = lump.get(start..)?.iter();
+    let mut out = Vec::new();
+    // A do-while in id's code: at least one byte or run is read.
+    loop {
+        match *input.next()? {
+            0 => {
+                let count = *input.next()?;
+                out.extend(core::iter::repeat_n(0, usize::from(count)));
+            }
+            byte => out.push(byte),
+        }
+        if out.len() >= row {
+            break;
+        }
+    }
+    out.truncate(row);
+    Some(out)
 }
 
 /// The name of brush model `n` above 0, `*<n>` (BSP-15.3).

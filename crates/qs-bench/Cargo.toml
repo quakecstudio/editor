@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true }
+# memory: the heap counted.
+peak_alloc = { workspace = true }
 eframe = { workspace = true }
 qc-codegen = { workspace = true }
 qc-progs = { workspace = true }
@@ -17,14 +19,25 @@ qc-project = { workspace = true }
 qc-sema = { workspace = true }
 # open_lq_e1m1: the format a map is opened in (H2-31).
 qs-bsp = { workspace = true }
+# memory: the preview host's game with a map loaded.
+qs-game = { workspace = true }
+# memory: an agent's run, and the session it works in.
+qs-agent = { workspace = true }
+qs-commands = { workspace = true }
+qs-map-edit = { workspace = true }
 # play_from_here_e1m1: Play from here's compile and light of lq-e1m1 (P6-37).
 qs-map = { workspace = true }
 qs-map-bsp = { workspace = true }
 qs-map-light = { workspace = true }
 qs-map-vis = { workspace = true }
+# memory: what the soaks' renderer holds.
+qs-render = { workspace = true }
 # play_from_here_e1m1: the box of the region compiled.
 qs-units = { workspace = true }
+# memory: the language server.
+quakec-lsp = { workspace = true }
 quakec-studio = { workspace = true }
+clap = { workspace = true, features = ["std", "derive", "help", "usage", "error-context"] }
 # save_to_game: the project built and reloaded in the windowed preview host (P3-12).
 qs-workbench = { workspace = true }
 # The routes: the preview host's --timerefresh report (P3-29).
@@ -33,6 +46,10 @@ serde_json = { workspace = true, features = ["std"] }
 
 [[bench]]
 name = "budgets"
+harness = false
+
+[[bench]]
+name = "memory"
 harness = false
 
 [lints]

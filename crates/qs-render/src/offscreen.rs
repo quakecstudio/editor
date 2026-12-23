@@ -44,9 +44,23 @@ pub struct Pixels {
     pub rgba: Vec<u8>,
 }
 
+/// How many GPU resources of each kind that a frame is drawn with are held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuHeld {
+    /// The textures.
+    pub textures: usize,
+    /// The buffers.
+    pub buffers: usize,
+    /// The bind groups.
+    pub bind_groups: usize,
+}
+
 /// A wgpu device with no window, and egui's renderer on it.
 pub struct Offscreen {
     state: RenderState,
+    /// The instance the device is of, which counts what the device holds; `None` for a state made
+    /// elsewhere.
+    instance: Option<wgpu::Instance>,
     depth: wgpu::TextureFormat,
     /// The colour and depth targets of the last size drawn, kept for the next frame of that
     /// size, as a swapchain keeps its images.
@@ -100,6 +114,7 @@ impl Offscreen {
         .map_err(|error| OffscreenError::Device(error.to_string()))?;
         Ok(Self {
             state,
+            instance: Some(instance),
             depth,
             targets: None,
         })
@@ -111,9 +126,24 @@ impl Offscreen {
     pub const fn from_state(state: RenderState, depth: wgpu::TextureFormat) -> Self {
         Self {
             state,
+            instance: None,
             depth,
             targets: None,
         }
+    }
+
+    /// The GPU resources held on the instance of this device, as wgpu counts them (TEST-13): a
+    /// renderer that is dropped and still held shows here and not in the heap. `None` for a state
+    /// made elsewhere.
+    #[must_use]
+    pub fn held(&self) -> Option<GpuHeld> {
+        let report = self.instance.as_ref()?.generate_report()?;
+        let hub = report.hub_report();
+        Some(GpuHeld {
+            textures: hub.textures.num_kept_from_user,
+            buffers: hub.buffers.num_kept_from_user,
+            bind_groups: hub.bind_groups.num_kept_from_user,
+        })
     }
 
     /// The device, its queue, the target format and egui's renderer, whose callback resources

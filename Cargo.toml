@@ -145,6 +145,8 @@ cc = { version = "=1.11.3", default-features = false }
 cpal = { version = "=0.18.2", default-features = false }
 clap = { version = "=4.6.8", default-features = false }
 criterion = { version = "=0.8.2", default-features = false }
+# The heap counted by qs-bench's memory benchmarks (TEST-13); no shipped program links it.
+peak_alloc = { version = "=0.3.0", default-features = false }
 eframe = { version = "=0.37.0", default-features = false }
 # The Markdown an agent's reply is written in, read as CommonMark for the agent panel (L-43):
 # the parser alone, with no HTML output and no command-line program.

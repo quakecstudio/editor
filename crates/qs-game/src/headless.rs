@@ -52,7 +52,7 @@ const ASPECT: f32 = 1.6;
 /// The size an offscreen frame is drawn at: the window's first size.
 const SIZE: [u32; 2] = [1280, 800];
 /// The depth buffer the map's renderer draws with, as the window's (`depth_buffer: 32`).
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 impl Args {
     /// Runs the game of `loaded` until the bridge's client stops the host or goes away.
@@ -90,7 +90,7 @@ impl Args {
     /// One host frame of `world` after the bridge was served, `realtime` seconds after the
     /// host started: the move, the server frame, a level the progs asked for and the client's
     /// read of what its server sent, then the screenshots asked for.
-    fn host_frame(
+    pub(crate) fn host_frame(
         &self,
         world: &mut Headless,
         offscreen: &mut Option<Drawer>,
@@ -169,7 +169,7 @@ impl Args {
 
 /// Whether the host goes on after a host frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pass {
+pub(crate) enum Pass {
     /// It ran; the next frame comes.
     Ran,
     /// The game asked the host to quit.
@@ -618,8 +618,8 @@ impl Frame {
 }
 
 /// What a headless host keeps of a loaded map.
-struct Headless {
-    game: Game,
+pub(crate) struct Headless {
+    pub(crate) game: Game,
     /// The map's name, `maps/<map>.bsp`'s.
     map: String,
     client: Client,
@@ -703,7 +703,7 @@ impl Headless {
     }
 
     /// The game of `loaded`, its map's renderer given to `drawer`'s device when there is one.
-    fn new(loaded: Loaded, drawer: Option<&Drawer>) -> Self {
+    pub(crate) fn new(loaded: Loaded, drawer: Option<&Drawer>) -> Self {
         let Loaded {
             mut game,
             map,
@@ -750,7 +750,7 @@ impl Headless {
     /// A seat for each local player after the first the game has (NET-7.13), each a new client
     /// for the level's signon; or on a level that kept the clients, its seat of `last`, the
     /// last level's seats (QW-22.4).
-    fn seat_players(&mut self, mut last: Vec<Seat>, link: ClientLink) {
+    pub(crate) fn seat_players(&mut self, mut last: Vec<Seat>, link: ClientLink) {
         let mut seats = Vec::new();
         for &player in self.game.local_players() {
             let kept = match link {
@@ -980,7 +980,7 @@ impl Headless {
         state.renderer.write().callback_resources.insert(renderer);
     }
 
-    fn draw(&mut self, drawer: &mut Drawer) -> Result<Frame, Error> {
+    pub(crate) fn draw(&mut self, drawer: &mut Drawer) -> Result<Frame, Error> {
         let callback = self.callback(None);
         drawer.draw(callback, SIZE)
     }

@@ -532,9 +532,14 @@ impl Game {
         &self.stood
     }
 
+    /// The bots' graph of the map, once it is made.
+    pub(crate) const fn bot_graph_made(&self) -> Option<&Graph> {
+        self.bots.graph()
+    }
+
     /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.31).
-    #[cfg(test)]
+    /// frame after it asked, whatever the thread's speed (AGPLAY-4.31), and a benchmark counts no
+    /// graph half made.
     pub(crate) fn wait_for_bot_graph(&mut self) {
         if let Some(receive) = self.bot_graph.take() {
             match receive.recv() {

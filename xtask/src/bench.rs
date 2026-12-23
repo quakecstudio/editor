@@ -20,6 +20,10 @@ use crate::light_diff::stub_wad;
 use crate::release_host;
 use crate::{corpus, repo};
 
+mod memory;
+
+use memory::MemoryResult;
+
 /// The document that holds the budget table.
 pub(crate) const BUDGETS_DOC: &str = "docs/perf-budgets.md";
 /// The benchmark source that must define every budget's benchmark.
@@ -88,6 +92,15 @@ pub(crate) enum Status {
     Active,
 }
 
+impl Status {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Active => "active",
+        }
+    }
+}
+
 /// One row of the budget table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Budget {
@@ -116,6 +129,9 @@ struct Run {
     /// The run was recorded with `--accept`.
     accepted: bool,
     results: Vec<BenchResult>,
+    /// The memory measurements; none in a run recorded before there were any.
+    #[serde(default)]
+    memory: Vec<MemoryResult>,
 }
 
 /// The machine a run was recorded on.
@@ -169,7 +185,19 @@ pub(crate) struct Args {
 enum Show {
     /// Print the recorded runs.
     History,
+    /// Run only the memory table's soaks, briefly, and check that each fails when it leaks.
+    Soak {
+        /// The rounds of each.
+        #[arg(long, default_value_t = SOAK_ROUNDS)]
+        rounds: u32,
+    },
 }
+
+/// The variable naming the cargo profile that `bench soak` builds with, `bench` without it: CI's job
+/// has the dev profile's build at hand.
+const SOAK_PROFILE: &str = "QS_SOAK_PROFILE";
+/// The rounds of each soak in `cargo xtask ci`.
+const SOAK_ROUNDS: u32 = 20;
 
 /// Runs `cargo xtask bench` with the arguments after `bench`.
 pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
@@ -180,16 +208,29 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
     if options.show.is_some() && options.accept {
         return Err("--accept only applies to a run".to_owned());
     }
-    if options.show.is_some() {
-        let history = load_history(&history_path)?;
-        print!("{}", format_history(&history));
-        return Ok(true);
+    let doc = repo::read(root, BUDGETS_DOC)?;
+    let memory_budgets = memory::parse_budgets(&doc)?;
+    match &options.show {
+        None => {}
+        Some(Show::History) => {
+            let history = load_history(&history_path)?;
+            print!("{}", format_history(&history));
+            return Ok(true);
+        }
+        Some(Show::Soak { rounds }) => {
+            let id1 = fetch_id1(root)?;
+            let librequake = fetch_librequake(root)?;
+            let env = [(ID1_DIR, id1.as_path()), (LIBREQUAKE_DIR, &librequake)];
+            let profile = std::env::var(SOAK_PROFILE).unwrap_or_else(|_| "bench".to_owned());
+            return memory::soak(root, &memory_budgets, &env, (*rounds, &profile));
+        }
     }
-    let budgets = parse_budgets(&repo::read(root, BUDGETS_DOC)?)?;
+    let budgets = parse_budgets(&doc)?;
     let criterion_home = root.join(CRITERION_HOME);
     let id1 = fetch_id1(root)?;
     let map = fetch_e1m1(root)?;
     let wad = write_e1m1_wad(root, &map)?;
+    let librequake = fetch_librequake(root)?;
     run_benchmarks(root, &criterion_home, &id1, (&map, &wad))?;
     let set = |variable: &str| std::env::var_os(variable).is_some();
     let mut results = Vec::new();
@@ -197,12 +238,26 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
         let sample = read_sample(&criterion_home, &budget.name)?;
         results.push(summarise(&judged_here(budget, set), &sample)?);
     }
+    let measured = memory::measure(
+        root,
+        &memory_budgets,
+        &[
+            (ID1_DIR, &id1),
+            (MAP_FILE, &map),
+            (WAD_FILE, &wad),
+            (LIBREQUAKE_DIR, &librequake),
+        ],
+        |name| lacks_game(name, set),
+    )?;
     let mut history = load_history(&history_path)?;
     let host = host();
     let baseline = baseline(&history, &host.key);
-    let outcome = evaluate(&results, baseline, Machine::of(&host.key));
+    let machine = Machine::of(&host.key);
+    let mut outcome = evaluate(&results, baseline, machine);
+    memory::judge(&measured, baseline, machine, &mut outcome);
     let passed = outcome.passed(options.accept);
     print!("{}", format_results(&host, &results, baseline));
+    print!("{}", memory::format_results(&measured));
     let github = on_github(std::env::var_os("GITHUB_ACTIONS").as_deref());
     print!("{}", outcome.report(options.accept, github));
     history.runs.push(Run {
@@ -212,6 +267,7 @@ pub(crate) fn main(root: &Path, options: &Args) -> Result<bool, String> {
         passed,
         accepted: options.accept,
         results,
+        memory: measured,
     });
     save_history(&history_path, &history)?;
     println!("bench: recorded in {}", history_path.display());
@@ -232,15 +288,49 @@ fn baseline<'a>(history: &'a History, host_key: &str) -> Option<&'a Run> {
         .find(|run| run.passed && run.host.key == host_key)
 }
 
+/// The cells of one row of a budget table.
+struct Row {
+    name: String,
+    budget: String,
+    statistic: String,
+    status: Status,
+}
+
 /// Reads the budget table between the `perf-budgets` markers.
 pub(crate) fn parse_budgets(doc: &str) -> Result<Vec<Budget>, String> {
-    let Some((_, rest)) = doc.split_once(TABLE_START) else {
-        return Err(format!("{BUDGETS_DOC} has no {TABLE_START} marker"));
+    rows_between(doc, (TABLE_START, TABLE_END))?
+        .into_iter()
+        .map(|row| {
+            let Row {
+                name,
+                budget,
+                statistic,
+                status,
+            } = row;
+            let budget_ns = parse_duration(&budget)
+                .ok_or_else(|| format!("{BUDGETS_DOC}: {name}: {budget:?} is not a duration"))?;
+            let statistic = Statistic::parse(&statistic).ok_or_else(|| {
+                format!("{BUDGETS_DOC}: {name}: statistic {statistic:?} is not median, p95 or p99")
+            })?;
+            Ok(Budget {
+                name,
+                budget_ns,
+                statistic,
+                status,
+            })
+        })
+        .collect()
+}
+
+/// The rows of the budget table between the markers `start` and `end`.
+fn rows_between(doc: &str, (start, end): (&str, &str)) -> Result<Vec<Row>, String> {
+    let Some((_, rest)) = doc.split_once(start) else {
+        return Err(format!("{BUDGETS_DOC} has no {start} marker"));
     };
-    let Some((table, _)) = rest.split_once(TABLE_END) else {
-        return Err(format!("{BUDGETS_DOC} has no {TABLE_END} marker"));
+    let Some((table, _)) = rest.split_once(end) else {
+        return Err(format!("{BUDGETS_DOC} has no {end} marker"));
     };
-    let mut budgets: Vec<Budget> = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
     for line in table.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
         let [name, _requirement, budget, statistic, _owner, status] = cells.as_slice() else {
@@ -258,14 +348,9 @@ pub(crate) fn parse_budgets(doc: &str) -> Result<Vec<Budget>, String> {
                 "{BUDGETS_DOC}: {name:?} is not a benchmark name in backticks"
             ));
         };
-        if budgets.iter().any(|existing| existing.name == name) {
+        if rows.iter().any(|existing| existing.name == name) {
             return Err(format!("{BUDGETS_DOC}: {name} is listed twice"));
         }
-        let budget_ns = parse_duration(budget)
-            .ok_or_else(|| format!("{BUDGETS_DOC}: {name}: {budget:?} is not a duration"))?;
-        let statistic = Statistic::parse(statistic).ok_or_else(|| {
-            format!("{BUDGETS_DOC}: {name}: statistic {statistic:?} is not median, p95 or p99")
-        })?;
         let status = match *status {
             "pending" => Status::Pending,
             "active" => Status::Active,
@@ -275,17 +360,17 @@ pub(crate) fn parse_budgets(doc: &str) -> Result<Vec<Budget>, String> {
                 ));
             }
         };
-        budgets.push(Budget {
+        rows.push(Row {
             name: name.to_owned(),
-            budget_ns,
-            statistic,
+            budget: (*budget).to_owned(),
+            statistic: (*statistic).to_owned(),
             status,
         });
     }
-    if budgets.is_empty() {
+    if rows.is_empty() {
         return Err(format!("{BUDGETS_DOC}: the budget table is empty"));
     }
-    Ok(budgets)
+    Ok(rows)
 }
 
 fn is_benchmark_name(name: &str) -> bool {
@@ -320,6 +405,14 @@ fn fetch_id1(root: &Path) -> Result<PathBuf, String> {
     Ok(cache.join("codebase").join(ID1))
 }
 
+/// Fetches LibreQuake's lite release into the asset cache and returns its game root.
+fn fetch_librequake(root: &Path) -> Result<PathBuf, String> {
+    if !corpus::precache(root)? {
+        return Err("cannot fetch LibreQuake for the soaks".to_owned());
+    }
+    Ok(corpus::cache_dest(root, None)?.join("librequake-lite"))
+}
+
 /// Fetches lq-e1m1's source into the asset cache and returns its path.
 fn fetch_e1m1(root: &Path) -> Result<PathBuf, String> {
     if !corpus::main(root, &corpus::Args::fetch(vec![E1M1.to_owned()]))? {
@@ -344,6 +437,24 @@ fn write_e1m1_wad(root: &Path, map: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// `cargo bench` of qs-bench's benchmark target `target`, with `env` set.
+fn cargo_bench(root: &Path, target: &str, env: &[(&str, &Path)]) -> Command {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut bench = Command::new(cargo);
+    bench
+        .args([
+            "bench",
+            "--locked",
+            "--package",
+            "qs-bench",
+            "--bench",
+            target,
+        ])
+        .envs(env.iter().copied())
+        .current_dir(root);
+    bench
+}
+
 fn run_benchmarks(
     root: &Path,
     criterion_home: &Path,
@@ -354,22 +465,16 @@ fn run_benchmarks(
         fs::remove_dir_all(criterion_home)
             .map_err(|error| format!("cannot clear {}: {error}", criterion_home.display()))?;
     }
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut bench = Command::new(&cargo);
-    bench
-        .args([
-            "bench",
-            "--locked",
-            "--package",
-            "qs-bench",
-            "--bench",
-            GROUP,
-        ])
-        .env("CRITERION_HOME", criterion_home)
-        .env("QS_BENCH_ID1", id1)
-        .env("QS_BENCH_MAP", map)
-        .env("QS_BENCH_WAD", wad)
-        .current_dir(root);
+    let mut bench = cargo_bench(
+        root,
+        GROUP,
+        &[
+            ("CRITERION_HOME", criterion_home),
+            (ID1_DIR, id1),
+            (MAP_FILE, map),
+            (WAD_FILE, wad),
+        ],
+    );
     // save_to_game and the routes play in the preview host when QS_BENCH_GAME or
     // QS_BENCH_RERELEASE names a game: the host is built as the app ships it and named to the
     // benchmarks.
@@ -497,6 +602,12 @@ enum Machine {
     Other,
 }
 
+/// The variables naming id 1.01's QuakeC, lq-e1m1's source and its textures to the benchmarks.
+const ID1_DIR: &str = "QS_BENCH_ID1";
+const MAP_FILE: &str = "QS_BENCH_MAP";
+const WAD_FILE: &str = "QS_BENCH_WAD";
+/// The variable naming LibreQuake's game root to the soaks.
+const LIBREQUAKE_DIR: &str = "QS_BENCH_LIBREQUAKE";
 /// The variable naming the game root holding `id1` that `save_to_game` and the e1m1 route
 /// play in the preview host.
 const GAME_DIR: &str = "QS_BENCH_GAME";
@@ -504,7 +615,7 @@ const GAME_DIR: &str = "QS_BENCH_GAME";
 const RERELEASE_DIR: &str = "QS_BENCH_RERELEASE";
 /// The budgets measured only with a game, which the CI runners have not, and the variable
 /// naming it: with that unset their benchmark is a placeholder.
-const GAME_BUDGETS: [(&str, &str); 9] = [
+const GAME_BUDGETS: [(&str, &str); 11] = [
     ("save_to_game", GAME_DIR),
     ("frame_e1m1", GAME_DIR),
     ("server_frame_e1m1", GAME_DIR),
@@ -514,6 +625,8 @@ const GAME_BUDGETS: [(&str, &str); 9] = [
     ("server_frame_mg1", RERELEASE_DIR),
     ("quakec_mg1", RERELEASE_DIR),
     ("map_load_mg1", RERELEASE_DIR),
+    ("peak_loaded_e1m1", GAME_DIR),
+    ("peak_loaded_mg1", RERELEASE_DIR),
 ];
 
 /// `budget` as this run judges it: a budget that needs a game is pending when `set` says its
@@ -521,14 +634,17 @@ const GAME_BUDGETS: [(&str, &str); 9] = [
 /// sets them: the benchmarks fail there without them.
 fn judged_here(budget: &Budget, set: impl Fn(&str) -> bool) -> Budget {
     let mut budget = budget.clone();
-    let needs = GAME_BUDGETS
-        .iter()
-        .find(|(name, _)| *name == budget.name)
-        .map(|(_, variable)| *variable);
-    if needs.is_some_and(|variable| !set(variable)) {
+    if lacks_game(&budget.name, set) {
         budget.status = Status::Pending;
     }
     budget
+}
+
+/// Whether the budget `name` needs a game and `set` says its variable is unset.
+fn lacks_game(name: &str, set: impl Fn(&str) -> bool) -> bool {
+    GAME_BUDGETS
+        .iter()
+        .any(|(budget, variable)| *budget == name && !set(variable))
 }
 
 /// The reference machines' host keys.
@@ -597,10 +713,7 @@ fn format_results(host: &Host, results: &[BenchResult], baseline: Option<&Run>) 
                 || "none".to_owned(),
                 |previous| format_ns(statistic.of(previous)),
             );
-        let status = match result.status {
-            Status::Pending => "pending",
-            Status::Active => "active",
-        };
+        let status = result.status.name();
         _ = writeln!(
             out,
             "{:<24} {status:<8} {:<6} {:>10}  budget {:>10}  last {:>10}  ({} samples)",
@@ -641,14 +754,14 @@ fn format_history(history: &History) -> String {
                 out,
                 "    {:<24} {:<7} median {:>10}  p95 {:>10}  p99 {:>10}",
                 result.benchmark,
-                match result.status {
-                    Status::Pending => "pending",
-                    Status::Active => "active",
-                },
+                result.status.name(),
                 format_ns(result.median_ns),
                 format_ns(result.p95_ns),
                 format_ns(result.p99_ns)
             );
+        }
+        for line in memory::format_results(&run.memory).lines() {
+            _ = writeln!(out, "    {line}");
         }
     }
     out

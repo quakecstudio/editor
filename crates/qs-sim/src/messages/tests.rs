@@ -17,7 +17,7 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 use qs_units::Vec3;
 
-use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Vis};
+use super::{Message, NET_MAX_DATAGRAM, NET_MAX_MSGLEN, Pvs, Vis};
 use crate::UserCmd;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp};
 use crate::protocol::{Protocol, ProtocolVersion};
@@ -547,7 +547,7 @@ fn the_fat_pvs_reaches_the_leafs_near_the_eye() {
         nodes: vec![(0, [-2, -3])],
         planes: vec![(Vec3::new(1.0, 0.0, 0.0), 0.0)],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
-        pvs: vec![vec![0xff], vec![0b01], vec![0b10]],
+        pvs: Pvs::of_rows(&[vec![0xff], vec![0b01], vec![0b10]]),
         phs: Vec::new(),
         row: 1,
     };

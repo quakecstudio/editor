@@ -7,6 +7,7 @@
 
 mod args;
 mod audio;
+mod bench;
 mod bridge;
 mod clock;
 mod contents;
@@ -29,6 +30,7 @@ use load::{Start, Startup};
 use qs_units::Vec3;
 
 pub use args::{Args, LookArg, Rules, Show, SkillArg, Stats};
+pub use bench::{BenchGame, Drawn};
 pub use error::Error;
 pub use window::{GameView, Running};
 

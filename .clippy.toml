@@ -20,6 +20,7 @@ absolute-paths-allowed-crates = [
     "egui",
     "egui_kittest",
     "egui_wgpu",
+    "peak_alloc",
     "epaint",
     "image",
     "interprocess",

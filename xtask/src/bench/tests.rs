@@ -10,7 +10,7 @@ use super::*;
 use crate::parse_cli;
 use crate::test_dirs::fresh;
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -47,7 +47,7 @@ fn result(name: &str, status: Status, statistic: Statistic, ns: f64) -> BenchRes
     }
 }
 
-fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
+pub(super) fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
     Run {
         unix_time: 0,
         commit: None,
@@ -61,6 +61,7 @@ fn run(key: &str, passed: bool, results: Vec<BenchResult>) -> Run {
         passed,
         accepted: false,
         results,
+        memory: Vec::new(),
     }
 }
 
@@ -116,9 +117,12 @@ fn every_game_budget_is_listed_with_its_game() {
             budget.name
         );
     }
-    for (name, variable) in GAME_BUDGETS {
+    let timed = GAME_BUDGETS
+        .iter()
+        .filter(|(name, _)| !name.starts_with("peak_"));
+    for (name, variable) in timed {
         assert!(
-            budgets.iter().any(|budget| budget.name == name),
+            budgets.iter().any(|budget| budget.name == *name),
             "{name} has no row"
         );
         assert!(

@@ -134,6 +134,12 @@ pub(crate) fn assets_main(root: &Path, args: &AssetsArgs) -> Result<bool, String
     assets_run(root, args, &CURL)
 }
 
+/// Downloads and unpacks the test assets into the cache, which a second run finds there.
+pub(crate) fn precache(root: &Path) -> Result<bool, String> {
+    let command = AssetsCommand::Precache { dest: None };
+    assets_run(root, &AssetsArgs { command }, &CURL)
+}
+
 /// [`assets_main`] with the files `net` fetches.
 fn assets_run(root: &Path, args: &AssetsArgs, net: &dyn Net) -> Result<bool, String> {
     let (AssetsCommand::Fetch { dest } | AssetsCommand::Precache { dest }) = &args.command;

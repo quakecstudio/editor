@@ -21,7 +21,7 @@ impl Game {
     /// else the one running, loaded over the map; its `.lno` read beside it, and each
     /// breakpoint resolved again at its file and line, one that no longer resolves cleared.
     /// It sends `progs/loaded`, and while paused `state/changed` with reason `reload`.
-    pub(super) fn reload(&mut self, params: &Value) -> Result<Value, RpcError> {
+    pub(crate) fn reload(&mut self, params: &Value) -> Result<Value, RpcError> {
         self.require_between_frames()?;
         let path = params
             .get("progs")

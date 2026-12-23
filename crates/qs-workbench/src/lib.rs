@@ -493,6 +493,8 @@ pub struct Workbench<L> {
     checker: Option<check::Checker>,
     /// The generation of the last text the checker was sent, whose result is the one to take.
     sent: u64,
+    /// The generation of the last result taken from the checker.
+    checked: u64,
     /// The staged edits waiting for a decision (P4-04).
     staged: staged::Staged,
     /// The edits the editor's last one implies (P4-11).
@@ -564,6 +566,7 @@ impl<L: Loader> Workbench<L> {
             generation: 0,
             checker: None,
             sent: 0,
+            checked: 0,
             staged: staged::Staged::default(),
             next_edits: next_edit::NextEdits::default(),
             terminals: terminal::Terminals::default(),
@@ -621,6 +624,12 @@ impl<L: Loader> Workbench<L> {
         self.apply(checked)
     }
 
+    /// Whether the background check has the latest edit still, its result not taken.
+    #[must_use]
+    pub const fn is_checking(&self) -> bool {
+        self.checker.is_some() && self.checked != self.sent
+    }
+
     /// Waits for the background check to finish the latest edit and takes its result, as
     /// [`Workbench::take_checked`] does; for tests and benchmarks, never the frame. `false`
     /// with no background check.
@@ -641,6 +650,7 @@ impl<L: Loader> Workbench<L> {
         if checked.generation != self.sent {
             return false;
         }
+        self.checked = checked.generation;
         let mut problems = checked.problems;
         self.add_missing_files(&mut problems);
         self.problems = problems;

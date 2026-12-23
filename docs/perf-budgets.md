@@ -130,6 +130,27 @@ benchmark that measures each one, and lists the machines the numbers hold on. TE
   textured at once; 10.4 ms on ref-mac on 2026-11-15. The GPU upload and the frame are the
   renderer's, as for the map view.
 
+## The memory budgets
+
+`cargo xtask bench` reads the table between the `memory-budgets` markers as it reads the one above,
+with two differences: the budget is a size (`B`, `KiB` or `MiB`), and the statistic is `peak` or
+`growth`.
+
+<!-- memory-budgets -->
+| Benchmark | Requirement | Budget | Statistic | Filled in by | Status |
+| --- | --- | --- | --- | --- | --- |
+| `peak_open_project` | TEST-13 | 240 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_loaded_e1m1` | TEST-13 | 80 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_loaded_mg1` | TEST-13 | 500 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `peak_full_compile_e1m1` | TEST-13 | 1000 MiB | peak | [#1487](https://github.com/quakecstudio/editor/issues/1487) L-261 | active |
+| `soak_reload` | TEST-13 | 1 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
+| `soak_map_change` | TEST-13 | 16 KiB | growth | [#1488](https://github.com/quakecstudio/editor/issues/1488) L-262 | active |
+| `soak_open_project` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_type_undo` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_language_server` | TEST-13 | 0 B | growth | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+| `soak_agent_session` | TEST-13 | 5 KiB | growth per round | [#1489](https://github.com/quakecstudio/editor/issues/1489) L-263 | active |
+<!-- /memory-budgets -->
+
 ### QuakeSpasm's numbers
 
 ENG-17 holds the frame time to QuakeSpasm's on the same route and machine. QuakeSpasm is built by

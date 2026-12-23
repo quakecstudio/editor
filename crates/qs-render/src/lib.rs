@@ -62,7 +62,7 @@ pub use mesh::{
     Liquids, LitWater, MapMesh, MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface,
     TextureIndex, Vertex, frame,
 };
-pub use offscreen::{Offscreen, OffscreenError, Pixels};
+pub use offscreen::{GpuHeld, Offscreen, OffscreenError, Pixels};
 pub use particles::{ParticleFrame, ParticleVertex};
 pub use pick::Hit;
 pub use picture::PictureFormat;
