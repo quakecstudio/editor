@@ -31,6 +31,7 @@ mod surface;
 use std::collections::BTreeSet;
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -328,6 +329,21 @@ pub(crate) fn agent_main() -> Result<bool, String> {
     acp_agent::main()
 }
 
+/// Makes the run's folder under `runs`, named by the first number from `stamp` on that no other run
+/// has: two started in one second would share a project and its game's checkpoints.
+fn claim(runs: &Path, stamp: u64) -> Result<(u64, PathBuf), String> {
+    fs::create_dir_all(runs).map_err(|e| format!("{}: {e}", runs.display()))?;
+    for stamp in stamp.. {
+        let dir = runs.join(stamp.to_string());
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok((stamp, dir)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    Err(format!("{}: no number is left for a run", runs.display()))
+}
+
 /// Runs the smoke test; true when no case failed.
 pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let exe = build(root)?;
@@ -340,8 +356,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs();
-    let dir = root.join("target").join("smoke").join(stamp.to_string());
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (stamp, dir) = claim(&root.join("target").join("smoke"), stamp)?;
     let mut seeds = if args.seeds.is_empty() {
         SEEDS.to_vec()
     } else {
@@ -834,6 +849,16 @@ mod tests {
         assert_eq!(id_level("end"), Ok("end"));
         assert!(id_level("e5m1").is_err());
         assert!(id_level("E1M3").is_err());
+    }
+
+    // No spec statement: L-254, two runs started in one second each have a folder of their own
+    #[test]
+    fn each_run_has_a_folder_of_its_own() {
+        let runs = std::env::temp_dir().join(format!("qs-smoke-claim-{}", std::process::id()));
+        assert_eq!(claim(&runs, 7), Ok((7, runs.join("7"))));
+        assert_eq!(claim(&runs, 7), Ok((8, runs.join("8"))));
+        assert!(runs.join("7").is_dir() && runs.join("8").is_dir());
+        assert!(fs::remove_dir_all(&runs).is_ok());
     }
 
     #[test]

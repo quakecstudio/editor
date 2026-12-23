@@ -8093,7 +8093,7 @@ groups:
     verify:
     - ADR link
   - key: L-265
-    title: Finish every level of id's Quake by discovery before a release tag
+    title: Walk every level's exit route in the game before a release tag
     labels:
     - L4-bridges
     - area:preview
@@ -8103,29 +8103,19 @@ groups:
     - AGT-11
     - QA-18
     summary: |
-      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". `cargo xtask smoke --journey id` plays all 32 to their exits (L-254). A level takes up to half an hour, so the problems are found first by a walk of each level's exit route in the real game, which takes nine minutes for all 32.
+      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". L-254 plays all 32 to their exits by discovery, which takes up to half an hour a level. This issue is the quick check that comes before it: a walk of each level's exit route in the real game, which takes nine minutes for all 32.
 
       That walk is a scratch test. The level checker gives the route to the exit. The test walks it leg by leg with `goto`, the monsters out of the way, and sets off what each place opens. On main at 91aa26e on 2026-12-23:
 
       - It reached the exit of 29 of the 32 levels. It missed start's, e3m6's and end's.
       - 110 of about 3,700 legs did not end where the checker said they would. e3m4 has 22 of them, its trains, and e4m2 has 10.
-
-      The discovery player has finished start, e1m1 to e1m5, e2m3 and e4m3, on several versions of the code. These are known to stop it:
-
-      - e2m2: a zombie stands on a plat that it has to ride.
-      - e3m5: the wind tunnel carries it past the way on.
-      - e1m7: Chthon dies only to the lightning, whose electrodes have to be moved first.
-      - e3m4's trains, e4m2, and e3m2's secret.
-    depends:
-    - L-254
+    depends: []
     deliverable:
     - '`cargo xtask smoke --journey routes`: the walk of each level''s exit route in the preview host''s game, for id''s 32 levels with `--game quake=<install>` and for each generated level, with a row for each level that names every leg that ended elsewhere'
     - 'The checker, the walks and the bots fixed until every leg of the 32 levels ends where the checker says, each fix with its test on a small map and its spec statement'
-    - 'The discovery player fixed until it finishes all 32 levels in the gating run'
     acceptance:
-    - 'The routes journey reaches the exit of all 32 levels with no leg that ends elsewhere, or each that does is named in the issue with the reason that the player needs none of it'
-    - 'cargo xtask smoke --journey id finishes all 32 levels, twice in a row'
-    - 'docs/releasing.md runs both before a tag'
+    - 'The routes journey reaches the exit of all 32 levels with no leg that ends elsewhere, or each that does is named in the issue with the reason that no walk to the exit needs it'
+    - 'docs/releasing.md runs it before a tag, ahead of the discovery run'
     verify:
-    - cargo xtask smoke --journey routes,id --game quake=<install>, its report in the PR
+    - cargo xtask smoke --journey routes --game quake=<install>, its report in the PR
     - cargo xtask ci

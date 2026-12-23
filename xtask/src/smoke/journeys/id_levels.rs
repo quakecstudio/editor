@@ -15,7 +15,9 @@ use serde_json::json;
 use super::super::player::{Mode, Outcome, Player};
 use super::super::surface::Surface;
 use super::super::{Game, Journey, Named, Project, Run, on_mcp};
-use super::real::{GLANCE, STEP_FRAMES, STEPS, call, case, keep, map_of, start, summary};
+use super::real::{
+    GLANCE, STEP_FRAMES, STEPS, call, case, keep, keep_walks, map_of, start, summary,
+};
 
 /// id's levels in the order the game reaches them: the start map, the four episodes with each
 /// one's secret level, and the end map.
@@ -56,13 +58,13 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
                 .filter(|level| run.levels.is_empty() || run.levels.contains(level))
                 .collect();
             for level in levels {
-                let kept = run.dir.join("failures").join(format!("id-{level}"));
+                let dir = run.dir.clone();
                 case(
                     run,
                     Journey::Id,
                     &format!("quake {level}"),
                     surface,
-                    |surface| finish(surface, level, &kept),
+                    |surface| finish(surface, level, &dir),
                 );
             }
         },
@@ -73,19 +75,21 @@ pub(crate) fn run(run: &mut Run, assets: &Path) {
 fn finish(
     surface: &mut dyn Surface,
     level: &str,
-    kept: &Path,
+    run_dir: &Path,
 ) -> Result<(String, Option<bool>), String> {
     start(surface, level, &json!({ "mode": "single" }))?;
     let (outcome, tally, last) = Player::new(surface, Mode::Gating, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
+        let kept = run_dir.join("failures").join(format!("id-{level}"));
         return Err(format!(
             "{} (kept in {})",
             summary(outcome, &tally),
-            keep(kept, &last, &tally)
+            keep(&kept, &last, &tally)
         ));
     }
+    keep_walks(run_dir, &format!("id-{level}"), &tally);
     if level == LAST {
         return Ok((format!("finished in {} frames", tally.frames), None));
     }

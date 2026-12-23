@@ -413,6 +413,15 @@ pub(crate) fn keep(dir: &Path, last: &Value, tally: &Tally) -> String {
     dir.display().to_string()
 }
 
+/// Writes the walks of a finished level under the run's `walks`, so one that came near its budget
+/// shows where the frames went.
+pub(crate) fn keep_walks(run_dir: &Path, case: &str, tally: &Tally) {
+    let dir = run_dir.join("walks");
+    let _made = fs::create_dir_all(&dir);
+    let name = format!("{}.txt", case.replace(' ', "-"));
+    let _written = fs::write(dir.join(name), tally.log());
+}
+
 /// One line on how a play went.
 pub(crate) fn summary(outcome: Outcome, tally: &Tally) -> String {
     format!(

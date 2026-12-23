@@ -21,6 +21,7 @@ use super::super::player::{Mode, Outcome, Player, Tally};
 use super::super::report::{Row, Verdict};
 use super::super::surface::{CallError, Surface};
 use super::super::{Game, Run};
+use super::real::keep_walks;
 
 /// How long the commands that build may take.
 const BUILD_WAIT: Duration = Duration::from_secs(900);
@@ -175,6 +176,7 @@ fn level(
             Some(&tally),
         ));
     }
+    keep_walks(&run.dir, case, &tally);
 
     start(surface, &path)?;
     let (reported, played, _) = Player::new(surface, Mode::Reported, size.budget())
