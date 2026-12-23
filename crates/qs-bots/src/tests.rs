@@ -471,8 +471,11 @@ fn a_walk_waits_at_the_top_of_a_plat_and_rides_it_down() {
         stride_at(&mut walk, 0.0, &me)
     };
     let on_top = Vec3::new(50.0, 0.0, 152.0);
+    let near = Vec3::new(62.0, 0.0, 152.0);
     for (held, speed) in [("at its top", 0.0), ("on its way up", 150.0)] {
-        assert_eq!(toward(rim, plat(128.0, speed)), None, "{held}");
+        // spec BOT-4.23: it waits close by, 4 short of the trigger's reach.
+        assert_eq!(toward(rim, plat(128.0, speed)), Some(drop), "{held}");
+        assert_eq!(toward(near, plat(128.0, speed)), None, "{held}");
         assert_eq!(toward(on_top, plat(128.0, speed)), Some(rim), "{held}");
     }
     assert_eq!(toward(rim, plat(120.0, -150.0)), Some(drop), "it goes down");

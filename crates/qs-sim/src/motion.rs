@@ -67,6 +67,17 @@ impl Motion {
         }
     }
 
+    /// How far a player on the ground at `speed` slides once it lets go, at most: friction takes its
+    /// share of the speed a second, and more once it is slower than `sv_stopspeed` (PHYS-9.3).
+    #[must_use]
+    pub const fn slide(&self, speed: f32) -> f32 {
+        if self.friction > 0.0 {
+            speed / self.friction
+        } else {
+            f32::INFINITY
+        }
+    }
+
     /// What a player that asks to run at `asked` against its speed takes off it in a second, on the
     /// ground besides friction and in the air (PHYS-9.2, PHYS-9.4).
     #[must_use]

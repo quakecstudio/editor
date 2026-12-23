@@ -766,16 +766,15 @@ opens them.
 - **BOT-4.10** A walker goes down a lift by standing on it. This holds when its next place is more
   than 48 below it, at the bottom of a plat that is not there yet and will go there by itself (its
   `nextthink` is above 0).
-  - While the plat is at its top, or goes up, the walker waits. It stands at the last place of its
-    route that is clear of the plat's trigger. A player who touches the trigger holds the plat at
+  - While the plat is at its top, or goes up, the walker waits, clear of the plat's trigger. One in
+    the trigger goes back to the last place of its route that is clear of it. A player who touches the trigger holds the plat at
     its top ("`self.nextthink = self.ltime + 1;	// delay going down`", `plats.qc`,
     `plat_center_touch`).
   - The walker is not stuck while it waits there. A plat rests at its top for 3 seconds
     ("`self.nextthink = self.ltime + 3;`", `plats.qc`, `plat_hit_top`). When the plat has stayed at
     its top for 4 seconds, something else holds it, and the stuck check of BOT-4.1 applies again.
   - Once the plat goes down, the walker follows its route onto the plat.
-  - When it stands on the plat, within 4 across of its next place, it turns to the place after that.
-    It then leaves the plat as soon as it can. If it stayed, it would touch the trigger at the
+  - Once over the plat it leaves it as soon as it can (BOT-4.23). If it stayed, it would touch the trigger at the
     bottom, and the plat would carry it up again.
 - **BOT-4.11** A route may cross the top of a plat. If the plat goes down with the walker, the places
   on its top hang in the air. The walker passes each of them once it is more than 18 below it, and
@@ -878,6 +877,20 @@ opens them.
     floors within a step of each other are walked both ways and the plat's bottom is level. That
     place is as far off as the plat's own size needs, and is not in slime or lava. One straight out
     from a side of the plat is taken before one round a corner of it.
+- **BOT-4.23** A walker boards a plat that goes down in time to leave it at the bottom (BOT-4.10). A
+  plat 128 high is at its bottom in about a second. A player who touches its trigger there is
+  carried up again ("`if (self.state == STATE_BOTTOM) plat_go_up ();`", `plats.qc`,
+  `plat_center_touch`).
+  - The walker waits close to the plat. It comes toward it as long as it would still stop 4 or more
+    short of where it may not stand, by the slide its speed and `sv_friction` give it. It stops
+    running back from the plat in the same way.
+  - It never leaps onto a plat that goes down, and takes no run-up on a plat that moves. In the air
+    it would come down once the plat is at its bottom.
+  - Over the plat it runs for the last place of its route on the plat, and once within 24 across of
+    that it runs for the way off. A route that ends on the plat ends there.
+  - A walker that a plat carried back up runs on for the way off while the plat rises. At the top it
+    steps clear of the trigger and waits, as before its first ride. The place it steps back to is
+    within 48 of its own height, and so not one at the plat's foot.
 
 ## BOT-5 Aim
 

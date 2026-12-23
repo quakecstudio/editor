@@ -1099,6 +1099,82 @@ fn a_walk_goes_down_a_lift_from_its_top_landing() {
     assert_eq!(ended["end"], "arrived", "down the lift: {ended}");
 }
 
+/// A sealed corridor 112 wide with a lift as long as the generator makes one, with id's trigger
+/// field: from the landing the player starts on, whose floor is at 0, x 0 to 224 down 128 to a
+/// floor to the east, whose way in is 112 high.
+fn long_lift() -> MapFile {
+    let (west, east, wide, high, low, wall) = (-512.0, 736.0, 56.0, 256.0, -128.0, 16.0);
+    let block = |from: f64, to: f64, [bottom, top]: [f64; 2]| {
+        cuboid([from, -wide, bottom], [to, wide, top])
+    };
+    let under = low - 2.0 * wall;
+    let (south, north) = (-wide - wall, wide + wall);
+    let brushes = vec![
+        cuboid(
+            [west - wall, south, under - wall],
+            [east + wall, north, under],
+        ),
+        cuboid(
+            [west - wall, south, high],
+            [east + wall, north, high + wall],
+        ),
+        cuboid([west - wall, south, under], [west, north, high]),
+        cuboid([east, south, under], [east + wall, north, high]),
+        cuboid([west, south, under], [east, -wide, high]),
+        cuboid([west, wide, under], [east, north, high]),
+        block(west, 0.0, [under, 0.0]),
+        block(0.0, 224.0, [under, low - wall]),
+        block(224.0, east, [under, low]),
+        block(224.0, 240.0, [-wall, high]),
+    ];
+    let mut file = MapFile::new();
+    file.push_entity(entity("worldspawn", &[], brushes));
+    file.push_entity(entity(
+        "info_player_start",
+        &[("origin", "-448 0 24")],
+        Vec::new(),
+    ));
+    file.push_entity(entity(
+        "func_plat",
+        &[("height", "128"), ("spawnflags", "128")],
+        vec![block(0.0, 224.0, [-wall, 0.0])],
+    ));
+    file
+}
+
+// spec BOT-4.23: down a lift 224 long that takes a second to go down, a walk arrives within one
+// walk, though the plat is at its bottom when it starts and the way off is at the far end: to the
+// floor past the lift, from its landing and from the raised lift, and to the lift's own bottom, in
+// each game. Before, the walker waited a run's slide away, leapt over the plat going down and was
+// carried up again (Hexen II, seed 1798012236)
+#[test]
+fn a_walk_goes_down_a_long_lift_in_one_go() {
+    let (floor, bottom, on_lift) = ([400.0, 0.0], [150.0, 0.0], [100.0, 0.0]);
+    for spec in COURSES {
+        let game = spec.game;
+        for (from, to) in [
+            (None, floor),
+            (Some(on_lift), floor),
+            (Some(on_lift), bottom),
+        ] {
+            let mut host = on_map(spec, "longlift", &long_lift());
+            if let Some([x, y]) = from {
+                let (ended, _) = walked(&mut host, &json!({ "point": [x, y, -104.0] }));
+                assert_eq!(ended["end"], "arrived", "{game:?}, onto the lift: {ended}");
+                // The lift carries the player up, and waits at its top while it stands there.
+                super::advanced_state(&mut host, 300);
+                assert!(host.origin()[2] > -30.0, "{game:?}: {:?}", host.origin());
+            }
+            let [x, y] = to;
+            let (ended, _) = walked(&mut host, &json!({ "point": [x, y, -104.0] }));
+            assert_eq!(
+                ended["end"], "arrived",
+                "{game:?}, {from:?} to {to:?}: {ended}"
+            );
+        }
+    }
+}
+
 // spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it
 // lands, and no move reaches the game with jump held while FL_JUMPRELEASED is clear, though in
 // QuakeWorld the client sends fewer moves than the host runs frames, in Quake and QuakeWorld

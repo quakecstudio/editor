@@ -123,6 +123,9 @@ struct Hold {
     number: usize,
     /// Whether the plat is still on its way up.
     plat: HeldPlat,
+    /// Where on its route the walker goes once the plat has gone, whom it waits for close by
+    /// (BOT-4.10); `None` at the plat's foot.
+    onto: Option<Vec3>,
 }
 
 /// A walker's wait for a plat that stays at its top (BOT-4.10).
@@ -149,6 +152,17 @@ impl Hold {
         let [x, y, _] = at.get();
         let [[west, east], [south, north]] = self.sides;
         x <= west || x >= east || y <= south || y >= north
+    }
+
+    /// Whether `me` at `at`, outside its sides, still stops short of them once it has run a little
+    /// more toward `onto`.
+    fn stays_out(&self, at: Vec3, onto: Vec3, me: &Body) -> bool {
+        let Some([way_x, way_y]) = way_to(at, onto) else {
+            return false;
+        };
+        let speed = me.velocity.x() * way_x + me.velocity.y() * way_y;
+        let ahead = me.motion.slide(speed.max(0.0)) + ABOARD;
+        self.is_out(at + Vec3::new(way_x * ahead, way_y * ahead, 0.0))
     }
 
     /// Whether `at` is straight out from one of the column's sides, and not round a corner of it.
@@ -320,6 +334,9 @@ pub struct Walk {
     entering: Option<Vec3>,
     /// Where it may not stand, for a plat that is up under its next place to go down (BOT-4.10).
     hold: Option<Hold>,
+    /// The plat going down that it runs onto, or the moving one it stands on (BOT-4.10), by its
+    /// number.
+    boards: Option<usize>,
     /// Its wait for a plat at its top (BOT-4.10), kept over a route chosen afresh and ended when the
     /// plat moves.
     waiting: Option<Wait>,
@@ -352,6 +369,7 @@ impl Walk {
             coming: Vec::new(),
             entering: None,
             hold: None,
+            boards: None,
             waiting: None,
             door: None,
             door_moved: None,
@@ -417,7 +435,7 @@ impl Walk {
             return;
         };
         let at = standing(me);
-        if hold.is_out(at) || self.off_trigger(&hold).is_some() {
+        if hold.is_out(at) || self.off_trigger(&hold, at).is_some() {
             return;
         }
         let way = graph.nearest(at).and_then(|from| {
@@ -504,6 +522,17 @@ impl Walk {
     /// down, and passes the place once it stands there.
     fn watch_descent(&mut self, bodies: &[Body], me: &Body) {
         let held = self.hold.take();
+        let feet = standing(me).z() - PLAYER_FEET;
+        self.boards = bodies
+            .iter()
+            .find(|body| {
+                let named = body.classname.as_slice();
+                (named == b"plat" || named == b"func_plat")
+                    && body.velocity.z() != 0.0
+                    && body.is_across(standing(me), 0.0)
+                    && (feet - body.top()).abs() <= STEP_HEIGHT
+            })
+            .map(|body| body.number);
         self.waiting = self.waiting.filter(|wait| {
             bodies
                 .iter()
@@ -522,37 +551,49 @@ impl Walk {
             self.watch_foot(bodies, foot);
             if ride.is_some()
                 && self.hold.is_none()
-                && let Some(back) = held.and_then(|hold| self.off_trigger(&hold))
+                && let Some(back) = held.and_then(|hold| self.off_trigger(&hold, at))
             {
                 self.next = back.saturating_add(1);
             }
             return;
         }
-        let Some((plat, rise)) = bodies
+        // One the plat carried back up from its bottom has its next place off the plat.
+        let carried = self
+            .move_made()
+            .map(|(from, _)| from)
+            .filter(|from| at.z() - from.z() > JUMP_HEIGHT);
+        let Some(plat) = bodies
             .iter()
             .filter(|body| {
                 let named = body.classname.as_slice();
                 (named == b"plat" || named == b"func_plat")
                     && body.nextthink > 0.0
-                    && body.is_across(place, PLAYER_HALF_WIDTH)
+                    && (body.is_across(place, PLAYER_HALF_WIDTH)
+                        || carried.is_some_and(|from| body.is_across(from, PLAYER_HALF_WIDTH)))
             })
-            .map(|body| (body, at.z() - PLAYER_FEET - body.top()))
-            .find(|&(body, rise)| {
-                rise >= -STEP_HEIGHT && body.top() + PLAYER_FEET - place.z() > STEP_HEIGHT
+            .find(|body| {
+                at.z() - PLAYER_FEET - body.top() >= -STEP_HEIGHT
+                    && body.top() + PLAYER_FEET - place.z() > STEP_HEIGHT
             })
         else {
             return;
         };
         if plat.velocity.z() < 0.0 {
-            if rise <= STEP_HEIGHT && apart(at, place).0 <= ABOARD {
-                self.next = self.next.saturating_add(1);
-            } else if let Some(back) = held.and_then(|hold| self.off_trigger(&hold)) {
+            self.boards = Some(plat.number);
+            if plat.is_across(at, 0.0) {
+                self.leave_by(plat, at);
+            } else if let Some(back) = held.and_then(|hold| self.off_trigger(&hold, at)) {
                 self.next = back.saturating_add(1);
             }
             return;
         }
+        // One carried up runs for the way off as long as the plat still rises.
+        if plat.velocity.z() > 0.0 && !plat.is_across(place, PLAYER_HALF_WIDTH) {
+            return;
+        }
         let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.abs.mins().get(), plat.abs.maxs().get());
         self.hold = Some(Hold {
+            onto: Some(place),
             sides: [
                 [min_x + CLEAR_OF_TRIGGER, max_x - CLEAR_OF_TRIGGER],
                 [min_y + CLEAR_OF_TRIGGER, max_y - CLEAR_OF_TRIGGER],
@@ -564,6 +605,28 @@ impl Walk {
                 HeldPlat::AtTop
             },
         });
+    }
+
+    /// Passes the places of its route on `plat`, which goes down with the walker at `at`, up to the
+    /// last before the way off, and that one too once it is come to across (BOT-4.10). The walker
+    /// has only as long as the plat takes to go down: at the bottom it would be carried up again.
+    fn leave_by(&mut self, plat: &Body, at: Vec3) {
+        let on = |place: &Vec3| plat.is_across(*place, 0.0);
+        let ahead = self.route.get(self.next..).unwrap_or_default();
+        let aboard = ahead.iter().take_while(|place| on(place)).count();
+        let Some(off) = self.next.checked_add(aboard).filter(|_| aboard > 0) else {
+            return;
+        };
+        let last = off.saturating_sub(1);
+        let come_to = self
+            .route
+            .get(last)
+            .is_some_and(|&place| apart(at, place).0 <= REACHED_ACROSS);
+        self.next = if come_to && off < self.route.len() {
+            off
+        } else {
+            last
+        };
     }
 
     /// Looks for a plat that is not down where the walker's next place, at the walker's own
@@ -585,6 +648,7 @@ impl Walk {
         let ([min_x, min_y, _], [max_x, max_y, _]) = (plat.abs.mins().get(), plat.abs.maxs().get());
         let vertical = plat.velocity.z();
         self.hold = Some(Hold {
+            onto: None,
             sides: [
                 [min_x - CLEAR_OF_COLUMN, max_x + CLEAR_OF_COLUMN],
                 [min_y - CLEAR_OF_COLUMN, max_y + CLEAR_OF_COLUMN],
@@ -600,21 +664,35 @@ impl Walk {
         });
     }
 
-    /// The last place of its route before the next that is out of `hold` (BOT-4.10).
-    fn off_trigger(&self, hold: &Hold) -> Option<usize> {
+    /// The last place of its route before the next that is out of `hold` (BOT-4.10), on the walker's
+    /// own floor: one carried back up has places at the plat's foot behind it on its route too.
+    fn off_trigger(&self, hold: &Hold, at: Vec3) -> Option<usize> {
         let walked = self.route.get(..self.next)?;
-        walked.iter().rposition(|&place| hold.is_out(place))
+        walked
+            .iter()
+            .rposition(|&place| hold.is_out(place) && apart(at, place).1.abs() <= JUMP_HEIGHT)
     }
 
     /// The stride of a walker that waits for a plat to go down under its next place (BOT-4.10): to
-    /// the last place of its route before it that is clear of the plat's trigger, then a wait;
-    /// `None` when it waits for none, or no place is.
+    /// the last place of its route before it that is clear of the plat's trigger, then a wait as
+    /// near the plat as it stops short of the trigger; `None` when it waits for none, or no place is.
     fn stand_off(&self, me: &Body) -> Option<Stride> {
         let hold = self.hold.as_ref()?;
-        if hold.is_out(standing(me)) {
-            return Some(Stride::Wait);
-        }
-        let toward = *self.route.get(self.off_trigger(hold)?)?;
+        let at = standing(me);
+        let toward = if hold.is_out(at) {
+            let near = hold.onto.filter(|&onto| hold.stays_out(at, onto, me));
+            let Some(onto) = near else {
+                return Some(Stride::Wait);
+            };
+            onto
+        } else {
+            // It lets go in time to stop close by, not a run's slide away.
+            let slid = me.velocity.with_z(0.0).map(|speed| me.motion.slide(speed));
+            if hold.onto.is_some() && hold.is_out(at + slid) {
+                return Some(Stride::Wait);
+            }
+            *self.route.get(self.off_trigger(hold, at)?)?
+        };
         let [_, yaw] = angles_to(me.origin, toward);
         Some(Stride::Run {
             toward,
@@ -947,7 +1025,11 @@ impl Walk {
         // A gap the graph leapt is jumped from its near side, at a run, unless its far side is
         // so far below that running off the edge carries the walker across it (BOT-4.8).
         let gap = before
-            .filter(|&from| apart(from, point).0 > GAP && !run_off(from, point, me))
+            // Nor is a plat going down leapt onto, as it would be at its bottom before the walker
+            // lands, nor a run-up taken on one that moves.
+            .filter(|&from| {
+                self.boards.is_none() && apart(from, point).0 > GAP && !run_off(from, point, me)
+            })
             .map(|from| Gap::of(from, point, me));
         if let Some(gap) = &gap
             && let Some(back) = self.run_up(me, gap)
