@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The tops of things that move (NAV-5): lifts, trains, bridges and floors that a trigger raises. Each
+//! is a brush model that the game moves about. Where one was seen at rest its floors are places, as the
+//! world's are, and moves lead on to them, off them and, by riding, from one of its rests to another.
+//! What sets it moving is the game's own business: a player finds out by standing on it.
+//!
+//! Implements NAV-5.
+
+use qc_progs::Progs;
+use qs_sim::{Motion, QcValue, World};
+use qs_units::{DBounds, DVec3, Vec3};
+
+use crate::areas::{Areas, EDGE, Floor, PlaceId, STANDS_OVER, Shape};
+use crate::moves::{Landings, Move, Proposed, Travel};
+
+/// `SOLID_BSP`.
+const SOLID_BSP: f32 = 4.0;
+/// How near a rest a thing's origin is for it to be there, in units.
+const AT_REST: f32 = 1.0;
+/// The most rests of one thing that are kept.
+const MOST_RESTS: usize = 8;
+/// How far across from a thing the floors lie that moves lead on to it from: a running jump's length.
+const NEAR: f64 = 300.0;
+/// How near a player, in units, a thing that moves may be about to let it by.
+const BESIDE: f32 = 64.0;
+
+/// The vector field `name` of edict `n`.
+fn vector(world: &World, progs: &Progs<'_>, n: usize, name: &str) -> Option<Vec3> {
+    match world.edict_field(progs, n, name) {
+        Some(QcValue::Vector(value)) => Some(Vec3::from_array(value)),
+        Some(_) | None => None,
+    }
+}
+
+/// Whether edict `n` is a thing that is moving now.
+pub(crate) fn is_moving(world: &World, progs: &Progs<'_>, n: usize) -> bool {
+    vector(world, progs, n, "velocity").is_some_and(|velocity| !velocity.is_zero())
+}
+
+/// A thing that moves, at one of the places where it was seen at rest (NAV-5.2).
+#[derive(Clone, Debug)]
+pub(crate) struct Rest {
+    /// The edict of the thing.
+    edict: usize,
+    model: usize,
+    origin: Vec3,
+    /// The number of the place that its first floor is.
+    first: usize,
+    /// Its floors, where they are in the level.
+    floors: Vec<Floor>,
+    bounds: DBounds,
+}
+
+impl Rest {
+    /// The places its floors are.
+    fn places(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
+        (self.first..)
+            .map_while(PlaceId::numbered)
+            .zip(&self.floors)
+    }
+
+    /// Whether the thing is at this rest now, and does not move.
+    fn is_there(&self, world: &World, progs: &Progs<'_>) -> bool {
+        vector(world, progs, self.edict, "origin")
+            .is_some_and(|origin| (origin - self.origin).length() < AT_REST)
+            && !is_moving(world, progs, self.edict)
+    }
+
+    /// Whether `at` is no more than `near` across from its floors.
+    fn is_by(&self, at: DVec3, near: f64) -> bool {
+        let (low, high) = (self.bounds.mins(), self.bounds.maxs());
+        at.x() > low.x() - near
+            && at.x() < high.x() + near
+            && at.y() > low.y() - near
+            && at.y() < high.y() + near
+    }
+}
+
+/// The things of a level that move, as a player has seen them at rest (NAV-5.2).
+#[derive(Clone, Debug, Default)]
+pub struct Rests {
+    all: Vec<Rest>,
+    /// The edicts of the level's brush models that stop a player.
+    things: Vec<usize>,
+}
+
+impl Rests {
+    /// The rest that has `place`, `None` for a place of the world.
+    fn of(&self, place: PlaceId) -> Option<&Rest> {
+        self.all.iter().find(|rest| {
+            place
+                .index()
+                .checked_sub(rest.first)
+                .is_some_and(|n| n < rest.floors.len())
+        })
+    }
+
+    /// How many rests of the thing `edict` are known.
+    fn known(&self, edict: usize) -> usize {
+        self.all.iter().filter(|rest| rest.edict == edict).count()
+    }
+
+    /// Looks where the things of `world` are, and gives the moves that come of each that is at a rest
+    /// for the first time (NAV-5.2 to NAV-5.4).
+    pub(crate) fn look(
+        &mut self,
+        areas: &Areas,
+        world: &World,
+        progs: &Progs<'_>,
+        motion: &Motion,
+    ) -> Vec<Move> {
+        let mut found = Proposed::default();
+        self.things.clear();
+        for entity in world.entities() {
+            let n = entity.number.index();
+            let Some(model) = entity
+                .model
+                .strip_prefix('*')
+                .and_then(|model| model.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            if world.edict_field(progs, n, "solid") != Some(QcValue::Float(SOLID_BSP)) {
+                continue;
+            }
+            self.things.push(n);
+            let Some(shape) = areas.model(model).filter(|shape| !shape.floors.is_empty()) else {
+                continue;
+            };
+            let is_known =
+                |rest: &Rest| rest.edict == n && (rest.origin - entity.origin).length() < AT_REST;
+            if self.all.iter().any(is_known)
+                || self.known(n) >= MOST_RESTS
+                || is_moving(world, progs, n)
+            {
+                continue;
+            }
+            if let Some(rest) = self.seen(areas, shape, n, model, entity.origin) {
+                self.propose(areas, world, progs, motion, &rest, &mut found);
+                self.all.push(rest);
+            }
+        }
+        found.into_moves()
+    }
+
+    /// The thing `edict` at a rest of its own, whose floors are the next places.
+    fn seen(
+        &self,
+        areas: &Areas,
+        shape: &Shape,
+        edict: usize,
+        model: usize,
+        origin: Vec3,
+    ) -> Option<Rest> {
+        let first = self.all.last().map_or_else(
+            || areas.floors().len().checked_add(areas.waters().len()),
+            |last| last.first.checked_add(last.floors.len()),
+        )?;
+        let floors: Vec<Floor> = shape
+            .floors
+            .iter()
+            .map(|floor| Floor {
+                area: floor.area,
+                corners: floor
+                    .corners
+                    .iter()
+                    .map(|&corner| corner + DVec3::from(origin))
+                    .collect(),
+            })
+            .collect();
+        let corners: Vec<DVec3> = floors
+            .iter()
+            .flat_map(|floor| floor.corners.iter().copied())
+            .collect();
+        Some(Rest {
+            edict,
+            model,
+            origin,
+            first,
+            bounds: DBounds::around(&corners)?,
+            floors,
+        })
+    }
+
+    /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from it and
+    /// to it.
+    fn propose(
+        &self,
+        areas: &Areas,
+        world: &World,
+        progs: &Progs<'_>,
+        motion: &Motion,
+        rest: &Rest,
+        found: &mut Proposed,
+    ) {
+        let alone = Ground::new(areas, vec![rest]);
+        alone.moves_by(rest, motion, found);
+        // One thing may lead to another, as the parts of a stair that rises do.
+        for other in &self.all {
+            let near = other.floors.iter().flat_map(|floor| &floor.corners);
+            if other.edict != rest.edict
+                && near.into_iter().any(|&corner| rest.is_by(corner, NEAR))
+                && other.is_there(world, progs)
+            {
+                Ground::new(areas, vec![rest, other]).moves_between(rest, other, motion, found);
+            }
+        }
+        for other in self.all.iter().filter(|other| other.edict == rest.edict) {
+            for ((here, floor), (there, moved)) in rest.places().zip(other.places()) {
+                let (one, two) = (floor.middle().to_f32(), moved.middle().to_f32());
+                for (from, to, start, end) in [(here, there, one, two), (there, here, two, one)] {
+                    found.add(Move {
+                        from,
+                        to,
+                        travel: Travel::Ride,
+                        start,
+                        end,
+                        edge: 0.0,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// The level with some things in it that move, each at a rest (NAV-5.3): where a player fits and what it
+/// comes down on.
+#[derive(Clone, Debug)]
+pub(crate) struct Ground<'a> {
+    pub(crate) areas: &'a Areas,
+    rests: Vec<(&'a Rest, &'a Shape)>,
+}
+
+impl<'a> Ground<'a> {
+    /// The level `areas` with `rests` in it.
+    pub(crate) fn new(areas: &'a Areas, rests: Vec<&'a Rest>) -> Self {
+        let rests = rests
+            .into_iter()
+            .filter_map(|rest| Some((rest, areas.model(rest.model)?)))
+            .collect();
+        Self { areas, rests }
+    }
+
+    /// Whether a player whose origin is at `point` fits there.
+    pub(crate) fn fits(&self, point: Vec3) -> bool {
+        self.areas.at(point).is_some()
+            && !self
+                .rests
+                .iter()
+                .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
+    }
+
+    /// The highest thing at most `most` under `point` that a player falling from there stops on.
+    fn thing_under(&self, point: Vec3, most: f32) -> Option<(f32, &'a Rest)> {
+        self.rests
+            .iter()
+            .filter_map(|(rest, shape)| {
+                let top = self.areas.top_under(shape, rest.origin, point, most)?;
+                Some((top, *rest))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// The height at which a player falling from `point` stops, `None` when that is more than `most`
+    /// below or it does not fit there.
+    pub(crate) fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
+        if !self.fits(point) {
+            return None;
+        }
+        let world = self.areas.floor_under(point, most);
+        let thing = self.thing_under(point, most).map(|(top, _)| top);
+        match (world, thing) {
+            (Some(world), Some(thing)) => Some(world.max(thing)),
+            (world, thing) => world.or(thing),
+        }
+    }
+
+    /// The place that a player whose origin is at `point` is at, as [`Areas::place_at`] has it for the
+    /// world alone.
+    pub(crate) fn place_at(&self, point: Vec3) -> Option<PlaceId> {
+        let world = || self.areas.place_at(point);
+        let Some((top, rest)) = self.thing_under(point, STANDS_OVER) else {
+            return world();
+        };
+        let lower = self.areas.floor_under(point, STANDS_OVER);
+        if lower.is_some_and(|floor| floor > top) {
+            return world();
+        }
+        let at = DVec3::from(point.with_z(top));
+        rest.places()
+            .map(|(id, floor)| (floor.off(at), id))
+            .filter(|&(off, _)| off <= EDGE)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
+    }
+
+    /// Proposes the moves between the world and `rest`, out over the edges of its floors and of the
+    /// world's floors near it.
+    fn moves_by(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
+        for (id, floor) in rest.places() {
+            for edge in floor.edges() {
+                self.step_out(id, &edge, found);
+                self.areas.landings().leaps(self, id, &edge, motion, found);
+            }
+        }
+        let tops = Landings::of(rest.places());
+        let mut near = Proposed::default();
+        for (id, floor) in self.areas.named_floors() {
+            for edge in floor.edges() {
+                if rest.is_by(edge.at, NEAR) {
+                    self.step_out(id, &edge, &mut near);
+                    tops.leaps(self, id, &edge, motion, &mut near);
+                }
+            }
+        }
+        let is_onto = |made: &Move| {
+            rest.places()
+                .any(|(id, _)| id == made.to || id == made.from)
+        };
+        for made in near.into_moves().into_iter().filter(is_onto) {
+            found.add(made);
+        }
+    }
+
+    /// Proposes the moves from each of `one` and `two` to the other.
+    fn moves_between(&self, one: &Rest, two: &Rest, motion: &Motion, found: &mut Proposed) {
+        let mut near = Proposed::default();
+        for (from, to) in [(one, two), (two, one)] {
+            let tops = Landings::of(to.places());
+            for (id, floor) in from.places() {
+                for edge in floor.edges().iter().filter(|edge| to.is_by(edge.at, NEAR)) {
+                    self.step_out(id, edge, &mut near);
+                    tops.leaps(self, id, edge, motion, &mut near);
+                }
+            }
+        }
+        let is_thing = |id: PlaceId| {
+            let mut places = one.places().chain(two.places());
+            places.any(|(place, _)| place == id)
+        };
+        for made in near.into_moves() {
+            if is_thing(made.from) && is_thing(made.to) {
+                found.add(made);
+            }
+        }
+    }
+}
+
+/// The game as it is at one moment, with what a player knows of the level (NAV-5.3).
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    /// The level's areas.
+    pub areas: &'a Areas,
+    /// The things in it that move.
+    pub rests: &'a Rests,
+    /// The game.
+    pub world: &'a World,
+    /// Its progs.
+    pub progs: &'a Progs<'a>,
+}
+
+impl Scene<'_> {
+    /// The place that a player whose origin is at `point` is at now: on the top of a thing at one of its
+    /// rests, or of the world (NAV-5.3).
+    #[must_use]
+    pub fn place_at(&self, point: Vec3) -> Option<PlaceId> {
+        let at = DVec3::from(point);
+        let near = self
+            .rests
+            .all
+            .iter()
+            .filter(|rest| rest.is_by(at, EDGE) && rest.is_there(self.world, self.progs))
+            .collect();
+        Ground::new(self.areas, near).place_at(point)
+    }
+
+    /// Whether `place` can be stood on now: it is the world's, or its thing is there.
+    #[must_use]
+    pub fn is_there(&self, place: PlaceId) -> bool {
+        self.rests
+            .of(place)
+            .is_none_or(|rest| rest.is_there(self.world, self.progs))
+    }
+
+    /// Whether `place` may be there again: its thing was seen at more rests than one (NAV-5.5).
+    pub(crate) fn may_come(&self, place: PlaceId) -> bool {
+        self.rests
+            .of(place)
+            .is_none_or(|rest| self.rests.known(rest.edict) > 1)
+    }
+
+    /// Whether a thing moves so near `at` that it may be about to let a player by (NAV-5.6).
+    pub(crate) fn moves_beside(&self, at: Vec3) -> bool {
+        let is_beside = |n| {
+            let low = vector(self.world, self.progs, n, "absmin")?;
+            let high = vector(self.world, self.progs, n, "absmax")?;
+            let nearest = at.max(low).min(high);
+            Some((nearest - at).length() < BESIDE)
+        };
+        self.rests
+            .things
+            .iter()
+            .any(|&n| is_moving(self.world, self.progs, n) && is_beside(n) == Some(true))
+    }
+}

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_units::{Axis, DVec3, Vec3};
 
-use crate::moves::OVER;
+use crate::moves::{Landings, OVER};
 use crate::water::Water;
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
@@ -31,9 +31,9 @@ const ON_PLANE: f64 = 0.02;
 /// The corners of the least winding that has an area.
 const CORNERS: usize = 3;
 /// How far down a player that stands on a floor may be above it, as on a step's edge.
-const STANDS_OVER: f32 = 20.0;
+pub(crate) const STANDS_OVER: f32 = 20.0;
 /// How far outside a floor's edge a point is still taken to be over it, in units.
-const EDGE: f64 = 1.0;
+pub(crate) const EDGE: f64 = 1.0;
 /// The most pieces the floors are cut into before the map is refused.
 const MOST_PIECES: usize = 4_000_000;
 
@@ -80,7 +80,7 @@ pub struct Floor {
 impl Floor {
     /// How far `at` is outside its edges, across, or how far off its plane when that is more; below 0
     /// inside. A point far under or over it is far off.
-    fn off(&self, at: DVec3) -> f64 {
+    pub(crate) fn off(&self, at: DVec3) -> f64 {
         let (Some(&a), Some(&b), Some(&c)) = (
             self.corners.first(),
             self.corners.get(1),
@@ -110,6 +110,15 @@ impl Floor {
             outside
         }
     }
+}
+
+/// A brush model of the level besides the world, where the map has it (NAV-5.1).
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    /// The root of its player's hull.
+    head: i32,
+    /// Its floors.
+    pub(crate) floors: Vec<Floor>,
 }
 
 /// Why a level has no areas.
@@ -154,8 +163,11 @@ pub struct Areas {
     head: i32,
     areas: HashMap<Leaf, AreaId>,
     floors: Vec<Floor>,
+    /// The brush models that may move, the world's own left out, by their numbers less 1.
+    models: Vec<Shape>,
     /// The floors of each area.
     floors_of: HashMap<AreaId, Vec<PlaceId>>,
+    landings: Landings,
     water: Water,
 }
 
@@ -177,10 +189,21 @@ impl Areas {
             head,
             areas: HashMap::new(),
             floors: Vec::new(),
+            models: Vec::new(),
             floors_of: HashMap::new(),
+            landings: Landings::default(),
             water: Water::none_in(bsp),
         };
-        areas.cut()?;
+        areas.floors = areas.cut(head)?;
+        for (id, floor) in (0..).map(PlaceId).zip(&areas.floors) {
+            areas.floors_of.entry(floor.area).or_default().push(id);
+        }
+        areas.landings = Landings::of(areas.named_floors());
+        for model in bsp.models.iter().skip(1) {
+            let head = *model.headnode.get(PLAYER_HULL).ok_or(NavError::NoHull)?;
+            let floors = areas.cut(head)?;
+            areas.models.push(Shape { head, floors });
+        }
         areas.flood(bsp)?;
         Ok(areas)
     }
@@ -245,7 +268,36 @@ impl Areas {
     /// The area that a player whose origin is at `point` is in, `None` in solid (NAV-1.2).
     #[must_use]
     pub fn at(&self, point: Vec3) -> Option<AreaId> {
-        let (mut num, mut leaf) = (self.head, None);
+        self.leaf_at(self.head, point)
+    }
+
+    /// The brush model `*model` of the level, `None` for the world and for one it does not have.
+    pub(crate) fn model(&self, model: usize) -> Option<&Shape> {
+        self.models.get(model.checked_sub(1)?)
+    }
+
+    /// Whether a player whose origin is at `point` is in the solid of `shape`, which has its own origin
+    /// at `origin` (NAV-5.1).
+    pub(crate) fn is_in(&self, shape: &Shape, origin: Vec3, point: Vec3) -> bool {
+        self.leaf_at(shape.head, point - origin).is_none()
+    }
+
+    /// The height at which a player falling from `point` stops on `shape`, as [`Areas::floor_under`]
+    /// has it for the world.
+    pub(crate) fn top_under(
+        &self,
+        shape: &Shape,
+        origin: Vec3,
+        point: Vec3,
+        most: f32,
+    ) -> Option<f32> {
+        self.first_under(shape.head, point - origin, most)
+            .map(|height| height + origin.z())
+    }
+
+    /// The area under the clipnode `head` that `point` is in, `None` in solid.
+    fn leaf_at(&self, head: i32, point: Vec3) -> Option<AreaId> {
+        let (mut num, mut leaf) = (head, None);
         // The tree was walked whole when it was cut, so no walk down it comes round again.
         while let Ok(node) = usize::try_from(num) {
             let (clip, plane) = self.node(node).ok()?;
@@ -268,9 +320,14 @@ impl Areas {
     /// below or `point` is in solid (NAV-1.4).
     #[must_use]
     pub fn floor_under(&self, point: Vec3, most: f32) -> Option<f32> {
-        self.at(point)?;
+        self.first_under(self.head, point, most)
+    }
+
+    /// The height of the first solid under `point` in the tree of `head`.
+    fn first_under(&self, head: i32, point: Vec3, most: f32) -> Option<f32> {
+        self.leaf_at(head, point)?;
         // The spans of the fall still to look down, the highest last.
-        let mut spans = vec![(self.head, point.z(), point.z() - most)];
+        let mut spans = vec![(head, point.z(), point.z() - most)];
         while let Some((num, top, bottom)) = spans.pop() {
             let Ok(node) = usize::try_from(num) else {
                 if num == CONTENTS_SOLID {
@@ -298,6 +355,11 @@ impl Areas {
         None
     }
 
+    /// Where a leap may land on the world's floors.
+    pub(crate) const fn landings(&self) -> &Landings {
+        &self.landings
+    }
+
     /// The water of the level.
     pub(crate) const fn water(&self) -> &Water {
         &self.water
@@ -317,12 +379,12 @@ impl Areas {
         Ok((clip, *plane))
     }
 
-    /// Finds the leaves that are not solid, and then the floors.
-    fn cut(&mut self) -> Result<(), NavError> {
+    /// Finds the leaves of the tree of `head` that are not solid, and then its floors.
+    fn cut(&mut self, head: i32) -> Result<Vec<Floor>, NavError> {
         let mut seen = vec![false; self.nodes.len()];
         let mut floors = Vec::new();
         // Each clipnode still to look at, with its leaf's name and the cuts over it.
-        let mut left: Vec<(i32, Leaf, Vec<Cut>)> = vec![(self.head, None, Vec::new())];
+        let mut left: Vec<(i32, Leaf, Vec<Cut>)> = vec![(head, None, Vec::new())];
         while let Some((num, leaf, over)) = left.pop() {
             let Ok(node) = usize::try_from(num) else {
                 if num != CONTENTS_SOLID {
@@ -347,16 +409,22 @@ impl Areas {
                 left.push((child, Some((node, side)), under));
             }
         }
-        let mut pieces = 0_usize;
+        let (mut pieces, mut found) = (0_usize, Vec::new());
         for (node, over) in floors {
-            self.floors_on(node, &over, &mut pieces)?;
+            self.floors_on(node, &over, &mut pieces, &mut found)?;
         }
-        Ok(())
+        Ok(found)
     }
 
     /// The floors on the plane of `node`, whose part of the hull `over` bounds: where an area is
     /// over the plane and solid is under it.
-    fn floors_on(&mut self, node: usize, over: &[Cut], pieces: &mut usize) -> Result<(), NavError> {
+    fn floors_on(
+        &self,
+        node: usize,
+        over: &[Cut],
+        pieces: &mut usize,
+        found: &mut Vec<Floor>,
+    ) -> Result<(), NavError> {
         let (clip, plane) = self.node(node)?;
         let cut = Cut::of(&plane);
         let Some(face) = over
@@ -377,9 +445,7 @@ impl Areas {
             };
             for (_, contents, corners) in self.leaves_on(below, node, piece, pieces)? {
                 if contents == CONTENTS_SOLID {
-                    let id = u32::try_from(self.floors.len()).map_err(|_| NavError::TooLarge)?;
-                    self.floors_of.entry(area).or_default().push(PlaceId(id));
-                    self.floors.push(Floor { area, corners });
+                    found.push(Floor { area, corners });
                 }
             }
         }

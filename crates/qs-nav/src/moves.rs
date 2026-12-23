@@ -13,6 +13,7 @@ use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{Axis, DVec3, Vec3};
 
 use crate::areas::{Areas, Floor, PlaceId};
+use crate::movers::Ground;
 
 /// How high a ledge a player jumps onto: what [`JUMP_SPEED`] under id's gravity rises, 45.6, less
 /// what the game's frames take off it.
@@ -71,6 +72,8 @@ pub enum Travel {
     Swim,
     /// It climbs out of a liquid over a rim.
     ClimbOut,
+    /// It stands on a thing that takes it there.
+    Ride,
 }
 
 impl Travel {
@@ -115,8 +118,8 @@ impl Move {
 }
 
 /// A point of a floor's edge, and the way straight out over it.
-struct Edge {
-    at: DVec3,
+pub(crate) struct Edge {
+    pub(crate) at: DVec3,
     out: DVec3,
 }
 
@@ -150,11 +153,15 @@ impl Proposed {
         kept.sort_by(|a, b| a.across().total_cmp(&b.across()));
         kept.truncate(WAYS);
     }
+
+    pub(crate) fn into_moves(self) -> Vec<Move> {
+        self.0.into_values().flatten().collect()
+    }
 }
 
 impl Floor {
     /// The points of its edges.
-    fn edges(&self) -> Vec<Edge> {
+    pub(crate) fn edges(&self) -> Vec<Edge> {
         let middle = self.middle();
         let mut edges = Vec::new();
         for (&a, &b) in self.corners.iter().zip(self.corners.iter().cycle().skip(1)) {
@@ -182,7 +189,7 @@ impl Floor {
     }
 
     /// The mean of its corners.
-    fn middle(&self) -> DVec3 {
+    pub(crate) fn middle(&self) -> DVec3 {
         let mut sum = DVec3::splat(0.0);
         let mut count = 0.0;
         for &corner in &self.corners {
@@ -203,22 +210,25 @@ impl Areas {
     #[must_use]
     pub fn moves(&self, motion: &Motion) -> Vec<Move> {
         let mut found = Proposed::default();
-        let landings = Landings::of(self);
+        let ground = Ground::new(self, Vec::new());
         for (id, floor) in self.named_floors() {
             for edge in floor.edges() {
-                self.step_out(id, &edge, &mut found);
-                landings.leaps(self, id, &edge, motion, &mut found);
+                ground.step_out(id, &edge, &mut found);
+                self.landings()
+                    .leaps(&ground, id, &edge, motion, &mut found);
             }
         }
         self.swim_out(&mut found);
-        found.0.into_values().flatten().collect()
+        found.into_moves()
     }
+}
 
+impl Ground<'_> {
     /// Where a player falling from `over` to a floor at `height` first swims.
     fn wet_above(&self, over: Vec3, height: f32) -> Option<Vec3> {
         let mut at = over;
         while at.z() > height {
-            if self.swims(at) {
+            if self.areas.swims(at) {
                 return Some(at);
             }
             at = at.with_z(at.z() - STEP_HEIGHT);
@@ -236,7 +246,7 @@ impl Areas {
     }
 
     /// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
-    fn step_out(&self, floor: PlaceId, edge: &Edge, found: &mut Proposed) {
+    pub(crate) fn step_out(&self, floor: PlaceId, edge: &Edge, found: &mut Proposed) {
         let Some(start) = BACK
             .iter()
             .find_map(|&back| self.stands_by(floor, edge, back, edge.out))
@@ -249,7 +259,7 @@ impl Areas {
             let Some(over) = [1.0, STEP_HEIGHT, JUMP_RISE]
                 .map(|up| point.with_z(point.z() + up))
                 .into_iter()
-                .find(|&over| self.at(over).is_some())
+                .find(|&over| self.fits(over))
             else {
                 continue;
             };
@@ -276,7 +286,7 @@ impl Areas {
                     });
                 }
                 // Nobody steps back out of a liquid as onto a floor (NAV-2.6).
-                if self.swims(end) {
+                if self.areas.swims(end) {
                     break;
                 }
             }
@@ -285,15 +295,16 @@ impl Areas {
 }
 
 /// The places a leap may land on, by the square of the level they are in.
-struct Landings {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Landings {
     squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>>,
 }
 
 impl Landings {
     /// The middle of each floor and a point by each of its corners.
-    fn of(areas: &Areas) -> Self {
+    pub(crate) fn of<'f>(floors: impl Iterator<Item = (PlaceId, &'f Floor)>) -> Self {
         let mut squares: HashMap<[i32; 2], Vec<(PlaceId, DVec3)>> = HashMap::new();
-        for (id, floor) in areas.named_floors() {
+        for (id, floor) in floors {
             let middle = floor.middle();
             let corners = floor
                 .corners
@@ -308,9 +319,9 @@ impl Landings {
     }
 
     /// Proposes the leaps from `edge`, when there is a drop past it (NAV-2.4).
-    fn leaps(
+    pub(crate) fn leaps(
         &self,
-        areas: &Areas,
+        ground: &Ground<'_>,
         floor: PlaceId,
         edge: &Edge,
         motion: &Motion,
@@ -318,8 +329,7 @@ impl Landings {
     ) {
         let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        let drops =
-            areas.at(over).is_some() && areas.floor_under(over, STEP_HEIGHT + 1.0).is_none();
+        let drops = ground.fits(over) && ground.floor_under(over, STEP_HEIGHT + 1.0).is_none();
         if !drops {
             return;
         }
@@ -346,13 +356,13 @@ impl Landings {
         leaps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         leaps.dedup_by_key(|leap| leap.1);
         for (length, to, flight) in leaps.into_iter().take(LEAPS) {
-            if !flight.is_clear(areas) {
+            if !flight.is_clear(ground) {
                 continue;
             }
             let way = (flight.to - edge.at).with(Axis::Z, 0.0) * (1.0 / length);
             let run = RUN
                 .iter()
-                .find_map(|&run| Some((run, areas.stands_by(floor, edge, run, way)?)));
+                .find_map(|&run| Some((run, ground.stands_by(floor, edge, run, way)?)));
             let Some((run, start)) = run else { continue };
             found.add(Move {
                 from: floor,
@@ -405,14 +415,14 @@ impl Flight {
     }
 
     /// Whether the player fits all the way along it.
-    fn is_clear(&self, areas: &Areas) -> bool {
+    fn is_clear(&self, ground: &Ground<'_>) -> bool {
         (1..FLIGHT_POINTS).all(|n| {
             let share = f64::from(n) / f64::from(FLIGHT_POINTS);
             let time = self.time * share;
             let up = f64::from(JUMP_SPEED) * time - self.gravity * time * time / 2.0;
             let along = self.from + (self.to - self.from) * share;
             let at = along.with(Axis::Z, self.from.z() + up + f64::from(OVER));
-            areas.at(at.to_f32()).is_some()
+            ground.fits(at.to_f32())
         })
     }
 }

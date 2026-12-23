@@ -16,6 +16,7 @@ use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
 use crate::making::{Making, Mover, Trial};
+use crate::movers::{Rests, Scene};
 use crate::moves::{Move, Travel};
 
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
@@ -35,6 +36,10 @@ const RUNS: f32 = 320.0;
 const STEP_COST: u32 = 20;
 const JUMP_COST: u32 = 300;
 const LEAP_COST: u32 = 900;
+/// The same for a ride, and for a thing that is to come first.
+const RIDE_COST: u32 = 3000;
+/// How often, in seconds, a player looks where the things that move are.
+const LOOKS: f64 = 0.1;
 /// Milliseconds in a second.
 const MILLIS: f32 = 1000.0;
 
@@ -57,6 +62,27 @@ struct Failed {
     times: u32,
 }
 
+/// The moves that have failed a player, by their places among those it goes by.
+#[derive(Clone, Debug, Default)]
+struct Failures(BTreeMap<usize, Failed>);
+
+impl Failures {
+    /// Keeps the move `way` out of routes for a while from `now` (NAV-4.3).
+    fn add(&mut self, way: usize, now: f64) {
+        let failed = self.0.entry(way).or_insert(Failed {
+            until: now,
+            times: 0,
+        });
+        failed.times = failed.times.saturating_add(1).min(DOUBLED);
+        failed.until = now + KEPT_OUT * f64::from(failed.times.saturating_sub(1)).exp2();
+    }
+
+    /// Whether the move `way` is kept out of routes at `now`.
+    fn keep_out(&self, way: usize, now: f64) -> bool {
+        self.0.get(&way).is_some_and(|failed| failed.until > now)
+    }
+}
+
 /// A move being made, and when it has taken too long.
 #[derive(Clone, Copy, Debug)]
 struct Under {
@@ -72,23 +98,35 @@ pub struct Journey {
     moves: Vec<Move>,
     /// The moves from each floor, by their places in `moves`.
     from: BTreeMap<PlaceId, Vec<usize>>,
-    failed: BTreeMap<usize, Failed>,
+    failed: Failures,
     under: Option<Under>,
+    /// The things that move, as the player has seen them, and when it looks again.
+    rests: Rests,
+    looks: f64,
 }
 
 impl Journey {
     /// A journey in a level that has `moves`.
     #[must_use]
     pub fn new(moves: Vec<Move>) -> Self {
-        let mut from: BTreeMap<PlaceId, Vec<usize>> = BTreeMap::new();
-        for (way, made) in moves.iter().enumerate() {
-            from.entry(made.from).or_default().push(way);
-        }
-        Self {
-            moves,
-            from,
-            failed: BTreeMap::new(),
+        let mut journey = Self {
+            moves: Vec::new(),
+            from: BTreeMap::new(),
+            failed: Failures::default(),
             under: None,
+            rests: Rests::default(),
+            looks: 0.0,
+        };
+        journey.learn(moves);
+        journey
+    }
+
+    /// Adds `moves` to those it goes by.
+    fn learn(&mut self, moves: Vec<Move>) {
+        for made in moves {
+            let ways = self.from.entry(made.from).or_default();
+            ways.push(self.moves.len());
+            self.moves.push(made);
         }
     }
 
@@ -105,48 +143,59 @@ impl Journey {
         let Some(me) = Mover::of(world, progs, id) else {
             return Step::NoWay;
         };
+        if world.time() >= self.looks {
+            self.looks = world.time() + LOOKS;
+            let seen = self.rests.look(areas, world, progs, &me.motion);
+            self.learn(seen);
+        }
+        let scene = Scene {
+            areas,
+            rests: &self.rests,
+            world,
+            progs,
+        };
         if let Some(under) = &mut self.under {
-            if under.making.is_made(areas, &me) {
-                self.failed.remove(&under.way);
+            if under.making.is_made(&scene, &me) {
+                self.failed.0.remove(&under.way);
                 self.under = None;
             } else if world.time() > under.until {
                 let way = under.way;
                 self.under = None;
-                self.fails(way, world.time());
+                self.failed.add(way, world.time());
             } else {
-                return Step::Go(under.making.command(&me));
+                return Step::Go(under.making.command(&scene, &me));
             }
         }
-        // It plans from where it lands.
-        if !me.on_ground && !me.swims {
+        // It plans from where it lands, or where it is taken.
+        if me.carried || (!me.on_ground && !me.swims) {
             return Step::Go(UserCmd::default());
         }
-        let (Some(here), Some(goal)) = (areas.place_at(me.at), areas.place_at(to)) else {
+        let (Some(here), Some(goal)) = (scene.place_at(me.at), scene.place_at(to)) else {
             return Step::NoWay;
         };
         if here == goal {
             return Self::over_floor(&me, to);
         }
         for _ in 0..TRIALS {
-            let next = self.route(here, goal, world.time()).first().copied();
+            let next = self.route(&scene, here, goal).first().copied();
             let Some((way, &made)) = next.and_then(|way| Some((way, self.moves.get(way)?))) else {
                 return Step::NoWay;
             };
             let mut making = Making::from_floor(made);
-            match making.tried(areas, world, progs, id) {
+            match making.tried(&scene, id) {
                 Trial::Made(time) => {
-                    let command = making.command(&me);
+                    let command = making.command(&scene, &me);
                     let until = world.time() + f64::from(time) + LONGER;
                     self.under = Some(Under { way, making, until });
                     return Step::Go(command);
                 }
                 Trial::LevelEnd | Trial::Sent(_) => {
-                    let command = making.command(&me);
+                    let command = making.command(&scene, &me);
                     let until = world.time() + LONGER;
                     self.under = Some(Under { way, making, until });
                     return Step::Go(command);
                 }
-                Trial::Missed(_) | Trial::Untried => self.fails(way, world.time()),
+                Trial::Missed(_) | Trial::Untried => self.failed.add(way, world.time()),
             }
         }
         Step::Go(UserCmd::default())
@@ -165,19 +214,10 @@ impl Journey {
         })
     }
 
-    /// Keeps the move `way` out of routes for a while from `now` (NAV-4.3).
-    fn fails(&mut self, way: usize, now: f64) {
-        let failed = self.failed.entry(way).or_insert(Failed {
-            until: now,
-            times: 0,
-        });
-        failed.times = failed.times.saturating_add(1).min(DOUBLED);
-        failed.until = now + KEPT_OUT * f64::from(failed.times.saturating_sub(1)).exp2();
-    }
-
-    /// The moves of the quickest route from `here` to `goal` at `now`, none when there is none
+    /// The moves of the quickest route from `here` to `goal` as `scene` is, none when there is none
     /// (NAV-4.2).
-    fn route(&self, here: PlaceId, goal: PlaceId, now: f64) -> Vec<usize> {
+    fn route(&self, scene: &Scene<'_>, here: PlaceId, goal: PlaceId) -> Vec<usize> {
+        let now = scene.world.time();
         let mut came: BTreeMap<PlaceId, usize> = BTreeMap::new();
         let mut done = BTreeSet::new();
         let mut left = BinaryHeap::from([(Reverse(0_u32), here, None)]);
@@ -192,16 +232,15 @@ impl Journey {
                 return self.back_from(goal, here, &came);
             }
             for &way in self.from.get(&floor).into_iter().flatten() {
-                let kept_out = self
-                    .failed
-                    .get(&way)
-                    .is_some_and(|failed| failed.until > now);
+                let kept_out = self.failed.keep_out(way, now);
                 if let Some(made) = self.moves.get(way).filter(|_| !kept_out) {
-                    left.push((
-                        Reverse(cost.saturating_add(made.cost())),
-                        made.to,
-                        Some(way),
-                    ));
+                    let is_there = made.travel == Travel::Ride || scene.is_there(made.to);
+                    if !is_there && !scene.may_come(made.to) {
+                        continue;
+                    }
+                    let waits = if is_there { 0 } else { RIDE_COST };
+                    let cost = cost.saturating_add(made.cost()).saturating_add(waits);
+                    left.push((Reverse(cost), made.to, Some(way)));
                 }
             }
         }
@@ -245,6 +284,7 @@ impl Move {
             Travel::Walk | Travel::Fall | Travel::Swim => STEP_COST,
             Travel::Jump | Travel::ClimbOut => JUMP_COST,
             Travel::Leap => LEAP_COST,
+            Travel::Ride => RIDE_COST,
         })
     }
 }

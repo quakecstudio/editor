@@ -8,10 +8,12 @@
 mod areas;
 mod journey;
 mod making;
+mod movers;
 mod moves;
 mod water;
 
 pub use areas::{AreaId, Areas, Floor, NavError, PlaceId};
 pub use journey::{Journey, Step};
 pub use making::{Making, Mover, Trial};
+pub use movers::{Rests, Scene};
 pub use moves::{Move, Travel};

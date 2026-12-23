@@ -59,7 +59,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   - a fall, down more than a step;
   - a leap, a running jump over a drop;
   - a swim, through a liquid;
-  - a climb out of a liquid, over a rim.
+  - a climb out of a liquid, over a rim;
+  - a ride, on a thing that moves (NAV-5.4).
 - **NAV-2.2** Moves are proposed from points along each edge of each floor, one for each 48 units of the
   edge, and at least one and at most 8. A walk, a jump or a fall starts 12 units back from the point,
   or 4 or 1 where the player does not stand on the same floor 12 back. A leap starts 40 units back
@@ -131,3 +132,33 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   out of its routes for 6 seconds, then 12, and twice as long each time up to 96. Quake III keeps a
   move out for 6 (`AVOIDREACH_TIME`). A player tries at most 4 moves a frame. With no route left it
   has no way there.
+
+## NAV-5 Things that move
+
+**Source:** this design. Quake III works out an elevator's two ends from the map's entities
+(`code/botlib/be_aas_reach.c`, `AAS_Reachability_Elevator`). Here a player goes by what it has seen
+the thing do, so one rule serves a lift, a train, a bridge and a floor that a trigger raises.
+
+### Behaviour
+
+- **NAV-5.1** The areas and the floors of a brush model are cut from its own hull 1 as the world's are
+  (NAV-1.1, NAV-1.3), about its own origin. In the level they are where its entity's `origin` puts
+  them. A thing's angles are not taken in.
+- **NAV-5.2** Ten times a second a player looks where the things that move are: the entities with a
+  brush model whose `solid` is `SOLID_BSP`. One whose `velocity` is 0 is at rest. At each rest that is
+  more than 1 unit from those already seen, its floors are new places. At most 8 rests of one thing are
+  kept.
+- **NAV-5.3** A player at a thing's rest is at a place of that rest when the thing is there now, does not
+  move, and is the highest thing under the player. The world's floor is its place otherwise.
+- **NAV-5.4** For a new rest these moves are proposed:
+  - the moves of NAV-2.3 and NAV-2.4 between its floors and the world's no more than 300 units across
+    from it, with the thing in the way as it rests;
+  - the same between its floors and those of each other thing as near that is at a rest now;
+  - from each of its floors, a ride to the same floor at each other rest of the thing, and one back.
+- **NAV-5.5** A move on to a thing that is not there now is in a route only when the thing was seen at
+  two rests or more. Such a move costs 3 seconds more, and a ride costs 3 seconds. The player waits at
+  the move's start until the thing is there. For a ride it goes to the middle of the floor and stands
+  until the thing has come to the other rest. A player that has yet to set out from a thing that moves stands, and one on its way off runs on.
+- **NAV-5.6** In a trial a player may wait for up to 10 seconds besides the time of NAV-3.6. It waits for
+  a thing as NAV-5.5 has it. It also waits while it is stopped and a thing moves within 64 units of it,
+  as a door that opens.
