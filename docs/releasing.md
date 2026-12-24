@@ -408,14 +408,14 @@ compared in the compiler differential, and the issues that track each gap.
 in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP unless named:
 
 - **Generated levels**: `map.generate`, a full `map.compile`, `map.playability`, then
-  `preview.play`. A discovery player plays the level twice from `game.state` alone:
-  - with `god` and `notarget`, when it must reach the exit;
+  `preview.play`. A bot whose goal is the exit plays the level twice (`game.find_exit`):
+  - with `god`, when it must reach the exit;
   - with no cheats, when the report only records how far it got.
 - **Real levels**, for each game whose install `--game` names: id 1.01's e1m1 to e1m2, e1m1 in
   coop with a bot, the rerelease's hip1m1 and mg1, QuakeWorld's dm3 with three bots, and Hexen
   II's demo1 with each class.
 - **id's levels**, with a Quake install: every level of id's Quake, from the start map through
-  the four episodes and their secret levels to the end map. The discovery player plays each with
+  the four episodes and their secret levels to the end map. The same bot plays each with
   `god` and must reach its exit, and then the next level must load. The end map is the one
   exception: the game ends there, so reaching its end is enough. A full run takes hours.
 - **A mod**: QuakeC edited, checked, fixed with a quick fix, undone, played (the edit shows in

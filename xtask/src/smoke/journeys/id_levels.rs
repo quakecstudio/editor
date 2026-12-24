@@ -4,9 +4,9 @@
 //! install `--game` names, on id 1.01 built by our compiler.
 //!
 //! Each level is started afresh, as `map <level>` starts it. A bot whose goal is the exit plays it with
-//! `god` and `notarget` (ADR-0036) and must reach the level's end. Then the button is pressed through the intermission,
-//! and another level must load. The end map is the one exception: the game ends there, so
-//! reaching its end is enough.
+//! `god` (ADR-0036) and must reach the level's end. Then the button is pressed through the
+//! intermission, and another level must load. The end map is the one exception: the game ends there,
+//! so reaching its end is enough.
 
 use std::path::Path;
 
@@ -15,8 +15,7 @@ use serde_json::json;
 use super::real::{
     GLANCE, STEP_FRAMES, STEPS, call, case, keep, keep_walks, map_of, start, summary,
 };
-use crate::smoke::leaver::{Leaver, options};
-use crate::smoke::player::{Mode, Outcome};
+use crate::smoke::level_player::{LevelPlayer, Mode, Outcome, options};
 use crate::smoke::surface::Surface;
 use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
 
@@ -79,7 +78,7 @@ fn finish(
     run_dir: &Path,
 ) -> Result<(String, Option<bool>), String> {
     start(surface, level, &options(Mode::Gating))?;
-    let (outcome, tally, last) = Leaver::new(surface, Mode::Gating, LEVEL_FRAMES)
+    let (outcome, tally, last) = LevelPlayer::new(surface, Mode::Gating, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {

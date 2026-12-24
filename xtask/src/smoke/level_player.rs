@@ -2,17 +2,17 @@
 
 //! The player that finishes a level in the smoke test: `game.find_exit`, which has a bot's mind look
 //! for the exit from what the player has seen (AGPLAY-6, ADR-0036). What is here is only what a person
-//! at the keyboard does about it: starts with the cheats of the gating run, types `kill` where there is
+//! at the keyboard does about it: starts the gating run with `god`, types `kill` where there is
 //! no way out, and starts again after a death.
 //!
 //! The level is played as a coop game with one player. There a death puts the player back at the
 //! start with the level, and what it knows of it, as they were; alone, id's game loads the level anew.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::player::{Mode, Outcome, Tally};
 use super::surface::{CallError, Surface};
 
 /// The most frames one `game.find_exit` runs (AGPLAY-6.1).
@@ -26,6 +26,32 @@ const MAX_DEATHS: u32 = 20;
 /// The same of the run with `god`, whose player dies only by its own `kill` or in what crushes it.
 const MAX_FALLS: u32 = 10;
 
+/// How near a door a player is at it.
+const AT_DOOR: f64 = 128.0;
+/// What the classnames of doors start with, in Hexen II's progs and in Quake's.
+const DOORS: [&str; 2] = ["door", "func_door"];
+
+/// The edicts of the doors that the player of `digest` is at.
+fn doors_near(digest: &Value) -> impl Iterator<Item = u64> {
+    let at = |entity: &Value, name: &str| -> Option<[f64; 3]> {
+        let point = entity.get(name)?.as_array()?;
+        let axes: Vec<f64> = point.iter().filter_map(Value::as_f64).collect();
+        axes.try_into().ok()
+    };
+    let origin = at(digest, "origin");
+    let entities = digest.get("entities").and_then(Value::as_array);
+    entities.into_iter().flatten().filter_map(move |entity| {
+        let name = entity.get("classname")?.as_str()?;
+        let across = origin?.into_iter().zip(at(entity, "middle")?);
+        let far = across.map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+        let is_near = far < AT_DOOR && DOORS.iter().any(|door| name.starts_with(door));
+        entity
+            .get("edict")
+            .and_then(Value::as_u64)
+            .filter(|_| is_near)
+    })
+}
+
 /// The options `preview.play` starts a level with in `mode`.
 pub(crate) fn options(mode: Mode) -> Value {
     let skill = match mode {
@@ -35,8 +61,54 @@ pub(crate) fn options(mode: Mode) -> Value {
     json!({ "mode": "coop", "skill": skill })
 }
 
+/// How the player plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// With `god`: the level can be finished in the engine.
+    Gating,
+    /// With no cheat: how well the player does.
+    Reported,
+}
+
+/// How a level's play ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The player reached the exit.
+    LevelEnd,
+    /// The player died more often than the run allows.
+    Died,
+    /// The frame budget ran out.
+    Budget,
+}
+
+impl Outcome {
+    /// The outcome's name in the report.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::LevelEnd => "level_end",
+            Self::Died => "died",
+            Self::Budget => "budget",
+        }
+    }
+}
+
+/// What a play counted.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tally {
+    pub(crate) frames: u64,
+    /// The calls of `game.find_exit`.
+    pub(crate) steps: u32,
+    pub(crate) deaths: u32,
+    /// How many calls ended each way.
+    pub(crate) ends: BTreeMap<String, u32>,
+    /// The doors the player was at, each counted once.
+    pub(crate) doors: BTreeSet<u64>,
+    /// Where each call ended and how, in order, for a failure to be found by.
+    pub(crate) walks: Vec<String>,
+}
+
 /// The player of one level.
-pub(crate) struct Leaver<'s> {
+pub(crate) struct LevelPlayer<'s> {
     surface: &'s mut dyn Surface,
     mode: Mode,
     budget: u64,
@@ -45,7 +117,7 @@ pub(crate) struct Leaver<'s> {
     last: Value,
 }
 
-impl<'s> Leaver<'s> {
+impl<'s> LevelPlayer<'s> {
     /// A player on the running game through `surface`, playing at most `budget` frames.
     pub(crate) fn new(surface: &'s mut dyn Surface, mode: Mode, budget: u64) -> Self {
         Self {
@@ -68,7 +140,7 @@ impl<'s> Leaver<'s> {
             Mode::Gating => MAX_FALLS,
             Mode::Reported => MAX_DEATHS,
         };
-        self.cheats()?;
+        self.cannot_die()?;
         while self.tally.frames < self.budget {
             let end = self.find_exit(FRAMES)?;
             match end.as_str() {
@@ -91,8 +163,8 @@ impl<'s> Leaver<'s> {
         Ok(Outcome::Budget)
     }
 
-    /// Plays on until the player that died is alive, and gives it its cheats again: id's
-    /// `PutClientInServer` takes them ("`self.flags = FL_CLIENT;`", `client.qc`). How the level ended,
+    /// Plays on until the player that died is alive, and gives it `god` again: id's
+    /// `PutClientInServer` takes it ("`self.flags = FL_CLIENT;`", `client.qc`). How the level ended,
     /// when it did first.
     fn begins_again(&mut self) -> Result<Option<Outcome>, CallError> {
         while self.tally.frames < self.budget {
@@ -101,18 +173,19 @@ impl<'s> Leaver<'s> {
                 return Ok(Some(Outcome::LevelEnd));
             }
             if self.last.get("player").and_then(Value::as_str) == Some("alive") {
-                self.cheats()?;
+                self.cannot_die()?;
                 return Ok(None);
             }
         }
         Ok(None)
     }
 
-    /// The cheats of the run: with them, what stops the player is the level or the engine, not a foe.
-    fn cheats(&mut self) -> Result<(), CallError> {
+    /// Gives the player of a gating run `god`: what stops it is then the level or the engine, not a lost
+    /// fight. Never `notarget`: id's `monster_use` (`monsters.qc`) wakes no monster for a player that has
+    /// it, and in e4m8 the door to a key opens once such monsters are dead.
+    fn cannot_die(&mut self) -> Result<(), CallError> {
         if self.mode == Mode::Gating {
             self.types("god")?;
-            self.types("notarget")?;
         }
         Ok(())
     }
@@ -140,6 +213,7 @@ impl<'s> Leaver<'s> {
         *ends = ends.saturating_add(1);
         if let Some(state) = answer.get("state") {
             self.last = state.clone();
+            self.tally.doors.extend(doors_near(state));
         }
         let at = self.last.get("origin").unwrap_or(&Value::Null);
         self.tally
@@ -190,16 +264,16 @@ mod tests {
             ends: ends.into_iter().collect(),
             typed: Vec::new(),
         };
-        let played = Leaver::new(&mut game, mode, 21_600).play();
+        let played = LevelPlayer::new(&mut game, mode, 21_600).play();
         (
             played.map(|(outcome, tally, _)| (outcome, tally)),
             game.typed,
         )
     }
 
-    // No spec statement: L-254, a player with no way out types kill and has its cheats again
+    // No spec statement: L-254, a player with no way out types kill and has god again
     #[test]
-    fn a_trapped_player_begins_again_with_its_cheats() {
+    fn a_trapped_player_begins_again_with_god() {
         let ends = [
             ("done", "alive"),
             ("no_route", "alive"),
@@ -210,7 +284,7 @@ mod tests {
         let (result, typed) = played(Mode::Gating, ends);
         let (outcome, tally) = result.unwrap();
         assert_eq!((outcome, tally.deaths), (Outcome::LevelEnd, 1));
-        assert_eq!(typed, ["god", "notarget", "kill", "god", "notarget"]);
+        assert_eq!(typed, ["god", "kill", "god"]);
         assert_eq!(tally.frames, 3 * FRAMES + 2 * BEGINS_AGAIN);
     }
 

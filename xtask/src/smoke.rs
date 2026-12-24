@@ -22,9 +22,8 @@
 mod acp_agent;
 mod cli;
 mod journeys;
-mod leaver;
+mod level_player;
 mod mcp;
-mod player;
 mod report;
 mod socket;
 mod surface;

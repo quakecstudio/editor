@@ -8,7 +8,7 @@
 //! 3. `map.run_profile` compiles it fully, with vis and light data.
 //! 4. `map.playability` finds its exit reached.
 //! 5. `preview.play` starts it, and the start's frame is not all one colour.
-//! 6. A bot whose goal is the exit finishes it with `god` and `notarget` (the gating run, ADR-0036).
+//! 6. A bot whose goal is the exit finishes it with `god` (the gating run, ADR-0036).
 //! 7. It is started again and played with no cheat (the reported run), which is only reported.
 
 use std::fs;
@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::real::keep_walks;
-use crate::smoke::leaver::{Leaver, options};
-use crate::smoke::player::{Mode, Outcome, Tally};
+use crate::smoke::level_player::{LevelPlayer, Mode, Outcome, Tally, options};
 use crate::smoke::report::{Row, Verdict};
 use crate::smoke::surface::{CallError, Surface};
 use crate::smoke::{Game, Run};
@@ -159,18 +158,16 @@ fn level(
 
     start(surface, &path, Mode::Gating)?;
     one_colour_check(surface)?;
-    let (outcome, tally, last) = Leaver::new(surface, Mode::Gating, size.budget())
+    let (outcome, tally, last) = LevelPlayer::new(surface, Mode::Gating, size.budget())
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
         return Err(keep(
             format!(
-                "gating run: {} after {} frames, {} steps, places {}/{}, walks {:?}",
+                "gating run: {} after {} frames, {} steps, calls {:?}",
                 outcome.name(),
                 tally.frames,
                 tally.steps,
-                tally.places.0,
-                tally.places.1,
                 tally.ends
             ),
             &last,
@@ -180,7 +177,7 @@ fn level(
     keep_walks(&run.dir, case, &tally);
 
     start(surface, &path, Mode::Reported)?;
-    let (reported, played, _) = Leaver::new(surface, Mode::Reported, size.budget())
+    let (reported, played, _) = LevelPlayer::new(surface, Mode::Reported, size.budget())
         .play()
         .map_err(|e| format!("reported run: {e}"))?;
     Ok((
@@ -266,7 +263,7 @@ fn keep_failure(run: &Run, case: &str, map: &str, last: &Value, tally: Option<&T
         );
     }
     if let Some(tally) = tally {
-        let _written = fs::write(dir.join("walks.txt"), tally.log());
+        let _written = fs::write(dir.join("walks.txt"), tally.walks.join("\n"));
     }
     dir.display().to_string()
 }

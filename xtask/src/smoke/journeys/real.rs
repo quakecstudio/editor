@@ -3,14 +3,14 @@
 //! Journey 2: the levels the games ship, played. Each case runs only over an install `--game`
 //! names, since LibreQuake has none of these levels:
 //!
-//! - Quake, id 1.01 built by our compiler: the discovery player finishes e1m1 with `god`, and
+//! - Quake, id 1.01 built by our compiler: a player finishes e1m1 with `god`, and
 //!   the next level, e1m2, follows. Then e1m1 is played with no cheat, which is only reported.
 //! - Quake, coop on e1m1 with a bot: the bot moves.
 //! - The rerelease's mission pack and add-on, through `game.play_installed`: hip1m1 and mg1's
-//!   start load, draw, and take discovery play with no error.
+//!   start load, draw, and take play with no error.
 //! - QuakeWorld, deathmatch on dm3 with three bots: a frag is scored within a minute.
 //! - Hexen II, uHexen2's progs built by our compiler: demo1 with each class, which loads as
-//!   that class and takes discovery play that reaches a door.
+//!   that class and takes play that reaches a door.
 
 use std::fs;
 use std::path::Path;
@@ -21,17 +21,16 @@ use serde_json::{Value, json};
 use super::generated::one_colour_check;
 use super::id_levels::LEVEL_FRAMES;
 use crate::hexen2_play::CLASSES;
-use crate::smoke::leaver::{Leaver, options};
-use crate::smoke::player::{Mode, Outcome, Player, Tally};
+use crate::smoke::level_player::{LevelPlayer, Mode, Outcome, Tally, options};
 use crate::smoke::report::{Row, Verdict};
 use crate::smoke::surface::Surface;
 use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
 
 /// How long a command that builds or loads may take.
 pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(900);
-/// The frames of discovery play on a level that is only checked to play.
+/// The frames of play on a level that is only checked to play.
 const SHORT_FRAMES: u64 = 2_000;
-/// The frames of discovery play on Hexen II's demo1, with each class.
+/// The frames of play on Hexen II's demo1, with each class.
 const HEXEN2_FRAMES: u64 = 3_000;
 /// The frames one wait for a level to load runs, or one press of the button after the
 /// intermission.
@@ -208,7 +207,7 @@ pub(crate) fn map_of(digest: &Value) -> Option<&str> {
 fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Option<bool>), String> {
     start(surface, "e1m1", &options(Mode::Gating))?;
     one_colour_check(surface)?;
-    let (outcome, tally, last) = Leaver::new(surface, Mode::Gating, LEVEL_FRAMES)
+    let (outcome, tally, last) = LevelPlayer::new(surface, Mode::Gating, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
@@ -238,7 +237,7 @@ fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Optio
         ));
     }
     start(surface, "e1m1", &options(Mode::Reported))?;
-    let (reported, played, _) = Leaver::new(surface, Mode::Reported, LEVEL_FRAMES)
+    let (reported, played, _) = LevelPlayer::new(surface, Mode::Reported, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("reported run: {e}"))?;
     Ok((
@@ -308,7 +307,7 @@ fn field<'a>(answer: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// A map of a rerelease game folder, played from the install with no project: it loads, draws,
-/// and takes discovery play with no error.
+/// and takes play with no error.
 fn installed(
     surface: &mut dyn Surface,
     install: &str,
@@ -326,9 +325,9 @@ fn installed(
         return Err(format!("the level is {:?}, not {map}", map_of(&digest)));
     }
     one_colour_check(surface)?;
-    let (outcome, tally, _) = Player::new(surface, Mode::Gating, SHORT_FRAMES)
+    let (outcome, tally, _) = LevelPlayer::new(surface, Mode::Gating, SHORT_FRAMES)
         .play()
-        .map_err(|e| format!("discovery play: {e}"))?;
+        .map_err(|e| format!("playing: {e}"))?;
     Ok((summary(outcome, &tally), None))
 }
 
@@ -374,7 +373,7 @@ fn deathmatch(surface: &mut dyn Surface) -> Result<(String, Option<bool>), Strin
     ))
 }
 
-/// Hexen II's demo1 as `class`: the class is the player's, and discovery play reaches a door.
+/// Hexen II's demo1 as `class`: the class is the player's, and play reaches a door.
 fn hexen2_class(surface: &mut dyn Surface, class: u8) -> Result<(String, Option<bool>), String> {
     start(surface, "demo1", &json!({ "mode": "single" }))?;
     // hexen2-play begins each class's game the same way: the setting, then the map again.
@@ -393,24 +392,24 @@ fn hexen2_class(surface: &mut dyn Surface, class: u8) -> Result<(String, Option<
         return Err(format!("the player's class is {playing:?}, not {class}"));
     }
     one_colour_check(surface)?;
-    let (outcome, tally, _) = Player::new(surface, Mode::Gating, HEXEN2_FRAMES)
+    let (outcome, tally, _) = LevelPlayer::new(surface, Mode::Gating, HEXEN2_FRAMES)
         .play()
-        .map_err(|e| format!("discovery play: {e}"))?;
+        .map_err(|e| format!("playing: {e}"))?;
     if tally.doors.is_empty() {
         return Err(format!("no door reached: {}", summary(outcome, &tally)));
     }
     Ok((summary(outcome, &tally), None))
 }
 
-/// Writes the last digest as `last-state.json` under `dir`, and the walks and the targets given
-/// up as `walks.txt`; returns where.
+/// Writes the last digest as `last-state.json` under `dir`, and the walks as `walks.txt`;
+/// returns where.
 pub(crate) fn keep(dir: &Path, last: &Value, tally: &Tally) -> String {
     let _made = fs::create_dir_all(dir);
     let _written = fs::write(
         dir.join("last-state.json"),
         serde_json::to_string_pretty(last).unwrap_or_default(),
     );
-    let _written = fs::write(dir.join("walks.txt"), tally.log());
+    let _written = fs::write(dir.join("walks.txt"), tally.walks.join("\n"));
     dir.display().to_string()
 }
 
@@ -420,20 +419,18 @@ pub(crate) fn keep_walks(run_dir: &Path, case: &str, tally: &Tally) {
     let dir = run_dir.join("walks");
     let _made = fs::create_dir_all(&dir);
     let name = format!("{}.txt", case.replace(' ', "-"));
-    let _written = fs::write(dir.join(name), tally.log());
+    let _written = fs::write(dir.join(name), tally.walks.join("\n"));
 }
 
 /// One line on how a play went.
 pub(crate) fn summary(outcome: Outcome, tally: &Tally) -> String {
     format!(
-        "{} after {} frames, {} steps, {} deaths, {} doors, places {}/{}, walks {:?}",
+        "{} after {} frames, {} steps, {} deaths, {} doors, calls {:?}",
         outcome.name(),
         tally.frames,
         tally.steps,
         tally.deaths,
         tally.doors.len(),
-        tally.places.0,
-        tally.places.1,
         tally.ends
     )
 }
