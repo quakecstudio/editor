@@ -168,6 +168,8 @@ struct Thing {
     used: f64,
     /// Whether it is elsewhere than where the player saw it first, as a door that stands open.
     has_moved: bool,
+    /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
+    is_entered: bool,
 }
 
 impl Thing {
@@ -474,7 +476,16 @@ impl Navigator {
                 Use::Shoot => SHOOTS,
                 Use::Enter => {
                     let at = thing.from.get(&here).copied().unwrap_or(me.at);
-                    self.journey.finds_out(&game, thing.entered(here, at));
+                    let entered = thing.entered(here, at);
+                    if thing.has_worked && !me.is_at_rest() {
+                        return Step::Go(me.stops(areas));
+                    }
+                    // Where it leads it knows, but not what it touches on the way.
+                    if thing.has_worked && self.journey.enters(&game, &entered) {
+                        self.known.enters(edict);
+                        return Step::Go(UserCmd::default());
+                    }
+                    self.journey.finds_out(&game, entered);
                     f64::INFINITY
                 }
             };
@@ -603,7 +614,7 @@ impl Navigator {
             return None;
         }
         if using.what == Use::Stand {
-            return Some(me.holds_on());
+            return Some(me.keeps_to(using.at));
         }
         // First to where it is touched from, then at it.
         let thing = self.known.things.get(&edict)?;
@@ -813,6 +824,14 @@ impl Known {
         }
     }
 
+    /// The player goes into the thing `edict`, though it knows where that leads.
+    fn enters(&mut self, edict: usize) {
+        if let Some(thing) = self.things.get_mut(&edict) {
+            thing.is_tried = true;
+            thing.is_entered = true;
+        }
+    }
+
     /// The player has found out that something works.
     const fn learns(&mut self) {
         self.has_changed = true;
@@ -832,9 +851,7 @@ impl Known {
         }
         let mut any = journey.takes_up();
         for (&edict, thing) in &mut self.things {
-            // Where one that sends it leads it knows.
-            let is_known = thing.what == Use::Enter && thing.has_worked;
-            if thing.is_tried && thing.what != Use::Take && !is_known {
+            if thing.is_tried && thing.what != Use::Take && !thing.is_entered {
                 any = true;
                 thing.is_tried = thing.from.is_empty();
                 self.again.insert(edict);
@@ -896,6 +913,7 @@ impl Known {
                 keys: 0,
                 used: 0.0,
                 has_moved: false,
+                is_entered: false,
             });
             if thing.what == Use::Stand {
                 thing.from.insert(place, middle);
@@ -1023,6 +1041,7 @@ impl Known {
                 keys: 0,
                 used: 0.0,
                 has_moved: false,
+                is_entered: false,
             });
             // A secret door is touched as it moves, and shot again once it is shut.
             if thing.what != what {
@@ -1052,6 +1071,7 @@ impl Known {
             keys: 0,
             used: 0.0,
             has_moved: false,
+            is_entered: false,
         };
         if let Some(before) = self.things.get(&body.number) {
             thing.is_tried = before.is_tried;

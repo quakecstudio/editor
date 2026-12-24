@@ -514,13 +514,7 @@ impl Journey {
             self.notes_failure(game);
             return Some(me.holds_on());
         }
-        if self
-            .trying
-            .as_ref()
-            .is_some_and(|(_, trying)| !trying.holds_for(me))
-        {
-            self.trying = None;
-        }
+        self.trying.take_if(|(_, trying)| !trying.holds_for(me));
         if me.is_at_rest() {
             let place = game.scene(&self.rests).place_at(me.at);
             self.has_come(place, me.at, game.world.time());
@@ -767,6 +761,28 @@ impl Journey {
         let scene = game.scene(&self.rests);
         self.trying = Trying::new(making, &scene, game.world.clone(), game.id)
             .map(|trying| (Some(way), Box::new(trying)));
+    }
+
+    /// Goes where `entered` was found to lead, by the move that the player learnt then (NAV-6.7); false
+    /// when it has not found that out from there.
+    pub(crate) fn enters(&mut self, game: &Game<'_>, entered: &Move) -> bool {
+        let mut ways = self.moves.from(entered.from);
+        let known = ways.find_map(|way| {
+            let made = *self.moves.get(way)?;
+            let is_it = made.lands == Lands::Elsewhere && made.to != made.from;
+            (is_it && made.end == entered.end).then_some((way, made))
+        });
+        let scene = game.scene(&self.rests);
+        self.trying = known.and_then(|(way, made)| {
+            Trying::new(
+                Making::from_floor(made),
+                &scene,
+                game.world.clone(),
+                game.id,
+            )
+            .map(|trying| (Some(way), Box::new(trying)))
+        });
+        self.trying.is_some()
     }
 
     /// Goes on finding out where that move leads: `None` until it is over, and then whether it leads to

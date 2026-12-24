@@ -129,10 +129,16 @@ impl Mover {
     /// The command of a player that waits. One that is carried goes to the middle of what carries it, as
     /// over its edge it may catch on what the thing goes by, and turn it back (NAV-5.7).
     pub(crate) fn holds_on(&self) -> UserCmd {
-        let way = self.carried_at.map(|middle| (middle - self.at).with_z(0.0));
-        let Some(way) = way.filter(|way| way.length() > NEAR_MIDDLE) else {
+        self.carried_at
+            .map_or_else(UserCmd::default, |middle| self.keeps_to(middle))
+    }
+
+    /// The command of a player that stands at `middle`, and runs there when it is not.
+    pub(crate) fn keeps_to(&self, middle: Vec3) -> UserCmd {
+        let way = (middle - self.at).with_z(0.0);
+        if way.length() <= NEAR_MIDDLE {
             return UserCmd::default();
-        };
+        }
         UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
             forward: RUN,
@@ -442,8 +448,9 @@ impl Trying {
     /// Whether what the trial says holds for the player as `me` has it: it began from about there and
     /// moving about so (NAV-4.4).
     pub(crate) fn holds_for(&self, me: &Mover) -> bool {
+        let is_knocked = self.began.is_at_rest() && !me.is_at_rest();
         (me.at - self.began.at).length() < SAME_PLACE
-            && (me.velocity - self.began.velocity).length() < SAME_SPEED
+            && (is_knocked || (me.velocity - self.began.velocity).length() < SAME_SPEED)
     }
 
     /// Where the player is in the trial now.

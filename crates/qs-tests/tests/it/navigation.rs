@@ -237,6 +237,30 @@ void() plat_rises = {
         self.nextthink = self.ltime + 1;
     }
 };
+void() is_at_middle = {
+    local entity plat;
+    plat = find(world, classname, \"func_slab\");
+    if (other.classname == \"player\" && plat.velocity_z == 0 && plat.origin_z < 1) {
+        plat.velocity = '0 0 160';
+        plat.think = plat_waits;
+        plat.nextthink = plat.ltime + 1;
+    }
+};
+void() trigger_middle = { becomes_trigger(is_at_middle); };
+void() func_slab = { func_wall(); };
+void() knocks = {
+    if (time < self.shut_until)
+        return;
+    self.shut_until = time + 0.1;
+    other.velocity = '200 0 0';
+};
+void() func_press = {
+    func_wall();
+    self.velocity = '0 0 -50';
+    self.blocked = knocks;
+    self.think = door_stops;
+    self.nextthink = self.ltime + 6000;
+};
 void() ferry_moves;
 void() ferry_rests = {
     self.velocity = '0 0 0';
@@ -1366,6 +1390,95 @@ fn an_explorer_finds_where_a_lift_goes() {
         [510.0, 120.0, 250.0],
     );
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
+}
+
+// spec NAV-6.4: a player that stands on a lift goes to the middle of it, as a lift of the game's goes up only
+// when it is touched there
+#[test]
+fn an_explorer_stands_in_the_middle_of_a_lift() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 300.0], -16.0), ([300.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"func_slab",
+        [2.0, -126.0, -16.0],
+        [298.0, 126.0, 0.0],
+    );
+    put(
+        &mut map,
+        b"trigger_middle",
+        [140.0, -10.0, 0.0],
+        [160.0, 10.0, 40.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [400.0, -120.0, 160.0],
+        [510.0, 120.0, 250.0],
+    );
+    let explored = explored(&progs, &map, 1440, Goal::Exit);
+    assert!(explored.left && explored.frame < 360, "{}", explored.frame);
+}
+
+// spec NAV-4.4, BOT-4.28: a bot under a press that knocks it ten times a second, between four walls, goes on
+// with what it tries, and is trapped once it has tried it all
+#[test]
+fn a_bot_that_is_knocked_goes_on_trying() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let floor = cuboid([-418.0, -18.0, 0.0], [-382.0, 18.0, 8.0], "rock");
+    map.entities[0].items.push(Item::Brush(floor));
+    let blocks: [([f64; 3], [f64; 3]); 4] = [
+        ([-434.0, -34.0, 0.0], [-418.0, 34.0, 200.0]),
+        ([-382.0, -34.0, 0.0], [-366.0, 34.0, 200.0]),
+        ([-418.0, -34.0, 0.0], [-382.0, -18.0, 200.0]),
+        ([-418.0, 18.0, 0.0], [-382.0, 34.0, 200.0]),
+    ];
+    for (min, max) in blocks {
+        put(&mut map, b"func_wall", min, max);
+    }
+    put(
+        &mut map,
+        b"func_press",
+        [-417.0, -17.0, 90.0],
+        [-383.0, 17.0, 120.0],
+    );
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
+}
+
+// spec NAV-6.7: a player goes into a teleporter that leads where it has been once it has nothing else left,
+// as what it touches on the way in may open a door
+#[test]
+fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    let step = cuboid([-500.0, 100.0, 0.0], [-300.0, 128.0, 8.0], "rock");
+    map.entities[0].items.push(Item::Brush(step));
+    for class in [b"trigger_once".as_slice(), b"trigger_teleport"] {
+        put(&mut map, class, [-500.0, 100.0, 8.0], [-300.0, 127.0, 80.0]);
+    }
+    put(
+        &mut map,
+        b"func_door",
+        [400.0, -127.0, 16.0],
+        [410.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [470.0, -120.0, 16.0],
+        [510.0, 120.0, 100.0],
+    );
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"200 0 48").unwrap();
+    map.push_entity(to);
+    assert!(explored(&progs, &map, 8640, Goal::Exit).left);
 }
 
 // spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it

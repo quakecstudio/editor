@@ -160,7 +160,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
     where no wall is within 24 units: `CheckWaterJump` in the game's `client.qc` throws up a swimmer
     that faces a wall that is open over it, though it presses nothing.
   - What a trial says holds only for a player that is within 24 units of where the trial began, and
-    within 60 units a second of its velocity then. Otherwise the move is tried again.
+    within 60 units a second of its velocity then. Otherwise the move is tried again. With one exception:
+    a player that stood still as the trial began, and that a blow has given a speed since, goes on with
+    the trial, as a blow a second would have it begin for ever anew.
 - **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
   that it did not know or past a teleporter. The player then knows a new move, which leads to that
   place. It makes the new move as it was tried and waits for nothing first. The new move costs 3
@@ -256,7 +258,8 @@ can find one.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
     button that no one reaches. A player whose best weapon strikes only what is before it, as an axe,
     goes up to the thing.
-  - The top of a thing that moves is stood on.
+  - The top of a thing that moves is stood on, in its middle: a lift of the game's goes up only when the
+    player touches the box in its middle (`plat_spawn_inside_trigger`, `plats.qc`).
   - A teleporter and a thing that pushes are entered (NAV-6.10).
 
   The way of a thing may change, as id's secret door takes damage only while it is shut. Then the player
@@ -273,8 +276,9 @@ can find one.
   that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
   into one.
 - **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
-  time. It does not do so with an item, or with what it knows to send it to a place. It has no way out
-  in any of these cases:
+  time. It does not do so with an item. It goes once into each thing that it knows to send it to a place,
+  as it has tried that only in a copy of the game (NAV-6.10): what it touches on the way in may open a
+  door. It has no way out in any of these cases:
   - it knows no such thing;
   - it is at no place, and has come to none for two minutes (NAV-4.6);
   - it has used them again for two minutes, and since then has seen no new place and had nothing work that
