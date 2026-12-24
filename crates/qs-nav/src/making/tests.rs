@@ -43,6 +43,17 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
     }
 }
 
+// spec NAV-4.4: a player that has no move to make yet runs against its slide until it is slow
+#[test]
+fn a_player_that_thinks_stops() {
+    let sliding = mover([0.0; 3], [0.0, 320.0, 0.0], true).stops();
+    assert!((sliding.angles[1] + 90.0).abs() < 0.01 && sliding.forward > 0.0);
+    for (speed, on_ground) in [(50.0, true), (320.0, false)] {
+        let me = mover([0.0; 3], [0.0, speed, 0.0], on_ground);
+        assert_eq!(me.stops(), qs_sim::UserCmd::default());
+    }
+}
+
 // spec NAV-3.3: in the air over the end's height it runs on while its speed brings it down by the end,
 // and back when that would carry it past, by no more than takes off what is too much; one that has yet to rise to a ledge runs on
 #[test]

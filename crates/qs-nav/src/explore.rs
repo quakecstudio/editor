@@ -9,12 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
-use qc_vm::convert::float_to_int;
 use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
+use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step, Stop};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
 use crate::moves::{Lands, Move, Travel};
@@ -158,6 +157,11 @@ struct Thing {
     is_tried: bool,
     /// Whether it did something when it was tried.
     has_worked: bool,
+    /// The bits of `items` that a door said it wants when the player ran at it, or that the player had
+    /// from an item (NAV-6.14).
+    keys: u32,
+    /// When the player used it last.
+    used: f64,
 }
 
 impl Thing {
@@ -179,6 +183,11 @@ impl Thing {
     /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
     fn is_wanted(&self, goal: Goal) -> bool {
         !self.is_tried && (self.what != Use::Exit || goal == Goal::Exit)
+    }
+
+    /// Whether it is a door that has not opened to the player yet, and wants a key.
+    fn is_locked(&self) -> bool {
+        self.what == Use::Press && !self.has_worked && self.keys != 0
     }
 
     /// How far under its box a player's origin may be as it touches it, or as it jumps up into it.
@@ -437,7 +446,7 @@ impl Navigator {
         {
             return self.journey.over_floor(&game, &me, to);
         }
-        if let Some((&edict, thing)) = self.known.wanted_at(here, goal) {
+        if let Some((&edict, thing)) = self.known.wanted_at(here, me.at, goal) {
             let lasts = match thing.what {
                 Use::Exit | Use::Press => PRESSES,
                 Use::Stand | Use::Cover | Use::Take => STANDS,
@@ -553,12 +562,21 @@ impl Navigator {
             });
             if let Some(thing) = self.known.things.get_mut(&edict) {
                 thing.is_tried = true;
+                thing.used = game.world.time();
                 // A door that opens each time is news once.
                 let works = !thing.has_worked && (moves || is_done);
                 thing.has_worked |= works;
+                if thing.what == Use::Press && !moves {
+                    thing.keys = game.items_of(edict);
+                }
                 self.known.has_changed |= works;
             }
             self.using = None;
+            if is_touched {
+                // What it has now it sees before it chooses what is next.
+                self.known.looks = 0.0;
+                return Some(UserCmd::default());
+            }
             return None;
         }
         if using.what == Use::Stand {
@@ -619,6 +637,15 @@ impl Known {
         {
             return Choice::Go(route);
         }
+        let first = used(&|thing| thing.is_wanted(goal) && self.comes_first(thing));
+        if first.contains(&here.place) {
+            return Choice::Here;
+        }
+        if !first.is_empty()
+            && let Some(route) = journey.route(scene, here, |place| first.contains(&place), seen)
+        {
+            return Choice::Go(route);
+        }
         let wanted = used(&|thing| thing.is_wanted(goal));
         if wanted.contains(&here.place) {
             return Choice::Here;
@@ -638,12 +665,20 @@ impl Known {
         Choice::of(journey.route(scene, here, is_left, seen))
     }
 
-    /// What the player wants on its way to `goal` that it can use from `here`, an exit before anything else.
-    fn wanted_at(&self, here: PlaceId, goal: Goal) -> Option<(&usize, &Thing)> {
+    /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit before
+    /// anything else, then what comes first, then the nearest.
+    fn wanted_at(&self, here: PlaceId, at: Vec3, goal: Goal) -> Option<(&usize, &Thing)> {
+        let far = |thing: &Thing| {
+            let from = thing.from(self.hits).get(&here);
+            from.map_or(f32::INFINITY, |&from| (from - at).length())
+        };
         self.things
             .iter()
             .filter(|(_, thing)| thing.is_wanted(goal) && thing.from(self.hits).contains_key(&here))
-            .min_by_key(|(_, thing)| thing.what != Use::Exit)
+            .min_by(|(_, a), (_, b)| {
+                let rank = |thing: &Thing| (thing.what != Use::Exit, !self.comes_first(thing));
+                rank(a).cmp(&rank(b)).then(far(a).total_cmp(&far(b)))
+            })
     }
 
     /// The player has seen `place`.
@@ -721,19 +756,23 @@ impl Known {
         self.used.take_if(|used| now - used.ended > SETS_OFF);
         if let Some(used) = self.used {
             for (&thing, &at) in self.set_off.iter().filter(|&(_, &at)| at >= used.began) {
-                self.moved_by.insert(thing, used);
+                if self.moved_by.insert(thing, used).is_none() {
+                    journey.may_pass(thing);
+                }
                 journey.lets_by(thing, at);
             }
         }
         let scene = game.scene(journey.rests());
-        for (stopper, at) in journey.stopped_by(now) {
+        for (stopper, Stop { at, when }) in journey.stopped_by(now) {
             let Some(opener) = self.moved_by.get(&stopper) else {
                 continue;
             };
             let Some(thing) = self.things.get_mut(&opener.edict) else {
                 continue;
             };
-            if self.moving.contains(&stopper) {
+            let is_in_the_way =
+                !self.moving.contains(&stopper) && scene.stop(at).contains(&stopper);
+            if !is_in_the_way || thing.used > when {
                 continue;
             }
             if opener.edict != stopper {
@@ -775,13 +814,7 @@ impl Known {
             return;
         }
         self.looks = game.world.time() + LOOKS;
-        let items = game.world.edict_field(game.progs, game.id.edict(), "items");
-        if let Some(QcValue::Float(items)) = items {
-            // A key that others may need too stays where it lay, so only what the player has shows it.
-            let items = float_to_int(items).cast_unsigned();
-            self.has_changed |= items & !self.items != 0;
-            self.items = items;
-        }
+        self.has(game.items_of(game.id.edict()), me.at);
         let Some((eye, _)) = game.world.player_view(game.id) else {
             return;
         };
@@ -819,10 +852,43 @@ impl Known {
                 rests: 0,
                 is_tried,
                 has_worked: is_tried,
+                keys: 0,
+                used: 0.0,
             });
             if thing.what == Use::Stand {
                 thing.from.insert(place, middle);
             }
+        }
+    }
+
+    /// The player at `at` has `items` now (NAV-6.5, NAV-6.14).
+    fn has(&mut self, items: u32, at: Vec3) {
+        // A key that others may need too stays where it lay, so only what the player has shows it.
+        let more = items & !self.items;
+        self.items = items;
+        if more == 0 {
+            return;
+        }
+        self.has_changed = true;
+        for thing in self.things.values_mut() {
+            if thing.what == Use::Take && thing.is_at(at, TOUCHES) {
+                thing.keys |= more;
+            } else if thing.is_locked() && thing.keys & more != 0 {
+                thing.is_tried = false;
+            }
+        }
+    }
+
+    /// Whether `thing` comes before all else that a player looks for: a door that it has the key of, or the
+    /// key of a door that is still locked (NAV-6.14).
+    fn comes_first(&self, thing: &Thing) -> bool {
+        match thing.what {
+            Use::Press => thing.is_locked() && thing.keys & self.items != 0,
+            Use::Take => {
+                let is_for = |door: &Thing| door.is_locked() && door.keys & thing.keys != 0;
+                thing.keys & !self.items != 0 && self.things.values().any(is_for)
+            }
+            Use::Exit | Use::Stand | Use::Enter | Use::Shoot | Use::Cover => false,
         }
     }
 
@@ -913,6 +979,8 @@ impl Known {
                 rests: 0,
                 is_tried: false,
                 has_worked: false,
+                keys: 0,
+                used: 0.0,
             });
             // A secret door is touched as it moves, and shot again once it is shut.
             if thing.what != what {
@@ -939,10 +1007,14 @@ impl Known {
             rests: 0,
             is_tried: false,
             has_worked: false,
+            keys: 0,
+            used: 0.0,
         };
         if let Some(before) = self.things.get(&body.number) {
             thing.is_tried = before.is_tried;
             thing.has_worked = before.has_worked;
+            thing.keys = before.keys;
+            thing.used = before.used;
         }
         thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
         self.things.insert(body.number, thing);

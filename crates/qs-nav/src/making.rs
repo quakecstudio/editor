@@ -135,6 +135,25 @@ impl Mover {
         }
     }
 
+    /// Whether it hardly moves.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.velocity.length() < SAME_SPEED
+    }
+
+    /// The command of a player that stands while it thinks: it runs against the way that it still slides,
+    /// so as not to slide off a ledge (NAV-4.4).
+    pub(crate) fn stops(&self) -> UserCmd {
+        if !self.on_ground || self.is_at_rest() {
+            return UserCmd::default();
+        }
+        let back = (-self.velocity.y()).atan2(-self.velocity.x());
+        UserCmd {
+            angles: [0.0, back.to_degrees(), 0.0],
+            forward: RUN,
+            ..UserCmd::default()
+        }
+    }
+
     /// The speed asked for against its own that takes `excess` off a flying player's in a frame
     /// (PHYS-9.7): one that asks for all it can loses so much that it lands short.
     fn slows_by(&self, excess: f32) -> f32 {

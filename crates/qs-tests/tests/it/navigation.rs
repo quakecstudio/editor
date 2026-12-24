@@ -44,6 +44,7 @@ void() SetNewParms = {};
 void() SetChangeParms = {};
 void() worldspawn = { precache_model(\"progs/player.mdl\"); };
 void() info_player_start = {};
+void() does_nothing = {};
 void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };
 .float ltime;
 .vector rises;
@@ -136,7 +137,8 @@ void() trigger_altar = {
     self.modelindex = 0;
 };
 void() is_unlocked = { if (other.has_key) door_opens(); };
-void() func_locked = { func_wall(); self.touch = is_unlocked; };
+void() func_locked = { func_wall(); self.touch = is_unlocked; self.items = 1; };
+void() func_dull = { func_wall(); self.touch = does_nothing; };
 void() is_taken = {
     if (other.classname != \"player\")
         return;
@@ -158,6 +160,7 @@ void() is_shared = {
     other.items = other.items | 1;
 };
 void() item_shared = { item_key(); self.touch = is_shared; };
+void() item_dull = { item_key(); self.touch = does_nothing; };
 void() kills_once = {
     if (!other.has_key)
         return;
@@ -1102,6 +1105,61 @@ fn an_explorer_presses_again_what_opened_a_door() {
     assert!(explored.left && explored.frame < 792, "{}", explored.frame);
 }
 
+// spec NAV-6.15: a player presses the button beside it before the things further off
+#[test]
+fn an_explorer_uses_the_nearest_first() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    for x in [-60.0, -100.0, -140.0, -180.0] {
+        let (min, max) = ([x, 110.0, 0.0], [x + 20.0, 127.0, 60.0]);
+        put(&mut map, b"func_dull", min, max);
+    }
+    put(
+        &mut map,
+        b"func_pressed",
+        [-420.0, 110.0, 0.0],
+        [-390.0, 127.0, 60.0],
+    );
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 600, "{}", explored.frame);
+}
+
+// spec NAV-6.14: a player that ran at a locked door takes its key and goes straight back to it, past other
+// things to press
+#[test]
+fn an_explorer_takes_a_key_straight_to_its_door() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_locked",
+        [-340.0, -127.0, 0.0],
+        [-324.0, 127.0, 200.0],
+    );
+    for y in [-90.0, -70.0, -50.0, 70.0, 90.0] {
+        put(
+            &mut map,
+            b"func_dull",
+            [-511.0, y, 0.0],
+            [-504.0, y + 12.0, 60.0],
+        );
+    }
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let mut key = Entity::new();
+    key.set(b"classname", b"item_shared").unwrap();
+    key.set(b"origin", b"-440 -100 32").unwrap();
+    map.push_entity(key);
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 864, "{}", explored.frame);
+}
+
 // spec NAV-6.3: a player that has an axe alone goes up to such a button and strikes it
 #[test]
 fn an_explorer_with_an_axe_goes_up_to_the_button() {
@@ -1188,6 +1246,35 @@ fn an_explorer_that_dies_fetches_its_key_again() {
     // It has been past the door, and one that only looks about does not come by the key on its rounds.
     let explored = explored(&progs, &map, 1440, Goal::Anywhere);
     assert!(explored.known[1] > 1 && explored.has_key);
+}
+
+// spec NAV-6.14: a player that dies fetches the key of the door first, before the other items
+#[test]
+fn an_explorer_that_dies_fetches_the_key_first() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    for (class, from, to) in [
+        (b"func_locked".as_slice(), -300.0, -284.0),
+        (b"trigger_hurt", -340.0, -330.0),
+        (b"trigger_changelevel", 480.0, 510.0),
+    ] {
+        put(&mut map, class, [from, -127.0, 8.0], [to, 127.0, 200.0]);
+    }
+    for (class, origin) in [
+        (b"item_shared".as_slice(), b"-480 -100 32".as_slice()),
+        (b"item_dull", b"-380 100 32"),
+        (b"item_dull", b"-370 -100 32"),
+        (b"item_dull", b"-420 100 32"),
+        (b"item_dull", b"-420 -40 32"),
+    ] {
+        let mut item = Entity::new();
+        item.set(b"classname", class).unwrap();
+        item.set(b"origin", origin).unwrap();
+        map.push_entity(item);
+    }
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 600, "{}", explored.frame);
 }
 
 // spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about, as a ball
@@ -1332,6 +1419,43 @@ fn a_player_at_no_place_steps_off_to_one() {
         .unwrap();
     let mut journey = Journey::new(moves.into());
     let to = Vec3::new(-400.0, 60.0, 24.0);
+    let mut end = None;
+    for _ in 0..1080 {
+        let step = journey.step(&areas, &world, &progs, id, to);
+        let Step::Go(command) = step else {
+            end = Some(step);
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    assert_eq!(end, Some(Step::Arrived));
+}
+
+// spec NAV-4.6: a player at a place that no move leads from goes to the nearest other, by a move that it
+// tries first
+#[test]
+fn a_player_at_a_place_with_no_moves_goes_to_another() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let map = room_map(&[([0.0, 512.0], 16.0)], None);
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let start = QcValue::Vector([-100.0, 0.0, 24.0]);
+    world
+        .set_field_value(&progs, id.edict(), "origin", &start)
+        .unwrap();
+    let here = areas.place_at(Vec3::new(-100.0, 0.0, 24.0));
+    assert!(moves.iter().any(|m| Some(m.from) == here));
+    let mut journey = Journey::new(
+        moves
+            .iter()
+            .filter(|m| Some(m.from) != here)
+            .copied()
+            .collect(),
+    );
+    let to = Vec3::new(400.0, 0.0, 40.0);
     let mut end = None;
     for _ in 0..1080 {
         let step = journey.step(&areas, &world, &progs, id, to);

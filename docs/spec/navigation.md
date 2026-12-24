@@ -146,7 +146,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
   gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself.
   A player that explores takes such moves up again when it goes back to the things that did nothing
-  (NAV-6.5) and when it has nothing left (NAV-6.7). Quake III keeps a move out for 6 seconds
+  (NAV-6.5) and when it has nothing left (NAV-6.7). It takes up those that a thing stopped as soon as it
+  finds out that the thing moves (NAV-6.13). Quake III keeps a move out for 6 seconds
   (`AVOIDREACH_TIME`), and only once it has been tried more than 4 times (`AVOIDREACH_TRIES`). With no
   route left the player has no way there.
 - **NAV-4.4** A player's frame has in it at most 24 frames of trials, so that no frame of the game waits
@@ -154,6 +155,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   meanwhile:
   - While it makes a move, the player tries the next one. It does so in the game as the trial of the
     first move left it.
+  - Where it has no move to make yet, it stops: it runs against the way that it still slides, until it is
+    slower than 60 units a second. So it does not slide off a ledge while it thinks.
   - What a trial says holds only for a player that is within 24 units of where the trial began, and
     within 60 units a second of its velocity then. Otherwise the move is tried again.
 - **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
@@ -161,7 +164,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   place. It makes the new move as it was tried and waits for nothing first. The new move costs 3
   seconds more than the first.
 - **NAV-4.6** A player on the ground or swimming may be at no place, as on top of a crate or of a door that
-  has no floor of its own. It then goes straight to the nearest point of a place, by a move that it
+  has no floor of its own. It may be at one that no move leads from, as a strip of floor along a wall.
+  It then goes straight to the nearest point of a place, by a move that it
   tries first. When that fails it tries the next nearest, up to 64 of them within 256 units, and then
   begins again. The game does not count a player on top of a crate or a monster as on the ground, so
   one that does not move counts as standing here.
@@ -172,6 +176,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   on a thing as on the world's floor, is in a liquid when the player's feet are, 1 unit up, at its
   middle. Quake III's bots go into neither: its `TFL_DEFAULT` (`code/game/be_aas.h`) has `TFL_WATER`
   in it and not `TFL_SLIME` or `TFL_LAVA`.
+- **NAV-4.8** A move that a player makes more than 4 times, each within 6 seconds of the last, has failed
+  as in NAV-4.3, though each was made: the player goes to and fro, as one that comes to the top of a thing
+  and slides on to the next. A move has not failed the player any more once the player has made it and is
+  at rest where the move goes to. Quake III counts each use of a move so (`BotAddToAvoidReach`,
+  `code/botlib/be_ai_move.c`).
 
 ## NAV-5 Things that move
 
@@ -229,8 +238,9 @@ can find one.
 - **NAV-6.2** A route goes only through places that the player knows. It may end at one that it does not
   know. The player goes to the first of these that has a route:
   1. its goal, when it knows it (NAV-6.8);
-  2. the nearest place that it does not know, or thing that it has not used;
-  3. the nearest part of a floor where it has not been.
+  2. what comes first (NAV-6.14);
+  3. the nearest place that it does not know, or thing that it has not used;
+  4. the nearest part of a floor where it has not been.
 - **NAV-6.3** These are the things that a player uses, each in its way:
   - An exit is run over. So is an item, a trigger with a model that does not move.
   - A brush model with a `touch` function is run against, as a door or a button.
@@ -284,3 +294,9 @@ can find one.
   afar it would be shut again before the player is there. A move that fails for the third time is given
   up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
+- **NAV-6.14** A door that a player ran at, and that did not open, has said which key it wants: the bits of
+  its `items`. These come before anything else that the player looks for but its goal:
+  1. the door, once the player has the key;
+  2. an item that gave the player such a key before, when the player has lost the key.
+- **NAV-6.15** Of several things that a player can use from the place where it is, it uses the nearest
+  first, after an exit that it wants and what comes first (NAV-6.14).
