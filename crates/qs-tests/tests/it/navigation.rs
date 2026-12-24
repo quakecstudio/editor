@@ -69,6 +69,11 @@ void() door_opens = {
         self.nextthink = self.ltime + 1.5;
     }
 };
+void() func_late = {
+    func_wall();
+    self.think = door_opens;
+    self.nextthink = self.ltime + 60;
+};
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
@@ -84,6 +89,18 @@ void() opens_door = {
 void() func_door = { func_wall(); };
 void() func_pressed = { func_wall(); self.touch = opens_door; };
 void() func_shot = { func_wall(); self.takedamage = 1; self.health = 1; };
+void() is_shot_late = { self.takedamage = 1; };
+void() func_shot_late = {
+    func_wall();
+    self.health = 1;
+    self.think = is_shot_late;
+    self.nextthink = self.ltime + 40;
+};
+void() trigger_altar = {
+    func_shot();
+    self.solid = 2;
+    self.modelindex = 0;
+};
 void() is_unlocked = { if (other.has_key) door_opens(); };
 void() func_locked = { func_wall(); self.touch = is_unlocked; };
 void() is_taken = {
@@ -746,10 +763,9 @@ fn a_player_goes_through_lava_when_there_is_no_other_way() {
     }
 }
 
-// spec NAV-5.9: a player that has tried to come to a floor that a thing lies over does not try it again and
-// again
+// spec NAV-4.3: a player that has tried three times to come to a floor that a thing lies over gives it up
 #[test]
-fn a_floor_under_a_thing_is_no_place_to_go() {
+fn a_player_gives_up_a_move_that_goes_on_failing() {
     let id = ClientId::FIRST;
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
@@ -764,7 +780,6 @@ fn a_floor_under_a_thing_is_no_place_to_go() {
     let (mut world, areas, moves) = played(&progs, &compiled(&map));
     let mut journey = Journey::new(moves.into());
     let mut tried_in = [0_u32; 2];
-    // A minute each: the third time a move fails keeps it out of routes for 24 seconds.
     for tried in &mut tried_in {
         for _ in 0..4320 {
             if let Step::Go(command) = journey.step(&areas, &world, &progs, id, to) {
@@ -778,21 +793,55 @@ fn a_floor_under_a_thing_is_no_place_to_go() {
     assert!(tried_in[0] > 0 && tried_in[1] == 0, "{tried_in:?}");
 }
 
-// spec NAV-5.9: a shut door with room over it opens as the player comes, and the player goes through
+// spec NAV-4.3, NAV-6.7: a door opens by itself after a minute, when the player has long given up the way
+// past it, and the player takes that way up again
 #[test]
-fn a_player_goes_up_to_a_door_that_opens() {
+fn an_explorer_takes_up_a_way_that_it_gave_up() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
-    let mut map = room_map(&[([0.0, 100.0], 0.0), ([100.0, 512.0], -8.0)], None);
-    for (class, from, to, top) in [
-        (b"trigger_once".as_slice(), 50.0, 60.0, 40.0),
-        (b"func_door", 100.0, 116.0, 100.0),
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_late",
+        [0.0, -127.0, 0.0],
+        [16.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame > 4320, "{}", explored.frame);
+}
+
+// spec NAV-4.3, NAV-6.5: a player that uses each thing once has given up the way past a door, and takes it
+// up when the button works that opens the door
+#[test]
+fn an_explorer_takes_up_a_way_when_something_works() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    for (class, min, max) in [
+        (
+            b"func_door".as_slice(),
+            [0.0, -127.0, 0.0],
+            [16.0, 127.0, 200.0],
+        ),
+        (
+            b"func_shot_late",
+            [-60.0, 110.0, 130.0],
+            [-30.0, 127.0, 160.0],
+        ),
     ] {
-        put(&mut map, class, [from, -127.0, 1.0], [to, 127.0, top]);
+        put(&mut map, class, min, max);
     }
-    let to = Vec3::new(300.0, 0.0, 16.0);
-    let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
-    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+    let mut key = Entity::new();
+    key.set(b"classname", b"item_key").unwrap();
+    key.set(b"origin", b"400 0 40").unwrap();
+    map.push_entity(key);
+    assert!(explored(&progs, &map, 7200, Goal::Anywhere).has_key);
 }
 
 // spec NAV-5.4: a player gets on to a thing in a doorway narrower than the thing's top, and off it
@@ -938,6 +987,23 @@ fn an_explorer_shoots_a_button_it_cannot_reach() {
     assert!(explored.left);
     assert_eq!(explored.known[0], 1, "the floor before the door");
     assert!(explored.known[1] > 1);
+}
+
+// spec NAV-6.1: a player shoots at a box around an altar, whose middle no one sees
+#[test]
+fn an_explorer_shoots_at_an_altar() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    let altar = cuboid([-100.0, 80.0, 0.0], [-60.0, 128.0, 60.0], "rock");
+    map.entities[0].items.push(Item::Brush(altar));
+    put(
+        &mut map,
+        b"trigger_altar",
+        [-102.0, 78.0, 1.0],
+        [-58.0, 127.0, 62.0],
+    );
+    assert!(explored(&progs, &map, 1440, Goal::Exit).left);
 }
 
 // spec NAV-6.3: a player that has an axe alone goes up to such a button and strikes it

@@ -308,15 +308,6 @@ impl<'a> Ground<'a> {
                 .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
     }
 
-    /// Whether a thing is where a player's origin would be at `point`.
-    pub(crate) fn covers(&self, point: Vec3) -> bool {
-        let at = DVec3::from(point);
-        self.rests
-            .iter()
-            .filter(|(rest, _)| rest.is_by(at, 0.0))
-            .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
-    }
-
     /// The highest thing at most `most` under `point` that a player falling from there stops on.
     fn thing_under(&self, point: Vec3, most: f32) -> Option<(f32, &'a Rest)> {
         self.rests
@@ -476,15 +467,6 @@ impl Scene<'_> {
         };
         let stand = rest.stands().find(|(id, _)| *id == place);
         stand.map_or(Harm::None, |(_, at)| self.areas.harm_at(at))
-    }
-
-    /// The things that are at a rest now and have a top that a player stands on, as they lie over the
-    /// world's floors (NAV-5.9).
-    pub(crate) fn lying(&self) -> Ground<'_> {
-        let rests = self.rests.all.iter();
-        let there = rests.filter(|rest| !rest.floors.is_empty());
-        let there = there.filter(|rest| rest.is_there(self.world, self.progs));
-        Ground::new(self.areas, there.collect())
     }
 
     /// Whether `place` can be stood on now: it is the world's, or its thing is there.

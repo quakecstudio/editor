@@ -143,8 +143,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   `AAS_AreaTravelTime`. A move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
   and 0.9 for a leap, as each is more likely to fail.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
-  out of its routes for 6 seconds, then 12, and twice as long each time up to 96. Quake III keeps a
-  move out for 6 (`AVOIDREACH_TIME`). With no route left it has no way there.
+  out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
+  gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself.
+  A player that explores takes such moves up again when it goes back to the things that did nothing
+  (NAV-6.5) and when it has nothing left (NAV-6.7). Quake III keeps a move out for 6 seconds
+  (`AVOIDREACH_TIME`), and only once it has been tried more than 4 times (`AVOIDREACH_TRIES`). With no
+  route left the player has no way there.
 - **NAV-4.4** A player's frame has in it at most 24 frames of trials, so that no frame of the game waits
   on a long trial. The trial goes on in the player's next frame. These rules keep the player moving
   meanwhile:
@@ -209,10 +213,6 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   while it moves. They are those that NAV-5.4 proposes to the world's floors from where the thing is now,
   the shortest first, when there is a route on from where they lead. The trial says whether the thing is
   near enough by the time that the player jumps. Such a move is made once, and is no part of a route.
-- **NAV-5.9** A thing at a rest may lie over a floor of the world, as a stair that has risen from it or a
-  shut door does. A door may open when the player comes, so the player tries a move that ends in such a
-  thing. Once the move has failed three times it is in no route while the thing is there.
-
 ## NAV-6 Finding the way through a level
 
 **Source:** this design. Quake III's bots know the whole level from its AAS file. Here a player knows only
@@ -222,9 +222,10 @@ can find one.
 ### Behaviour
 
 - **NAV-6.1** A player knows a place once a line from its eye to the middle of the place meets nothing,
-  within 2048 units. It knows a thing once such a line to the middle of its box meets nothing but that
-  thing. It looks ten times a second, at up to 256 places each time. What it knows, it knows until the
-  level ends.
+  within 2048 units. It knows a thing once a line from its eye meets nothing but that thing, to one of
+  two points: the middle of the thing's box, or the point of the box nearest the eye. The middle of a
+  box around an altar is in the stone. The player looks ten times a second, at up to 256 places each
+  time. What it knows, it knows until the level ends.
 - **NAV-6.2** A route goes only through places that the player knows. It may end at one that it does not
   know. The player goes to the first of these that has a route:
   1. its goal, when it knows it (NAV-6.8);

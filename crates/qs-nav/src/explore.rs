@@ -437,7 +437,7 @@ impl Navigator {
             });
             return Step::Go(UserCmd::default());
         }
-        if self.known.goes_back() {
+        if self.known.goes_back(&mut self.journey) {
             return Step::Go(UserCmd::default());
         }
         // One that only looks about has seen what there is.
@@ -456,7 +456,7 @@ impl Navigator {
         if let Some(command) = self.journey.breaks_out(&game, &me) {
             return Step::Go(command);
         }
-        if self.known.try_again() {
+        if self.known.try_again(&mut self.journey) {
             return Step::Go(UserCmd::default());
         }
         Step::NoWay
@@ -657,11 +657,11 @@ impl Known {
 
     /// Has the player go back to what did nothing when it tried it, once something else has worked since:
     /// a door may need the key that it has now (NAV-6.5). False when there is nothing.
-    fn goes_back(&mut self) -> bool {
+    fn goes_back(&mut self, journey: &mut Journey) -> bool {
         if !std::mem::take(&mut self.has_changed) {
             return false;
         }
-        let mut any = false;
+        let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
             if thing.is_tried && !thing.has_worked && thing.what != Use::Take {
                 thing.is_tried = false;
@@ -672,8 +672,8 @@ impl Known {
     }
 
     /// Has the player try once more what it has tried; false when there is nothing.
-    fn try_again(&mut self) -> bool {
-        let mut any = false;
+    fn try_again(&mut self, journey: &mut Journey) -> bool {
+        let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
             // Where one that sends it leads it knows.
             let is_known = thing.what == Use::Enter && thing.has_worked;
@@ -817,7 +817,10 @@ impl Known {
             return;
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());
-        if !looking.sees(middle, Some(body.number)) {
+        // The middle of a box around an altar is in the stone.
+        let nearest = looking.eye.max(body.abs.mins()).min(body.abs.maxs());
+        let sees = |at| looking.sees(at, Some(body.number));
+        if ![middle, nearest].into_iter().any(sees) {
             return;
         }
         if what == Use::Shoot {

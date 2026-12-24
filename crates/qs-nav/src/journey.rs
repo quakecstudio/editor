@@ -26,11 +26,9 @@ use crate::water::Harm;
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
 /// (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
 const KEPT_OUT: f64 = 6.0;
-/// The most times that is doubled.
-const DOUBLED: u32 = 5;
-/// How many times a move that ends in a thing at rest has failed when no more is to be hoped of it, as the
-/// thing has not let the player by (NAV-5.9).
-const SHUT: u32 = 3;
+/// How many times a move fails before it is given up. Quake III avoids one from its fifth try in a row on
+/// (`AVOIDREACH_TRIES`).
+const TRIES: u32 = 3;
 /// The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in
 /// its next (NAV-4.4).
 const FRAMES_TRIED: u8 = 24;
@@ -119,24 +117,30 @@ impl Moves {
 struct Failures(BTreeMap<usize, Failed>);
 
 impl Failures {
-    /// Keeps the move `way` out of routes for a while from `now` (NAV-4.3).
+    /// Keeps the move `way` out of routes for a while from `now`, or gives it up (NAV-4.3).
     fn add(&mut self, way: usize, now: f64) {
         let failed = self.0.entry(way).or_insert(Failed {
             until: now,
             times: 0,
         });
-        failed.times = failed.times.saturating_add(1).min(DOUBLED);
-        failed.until = now + KEPT_OUT * f64::from(failed.times.saturating_sub(1)).exp2();
+        failed.until = if failed.times.saturating_add(1) < TRIES {
+            now + KEPT_OUT * f64::from(failed.times).exp2()
+        } else {
+            f64::INFINITY
+        };
+        failed.times = failed.times.saturating_add(1);
+    }
+
+    /// Has the moves that were given up in routes again; false when there is none.
+    fn take_up(&mut self) -> bool {
+        let known = self.0.len();
+        self.0.retain(|_, failed| failed.until.is_finite());
+        self.0.len() < known
     }
 
     /// Whether the move `way` is kept out of routes at `now`.
     fn keep_out(&self, way: usize, now: f64) -> bool {
         self.0.get(&way).is_some_and(|failed| failed.until > now)
-    }
-
-    /// Whether the move `way` has failed so often that what it ends in lets no one by.
-    fn is_shut(&self, way: usize) -> bool {
-        self.0.get(&way).is_some_and(|failed| failed.times >= SHUT)
     }
 }
 
@@ -284,6 +288,11 @@ impl Journey {
         self.is_carried = false;
         self.carried = 0;
         self.round = Round::NEW;
+    }
+
+    /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
+    pub(crate) fn takes_up(&mut self) -> bool {
+        self.failed.take_up()
     }
 
     /// Adds `moves` to those it goes by.
@@ -716,7 +725,6 @@ impl Journey {
         mut goes_on: impl FnMut(Stand, u32, Option<usize>) -> bool,
     ) {
         let now = scene.world.time();
-        let lying = scene.lying();
         let mut done = BTreeSet::new();
         // Each place still to go on from, with the last move of the way there and the first.
         let mut left = BinaryHeap::from([(Reverse(0_u32), here.place, None::<usize>, None)]);
@@ -746,13 +754,6 @@ impl Journey {
                     || made.lands == Lands::Elsewhere
                     || scene.is_there(made.to);
                 if !is_there && !scene.may_come(made.to) {
-                    continue;
-                }
-                let is_covered = self.failed.is_shut(way)
-                    && made.lands == Lands::AtEnd
-                    && scene.areas.floor(made.to).is_some()
-                    && lying.covers(made.end);
-                if is_covered {
                     continue;
                 }
                 let hurts = match (scene.harm(place), scene.harm(made.to)) {
