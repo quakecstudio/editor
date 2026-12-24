@@ -361,7 +361,9 @@ can find one.
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
   raises for ten seconds. The player then uses that thing once more, and at once has the move in its routes again
   when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
-  afar it would be shut again before the player is there. A move that fails for the third time is given
+  afar it would be shut again before the player is there. A thing may have set off by chance just as the player
+  used another. When the player has used that other one twice in a row and the thing has not set off, the
+  other one is no longer taken to move it. Twice, as a button may still be in the first time. A move that fails for the third time is given
   up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
 - **NAV-6.14** A door that a player ran at, and that did not open, has said which key it wants: the bits of
@@ -517,6 +519,7 @@ of these:
 | `explore::STANDS` | `3.0` | chosen | as the one above |
 | `explore::WATCHES` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
 | `explore::SETS_OFF` | `1.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in |
+| `explore::IN_VAIN` | `2` | chosen | How often in a row a player uses a thing to no end before it is not what moves another: a button may still be in the first time |
 | `explore::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
 | `explore::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
 | `explore::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |

@@ -57,6 +57,9 @@ const WATCHES: f64 = 30.0;
 /// How long, in seconds, after a player has used a thing another that sets off is moved by it: a button
 /// does what it does once it is in.
 const SETS_OFF: f64 = 1.5;
+/// How often in a row a player uses a thing to no end before it is not what moves another: a button may
+/// still be in the first time.
+const IN_VAIN: u8 = 2;
 /// How long, in seconds, it shoots at a thing.
 const SHOOTS: f64 = 6.0;
 /// `FL_CLIENT` and `FL_MONSTER`.
@@ -262,6 +265,29 @@ struct Used {
     ended: f64,
 }
 
+/// What is taken to move a thing, and how often in a row it has been used and has not (NAV-6.13).
+#[derive(Clone, Copy, Debug)]
+struct Opener {
+    used: Used,
+    in_vain: u8,
+}
+
+impl Opener {
+    /// Whether it is still taken to move the thing that set off last at `set_off`, now that the player has
+    /// used `over`.
+    fn still_moves(&mut self, over: &Used, set_off: Option<f64>) -> bool {
+        if self.used.edict == over.edict {
+            let has_moved_it = set_off.is_some_and(|at| at >= over.began);
+            self.in_vain = if has_moved_it {
+                0
+            } else {
+                self.in_vain.saturating_add(1)
+            };
+        }
+        self.in_vain < IN_VAIN
+    }
+}
+
 /// What a player has seen of a level (NAV-6.1).
 #[derive(Clone, Debug, Default)]
 struct Known {
@@ -277,7 +303,7 @@ struct Known {
     /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
     items: Option<u32>,
     /// What moved each of the things that move, by their edicts, and what the player has used last.
-    moved_by: BTreeMap<usize, Used>,
+    moved_by: BTreeMap<usize, Opener>,
     used: Option<Used>,
     /// The things that moved when it last looked, and when each that has moved set off last.
     moving: BTreeSet<usize>,
@@ -806,10 +832,19 @@ impl Known {
             }
         }
         self.moving = moving;
-        self.used.take_if(|used| now - used.ended > SETS_OFF);
+        if let Some(over) = self.used.take_if(|used| now - used.ended > SETS_OFF) {
+            // What it did not set off this time was set off by something else before.
+            let set_off = &self.set_off;
+            self.moved_by
+                .retain(|thing, by| by.still_moves(&over, set_off.get(thing).copied()));
+        }
         if let Some(used) = self.used {
             for (&thing, &at) in self.set_off.iter().filter(|&(_, &at)| at >= used.began) {
-                if self.moved_by.insert(thing, used).is_none() {
+                if self
+                    .moved_by
+                    .insert(thing, Opener { used, in_vain: 0 })
+                    .is_none()
+                {
                     journey.may_pass(thing);
                 }
                 journey.lets_by(thing, at);
@@ -817,7 +852,7 @@ impl Known {
         }
         let scene = game.scene(journey.rests());
         for (stopper, stop) in journey.stopped_by(now) {
-            let Some(opener) = self.moved_by.get(&stopper) else {
+            let Some(Opener { used: opener, .. }) = self.moved_by.get(&stopper) else {
                 continue;
             };
             let Some(thing) = self.things.get_mut(&opener.edict) else {
@@ -1205,5 +1240,33 @@ impl Ground<'_> {
             }
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec NAV-6.13: what a player has used twice in a row, and that moved nothing by it, does not move the thing
+    #[test]
+    fn what_is_used_in_vain_twice_moves_nothing() {
+        let used = |edict, began| Used {
+            edict,
+            what: Use::Press,
+            began,
+            ended: began + 0.5,
+        };
+        let mut opener = Opener {
+            used: used(7, 10.0),
+            in_vain: 0,
+        };
+        assert!(opener.still_moves(&used(7, 10.0), Some(10.2)));
+        // Once may be too soon, and it counts anew when it works again.
+        assert!(opener.still_moves(&used(7, 20.0), Some(10.2)));
+        assert!(opener.still_moves(&used(7, 30.0), Some(30.0)));
+        assert!(opener.still_moves(&used(7, 40.0), Some(30.0)));
+        // The use of another thing says nothing about it.
+        assert!(opener.still_moves(&used(8, 50.0), Some(30.0)));
+        assert!(!opener.still_moves(&used(7, 60.0), Some(30.0)));
     }
 }
