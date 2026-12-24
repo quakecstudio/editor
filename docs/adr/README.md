@@ -48,7 +48,7 @@ index below lists every ADR, in order, with the title and status its file states
 | [0033](0033-game-seam.md) | Derive each crate's game types from one qc_progs::Game | Accepted |
 | [0034](0034-one-place-for-what-a-project-plays.md) | State each module's game, keep one install per title, and play one module everywhere | Accepted |
 | [0035](0035-undo-history-limit.md) | Keep undo histories without a limit, as Zed does | Accepted |
-| [0036](0036-one-navigation-system.md) | Give bots and the player one navigation system, built as Quake III's | Proposed |
+| [0036](0036-one-navigation-system.md) | Give bots and the player one navigation system, built as Quake III's | Accepted |
 <!-- /adr:index -->
 
 A `type:decision` issue reserves the ADR number its deliverable names in `plan/backlog/`;

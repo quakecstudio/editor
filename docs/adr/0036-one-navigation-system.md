@@ -1,8 +1,8 @@
 # ADR-0036: Give bots and the player one navigation system, built as Quake III's
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
-- **Decided by:** pending
+- **Decided by:** Justin
 - **Issue:** [#1479](https://github.com/quakecstudio/editor/issues/1479)
 - **Requirements:** ENG-18, AGT-11, QA-18
 
