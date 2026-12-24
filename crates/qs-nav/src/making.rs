@@ -570,7 +570,8 @@ impl Trying {
         if has_ended(&mut self.copy, progs, self.id) {
             return Some(Trial::LevelEnd);
         }
-        if moved.with_z(0.0).length() > SENT {
+        let is_sent_now = moved.with_z(0.0).length() > SENT;
+        if is_sent_now {
             // One put in solid, as in a shut door, is back where it was before (PHYS-8.7).
             if self.frames < FIRST_FRAME {
                 return Some(Trial::Untried);
@@ -584,7 +585,8 @@ impl Trying {
         if self.making.is_made(&now, &me) {
             return Some(Trial::Made(self.frames / FRAMES_A_SECOND));
         }
-        if self.is_sent && (me.on_ground || me.swims) {
+        // One sent out of water swims in the game's fields until its next frame.
+        if self.is_sent && !is_sent_now && (me.on_ground || me.swims) {
             return Some(Trial::Missed(me.at));
         }
         if moved.length() >= STILL {

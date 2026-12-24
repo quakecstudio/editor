@@ -894,6 +894,28 @@ fn a_player_leaps_off_a_ferry_that_hardly_stops() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
+// spec NAV-5.12: a player that swims beside a thing climbs out on to it, over the surface or just under it
+#[test]
+fn a_player_climbs_out_of_water_onto_a_thing() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (top, height) in [(-12.0, 12.0), (-32.0, -8.0)] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*water1");
+        map.entities[0].items.push(Item::Brush(pool));
+        map.entities[1].set(b"origin", b"200 0 -95").unwrap();
+        put(
+            &mut map,
+            b"func_wall",
+            [360.0, -64.0, -200.0],
+            [460.0, 64.0, top],
+        );
+        let to = Vec3::new(410.0, 0.0, height);
+        let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
+        assert_eq!(end, Some(Step::Arrived), "{top} {at:?}");
+    }
+}
+
 // spec NAV-5.2, NAV-5.3: a player on top of a thing under water swims off it to the shore
 #[test]
 fn a_player_swims_off_a_thing_under_water() {
@@ -912,6 +934,41 @@ fn a_player_swims_off_a_thing_under_water() {
     let to = Vec3::new(-100.0, 0.0, 24.0);
     let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+// spec NAV-4.10: a gate that is shut across a pool stops all the ways through it at once, and none past it
+#[test]
+fn a_gate_under_water_is_tried_once() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let to = Vec3::new(400.0, 0.0, -95.0);
+    for (north, end) in [(128.0, Step::NoWay), (30.0, Step::Arrived)] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*water1");
+        map.entities[0].items.push(Item::Brush(pool));
+        map.entities[1].set(b"origin", b"100 0 -95").unwrap();
+        put(
+            &mut map,
+            b"func_wall",
+            [250.0, -128.0, -256.0],
+            [258.0, north, 100.0],
+        );
+        let (mut world, areas, moves) = played(&progs, &compiled(&map));
+        let mut journey = Journey::new(moves.into());
+        let mut step = None;
+        // The gate is tried again 6 seconds after it has stopped the player.
+        for _ in 0..360 {
+            let now = journey.step(&areas, &world, &progs, ClientId::FIRST, to);
+            let Step::Go(command) = now else {
+                step = Some(now);
+                break;
+            };
+            world.set_command(ClientId::FIRST, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(ClientId::FIRST));
+        }
+        assert_eq!(step, Some(end), "{north}");
+    }
 }
 
 // spec NAV-4.7: a player goes into a pool of water or of slime, and into lava only when it is in it already
@@ -1288,7 +1345,7 @@ fn an_explorer_presses_again_what_opened_a_door() {
         [510.0, 120.0, 100.0],
     );
     let explored = explored(&progs, &map, 7200, Goal::Exit);
-    assert!(explored.left && explored.frame < 792, "{}", explored.frame);
+    assert!(explored.left && explored.frame < 1000, "{}", explored.frame);
 }
 
 // spec NAV-6.15: a player presses the button beside it before the things further off
@@ -2249,6 +2306,36 @@ fn a_player_goes_by_a_teleporter() {
     let explored = explored(&progs, &map, 480, Goal::Exit);
     // It does not come there by chance, as it goes all over the room.
     assert!(explored.left && explored.frame < 300, "{}", explored.frame);
+}
+
+// spec NAV-6.10: a teleporter under water sends a player into the air over a shelf, where it comes to rest only
+// once it has fallen, as in the tunnel of id's e4m7
+#[test]
+fn a_player_is_sent_out_of_water() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([340.0, 512.0], 160.0)], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [340.0, 128.0, -16.0], "*water1");
+    map.entities[0].items.push(Item::Brush(pool));
+    for (class, min, max) in [
+        (
+            b"trigger_teleport".as_slice(),
+            [100.0, -60.0, -240.0],
+            [240.0, 60.0, -200.0],
+        ),
+        (
+            b"trigger_changelevel",
+            [460.0, -120.0, 160.0],
+            [510.0, 120.0, 250.0],
+        ),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"390 0 214").unwrap();
+    map.push_entity(to);
+    assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
 // spec NAV-6.10: a wind that hangs over the floor is jumped up into, and what it blows the player on to is

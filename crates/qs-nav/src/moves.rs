@@ -12,8 +12,8 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
-use qs_units::{Axis, DVec3, Vec3};
+use qs_sim::{JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
+use qs_units::{Axis, Bounds, DVec3, Vec3};
 
 use crate::areas::{Areas, Floor, PlaceId};
 use crate::movers::Ground;
@@ -39,6 +39,9 @@ const RUN: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
 const BY_EDGE: f32 = 60.0;
 /// How far down a player may fall: the height of a map.
 const FALL: f32 = 8192.0;
+/// How far over a player that swims beside a thing it may still climb out on to that: what a rim of the world
+/// may be over one at the surface (NAV-2.6).
+const OUT_OF_WATER: f32 = 64.0;
 /// How far over a floor a point is, to be in the area over it.
 pub(crate) const OVER: f32 = 0.05;
 /// The middle of a part of an edge.
@@ -134,6 +137,32 @@ impl Move {
     #[must_use]
     pub fn across(&self) -> f32 {
         (self.end - self.start).with_z(0.0).length()
+    }
+
+    /// Whether the player's box goes through `bounds` on the way, when it walks or swims straight to the
+    /// end (NAV-4.10).
+    pub(crate) fn is_through(&self, bounds: Bounds) -> bool {
+        if !matches!(self.travel, Travel::Walk | Travel::Swim) {
+            return false;
+        }
+        let [over, under] =
+            [PLAYER_HEAD, PLAYER_FEET].map(|z| Vec3::new(PLAYER_HALF_WIDTH, PLAYER_HALF_WIDTH, z));
+        let low = (bounds.mins() - over - self.start).get();
+        let high = (bounds.maxs() + under - self.start).get();
+        let way = (self.end - self.start).get();
+        // The part of the way in which it is between the sides along each axis.
+        let mut part = [0.0_f32, 1.0];
+        for ((low, high), way) in low.into_iter().zip(high).zip(way) {
+            if way.abs() < f32::EPSILON {
+                if low >= 0.0 || high <= 0.0 {
+                    return false;
+                }
+                continue;
+            }
+            let [one, other] = [low / way, high / way];
+            part = [part[0].max(one.min(other)), part[1].min(one.max(other))];
+        }
+        part[0] < part[1]
     }
 }
 
@@ -389,6 +418,17 @@ impl Ground<'_> {
                 }
                 // Nobody steps back out of a liquid as onto a floor (NAV-2.6).
                 if self.areas.swims(end) {
+                    if self.areas.floor(floor).is_none() && start.z() - end.z() <= OUT_OF_WATER {
+                        found.add(Move {
+                            from: to,
+                            to: floor,
+                            travel: Travel::ClimbOut,
+                            start: end,
+                            end: start,
+                            edge: 0.0,
+                            lands: Lands::AtEnd,
+                        });
+                    }
                     break;
                 }
             }

@@ -197,6 +197,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   (NAV-6.13). So a player that cannot come
   down on a floor from one edge tries what else it has left before all the other edges. The stairs of id's
   `e1m6` have hundreds over one pit.
+- **NAV-4.10** A move may fail because a thing that does not move stands across it, as a shut gate. Then every
+  other move that walks or swims straight through that thing has failed with it, and is kept out of routes or
+  given up as in NAV-4.3. These do not add to the cost of NAV-4.9. So a player tries a gate under water once,
+  and not from each of the hundreds of places before it. Quake III's bots do the same: they take the areas
+  that a shut door stands in out of their routes until they have opened it (`BotEnableActivateGoalAreas`,
+  `code/game/ai_dmq3.c`).
 
 ## NAV-5 Things that move
 
@@ -259,6 +265,10 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   not wait for a thing that sets off under it before such a leap, as it does before other moves
   (NAV-5.5). The thing may carry it aside, so the leap then begins as soon as the player is level with
   the start.
+- **NAV-5.12** Where a step off a thing leads into a liquid (NAV-2.6), a climb out of the liquid on to the
+  thing is proposed too, unless its top is more than 64 units over the player that swims there. So a player
+  comes on to the lift in the basin of id's `e2m2`, whose top is under the surface, and on to the bridge
+  there that sinks.
 
 ## NAV-6 Finding the way through a level
 
@@ -396,6 +406,7 @@ of these:
 | `moves::RUN` | `[40.0, 24.0, 10.0, 3.0]` | chosen | How far back from an edge a leap starts, to jump at the edge at a run |
 | `moves::BY_EDGE` | `60.0` | chosen | How far below the height it was sought at a floor is taken for the one by an edge |
 | `moves::FALL` | `8192.0` | chosen | How far down a player may fall: the height of a map |
+| `moves::OUT_OF_WATER` | `64.0` | worked out from: `water::RIM_RISES` | How far over a player that swims beside a thing it may still climb out on to that |
 | `moves::OVER` | `0.05` | chosen | How far over a floor a point is, to be in the area over it |
 | `moves::SHORTEST` | `1.0` | chosen | The shortest edge that a move is proposed over |
 | `moves::WAYS` | `3` | chosen | The most moves of one kind between two floors |
@@ -454,6 +465,7 @@ of these:
 | `movers::MOST_RESTS` | `8` | chosen | The most rests of one thing that are kept |
 | `movers::NEAR` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
 | `movers::FAR` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |
+| `movers::ABS_GROWN` | `Vec3::splat(1.0)` | the game: `WinQuake/world.c`, `SV_LinkEdict` | How much larger than its model a thing's `absmin` and `absmax` are on each side |
 | `movers::AGAINST` | `18.0` | worked out from: half a player's width, 16 | How far across from a player's origin what its box is against is, and a little more, and how far that box goes under its origin, with a step that stops no one, and over it |
 | `movers::FEET` | `6.0` | worked out from: the bottom of a player's box and a step, 24 and 18 | as the one above |
 | `movers::HEAD` | `32.0` | worked out from: the top of a player's box | as the one above |

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Progs;
 use qs_sim::{EdictNumber, Motion, QcValue, World};
-use qs_units::{DBounds, DVec3, Vec3};
+use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, Floor, PlaceId, STANDS_OVER, Shape};
 use crate::moves::{Landings, Lands, Move, Proposed, Travel};
@@ -32,6 +32,8 @@ const FAR: f64 = 1500.0;
 const AGAINST: f32 = 18.0;
 const FEET: f32 = 6.0;
 const HEAD: f32 = 32.0;
+/// How much larger than its model `SV_LinkEdict` makes a thing's `absmin` and `absmax` on each side.
+const ABS_GROWN: Vec3 = Vec3::splat(1.0);
 /// How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as
 /// far as a running jump goes with a player's box still on the edge at each end.
 const EARLY: f32 = 224.0;
@@ -653,6 +655,17 @@ impl Scene<'_> {
         };
         let things = self.rests.things.iter().copied();
         things.filter(|&n| is_against(n) == Some(true)).collect()
+    }
+
+    /// The box of the thing `edict` where it stands, `None` while it moves.
+    pub(crate) fn stands(&self, edict: EdictNumber) -> Option<Bounds> {
+        let edict = edict.index();
+        if is_moving(self.world, self.progs, edict) {
+            return None;
+        }
+        let low = vector(self.world, self.progs, edict, "absmin")?;
+        let high = vector(self.world, self.progs, edict, "absmax")?;
+        Some(Bounds::new(low + ABS_GROWN, high - ABS_GROWN))
     }
 
     /// The things of the level that move now, by their edicts.
