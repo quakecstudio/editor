@@ -8,7 +8,7 @@
 //! - Quake, coop on e1m1 with a bot: the bot moves.
 //! - The rerelease's mission pack and add-on, through `game.play_installed`: hip1m1 and mg1's
 //!   start load, draw, and take play with no error.
-//! - QuakeWorld, deathmatch on dm3 with three bots: a frag is scored within a minute.
+//! - QuakeWorld, deathmatch on dm3 with three bots: a frag is scored within five minutes.
 //! - Hexen II, uHexen2's progs built by our compiler: demo1 with each class, which loads as
 //!   that class and takes play that reaches a door.
 
@@ -39,8 +39,9 @@ pub(crate) const STEP_FRAMES: u64 = 36;
 pub(crate) const STEPS: u32 = 20;
 /// The most frames one `game.act` runs: ten seconds.
 const ACT_FRAMES: u64 = 720;
-/// The acts of deathmatch played before the frags are read: a minute.
-const DEATHMATCH_ACTS: u64 = 6;
+/// The acts of deathmatch played before the frags are read: five minutes. A bot knows nothing of the level
+/// as it begins (BOT-4.25), and on dm3 three of them first kill after more than one.
+const DEATHMATCH_ACTS: u64 = 30;
 /// The frames of deathmatch played before the frags are read.
 const DEATHMATCH_FRAMES: u64 = ACT_FRAMES * DEATHMATCH_ACTS;
 /// The frames the coop bot is given to move: five seconds.
@@ -331,7 +332,7 @@ fn installed(
     Ok((summary(outcome, &tally), None))
 }
 
-/// Deathmatch on dm3 with three bots: a frag within a minute of game time.
+/// Deathmatch on dm3 with three bots: a frag within five minutes of game time.
 fn deathmatch(surface: &mut dyn Surface) -> Result<(String, Option<bool>), String> {
     start(
         surface,

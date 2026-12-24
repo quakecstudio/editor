@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 use super::surface::{CallError, Surface};
 
-/// The most frames one `game.find_exit` runs (AGPLAY-6.1).
-const FRAMES: u64 = 720;
+/// The frames that one `game.find_exit` runs, two seconds: the player runs past no door in between without
+/// it being counted.
+const FRAMES: u64 = 144;
 /// The frames between two looks at whether a player that died has begun again.
 const BEGINS_AGAIN: u64 = 36;
 /// How long one call may take.
