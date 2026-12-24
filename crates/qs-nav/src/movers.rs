@@ -57,6 +57,8 @@ pub(crate) struct Rest {
     first: usize,
     /// Its floors that a player fits on at this rest, where they are in the level.
     floors: Vec<Floor>,
+    /// A point of each where a player fits, near its middle.
+    stands: Vec<Vec3>,
     /// The number of each among all that its model has.
     numbers: Vec<usize>,
     bounds: DBounds,
@@ -68,6 +70,13 @@ impl Rest {
         (self.first..)
             .map_while(PlaceId::numbered)
             .zip(&self.floors)
+    }
+
+    /// The places its floors are, each with the point that a player stands at on it.
+    fn stands(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
+        (self.first..)
+            .map_while(PlaceId::numbered)
+            .zip(self.stands.iter().copied())
     }
 
     /// Whether the thing is at this rest now, and does not move.
@@ -192,27 +201,23 @@ impl Rests {
 
     /// The thing `edict` at a rest of its own, whose floors are the next places.
     fn seen(&self, areas: &Areas, shape: &Shape, edict: usize, model: usize, origin: Vec3) -> Rest {
-        let (numbers, floors): (Vec<usize>, Vec<Floor>) = shape
-            .floors
-            .iter()
-            .map(|floor| Floor {
-                area: floor.area,
-                corners: floor
-                    .corners
-                    .iter()
-                    .map(|&corner| corner + DVec3::from(origin))
-                    .collect(),
-            })
-            .enumerate()
+        let tops = shape.floors.iter().map(|floor| Floor {
+            area: floor.area,
+            corners: floor
+                .corners
+                .iter()
+                .map(|&corner| corner + DVec3::from(origin))
+                .collect(),
+        });
+        let (mut numbers, mut floors, mut stands) = (Vec::new(), Vec::new(), Vec::new());
+        for (number, floor) in tops.enumerate() {
             // The top of a shut door is mostly in the wall over it.
-            .filter(|(_, floor)| {
-                floor.landings().iter().any(|point| {
-                    areas
-                        .at((*point + DVec3::new(0.0, 0.0, EDGE)).to_f32())
-                        .is_some()
-                })
-            })
-            .unzip();
+            if let Some(point) = areas.stands_on(&floor) {
+                numbers.push(number);
+                stands.push(point.to_f32());
+                floors.push(floor);
+            }
+        }
         let corners: Vec<DVec3> = floors
             .iter()
             .flat_map(|floor| floor.corners.iter().copied())
@@ -224,6 +229,7 @@ impl Rests {
             first: self.end(areas),
             bounds: DBounds::around(&corners).unwrap_or_else(|| DBounds::at(DVec3::from(origin))),
             floors,
+            stands,
             numbers,
         }
     }
@@ -252,12 +258,11 @@ impl Rests {
             }
         }
         for other in self.all.iter().filter(|other| other.edict == rest.edict) {
-            let pairs = rest.places().zip(&rest.numbers).filter_map(|(here, n)| {
+            let pairs = rest.stands().zip(&rest.numbers).filter_map(|(here, n)| {
                 let at = other.numbers.iter().position(|number| number == n)?;
-                Some((here, other.places().nth(at)?))
+                Some((here, other.stands().nth(at)?))
             });
-            for ((here, floor), (there, moved)) in pairs {
-                let (one, two) = (floor.middle().to_f32(), moved.middle().to_f32());
+            for ((here, one), (there, two)) in pairs {
                 for (from, to, start, end) in [(here, there, one, two), (there, here, two, one)] {
                     found.add(Move {
                         from,
@@ -349,7 +354,7 @@ impl<'a> Ground<'a> {
     /// world's floors near it.
     fn moves_by(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
         for (id, floor) in rest.places() {
-            for edge in floor.edges() {
+            for edge in self.areas.edges_of(floor) {
                 self.step_out(id, &edge, found);
                 self.areas.landings().leaps(self, id, &edge, motion, found);
             }
@@ -382,7 +387,12 @@ impl<'a> Ground<'a> {
         for (from, to) in [(one, two), (two, one)] {
             let tops = Landings::of(self.areas, to.places());
             for (id, floor) in from.places() {
-                for edge in floor.edges().iter().filter(|edge| to.is_by(edge.at, NEAR)) {
+                for edge in self
+                    .areas
+                    .edges_of(floor)
+                    .iter()
+                    .filter(|edge| to.is_by(edge.at, NEAR))
+                {
                     self.step_out(id, edge, &mut near);
                     tops.leaps(self, id, edge, motion, &mut near);
                 }
@@ -438,9 +448,8 @@ impl Scene<'_> {
             return Some(point);
         }
         let rest = self.rests.of(place)?;
-        let (_, floor) = rest.places().find(|(id, _)| *id == place)?;
-        rest.is_there(self.world, self.progs)
-            .then(|| floor.middle().to_f32())
+        let (_, at) = rest.stands().find(|(id, _)| *id == place)?;
+        rest.is_there(self.world, self.progs).then_some(at)
     }
 
     /// Whether `place` can be stood on now: it is the world's, or its thing is there.

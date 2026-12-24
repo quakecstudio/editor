@@ -7,6 +7,9 @@
 //!
 //! Implements NAV-2.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, HashMap};
 
 use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
@@ -22,6 +25,10 @@ const JUMP_RISE: f32 = 45.0;
 const EDGE_STEP: f64 = 48.0;
 /// The most points of one edge.
 const EDGE_POINTS: u32 = 8;
+/// The length of the parts of an edge of a thing that are looked at for whether a player fits there, and
+/// the most of them.
+const PART: f64 = 4.0;
+const MOST_PARTS: u32 = 256;
 /// How far back from an edge a move starts, the farthest first that is over the same floor.
 const BACK: [f64; 3] = [12.0, 4.0, 1.0];
 /// How far out over an edge a move goes, in the order tried.
@@ -142,6 +149,13 @@ fn points_of(length: f64) -> u32 {
         .unwrap_or(1)
 }
 
+/// How many parts no longer than `part` an edge `length` long has, at most [`MOST_PARTS`].
+fn points_every(length: f64, part: f64) -> u32 {
+    (1..MOST_PARTS)
+        .find(|&parts| f64::from(parts) * part >= length)
+        .unwrap_or(MOST_PARTS)
+}
+
 /// The moves proposed so far: of each kind between two floors the shortest few, apart from one another,
 /// as one may fail where another does not (NAV-2.5).
 #[derive(Default)]
@@ -173,6 +187,12 @@ impl Proposed {
 impl Floor {
     /// The points of its edges.
     pub(crate) fn edges(&self) -> Vec<Edge> {
+        self.edges_along(|_, _| vec![(0.0, 1.0)])
+    }
+
+    /// The points of its edges, spread along the parts of each that `parts` gives for the edge from one
+    /// corner to another, as shares of its length.
+    fn edges_along(&self, parts: impl Fn(DVec3, DVec3) -> Vec<(f64, f64)>) -> Vec<Edge> {
         let middle = self.middle();
         let mut edges = Vec::new();
         for (&a, &b) in self.corners.iter().zip(self.corners.iter().cycle().skip(1)) {
@@ -187,13 +207,15 @@ impl Floor {
             } else {
                 side
             };
-            let points = points_of(length);
-            for n in 0..points {
-                let share = (f64::from(n) + HALF) / f64::from(points);
-                edges.push(Edge {
-                    at: a + (b - a) * share,
-                    out,
-                });
+            for (from, to) in parts(a, b) {
+                let points = points_of(length * (to - from));
+                for n in 0..points {
+                    let share = from + (to - from) * (f64::from(n) + HALF) / f64::from(points);
+                    edges.push(Edge {
+                        at: a + (b - a) * share,
+                        out,
+                    });
+                }
             }
         }
         edges
@@ -226,6 +248,49 @@ impl Floor {
 }
 
 impl Areas {
+    /// The points of the edges of `floor`, the top of a thing, along the parts where a player fits: a
+    /// thing may be in an opening narrower than itself (NAV-5.4).
+    pub(crate) fn edges_of(&self, floor: &Floor) -> Vec<Edge> {
+        let middle = floor.middle();
+        floor.edges_along(|a, b| {
+            let (_, length) = (b - a).normalize();
+            let count = points_every(length, PART);
+            let share = |n: u32| f64::from(n) / f64::from(count);
+            let mut parts: Vec<(f64, f64)> = Vec::new();
+            for n in 0..count {
+                let (from, to) = (share(n), share(n.saturating_add(1)));
+                let edge = a + (b - a) * from.midpoint(to);
+                let (inward, _) = (middle - edge).with(Axis::Z, 0.0).normalize();
+                let over = edge + inward + DVec3::new(0.0, 0.0, 1.0);
+                if self.at(over.to_f32()).is_none() {
+                    continue;
+                }
+                match parts.last_mut() {
+                    Some(last) if last.1 >= from => last.1 = to,
+                    Some(_) | None => parts.push((from, to)),
+                }
+            }
+            parts
+        })
+    }
+
+    /// The point of `floor`, the top of a thing, nearest its middle where a player fits, `None` when it
+    /// fits nowhere on it (NAV-5.2).
+    pub(crate) fn stands_on(&self, floor: &Floor) -> Option<DVec3> {
+        let middle = floor.middle();
+        let edges = self.edges_of(floor).into_iter();
+        let by_edges = edges.flat_map(|edge| BACK.map(|back| edge.at - edge.out * back));
+        floor
+            .landings()
+            .into_iter()
+            .chain(by_edges)
+            .filter(|point| {
+                self.at((*point + DVec3::new(0.0, 0.0, 1.0)).to_f32())
+                    .is_some()
+            })
+            .min_by(|a, b| (*a - middle).length().total_cmp(&(*b - middle).length()))
+    }
+
     /// The moves that may lead from each floor to another, for a player that the level moves by
     /// `motion` (NAV-2).
     #[must_use]
@@ -260,9 +325,11 @@ impl Ground<'_> {
     /// Where a player on `floor` stands, `back` from the point of its edge (NAV-2.2).
     fn stands_by(&self, floor: PlaceId, edge: &Edge, back: f64, way: DVec3) -> Option<Vec3> {
         let point = (edge.at - way * back).to_f32();
-        let over = point.with_z(point.z() + STEP_HEIGHT / 2.0);
-        let height = self.floor_under(over, BY_EDGE)? + OVER;
-        let start = over.with_z(height);
+        // The floor may rise from its edge, and the opening over it may be hardly higher than a player.
+        let height = [STEP_HEIGHT / 2.0, 1.0]
+            .iter()
+            .find_map(|up| self.floor_under(point.with_z(point.z() + up), BY_EDGE))?;
+        let start = point.with_z(height + OVER);
         (self.place_at(start) == Some(floor)).then_some(start)
     }
 

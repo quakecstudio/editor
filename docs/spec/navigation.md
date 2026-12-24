@@ -167,13 +167,15 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   them. A thing's angles are not taken in.
 - **NAV-5.2** Ten times a second a player looks where the things that move are: the entities with a
   brush model whose `solid` is `SOLID_BSP`. One whose `velocity` is 0 is at rest. At each rest that is
-  more than 1 unit from those already seen, its floors are new places. At most 8 rests of one thing are
-  kept.
+  more than 1 unit from those already seen, its floors are new places, those that a player fits on
+  somewhere. The point nearest a floor's middle where the player fits is where it stands to ride. At
+  most 8 rests of one thing are kept.
 - **NAV-5.3** A player at a thing's rest is at a place of that rest when the thing is there now, does not
   move, and is the highest thing under the player. The world's floor is its place otherwise.
 - **NAV-5.4** For a new rest these moves are proposed:
   - the moves of NAV-2.3 and NAV-2.4 between its floors and the world's no more than 300 units across
-    from it, with the thing in the way as it rests;
+    from it, with the thing in the way as it rests. The points of NAV-2.2 along an edge of the thing
+    are only in the parts of it where a player fits, as a door fills an opening narrower than itself;
   - the same between its floors and those of each other thing as near that is at a rest now;
   - from each of its floors, a ride to the same floor at each other rest of the thing, and one back.
 - **NAV-5.5** A move on to a thing that is not there now is in a route only when the thing was seen at

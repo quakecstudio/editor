@@ -546,6 +546,27 @@ fn a_player_rides_a_lift_it_has_seen_go_up_and_down() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
+// spec NAV-5.4: a player gets on to a thing in a doorway narrower than the thing's top, and off it
+#[test]
+fn a_player_crosses_the_sill_of_a_narrow_doorway() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 200.0], 0.0), ([232.0, 512.0], 0.0)], None);
+    // Walls 200 to 232 with a doorway of 40 between them, 60 high over a sill that goes far into both.
+    for [from, to, low] in [[-128.0, 40.0, 0.0], [80.0, 128.0, 0.0], [40.0, 80.0, 76.0]] {
+        let wall = cuboid([200.0, from, low], [232.0, to, 256.0], "rock");
+        map.entities[0].items.push(Item::Brush(wall));
+    }
+    let mut sill = Entity::new();
+    sill.set(b"classname", b"func_wall").unwrap();
+    let across = cuboid([200.0, -128.0, -16.0], [232.0, 128.0, 16.0], "rock");
+    sill.items.push(Item::Brush(across));
+    map.push_entity(sill);
+    let to = Vec3::new(400.0, 0.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 1080);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
 // spec NAV-5.6: a player walks at a door across its way that takes 1.5 seconds to open once it is
 // touched, and the trial waits for the door
 #[test]
