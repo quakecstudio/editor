@@ -244,9 +244,7 @@ fn soak_map_change(rounds: u32, freed: Rounds) -> Held {
         game.change_level(next);
         game.frames(SECOND).expect("the game runs");
         assert_eq!(game.map(), next, "the level changed");
-        freed.keep(&mut kept, || {
-            game.bot_graph().expect("the bots have a graph")
-        });
+        freed.keep(&mut kept, || vec![1_u8; KEPT_BYTES]);
         game.draw().expect("the frame is drawn");
         gpu.check(&game);
     })

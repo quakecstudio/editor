@@ -93,21 +93,6 @@ fn a_run_root_links_the_install_and_the_mod() {
     assert_eq!(Flavour::Rerelease.dir_name(), "rerelease");
 }
 
-// spec AGPLAY-5.1: a request that may make the bots' graph waits AGPLAY_GRAPH_WAITS times as
-// long as another; a client set to wait for nothing waits for nothing on either
-#[test]
-fn a_request_that_makes_the_graph_waits_longer() {
-    let mut client = Client::over(std::io::empty(), std::io::sink());
-    let usual = client.waits_for("shutdown");
-    assert_eq!(usual, Duration::from_secs(30));
-    for method in ["state", "restore", "goto"] {
-        assert_eq!(client.waits_for(method), usual * 20, "{method}");
-    }
-    assert_eq!(client.waits_for("advance"), usual);
-    client.answer_within(Duration::ZERO);
-    assert_eq!(client.waits_for("state"), Duration::ZERO);
-}
-
 // ADR-0008: the rerelease's run root links QuakeEX.kpf on macOS and Linux, and passes it with
 // -kpf on Windows, where a junction cannot link a file
 #[test]

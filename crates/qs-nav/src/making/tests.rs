@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use qs_sim::Motion;
 use qs_units::Vec3;
 
-use super::{JUMP, Making, Mover};
+use super::{Footing, JUMP, Making, Mover};
 use crate::areas::tests::{areas, cuboid, slab};
 use crate::making::EACH_FRAME;
 use crate::moves::{Move, Travel};
@@ -81,13 +81,13 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
     // From 64 up it falls for 0.4 seconds.
     let mut runs = |speed: f32, height: f32| {
         let me = mover([0.0, 0.0, height], [speed, 0.0, 0.0], false);
-        making.steer(&me, || None).forward
+        making.steer(&me, Footing::Elsewhere).forward
     };
     assert!(runs(200.0, 64.0) > 0.0, "80 along of 100");
-    // 104 along is 10 a second too fast, and a frame of the 72nd of a second at 10 times what it asks
-    // for takes that off with 72.
+    // It falls 0.393 seconds, as the first frame takes its whole share of the gravity. So it is 5.6 a
+    // second too fast, and a frame at 10 times what it asks for takes that off with 40.
     let back = runs(260.0, 64.0);
-    assert!((back + 72.0).abs() < 1.0, "{back}");
+    assert!((back + 40.3).abs() < 1.0, "{back}");
     let back = runs(500.0, 64.0);
     assert!(
         (back + 400.0).abs() < 1.0,
@@ -96,32 +96,32 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
     assert!(runs(320.0, -40.0) > 0.0, "still under it");
 }
 
-// spec NAV-3.4: a jump is pressed on the ground under a ledge, not in two frames in a row nor in the
-// air nor once up; a leap is pressed in the last frame before the edge, and once
+// spec NAV-3.4: a jump is held on the ground under a ledge until the player is off it, and pressed
+// neither in the air nor once up; a leap is pressed in the last frame before the edge, and once
 #[test]
-fn a_jump_is_let_go_before_it_is_pressed_again() {
+fn a_jump_is_held_until_the_player_is_off_the_ground() {
     let pressed = |making: &mut Making, at: [f32; 3], on_ground: bool| {
         making
-            .steer(&mover(at, [0.0; 3], on_ground), || None)
+            .steer(&mover(at, [0.0; 3], on_ground), Footing::Elsewhere)
             .buttons
             == JUMP
     };
     let mut jump = Making::new(east(Travel::Jump, 40.0));
     let under = [90.0, 0.0, 0.0];
-    let presses = [(); 4].map(|()| pressed(&mut jump, under, true));
-    assert_eq!(presses, [true, false, true, false]);
+    assert!([(); 4].map(|()| pressed(&mut jump, under, true)) == [true; 4]);
     assert!(!pressed(&mut jump, under, false), "in the air");
     assert!(!pressed(&mut jump, [90.0, 0.0, 40.0], true), "up");
     let mut leap = Making::new(east(Travel::Leap, 0.0));
     assert!(!pressed(&mut leap, [30.0, 0.0, 0.0], true), "short of it");
     assert!(pressed(&mut leap, [41.0, 0.0, 0.0], true), "at the edge");
-    assert!(!pressed(&mut leap, [42.0, 0.0, 0.0], true));
-    assert!(!pressed(&mut leap, [43.0, 0.0, 0.0], true), "once");
+    assert!(pressed(&mut leap, [42.0, 0.0, 0.0], true), "not off it yet");
+    assert!(!pressed(&mut leap, [46.0, 0.0, 8.0], false), "in the air");
+    assert!(!pressed(&mut leap, [50.0, 0.0, 0.0], true), "once");
     // At 288 a second it runs 4 in a frame.
     let runs = |x: f32| {
         let mut leap = Making::new(east(Travel::Leap, 0.0));
         let me = mover([x, 0.0, 0.0], [288.0, 0.0, 0.0], true);
-        leap.steer(&me, || None).buttons == JUMP
+        leap.steer(&me, Footing::Elsewhere).buttons == JUMP
     };
     assert!(!runs(35.0), "a frame more on the ground");
     assert!(runs(37.0), "the last one");
@@ -143,7 +143,7 @@ fn a_move_is_made_on_the_floor_it_goes_to() {
     assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
     let there = mover([x, y, z], [0.0; 3], true);
     assert_eq!(making.runs_to_start(&there, || false), None);
-    let command = making.steer(&there, || None);
+    let command = making.steer(&there, Footing::Elsewhere);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
     let on = |x: f32, z: f32| making.ends_at(level.place_at(Vec3::new(x, y, z)));
@@ -212,9 +212,9 @@ fn a_narrow_way_is_proposed_both_in_and_out() {
 fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
     let made = east(Travel::Walk, 0.0);
     let near = mover([96.0, 0.0, 0.0], [0.0; 3], true);
-    let runs = |here| Making::new(made).steer(&near, || Some(here)).forward;
-    assert!(runs(made.from) > 0.0);
-    assert!(runs(made.to).abs() < 1.0);
+    let runs = |footing| Making::new(made).steer(&near, footing).forward;
+    assert!(runs(Footing::Elsewhere) > 0.0);
+    assert!(runs(Footing::There).abs() < 1.0);
 }
 
 // spec NAV-5.7: a player that something carries goes to the middle of it, and stands there; one that

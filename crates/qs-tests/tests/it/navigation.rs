@@ -17,7 +17,7 @@ use qs_bots::{Mind, Mode, Purpose, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::{
-    Areas, Goal, Journey, Making, Move, Mover, Navigator, Rests, Scene, Step, Travel, Trial,
+    Areas, Goal, Journey, Level, Making, Move, Mover, Navigator, Rests, Scene, Step, Travel, Trial,
 };
 use qs_sim::{BotSkill, ClientId, LoadOptions, QcValue, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
@@ -672,7 +672,15 @@ fn travelled(progs: &Progs<'_>, bsp: &[u8], to: Vec3, frames: u16) -> (Option<St
     let at = |world: &World| Mover::of(world, progs, ClientId::FIRST).unwrap().at;
     let mut lost = 0_u16;
     for _ in 0..frames {
-        let command = match journey.step(&areas, &world, progs, ClientId::FIRST, to) {
+        let command = match journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs,
+                id: ClientId::FIRST,
+            },
+            to,
+        ) {
             Step::Go(command) => {
                 lost = 0;
                 command
@@ -795,7 +803,15 @@ fn a_player_in_the_air_waits_to_land() {
     world.frame(&progs, FRAME).unwrap();
     let mut journey = Journey::new(moves.into());
     let to = Vec3::new(400.0, 0.0, 40.0);
-    let step = journey.step(&areas, &world, &progs, id, to);
+    let step = journey.step(
+        Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        },
+        to,
+    );
     assert_eq!(step, Step::Go(UserCmd::default()));
 }
 
@@ -960,7 +976,15 @@ fn a_gate_under_water_is_tried_once() {
         let mut step = None;
         // The gate is tried again 6 seconds after it has stopped the player.
         for _ in 0..360 {
-            let now = journey.step(&areas, &world, &progs, ClientId::FIRST, to);
+            let now = journey.step(
+                Level {
+                    areas: &areas,
+                    world: &world,
+                    progs: &progs,
+                    id: ClientId::FIRST,
+                },
+                to,
+            );
             let Step::Go(command) = now else {
                 step = Some(now);
                 break;
@@ -997,7 +1021,15 @@ fn a_player_swims_away_from_a_gate() {
     let mut frame = 0_u16;
     // It is off again as soon as the gate has stopped it, well before the 6 seconds are over.
     while frame < 360 {
-        match journey.step(&areas, &world, &progs, ClientId::FIRST, to) {
+        match journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id: ClientId::FIRST,
+            },
+            to,
+        ) {
             Step::Go(command) => world.set_command(ClientId::FIRST, command),
             Step::NoWay if to == far => to = back,
             end => {
@@ -1053,7 +1085,15 @@ fn a_player_keeps_out_of_lava() {
         map.entities[1].set(b"origin", origin.as_bytes()).unwrap();
         let (world, areas, moves) = played(&progs, &compiled(&map));
         let mut journey = Journey::new(moves.into());
-        let step = journey.step(&areas, &world, &progs, id, to);
+        let step = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        );
         assert_eq!(step != Step::NoWay, goes, "{liquid} from {start:?}");
     }
 }
@@ -1121,7 +1161,15 @@ fn a_player_gives_up_a_move_that_goes_on_failing() {
     let mut tried_in = [0_u32; 2];
     for tried in &mut tried_in {
         for _ in 0..4320 {
-            if let Step::Go(command) = journey.step(&areas, &world, &progs, id, to) {
+            if let Step::Go(command) = journey.step(
+                Level {
+                    areas: &areas,
+                    world: &world,
+                    progs: &progs,
+                    id,
+                },
+                to,
+            ) {
                 *tried += 1;
                 world.set_command(id, command);
             }
@@ -1263,7 +1311,12 @@ fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explor
             time: world.time(),
             frametime: FRAME,
         };
-        let game = (&areas, &world, progs);
+        let game = Level {
+            areas: &areas,
+            world: &world,
+            progs,
+            id,
+        };
         let command = bot.explore(&view, &Weapons::id(), &mut navigator, goal, game);
         world.set_command(id, command);
         world.frame(progs, FRAME).unwrap();
@@ -1810,13 +1863,29 @@ fn a_player_rides_a_lift_up_out_of_water() {
         let ledge = Vec3::new(440.0, 0.0, 124.0);
         // It sees the lift at both of its rests first.
         for _ in 0..1440 {
-            let _ = journey.step(&areas, &world, &progs, id, Vec3::new(-400.0, 0.0, 24.0));
+            let _ = journey.step(
+                Level {
+                    areas: &areas,
+                    world: &world,
+                    progs: &progs,
+                    id,
+                },
+                Vec3::new(-400.0, 0.0, 24.0),
+            );
             world.frame(&progs, FRAME).unwrap();
             drop(world.take_messages(id));
         }
         // A ride that it misses it tries again later.
         let has_come = (0..4320).any(|_| {
-            let step = journey.step(&areas, &world, &progs, id, ledge);
+            let step = journey.step(
+                Level {
+                    areas: &areas,
+                    world: &world,
+                    progs: &progs,
+                    id,
+                },
+                ledge,
+            );
             let command = match &step {
                 Step::Go(command) => *command,
                 Step::Arrived | Step::NoWay => UserCmd::default(),
@@ -1913,7 +1982,15 @@ fn an_explorer_with_no_way_out_says_so() {
     let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
     let mut last = None;
     for _ in 0..4320 {
-        let Step::Go(command) = navigator.step(&areas, &world, &progs, id, Goal::Exit) else {
+        let Step::Go(command) = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Exit,
+        ) else {
             last = Some(navigator.known().1);
             break;
         };
@@ -1993,7 +2070,16 @@ fn trapped_at(
             time: world.time(),
             frametime: FRAME,
         };
-        let command = mind.decide(&view, &Weapons::id(), Some((areas, world, progs)));
+        let command = mind.decide(
+            &view,
+            &Weapons::id(),
+            Some(Level {
+                areas,
+                world,
+                progs,
+                id,
+            }),
+        );
         if mind.is_trapped() || health <= 0.0 {
             return Some(world.time() - began);
         }
@@ -2130,7 +2216,15 @@ fn a_player_thinks_ahead() {
     let to = Vec3::new(400.0, 0.0, 56.0);
     let mut stood = Vec::new();
     for _ in 0..720 {
-        let Step::Go(command) = journey.step(&areas, &world, &progs, id, to) else {
+        let Step::Go(command) = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        ) else {
             break;
         };
         stood.push(command == UserCmd::default());
@@ -2181,7 +2275,15 @@ fn a_player_at_no_place_steps_off_to_one() {
     let to = Vec3::new(-400.0, 60.0, 24.0);
     let mut end = None;
     for _ in 0..1080 {
-        let step = journey.step(&areas, &world, &progs, id, to);
+        let step = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        );
         let Step::Go(command) = step else {
             end = Some(step);
             break;
@@ -2218,7 +2320,15 @@ fn a_player_at_a_place_with_no_moves_goes_to_another() {
     let to = Vec3::new(400.0, 0.0, 40.0);
     let mut end = None;
     for _ in 0..1080 {
-        let step = journey.step(&areas, &world, &progs, id, to);
+        let step = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        );
         let Step::Go(command) = step else {
             end = Some(step);
             break;
@@ -2257,7 +2367,15 @@ fn a_player_at_a_place_with_no_moves_tries_again() {
     let to = Vec3::new(400.0, 0.0, 40.0);
     let mut end = Step::NoWay;
     while end != Step::Arrived && world.time() < 90.0 {
-        end = journey.step(&areas, &world, &progs, id, to);
+        end = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        );
         if let Step::Go(command) = end {
             world.set_command(id, command);
         }
@@ -2288,8 +2406,24 @@ fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
     let mut ways = Vec::new();
     let mut end = None;
     for _ in 0..2880 {
-        let step = navigator.step(&areas, &world, &progs, id, Goal::Place(to));
-        ways.push(navigator.ways_to(&areas, &world, &progs, id, &[here, to]));
+        let step = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Place(to),
+        );
+        ways.push(navigator.ways_to(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            &[here, to],
+        ));
         let Step::Go(command) = step else {
             end = Some(step);
             break;
@@ -2463,7 +2597,15 @@ fn a_player_that_knows_a_teleporter_does_not_try_it_again() {
     let mut was_up = false;
     for _ in 0..8640 {
         was_up |= Mover::of(&world, &progs, id).unwrap().at.z() > 160.0;
-        let Step::Go(command) = navigator.step(&areas, &world, &progs, id, Goal::Exit) else {
+        let Step::Go(command) = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Exit,
+        ) else {
             assert!(was_up);
             return;
         };
@@ -2496,7 +2638,15 @@ fn a_player_thinks_on_as_the_water_throws_it_up() {
     let to = Vec3::new(-300.0, 0.0, 24.0);
     let mut end = None;
     for _ in 0..720 {
-        let step = journey.step(&areas, &world, &progs, id, to);
+        let step = journey.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            to,
+        );
         let Step::Go(command) = step else {
             end = Some(step);
             break;
@@ -2519,11 +2669,28 @@ fn a_way_is_as_long_as_the_run_over_its_floors() {
     let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
     let to = Vec3::new(300.0, 0.0, 40.0);
     for _ in 0..8 {
-        let _ = navigator.step(&areas, &world, &progs, id, Goal::Place(to));
+        let _ = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Place(to),
+        );
         world.frame(&progs, FRAME).unwrap();
         drop(world.take_messages(id));
     }
-    let way = navigator.ways_to(&areas, &world, &progs, id, &[to])[0].unwrap();
+    let way = navigator.ways_to(
+        Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        },
+        &[to],
+    )[0]
+    .unwrap();
     // 700 straight on, and a little for the step.
     assert!((695.0..760.0).contains(&way), "{way}");
 }
@@ -2538,7 +2705,15 @@ fn a_player_that_looks_about_is_done_once_it_has_seen_the_level() {
     let (mut world, areas, _) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
     let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
     let is_done = (0..720).any(|_| {
-        let step = navigator.step(&areas, &world, &progs, id, Goal::Anywhere);
+        let step = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Anywhere,
+        );
         world.frame(&progs, FRAME).unwrap();
         drop(world.take_messages(id));
         step == Step::NoWay
@@ -2546,7 +2721,17 @@ fn a_player_that_looks_about_is_done_once_it_has_seen_the_level() {
     assert!(is_done);
     let (seen, been) = navigator.known();
     assert_eq!((seen, been), (areas.floors().len(), 1));
-    let place = |n| navigator.place_seen(&areas, &world, &progs, id, n);
+    let place = |n| {
+        navigator.place_seen(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            n,
+        )
+    };
     assert!((0..seen).all(|n| place(n).is_some()));
     assert_eq!(place(seen), None);
 }

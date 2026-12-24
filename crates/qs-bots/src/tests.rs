@@ -15,7 +15,6 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::Goal;
 use qs_sim::collision::Collision;
-use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 

@@ -15,12 +15,12 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use qs_bots::Bots;
-use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Diagnostic, DiagnosticKind};
 use qs_map_gen::{Classes, Level, PassageForm, Request, RoomMade, Roster, Size};
+use qs_nav::{Areas, Move};
+use qs_sim::Motion;
 use qs_sim::collision::{Hull, HullSet};
-use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_units::{DVec3, Vec3};
 
 use qs_map_gen::playable::{Ground, Moves, Skill};
@@ -272,24 +272,40 @@ fn check_all(seeds: std::ops::Range<u64>, textures: &[&str]) {
     }
 }
 
-/// The bots' graph of `level`.
-fn graph(level: &Level) -> qs_bots::Graph {
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&level.map.to_bytes(), None)
-        .unwrap();
-    Bots::graph_of(
-        &compiled.bsp,
-        BspFormat::Quake,
-        Inhibit::Quake {
-            deathmatch: Deathmatch::Off,
-            skill: 1,
-        },
-    )
-    .unwrap()
+/// The floors of a level and the moves between them, as a bot has them.
+struct Floors {
+    areas: Areas,
+    moves: Vec<Move>,
 }
 
-// No spec statement: L-243, the bots' graph of a level (BOT-2) routes up a stair tower of one
-// storey and one of two, from inside its lower doorway to its landing inside its upper one
+impl Floors {
+    fn of(level: &Level) -> Self {
+        let compiled = qs_map_bsp::Compiler::default()
+            .compile(&level.map.to_bytes(), None)
+            .unwrap();
+        let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+        let areas = Areas::of(&bsp).unwrap();
+        let moves = areas.moves(&Motion::DECLARED);
+        Self { areas, moves }
+    }
+
+    /// Whether moves lead from the floor at `from` to the one at `to`.
+    fn lead(&self, from: Vec3, to: Vec3) -> bool {
+        let [from, to] = [from, to].map(|at| self.areas.place_at(at).unwrap());
+        let mut found = BTreeSet::from([from]);
+        let mut left = vec![from];
+        while let Some(place) = left.pop() {
+            for made in self.moves.iter().filter(|made| made.from == place) {
+                if found.insert(made.to) {
+                    left.push(made.to);
+                }
+            }
+        }
+        found.contains(&to)
+    }
+}
+
+// No spec statement: L-243, moves lead up a stair tower of one storey and one of two, from inside its lower doorway to its landing inside its upper one
 #[test]
 fn the_bots_climb_a_stair_tower() {
     let mut climbed = BTreeSet::new();
@@ -309,22 +325,13 @@ fn the_bots_climb_a_stair_tower() {
         if towers.is_empty() {
             continue;
         }
-        let graph = graph(&level);
+        let floors = Floors::of(&level);
         for tower in towers {
             let foot = tower.stand.to_f32();
             let landing = tower.landing.unwrap().to_f32();
-            let from = graph.nearest(foot).unwrap();
-            let to = graph.nearest(landing).unwrap();
-            let route = graph
-                .route(from, to)
-                .unwrap_or_else(|| panic!("seed {seed}: no route up the tower"));
-            let [x, y, z] = (*route.points().last().unwrap()).get();
             assert!(
-                (x - landing.x()).abs() <= NEAR
-                    && (y - landing.y()).abs() <= NEAR
-                    && (z - landing.z()).abs() <= NEAR,
-                "seed {seed}: the route up the tower ends at {:?}, not {landing:?}",
-                [x, y, z]
+                floors.lead(foot, landing),
+                "seed {seed}: no way up the tower"
             );
             climbed.insert((landing.z() - foot.z()).round() as i64);
         }
@@ -347,31 +354,20 @@ fn bent_level(size: Size) -> (u64, Level) {
         .unwrap()
 }
 
-// No spec statement: L-242, the bots' graph of a level (BOT-2) routes from the start through a
-// jog's bend, an elbow's and the middle of a passage on the diagonal
+// No spec statement: L-242, moves lead from the start through a jog's bend, an elbow's and the middle of a passage on the diagonal
 #[test]
 fn the_bots_route_through_every_bend() {
     let (seed, level) = bent_level(Size::Large);
-    let graph = graph(&level);
-    let start = graph.nearest(level.rooms[0].stand.to_f32()).unwrap();
+    let floors = Floors::of(&level);
+    let start = level.rooms[0].stand.to_f32();
     for passage in &level.passages {
-        if passage.form == PassageForm::Straight {
-            continue;
+        if passage.form != PassageForm::Straight {
+            assert!(
+                floors.lead(start, passage.bend.to_f32()),
+                "seed {seed}: no way to a {}",
+                passage.form.name()
+            );
         }
-        let bend = passage.bend.to_f32();
-        let end = graph.nearest(bend).unwrap();
-        let route = graph
-            .route(start, end)
-            .unwrap_or_else(|| panic!("seed {seed}: no route to a {}", passage.form.name()));
-        let [x, y, z] = (*route.points().last().unwrap()).get();
-        assert!(
-            (x - bend.x()).abs() <= NEAR
-                && (y - bend.y()).abs() <= NEAR
-                && (z - bend.z()).abs() <= NEAR,
-            "seed {seed}: the route to a {} ends at {:?}, not its bend {bend:?}",
-            passage.form.name(),
-            [x, y, z]
-        );
     }
 }
 

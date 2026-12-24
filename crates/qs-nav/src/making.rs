@@ -316,6 +316,17 @@ enum Stage {
     Making,
 }
 
+/// What a player on the ground stands on, for the move that it makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Footing {
+    /// The floor that the move goes to.
+    There,
+    /// A thing that goes down to that floor already.
+    GoingDown,
+    /// Anything else, as the floor that it came from.
+    Elsewhere,
+}
+
 impl Making {
     /// `made`, from its start.
     #[must_use]
@@ -436,7 +447,10 @@ impl Making {
             return command;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
-            .unwrap_or_else(|| self.steer(scene, me))
+            .unwrap_or_else(|| {
+                let footing = self.footing(scene, me);
+                self.steer(me, footing)
+            })
     }
 
     /// The command of a player that gets on a thing in water: it comes down on to it, and waits at that
@@ -473,8 +487,24 @@ impl Making {
         (!is_kept_off).then_some(command)
     }
 
-    /// The command of a player that makes the move from its start.
-    fn steer(&mut self, scene: &Scene<'_>, me: &Mover) -> UserCmd {
+    fn footing(&self, scene: &Scene<'_>, me: &Mover) -> Footing {
+        // Near its end it may still be on the floor that it came from, when either is narrow.
+        let is_there = || {
+            scene
+                .place_at(me.at)
+                .is_none_or(|place| place == self.made.to)
+        };
+        if me.carried_by.is_some() && scene.goes_down_to(self.made.to) {
+            Footing::GoingDown
+        } else if me.on_ground && !self.is_still_on(scene, me) && is_there() {
+            Footing::There
+        } else {
+            Footing::Elsewhere
+        }
+    }
+
+    /// The command of a player that makes the move from its start, and stands on `footing`.
+    fn steer(&mut self, me: &Mover, footing: Footing) -> UserCmd {
         self.stage = Stage::Making;
         let end = self.made.end;
         let way = (end - me.at).with_z(0.0);
@@ -516,17 +546,11 @@ impl Making {
                         !self.leapt && self.along(me.at_next_command()) >= self.made.edge
                     }
                 });
-        // Near its end it may still be on the floor that it came from, when either is narrow.
-        let is_there = || {
-            let place = scene.place_at(me.at);
-            place.is_none_or(|place| place == self.made.to) && !self.is_still_on(scene, me)
-        };
-        if me.on_ground && !jumps && far < AT_END && is_there() {
-            forward = 0.0;
-        }
-        // On a thing that goes down to its end already it stands in the middle, to be near each way off.
-        if me.carried_by.is_some() && !jumps && scene.goes_down_to(self.made.to) {
-            return self.holds_on(me);
+        match footing {
+            Footing::There if !jumps && far < AT_END => forward = 0.0,
+            // It stands in the middle of the thing, to be near each way off.
+            Footing::GoingDown if !jumps => return self.holds_on(me),
+            Footing::There | Footing::GoingDown | Footing::Elsewhere => {}
         }
         self.leapt |= jumps;
         self.holds_jump = jumps;
