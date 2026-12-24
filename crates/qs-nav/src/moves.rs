@@ -305,7 +305,7 @@ impl Areas {
     }
 
     /// The moves that may lead from each floor to another, for a player that the level moves by
-    /// `motion` (NAV-2).
+    /// `motion` (NAV-2), in the order of the places they start from.
     #[must_use]
     pub fn moves(&self, motion: &Motion) -> Vec<Move> {
         let mut found = Proposed::default();

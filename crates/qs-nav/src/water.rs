@@ -188,12 +188,15 @@ impl Areas {
 
     /// The place of the water nearest `point` that a player swims straight to.
     pub(crate) fn water_at(&self, point: Vec3) -> Option<PlaceId> {
-        self.water()
-            .near(point)
-            .filter(|&(_, place)| self.swims_between(point, place))
-            .map(|(n, place)| ((place - point).length(), n))
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-            .and_then(|(_, n)| self.water_id(n))
+        let near = self.water().near(point);
+        let mut near: Vec<(f32, usize, Vec3)> = near
+            .map(|(n, place)| ((place - point).length(), n, place))
+            .collect();
+        // The nearest is mostly the one, and a swim takes long to look along.
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.into_iter()
+            .find(|&(_, _, place)| self.swims_between(point, place))
+            .and_then(|(_, n, _)| self.water_id(n))
     }
 
     /// Whether a player swims straight from one point to the other.
@@ -360,7 +363,9 @@ impl Areas {
                     continue;
                 };
                 let end = over.with_z(height + OVER);
-                if let Some(to) = self.place_at(end).filter(|_| !self.swims(end)) {
+                if !self.swims(end)
+                    && let Some(to) = self.place_at(end)
+                {
                     found.add(Move {
                         from,
                         to,

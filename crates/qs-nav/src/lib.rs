@@ -15,7 +15,7 @@ mod round;
 mod water;
 
 pub use areas::{AreaId, Areas, Floor, NavError, PlaceId};
-pub use explore::{Goal, Navigator};
+pub use explore::{Goal, Hits, Navigator};
 pub use journey::{Journey, Step};
 pub use making::{Making, Mover, Trial};
 pub use movers::{Rests, Scene};

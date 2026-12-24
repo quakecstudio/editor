@@ -9,12 +9,13 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use qs_bsp::{Bsp, ClipNode, Plane};
+use qs_sim::Motion;
 use qs_units::{Axis, DVec3, Vec3};
 
-use crate::moves::{Landings, OVER};
+use crate::moves::{Landings, Move, OVER};
 use crate::water::Water;
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
@@ -145,7 +146,7 @@ impl core::fmt::Display for NavError {
 impl core::error::Error for NavError {}
 
 /// A side of a clipnode's plane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Front,
     Back,
@@ -155,20 +156,72 @@ enum Side {
 /// has no clipnode.
 type Leaf = Option<(usize, Side)>;
 
+/// The area that each leaf is, `None` for one that is solid.
+#[derive(Clone, Debug, Default)]
+struct Leaves {
+    /// The leaves under each clipnode, the front one first.
+    under: Vec<[Option<AreaId>; 2]>,
+    /// The leaf that is a whole hull.
+    whole: Option<AreaId>,
+    /// How many of them are areas.
+    count: usize,
+}
+
+impl Leaves {
+    /// The leaves of `nodes` clipnodes, none of them an area yet.
+    fn of(nodes: usize) -> Self {
+        Self {
+            under: vec![[None; 2]; nodes],
+            ..Self::default()
+        }
+    }
+
+    fn get(&self, leaf: Leaf) -> Option<AreaId> {
+        let Some((node, side)) = leaf else {
+            return self.whole;
+        };
+        let [front, back] = *self.under.get(node)?;
+        match side {
+            Side::Front => front,
+            Side::Back => back,
+        }
+    }
+
+    /// Makes `leaf` the next area.
+    fn add(&mut self, leaf: Leaf) -> Result<(), NavError> {
+        let id = u32::try_from(self.count).map_err(|_| NavError::TooLarge)?;
+        let place = match leaf {
+            None => &mut self.whole,
+            Some((node, side)) => {
+                let [front, back] = self.under.get_mut(node).ok_or(NavError::BadNode)?;
+                match side {
+                    Side::Front => front,
+                    Side::Back => back,
+                }
+            }
+        };
+        *place = Some(AreaId(id));
+        self.count = self.count.saturating_add(1);
+        Ok(())
+    }
+}
+
 /// The areas of a level, and the tree that says which one a point is in (NAV-1).
 #[derive(Clone, Debug)]
 pub struct Areas {
     planes: Vec<Plane>,
     nodes: Vec<ClipNode>,
     head: i32,
-    areas: HashMap<Leaf, AreaId>,
+    areas: Leaves,
     floors: Vec<Floor>,
     /// The brush models that may move, the world's own left out, by their numbers less 1.
     models: Vec<Shape>,
-    /// The floors of each area.
-    floors_of: HashMap<AreaId, Vec<PlaceId>>,
+    /// The floors of each area, by its number.
+    floors_of: Vec<Vec<PlaceId>>,
     landings: Landings,
     water: Water,
+    /// The moves of the level for a player that first asked, as those of one level mostly move alike.
+    moves: OnceLock<(Motion, Arc<[Move]>)>,
 }
 
 impl Areas {
@@ -187,16 +240,20 @@ impl Areas {
             planes: bsp.planes.clone(),
             nodes: bsp.clipnodes.clone(),
             head,
-            areas: HashMap::new(),
+            areas: Leaves::of(bsp.clipnodes.len()),
             floors: Vec::new(),
             models: Vec::new(),
-            floors_of: HashMap::new(),
+            floors_of: Vec::new(),
             landings: Landings::default(),
             water: Water::none_in(bsp),
+            moves: OnceLock::new(),
         };
         areas.floors = areas.cut(head)?;
+        areas.floors_of = vec![Vec::new(); areas.areas.count];
         for (id, floor) in (0..).map(PlaceId).zip(&areas.floors) {
-            areas.floors_of.entry(floor.area).or_default().push(id);
+            if let Some(floors) = areas.floors_of.get_mut(floor.area.index()) {
+                floors.push(id);
+            }
         }
         areas.landings = Landings::of(&areas, areas.named_floors());
         for model in bsp.models.iter().skip(1) {
@@ -211,13 +268,13 @@ impl Areas {
     /// How many areas the level has.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.areas.len()
+        self.areas.count
     }
 
     /// Whether the level has no area: every point is solid.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.areas.is_empty()
+        self.areas.count == 0
     }
 
     /// The floors a player stands on (NAV-1.3).
@@ -257,7 +314,7 @@ impl Areas {
         ];
         let at = DVec3::from(point.with_z(height));
         near.into_iter()
-            .filter_map(|over| self.floors_of.get(&self.at(over)?))
+            .filter_map(|over| self.floors_of.get(self.at(over)?.index()))
             .flatten()
             .filter_map(|&id| Some((self.floor(id)?.off(at), id)))
             .filter(|&(off, _)| off <= EDGE)
@@ -313,7 +370,7 @@ impl Areas {
                 Side::Back => back,
             };
         }
-        self.areas.get(&leaf).copied()
+        self.areas.get(leaf)
     }
 
     /// The height at which a player falling from `point` stops, `None` when that is more than `most`
@@ -355,6 +412,18 @@ impl Areas {
         None
     }
 
+    /// The moves of [`Areas::moves`] for a player that the level moves by `motion`, worked out once for
+    /// all that move alike, in the order of the places they start from.
+    pub(crate) fn moves_for(&self, motion: &Motion) -> Arc<[Move]> {
+        let of = || Arc::from(self.moves(motion));
+        let (known, moves) = self.moves.get_or_init(|| (*motion, of()));
+        if known == motion {
+            Arc::clone(moves)
+        } else {
+            of()
+        }
+    }
+
     /// Where a leap may land on the world's floors.
     pub(crate) const fn landings(&self) -> &Landings {
         &self.landings
@@ -388,8 +457,7 @@ impl Areas {
         while let Some((num, leaf, over)) = left.pop() {
             let Ok(node) = usize::try_from(num) else {
                 if num != CONTENTS_SOLID {
-                    let id = u32::try_from(self.areas.len()).map_err(|_| NavError::TooLarge)?;
-                    self.areas.insert(leaf, AreaId(id));
+                    self.areas.add(leaf)?;
                 }
                 continue;
             };
@@ -440,7 +508,7 @@ impl Areas {
             ((back, Side::Back), (front, Side::Front))
         };
         for (leaf, contents, piece) in self.leaves_on(above, node, face, pieces)? {
-            let Some(&area) = self.areas.get(&leaf).filter(|_| contents != CONTENTS_SOLID) else {
+            let Some(area) = self.areas.get(leaf).filter(|_| contents != CONTENTS_SOLID) else {
                 continue;
             };
             for (_, contents, corners) in self.leaves_on(below, node, piece, pieces)? {

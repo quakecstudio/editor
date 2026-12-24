@@ -171,12 +171,18 @@ void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
     makevectors(self.v_angle);
-    traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * 2048, 0, self);
+    local float far;
+    far = 2048;
+    if (self.items)
+        far = 64;
+    traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * far, 0, self);
     if (trace_ent.takedamage) {
         trace_ent.takedamage = 0;
         opens_door();
     }
 };
+float has_axe;
+void() info_axe = { has_axe = 1; };
 void() misc_crate = {
     self.solid = 2;
     setmodel(self, \"progs/player.mdl\");
@@ -193,6 +199,7 @@ void() PutClientInServer = {
     self.solid = 3;
     self.movetype = 3;
     self.view_ofs = '0 0 22';
+    self.items = 4096 * has_axe;
     setmodel(self, \"progs/player.mdl\");
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, spot.origin);
@@ -450,7 +457,7 @@ const LOST: u16 = 350;
 /// where the player is; `None` when it was still on its way.
 fn travelled(progs: &Progs<'_>, bsp: &[u8], to: Vec3, frames: u16) -> (Option<Step>, Vec3) {
     let (mut world, areas, moves) = played(progs, bsp);
-    let mut journey = Journey::new(moves);
+    let mut journey = Journey::new(moves.into());
     let at = |world: &World| Mover::of(world, progs, ClientId::FIRST).unwrap().at;
     let mut lost = 0_u16;
     for _ in 0..frames {
@@ -575,7 +582,7 @@ fn a_player_in_the_air_waits_to_land() {
         .unwrap();
     world.set_command(id, UserCmd::default());
     world.frame(&progs, FRAME).unwrap();
-    let mut journey = Journey::new(moves);
+    let mut journey = Journey::new(moves.into());
     let to = Vec3::new(400.0, 0.0, 40.0);
     let step = journey.step(&areas, &world, &progs, id, to);
     assert_eq!(step, Step::Go(UserCmd::default()));
@@ -622,6 +629,30 @@ fn a_player_leaps_off_a_ferry_that_hardly_stops() {
     let to = Vec3::new(480.0, 0.0, 24.0);
     let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+// spec NAV-5.9: no route leads to a floor that a thing lies over, and one leads there when it is not there
+#[test]
+fn a_floor_under_a_thing_is_no_place_to_go() {
+    let id = ClientId::FIRST;
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let to = Vec3::new(150.0, 0.0, 16.0);
+    for is_covered in [true, false] {
+        let mut map = room_map(&[([0.0, 100.0], 0.0), ([100.0, 512.0], -8.0)], None);
+        if is_covered {
+            put(
+                &mut map,
+                b"func_wall",
+                [100.0, -128.0, -8.0],
+                [512.0, 128.0, 32.0],
+            );
+        }
+        let (world, areas, moves) = played(&progs, &compiled(&map));
+        let mut journey = Journey::new(moves.into());
+        let step = journey.step(&areas, &world, &progs, id, to);
+        assert_eq!(step == Step::NoWay, is_covered);
+    }
 }
 
 // spec NAV-5.4: a player gets on to a thing in a doorway narrower than the thing's top, and off it
@@ -769,6 +800,24 @@ fn an_explorer_shoots_a_button_it_cannot_reach() {
     assert!(explored.known[1] > 1);
 }
 
+// spec NAV-6.3: a player that has an axe alone goes up to such a button and strikes it
+#[test]
+fn an_explorer_with_an_axe_goes_up_to_the_button() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"func_shot",
+        [-460.0, 110.0, 70.0],
+        [-430.0, 127.0, 100.0],
+    );
+    let mut axe = Entity::new();
+    axe.set(b"classname", b"info_axe").unwrap();
+    map.push_entity(axe);
+    assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+}
+
 // spec NAV-6.3, NAV-6.5: a player runs at a door that stays shut, takes the key that lies further off, and
 // goes back to the door, which opens now
 #[test]
@@ -885,7 +934,7 @@ fn a_player_thinks_ahead() {
     let id = ClientId::FIRST;
     let east = room(&[([0.0, 200.0], 16.0), ([200.0, 512.0], 32.0)]);
     let (mut world, areas, moves) = played(&progs, &east);
-    let mut journey = Journey::new(moves);
+    let mut journey = Journey::new(moves.into());
     let to = Vec3::new(400.0, 0.0, 56.0);
     let mut stood = Vec::new();
     for _ in 0..720 {
@@ -936,7 +985,7 @@ fn a_player_at_no_place_steps_off_to_one() {
     world
         .set_field_value(&progs, id.edict(), "origin", &up)
         .unwrap();
-    let mut journey = Journey::new(moves);
+    let mut journey = Journey::new(moves.into());
     let to = Vec3::new(-400.0, 60.0, 24.0);
     let mut end = None;
     for _ in 0..1080 {
@@ -1120,7 +1169,7 @@ fn a_player_thinks_on_as_the_water_throws_it_up() {
     world
         .set_field_value(&progs, id.edict(), "origin", &by_the_rim)
         .unwrap();
-    let mut journey = Journey::new(moves);
+    let mut journey = Journey::new(moves.into());
     let to = Vec3::new(-300.0, 0.0, 24.0);
     let mut end = None;
     for _ in 0..720 {

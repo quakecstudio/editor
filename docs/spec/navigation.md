@@ -176,10 +176,11 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
 - **NAV-5.2** Ten times a second a player looks where the things that move are: the entities with a
   brush model whose `solid` is `SOLID_BSP`. One whose `velocity` is 0 is at rest. At each rest that is
   more than 1 unit from those already seen, its floors are new places, those that a player fits on
-  somewhere. The point nearest a floor's middle where the player fits is where it stands to ride. At
+  somewhere and does not swim over. The point nearest a floor's middle where the player fits is where it stands to ride. At
   most 8 rests of one thing are kept.
 - **NAV-5.3** A player at a thing's rest is at a place of that rest when the thing is there now, does not
-  move, and is the highest thing under the player. The world's floor is its place otherwise.
+  move, and is the highest thing under the player. The world's floor is its place otherwise. A player
+  that swims over the thing is at a place of the water (NAV-1.8).
 - **NAV-5.4** For a new rest these moves are proposed:
   - the moves of NAV-2.3 and NAV-2.4 between its floors and the world's no more than 300 units across
     from it, with the thing in the way as it rests. The points of NAV-2.2 along an edge of the thing
@@ -201,6 +202,10 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   while it moves. They are those that NAV-5.4 proposes to the world's floors from where the thing is now,
   the shortest first, when there is a route on from where they lead. The trial says whether the thing is
   near enough by the time that the player jumps. Such a move is made once, and is no part of a route.
+- **NAV-5.9** A thing at a rest may lie over a floor of the world, as a stair that has risen from it. A
+  move that ends in such a thing is in no route while the thing is there. This holds for a thing with a
+  top that a player stands on. A shut door that fills its opening has none, and it opens when the player
+  comes.
 
 ## NAV-6 Finding the way through a level
 
@@ -223,7 +228,8 @@ can find one.
   - An exit is run over. So is an item, a trigger with a model that does not move.
   - A brush model with a `touch` function is run against, as a door or a button.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
-    button that no one reaches.
+    button that no one reaches. A player whose best weapon strikes only what is before it, as an axe,
+    goes up to the thing.
   - The top of a thing that moves is stood on.
   - A teleporter and a thing that pushes are entered (NAV-6.10).
 

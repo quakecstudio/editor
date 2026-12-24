@@ -40,6 +40,9 @@ const TOUCHED: f32 = 15.0;
 /// How far under and over a thing's box a player's origin is as it touches it.
 const UNDER: f32 = 32.0;
 const OVER: f32 = 24.0;
+/// How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that
+/// `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin.
+const STRIKES: f32 = 60.0;
 /// How far apart the points round a thing that a player may touch it from are.
 const APART: f32 = 12.0;
 /// The most of those points along one side.
@@ -60,6 +63,16 @@ const FL_MONSTER: f32 = 32.0;
 const THERE: f32 = 6.0;
 /// The speed it runs at a thing by.
 const RUNS: f32 = 400.0;
+
+/// How a player hits what it shoots at (NAV-6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hits {
+    /// From where it saw it.
+    #[default]
+    Afar,
+    /// From beside it, as with an axe.
+    Beside,
+}
 
 /// Something that a player goes to for what it does (NAV-6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +147,8 @@ struct Thing {
     bounds: Bounds,
     /// Where the player goes to touch it, one point in each place that it is touched from.
     from: BTreeMap<PlaceId, Vec3>,
+    /// Where it goes to strike it, when it is shot at.
+    beside: BTreeMap<PlaceId, Vec3>,
     /// How many of the rests of things that move have been looked at for such a point.
     rests: usize,
     is_tried: bool,
@@ -142,6 +157,14 @@ struct Thing {
 }
 
 impl Thing {
+    /// Where a player that `hits` so goes to use it.
+    const fn from(&self, hits: Hits) -> &BTreeMap<PlaceId, Vec3> {
+        match (self.what, hits) {
+            (Use::Shoot, Hits::Beside) => &self.beside,
+            _ => &self.from,
+        }
+    }
+
     /// Whether a player at `at` touches it, or is less than `across` from it to the side.
     fn is_at(&self, at: Vec3, across: f32) -> bool {
         let nearest = at.max(self.bounds.mins()).min(self.bounds.maxs());
@@ -217,6 +240,7 @@ struct Known {
     /// The points to go to on each place that it has seen to have been all over it, those left.
     left: BTreeMap<PlaceId, Vec<Vec3>>,
     things: BTreeMap<usize, Thing>,
+    hits: Hits,
     /// The things that the player has stood on.
     ridden: BTreeSet<usize>,
     /// Whether something has worked since the player last went back to what did not.
@@ -260,10 +284,15 @@ impl Navigator {
     #[must_use]
     pub fn new(areas: &Areas, me: &Mover) -> Self {
         Self {
-            journey: Journey::new(areas.moves(&me.motion)),
+            journey: Journey::new(areas.moves_for(&me.motion)),
             known: Known::default(),
             using: None,
         }
+    }
+
+    /// Has the player hit what it shoots at so from now on.
+    pub const fn hits(&mut self, hits: Hits) {
+        self.known.hits = hits;
     }
 
     /// How many places the player has seen, and how many squares of the level it has been in.
@@ -386,7 +415,11 @@ impl Navigator {
             self.using = Some(Using {
                 edict: Some(edict),
                 what: thing.what,
-                at: thing.from.get(&here).copied().unwrap_or(me.at),
+                at: thing
+                    .from(self.known.hits)
+                    .get(&here)
+                    .copied()
+                    .unwrap_or(me.at),
                 until: world.time() + lasts,
             });
             return Step::Go(UserCmd::default());
@@ -511,7 +544,7 @@ impl Known {
         let used = |is_wanted: &dyn Fn(&Thing) -> bool| -> BTreeSet<PlaceId> {
             let things = self.things.values().filter(|thing| is_wanted(thing));
             things
-                .flat_map(|thing| thing.from.keys().copied())
+                .flat_map(|thing| thing.from(self.hits).keys().copied())
                 .collect()
         };
         let ends = match goal {
@@ -554,7 +587,7 @@ impl Known {
     fn wanted_at(&self, here: PlaceId, goal: Goal) -> Option<(&usize, &Thing)> {
         self.things
             .iter()
-            .filter(|(_, thing)| thing.is_wanted(goal) && thing.from.contains_key(&here))
+            .filter(|(_, thing)| thing.is_wanted(goal) && thing.from(self.hits).contains_key(&here))
             .min_by_key(|(_, thing)| thing.what != Use::Exit)
     }
 
@@ -681,6 +714,7 @@ impl Known {
                 what: Use::Stand,
                 bounds,
                 from: BTreeMap::new(),
+                beside: BTreeMap::new(),
                 rests: 0,
                 is_tried,
                 has_worked: is_tried,
@@ -745,6 +779,7 @@ impl Known {
                 && let Some(thing) = self.things.get_mut(&body.number)
             {
                 thing.from.clear();
+                thing.beside.clear();
                 thing.is_tried = true;
             }
             return;
@@ -770,6 +805,7 @@ impl Known {
                 what,
                 bounds: body.abs,
                 from: BTreeMap::new(),
+                beside: BTreeMap::new(),
                 rests: 0,
                 is_tried: false,
                 has_worked: false,
@@ -778,6 +814,11 @@ impl Known {
             if thing.what != what {
                 thing.what = what;
                 thing.from.clear();
+                thing.beside.clear();
+            }
+            if thing.beside.is_empty() {
+                let ground = Ground::new(scene.areas, Vec::new());
+                thing.beside = ground.touched_from(body.abs, STRIKES);
             }
             let far = |at: Vec3| (at - middle).length();
             let best = thing.from.entry(here).or_insert(me);
@@ -790,6 +831,7 @@ impl Known {
             what,
             bounds: body.abs,
             from: BTreeMap::new(),
+            beside: BTreeMap::new(),
             rests: 0,
             is_tried: false,
             has_worked: false,

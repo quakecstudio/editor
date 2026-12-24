@@ -9,6 +9,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::Arc;
 use std::time::Duration;
 
 use qc_progs::Progs;
@@ -66,6 +67,45 @@ struct Failed {
     /// Until when it is kept out of a route.
     until: f64,
     times: u32,
+}
+
+/// The moves that a player goes by: those of the level, which all its players have, and then those that this
+/// one has found.
+#[derive(Clone, Debug)]
+struct Moves {
+    /// In the order of the places that they start from.
+    level: Arc<[Move]>,
+    found: Vec<Move>,
+    /// The found ones from each place, by their numbers among all.
+    from: BTreeMap<PlaceId, Vec<usize>>,
+}
+
+impl Moves {
+    fn len(&self) -> usize {
+        self.level.len().saturating_add(self.found.len())
+    }
+
+    /// The move numbered `way`.
+    fn get(&self, way: usize) -> Option<&Move> {
+        match way.checked_sub(self.level.len()) {
+            Some(way) => self.found.get(way),
+            None => self.level.get(way),
+        }
+    }
+
+    /// The numbers of the moves from `place`.
+    fn from(&self, place: PlaceId) -> impl Iterator<Item = usize> {
+        let first = self.level.partition_point(|made| made.from < place);
+        let end = self.level.partition_point(|made| made.from <= place);
+        let found = self.from.get(&place).into_iter().flatten().copied();
+        (first..end).chain(found)
+    }
+
+    fn add(&mut self, made: Move) {
+        let way = self.len();
+        self.from.entry(made.from).or_default().push(way);
+        self.found.push(made);
+    }
 }
 
 /// The moves that have failed a player, by their places among those it goes by.
@@ -168,9 +208,7 @@ pub(crate) enum LevelEnd {
 /// lately, and the one it is making.
 #[derive(Clone)]
 pub struct Journey {
-    moves: Vec<Move>,
-    /// The moves from each floor, by their places in `moves`.
-    from: BTreeMap<PlaceId, Vec<usize>>,
+    moves: Moves,
     failed: Failures,
     under: Option<Under>,
     /// The game as the trial of the move being made left it, from which the next is planned.
@@ -194,12 +232,16 @@ pub struct Journey {
 }
 
 impl Journey {
-    /// A journey in a level that has `moves`.
+    /// A journey in a level that has `moves`, in the order of the places that they start from, as
+    /// [`Areas::moves`] gives them.
     #[must_use]
-    pub fn new(moves: Vec<Move>) -> Self {
-        let mut journey = Self {
-            moves: Vec::new(),
-            from: BTreeMap::new(),
+    pub fn new(moves: Arc<[Move]>) -> Self {
+        Self {
+            moves: Moves {
+                level: moves,
+                found: Vec::new(),
+                from: BTreeMap::new(),
+            },
             failed: Failures::default(),
             under: None,
             ahead: None,
@@ -212,17 +254,13 @@ impl Journey {
             left: 0,
             rests: Rests::default(),
             looks: 0.0,
-        };
-        journey.learn(moves);
-        journey
+        }
     }
 
     /// Adds `moves` to those it goes by.
     fn learn(&mut self, moves: Vec<Move>) {
         for made in moves {
-            let ways = self.from.entry(made.from).or_default();
-            ways.push(self.moves.len());
-            self.moves.push(made);
+            self.moves.add(made);
         }
     }
 
@@ -521,9 +559,9 @@ impl Journey {
         let Some(to) = after.scene(&self.rests).place_at(ended.at) else {
             return;
         };
-        let ways = self.from.get(&made.from).into_iter().flatten();
+        let ways = self.moves.from(made.from);
         let is_known = ways
-            .filter_map(|&way| self.moves.get(way))
+            .filter_map(|way| self.moves.get(way))
             .any(|known| known.to == to && known.lands == Lands::Elsewhere);
         if to != made.from && !is_known {
             self.learn(vec![Move {
@@ -614,6 +652,7 @@ impl Journey {
         mut goes_on: impl FnMut(Stand, u32, Option<usize>) -> bool,
     ) {
         let now = scene.world.time();
+        let lying = scene.lying();
         let mut done = BTreeSet::new();
         // Each place still to go on from, with the last move of the way there and the first.
         let mut left = BinaryHeap::from([(Reverse(0_u32), here.place, None::<usize>, None)]);
@@ -632,7 +671,7 @@ impl Journey {
             if !knows(place) && place != here.place {
                 continue;
             }
-            for &way in self.from.get(&place).into_iter().flatten() {
+            for way in self.moves.from(place) {
                 let Some(made) = self.moves.get(way) else {
                     continue;
                 };
@@ -643,6 +682,12 @@ impl Journey {
                     || made.lands == Lands::Elsewhere
                     || scene.is_there(made.to);
                 if !is_there && !scene.may_come(made.to) {
+                    continue;
+                }
+                let is_covered = made.lands == Lands::AtEnd
+                    && scene.areas.floor(made.to).is_some()
+                    && lying.covers(made.end);
+                if is_covered {
                     continue;
                 }
                 let waits = if is_there { 0 } else { RIDE_COST };

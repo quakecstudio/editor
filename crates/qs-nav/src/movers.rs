@@ -211,8 +211,9 @@ impl Rests {
         });
         let (mut numbers, mut floors, mut stands) = (Vec::new(), Vec::new(), Vec::new());
         for (number, floor) in tops.enumerate() {
-            // The top of a shut door is mostly in the wall over it.
-            if let Some(point) = areas.stands_on(&floor) {
+            // The top of a shut door is mostly in the wall over it, and over one in water a player swims.
+            let point = areas.stands_on(&floor);
+            if let Some(point) = point.filter(|point| !areas.swims(point.to_f32())) {
                 numbers.push(number);
                 stands.push(point.to_f32());
                 floors.push(floor);
@@ -306,6 +307,15 @@ impl<'a> Ground<'a> {
                 .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
     }
 
+    /// Whether a thing is where a player's origin would be at `point`.
+    pub(crate) fn covers(&self, point: Vec3) -> bool {
+        let at = DVec3::from(point);
+        self.rests
+            .iter()
+            .filter(|(rest, _)| rest.is_by(at, 0.0))
+            .any(|(rest, shape)| self.areas.is_in(shape, rest.origin, point))
+    }
+
     /// The highest thing at most `most` under `point` that a player falling from there stops on.
     fn thing_under(&self, point: Vec3, most: f32) -> Option<(f32, &'a Rest)> {
         self.rests
@@ -335,7 +345,8 @@ impl<'a> Ground<'a> {
     /// world alone.
     pub(crate) fn place_at(&self, point: Vec3) -> Option<PlaceId> {
         let world = || self.areas.place_at(point);
-        let Some((top, rest)) = self.thing_under(point, STANDS_OVER) else {
+        let under = self.thing_under(point, STANDS_OVER);
+        let Some((top, rest)) = under.filter(|_| !self.areas.swims(point)) else {
             return world();
         };
         let lower = self.areas.floor_under(point, STANDS_OVER);
@@ -455,6 +466,15 @@ impl Scene<'_> {
         let rest = self.rests.of(place)?;
         let (_, at) = rest.stands().find(|(id, _)| *id == place)?;
         rest.is_there(self.world, self.progs).then_some(at)
+    }
+
+    /// The things that are at a rest now and have a top that a player stands on, as they lie over the
+    /// world's floors (NAV-5.9).
+    pub(crate) fn lying(&self) -> Ground<'_> {
+        let rests = self.rests.all.iter();
+        let there = rests.filter(|rest| !rest.floors.is_empty());
+        let there = there.filter(|rest| rest.is_there(self.world, self.progs));
+        Ground::new(self.areas, there.collect())
     }
 
     /// Whether `place` can be stood on now: it is the world's, or its thing is there.

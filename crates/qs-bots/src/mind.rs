@@ -7,7 +7,7 @@
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Touch};
-use qs_nav::{Areas, Goal as To, Mover as NavMover, Navigator, Step};
+use qs_nav::{Areas, Goal as To, Hits, Mover as NavMover, Navigator, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
@@ -19,7 +19,7 @@ use crate::aim::{angle_between, angles_to};
 use crate::fight::Fight;
 use crate::goals::{HELD_WEAPON, choose, follow_need};
 use crate::rng::BotRng;
-use crate::weapons::Weapons;
+use crate::weapons::{Reach, Weapons};
 
 /// The button of a move that fires (PHYS-9.6).
 pub(crate) const ATTACK: u8 = 1;
@@ -483,6 +483,11 @@ impl Mind {
             return self.respawn(view.me);
         }
         self.pressed = false;
+        let reach = weapons.best(view.me).map(|weapon| weapon.reach);
+        navigator.hits(match reach {
+            Some(Reach::Melee) => Hits::Beside,
+            Some(Reach::Ranged) | None => Hits::Afar,
+        });
         let going = match navigator.step(areas, world, progs, self.id, to) {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {
