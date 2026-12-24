@@ -284,10 +284,8 @@ struct Known {
     set_off: BTreeMap<usize, f64>,
     /// Whether something has worked since the player last went back to what did not.
     has_changed: bool,
-    /// When the player last learnt something: saw a place or had a thing work that had not before.
-    learnt: f64,
-    /// Whether it has tried all again since.
-    is_at_a_loss: bool,
+    /// Since when the player tries again what it has tried, having learnt nothing since (NAV-6.7).
+    at_a_loss_since: Option<f64>,
     /// Where among the level's places the next look begins, and when that is.
     next: usize,
     looks: f64,
@@ -344,7 +342,7 @@ impl Navigator {
         self.journey.dies();
         self.using = None;
         self.known.items = 0;
-        self.known.is_at_a_loss = false;
+        self.known.at_a_loss_since = None;
         let things = self.known.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
             item.is_tried = false;
@@ -581,7 +579,7 @@ impl Navigator {
                     thing.keys = game.items_of(edict);
                 }
                 if works {
-                    self.known.learns(game.world.time());
+                    self.known.learns();
                 }
             }
             self.using = None;
@@ -697,8 +695,7 @@ impl Known {
     /// The player has seen `place`.
     fn sees(&mut self, scene: &crate::Scene<'_>, place: PlaceId) {
         if self.seen.insert(place) {
-            self.learnt = scene.world.time();
-            self.is_at_a_loss = false;
+            self.at_a_loss_since = None;
             let mut points = scene.points_over(place);
             points.retain(|&point| !self.been.contains(&square(point)));
             if !points.is_empty() {
@@ -803,20 +800,18 @@ impl Known {
         }
     }
 
-    /// The player has found out at `now` that something works.
-    const fn learns(&mut self, now: f64) {
+    /// The player has found out that something works.
+    const fn learns(&mut self) {
         self.has_changed = true;
-        self.learnt = now;
-        self.is_at_a_loss = false;
+        self.at_a_loss_since = None;
     }
 
     /// Has the player try once more what it has tried; false when there is nothing, or when it has done so
     /// for long and learnt nothing.
     fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
-        if self.is_at_a_loss && now - self.learnt > AT_A_LOSS {
+        if now - *self.at_a_loss_since.get_or_insert(now) > AT_A_LOSS {
             return false;
         }
-        self.is_at_a_loss = true;
         let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
             // Where one that sends it leads it knows.
@@ -841,7 +836,7 @@ impl Known {
             return;
         }
         self.looks = game.world.time() + LOOKS;
-        self.has(game.items_of(game.id.edict()), me.at, game.world.time());
+        self.has(game.items_of(game.id.edict()), me.at);
         let Some((eye, _)) = game.world.player_view(game.id) else {
             return;
         };
@@ -890,14 +885,14 @@ impl Known {
     }
 
     /// The player at `at` has `items` now (NAV-6.5, NAV-6.14).
-    fn has(&mut self, items: u32, at: Vec3, now: f64) {
+    fn has(&mut self, items: u32, at: Vec3) {
         // A key that others may need too stays where it lay, so only what the player has shows it.
         let more = items & !self.items;
         self.items = items;
         if more == 0 {
             return;
         }
-        self.learns(now);
+        self.learns();
         for thing in self.things.values_mut() {
             if thing.what == Use::Take && thing.is_at(at, TOUCHES) {
                 thing.keys |= more;
@@ -984,10 +979,7 @@ impl Known {
             && let Some(thing) = self.things.get_mut(&body.number)
             && thing.what == what
         {
-            let has_moved = (body.abs.mins() - thing.bounds.mins()).length() > MOVED;
-            // One that something else opens needs no pressing any more.
-            thing.is_tried |= what == Use::Press && has_moved && !thing.has_moved;
-            thing.has_moved = has_moved;
+            thing.has_moved = (body.abs.mins() - thing.bounds.mins()).length() > MOVED;
             return;
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());

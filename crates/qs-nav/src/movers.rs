@@ -18,7 +18,7 @@ use crate::water::Harm;
 /// `SOLID_BSP`.
 const SOLID_BSP: f32 = 4.0;
 /// How near a rest a thing's origin is for it to be there, in units.
-const AT_REST: f32 = 1.0;
+pub(crate) const AT_REST: f32 = 1.0;
 /// The most rests of one thing that are kept.
 const MOST_RESTS: usize = 8;
 /// How far across from a thing the floors lie that moves lead on to it from: a running jump's length.

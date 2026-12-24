@@ -19,7 +19,7 @@ use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
 use crate::making::{Making, Mover, Trial, Trying};
-use crate::movers::{Rests, Scene};
+use crate::movers::{AT_REST, Rests, Scene};
 use crate::moves::{Lands, Move, Travel};
 use crate::round::Round;
 use crate::water::Harm;
@@ -53,6 +53,10 @@ const LEAP_COST: u32 = 900;
 const RIDE_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
+/// How long the thing that carries a player is stuck before the player gets off it, and before that has no
+/// way on from there, in seconds (NAV-5.9).
+const GETS_OFF_STUCK: f64 = 2.0;
+const GIVES_UP_STUCK: f64 = 20.0;
 /// How often, in seconds, a player looks where the things that move are.
 const LOOKS: f64 = 0.1;
 /// Milliseconds in a second.
@@ -320,6 +324,8 @@ pub struct Journey {
     /// made a move.
     is_carried: bool,
     carried: u8,
+    /// Where the thing that carries the player was when it moved last, and when that was.
+    carrier: Option<(Vec3, f64)>,
     level_end: LevelEnd,
     /// How it runs over the floor that it is on.
     round: Round,
@@ -351,6 +357,7 @@ impl Journey {
             lost: 0,
             is_carried: false,
             carried: 0,
+            carrier: None,
             level_end: LevelEnd::KeptOut,
             round: Round::NEW,
             left: 0,
@@ -491,7 +498,12 @@ impl Journey {
             self.carried = self.carried.saturating_add(1);
         }
         self.is_carried = me.carried_by.is_some();
-        if let Some(edict) = me.carried_by.filter(|_| self.carried > 1) {
+        let stuck = self.stuck_for(me, game.world.time());
+        if stuck > GIVES_UP_STUCK {
+            return None;
+        }
+        let gets_off = self.carried > 1 || stuck > GETS_OFF_STUCK;
+        if let Some(edict) = me.carried_by.filter(|_| gets_off) {
             return Some(self.gets_off(game, me, EdictNumber::new(edict), choose));
         }
         // It plans from where it lands, or where it is taken. What it was trying in water goes on: by a wall
@@ -520,6 +532,21 @@ impl Journey {
             self.sets_out(game, me)
                 .unwrap_or_else(|| me.stops(game.areas)),
         )
+    }
+
+    /// How long the thing that carries the player has not moved by `now`, in seconds, as something is in
+    /// its way (NAV-5.9). 0 when none carries it.
+    fn stuck_for(&mut self, me: &Mover, now: f64) -> f64 {
+        let Some(at) = me.carried_at else {
+            self.carrier = None;
+            return 0.0;
+        };
+        let (_, since) = self
+            .carrier
+            .filter(|(was, _)| (*was - at).length() < AT_REST)
+            .unwrap_or((at, now));
+        self.carrier = Some((at, since));
+        now - since
     }
 
     /// The player is at rest at `place` after a move, or goes on from there: the move has not failed it

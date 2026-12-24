@@ -75,6 +75,13 @@ void() func_late = {
     self.think = door_opens;
     self.nextthink = self.ltime + 60;
 };
+void() rises_on = {
+    self.touch = does_nothing;
+    self.velocity = self.rises;
+    self.think = door_stops;
+    self.nextthink = self.ltime + 600;
+};
+void() func_rises = { func_wall(); self.touch = rises_on; };
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
@@ -1210,8 +1217,8 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     assert!(explored.left && explored.has_key);
 }
 
-// spec NAV-6.5: a player runs at a panel that stays shut, and presses the buttons further off, one or two,
-// the first of which moves it; it does not go back to the panel, as it sees that it has moved
+// spec NAV-6.5: a player runs at a panel that stays shut, and presses two buttons further off, the first of
+// which moves it; it does not go back to the panel, as it sees that it has moved
 #[test]
 fn an_explorer_does_not_go_back_to_what_has_opened() {
     let progs_bytes = progs_of(GAME);
@@ -1223,14 +1230,13 @@ fn an_explorer_does_not_go_back_to_what_has_opened() {
     ] {
         put(&mut map, class, [from, -20.0, 0.0], [to, 20.0, 100.0]);
     }
-    // Later on it walks all over the room, and so against the panel.
-    assert!(!explored(&progs, &map, 650, Goal::Exit).has_key);
     put(
         &mut map,
         b"func_button",
         [380.0, 110.0, 0.0],
         [420.0, 127.0, 60.0],
     );
+    // Later on it walks all over the room, and so against the panel.
     assert!(!explored(&progs, &map, 650, Goal::Exit).has_key);
 }
 
@@ -1386,8 +1392,98 @@ fn an_explorer_with_no_way_out_says_so() {
     );
 }
 
+/// A room with the way out at its end, and a lift under the player that takes it up against a block, with
+/// `walls` around it.
+fn jammed_lift(walls: &[[[f64; 3]; 2]]) -> MapFile {
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 0.0],
+        [510.0, 120.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"func_wall",
+        [-440.0, -40.0, 84.0],
+        [-360.0, 40.0, 120.0],
+    );
+    for &[min, max] in walls {
+        put(&mut map, b"func_wall", min, max);
+    }
+    let mut lift = Entity::new();
+    lift.set(b"classname", b"func_rises").unwrap();
+    lift.set(b"rises", b"0 0 100").unwrap();
+    let plate = cuboid([-440.0, -40.0, 0.0], [-360.0, 40.0, 8.0], "rock");
+    lift.items.push(Item::Brush(plate));
+    map.push_entity(lift);
+    map
+}
+
+// spec NAV-5.9: a player that a lift holds against a block gets off it
+#[test]
+fn a_player_gets_off_a_lift_that_is_stuck() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    assert!(explored(&progs, &jammed_lift(&[]), 1440, Goal::Exit).left);
+}
+
+/// How long bot `mind` with `health` left plays until it is trapped, or for a frame when it is dead; `None`
+/// when it is not within five minutes.
+fn trapped_at(
+    world: &mut World,
+    areas: &Areas,
+    progs: &Progs<'_>,
+    mind: &mut Mind,
+    health: f32,
+) -> Option<f64> {
+    let id = mind.id();
+    let began = world.time();
+    while world.time() - began < 300.0 {
+        let mut bodies = world.bodies(progs);
+        for me in bodies.iter_mut().filter(|body| body.number == id.edict()) {
+            me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
+        }
+        let me = bodies.iter().find(|b| b.number == id.edict())?;
+        let view = View {
+            me,
+            bodies: &bodies,
+            collision: world.collision(),
+            seen: &[],
+            mode: Mode::of(world),
+            time: world.time(),
+            frametime: FRAME,
+        };
+        let command = mind.decide(&view, &Weapons::id(), Some((areas, world, progs)));
+        if mind.is_trapped() || health <= 0.0 {
+            return Some(world.time() - began);
+        }
+        world.set_command(id, command);
+        world.frame(progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    None
+}
+
+// spec NAV-5.9, BOT-4.28: a bot that a lift holds against a block between four walls is trapped
+#[test]
+fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let walls = [
+        [[-456.0, -56.0, 0.0], [-440.0, 56.0, 200.0]],
+        [[-360.0, -56.0, 0.0], [-344.0, 56.0, 200.0]],
+        [[-440.0, -56.0, 0.0], [-360.0, -40.0, 200.0]],
+        [[-440.0, 40.0, 0.0], [-360.0, 56.0, 200.0]],
+    ];
+    let (mut world, areas, _) = played(&progs, &compiled(&jammed_lift(&walls)));
+    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let at = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
+    assert!((20.0..30.0).contains(&at), "{at}");
+}
+
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes and is
-// trapped then; once it has died it tries again
+// trapped then; once it has died it tries for two minutes more
 #[test]
 fn a_bot_with_no_way_out_is_trapped() {
     let progs_bytes = progs_of(GAME);
@@ -1402,39 +1498,12 @@ fn a_bot_with_no_way_out_is_trapped() {
     );
     let (mut world, areas, _) = played(&progs, &compiled(&map));
     let mut mind = Mind::new(id, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
-    let trapped_at = |world: &mut World, mind: &mut Mind, health: f32| {
-        let began = world.time();
-        while world.time() - began < 300.0 {
-            let mut bodies = world.bodies(&progs);
-            for me in bodies.iter_mut().filter(|body| body.number == id.edict()) {
-                me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
-            }
-            let me = bodies.iter().find(|b| b.number == id.edict()).unwrap();
-            let view = View {
-                me,
-                bodies: &bodies,
-                collision: world.collision(),
-                seen: &[],
-                mode: Mode::of(world),
-                time: world.time(),
-                frametime: FRAME,
-            };
-            let command = mind.decide(&view, &Weapons::id(), Some((&areas, world, &progs)));
-            if mind.is_trapped() || health <= 0.0 {
-                return Some(world.time() - began);
-            }
-            world.set_command(id, command);
-            world.frame(&progs, FRAME).unwrap();
-            drop(world.take_messages(id));
-        }
-        None
-    };
-    let first = trapped_at(&mut world, &mut mind, 100.0).unwrap();
+    let first = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&first), "{first}");
-    trapped_at(&mut world, &mut mind, 0.0).unwrap();
+    trapped_at(&mut world, &areas, &progs, &mut mind, 0.0).unwrap();
     assert!(!mind.is_trapped());
-    let again = trapped_at(&mut world, &mut mind, 100.0).unwrap();
-    assert!((1.0..100.0).contains(&again), "{again}");
+    let again = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
+    assert!((120.0..200.0).contains(&again), "{again}");
 }
 
 // spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and

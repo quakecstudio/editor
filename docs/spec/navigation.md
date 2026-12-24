@@ -226,6 +226,11 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   while it moves. They are those that NAV-5.4 proposes to the world's floors from where the thing is now,
   the shortest first, when there is a route on from where they lead. The trial says whether the thing is
   near enough by the time that the player jumps. Such a move is made once, and is no part of a route.
+- **NAV-5.9** Something may be in the way of the thing that carries the player, as a lift that is held by a
+  block over the player's head. The game leaves the thing its velocity, so it looks as if it moves. When
+  it has been at one point for 2 seconds, the player gets off it as in NAV-5.8. When it has been there for
+  20 seconds, the player has no way on from there.
+
 ## NAV-6 Finding the way through a level
 
 **Source:** this design. Quake III's bots know the whole level from its AAS file. Here a player knows only
@@ -271,10 +276,10 @@ can find one.
   time. It does not do so with an item, or with what it knows to send it to a place. It has no way out
   in either of these cases:
   - it knows no such thing;
-  - it has used all of them again, and for two minutes has seen no new place and had nothing work that had
-    not worked before.
+  - it has used them again for two minutes, and since then has seen no new place and had nothing work that
+    had not worked before.
 
-  When it dies it tries them once more all the same, as it begins again elsewhere.
+  When it dies the two minutes begin anew, as it begins again elsewhere.
 - **NAV-6.8** A player has one of three goals:
   - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
   - A point on a floor. It comes to the floor and then runs over it to the point.
