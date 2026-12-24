@@ -9,6 +9,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::time::Duration;
 
 use qc_progs::Progs;
 use qs_sim::{ClientId, STEP_HEIGHT, UserCmd, World};
@@ -124,6 +125,20 @@ pub(crate) struct Route {
     first: usize,
 }
 
+/// Where a player is that a route is planned for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stand {
+    pub(crate) place: PlaceId,
+    pub(crate) at: Vec3,
+}
+
+/// Whether a player makes a move that ends the level (NAV-6.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LevelEnd {
+    Taken,
+    KeptOut,
+}
+
 /// One player's way round a level (NAV-4): the moves of the level, those that have failed the player
 /// lately, and the one it is making.
 #[derive(Clone)]
@@ -139,6 +154,7 @@ pub struct Journey {
     trying: Option<(Option<usize>, Box<Trying>)>,
     /// How many ways back to a place have failed since the player was last at one.
     lost: usize,
+    level_end: LevelEnd,
     /// How it runs over the floor that it is on.
     round: Round,
     /// How many frames of trials it has left this frame.
@@ -160,6 +176,7 @@ impl Journey {
             ahead: None,
             trying: None,
             lost: 0,
+            level_end: LevelEnd::KeptOut,
             round: Round::NEW,
             left: 0,
             rests: Rests::default(),
@@ -231,6 +248,11 @@ impl Journey {
         }
     }
 
+    /// Has the player make a move that ends the level from now on, or keep out of it.
+    pub(crate) const fn on_level_end(&mut self, level_end: LevelEnd) {
+        self.level_end = level_end;
+    }
+
     /// The things that move, as the player has seen them.
     pub(crate) const fn rests(&self) -> &Rests {
         &self.rests
@@ -243,7 +265,7 @@ impl Journey {
         &mut self,
         game: &Game<'_>,
         me: &Mover,
-        choose: &dyn Fn(&Self, &Scene<'_>, PlaceId) -> Option<Route>,
+        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Option<Route>,
     ) -> Option<UserCmd> {
         if let Some(command) = self.makes_on(game, me) {
             if let Some(ahead) = self.ahead.take() {
@@ -302,7 +324,7 @@ impl Journey {
     fn tries(
         &mut self,
         game: &Game<'_>,
-        choose: &dyn Fn(&Self, &Scene<'_>, PlaceId) -> Option<Route>,
+        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Option<Route>,
     ) -> bool {
         loop {
             if self.trying.is_none() {
@@ -310,8 +332,9 @@ impl Journey {
                 let Some(me) = Mover::of(game.world, game.progs, game.id) else {
                     return false;
                 };
-                let (way, making) = if let Some(here) = scene.place_at(me.at) {
+                let (way, making) = if let Some(place) = scene.place_at(me.at) {
                     self.lost = 0;
+                    let here = Stand { place, at: me.at };
                     let Some(way) = choose(self, &scene, here).map(|route| route.first) else {
                         return false;
                     };
@@ -335,7 +358,12 @@ impl Journey {
                 self.left = self.left.saturating_sub(1);
                 trying.goes_on(&scene);
             }
-            if !matches!(trying.came_to, Some(Trial::Missed(_) | Trial::Untried)) {
+            let is_made = match trying.came_to {
+                Some(Trial::LevelEnd) => self.level_end == LevelEnd::Taken,
+                Some(Trial::Missed(_) | Trial::Untried) => false,
+                Some(Trial::Made(_)) | None => true,
+            };
+            if is_made {
                 return true;
             }
             let way = *way;
@@ -414,22 +442,65 @@ impl Journey {
     pub(crate) fn route(
         &self,
         scene: &Scene<'_>,
-        here: PlaceId,
+        here: Stand,
         is_goal: impl Fn(PlaceId) -> bool,
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
+        let mut found = None;
+        self.search(scene, here, knows, |Stand { place, .. }, _, first| {
+            found = first
+                .filter(|_| is_goal(place))
+                .map(|first| Route { first });
+            found.is_none()
+        });
+        found
+    }
+
+    /// How long the way from `here` to each place that the player `knows` is, in the units that it runs in
+    /// the time, and where it comes to the place (NAV-6.9).
+    pub(crate) fn lengths(
+        &self,
+        scene: &Scene<'_>,
+        here: Stand,
+        knows: impl Fn(PlaceId) -> bool,
+    ) -> BTreeMap<PlaceId, (f32, Vec3)> {
+        let mut lengths = BTreeMap::new();
+        self.search(scene, here, &knows, |there, cost, _| {
+            if knows(there.place) || there.place == here.place {
+                let seconds = Duration::from_millis(cost.into()).as_secs_f32();
+                lengths.insert(there.place, (seconds * RUNS, there.at));
+            }
+            true
+        });
+        lengths
+    }
+
+    /// Goes on from `here` to one place after another, the nearest first, through those that the player
+    /// `knows`, while `goes_on` with where it comes to the place, its cost and the first move of the way.
+    fn search(
+        &self,
+        scene: &Scene<'_>,
+        here: Stand,
+        knows: impl Fn(PlaceId) -> bool,
+        mut goes_on: impl FnMut(Stand, u32, Option<usize>) -> bool,
+    ) {
         let now = scene.world.time();
         let mut done = BTreeSet::new();
-        // Each place still to go on from, with the first move of the way there.
-        let mut left = BinaryHeap::from([(Reverse(0_u32), here, None)]);
-        while let Some((Reverse(cost), place, first)) = left.pop() {
+        // Each place still to go on from, with the last move of the way there and the first.
+        let mut left = BinaryHeap::from([(Reverse(0_u32), here.place, None::<usize>, None)]);
+        while let Some((Reverse(cost), place, last, first)) = left.pop() {
             if !done.insert(place) {
                 continue;
             }
-            if let Some(first) = first.filter(|_| is_goal(place)) {
-                return Some(Route { first });
+            let last = last.and_then(|way| self.moves.get(way));
+            let at = last.map_or(here.at, |made| match made.lands {
+                Lands::AtEnd => made.end,
+                Lands::Elsewhere => scene.middle_of(place).unwrap_or(made.end),
+            });
+            if !goes_on(Stand { place, at }, cost, first) {
+                return;
             }
-            if !knows(place) && place != here {
+            if !knows(place) && place != here.place {
                 continue;
             }
             for &way in self.from.get(&place).into_iter().flatten() {
@@ -446,12 +517,25 @@ impl Journey {
                     continue;
                 }
                 let waits = if is_there { 0 } else { RIDE_COST };
-                let cost = cost.saturating_add(made.cost()).saturating_add(waits);
-                left.push((Reverse(cost), made.to, first.or(Some(way))));
+                let cost = cost
+                    .saturating_add(running((made.start - at).with_z(0.0).length()))
+                    .saturating_add(made.cost())
+                    .saturating_add(waits);
+                left.push((Reverse(cost), made.to, Some(way), first.or(Some(way))));
             }
         }
-        None
     }
+}
+
+/// How long a player takes to run `length` units, in milliseconds.
+fn running(length: f32) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a length is not below 0, and a map's is far inside u32's range"
+    )]
+    let taken = (length / RUNS * MILLIS) as u32;
+    taken
 }
 
 impl Scene<'_> {
@@ -490,12 +574,7 @@ impl Scene<'_> {
 impl Move {
     /// How long it is taken to take, in milliseconds, with what it may cost to fail (NAV-4.2).
     fn cost(&self) -> u32 {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a length is not below 0, and a map's is far inside u32's range"
-        )]
-        let runs = (self.across() / RUNS * MILLIS) as u32;
+        let runs = running(self.across());
         let taken = match self.lands {
             Lands::AtEnd => 0,
             Lands::Elsewhere => RIDE_COST,

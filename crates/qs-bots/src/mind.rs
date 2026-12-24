@@ -7,7 +7,7 @@
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
 use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Route, Touch, Wading};
-use qs_nav::{Areas, Explorer, Step};
+use qs_nav::{Areas, Goal as To, Navigator, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
@@ -437,27 +437,28 @@ impl Mind {
         self.walk.watch_lifts(graph, view.bodies, me);
     }
 
-    /// The move it sends this frame as it goes where `explorer` takes it through the level `areas` of
-    /// `world`, fighting the foes it sees on the way.
+    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in the level
+    /// `areas` of `world`, fighting the foes it sees on the way.
     pub fn explore(
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
-        explorer: &mut Explorer,
+        navigator: &mut Navigator,
+        to: To,
         (areas, world, progs): (&Areas, &World, &Progs<'_>),
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
             return self.respawn(view.me);
         }
         self.pressed = false;
-        let going = match explorer.step(areas, world, progs, self.id) {
+        let going = match navigator.step(areas, world, progs, self.id, to) {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => UserCmd {
                 angles: view.me.v_angle,
                 ..UserCmd::default()
             },
         };
-        let target = explorer.target();
+        let target = navigator.target();
         let target = target.and_then(|n| view.bodies.iter().find(|body| body.number == n));
         self.fight
             .on_the_way(view, weapons, &mut self.rng, going, target)

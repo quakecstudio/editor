@@ -13,7 +13,7 @@ use qs_sim::{Body, ClientId, EdictNumber, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Game, Journey, Route, Step};
+use crate::journey::{Game, Journey, LevelEnd, Route, Stand, Step};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
 
@@ -131,6 +131,18 @@ struct Thing {
 }
 
 impl Thing {
+    /// Whether a player at `at` touches it, or is less than `across` from it to the side.
+    fn is_at(&self, at: Vec3, across: f32) -> bool {
+        let nearest = at.max(self.bounds.mins()).min(self.bounds.maxs());
+        let [x, y, z] = (nearest - at).get().map(f32::abs);
+        x < across && y < across && z < OVER
+    }
+
+    /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
+    fn is_wanted(&self, goal: Goal) -> bool {
+        !self.is_tried && (self.what != Use::Exit || goal == Goal::Exit)
+    }
+
     /// Finds where it is touched from on the tops of the things that move, those of `rests` not looked at
     /// yet; `edict` is its own.
     fn touched_on(&mut self, areas: &Areas, rests: &Rests, edict: EdictNumber) {
@@ -171,15 +183,27 @@ struct Known {
     looks: f64,
 }
 
-/// A player that finds its way through a level it has not seen (NAV-6).
+/// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    /// Out of the level.
+    Exit,
+    /// To this point on a floor.
+    Place(Vec3),
+    /// Where it has not been yet, but not out of the level.
+    Anywhere,
+}
+
+/// A player that finds its way through a level it has not seen (NAV-6): each frame, what it does next to
+/// come to its [`Goal`].
 #[derive(Clone)]
-pub struct Explorer {
+pub struct Navigator {
     journey: Journey,
     known: Known,
     using: Option<Using>,
 }
 
-impl Explorer {
+impl Navigator {
     /// A player that has just come into the level `areas`, in a game that moves it as `me` has it.
     #[must_use]
     pub fn new(areas: &Areas, me: &Mover) -> Self {
@@ -196,9 +220,51 @@ impl Explorer {
         (self.known.seen.len(), self.known.been.len())
     }
 
-    /// What client `id` of `world` does this frame to find its way out of the level `areas` (NAV-6.2).
-    /// It has no way when it has been everywhere that it can and tried all it has seen.
-    pub fn step(&mut self, areas: &Areas, world: &World, progs: &Progs<'_>, id: ClientId) -> Step {
+    /// How long the way to each of `points` is that client `id` of `world` knows, in the units that it
+    /// runs in as long, `None` for one that it knows no way to (NAV-6.9).
+    #[must_use]
+    pub fn ways_to(
+        &self,
+        areas: &Areas,
+        world: &World,
+        progs: &Progs<'_>,
+        id: ClientId,
+        points: &[Vec3],
+    ) -> Vec<Option<f32>> {
+        let game = Game {
+            areas,
+            world,
+            progs,
+            id,
+        };
+        let scene = game.scene(self.journey.rests());
+        let here = Mover::of(world, progs, id).and_then(|me| {
+            let place = scene.place_at(me.at)?;
+            Some(Stand { place, at: me.at })
+        });
+        let Some(here) = here else {
+            return vec![None; points.len()];
+        };
+        let lengths = self
+            .journey
+            .lengths(&scene, here, |place| self.known.seen.contains(&place));
+        let to = |&point: &Vec3| {
+            let &(length, at) = lengths.get(&scene.place_at(point)?)?;
+            Some(length + (point - at).with_z(0.0).length())
+        };
+        points.iter().map(to).collect()
+    }
+
+    /// What client `id` of `world` does this frame to come to `goal` in the level `areas` (NAV-6.2). It
+    /// has no way when it has been everywhere that it can and tried all it has seen.
+    pub fn step(
+        &mut self,
+        areas: &Areas,
+        world: &World,
+        progs: &Progs<'_>,
+        id: ClientId,
+        goal: Goal,
+    ) -> Step {
         let game = Game {
             areas,
             world,
@@ -208,14 +274,19 @@ impl Explorer {
         let Some(me) = Mover::of(world, progs, id) else {
             return Step::NoWay;
         };
+        self.journey.on_level_end(match goal {
+            Goal::Exit => LevelEnd::Taken,
+            Goal::Place(_) | Goal::Anywhere => LevelEnd::KeptOut,
+        });
         self.journey.look(&game, &me);
         self.known.look(&game, self.journey.rests(), &me);
         if let Some(command) = self.uses(&game, &me) {
             return Step::Go(command);
         }
         let known = &self.known;
-        let choose =
-            |journey: &Journey, scene: &crate::Scene<'_>, here| known.choose(journey, scene, here);
+        let choose = |journey: &Journey, scene: &crate::Scene<'_>, here| {
+            known.choose(journey, scene, here, goal)
+        };
         if let Some(command) = self.journey.advance(&game, &me, &choose) {
             return Step::Go(command);
         }
@@ -224,7 +295,12 @@ impl Explorer {
         let Some(here) = scene.place_at(me.at) else {
             return Step::NoWay;
         };
-        if let Some((&edict, thing)) = self.known.wanted_at(here) {
+        if let Goal::Place(to) = goal
+            && scene.place_at(to) == Some(here)
+        {
+            return self.journey.over_floor(&game, &me, to);
+        }
+        if let Some((&edict, thing)) = self.known.wanted_at(here, goal) {
             let lasts = match thing.what {
                 Use::Exit | Use::Press => PRESSES,
                 Use::Stand | Use::Cover | Use::Take => STANDS,
@@ -325,8 +401,14 @@ impl Explorer {
 }
 
 impl Known {
-    /// The first move of the way to what the player wants most (NAV-6.2).
-    fn choose(&self, journey: &Journey, scene: &crate::Scene<'_>, here: PlaceId) -> Option<Route> {
+    /// The first move of the way to `goal`, or else to what may show the way there (NAV-6.2).
+    fn choose(
+        &self,
+        journey: &Journey,
+        scene: &crate::Scene<'_>,
+        here: Stand,
+        goal: Goal,
+    ) -> Option<Route> {
         let seen = |place| self.seen.contains(&place);
         let used = |is_wanted: &dyn Fn(&Thing) -> bool| -> BTreeSet<PlaceId> {
             let things = self.things.values().filter(|thing| is_wanted(thing));
@@ -334,17 +416,25 @@ impl Known {
                 .flat_map(|thing| thing.from.keys().copied())
                 .collect()
         };
-        let exits = used(&|thing| thing.what == Use::Exit && !thing.is_tried);
-        if exits.contains(&here) {
+        let ends = match goal {
+            Goal::Exit => used(&|thing| thing.what == Use::Exit && !thing.is_tried),
+            Goal::Place(to) => scene
+                .place_at(to)
+                .into_iter()
+                .filter(|&to| seen(to))
+                .collect(),
+            Goal::Anywhere => BTreeSet::new(),
+        };
+        if ends.contains(&here.place) {
             return None;
         }
-        if !exits.is_empty()
-            && let Some(route) = journey.route(scene, here, |place| exits.contains(&place), seen)
+        if !ends.is_empty()
+            && let Some(route) = journey.route(scene, here, |place| ends.contains(&place), seen)
         {
             return Some(route);
         }
-        let wanted = used(&|thing| !thing.is_tried);
-        if wanted.contains(&here) {
+        let wanted = used(&|thing| thing.is_wanted(goal));
+        if wanted.contains(&here.place) {
             return None;
         }
         journey
@@ -360,15 +450,15 @@ impl Known {
                 }
                 // What is left of the floor it is on comes before another's.
                 let is_left = |place| self.left.contains_key(&place);
-                (!is_left(here)).then(|| journey.route(scene, here, is_left, seen))?
+                (!is_left(here.place)).then(|| journey.route(scene, here, is_left, seen))?
             })
     }
 
-    /// What the player wants that it can use from `here`, an exit before anything else.
-    fn wanted_at(&self, here: PlaceId) -> Option<(&usize, &Thing)> {
+    /// What the player wants on its way to `goal` that it can use from `here`, an exit before anything else.
+    fn wanted_at(&self, here: PlaceId, goal: Goal) -> Option<(&usize, &Thing)> {
         self.things
             .iter()
-            .filter(|(_, thing)| !thing.is_tried && thing.from.contains_key(&here))
+            .filter(|(_, thing)| thing.is_wanted(goal) && thing.from.contains_key(&here))
             .min_by_key(|(_, thing)| thing.what != Use::Exit)
     }
 
@@ -376,11 +466,17 @@ impl Known {
     fn sees(&mut self, scene: &crate::Scene<'_>, place: PlaceId) {
         if self.seen.insert(place) {
             let mut points = scene.points_over(place);
-            points.retain(|&point| !self.been.contains(&square(point)));
+            points.retain(|&point| !self.been.contains(&square(point)) && !self.leaves_at(point));
             if !points.is_empty() {
                 self.left.insert(place, points);
             }
         }
+    }
+
+    /// Whether a player at `at` touches an exit that it knows: it goes there only to leave (NAV-6.8).
+    fn leaves_at(&self, at: Vec3) -> bool {
+        let mut things = self.things.values();
+        things.any(|thing| thing.what == Use::Exit && thing.is_at(at, TOUCHES))
     }
 
     /// The player has been at `at`, or has tried to come there.
@@ -403,11 +499,8 @@ impl Known {
 
     /// Whether the player's box is in that of the thing `edict`.
     fn is_touched(&self, edict: usize, me: &Mover) -> bool {
-        self.things.get(&edict).is_some_and(|thing| {
-            let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
-            let [x, y, z] = (nearest - me.at).get().map(f32::abs);
-            x < TOUCHED && y < TOUCHED && z < OVER
-        })
+        let thing = self.things.get(&edict);
+        thing.is_some_and(|thing| thing.is_at(me.at, TOUCHED))
     }
 
     /// Has the player go back to what did nothing when it tried it, once something else has worked since:
@@ -594,6 +687,14 @@ impl Known {
             has_worked: false,
         };
         self.things.insert(body.number, thing);
+        if what == Use::Exit {
+            let mut left = std::mem::take(&mut self.left);
+            left.retain(|_, points| {
+                points.retain(|&point| !self.leaves_at(point));
+                !points.is_empty()
+            });
+            self.left = left;
+        }
     }
 }
 

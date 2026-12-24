@@ -132,8 +132,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   it or ended the level. So the trial has in it what a door or a lift does at
   that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
   floor of the place it goes to it runs straight there, and has arrived within 24 units.
-- **NAV-4.2** The route is the quickest over the moves proposed, tried or not. A move takes the time to
-  run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
+- **NAV-4.2** The route is the quickest over the moves proposed, tried or not. Running from where the
+  player comes to a floor to where the next move starts counts, as it does for Quake III's
+  `AAS_AreaTravelTime`. A move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
   and 0.9 for a leap, as each is more likely to fail.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, then 12, and twice as long each time up to 96. Quake III keeps a
@@ -204,7 +205,7 @@ can find one.
   level ends.
 - **NAV-6.2** A route goes only through places that the player knows. It may end at one that it does not
   know. The player goes to the first of these that has a route:
-  1. an exit, a `trigger_changelevel`, that it knows;
+  1. its goal, when it knows it (NAV-6.8);
   2. the nearest place that it does not know, or thing that it has not used;
   3. the nearest part of a floor where it has not been.
 - **NAV-6.3** These are the things that a player uses, each in its way:
@@ -220,6 +221,15 @@ can find one.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
-  that goes over all of them.
+  that goes over all of them, but for those where it would touch an exit that it knows.
 - **NAV-6.7** With nothing left, the player uses each thing but an item again, as what a thing does may
   depend on the time. It has no way out when it knows no such thing.
+- **NAV-6.8** A player has one of three goals:
+  - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
+  - A point on a floor. It comes to the floor and then runs over it to the point.
+  - Anywhere, to see what there is.
+
+  With either of the last two it does not use an exit, and makes no move whose trial ends the level.
+- **NAV-6.9** A player that has several points to choose from asks how long the way to each is. A way's
+  length is what the player runs, at 320 units a second, in the time that its moves are taken to take
+  (NAV-4.2). A point that it knows no way to has none.

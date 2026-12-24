@@ -16,7 +16,9 @@ use qc_progs::Progs;
 use qs_bots::{Mind, Mode, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
-use qs_nav::{Areas, Explorer, Journey, Making, Move, Mover, Rests, Scene, Step, Travel, Trial};
+use qs_nav::{
+    Areas, Goal, Journey, Making, Move, Mover, Navigator, Rests, Scene, Step, Travel, Trial,
+};
 use qs_sim::{BotSkill, ClientId, LoadOptions, QcValue, UserCmd, World};
 use qs_units::{DBounds, DVec3, Vec3};
 
@@ -595,12 +597,12 @@ struct Explored {
     has_key: bool,
 }
 
-/// The game of `map`, with a player in it that knows nothing of it and shoots at what its explorer has it
+/// The game of `map`, with a player in it that knows nothing of it and shoots at what its navigator has it
 /// shoot at, until it is out of the level or `frames` are over.
-fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32) -> Explored {
+fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32, goal: Goal) -> Explored {
     let id = ClientId::FIRST;
     let (mut world, areas, _) = played(progs, &compiled(map));
-    let mut explorer = Explorer::new(&areas, &Mover::of(&world, progs, id).unwrap());
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, progs, id).unwrap());
     let mut bot = Mind::new(id, BotSkill::Hard, 1);
     let float = |world: &World, name| match world.edict_field(progs, id.edict(), name) {
         Some(QcValue::Float(value)) => value,
@@ -627,12 +629,12 @@ fn explored(progs: &Progs<'_>, map: &MapFile, frames: u32) -> Explored {
             frametime: FRAME,
         };
         let game = (&areas, &world, progs);
-        let command = bot.explore(&view, &Weapons::id(), &mut explorer, game);
+        let command = bot.explore(&view, &Weapons::id(), &mut navigator, goal, game);
         world.set_command(id, command);
         world.frame(progs, FRAME).unwrap();
         drop(world.take_messages(id));
         result.frame = result.frame.saturating_add(1);
-        result.known[usize::from(result.frame > 6)] = explorer.known().0;
+        result.known[usize::from(result.frame > 6)] = navigator.known().0;
         result.left = float(&world, "solid").abs() < 1.0;
     }
     result.has_key = float(&world, "has_key") > 0.0;
@@ -685,7 +687,7 @@ fn an_explorer_shoots_a_button_it_cannot_reach() {
         [-60.0, 110.0, 130.0],
         [-30.0, 127.0, 160.0],
     );
-    let explored = explored(&progs, &map, 1440);
+    let explored = explored(&progs, &map, 1440, Goal::Exit);
     assert!(explored.left);
     assert_eq!(explored.known[0], 1, "the floor before the door");
     assert!(explored.known[1] > 1);
@@ -714,7 +716,7 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     key.set(b"classname", b"item_key").unwrap();
     key.set(b"origin", b"-480 -100 32").unwrap();
     map.push_entity(key);
-    let explored = explored(&progs, &map, 1440);
+    let explored = explored(&progs, &map, 1440, Goal::Exit);
     assert!(explored.left && explored.has_key);
 }
 
@@ -731,7 +733,7 @@ fn an_explorer_walks_all_over_a_room() {
         [-508.0, 80.0, 0.0],
         [-470.0, 124.0, 60.0],
     );
-    assert!(explored(&progs, &map, 2880).left);
+    assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
 // spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor that
@@ -753,7 +755,7 @@ fn an_explorer_finds_where_a_lift_goes() {
         [400.0, -120.0, 160.0],
         [510.0, 120.0, 250.0],
     );
-    assert!(explored(&progs, &map, 2880).left);
+    assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
 // spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it
@@ -763,11 +765,11 @@ fn an_explorer_with_no_way_out_says_so() {
     let progs = Progs::read(&progs_bytes).unwrap();
     let id = ClientId::FIRST;
     let (mut world, areas, _) = played(&progs, &room(&[([0.0, 512.0], 0.0)]));
-    let mut explorer = Explorer::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
     let mut last = None;
     for _ in 0..4320 {
-        let Step::Go(command) = explorer.step(&areas, &world, &progs, id) else {
-            last = Some(explorer.known().1);
+        let Step::Go(command) = navigator.step(&areas, &world, &progs, id, Goal::Exit) else {
+            last = Some(navigator.known().1);
             break;
         };
         world.set_command(id, command);
@@ -855,4 +857,61 @@ fn a_player_at_no_place_steps_off_to_one() {
         drop(world.take_messages(id));
     }
     assert_eq!(end, Some(Step::Arrived));
+}
+
+// spec NAV-6.2, NAV-6.8, NAV-6.9: a player that is to go to a point behind a shut door knows no way there
+// at first; it finds what opens the door, and goes to the point, by the way out but not out
+#[test]
+fn a_player_finds_the_way_to_a_point_it_has_not_seen() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"trigger_once",
+        [-508.0, 80.0, 0.0],
+        [-470.0, 124.0, 60.0],
+    );
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let to = Vec3::new(300.0, 0.0, 32.0);
+    let here = Vec3::new(-400.0, 0.0, 24.0);
+    let mut ways = Vec::new();
+    let mut end = None;
+    for _ in 0..2880 {
+        let step = navigator.step(&areas, &world, &progs, id, Goal::Place(to));
+        ways.push(navigator.ways_to(&areas, &world, &progs, id, &[here, to]));
+        let Step::Go(command) = step else {
+            end = Some(step);
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    assert_eq!(end, Some(Step::Arrived));
+    let me = Mover::of(&world, &progs, id).unwrap();
+    assert!((me.at - to).with_z(0.0).length() < 24.0, "{:?}", me.at);
+    assert_eq!(ways[1][1], None, "it has not seen what is behind the door");
+    assert_eq!(ways[1][0], Some(0.0), "it is on that floor");
+    let known = ways.iter().filter_map(|ways| ways[1]).collect::<Vec<_>>();
+    assert!(known.iter().any(|&far| far > 100.0), "{known:?}");
+}
+
+// spec NAV-6.8: a player that is not to leave the level goes all over it, but not out by the way that it sees
+#[test]
+fn a_player_that_is_not_to_leave_stays() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [470.0, 90.0, 0.0],
+        [510.0, 124.0, 100.0],
+    );
+    assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+    let stays = explored(&progs, &map, 1440, Goal::Anywhere);
+    assert!(!stays.left && stays.frame == 1440);
 }
