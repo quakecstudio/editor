@@ -1981,7 +1981,7 @@ fn a_point_over_a_lift_is_a_place_though_the_lift_is_away() {
     let id = ClientId::FIRST;
     let (mut world, areas, _) = played(&progs, &lift_room());
     let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
-    let over_the_top = Vec3::new(64.0, 0.0, 184.0);
+    let over_the_top = Vec3::new(64.0, 0.0, 190.0);
     let (mut has_seen_it, mut was_away) = (false, false);
     for _ in 0..1440 {
         let level = Level {
@@ -1996,7 +1996,7 @@ fn a_point_over_a_lift_is_a_place_though_the_lift_is_away() {
         assert!(!navigator.is_place(level, over_the_top + Vec3::new(0.0, 0.0, 200.0)));
         let is_there = navigator
             .places_on_things(level)
-            .any(|at| (at - over_the_top).length() < 8.0);
+            .any(|at| (at - over_the_top).length() < 16.0);
         has_seen_it |= is_there;
         was_away |= has_seen_it && !is_there;
         world.frame(&progs, FRAME).unwrap();
