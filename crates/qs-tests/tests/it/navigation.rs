@@ -251,7 +251,7 @@ void() trigger_teleport = { becomes_trigger(sends); };
 void() blows = { if (other.classname == \"player\") other.velocity = '120 0 300'; };
 void() trigger_push = { becomes_trigger(blows); };
 void() lifts = { if (other.classname == \"player\") other.velocity = '0 0 300'; };
-void() trigger_wind = { becomes_trigger(lifts); };
+void() trigger_wind = { self.classname = \"trigger_push\"; becomes_trigger(lifts); };
 void() info_teleport_destination = {};
 void() goes_about = {
     self.cnt = self.cnt + 1;
@@ -2411,6 +2411,33 @@ fn a_player_jumps_into_a_wind_that_takes_it_up() {
         [-40.0, 60.0, 180.0],
     );
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+}
+
+// spec NAV-4.11, NAV-6.10: a wind that holds a player up beside a shelf leads to the shelf, as the player
+// steers there from it
+#[test]
+fn a_player_leaves_a_wind_for_a_shelf() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shelf_room();
+    // A shaft with an opening at the floor on one side, and open to the shelf at the top of the other.
+    for (min, max) in [
+        ([-160.0, 50.0, 0.0], [0.0, 128.0, 256.0]),
+        ([-160.0, -128.0, 0.0], [0.0, -50.0, 256.0]),
+        ([-160.0, -50.0, 80.0], [-140.0, 50.0, 256.0]),
+        ([-40.0, -50.0, 0.0], [0.0, 50.0, 160.0]),
+    ] {
+        let wall = cuboid(min, max, "rock");
+        map.entities[0].items.push(Item::Brush(wall));
+    }
+    put(
+        &mut map,
+        b"trigger_wind",
+        [-130.0, -50.0, 0.0],
+        [-50.0, 50.0, 150.0],
+    );
+    let explored = explored(&progs, &map, 2160, Goal::Exit);
+    assert!(explored.left && explored.frame < 900, "{}", explored.frame);
 }
 
 // spec NAV-6.7, NAV-6.10: a player does not find out again where a teleporter leads, and says that it has no

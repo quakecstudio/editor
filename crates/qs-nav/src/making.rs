@@ -59,6 +59,12 @@ const LEVEL: f32 = 2.0;
 /// The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove`
 /// (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`").
 const HOVERS: f32 = 1.0;
+/// How long a player is in the air before something holds it up there, and how long it then steers one way,
+/// in seconds (NAV-4.11).
+const LONGEST_FALL: f64 = 3.0;
+const STEERS: f64 = 4.0;
+/// How far round the next way is, in degrees: the eight of the compass in turn, each far from the last.
+const TURNS: f32 = 135.0;
 /// How near the start of its move a player makes the move from where it is, when something keeps it from
 /// the start: a player's width.
 const BY_START: f32 = 32.0;
@@ -220,6 +226,34 @@ impl Mover {
     }
 }
 
+/// What a player does in the air when it steers to nowhere (NAV-4.11).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Floats {
+    /// The way that it steers, none while it may still fall, and until when.
+    yaw: Option<f32>,
+    until: Option<f64>,
+}
+
+impl Floats {
+    pub(crate) const NEW: Self = Self {
+        yaw: None,
+        until: None,
+    };
+
+    /// The command of a player that is still in the air at `now`: `None` while it may still fall.
+    pub(crate) fn steers(&mut self, now: f64) -> Option<UserCmd> {
+        if now >= *self.until.get_or_insert(now + LONGEST_FALL) {
+            self.yaw = Some(self.yaw.map_or(0.0, |yaw| yaw + TURNS));
+            self.until = Some(now + STEERS);
+        }
+        self.yaw.map(|yaw| UserCmd {
+            angles: [0.0, yaw, 0.0],
+            forward: RUN,
+            ..UserCmd::default()
+        })
+    }
+}
+
 /// A move being made (NAV-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Making {
@@ -230,6 +264,7 @@ pub struct Making {
     leapt: bool,
     /// Whether what the move goes into has sent the player on its way (NAV-6.10).
     is_sent: bool,
+    floats: Floats,
     /// Whether the player still goes to the move's start.
     stage: Stage,
     round: Round,
@@ -253,6 +288,7 @@ impl Making {
             holds_jump: false,
             leapt: false,
             is_sent: false,
+            floats: Floats::NEW,
             stage: Stage::Making,
             round: Round::NEW,
         }
@@ -304,6 +340,13 @@ impl Making {
         let is_leaving = self.made.travel == Travel::Leap && !scene.is_there(self.made.from);
         if is_leaving && self.along(me.at) >= 0.0 {
             self.stage = Stage::Making;
+        }
+        // What it goes into may hold it up in the air, as a wind.
+        if self.is_sent
+            && me.is_in_the_air()
+            && let Some(command) = self.floats.steers(scene.world.time())
+        {
+            return command;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
             .unwrap_or_else(|| self.steer(me, || scene.place_at(me.at)))

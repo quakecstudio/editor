@@ -206,8 +206,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   `code/game/ai_dmq3.c`).
 - **NAV-4.11** A player may be in the air with no move under way, as after a blow. It holds on until it lands.
   When it has not landed for 3 seconds, something holds it up, as the winds of id's `e3m5` do. Then it steers
-  one way for 5 seconds, and then the next, 135 degrees round, until it lands. It tries none of these in a copy
-  of the game first, as it has nothing to lose.
+  one way for 4 seconds, and then the next, 135 degrees round, until it lands. So it does in the trial of a
+  move into what sends it elsewhere (NAV-6.10), and as it makes that move.
 
 ## NAV-5 Things that move
 
@@ -458,6 +458,9 @@ of these:
 | `making::SLOWEST` | `100.0` | chosen | The slowest a player is taken to run, to time a move by |
 | `making::LEVEL` | `2.0` | chosen | How near its end's height a swimmer is at it |
 | `making::HOVERS` | `1.0` | the game: `SV_WaterMove`, `sv_user.c` | The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove` (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`") |
+| `making::LONGEST_FALL` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
+| `making::STEERS` | `4.0` | chosen | as the one above |
+| `making::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
 | `making::BY_START` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
 | `making::AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
 | `making::FACES` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |
@@ -494,9 +497,6 @@ of these:
 | `journey::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `journey::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `journey::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
-| `journey::LONGEST_FALL` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
-| `journey::STEERS` | `5.0` | chosen | as the one above |
-| `journey::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
 | `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
 | `explore::CASTS` | `256` | chosen | The most places a look is cast at |
 | `explore::SIGHT` | `2048.0` | chosen | How far a player sees a place, in units |
