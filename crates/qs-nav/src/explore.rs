@@ -13,7 +13,7 @@ use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step, Stop};
+use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
 use crate::moves::{Lands, Move, Travel};
@@ -62,6 +62,10 @@ const SHOOTS: f64 = 6.0;
 /// `FL_CLIENT` and `FL_MONSTER`.
 const FL_CLIENT: f32 = 8.0;
 const FL_MONSTER: f32 = 32.0;
+/// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
+const AT_A_LOSS: f64 = 120.0;
+/// How far a thing is from where it was seen first when it has moved from there.
+const MOVED: f32 = 1.0;
 /// How near the point that it touches a thing from a player turns to the thing.
 const THERE: f32 = 6.0;
 /// The speed it runs at a thing by.
@@ -162,6 +166,8 @@ struct Thing {
     keys: u32,
     /// When the player used it last.
     used: f64,
+    /// Whether it is elsewhere than where the player saw it first, as a door that stands open.
+    has_moved: bool,
 }
 
 impl Thing {
@@ -278,6 +284,10 @@ struct Known {
     set_off: BTreeMap<usize, f64>,
     /// Whether something has worked since the player last went back to what did not.
     has_changed: bool,
+    /// When the player last learnt something: saw a place or had a thing work that had not before.
+    learnt: f64,
+    /// Whether it has tried all again since.
+    is_at_a_loss: bool,
     /// Where among the level's places the next look begins, and when that is.
     next: usize,
     looks: f64,
@@ -334,6 +344,7 @@ impl Navigator {
         self.journey.dies();
         self.using = None;
         self.known.items = 0;
+        self.known.is_at_a_loss = false;
         let things = self.known.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
             item.is_tried = false;
@@ -490,7 +501,7 @@ impl Navigator {
         if let Some(command) = self.journey.breaks_out(&game, &me) {
             return Step::Go(command);
         }
-        if self.known.try_again(&mut self.journey) {
+        if self.known.try_again(&mut self.journey, world.time()) {
             return Step::Go(UserCmd::default());
         }
         Step::NoWay
@@ -569,7 +580,9 @@ impl Navigator {
                 if thing.what == Use::Press && !moves {
                     thing.keys = game.items_of(edict);
                 }
-                self.known.has_changed |= works;
+                if works {
+                    self.known.learns(game.world.time());
+                }
             }
             self.using = None;
             if is_touched {
@@ -684,6 +697,8 @@ impl Known {
     /// The player has seen `place`.
     fn sees(&mut self, scene: &crate::Scene<'_>, place: PlaceId) {
         if self.seen.insert(place) {
+            self.learnt = scene.world.time();
+            self.is_at_a_loss = false;
             let mut points = scene.points_over(place);
             points.retain(|&point| !self.been.contains(&square(point)));
             if !points.is_empty() {
@@ -737,7 +752,7 @@ impl Known {
         }
         let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
-            if thing.is_tried && !thing.has_worked && thing.what != Use::Take {
+            if thing.is_tried && !thing.has_worked && !thing.has_moved && thing.what != Use::Take {
                 thing.is_tried = false;
                 any = true;
             }
@@ -763,7 +778,7 @@ impl Known {
             }
         }
         let scene = game.scene(journey.rests());
-        for (stopper, Stop { at, when }) in journey.stopped_by(now) {
+        for (stopper, stop) in journey.stopped_by(now) {
             let Some(opener) = self.moved_by.get(&stopper) else {
                 continue;
             };
@@ -771,25 +786,37 @@ impl Known {
                 continue;
             };
             let is_in_the_way =
-                !self.moving.contains(&stopper) && scene.stop(at).contains(&stopper);
-            if !is_in_the_way || thing.used > when {
+                !self.moving.contains(&stopper) && scene.stop(stop.at).contains(&stopper);
+            if !is_in_the_way || thing.used > stop.when {
                 continue;
             }
             if opener.edict != stopper {
                 thing.is_tried = false;
             } else if opener.what == Use::Shoot
-                && let Some(place) = scene.place_at(at)
+                && let Some(place) = scene.place_at(stop.at)
             {
                 // Shot from afar it may be shut again before the player is there.
                 thing.what = Use::Shoot;
                 thing.is_tried = false;
-                thing.from = BTreeMap::from([(place, at)]);
+                thing.from = BTreeMap::from([(place, stop.at)]);
             }
         }
     }
 
-    /// Has the player try once more what it has tried; false when there is nothing.
-    fn try_again(&mut self, journey: &mut Journey) -> bool {
+    /// The player has found out at `now` that something works.
+    const fn learns(&mut self, now: f64) {
+        self.has_changed = true;
+        self.learnt = now;
+        self.is_at_a_loss = false;
+    }
+
+    /// Has the player try once more what it has tried; false when there is nothing, or when it has done so
+    /// for long and learnt nothing.
+    fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
+        if self.is_at_a_loss && now - self.learnt > AT_A_LOSS {
+            return false;
+        }
+        self.is_at_a_loss = true;
         let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
             // Where one that sends it leads it knows.
@@ -814,7 +841,7 @@ impl Known {
             return;
         }
         self.looks = game.world.time() + LOOKS;
-        self.has(game.items_of(game.id.edict()), me.at);
+        self.has(game.items_of(game.id.edict()), me.at, game.world.time());
         let Some((eye, _)) = game.world.player_view(game.id) else {
             return;
         };
@@ -854,6 +881,7 @@ impl Known {
                 has_worked: is_tried,
                 keys: 0,
                 used: 0.0,
+                has_moved: false,
             });
             if thing.what == Use::Stand {
                 thing.from.insert(place, middle);
@@ -862,14 +890,14 @@ impl Known {
     }
 
     /// The player at `at` has `items` now (NAV-6.5, NAV-6.14).
-    fn has(&mut self, items: u32, at: Vec3) {
+    fn has(&mut self, items: u32, at: Vec3, now: f64) {
         // A key that others may need too stays where it lay, so only what the player has shows it.
         let more = items & !self.items;
         self.items = items;
         if more == 0 {
             return;
         }
-        self.has_changed = true;
+        self.learns(now);
         for thing in self.things.values_mut() {
             if thing.what == Use::Take && thing.is_at(at, TOUCHES) {
                 thing.keys |= more;
@@ -953,11 +981,13 @@ impl Known {
         };
         // What is shot at is shot from where it was seen.
         if what != Use::Shoot
-            && self
-                .things
-                .get(&body.number)
-                .is_some_and(|thing| thing.what == what)
+            && let Some(thing) = self.things.get_mut(&body.number)
+            && thing.what == what
         {
+            let has_moved = (body.abs.mins() - thing.bounds.mins()).length() > MOVED;
+            // One that something else opens needs no pressing any more.
+            thing.is_tried |= what == Use::Press && has_moved && !thing.has_moved;
+            thing.has_moved = has_moved;
             return;
         }
         let middle = body.abs.mins().midpoint(body.abs.maxs());
@@ -981,6 +1011,7 @@ impl Known {
                 has_worked: false,
                 keys: 0,
                 used: 0.0,
+                has_moved: false,
             });
             // A secret door is touched as it moves, and shot again once it is shut.
             if thing.what != what {
@@ -1009,6 +1040,7 @@ impl Known {
             has_worked: false,
             keys: 0,
             used: 0.0,
+            has_moved: false,
         };
         if let Some(before) = self.things.get(&body.number) {
             thing.is_tried = before.is_tried;

@@ -305,6 +305,9 @@ pub struct Journey {
     failed: Failures,
     /// The moves that it has made lately, and the one that it made last, until it plans the next.
     lately: BTreeMap<usize, Made>,
+    /// How often each move that it made has left it elsewhere than the move goes to, since it last came
+    /// there by that move.
+    strayed: BTreeMap<usize, u32>,
     made: Option<usize>,
     under: Option<Under>,
     /// The game as the trial of the move being made left it, from which the next is planned.
@@ -340,6 +343,7 @@ impl Journey {
             },
             failed: Failures::default(),
             lately: BTreeMap::new(),
+            strayed: BTreeMap::new(),
             made: None,
             under: None,
             ahead: None,
@@ -507,21 +511,32 @@ impl Journey {
         }
         if me.is_at_rest() {
             let place = game.scene(&self.rests).place_at(me.at);
-            self.has_come(place);
+            self.has_come(place, me.at, game.world.time());
         }
         if !self.tries(game, choose) {
             return None;
         }
-        Some(self.sets_out(game, me).unwrap_or_else(|| me.stops()))
+        Some(
+            self.sets_out(game, me)
+                .unwrap_or_else(|| me.stops(game.areas)),
+        )
     }
 
     /// The player is at rest at `place` after a move, or goes on from there: the move has not failed it
     /// when that is where it goes to, and the player has not slid on (NAV-4.8).
-    fn has_come(&mut self, place: Option<PlaceId>) {
-        if let Some(way) = self.made.take()
-            && self.moves.get(way).map(|made| made.to) == place
-        {
+    fn has_come(&mut self, place: Option<PlaceId>, at: Vec3, now: f64) {
+        let Some(way) = self.made.take() else {
+            return;
+        };
+        if self.moves.get(way).map(|made| made.to) == place {
             self.failed.0.remove(&way);
+            self.strayed.remove(&way);
+            return;
+        }
+        let times = self.strayed.entry(way).or_insert(0);
+        *times = times.saturating_add(1);
+        if *times >= TRIES {
+            self.failed.add(way, now, at, Vec::new());
         }
     }
 
@@ -791,7 +806,7 @@ impl Journey {
         };
         let command = making.command(&game.scene(&self.rests), me);
         if let Some(way) = way {
-            self.has_come(Some(made.from));
+            self.has_come(Some(made.from), me.at, game.world.time());
             self.makes(way, game.world.time(), me.at);
         }
         self.under = Some(Under {
@@ -982,6 +997,11 @@ impl Move {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
     use super::*;
 
     // spec NAV-4.8: a move made more than four times, each within six seconds of the last, has failed
@@ -995,6 +1015,36 @@ mod tests {
                 journey.makes(3, now, Vec3::ZERO);
                 assert_eq!(journey.failed.keep_out(3, now), is_out && times == 5);
             }
+        }
+    }
+
+    // spec NAV-4.8: a move that leaves the player elsewhere than it goes to three times in a row has failed,
+    // however long it is between them; one that the player comes to the end of begins anew
+    #[test]
+    fn a_move_that_leaves_the_player_elsewhere_has_failed() {
+        let made = Move {
+            from: PlaceId::numbered(1).unwrap(),
+            to: PlaceId::numbered(2).unwrap(),
+            travel: Travel::Walk,
+            start: Vec3::ZERO,
+            end: Vec3::ZERO,
+            edge: 0.0,
+            lands: Lands::AtEnd,
+        };
+        let mut journey = Journey::new(Arc::from([made]));
+        let mut now = 1.0;
+        for (comes_to, is_out) in [
+            (1, false),
+            (1, false),
+            (2, false),
+            (1, false),
+            (1, false),
+            (1, true),
+        ] {
+            now += 100.0;
+            journey.made = Some(0);
+            journey.has_come(PlaceId::numbered(comes_to), Vec3::ZERO, now);
+            assert_eq!(journey.failed.keep_out(0, now), is_out, "{now}");
         }
     }
 

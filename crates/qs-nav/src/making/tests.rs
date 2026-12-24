@@ -46,12 +46,29 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
 // spec NAV-4.4: a player that has no move to make yet runs against its slide until it is slow
 #[test]
 fn a_player_that_thinks_stops() {
-    let sliding = mover([0.0; 3], [0.0, 320.0, 0.0], true).stops();
+    let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
+    let sliding = mover([0.0; 3], [0.0, 320.0, 0.0], true).stops(&level);
     assert!((sliding.angles[1] + 90.0).abs() < 0.01 && sliding.forward > 0.0);
     for (speed, on_ground) in [(50.0, true), (320.0, false)] {
         let me = mover([0.0; 3], [0.0, speed, 0.0], on_ground);
-        assert_eq!(me.stops(), qs_sim::UserCmd::default());
+        assert_eq!(me.stops(&level), qs_sim::UserCmd::default());
     }
+}
+
+// spec NAV-4.4: a player that thinks in water faces where no wall is near
+#[test]
+fn a_player_in_water_faces_away_from_a_wall() {
+    let level = areas(vec![
+        slab(-256.0, 256.0, 0.0),
+        cuboid([40.0, -256.0, 0.0], [60.0, 256.0, 256.0]),
+    ]);
+    let yaw = |x: f32| {
+        let mut me = mover([x, 0.0, 100.0], [0.0; 3], false);
+        me.swims = true;
+        me.stops(&level).angles[1]
+    };
+    assert!(yaw(0.0).abs() < 1.0, "the wall is far off");
+    assert!((yaw(20.0) - 90.0).abs() < 1.0, "{}", yaw(20.0));
 }
 
 // spec NAV-3.3: in the air over the end's height it runs on while its speed brings it down by the end,

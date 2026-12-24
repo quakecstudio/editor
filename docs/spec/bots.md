@@ -918,6 +918,10 @@ opens them.
   kills ("`self.health = 60;`", `zombie_pain` in `zombie.qc`). An item taken and a foe killed count anew.
 - **BOT-4.27** A walker is stuck when it has moved less than 32 units in two seconds while it has a route.
   Its first check only notes where it stands.
+- **BOT-4.28** A bot that is in a level to leave it may have no way out from where it is
+  ([NAV-6.7](navigation.md)), as in a pit whose way out has shut for good. It then sends the console
+  command `kill`, which a person that is trapped there types. It begins again where the level puts it,
+  and knows the level as before.
 
 ## BOT-5 Aim
 

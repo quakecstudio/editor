@@ -13,7 +13,7 @@ use qc_progs::Progs;
 use qs_sim::{ClientId, Motion, PLAYER_FEET, QcValue, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
-use crate::areas::PlaceId;
+use crate::areas::{Areas, PlaceId};
 use crate::movers::{Scene, is_moving, middle_of};
 use crate::moves::{Lands, Move, Travel};
 use crate::round::Round;
@@ -59,6 +59,11 @@ const LEVEL: f32 = 2.0;
 /// How near the start of its move a player makes the move from where it is, when something keeps it from
 /// the start: a player's width.
 const BY_START: f32 = 32.0;
+/// How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game
+/// looks for one to throw it up at: its half width less, and a little.
+const AHEAD: f32 = 9.0;
+/// Where a player in water may face, in degrees.
+const FACES: [f32; 8] = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
 
 /// What a move is made from: how the player is moving now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,8 +146,21 @@ impl Mover {
     }
 
     /// The command of a player that stands while it thinks: it runs against the way that it still slides,
-    /// so as not to slide off a ledge (NAV-4.4).
-    pub(crate) fn stops(&self) -> UserCmd {
+    /// so as not to slide off a ledge. In water it faces away from the walls of the level, as the game
+    /// throws up one that faces a wall there (NAV-4.4).
+    pub(crate) fn stops(&self, areas: &Areas) -> UserCmd {
+        if self.swims {
+            let is_open = |&yaw: &f32| {
+                let (y, x) = yaw.to_radians().sin_cos();
+                let ahead = Vec3::new(x, y, 0.0) * AHEAD;
+                areas.at(self.at + ahead).is_some()
+            };
+            let yaw = FACES.into_iter().find(is_open).unwrap_or(0.0);
+            return UserCmd {
+                angles: [0.0, yaw, 0.0],
+                ..UserCmd::default()
+            };
+        }
         if !self.on_ground || self.is_at_rest() {
             return UserCmd::default();
         }

@@ -308,6 +308,8 @@ pub struct Mind {
     sought: Vec<Sought>,
     /// Whether it has come to its goal, or found no way there.
     is_done: bool,
+    /// Whether it has found no way out of the level from where it is (BOT-4.28).
+    is_trapped: bool,
     /// The foe it last chose its goal for, with or without a way to it (BOT-6.4).
     chased: Option<usize>,
 }
@@ -359,6 +361,7 @@ impl Mind {
             pressed: false,
             sought: Vec::new(),
             is_done: false,
+            is_trapped: false,
             chased: None,
         }
     }
@@ -374,6 +377,13 @@ impl Mind {
     #[must_use]
     pub const fn navigator(&self) -> Option<&Navigator> {
         self.navigator.as_ref()
+    }
+
+    /// Whether it is to leave the level and has found no way out from where it is. Its host then has it send
+    /// `kill`, as a person would that is trapped (BOT-4.28).
+    #[must_use]
+    pub const fn is_trapped(&self) -> bool {
+        self.is_trapped
     }
 
     /// Its slot.
@@ -461,6 +471,7 @@ impl Mind {
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
         self.begins_anew();
+        self.is_trapped = false;
         self.fight.forget();
         if let Some(navigator) = &mut self.navigator {
             navigator.dies();
@@ -492,7 +503,9 @@ impl Mind {
             Some(Reach::Melee) => Hits::Beside,
             Some(Reach::Ranged) | None => Hits::Afar,
         });
-        let going = match navigator.step(areas, world, progs, self.id, to) {
+        let step = navigator.step(areas, world, progs, self.id, to);
+        self.is_trapped = to == To::Exit && step == Step::NoWay;
+        let going = match step {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {
                 self.is_done = true;

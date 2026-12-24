@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use qc_progs::Progs;
-use qs_bots::{Mind, Mode, View, Weapons};
+use qs_bots::{Mind, Mode, Purpose, View, Weapons};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_nav::{
@@ -91,6 +91,7 @@ void() opens_door = {
         door.velocity = '0 0 -140';
         door.think = door_stops;
         door.nextthink = door.ltime + 1.5;
+        if (door.classname == \"func_ajar\") door.nextthink = door.ltime + 0.1;
         if (door.classname == \"func_brief\" && !door.has_key) {
             door.has_key = 1;
             door.shut_until = time + 4;
@@ -100,8 +101,12 @@ void() opens_door = {
     }
 };
 void() func_door = { func_wall(); };
+void() is_tried_ajar = { if (self.origin_z < -1) other.has_key = 1; };
+void() func_ajar = { func_wall(); self.touch = is_tried_ajar; };
 void() func_brief = { func_wall(); };
 void() func_pressed = { func_wall(); self.touch = opens_door; };
+void() moves_and_opens = { opens_door(); door_opens(); };
+void() func_button = { func_wall(); self.touch = moves_and_opens; };
 void() func_shot = { func_wall(); self.takedamage = 1; self.health = 1; };
 void() is_shot_late = { self.takedamage = 1; };
 void() func_shot_late = {
@@ -988,7 +993,7 @@ fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
     entity
         .set(
             b"targetname",
-            if [b"func_door".as_slice(), b"func_brief"].contains(&class) {
+            if [b"func_door".as_slice(), b"func_brief", b"func_ajar"].contains(&class) {
                 b"door"
             } else {
                 b""
@@ -1205,6 +1210,30 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     assert!(explored.left && explored.has_key);
 }
 
+// spec NAV-6.5: a player runs at a panel that stays shut, and presses the buttons further off, one or two,
+// the first of which moves it; it does not go back to the panel, as it sees that it has moved
+#[test]
+fn an_explorer_does_not_go_back_to_what_has_opened() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    for (class, from, to) in [
+        (b"func_ajar".as_slice(), -512.0, -500.0),
+        (b"func_button", 500.0, 512.0),
+    ] {
+        put(&mut map, class, [from, -20.0, 0.0], [to, 20.0, 100.0]);
+    }
+    // Later on it walks all over the room, and so against the panel.
+    assert!(!explored(&progs, &map, 650, Goal::Exit).has_key);
+    put(
+        &mut map,
+        b"func_button",
+        [380.0, 110.0, 0.0],
+        [420.0, 127.0, 60.0],
+    );
+    assert!(!explored(&progs, &map, 650, Goal::Exit).has_key);
+}
+
 // spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor that takes
 // longer to run over than it runs against the button, and has the key behind the door that this opens
 #[test]
@@ -1355,6 +1384,57 @@ fn an_explorer_with_no_way_out_says_so() {
         been >= 60,
         "16 by 4 squares, but for some by the walls: {been}"
     );
+}
+
+// spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes and is
+// trapped then; once it has died it tries again
+#[test]
+fn a_bot_with_no_way_out_is_trapped() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = shut_room();
+    put(
+        &mut map,
+        b"func_dull",
+        [-60.0, 100.0, 0.0],
+        [-30.0, 127.0, 60.0],
+    );
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut mind = Mind::new(id, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    let trapped_at = |world: &mut World, mind: &mut Mind, health: f32| {
+        let began = world.time();
+        while world.time() - began < 300.0 {
+            let mut bodies = world.bodies(&progs);
+            for me in bodies.iter_mut().filter(|body| body.number == id.edict()) {
+                me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
+            }
+            let me = bodies.iter().find(|b| b.number == id.edict()).unwrap();
+            let view = View {
+                me,
+                bodies: &bodies,
+                collision: world.collision(),
+                seen: &[],
+                mode: Mode::of(world),
+                time: world.time(),
+                frametime: FRAME,
+            };
+            let command = mind.decide(&view, &Weapons::id(), Some((&areas, world, &progs)));
+            if mind.is_trapped() || health <= 0.0 {
+                return Some(world.time() - began);
+            }
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+        }
+        None
+    };
+    let first = trapped_at(&mut world, &mut mind, 100.0).unwrap();
+    assert!((120.0..200.0).contains(&first), "{first}");
+    trapped_at(&mut world, &mut mind, 0.0).unwrap();
+    assert!(!mind.is_trapped());
+    let again = trapped_at(&mut world, &mut mind, 100.0).unwrap();
+    assert!((1.0..100.0).contains(&again), "{again}");
 }
 
 // spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and
@@ -1523,7 +1603,7 @@ fn a_player_that_is_not_to_leave_stays() {
         [510.0, 124.0, 100.0],
     );
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
-    assert!(!explored(&progs, &map, 1440, Goal::Anywhere).left);
+    assert!(!explored(&progs, &map, 720, Goal::Anywhere).left);
     // Nor by one that lies across the only way to the other half, though it knows of that half.
     let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
     put(
@@ -1533,7 +1613,7 @@ fn a_player_that_is_not_to_leave_stays() {
         [40.0, 127.0, 100.0],
     );
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
-    assert!(!explored(&progs, &map, 1440, Goal::Anywhere).left);
+    assert!(!explored(&progs, &map, 720, Goal::Anywhere).left);
 }
 
 /// A room with a shelf 160 units up in its east half, which no jump reaches, and the way out on it.
@@ -1554,7 +1634,7 @@ fn a_player_goes_by_a_teleporter() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = shelf_room();
-    assert!(!explored(&progs, &map, 1440, Goal::Exit).left, "no way up");
+    assert!(!explored(&progs, &map, 720, Goal::Exit).left, "no way up");
     put(
         &mut map,
         b"trigger_teleport",

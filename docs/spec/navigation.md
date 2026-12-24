@@ -156,7 +156,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   - While it makes a move, the player tries the next one. It does so in the game as the trial of the
     first move left it.
   - Where it has no move to make yet, it stops: it runs against the way that it still slides, until it is
-    slower than 60 units a second. So it does not slide off a ledge while it thinks.
+    slower than 60 units a second. So it does not slide off a ledge while it thinks. In water it faces
+    where no wall is within 24 units: `CheckWaterJump` in the game's `client.qc` throws up a swimmer
+    that faces a wall that is open over it, though it presses nothing.
   - What a trial says holds only for a player that is within 24 units of where the trial began, and
     within 60 units a second of its velocity then. Otherwise the move is tried again.
 - **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
@@ -179,7 +181,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.8** A move that a player makes more than 4 times, each within 6 seconds of the last, has failed
   as in NAV-4.3, though each was made: the player goes to and fro, as one that comes to the top of a thing
   and slides on to the next. A move has not failed the player any more once the player has made it and is
-  at rest where the move goes to. Quake III counts each use of a move so (`BotAddToAvoidReach`,
+  at rest where the move goes to. A move that leaves the player elsewhere three times, with none between
+  that took it where the move goes to, has failed too, however long it is between them: it slides off a
+  narrow rim each time. Quake III counts each use of a move so (`BotAddToAvoidReach`,
   `code/botlib/be_ai_move.c`).
 
 ## NAV-5 Things that move
@@ -258,13 +262,19 @@ can find one.
   thing moves, when an item is touched or gone, or when a thing shot at takes no more damage.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing. So it does when
-  it has an item more, as a key that stays where it lies in a game of several players.
+  it has an item more, as a key that stays where it lies in a game of several players. It does not go
+  back to what is elsewhere than where it saw it first, as a door that a button has opened.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
   that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
   into one.
 - **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
   time. It does not do so with an item, or with what it knows to send it to a place. It has no way out
-  when it knows no such thing.
+  in either of these cases:
+  - it knows no such thing;
+  - it has used all of them again, and for two minutes has seen no new place and had nothing work that had
+    not worked before.
+
+  When it dies it tries them once more all the same, as it begins again elsewhere.
 - **NAV-6.8** A player has one of three goals:
   - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
   - A point on a floor. It comes to the floor and then runs over it to the point.
