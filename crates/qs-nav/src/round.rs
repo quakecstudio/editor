@@ -9,10 +9,8 @@
 use qs_sim::UserCmd;
 use qs_units::Vec3;
 
-use crate::making::Mover;
+use crate::making::{Mover, RUN};
 
-/// The speed a player asks for, more than any game lets it run at.
-const RUN: f32 = 400.0;
 /// Under this speed along its way a player is held up.
 const HELD_UP: f32 = 40.0;
 /// How much faster than in the last frame it is when it gains speed.

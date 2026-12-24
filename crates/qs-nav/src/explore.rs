@@ -13,20 +13,17 @@ use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Bar, Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
-use crate::making::Mover;
-use crate::movers::{Ground, Rests, is_moving};
+use crate::journey::{Bar, Choice, Finding, Game, Journey, LOOKS, LevelEnd, Stand, Step};
+use crate::making::{Mover, RUN};
+use crate::movers::{Ground, Rests, SOLID_BSP, is_moving};
 use crate::moves::{Lands, Move, Travel};
 
-/// How often, in seconds, a player looks about.
-const LOOKS: f64 = 0.1;
 /// The most places a look is cast at.
 const CASTS: usize = 256;
 /// How far a player sees a place, in units.
 const SIGHT: f32 = 2048.0;
-/// `SOLID_TRIGGER` and `SOLID_BSP`.
+/// `SOLID_TRIGGER`.
 const SOLID_TRIGGER: f32 = 1.0;
-const SOLID_BSP: f32 = 4.0;
 /// The class of what ends a level, in each of the games.
 const EXIT: &[u8] = b"trigger_changelevel";
 /// The classes of what sends a player elsewhere, in each of the games.
@@ -71,8 +68,6 @@ const AT_A_LOSS: f64 = 120.0;
 const MOVED: f32 = 1.0;
 /// How near the point that it touches a thing from a player turns to the thing.
 const THERE: f32 = 6.0;
-/// The speed it runs at a thing by.
-const RUNS: f32 = 400.0;
 
 /// How a player hits what it shoots at (NAV-6.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -646,7 +641,7 @@ impl Navigator {
         };
         Some(UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
-            forward: RUNS,
+            forward: RUN,
             ..UserCmd::default()
         })
     }
@@ -744,7 +739,7 @@ impl Known {
     /// Leaves out the points where the player would touch an exit that it knows, or slide on into one, as
     /// it goes there only to leave (NAV-6.6).
     fn keeps_off_exits(&mut self, motion: &Motion) {
-        let across = TOUCHES + motion.slide(motion.run_speed(RUNS));
+        let across = TOUCHES + motion.slide(motion.run_speed(RUN));
         let things = self.things.values();
         for exit in things.filter(|thing| thing.what == Use::Exit) {
             self.left.retain(|_, points| {

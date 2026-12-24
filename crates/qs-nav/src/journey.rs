@@ -59,8 +59,8 @@ const SLIME_COST: u32 = 60_000;
 /// way on from there, in seconds (NAV-5.9).
 const GETS_OFF_STUCK: f64 = 2.0;
 const GIVES_UP_STUCK: f64 = 20.0;
-/// How often, in seconds, a player looks where the things that move are.
-const LOOKS: f64 = 0.1;
+/// How often, in seconds, a player looks about, and where the things that move are.
+pub(crate) const LOOKS: f64 = 0.1;
 /// Milliseconds in a second.
 const MILLIS: f32 = 1000.0;
 

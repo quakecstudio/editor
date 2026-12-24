@@ -21,7 +21,7 @@ use crate::water::{Harm, Water};
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
 /// `CONTENTS_SOLID`.
-const CONTENTS_SOLID: i32 = -2;
+pub(crate) const CONTENTS_SOLID: i32 = -2;
 /// A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`,
 /// PHYS-7.2).
 const STEEPEST: f64 = 0.7;

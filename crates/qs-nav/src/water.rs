@@ -11,15 +11,13 @@ use std::collections::HashMap;
 use qs_bsp::{Bsp, Node, Plane};
 use qs_units::Vec3;
 
-use crate::areas::{Areas, NavError, PlaceId};
+use crate::areas::{Areas, CONTENTS_SOLID, NavError, PlaceId};
 use crate::moves::{Lands, Move, OVER, Proposed, Travel};
 
 /// `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
 const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;
 const CONTENTS_LAVA: i32 = -5;
 const CONTENTS_SLIME: i32 = -4;
-/// `CONTENTS_SOLID`.
-const CONTENTS_SOLID: i32 = -2;
 /// The side of the cubes that a liquid has a place in each of.
 const CUBE: f32 = 48.0;
 /// The way from a cube to the next along each axis.

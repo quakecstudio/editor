@@ -18,7 +18,7 @@ use crate::moves::{Landings, Lands, Move, Proposed, Travel};
 use crate::water::Harm;
 
 /// `SOLID_BSP`.
-const SOLID_BSP: f32 = 4.0;
+pub(crate) const SOLID_BSP: f32 = 4.0;
 /// How near a rest a thing's origin is for it to be there, in units.
 pub(crate) const AT_REST: f32 = 1.0;
 /// The most rests of one thing that are kept.

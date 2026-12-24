@@ -23,7 +23,7 @@ const FL_ONGROUND: f32 = 512.0;
 /// The `waterlevel` from which a player swims (PHYS-8.4).
 const WAIST_DEEP: f32 = 2.0;
 /// The speed a player asks for, more than any game lets it run at.
-const RUN: f32 = 400.0;
+pub(crate) const RUN: f32 = 400.0;
 /// The button a jump holds.
 const JUMP: u8 = 2;
 /// The frames of a second of a trial.
