@@ -278,7 +278,9 @@ impl Making {
             (_, Travel::Ride) => off <= NEAR_MIDDLE || !scene.is_there(self.made.from),
             (Stage::ToStart, _) => {
                 let comes = self.made.lands == Lands::AtEnd && !scene.is_there(self.made.to);
-                !scene.is_there(self.made.from) || (at_start && comes)
+                // One that is to leap off a thing goes on over it though it sets off.
+                let is_left = self.made.travel == Travel::Leap;
+                (!is_left && !scene.is_there(self.made.from)) || (at_start && comes)
             }
             (Stage::Making, _) => false,
         }
@@ -292,6 +294,11 @@ impl Making {
         if self.waits(scene, me) {
             self.holds_jump = false;
             return me.holds_on();
+        }
+        // What moves takes the player aside, so that it passes the start and is never at it (NAV-5.11).
+        let is_leaving = self.made.travel == Travel::Leap && !scene.is_there(self.made.from);
+        if is_leaving && self.along(me.at) >= 0.0 {
+            self.stage = Stage::Making;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
             .unwrap_or_else(|| self.steer(me, || scene.place_at(me.at)))

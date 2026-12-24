@@ -848,7 +848,8 @@ impl Known {
     /// for long and learnt nothing.
     fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
         if self.gives_up(now) {
-            return false;
+            // A move kept out of its routes for a time may yet lead on.
+            return journey.waits_for_a_way(now);
         }
         let mut any = journey.takes_up();
         for (&edict, thing) in &mut self.things {

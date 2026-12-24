@@ -322,6 +322,15 @@ void() paternoster_moves = {
     self.nextthink = self.ltime + self.rises_for;
 };
 void() func_paternoster = { func_wall(); self.rises_for = (100 - self.maxs_z) / 160; paternoster_rests(); };
+void() slides = {
+    if (self.cnt || other.origin_x < 60)
+        return;
+    self.cnt = 1;
+    self.velocity = '0 -400 0';
+    self.think = door_stops;
+    self.nextthink = self.ltime + 1;
+};
+void() func_slides = { func_wall(); self.touch = slides; };
 void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
@@ -1580,6 +1589,24 @@ fn a_player_rides_a_lift_up_out_of_water() {
         let at = Mover::of(&world, &progs, id).unwrap().at;
         assert!(has_come, "{top}: {at:?}");
     }
+}
+
+// spec NAV-5.11: a floor that slides away as soon as the player is on it is run over, and jumped off before its
+// end, where it has gone from under the player by then
+#[test]
+fn a_player_jumps_off_a_floor_that_slides_away() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([300.0, 512.0], 0.0)], None);
+    put(
+        &mut map,
+        b"func_slides",
+        [0.0, -128.0, -16.0],
+        [300.0, 128.0, 0.0],
+    );
+    let to = Vec3::new(440.0, 0.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
 // spec NAV-6.3: a player comes down on to a lift under water that it has not seen move, to see where that goes

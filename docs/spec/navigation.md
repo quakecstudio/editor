@@ -244,6 +244,12 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   On the way from there to a rest where the player stands on its top, the thing takes along a player that
   is in its way. So a ride also starts at the first point of that way where a player fits at a place, 16
   units apart. In water the player comes to the height of that point and stays at it until the thing comes.
+- **NAV-5.11** A thing may move out from under a player that runs over it, as the floor of id's `e4m3` that
+  slides away. Where the player may walk straight on from the thing to a floor of the world, a leap is
+  proposed too. It begins 224 units before the edge, where the thing still is by then. The player does
+  not wait for a thing that sets off under it before such a leap, as it does before other moves
+  (NAV-5.5). The thing may carry it aside, so the leap then begins as soon as the player is level with
+  the start.
 
 ## NAV-6 Finding the way through a level
 
@@ -297,7 +303,8 @@ can find one.
   - it has used them again for two minutes, and since then has seen no new place and had nothing work that
     had not worked before.
 
-  Until then it waits, when all that is left is a move that is kept out of routes for a time (NAV-4.3).
+  While a move is only kept out of its routes for a time (NAV-4.3), it waits for that move to come back,
+  though the two minutes are over.
 
   When it dies the two minutes begin anew, as it begins again elsewhere.
 - **NAV-6.8** A player has one of three goals:

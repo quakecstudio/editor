@@ -30,6 +30,9 @@ const FAR: f64 = 1500.0;
 const AGAINST: f32 = 18.0;
 const FEET: f32 = 6.0;
 const HEAD: f32 = 32.0;
+/// How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as
+/// far as a running jump goes with a player's box still on the edge at each end.
+const EARLY: f32 = 224.0;
 /// How far apart, in units, the points of a thing's way are where a player may get on it.
 const ON_WAY: f32 = 16.0;
 /// How near a player, in units, a thing that moves may be about to let it by.
@@ -295,7 +298,13 @@ impl Rests {
         found: &mut Proposed,
     ) {
         let alone = Ground::new(areas, vec![rest]);
-        alone.moves_by(rest, motion, found);
+        let mut by = Proposed::default();
+        alone.moves_by(rest, motion, &mut by);
+        let by = by.into_moves();
+        alone.jumps_off(rest, &by, found);
+        for made in by {
+            found.add(made);
+        }
         // One thing may lead to another, as the parts of a stair that rises do.
         for other in &self.all {
             let near = other.floors.iter().flat_map(|floor| &floor.corners);
@@ -439,6 +448,23 @@ impl<'a> Ground<'a> {
         };
         for made in near.into_moves().into_iter().filter(is_onto) {
             found.add(made);
+        }
+    }
+
+    /// Proposes, for each walk off `rest` straight on to another floor, a jump that begins well before the
+    /// edge, as the thing may be on its way out from under the player by then (NAV-5.11).
+    fn jumps_off(&self, rest: &Rest, walks: &[Move], found: &mut Proposed) {
+        for walk in walks.iter().filter(|made| made.travel == Travel::Walk) {
+            let (way, _) = (walk.end - walk.start).with_z(0.0).normalize();
+            let start = walk.start - way * EARLY;
+            let is_on = rest.places().any(|(place, _)| place == walk.from);
+            if is_on && self.place_at(start) == Some(walk.from) {
+                found.add(Move {
+                    travel: Travel::Leap,
+                    start,
+                    ..*walk
+                });
+            }
         }
     }
 
