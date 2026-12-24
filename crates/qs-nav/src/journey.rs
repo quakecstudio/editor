@@ -18,7 +18,7 @@ use qs_sim::{ClientId, EdictNumber, QcValue, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
-use crate::making::{Making, Mover, Trial, Trying};
+use crate::making::{Making, Mover, RUN, Trial, Trying};
 use crate::movers::{AT_REST, Rests, Scene};
 use crate::moves::{Lands, Move, Travel};
 use crate::round::Round;
@@ -59,6 +59,12 @@ const SLIME_COST: u32 = 60_000;
 /// way on from there, in seconds (NAV-5.9).
 const GETS_OFF_STUCK: f64 = 2.0;
 const GIVES_UP_STUCK: f64 = 20.0;
+/// How long a player is in the air before something holds it up there, and how long it then steers one way,
+/// in seconds (NAV-4.11).
+const LONGEST_FALL: f64 = 3.0;
+const STEERS: f64 = 5.0;
+/// How far round the next way is, in degrees: the eight of the compass in turn, each far from the last.
+const TURNS: f32 = 135.0;
 /// How often, in seconds, a player looks about, and where the things that move are.
 pub(crate) const LOOKS: f64 = 0.1;
 /// Milliseconds in a second.
@@ -148,6 +154,13 @@ impl Moves {
         self.from.entry(made.from).or_default().push(way);
         self.found.push(made);
     }
+}
+
+/// The way that a player steers in the air, none while it may still fall, and until when.
+#[derive(Clone, Copy, Debug)]
+struct Floats {
+    yaw: Option<f32>,
+    until: f64,
 }
 
 /// Where a thing stopped a player, and when.
@@ -415,6 +428,8 @@ pub struct Journey {
     carried: u8,
     /// Where the thing that carries the player was when it moved last, and when that was.
     carrier: Option<(Vec3, f64)>,
+    /// What it does in the air with no move under way.
+    floats: Option<Floats>,
     level_end: LevelEnd,
     /// How it runs over the floor that it is on.
     round: Round,
@@ -447,6 +462,7 @@ impl Journey {
             is_carried: false,
             carried: 0,
             carrier: None,
+            floats: None,
             level_end: LevelEnd::KeptOut,
             round: Round::NEW,
             left: 0,
@@ -464,6 +480,7 @@ impl Journey {
         self.lost = 0;
         self.is_carried = false;
         self.carried = 0;
+        self.floats = None;
         self.round = Round::NEW;
     }
 
@@ -578,6 +595,7 @@ impl Journey {
     ) -> Option<UserCmd> {
         if let Some(command) = self.makes_on(game, me) {
             self.carried = 0;
+            self.floats = None;
             if let Some(ahead) = self.ahead.take() {
                 let from = Game {
                     world: &ahead,
@@ -606,7 +624,11 @@ impl Journey {
             self.trying.take_if(|(_, trying)| !trying.began_in_water());
             self.goes_on_trying(game);
             self.notes_failure(game);
-            return Some(me.holds_on());
+            return Some(self.comes_down(me, game.world.time()));
+        }
+        // At the top of its way up it hardly moves, and is in the air still.
+        if me.on_ground || me.swims {
+            self.floats = None;
         }
         self.trying.take_if(|(_, trying)| !trying.holds_for(me));
         if me.has_stopped() {
@@ -619,6 +641,31 @@ impl Journey {
         Some(
             self.sets_out(game, me)
                 .unwrap_or_else(|| me.stops(game.areas)),
+        )
+    }
+
+    /// The command of a player in the air, or on a thing that moves. One that has been in the air for longer
+    /// than a fall takes is held up there, as by a wind: it steers one way after another (NAV-4.11).
+    fn comes_down(&mut self, me: &Mover, now: f64) -> UserCmd {
+        if me.carried_by.is_some() {
+            self.floats = None;
+            return me.holds_on();
+        }
+        let floats = self.floats.get_or_insert(Floats {
+            yaw: None,
+            until: now + LONGEST_FALL,
+        });
+        if now >= floats.until {
+            floats.yaw = Some(floats.yaw.map_or(0.0, |yaw| yaw + TURNS));
+            floats.until = now + STEERS;
+        }
+        floats.yaw.map_or_else(
+            || me.holds_on(),
+            |yaw| UserCmd {
+                angles: [0.0, yaw, 0.0],
+                forward: RUN,
+                ..UserCmd::default()
+            },
         )
     }
 

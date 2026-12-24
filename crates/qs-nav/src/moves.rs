@@ -12,7 +12,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use qs_sim::{JUMP_SPEED, Motion, PLAYER_FEET, PLAYER_HALF_WIDTH, PLAYER_HEAD, STEP_HEIGHT};
+use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{Axis, Bounds, DVec3, Vec3};
 
 use crate::areas::{Areas, Floor, PlaceId};
@@ -139,16 +139,14 @@ impl Move {
         (self.end - self.start).with_z(0.0).length()
     }
 
-    /// Whether the player's box goes through `bounds` on the way, when it walks or swims straight to the
-    /// end (NAV-4.10).
+    /// Whether the player's middle goes through `bounds` on the way, when it walks or swims straight to the
+    /// end (NAV-4.10). Its box may touch them at a place from which it goes away from them.
     pub(crate) fn is_through(&self, bounds: Bounds) -> bool {
         if !matches!(self.travel, Travel::Walk | Travel::Swim) {
             return false;
         }
-        let [over, under] =
-            [PLAYER_HEAD, PLAYER_FEET].map(|z| Vec3::new(PLAYER_HALF_WIDTH, PLAYER_HALF_WIDTH, z));
-        let low = (bounds.mins() - over - self.start).get();
-        let high = (bounds.maxs() + under - self.start).get();
+        let low = (bounds.mins() - self.start).get();
+        let high = (bounds.maxs() - self.start).get();
         let way = (self.end - self.start).get();
         // The part of the way in which it is between the sides along each axis.
         let mut part = [0.0_f32, 1.0];

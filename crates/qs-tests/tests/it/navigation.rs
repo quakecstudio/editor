@@ -250,6 +250,8 @@ void() sends = {
 void() trigger_teleport = { becomes_trigger(sends); };
 void() blows = { if (other.classname == \"player\") other.velocity = '120 0 300'; };
 void() trigger_push = { becomes_trigger(blows); };
+void() lifts = { if (other.classname == \"player\") other.velocity = '0 0 300'; };
+void() trigger_wind = { becomes_trigger(lifts); };
 void() info_teleport_destination = {};
 void() goes_about = {
     self.cnt = self.cnt + 1;
@@ -969,6 +971,63 @@ fn a_gate_under_water_is_tried_once() {
         }
         assert_eq!(step, Some(end), "{north}");
     }
+}
+
+// spec NAV-4.10: a player that is stopped at a gate under water still swims away from it, though its box
+// touches the gate where it is
+#[test]
+fn a_player_swims_away_from_a_gate() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*water1");
+    map.entities[0].items.push(Item::Brush(pool));
+    map.entities[1].set(b"origin", b"100 0 -95").unwrap();
+    put(
+        &mut map,
+        b"func_wall",
+        [226.0, -128.0, -256.0],
+        [234.0, 128.0, 100.0],
+    );
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let mut journey = Journey::new(moves.into());
+    let far = Vec3::new(400.0, 0.0, -95.0);
+    let back = Vec3::new(60.0, 60.0, -95.0);
+    let mut to = far;
+    let mut frame = 0_u16;
+    // It is off again as soon as the gate has stopped it, well before the 6 seconds are over.
+    while frame < 360 {
+        match journey.step(&areas, &world, &progs, ClientId::FIRST, to) {
+            Step::Go(command) => world.set_command(ClientId::FIRST, command),
+            Step::NoWay if to == far => to = back,
+            end => {
+                assert_eq!((end, to), (Step::Arrived, back));
+                return;
+            }
+        }
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(ClientId::FIRST));
+        frame = frame.saturating_add(1);
+    }
+    panic!("still on its way to {to:?}");
+}
+
+// spec NAV-4.11: a player that a wind holds up in the air steers out of it to the floor beside it
+#[test]
+fn a_player_steers_out_of_a_wind_that_holds_it_up() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[], None);
+    map.entities[1].set(b"origin", b"-250 0 60").unwrap();
+    put(
+        &mut map,
+        b"trigger_wind",
+        [-290.0, -40.0, 40.0],
+        [-210.0, 40.0, 100.0],
+    );
+    let to = Vec3::new(-450.0, 60.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
 // spec NAV-4.7: a player goes into a pool of water or of slime, and into lava only when it is in it already

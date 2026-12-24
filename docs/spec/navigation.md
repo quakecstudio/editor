@@ -199,10 +199,15 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   `e1m6` have hundreds over one pit.
 - **NAV-4.10** A move may fail because a thing that does not move stands across it, as a shut gate. Then every
   other move that walks or swims straight through that thing has failed with it, and is kept out of routes or
-  given up as in NAV-4.3. These do not add to the cost of NAV-4.9. So a player tries a gate under water once,
+  given up as in NAV-4.3. A move goes through a thing when the player's middle does. One from a place beside the
+  thing, where only the player's box touches it, may still lead away from it. These do not add to the cost of NAV-4.9. So a player tries a gate under water once,
   and not from each of the hundreds of places before it. Quake III's bots do the same: they take the areas
   that a shut door stands in out of their routes until they have opened it (`BotEnableActivateGoalAreas`,
   `code/game/ai_dmq3.c`).
+- **NAV-4.11** A player may be in the air with no move under way, as after a blow. It holds on until it lands.
+  When it has not landed for 3 seconds, something holds it up, as the winds of id's `e3m5` do. Then it steers
+  one way for 5 seconds, and then the next, 135 degrees round, until it lands. It tries none of these in a copy
+  of the game first, as it has nothing to lose.
 
 ## NAV-5 Things that move
 
@@ -489,6 +494,9 @@ of these:
 | `journey::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
 | `journey::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `journey::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
+| `journey::LONGEST_FALL` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
+| `journey::STEERS` | `5.0` | chosen | as the one above |
+| `journey::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
 | `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
 | `explore::CASTS` | `256` | chosen | The most places a look is cast at |
 | `explore::SIGHT` | `2048.0` | chosen | How far a player sees a place, in units |
