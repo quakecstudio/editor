@@ -103,64 +103,6 @@ fn collision(bsp: &[u8]) -> Collision {
 static NO_SHAPES: LazyLock<Collision> =
     LazyLock::new(|| collision(&compiled(&sealed(Vec::new(), Vec::new()))));
 
-/// A sealed room from x -512 to 512: the start at its west end, a wall at x 0 to 16 with a door
-/// in it that opens upward when touched, then a lift (`func_plat`) from x 192 to 320 that
-/// rises 128 to a floor at that height across the east end.
-fn lift_and_door() -> Vec<u8> {
-    let (long, wide, high, wall) = (512.0, 128.0, 384.0, 16.0);
-    let brushes = vec![
-        cuboid(
-            [-long - wall, -wide - wall, -64.0],
-            [long + wall, wide + wall, -48.0],
-        ),
-        cuboid(
-            [-long - wall, -wide - wall, high],
-            [long + wall, wide + wall, high + wall],
-        ),
-        cuboid(
-            [-long - wall, -wide - wall, -48.0],
-            [-long, wide + wall, high],
-        ),
-        cuboid(
-            [long, -wide - wall, -48.0],
-            [long + wall, wide + wall, high],
-        ),
-        cuboid([-long, -wide - wall, -48.0], [long, -wide, high]),
-        cuboid([-long, wide, -48.0], [long, wide + wall, high]),
-        // The floor west of the lift, the lift's shaft and the high floor east of it.
-        cuboid([-long, -wide, -48.0], [192.0, wide, 0.0]),
-        cuboid([192.0, -wide, -48.0], [320.0, wide, -16.0]),
-        cuboid([320.0, -wide, -48.0], [long, wide, 128.0]),
-        // The wall with the doorway.
-        cuboid([0.0, -wide, 0.0], [16.0, -32.0, high]),
-        cuboid([0.0, 32.0, 0.0], [16.0, wide, high]),
-        cuboid([0.0, -32.0, 128.0], [16.0, 32.0, high]),
-    ];
-    let mut file = MapFile::new();
-    file.push_entity(entity("worldspawn", &[], brushes));
-    file.push_entity(entity(
-        "info_player_start",
-        &[("origin", "-400 0 24")],
-        Vec::new(),
-    ));
-    file.push_entity(entity(
-        "info_player_deathmatch",
-        &[("origin", "448 0 152")],
-        Vec::new(),
-    ));
-    file.push_entity(entity(
-        "func_door",
-        &[("angle", "-1")],
-        vec![cuboid([0.0, -32.0, 0.0], [16.0, 32.0, 128.0])],
-    ));
-    file.push_entity(entity(
-        "func_plat",
-        &[("height", "128")],
-        vec![cuboid([192.0, -wide, 120.0], [320.0, wide, 128.0])],
-    ));
-    file.to_bytes()
-}
-
 fn compiled(map: &[u8]) -> Vec<u8> {
     qs_map_bsp::Compiler::default()
         .compile(map, None)

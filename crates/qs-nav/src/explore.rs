@@ -587,12 +587,14 @@ impl Navigator {
             });
             return Step::Go(UserCmd::default());
         }
+        // It may itself hold up the lift that it is to go by.
+        if let Some(command) = self.stands_clear(&level, &me) {
+            return Step::Go(command);
+        }
         match goal {
             Goal::Exit => {}
             // It has seen what there is, and may only have to wait for a door or a lift.
-            Goal::Place(_) if self.waits(now) => {
-                return Step::Go(self.stands_clear(&level, &me));
-            }
+            Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(level.areas)),
             Goal::Place(_) | Goal::Anywhere => return Step::NoWay,
         }
         if let Some(command) = self.journey.breaks_out(&level, &me) {
@@ -604,9 +606,10 @@ impl Navigator {
         Step::NoWay
     }
 
-    /// The command of a player that waits for a way to open: it goes where nothing that moves comes to, as
-    /// from under a lift that would not come down on it (NAV-6.18).
-    fn stands_clear(&mut self, level: &Level<'_>, me: &Mover) -> UserCmd {
+    /// The command of a player with no way on that is where a thing that moves comes to: it goes where none
+    /// does, as from under a lift that would not come down on it (NAV-6.18). `None` when it is there, or
+    /// has no way there.
+    fn stands_clear(&mut self, level: &Level<'_>, me: &Mover) -> Option<UserCmd> {
         let choose = |journey: &Journey, scene: &crate::Scene<'_>, here: Stand| {
             if !scene.is_in_the_way_of_a_thing(here.at) {
                 return Choice::Here;
@@ -618,8 +621,7 @@ impl Navigator {
             };
             Choice::of(journey.route(scene, here, Dares::Return, is_clear, |_| true))
         };
-        let command = self.journey.advance(level, me, &choose);
-        command.unwrap_or_else(|| me.stops(level.areas))
+        self.journey.advance(level, me, &choose)
     }
 
     /// Whether a way may open by itself soon: a move is kept out for a time only, or something that moves
