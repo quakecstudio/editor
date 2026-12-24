@@ -31,7 +31,7 @@ use qs_mdl::mdl::{IdLimits, MdlRules};
 use qs_mdl::{Mdl, Sprite};
 
 use crate::collision::{
-    Body, Collision, CollisionError, Host, MoveKind, Solid, Trace, link_edict, sv_move,
+    Body, Collision, CollisionError, Host, MoveKind, Outline, Solid, Trace, link_edict, sv_move,
 };
 use crate::debug::{Debugger, Watch};
 use crate::host_commands::atoi;
@@ -1555,6 +1555,15 @@ impl Host for SimCall<'_, '_, '_> {
             angles: self.angles(n, "angles"),
             hull: self.float(n, "hull"),
             spawnflags: self.float(n, "spawnflags"),
+        })
+    }
+
+    fn outline(&self, n: usize) -> Option<Outline> {
+        let edicts = self.context.machine_view().edicts();
+        edicts.is_free(EdictNumber::new(n))?;
+        Some(Outline {
+            solid: Solid::from_float(self.float(n, "solid")),
+            abs: Bounds::new(self.vector(n, "absmin"), self.vector(n, "absmax")),
         })
     }
 

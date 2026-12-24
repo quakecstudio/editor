@@ -603,7 +603,7 @@ impl Journey {
             self.trying = way
                 .and_then(|way| ways.get(way).copied())
                 .and_then(|made| {
-                    Trying::new(Making::new(made), &scene, game.world.clone(), game.id)
+                    Trying::new(Making::new(made), &scene, game.world.copy_to_try(), game.id)
                 })
                 .map(|trying| (None, Box::new(trying)));
         }
@@ -700,7 +700,9 @@ impl Journey {
                     }
                 };
                 self.trying = making
-                    .and_then(|making| Trying::new(making, &scene, game.world.clone(), game.id))
+                    .and_then(|making| {
+                        Trying::new(making, &scene, game.world.copy_to_try(), game.id)
+                    })
                     .map(|trying| (way, Box::new(trying)));
             }
             if self.trying.is_none() {
@@ -759,7 +761,7 @@ impl Journey {
         self.learn(vec![made]);
         let making = Making::from_floor(made);
         let scene = game.scene(&self.rests);
-        self.trying = Trying::new(making, &scene, game.world.clone(), game.id)
+        self.trying = Trying::new(making, &scene, game.world.copy_to_try(), game.id)
             .map(|trying| (Some(way), Box::new(trying)));
     }
 
@@ -777,7 +779,7 @@ impl Journey {
             Trying::new(
                 Making::from_floor(made),
                 &scene,
-                game.world.clone(),
+                game.world.copy_to_try(),
                 game.id,
             )
             .map(|trying| (Some(way), Box::new(trying)))

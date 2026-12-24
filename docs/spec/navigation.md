@@ -108,7 +108,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
   or where it ended. It ends when the player was sent more than 60 units in a frame and has landed, when
   the level ended, when the player stood still for more than 40 frames, or after 160 frames and as many as a
-  jump is in the air. The game it was copied from does not change. A player sent in the first frame was
+  jump is in the air. The game it was copied from does not change. No one is sent
+  datagrams from the copy, as no one plays it: that takes a third of a frame. A player sent in the first frame was
   put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was
   not tried.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however

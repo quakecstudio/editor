@@ -48,7 +48,9 @@ use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-use crate::messages::{ClientMessages, GameKind, ProgsCrc, ServerCounts, ServerMessages};
+use crate::messages::{
+    ClientMessages, GameKind, Listeners, ProgsCrc, ServerCounts, ServerMessages,
+};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
@@ -1209,6 +1211,15 @@ impl World {
     /// the weapon is sent (NET-4.4); standard by default.
     pub fn set_game(&mut self, game: GameKind) {
         self.builtins.messages.game = game;
+    }
+
+    /// A copy of the game to try moves in, whose Quake and Hexen II clients are sent no datagrams
+    /// (NAV-3.6).
+    #[must_use]
+    pub fn copy_to_try(&self) -> Self {
+        let mut copy = self.clone();
+        copy.builtins.messages.listeners = Listeners::Gone;
+        copy
     }
 
     /// The messages sent to client `id` since the last call (NET-1.6): each packet a

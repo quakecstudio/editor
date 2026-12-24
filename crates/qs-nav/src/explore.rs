@@ -878,7 +878,7 @@ impl Known {
         };
         let mut looking = Looking {
             // A line is cast through a game that may change, though this does not.
-            world: game.world.clone(),
+            world: game.world.copy_to_try(),
             progs: game.progs,
             eye,
         };

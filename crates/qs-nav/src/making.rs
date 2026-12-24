@@ -388,7 +388,7 @@ impl Making {
     /// player is and as it moves now, and leaves that game as it was (NAV-3.7).
     #[must_use]
     pub fn tried(self, scene: &Scene<'_>, id: ClientId) -> Trial {
-        Trying::new(self, scene, scene.world.clone(), id)
+        Trying::new(self, scene, scene.world.copy_to_try(), id)
             .map_or(Trial::Untried, |trying| trying.whole(scene))
     }
 }
@@ -573,7 +573,7 @@ impl Move {
     #[must_use]
     pub fn tried(&self, scene: &Scene<'_>, id: ClientId) -> Trial {
         let progs = scene.progs;
-        let mut copy = scene.world.clone();
+        let mut copy = scene.world.copy_to_try();
         let Some(before) = Mover::of(&copy, progs, id) else {
             return Trial::Untried;
         };

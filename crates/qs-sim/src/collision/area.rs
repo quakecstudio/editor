@@ -21,7 +21,7 @@ use qs_units::{Bounds, Vec3};
 
 use super::hull::{CONTENTS_SOLID, Mover, Plane};
 use super::trace::Trace;
-use super::{CollisionError, Host, Solid};
+use super::{Body, CollisionError, Host, Solid};
 
 /// `AREA_DEPTH`: the depth of the leaf area nodes (WORLD-5.1).
 pub const AREA_DEPTH: usize = 4;
@@ -458,10 +458,10 @@ fn touch_links<H: Host + ?Sized>(
             area.link_next = Some(next);
         }
         if touch != ent
-            && let (Some(trigger), Some(body)) = (host.body(touch), host.body(ent))
-            && trigger.touch != 0
+            && let (Some(trigger), Some(outline)) = (host.outline(touch), host.outline(ent))
             && trigger.solid == Solid::Trigger
-            && overlaps(body.abs, trigger.abs)
+            && overlaps(outline.abs, trigger.abs)
+            && host.body(touch).is_some_and(|trigger| trigger.touch != 0)
         {
             host.touch(touch, ent)?;
         }
@@ -480,12 +480,12 @@ fn touch_links<H: Host + ?Sized>(
     else {
         return Ok(());
     };
-    let Some(body) = host.body(ent) else {
+    let Some(outline) = host.outline(ent) else {
         return Ok(());
     };
     let (to_front, to_back) = (
-        axis.of(body.abs.maxs()) > dist,
-        axis.of(body.abs.mins()) < dist,
+        axis.of(outline.abs.maxs()) > dist,
+        axis.of(outline.abs.mins()) < dist,
     );
     if hexen2 {
         if to_back {
@@ -578,6 +578,8 @@ struct MoveClip {
     trace: Trace,
     mover: Mover,
     pass: Option<usize>,
+    /// The entity `pass`.
+    passed: Option<Body>,
 }
 
 /// `SV_Move`: the trace of a box of `mins` to `maxs` from `start` to `end`, ignoring `pass`
@@ -628,6 +630,7 @@ pub fn sv_move<H: Host + ?Sized>(
         trace,
         mover,
         pass,
+        passed,
     };
     clip.clip_to_links(host, 0)?;
     Ok(clip.trace)
@@ -642,28 +645,30 @@ impl MoveClip {
         node: usize,
     ) -> Result<(), CollisionError> {
         let collision = host.collision();
-        let pass = self.pass.and_then(|p| host.body(p).map(|b| (p, b)));
         for &number in collision.area.listed(node, false) {
-            let Some(touch) = host.body(number) else {
+            let Some(outline) = host.outline(number) else {
                 continue;
             };
-            if touch.solid == Solid::Not || Some(number) == self.pass {
+            if outline.solid == Solid::Not || Some(number) == self.pass {
                 continue;
             }
-            if touch.solid == Solid::Trigger {
+            if outline.solid == Solid::Trigger {
                 let classname = match collision.format() {
                     BspFormat::Hexen2 => Some(host.classname(number)),
                     BspFormat::Quake => None,
                 };
                 return Err(CollisionError::TriggerInClipList(classname));
             }
-            if self.mover.kind.brushes_only() && touch.solid != Solid::Bsp {
+            if self.mover.kind.brushes_only() && outline.solid != Solid::Bsp {
                 continue;
             }
-            if !overlaps(self.swept, touch.abs) {
+            if !overlaps(self.swept, outline.abs) {
                 continue;
             }
-            if let Some((_, p)) = &pass
+            let Some(touch) = host.body(number) else {
+                continue;
+            };
+            if let Some(p) = &self.passed
                 && p.size.x() != 0.0
                 && touch.size.x() == 0.0
             {
@@ -673,8 +678,8 @@ impl MoveClip {
             if self.trace.allsolid {
                 return Ok(());
             }
-            if let Some((p, body)) = &pass
-                && (touch.owner == Some(*p) || body.owner == Some(number))
+            if let Some(p) = &self.passed
+                && (touch.owner == self.pass || p.owner == Some(number))
             {
                 continue;
             }
