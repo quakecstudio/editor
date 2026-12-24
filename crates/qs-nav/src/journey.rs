@@ -638,10 +638,12 @@ impl Journey {
                 );
                 found.map(|first| Route { first })
             };
+            // It has tried the ways back to a place already.
             if route(Lava::KeptOutOf, &to_any).is_some() {
-                return Choice::Nowhere;
+                return Choice::Here;
             }
-            Choice::of(route(Lava::Crossed, &to_dry).or_else(|| route(Lava::Crossed, &to_any)))
+            let route = route(Lava::Crossed, &to_dry).or_else(|| route(Lava::Crossed, &to_any));
+            route.map_or(Choice::Here, Choice::Go)
         };
         self.advance(game, me, &choose)
     }
@@ -708,6 +710,7 @@ impl Journey {
                     .map(|trying| (way, Box::new(trying)));
             }
             if self.trying.is_none() {
+                self.lost = 0;
                 return false;
             }
             self.goes_on_trying(game);
@@ -987,7 +990,7 @@ impl Scene<'_> {
             .collect();
         points.sort_by(|a, b| (a.1 - at).length().total_cmp(&(b.1 - at).length()));
         points.truncate(WAYS_BACK);
-        let (to, end) = *points.get(failed.checked_rem(points.len())?)?;
+        let (to, end) = *points.get(failed)?;
         Some(Move {
             from: to,
             to,

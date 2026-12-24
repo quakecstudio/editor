@@ -37,7 +37,8 @@ string(string s) precache_model = #20;
 void() main = {};
 void() StartFrame = {};
 void() PlayerPostThink = {};
-void() ClientKill = {};
+void() PutClientInServer;
+void() ClientKill = { PutClientInServer(); };
 void() ClientConnect = {};
 void() ClientDisconnect = {};
 void() SetNewParms = {};
@@ -1429,7 +1430,7 @@ fn a_player_gets_off_a_lift_that_is_stuck() {
 }
 
 /// How long bot `mind` with `health` left plays until it is trapped, or for a frame when it is dead; `None`
-/// when it is not within five minutes.
+/// when it has left, or is not within five minutes.
 fn trapped_at(
     world: &mut World,
     areas: &Areas,
@@ -1445,6 +1446,9 @@ fn trapped_at(
             me.deadflag = if health > 0.0 { 0.0 } else { 2.0 };
         }
         let me = bodies.iter().find(|b| b.number == id.edict())?;
+        if me.solid < 1.0 {
+            return None;
+        }
         let view = View {
             me,
             bodies: &bodies,
@@ -1479,7 +1483,7 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
     let (mut world, areas, _) = played(&progs, &compiled(&jammed_lift(&walls)));
     let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
     let at = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
-    assert!((20.0..30.0).contains(&at), "{at}");
+    assert!((120.0..200.0).contains(&at), "{at}");
 }
 
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes and is
@@ -1504,6 +1508,81 @@ fn a_bot_with_no_way_out_is_trapped() {
     assert!(!mind.is_trapped());
     let again = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&again), "{again}");
+}
+
+// spec NAV-6.12, BOT-4.28: a bot goes down a pit to a wall that does nothing, and is trapped there; it begins
+// again and does not go back to it, but walks all over the floor and so crosses what opens the door
+#[test]
+fn a_bot_that_was_trapped_does_not_go_back() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -200.0)], None);
+    for (class, min, max) in [
+        (
+            b"func_dull".as_slice(),
+            [500.0, -20.0, -200.0],
+            [512.0, 20.0, -100.0],
+        ),
+        (b"func_dull", [-60.0, -127.0, 0.0], [-40.0, -110.0, 60.0]),
+        (b"func_dull", [-200.0, -127.0, 0.0], [-180.0, -110.0, 60.0]),
+        (b"func_door", [-470.0, -127.0, 0.0], [-460.0, 127.0, 200.0]),
+        (
+            b"trigger_changelevel",
+            [-511.0, -120.0, 0.0],
+            [-490.0, 120.0, 100.0],
+        ),
+        (b"trigger_once", [-440.0, 80.0, 0.0], [-390.0, 124.0, 60.0]),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
+    assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
+    trapped_at(&mut world, &areas, &progs, &mut mind, 0.0).unwrap();
+    world.client_command(ClientId::FIRST, "kill");
+    world.frame(&progs, FRAME).unwrap();
+    let began = world.time();
+    assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_none());
+    let bodies = world.bodies(&progs);
+    let me = bodies.iter().find(|body| body.number == 1).unwrap();
+    assert!(me.solid < 1.0, "{:?}", me.origin);
+    let took = world.time() - began;
+    assert!(took < 6.5, "{took}");
+}
+
+// spec NAV-6.3: a player finds where to touch a thing under a low ceiling, which only one of the heights
+// between the floor and the ceiling is free at
+#[test]
+fn an_explorer_goes_through_a_teleporter_in_a_low_passage() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let ceiling = cuboid([0.0, -128.0, 74.0], [512.0, 128.0, 256.0], "rock");
+    map.entities[0].items.push(Item::Brush(ceiling));
+    put(
+        &mut map,
+        b"func_door",
+        [-470.0, -127.0, 0.0],
+        [-460.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-511.0, -120.0, 0.0],
+        [-490.0, 120.0, 100.0],
+    );
+    put(
+        &mut map,
+        b"trigger_teleport",
+        [490.0, -15.0, 33.0],
+        [505.0, 15.0, 47.0],
+    );
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"-482 0 32").unwrap();
+    map.push_entity(to);
+    let explored = explored(&progs, &map, 1440, Goal::Exit);
+    assert!(explored.left && explored.frame < 432, "{}", explored.frame);
 }
 
 // spec NAV-4.4: a player stands while its first move is tried, 24 frames of it in each of its own, and
@@ -1617,6 +1696,43 @@ fn a_player_at_a_place_with_no_moves_goes_to_another() {
         drop(world.take_messages(id));
     }
     assert_eq!(end, Some(Step::Arrived));
+}
+
+// spec NAV-4.6: a player at a place that no move leads from, between walls that go down after a minute, tries
+// the ways to the other places again until then
+#[test]
+fn a_player_at_a_place_with_no_moves_tries_again() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    for (from, to) in [(-150.0, -140.0), (-60.0, -50.0)] {
+        put(
+            &mut map,
+            b"func_late",
+            [from, -127.0, 0.0],
+            [to, 127.0, 200.0],
+        );
+    }
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let start = QcValue::Vector([-100.0, 0.0, 24.0]);
+    world
+        .set_field_value(&progs, id.edict(), "origin", &start)
+        .unwrap();
+    let here = areas.place_at(Vec3::new(-100.0, 0.0, 24.0));
+    let others = moves.iter().filter(|m| Some(m.from) != here).copied();
+    let mut journey = Journey::new(others.collect());
+    let to = Vec3::new(400.0, 0.0, 40.0);
+    let mut end = Step::NoWay;
+    while end != Step::Arrived && world.time() < 90.0 {
+        end = journey.step(&areas, &world, &progs, id, to);
+        if let Step::Go(command) = end {
+            world.set_command(id, command);
+        }
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    assert_eq!(end, Step::Arrived);
 }
 
 // spec NAV-6.2, NAV-6.8, NAV-6.9: a player that is to go to a point behind a shut door knows no way there

@@ -286,6 +286,8 @@ struct Known {
     has_changed: bool,
     /// Since when the player tries again what it has tried, having learnt nothing since (NAV-6.7).
     at_a_loss_since: Option<f64>,
+    /// The things that it tries again so, by their edicts.
+    again: BTreeSet<usize>,
     /// Where among the level's places the next look begins, and when that is.
     next: usize,
     looks: f64,
@@ -346,6 +348,12 @@ impl Navigator {
         let things = self.known.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
             item.is_tried = false;
+        }
+        // It would go back to what it tried again where it was trapped, and be trapped once more.
+        for edict in std::mem::take(&mut self.known.again) {
+            if let Some(thing) = self.known.things.get_mut(&edict) {
+                thing.is_tried = true;
+            }
         }
     }
 
@@ -448,7 +456,11 @@ impl Navigator {
         // Where it is may be where it wants to be.
         let scene = game.scene(self.journey.rests());
         let Some(here) = scene.place_at(me.at) else {
-            return Step::NoWay;
+            return if self.known.gives_up(world.time()) {
+                Step::NoWay
+            } else {
+                Step::Go(UserCmd::default())
+            };
         };
         if let Goal::Place(to) = goal
             && scene.place_at(to) == Some(here)
@@ -747,6 +759,7 @@ impl Known {
         if !std::mem::take(&mut self.has_changed) {
             return false;
         }
+        self.again.clear();
         let mut any = journey.takes_up();
         for thing in self.things.values_mut() {
             if thing.is_tried && !thing.has_worked && !thing.has_moved && thing.what != Use::Take {
@@ -806,19 +819,25 @@ impl Known {
         self.at_a_loss_since = None;
     }
 
+    /// Whether the player has gone on for long with nothing left to do, and learnt nothing.
+    fn gives_up(&mut self, now: f64) -> bool {
+        now - *self.at_a_loss_since.get_or_insert(now) > AT_A_LOSS
+    }
+
     /// Has the player try once more what it has tried; false when there is nothing, or when it has done so
     /// for long and learnt nothing.
     fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
-        if now - *self.at_a_loss_since.get_or_insert(now) > AT_A_LOSS {
+        if self.gives_up(now) {
             return false;
         }
         let mut any = journey.takes_up();
-        for thing in self.things.values_mut() {
+        for (&edict, thing) in &mut self.things {
             // Where one that sends it leads it knows.
             let is_known = thing.what == Use::Enter && thing.has_worked;
-            if thing.what != Use::Take && !is_known {
-                any |= thing.is_tried;
+            if thing.is_tried && thing.what != Use::Take && !is_known {
+                any = true;
                 thing.is_tried = thing.from.is_empty();
+                self.again.insert(edict);
             }
         }
         any
@@ -1130,8 +1149,9 @@ impl Ground<'_> {
         let mut found = BTreeMap::new();
         for x in along(low.x(), high.x()) {
             for y in along(low.y(), high.y()) {
-                // The highest first, as a thing may have more than one floor beside it.
-                for z in [high.z(), low.z().midpoint(high.z())] {
+                // From each height, as a thing may have more than one floor beside it, and a passage may
+                // be low.
+                for z in along(low.z(), high.z()) {
                     let over = Vec3::new(x, y, z);
                     let Some(height) = self.floor_under(over, z - low.z()) else {
                         continue;

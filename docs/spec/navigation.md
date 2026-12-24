@@ -168,8 +168,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.6** A player on the ground or swimming may be at no place, as on top of a crate or of a door that
   has no floor of its own. It may be at one that no move leads from, as a strip of floor along a wall.
   It then goes straight to the nearest point of a place, by a move that it
-  tries first. When that fails it tries the next nearest, up to 64 of them within 256 units, and then
-  begins again. The game does not count a player on top of a crate or a monster as on the ground, so
+  tries first. When that fails it tries the next nearest, up to 64 of them within 256 units. With none
+  left it goes on to what it does with nothing else to do (NAV-6.7), and later begins again. The game does not count a player on top of a crate or a monster as on the ground, so
   one that does not move counts as standing here.
 - **NAV-4.7** No route goes into lava. Going into slime costs 60 seconds more, so a player does that when
   it has nowhere else to go. One that is in slime or lava already goes on through it to get out. So
@@ -274,8 +274,9 @@ can find one.
   into one.
 - **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
   time. It does not do so with an item, or with what it knows to send it to a place. It has no way out
-  in either of these cases:
+  in any of these cases:
   - it knows no such thing;
+  - it is at no place, and has come to none for two minutes (NAV-4.6);
   - it has used them again for two minutes, and since then has seen no new place and had nothing work that
     had not worked before.
 
@@ -301,7 +302,8 @@ can find one.
 - **NAV-6.11** A player with nothing else to do asks for one of the places that it has seen, by its
   number among them, to go there.
 - **NAV-6.12** A player that dies leaves off what it was doing. It knows the level as before. It goes for
-  the items again that are still there, as it has lost what it had.
+  the items again that are still there, as it has lost what it had. It does not go on using again what it
+  had used before (NAV-6.7), as that may be where it was trapped.
 - **NAV-6.13** What sets off while a player uses a thing, or within 1.5 seconds after, was moved by that
   thing. A move may fail with the player against something that a thing has moved before, as a door that
   has shut again. The player then uses that thing once more, and at once has the move in its routes again
