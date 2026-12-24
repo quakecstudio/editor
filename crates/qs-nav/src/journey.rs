@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::time::Duration;
 
 use qc_progs::Progs;
-use qs_sim::{ClientId, STEP_HEIGHT, UserCmd, World};
+use qs_sim::{ClientId, EdictNumber, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
@@ -120,9 +120,27 @@ impl<'a> Game<'a> {
 }
 
 /// The start of a route: the first of its moves, by its place among those the player goes by.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     first: usize,
+}
+
+/// Where a player goes on to from a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    /// Along a route.
+    Go(Route),
+    /// It is where it wants to be.
+    Here,
+    /// It has no way on.
+    Nowhere,
+}
+
+impl Choice {
+    /// Along `route`, when there is one.
+    pub(crate) fn of(route: Option<Route>) -> Self {
+        route.map_or(Self::Nowhere, Self::Go)
+    }
 }
 
 /// Where a player is that a route is planned for.
@@ -161,6 +179,10 @@ pub struct Journey {
     trying: Option<(Option<usize>, Box<Trying>)>,
     /// How many ways back to a place have failed since the player was last at one.
     lost: usize,
+    /// Whether a thing carries the player, and how many times one has set off with it since the player last
+    /// made a move.
+    is_carried: bool,
+    carried: u8,
     level_end: LevelEnd,
     /// How it runs over the floor that it is on.
     round: Round,
@@ -183,6 +205,8 @@ impl Journey {
             ahead: None,
             trying: None,
             lost: 0,
+            is_carried: false,
+            carried: 0,
             level_end: LevelEnd::KeptOut,
             round: Round::NEW,
             left: 0,
@@ -228,8 +252,11 @@ impl Journey {
         if self.under.is_none() && is_there {
             return self.over_floor(&game, &me, to);
         }
-        let choose = |journey: &Self, scene: &Scene<'_>, here| {
-            journey.route(scene, here, |place| Some(place) == goal, |_| true)
+        let choose = |journey: &Self, scene: &Scene<'_>, here: Stand| {
+            if Some(here.place) == goal {
+                return Choice::Here;
+            }
+            Choice::of(journey.route(scene, here, |place| Some(place) == goal, |_| true))
         };
         match self.advance(&game, &me, &choose) {
             Some(command) => Step::Go(command),
@@ -272,9 +299,10 @@ impl Journey {
         &mut self,
         game: &Game<'_>,
         me: &Mover,
-        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Option<Route>,
+        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Choice,
     ) -> Option<UserCmd> {
         if let Some(command) = self.makes_on(game, me) {
+            self.carried = 0;
             if let Some(ahead) = self.ahead.take() {
                 let from = Game {
                     world: &ahead,
@@ -284,6 +312,13 @@ impl Journey {
                 self.ahead = Some(ahead);
             }
             return Some(command);
+        }
+        if me.carried_by.is_some() && !self.is_carried {
+            self.carried = self.carried.saturating_add(1);
+        }
+        self.is_carried = me.carried_by.is_some();
+        if let Some(edict) = me.carried_by.filter(|_| self.carried > 1) {
+            return Some(self.gets_off(game, me, EdictNumber::new(edict), choose));
         }
         // It plans from where it lands, or where it is taken. What it was trying in water goes on: by a wall
         // the game throws it up there and it falls back, again and again.
@@ -304,6 +339,41 @@ impl Journey {
             return None;
         }
         Some(self.sets_out(game, me).unwrap_or_default())
+    }
+
+    /// The command of a player that the thing `edict` carries, and has set off with again before the player
+    /// could leave it: it tries the moves off the thing from where that is now, and makes the first that
+    /// can be made and has a way on (NAV-5.8).
+    fn gets_off(
+        &mut self,
+        game: &Game<'_>,
+        me: &Mover,
+        edict: EdictNumber,
+        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Choice,
+    ) -> UserCmd {
+        self.trying
+            .take_if(|(way, trying)| way.is_some() || !trying.holds_for(me));
+        if self.trying.is_none() {
+            let scene = game.scene(&self.rests);
+            let mut ways = scene.ways_off(edict, &me.motion);
+            ways.retain(|made| {
+                let there = Stand {
+                    place: made.to,
+                    at: made.end,
+                };
+                choose(self, &scene, there) != Choice::Nowhere
+            });
+            let way = self.lost.checked_rem(ways.len());
+            self.trying = way
+                .and_then(|way| ways.get(way).copied())
+                .and_then(|made| {
+                    Trying::new(Making::new(made), &scene, game.world.clone(), game.id)
+                })
+                .map(|trying| (None, Box::new(trying)));
+        }
+        self.goes_on_trying(game);
+        self.notes_failure(game);
+        self.sets_out(game, me).unwrap_or_else(|| me.holds_on())
     }
 
     /// The command that goes on with the move being made, `None` when there is none, or it is made or has
@@ -334,7 +404,7 @@ impl Journey {
     fn tries(
         &mut self,
         game: &Game<'_>,
-        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Option<Route>,
+        choose: &dyn Fn(&Self, &Scene<'_>, Stand) -> Choice,
     ) -> bool {
         loop {
             if self.trying.is_none() {
@@ -345,7 +415,7 @@ impl Journey {
                 let (way, making) = if let Some(place) = scene.place_at(me.at) {
                     self.lost = 0;
                     let here = Stand { place, at: me.at };
-                    let Some(way) = choose(self, &scene, here).map(|route| route.first) else {
+                    let Choice::Go(Route { first: way }) = choose(self, &scene, here) else {
                         return false;
                     };
                     let made = self.moves.get(way).copied();
@@ -468,7 +538,13 @@ impl Journey {
     fn sets_out(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
         self.trying.as_ref()?.1.came_to?;
         let (way, trying) = self.trying.take()?;
-        let mut making = Making::from_floor(*trying.making.made());
+        // One that is no move of the level's was tried from where the player was.
+        let made = *trying.making.made();
+        let mut making = if way.is_some() {
+            Making::from_floor(made)
+        } else {
+            Making::new(made)
+        };
         let command = making.command(&game.scene(&self.rests), me);
         self.under = Some(Under {
             way,

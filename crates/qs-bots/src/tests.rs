@@ -3042,28 +3042,57 @@ fn a_bot_with_no_level_stands_and_fights() {
     assert!(fires);
 }
 
-// spec BOT-4.26: an item that a bot has gone for longer than its way takes is passed over for ten
-// seconds, and the next time for twice as long
-#[test]
-fn an_item_not_got_in_time_is_passed_over() {
-    let bodies = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
+/// When a bot that chooses ten times a second goes for `goal`, in seconds: whether it does in each of
+/// `spans`, all along.
+fn goes_for_all_along(
+    bodies: &[Body],
+    seen: &[usize],
+    spans: &[(std::ops::Range<u16>, bool)],
+    goal: impl Fn(&Mind) -> Option<usize>,
+) {
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let mut goal = |time: f64| {
-        let seen = view(&bodies[0], &bodies, &[], time);
+    let mut was = Vec::new();
+    for tenth in 0..spans
+        .last()
+        .map_or(0, |(span, _)| span.end.saturating_mul(10))
+    {
+        let view = View {
+            frametime: 0.1,
+            ..view(&bodies[0], bodies, seen, f64::from(tenth) / 10.0)
+        };
         // At 160 units to a second the way takes one, besides the ten.
-        mind.picks(&seen, &Weapons::id(), &|_| Some(160.0));
-        mind.item_goal()
+        mind.picks(&view, &Weapons::id(), &|_| Some(160.0));
+        was.push(goal(&mind).is_some());
+    }
+    for (span, does) in spans {
+        let span = usize::from(span.start) * 10..usize::from(span.end) * 10;
+        assert!(
+            was[span.clone()].iter().all(|is| is == does),
+            "{span:?}: {was:?}"
+        );
+    }
+}
+
+// spec BOT-4.26: an item that a bot has gone for longer than its way takes is passed over for ten
+// seconds, and the next time for twice as long, and so is a foe that a bot with a blade does not get the
+// better of
+#[test]
+fn what_is_not_got_in_time_is_passed_over() {
+    let spans = [
+        (0..10, true),
+        (12..21, false),
+        (22..32, true),
+        (34..52, false),
+        (55..63, true),
+    ];
+    let rocket = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
+    goes_for_all_along(&rocket, &[], &spans, Mind::item_goal);
+    let me = Body {
+        weapon: AXE,
+        ..body(2, Vec3::ZERO)
     };
-    assert_eq!(goal(0.0), Some(9));
-    assert_eq!(goal(10.9), Some(9), "eleven seconds");
-    assert_eq!(goal(11.1), None);
-    assert_eq!(goal(21.0), None);
-    assert_eq!(goal(21.2), None, "it chose less than half a second ago");
-    assert_eq!(goal(21.6), Some(9));
-    assert_eq!(goal(32.5), Some(9));
-    assert_eq!(goal(32.7), None);
-    assert_eq!(goal(52.6), None, "twice as long");
-    assert_eq!(goal(53.2), Some(9));
+    let foe = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
+    goes_for_all_along(&foe, &[3], &spans, Mind::foe_goal);
 }
 
 // spec BOT-4.25: a bot that is there to leave takes only what it is short of, and heads for the exit

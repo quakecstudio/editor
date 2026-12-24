@@ -13,7 +13,7 @@ use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Finding, Game, Journey, LevelEnd, Route, Stand, Step};
+use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
 use crate::moves::{Lands, Move, Travel};
@@ -95,7 +95,9 @@ impl Use {
             } else if SENDS.contains(&body.classname.as_slice()) {
                 Some(Self::Enter)
             } else {
-                is_model.then_some(Self::Take)
+                // One that flies, as a ball of lava does, is there to be kept out of the way of.
+                let is_still = !is_moving(scene.world, scene.progs, body.number);
+                (is_model && is_still).then_some(Self::Take)
             };
         }
         // A box that bursts is shot by no one who only looks for a way.
@@ -504,7 +506,7 @@ impl Known {
         scene: &crate::Scene<'_>,
         here: Stand,
         goal: Goal,
-    ) -> Option<Route> {
+    ) -> Choice {
         let seen = |place| self.seen.contains(&place);
         let used = |is_wanted: &dyn Fn(&Thing) -> bool| -> BTreeSet<PlaceId> {
             let things = self.things.values().filter(|thing| is_wanted(thing));
@@ -522,32 +524,30 @@ impl Known {
             Goal::Anywhere => BTreeSet::new(),
         };
         if ends.contains(&here.place) {
-            return None;
+            return Choice::Here;
         }
         if !ends.is_empty()
             && let Some(route) = journey.route(scene, here, |place| ends.contains(&place), seen)
         {
-            return Some(route);
+            return Choice::Go(route);
         }
         let wanted = used(&|thing| thing.is_wanted(goal));
         if wanted.contains(&here.place) {
-            return None;
+            return Choice::Here;
         }
-        journey
-            .route(
-                scene,
-                here,
-                |place| !seen(place) || wanted.contains(&place),
-                seen,
-            )
-            .or_else(|| {
-                if self.has_changed || goal == Goal::Anywhere {
-                    return None;
-                }
-                // What is left of the floor it is on comes before another's.
-                let is_left = |place| self.left.contains_key(&place);
-                (!is_left(here.place)).then(|| journey.route(scene, here, is_left, seen))?
-            })
+        let is_new = |place| !seen(place) || wanted.contains(&place);
+        if let Some(route) = journey.route(scene, here, is_new, seen) {
+            return Choice::Go(route);
+        }
+        if self.has_changed || goal == Goal::Anywhere {
+            return Choice::Nowhere;
+        }
+        // What is left of the floor it is on comes before another's.
+        let is_left = |place| self.left.contains_key(&place);
+        if is_left(here.place) {
+            return Choice::Here;
+        }
+        Choice::of(journey.route(scene, here, is_left, seen))
     }
 
     /// What the player wants on its way to `goal` that it can use from `here`, an exit before anything else.

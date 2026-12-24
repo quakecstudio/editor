@@ -30,12 +30,12 @@ const RECHOOSE: f64 = 4.0;
 /// How long a bot that has come to its goal, or found no way there, waits before it chooses again
 /// (BOT-4.25), so that one with nowhere to go asks for ways twice a second, not each frame.
 const RETRY: f64 = 0.5;
-/// How long an item that a bot did not get is passed over the first time (BOT-4.26), in seconds, and the
-/// most times that this doubles.
+/// How long an item or a foe that a bot did not get is passed over the first time (BOT-4.26), in seconds, and
+/// the most times that this doubles.
 const PASSED_OVER: f64 = 10.0;
 const DOUBLES: u8 = 6;
-/// How long a bot goes for an item (BOT-4.26): this many seconds, and one more for each so many units of
-/// its way there, half of what it runs in one.
+/// How long a bot goes for an item or a foe (BOT-4.26): this many seconds, and one more for each so many
+/// units of its way there, half of what it runs in one.
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
@@ -254,6 +254,16 @@ enum Goal {
     Wander(Vec3),
 }
 
+impl Goal {
+    /// The edict of what it goes for to have done with it, an item or a foe.
+    const fn sought(self) -> Option<usize> {
+        match self {
+            Self::Item(n) | Self::Foe(n) => Some(n),
+            Self::Friend(_) | Self::LookAbout | Self::Wander(_) => None,
+        }
+    }
+}
+
 /// What a bot is in a level for (BOT-4.25).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -263,12 +273,16 @@ pub enum Purpose {
     Leave,
 }
 
-/// An item that a bot went for and did not get (BOT-4.26).
+/// An item or a foe that a bot has gone for (BOT-4.26).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PassedOver {
-    item: usize,
+struct Sought {
+    /// Its edict.
+    edict: usize,
+    /// How long the bot has gone for it since it last passed it over, and how long it does at most.
+    spent: f64,
+    most: f64,
+    /// Until when the bot passes it over, and how many times it has.
     until: f64,
-    /// How many times it has been passed over.
     times: u8,
 }
 
@@ -290,10 +304,8 @@ pub struct Mind {
     chosen_at: f64,
     /// Whether it pressed fire last frame while dead (BOT-3.3).
     pressed: bool,
-    /// The items that it passes over (BOT-4.26).
-    passed_over: Vec<PassedOver>,
-    /// The item it goes for, and until when at most.
-    goes_for: Option<(usize, f64)>,
+    /// The items and the foes that it has gone for (BOT-4.26).
+    sought: Vec<Sought>,
     /// Whether it has come to its goal, or found no way there.
     is_done: bool,
     /// The foe it last chose its goal for, with or without a way to it (BOT-6.4).
@@ -345,8 +357,7 @@ impl Mind {
             goal: Goal::LookAbout,
             chosen_at: f64::NEG_INFINITY,
             pressed: false,
-            passed_over: Vec::new(),
-            goes_for: None,
+            sought: Vec::new(),
             is_done: false,
             chased: None,
         }
@@ -386,7 +397,7 @@ impl Mind {
     /// It is in another level, of which it knows nothing.
     pub(crate) fn enters_level(&mut self) {
         self.navigator = None;
-        self.passed_over.clear();
+        self.sought.clear();
         self.begins_anew();
     }
 
@@ -394,7 +405,6 @@ impl Mind {
     fn begins_anew(&mut self) {
         self.goal = Goal::LookAbout;
         self.is_done = false;
-        self.goes_for = None;
         self.chosen_at = f64::NEG_INFINITY;
     }
 
@@ -429,7 +439,8 @@ impl Mind {
         self.fight.pick_foe(view);
         let to = self.heads_for(view, weapons, &mut Ways::Known(level, &mut navigator));
         let foe = self.fight.chased(view, weapons);
-        let cmd = if let Some(foe) = foe.filter(|foe| is_close(me, foe)) {
+        let foe = foe.filter(|foe| self.goal == Goal::Foe(foe.number) && is_close(me, foe));
+        let cmd = if let Some(foe) = foe {
             // Straight at the foe it chases, once that is close and level (BOT-6.4).
             let [_, toward] = angles_to(me.origin, foe.origin);
             let going = UserCmd {
@@ -476,8 +487,8 @@ impl Mind {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {
                 self.is_done = true;
-                if let Goal::Item(item) = self.goal {
-                    self.passes_over(item, view.time);
+                if let Some(edict) = self.goal.sought() {
+                    self.passes_over(edict, view.time);
                 }
                 UserCmd {
                     angles: view.me.v_angle,
@@ -536,34 +547,59 @@ impl Mind {
         }
     }
 
-    /// It passes `item` over from now on, twice as long as the last time (BOT-4.26).
-    fn passes_over(&mut self, item: usize, now: f64) {
-        self.goes_for = None;
-        let before = self.passed_over.iter().find(|passed| passed.item == item);
-        let times = before.map_or(0, |passed| passed.times.saturating_add(1).min(DOUBLES));
-        self.passed_over.retain(|passed| passed.item != item);
-        self.passed_over.push(PassedOver {
-            item,
-            until: now + PASSED_OVER * f64::from(times).exp2(),
-            times,
-        });
+    /// It passes over what `edict` is from now on, twice as long as the last time (BOT-4.26).
+    fn passes_over(&mut self, edict: usize, now: f64) {
+        if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
+            sought.spent = 0.0;
+            sought.most = 0.0;
+            sought.until = now + PASSED_OVER * f64::from(sought.times).exp2();
+            sought.times = sought.times.saturating_add(1).min(DOUBLES);
+        }
     }
 
-    fn is_passed_over(&self, item: usize, now: f64) -> bool {
-        let mut passed = self.passed_over.iter();
-        passed.any(|passed| passed.item == item && now < passed.until)
+    fn is_passed_over(&self, edict: usize, now: f64) -> bool {
+        let mut sought = self.sought.iter();
+        sought.any(|sought| sought.edict == edict && now < sought.until)
+    }
+
+    /// It goes for `edict`, whose way is so long.
+    fn goes_for(&mut self, edict: usize, length: f32) {
+        let most = GOES_FOR + f64::from(length / GOES_ALONG);
+        if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
+            sought.most = sought.most.max(most);
+        } else {
+            self.sought.push(Sought {
+                edict,
+                spent: 0.0,
+                most,
+                until: f64::NEG_INFINITY,
+                times: 0,
+            });
+        }
+    }
+
+    /// Whether it has gone for its goal too long by now, `seconds` after the last frame.
+    fn is_too_long(&mut self, seconds: f64) -> bool {
+        let edict = self.goal.sought();
+        let sought = self.sought.iter_mut();
+        sought
+            .filter(|sought| Some(sought.edict) == edict)
+            .any(|sought| {
+                sought.spent += seconds;
+                sought.spent > sought.most
+            })
     }
 
     /// Where it goes this frame (BOT-4.25), a goal chosen when it needs one, by the ways that it knows.
     fn heads_for(&mut self, view: &View<'_>, weapons: &Weapons, ways: &mut Ways<'_>) -> To {
-        if let Some((item, until)) = self.goes_for
-            && self.goal == Goal::Item(item)
-            && view.time > until
+        if self.is_too_long(view.frametime)
+            && let Some(edict) = self.goal.sought()
         {
-            self.passes_over(item, view.time);
+            self.passes_over(edict, view.time);
             self.begins_anew();
         }
         let chased = self.fight.chased(view, weapons).map(|foe| foe.number);
+        let chased = chased.filter(|&foe| !self.is_passed_over(foe, view.time));
         let find = |n: usize| view.bodies.iter().find(|body| body.number == n);
         let is_over = match self.goal {
             // It is taken, or needed no more.
@@ -574,6 +610,13 @@ impl Mind {
             Goal::Foe(n) => chased != Some(n),
             Goal::LookAbout | Goal::Wander(_) => false,
         };
+        let is_got = match self.goal {
+            Goal::Foe(n) => find(n).is_none_or(|foe| !alive(foe)),
+            Goal::Item(_) | Goal::Friend(_) | Goal::LookAbout | Goal::Wander(_) => is_over,
+        };
+        if let Some(edict) = self.goal.sought().filter(|_| is_got) {
+            self.sought.retain(|sought| sought.edict != edict);
+        }
         // One that only looks about may have seen something to go to.
         let is_idle = self.is_done || matches!(self.goal, Goal::LookAbout | Goal::Wander(_));
         let keeps = if is_idle { RETRY } else { RECHOOSE };
@@ -637,11 +680,8 @@ impl Mind {
             && let Some(&(goal, _, _)) = goals.get(best)
         {
             let length = weighed.get(best).and_then(|&(_, length)| length);
-            if let Goal::Item(item) = goal
-                && self.goes_for.is_none_or(|(before, _)| before != item)
-            {
-                let along = f64::from(length.unwrap_or(0.0) / GOES_ALONG);
-                self.goes_for = Some((item, view.time + GOES_FOR + along));
+            if let Some(edict) = goal.sought() {
+                self.goes_for(edict, length.unwrap_or(0.0));
             }
             return goal;
         }

@@ -907,11 +907,15 @@ opens them.
   A bot is in a level to play there or to leave it. One that is there to leave looks for the exit in
   place of looking about, and goes for an item only when its need of it is more than 5, that of a weapon
   it holds.
-- **BOT-4.26** An item is passed over as a goal for ten seconds when a bot that went for it came to it or
-  found no way there, and still needs it. It is also passed over when the bot has gone for it for longer
-  than ten seconds and one more for each 160 units of the way. Each further time doubles how long it is
-  passed over, up to six times. So an item that a bot cannot take, as a weapon it holds in coop or one
-  behind a window, does not hold it there.
+- **BOT-4.26** An item that a bot goes for, and a foe that it chases, is passed over as a goal for ten
+  seconds in either of these cases:
+  - the bot came to it or found no way there, and it is still its goal;
+  - the bot has gone for it for longer than ten seconds and one more for each 160 units of the way, all
+    the times together that it did since it last passed it over.
+
+  Each further time doubles how long it is passed over, up to six times. So what a bot cannot get does
+  not hold it there: a weapon it holds in coop, an item behind a window, or id's zombie, which no axe
+  kills ("`self.health = 60;`", `zombie_pain` in `zombie.qc`). An item taken and a foe killed count anew.
 - **BOT-4.27** A walker is stuck when it has moved less than 32 units in two seconds while it has a route.
   Its first check only notes where it stands.
 

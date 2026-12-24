@@ -196,6 +196,11 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
 - **NAV-5.7** A player that waits while something carries it goes to the middle of that thing. Over the
   thing's edge its box may catch on what the thing goes by, and id's `plat_crush` (`plats.qc`) turns a
   lift back each time.
+- **NAV-5.8** A thing may set off again with a player on it before the player has found out how to leave
+  it, as a ferry that stops for a tenth of a second. From then on the player tries moves off the thing
+  while it moves. They are those that NAV-5.4 proposes to the world's floors from where the thing is now,
+  the shortest first, when there is a route on from where they lead. The trial says whether the thing is
+  near enough by the time that the player jumps. Such a move is made once, and is no part of a route.
 
 ## NAV-6 Finding the way through a level
 
@@ -215,7 +220,7 @@ can find one.
   2. the nearest place that it does not know, or thing that it has not used;
   3. the nearest part of a floor where it has not been.
 - **NAV-6.3** These are the things that a player uses, each in its way:
-  - An exit and an item, a trigger with a model, are run over.
+  - An exit is run over. So is an item, a trigger with a model that does not move.
   - A brush model with a `touch` function is run against, as a door or a button.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
     button that no one reaches.

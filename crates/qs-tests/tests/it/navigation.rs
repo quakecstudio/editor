@@ -99,6 +99,17 @@ void() item_key = {
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, self.origin);
 };
+void() turns_back = {
+    self.velocity = '0 0 0' - self.velocity;
+    self.nextthink = time + 1;
+};
+void() item_flies = {
+    item_key();
+    self.movetype = 8;
+    self.velocity = '0 100 0';
+    self.think = turns_back;
+    self.nextthink = time + 1;
+};
 void(void() touches) becomes_trigger = {
     self.solid = 1;
     self.touch = touches;
@@ -142,6 +153,21 @@ void() plat_rises = {
         self.nextthink = self.ltime + 1;
     }
 };
+void() ferry_moves;
+void() ferry_rests = {
+    self.velocity = '0 0 0';
+    self.think = ferry_moves;
+    self.nextthink = self.ltime + 0.1;
+};
+void() ferry_moves = {
+    if (self.origin_x > 100)
+        self.velocity = '-100 0 0';
+    else
+        self.velocity = '100 0 0';
+    self.think = ferry_rests;
+    self.nextthink = self.ltime + 2;
+};
+void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
     makevectors(self.v_angle);
@@ -579,6 +605,25 @@ fn a_player_rides_a_lift_it_has_seen_go_up_and_down() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
+// spec NAV-5.8: a player on a ferry over a pit, which stops at each end for a tenth of a second, too short
+// for a trial of the leap off it, leaps off as it moves
+#[test]
+fn a_player_leaps_off_a_ferry_that_hardly_stops() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([480.0, 512.0], 0.0)], None);
+    map.entities[1].set(b"origin", b"96 0 32").unwrap();
+    put(
+        &mut map,
+        b"func_ferry",
+        [40.0, -64.0, -16.0],
+        [152.0, 64.0, 0.0],
+    );
+    let to = Vec3::new(480.0, 0.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
 // spec NAV-5.4: a player gets on to a thing in a doorway narrower than the thing's top, and off it
 #[test]
 fn a_player_crosses_the_sill_of_a_narrow_doorway() {
@@ -749,6 +794,23 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     map.push_entity(key);
     let explored = explored(&progs, &map, 1440, Goal::Exit);
     assert!(explored.left && explored.has_key);
+}
+
+// spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about, as a ball
+// of lava does
+#[test]
+fn an_explorer_takes_what_lies_still_and_not_what_flies() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (class, is_had) in [(b"item_key".as_slice(), true), (b"item_flies", false)] {
+        let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+        let mut item = Entity::new();
+        item.set(b"classname", class).unwrap();
+        item.set(b"origin", b"100 -50 32").unwrap();
+        map.push_entity(item);
+        let explored = explored(&progs, &map, 720, Goal::Anywhere);
+        assert_eq!(explored.has_key, is_had);
+    }
 }
 
 // spec NAV-6.2, NAV-6.6: a player with nothing else to go to walks all over a room, and so crosses the

@@ -350,15 +350,20 @@ impl<'a> Ground<'a> {
             .map(|(_, id)| id)
     }
 
-    /// Proposes the moves between the world and `rest`, out over the edges of its floors and of the
-    /// world's floors near it.
-    fn moves_by(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
+    /// Proposes the moves from `rest` to the world, out over the edges of its floors.
+    fn leaves(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
         for (id, floor) in rest.places() {
             for edge in self.areas.edges_of(floor) {
                 self.step_out(id, &edge, found);
                 self.areas.landings().leaps(self, id, &edge, motion, found);
             }
         }
+    }
+
+    /// Proposes the moves between the world and `rest`, out over the edges of its floors and of the
+    /// world's floors near it.
+    fn moves_by(&self, rest: &Rest, motion: &Motion, found: &mut Proposed) {
+        self.leaves(rest, motion, found);
         let tops = Landings::of(self.areas, rest.places());
         let mut near = Proposed::default();
         for (id, floor) in self.areas.named_floors() {
@@ -458,6 +463,29 @@ impl Scene<'_> {
         self.rests
             .of(place)
             .is_none_or(|rest| rest.is_there(self.world, self.progs))
+    }
+
+    /// The moves off the thing `edict` from where it is now, though it moves, to the world, the shortest
+    /// first (NAV-5.8). They start from a place that is no other's.
+    pub(crate) fn ways_off(&self, edict: EdictNumber, motion: &Motion) -> Vec<Move> {
+        let entities = self.world.entities();
+        let thing = entities.iter().find(|entity| entity.number == edict);
+        let shape = thing.and_then(|thing| {
+            let model = thing.model.strip_prefix('*')?.parse::<usize>().ok()?;
+            Some((model, thing.origin, self.areas.model(model)?))
+        });
+        let Some((model, origin, shape)) = shape else {
+            return Vec::new();
+        };
+        let now = self
+            .rests
+            .seen(self.areas, shape, edict.index(), model, origin);
+        let ground = Ground::new(self.areas, vec![&now]);
+        let mut found = Proposed::default();
+        ground.leaves(&now, motion, &mut found);
+        let mut ways = found.into_moves();
+        ways.sort_by(|a, b| a.across().total_cmp(&b.across()));
+        ways
     }
 
     /// Whether `place` may be there again: its thing was seen at more rests than one (NAV-5.5).
