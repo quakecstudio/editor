@@ -118,7 +118,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.10** A player that runs over a floor may be held up by a thing that stands there, as a crate or
   another player. After 8 frames under 40 units a second along its way, it runs to its right for 20
   frames and then goes on. When it is held up on that side too, it runs to the other. It does not do so
-  beside a thing that moves, as a door that opens for it. This is what Quake III's `BotAIBlocked` does.
+  while it gains speed along its way, as it does when it turns round. Nor does it do so beside a thing
+  that moves, as a door that opens for it. This is what Quake III's `BotAIBlocked` does.
 
 ## NAV-4 The way from one floor to another
 

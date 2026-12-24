@@ -15,6 +15,8 @@ use crate::making::Mover;
 const RUN: f32 = 400.0;
 /// Under this speed along its way a player is held up.
 const HELD_UP: f32 = 40.0;
+/// How much faster than in the last frame it is when it gains speed.
+const GAINS: f32 = 1.0;
 /// How many frames in a row it is held up for before it goes to the side.
 const BLOCKED: u8 = 8;
 /// How many frames it then goes to the side for: about 90 units at Quake's 320 a second.
@@ -45,11 +47,13 @@ impl Side {
 }
 
 /// A player's running over a floor, round what holds it up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Round {
     side: Side,
     /// How many frames in a row it has been held up.
     blocked: u8,
+    /// How fast it went along its way the last frame.
+    speed: f32,
     /// How many frames it still goes to the side.
     aside: u8,
 }
@@ -59,6 +63,7 @@ impl Round {
     pub(crate) const NEW: Self = Self {
         side: Side::Right,
         blocked: 0,
+        speed: 0.0,
         aside: 0,
     };
 
@@ -73,7 +78,11 @@ impl Round {
         let is_aside = self.aside > 0;
         let runs = if is_aside { self.side.of(way) } else { way };
         let (ahead, _) = runs.with_z(0.0).normalize();
-        if me.is_in_the_air() || me.velocity.dot(ahead) >= HELD_UP || is_let_by() {
+        let speed = me.velocity.dot(ahead);
+        // One that turns round is slow for as long, but gains speed.
+        let gains = speed > self.speed + GAINS;
+        self.speed = speed;
+        if me.is_in_the_air() || speed >= HELD_UP || gains || is_let_by() {
             self.blocked = 0;
         } else {
             self.blocked = self.blocked.saturating_add(1);
@@ -91,5 +100,44 @@ impl Round {
             forward: RUN,
             ..UserCmd::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qs_sim::Motion;
+
+    use super::*;
+
+    /// The ways that a player on the ground at each of `speeds` along east is turned to, in degrees.
+    fn turned(speeds: impl IntoIterator<Item = f32>) -> Vec<f32> {
+        let mut round = Round::NEW;
+        let of = |speed| Mover {
+            at: Vec3::ZERO,
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            on_ground: true,
+            carried_by: None,
+            carried_at: None,
+            swims: false,
+            motion: Motion::DECLARED,
+        };
+        let east = Vec3::new(64.0, 0.0, 0.0);
+        let ways = speeds
+            .into_iter()
+            .map(|speed| round.command(&of(speed), east, || false));
+        ways.map(|command| command.angles[1]).collect()
+    }
+
+    // spec NAV-3.10: a player that turns round is slow along its new way for as long as one that is held
+    // up, but gains speed, and goes straight on
+    #[test]
+    fn a_player_that_turns_round_is_not_held_up() {
+        let turns = (0_u8..20).map(|frame| f32::from(frame).mul_add(30.0, -400.0));
+        assert_eq!(turned(turns), [0.0; 20]);
+        // Against a wall it goes to its right, and held up there too, to its left.
+        let mut held = [0.0; 20];
+        held[9..18].fill(-90.0);
+        held[18..].fill(90.0);
+        assert_eq!(turned([0.0; 20]), held);
     }
 }
