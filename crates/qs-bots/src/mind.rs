@@ -462,6 +462,9 @@ impl Mind {
         self.pressed = !self.pressed;
         self.begins_anew();
         self.fight.forget();
+        if let Some(navigator) = &mut self.navigator {
+            navigator.dies();
+        }
         UserCmd {
             angles: me.v_angle,
             buttons: if self.pressed { ATTACK } else { 0 },
@@ -480,6 +483,7 @@ impl Mind {
         (areas, world, progs): (&Areas, &World, &Progs<'_>),
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
+            navigator.dies();
             return self.respawn(view.me);
         }
         self.pressed = false;

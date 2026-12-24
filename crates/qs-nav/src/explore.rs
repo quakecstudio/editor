@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
+use qc_vm::convert::float_to_int;
 use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
@@ -243,6 +244,8 @@ struct Known {
     hits: Hits,
     /// The things that the player has stood on.
     ridden: BTreeSet<usize>,
+    /// What it had when it last looked, the bits of `items`.
+    items: u32,
     /// Whether something has worked since the player last went back to what did not.
     has_changed: bool,
     /// Where among the level's places the next look begins, and when that is.
@@ -293,6 +296,18 @@ impl Navigator {
     /// Has the player hit what it shoots at so from now on.
     pub const fn hits(&mut self, hits: Hits) {
         self.known.hits = hits;
+    }
+
+    /// The player has died, and with it what it was doing and the items that it had: it goes for them again
+    /// where they still are, and knows the level as before (NAV-6.12).
+    pub fn dies(&mut self) {
+        self.journey.dies();
+        self.using = None;
+        self.known.items = 0;
+        let things = self.known.things.values_mut();
+        for item in things.filter(|thing| thing.what == Use::Take) {
+            item.is_tried = false;
+        }
     }
 
     /// How many places the player has seen, and how many squares of the level it has been in.
@@ -439,6 +454,9 @@ impl Navigator {
                 until: world.time() + STANDS,
             });
             return Step::Go(UserCmd::default());
+        }
+        if let Some(command) = self.journey.breaks_out(&game, &me) {
+            return Step::Go(command);
         }
         if self.known.try_again() {
             return Step::Go(UserCmd::default());
@@ -681,6 +699,13 @@ impl Known {
             return;
         }
         self.looks = game.world.time() + LOOKS;
+        let items = game.world.edict_field(game.progs, game.id.edict(), "items");
+        if let Some(QcValue::Float(items)) = items {
+            // A key that others may need too stays where it lay, so only what the player has shows it.
+            let items = float_to_int(items).cast_unsigned();
+            self.has_changed |= items & !self.items != 0;
+            self.items = items;
+        }
         let Some((eye, _)) = game.world.player_view(game.id) else {
             return;
         };

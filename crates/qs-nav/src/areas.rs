@@ -16,7 +16,7 @@ use qs_sim::Motion;
 use qs_units::{Axis, DVec3, Vec3};
 
 use crate::moves::{Landings, Move, OVER};
-use crate::water::Water;
+use crate::water::{Harm, Water};
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
 const PLAYER_HULL: usize = 1;
@@ -220,6 +220,8 @@ pub struct Areas {
     floors_of: Vec<Vec<PlaceId>>,
     landings: Landings,
     water: Water,
+    /// What a liquid does to a player at each place.
+    harms: Vec<Harm>,
     /// The moves of the level for a player that first asked, as those of one level mostly move alike.
     moves: OnceLock<(Motion, Arc<[Move]>)>,
 }
@@ -246,6 +248,7 @@ impl Areas {
             floors_of: Vec::new(),
             landings: Landings::default(),
             water: Water::none_in(bsp),
+            harms: Vec::new(),
             moves: OnceLock::new(),
         };
         areas.floors = areas.cut(head)?;
@@ -262,6 +265,9 @@ impl Areas {
             areas.models.push(Shape { head, floors });
         }
         areas.flood(bsp)?;
+        let floors = areas.floors.iter().map(|floor| floor.middle().to_f32());
+        let places = floors.chain(areas.waters().iter().copied());
+        areas.harms = places.map(|at| areas.harm_at(at)).collect();
         Ok(areas)
     }
 
@@ -281,6 +287,11 @@ impl Areas {
     #[must_use]
     pub fn floors(&self) -> &[Floor] {
         &self.floors
+    }
+
+    /// What a liquid does to a player at the middle of `place`.
+    pub(crate) fn harm(&self, place: PlaceId) -> Harm {
+        self.harms.get(place.index()).copied().unwrap_or_default()
     }
 
     /// The floors with the name of each.

@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # The progs of the game a move is tried in.
 qc-progs = { workspace = true }
+# What a player has, bits held in a float.
+qc-vm = { workspace = true }
 # The compiled map, whose player's hull the areas are cut from.
 qs-bsp = { workspace = true }
 # The game a move is tried in, and the numbers it moves a player by.

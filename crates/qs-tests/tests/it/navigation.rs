@@ -99,6 +99,21 @@ void() item_key = {
     setsize(self, '-16 -16 -24', '16 16 32');
     setorigin(self, self.origin);
 };
+void() is_shared = {
+    if (other.classname != \"player\")
+        return;
+    other.has_key = 1;
+    other.items = other.items | 1;
+};
+void() item_shared = { item_key(); self.touch = is_shared; };
+void() kills_once = {
+    if (!other.has_key)
+        return;
+    other.deadflag = 2;
+    other.has_key = 0;
+    other.items = 0;
+    self.solid = 0;
+};
 void() turns_back = {
     self.velocity = '0 0 0' - self.velocity;
     self.nextthink = time + 1;
@@ -116,6 +131,7 @@ void(void() touches) becomes_trigger = {
     setmodel(self, self.model);
     self.modelindex = 0;
 };
+void() trigger_hurt = { becomes_trigger(kills_once); };
 void() is_crossed = { if (other.classname == \"player\") opens_door(); };
 void() trigger_once = { becomes_trigger(is_crossed); };
 void() leaves = {
@@ -173,7 +189,7 @@ void() shoots = {
     makevectors(self.v_angle);
     local float far;
     far = 2048;
-    if (self.items)
+    if (self.items & 4096)
         far = 64;
     traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * far, 0, self);
     if (trace_ent.takedamage) {
@@ -195,6 +211,7 @@ void() PutClientInServer = {
     self.classname = \"player\";
     self.health = 100;
     self.takedamage = 2;
+    self.deadflag = 0;
     self.flags = 8 + 4096;
     self.solid = 3;
     self.movetype = 3;
@@ -222,6 +239,11 @@ void() water_jump = {
     self.teleport_time = time + 2;
 };
 void() PlayerPreThink = {
+    if (self.deadflag) {
+        if (self.button0)
+            PutClientInServer();
+        return;
+    }
     if (self.button0)
         shoots();
     if (self.waterlevel == 2)
@@ -631,6 +653,77 @@ fn a_player_leaps_off_a_ferry_that_hardly_stops() {
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
+// spec NAV-5.2, NAV-5.3: a player on top of a thing under water swims off it to the shore
+#[test]
+fn a_player_swims_off_a_thing_under_water() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[], None);
+    let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], "*water1");
+    map.entities[0].items.push(Item::Brush(pool));
+    map.entities[1].set(b"origin", b"300 0 -95").unwrap();
+    put(
+        &mut map,
+        b"func_wall",
+        [200.0, -64.0, -140.0],
+        [400.0, 64.0, -124.0],
+    );
+    let to = Vec3::new(-100.0, 0.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 1440);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+// spec NAV-4.7: a player goes into a pool of water or of slime, and into lava only when it is in it already
+#[test]
+fn a_player_keeps_out_of_lava() {
+    let id = ClientId::FIRST;
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let far = Vec3::new(300.0, 0.0, -100.0);
+    let near = Vec3::new(36.0, 0.0, -100.0);
+    let shore = Vec3::new(-300.0, 0.0, 24.0);
+    for (liquid, start, to, goes) in [
+        ("*water1", shore, far, true),
+        ("*slime0", shore, far, true),
+        ("*lava1", shore, far, false),
+        ("*lava1", near, far, true),
+        ("*lava1", near, shore, true),
+    ] {
+        let mut map = room_map(&[], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [512.0, 128.0, -16.0], liquid);
+        map.entities[0].items.push(Item::Brush(pool));
+        let origin = format!("{} {} {}", start.x(), start.y(), start.z());
+        map.entities[1].set(b"origin", origin.as_bytes()).unwrap();
+        let (world, areas, moves) = played(&progs, &compiled(&map));
+        let mut journey = Journey::new(moves.into());
+        let step = journey.step(&areas, &world, &progs, id, to);
+        assert_eq!(step != Step::NoWay, goes, "{liquid} from {start:?}");
+    }
+}
+
+// spec NAV-4.7: a player on an island in lava, with nothing left to try there, goes through the lava to the
+// shore, and leaves by the way out there; one on the shore, which has two floors, does not go to the island
+#[test]
+fn a_player_goes_through_lava_when_there_is_no_other_way() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    for (start, exit) in [(480.0, -500.0), (-400.0, 460.0)] {
+        let mut map = room_map(&[([448.0, 512.0], 0.0), ([-300.0, -200.0], 8.0)], None);
+        let pool = cuboid([0.0, -128.0, -256.0], [448.0, 128.0, -16.0], "*lava1");
+        map.entities[0].items.push(Item::Brush(pool));
+        let origin = format!("{start} 0 32");
+        map.entities[1].set(b"origin", origin.as_bytes()).unwrap();
+        put(
+            &mut map,
+            b"trigger_changelevel",
+            [exit, -120.0, 0.0],
+            [exit + 40.0, 120.0, 100.0],
+        );
+        let explored = explored(&progs, &map, 4320, Goal::Exit);
+        assert_eq!(explored.left, start > 0.0, "from {start}");
+    }
+}
+
 // spec NAV-5.9: no route leads to a floor that a thing lies over, and one leads there when it is not there
 #[test]
 fn a_floor_under_a_thing_is_no_place_to_go() {
@@ -843,6 +936,29 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     map.push_entity(key);
     let explored = explored(&progs, &map, 1440, Goal::Exit);
     assert!(explored.left && explored.has_key);
+}
+
+// spec NAV-6.5, NAV-6.12: a player with a key that stays where it lies goes back to the door with it; it
+// dies on the way there, and fetches the key again
+#[test]
+fn an_explorer_that_dies_fetches_its_key_again() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    for (class, from, to) in [
+        (b"func_locked".as_slice(), -300.0, -284.0),
+        (b"trigger_hurt", -340.0, -330.0),
+        (b"trigger_changelevel", 480.0, 510.0),
+    ] {
+        put(&mut map, class, [from, -127.0, 8.0], [to, 127.0, 200.0]);
+    }
+    let mut key = Entity::new();
+    key.set(b"classname", b"item_shared").unwrap();
+    key.set(b"origin", b"-480 -100 32").unwrap();
+    map.push_entity(key);
+    // It has been past the door, and one that only looks about does not come by the key on its rounds.
+    let explored = explored(&progs, &map, 1440, Goal::Anywhere);
+    assert!(explored.known[1] > 1 && explored.has_key);
 }
 
 // spec NAV-6.3: a player runs over an item that lies still, and goes after none that flies about, as a ball

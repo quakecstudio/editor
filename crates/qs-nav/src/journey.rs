@@ -21,6 +21,7 @@ use crate::making::{Making, Mover, Trial, Trying};
 use crate::movers::{Rests, Scene};
 use crate::moves::{Lands, Move, Travel};
 use crate::round::Round;
+use crate::water::Harm;
 
 /// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
 /// (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
@@ -45,6 +46,8 @@ const JUMP_COST: u32 = 300;
 const LEAP_COST: u32 = 900;
 /// The same for a ride, and for a thing that is to come first.
 const RIDE_COST: u32 = 3000;
+/// The same for going into slime, so much that a player does it when it has nowhere else to go.
+const SLIME_COST: u32 = 60_000;
 /// How often, in seconds, a player looks where the things that move are.
 const LOOKS: f64 = 0.1;
 /// Milliseconds in a second.
@@ -197,6 +200,13 @@ pub(crate) enum Finding {
     Nothing,
 }
 
+/// Whether a route may go into lava (NAV-4.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lava {
+    KeptOutOf,
+    Crossed,
+}
+
 /// Whether a player makes a move that ends the level (NAV-6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LevelEnd {
@@ -255,6 +265,17 @@ impl Journey {
             rests: Rests::default(),
             looks: 0.0,
         }
+    }
+
+    /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
+    pub(crate) fn dies(&mut self) {
+        self.under = None;
+        self.ahead = None;
+        self.trying = None;
+        self.lost = 0;
+        self.is_carried = false;
+        self.carried = 0;
+        self.round = Round::NEW;
     }
 
     /// Adds `moves` to those it goes by.
@@ -412,6 +433,34 @@ impl Journey {
         self.goes_on_trying(game);
         self.notes_failure(game);
         self.sets_out(game, me).unwrap_or_else(|| me.holds_on())
+    }
+
+    /// The command of a player that no route leads on for from where it is but through lava: it goes that
+    /// way (NAV-4.7). `None` when another does, or none does.
+    pub(crate) fn breaks_out(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
+        let choose = |journey: &Self, scene: &Scene<'_>, here: Stand| {
+            let to_dry = |place| place != here.place && scene.areas.harm(place) != Harm::Kills;
+            let to_any = |place| place != here.place;
+            let route = |lava, is_goal: &dyn Fn(PlaceId) -> bool| {
+                let mut found = None;
+                journey.search(
+                    scene,
+                    here,
+                    lava,
+                    |_| true,
+                    |there, _, first| {
+                        found = first.filter(|_| is_goal(there.place));
+                        found.is_none()
+                    },
+                );
+                found.map(|first| Route { first })
+            };
+            if route(Lava::KeptOutOf, &to_any).is_some() {
+                return Choice::Nowhere;
+            }
+            Choice::of(route(Lava::Crossed, &to_dry).or_else(|| route(Lava::Crossed, &to_any)))
+        };
+        self.advance(game, me, &choose)
     }
 
     /// The command that goes on with the move being made, `None` when there is none, or it is made or has
@@ -614,12 +663,18 @@ impl Journey {
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
         let mut found = None;
-        self.search(scene, here, knows, |Stand { place, .. }, _, first| {
-            found = first
-                .filter(|_| is_goal(place))
-                .map(|first| Route { first });
-            found.is_none()
-        });
+        self.search(
+            scene,
+            here,
+            Lava::KeptOutOf,
+            knows,
+            |Stand { place, .. }, _, first| {
+                found = first
+                    .filter(|_| is_goal(place))
+                    .map(|first| Route { first });
+                found.is_none()
+            },
+        );
         found
     }
 
@@ -632,7 +687,7 @@ impl Journey {
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
         let mut lengths = BTreeMap::new();
-        self.search(scene, here, &knows, |there, cost, _| {
+        self.search(scene, here, Lava::KeptOutOf, &knows, |there, cost, _| {
             if knows(there.place) || there.place == here.place {
                 let seconds = Duration::from_millis(cost.into()).as_secs_f32();
                 lengths.insert(there.place, (seconds * RUNS, there.at));
@@ -648,6 +703,7 @@ impl Journey {
         &self,
         scene: &Scene<'_>,
         here: Stand,
+        lava: Lava,
         knows: impl Fn(PlaceId) -> bool,
         mut goes_on: impl FnMut(Stand, u32, Option<usize>) -> bool,
     ) {
@@ -690,11 +746,17 @@ impl Journey {
                 if is_covered {
                     continue;
                 }
+                let hurts = match (scene.areas.harm(place), scene.areas.harm(made.to)) {
+                    (Harm::None | Harm::Hurts, Harm::Kills) if lava == Lava::KeptOutOf => continue,
+                    (Harm::None, Harm::Hurts) => SLIME_COST,
+                    _ => 0,
+                };
                 let waits = if is_there { 0 } else { RIDE_COST };
                 let cost = cost
                     .saturating_add(running((made.start - at).with_z(0.0).length()))
                     .saturating_add(made.cost())
-                    .saturating_add(waits);
+                    .saturating_add(waits)
+                    .saturating_add(hurts);
                 left.push((Reverse(cost), made.to, Some(way), first.or(Some(way))));
             }
         }

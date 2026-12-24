@@ -15,7 +15,9 @@ use crate::areas::{Areas, NavError, PlaceId};
 use crate::moves::{Lands, Move, OVER, Proposed, Travel};
 
 /// `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
-const LIQUIDS: core::ops::RangeInclusive<i32> = -5..=-3;
+const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;
+const CONTENTS_LAVA: i32 = -5;
+const CONTENTS_SLIME: i32 = -4;
 /// `CONTENTS_SOLID`.
 const CONTENTS_SOLID: i32 = -2;
 /// The side of the cubes that a liquid has a place in each of.
@@ -49,6 +51,18 @@ const RIM_RISES: [f32; 3] = [20.0, 40.0, 64.0];
 const RIM_DROP: f32 = 24.0;
 /// The most places of a level's liquids before the map is refused.
 const MOST_WATERS: usize = 200_000;
+
+/// What a liquid does to a player that stands or swims in it (NAV-4.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Harm {
+    /// It is water, or there is none.
+    #[default]
+    None,
+    /// Slime hurts it.
+    Hurts,
+    /// Lava soon kills it.
+    Kills,
+}
 
 /// The liquids of a level: the drawn hull that says where they are, and their places.
 #[derive(Clone, Debug, Default)]
@@ -167,6 +181,15 @@ impl Areas {
             && [FEET, MIDDLE]
                 .iter()
                 .all(|up| self.water().is_wet(point.with_z(point.z() + up)))
+    }
+
+    /// What a liquid does to a player whose origin is at `point`.
+    pub(crate) fn harm_at(&self, point: Vec3) -> Harm {
+        match self.water().contents_at(point.with_z(point.z() + FEET)) {
+            CONTENTS_LAVA => Harm::Kills,
+            CONTENTS_SLIME => Harm::Hurts,
+            _ => Harm::None,
+        }
     }
 
     /// The points of the level's liquids that are its places (NAV-1.8).

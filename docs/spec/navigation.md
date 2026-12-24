@@ -161,6 +161,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   tries first. When that fails it tries the next nearest, up to 64 of them within 256 units, and then
   begins again. The game does not count a player on top of a crate or a monster as on the ground, so
   one that does not move counts as standing here.
+- **NAV-4.7** No route goes into lava. Going into slime costs 60 seconds more, so a player does that when
+  it has nowhere else to go. One that is in slime or lava already goes on through it to get out. So
+  does a player that explores, has tried what it can, and has a move from where it is to no place but
+  through lava, as on the stub of a bridge that is drawn in. It comes out or it dies. A place
+  is in a liquid when the player's feet are, 1 unit up, at its middle. Quake III's bots go into neither:
+  its `TFL_DEFAULT` (`code/game/be_aas.h`) has `TFL_WATER` in it and not `TFL_SLIME` or `TFL_LAVA`.
 
 ## NAV-5 Things that move
 
@@ -240,7 +246,8 @@ can find one.
   at one for 6. It stops sooner when the thing moves, when an item is touched or gone, or when a thing
   shot at takes no more damage.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
-  has worked for the first time since, the player goes back to each that did nothing.
+  has worked for the first time since, the player goes back to each that did nothing. So it does when
+  it has an item more, as a key that stays where it lies in a game of several players.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
   that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
   into one.
@@ -267,3 +274,5 @@ can find one.
   `AAS_Reachability_JumpPad`).
 - **NAV-6.11** A player with nothing else to do asks for one of the places that it has seen, by its
   number among them, to go there.
+- **NAV-6.12** A player that dies leaves off what it was doing. It knows the level as before. It goes for
+  the items again that are still there, as it has lost what it had.
