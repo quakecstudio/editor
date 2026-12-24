@@ -10,7 +10,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use qs_sim::{JUMP_SPEED, Motion, STEP_HEIGHT};
 use qs_units::{Axis, DVec3, Vec3};
@@ -63,6 +63,8 @@ const LEAP_ASIDE: f64 = 0.5;
 const FLIGHT_POINTS: u16 = 10;
 /// How far a corner of a floor is drawn in toward its middle, for a leap to land beside the corner.
 const DRAWN_IN: f64 = 0.3;
+/// How far in from an edge of a floor, toward its middle, a leap over that edge lands.
+const LANDS_IN: f64 = 16.0;
 
 /// How a player makes a move (NAV-2.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -221,8 +223,19 @@ impl Floor {
         edges
     }
 
-    /// The points of it that a leap may land on: one beside each corner and the middle.
+    /// The points of it that a leap may land on: those by its edges, for the nearest edge of a long floor
+    /// may be in reach where its middle and its corners are not, and its [`Floor::insides`].
     pub(crate) fn landings(&self) -> Vec<DVec3> {
+        let middle = self.middle();
+        let by_edges = self.edges().into_iter().map(|edge| {
+            let (way, length) = (middle - edge.at).normalize();
+            edge.at + way * length.min(LANDS_IN)
+        });
+        by_edges.chain(self.insides()).collect()
+    }
+
+    /// Points well inside it: one beside each corner and the middle.
+    fn insides(&self) -> Vec<DVec3> {
         let middle = self.middle();
         let corners = self.corners.iter();
         corners
@@ -281,7 +294,7 @@ impl Areas {
         let edges = self.edges_of(floor).into_iter();
         let by_edges = edges.flat_map(|edge| BACK.map(|back| edge.at - edge.out * back));
         floor
-            .landings()
+            .insides()
             .into_iter()
             .chain(by_edges)
             .filter(|point| {
@@ -390,7 +403,7 @@ pub(crate) struct Landings {
 }
 
 impl Landings {
-    /// The middle of each floor and a point by each of its corners, but those under water, where a
+    /// The points of each floor that a leap may land on, but those under water, where a
     /// player swims and does not land.
     pub(crate) fn of<'f>(
         areas: &Areas,
@@ -445,7 +458,8 @@ impl Landings {
             }
         }
         leaps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        leaps.dedup_by_key(|leap| leap.1);
+        let mut reached = BTreeSet::new();
+        leaps.retain(|&(_, landing, _)| reached.insert(landing));
         for (length, to, flight) in leaps.into_iter().take(LEAPS) {
             if !flight.is_clear(ground) {
                 continue;

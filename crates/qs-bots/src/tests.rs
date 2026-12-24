@@ -14,17 +14,19 @@ use std::sync::LazyLock;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_map_gen::playable::{Doorway, Ground, Mover, Moves, Skill, Touch, Wading};
+use qs_nav::Goal;
 use qs_sim::collision::Collision;
 use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{Body, BotSkill, ClientId, GameBody, Motion, Team, UserCmd};
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
 use crate::aim::{FIRE_CONE, angle_between};
+use crate::fight::Fight;
 use crate::mind::apart;
 use crate::walk::{REACHED_ACROSS, is_walked, under};
 use crate::{
-    Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Reach, Stride, Swim, View, Walk,
-    Weapons, choose, follow_need,
+    Aim, Ammo, BotRng, Bots, Graph, Leap, Mind, Mode, Progress, Purpose, Reach, Stride, Swim, View,
+    Walk, Weapons, choose, follow_need,
 };
 
 mod hexen2;
@@ -404,44 +406,6 @@ fn a_walk_from_under_a_plat_goes_clear_of_it() {
         jump.start_clear(&graph);
         assert_eq!(jump.route().len() > 2, up > 48.0, "{up} up");
     }
-}
-
-// spec BOT-4.8: a bot that chooses its route again while it calls a plat goes on with the call
-#[test]
-fn a_bot_choosing_again_goes_on_with_its_call() {
-    let graph = plat_graph();
-    let launcher = Body {
-        origin: Vec3::new(300.0, 0.0, 96.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let mut moves = |at: Vec3, time: f64| {
-        let bodies = [body(2, at), launcher.clone()];
-        let seen = view(&bodies[0], &bodies, &[], time);
-        let cmd = mind.decide(&seen, Some(&graph), &Weapons::id());
-        (cmd, mind.route().to_vec())
-    };
-    let (_, route) = moves(Vec3::new(-400.0, 0.0, 24.0), 0.0);
-    for &place in route.iter().take_while(|place| place.z() < 100.0) {
-        let time = if place.x() < 0.0 { 0.1 } else { 3.8 };
-        moves(on_the_floor(place), time);
-    }
-    // It comes under it at 3.8, and chooses again 4 seconds after it first chose, 0.2 into the
-    // call.
-    let mut stands = |time: f64| {
-        let (cmd, _) = moves(UNDER, time);
-        cmd.forward == 0.0 && cmd.side == 0.0
-    };
-    for time in [3.8, 4.0, 4.05] {
-        assert!(stands(time), "it calls the plat at {time}");
-    }
-    // Called since 3.8 it goes back by 4.3, which a call made anew at 4.0 would not yet have had.
-    assert!(
-        [4.11, 4.15, 4.2, 4.25, 4.28]
-            .into_iter()
-            .any(|time| !stands(time)),
-        "it steps clear"
-    );
 }
 
 // spec BOT-4.10: a walker whose route drops down a plat's shaft waits off the plat's trigger while
@@ -1373,51 +1337,6 @@ fn a_walk_waits_for_a_door_to_open() {
     assert!(stuck_at(&|_| door(8.0, 100.0)).is_some(), "held back");
 }
 
-// spec BOT-4.21: a bot's routes open no shut door, so an item behind a door that only a trigger opens
-// is not its goal until the door is open
-#[test]
-fn a_bot_goes_through_no_shut_door() {
-    let mut file = MapFile::parse(&lift_and_door()).unwrap();
-    for door in &mut file.entities {
-        if door.classname() == Some(&b"func_door"[..]) {
-            door.set(b"targetname", b"gate").unwrap();
-        }
-    }
-    file.push_entity(entity(
-        "trigger_multiple",
-        &[("target", "gate")],
-        vec![cuboid([-300.0, -128.0, 0.0], [-200.0, 128.0, 64.0])],
-    ));
-    let graph = Bots::graph_of(
-        &compiled(&file.to_bytes()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let rocket = Body {
-        origin: Vec3::new(100.0, 0.0, 0.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    let goal = |z: f32| {
-        let door = Body {
-            classname: b"door".to_vec(),
-            modelindex: 2.0,
-            items: 0.0,
-            ..body(3, Vec3::new(0.0, 0.0, z))
-        };
-        let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket.clone(), door];
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-        mind.decide(
-            &view(&bodies[0], &bodies, &[], 1.0),
-            Some(&graph),
-            &Weapons::id(),
-        );
-        mind.item_goal()
-    };
-    assert_eq!(goal(0.0), None, "shut");
-    assert_eq!(goal(120.0), Some(9), "open");
-}
-
 // spec BOT-2.4, BOT-2.3: the route from the start passes the door, rides the lift and ends on
 // the high floor; no route leads back down the lift's shaft to the start from the high floor
 // other than the fall, and a route to the start itself is the start alone
@@ -1635,6 +1554,9 @@ fn bot() -> ClientId {
     ClientId::new(SLOT).unwrap()
 }
 
+/// A way as long as its point is far from the west end of the room.
+const ALONG: fn(Vec3) -> Option<f32> = |at| Some((at.x() + 400.0).abs());
+
 /// What `me` sees among `bodies` at `time`, of `seen`.
 fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> View<'a> {
     View {
@@ -1695,7 +1617,7 @@ fn each_kind_of_need_is_weighed() {
     assert_eq!(Ammo::Nails.most(&body(2, Vec3::ZERO)), 200.0);
 }
 
-// spec BOT-4.1: the goal of the greatest need over one plus its route's length over 256, none
+// spec BOT-4.25: the goal of the greatest need over one plus its route's length over 256, none
 // for a goal with no route or no need
 #[test]
 fn the_goal_weighs_need_by_distance() {
@@ -1750,7 +1672,7 @@ fn a_bot_fires_after_its_reaction_time_when_on_target() {
     let bodies = [me.clone(), foe];
     let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
     let fires = |mind: &mut Mind, time: f64| {
-        mind.decide(&view(&bodies[0], &bodies, &[3], time), None, &Weapons::id())
+        mind.decide(&view(&bodies[0], &bodies, &[3], time), &Weapons::id(), None)
             .buttons
             & 1
     };
@@ -1763,10 +1685,10 @@ fn a_bot_fires_after_its_reaction_time_when_on_target() {
     };
     let bodies = [behind, bodies[1].clone()];
     let mut turning = Mind::new(bot(), BotSkill::Nightmare, 1);
-    let cmd = turning.decide(&view(&bodies[0], &bodies, &[3], 20.0), None, &Weapons::id());
+    let cmd = turning.decide(&view(&bodies[0], &bodies, &[3], 20.0), &Weapons::id(), None);
     let turned = angle_between(180.0, cmd.angles[1]).abs();
     assert!((turned - 900.0 * (1.0 / 72.0)).abs() < 0.01, "{turned}");
-    let later = turning.decide(&view(&bodies[0], &bodies, &[3], 21.0), None, &Weapons::id());
+    let later = turning.decide(&view(&bodies[0], &bodies, &[3], 21.0), &Weapons::id(), None);
     assert_eq!(later.buttons & 1, 0, "seen long, but facing away");
 }
 
@@ -1785,8 +1707,8 @@ fn a_dead_bot_presses_fire_in_turn_to_respawn() {
     for frame in 0..4_u8 {
         let cmd = mind.decide(
             &view(&bodies[0], &bodies, &[], f64::from(frame)),
-            None,
             &Weapons::id(),
+            None,
         );
         assert_eq!((cmd.forward, cmd.side, cmd.impulse), (0.0, 0.0, 0));
         presses.push(cmd.buttons);
@@ -1861,7 +1783,7 @@ fn a_bot_sees_ahead_and_fights_the_nearest() {
     let bodies = [me, near, far];
     let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
     let aim_at = |mind: &mut Mind, seen: &[usize], time: f64| {
-        mind.decide(&view(&bodies[0], &bodies, seen, time), None, &Weapons::id())
+        mind.decide(&view(&bodies[0], &bodies, seen, time), &Weapons::id(), None)
     };
     aim_at(&mut mind, &[4], 0.0);
     // The far foe is fought until it is out of sight, though the near one comes into it.
@@ -1891,7 +1813,7 @@ fn a_bot_takes_a_menus_choice() {
     }];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let impulse = |mind: &mut Mind, time: f64| {
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     let menu = b"Choose\n\x90\x95\x91 Red\n\x90\x96\x91 Blue\n";
@@ -1939,7 +1861,7 @@ fn a_bot_holds_its_best_weapon() {
     let bodies = [armed];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let impulse = |mind: &mut Mind, time: f64| {
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     assert_eq!(impulse(&mut mind, 1.0), 7);
@@ -1952,7 +1874,7 @@ fn a_bot_holds_its_best_weapon() {
     let bodies = [held];
     assert_eq!(
         Mind::new(bot(), BotSkill::Normal, 1)
-            .decide(&view(&bodies[0], &bodies, &[], 1.0), None, &weapons)
+            .decide(&view(&bodies[0], &bodies, &[], 1.0), &weapons, None)
             .impulse,
         0
     );
@@ -1983,43 +1905,8 @@ fn each_bot_draws_its_own_numbers() {
     assert_eq!(rng.below(0), 0);
 }
 
-// spec BOT-7.2, BOT-7.1: with no graph a bot stands and still fights; with one it runs toward
-// its route at 400 units a second, split between forward and side by where it looks
-#[test]
-fn a_bot_runs_along_its_route() {
-    let me = body(2, Vec3::new(-400.0, 0.0, 24.0));
-    let bodies = [me.clone(), item(9, "weapon_rocketlauncher")];
-    let still = Mind::new(bot(), BotSkill::Normal, 1).decide(
-        &view(&bodies[0], &bodies, &[], 0.0),
-        None,
-        &Weapons::id(),
-    );
-    assert_eq!((still.forward, still.side), (0.0, 0.0));
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let rocket = Body {
-        origin: Vec3::new(-100.0, 0.0, 0.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    let bodies = [me, rocket];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let cmd: UserCmd = mind.decide(
-        &view(&bodies[0], &bodies, &[], 0.0),
-        Some(&graph),
-        &Weapons::id(),
-    );
-    let speed = cmd.forward.hypot(cmd.side);
-    assert!((speed - 400.0).abs() < 0.5, "{cmd:?}");
-    assert!(cmd.forward > 300.0, "the item is ahead, east: {cmd:?}");
-}
-
-// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe
-// it fights along its graph, and runs straight at it once within 128 across and a step up or
-// down; with a weapon that strikes from afar it does not chase, and with no graph it stands
+// spec BOT-6.4: a bot whose weapon in hand strikes only within reach, id's axe, chases the foe it fights
+// before all else, when it knows a way to it; with a weapon that strikes from afar it does not
 #[test]
 fn a_bot_with_a_blade_chases_its_foe() {
     let weapons = Weapons::id();
@@ -2033,114 +1920,32 @@ fn a_bot_with_a_blade_chases_its_foe() {
     assert_eq!(reach(AXE), Some(Reach::Melee));
     assert_eq!(reach(SHOTGUN), Some(Reach::Ranged));
     assert_eq!(reach(0.0), None, "no weapon of the table in hand");
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    // The bot looks east, at its foe.
-    let fight = |weapon, foe_at, graph: Option<&Graph>| {
+    let goal = |weapon, foe_at: f32, way: Option<f32>| {
         let me = Body {
             weapon,
             ..body(2, Vec3::new(-400.0, 0.0, 24.0))
         };
-        let bodies = [me, body(3, foe_at)];
+        let foe = body(3, Vec3::new(foe_at, 0.0, 24.0));
+        let bodies = [me, foe, item(9, "weapon_rocketlauncher")];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], 0.0), graph, &weapons);
-        (cmd, mind.foe_goal())
+        let long = |at: Vec3| {
+            if (at.x() - foe_at).abs() < 1.0 {
+                way
+            } else {
+                Some(0.0)
+            }
+        };
+        mind.picks(&view(&bodies[0], &bodies, &[3], 0.0), &weapons, &long);
+        (mind.foe_goal(), mind.item_goal())
     };
-    let near = Vec3::new(-300.0, 0.0, 24.0);
-    let (at_foe, chased) = fight(AXE, near, Some(&graph));
-    assert!(
-        at_foe.forward > 350.0 && at_foe.side.abs() < 100.0,
-        "{at_foe:?}"
+    assert_eq!(goal(AXE, -300.0, Some(100.0)), (Some(3), None));
+    assert_eq!(goal(AXE, 448.0, Some(9000.0)), (Some(3), None), "far off");
+    assert_eq!(goal(AXE, 448.0, None), (None, Some(9)), "no way to it");
+    assert_eq!(
+        goal(SHOTGUN, -300.0, Some(100.0)),
+        (None, Some(9)),
+        "it shoots from where it is"
     );
-    assert_eq!(chased, Some(3));
-    // Past the doorway and up the lift: along its route, chasing.
-    let (_, chased) = fight(AXE, Vec3::new(448.0, 0.0, 152.0), Some(&graph));
-    assert_eq!(chased, Some(3));
-    let (_, chased) = fight(SHOTGUN, near, Some(&graph));
-    assert_eq!(chased, None, "it shoots from where it is");
-    let (still, _) = fight(AXE, near, None);
-    assert_eq!((still.forward, still.side), (0.0, 0.0), "no graph");
-}
-
-/// Two sealed rooms side by side, the start in the west one and a deathmatch spawn in the east
-/// one, with no way between them.
-fn two_rooms() -> Vec<u8> {
-    let (long, wide, high, wall) = (512.0, 128.0, 256.0, 16.0);
-    let brushes = vec![
-        cuboid(
-            [-long - wall, -wide - wall, -wall],
-            [long + wall, wide + wall, 0.0],
-        ),
-        cuboid(
-            [-long - wall, -wide - wall, high],
-            [long + wall, wide + wall, high + wall],
-        ),
-        cuboid(
-            [-long - wall, -wide - wall, 0.0],
-            [-long, wide + wall, high],
-        ),
-        cuboid([long, -wide - wall, 0.0], [long + wall, wide + wall, high]),
-        cuboid([-long, -wide - wall, 0.0], [long, -wide, high]),
-        cuboid([-long, wide, 0.0], [long, wide + wall, high]),
-        cuboid([0.0, -wide, 0.0], [wall, wide, high]),
-    ];
-    let mut file = MapFile::new();
-    file.push_entity(entity("worldspawn", &[], brushes));
-    file.push_entity(entity(
-        "info_player_start",
-        &[("origin", "-400 0 24")],
-        Vec::new(),
-    ));
-    file.push_entity(entity(
-        "info_player_deathmatch",
-        &[("origin", "400 0 24")],
-        Vec::new(),
-    ));
-    file.to_bytes()
-}
-
-// spec BOT-6.4: a foe it sees with a blade in hand but has no route to does not make it choose
-// again each frame: it keeps the goal it chose instead
-#[test]
-fn a_foe_out_of_reach_is_not_chased() {
-    let graph = Bots::graph_of(
-        &compiled(&two_rooms()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let me = Body {
-        weapon: AXE,
-        ..body(2, Vec3::new(-400.0, 0.0, 24.0))
-    };
-    let bodies = [me, body(3, Vec3::new(400.0, 0.0, 24.0))];
-    let weapons = Weapons::id();
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let mut routes = Vec::new();
-    for frame in 0..72_u32 {
-        let time = f64::from(frame) / 72.0;
-        mind.decide(
-            &view(&bodies[0], &bodies, &[3], time),
-            Some(&graph),
-            &weapons,
-        );
-        assert_eq!(mind.foe_goal(), None, "no route to it");
-        routes.push(mind.route().to_vec());
-    }
-    routes.dedup();
-    assert_eq!(routes.len(), 1, "it chose once in a second");
-}
-
-/// The move of a bot at `me` walking `route`, with no graph to choose another.
-fn steered(me: &Body, route: Vec<Vec3>) -> UserCmd {
-    let bodies = [me.clone()];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    mind.follow(route, 0.0);
-    mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id())
 }
 
 /// `body` running east at `sv_maxspeed`.
@@ -2149,85 +1954,6 @@ fn running(body: Body) -> Body {
         velocity: Vec3::new(320.0, 0.0, 0.0),
         ..body
     }
-}
-
-// spec BOT-4.8: a bot takes the next place once within 24 across and 48 up or down; it jumps
-// onto a ledge up to 48 above within 64 across and, running, along a move past 40 across; it
-// waits under a place more than 48 above it within 4 across, and runs to one within 24; it swims
-// up in water toward a place above and down toward one below
-#[test]
-fn a_bot_walks_jumps_waits_and_swims_along_its_route() {
-    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
-    let walk = steered(
-        &me,
-        vec![Vec3::new(20.0, 0.0, 24.0), Vec3::new(36.0, 0.0, 24.0)],
-    );
-    assert_eq!(
-        walk.buttons & 2,
-        0,
-        "the first place is reached, the next walked to"
-    );
-    assert!(walk.forward > 0.0);
-    let ledge = steered(&me, vec![Vec3::new(30.0, 0.0, 60.0)]);
-    assert_eq!(ledge.buttons & 2, 2, "36 up, 30 across");
-    let step = steered(&me, vec![Vec3::new(30.0, 0.0, 40.0)]);
-    assert_eq!(step.buttons & 2, 0, "16 up is a step");
-    let gap = steered(
-        &running(me.clone()),
-        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(90.0, 0.0, 24.0)],
-    );
-    assert_eq!(gap.buttons & 2, 2, "a move of 90 across is a leap");
-    let far = steered(&me, vec![Vec3::new(90.0, 0.0, 24.0)]);
-    assert_eq!(
-        far.buttons & 2,
-        0,
-        "far from the route's start, but no leap"
-    );
-    let lift = steered(
-        &me,
-        vec![Vec3::new(4.0, 0.0, 24.0), Vec3::new(4.0, 0.0, 152.0)],
-    );
-    assert_eq!((lift.forward, lift.side), (0.0, 0.0), "waits for the lift");
-    let beside = steered(
-        &me,
-        vec![Vec3::new(10.0, 0.0, 24.0), Vec3::new(10.0, 0.0, 152.0)],
-    );
-    assert!(beside.forward > 0.0, "comes to its place on the lift");
-    let wet = Body {
-        waterlevel: 3.0,
-        ..me.clone()
-    };
-    assert_eq!(steered(&wet, vec![Vec3::new(60.0, 0.0, 40.0)]).up, 200.0);
-    assert_eq!(
-        steered(&wet, vec![Vec3::new(60.0, 0.0, 8.0)]).up,
-        -200.0,
-        "down to a place below"
-    );
-    assert_eq!(
-        steered(&me, vec![Vec3::new(60.0, 0.0, 40.0)]).up,
-        0.0,
-        "out of water"
-    );
-    let south = steered(&me, vec![Vec3::new(0.0, -100.0, 24.0)]);
-    assert!(
-        south.forward.abs() < 40.0 && south.side > 395.0,
-        "to the right: {south:?}"
-    );
-}
-
-// spec BOT-4.8: a bot still on the ground runs along its stride's heading, as an agent's walk
-// does: straight at its place for 4 strides, then 45 degrees aside
-#[test]
-fn a_bot_runs_along_its_strides_heading() {
-    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
-    let bodies = [me];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    mind.follow(vec![Vec3::new(200.0, 0.0, 24.0)], 0.0);
-    let cmds: Vec<UserCmd> = (0..5)
-        .map(|_| mind.decide(&view(&bodies[0], &bodies, &[], 0.0), None, &Weapons::id()))
-        .collect();
-    assert!(cmds[..4].iter().all(|cmd| cmd.side.abs() < 1.0), "{cmds:?}");
-    assert!(cmds[4].side.abs() > 200.0, "aside: {:?}", cmds[4]);
 }
 
 // spec BOT-4.7: the jump is pressed on the ground for one place and held in the air; it is let
@@ -3156,90 +2882,6 @@ fn a_bot_far_past_a_leap_does_not_turn_back() {
     assert_eq!(next(&drop, [180.0, 0.0]), Some(drop[0]), "a drop");
 }
 
-// spec BOT-4.5: an item the bot came within 48 of is passed over as a goal for ten seconds
-#[test]
-fn an_item_reached_is_passed_over() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let rocket = Body {
-        origin: Vec3::new(-200.0, 0.0, 0.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let at = |mind: &mut Mind, x: f32, time: f64| {
-        let bodies = [body(2, Vec3::new(x, 0.0, 24.0)), rocket.clone()];
-        mind.decide(
-            &view(&bodies[0], &bodies, &[], time),
-            Some(&graph),
-            &Weapons::id(),
-        );
-        mind.item_goal()
-    };
-    assert_eq!(at(&mut mind, -400.0, 0.0), Some(9));
-    assert_eq!(
-        at(&mut mind, -200.0, 1.0),
-        None,
-        "reached, and passed over at once"
-    );
-    assert_eq!(at(&mut mind, -200.0, 1.1), None);
-    assert_eq!(at(&mut mind, -400.0, 5.2), None, "still within ten seconds");
-    // It chooses again four seconds after it last chose: at 3, 7, then 12.9 or 13 seconds.
-    let after = |last: f64| {
-        let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-        at(&mut mind, -400.0, 0.0);
-        at(&mut mind, -200.0, 3.0);
-        at(&mut mind, -400.0, 7.0);
-        at(&mut mind, -400.0, last)
-    };
-    assert_eq!(after(12.9), None, "9.9 seconds on");
-    assert_eq!(after(13.0), Some(9), "ten seconds on");
-    let mut near = Mind::new(bot(), BotSkill::Normal, 1);
-    assert_eq!(at(&mut near, -400.0, 0.0), Some(9));
-    assert_eq!(at(&mut near, -240.0, 0.1), None, "within 48 across");
-    let mut short = Mind::new(bot(), BotSkill::Normal, 1);
-    assert_eq!(at(&mut short, -400.0, 0.0), Some(9));
-    assert_eq!(at(&mut short, -251.0, 0.1), Some(9), "49 across");
-}
-
-// spec BOT-4.6: an item a bot is stuck short of, moving less than 32 units in two seconds, is
-// passed over as a goal for ten seconds, as one it reached
-#[test]
-fn an_item_stuck_short_of_is_passed_over() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let rocket = Body {
-        origin: Vec3::new(-100.0, 0.0, 0.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    // It stands where it is, as against a wall it cannot pass.
-    let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), rocket];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let mut goal_at = |time: f64| {
-        mind.decide(
-            &view(&bodies[0], &bodies, &[], time),
-            Some(&graph),
-            &Weapons::id(),
-        );
-        mind.item_goal()
-    };
-    assert_eq!(goal_at(0.0), Some(9));
-    // Its first check, at 2 seconds, starts from where it stands.
-    assert_eq!(goal_at(2.0), Some(9));
-    assert_eq!(goal_at(3.9), Some(9));
-    assert_eq!(goal_at(4.0), None, "stuck two seconds: passed over");
-    assert_eq!(goal_at(13.9), None, "within ten seconds");
-    // Past ten seconds, at its next choice, it goes for the item again.
-    assert_eq!(goal_at(18.0), Some(9));
-}
-
 // spec BOT-8.1: the source is SplitMix64: started at 0 (the seed GOLDEN for slot 0), its first
 // numbers are SplitMix64's; its unit numbers fill 0 to 1, signed ones -1 to 1 on both sides,
 // and whole numbers spread below their bound
@@ -3329,7 +2971,7 @@ fn a_bot_aims_at_its_foes_middle() {
     let mut mind = Mind::new(bot(), BotSkill::Easy, 1);
     let mut aims = Vec::new();
     for time in [0.0, 0.2, 0.4, 0.6] {
-        mind.decide(&view(&bodies[0], &bodies, &[3], time), None, &Weapons::id());
+        mind.decide(&view(&bodies[0], &bodies, &[3], time), &Weapons::id(), None);
         aims.push(mind.aim_at(&view(&bodies[0], &bodies, &[3], time)).unwrap());
     }
     let true_yaw = 10.0_f32.atan2(100.0).to_degrees();
@@ -3350,6 +2992,105 @@ fn a_bot_aims_at_its_foes_middle() {
     );
 }
 
+// spec BOT-7.1: a bot that looks at its foe runs on the way it goes, as fast: its speeds are split between
+// forward and side by where it looks
+#[test]
+fn a_bot_runs_on_as_it_looks_at_its_foe() {
+    let bodies = [body(2, Vec3::ZERO), body(3, Vec3::new(0.0, 300.0, 0.0))];
+    let mut fight = Fight::new(BotSkill::Nightmare);
+    let going = UserCmd {
+        forward: 400.0,
+        ..UserCmd::default()
+    };
+    let cmd = fight.on_the_way(
+        &view(&bodies[0], &bodies, &[3], 0.0),
+        &Weapons::id(),
+        &mut BotRng::new(1, bot()),
+        going,
+        None,
+    );
+    let yaw = cmd.angles[1];
+    assert!(
+        (yaw - 12.5).abs() < 0.1,
+        "900 degrees a second to the foe: {yaw}"
+    );
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    assert!((cmd.forward - 400.0 * cos).abs() < 0.1, "{cmd:?}");
+    assert!(
+        (cmd.side - 400.0 * sin).abs() < 0.1,
+        "to its right: {cmd:?}"
+    );
+}
+
+// spec BOT-7.2: a bot in no level that it can go about in stands, though there is something it needs,
+// and still fires at the foe it sees
+#[test]
+fn a_bot_with_no_level_stands_and_fights() {
+    let bodies = [
+        body(2, Vec3::ZERO),
+        body(3, Vec3::new(300.0, 0.0, 0.0)),
+        item(9, "weapon_rocketlauncher"),
+    ];
+    let mut mind = Mind::new(bot(), BotSkill::Nightmare, 1);
+    let mut fires = false;
+    for time in [0.0, 0.5, 1.0] {
+        let seen = view(&bodies[0], &bodies, &[3], time);
+        let cmd = mind.decide(&seen, &Weapons::id(), None);
+        assert_eq!((cmd.forward, cmd.side), (0.0, 0.0));
+        fires |= cmd.buttons & 1 != 0;
+    }
+    assert!(fires);
+}
+
+// spec BOT-4.26: an item that a bot has gone for longer than its way takes is passed over for ten
+// seconds, and the next time for twice as long
+#[test]
+fn an_item_not_got_in_time_is_passed_over() {
+    let bodies = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
+    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
+    let mut goal = |time: f64| {
+        let seen = view(&bodies[0], &bodies, &[], time);
+        // At 160 units to a second the way takes one, besides the ten.
+        mind.picks(&seen, &Weapons::id(), &|_| Some(160.0));
+        mind.item_goal()
+    };
+    assert_eq!(goal(0.0), Some(9));
+    assert_eq!(goal(10.9), Some(9), "eleven seconds");
+    assert_eq!(goal(11.1), None);
+    assert_eq!(goal(21.0), None);
+    assert_eq!(goal(21.2), None, "it chose less than half a second ago");
+    assert_eq!(goal(21.6), Some(9));
+    assert_eq!(goal(32.5), Some(9));
+    assert_eq!(goal(32.7), None);
+    assert_eq!(goal(52.6), None, "twice as long");
+    assert_eq!(goal(53.2), Some(9));
+}
+
+// spec BOT-4.25: a bot that is there to leave takes only what it is short of, and heads for the exit
+// otherwise; one that plays takes all it needs, and looks about with nothing to take
+#[test]
+fn a_bot_that_leaves_takes_only_what_it_is_short_of() {
+    let goes_to = |purpose, classname: &str, health| {
+        let me = Body {
+            health,
+            ..body(2, Vec3::ZERO)
+        };
+        let bodies = [me, item(9, classname)];
+        let mut mind = Mind::new(bot(), BotSkill::Normal, 1).with_purpose(purpose);
+        mind.picks(&view(&bodies[0], &bodies, &[], 0.0), &Weapons::id(), &ALONG)
+    };
+    let at_item = Goal::Place(Vec3::new(0.0, 0.0, 24.0));
+    assert_eq!(goes_to(Purpose::Play, "item_health", 96.0), at_item);
+    assert_eq!(goes_to(Purpose::Leave, "item_health", 96.0), Goal::Exit);
+    assert_eq!(goes_to(Purpose::Leave, "item_health", 40.0), at_item);
+    assert_eq!(
+        goes_to(Purpose::Leave, "item_health", 100.0),
+        Goal::Exit,
+        "nothing to take"
+    );
+    assert_eq!(goes_to(Purpose::Play, "item_health", 100.0), Goal::Anywhere);
+}
+
 // spec BOT-3.3: a dead bot keeps looking where it looked
 #[test]
 fn a_dead_bot_keeps_its_view() {
@@ -3361,54 +3102,10 @@ fn a_dead_bot_keeps_its_view() {
     let bodies = [dead];
     let cmd = Mind::new(bot(), BotSkill::Normal, 1).decide(
         &view(&bodies[0], &bodies, &[], 0.0),
-        None,
         &Weapons::id(),
+        None,
     );
     assert_eq!(cmd.angles, [10.0, 45.0, 0.0]);
-}
-
-// spec BOT-4.8: at each bound exactly: a step of 18 is walked and a ledge of 48 jumped, not
-// waited under; a move of 40 is walked; a swimmer level with the next place does not swim up
-#[test]
-fn the_route_bounds_are_exact() {
-    let me = body(2, Vec3::new(0.0, 0.0, 24.0));
-    assert_eq!(
-        steered(&me, vec![Vec3::new(30.0, 0.0, 42.0)]).buttons & 2,
-        0,
-        "18 up"
-    );
-    let ledge = steered(&me, vec![Vec3::new(20.0, 0.0, 72.0)]);
-    assert_eq!(ledge.buttons & 2, 2, "48 up, 20 across");
-    assert!(ledge.forward > 0.0, "jumps, does not wait");
-    assert_eq!(
-        steered(&me, vec![Vec3::new(64.0, 0.0, 60.0)]).buttons & 2,
-        2,
-        "64 across"
-    );
-    assert_eq!(
-        steered(&me, vec![Vec3::new(65.0, 0.0, 60.0)]).buttons & 2,
-        0,
-        "past 64 across"
-    );
-    let walk = steered(
-        &me,
-        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(40.0, 0.0, 24.0)],
-    );
-    assert_eq!(walk.buttons & 2, 0, "a move of 40");
-    let wet = Body {
-        waterlevel: 2.0,
-        ..me
-    };
-    assert_eq!(
-        steered(&wet, vec![Vec3::new(60.0, 0.0, 24.0)]).up,
-        0.0,
-        "level"
-    );
-    assert_eq!(
-        steered(&wet, vec![Vec3::new(60.0, 0.0, 25.0)]).up,
-        200.0,
-        "waist deep, above"
-    );
 }
 
 // spec BOT-3.1, BOT-3.2: health 0 is dead; a foe 2048 away is in range
@@ -3428,7 +3125,7 @@ fn the_sight_bounds_are_exact() {
     assert!(in_sight(&me, &edge).is_some());
 }
 
-// spec BOT-4.2, BOT-4.1: ammunition at exactly half is not low; of two goals that weigh the
+// spec BOT-4.2, BOT-4.25: ammunition at exactly half is not low; of two goals that weigh the
 // same, the first
 #[test]
 fn the_need_bounds_are_exact() {
@@ -3446,12 +3143,6 @@ fn the_need_bounds_are_exact() {
 // spec BOT-4.3: in coop a bot far from its friend goes to it, and to none within 256 or dead
 #[test]
 fn a_bot_in_coop_goes_to_its_friend() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
     let goal = |friend: Body| {
         let bodies = [body(2, Vec3::new(-400.0, 0.0, 24.0)), friend];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
@@ -3459,7 +3150,7 @@ fn a_bot_in_coop_goes_to_its_friend() {
             mode: Mode::Coop,
             ..view(&bodies[0], &bodies, &[], 0.0)
         };
-        mind.decide(&coop, Some(&graph), &Weapons::id());
+        mind.picks(&coop, &Weapons::id(), &ALONG);
         mind.friend_goal()
     };
     assert_eq!(goal(body(1, Vec3::new(-100.0, 0.0, 24.0))), Some(1));
@@ -3480,51 +3171,9 @@ fn a_bot_in_coop_goes_to_its_friend() {
     assert_eq!(goal(monster), None, "no client");
 }
 
-// spec BOT-4.1: a bot that has moved less than 32 in two seconds with a route jumps and chooses
-// again; one that moves does not
-#[test]
-fn a_stuck_bot_jumps() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
-    let rocket = Body {
-        origin: Vec3::new(-100.0, 0.0, 0.0),
-        ..item(9, "weapon_rocketlauncher")
-    };
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    let jumps = |mind: &mut Mind, x: f32, time: f64| {
-        let bodies = [body(2, Vec3::new(x, 0.0, 24.0)), rocket.clone()];
-        mind.decide(
-            &view(&bodies[0], &bodies, &[], time),
-            Some(&graph),
-            &Weapons::id(),
-        )
-        .buttons
-            & 2
-    };
-    assert_eq!(jumps(&mut mind, -400.0, 0.0), 0);
-    assert_eq!(
-        jumps(&mut mind, -400.0, 2.0),
-        0,
-        "where it was at 0: its first check"
-    );
-    assert_eq!(jumps(&mut mind, -395.0, 3.0), 0, "a second after the check");
-    assert_eq!(jumps(&mut mind, -390.0, 4.0), 2, "10 in two seconds");
-    assert_eq!(jumps(&mut mind, -358.0, 6.0), 0, "32 in two seconds");
-}
-
-// spec BOT-4.1: a bot keeps its route until four seconds have passed, then chooses again
+// spec BOT-4.25: a bot keeps its goal until four seconds have passed, then chooses again
 #[test]
 fn a_bot_chooses_again_every_four_seconds() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
     let far = Body {
         origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_supershotgun")
@@ -3537,10 +3186,10 @@ fn a_bot_chooses_again_every_four_seconds() {
     let goal = |mind: &mut Mind, items: &[Body], time: f64, x: f32| {
         let mut bodies = vec![body(2, Vec3::new(x, 0.0, 24.0))];
         bodies.extend_from_slice(items);
-        mind.decide(
+        mind.picks(
             &view(&bodies[0], &bodies, &[], time),
-            Some(&graph),
             &Weapons::id(),
+            &ALONG,
         );
         mind.item_goal()
     };
@@ -3562,7 +3211,7 @@ fn a_bot_chooses_again_every_four_seconds() {
     );
 }
 
-// spec BOT-6.1, BOT-7.2: the bots hold weapons by id's table unless given one, and have no
+// spec BOT-6.1: the bots hold weapons by id's table unless given one, and have no
 // graph until given one; a map that does not read says why
 #[test]
 fn the_bots_take_a_table_a_graph_and_a_seed() {
@@ -3571,7 +3220,7 @@ fn the_bots_take_a_table_a_graph_and_a_seed() {
     assert!(bots.graph().is_none());
     assert!(bots.is_empty());
     assert_eq!(bots.len(), 0);
-    let mut own = Bots::new(None)
+    let mut own = Bots::default()
         .with_weapons(Weapons::new(Vec::new()))
         .with_seed(9);
     assert_eq!(own.weapons(), &Weapons::new(Vec::new()));
@@ -3616,33 +3265,22 @@ fn a_bot_in_water_does_not_hold_the_lightning_gun() {
     assert_eq!(rockets.water, Water::Fires);
 }
 
-// spec BOT-4.1: a bot whose route is done, or that found none, chooses again at most every
-// half second
+// spec BOT-4.25: a bot that only looks about, or has come to its goal, chooses again at most every half
+// second
 #[test]
 fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
-    let graph = Bots::graph_of(
-        &compiled(&lift_and_door()),
-        BspFormat::Quake,
-        quake(Deathmatch::Off),
-    )
-    .unwrap();
     let rocket = Body {
         origin: Vec3::new(-100.0, 0.0, 0.0),
         ..item(9, "weapon_rocketlauncher")
     };
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let goal = |mind: &mut Mind, bodies: &[Body], time: f64| {
-        mind.decide(
-            &view(&bodies[0], bodies, &[], time),
-            Some(&graph),
-            &Weapons::id(),
-        );
+        mind.picks(&view(&bodies[0], bodies, &[], time), &Weapons::id(), &ALONG);
         mind.item_goal()
     };
     let alone = [body(2, Vec3::new(-400.0, 0.0, 24.0))];
     let with_rocket = [alone[0].clone(), rocket];
     assert_eq!(goal(&mut mind, &alone, 0.0), None, "nothing it needs");
-    mind.follow(Vec::new(), 0.0);
     assert_eq!(
         goal(&mut mind, &with_rocket, 0.4),
         None,
@@ -3651,7 +3289,7 @@ fn a_bot_with_nowhere_to_go_chooses_twice_a_second() {
     assert_eq!(goal(&mut mind, &with_rocket, 0.5), Some(9));
 }
 
-// spec BOT-4.1: the first check of a walk only notes where the walker stands, even beside the
+// spec BOT-4.27: the first check of a walk only notes where the walker stands, even beside the
 // map's origin; it is stuck at the next, two seconds on, having not moved
 #[test]
 fn a_walks_first_check_measures_nothing() {

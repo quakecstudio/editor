@@ -56,8 +56,9 @@ const NEAR_MIDDLE: f32 = 24.0;
 const SLOWEST: f32 = 100.0;
 /// How near its end's height a swimmer is at it.
 const LEVEL: f32 = 2.0;
-/// How far past its end a player in the air may be carried before it runs back.
-const PAST: f32 = 8.0;
+/// How near the start of its move a player makes the move from where it is, when something keeps it from
+/// the start: a player's width.
+const BY_START: f32 = 32.0;
 
 /// What a move is made from: how the player is moving now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +132,16 @@ impl Mover {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
             forward: RUN,
             ..UserCmd::default()
+        }
+    }
+
+    /// The speed asked for against its own that takes `excess` off a flying player's in a frame
+    /// (PHYS-9.7): one that asks for all it can loses so much that it lands short.
+    fn slows_by(&self, excess: f32) -> f32 {
+        if self.motion.accelerate > 0.0 {
+            (excess * FRAMES_A_SECOND / self.motion.accelerate).min(RUN)
+        } else {
+            RUN
         }
     }
 
@@ -232,7 +243,10 @@ impl Making {
             return None;
         }
         self.holds_jump = false;
-        Some(self.round.command(me, way, is_let_by))
+        let command = self.round.command(me, way, is_let_by);
+        // The start may be in a door that is shut now, over the same floor.
+        let is_kept_off = self.round.is_held_up() && way.length() <= BY_START;
+        (!is_kept_off).then_some(command)
     }
 
     /// The command of a player that makes the move from its start, `here` being the place that it is at.
@@ -250,9 +264,10 @@ impl Making {
             forward = 0.0;
         } else if flies && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
             // How fast it closes on the end, over how long it falls to it.
-            let carried = me.velocity.dot(way) / far * me.falls_for(end.z());
-            if carried > far + PAST {
-                forward = -RUN;
+            let falls_for = me.falls_for(end.z());
+            let carried = me.velocity.dot(way) / far * falls_for;
+            if carried > far {
+                forward = -me.slows_by((carried - far) / falls_for);
             }
         }
         let jumps = me.on_ground

@@ -420,7 +420,7 @@ checkpoint keeps the whole game to go back to.
 ## AGPLAY-4 Walking to a place
 
 **Source:** this design, over BOT-2 (the bots' graph and routes), BOT-3.2 (what a bot sees),
-BOT-4.1 and BOT-4.8 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
+BOT-4.8 and BOT-4.27 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
 Steering a level one button at a time costs an agent hundreds of calls a room. `goto` walks the
@@ -528,7 +528,7 @@ through each game's own client and networking; it never moves the player itself.
   - `foe`: a foe comes into the player's sight, as said below.
   - `arrived`: every place of the route was come to, or the player's box touches the box of the
     edict gone to, as said below.
-  - `stuck`: the player moved less than 32 units in the last two seconds (BOT-4.1).
+  - `stuck`: the player moved less than 32 units in the last two seconds (BOT-4.27).
   - `done`: every frame asked for ran.
 
   A foe is in sight as `foes` lists one (AGPLAY-5.5). It is a monster in coop or single player, or
@@ -590,8 +590,8 @@ through each game's own client and networking; it never moves the player itself.
   A graph made before the player was in the game is made again, on the walk's own frame, with what
   the buttons and triggers open. A walk with no route past the movers either, or with no opener of
   the movers in its way, ends `no_route`.
-- **AGPLAY-4.31** The walk goes along the bots' graph of the level's map (BOT-2.4). A game with room
-  for bots has it made as the level loads (BOT-9.1). Any other has it made the first time a walk
+- **AGPLAY-4.31** The walk goes along the bots' graph of the level's map (BOT-2.4). A game has
+  it made the first time a walk
   asks for it, beside the game, and keeps it. It is made again when `map/swap` puts in a new map,
   even while it is being made, and the walk waits for the new map's. While it is made no frame runs;
   a map the graph cannot be made of answers `goto` with `-32603` (internal error), and a level

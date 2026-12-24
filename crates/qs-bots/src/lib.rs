@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use qc_progs::Progs;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_map_gen::playable::{Ground, Moves, PlayError};
+use qs_nav::{Areas, NavError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
 use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
@@ -37,7 +38,7 @@ pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
-pub use mind::{Mind, Mode, View, away, movers_away, route_start, standing};
+pub use mind::{Level, Mind, Mode, Purpose, View, away, movers_away, route_start, standing};
 pub use openings::measured as measured_openings;
 pub use qs_map_gen::playable::{
     Avoid, Doorway, Graph, LiftTravel, LiftTrigger, Mover, Opening, Place, Route, Touch, Touched,
@@ -120,7 +121,7 @@ impl InPlay {
     }
 }
 
-/// Why a map's graph was not made.
+/// Why bots have no way about a map.
 #[derive(Debug)]
 pub enum BotError {
     /// The BSP did not read.
@@ -129,6 +130,8 @@ pub enum BotError {
     Ground(PlayError),
     /// A search passed the most places it visits.
     TooLarge,
+    /// Its areas were not found.
+    Areas(NavError),
 }
 
 impl core::fmt::Display for BotError {
@@ -137,16 +140,18 @@ impl core::fmt::Display for BotError {
             Self::Bsp(why) => write!(f, "the map did not read: {why}"),
             Self::Ground(why) => write!(f, "the map's ground did not read: {why}"),
             Self::TooLarge => f.write_str("the map has too many places for the bots' graph"),
+            Self::Areas(why) => why.fmt(f),
         }
     }
 }
 
 impl core::error::Error for BotError {}
 
-/// The bots of a game: a mind for each, the map's graph, the weapon table and the seed.
+/// The bots of a game: a mind for each, the level they go about in, the weapon table and the seed.
 #[derive(Debug)]
 pub struct Bots {
     minds: BTreeMap<ClientId, Mind>,
+    areas: Option<Areas>,
     graph: Option<Graph>,
     weapons: Weapons,
     seed: u64,
@@ -158,24 +163,19 @@ pub struct Bots {
 pub struct BotMinds(BTreeMap<ClientId, Mind>);
 
 impl Default for Bots {
+    /// Bots in no level, who stand where they are (BOT-7.2), with id's weapons and `DEFAULT_SEED`.
     fn default() -> Self {
-        Self::new(None)
-    }
-}
-
-impl Bots {
-    /// Bots that route along `graph`, or stand where they are with none (BOT-7.2), with id's
-    /// weapons and `DEFAULT_SEED`.
-    #[must_use]
-    pub fn new(graph: Option<Graph>) -> Self {
         Self {
             minds: BTreeMap::new(),
-            graph,
+            areas: None,
+            graph: None,
             weapons: Weapons::id(),
             seed: DEFAULT_SEED,
         }
     }
+}
 
+impl Bots {
     /// The bots with a mod's weapon table (BOT-6.1).
     #[must_use]
     pub fn with_weapons(mut self, weapons: Weapons) -> Self {
@@ -194,6 +194,27 @@ impl Bots {
     pub const fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
+    }
+
+    /// The bots are in the level of the compiled map `bsp` from now on, of which they know nothing yet
+    /// (BOT-9.7).
+    ///
+    /// # Errors
+    ///
+    /// [`BotError::Areas`] for a map that they cannot go about in: they stand where they are (BOT-7.2).
+    pub fn enter_level(&mut self, bsp: &Bsp<'_>) -> Result<(), BotError> {
+        for mind in self.minds.values_mut() {
+            mind.enters_level();
+        }
+        self.areas = None;
+        self.areas = Some(Areas::of(bsp).map_err(BotError::Areas)?);
+        Ok(())
+    }
+
+    /// The areas of the level that they are in, `None` in none.
+    #[must_use]
+    pub const fn areas(&self) -> Option<&Areas> {
+        self.areas.as_ref()
     }
 
     /// The graph the bots route along from now on (BOT-2).
@@ -322,7 +343,6 @@ impl Bots {
             if let Some(text) = world.take_centre_print(*id) {
                 mind.read(&text);
             }
-            mind.watch_floor(world, progs, me)?;
             let view = View {
                 me,
                 bodies: &bodies,
@@ -332,7 +352,8 @@ impl Bots {
                 time,
                 frametime,
             };
-            let cmd = mind.decide(&view, self.graph.as_ref(), &self.weapons);
+            let level = self.areas.as_ref().map(|areas| (areas, &*world, progs));
+            let cmd = mind.decide(&view, &self.weapons, level);
             world.set_command(*id, cmd);
         }
         Ok(())

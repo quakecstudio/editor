@@ -2356,16 +2356,16 @@ fn bots_wait_for_a_held_load() {
     assert_eq!(loaded.world().client_name(first), Some(b"Moss".to_vec()));
 }
 
-// spec BOT-9.5: after a map swap a game with room for bots makes their graph again
+// spec BOT-9.7: after a map swap the bots of a game with room for them go about in the new map
 #[test]
-fn a_swap_makes_the_bots_graph_again() {
+fn a_swap_puts_the_bots_in_the_new_map() {
     let mut game = game_with_room_for_bots();
     let bytes = floor_file(-30.0, qs_bsp::BspFormat::Quake);
     game.set_files(Rc::new(move |name: &str| {
         (name == "maps/new.bsp").then(|| bytes.clone())
     }));
     game.set_screen(Screen::Headless);
-    assert!(game.bot_graph.is_none());
+    assert!(game.bots.areas().is_none());
     let mut session = Session::new();
     let init = request(
         0,
@@ -2380,10 +2380,7 @@ fn a_swap_makes_the_bots_graph_again() {
         &json!({ "bsp": "maps/new.bsp", "models": [] }),
     )
     .unwrap();
-    assert!(
-        game.bot_graph.is_some(),
-        "the new map's graph is being made"
-    );
+    assert!(game.bots.areas().is_some());
 }
 
 // spec AGPLAY-4.22: a place the graph cannot be made from leaves the graph as it was, and the next

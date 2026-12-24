@@ -44,7 +44,7 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
 }
 
 // spec NAV-3.3: in the air over the end's height it runs on while its speed brings it down by the end,
-// and back when that would carry it more than 8 past; one that has yet to rise to a ledge runs on
+// and back when that would carry it past, by no more than takes off what is too much; one that has yet to rise to a ledge runs on
 #[test]
 fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
     let mut making = Making::new(east(Travel::Leap, 0.0));
@@ -54,8 +54,15 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
         making.steer(&me, || None).forward
     };
     assert!(runs(200.0, 64.0) > 0.0, "80 along of 100");
-    assert!(runs(260.0, 64.0) > 0.0, "104 along: no more than 8 past");
-    assert!(runs(320.0, 64.0) < 0.0, "128 along");
+    // 104 along is 10 a second too fast, and a frame of the 72nd of a second at 10 times what it asks
+    // for takes that off with 72.
+    let back = runs(260.0, 64.0);
+    assert!((back + 72.0).abs() < 1.0, "{back}");
+    let back = runs(500.0, 64.0);
+    assert!(
+        (back + 400.0).abs() < 1.0,
+        "200 along, as fast as it can: {back}"
+    );
     assert!(runs(320.0, -40.0) > 0.0, "still under it");
 }
 

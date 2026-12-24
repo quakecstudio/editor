@@ -15,10 +15,9 @@ use std::rc::Rc;
 
 use qc_progs::Progs;
 use qs_bots::Bots;
-use qs_bsp::{Bsp, BspFormat, BspLoader};
+use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::scenario::Driver;
-use qs_sim::spawn::{Deathmatch, Inhibit};
 use qs_sim::{ClientId, LoadOptions, MaxPlayers, QcValue, World};
 
 use crate::shape_stairs::{FRAME, progs_of};
@@ -189,16 +188,8 @@ fn played(progs: &Progs<'_>, deathmatch: &str, map: &[u8]) -> (World, Bots) {
     let mut world = World::load(progs, "room", &bsp, Rc::new(|_: &str| None), options).unwrap();
     world.settle(progs).unwrap();
     world.connect(progs).unwrap();
-    let graph = Bots::graph_of(
-        &compiled.bsp,
-        BspFormat::Quake,
-        Inhibit::Quake {
-            deathmatch: Deathmatch::On,
-            skill: 1,
-        },
-    )
-    .unwrap();
-    let mut bots = Bots::new(Some(graph));
+    let mut bots = Bots::default();
+    bots.enter_level(&bsp).unwrap();
     assert!(bots.is_empty());
     world.console("addbot 2\n");
     for _ in 0..(72 * 6) {

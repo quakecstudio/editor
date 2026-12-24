@@ -41,9 +41,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   water, slime or lava (PHYS-8.4, BOT-2.49), as the world's hull 0 has them, and its box fits. There it
   goes between points of the liquid, not floors: one in each cube of 48 units on a side in which it
   swims at the cube's middle, or else at a point off that by 16 aside, or by 8, 16 or 23 up or down, or
-  by several of these. A swimmer is
-  at the nearest of these, in its cube or one of the 26 round it, that it swims straight to. A level
-  has at most 200,000 of them.
+  by several of these. Two cubes side by side may have places that the player does not swim straight
+  between, as at the mouth of a low passage. They get one more place, a point of either cube that it
+  swims straight to from both. When there is none, they get two: a point of each cube, straight across
+  from each other. A swimmer is at the nearest of these, in its cube or one of the 26 round it, that it
+  swims straight to. A level has at most 200,000 of them.
 
 ## NAV-2 Moves proposed
 
@@ -70,10 +72,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   from there, when that is on another floor and no more than a jump up. The way back between the same
   two places is proposed too, as a narrow floor's edge may lie between the points of a wide one's.
 - **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more than a step.
-  It goes to the middle of another floor, or to a point beside one of its corners, that is
-  no more than 60 degrees aside of straight out from the edge. A player at its top speed gets there
-  before it falls to that height, and fits along the way at each tenth of the flight. The 14 nearest
-  are proposed from each point.
+  It goes to the nearest of these points of another floor that is no more than 60 degrees aside of
+  straight out from the edge: 16 units in from the points along its edges (NAV-2.2), beside its
+  corners, and its middle. A player at its top speed gets there before it falls to that height, and
+  fits along the way at each tenth of the flight. Those to the 14 nearest floors are proposed from each
+  point. Quake III's `AAS_Reachability_Jump` goes between the closest points of two floors' edges.
 - **NAV-2.5** Of the moves of one way between the same two floors, the three shortest are proposed whose
   starts are 16 units or more apart: one may fail where another does not.
 - **NAV-2.6** From each point of a liquid, a swim is proposed to each point in the 26 cubes round it
@@ -94,7 +97,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   and the numbers the level moves it by (BOT-4.16).
 - **NAV-3.2** Each frame the player faces the end of the move and runs.
 - **NAV-3.3** In the air, no more than a step below the end's height, it runs back when its speed
-  would carry it more than 8 units past the end by the time it falls to that height.
+  would carry it past the end by the time it falls to that height. It asks for no more speed back than
+  takes off what is too much in a frame of a 72nd of a second (PHYS-9.7). At all its speed it would lose
+  so much in one frame that it lands short.
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
   pressed once, on the ground, when the player is as far along the move as the edge. Neither is
   pressed in two frames in a row, as id's `PlayerJump` wants the button let go first.
@@ -108,7 +113,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   not tried.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
-  start.
+  start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door
+  that the floor runs under. It then makes the move from where it is.
 
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
@@ -215,6 +221,9 @@ can find one.
     button that no one reaches.
   - The top of a thing that moves is stood on.
   - A teleporter and a thing that pushes are entered (NAV-6.10).
+
+  The way of a thing may change, as id's secret door takes damage only while it is shut. Then the player
+  uses it in the way of now, and still knows whether it has tried it and whether it did something.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
   move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
   at one for 6. It stops sooner when the thing moves, when an item is touched or gone, or when a thing
@@ -233,7 +242,10 @@ can find one.
   - Anywhere, to see what there is.
 
   With either of the last two it does not use an exit, and makes no move whose trial ends the level.
-- **NAV-6.9** A player that has several points to choose from asks how long the way to each is. A way's
+  With the last it has no way once it has seen all that it can and has used each thing once: it does
+  neither of what NAV-6.6 and NAV-6.7 say.
+- **NAV-6.9** A player that has several points to choose from asks how long the way to each is. It first
+  looks about, so that one that has just come into a level knows where it stands. A way's
   length is what the player runs, at 320 units a second, in the time that its moves are taken to take
   (NAV-4.2). A point that it knows no way to has none.
 - **NAV-6.10** A player that comes to a `trigger_teleport` or a `trigger_push` that it knows tries going
@@ -242,3 +254,5 @@ can find one.
   comes to rest at another place it knows a new move there (NAV-4.5), and goes that way when its route
   leads there. Quake III has a kind of move for each (`AAS_Reachability_Teleport`,
   `AAS_Reachability_JumpPad`).
+- **NAV-6.11** A player with nothing else to do asks for one of the places that it has seen, by its
+  number among them, to go there.

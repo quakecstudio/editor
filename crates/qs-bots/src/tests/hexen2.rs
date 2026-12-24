@@ -252,7 +252,7 @@ fn a_hurt_bot_drinks_a_flask() {
     let impulse = |body: &Body, time| {
         let bodies = [body.clone()];
         let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     let hurt = with(
@@ -275,7 +275,7 @@ fn a_hurt_bot_drinks_a_flask() {
     let bodies = [hurt];
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
     let mut send = |time| {
-        mind.decide(&view(&bodies[0], &bodies, &[], time), None, &weapons)
+        mind.decide(&view(&bodies[0], &bodies, &[], time), &weapons, None)
             .impulse
     };
     assert_eq!(send(1.0), FLASK);
@@ -302,11 +302,26 @@ fn a_hexen2_bot_fights() {
     let mut fired = false;
     for frame in 0..72_u32 {
         let time = f64::from(frame) / 72.0;
-        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], time), None, &weapons);
+        let cmd = mind.decide(&view(&bodies[0], &bodies, &[3], time), &weapons, None);
         assert_eq!(cmd.impulse, 0, "its second weapon is in hand");
         fired |= cmd.buttons & 1 != 0;
     }
     assert!(fired, "it fires within a second");
+}
+
+// spec BOT-10.7: a player is measured from 24 above its feet, whose height is its `absmin` and the 1 that
+// `SV_LinkEdict` takes off, in Hexen II with the origin at the feet as in Quake with it 24 above them
+#[test]
+fn a_player_stands_24_above_its_feet_in_each_game() {
+    let at = Vec3::new(10.0, 20.0, 64.0);
+    let hexen2 = Body {
+        origin: at,
+        // `setsize (self, '-16 -16 0', '16 16 56')`.
+        abs: Bounds::new(Vec3::new(-7.0, 3.0, 63.0), Vec3::new(27.0, 37.0, 121.0)),
+        ..player(PlayerClass::PALADIN, 0.0, 0.0)
+    };
+    assert_eq!(crate::standing(&hexen2), at.with_z(88.0));
+    assert_eq!(crate::standing(&super::body(2, at)), at);
 }
 
 /// `LUMP_MODELS`, the models' place in the BSP's lump directory, after the version.
@@ -382,36 +397,4 @@ fn a_hexen2_graph_keeps_what_the_game_keeps() {
     assert!(!up(coop(Hexen2Play::Coop)), "the lift is freed in coop");
     assert!(up(coop(Hexen2Play::Deathmatch)));
     assert!(up(super::quake(Deathmatch::Off)));
-}
-
-// spec BOT-10.7: a bot measures where it stands against its graph from its feet, so a Hexen II
-// player, whose origin is at its feet, takes the place it stands on and runs for the next
-#[test]
-fn a_hexen2_bot_walks_its_route_from_its_feet() {
-    // `setsize (self, '-16 -16 0', '16 16 56')`, and SV_LinkEdict's margin of 1.
-    let me = Body {
-        abs: Bounds::new(Vec3::new(-17.0, -17.0, -1.0), Vec3::new(17.0, 17.0, 57.0)),
-        ..player(PlayerClass::PALADIN, 0.0, 0.0)
-    };
-    let me = Body {
-        origin: Vec3::ZERO,
-        ..me
-    };
-    let bodies = [me];
-    let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
-    // The graph's places are at a Quake player's origin, 24 above the floor.
-    mind.follow(
-        vec![Vec3::new(0.0, 0.0, 24.0), Vec3::new(0.0, 200.0, 24.0)],
-        0.0,
-    );
-    let cmd = mind.decide(
-        &view(&bodies[0], &bodies, &[], 0.0),
-        None,
-        &Weapons::hexen2(),
-    );
-    // It looks east and the next place is north: to its left.
-    assert!(
-        cmd.forward.abs() < 100.0 && cmd.side.abs() > 350.0,
-        "{cmd:?}"
-    );
 }

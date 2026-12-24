@@ -482,11 +482,7 @@ fn a_player_swims_a_pool_and_climbs_out() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = room_map(&[([256.0, 512.0], 0.0)], None);
-    let pool = cuboid([0.0, -128.0, -256.0], [256.0, 128.0, -16.0], "*water1");
-    let mut group = Entity::new();
-    group.set(b"classname", b"func_group").unwrap();
-    group.items.push(Item::Brush(pool));
-    map.push_entity(group);
+    add_pool(&mut map, 256.0);
     let to = Vec3::new(450.0, 40.0, 24.0);
     let bsp = compiled(&map);
     let (end, at) = travelled(&progs, &bsp, to, 1440);
@@ -497,6 +493,30 @@ fn a_player_swims_a_pool_and_climbs_out() {
     let deep = Vec3::new(120.0, 0.0, -100.0);
     let place = level.place_at(deep);
     assert!(place.is_some_and(|place| place.index() >= level.floors().len()));
+}
+
+/// Fills the pit of `map` from x 0 to `to` with water, 16 under the floor.
+fn add_pool(map: &mut MapFile, to: f64) {
+    let pool = cuboid([0.0, -128.0, -256.0], [to, 128.0, -16.0], "*water1");
+    let mut group = Entity::new();
+    group.set(b"classname", b"func_group").unwrap();
+    group.items.push(Item::Brush(pool));
+    map.push_entity(group);
+}
+
+// spec NAV-1.8: a pool that a wall parts but for a passage 64 high at its bottom, where no straight way
+// goes from the middle of the water before it into it, is swum through, as e2m5's sewer
+#[test]
+fn a_low_passage_under_water_is_swum_through() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([400.0, 512.0], 0.0)], None);
+    let wall = cuboid([200.0, -128.0, -192.0], [312.0, 128.0, 256.0], "rock");
+    map.entities[0].items.push(Item::Brush(wall));
+    add_pool(&mut map, 400.0);
+    let to = Vec3::new(450.0, 40.0, 24.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 2160);
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
 }
 
 /// A room with a step at x 216, whose way there `wall` stands in.
@@ -1072,4 +1092,27 @@ fn a_way_is_as_long_as_the_run_over_its_floors() {
     let way = navigator.ways_to(&areas, &world, &progs, id, &[to])[0].unwrap();
     // 700 straight on, and a little for the step.
     assert!((695.0..760.0).contains(&way), "{way}");
+}
+
+// spec NAV-6.8, NAV-6.11: a player that only looks about soon has seen a room and has no way on, and does
+// not go over all of its floors; it may then go to any of the places that it has seen
+#[test]
+fn a_player_that_looks_about_is_done_once_it_has_seen_the_level() {
+    let id = ClientId::FIRST;
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let (mut world, areas, _) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let is_done = (0..720).any(|_| {
+        let step = navigator.step(&areas, &world, &progs, id, Goal::Anywhere);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+        step == Step::NoWay
+    });
+    assert!(is_done);
+    let (seen, been) = navigator.known();
+    assert_eq!((seen, been), (areas.floors().len(), 1));
+    let place = |n| navigator.place_seen(&areas, &world, &progs, id, n);
+    assert!((0..seen).all(|n| place(n).is_some()));
+    assert_eq!(place(seen), None);
 }

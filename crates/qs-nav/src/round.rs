@@ -67,6 +67,11 @@ impl Round {
         aside: 0,
     };
 
+    /// Whether the player goes to the side of something that holds it up.
+    pub(crate) const fn is_held_up(self) -> bool {
+        self.aside > 0
+    }
+
     /// The command of a player that runs along `way`. What `is_let_by` says is waited for: a thing
     /// beside it that moves, as a door that opens.
     pub(crate) fn command(

@@ -231,7 +231,7 @@ pub enum Goal {
     Exit,
     /// To this point on a floor.
     Place(Vec3),
-    /// Where it has not been yet, but not out of the level.
+    /// To what it has not seen or used yet, but not out of the level.
     Anywhere,
 }
 
@@ -242,6 +242,15 @@ pub struct Navigator {
     journey: Journey,
     known: Known,
     using: Option<Using>,
+}
+
+impl core::fmt::Debug for Navigator {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Navigator")
+            .field("known", &self.known())
+            .field("using", &self.using)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Navigator {
@@ -261,11 +270,31 @@ impl Navigator {
         (self.known.seen.len(), self.known.been.len())
     }
 
-    /// How long the way to each of `points` is that client `id` of `world` knows, in the units that it
-    /// runs in as long, `None` for one that it knows no way to (NAV-6.9).
+    /// The middle of one of the places that the player has seen, the one numbered `n` of them, `None` when
+    /// it has seen fewer or that one is not there now (NAV-6.11).
     #[must_use]
-    pub fn ways_to(
+    pub fn place_seen(
         &self,
+        areas: &Areas,
+        world: &World,
+        progs: &Progs<'_>,
+        id: ClientId,
+        n: usize,
+    ) -> Option<Vec3> {
+        let game = Game {
+            areas,
+            world,
+            progs,
+            id,
+        };
+        let &place = self.known.seen.iter().nth(n)?;
+        game.scene(self.journey.rests()).middle_of(place)
+    }
+
+    /// How long the way to each of `points` is that client `id` of `world` knows, in the units that it
+    /// runs in as long, `None` for one that it knows no way to (NAV-6.9). It looks about first.
+    pub fn ways_to(
+        &mut self,
         areas: &Areas,
         world: &World,
         progs: &Progs<'_>,
@@ -278,14 +307,15 @@ impl Navigator {
             progs,
             id,
         };
-        let scene = game.scene(self.journey.rests());
-        let here = Mover::of(world, progs, id).and_then(|me| {
-            let place = scene.place_at(me.at)?;
-            Some(Stand { place, at: me.at })
-        });
-        let Some(here) = here else {
+        let Some(me) = Mover::of(world, progs, id) else {
             return vec![None; points.len()];
         };
+        self.looks(&game, &me);
+        let scene = game.scene(self.journey.rests());
+        let Some(place) = scene.place_at(me.at) else {
+            return vec![None; points.len()];
+        };
+        let here = Stand { place, at: me.at };
         let lengths = self
             .journey
             .lengths(&scene, here, |place| self.known.seen.contains(&place));
@@ -319,8 +349,7 @@ impl Navigator {
             Goal::Exit => LevelEnd::Taken,
             Goal::Place(_) | Goal::Anywhere => LevelEnd::KeptOut,
         });
-        self.journey.look(&game, &me);
-        self.known.look(&game, self.journey.rests(), &me);
+        self.looks(&game, &me);
         if let Some(command) = self.uses(&game, &me) {
             return Step::Go(command);
         }
@@ -363,6 +392,10 @@ impl Navigator {
         if self.known.goes_back() {
             return Step::Go(UserCmd::default());
         }
+        // One that only looks about has seen what there is.
+        if goal == Goal::Anywhere {
+            return Step::NoWay;
+        }
         if let Some(at) = self.known.left_on(here, me.at) {
             self.using = Some(Using {
                 edict: None,
@@ -376,6 +409,12 @@ impl Navigator {
             return Step::Go(UserCmd::default());
         }
         Step::NoWay
+    }
+
+    /// The player looks about, when it is time to (NAV-5.2, NAV-6.1).
+    fn looks(&mut self, game: &Game<'_>, me: &Mover) {
+        self.journey.look(game, me);
+        self.known.look(game, self.journey.rests(), me);
     }
 
     /// The edict of what the player shoots at now, if anything (NAV-6.4).
@@ -502,7 +541,7 @@ impl Known {
                 seen,
             )
             .or_else(|| {
-                if self.has_changed {
+                if self.has_changed || goal == Goal::Anywhere {
                     return None;
                 }
                 // What is left of the floor it is on comes before another's.
@@ -724,11 +763,7 @@ impl Known {
             return;
         }
         if what == Use::Shoot {
-            let Some(here) = scene.place_at(me).filter(|_| {
-                self.things
-                    .get(&body.number)
-                    .is_none_or(|thing| thing.what != Use::Shoot || !thing.is_tried)
-            }) else {
+            let Some(here) = scene.place_at(me) else {
                 return;
             };
             let thing = self.things.entry(body.number).or_insert_with(|| Thing {
@@ -739,6 +774,11 @@ impl Known {
                 is_tried: false,
                 has_worked: false,
             });
+            // A secret door is touched as it moves, and shot again once it is shut.
+            if thing.what != what {
+                thing.what = what;
+                thing.from.clear();
+            }
             let far = |at: Vec3| (at - middle).length();
             let best = thing.from.entry(here).or_insert(me);
             if far(me) < far(*best) {
@@ -754,6 +794,10 @@ impl Known {
             is_tried: false,
             has_worked: false,
         };
+        if let Some(before) = self.things.get(&body.number) {
+            thing.is_tried = before.is_tried;
+            thing.has_worked = before.has_worked;
+        }
         thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
         self.things.insert(body.number, thing);
     }

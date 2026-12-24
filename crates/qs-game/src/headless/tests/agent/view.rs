@@ -294,20 +294,8 @@ fn kinds(digest: &Value) -> BTreeSet<String> {
 fn state_makes_the_graph_and_answers_its_view() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        // A game with room for bots has the graph made as the level loads (BOT-9.1); the
-        // others have none until it is asked for.
-        let before = match spec.game {
-            GameKind::QuakeWorld => {
-                host.world.game.wait_for_bot_graph();
-                let before = advanced_state(&mut host, 1);
-                assert!(before["view"].is_object(), "{before}");
-                before
-            }
-            GameKind::Quake | GameKind::Hexen2 => advanced_state(&mut host, 1),
-        };
-        if spec.game != GameKind::QuakeWorld {
-            assert_eq!(before["view"], Value::Null, "{:?}: {before}", spec.game);
-        }
+        let before = advanced_state(&mut host, 1);
+        assert_eq!(before["view"], Value::Null, "{:?}: {before}", spec.game);
         let digest = state(&mut host, None);
         assert!(!places(&digest).is_empty(), "{:?}: {digest}", spec.game);
         assert!(digest["view"]["surfaces"].is_array(), "{:?}", spec.game);
@@ -505,24 +493,15 @@ fn where_a_wind_leads_is_listed_from_its_foot() {
 fn the_cubes_the_player_was_in_are_visited() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        // A second's run toward the doorway, before any graph in a game that makes it when
-        // asked; QuakeWorld's is made as the level loads.
-        if spec.game == GameKind::QuakeWorld {
-            host.world.game.wait_for_bot_graph();
-        }
+        // A second's run toward the doorway, before there is a graph.
         host.call("input", &json!({ "buttons": ["forward"] }));
         advanced_state(&mut host, 72);
         host.call("input", &json!({ "buttons": [] }));
         advanced_state(&mut host, 36);
         let first = places(&state(&mut host, None));
         let visited: Vec<&Value> = first.iter().filter(|p| p["visited"] == true).collect();
-        match spec.game {
-            GameKind::Quake | GameKind::Hexen2 => {
-                assert_eq!(visited.len(), 1, "{:?}: {first:?}", spec.game);
-                assert!(x(visited[0]) > -384.0, "{:?}: {visited:?}", spec.game);
-            }
-            GameKind::QuakeWorld => assert!(visited.len() >= 2, "{first:?}"),
-        }
+        assert_eq!(visited.len(), 1, "{:?}: {first:?}", spec.game);
+        assert!(x(visited[0]) > -384.0, "{:?}: {visited:?}", spec.game);
         host.call("checkpoint", &json!({ "name": "start" }));
         let (walked, _) = host.call("goto", &json!({ "point": [-448.0, -192.0, 24.0] }));
         assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);

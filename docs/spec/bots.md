@@ -629,17 +629,8 @@ opens them.
 
 ### Behaviour
 
-- **BOT-4.1** A bot chooses where to go:
-  - when it has no route, at most every half second: it has come to the end of its route or found
-    none;
-  - when it has moved less than 32 units in two seconds while it has a route, and then it also
-    jumps;
-  - when it reaches the item it went for;
-  - every four seconds.
-
-  It weighs each goal by its need of it divided by one plus the route's length over 256. It takes
-  the goal of the greatest weight above 0. With none it goes to a place of the graph chosen at
-  random.
+- **BOT-4.1** **Withdrawn** 2026-12-23: it had a bot route along a graph of the whole map; replaced by
+  BOT-4.25, and by BOT-4.27 for when a walker is stuck.
 - **BOT-4.2** A bot's need of an item that lies where it can be picked up (`solid` is
   `SOLID_TRIGGER`), by its classname: a weapon of the weapon table it does not hold, the
   weapon's value; one it holds, 5. `item_health`, its missing health below 100. `item_armor1`, `item_armor2` and `item_armorInv`, 30, 50
@@ -652,11 +643,10 @@ opens them.
   that friend, 100, plus 1 for each unit past 256, so that it follows the player.
 - **BOT-4.4** **Withdrawn** 2026-12-14: a bot in water waited under a place it had to swim
   up to, and jumped gaps from a standstill; replaced by BOT-4.8.
-- **BOT-4.5** An item a bot comes within 48 units of across, and 48 up or down, is passed over as a
-  goal for ten seconds. So one it cannot take, as a weapon it holds in coop, does not hold it there.
-- **BOT-4.6** A bot is stuck short of an item it goes for when it has moved less than 32 units in
-  two seconds (BOT-4.1). That item is passed over as a goal for ten seconds, as one it reached is
-  (BOT-4.5). So one it cannot reach, as behind a window, does not hold it there.
+- **BOT-4.5** **Withdrawn** 2026-12-23: it passed an item over by how near the bot came to it; replaced
+  by BOT-4.26.
+- **BOT-4.6** **Withdrawn** 2026-12-23: it passed an item over by how little the bot had moved; replaced
+  by BOT-4.26.
 - **BOT-4.7** A bot's jump (BOT-4.8) is pressed for one place of its route at a time, and only while
   `flags` has `FL_ONGROUND`, 512; it is held for that place in the air. It is let go in two cases:
   - the place it jumps for changes, to the next place or to a new route;
@@ -777,7 +767,7 @@ opens them.
     `plat_center_touch`).
   - The walker is not stuck while it waits there. A plat rests at its top for 3 seconds
     ("`self.nextthink = self.ltime + 3;`", `plats.qc`, `plat_hit_top`). When the plat has stayed at
-    its top for 4 seconds, something else holds it, and the stuck check of BOT-4.1 applies again.
+    its top for 4 seconds, something else holds it, and the stuck check of BOT-4.27 applies again.
   - Once the plat goes down, the walker follows its route onto the plat.
   - Once over the plat it leaves it as soon as it can (BOT-4.23). If it stayed, it would touch the trigger at the
     bottom, and the plat would carry it up again.
@@ -846,7 +836,7 @@ opens them.
   - The route walks to it from the leap's place, with no gap, ledge or drop on the way (BOT-4.8).
   - It is within 8 of the leap's line, and so is the walker.
   - The walker is level with it or past it along that line.
-- **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.1) until it lands. Under a weak
+- **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.27) until it lands. Under a weak
   gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
   when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
 - **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or not
@@ -856,12 +846,12 @@ opens them.
   So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
   brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
 - **BOT-4.20** A walker whose next move goes into a door that is opening (BOT-2.23) waits for it,
-  and is not stuck (BOT-4.1), while the door has moved within the last two seconds. It is measured
+  and is not stuck (BOT-4.27), while the door has moved within the last two seconds. It is measured
   again once the door no longer opens in its way. A door held back as it opens keeps its speed
   but does not move, as `door_blocked` turns back only a door whose `wait` is not below 0 ("`if
   (self.wait >= 0)`", `doors.qc`), so the walker stops waiting for it.
-- **BOT-4.21** A bot's routes go through no shut door (BOT-2.23). A bot blocked by a door is stuck,
-  and chooses its goal again from where it stands (BOT-4.1).
+- **BOT-4.21** **Withdrawn** 2026-12-23: it kept a bot's routes out of shut doors; replaced by BOT-4.25,
+  as a bot tries each move in the game as it is now (NAV-3.6).
 - **BOT-4.22** A walker waits at the foot of a plat that is up. This holds when its next place is
   on the plat's bottom, within 48 of the walker's height, and the plat's top is more than 18 above
   that place and will move by itself (its `nextthink` is above 0). It holds too when its next move
@@ -902,6 +892,28 @@ opens them.
   starts and on its top where firing moves it. A move between two such places may be higher in the
   game: e2m7's stairs rise out of a pool for 5 seconds, and their first step is then 22 up, where
   the graph has 16.
+- **BOT-4.25** A bot knows of a level only what it has seen there ([NAV-6](navigation.md)), and goes about
+  in it as NAV-4 has it. It chooses where to go again when any of these holds:
+  - its goal is over: the item is taken or needed no more, or the friend is dead or near enough;
+  - the foe that it chases (BOT-6.4) is another than when it last chose, or none;
+  - it has had a goal for four seconds;
+  - it has only looked about, or has come to its goal or found no way there, for half a second.
+
+  It weighs each goal by its need of it divided by one plus the length over 256 of the way there that it
+  knows (NAV-6.9), and takes the one of the greatest weight above 0. With none it looks about, for what
+  it has not seen. Once it has seen all that it can, it goes to one of the places it has seen, chosen at
+  random.
+
+  A bot is in a level to play there or to leave it. One that is there to leave looks for the exit in
+  place of looking about, and goes for an item only when its need of it is more than 5, that of a weapon
+  it holds.
+- **BOT-4.26** An item is passed over as a goal for ten seconds when a bot that went for it came to it or
+  found no way there, and still needs it. It is also passed over when the bot has gone for it for longer
+  than ten seconds and one more for each 160 units of the way. Each further time doubles how long it is
+  passed over, up to six times. So an item that a bot cannot take, as a weapon it holds in coop or one
+  behind a window, does not hold it there.
+- **BOT-4.27** A walker is stuck when it has moved less than 32 units in two seconds while it has a route.
+  Its first check only notes where it stands.
 
 ## BOT-5 Aim
 
@@ -946,14 +958,13 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   trace "`source + v_forward*64`", and the Crusader's warhammer strikes with `warhammer_fire`'s
   "`v_forward*64*self.scale`". A bot whose weapon in hand strikes only within reach chases the foe
   it fights:
-  - Its goal is the foe, its route the graph's to the foe's place. The route is chosen afresh every
-    half second and when it starts or stops chasing or chases another.
-  - With no route to the foe it chooses as BOT-4.1 says, once for that foe.
+  - Its goal is the foe, before all others, when it knows a way to where the foe is.
+  - With no way to the foe it chooses as BOT-4.25 says.
   - Once the foe is within 128 units across, twice the reach, and a step, 18, up or down, it runs
     straight at it from where it looks in place of walking its route.
 
-  With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.1 says; with
-  no graph it stands (BOT-7.2).
+  With a weapon that strikes from afar, or with no foe, it chooses its goals as BOT-4.25 says; with
+  no level to go about in it stands (BOT-7.2).
 
 ## BOT-7 How a bot moves
 
@@ -964,7 +975,7 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
 - **BOT-7.1** A bot moves at 400 units a second toward where it goes, as forward and side
   speeds from the angle between where it moves and where it looks, which `sv_maxspeed` then
   limits; it does not move while it waits.
-- **BOT-7.2** A bot with no graph stands where it is and still fights and respawns.
+- **BOT-7.2** A bot in a level whose areas were not found (NAV-1) stands where it is and still fights and respawns.
 - **BOT-7.3** A bot that a `centerprint` (BOT-1.9) shows a menu takes one of its choices at random,
   with its own random numbers. It sends the choice's number as its impulse, as `default.cfg`'s `bind
   1 "impulse 1"` has a person's key do. It sends it when it may next send one (BOT-6.2), before a
@@ -1009,11 +1020,13 @@ than 1 shell, 2 for the super shotgun, 1 nail, 2 for the super nailgun, 1 rocket
   skill is refused, as `addbot` would take it for the skill (BOT-1.4).
 - **BOT-9.4** A level that loads with its spawning stopped at a breakpoint (WORLD-9.7) brings
   the last level's bots in only once it is loaded again to its end, after the player.
-- **BOT-9.5** After the map is swapped for a new build of it in play (BRIDGE-4.14), the host
-  makes the bots' graph again from the new map, and the bots route along it once it is made.
+- **BOT-9.5** **Withdrawn** 2026-12-23: it had the host make the bots' graph again; replaced by
+  BOT-9.7.
 - **BOT-9.6** When `game.add_bot` is refused because every client slot is taken, its answer adds
   after the console's line how to start a game with room for bots: a coop or deathmatch game,
   from `preview.play`'s `game`, `preview.set_game` or the toolbar's Play options.
+- **BOT-9.7** The host gives the bots of a game with room for them the level's areas (NAV-1) as the level
+  loads, and those of the new map after it is swapped in play (BRIDGE-4.14). They know nothing of it yet.
 
 ## BOT-10 Hexen II's bots
 
@@ -1071,7 +1084,7 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
   a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
   entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.4): Hexen II's by its
   own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
-- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.1 to BOT-4.8) from its feet.
+- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.7, BOT-4.8) from its feet.
   Its feet are its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -=
   1;`"). The point it measures from is 24 above them, where a Quake player's origin is and the
   graph's places are. A Hexen II player's box starts at its origin, "`setsize (self, '-16 -16 0',

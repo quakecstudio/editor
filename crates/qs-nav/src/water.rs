@@ -20,6 +20,12 @@ const LIQUIDS: core::ops::RangeInclusive<i32> = -5..=-3;
 const CONTENTS_SOLID: i32 = -2;
 /// The side of the cubes that a liquid has a place in each of.
 const CUBE: f32 = 48.0;
+/// The way from a cube to the next along each axis.
+const NEXT: [Vec3; 3] = [
+    Vec3::new(CUBE, 0.0, 0.0),
+    Vec3::new(0.0, CUBE, 0.0),
+    Vec3::new(0.0, 0.0, CUBE),
+];
 /// The points of a cube tried for its place, by how far from its middle along each axis.
 const OFFSETS: [f32; 3] = [0.0, -16.0, 16.0];
 /// The same along the height, closer together, as in a shallow pool a player swims in a thin layer.
@@ -52,7 +58,7 @@ pub(crate) struct Water {
     contents: Vec<i32>,
     head: i32,
     points: Vec<Vec3>,
-    cubes: HashMap<[i32; 3], usize>,
+    cubes: HashMap<[i32; 3], Vec<usize>>,
 }
 
 impl Water {
@@ -97,6 +103,25 @@ impl Water {
 
     fn is_wet(&self, point: Vec3) -> bool {
         LIQUIDS.contains(&self.contents_at(point))
+    }
+
+    /// The places in the cubes round `point`, by their number.
+    fn near(&self, point: Vec3) -> impl Iterator<Item = (usize, Vec3)> {
+        round(cube(point))
+            .filter_map(|cube| self.cubes.get(&cube))
+            .flatten()
+            .filter_map(|&n| Some((n, *self.points.get(n)?)))
+    }
+
+    /// Makes `point` a place of the cube that it is in.
+    fn add(&mut self, point: Vec3) -> Result<(), NavError> {
+        let n = self.points.len();
+        if n >= MOST_WATERS {
+            return Err(NavError::TooLarge);
+        }
+        self.points.push(point);
+        self.cubes.entry(cube(point)).or_default().push(n);
+        Ok(())
     }
 }
 
@@ -163,16 +188,10 @@ impl Areas {
 
     /// The place of the water nearest `point` that a player swims straight to.
     pub(crate) fn water_at(&self, point: Vec3) -> Option<PlaceId> {
-        let water = self.water();
-        round(cube(point))
-            .filter_map(|cube| water.cubes.get(&cube).copied())
-            .filter_map(|n| Some(((*water.points.get(n)? - point).length(), n)))
-            .filter(|&(_, n)| {
-                water
-                    .points
-                    .get(n)
-                    .is_some_and(|&place| self.swims_between(point, place))
-            })
+        self.water()
+            .near(point)
+            .filter(|&(_, place)| self.swims_between(point, place))
+            .map(|(n, place)| ((place - point).length(), n))
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .and_then(|(_, n)| self.water_id(n))
     }
@@ -192,7 +211,8 @@ impl Areas {
         self.swims(to)
     }
 
-    /// Finds the places of the liquids of `bsp`: one in each cube where a player swims (NAV-1.8).
+    /// Finds the places of the liquids of `bsp`: one in each cube where a player swims, and those that
+    /// join two cubes (NAV-1.8).
     pub(crate) fn flood(&mut self, bsp: &Bsp<'_>) -> Result<(), NavError> {
         for leaf in bsp
             .leafs
@@ -209,7 +229,64 @@ impl Areas {
                 }
             }
         }
-        Ok(())
+        self.join_cubes()
+    }
+
+    /// The points of `cube` at which a player swims, of those tried.
+    fn swims_in(&self, cube: [i32; 3]) -> impl Iterator<Item = Vec3> {
+        let middle = middle_of(cube);
+        OFFSETS
+            .iter()
+            .flat_map(|&x| OFFSETS.iter().map(move |&y| (x, y)))
+            .flat_map(|(x, y)| HEIGHTS.iter().map(move |&z| Vec3::new(x, y, z)))
+            .map(move |off| middle + off)
+            .filter(|&point| self.swims(point))
+    }
+
+    /// Gives each two cubes side by side whose places a player does not swim straight between the
+    /// places by which it gets from the one to the other, as through a low passage.
+    fn join_cubes(&mut self) -> Result<(), NavError> {
+        let water = self.water();
+        let mut joins = Vec::new();
+        for &start in &water.points {
+            for across in NEXT {
+                let places = water
+                    .cubes
+                    .get(&cube(start + across))
+                    .and_then(|places| places.first());
+                let Some(&end) = places.and_then(|&n| water.points.get(n)) else {
+                    continue;
+                };
+                if !self.swims_between(start, end) {
+                    joins.extend(self.joins(start, end, across));
+                }
+            }
+        }
+        joins
+            .into_iter()
+            .try_for_each(|point| self.water_mut().add(point))
+    }
+
+    /// The points by which a player swims from `start` to `end`, the place of the cube that lies
+    /// `across`: one of either cube, or else one of each straight across from the other.
+    fn joins(&self, start: Vec3, end: Vec3, across: Vec3) -> Vec<Vec3> {
+        let from_start: Vec<Vec3> = self
+            .swims_in(cube(start))
+            .filter(|&point| self.swims_between(start, point))
+            .collect();
+        let bend = from_start
+            .iter()
+            .copied()
+            .chain(self.swims_in(cube(end)))
+            .find(|&point| self.swims_between(start, point) && self.swims_between(point, end));
+        if let Some(bend) = bend {
+            return vec![bend];
+        }
+        from_start
+            .into_iter()
+            .map(|point| [point, point + across])
+            .find(|&[near, far]| self.swims_between(near, far) && self.swims_between(far, end))
+            .map_or_else(Vec::new, Vec::from)
     }
 
     /// Gives `cube` its place, the first of its points at which a player swims.
@@ -217,23 +294,8 @@ impl Areas {
         if self.water().cubes.contains_key(&cube) {
             return Ok(());
         }
-        let middle = middle_of(cube);
-        let found = OFFSETS
-            .iter()
-            .flat_map(|&x| OFFSETS.iter().map(move |&y| (x, y)))
-            .flat_map(|(x, y)| HEIGHTS.iter().map(move |&z| Vec3::new(x, y, z)))
-            .map(|off| middle + off)
-            .find(|&point| self.swims(point));
-        if let Some(point) = found {
-            let water = self.water_mut();
-            let n = water.points.len();
-            if n >= MOST_WATERS {
-                return Err(NavError::TooLarge);
-            }
-            water.points.push(point);
-            water.cubes.insert(cube, n);
-        }
-        Ok(())
+        let found = self.swims_in(cube).next();
+        found.map_or(Ok(()), |point| self.water_mut().add(point))
     }
 
     /// Proposes the moves from each place of the water: to those round it, and out over a rim
@@ -243,10 +305,8 @@ impl Areas {
             let Some(from) = self.water_id(n) else {
                 continue;
             };
-            let near = round(cube(start)).filter_map(|cube| self.water().cubes.get(&cube).copied());
-            for other in near.filter(|&other| other != n) {
-                let (Some(to), Some(&end)) = (self.water_id(other), self.waters().get(other))
-                else {
+            for (other, end) in self.water().near(start).filter(|&(other, _)| other != n) {
+                let Some(to) = self.water_id(other) else {
                     continue;
                 };
                 if self.swims_between(start, end) {

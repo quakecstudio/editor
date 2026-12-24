@@ -261,17 +261,13 @@ pub fn play_on_game(
     world
         .settle(&progs)
         .map_err(|e| game_error(e.to_string()))?;
-    // BOT-9.1: a game with room for bots plays them along its map's graph, with the entities its
-    // spawn kept (BOT-2.4). A scenario is Quake's (SCN-2.11), and its bots hold its weapons.
-    let bots = if host.maxplayers.is_multiplayer() {
-        let in_play = qs_bots::InPlay::of(&world, &progs, Vec::new());
-        let graph = Bots::graph_from(&bsp_bytes, world.bsp_format(), world.inhibit(), &in_play)
+    // BOT-9.1: a game with room for bots plays them in its map. A scenario is Quake's (SCN-2.11), and
+    // its bots hold its weapons.
+    let mut bots = Bots::default().with_weapons(Weapons::of(world.game()));
+    if host.maxplayers.is_multiplayer() {
+        bots.enter_level(&bsp)
             .map_err(|e| game_error(e.to_string()))?;
-        Bots::new(Some(graph))
-    } else {
-        Bots::new(None)
-    };
-    let mut bots = bots.with_weapons(Weapons::of(world.game()));
+    }
     Ok(scenario.run(&mut world, &progs, &mut bots))
 }
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A route walked place by place (BOT-4.1, BOT-4.8): the places come to, the stride toward the
+//! A route walked place by place (BOT-4.27, BOT-4.8): the places come to, the stride toward the
 //! next and whether the walker is stuck. A bot's mind walks its route with it, and an agent's
 //! `goto` the player's (AGPLAY-4).
 //!
-//! Implements BOT-4.8, and BOT-4.1's check for a walker that has not moved.
+//! Implements BOT-4.8, and BOT-4.27's check for a walker that has not moved.
 
 use qc_progs::Progs;
 use qs_map_gen::playable::{ABOARD, Doorway, Graph, LEAP, Place, QW_JUMP};
@@ -17,9 +17,9 @@ use qs_units::{Axis, Vec3};
 use crate::aim::angles_to;
 use crate::mind::{FL_ONGROUND, RUN, apart, distance, has_flag, lift_comes, mover, standing};
 
-/// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.1).
+/// How long a walker has to move [`STUCK_DISTANCE`] before it is stuck (BOT-4.27).
 const STUCK_TIME: f64 = 2.0;
-/// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.1).
+/// How far a walker moves in [`STUCK_TIME`] not to be stuck (BOT-4.27).
 const STUCK_DISTANCE: f32 = 32.0;
 /// The highest ledge a jump reaches, and how near across a walker jumps for one (BOT-4.8).
 const JUMP_HEIGHT: f32 = 48.0;
@@ -212,7 +212,7 @@ pub enum Stride {
     },
 }
 
-/// How a walker's moving went since it was last checked (BOT-4.1).
+/// How a walker's moving went since it was last checked (BOT-4.27).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// It is not yet time to check, or it moved far enough.
@@ -311,7 +311,7 @@ enum CallStage {
 }
 
 /// A route and the place of it walked to next, with where and when the walker was last checked
-/// for moving (BOT-4.8, BOT-4.6), and what it holds of the jump (BOT-4.7).
+/// for moving (BOT-4.8, BOT-4.27), and what it holds of the jump (BOT-4.7).
 #[derive(Clone, Debug)]
 pub struct Walk {
     route: Vec<Vec3>,
@@ -922,7 +922,7 @@ impl Walk {
         }
     }
 
-    /// Whether `me` is stuck at `time` (BOT-4.1): checked every [`STUCK_TIME`], it moved less
+    /// Whether `me` is stuck at `time` (BOT-4.27): checked every [`STUCK_TIME`], it moved less
     /// than [`STUCK_DISTANCE`] since the last check, with a route to walk. The first check only
     /// notes where it stands, so a walker is never measured from a place it never was. One that
     /// waits for a plat it called (BOT-4.8), for one on its way back (BOT-4.9), for one to go

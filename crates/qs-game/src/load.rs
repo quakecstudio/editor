@@ -1509,7 +1509,7 @@ impl Args {
             Reporting::Off
         };
         let mut game = Game::new(world, progs_bytes.clone(), reporting);
-        // BOT-9.1: a game with room for bots has their graph made beside it.
+        // BOT-9.7: the bots of a game with room for them go about in it.
         game.set_map_bsp(bytes.clone());
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
