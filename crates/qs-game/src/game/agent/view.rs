@@ -19,9 +19,9 @@ use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
 use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
-use super::super::Game;
 use super::digest::Listing;
 use super::until::{box_distance, vector};
+use crate::game::Game;
 
 /// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;

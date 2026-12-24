@@ -13,7 +13,7 @@ use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
+use crate::journey::{Bar, Choice, Finding, Game, Journey, LevelEnd, Stand, Step};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
 use crate::moves::{Lands, Move, Travel};
@@ -448,8 +448,13 @@ impl Navigator {
             Goal::Place(_) | Goal::Anywhere => LevelEnd::KeptOut,
         });
         self.looks(&game, &me);
+        let was_using = self.using.is_some();
         if let Some(command) = self.uses(&game, &me) {
             return Step::Go(command);
+        }
+        if was_using {
+            // What that set off counts before the player chooses where to go (NAV-6.13).
+            self.known.opens(&game, &mut self.journey);
         }
         let known = &self.known;
         let choose = |journey: &Journey, scene: &crate::Scene<'_>, here| {
@@ -795,8 +800,16 @@ impl Known {
     fn opens(&mut self, game: &Game<'_>, journey: &mut Journey) {
         let now = game.world.time();
         let moving: BTreeSet<usize> = game.scene(journey.rests()).moving().collect();
-        let set_off = moving.difference(&self.moving);
-        self.set_off.extend(set_off.map(|&thing| (thing, now)));
+        for &thing in moving.difference(&self.moving) {
+            // What the player tried in vain has opened for the first time: it goes to see (NAV-6.17).
+            if self.set_off.insert(thing, now).is_none()
+                && let Some(tried) = self.things.get_mut(&thing)
+                && tried.what == Use::Press
+                && !tried.has_worked
+            {
+                tried.is_tried = false;
+            }
+        }
         self.moving = moving;
         self.used.take_if(|used| now - used.ended > SETS_OFF);
         if let Some(used) = self.used {
@@ -815,8 +828,11 @@ impl Known {
             let Some(thing) = self.things.get_mut(&opener.edict) else {
                 continue;
             };
-            let is_in_the_way =
-                !self.moving.contains(&stopper) && scene.stop(stop.at).contains(&stopper);
+            let still_bars = match stop.bar {
+                Bar::InTheWay => scene.stop(stop.at).contains(&stopper),
+                Bar::Away(place) => !scene.is_there(place),
+            };
+            let is_in_the_way = still_bars && !self.moving.contains(&stopper);
             if !is_in_the_way || thing.used > stop.when {
                 continue;
             }

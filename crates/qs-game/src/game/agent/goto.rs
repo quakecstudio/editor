@@ -19,11 +19,11 @@ use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Value, json};
 
-use super::super::{Game, GraphMaking, f64_to_f32};
 use super::digest::float;
 use super::until::box_distance;
 use super::view;
 use super::{Advance, AdvanceEnd, Course, Waiting, frames_asked, refused};
+use crate::game::{Game, GraphMaking, f64_to_f32};
 
 /// `FL_JUMPRELEASED`, the bit of the player's `flags` the game sets once it has read a move
 /// without jump and clears as the player jumps, in Quake's, QuakeWorld's and Hexen II's
@@ -574,7 +574,7 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
 
 impl Game {
     /// `goto` (AGPLAY-4.17): the walk asked for, started once the bots' graph is made.
-    pub(in super::super) fn ask_goto(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
+    pub(in crate::game) fn ask_goto(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         self.require_playable()?;
         let asked = frames_asked(params)?;
         let to = self

@@ -51,6 +51,8 @@ const JUMP_COST: u32 = 300;
 const LEAP_COST: u32 = 900;
 /// The same for a ride, and for a thing that is to come first.
 const RIDE_COST: u32 = 3000;
+/// The same for each move to a place that has failed since the player was there.
+const FAILED_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
 /// How long the thing that carries a player is stuck before the player gets off it, and before that has no
@@ -76,6 +78,8 @@ pub enum Step {
 /// A move that failed a player.
 #[derive(Clone, Debug)]
 struct Failed {
+    /// Where the move goes to.
+    to: Option<PlaceId>,
     /// Until when it is kept out of a route.
     until: f64,
     times: u32,
@@ -83,7 +87,23 @@ struct Failed {
     last: f64,
     /// Where the player was stopped the last time, and the things that did it, by their edicts.
     at: Vec3,
-    by: Vec<usize>,
+    by: Vec<(usize, Bar)>,
+}
+
+impl Failed {
+    /// Whether `thing` kept the player from making the move the last time.
+    fn is_by(&self, thing: usize) -> bool {
+        self.by.iter().any(|&(by, _)| by == thing)
+    }
+}
+
+/// How a thing kept a player from making a move (NAV-6.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bar {
+    /// It was in the way.
+    InTheWay,
+    /// It was not there to go on to, at the place on it that the move goes to.
+    Away(PlaceId),
 }
 
 /// The moves that a player goes by: those of the level, which all its players have, and then those that this
@@ -110,6 +130,11 @@ impl Moves {
         }
     }
 
+    /// Where the move numbered `way` goes to.
+    fn to(&self, way: usize) -> Option<PlaceId> {
+        self.get(way).map(|made| made.to)
+    }
+
     /// The numbers of the moves from `place`.
     fn from(&self, place: PlaceId) -> impl Iterator<Item = usize> {
         let first = self.level.partition_point(|made| made.from < place);
@@ -130,17 +155,33 @@ impl Moves {
 pub(crate) struct Stop {
     pub(crate) at: Vec3,
     pub(crate) when: f64,
+    pub(crate) bar: Bar,
 }
 
 /// The moves that have failed a player, by their places among those it goes by.
 #[derive(Clone, Debug, Default)]
-struct Failures(BTreeMap<usize, Failed>);
+struct Failures {
+    moves: BTreeMap<usize, Failed>,
+    /// How often moves to each place have failed since the player came to it last (NAV-4.9).
+    to: BTreeMap<PlaceId, u32>,
+}
 
 impl Failures {
     /// Keeps the move `way`, in which the things `by` stopped the player at `at`, out of routes for a while
-    /// from `now`, or gives it up (NAV-4.3).
-    fn add(&mut self, way: usize, now: f64, at: Vec3, by: Vec<usize>) {
-        let failed = self.0.entry(way).or_insert(Failed {
+    /// from `now`, or gives it up (NAV-4.3). `to` is where it goes to.
+    fn add(
+        &mut self,
+        (way, to): (usize, Option<PlaceId>),
+        now: f64,
+        at: Vec3,
+        by: Vec<(usize, Bar)>,
+    ) {
+        if let Some(to) = to {
+            let times = self.to.entry(to).or_insert(0);
+            *times = times.saturating_add(1);
+        }
+        let failed = self.moves.entry(way).or_insert(Failed {
+            to,
             until: now,
             times: 0,
             last: now,
@@ -160,43 +201,54 @@ impl Failures {
 
     /// Has the moves that were given up in routes again; false when there is none.
     fn take_up(&mut self) -> bool {
-        let known = self.0.len();
-        self.0.retain(|_, failed| failed.until.is_finite());
-        self.0.len() < known
+        self.to.clear();
+        let known = self.moves.len();
+        self.moves.retain(|_, failed| failed.until.is_finite());
+        self.moves.len() < known
     }
 
     /// Whether it means to make a move again that is kept out of routes at `now`.
     fn is_waited_for(&self, now: f64) -> bool {
-        let mut until = self.0.values().map(|failed| failed.until);
+        let mut until = self.moves.values().map(|failed| failed.until);
         until.any(|until| until > now && until.is_finite())
     }
 
     /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
     fn lets_by(&mut self, thing: usize, opened: f64) {
-        for failed in self.0.values_mut() {
-            if failed.until.is_finite() && failed.last < opened && failed.by.contains(&thing) {
-                failed.until = opened;
+        for failed in self.moves.values_mut() {
+            if failed.until.is_finite() && failed.last < opened && failed.is_by(thing) {
+                failed.until = failed.until.min(opened);
+                if let Some(to) = failed.to {
+                    self.to.remove(&to);
+                }
             }
         }
     }
 
     /// Has all the moves that `thing` stopped in routes again.
     fn may_pass(&mut self, thing: usize) {
-        self.0.retain(|_, failed| !failed.by.contains(&thing));
+        for (_, failed) in self.moves.extract_if(.., |_, failed| failed.is_by(thing)) {
+            if let Some(to) = failed.to {
+                self.to.remove(&to);
+            }
+        }
     }
 
     /// The things that stopped the player in the moves that are kept out at `now` but not given up, by
     /// their edicts, with the last time that each did.
     fn stopped_by(&self, now: f64) -> BTreeMap<usize, Stop> {
-        let failed = self.0.values();
+        let failed = self.moves.values();
         let mut stops: Vec<(usize, Stop)> = failed
             .filter(|failed| failed.until > now && failed.until.is_finite())
             .flat_map(|failed| {
-                let stop = Stop {
-                    at: failed.at,
-                    when: failed.last,
-                };
-                failed.by.iter().map(move |&thing| (thing, stop))
+                failed.by.iter().map(|&(thing, bar)| {
+                    let stop = Stop {
+                        at: failed.at,
+                        when: failed.last,
+                        bar,
+                    };
+                    (thing, stop)
+                })
             })
             .collect();
         // The latest of each comes last, and is the one kept.
@@ -204,9 +256,18 @@ impl Failures {
         stops.into_iter().collect()
     }
 
+    /// What the failed moves to `place` add to the cost of one there, in milliseconds (NAV-4.9).
+    fn puts_off(&self, place: PlaceId) -> u32 {
+        self.to
+            .get(&place)
+            .map_or(0, |&times| times.saturating_mul(FAILED_COST))
+    }
+
     /// Whether the move `way` is kept out of routes at `now`.
     fn keep_out(&self, way: usize, now: f64) -> bool {
-        self.0.get(&way).is_some_and(|failed| failed.until > now)
+        self.moves
+            .get(&way)
+            .is_some_and(|failed| failed.until > now)
     }
 }
 
@@ -531,7 +592,7 @@ impl Journey {
             return Some(me.holds_on());
         }
         self.trying.take_if(|(_, trying)| !trying.holds_for(me));
-        if me.is_at_rest() {
+        if me.has_stopped() {
             let place = game.scene(&self.rests).place_at(me.at);
             self.has_come(place, me.at, game.world.time());
         }
@@ -566,14 +627,15 @@ impl Journey {
             return;
         };
         if self.moves.get(way).map(|made| made.to) == place {
-            self.failed.0.remove(&way);
+            self.failed.moves.remove(&way);
             self.strayed.remove(&way);
             return;
         }
         let times = self.strayed.entry(way).or_insert(0);
         *times = times.saturating_add(1);
         if *times >= TRIES {
-            self.failed.add(way, now, at, Vec::new());
+            self.failed
+                .add((way, self.moves.to(way)), now, at, Vec::new());
         }
     }
 
@@ -589,7 +651,8 @@ impl Journey {
         made.last = now;
         if made.times > IN_A_ROW {
             self.lately.remove(&way);
-            self.failed.add(way, now, at, Vec::new());
+            self.failed
+                .add((way, self.moves.to(way)), now, at, Vec::new());
         }
     }
 
@@ -666,9 +729,15 @@ impl Journey {
         let scene = game.scene(&self.rests);
         if under.making.is_made(&scene, me) {
             self.made = under.way;
+            self.failed.to.remove(&under.making.made().to);
         } else if now > under.until {
             match under.way {
-                Some(way) => self.failed.add(way, now, me.at, scene.stop(me.at)),
+                Some(way) => self.failed.add(
+                    (way, self.moves.to(way)),
+                    now,
+                    me.at,
+                    scene.bars(me.at, under.making.made().to),
+                ),
                 None => self.lost = self.lost.saturating_add(1),
             }
         } else {
@@ -753,8 +822,9 @@ impl Journey {
             ..*game
         };
         let at = trying.at();
-        let by = after.scene(&self.rests).stop(at);
-        self.failed.add(way, game.world.time(), at, by);
+        let by = after.scene(&self.rests).bars(at, trying.making.made().to);
+        self.failed
+            .add((way, self.moves.to(way)), game.world.time(), at, by);
         self.finds(game, way, &trying);
     }
 
@@ -1001,6 +1071,7 @@ impl Journey {
                     .saturating_add(running((made.start - at).with_z(0.0).length()))
                     .saturating_add(made.cost())
                     .saturating_add(waits)
+                    .saturating_add(self.failed.puts_off(made.to))
                     .saturating_add(hurts);
                 left.push((Reverse(cost), made.to, Some(way), first.or(Some(way))));
             }
@@ -1020,6 +1091,16 @@ fn running(length: f32) -> u32 {
 }
 
 impl Scene<'_> {
+    /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).
+    fn bars(&self, at: Vec3, to: PlaceId) -> Vec<(usize, Bar)> {
+        let away = self.rests.thing(to).filter(|_| !self.is_there(to));
+        let stops = self.stop(at).into_iter().filter(|&n| Some(n) != away);
+        stops
+            .map(|n| (n, Bar::InTheWay))
+            .chain(away.map(|n| (n, Bar::Away(to))))
+            .collect()
+    }
+
     /// The move from `at`, which is at no place or at `here` that no move leads from, to the nearest point
     /// of another that a player may land on, leaving out the first `failed` of those and beginning again
     /// after the last (NAV-4.6).
@@ -1124,17 +1205,32 @@ mod tests {
         }
     }
 
+    // spec NAV-4.9: each move to a place that fails makes it dearer to go there, until the player has taken its
+    // failed moves up again
+    #[test]
+    fn a_place_that_moves_fail_to_reach_is_put_off() {
+        let [there, other] = [1, 2].map(PlaceId::numbered);
+        let mut failures = Failures::default();
+        for (way, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
+            failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
+            assert_eq!(failures.puts_off(there.unwrap()), cost);
+        }
+        assert_eq!(failures.puts_off(other.unwrap()), 0);
+        failures.take_up();
+        assert_eq!(failures.puts_off(there.unwrap()), 0);
+    }
+
     // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is back in
     // routes or is given up
     #[test]
     fn a_move_kept_out_for_a_time_is_waited_for() {
         let mut failures = Failures::default();
         assert!(!failures.is_waited_for(1.0));
-        failures.add(3, 1.0, Vec3::ZERO, Vec::new());
+        failures.add((3, None), 1.0, Vec3::ZERO, Vec::new());
         assert!(failures.is_waited_for(1.0 + KEPT_OUT / 2.0));
         assert!(!failures.is_waited_for(1.0 + KEPT_OUT));
-        failures.add(3, 20.0, Vec3::ZERO, Vec::new());
-        failures.add(3, 40.0, Vec3::ZERO, Vec::new());
+        failures.add((3, None), 20.0, Vec3::ZERO, Vec::new());
+        failures.add((3, None), 40.0, Vec3::ZERO, Vec::new());
         assert!(!failures.is_waited_for(41.0));
     }
 
@@ -1143,7 +1239,7 @@ mod tests {
     fn a_move_is_taken_up_when_what_stopped_it_moves() {
         let mut failures = Failures::default();
         for now in [1.0, 20.0, 40.0] {
-            failures.add(3, now, Vec3::ZERO, vec![5]);
+            failures.add((3, None), now, Vec3::ZERO, vec![(5, Bar::InTheWay)]);
         }
         failures.lets_by(5, 50.0);
         failures.may_pass(6);

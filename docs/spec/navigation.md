@@ -188,10 +188,15 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.8** A move that a player makes more than 4 times, each within 6 seconds of the last, has failed
   as in NAV-4.3, though each was made: the player goes to and fro, as one that comes to the top of a thing
   and slides on to the next. A move has not failed the player any more once the player has made it and is
-  at rest where the move goes to. A move that leaves the player elsewhere three times, with none between
+  at rest where the move goes to. A player that slides down a slope is not at rest, however slowly. A move that leaves the player elsewhere three times, with none between
   that took it where the move goes to, has failed too, however long it is between them: it slides off a
   narrow rim each time. Quake III counts each use of a move so (`BotAddToAvoidReach`,
   `code/botlib/be_ai_move.c`).
+- **NAV-4.9** Each failure of a move to a place adds 3 seconds to the cost of every move there, until the
+  player has come to the place, takes its failed moves up again (NAV-4.3), or has moved what stopped it
+  (NAV-6.13). So a player that cannot come
+  down on a floor from one edge tries what else it has left before all the other edges. The stairs of id's
+  `e1m6` have hundreds over one pit.
 
 ## NAV-5 Things that move
 
@@ -216,10 +221,14 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   - the moves of NAV-2.3 and NAV-2.4 between its floors and the world's no more than 300 units across
     from it, with the thing in the way as it rests. The points of NAV-2.2 along an edge of the thing
     are only in the parts of it where a player fits, as a door fills an opening narrower than itself;
-  - the same between its floors and those of each other thing as near that is at a rest now;
   - from each of its floors, a ride to the same floor at each other rest of the thing, and one back.
-- **NAV-5.5** A move on to a thing that is not there now is in a route only when the thing was seen at
-  two rests or more. Such a move costs 3 seconds more, and a ride costs 3 seconds. The player waits at
+
+  The same moves as between it and the world are proposed between it and each rest of another thing as
+  near, when the player first sees both things at those rests together. Two trains that meet may each
+  have been seen there before.
+- **NAV-5.5** A move on to a thing that is not there now is in a route only when the thing was seen to
+  come to that rest from elsewhere. A lift comes back, and a floor that has sunk for good, as those of
+  id's `e1m6`, does not. Such a move costs 3 seconds more, and a ride costs 3 seconds. The player waits at
   the move's start until the thing is there. For a ride it goes to the middle of the floor and stands
   until the thing has come to the other rest. A player that has yet to set out from a thing that moves stands, and one on its way off runs on.
 - **NAV-5.6** In a trial a player may wait for up to 20 seconds besides the time of NAV-3.6. It waits for
@@ -290,7 +299,8 @@ can find one.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing. So it does when
   it has an item more, as a key that stays where it lies in a game of several players. It does not go
-  back to what is elsewhere than where it saw it first, as a door that a button has opened.
+  back so to what is elsewhere than where it saw it first, as a door that a button has opened
+  (NAV-6.17).
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
   that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
   into one.
@@ -332,9 +342,10 @@ can find one.
   more (NAV-6.5). It does not go on using again what it
   had used before (NAV-6.7), as that may be where it was trapped.
 - **NAV-6.13** What sets off while a player uses a thing, or within 1.5 seconds after, was moved by that
-  thing. A move may fail with the player against something that a thing has moved before, as a door that
-  has shut again. The player then uses that thing once more, and at once has the move in its routes again
-  when the door opens. A door that is itself shot open is shot from where it stopped the player: from
+  thing. A move may fail for something that a thing has moved before. Either the player is against it, as
+  a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
+  raises for ten seconds. The player then uses that thing once more, and at once has the move in its routes again
+  when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
   afar it would be shut again before the player is there. A move that fails for the third time is given
   up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
@@ -349,3 +360,6 @@ can find one.
   teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again and again
   where that leads. It goes in at once when a trial takes it out of the level and that is its goal. It
   does this again each time that it uses again what it has used.
+- **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
+  the player has the key. When it moves for the first time, the player means to use it once more, as it
+  does a thing that it has just seen: the player sees then what it hid.

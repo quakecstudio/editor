@@ -48,12 +48,13 @@ void() info_player_start = {};
 void() does_nothing = {};
 void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };
 .float ltime;
+.float rises_for;
 .vector rises;
 void() lift_moves;
 void() lift_rests = {
     self.velocity = '0 0 0';
     self.think = lift_moves;
-    self.nextthink = self.ltime + 2;
+    self.nextthink = self.ltime + 2 + self.rises_for;
 };
 void() lift_moves = {
     if (self.origin_z < self.rises_z * 0.5)
@@ -88,15 +89,34 @@ void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
 .float shut_until;
 .float cnt;
-.float rises_for;
 void() brief_shuts = {
     self.velocity = '0 0 140';
     self.think = door_stops;
     self.nextthink = self.ltime + 0.7;
 };
+void() step_sinks = {
+    self.velocity = '0 0 -100';
+    self.think = door_stops;
+    self.nextthink = self.ltime + 0.4;
+};
+void() step_waits = {
+    self.velocity = '0 0 0';
+    self.think = step_sinks;
+    self.nextthink = self.ltime + 0.5 + self.cnt * 5;
+    self.cnt = 1;
+};
 void() opens_door = {
     local entity door;
     door = find(world, targetname, \"door\");
+    if (door.classname == \"func_step\") {
+        if (door.velocity_z == 0 && door.origin_z < 1 && time > door.shut_until) {
+            door.shut_until = time + 3;
+            door.velocity = '0 0 100';
+            door.think = step_waits;
+            door.nextthink = door.ltime + 0.4;
+        }
+        return;
+    }
     if (door.origin_z > -1 && time > door.shut_until) {
         door.velocity = '0 0 -140';
         door.think = door_stops;
@@ -111,8 +131,15 @@ void() opens_door = {
     }
 };
 void() func_door = { func_wall(); };
-void() is_tried_ajar = { if (self.origin_z < -1) other.has_key = 1; };
+void() is_tried_ajar = {
+    if (self.origin_z > -1)
+        return;
+    if (time > self.shut_until)
+        other.has_key = 1 - other.has_key;
+    self.shut_until = time + 1;
+};
 void() func_ajar = { func_wall(); self.touch = is_tried_ajar; };
+void() func_step = { func_wall(); };
 void() func_brief = { func_wall(); };
 void() func_pressed = { func_wall(); self.touch = opens_door; };
 void() moves_and_opens = { opens_door(); door_opens(); };
@@ -331,6 +358,11 @@ void() slides = {
     self.nextthink = self.ltime + 1;
 };
 void() func_slides = { func_wall(); self.touch = slides; };
+void() func_sinks = {
+    func_wall();
+    self.think = door_opens;
+    self.nextthink = self.ltime + 1;
+};
 void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
@@ -626,9 +658,9 @@ fn a_move_is_made_in_the_game_as_it_was_tried() {
     assert!(made, "{:?}", Mover::of(&world, &progs, ClientId::FIRST));
 }
 
-/// How many frames in a row a player with no way waits for one: nearly five seconds, as a move that
-/// failed is kept out for six.
-const LOST: u16 = 350;
+/// How many frames in a row a player with no way waits for one: as long as the room's lift takes to come
+/// back, and less than the six seconds that a move that failed is kept out for.
+const LOST: u16 = 390;
 
 /// Plays `frames` of the game of `bsp`, its player on its way to `to`, and says how that ended with
 /// where the player is; `None` when it was still on its way.
@@ -787,6 +819,60 @@ fn a_player_rides_a_lift_it_has_seen_go_up_and_down() {
     let to = Vec3::new(400.0, 40.0, 184.0);
     let (end, at) = travelled(&progs, &lift_room(), to, 2160);
     assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+// spec NAV-5.4: a player crosses from a lift to a second one that was away when the first was seen at its top,
+// as was the first when the second was seen
+#[test]
+fn an_explorer_crosses_between_things_that_meet_later() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // A player that falls between the two comes back over the first.
+    let floors = [
+        ([0.0, 128.0], -16.0),
+        ([128.0, 384.0], 60.0),
+        ([384.0, 512.0], 160.0),
+    ];
+    let mut map = room_map(&floors, None);
+    for (from, to, top, rises, rests) in [
+        (2.0, 126.0, 0.0, b"0 0 160".as_slice(), b"4".as_slice()),
+        (130.0, 382.0, 160.0, b"0 0 80", b"4.5"),
+    ] {
+        put(
+            &mut map,
+            b"func_lift",
+            [from, -126.0, top - 16.0],
+            [to, 126.0, top],
+        );
+        let lift = map.entities.last_mut().unwrap();
+        lift.set(b"rises", rises).unwrap();
+        lift.set(b"rises_for", rests).unwrap();
+    }
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [440.0, -120.0, 160.0],
+        [510.0, 120.0, 220.0],
+    );
+    let explored = explored(&progs, &map, 14400, Goal::Exit);
+    assert!(explored.left, "{}", explored.frame);
+}
+
+// spec NAV-5.5: a step that has sunk for good is not waited for, as the player has not seen it come back
+#[test]
+fn a_player_does_not_wait_for_what_has_sunk_for_good() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 200.0], 0.0), ([200.0, 512.0], 80.0)], None);
+    put(
+        &mut map,
+        b"func_sinks",
+        [100.0, -128.0, 0.0],
+        [200.0, 128.0, 40.0],
+    );
+    let to = Vec3::new(400.0, 40.0, 104.0);
+    let (end, at) = travelled(&progs, &compiled(&map), to, 720);
+    assert_eq!(end, Some(Step::NoWay), "{at:?}");
 }
 
 // spec NAV-5.8: a player on a ferry over a pit, which stops at each end for a tenth of a second, too short
@@ -1081,7 +1167,14 @@ fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
     entity
         .set(
             b"targetname",
-            if [b"func_door".as_slice(), b"func_brief", b"func_ajar"].contains(&class) {
+            if [
+                b"func_door".as_slice(),
+                b"func_brief",
+                b"func_ajar",
+                b"func_step",
+            ]
+            .contains(&class)
+            {
                 b"door"
             } else {
                 b""
@@ -1298,10 +1391,10 @@ fn an_explorer_goes_back_to_a_door_with_its_key() {
     assert!(explored.left && explored.has_key);
 }
 
-// spec NAV-6.5: a player runs at a panel that stays shut, and presses two buttons further off, the first of
-// which moves it; it does not go back to the panel, as it sees that it has moved
+// spec NAV-6.5, NAV-6.17: a player runs at a panel that stays shut, and presses two buttons further off, the
+// first of which moves it; it goes back to the panel once to see, and not again for the second
 #[test]
-fn an_explorer_does_not_go_back_to_what_has_opened() {
+fn an_explorer_goes_back_once_to_what_has_opened() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
@@ -1318,7 +1411,38 @@ fn an_explorer_does_not_go_back_to_what_has_opened() {
         [420.0, 127.0, 60.0],
     );
     // Later on it walks all over the room, and so against the panel.
-    assert!(!explored(&progs, &map, 650, Goal::Exit).has_key);
+    for frames in [650, 850] {
+        assert!(
+            explored(&progs, &map, frames, Goal::Exit).has_key,
+            "{frames}"
+        );
+    }
+}
+
+// spec NAV-6.13: a step that a button raises for half a second, and later for longer, is gone before the player
+// is there: it presses the button once more and goes up
+#[test]
+fn an_explorer_raises_again_a_step_that_has_sunk() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 300.0], 0.0), ([300.0, 512.0], 80.0)], None);
+    for (class, min, max) in [
+        (
+            b"func_step".as_slice(),
+            [200.0, -128.0, -40.0],
+            [300.0, 128.0, 0.0],
+        ),
+        (b"func_pressed", [-512.0, -20.0, 0.0], [-500.0, 20.0, 60.0]),
+        (
+            b"trigger_changelevel",
+            [420.0, -120.0, 80.0],
+            [510.0, 120.0, 140.0],
+        ),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
 // spec NAV-6.4: a player that uses each thing once presses a button at the other end of a floor that takes

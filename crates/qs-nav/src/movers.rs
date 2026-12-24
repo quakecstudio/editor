@@ -7,6 +7,8 @@
 //!
 //! Implements NAV-5.
 
+use std::collections::BTreeSet;
+
 use qc_progs::Progs;
 use qs_sim::{EdictNumber, Motion, QcValue, World};
 use qs_units::{DBounds, DVec3, Vec3};
@@ -75,9 +77,34 @@ pub(crate) struct Rest {
     /// Where a player gets on those of its floors that it swims over, each with the place there.
     wet: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
+    comes: Comes,
+    /// Whether the thing was there, and did not move, when the player last looked.
+    was_there: bool,
+}
+
+/// Whether a thing comes to one of its rests, as far as the player has seen (NAV-5.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comes {
+    /// It has been there since the player first saw it.
+    Starts,
+    /// It has left, and not come back.
+    Left,
+    /// It was seen to come there from elsewhere.
+    Back,
 }
 
 impl Rest {
+    /// Takes in that the thing is at `origin` now, and says whether that is this rest.
+    fn sees_at(&mut self, origin: Vec3) -> bool {
+        let is_there = (self.origin - origin).length() < AT_REST;
+        self.comes = match (self.comes, is_there) {
+            (Comes::Starts, false) => Comes::Left,
+            (Comes::Left, true) => Comes::Back,
+            (comes, _) => comes,
+        };
+        is_there
+    }
+
     /// The places its floors are.
     fn places(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
         (self.first..)
@@ -138,6 +165,9 @@ pub struct Rests {
     all: Vec<Rest>,
     /// The edicts of the level's brush models that stop a player.
     things: Vec<usize>,
+    /// The rests, by their first places, that two things were seen at together, the lower first
+    /// (NAV-5.4).
+    met: BTreeSet<(usize, usize)>,
 }
 
 impl Rests {
@@ -211,6 +241,8 @@ impl Rests {
         self.things.clear();
         // One new rest at a time, as finding the moves of each takes a while.
         let mut is_new = true;
+        // Those that have come to rest since the last look.
+        let mut come = Vec::new();
         for entity in world.entities() {
             let n = entity.number.index();
             let Some(model) = entity
@@ -227,21 +259,57 @@ impl Rests {
             let Some(shape) = areas.model(model).filter(|shape| !shape.floors.is_empty()) else {
                 continue;
             };
-            let is_known =
-                |rest: &Rest| rest.edict == n && (rest.origin - entity.origin).length() < AT_REST;
-            if !is_new
-                || self.all.iter().any(is_known)
-                || self.known(n) >= MOST_RESTS
-                || is_moving(world, progs, n)
-            {
+            let moves = is_moving(world, progs, n);
+            let mut is_known = false;
+            for rest in self.all.iter_mut().filter(|rest| rest.edict == n) {
+                let is_there = rest.sees_at(entity.origin);
+                is_known |= is_there;
+                let is_at_rest = is_there && !moves;
+                if is_at_rest && !rest.was_there {
+                    come.push(rest.first);
+                }
+                rest.was_there = is_at_rest;
+            }
+            if !is_new || is_known || self.known(n) >= MOST_RESTS || moves {
                 continue;
             }
             is_new = false;
             let rest = self.seen(areas, shape, n, model, entity.origin);
-            self.propose(areas, world, progs, motion, &rest, &mut found);
+            self.propose(areas, motion, &rest, &mut found);
+            come.push(rest.first);
             self.all.push(rest);
         }
-        (!is_new).then(|| found.into_moves())
+        let has_met = self.meet(areas, motion, &come, &mut found);
+        (!is_new || has_met).then(|| found.into_moves())
+    }
+
+    /// Proposes the moves between each of the rests `come`, by their first places, which a thing has just
+    /// come to, and those of other things near it that are at rest now, once for each two (NAV-5.4). Says
+    /// whether there were any two.
+    fn meet(
+        &mut self,
+        areas: &Areas,
+        motion: &Motion,
+        come: &[usize],
+        found: &mut Proposed,
+    ) -> bool {
+        let mut has_met = false;
+        // One thing may lead to another, as the parts of a stair that rises do.
+        let has_come = |rest: &&Rest| !rest.floors.is_empty() && come.contains(&rest.first);
+        for rest in self.all.iter().filter(has_come) {
+            for other in self.all.iter().filter(|other| other.was_there) {
+                let mut near = other.floors.iter().flat_map(|floor| &floor.corners);
+                let two = (rest.first.min(other.first), rest.first.max(other.first));
+                if other.edict != rest.edict
+                    && near.any(|&corner| rest.is_by(corner, NEAR))
+                    && self.met.insert(two)
+                {
+                    has_met = true;
+                    Ground::new(areas, vec![rest, other]).moves_between(rest, other, motion, found);
+                }
+            }
+        }
+        has_met
     }
 
     /// The thing `edict` at a rest of its own, whose floors are the next places.
@@ -277,26 +345,24 @@ impl Rests {
             edict,
             model,
             origin,
+            comes: if self.known(edict) > 0 {
+                Comes::Back
+            } else {
+                Comes::Starts
+            },
             first: self.end(areas),
             bounds: DBounds::around(&corners).unwrap_or_else(|| DBounds::at(DVec3::from(origin))),
             floors,
             stands,
             numbers,
             wet,
+            was_there: true,
         }
     }
 
     /// Proposes the moves on to `rest` and off it, as the world's are proposed, and the rides from it and
     /// to it.
-    fn propose(
-        &self,
-        areas: &Areas,
-        world: &World,
-        progs: &Progs<'_>,
-        motion: &Motion,
-        rest: &Rest,
-        found: &mut Proposed,
-    ) {
+    fn propose(&self, areas: &Areas, motion: &Motion, rest: &Rest, found: &mut Proposed) {
         let alone = Ground::new(areas, vec![rest]);
         let mut by = Proposed::default();
         alone.moves_by(rest, motion, &mut by);
@@ -304,16 +370,6 @@ impl Rests {
         alone.jumps_off(rest, &by, found);
         for made in by {
             found.add(made);
-        }
-        // One thing may lead to another, as the parts of a stair that rises do.
-        for other in &self.all {
-            let near = other.floors.iter().flat_map(|floor| &floor.corners);
-            if other.edict != rest.edict
-                && near.into_iter().any(|&corner| rest.is_by(corner, NEAR))
-                && other.is_there(world, progs)
-            {
-                Ground::new(areas, vec![rest, other]).moves_between(rest, other, motion, found);
-            }
         }
         for other in self.all.iter().filter(|other| other.edict == rest.edict) {
             let mut rides = |(from, start), (to, end)| {
@@ -457,8 +513,8 @@ impl<'a> Ground<'a> {
         for walk in walks.iter().filter(|made| made.travel == Travel::Walk) {
             let (way, _) = (walk.end - walk.start).with_z(0.0).normalize();
             let start = walk.start - way * EARLY;
-            let is_on = rest.places().any(|(place, _)| place == walk.from);
-            if is_on && self.place_at(start) == Some(walk.from) {
+            let is_on = |at: PlaceId| rest.places().any(|(place, _)| place == at);
+            if is_on(walk.from) && !is_on(walk.to) && self.place_at(start) == Some(walk.from) {
                 found.add(Move {
                     travel: Travel::Leap,
                     start,
@@ -579,11 +635,11 @@ impl Scene<'_> {
         ways
     }
 
-    /// Whether `place` may be there again: its thing was seen at more rests than one (NAV-5.5).
+    /// Whether `place` may be there again: its thing was seen to come to it (NAV-5.5).
     pub(crate) fn may_come(&self, place: PlaceId) -> bool {
         self.rests
             .of(place)
-            .is_none_or(|rest| self.rests.known(rest.edict) > 1)
+            .is_none_or(|rest| rest.comes == Comes::Back)
     }
 
     /// The things that stop a player at `at`: those that its box is against, by their edicts (NAV-6.13).

@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::leaver::{Leaver, options};
-use super::super::player::{Mode, Outcome, Tally};
-use super::super::report::{Row, Verdict};
-use super::super::surface::{CallError, Surface};
-use super::super::{Game, Run};
 use super::real::keep_walks;
+use crate::smoke::leaver::{Leaver, options};
+use crate::smoke::player::{Mode, Outcome, Tally};
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::surface::{CallError, Surface};
+use crate::smoke::{Game, Run};
 
 /// How long the commands that build may take.
 const BUILD_WAIT: Duration = Duration::from_secs(900);

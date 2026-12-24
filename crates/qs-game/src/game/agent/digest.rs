@@ -17,9 +17,9 @@ use qs_sim::{CLIENT_EDICT, ClientId, QcValue, plain_text};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Map, Value, json};
 
-use super::super::{Game, Server};
 use super::until::{Heard, box_distance, vector};
 use super::view::GUN_HEIGHT;
+use crate::game::{Game, Server};
 
 /// How far from the player `state` lists the entities when not told (AGPLAY-2.6).
 pub(crate) const DEFAULT_RADIUS: f64 = 1024.0;

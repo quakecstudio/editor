@@ -12,13 +12,13 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::super::leaver::{Leaver, options};
-use super::super::player::{Mode, Outcome};
-use super::super::surface::Surface;
-use super::super::{Game, Journey, Named, Project, Run, on_mcp};
 use super::real::{
     GLANCE, STEP_FRAMES, STEPS, call, case, keep, keep_walks, map_of, start, summary,
 };
+use crate::smoke::leaver::{Leaver, options};
+use crate::smoke::player::{Mode, Outcome};
+use crate::smoke::surface::Surface;
+use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
 
 /// id's levels in the order the game reaches them: the start map, the four episodes with each
 /// one's secret level, and the end map.

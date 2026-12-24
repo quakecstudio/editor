@@ -149,6 +149,11 @@ impl Mover {
         }
     }
 
+    /// Whether it stands or swims about where it is, and does not slide slowly down a slope (NAV-4.8).
+    pub(crate) fn has_stopped(&self) -> bool {
+        self.is_at_rest() && (self.swims || self.velocity.z().abs() < STILL_SPEED)
+    }
+
     /// Whether it hardly moves.
     pub(crate) fn is_at_rest(&self) -> bool {
         self.velocity.length() < SAME_SPEED

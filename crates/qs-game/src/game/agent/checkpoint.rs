@@ -15,10 +15,10 @@ use qs_sim::World;
 use qs_sim::input::Input;
 use serde_json::{Value, json};
 
-use super::super::{Game, Reason, Server, State};
 use super::until::Heard;
 use super::view::Visited;
 use super::{Told, Waiting, digest, refused};
+use crate::game::{Game, Reason, Server, State};
 use crate::load::Rand;
 use crate::seats::{LocalPlayer, Seat};
 
@@ -170,7 +170,7 @@ impl Game {
     }
 
     /// `checkpoint` (AGPLAY-3.5): the copy is made once the client has read the frame.
-    pub(in super::super) fn ask_checkpoint(
+    pub(in crate::game) fn ask_checkpoint(
         &mut self,
         id: &Id,
         params: &Value,
@@ -188,11 +188,7 @@ impl Game {
     }
 
     /// `restore` (AGPLAY-3.6): the copy is put back once the client has read the frame.
-    pub(in super::super) fn ask_restore(
-        &mut self,
-        id: &Id,
-        params: &Value,
-    ) -> Result<(), RpcError> {
+    pub(in crate::game) fn ask_restore(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
         self.require_copyable()?;
         let name = name_param(params)?;
         let pending = self.agent.waiting.iter().any(

@@ -18,14 +18,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::leaver::{Leaver, options};
-use super::super::player::{Mode, Outcome, Player, Tally};
-use super::super::report::{Row, Verdict};
-use super::super::surface::Surface;
-use super::super::{Game, Journey, Named, Project, Run, on_mcp};
 use super::generated::one_colour_check;
 use super::id_levels::LEVEL_FRAMES;
 use crate::hexen2_play::CLASSES;
+use crate::smoke::leaver::{Leaver, options};
+use crate::smoke::player::{Mode, Outcome, Player, Tally};
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::surface::Surface;
+use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
 
 /// How long a command that builds or loads may take.
 pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(900);

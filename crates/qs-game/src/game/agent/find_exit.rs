@@ -13,9 +13,9 @@ use qs_client::Client;
 use qs_sim::{BotSkill, ClientId};
 use serde_json::Value;
 
-use super::super::{Game, STEP_FRAME};
 use super::goto::WalkEnd;
 use super::{Advance, AdvanceEnd, Course, frames_asked};
+use crate::game::{Game, STEP_FRAME};
 
 /// The seed of the mind's random numbers, so that a level is played the same each time.
 const SEED: u64 = 1996;
@@ -28,7 +28,7 @@ impl Game {
     }
 
     /// `find_exit` (AGPLAY-6.1): the player looks for the level's exit for the frames asked for.
-    pub(in super::super) fn ask_find_exit(
+    pub(in crate::game) fn ask_find_exit(
         &mut self,
         id: &Id,
         params: &Value,

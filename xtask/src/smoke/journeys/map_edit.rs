@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::report::{Row, Verdict};
-use super::super::surface::Surface;
-use super::super::{Journey, Project, Run, on_mcp};
+use crate::smoke::report::{Row, Verdict};
+use crate::smoke::surface::Surface;
+use crate::smoke::{Journey, Project, Run, on_mcp};
 
 /// How long a command that builds may take.
 const BUILD_WAIT: Duration = Duration::from_secs(900);
