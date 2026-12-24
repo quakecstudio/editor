@@ -1311,9 +1311,14 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
         let mut host = on_map(spec, "pool", &pool(bridge()));
         let over = json!({ "point": [384.0, 0.0, 24.0] });
         let (ended, _) = walked(&mut host, &over);
-        assert_eq!(ended["end"], "no_route", "{game:?}: {ended}");
+        // Hexen II's player leaps the pool.
+        let end = match game {
+            GameKind::Hexen2 => "arrived",
+            GameKind::Quake | GameKind::QuakeWorld => "no_route",
+        };
+        assert_eq!(ended["end"], end, "{game:?}: {ended}");
         let on_bridge = |host: &mut Host| {
-            let (state, _) = host.call("state", &json!({ "radius": 2048 }));
+            let (state, _) = host.call("state", &json!({ "radius": 2048, "look": "close" }));
             let places = state["view"]["places"].as_array().unwrap().clone();
             places
                 .iter()
@@ -1403,7 +1408,7 @@ fn a_walk_goes_round_a_bridge_that_is_away() {
 #[test]
 fn a_walk_leaves_a_train_only_at_its_stop() {
     let train = || {
-        let deck = cuboid([-32.0, -64.0, -8.0], [32.0, 64.0, 8.0]);
+        let deck = cuboid([-288.0, -64.0, -8.0], [-224.0, 64.0, 8.0]);
         let corner = |name: &str, next: &str, origin: &str| {
             entity(
                 "path_corner",

@@ -39,8 +39,9 @@ const FRAMES_TRIED: u8 = 24;
 /// How much longer than its trial a move may take before it has failed.
 const LONGER: f64 = 1.0;
 /// How long a player runs over a floor and comes no nearer before the run has failed, in seconds, and how
-/// much nearer counts.
+/// much nearer counts. One that it has not gone on with for `LEFT_OFF` seconds it has left off.
 const HELD_OFF: f64 = 2.0;
+const LEFT_OFF: f64 = 0.2;
 const NEARER: f32 = 8.0;
 /// How far round the point where such a run was stopped by nothing that is known it is taken to be stopped
 /// again.
@@ -329,6 +330,8 @@ struct Over {
     /// How near to there it has come, and since when it has come no nearer.
     nearest: f32,
     since: f64,
+    /// When it went on with it last.
+    last: f64,
     /// Where a thing stopped it last.
     stopped: Vec3,
 }
@@ -820,7 +823,7 @@ impl Journey {
                 journey.search(
                     scene,
                     here,
-                    dares,
+                    (dares, None),
                     |_| true,
                     |there, _, first| {
                         found = first.filter(|_| is_goal(there.place));
@@ -845,9 +848,7 @@ impl Journey {
         let now = level.world.time();
         let under = self.under.as_mut()?;
         let scene = level.scene(&self.rests);
-        // One that gets off a thing is not off it while that carries it, though the floor is as near.
-        let is_off = under.way.is_some() || me.carried_by.is_none();
-        if is_off && under.making.is_made(&scene, me) {
+        if under.making.is_made(&scene, me) {
             self.made = under.way;
             self.failed.to.remove(&under.making.made().to);
         } else if now > under.until {
@@ -1113,12 +1114,16 @@ impl Journey {
         let now = level.world.time();
         let away = (to - me.at).length();
         let scene = level.scene(&self.rests);
-        let mut over = self.over.filter(|over| over.to == to).unwrap_or(Over {
+        // One that it left off to do something else begins anew.
+        let goes_on = |over: &Over| over.to == to && now - over.last < LEFT_OFF;
+        let mut over = self.over.filter(goes_on).unwrap_or(Over {
             to,
+            last: now,
             nearest: f32::INFINITY,
             since: now,
             stopped: me.at,
         });
+        over.last = now;
         if away < over.nearest - NEARER {
             over.nearest = away;
             over.since = now;
@@ -1203,11 +1208,13 @@ impl Journey {
         if self.is_held_off(level, me, to) {
             return Step::NoWay;
         }
-        // One that slides the other way, as after a jump, stops first, and not over the edge.
-        if me.velocity.dot(way) < 0.0 && !me.is_at_rest() {
+        // One that slides the other way, as after a jump, stops first, and so does one that would slide
+        // over an edge.
+        let scene = level.scene(&self.rests);
+        let slides_off = me.on_ground && scene.is_over_an_edge(me.slides_to());
+        if (me.velocity.dot(way) < 0.0 || slides_off) && !me.is_at_rest() {
             return Step::Go(me.stops(level.areas));
         }
-        let scene = level.scene(&self.rests);
         let is_let_by = || scene.moves_beside(me.at);
         let across = if is_over {
             UserCmd::default()
@@ -1229,12 +1236,18 @@ impl Journey {
         knows: impl Fn(PlaceId) -> bool,
     ) -> Option<Route> {
         let mut found = None;
-        self.search(scene, here, dares, knows, |there, _, first| {
-            found = first
-                .filter(|_| is_goal(there))
-                .map(|first| Route { first });
-            found.is_none()
-        });
+        self.search(
+            scene,
+            here,
+            (dares, self.stands),
+            knows,
+            |there, _, first| {
+                found = first
+                    .filter(|_| is_goal(there))
+                    .map(|first| Route { first });
+                found.is_none()
+            },
+        );
         found
     }
 
@@ -1247,23 +1260,31 @@ impl Journey {
         knows: impl Fn(PlaceId) -> bool,
     ) -> BTreeMap<PlaceId, (f32, Vec3)> {
         let mut lengths = BTreeMap::new();
-        self.search(scene, here, Dares::NoReturn, &knows, |there, cost, _| {
-            if knows(there.place) || there.place == here.place {
-                let seconds = Duration::from_millis(cost.into()).as_secs_f32();
-                lengths.insert(there.place, (seconds * RUNS, there.at));
-            }
-            true
-        });
+        self.search(
+            scene,
+            here,
+            (Dares::NoReturn, None),
+            &knows,
+            |there, cost, _| {
+                if knows(there.place) || there.place == here.place {
+                    let seconds = Duration::from_millis(cost.into()).as_secs_f32();
+                    lengths.insert(there.place, (seconds * RUNS, there.at));
+                }
+                true
+            },
+        );
         lengths
     }
 
     /// Goes on from `here` to one place after another, the nearest first, through those that the player
     /// `knows`, while `goes_on` with where it comes to the place, its cost and the first move of the way.
+    /// When it goes to stand somewhere, the run there over the last floor counts, so that it leaves a doorway
+    /// on the far side when the floor on both sides is one place (NAV-4.2).
     fn search(
         &self,
         scene: &Scene<'_>,
         here: Stand,
-        dares: Dares,
+        (dares, stands): (Dares, Option<(PlaceId, Vec3)>),
         knows: impl Fn(PlaceId) -> bool,
         mut goes_on: impl FnMut(Stand, u32, Option<usize>) -> bool,
     ) {
@@ -1310,7 +1331,11 @@ impl Journey {
                     true => TRAP_COST,
                     false => 0,
                 };
+                let runs_on = stands
+                    .filter(|&(place, _)| place == made.to)
+                    .map_or(0, |(_, to)| running((to - made.end).with_z(0.0).length()));
                 let cost = cost
+                    .saturating_add(runs_on)
                     .saturating_add(running((made.start - at).with_z(0.0).length()))
                     .saturating_add(made.cost())
                     .saturating_add(waits)
@@ -1335,6 +1360,11 @@ fn running(length: f32) -> u32 {
 }
 
 impl Scene<'_> {
+    /// Whether there is no floor within a step under a player at `at`, which is in the open.
+    fn is_over_an_edge(&self, at: Vec3) -> bool {
+        self.areas.at(at).is_some() && self.ground().floor_under(at, 2.0 * STEP_HEIGHT).is_none()
+    }
+
     /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).
     fn bars(&self, at: Vec3, to: PlaceId) -> Vec<(usize, Bar)> {
         let away = self.rests.thing(to).filter(|_| !self.is_there(to));

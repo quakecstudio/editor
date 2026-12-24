@@ -77,8 +77,10 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   corners, and its middle. A player at its top speed gets there before it falls to that height, and
   fits along the way at each tenth of the flight. Those to the 14 nearest floors are proposed from each
   point. Quake III's `AAS_Reachability_Jump` goes between the closest points of two floors' edges.
-- **NAV-2.5** Of the moves of one way between the same two floors, the three shortest are proposed whose
-  starts are 16 units or more apart: one may fail where another does not.
+- **NAV-2.5** Of the moves of one kind between the same two floors that head the same way, the three
+  shortest are proposed whose starts are 16 units or more apart. One may fail where another does not. The
+  ways are the four of the compass, each move having the nearest. So a doorway with one floor on both
+  sides has moves out of each side.
 - **NAV-2.6** From each point of a liquid, a swim is proposed to each point in the 26 cubes round it
   that the player swims straight to. From one no more than 64 units under the surface, a climb out is
   proposed in each of 16 directions. It goes to the nearest floor 24, 40, 56 or 72 units across, that

@@ -50,7 +50,7 @@ pub(crate) const OVER: f32 = 0.05;
 const HALF: f64 = 0.5;
 /// The shortest edge that a move is proposed over.
 const SHORTEST: f64 = 1.0;
-/// The most moves of one kind between two floors.
+/// The most moves of one kind one way between two floors.
 const WAYS: usize = 3;
 /// How far apart, at least, the starts of two of them are.
 const APART: f32 = 16.0;
@@ -141,6 +141,20 @@ impl Move {
         (self.end - self.start).with_z(0.0).length()
     }
 
+    fn heading(&self) -> Heading {
+        let way = self.end - self.start;
+        match (
+            way.x().abs() >= way.y().abs(),
+            way.x() >= 0.0,
+            way.y() >= 0.0,
+        ) {
+            (true, true, _) => Heading::East,
+            (true, false, _) => Heading::West,
+            (false, _, true) => Heading::North,
+            (false, _, false) => Heading::South,
+        }
+    }
+
     /// Whether the player's middle goes through `bounds` on the way, when it walks or swims straight to the
     /// end (NAV-4.10). Its box may touch them at a place from which it goes away from them.
     pub(crate) fn is_through(&self, bounds: Bounds) -> bool {
@@ -187,14 +201,29 @@ fn points_every(length: f64, part: f64) -> u32 {
         .unwrap_or(MOST_PARTS)
 }
 
-/// The moves proposed so far: of each kind between two floors the shortest few, apart from one another,
-/// as one may fail where another does not (NAV-2.5).
+/// The way of the compass that a move leads, the nearest of four.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Heading {
+    East,
+    North,
+    West,
+    South,
+}
+
+/// The moves proposed so far: of each kind between two floors the shortest few each way, apart from one
+/// another, as one may fail where another does not, and as one floor may lie on both sides of another
+/// (NAV-2.5).
 #[derive(Default)]
-pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel), Vec<Move>>);
+pub(crate) struct Proposed(BTreeMap<(PlaceId, PlaceId, Travel, Heading), Vec<Move>>);
 
 impl Proposed {
     pub(crate) fn add(&mut self, proposed: Move) {
-        let kind = (proposed.from, proposed.to, proposed.travel);
+        let kind = (
+            proposed.from,
+            proposed.to,
+            proposed.travel,
+            proposed.heading(),
+        );
         let kept = self.0.entry(kind).or_default();
         if let Some(near) = kept
             .iter_mut()

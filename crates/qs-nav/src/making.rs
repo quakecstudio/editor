@@ -178,7 +178,7 @@ impl Mover {
     }
 
     /// The command of a player that stands while it thinks: it runs against the way that it still slides,
-    /// so as not to slide off a ledge. In water it faces away from the walls of the level, as the game
+    /// so as not to slide off a ledge, and asks for no more than stops it. In water it faces away from the walls of the level, as the game
     /// throws up one that faces a wall there (NAV-4.4).
     pub(crate) fn stops(&self, areas: &Areas) -> UserCmd {
         if self.swims {
@@ -200,7 +200,7 @@ impl Mover {
         let back = (-self.velocity.y()).atan2(-self.velocity.x());
         UserCmd {
             angles: [0.0, back.to_degrees(), 0.0],
-            forward: RUN,
+            forward: self.gains(self.velocity.length()),
             ..UserCmd::default()
         }
     }
@@ -208,6 +208,13 @@ impl Mover {
     /// Where a player that runs on as it does begins its next command.
     fn at_next_command(&self) -> Vec3 {
         self.at + self.velocity.with_z(0.0) * (self.command.begins + self.command.lasts)
+    }
+
+    /// Where it comes to rest when it runs against its speed from its next command on.
+    pub(crate) fn slides_to(&self) -> Vec3 {
+        let (way, speed) = self.velocity.with_z(0.0).normalize();
+        self.at_next_command()
+            + way * (speed * speed / (2.0 * self.motion.braking(RUN).max(SLOWEST)))
     }
 
     /// Whether a player on the ground is past `start` by its next command, and goes by near it now: one
@@ -220,8 +227,8 @@ impl Mover {
         self.on_ground && (0.0..=runs).contains(&along) && (to - way * along).length() <= AT_START
     }
 
-    /// The speed asked for that a flying player gains `more` by in a command (PHYS-9.7): one that asks for
-    /// all it can gains so much that it lands past where it is to.
+    /// The speed asked for that a player gains `more` by in a command (PHYS-9.7): one that asks for all it can
+    /// gains so much that it lands past where it is to, or runs back when it is to stop.
     fn gains(&self, more: f32) -> f32 {
         if self.motion.accelerate > 0.0 && self.command.lasts > 0.0 {
             (more / (self.command.lasts * self.motion.accelerate)).min(RUN)
@@ -511,9 +518,8 @@ impl Making {
                 });
         // Near its end it may still be on the floor that it came from, when either is narrow.
         let is_there = || {
-            scene
-                .place_at(me.at)
-                .is_none_or(|place| place == self.made.to)
+            let place = scene.place_at(me.at);
+            place.is_none_or(|place| place == self.made.to) && !self.is_still_on(scene, me)
         };
         if me.on_ground && !jumps && far < AT_END && is_there() {
             forward = 0.0;
@@ -554,7 +560,15 @@ impl Making {
     /// Whether the player has made the move: it stands on the floor that the move goes to (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Mover) -> bool {
-        (me.on_ground || me.swims) && self.ends_at(scene.place_at(me.at))
+        (me.on_ground || me.swims)
+            && self.ends_at(scene.place_at(me.at))
+            && !self.is_still_on(scene, me)
+    }
+
+    /// Whether the player still stands on a thing that it is to get off, though the floor beside that is as
+    /// near under it.
+    fn is_still_on(&self, scene: &Scene<'_>, me: &Mover) -> bool {
+        me.carried_by.is_some() && scene.rests.thing(self.made.to) != me.carried_by
     }
 
     /// Whether a player that has come to rest at `place` has made the move.
