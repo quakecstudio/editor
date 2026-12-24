@@ -59,7 +59,7 @@ enum GraphMaking {
 }
 
 /// The commands the game accepts.
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 24] = [
     "reload",
     "breakpoint/set",
     "breakpoint/clear",
@@ -83,6 +83,7 @@ const COMMANDS: [&str; 23] = [
     "checkpoint",
     "restore",
     "goto",
+    "find_exit",
 ];
 
 /// `player/spawn_at`'s `room` that looks for room for the player (BRIDGE-4.19).
@@ -445,23 +446,27 @@ impl Game {
         self.unwalkable.clear();
         self.bot_graph_failed = None;
         self.agent.map_changed();
-        if self.world.maxplayers().is_multiplayer() {
-            let level = Bsp::read_format(
-                &self.map_bsp,
-                BspLoader::default(),
-                self.world.bsp_format(),
-                &[],
-            );
-            let entered = level
-                .map_err(|error| BotError::Bsp(error.to_string()))
-                .and_then(|level| self.bots.enter_level(&level));
-            if let Err(error) = entered {
-                tracing::warn!(%error, "the bots stand where they are");
-            }
+        if self.world.maxplayers().is_multiplayer()
+            && let Err(error) = self.enter_level()
+        {
+            tracing::warn!(%error, "the bots stand where they are");
         }
         if self.bots.graph().is_some() || self.bot_graph.is_some() {
             self.make_bot_graph();
         }
+    }
+
+    /// The bots, and a mind that plays the player, go about in the level's compiled map from now on
+    /// (BOT-9.7).
+    fn enter_level(&mut self) -> Result<(), BotError> {
+        let level = Bsp::read_format(
+            &self.map_bsp,
+            BspLoader::default(),
+            self.world.bsp_format(),
+            &[],
+        );
+        let level = level.map_err(|error| BotError::Bsp(error.to_string()))?;
+        self.bots.enter_level(&level)
     }
 
     /// Makes the bots' graph of the level's compiled map on a thread of its own, which can take
@@ -1791,6 +1796,12 @@ impl Host for Game {
         }
         if method == "goto" {
             return match self.ask_goto(id, params) {
+                Ok(()) => Answer::Later,
+                Err(error) => Answer::Now(Err(error)),
+            };
+        }
+        if method == "find_exit" {
+            return match self.ask_find_exit(id, params) {
                 Ok(()) => Answer::Later,
                 Err(error) => Answer::Now(Err(error)),
             };

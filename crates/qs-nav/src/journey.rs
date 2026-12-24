@@ -165,6 +165,12 @@ impl Failures {
         self.0.len() < known
     }
 
+    /// Whether it means to make a move again that is kept out of routes at `now`.
+    fn is_waited_for(&self, now: f64) -> bool {
+        let mut until = self.0.values().map(|failed| failed.until);
+        until.any(|until| until > now && until.is_finite())
+    }
+
     /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
     fn lets_by(&mut self, thing: usize, opened: f64) {
         for failed in self.0.values_mut() {
@@ -381,6 +387,11 @@ impl Journey {
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
     pub(crate) fn takes_up(&mut self) -> bool {
         self.failed.take_up()
+    }
+
+    /// Whether a move that is kept out of its routes at `now` comes back into them by itself (NAV-4.3).
+    pub(crate) fn waits_for_a_way(&self, now: f64) -> bool {
+        self.failed.is_waited_for(now)
     }
 
     /// The things that stopped the player in the moves that it means to make again, by their edicts, with
@@ -1094,6 +1105,20 @@ mod tests {
             journey.has_come(PlaceId::numbered(comes_to), Vec3::ZERO, now);
             assert_eq!(journey.failed.keep_out(0, now), is_out, "{now}");
         }
+    }
+
+    // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is back in
+    // routes or is given up
+    #[test]
+    fn a_move_kept_out_for_a_time_is_waited_for() {
+        let mut failures = Failures::default();
+        assert!(!failures.is_waited_for(1.0));
+        failures.add(3, 1.0, Vec3::ZERO, Vec::new());
+        assert!(failures.is_waited_for(1.0 + KEPT_OUT / 2.0));
+        assert!(!failures.is_waited_for(1.0 + KEPT_OUT));
+        failures.add(3, 20.0, Vec3::ZERO, Vec::new());
+        failures.add(3, 40.0, Vec3::ZERO, Vec::new());
+        assert!(!failures.is_waited_for(41.0));
     }
 
     // spec NAV-4.3: a move given up is in routes again once what stopped it is found to move

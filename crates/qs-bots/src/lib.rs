@@ -31,7 +31,9 @@ use qs_map_gen::playable::{Ground, Moves, PlayError};
 use qs_nav::{Areas, NavError};
 use qs_sim::scenario::Driver;
 use qs_sim::spawn::Inhibit;
-use qs_sim::{BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, World, WorldError};
+use qs_sim::{
+    Body, BotChange, BotSkill, ClientId, Motion, QcValue, SlotKind, UserCmd, World, WorldError,
+};
 use qs_units::{Bounds, Vec3};
 
 pub use aim::Aim;
@@ -332,31 +334,81 @@ impl Bots {
         if self.minds.is_empty() {
             return Ok(());
         }
-        let bodies = world.bodies(progs);
-        let mode = Mode::of(world);
-        let time = world.time();
+        let frame = Frame {
+            areas: self.areas.as_ref(),
+            weapons: &self.weapons,
+            bodies: world.bodies(progs),
+            mode: Mode::of(world),
+            frametime,
+        };
         for (id, mind) in &mut self.minds {
-            let Some(me) = bodies.iter().find(|b| b.number == id.edict()) else {
-                continue;
-            };
-            let seen = mode.foes_seen(world, progs, me, &bodies)?;
-            if let Some(text) = world.take_centre_print(*id) {
-                mind.read(&text);
+            if let Some(cmd) = frame.command(mind, world, progs)? {
+                world.set_command(*id, cmd);
             }
-            let view = View {
-                me,
-                bodies: &bodies,
-                collision: world.collision(),
-                seen: &seen,
-                mode,
-                time,
-                frametime,
-            };
-            let level = self.areas.as_ref().map(|areas| (areas, &*world, progs));
-            let cmd = mind.decide(&view, &self.weapons, level);
-            world.set_command(*id, cmd);
         }
         Ok(())
+    }
+
+    /// The move of `mind`, which plays the client in its slot in the level that the bots are in, for a
+    /// server frame of `frametime` seconds; `None` for a slot with no player in `world`.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a line of sight stops the engine.
+    pub fn command(
+        &self,
+        mind: &mut Mind,
+        world: &mut World,
+        progs: &Progs<'_>,
+        frametime: f64,
+    ) -> Result<Option<UserCmd>, WorldError> {
+        let frame = Frame {
+            areas: self.areas.as_ref(),
+            weapons: &self.weapons,
+            bodies: world.bodies(progs),
+            mode: Mode::of(world),
+            frametime,
+        };
+        frame.command(mind, world, progs)
+    }
+}
+
+/// What the minds of a level's players share in a server frame.
+struct Frame<'a> {
+    areas: Option<&'a Areas>,
+    weapons: &'a Weapons,
+    bodies: Vec<Body>,
+    mode: Mode,
+    frametime: f64,
+}
+
+impl Frame<'_> {
+    /// The move that `mind` sends in it, `None` for a slot with no player.
+    fn command(
+        &self,
+        mind: &mut Mind,
+        world: &mut World,
+        progs: &Progs<'_>,
+    ) -> Result<Option<UserCmd>, WorldError> {
+        let id = mind.id();
+        let Some(me) = self.bodies.iter().find(|b| b.number == id.edict()) else {
+            return Ok(None);
+        };
+        let seen = self.mode.foes_seen(world, progs, me, &self.bodies)?;
+        if let Some(text) = world.take_centre_print(id) {
+            mind.read(&text);
+        }
+        let view = View {
+            me,
+            bodies: &self.bodies,
+            collision: world.collision(),
+            seen: &seen,
+            mode: self.mode,
+            time: world.time(),
+            frametime: self.frametime,
+        };
+        let level = self.areas.map(|areas| (areas, &*world, progs));
+        Ok(Some(mind.decide(&view, self.weapons, level)))
     }
 }
 

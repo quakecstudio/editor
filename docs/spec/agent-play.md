@@ -21,7 +21,7 @@ Implemented by:
 - `qs-game`: the host's `input`, `advance`, `state`, `checkpoint`, `restore`, `goto` and the view.
 - `qs-client`: what the status bar shows, the entities the client was sent and the damage it read.
 - `qs-sim`: the world's fields.
-- `qs-bridge`: the commands, BRIDGE-2.20, and the conditions.
+- `qs-bridge`: the commands, BRIDGE-2.24, and the conditions.
 - `qs-engine`: the bridge client.
 - `qs-workbench`: `game.act`, `game.state`, `game.checkpoint` and `game.restore`.
 
@@ -430,7 +430,7 @@ through each game's own client and networking; it never moves the player itself.
 ### Behaviour
 
 - **AGPLAY-4.1** **Withdrawn** 2026-12-15: the command was named `go_to`; replaced by AGPLAY-4.17.
-- **AGPLAY-4.17** `goto` is a bridge command flagged by a capability (BRIDGE-2.20) that takes either
+- **AGPLAY-4.17** `goto` is a bridge command flagged by a capability (BRIDGE-2.24) that takes either
   a `point`, three numbers, or an `edict` in use, and `frames`, a whole number from 1 to
   `AGPLAY_MOST_FRAMES`, `AGPLAY_MOST_FRAMES` when absent. These are answered with `-32602` (invalid
   params) and nothing changes:
@@ -830,3 +830,37 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
 | `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
 | `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |
+
+## AGPLAY-6 A bot's mind looks for the exit
+
+**Source:** this design (ADR-0036). A bot in a level finds its own way through it by what it has seen
+(BOT-4, [NAV-6](navigation.md)). One that is there to leave looks for the exit (BOT-4.25). This lends
+its mind to the player, so that a level can be shown to have a way out that a player finds.
+
+### Behaviour
+
+- **AGPLAY-6.1** `find_exit` is a bridge command flagged by a capability (BRIDGE-2.24). It takes
+  `frames`, a whole number from 1 to `AGPLAY_MOST_FRAMES`, `AGPLAY_MOST_FRAMES` when absent. It is
+  answered with `-32602` (invalid params) as an `advance` is (AGPLAY-1.5), and with `-32603` (internal
+  error) when the level's compiled map has no areas to go about in (NAV-1). In a QuakeWorld game it is
+  answered with `-32005` (unsupported): QuakeWorld is played for frags, and its player's moves reach the
+  server a frame late (QW-14.9), which the mind's trials do not count on. In all these cases nothing
+  changes. The game is paused first if it ran. `game.find_exit` is its command of the registry, for the
+  CLI and MCP.
+- **AGPLAY-6.2** The player is played by the mind of a bot that is in the level to leave it (BOT-4.25),
+  at the skill of the `skill` setting. It knows only what the player has seen while the mind played it.
+  It fights the foes that it meets (BOT-3, BOT-6). When the player is dead it presses fire until the game
+  has it begin again (BOT-3.3). After a frame's read it ends on the first of these that holds:
+  1. `death` or `level_end`, as AGPLAY-3.10 has them;
+  2. `level_change`: a level was loaded;
+  3. `done`: the frames asked for have run;
+  4. `no_route`: the mind has found no way out from where the player is (BOT-4.28). A person would type
+     `kill` there. That is left to the agent.
+
+  The answer is that of an `advance` (AGPLAY-1.6, AGPLAY-2.2).
+- **AGPLAY-6.3** The mind's move goes out as the move of the player's own client, in place of the one
+  that the held buttons make. The view turns to where the mind looks. The buttons that the agent holds
+  stay held.
+- **AGPLAY-6.4** What the mind knows of the level is kept from one `find_exit` to the next. A
+  checkpoint keeps it and its restore puts it back (AGPLAY-3.5, AGPLAY-3.6). It is forgotten when a
+  level loads.

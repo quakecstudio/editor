@@ -276,8 +276,8 @@ struct Known {
     hits: Hits,
     /// The things that the player has stood on.
     ridden: BTreeSet<usize>,
-    /// What it had when it last looked, the bits of `items`.
-    items: u32,
+    /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
+    items: Option<u32>,
     /// What moved each of the things that move, by their edicts, and what the player has used last.
     moved_by: BTreeMap<usize, Used>,
     used: Option<Used>,
@@ -345,7 +345,7 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.dies();
         self.using = None;
-        self.known.items = 0;
+        self.known.items = None;
         self.known.at_a_loss_since = None;
         let things = self.known.things.values_mut();
         for item in things.filter(|thing| thing.what == Use::Take) {
@@ -857,7 +857,7 @@ impl Known {
                 self.again.insert(edict);
             }
         }
-        any
+        any || journey.waits_for_a_way(now)
     }
 
     /// Looks about from where the player is (NAV-6.1).
@@ -924,8 +924,9 @@ impl Known {
     /// The player at `at` has `items` now (NAV-6.5, NAV-6.14).
     fn has(&mut self, items: u32, at: Vec3) {
         // A key that others may need too stays where it lay, so only what the player has shows it.
-        let more = items & !self.items;
-        self.items = items;
+        let had = self.items.replace(items);
+        // What it begins with is nothing that it found.
+        let more = items & !had.unwrap_or(items);
         if more == 0 {
             return;
         }
@@ -942,11 +943,12 @@ impl Known {
     /// Whether `thing` comes before all else that a player looks for: a door that it has the key of, or the
     /// key of a door that is still locked (NAV-6.14).
     fn comes_first(&self, thing: &Thing) -> bool {
+        let items = self.items.unwrap_or(0);
         match thing.what {
-            Use::Press => thing.is_locked() && thing.keys & self.items != 0,
+            Use::Press => thing.is_locked() && thing.keys & items != 0,
             Use::Take => {
                 let is_for = |door: &Thing| door.is_locked() && door.keys & thing.keys != 0;
-                thing.keys & !self.items != 0 && self.things.values().any(is_for)
+                thing.keys & !items != 0 && self.things.values().any(is_for)
             }
             Use::Exit | Use::Stand | Use::Enter | Use::Shoot | Use::Cover => false,
         }

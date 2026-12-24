@@ -467,12 +467,17 @@ impl Mind {
         cmd
     }
 
+    /// It leaves off what it was doing, to begin again elsewhere.
+    fn dies(&mut self) {
+        self.begins_anew();
+        self.fight.forget();
+    }
+
     /// A dead bot's move (BOT-3.3): fire released, then pressed, in turn.
     fn respawn(&mut self, me: &Body) -> UserCmd {
         self.pressed = !self.pressed;
-        self.begins_anew();
         self.is_trapped = false;
-        self.fight.forget();
+        self.dies();
         if let Some(navigator) = &mut self.navigator {
             navigator.dies();
         }
@@ -505,6 +510,15 @@ impl Mind {
         });
         let step = navigator.step(areas, world, progs, self.id, to);
         self.is_trapped = to == To::Exit && step == Step::NoWay;
+        if self.is_trapped {
+            // The `kill` that this asks for has it begin again at once, with no death that it sees.
+            self.dies();
+            navigator.dies();
+            return UserCmd {
+                angles: view.me.v_angle,
+                ..UserCmd::default()
+            };
+        }
         let going = match step {
             Step::Go(going) => going,
             Step::Arrived | Step::NoWay => {

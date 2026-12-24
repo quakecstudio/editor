@@ -921,7 +921,8 @@ opens them.
 - **BOT-4.28** A bot that is in a level to leave it may have no way out from where it is
   ([NAV-6.7](navigation.md)), as in a pit whose way out has shut for good. It then sends the console
   command `kill`, which a person that is trapped there types. It begins again where the level puts it,
-  and knows the level as before.
+  and knows the level as before. From then on it goes about as one that has died does (NAV-6.12): id's
+  `ClientKill` (`client.qc`) calls `respawn` at once, so no frame shows the bot dead.
 
 ## BOT-5 Aim
 

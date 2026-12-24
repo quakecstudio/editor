@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qs_bots::{BotMinds, Walk};
+use qs_bots::{BotMinds, Mind, Walk};
 use qs_bridge::{ErrorCode, Id, PlayerButton, RpcError};
 use qs_client::Client;
 use qs_sim::World;
@@ -88,6 +88,8 @@ pub(super) struct Checkpoint {
     heard: BTreeMap<usize, Heard>,
     /// How much of what was heard the digests had given (AGPLAY-2.17).
     told: Told,
+    /// The mind that looks for the exit (AGPLAY-6.4).
+    finder: Option<Mind>,
     bots: BotMinds,
     local_players: Vec<LocalPlayer>,
     player: PlayerCopy,
@@ -235,6 +237,7 @@ impl Game {
             listed: self.agent.listed.clone(),
             heard: self.agent.heard.clone(),
             told: self.agent.told,
+            finder: self.agent.finder.clone(),
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
             player: side.copy(),
@@ -299,6 +302,8 @@ impl Game {
         self.agent.listed = checkpoint.listed.clone();
         self.agent.heard = checkpoint.heard.clone();
         self.agent.told = checkpoint.told;
+        self.agent.finder.clone_from(&checkpoint.finder);
+        self.agent.steers = None;
         self.agent.avoided.clear();
         self.agent.walked = Walk::default();
         self.agent.turn = None;

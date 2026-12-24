@@ -99,26 +99,30 @@ is required."
 - **BRIDGE-2.17** **Withdrawn** 2026-12-14: the version this document describes is `1.8`; replaced
   by BRIDGE-2.19.
 - **BRIDGE-2.18** **Withdrawn** 2026-12-15: the capability-flagged walk was named `go_to`; replaced
-  by BRIDGE-2.20.
-- **BRIDGE-2.20** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
+  by BRIDGE-2.24.
+- **BRIDGE-2.20** **Withdrawn** 2026-12-24: the capabilities had no `find_exit`; replaced by
+  BRIDGE-2.24.
+- **BRIDGE-2.24** The capabilities are one boolean per capability-flagged command (BRIDGE-4.9):
   every command but `initialize`, `shutdown` and `inspect`, so a host built without reload
-  (P3-03), debugging (P3-04), an ENG-14 command or an agent's play (AGPLAY-1 to AGPLAY-4) says so:
+  (P3-03), debugging (P3-04), an ENG-14 command or an agent's play (AGPLAY-1 to AGPLAY-4, AGPLAY-6) says so:
   `reload`, `breakpoint/set`, `breakpoint/clear`, `step`, `console`, `pause`, `resume`,
   `field/set`, `pick`, `entity/spawn`, `entity/remove`, `entity/edit`, `player/spawn_at`,
   `screenshot`, `evaluate`, `window/place`, `map/swap`, `input`, `advance`, `state`,
-  `checkpoint`, `restore` and `goto`. A command whose flag is absent or `false` is answered with
+  `checkpoint`, `restore`, `goto` and `find_exit`. A command whose flag is absent or `false` is answered with
   `-32005` (unsupported); the client shows it disabled.
 - **BRIDGE-2.19** **Withdrawn** 2026-12-15: `1.8` added the walk as `go_to`; replaced by
-  BRIDGE-2.23.
+  BRIDGE-2.25.
 - **BRIDGE-2.21** **Withdrawn** 2026-12-15: the version this document describes is `2.0`; replaced
-  by BRIDGE-2.23.
+  by BRIDGE-2.25.
 - **BRIDGE-2.22** **Withdrawn** 2026-12-16: the version this document describes is `2.1`; replaced
-  by BRIDGE-2.23.
-- **BRIDGE-2.23** A protocol version is `major.minor` in decimal. The host accepts a client whose
+  by BRIDGE-2.25.
+- **BRIDGE-2.23** **Withdrawn** 2026-12-24: the version this document describes is `2.2`; replaced
+  by BRIDGE-2.25.
+- **BRIDGE-2.25** A protocol version is `major.minor` in decimal. The host accepts a client whose
   `major` is its own and answers with its own version; a different `major` is answered with `-32001`
   (incompatible version) and the host closes the connection. A client reading a higher `minor` than
   it knows proceeds; it ignores what it does not know (BRIDGE-6). This document describes version
-  `2.2`: The versions are:
+  `2.3`. The versions are:
   - `1.1` added `window/place` (BRIDGE-6.3).
   - `1.2` spawns an entity in play as at the map's load (BRIDGE-4.12).
   - `1.3` added `map/swap` (BRIDGE-4.14).
@@ -132,6 +136,7 @@ is required."
   - `2.1` added the digest's `sounds` (AGPLAY-2.16) and the `sound` condition and walk end
     (AGPLAY-3.11, AGPLAY-4.20).
   - `2.2` gave `goto` its `foes` (AGPLAY-4.24).
+  - `2.3` added `find_exit` (AGPLAY-6).
 
 ## BRIDGE-3 Events
 
@@ -273,6 +278,7 @@ A command is a request from the client, answered with a result on success or an 
   | keep a checkpoint | `checkpoint` | yes | keeps a named copy of the running game, its world, its clients and their links, until the game stops (AGPLAY-3.5) |
   | restore a checkpoint | `restore` | yes | puts a named copy back in place of the running game, paused, and answers with the state digest (AGPLAY-3.6) |
   | walk to a place | `goto` | yes | walks the player along the bots' route to a point or an edict, holding its buttons, the game paused first if it ran, and answers once the walk ends, with the state digest (AGPLAY-4) |
+  | look for the exit | `find_exit` | yes | has a bot's mind play the player, which looks for the level's exit by what it sees, the game paused first if it ran, and answers once that ends, with the state digest (AGPLAY-6) |
 
 - **BRIDGE-4.10** `window/place` takes the window's outer frame as `x`, `y`, `width` and
   `height` in the desktop's logical points, from the top left of the main display, and

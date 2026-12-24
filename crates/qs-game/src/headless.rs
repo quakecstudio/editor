@@ -7,7 +7,7 @@
 //! and level changes load the next map as the window does. The server's and the client's
 //! random sources start at the engine's fixed state (MOVE-6.1), so a run is the same each
 //! time. With a GPU device, `screenshot` draws the client's view offscreen at the window's
-//! first size; with none, the host does not offer it (BRIDGE-2.20).
+//! first size; with none, the host does not offer it (BRIDGE-2.24).
 
 use std::time::{Duration, Instant};
 
@@ -782,7 +782,8 @@ impl Headless {
         let world = self.game.world();
         let settings = MoveSettings::read(&|name| world.setting(name).unwrap_or(0.0));
         let mut angles = [pitch, yaw, 0.0];
-        let (mut cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
+        let (cmd, drift) = self.input.frame(&settings, seconds, &mut angles, [0.0; 2]);
+        let mut cmd = self.game.steered(cmd);
         // H2-17.6: the inventory slot the status bar chose rides with the move.
         self.client.select_into(&mut cmd);
         self.client.set_viewangles(angles);

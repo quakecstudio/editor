@@ -95,7 +95,7 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
 }
 
 // spec NAV-3.4: a jump is pressed on the ground under a ledge, not in two frames in a row nor in the
-// air nor once up; a leap is pressed at the edge, and once
+// air nor once up; a leap is pressed in the last frame before the edge, and once
 #[test]
 fn a_jump_is_let_go_before_it_is_pressed_again() {
     let pressed = |making: &mut Making, at: [f32; 3], on_ground: bool| {
@@ -115,6 +115,14 @@ fn a_jump_is_let_go_before_it_is_pressed_again() {
     assert!(pressed(&mut leap, [41.0, 0.0, 0.0], true), "at the edge");
     assert!(!pressed(&mut leap, [42.0, 0.0, 0.0], true));
     assert!(!pressed(&mut leap, [43.0, 0.0, 0.0], true), "once");
+    // At 288 a second it runs 4 in a frame.
+    let runs = |x: f32| {
+        let mut leap = Making::new(east(Travel::Leap, 0.0));
+        let me = mover([x, 0.0, 0.0], [288.0, 0.0, 0.0], true);
+        leap.steer(&me, || None).buttons == JUMP
+    };
+    assert!(!runs(35.0), "a frame more on the ground");
+    assert!(runs(37.0), "the last one");
 }
 
 // spec NAV-3.2, NAV-3.5, NAV-3.7: a player goes to the start of a move over the floor it is on, then

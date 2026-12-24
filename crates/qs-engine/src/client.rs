@@ -3,7 +3,7 @@
 //! The bridge client (BRIDGE-1 to BRIDGE-7): requests framed and numbered, each answered by
 //! the response with its id; the host's events kept, in order, as they come between them; and
 //! one method per command, refused before it is sent when the host's capabilities leave it
-//! out (BRIDGE-2.20).
+//! out (BRIDGE-2.24).
 
 use qc_edict::EdictNumber;
 use std::collections::{BTreeMap, VecDeque};
@@ -45,7 +45,7 @@ pub enum ClientError {
         /// Its message, for the person.
         message: String,
     },
-    /// The host's capabilities leave the command out (BRIDGE-2.20).
+    /// The host's capabilities leave the command out (BRIDGE-2.24).
     Unsupported(String),
     /// No answer came within the time given.
     Timeout,
@@ -416,7 +416,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Whether the host offers `method` (BRIDGE-2.20): every command a capability does not
+    /// Whether the host offers `method` (BRIDGE-2.24): every command a capability does not
     /// flag, and each flagged one the host said it has.
     #[must_use]
     pub fn offers(&self, method: &str) -> bool {
@@ -959,6 +959,18 @@ impl Client {
             }
         }
         self.request("goto", params)
+    }
+
+    /// `find_exit` (AGPLAY-6): the player played by a bot's mind that looks for the level's exit, for at
+    /// most `frames` host frames, the host's own most when `None`; the frames run, how it ended, the
+    /// server's time and the state digest.
+    ///
+    /// # Errors
+    ///
+    /// The request's [`ClientError`].
+    pub fn find_exit(&mut self, frames: Option<u32>) -> Result<Value, ClientError> {
+        let params = frames.map_or_else(|| json!({}), |frames| json!({ "frames": frames }));
+        self.request("find_exit", params)
     }
 
     /// `state` (AGPLAY-2.1): the state digest, the entities within `radius` of the player, the

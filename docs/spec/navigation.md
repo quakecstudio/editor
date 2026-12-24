@@ -101,7 +101,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   takes off what is too much in a frame of a 72nd of a second (PHYS-9.7). At all its speed it would lose
   so much in one frame that it lands short.
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
-  pressed once, on the ground, when the player is as far along the move as the edge. Neither is
+  pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far along
+  the move as the edge. A frame later it may be in the air: QuakeWorld looks for the ground after each
+  move (`PM_CatagorizePosition`, `QW/client/pmove.c`). Neither is
   pressed in two frames in a row, as id's `PlayerJump` wants the button let go first.
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it.
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
@@ -285,6 +287,8 @@ can find one.
   - it has used them again for two minutes, and since then has seen no new place and had nothing work that
     had not worked before.
 
+  Until then it waits, when all that is left is a move that is kept out of routes for a time (NAV-4.3).
+
   When it dies the two minutes begin anew, as it begins again elsewhere.
 - **NAV-6.8** A player has one of three goals:
   - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
@@ -307,7 +311,8 @@ can find one.
 - **NAV-6.11** A player with nothing else to do asks for one of the places that it has seen, by its
   number among them, to go there.
 - **NAV-6.12** A player that dies leaves off what it was doing. It knows the level as before. It goes for
-  the items again that are still there, as it has lost what it had. It does not go on using again what it
+  the items again that are still there, as it has lost what it had. What it begins again with is no item
+  more (NAV-6.5). It does not go on using again what it
   had used before (NAV-6.7), as that may be where it was trapped.
 - **NAV-6.13** What sets off while a player uses a thing, or within 1.5 seconds after, was moved by that
   thing. A move may fail with the player against something that a thing has moved before, as a door that

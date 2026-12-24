@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{Host, HostSpec, settled_as};
 
-/// The course's QuakeC, after `$jump`: the player put at its start, and a lift that rises 128
+/// The course's QuakeC, after `$jump`: the player put at its start, and there again by `kill`, and a lift that rises 128
 /// at 128 units a second when a player touches it at the bottom, waits three seconds at the top
 /// and comes back down, or turns back where a player is in its way (`plat_crush`), as id's
 /// `func_plat` moves (`plats.qc`) with no trigger field of its
@@ -32,7 +32,7 @@ use super::{Host, HostSpec, settled_as};
 /// hurts the player every quarter second from 0.3 seconds after it spawns, `ambush` hurts it once
 /// then and is a monster from then on, `changer` loads the course again then, `doom` kills the
 /// player then with no damage sent, and `ender` writes the game's `svc_intermission`
-/// (`$intermission`) then.
+/// (`$intermission`) then; a `trigger_changelevel` writes it when a player touches it.
 macro_rules! course_setup {
     ($jump:expr, $intermission:literal) => {
         concat!(
@@ -48,6 +48,7 @@ void(float to, float f) WriteAngle = #57;
 .float state;
 entity the_player;
 void() setup = { the_player = self; setorigin(self, '-448 0 24'); };
+void() ClientKill = { setup(); };
 void() shove = { the_player.velocity = the_player.velocity + self.origin; };
 void() item_thing = {
     self.solid = 1;
@@ -159,6 +160,14 @@ void() ender_think = { ",
             $intermission,
             " };
 void() ender = { self.think = ender_think; self.nextthink = time + 0.3; };
+void() exit_touch = { if (other.classname == \"player\") ender_think(); };
+void() trigger_changelevel = {
+    self.solid = 1;
+    setmodel(self, self.model);
+    self.modelindex = 0;
+    self.model = \"\";
+    self.touch = exit_touch;
+};
 void() plat_go_down;
 void() plat_hit_top = {
     self.velocity = '0 0 0';
@@ -371,7 +380,7 @@ void() PlayerPreThink = {
 }
 
 /// The course of each game, with its setup.
-const COURSES: [HostSpec; 3] = [
+pub(super) const COURSES: [HostSpec; 3] = [
     HostSpec {
         game: GameKind::Quake,
         pack: None,
@@ -441,7 +450,7 @@ pub(super) fn entity(classname: &str, pairs: &[(&str, &str)], brushes: Vec<Brush
 /// A sealed course from x -512 to 1280 along a corridor 256 wide: the start's floor, a pit 96
 /// across to jump, a floor, a pool 256 long to swim with steps up out of its far end, a floor,
 /// a lift (`func_plat`) that rises 128, and the high floor at the far end.
-fn course() -> MapFile {
+pub(super) fn course() -> MapFile {
     let (west, east, wide, high, wall) = (-512.0, 1280.0, 128.0, 384.0, 16.0);
     let bottom = -320.0;
     let floor = |from: f64, to: f64, top: f64| cuboid([from, -wide, bottom], [to, wide, top]);
@@ -646,7 +655,7 @@ fn halved(more: Vec<Entity>) -> MapFile {
 
 /// A room cut across by a chasm 216 wide, as wide as the graph leaps from a place at its edge
 /// to one past it (`playable::LEAP`), with the player's start in the west half.
-fn chasm() -> MapFile {
+pub(super) fn chasm() -> MapFile {
     chasm_from(-512.0, [0.0, 216.0])
 }
 
@@ -848,7 +857,7 @@ fn on_course(spec: HostSpec) -> Host {
 
 /// A settled host of `spec` with `map` compiled as `name` in place of the floor, the player at
 /// its start.
-fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
+pub(super) fn on_map(spec: HostSpec, name: &str, map: &MapFile) -> Host {
     let mut host = settled_as(spec);
     let base = match spec.game {
         GameKind::Hexen2 => "data1",

@@ -87,7 +87,8 @@ The agent decides every move itself, as a player would:
 - finds keys and the doors they open;
 - rides lifts and finds the exit.
 
-Nothing plays the game for it; `game.goto` only walks a route, as a player's legs do.
+Nothing plays the game for it; `game.goto` only walks a route, as a player's legs do. A round does
+not use `game.find_exit`, which has a bot play the level.
 
 What it may know is what the player knows:
 

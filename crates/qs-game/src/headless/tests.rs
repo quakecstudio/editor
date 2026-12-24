@@ -1208,6 +1208,7 @@ void() PlayerPreThink = {
         }
     }
 
+    mod find_exit;
     mod goto;
     mod sound;
     mod until;

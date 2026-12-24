@@ -331,7 +331,11 @@ impl Making {
                     false
                 }
                 Travel::Jump => !level,
-                Travel::Leap => !self.leapt && self.along(me.at) >= self.made.edge,
+                Travel::Leap => {
+                    // The next frame begins there, over the edge in the air.
+                    let next = me.at + me.velocity.with_z(0.0) * (1.0 / FRAMES_A_SECOND);
+                    !self.leapt && self.along(next) >= self.made.edge
+                }
             };
         // Near its end it may still be on the floor that it came from, when either is narrow.
         let is_there = || here().is_none_or(|place| place == self.made.to);

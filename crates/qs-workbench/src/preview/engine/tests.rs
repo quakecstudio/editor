@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 
 use super::{
     BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
-    GAME_ACT, GAME_ADD_BOT, GAME_CHECKPOINT, GAME_GOTO, GAME_REMOVE_BOT, GAME_RESTORE, GAME_STATE,
-    GameAddBotParams, GameRemoveBotParams, Inspected, NO_ROOM_REMEDY, ShotSize, console_output,
-    next_screenshot_path, register_engine, screenshot_to,
+    GAME_ACT, GAME_ADD_BOT, GAME_CHECKPOINT, GAME_FIND_EXIT, GAME_GOTO, GAME_REMOVE_BOT,
+    GAME_RESTORE, GAME_STATE, GameAddBotParams, GameRemoveBotParams, Inspected, NO_ROOM_REMEDY,
+    ShotSize, console_output, next_screenshot_path, register_engine, screenshot_to,
 };
 use crate::ids::Edict;
 use crate::preview::{HasPreview, Preview, PreviewConfig, PreviewError, register_preview};
@@ -274,6 +274,7 @@ fn the_engine_commands_need_a_running_game() {
         (GAME_CHECKPOINT, json!({ "name": "a" })),
         (GAME_RESTORE, json!({ "name": "a" })),
         (GAME_GOTO, json!({ "point": [0, 0, 0] })),
+        (GAME_FIND_EXIT, json!({})),
     ] {
         let error = session.execute(id, params).unwrap_err();
         assert!(

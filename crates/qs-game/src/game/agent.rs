@@ -11,10 +11,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Game as GameKind;
-use qs_bots::Walk;
+use qs_bots::{Mind, Walk};
 use qs_bridge::{
     ErrorCode, Id, Look, MOST_ADVANCE_FRAMES, PlayerButton, PlayerInput, RpcError, Until, ViewTurn,
 };
+use qs_sim::UserCmd;
 use serde_json::{Value, json};
 
 use super::{Game, GraphMaking, Reason, Server, State};
@@ -44,8 +45,7 @@ pub(crate) enum AdvanceEnd {
 }
 
 /// An `advance` running: its request, the frames it asked for, those run and those its
-/// conditions were checked after, the conditions (AGPLAY-3.1), and for a `goto` the walk
-/// (AGPLAY-4.16).
+/// conditions were checked after, the conditions (AGPLAY-3.1), and what plays the player.
 #[derive(Clone, Debug)]
 pub(crate) struct Advance {
     id: Id,
@@ -53,7 +53,28 @@ pub(crate) struct Advance {
     ran: u32,
     checked: u32,
     until: Vec<Until>,
-    walk: Option<Walking>,
+    course: Course,
+}
+
+/// What plays the player while an `advance` runs.
+#[derive(Clone, Debug)]
+enum Course {
+    /// The buttons that the agent holds (AGPLAY-1.5).
+    Held,
+    /// A `goto`'s walk (AGPLAY-4.16).
+    Walk(Box<Walking>),
+    /// A bot's mind that looks for the exit (AGPLAY-6.2).
+    FindExit,
+}
+
+impl Course {
+    /// The walk, if it is one.
+    const fn walk_mut(&mut self) -> Option<&mut Walking> {
+        match self {
+            Self::Walk(walk) => Some(walk),
+            Self::Held | Self::FindExit => None,
+        }
+    }
 }
 
 /// What the last check after a frame's read saw (AGPLAY-3.3, AGPLAY-3.10, AGPLAY-3.11): the
@@ -120,6 +141,10 @@ pub(crate) struct AgentPlay {
     /// QuakeC once a walk first needs it (AGPLAY-4.30).
     openings: Option<Openings>,
     told: Told,
+    /// The mind that looks for the level's exit, with what it knows of the level (AGPLAY-6.2).
+    finder: Option<Mind>,
+    /// The move that it makes next in place of the one that the buttons make (AGPLAY-6.3).
+    steers: Option<UserCmd>,
 }
 
 /// What touching each button and trigger of the level moves (AGPLAY-4.30).
@@ -254,11 +279,13 @@ impl AgentPlay {
         self.avoided.clear();
         self.walked = Walk::default();
         self.openings = None;
+        self.finder = None;
+        self.steers = None;
         // BOT-4.8: the walk going on ends, and is kept as the last, with no plat of the level's.
         if let Some(walk) = self
             .advance
             .as_mut()
-            .and_then(|advance| advance.walk.as_mut())
+            .and_then(|advance| advance.course.walk_mut())
         {
             walk.forget_call();
         }
@@ -415,6 +442,12 @@ impl Game {
         }
     }
 
+    /// The move `cmd` of the player's buttons, or that of the mind that plays the player in its place
+    /// (AGPLAY-6.3).
+    pub(crate) fn steered(&mut self, cmd: UserCmd) -> UserCmd {
+        self.agent.steers.take().unwrap_or(cmd)
+    }
+
     /// The turn `input` asked for since the last call, for the next move (AGPLAY-1.3).
     pub(crate) const fn take_turn(&mut self) -> Option<ViewTurn> {
         self.agent.turn.take()
@@ -424,24 +457,7 @@ impl Game {
     /// run as if it ran, until one of the conditions `until` lists holds, the answer coming
     /// once they have.
     pub(super) fn ask_advance(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
-        self.require_between_frames()?;
-        self.settle_let_go();
-        if self.server == Server::Inactive || self.loading.holds() {
-            return Err(RpcError::new(ErrorCode::InvalidParams, "no level runs"));
-        }
-        if self.agent.advance.is_some() || self.agent.routing.is_some() {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "an advance or a walk is running",
-            ));
-        }
-        // AGPLAY-3.8: a copy asked for is made, or put back, before frames run.
-        if self.agent.copying() {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "a checkpoint or restore is waiting",
-            ));
-        }
+        self.require_playable()?;
         let asked = params
             .get("frames")
             .and_then(Value::as_u64)
@@ -458,6 +474,37 @@ impl Game {
             Some(until) => Until::list(until)
                 .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why.to_string()))?,
         };
+        self.pause_to_play();
+        self.agent.advance = Some(Advance {
+            id: id.clone(),
+            asked,
+            ran: 0,
+            checked: 0,
+            until,
+            course: Course::Held,
+        });
+        Ok(())
+    }
+
+    /// Refuses a request that runs frames when none may run now (AGPLAY-1.5): with no level running, an
+    /// `advance` or a walk under way, or a copy still to be made or put back (AGPLAY-3.8).
+    pub(super) fn require_playable(&mut self) -> Result<(), RpcError> {
+        self.require_between_frames()?;
+        self.settle_let_go();
+        if self.server == Server::Inactive || self.loading.holds() {
+            return Err(refused("no level runs"));
+        }
+        if self.agent.advance.is_some() || self.agent.routing.is_some() {
+            return Err(refused("an advance or a walk is running"));
+        }
+        if self.agent.copying() {
+            return Err(refused("a checkpoint or restore is waiting"));
+        }
+        Ok(())
+    }
+
+    /// Pauses the game if it runs, for the frames that a request runs on the stopped clock.
+    pub(super) fn pause_to_play(&mut self) {
         if self.state == State::Running {
             self.state = State::Paused;
             self.state_changed(Some(Reason::Pause), None);
@@ -467,15 +514,6 @@ impl Game {
         if let Err(error) = self.with_progs(Self::apply_held) {
             tracing::warn!(error = %error.message, "the held edits were not applied");
         }
-        self.agent.advance = Some(Advance {
-            id: id.clone(),
-            asked,
-            ran: 0,
-            checked: 0,
-            until,
-            walk: None,
-        });
-        Ok(())
     }
 
     /// Whether an `advance` runs frames on the stopped clock (AGPLAY-1.5).
@@ -527,7 +565,7 @@ impl Game {
             AdvanceEnd::Stopped(stop) => stop.name(),
         };
         // AGPLAY-4.10: a walk lets go every button as it ends; AGPLAY-3.10: so does a stop.
-        if advance.walk.is_some() || matches!(end, AdvanceEnd::Stopped(_)) {
+        if matches!(advance.course, Course::Walk(_)) || matches!(end, AdvanceEnd::Stopped(_)) {
             self.agent.let_go = LetGo::Owed;
             self.settle_let_go();
         }
@@ -540,7 +578,7 @@ impl Game {
             ended.insert("met".to_owned(), json!(at));
         }
         // AGPLAY-4.12.
-        if let (Some(walk), Some(ended)) = (&advance.walk, ended.as_object_mut()) {
+        if let (Course::Walk(walk), Some(ended)) = (&advance.course, ended.as_object_mut()) {
             let me = self
                 .with_progs(|game, progs| game.world.bodies(progs))
                 .unwrap_or_default()
@@ -552,7 +590,7 @@ impl Game {
             id: advance.id,
             ended,
         });
-        if let Some(walk) = advance.walk {
+        if let Course::Walk(walk) = advance.course {
             self.agent.walked = walk.walked();
         }
     }
@@ -689,21 +727,25 @@ impl Game {
             return;
         }
         let (ran, asked) = (advance.ran, advance.asked);
-        let walks = advance.walk.is_some();
         let until = advance.until.clone();
         let ended = self
             .with_progs(|game, progs| {
-                if walks {
+                let course = game.agent.advance.as_ref().map(|advance| &advance.course);
+                match course {
                     // AGPLAY-4.16, AGPLAY-4.10.
-                    game.walk_frame(progs, side.client(), ran, asked)
-                } else {
-                    let stopped = game.stopped_playing(side.client());
-                    match (game.met(progs, side.client(), &until), stopped) {
-                        (Some(at), _) => Some(AdvanceEnd::Met(at)),
-                        // AGPLAY-3.10.
-                        (None, Some(stop)) => Some(AdvanceEnd::Stopped(stop)),
-                        (None, None) if ran >= asked => Some(AdvanceEnd::Done),
-                        (None, None) => None,
+                    Some(Course::Walk(_)) => game.walk_frame(progs, side.client(), ran, asked),
+                    Some(Course::FindExit) => {
+                        game.find_exit_frame(progs, side.client(), ran, asked)
+                    }
+                    Some(Course::Held) | None => {
+                        let stopped = game.stopped_playing(side.client());
+                        match (game.met(progs, side.client(), &until), stopped) {
+                            (Some(at), _) => Some(AdvanceEnd::Met(at)),
+                            // AGPLAY-3.10.
+                            (None, Some(stop)) => Some(AdvanceEnd::Stopped(stop)),
+                            (None, None) if ran >= asked => Some(AdvanceEnd::Done),
+                            (None, None) => None,
+                        }
                     }
                 }
             })
@@ -721,6 +763,23 @@ impl Game {
     }
 }
 
+/// The most frames that a request may run (AGPLAY-4.17, AGPLAY-6.1): its `frames`, all that one may when
+/// absent.
+fn frames_asked(params: &Value) -> Result<u32, RpcError> {
+    match params.get("frames") {
+        None | Some(Value::Null) => Ok(MOST_ADVANCE_FRAMES),
+        Some(frames) => frames
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=MOST_ADVANCE_FRAMES).contains(n))
+            .ok_or_else(|| {
+                refused(&format!(
+                    "frames is a whole number from 1 to {MOST_ADVANCE_FRAMES}"
+                ))
+            }),
+    }
+}
+
 /// `-32602` (invalid params) saying `why`.
 fn refused(why: &str) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, why)
@@ -728,6 +787,7 @@ fn refused(why: &str) -> RpcError {
 
 mod checkpoint;
 mod digest;
+mod find_exit;
 mod goto;
 #[cfg(test)]
 mod tests;

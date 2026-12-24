@@ -360,7 +360,7 @@ void() PlayerPreThink = {
 ";
 
 /// The room, compiled: 1024 long, 256 wide, with a pit 256 deep wherever `east` leaves no floor.
-fn room(east: &[([f64; 2], f64)]) -> Vec<u8> {
+pub(crate) fn room(east: &[([f64; 2], f64)]) -> Vec<u8> {
     compiled(&room_map(east, None))
 }
 
@@ -447,14 +447,14 @@ fn scene<'a>(
     }
 }
 
-fn tried(made: &Move, areas: &Areas, world: &World, progs: &Progs<'_>) -> Trial {
+pub(crate) fn tried(made: &Move, areas: &Areas, world: &World, progs: &Progs<'_>) -> Trial {
     let rests = Rests::default();
     made.tried(&scene(areas, &rests, world, progs), ClientId::FIRST)
 }
 
 /// The moves of `travel` that go east from the west floor, whose edge a player's middle, 16 from the
 /// side of its box, meets a ledge before and leaves a drop after.
-fn over(moves: &[Move], travel: Travel) -> Vec<Move> {
+pub(crate) fn over(moves: &[Move], travel: Travel) -> Vec<Move> {
     let east = |made: &&Move| made.start.x() < 17.0 && made.end.x() > made.start.x() + 1.0;
     let of_kind = moves.iter().filter(|made| made.travel == travel);
     of_kind.filter(east).copied().collect()
@@ -1600,7 +1600,7 @@ fn a_bot_on_a_lift_that_is_stuck_between_walls_is_trapped() {
 }
 
 // spec NAV-6.7, BOT-4.28: a bot shut in with a door that never opens tries it again for two minutes and is
-// trapped then; once it has died it tries for two minutes more
+// trapped then; it tries for two minutes more once it has asked for a `kill`, which shows it no death
 #[test]
 fn a_bot_with_no_way_out_is_trapped() {
     let progs_bytes = progs_of(GAME);
@@ -1617,8 +1617,6 @@ fn a_bot_with_no_way_out_is_trapped() {
     let mut mind = Mind::new(id, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
     let first = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&first), "{first}");
-    trapped_at(&mut world, &areas, &progs, &mut mind, 0.0).unwrap();
-    assert!(!mind.is_trapped());
     let again = trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).unwrap();
     assert!((120.0..200.0).contains(&again), "{again}");
 }
@@ -1651,7 +1649,6 @@ fn a_bot_that_was_trapped_does_not_go_back() {
     let (mut world, areas, _) = played(&progs, &compiled(&map));
     let mut mind = Mind::new(ClientId::FIRST, BotSkill::Hard, 1).with_purpose(Purpose::Leave);
     assert!(trapped_at(&mut world, &areas, &progs, &mut mind, 100.0).is_some());
-    trapped_at(&mut world, &areas, &progs, &mut mind, 0.0).unwrap();
     world.client_command(ClientId::FIRST, "kill");
     world.frame(&progs, FRAME).unwrap();
     let began = world.time();

@@ -21,7 +21,7 @@ use qs_units::{Bounds, Vec3};
 use serde_json::{Value, json};
 
 use super::goto::{Goal, WalkEnd, Walking};
-use super::{Advance, AdvanceEnd, LetGo, Openings};
+use super::{Advance, AdvanceEnd, Course, LetGo, Openings};
 use crate::game::tests::{CRATE, events_named, float_field, game_with, source_line};
 use crate::game::{Game, PlayerCopy, PlayerSide, Server, State};
 
@@ -810,12 +810,12 @@ fn a_walk_stopped_at_a_breakpoint_lets_go_once_the_frame_ends() {
         ran: 0,
         checked: 0,
         until: Vec::new(),
-        walk: Some(Walking::new(
+        course: Course::Walk(Box::new(Walking::new(
             Vec3::ZERO,
             &[Vec3::new(512.0, 0.0, 24.0)],
             Goal::Point(Vec3::new(512.0, 0.0, 24.0)),
             Walk::default(),
-        )),
+        ))),
     });
     for _ in 0..10 {
         game.frame(1.0 / 72.0);
@@ -894,12 +894,12 @@ fn a_level_loaded_forgets_the_plat_called() {
         ran: 0,
         checked: 0,
         until: Vec::new(),
-        walk: Some(Walking::new(
+        course: Course::Walk(Box::new(Walking::new(
             Vec3::ZERO,
             &route,
             Goal::Point(route[3]),
             called,
-        )),
+        ))),
     });
     game.agent.level_loaded();
     game.end_advance(AdvanceEnd::Walked(WalkEnd::LevelChange));

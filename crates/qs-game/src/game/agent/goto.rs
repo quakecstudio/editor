@@ -13,19 +13,17 @@ use qc_vm::convert::float_to_int;
 use qs_bots::{
     Avoid, Doorway, Graph, Leap, Place, Progress, Route, Stride, Swim, Wading, Walk, standing,
 };
-use qs_bridge::{
-    self as bridge, ErrorCode, Foes, Id, MOST_ADVANCE_FRAMES, PlayerButton, RpcError, ViewTurn,
-};
+use qs_bridge::{self as bridge, ErrorCode, Foes, Id, PlayerButton, RpcError, ViewTurn};
 use qs_client::Client;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_HALF_WIDTH, QcValue, STEP_HEIGHT};
 use qs_units::{Axis, Bounds, Vec3};
 use serde_json::{Value, json};
 
-use super::super::{Game, GraphMaking, Reason, Server, State, f64_to_f32};
+use super::super::{Game, GraphMaking, f64_to_f32};
 use super::digest::float;
 use super::until::box_distance;
 use super::view;
-use super::{Advance, AdvanceEnd, Waiting, refused};
+use super::{Advance, AdvanceEnd, Course, Waiting, frames_asked, refused};
 
 /// `FL_JUMPRELEASED`, the bit of the player's `flags` the game sets once it has read a move
 /// without jump and clears as the player jumps, in Quake's, QuakeWorld's and Hexen II's
@@ -577,29 +575,8 @@ fn stuck_at(me: &Body, bodies: &[Body], (from, to): (Vec3, Vec3)) -> Stuck {
 impl Game {
     /// `goto` (AGPLAY-4.17): the walk asked for, started once the bots' graph is made.
     pub(in super::super) fn ask_goto(&mut self, id: &Id, params: &Value) -> Result<(), RpcError> {
-        self.require_between_frames()?;
-        self.settle_let_go();
-        if self.server == Server::Inactive || self.loading.holds() {
-            return Err(refused("no level runs"));
-        }
-        if self.agent.advance.is_some() || self.agent.routing.is_some() {
-            return Err(refused("an advance or a walk is running"));
-        }
-        if self.agent.copying() {
-            return Err(refused("a checkpoint or restore is waiting"));
-        }
-        let asked = match params.get("frames") {
-            None | Some(Value::Null) => MOST_ADVANCE_FRAMES,
-            Some(frames) => frames
-                .as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| (1..=MOST_ADVANCE_FRAMES).contains(n))
-                .ok_or_else(|| {
-                    refused(&format!(
-                        "frames is a whole number from 1 to {MOST_ADVANCE_FRAMES}"
-                    ))
-                })?,
-        };
+        self.require_playable()?;
+        let asked = frames_asked(params)?;
         let to = self
             .with_progs(|game, progs| game.walk_target(progs, params))
             .and_then(|to| to)?;
@@ -632,14 +609,7 @@ impl Game {
                 self.make_bot_graph();
             }
         }
-        if self.state == State::Running {
-            self.state = State::Paused;
-            self.state_changed(Some(Reason::Pause), None);
-        }
-        // AGPLAY-1.10: the edits held while paused apply before the first frame.
-        if let Err(error) = self.with_progs(Self::apply_held) {
-            tracing::warn!(error = %error.message, "the held edits were not applied");
-        }
+        self.pause_to_play();
         self.agent.routing = Some(Routing {
             id: id.clone(),
             to,
@@ -772,18 +742,20 @@ impl Game {
         if let Some(graph) = self.bots.graph() {
             walk.start_clear(graph);
         }
+        let course = player.as_ref().map_or(Course::Held, |me| {
+            let walking = Walking::new(me.origin, route.points(), to, walk)
+                .then(then)
+                .meeting(routing.foes)
+                .wading(routing.wading);
+            Course::Walk(Box::new(walking))
+        });
         self.agent.advance = Some(Advance {
             id: routing.id,
             asked: routing.asked,
             ran: 0,
             checked: 0,
             until: Vec::new(),
-            walk: player.as_ref().map(|me| {
-                Walking::new(me.origin, route.points(), to, walk)
-                    .then(then)
-                    .meeting(routing.foes)
-                    .wading(routing.wading)
-            }),
+            course,
         });
         // AGPLAY-4.16: the first stride is made before the first frame; a walk that ends there,
         // as at the place already, ends after no frame.
@@ -1038,7 +1010,7 @@ impl Game {
         let on_ground = self.world.on_ground(CLIENT_EDICT);
         let bodies = self.world.bodies(progs);
         let time = self.world.time();
-        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        let walking = self.agent.advance.as_mut()?.course.walk_mut()?;
         if in_air {
             if let Some(end) = ended {
                 walking.held.get_or_insert(end);
@@ -1062,7 +1034,7 @@ impl Game {
 
     /// The walk going on, if the advance is one.
     fn walking(&mut self) -> Option<&mut Walking> {
-        self.agent.advance.as_mut()?.walk.as_mut()
+        self.agent.advance.as_mut()?.course.walk_mut()
     }
 
     /// The end a foe met makes (AGPLAY-4.10, AGPLAY-4.20): one come into `me`'s sight, or heard
@@ -1077,7 +1049,7 @@ impl Game {
         let seen = self.foes_in_sight(progs, client, me, bodies);
         let heard = self.foes_heard(progs, client);
         let (listed, told) = (&self.agent.listed, &self.agent.heard);
-        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        let walking = self.agent.advance.as_mut()?.course.walk_mut()?;
         match seen {
             Ok(seen) => {
                 // AGPLAY-4.20: a foe heard and not seen, whether a digest has listed it or not,
@@ -1136,7 +1108,7 @@ impl Game {
             Foes::Pass => {}
         }
         let time = self.world.time();
-        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+        let walking = self.agent.advance.as_mut()?.course.walk_mut()?;
         walking.route.advance(me);
         if walking.press.is_some() || walking.route.is_done() || walking.to.touched_by(me) {
             if walking.presses(time, me, &bodies) {
@@ -1160,7 +1132,7 @@ impl Game {
                 self.agent.avoided.clear();
                 match self.route_to(progs, then, wading, ByOpener::Not) {
                     Some(Leg { route, .. }) => {
-                        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+                        let walking = self.agent.advance.as_mut()?.course.walk_mut()?;
                         walking.goes_on();
                         walking.route.follow(route.points().to_vec(), time);
                         if let Some(graph) = self.bots.graph() {
@@ -1198,7 +1170,7 @@ impl Game {
                     walking.planned_again.push(made);
                     let (to, wading) = (walking.to, walking.wading);
                     if let Some(leg) = self.route_to(progs, to, wading, ByOpener::Allowed) {
-                        let walking = self.agent.advance.as_mut()?.walk.as_mut()?;
+                        let walking = self.agent.advance.as_mut()?.course.walk_mut()?;
                         walking.goes_by(leg.to, leg.then);
                         walking.route.follow(leg.route.points().to_vec(), time);
                         if let Some(graph) = self.bots.graph() {
@@ -1223,7 +1195,12 @@ impl Game {
         let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) else {
             return held;
         };
-        let Some(walking) = self.agent.advance.as_mut().and_then(|a| a.walk.as_mut()) else {
+        let Some(walking) = self
+            .agent
+            .advance
+            .as_mut()
+            .and_then(|a| a.course.walk_mut())
+        else {
             return held;
         };
         // AGPLAY-4.23: at the walk's end the player runs back against its speed.

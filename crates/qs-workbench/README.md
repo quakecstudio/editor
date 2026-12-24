@@ -133,7 +133,8 @@ an edit, so both commands run outside the edit history
   the entities near it. `game.checkpoint` keeps a named copy of the running game and
   `game.restore` puts it back, paused, so an agent can try a stretch of play again from the same
   point (AGPLAY-3.9). `game.goto` walks the player to a point or an edict as a bot walks,
-  holding its buttons, and answers once the walk arrives or stops (AGPLAY-4.19).
+  holding its buttons, and answers once the walk arrives or stops (AGPLAY-4.19). `game.find_exit` has a
+  bot play the player and look for the level's exit (AGPLAY-6.1).
 - Checkpoints (`checkpoints`, P4-05, AGT-4): `checkpoint.create` records every file of the
   project as git objects on a private ref (`qs-checkpoint`), `checkpoint.list` lists them, and
   `checkpoint.restore` puts every file back, deletions included, dropping the editor's
