@@ -25,6 +25,11 @@ const MOST_RESTS: usize = 8;
 const NEAR: f64 = 300.0;
 /// How far across from a thing a floor has a corner that may have an edge as near as that.
 const FAR: f64 = 1500.0;
+/// How far across from a player's origin what its box is against is, and a little more, and how far that
+/// box goes under its origin, with a step that stops no one, and over it.
+const AGAINST: f32 = 18.0;
+const FEET: f32 = 6.0;
+const HEAD: f32 = 32.0;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
 
@@ -505,6 +510,25 @@ impl Scene<'_> {
         self.rests
             .of(place)
             .is_none_or(|rest| self.rests.known(rest.edict) > 1)
+    }
+
+    /// The things that stop a player at `at`: those that its box is against, by their edicts (NAV-6.13).
+    pub(crate) fn stop(&self, at: Vec3) -> Vec<usize> {
+        let is_against = |n| {
+            let low = vector(self.world, self.progs, n, "absmin")?;
+            let high = vector(self.world, self.progs, n, "absmax")?;
+            let [x, y, _] = (at.max(low).min(high) - at).get().map(f32::abs);
+            let is_level = low.z() < at.z() + HEAD && high.z() > at.z() - FEET;
+            Some(x < AGAINST && y < AGAINST && is_level)
+        };
+        let things = self.rests.things.iter().copied();
+        things.filter(|&n| is_against(n) == Some(true)).collect()
+    }
+
+    /// The things of the level that move now, by their edicts.
+    pub(crate) fn moving(&self) -> impl Iterator<Item = usize> {
+        let things = self.rests.things.iter().copied();
+        things.filter(|&n| is_moving(self.world, self.progs, n))
     }
 
     /// Whether a thing moves so near `at` that it may be about to let a player by (NAV-5.6).

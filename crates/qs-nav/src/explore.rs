@@ -55,6 +55,9 @@ const SQUARE: f32 = 64.0;
 /// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
 const PRESSES: f64 = 1.5;
 const STANDS: f64 = 3.0;
+/// How long, in seconds, after a player has used a thing another that sets off is moved by it: a button
+/// does what it does once it is in.
+const SETS_OFF: f64 = 1.5;
 /// How long, in seconds, it shoots at a thing.
 const SHOOTS: f64 = 6.0;
 /// `FL_CLIENT` and `FL_MONSTER`.
@@ -229,7 +232,19 @@ struct Using {
     edict: Option<usize>,
     what: Use,
     at: Vec3,
+    /// Whether the player has come to there.
+    is_there: bool,
+    began: f64,
     until: f64,
+}
+
+/// A thing that a player has used, from when until when.
+#[derive(Clone, Copy, Debug)]
+struct Used {
+    edict: usize,
+    what: Use,
+    began: f64,
+    ended: f64,
 }
 
 /// What a player has seen of a level (NAV-6.1).
@@ -246,6 +261,12 @@ struct Known {
     ridden: BTreeSet<usize>,
     /// What it had when it last looked, the bits of `items`.
     items: u32,
+    /// What moved each of the things that move, by their edicts, and what the player has used last.
+    moved_by: BTreeMap<usize, Used>,
+    used: Option<Used>,
+    /// The things that moved when it last looked, and when each that has moved set off last.
+    moving: BTreeSet<usize>,
+    set_off: BTreeMap<usize, f64>,
     /// Whether something has worked since the player last went back to what did not.
     has_changed: bool,
     /// Where among the level's places the next look begins, and when that is.
@@ -433,6 +454,8 @@ impl Navigator {
                 edict: Some(edict),
                 what: thing.what,
                 at,
+                is_there: false,
+                began: world.time(),
                 until: world.time() + me.runs_to(at) + lasts,
             });
             return Step::Go(UserCmd::default());
@@ -449,6 +472,8 @@ impl Navigator {
                 edict: None,
                 what: Use::Cover,
                 at,
+                is_there: false,
+                began: world.time(),
                 until: world.time() + me.runs_to(at) + STANDS,
             });
             return Step::Go(UserCmd::default());
@@ -466,13 +491,14 @@ impl Navigator {
     fn looks(&mut self, game: &Game<'_>, me: &Mover) {
         self.journey.look(game, me);
         self.known.look(game, self.journey.rests(), me);
+        self.known.opens(game, &mut self.journey);
     }
 
     /// The edict of what the player shoots at now, if anything (NAV-6.4).
     #[must_use]
     pub fn target(&self) -> Option<usize> {
         self.using
-            .filter(|using| using.what == Use::Shoot)
+            .filter(|using| using.what == Use::Shoot && using.is_there)
             .and_then(|using| using.edict)
     }
 
@@ -506,9 +532,25 @@ impl Navigator {
             self.using = None;
             return None;
         }
+        // It shoots at a thing from where that lets it by at once, and not on its way there.
+        if using.what == Use::Shoot && !using.is_there && game.world.time() <= using.until {
+            if let Step::Go(command) = self.journey.over_floor(game, me, using.at) {
+                return Some(command);
+            }
+            self.using = Some(Using {
+                is_there: true,
+                ..using
+            });
+        }
         let moves = is_moving(game.world, game.progs, edict);
         let is_touched = using.what == Use::Take && self.known.is_touched(edict, me);
         if is_over || is_touched || (moves && using.what != Use::Exit) {
+            self.known.used = Some(Used {
+                edict,
+                what: using.what,
+                began: using.began,
+                ended: game.world.time(),
+            });
             if let Some(thing) = self.known.things.get_mut(&edict) {
                 thing.is_tried = true;
                 // A door that opens each time is news once.
@@ -525,10 +567,7 @@ impl Navigator {
         // First to where it is touched from, then at it.
         let thing = self.known.things.get(&edict)?;
         if using.what == Use::Shoot {
-            let Step::Go(command) = self.journey.over_floor(game, me, using.at) else {
-                return Some(UserCmd::default());
-            };
-            return Some(command);
+            return Some(UserCmd::default());
         }
         let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
         let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
@@ -669,6 +708,45 @@ impl Known {
             }
         }
         any
+    }
+
+    /// Notes what the thing that the player used last sets off, and has it use a thing again when what that
+    /// moves has stopped it since, as a door that has shut again (NAV-6.13).
+    fn opens(&mut self, game: &Game<'_>, journey: &mut Journey) {
+        let now = game.world.time();
+        let moving: BTreeSet<usize> = game.scene(journey.rests()).moving().collect();
+        let set_off = moving.difference(&self.moving);
+        self.set_off.extend(set_off.map(|&thing| (thing, now)));
+        self.moving = moving;
+        self.used.take_if(|used| now - used.ended > SETS_OFF);
+        if let Some(used) = self.used {
+            for (&thing, &at) in self.set_off.iter().filter(|&(_, &at)| at >= used.began) {
+                self.moved_by.insert(thing, used);
+                journey.lets_by(thing, at);
+            }
+        }
+        let scene = game.scene(journey.rests());
+        for (stopper, at) in journey.stopped_by(now) {
+            let Some(opener) = self.moved_by.get(&stopper) else {
+                continue;
+            };
+            let Some(thing) = self.things.get_mut(&opener.edict) else {
+                continue;
+            };
+            if self.moving.contains(&stopper) {
+                continue;
+            }
+            if opener.edict != stopper {
+                thing.is_tried = false;
+            } else if opener.what == Use::Shoot
+                && let Some(place) = scene.place_at(at)
+            {
+                // Shot from afar it may be shut again before the player is there.
+                thing.what = Use::Shoot;
+                thing.is_tried = false;
+                thing.from = BTreeMap::from([(place, at)]);
+            }
+        }
     }
 
     /// Has the player try once more what it has tried; false when there is nothing.

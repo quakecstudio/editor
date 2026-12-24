@@ -77,16 +77,29 @@ void() func_late = {
 void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
+.float shut_until;
+void() brief_shuts = {
+    self.velocity = '0 0 140';
+    self.think = door_stops;
+    self.nextthink = self.ltime + 0.7;
+};
 void() opens_door = {
     local entity door;
     door = find(world, targetname, \"door\");
-    if (door.origin_z == 0) {
+    if (door.origin_z > -1 && time > door.shut_until) {
         door.velocity = '0 0 -140';
         door.think = door_stops;
         door.nextthink = door.ltime + 1.5;
+        if (door.classname == \"func_brief\" && !door.has_key) {
+            door.has_key = 1;
+            door.shut_until = time + 4;
+            door.think = brief_shuts;
+            door.nextthink = door.ltime + 0.7;
+        }
     }
 };
 void() func_door = { func_wall(); };
+void() func_brief = { func_wall(); };
 void() func_pressed = { func_wall(); self.touch = opens_door; };
 void() func_shot = { func_wall(); self.takedamage = 1; self.health = 1; };
 void() is_shot_late = { self.takedamage = 1; };
@@ -96,6 +109,27 @@ void() func_shot_late = {
     self.think = is_shot_late;
     self.nextthink = self.ltime + 40;
 };
+void() shutter_rests = {
+    self.velocity = '0 0 0';
+    self.takedamage = 1;
+};
+void() shutter_shuts = {
+    self.velocity = '0 0 700';
+    self.think = shutter_rests;
+    self.nextthink = self.ltime + 0.3;
+};
+void() shutter_waits = {
+    self.velocity = '0 0 0';
+    self.think = shutter_shuts;
+    self.nextthink = self.ltime + 0.5;
+};
+void() shutter_opens = {
+    self.takedamage = 0;
+    self.velocity = '0 0 -700';
+    self.think = shutter_waits;
+    self.nextthink = self.ltime + 0.3;
+};
+void() func_shutter = { func_shot(); };
 void() trigger_altar = {
     func_shot();
     self.solid = 2;
@@ -204,6 +238,7 @@ void() ferry_moves = {
 void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
+    other = self;
     makevectors(self.v_angle);
     local float far;
     far = 2048;
@@ -212,7 +247,13 @@ void() shoots = {
     traceline(self.origin + '0 0 16', self.origin + '0 0 16' + v_forward * far, 0, self);
     if (trace_ent.takedamage) {
         trace_ent.takedamage = 0;
-        opens_door();
+        if (trace_ent.classname == \"func_shutter\") {
+            self = trace_ent;
+            shutter_opens();
+            self = other;
+        } else {
+            opens_door();
+        }
     }
 };
 float has_axe;
@@ -944,7 +985,11 @@ fn put(map: &mut MapFile, class: &[u8], min: [f64; 3], max: [f64; 3]) {
     entity
         .set(
             b"targetname",
-            if class == b"func_door" { b"door" } else { b"" },
+            if [b"func_door".as_slice(), b"func_brief"].contains(&class) {
+                b"door"
+            } else {
+                b""
+            },
         )
         .unwrap();
     entity.items.push(Item::Brush(cuboid(min, max, "rock")));
@@ -1004,6 +1049,57 @@ fn an_explorer_shoots_at_an_altar() {
         [-58.0, 127.0, 62.0],
     );
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+}
+
+// spec NAV-6.13: a player shoots a shutter open from far off, finds it shut again when it comes there, and
+// shoots it again at once
+#[test]
+fn an_explorer_opens_again_what_has_shut() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_shutter",
+        [0.0, -127.0, 0.0],
+        [16.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 432, "{}", explored.frame);
+}
+
+// spec NAV-6.13: a door shuts before the player is at it; the player presses the button again that opened it
+#[test]
+fn an_explorer_presses_again_what_opened_a_door() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 40.0], 0.0), ([40.0, 512.0], 8.0)], None);
+    put(
+        &mut map,
+        b"func_brief",
+        [0.0, -127.0, 0.0],
+        [16.0, 127.0, 200.0],
+    );
+    put(
+        &mut map,
+        b"func_pressed",
+        [-300.0, 110.0, 0.0],
+        [-270.0, 127.0, 60.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [480.0, -120.0, 8.0],
+        [510.0, 120.0, 100.0],
+    );
+    let explored = explored(&progs, &map, 7200, Goal::Exit);
+    assert!(explored.left && explored.frame < 792, "{}", explored.frame);
 }
 
 // spec NAV-6.3: a player that has an axe alone goes up to such a button and strikes it

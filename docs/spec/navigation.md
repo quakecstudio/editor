@@ -277,3 +277,10 @@ can find one.
   number among them, to go there.
 - **NAV-6.12** A player that dies leaves off what it was doing. It knows the level as before. It goes for
   the items again that are still there, as it has lost what it had.
+- **NAV-6.13** What sets off while a player uses a thing, or within 1.5 seconds after, was moved by that
+  thing. A move may fail with the player against something that a thing has moved before, as a door that
+  has shut again. The player then uses that thing once more, and at once has the move in its routes again
+  when the door opens. A door that is itself shot open is shot from where it stopped the player: from
+  afar it would be shut again before the player is there. A move that fails for the third time is given
+  up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
+  (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).

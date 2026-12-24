@@ -66,11 +66,16 @@ pub enum Step {
 }
 
 /// A move that failed a player.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Failed {
     /// Until when it is kept out of a route.
     until: f64,
     times: u32,
+    /// When it failed last.
+    last: f64,
+    /// Where the player was stopped the last time, and the things that did it, by their edicts.
+    at: Vec3,
+    by: Vec<usize>,
 }
 
 /// The moves that a player goes by: those of the level, which all its players have, and then those that this
@@ -117,12 +122,19 @@ impl Moves {
 struct Failures(BTreeMap<usize, Failed>);
 
 impl Failures {
-    /// Keeps the move `way` out of routes for a while from `now`, or gives it up (NAV-4.3).
-    fn add(&mut self, way: usize, now: f64) {
+    /// Keeps the move `way`, in which the things `by` stopped the player at `at`, out of routes for a while
+    /// from `now`, or gives it up (NAV-4.3).
+    fn add(&mut self, way: usize, now: f64, at: Vec3, by: Vec<usize>) {
         let failed = self.0.entry(way).or_insert(Failed {
             until: now,
             times: 0,
+            last: now,
+            at,
+            by: Vec::new(),
         });
+        failed.at = at;
+        failed.by = by;
+        failed.last = now;
         failed.until = if failed.times.saturating_add(1) < TRIES {
             now + KEPT_OUT * f64::from(failed.times).exp2()
         } else {
@@ -136,6 +148,25 @@ impl Failures {
         let known = self.0.len();
         self.0.retain(|_, failed| failed.until.is_finite());
         self.0.len() < known
+    }
+
+    /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
+    fn lets_by(&mut self, thing: usize, opened: f64) {
+        for failed in self.0.values_mut() {
+            if failed.until.is_finite() && failed.last < opened && failed.by.contains(&thing) {
+                failed.until = opened;
+            }
+        }
+    }
+
+    /// The things that stopped the player in the moves that are kept out at `now` but not given up, by
+    /// their edicts, with where they did.
+    fn stopped_by(&self, now: f64) -> BTreeMap<usize, Vec3> {
+        let failed = self.0.values();
+        failed
+            .filter(|failed| failed.until > now && failed.until.is_finite())
+            .flat_map(|failed| failed.by.iter().map(|&thing| (thing, failed.at)))
+            .collect()
     }
 
     /// Whether the move `way` is kept out of routes at `now`.
@@ -293,6 +324,17 @@ impl Journey {
     /// Has the moves that it gave up in its routes again (NAV-4.3); false when it gave none up.
     pub(crate) fn takes_up(&mut self) -> bool {
         self.failed.take_up()
+    }
+
+    /// The things that stopped the player in the moves that it means to make again, by their edicts, with
+    /// where they did (NAV-6.13).
+    pub(crate) fn stopped_by(&self, now: f64) -> BTreeMap<usize, Vec3> {
+        self.failed.stopped_by(now)
+    }
+
+    /// Has the moves that `thing` stopped in its routes again, as the player has opened it at `opened`.
+    pub(crate) fn lets_by(&mut self, thing: usize, opened: f64) {
+        self.failed.lets_by(thing, opened);
     }
 
     /// Adds `moves` to those it goes by.
@@ -492,7 +534,7 @@ impl Journey {
             }
         } else if now > under.until {
             match under.way {
-                Some(way) => self.failed.add(way, now),
+                Some(way) => self.failed.add(way, now, me.at, scene.stop(me.at)),
                 None => self.lost = self.lost.saturating_add(1),
             }
         } else {
@@ -557,7 +599,13 @@ impl Journey {
             self.lost = self.lost.saturating_add(1);
             return;
         };
-        self.failed.add(way, game.world.time());
+        let after = Game {
+            world: trying.world(),
+            ..*game
+        };
+        let at = trying.at();
+        let by = after.scene(&self.rests).stop(at);
+        self.failed.add(way, game.world.time(), at, by);
         self.finds(game, way, &trying);
     }
 

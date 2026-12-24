@@ -409,6 +409,11 @@ impl Trying {
             && (me.velocity - self.began.velocity).length() < SAME_SPEED
     }
 
+    /// Where the player is in the trial now.
+    pub(crate) const fn at(&self) -> Vec3 {
+        self.me.at
+    }
+
     /// Whether the player was swimming as the trial began.
     pub(crate) const fn began_in_water(&self) -> bool {
         self.began.swims
