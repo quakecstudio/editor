@@ -327,3 +327,8 @@ can find one.
   2. an item that gave the player such a key before, when the player has lost the key.
 - **NAV-6.15** Of several things that a player can use from the place where it is, it uses the nearest
   first, after an exit that it wants and what comes first (NAV-6.14).
+- **NAV-6.16** A teleporter's destination may move, as the train that is one in id's `end` does. The player
+  finds that out when it is about to go in again (NAV-6.7) and the trial does not come to where the
+  teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again and again
+  where that leads. It goes in at once when a trial takes it out of the level and that is its goal. It
+  does this again each time that it uses again what it has used.

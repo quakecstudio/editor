@@ -87,6 +87,7 @@ void() func_opens = { func_wall(); self.touch = door_opens; };
 void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
 .float shut_until;
+.float cnt;
 void() brief_shuts = {
     self.velocity = '0 0 140';
     self.think = door_stops;
@@ -215,11 +216,29 @@ void() sends = {
         return;
     to = find(world, classname, \"info_teleport_destination\");
     setorigin(other, to.origin);
+    if (other.flags & 512)
+        other.flags = other.flags - 512;
 };
 void() trigger_teleport = { becomes_trigger(sends); };
 void() blows = { if (other.classname == \"player\") other.velocity = '120 0 300'; };
 void() trigger_push = { becomes_trigger(blows); };
 void() info_teleport_destination = {};
+void() goes_about = {
+    self.cnt = self.cnt + 1;
+    if (self.cnt > 120)
+        self.cnt = 81;
+    self.nextthink = time + 0.5;
+    setorigin(self, '-100 60 48');
+    if (self.cnt < 80)
+        setorigin(self, '200 0 48');
+    if (self.cnt == 110)
+        setorigin(self, '460 0 48');
+};
+void() moving_destination = {
+    self.classname = \"info_teleport_destination\";
+    self.think = goes_about;
+    self.nextthink = time + 0.5;
+};
 void() plat_falls = {
     self.velocity = '0 0 -160';
     self.think = door_stops;
@@ -1481,6 +1500,35 @@ fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
     assert!(explored(&progs, &map, 8640, Goal::Exit).left);
 }
 
+// spec NAV-6.16: a teleporter whose destination moves leads out of the level only now and then, as the one at
+// the end of id's `end` does, and the player goes into it when it does
+#[test]
+fn an_explorer_waits_for_a_teleporter_to_lead_out() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    for (class, min, max) in [
+        (
+            b"trigger_teleport".as_slice(),
+            [-500.0, 108.0, 0.0],
+            [-300.0, 127.0, 80.0],
+        ),
+        (b"func_wall", [400.0, -127.0, 0.0], [410.0, 127.0, 200.0]),
+        (
+            b"trigger_changelevel",
+            [420.0, -120.0, 0.0],
+            [510.0, 120.0, 100.0],
+        ),
+    ] {
+        put(&mut map, class, min, max);
+    }
+    let mut to = Entity::new();
+    to.set(b"classname", b"moving_destination").unwrap();
+    to.set(b"origin", b"200 0 48").unwrap();
+    map.push_entity(to);
+    assert!(explored(&progs, &map, 14_400, Goal::Exit).left);
+}
+
 // spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it
 #[test]
 fn an_explorer_with_no_way_out_says_so() {
@@ -1672,8 +1720,8 @@ fn an_explorer_goes_through_a_teleporter_in_a_low_passage() {
     put(
         &mut map,
         b"func_door",
-        [-470.0, -127.0, 0.0],
-        [-460.0, 127.0, 200.0],
+        [-450.0, -127.0, 0.0],
+        [-440.0, 127.0, 200.0],
     );
     put(
         &mut map,

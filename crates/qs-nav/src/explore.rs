@@ -54,6 +54,9 @@ const SQUARE: f32 = 64.0;
 /// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
 const PRESSES: f64 = 1.5;
 const STANDS: f64 = 3.0;
+/// How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each
+/// time.
+const WATCHES: f64 = 30.0;
 /// How long, in seconds, after a player has used a thing another that sets off is moved by it: a button
 /// does what it does once it is in.
 const SETS_OFF: f64 = 1.5;
@@ -480,13 +483,10 @@ impl Navigator {
                     if thing.has_worked && !me.is_at_rest() {
                         return Step::Go(me.stops(areas));
                     }
-                    // Where it leads it knows, but not what it touches on the way.
-                    if thing.has_worked && self.journey.enters(&game, &entered) {
-                        self.known.enters(edict);
-                        return Step::Go(UserCmd::default());
+                    if !(thing.has_worked && self.journey.enters(&game, &entered)) {
+                        self.journey.finds_out(&game, entered);
                     }
-                    self.journey.finds_out(&game, entered);
-                    f64::INFINITY
+                    WATCHES
                 }
             };
             let from = thing.from(self.known.hits);
@@ -566,9 +566,18 @@ impl Navigator {
             let Some(finding) = self.journey.found_out(game) else {
                 return Some(UserCmd::default());
             };
-            if let Some(thing) = self.known.things.get_mut(&edict) {
+            let here = game.scene(self.journey.rests()).place_at(me.at);
+            let thing = self.known.things.get_mut(&edict);
+            if let Some((thing, here)) = thing.zip(here) {
+                let is_sent = matches!(finding, Finding::LevelEnd | Finding::Known);
+                // One that led it to a place before, and to another now, may lead out the next time.
+                if thing.has_worked && !is_sent && !is_over {
+                    self.journey.finds_out(game, thing.entered(here, using.at));
+                    return Some(UserCmd::default());
+                }
                 thing.is_tried = true;
                 thing.has_worked |= finding == Finding::Way;
+                thing.is_entered |= finding == Finding::Known;
             }
             self.using = None;
             return None;
@@ -821,14 +830,6 @@ impl Known {
                 thing.is_tried = false;
                 thing.from = BTreeMap::from([(place, stop.at)]);
             }
-        }
-    }
-
-    /// The player goes into the thing `edict`, though it knows where that leads.
-    fn enters(&mut self, edict: usize) {
-        if let Some(thing) = self.things.get_mut(&edict) {
-            thing.is_tried = true;
-            thing.is_entered = true;
         }
     }
 

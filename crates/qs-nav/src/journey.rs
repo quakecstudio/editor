@@ -289,8 +289,13 @@ pub(crate) struct Stand {
 /// What a player found out of where a move leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finding {
+    /// To a place that it did not know this way to.
     Way,
     Nothing,
+    /// To where the player knew it to lead.
+    Known,
+    /// Out of the level, and the player means to leave it.
+    LevelEnd,
 }
 
 /// Whether a route may go into lava (NAV-4.7).
@@ -808,6 +813,18 @@ impl Journey {
             .is_some_and(|(_, trying)| trying.came_to.is_none())
         {
             return None;
+        }
+        let found = self.trying.as_ref().and_then(|(_, trying)| {
+            let made = trying.making.made();
+            match trying.came_to? {
+                Trial::LevelEnd if self.level_end == LevelEnd::Taken => Some(Finding::LevelEnd),
+                Trial::Made(_) if made.to != made.from => Some(Finding::Known),
+                Trial::LevelEnd | Trial::Made(_) | Trial::Missed(_) | Trial::Untried => None,
+            }
+        });
+        // The trial stays, for the player to set out by.
+        if found.is_some() {
+            return found;
         }
         let known = self.moves.len();
         if let Some((Some(way), trying)) = self.trying.take() {
