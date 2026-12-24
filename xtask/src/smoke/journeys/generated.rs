@@ -8,7 +8,7 @@
 //! 3. `map.run_profile` compiles it fully, with vis and light data.
 //! 4. `map.playability` finds its exit reached.
 //! 5. `preview.play` starts it, and the start's frame is not all one colour.
-//! 6. The discovery player finishes it with `god` (the gating run).
+//! 6. A bot whose goal is the exit finishes it with `god` and `notarget` (the gating run, ADR-0036).
 //! 7. It is started again and played with no cheat (the reported run), which is only reported.
 
 use std::fs;
@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::player::{Mode, Outcome, Player, Tally};
+use super::super::leaver::{Leaver, options};
+use super::super::player::{Mode, Outcome, Tally};
 use super::super::report::{Row, Verdict};
 use super::super::surface::{CallError, Surface};
 use super::super::{Game, Run};
@@ -156,9 +157,9 @@ fn level(
         ));
     }
 
-    start(surface, &path)?;
+    start(surface, &path, Mode::Gating)?;
     one_colour_check(surface)?;
-    let (outcome, tally, last) = Player::new(surface, Mode::Gating, size.budget())
+    let (outcome, tally, last) = Leaver::new(surface, Mode::Gating, size.budget())
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
@@ -178,8 +179,8 @@ fn level(
     }
     keep_walks(&run.dir, case, &tally);
 
-    start(surface, &path)?;
-    let (reported, played, _) = Player::new(surface, Mode::Reported, size.budget())
+    start(surface, &path, Mode::Reported)?;
+    let (reported, played, _) = Leaver::new(surface, Mode::Reported, size.budget())
         .play()
         .map_err(|e| format!("reported run: {e}"))?;
     Ok((
@@ -195,9 +196,13 @@ fn level(
 }
 
 /// Starts the level at `path` and pauses it, so the clock runs only for the player's calls.
-fn start(surface: &mut dyn Surface, path: &str) -> Result<(), String> {
+fn start(surface: &mut dyn Surface, path: &str, mode: Mode) -> Result<(), String> {
     surface
-        .call("preview.play", json!({ "map": path }), BUILD_WAIT)
+        .call(
+            "preview.play",
+            json!({ "map": path, "game": options(mode) }),
+            BUILD_WAIT,
+        )
         .map_err(|e| format!("preview.play: {e}"))?;
     surface
         .call("preview.pause", json!({}), BUILD_WAIT)

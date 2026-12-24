@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::super::leaver::{Leaver, options};
 use super::super::player::{Mode, Outcome, Player, Tally};
 use super::super::report::{Row, Verdict};
 use super::super::surface::Surface;
@@ -205,9 +206,9 @@ pub(crate) fn map_of(digest: &Value) -> Option<&str> {
 /// e1m1 finished with `god`; the button pressed after its intermission brings e1m2; then e1m1
 /// played with no cheat.
 fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Option<bool>), String> {
-    start(surface, "e1m1", &json!({ "mode": "single" }))?;
+    start(surface, "e1m1", &options(Mode::Gating))?;
     one_colour_check(surface)?;
-    let (outcome, tally, last) = Player::new(surface, Mode::Gating, LEVEL_FRAMES)
+    let (outcome, tally, last) = Leaver::new(surface, Mode::Gating, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("gating run: {e}"))?;
     if outcome != Outcome::LevelEnd {
@@ -236,8 +237,8 @@ fn e1m1_to_e1m2(surface: &mut dyn Surface, kept: &Path) -> Result<(String, Optio
             "after e1m1's intermission the level is {map:?}, not e1m2"
         ));
     }
-    start(surface, "e1m1", &json!({ "mode": "single" }))?;
-    let (reported, played, _) = Player::new(surface, Mode::Reported, LEVEL_FRAMES)
+    start(surface, "e1m1", &options(Mode::Reported))?;
+    let (reported, played, _) = Leaver::new(surface, Mode::Reported, LEVEL_FRAMES)
         .play()
         .map_err(|e| format!("reported run: {e}"))?;
     Ok((
