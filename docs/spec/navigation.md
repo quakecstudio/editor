@@ -161,7 +161,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   - Where it has no move to make yet, it stops: it runs against the way that it still slides, until it is
     slower than 60 units a second. So it does not slide off a ledge while it thinks. In water it faces
     where no wall is within 24 units: `CheckWaterJump` in the game's `client.qc` throws up a swimmer
-    that faces a wall that is open over it, though it presses nothing.
+    that faces a wall that is open over it, though it presses nothing. It asks for a speed up of 1 unit a
+    second there, as `SV_WaterMove` (`WinQuake/sv_user.c`) has a player that asks for none sink, and what
+    a trial says would soon hold no more.
   - What a trial says holds only for a player that is within 24 units of where the trial began, and
     within 60 units a second of its velocity then. Otherwise the move is tried again. With one exception:
     a player that stood still as the trial began, and that a blow has given a speed since, goes on with
@@ -220,7 +222,7 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   two rests or more. Such a move costs 3 seconds more, and a ride costs 3 seconds. The player waits at
   the move's start until the thing is there. For a ride it goes to the middle of the floor and stands
   until the thing has come to the other rest. A player that has yet to set out from a thing that moves stands, and one on its way off runs on.
-- **NAV-5.6** In a trial a player may wait for up to 10 seconds besides the time of NAV-3.6. It waits for
+- **NAV-5.6** In a trial a player may wait for up to 20 seconds besides the time of NAV-3.6. It waits for
   a thing as NAV-5.5 has it. It also waits while it is stopped and a thing moves within 64 units of it,
   as a door that opens.
 - **NAV-5.7** A player that waits while something carries it goes to the middle of that thing. Over the
@@ -235,6 +237,13 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   block over the player's head. The game leaves the thing its velocity, so it looks as if it moves. When
   it has been at one point for 2 seconds, the player gets off it as in NAV-5.8. When it has been there for
   20 seconds, the player has no way on from there.
+- **NAV-5.10** At a rest a thing may be where no player stands on it. Two examples:
+  - the lifts of id's `e2m6`, which rest under water;
+  - the lift of id's `e4m1`, which comes up out of the floor of a pool.
+
+  On the way from there to a rest where the player stands on its top, the thing takes along a player that
+  is in its way. So a ride also starts at the first point of that way where a player fits at a place, 16
+  units apart. In water the player comes to the height of that point and stays at it until the thing comes.
 
 ## NAV-6 Finding the way through a level
 
@@ -262,7 +271,8 @@ can find one.
     button that no one reaches. A player whose best weapon strikes only what is before it, as an axe,
     goes up to the thing.
   - The top of a thing that moves is stood on, in its middle: a lift of the game's goes up only when the
-    player touches the box in its middle (`plat_spawn_inside_trigger`, `plats.qc`).
+    player touches the box in its middle (`plat_spawn_inside_trigger`, `plats.qc`). To one that rests
+    under water the player swims down.
   - A teleporter and a thing that pushes are entered (NAV-6.10).
 
   The way of a thing may change, as id's secret door takes damage only while it is shut. Then the player

@@ -564,7 +564,7 @@ impl Navigator {
         };
         if using.what == Use::Enter {
             let Some(finding) = self.journey.found_out(game) else {
-                return Some(UserCmd::default());
+                return Some(me.stops(game.areas));
             };
             let here = game.scene(self.journey.rests()).place_at(me.at);
             let thing = self.known.things.get_mut(&edict);
@@ -573,7 +573,7 @@ impl Navigator {
                 // One that led it to a place before, and to another now, may lead out the next time.
                 if thing.has_worked && !is_sent && !is_over {
                     self.journey.finds_out(game, thing.entered(here, using.at));
-                    return Some(UserCmd::default());
+                    return Some(me.stops(game.areas));
                 }
                 thing.is_tried = true;
                 thing.has_worked |= finding == Finding::Way;
@@ -893,12 +893,14 @@ impl Known {
                 thing.touched_on(game.areas, rests, EdictNumber::new(edict));
             }
         }
-        for (place, _) in rests.places() {
-            let Some(edict) = rests.thing(place).filter(|_| self.seen.contains(&place)) else {
+        let dry = rests
+            .places()
+            .filter_map(|(place, _)| Some((rests.thing(place)?, place, scene.middle_of(place)?)));
+        for (edict, place, middle) in dry.chain(rests.wet()) {
+            if !self.seen.contains(&place) {
                 continue;
-            };
-            let bounds = looking.bounds_of(edict);
-            let Some((bounds, middle)) = bounds.zip(scene.middle_of(place)) else {
+            }
+            let Some(bounds) = looking.bounds_of(edict) else {
                 continue;
             };
             let is_tried = self.ridden.contains(&edict);

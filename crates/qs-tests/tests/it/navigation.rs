@@ -88,6 +88,7 @@ void() func_lift = { func_wall(); lift_rests(); };
 .float has_key;
 .float shut_until;
 .float cnt;
+.float rises_for;
 void() brief_shuts = {
     self.velocity = '0 0 140';
     self.think = door_stops;
@@ -242,7 +243,7 @@ void() moving_destination = {
 void() plat_falls = {
     self.velocity = '0 0 -160';
     self.think = door_stops;
-    self.nextthink = self.ltime + 1;
+    self.nextthink = self.ltime + 1 + self.rises_for;
 };
 void() plat_waits = {
     self.velocity = '0 0 0';
@@ -262,7 +263,7 @@ void() is_at_middle = {
     if (other.classname == \"player\" && plat.velocity_z == 0 && plat.origin_z < 1) {
         plat.velocity = '0 0 160';
         plat.think = plat_waits;
-        plat.nextthink = plat.ltime + 1;
+        plat.nextthink = plat.ltime + 1 + plat.rises_for;
     }
 };
 void() trigger_middle = { becomes_trigger(is_at_middle); };
@@ -294,6 +295,33 @@ void() ferry_moves = {
     self.think = ferry_rests;
     self.nextthink = self.ltime + 2;
 };
+void() paternoster_moves;
+void() paternoster_goes = {
+    if (self.velocity_z == 0 && self.origin_z < 1)
+        paternoster_moves();
+};
+void() paternoster_rests = {
+    self.velocity = '0 0 0';
+    self.solid = 4;
+    setorigin(self, self.origin);
+    self.cnt = self.cnt + 1;
+    if (self.cnt > 2 && self.origin_z < 1 && self.maxs_z > -200) {
+        self.touch = paternoster_goes;
+        return;
+    }
+    self.think = paternoster_moves;
+    self.nextthink = self.ltime + 2;
+};
+void() paternoster_moves = {
+    if (self.origin_z > 1) {
+        self.solid = 0;
+        self.velocity = '0 0 -160';
+    } else
+        self.velocity = '0 0 160';
+    self.think = paternoster_rests;
+    self.nextthink = self.ltime + self.rises_for;
+};
+void() func_paternoster = { func_wall(); self.rises_for = (100 - self.maxs_z) / 160; paternoster_rests(); };
 void() func_ferry = { func_wall(); ferry_rests(); };
 void() func_plat = { func_wall(); self.touch = plat_rises; };
 void() shoots = {
@@ -1498,6 +1526,85 @@ fn an_explorer_goes_by_a_teleporter_for_what_lies_before_it() {
     to.set(b"origin", b"200 0 48").unwrap();
     map.push_entity(to);
     assert!(explored(&progs, &map, 8640, Goal::Exit).left);
+}
+
+/// A pool 240 units deep with a lift in it whose top is at `top` at rest, and a ledge by it over the water.
+fn pool_with(lift: &[u8], top: f64) -> MapFile {
+    let mut map = room_map(&[], None);
+    for (min, max, texture) in [
+        ([0.0, -128.0, -256.0], [340.0, 128.0, -16.0], "*water1"),
+        ([340.0, -128.0, -256.0], [512.0, 128.0, 100.0], "rock"),
+    ] {
+        let brush = cuboid(min, max, texture);
+        map.entities[0].items.push(Item::Brush(brush));
+    }
+    put(
+        &mut map,
+        lift,
+        [180.0, -64.0, top - 16.0],
+        [320.0, 64.0, top],
+    );
+    map
+}
+
+// spec NAV-5.10: a player knows a ride up from where a lift rests under water, and from where one
+// that rests in the floor of a pool comes out of that, and waits there for it
+#[test]
+fn a_player_rides_a_lift_up_out_of_water() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    for top in [-60.0, -260.0] {
+        let (mut world, areas, moves) =
+            played(&progs, &compiled(&pool_with(b"func_paternoster", top)));
+        let mut journey = Journey::new(moves.into());
+        let ledge = Vec3::new(440.0, 0.0, 124.0);
+        // It sees the lift at both of its rests first.
+        for _ in 0..1440 {
+            let _ = journey.step(&areas, &world, &progs, id, Vec3::new(-400.0, 0.0, 24.0));
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+        }
+        // A ride that it misses it tries again later.
+        let has_come = (0..4320).any(|_| {
+            let step = journey.step(&areas, &world, &progs, id, ledge);
+            let command = match &step {
+                Step::Go(command) => *command,
+                Step::Arrived | Step::NoWay => UserCmd::default(),
+            };
+            world.set_command(id, command);
+            world.frame(&progs, FRAME).unwrap();
+            drop(world.take_messages(id));
+            step == Step::Arrived
+        });
+        let at = Mover::of(&world, &progs, id).unwrap().at;
+        assert!(has_come, "{top}: {at:?}");
+    }
+}
+
+// spec NAV-6.3: a player comes down on to a lift under water that it has not seen move, to see where that goes
+#[test]
+fn an_explorer_stands_on_a_lift_under_water() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    // In the floor of the pool, under all the water's places, so that it is not touched by chance.
+    let mut map = pool_with(b"func_slab", -256.0);
+    let slab = map.entities.last_mut().unwrap();
+    slab.set(b"rises_for", b"1.2").unwrap();
+    put(
+        &mut map,
+        b"trigger_middle",
+        [240.0, -10.0, -256.0],
+        [260.0, 10.0, -255.0],
+    );
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [440.0, -120.0, 100.0],
+        [510.0, 120.0, 200.0],
+    );
+    let explored = explored(&progs, &map, 4320, Goal::Exit);
+    assert!(explored.left && explored.frame < 1440, "{}", explored.frame);
 }
 
 // spec NAV-6.16: a teleporter whose destination moves leads out of the level only now and then, as the one at

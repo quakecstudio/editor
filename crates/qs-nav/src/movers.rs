@@ -30,6 +30,8 @@ const FAR: f64 = 1500.0;
 const AGAINST: f32 = 18.0;
 const FEET: f32 = 6.0;
 const HEAD: f32 = 32.0;
+/// How far apart, in units, the points of a thing's way are where a player may get on it.
+const ON_WAY: f32 = 16.0;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
 
@@ -67,6 +69,8 @@ pub(crate) struct Rest {
     stands: Vec<Vec3>,
     /// The number of each among all that its model has.
     numbers: Vec<usize>,
+    /// Where a player gets on those of its floors that it swims over, each with the place there.
+    wet: Vec<(PlaceId, Vec3)>,
     bounds: DBounds,
 }
 
@@ -83,6 +87,29 @@ impl Rest {
         (self.first..)
             .map_while(PlaceId::numbered)
             .zip(self.stands.iter().copied())
+    }
+
+    /// Where a player gets on it as it goes from this rest, at which no player stands on it, to `to`: the
+    /// first point of the way of each floor where one is at a place, each with where it gets off (NAV-5.10).
+    fn boards_on_way<'a>(
+        &'a self,
+        areas: &'a Areas,
+        to: &'a Self,
+    ) -> impl Iterator<Item = ((PlaceId, Vec3), (PlaceId, Vec3))> + 'a {
+        let dry = to.numbers.iter().copied().zip(to.stands());
+        dry.filter(|(n, _)| !self.numbers.contains(n))
+            .filter_map(move |(_, (place, end))| {
+                let way = to.origin - self.origin;
+                let step = way * (ON_WAY / way.length());
+                let ways = std::iter::successors(Some(end - way), |&at| Some(at + step));
+                let on_way = ways
+                    .take_while(|&at| (end - at).dot(way) > 0.0)
+                    .find_map(|at| {
+                        areas.at(at)?;
+                        Some((areas.place_at(at)?, at))
+                    });
+                Some((on_way?, (place, end)))
+            })
     }
 
     /// Whether the thing is at this rest now, and does not move.
@@ -151,6 +178,15 @@ impl Rests {
         self.all.iter().flat_map(Rest::places)
     }
 
+    /// The places of the water over things, each with the thing's edict and where a player is on it
+    /// (NAV-6.3).
+    pub(crate) fn wet(&self) -> impl Iterator<Item = (usize, PlaceId, Vec3)> {
+        self.all.iter().flat_map(|rest| {
+            let wet = rest.wet.iter();
+            wet.map(|&(place, at)| (rest.edict, place, at))
+        })
+    }
+
     /// The number after the last place's.
     pub(crate) fn end(&self, areas: &Areas) -> usize {
         self.all.last().map_or_else(
@@ -216,13 +252,18 @@ impl Rests {
                 .collect(),
         });
         let (mut numbers, mut floors, mut stands) = (Vec::new(), Vec::new(), Vec::new());
+        let mut wet = Vec::new();
         for (number, floor) in tops.enumerate() {
             // The top of a shut door is mostly in the wall over it, and over one in water a player swims.
-            let point = areas.stands_on(&floor);
-            if let Some(point) = point.filter(|point| !areas.swims(point.to_f32())) {
+            let Some(at) = areas.stands_on(&floor).map(DVec3::to_f32) else {
+                continue;
+            };
+            if !areas.swims(at) {
                 numbers.push(number);
-                stands.push(point.to_f32());
+                stands.push(at);
                 floors.push(floor);
+            } else if let Some(place) = areas.place_at(at) {
+                wet.push((place, at));
             }
         }
         let corners: Vec<DVec3> = floors
@@ -238,6 +279,7 @@ impl Rests {
             floors,
             stands,
             numbers,
+            wet,
         }
     }
 
@@ -265,21 +307,27 @@ impl Rests {
             }
         }
         for other in self.all.iter().filter(|other| other.edict == rest.edict) {
-            let pairs = rest.stands().zip(&rest.numbers).filter_map(|(here, n)| {
-                let at = other.numbers.iter().position(|number| number == n)?;
-                Some((here, other.stands().nth(at)?))
-            });
-            for ((here, one), (there, two)) in pairs {
-                for (from, to, start, end) in [(here, there, one, two), (there, here, two, one)] {
-                    found.add(Move {
-                        from,
-                        to,
-                        travel: Travel::Ride,
-                        start,
-                        end,
-                        edge: 0.0,
-                        lands: Lands::AtEnd,
-                    });
+            let mut rides = |(from, start), (to, end)| {
+                found.add(Move {
+                    from,
+                    to,
+                    travel: Travel::Ride,
+                    start,
+                    end,
+                    edge: 0.0,
+                    lands: Lands::AtEnd,
+                });
+            };
+            for (here, n) in rest.stands().zip(&rest.numbers) {
+                let at = other.numbers.iter().position(|number| number == n);
+                if let Some(there) = at.and_then(|at| other.stands().nth(at)) {
+                    rides(here, there);
+                    rides(there, here);
+                }
+            }
+            for (from, to) in [(rest, other), (other, rest)] {
+                for (on_way, there) in from.boards_on_way(areas, to) {
+                    rides(on_way, there);
                 }
             }
         }

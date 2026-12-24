@@ -38,8 +38,8 @@ const STILL_FRAMES: u16 = 40;
 const SAME_PLACE: f32 = 24.0;
 const SAME_SPEED: f32 = 60.0;
 /// The most frames of a trial that the player waits in, for a thing to come, to take it along or to let
-/// it by: ten seconds.
-const WAITS: f32 = 720.0;
+/// it by: twenty seconds.
+const WAITS: f32 = 1440.0;
 /// How far a player moves in a frame, at least, not to be still.
 const STILL: f32 = 0.2;
 /// How far a player goes in a frame at most, unless something sends it.
@@ -56,6 +56,9 @@ const NEAR_MIDDLE: f32 = 24.0;
 const SLOWEST: f32 = 100.0;
 /// How near its end's height a swimmer is at it.
 const LEVEL: f32 = 2.0;
+/// The speed up that a player asks for to stay at its height in water: id's `SV_WaterMove`
+/// (`WinQuake/sv_user.c`) has one that asks for no speed at all sink ("`wishvel[2] -= 60;`").
+const HOVERS: f32 = 1.0;
 /// How near the start of its move a player makes the move from where it is, when something keeps it from
 /// the start: a player's width.
 const BY_START: f32 = 32.0;
@@ -164,6 +167,7 @@ impl Mover {
             let yaw = FACES.into_iter().find(is_open).unwrap_or(0.0);
             return UserCmd {
                 angles: [0.0, yaw, 0.0],
+                up: HOVERS,
                 ..UserCmd::default()
             };
         }
@@ -268,9 +272,10 @@ impl Making {
     /// Whether the player stands and waits now (NAV-5.5): for the thing that it goes on to to come, or
     /// for the one it stands on to take it along.
     fn waits(&self, scene: &Scene<'_>, me: &Mover) -> bool {
-        let at_start = (self.made.start - me.at).with_z(0.0).length() <= AT_START;
+        let off = (self.made.start - me.at).with_z(0.0).length();
+        let at_start = off <= AT_START;
         match (self.stage, self.made.travel) {
-            (_, Travel::Ride) => at_start || !scene.is_there(self.made.from),
+            (_, Travel::Ride) => off <= NEAR_MIDDLE || !scene.is_there(self.made.from),
             (Stage::ToStart, _) => {
                 let comes = self.made.lands == Lands::AtEnd && !scene.is_there(self.made.to);
                 !scene.is_there(self.made.from) || (at_start && comes)
@@ -281,12 +286,32 @@ impl Making {
 
     /// The command of the next frame, for the player as `me` has it in `scene` (NAV-3.2 to NAV-3.4).
     pub fn command(&mut self, scene: &Scene<'_>, me: &Mover) -> UserCmd {
+        if self.made.travel == Travel::Ride && me.swims {
+            return self.boards(me);
+        }
         if self.waits(scene, me) {
             self.holds_jump = false;
             return me.holds_on();
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
             .unwrap_or_else(|| self.steer(me, || scene.place_at(me.at)))
+    }
+
+    /// The command of a player that gets on a thing in water: it comes down on to it, and waits at that
+    /// height while the thing is away (NAV-5.10).
+    fn boards(&self, me: &Mover) -> UserCmd {
+        let way = self.made.start - me.at;
+        let up = if way.z() < 0.0 {
+            -RUN
+        } else if way.z() > LEVEL {
+            RUN
+        } else {
+            HOVERS
+        };
+        UserCmd {
+            up,
+            ..me.keeps_to(self.made.start)
+        }
     }
 
     /// The command of a player that still goes over the floor to the move's start, `None` at it (NAV-3.7).
