@@ -1521,8 +1521,7 @@ fn game_find_exit_sends_the_frames() {
 // spec AGPLAY-4.19: game.goto sends goto with the point or the edict and the frames, none when
 // absent, and answers its answer; both places, neither, a point that is not finite and frames
 // out of range are refused before anything is sent
-// spec AGPLAY-4.29: game.goto sends wading only when it is dry, and refuses another word
-// spec AGPLAY-4.24: and foes only when it is pass
+// spec AGPLAY-4.24: game.goto sends foes only when it is pass, and refuses another word
 #[test]
 fn game_go_to_sends_the_place() {
     let (preview, seen) = playing_test();
@@ -1543,19 +1542,12 @@ fn game_go_to_sends_the_place() {
     assert_eq!(walked["state"]["player"], "no_level");
     session.execute(GAME_GOTO, json!({ "edict": 12 })).unwrap();
     session
-        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "through" }))
-        .unwrap();
-    session
-        .execute(GAME_GOTO, json!({ "edict": 12, "wading": "dry" }))
-        .unwrap();
-    session
         .execute(GAME_GOTO, json!({ "edict": 12, "foes": "stop" }))
         .unwrap();
     session
         .execute(GAME_GOTO, json!({ "edict": 12, "foes": "pass" }))
         .unwrap();
     for params in [
-        json!({ "edict": 12, "wading": "swim" }),
         json!({ "edict": 12, "foes": "fight" }),
         json!({ "point": [0, 0, 0], "edict": 12 }),
         json!({}),
@@ -1584,8 +1576,6 @@ fn game_go_to_sends_the_place() {
                 json!({ "point": [64.0, -32.0, 24.5], "frames": 300 })
             ),
             ("goto".to_owned(), json!({ "edict": 12 })),
-            ("goto".to_owned(), json!({ "edict": 12 })),
-            ("goto".to_owned(), json!({ "edict": 12, "wading": "dry" })),
             ("goto".to_owned(), json!({ "edict": 12 })),
             ("goto".to_owned(), json!({ "edict": 12, "foes": "pass" })),
         ]

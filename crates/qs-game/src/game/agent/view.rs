@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the player sees (`docs/spec/agent-play.md`, AGPLAY-5): the places of the bots' graph in
+//! What the player sees (`docs/spec/agent-play.md`, AGPLAY-5): the level's places in
 //! sight, each visited or not, and the turbulent surfaces in sight, so an agent plays a level
 //! by discovery.
 //!
 //! Implements AGPLAY-5.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use qc_builtins::math::anglemod;
 use qc_progs::Progs;
-use qs_bots::{Avoid, Graph, Mode, Place};
+use qs_bots::Mode;
 use qs_bridge::Look;
 use qs_bsp::{Bsp, BspFormat, BspLoader};
 use qs_client::Client;
+use qs_nav::{Areas, Harm};
 use qs_sim::collision::Solid;
 use qs_sim::{Body, CLIENT_EDICT, PLAYER_FEET, World, WorldError};
 use qs_units::{Bounds, Vec3};
@@ -131,6 +132,11 @@ impl Cell {
         Self(point.get().map(|axis| (axis / side(look)).floor() as i32))
     }
 
+    /// How far `point` is from its middle, a cube of `look`.
+    fn off(self, point: Vec3, look: Look) -> f32 {
+        (point - self.middle(look)).length()
+    }
+
     /// Its middle, a cube of `look`.
     #[expect(
         clippy::cast_precision_loss,
@@ -184,8 +190,6 @@ impl SurfaceKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Footing {
     Dry,
-    /// Dry, on a door, train, plat or button, which may be away.
-    Borne,
     Hurts,
 }
 
@@ -196,102 +200,44 @@ struct Seen<K> {
     point: Vec3,
 }
 
-/// A place of the graph that stands for a cube.
-#[derive(Clone, Copy, Debug)]
-struct Stand {
-    footing: Footing,
-    place: Place,
-}
-
-/// The cubes of a level's graph and of its turbulent surfaces, each with the point that stands
-/// for it (AGPLAY-5.2, AGPLAY-5.4), made once the graph is.
+/// The cubes of a level's floors and water and of its turbulent surfaces, each with the point that stands
+/// for it (AGPLAY-5.2, AGPLAY-5.4).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sights {
-    /// In cube order, the places of a cube in the order they stand for it.
-    wide: Vec<Seen<Stand>>,
+    /// In cube order, the dry place of a cube and then the one that hurts.
+    wide: Vec<Seen<Footing>>,
     /// As `wide`, for the cubes of a close look.
-    close: Vec<Seen<Stand>>,
+    close: Vec<Seen<Footing>>,
     surfaces: Vec<Seen<SurfaceKind>>,
-    /// The cube of a wide look that each flight ends in, with where the flights there start, one
-    /// for each cube of a close look (AGPLAY-5.10); in cube order.
-    flights: BTreeMap<Cell, Vec<Vec3>>,
 }
 
 impl Sights {
-    /// The sights of `graph`, and of the world's faces in `bsp`, a map of `format`.
-    pub(crate) fn of(graph: &Graph, bsp: &[u8], format: BspFormat) -> Self {
+    /// The sights of `areas`, and of the world's faces in `bsp`, a map of `format`.
+    pub(crate) fn of(areas: &Areas, bsp: &[u8], format: BspFormat) -> Self {
         Self {
-            wide: Self::places(graph, Look::Wide),
-            close: Self::places(graph, Look::Close),
+            wide: Self::places(areas, Look::Wide),
+            close: Self::places(areas, Look::Close),
             surfaces: Self::surfaces(bsp, format),
-            flights: Self::flights(graph),
         }
     }
 
-    /// Where the flights of `graph` start, by the cube of a wide look each ends in, a flight within
-    /// one cube left out.
-    fn flights(graph: &Graph) -> BTreeMap<Cell, Vec<Vec3>> {
-        let mut feet: BTreeMap<(Cell, Cell), Vec3> = BTreeMap::new();
-        for (from, to) in graph.flights() {
-            let (Some(from), Some(to)) = (graph.point(from), graph.point(to)) else {
-                continue;
+    /// The places of `areas` that stand for the cubes of `look`, in the order of the cubes.
+    fn places(areas: &Areas, look: Look) -> Vec<Seen<Footing>> {
+        let mut places = Vec::new();
+        for (place, middle) in areas.middles() {
+            let footing = match areas.harm(place) {
+                Harm::None => Footing::Dry,
+                Harm::Hurts | Harm::Kills => Footing::Hurts,
             };
-            let end = Cell::of(to, Look::Wide);
-            if Cell::of(from, Look::Wide) == end {
-                continue;
-            }
-            let start = Cell::of(from, Look::Close);
-            let off = |at: Vec3| (at - start.middle(Look::Close)).length();
-            feet.entry((end, start))
-                .and_modify(|kept| {
-                    let nearer = off(from).total_cmp(&off(*kept));
-                    let order = nearer.then_with(|| from.z().total_cmp(&kept.z()));
-                    if order.is_lt() {
-                        *kept = from;
-                    }
-                })
-                .or_insert(from);
-        }
-        let mut flights: BTreeMap<Cell, Vec<Vec3>> = BTreeMap::new();
-        for ((end, _), from) in feet {
-            flights.entry(end).or_default().push(from);
-        }
-        flights
-    }
-
-    /// The places of `graph` that stand for the cubes of `look`.
-    fn places(graph: &Graph, look: Look) -> Vec<Seen<Stand>> {
-        let mut places: Vec<InCube<(Cell, Footing), (Vec3, Place)>> = Vec::new();
-        for place in (0..graph.len()).filter_map(|n| graph.place(n)) {
-            if let Some(point) = graph.point(place) {
+            let points = areas.points_over(place, CLOSE_CELL);
+            for point in points.into_iter().chain([middle]) {
                 let cell = Cell::of(point, look);
-                let footing = if graph.hurts(place) {
-                    Footing::Hurts
-                } else if graph.is_borne(place) {
-                    Footing::Borne
-                } else {
-                    Footing::Dry
-                };
-                let off = (point - cell.middle(look)).length();
-                places.push(((cell, footing), off, (point, place)));
+                places.push(((cell, footing), cell.off(point, look), point));
             }
         }
-        // Of a cube's places, one on a floor and one that something that moves bears are both kept,
-        // as the second may be away: first of them the one that stands for it when both are there.
-        let mut places = nearest_middles(places);
-        places.sort_by(|((a, on_a), (at_a, _)), ((b, on_b), (at_b, _))| {
-            let hurts = |footing: &Footing| *footing == Footing::Hurts;
-            let off = |cell: &Cell, at: &Vec3| (*at - cell.middle(look)).length();
-            a.cmp(b)
-                .then(hurts(on_a).cmp(&hurts(on_b)))
-                .then(off(a, at_a).total_cmp(&off(b, at_b)))
-        });
+        let places = nearest_middles(places).into_iter();
         places
-            .into_iter()
-            .map(|((_, footing), (point, place))| Seen {
-                what: Stand { footing, place },
-                point,
-            })
+            .map(|((_, what), point)| Seen { what, point })
             .collect()
     }
 
@@ -330,14 +276,14 @@ impl Sights {
     }
 
     /// The view from the player's eye in `world` of what `listing` asks for, with `visited`
-    /// the cubes it has been in and `away` what the level's movers keep a route out of now
-    /// (AGPLAY-5.2, AGPLAY-5.4, AGPLAY-5.9).
+    /// the cubes it has been in and `on_things` the places on things that move that are there now
+    /// (AGPLAY-5.4, AGPLAY-5.9, AGPLAY-5.11).
     pub(super) fn view(
         &self,
         world: &mut World,
         progs: &Progs<'_>,
         visited: &Visited,
-        away: &Avoid,
+        on_things: &[Vec3],
         Listing { radius, look }: Listing,
     ) -> Value {
         let player = |world: &World, name: &str| {
@@ -363,19 +309,21 @@ impl Sights {
                     .sight_line(progs, eye, raised(point))
                     .is_ok_and(|hit| hit.point.is_none())
         };
-        // AGPLAY-5.10: a wind in sight shows where it leads.
-        let led_to: BTreeSet<Cell> = self
-            .flights
+        let on_things = on_things.iter().map(|&point| Seen {
+            what: Footing::Dry,
+            point,
+        });
+        let mut free: Vec<Seen<Footing>> = cubes
             .iter()
-            .filter(|(_, feet)| feet.iter().any(|&foot| in_sight(world, foot)))
-            .map(|(&end, _)| end)
+            .copied()
+            .chain(on_things)
+            .filter(|seen| within(seen.point))
             .collect();
-        let is_led_to = |point: Vec3| led_to.contains(&Cell::of(point, Look::Wide));
-        let mut free: Vec<_> = cubes
-            .iter()
-            .filter(|seen| within(seen.point) || is_led_to(seen.point))
-            .filter(|seen| !away.keeps_out(seen.what.place))
-            .collect();
+        free.sort_by(|a, b| {
+            let [in_a, in_b] = [a, b].map(|seen| Cell::of(seen.point, look));
+            let off = in_a.off(a.point, look).total_cmp(&in_b.off(b.point, look));
+            (in_a, a.what).cmp(&(in_b, b.what)).then(off)
+        });
         free.dedup_by_key(|seen| Cell::of(seen.point, look));
         // AGPLAY-5.2: a place a thing stands on is none to walk to.
         let is_free = |point: Vec3| {
@@ -387,12 +335,12 @@ impl Sights {
         free.retain(|seen| is_free(seen.point));
         let mut places = Vec::new();
         for seen in free {
-            if is_led_to(seen.point) || in_sight(world, seen.point) {
+            if in_sight(world, seen.point) {
                 let visited = visited.holds(seen.point, look);
                 places.push((
                     (origin - seen.point).length(),
                     seen.point,
-                    json!({ "visited": visited, "hurts": seen.what.footing == Footing::Hurts }),
+                    json!({ "visited": visited, "hurts": seen.what == Footing::Hurts }),
                 ));
             }
         }
@@ -564,28 +512,31 @@ impl Game {
             .unwrap_or(whole)
     }
 
-    /// The view of the digest, of what `listing` asks for (AGPLAY-5.1): `null` while the graph is made or
-    /// when the map gives none, the sights made of the graph the first time they are asked for,
-    /// and the foes in sight (AGPLAY-5.5).
+    /// The view of the digest, of what `listing` asks for (AGPLAY-5.12): `null` when the map has no areas,
+    /// the sights made of them the first time they are asked for, and the foes in sight (AGPLAY-5.5).
     pub(super) fn view(&mut self, progs: &Progs<'_>, client: &Client, listing: Listing) -> Value {
-        if self.bot_graph.is_some() {
+        if let Err(error) = self.require_areas() {
+            tracing::warn!(error = %error.message, "the player has no view of the level's places");
             return Value::Null;
         }
-        let Some(graph) = self.bots.graph() else {
+        let on_things = self.with_mind(progs, |mind, level| {
+            mind.looks(level);
+            let navigator = mind.navigator();
+            navigator.map_or_default(|navigator| navigator.places_on_things(level).collect())
+        });
+        let on_things: Vec<Vec3> = on_things.unwrap_or_default();
+        self.mark_visited(progs);
+        let Some(areas) = self.bots.areas() else {
             return Value::Null;
         };
         let format = self.world.bsp_format();
         let sights = self
             .agent
             .sights
-            .get_or_insert_with(|| Sights::of(graph, &self.map_bsp, format));
+            .get_or_insert_with(|| Sights::of(areas, &self.map_bsp, format));
         let bodies = self.world.bodies(progs);
-        let away = bodies
-            .iter()
-            .find(|body| body.number == CLIENT_EDICT)
-            .map_or_default(|me| qs_bots::movers_away(graph, &bodies, me));
         let visited = &self.agent.visited;
-        let mut view = sights.view(&mut self.world, progs, visited, &away, listing);
+        let mut view = sights.view(&mut self.world, progs, visited, &on_things, listing);
         let mut foes: Vec<Value> = Vec::new();
         if let Some(me) = bodies.iter().find(|body| body.number == CLIENT_EDICT) {
             let seen = self
@@ -622,13 +573,11 @@ impl Game {
         view
     }
 
-    /// The cube the player stands in after a frame's read, visited once the graph is made
-    /// (AGPLAY-5.3).
-    pub(super) fn mark_visited(&mut self) {
-        if self.bot_graph.is_some() || self.bots.graph().is_none() {
-            return;
-        }
-        if let Ok(Some(place)) = self.with_progs(|game, progs| game.player_place(progs)) {
+    /// The cube that the player of an agent stands in is visited (AGPLAY-5.13).
+    pub(super) fn mark_visited(&mut self, progs: &Progs<'_>) {
+        if self.agent.mind.is_some()
+            && let Some(place) = self.player_place(progs)
+        {
             self.agent.visited.stood(place);
         }
     }

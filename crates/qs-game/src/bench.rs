@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use qs_bots::Graph;
 use qs_render::{GpuHeld, Offscreen};
 use serde_json::json;
 
@@ -64,15 +63,13 @@ impl BenchGame {
         })
     }
 
-    /// Runs `count` host frames, as fast as they run. A bots' graph being made is waited for before
-    /// each, so the same frames run whatever the speed of its thread.
+    /// Runs `count` host frames, as fast as they run.
     ///
     /// # Errors
     ///
     /// That the game quit.
     pub fn frames(&mut self, count: u32) -> Result<(), Error> {
         for _ in 0..count {
-            self.world.game.wait_for_bot_graph();
             self.realtime += FRAME;
             let (world, drawer) = (&mut self.world, &mut self.drawer);
             match self.args.host_frame(world, drawer, self.realtime) {
@@ -111,12 +108,6 @@ impl BenchGame {
     #[must_use]
     pub fn map(&self) -> &str {
         self.world.game.world().map()
-    }
-
-    /// A copy of the bots' graph of the map, for a benchmark that proves that it would see one kept.
-    #[must_use]
-    pub fn bot_graph(&self) -> Option<Graph> {
-        self.world.game.bot_graph_made().cloned()
     }
 
     /// Draws the client's view, for a game drawn offscreen.

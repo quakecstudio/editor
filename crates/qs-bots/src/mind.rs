@@ -6,14 +6,12 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_map_gen::playable::{Avoid, Graph, Mover, Place, Touch};
-use qs_nav::{Areas, Goal as To, Hits, Mover as NavMover, Navigator, Step};
+use qs_nav::{Goal as To, Hits, Level, Navigator, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
-    Body, BotSkill, ClientId, GameBody, PLAYER_FEET, PLAYER_HALF_WIDTH, STEP_HEIGHT, UserCmd,
-    World, WorldError,
+    Body, BotSkill, ClientId, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World, WorldError,
 };
-use qs_units::{Axis, Vec3};
+use qs_units::Vec3;
 
 use crate::aim::{angle_between, angles_to};
 use crate::fight::Fight;
@@ -41,9 +39,7 @@ const GOES_ALONG: f32 = 160.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
-/// How far a route keeps the side of a walker's box from a thing that stands in its way (BOT-2.15): half a pace of the
-/// graph, as a walker passes near the places of its route and not through them.
-const THING_CLEAR: f32 = 8.0;
+
 /// Which kind of game a bot plays, from the `deathmatch` and `teamplay` settings (BOT-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -130,99 +126,6 @@ pub struct View<'a> {
     pub frametime: f64,
 }
 
-/// What a route of `graph` keeps out of as the game has the level now (BOT-2.7): the places whose
-/// door, train or plat is none of `bodies` where it bears a player there, or on its way back, and
-/// the doors shut to `me` (BOT-2.23, BOT-2.27). It goes round the places that a thing standing in
-/// the level takes up (BOT-2.15), a brush model as `collision` has its shape.
-#[must_use]
-pub fn away(graph: &Graph, bodies: &[Body], me: &Body, collision: &Collision) -> Avoid {
-    let things: Vec<&Body> = bodies.iter().filter(|body| body.is_thing()).collect();
-    movers_away(graph, bodies, me).and_taken(graph.places_where(|at| {
-        let mut feet = at;
-        feet[Axis::Z] -= PLAYER_FEET;
-        things
-            .iter()
-            .any(|thing| thing.blocks_at(collision, feet, THING_CLEAR))
-    }))
-}
-
-/// What a route of `graph` keeps out of for the level's movers alone (BOT-2.7): the places whose
-/// door, train or plat bears no player there now, and the doors shut to `me`.
-#[must_use]
-pub fn movers_away(graph: &Graph, bodies: &[Body], me: &Body) -> Avoid {
-    graph.away(|model| mover(bodies, me, model))
-}
-
-/// Where `bodies` have the map's brush model `model` now, and whether a touch of `me`'s opens it
-/// (BOT-2.27); `None` when there is none.
-pub(crate) fn mover(bodies: &[Body], me: &Body, model: usize) -> Option<Mover> {
-    bodies
-        .iter()
-        .find(|body| is_model(body, model))
-        .map(|body| Mover {
-            origin: body.origin,
-            nextthink: body.nextthink,
-            velocity: body.velocity,
-            touch: if body.opens_to(me) {
-                Touch::Opens
-            } else {
-                Touch::Shut
-            },
-        })
-}
-
-/// Whether a plat on its way back down will bear a walker that stands at `at` at the point
-/// `place` of `graph`, and is not under it already (BOT-4.9). `me` is the walker.
-pub(crate) fn lift_comes(graph: &Graph, bodies: &[Body], me: &Body, place: Vec3) -> bool {
-    let at = standing(me);
-    let ridden = |model| {
-        bodies
-            .iter()
-            .any(|body| is_model(body, model) && is_under(body, at))
-    };
-    graph
-        .coming(place, |model| mover(bodies, me, model))
-        .is_some_and(|model| !ridden(model))
-}
-
-/// Whether `body` is the map's brush model `model`: the map's own is 1, and `*n` is n + 1.
-fn is_model(body: &Body, model: usize) -> bool {
-    u16::try_from(model)
-        .ok()
-        .and_then(|model| model.checked_add(1))
-        .is_some_and(|index| body.modelindex.total_cmp(&f32::from(index)).is_eq())
-}
-
-/// The place of `graph` a route starts from for a walker that stands at `at`, in the graph's
-/// heights, as the game has the level now (BOT-2.7): the nearest of those `away` does not keep it
-/// out of, as beside a bridge that is not in; but the nearest of all for one on a door or a train
-/// that bears a player somewhere, as a boat between its stops, from which no other is walked to. One on
-/// top of a thing starts from the nearest place the thing does not take up (BOT-2.15).
-#[must_use]
-pub fn route_start(graph: &Graph, bodies: &[Body], at: Vec3, away: &Avoid) -> Option<Place> {
-    let borne = bodies
-        .iter()
-        .filter(|body| is_under(body, at))
-        .any(|body| graph.bearers().any(|model| is_model(body, model)));
-    let on_thing = bodies
-        .iter()
-        .any(|body| body.is_thing() && is_under(body, at));
-    if borne {
-        graph.nearest(at)
-    } else if on_thing {
-        graph.nearest_free(at, away)
-    } else {
-        graph.nearest_not_in(at, away)
-    }
-}
-
-/// Whether a walker that stands at `at` has its feet at the top of the box of `body`, its own box
-/// over it.
-fn is_under(body: &Body, at: Vec3) -> bool {
-    body.is_across(at, PLAYER_HALF_WIDTH)
-        && (at.z() - PLAYER_FEET - body.top()).abs() <= Body::LINK_MARGIN
-}
-
 impl<'a> View<'a> {
     /// The frame's length as an `f32`.
     pub(crate) fn seconds(&self) -> f32 {
@@ -286,9 +189,6 @@ struct Sought {
     times: u8,
 }
 
-/// A level that a bot goes about in: its areas and the game that runs it.
-pub type Level<'a> = (&'a Areas, &'a World, &'a Progs<'a>);
-
 /// A bot's mind (BOT-3 to BOT-8).
 #[derive(Clone, Debug)]
 pub struct Mind {
@@ -325,7 +225,7 @@ pub(crate) fn middle(body: &Body) -> Vec3 {
     body.abs.mins().midpoint(body.abs.maxs())
 }
 
-/// Where `body` stands in its graph's heights (BOT-10.7): its feet, `absmin` and the margin
+/// Where `body` stands as `qs-nav` has a player's place (BOT-10.7): its feet, `absmin` and the margin
 /// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
 pub fn standing(body: &Body) -> Vec3 {
@@ -434,12 +334,7 @@ impl Mind {
             angles: me.v_angle,
             ..UserCmd::default()
         };
-        let known = level.and_then(|level| {
-            let (areas, world, progs) = level;
-            let navigator = self.navigator.take();
-            let begins = || Some(Navigator::new(areas, &NavMover::of(world, progs, self.id)?));
-            Some((level, navigator.or_else(begins)?))
-        });
+        let known = level.and_then(|level| Some((level, self.takes_navigator(level)?)));
         let Some((level, mut navigator)) = known else {
             self.pressed = false;
             return self
@@ -467,6 +362,58 @@ impl Mind {
         cmd
     }
 
+    /// What it knows of `level`, which is nothing before its first move there; `None` with no player in
+    /// its slot. Its caller puts it back.
+    fn takes_navigator(&mut self, level: Level<'_>) -> Option<Navigator> {
+        let begins = || Some(Navigator::new(level.areas, &level.player()?));
+        self.navigator.take().or_else(begins)
+    }
+
+    /// The player that it plays looks about in `level`, as someone else moves it (AGPLAY-4.33).
+    pub fn looks(&mut self, level: Level<'_>) {
+        if let Some(mut navigator) = self.takes_navigator(level) {
+            navigator.look(level);
+            self.navigator = Some(navigator);
+        }
+    }
+
+    /// The player that it plays is to try again in `level` what did nothing when it tried it: the game may
+    /// have changed since (AGPLAY-4.33).
+    pub fn tries_again(&mut self, level: Level<'_>) {
+        if let Some(mut navigator) = self.takes_navigator(level) {
+            navigator.tries_again();
+            self.navigator = Some(navigator);
+        }
+    }
+
+    /// What the player that it plays does this frame to come to `to` in `level`, with no thought for the
+    /// foes that it meets (AGPLAY-4.33).
+    pub fn goes(&mut self, level: Level<'_>, to: To) -> Step {
+        let Some(mut navigator) = self.takes_navigator(level) else {
+            return Step::NoWay;
+        };
+        let step = navigator.step(level, to);
+        self.navigator = Some(navigator);
+        step
+    }
+
+    /// Which of `points` the player that it plays comes to soonest in `level` by the ways that it knows, or
+    /// the nearest to `me` when it knows a way to none; `None` of no points.
+    pub fn nearest(&mut self, level: Level<'_>, me: Vec3, points: &[Vec3]) -> Option<Vec3> {
+        let mut navigator = self.takes_navigator(level)?;
+        let ways = navigator.ways_to(level, points);
+        self.navigator = Some(navigator);
+        let ways = points.iter().zip(ways);
+        let soonest = ways
+            .filter_map(|(&point, way)| Some((way?, point)))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        soonest.map(|(_, point)| point).or_else(|| {
+            let far = |point: &Vec3| (*point - me).length();
+            let points = points.iter().copied();
+            points.min_by(|a, b| far(a).total_cmp(&far(b)))
+        })
+    }
+
     /// It leaves off what it was doing, to begin again elsewhere.
     fn dies(&mut self) {
         self.begins_anew();
@@ -488,15 +435,15 @@ impl Mind {
         }
     }
 
-    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in the level
-    /// `areas` of `world`, fighting the foes it sees on the way.
+    /// The move it sends this frame as it goes where `navigator` takes it to come to `to` in `level`,
+    /// fighting the foes it sees on the way.
     pub fn explore(
         &mut self,
         view: &View<'_>,
         weapons: &Weapons,
         navigator: &mut Navigator,
         to: To,
-        (areas, world, progs): (&Areas, &World, &Progs<'_>),
+        level: Level<'_>,
     ) -> UserCmd {
         if view.me.deadflag != 0.0 {
             navigator.dies();
@@ -508,7 +455,7 @@ impl Mind {
             Some(Reach::Melee) => Hits::Beside,
             Some(Reach::Ranged) | None => Hits::Afar,
         });
-        let step = navigator.step(areas, world, progs, self.id, to);
+        let step = navigator.step(level, to);
         self.is_trapped = to == To::Exit && step == Step::NoWay;
         if self.is_trapped {
             // The `kill` that this asks for has it begin again at once, with no death that it sees.
@@ -706,7 +653,7 @@ impl Mind {
             goals.push((Goal::Friend(friend.number), need, standing(friend)));
         }
         let points: Vec<Vec3> = goals.iter().map(|&(_, _, at)| at).collect();
-        let lengths = ways.to(self.id, &points);
+        let lengths = ways.to(&points);
         let weighed: Vec<(f32, Option<f32>)> = goals
             .iter()
             .zip(lengths)
@@ -727,7 +674,7 @@ impl Mind {
         // Once it has seen what there is, it goes where it has been.
         if self.goal == Goal::LookAbout
             && self.is_done
-            && let Some(at) = ways.anywhere(self.id, &mut self.rng)
+            && let Some(at) = ways.anywhere(&mut self.rng)
         {
             return Goal::Wander(at);
         }
@@ -745,23 +692,21 @@ enum Ways<'a> {
 }
 
 impl Ways<'_> {
-    /// How long the way of client `id` to each of `points` is, `None` for one it knows no way to.
-    fn to(&mut self, id: ClientId, points: &[Vec3]) -> Vec<Option<f32>> {
+    /// How long the bot's way to each of `points` is, `None` for one it knows no way to.
+    fn to(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
         match self {
-            Self::Known((areas, world, progs), navigator) => {
-                navigator.ways_to(areas, world, progs, id, points)
-            }
+            Self::Known(level, navigator) => navigator.ways_to(*level, points),
             #[cfg(test)]
             Self::Long(long) => points.iter().map(|&point| long(point)).collect(),
         }
     }
 
-    /// A place that client `id` has seen, by `rng`.
-    fn anywhere(&self, id: ClientId, rng: &mut BotRng) -> Option<Vec3> {
+    /// A place that the bot has seen, by `rng`.
+    fn anywhere(&self, rng: &mut BotRng) -> Option<Vec3> {
         match self {
-            Self::Known((areas, world, progs), navigator) => {
+            Self::Known(level, navigator) => {
                 let n = rng.below(navigator.known().0);
-                navigator.place_seen(areas, world, progs, id, n)
+                navigator.place_seen(*level, n)
             }
             #[cfg(test)]
             Self::Long(_) => Some(Vec3::from_array([rng.signed(), 0.0, 0.0])),
@@ -781,10 +726,9 @@ fn is_close(me: &Body, foe: &Body) -> bool {
     across <= CLOSE_IN && up.abs() <= STEP_HEIGHT
 }
 
-/// `FL_CLIENT`, `FL_MONSTER` and `FL_ONGROUND` (`defs.qc`).
+/// `FL_CLIENT` and `FL_MONSTER` (`defs.qc`).
 const FL_CLIENT: u32 = 8;
 const FL_MONSTER: u32 = 32;
-pub(crate) const FL_ONGROUND: u32 = 512;
 
 /// Whether `body`'s `flags` hold `flag`.
 pub(crate) fn has_flag(body: &Body, flag: u32) -> bool {

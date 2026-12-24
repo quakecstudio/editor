@@ -17,7 +17,7 @@ pub use base64::{base64, base64_decode};
 pub use framing::{FrameError, read_frame, write_frame};
 pub use input::{
     FieldValue, Foes, InventoryKey, Look, MOST_ADVANCE_FRAMES, MOST_CONDITIONS, Place,
-    PlayerButton, PlayerInput, Until, UntilError, ViewTurn, Wading,
+    PlayerButton, PlayerInput, Until, UntilError, ViewTurn,
 };
 pub use message::{Applied, BreakpointId, ErrorCode, Id, Message, RpcError};
 pub use session::{

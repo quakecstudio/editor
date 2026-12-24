@@ -52,7 +52,7 @@ const MOST_WATERS: usize = 200_000;
 
 /// What a liquid does to a player that stands or swims in it (NAV-4.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Harm {
+pub enum Harm {
     /// It is water, or there is none.
     #[default]
     None,

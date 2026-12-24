@@ -123,6 +123,7 @@ mod tests {
             carried_at: None,
             swims: false,
             motion: Motion::DECLARED,
+            command: crate::making::EACH_FRAME,
         };
         let east = Vec3::new(64.0, 0.0, 0.0);
         let ways = speeds

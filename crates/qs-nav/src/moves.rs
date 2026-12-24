@@ -33,6 +33,8 @@ const MOST_PARTS: u32 = 256;
 const BACK: [f64; 3] = [12.0, 4.0, 1.0];
 /// How far out over an edge a move goes, in the order tried.
 const OUT: [f64; 4] = [2.0, 8.0, 16.0, 24.0];
+/// How much further in a jump ends when the floor that it goes to goes on there.
+const FURTHER: f64 = 8.0;
 /// How far back from an edge a leap starts, to jump at the edge at a run.
 const RUN: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
 /// How far below the height it was sought at a floor is taken for the one by an edge.
@@ -373,6 +375,19 @@ impl Ground<'_> {
         (self.place_at(start) == Some(floor)).then_some(start)
     }
 
+    /// How high a player that jumps from `at` goes at most, under the ceiling there (NAV-2.4).
+    fn room_over(&self, at: DVec3, motion: &Motion) -> f64 {
+        let peak = JUMP_SPEED * JUMP_SPEED / (2.0 * motion.gravity.max(1.0));
+        let stands = at.to_f32().with_z(at.to_f32().z() + OVER);
+        let heights = std::iter::successors(Some(0.0_f32), |up| Some(up + ROOM_STEP));
+        let mut free = heights
+            .take_while(|&up| up < peak)
+            .take_while(|&up| self.fits(stands.with_z(stands.z() + up)));
+        let last = free.by_ref().last().unwrap_or(0.0);
+        let is_clear = self.fits(stands.with_z(stands.z() + peak)) && last + ROOM_STEP >= peak;
+        f64::from(if is_clear { peak } else { last })
+    }
+
     /// Proposes the step, the jump or the fall out over `edge` (NAV-2.3).
     pub(crate) fn step_out(&self, floor: PlaceId, edge: &Edge, found: &mut Proposed) {
         let Some(start) = BACK
@@ -395,12 +410,16 @@ impl Ground<'_> {
                 continue;
             };
             // One that falls into a liquid swims where it comes to it.
-            let end = self
-                .wet_above(over, height)
-                .unwrap_or_else(|| over.with_z(height + OVER));
+            let wet = self.wet_above(over, height);
+            let end = wet.unwrap_or_else(|| over.with_z(height + OVER));
             let Some(to) = self.place_at(end).filter(|&to| to != floor) else {
                 continue;
             };
+            // On the very edge of a ledge a player that has struck its side slips off again.
+            let further = end + (edge.out * FURTHER).to_f32();
+            let jumps = Travel::over_edge(end.z() - start.z()) == Some(Travel::Jump);
+            let goes_on = wet.is_none() && jumps && self.place_at(further) == Some(to);
+            let end = if goes_on { further } else { end };
             let over = [(floor, to, start, end), (to, floor, end, start)];
             for (from, to, start, end) in over {
                 if let Some(travel) = Travel::over_edge(end.z() - start.z()) {
@@ -433,6 +452,9 @@ impl Ground<'_> {
         }
     }
 }
+
+/// How far apart, in units, the heights are that the room over a jump is looked for at.
+const ROOM_STEP: f32 = 8.0;
 
 /// The places a leap may land on, by the square of the level they are in.
 #[derive(Clone, Debug, Default)]
@@ -475,6 +497,7 @@ impl Landings {
         if !drops {
             return;
         }
+        let room = ground.room_over(edge.at, motion);
         let mut leaps: Vec<(f64, PlaceId, Flight)> = Vec::new();
         let [x, y] = square(edge.at);
         for east in -SQUARES..=SQUARES {
@@ -489,7 +512,7 @@ impl Landings {
                     {
                         continue;
                     }
-                    if let Some(flight) = Flight::of(edge.at, point, motion) {
+                    if let Some(flight) = Flight::of(edge.at, point, room, motion) {
                         leaps.push((length, landing, flight));
                     }
                 }
@@ -536,34 +559,53 @@ struct Flight {
     /// How long it is in the air, in seconds.
     time: f64,
     gravity: f64,
+    /// How high over the start it goes, and when it is there.
+    highest: f64,
+    turns: f64,
 }
 
 impl Flight {
-    /// The flight, `None` when a player at its top speed does not get there.
-    fn of(from: DVec3, to: DVec3, motion: &Motion) -> Option<Self> {
+    /// The flight with `room` over the start, `None` when a player at its top speed does not get there.
+    fn of(from: DVec3, to: DVec3, room: f64, motion: &Motion) -> Option<Self> {
         let gravity = f64::from(motion.gravity);
         let up = f64::from(JUMP_SPEED);
-        let rise = to.z() - from.z();
-        let peak = up * up - 2.0 * gravity * rise;
-        if gravity <= 0.0 || peak < 0.0 {
+        if gravity <= 0.0 {
             return None;
         }
-        let time = (up + peak.sqrt()) / gravity;
+        // A player that strikes the ceiling falls from there.
+        let highest = (up * up / (2.0 * gravity)).min(room);
+        let rise = to.z() - from.z();
+        if highest < rise {
+            return None;
+        }
+        let turns = (up - (up * up - 2.0 * gravity * highest).max(0.0).sqrt()) / gravity;
+        let time = turns + (2.0 * (highest - rise) / gravity).sqrt();
         let across = (to - from).with(Axis::Z, 0.0).length();
         (across <= f64::from(motion.max_speed) * time).then_some(Self {
             from,
             to,
             time,
             gravity,
+            highest,
+            turns,
         })
+    }
+
+    /// How high it is over the start after `time`.
+    fn height(&self, time: f64) -> f64 {
+        if time < self.turns {
+            f64::from(JUMP_SPEED) * time - self.gravity * time * time / 2.0
+        } else {
+            let falls = time - self.turns;
+            self.highest - self.gravity * falls * falls / 2.0
+        }
     }
 
     /// Whether the player fits all the way along it.
     fn is_clear(&self, ground: &Ground<'_>) -> bool {
         (1..FLIGHT_POINTS).all(|n| {
             let share = f64::from(n) / f64::from(FLIGHT_POINTS);
-            let time = self.time * share;
-            let up = f64::from(JUMP_SPEED) * time - self.gravity * time * time / 2.0;
+            let up = self.height(self.time * share);
             let along = self.from + (self.to - self.from) * share;
             let at = along.with(Axis::Z, self.from.z() + up + f64::from(OVER));
             ground.fits(at.to_f32())

@@ -43,7 +43,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::quakeworld::{KeptClients, Reconnect};
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::{UserCmd, move_angle};
-use crate::clients::{ClientId, ConnectParms, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
+use crate::clients::{
+    ClientId, ConnectParms, Driver, Lifecycle, MaxPlayers, NUM_SPAWN_PARMS, SlotKind,
+};
 use crate::console::{CommandLine, ConsoleKind};
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
@@ -1213,12 +1215,22 @@ impl World {
         self.builtins.messages.game = game;
     }
 
-    /// A copy of the game to try moves in, whose Quake and Hexen II clients are sent no datagrams
-    /// (NAV-3.6).
+    /// A copy of the game to try moves in (NAV-3.6): its clients are sent no datagrams, and one of
+    /// QuakeWorld's outside the world moves by [`World::set_command`] too.
     #[must_use]
     pub fn copy_to_try(&self) -> Self {
         let mut copy = self.clone();
         copy.builtins.messages.listeners = Listeners::Gone;
+        let clock = self.builtins.mock.engine().clock;
+        for slot in copy.builtins.messages.clients.iter_mut() {
+            let last = match slot.lifecycle() {
+                Lifecycle::QuakeWorld(client) => client.lastcmd,
+                Lifecycle::Quake(_) | Lifecycle::Hexen2(_) => continue,
+            };
+            if let Some(link) = slot.link_mut() {
+                link.driver = Driver::Tried(link.pace(last, clock));
+            }
+        }
         copy
     }
 

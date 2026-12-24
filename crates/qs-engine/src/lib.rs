@@ -14,7 +14,7 @@ pub use client::{
 pub use launch::{EmbeddedHost, LaunchError, LaunchSpec, Running, locate_host};
 pub use qs_bridge::{
     Applied, BreakpointId, ErrorCode, FieldValue, Foes, InventoryKey, Look, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
 pub use run_root::{
     Buildable, BuiltOn, Flavour, MISSION_PACK_OPTION, RunRoot, RunRootError, prepare_run_root,

@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use qc_progs::Progs;
-use qs_sim::{EdictNumber, Motion, QcValue, World};
+use qs_sim::{EdictNumber, Motion, QcValue, STEP_HEIGHT, World};
 use qs_units::{Bounds, DBounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, Floor, PlaceId, STANDS_OVER, Shape};
@@ -39,6 +39,8 @@ const ABS_GROWN: Vec3 = Vec3::splat(1.0);
 const EARLY: f32 = 224.0;
 /// How far apart, in units, the points of a thing's way are where a player may get on it.
 const ON_WAY: f32 = 16.0;
+/// The most points of one way that are looked at.
+const MOST_ON_WAY: usize = 256;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
 
@@ -580,7 +582,65 @@ impl Scene<'_> {
             .iter()
             .filter(|rest| rest.is_by(at, EDGE) && rest.is_there(self.world, self.progs))
             .collect();
-        Ground::new(self.areas, near).place_at(point)
+        let place = Ground::new(self.areas, near).place_at(point);
+        place.or_else(|| self.place_just_left(point))
+    }
+
+    /// The place that a player at `point` is at on a thing that has only just set off from there, as a
+    /// button does that sinks when it is stood on (NAV-5.14).
+    fn place_just_left(&self, point: Vec3) -> Option<PlaceId> {
+        let at = DVec3::from(point);
+        let near = self.rests.all.iter().filter(|rest| rest.is_by(at, EDGE));
+        near.filter_map(|rest| {
+            let vector = |name| vector(self.world, self.progs, rest.edict, name);
+            let gone = vector("origin")? - rest.origin;
+            let has_just_left = gone.length() <= STEP_HEIGHT && vector("velocity")?.dot(gone) > 0.0;
+            let ground = Ground::new(self.areas, vec![rest]);
+            let place = ground.place_at(point - gone).filter(|_| has_just_left)?;
+            rest.places().any(|(id, _)| id == place).then_some(place)
+        })
+        .next()
+    }
+
+    /// The place that a player whose origin is at `point` is at now, or would be at with one of the things
+    /// at another of its rests, as over a lift that is away (NAV-6.19).
+    pub(crate) fn place_ever_at(&self, point: Vec3) -> Option<PlaceId> {
+        let at = DVec3::from(point);
+        self.place_at(point).or_else(|| {
+            let near = self.rests.all.iter().filter(|rest| rest.is_by(at, EDGE));
+            near.map(|rest| Ground::new(self.areas, vec![rest]))
+                .find_map(|ground| ground.place_at(point))
+        })
+    }
+
+    /// Whether a thing goes through where a player at `at` stands, on its way from one of its rests to
+    /// another; the thing that the player stands on does not (NAV-6.18).
+    pub(crate) fn is_in_the_way_of_a_thing(&self, at: Vec3) -> bool {
+        let under = self.place_at(at).and_then(|place| self.rests.thing(place));
+        let rests = self.rests.all.iter();
+        let shaped = rests
+            .filter(|rest| Some(rest.edict) != under)
+            .filter_map(|rest| Some((rest, self.areas.model(rest.model)?)));
+        shaped.into_iter().any(|(rest, shape)| {
+            let others = self.rests.all.iter();
+            let mut ways = others
+                .filter(|other| other.edict == rest.edict)
+                .map(|other| other.origin - rest.origin);
+            ways.any(|way| {
+                let step = way * (ON_WAY / way.length().max(ON_WAY));
+                std::iter::successors(Some(Vec3::ZERO), |&gone| Some(gone + step))
+                    .take_while(|gone| gone.length() <= way.length())
+                    .take(MOST_ON_WAY)
+                    .any(|gone| self.areas.is_in(shape, rest.origin + gone, at))
+            })
+        })
+    }
+
+    /// The level with the things in it that are at one of their rests now.
+    pub(crate) fn ground(&self) -> Ground<'_> {
+        let rests = self.rests.all.iter();
+        let there = rests.filter(|rest| rest.is_there(self.world, self.progs));
+        Ground::new(self.areas, there.collect())
     }
 
     /// The middle of `place`, `None` when its thing is not there.
@@ -612,6 +672,23 @@ impl Scene<'_> {
         self.rests
             .of(place)
             .is_none_or(|rest| rest.is_there(self.world, self.progs))
+    }
+
+    /// Whether `place` can be stood on, or its thing is no more than `most` from where that is.
+    pub(crate) fn is_near(&self, place: PlaceId, most: f32) -> bool {
+        self.rests.of(place).is_none_or(|rest| {
+            vector(self.world, self.progs, rest.edict, "origin")
+                .is_some_and(|origin| (origin - rest.origin).length() <= most)
+        })
+    }
+
+    /// Whether the thing of `place` is on its way down to it now (NAV-5.13).
+    pub(crate) fn goes_down_to(&self, place: PlaceId) -> bool {
+        let vector = |rest: &Rest, name| vector(self.world, self.progs, rest.edict, name);
+        self.rests.of(place).is_some_and(|rest| {
+            vector(rest, "velocity").is_some_and(|velocity| velocity.z() < 0.0)
+                && vector(rest, "origin").is_some_and(|origin| origin.z() > rest.origin.z())
+        })
     }
 
     /// The moves off the thing `edict` from where it is now, though it moves, to the world, the shortest
@@ -659,10 +736,13 @@ impl Scene<'_> {
 
     /// The box of the thing `edict` where it stands, `None` while it moves.
     pub(crate) fn stands(&self, edict: EdictNumber) -> Option<Bounds> {
+        let moves = is_moving(self.world, self.progs, edict.index());
+        (!moves).then(|| self.bounds_of(edict)).flatten()
+    }
+
+    /// The box of the thing `edict` where it is now.
+    pub(crate) fn bounds_of(&self, edict: EdictNumber) -> Option<Bounds> {
         let edict = edict.index();
-        if is_moving(self.world, self.progs, edict) {
-            return None;
-        }
         let low = vector(self.world, self.progs, edict, "absmin")?;
         let high = vector(self.world, self.progs, edict, "absmax")?;
         Some(Bounds::new(low + ABS_GROWN, high - ABS_GROWN))

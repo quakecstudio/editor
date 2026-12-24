@@ -7,24 +7,21 @@
 //! Implements AGPLAY-6.
 
 use qc_progs::{Game as GameKind, Progs};
-use qs_bots::{Mind, Purpose};
+#[cfg(test)]
+use qs_bots::Mind;
 use qs_bridge::{ErrorCode, Id, RpcError, ViewTurn};
 use qs_client::Client;
-use qs_sim::{BotSkill, ClientId};
 use serde_json::Value;
 
 use super::goto::WalkEnd;
 use super::{Advance, AdvanceEnd, Course, frames_asked};
 use crate::game::{Game, STEP_FRAME};
 
-/// The seed of the mind's random numbers, so that a level is played the same each time.
-const SEED: u64 = 1996;
-
 impl Game {
-    /// The mind that looks for the level's exit, once it has.
+    /// The mind that plays the player, once it has.
     #[cfg(test)]
-    pub(crate) const fn exit_finder(&self) -> Option<&Mind> {
-        self.agent.finder.as_ref()
+    pub(crate) const fn player_mind(&self) -> Option<&Mind> {
+        self.agent.mind.as_ref()
     }
 
     /// `find_exit` (AGPLAY-6.1): the player looks for the level's exit for the frames asked for.
@@ -44,11 +41,7 @@ impl Game {
                 ));
             }
         }
-        let refused = |why: String| RpcError::new(ErrorCode::InternalError, why);
-        if self.bots.areas().is_none() {
-            self.enter_level()
-                .map_err(|error| refused(error.to_string()))?;
-        }
+        self.require_areas()?;
         self.pause_to_play();
         self.agent.advance = Some(Advance {
             id: id.clone(),
@@ -84,15 +77,13 @@ impl Game {
 
     /// The player's next move from its mind (AGPLAY-6.3), or the end that it has no way out from where it is.
     fn steer_to_exit(&mut self, progs: &Progs<'_>) -> Option<WalkEnd> {
-        let mut mind = self.agent.finder.take().unwrap_or_else(|| {
-            let skill = BotSkill::from_setting(self.world.setting("skill").unwrap_or(0.0));
-            Mind::new(ClientId::FIRST, skill, SEED).with_purpose(Purpose::Leave)
-        });
+        self.with_mind(progs, |_, _| ())?;
+        let mut mind = self.agent.mind.take()?;
         let command = self
             .bots
             .command(&mut mind, &mut self.world, progs, STEP_FRAME);
         let is_trapped = mind.is_trapped();
-        self.agent.finder = Some(mind);
+        self.agent.mind = Some(mind);
         match command {
             Ok(Some(command)) => {
                 let [pitch, yaw, _] = command.angles;

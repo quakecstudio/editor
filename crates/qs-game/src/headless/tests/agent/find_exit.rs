@@ -33,7 +33,7 @@ fn found(host: &mut Host) -> Value {
 
 /// How many places and squares of the level the mind that looks for the exit knows.
 fn known(host: &Host) -> Option<(usize, usize)> {
-    let navigator = host.world.game.exit_finder()?.navigator()?;
+    let navigator = host.world.game.player_mind()?.navigator()?;
     Some(navigator.known())
 }
 
@@ -80,20 +80,18 @@ fn a_player_with_no_way_out_is_told_so() {
 #[test]
 fn what_the_player_has_seen_is_kept() {
     let mut host = on_map(COURSES[0], "course", &course());
-    assert_eq!(known(&host), None);
+    let at_first = known(&host);
     host.call("find_exit", &json!({ "frames": 200 }));
     let first = known(&host).unwrap();
     host.call("checkpoint", &json!({ "name": "early" }));
     host.call("find_exit", &json!({}));
     let second = known(&host).unwrap();
     assert!(second > first, "{first:?} {second:?}");
-    // The digest that answers a restore waits for the bots' graph.
-    super::view::state(&mut host, None);
     host.call("restore", &json!({ "name": "early" }));
     assert_eq!(known(&host), Some(first));
     host.call("console", &json!({ "command": "map course" }));
     super::advanced_state(&mut host, 72);
-    assert_eq!(known(&host), None);
+    assert_eq!(known(&host), at_first);
 }
 
 // spec AGPLAY-6.1: frames out of range, a search while another runs, and one in QuakeWorld are refused

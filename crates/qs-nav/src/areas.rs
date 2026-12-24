@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_sim::Motion;
-use qs_units::{Axis, DVec3, Vec3};
+use qs_units::{Axis, Bounds, DVec3, Vec3};
 
 use crate::moves::{Landings, Move, OVER};
 use crate::water::{Harm, Water};
@@ -35,6 +35,8 @@ const CORNERS: usize = 3;
 pub(crate) const STANDS_OVER: f32 = 20.0;
 /// How far outside a floor's edge a point is still taken to be over it, in units.
 pub(crate) const EDGE: f64 = 1.0;
+/// The most squares along a floor.
+const MOST_SQUARES: u16 = 128;
 /// The most pieces the floors are cut into before the map is refused.
 const MOST_PIECES: usize = 4_000_000;
 
@@ -289,11 +291,6 @@ impl Areas {
         &self.floors
     }
 
-    /// What a liquid does to a player at the middle of `place`.
-    pub(crate) fn harm(&self, place: PlaceId) -> Harm {
-        self.harms.get(place.index()).copied().unwrap_or_default()
-    }
-
     /// The floors with the name of each.
     pub fn named_floors(&self) -> impl Iterator<Item = (PlaceId, &Floor)> {
         (0..).map(PlaceId).zip(&self.floors)
@@ -303,6 +300,49 @@ impl Areas {
     #[must_use]
     pub fn floor(&self, id: PlaceId) -> Option<&Floor> {
         self.floors.get(id.index())
+    }
+
+    /// The level's floors and points of water, each with a point that a player is at there.
+    pub fn middles(&self) -> impl Iterator<Item = (PlaceId, Vec3)> {
+        let floors = self.named_floors();
+        let floors = floors.map(|(place, floor)| (place, floor.middle().to_f32()));
+        floors.chain(self.named_waters())
+    }
+
+    /// The points of a grid of squares with sides of `side` that are on the floor `place`; none for one
+    /// of the water.
+    #[must_use]
+    pub fn points_over(&self, place: PlaceId, side: f32) -> Vec<Vec3> {
+        let Some(floor) = self.floor(place) else {
+            return Vec::new();
+        };
+        let corners: Vec<Vec3> = floor.corners.iter().map(|corner| corner.to_f32()).collect();
+        let Some(bounds) = Bounds::around(&corners) else {
+            return Vec::new();
+        };
+        let along = |low: f32, high: f32| {
+            (0..=MOST_SQUARES)
+                .map(move |n| ((low / side).floor() + f32::from(n)) * side + side / 2.0)
+                .skip_while(move |&at| at < low)
+                .take_while(move |&at| at < high)
+        };
+        let (low, high) = (bounds.mins(), bounds.maxs());
+        let mut points = Vec::new();
+        for x in along(low.x(), high.x()) {
+            for y in along(low.y(), high.y()) {
+                let over = Vec3::new(x, y, high.z() + 1.0);
+                let height = self.floor_under(over, high.z() - low.z() + 2.0);
+                let at = height.map(|height| over.with_z(height));
+                points.extend(at.filter(|&at| self.place_at(at) == Some(place)));
+            }
+        }
+        points
+    }
+
+    /// What the liquid at `place` does to a player there.
+    #[must_use]
+    pub fn harm(&self, place: PlaceId) -> Harm {
+        self.harms.get(place.index()).copied().unwrap_or_default()
     }
 
     /// The floor that a player whose origin is at `point` stands on, or is at most a step over;

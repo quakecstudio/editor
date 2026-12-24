@@ -10,7 +10,7 @@
 mod tests;
 
 use qc_progs::Progs;
-use qs_sim::{ClientId, Motion, PLAYER_FEET, QcValue, STEP_HEIGHT, UserCmd, World};
+use qs_sim::{ClientId, CommandTimes, Motion, PLAYER_FEET, QcValue, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, PlaceId};
@@ -28,6 +28,11 @@ pub(crate) const RUN: f32 = 400.0;
 const JUMP: u8 = 2;
 /// The frames of a second of a trial.
 const FRAMES_A_SECOND: f32 = 72.0;
+/// The times of a command that the frame runs which it is made in.
+pub(crate) const EACH_FRAME: CommandTimes = CommandTimes {
+    begins: 0.0,
+    lasts: 1.0 / FRAMES_A_SECOND,
+};
 /// The most frames of a trial besides those a jump is in the air: over two seconds.
 const FRAMES: u16 = 160;
 /// Under this many frames, a trial has run one.
@@ -46,6 +51,10 @@ const STILL: f32 = 0.2;
 const SENT: f32 = 60.0;
 /// How near a move's start across a player is at it.
 const AT_START: f32 = 8.0;
+/// How far a thing has gone at most for a player to run off it all the same: a player's height.
+const NOT_FAR: f32 = 56.0;
+/// How far back from a move's start a player waits for what it goes on to: its width.
+const STANDS_BACK: f32 = 32.0;
 /// How near its end across a player on the ground stops.
 const AT_END: f32 = 6.0;
 /// Under this speed a player that is not on the ground stands on something all the same.
@@ -91,6 +100,8 @@ pub struct Mover {
     pub swims: bool,
     /// The numbers the level moves it by.
     pub motion: Motion,
+    /// When the command that it makes now is run (NAV-3.4).
+    pub command: CommandTimes,
 }
 
 impl Mover {
@@ -126,6 +137,7 @@ impl Mover {
             carried_at: carried_by.and_then(|n| middle_of(world, progs, n)),
             swims: depth >= WAIST_DEEP,
             motion: world.motion(),
+            command: world.command_times(id).unwrap_or(EACH_FRAME),
         })
     }
 
@@ -193,11 +205,26 @@ impl Mover {
         }
     }
 
-    /// The speed asked for against its own that takes `excess` off a flying player's in a frame
-    /// (PHYS-9.7): one that asks for all it can loses so much that it lands short.
-    fn slows_by(&self, excess: f32) -> f32 {
-        if self.motion.accelerate > 0.0 {
-            (excess * FRAMES_A_SECOND / self.motion.accelerate).min(RUN)
+    /// Where a player that runs on as it does begins its next command.
+    fn at_next_command(&self) -> Vec3 {
+        self.at + self.velocity.with_z(0.0) * (self.command.begins + self.command.lasts)
+    }
+
+    /// Whether a player on the ground is past `start` by its next command, and goes by near it now: one
+    /// whose commands last long is never seen at it (NAV-3.7).
+    fn passes(&self, start: Vec3) -> bool {
+        let to = (start - self.at).with_z(0.0);
+        let run = (self.at_next_command() - self.at).with_z(0.0);
+        let (way, runs) = run.normalize();
+        let along = to.dot(way);
+        self.on_ground && (0.0..=runs).contains(&along) && (to - way * along).length() <= AT_START
+    }
+
+    /// The speed asked for that a flying player gains `more` by in a command (PHYS-9.7): one that asks for
+    /// all it can gains so much that it lands past where it is to.
+    fn gains(&self, more: f32) -> f32 {
+        if self.motion.accelerate > 0.0 && self.command.lasts > 0.0 {
+            (more / (self.command.lasts * self.motion.accelerate)).min(RUN)
         } else {
             RUN
         }
@@ -213,10 +240,11 @@ impl Mover {
         f64::from(self.runs_for((at - self.at).with_z(0.0).length()))
     }
 
-    /// How long it takes to fall from here to `height`, 0 when it is never there.
+    /// How long it takes to fall from here to `height`, 0 when it is never there. The game takes the
+    /// whole of what a command falls faster by off before it moves the player.
     fn falls_for(&self, height: f32) -> f32 {
         let gravity = self.motion.gravity;
-        let up = self.velocity.z();
+        let up = self.velocity.z() - gravity * self.command.lasts / 2.0;
         let peak = up * up + 2.0 * gravity * (self.at.z() - height);
         if gravity <= 0.0 || peak < 0.0 {
             0.0
@@ -258,6 +286,8 @@ impl Floats {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Making {
     made: Move,
+    /// Where on the thing that takes it along the player stands, when it goes to a point on it.
+    stand: Option<Vec3>,
     /// Whether the last command held the jump, which the game wants let go before the next.
     holds_jump: bool,
     /// Whether a leap has left the ground.
@@ -285,6 +315,7 @@ impl Making {
     pub const fn new(made: Move) -> Self {
         Self {
             made,
+            stand: None,
             holds_jump: false,
             leapt: false,
             is_sent: false,
@@ -304,6 +335,23 @@ impl Making {
         }
     }
 
+    /// The same, to stand at `stand` on the thing that takes the player there, and not in its middle.
+    pub(crate) const fn to_stand_at(self, stand: Option<Vec3>) -> Self {
+        Self { stand, ..self }
+    }
+
+    /// Where it is to stand on that thing.
+    pub(crate) const fn stands_at(&self) -> Option<Vec3> {
+        self.stand
+    }
+
+    /// The command of a player that something takes along.
+    fn holds_on(&self, me: &Mover) -> UserCmd {
+        self.stand
+            .filter(|_| me.carried_by.is_some())
+            .map_or_else(|| me.holds_on(), |stand| me.keeps_to(stand))
+    }
+
     /// The move being made.
     #[must_use]
     pub const fn made(&self) -> &Move {
@@ -314,17 +362,41 @@ impl Making {
     /// for the one it stands on to take it along.
     fn waits(&self, scene: &Scene<'_>, me: &Mover) -> bool {
         let off = (self.made.start - me.at).with_z(0.0).length();
-        let at_start = off <= AT_START;
         match (self.stage, self.made.travel) {
             (_, Travel::Ride) => off <= NEAR_MIDDLE || !scene.is_there(self.made.from),
             (Stage::ToStart, _) => {
-                let comes = self.made.lands == Lands::AtEnd && !scene.is_there(self.made.to);
-                // One that is to leap off a thing goes on over it though it sets off.
-                let is_left = self.made.travel == Travel::Leap;
-                (!is_left && !scene.is_there(self.made.from)) || (at_start && comes)
+                // One that is to leap off a thing goes on over it though it sets off, and any other
+                // while that is not far (NAV-5.11).
+                let goes_on =
+                    self.made.travel == Travel::Leap || scene.is_near(self.made.from, NOT_FAR);
+                (!goes_on && !scene.is_there(self.made.from))
+                    || (off <= STANDS_BACK + AT_START && self.is_to_come(scene))
             }
             (Stage::Making, _) => false,
         }
+    }
+
+    /// Whether the thing that the move goes on to is yet to come. A player drops after one that goes down
+    /// there already (NAV-5.13).
+    fn is_to_come(&self, scene: &Scene<'_>) -> bool {
+        self.made.lands == Lands::AtEnd
+            && !scene.is_there(self.made.to)
+            && !scene.goes_down_to(self.made.to)
+    }
+
+    /// The command of a player that waits for the thing that it goes on to: it stands back from the
+    /// start, as from the edge it may touch what sets that off and hold it away (NAV-5.13).
+    fn stands_back(&mut self, scene: &Scene<'_>, me: &Mover) -> UserCmd {
+        self.holds_jump = false;
+        let start = self.made.start;
+        let (way, _) = (self.made.end - start).with_z(0.0).normalize();
+        let back = start - way * STANDS_BACK;
+        let is_floor = !me.swims && scene.place_at(back) == Some(self.made.from);
+        let away = (if is_floor { back } else { start } - me.at).with_z(0.0);
+        if away.length() <= AT_START {
+            return me.stops(scene.areas);
+        }
+        self.round.command(me, away, || scene.moves_beside(me.at))
     }
 
     /// The command of the next frame, for the player as `me` has it in `scene` (NAV-3.2 to NAV-3.4).
@@ -332,9 +404,17 @@ impl Making {
         if self.made.travel == Travel::Ride && me.swims {
             return self.boards(me);
         }
+        let is_from_there = me.carried_by.is_none() && scene.is_there(self.made.from);
+        if self.stage == Stage::ToStart
+            && self.made.travel != Travel::Ride
+            && is_from_there
+            && self.is_to_come(scene)
+        {
+            return self.stands_back(scene, me);
+        }
         if self.waits(scene, me) {
             self.holds_jump = false;
-            return me.holds_on();
+            return self.holds_on(me);
         }
         // What moves takes the player aside, so that it passes the start and is never at it (NAV-5.11).
         let is_leaving = self.made.travel == Travel::Leap && !scene.is_there(self.made.from);
@@ -349,7 +429,7 @@ impl Making {
             return command;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
-            .unwrap_or_else(|| self.steer(me, || scene.place_at(me.at)))
+            .unwrap_or_else(|| self.steer(scene, me))
     }
 
     /// The command of a player that gets on a thing in water: it comes down on to it, and waits at that
@@ -372,7 +452,11 @@ impl Making {
     /// The command of a player that still goes over the floor to the move's start, `None` at it (NAV-3.7).
     fn runs_to_start(&mut self, me: &Mover, is_let_by: impl FnOnce() -> bool) -> Option<UserCmd> {
         let way = (self.made.start - me.at).with_z(0.0);
-        if self.stage == Stage::Making || me.swims || way.length() <= AT_START {
+        if self.stage == Stage::Making
+            || me.swims
+            || way.length() <= AT_START
+            || me.passes(self.made.start)
+        {
             return None;
         }
         self.holds_jump = false;
@@ -382,45 +466,61 @@ impl Making {
         (!is_kept_off).then_some(command)
     }
 
-    /// The command of a player that makes the move from its start, `here` being the place that it is at.
-    fn steer(&mut self, me: &Mover, here: impl FnOnce() -> Option<PlaceId>) -> UserCmd {
+    /// The command of a player that makes the move from its start.
+    fn steer(&mut self, scene: &Scene<'_>, me: &Mover) -> UserCmd {
         self.stage = Stage::Making;
         let end = self.made.end;
         let way = (end - me.at).with_z(0.0);
         let far = way.length();
         let level = (me.at.z() - end.z()).abs() < STEP_HEIGHT;
         let mut forward = RUN;
+        let mut side = 0.0;
         let flies = !me.on_ground && !me.swims;
         // Over the top of a thing that sends it up, it has been sent, and goes no more to that thing.
         self.is_sent |= self.made.lands == Lands::Elsewhere && flies && me.at.z() > end.z();
         if self.is_sent {
             forward = 0.0;
-        } else if flies && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
-            // How fast it closes on the end, over how long it falls to it.
+        } else if flies && far > 0.0 {
+            // What its speed lacks of the one that brings it to the end as it comes down.
             let falls_for = me.falls_for(end.z());
-            let carried = me.velocity.dot(way) / far * falls_for;
-            if carried > far {
-                forward = -me.slows_by((carried - far) / falls_for);
+            if falls_for > 0.0 {
+                let lacks = (way * (1.0 / falls_for) - me.velocity).with_z(0.0);
+                let (toward, short) = lacks.normalize();
+                let (ahead, _) = way.normalize();
+                let right = Vec3::new(ahead.y(), -ahead.x(), 0.0);
+                let asked = me.gains(short);
+                forward = asked * toward.dot(ahead);
+                side = asked * toward.dot(right);
             }
         }
+        // Until it is off the ground the game may not have read the command that jumps.
         let jumps = me.on_ground
             && !self.is_sent
-            && !self.holds_jump
-            && match self.made.travel {
-                Travel::Walk | Travel::Fall | Travel::Swim | Travel::ClimbOut | Travel::Ride => {
-                    false
-                }
-                Travel::Jump => !level,
-                Travel::Leap => {
-                    // The next frame begins there, over the edge in the air.
-                    let next = me.at + me.velocity.with_z(0.0) * (1.0 / FRAMES_A_SECOND);
-                    !self.leapt && self.along(next) >= self.made.edge
-                }
-            };
+            && (self.holds_jump
+                || match self.made.travel {
+                    Travel::Walk
+                    | Travel::Fall
+                    | Travel::Swim
+                    | Travel::ClimbOut
+                    | Travel::Ride => false,
+                    Travel::Jump => !level,
+                    Travel::Leap => {
+                        // The next command begins there, over the edge in the air.
+                        !self.leapt && self.along(me.at_next_command()) >= self.made.edge
+                    }
+                });
         // Near its end it may still be on the floor that it came from, when either is narrow.
-        let is_there = || here().is_none_or(|place| place == self.made.to);
+        let is_there = || {
+            scene
+                .place_at(me.at)
+                .is_none_or(|place| place == self.made.to)
+        };
         if me.on_ground && !jumps && far < AT_END && is_there() {
             forward = 0.0;
+        }
+        // On a thing that goes down to its end already it stands in the middle, to be near each way off.
+        if me.carried_by.is_some() && !jumps && scene.goes_down_to(self.made.to) {
+            return self.holds_on(me);
         }
         self.leapt |= jumps;
         self.holds_jump = jumps;
@@ -438,6 +538,7 @@ impl Making {
         UserCmd {
             angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
             forward,
+            side,
             up,
             buttons: if jumps || up > 0.0 { JUMP } else { 0 },
             ..UserCmd::default()
@@ -453,7 +554,7 @@ impl Making {
     /// Whether the player has made the move: it stands on the floor that the move goes to (NAV-3.5).
     #[must_use]
     pub fn is_made(&self, scene: &Scene<'_>, me: &Mover) -> bool {
-        (me.on_ground || me.swims) && me.carried_by.is_none() && self.ends_at(scene.place_at(me.at))
+        (me.on_ground || me.swims) && self.ends_at(scene.place_at(me.at))
     }
 
     /// Whether a player that has come to rest at `place` has made the move.

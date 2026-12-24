@@ -16,6 +16,7 @@ use qs_units::Vec3;
 
 use super::{JUMP, Making, Mover};
 use crate::areas::tests::{areas, cuboid, slab};
+use crate::making::EACH_FRAME;
 use crate::moves::{Move, Travel};
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
@@ -40,6 +41,7 @@ fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
         carried_at: None,
         swims: false,
         motion: Motion::DECLARED,
+        command: EACH_FRAME,
     }
 }
 

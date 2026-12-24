@@ -13,7 +13,7 @@ use std::time::Duration;
 use qs_commands::{Command, Outcome, Precondition, RegisterError, Registry};
 use qs_engine::{
     BridgeEvent, Client, ClientError, Foes, InspectWhat, InventoryKey, Look, MOST_ADVANCE_FRAMES,
-    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, Wading, base64_decode,
+    MOST_CONDITIONS, Place, PlayerButton, PlayerInput, Until, ViewTurn, base64_decode,
 };
 use qs_sim::{ADDBOT_NO_ROOM, BotSkill};
 use qs_units::Vec3;
@@ -195,10 +195,6 @@ pub(crate) struct GameGotoParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = MOST_ADVANCE_FRAMES))]
     pub frames: Option<u32>,
-    /// Whether the route may go through slime and lava: `through` (the default), as a bot
-    /// goes where no dry way is shorter by far, or `dry`, keeping out of them.
-    #[serde(default)]
-    pub wading: Wading,
     /// What the walk does about the foes it meets: `stop` (the default), ending at `foe`,
     /// `sound` and `damage`, or `pass`, running on past them and through damage.
     #[serde(default)]
@@ -823,19 +819,18 @@ struct GameGoto;
 
 impl<C: HasPreview + 'static> Command<C> for GameGoto {
     const ID: &'static str = GAME_GOTO;
-    const SUMMARY: &'static str = "Walks the player to a point or an edict along the route the \
-        bots take, holding the player's own buttons. It runs, jumps gaps and ledges, swims and \
-        waits on lifts, for at most the frames given. It pauses the game first. The walk stops at \
+    const SUMMARY: &'static str = "Walks the player to a point or an edict as a bot walks. It runs, \
+        jumps gaps and ledges, swims, rides lifts and keeps out of slime and lava where there is \
+        another way, for at most the frames given. It knows what the player has seen of the level. \
+        With no way there that it knows it looks for one, and tries the buttons and doors it finds. It pauses the game first. The walk stops at \
         the first of these: the player died (death), the level's end showed (level_end), a level \
         loaded (level_change), damage taken (damage), a foe the state has not listed coming into \
         sight (foe), a sound heard from a foe out of sight (sound), the place reached or the edict \
-        touched (arrived), no progress in two seconds (stuck), or every frame run (done). With no \
-        route it runs no frame (no_route). The next walks' routes go round the door or wall a walk \
-        was stuck on, the way it was going, until a walk to an edict arrives, a level loads or a \
-        checkpoint is restored. An edict is taken only once the state has listed it on the level, \
-        in entities or view.foes. With wading dry the route keeps out of slime and lava; with foes \
+        touched (arrived), no way there found (no_route), or every frame run (done). Ask again \
+        after done to go on. An edict is taken only once the state has listed it on the level, \
+        in entities or view.foes. With foes \
         pass the walk runs on past foes and through damage. Answers as game.act does: the frames \
-        run, the end, the server's time and the state digest, and with a route its length, the \
+        run, the end, the server's time and the state digest, how far the player went, the \
         straight distance to the place and how far from it the walk ended.";
     const PRECONDITIONS: &'static [Precondition] = &[Precondition::Game];
     type Params = GameGotoParams;
@@ -853,7 +848,6 @@ impl<C: HasPreview + 'static> Command<C> for GameGoto {
         Ok(Outcome::outside_history(preview.goto(
             to,
             frames,
-            params.wading,
             params.foes,
         )?))
     }

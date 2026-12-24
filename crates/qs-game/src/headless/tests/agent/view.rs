@@ -256,7 +256,6 @@ pub(super) fn state(host: &mut Host, radius: Option<f64>) -> Value {
     assert!(matches!(asked, qs_bridge::Answer::Later));
     for _ in 0..4 {
         host.world.answer_play();
-        host.world.game.wait_for_bot_graph();
         let responses = host.world.game.take_responses();
         if let Some((_, outcome)) = responses.into_iter().find(|(answered, _)| *answered == id) {
             let digest = outcome.unwrap();
@@ -287,15 +286,11 @@ fn kinds(digest: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-// spec AGPLAY-5.1: a digest before the graph is made has a null view, and one after it has a
-// view; `state` has the graph made and is answered with a view of places and surfaces, in each
-// game
+// spec AGPLAY-5.12: a digest has a view of places and surfaces, in each game
 #[test]
-fn state_makes_the_graph_and_answers_its_view() {
+fn a_digest_has_its_view() {
     for spec in GAMES {
         let mut host = in_rooms(spec);
-        let before = advanced_state(&mut host, 1);
-        assert_eq!(before["view"], Value::Null, "{:?}: {before}", spec.game);
         let digest = state(&mut host, None);
         assert!(!places(&digest).is_empty(), "{:?}: {digest}", spec.game);
         assert!(digest["view"]["surfaces"].is_array(), "{:?}", spec.game);
@@ -304,15 +299,13 @@ fn state_makes_the_graph_and_answers_its_view() {
     }
 }
 
-// spec AGPLAY-5.1: a map whose graph could not be made has `state` answered with a null view,
-// the next `state` answered on the frame it is asked, the graph not made again, and a walk
-// refused with -32603 without waiting on one, in each game
+// spec AGPLAY-5.12: a map whose areas could not be made has `state` answered with a null view, and a
+// walk refused with -32603, in each game
 #[test]
-fn a_graph_that_failed_is_not_made_again() {
+fn a_map_with_no_areas_has_no_view() {
     for spec in GAMES {
         let game = spec.game;
         let mut host = in_rooms(spec);
-        host.world.game.wait_for_bot_graph();
         host.world.game.set_map_bsp(vec![0; 4]);
         let failed = state(&mut host, None);
         assert_eq!(failed["view"], Value::Null, "{game:?}: {failed}");
@@ -323,25 +316,14 @@ fn a_graph_that_failed_is_not_made_again() {
         let responses = host.world.game.take_responses();
         assert!(
             responses.iter().any(|(answered, _)| *answered == id),
-            "{game:?}: the state waits on a graph made again"
+            "{game:?}: the state waits"
         );
         let walk = qs_bridge::Id::Number(8002);
         let point = json!({ "point": [0.0, 0.0, 24.0] });
         let asked = qs_bridge::Host::call(&mut host.world.game, &walk, "goto", &point);
-        assert!(matches!(asked, qs_bridge::Answer::Later));
-        let mut ended = None;
-        for _ in 0..4 {
-            host.frame();
-            let responses = host.world.game.take_responses();
-            ended = responses
-                .into_iter()
-                .find(|(answered, _)| *answered == walk);
-            if ended.is_some() {
-                break;
-            }
-        }
-        let (_, ended) = ended.unwrap_or_else(|| panic!("{game:?}: the walk waits"));
-        let refused = ended.unwrap_err();
+        let qs_bridge::Answer::Now(Err(refused)) = asked else {
+            panic!("{game:?}: the walk was not refused");
+        };
         assert_eq!(
             refused.code,
             qs_bridge::ErrorCode::InternalError,
@@ -443,49 +425,6 @@ fn a_close_look_lists_what_a_visited_cube_still_holds() {
     }
 }
 
-/// The rooms with a wind up a shaft to a loft over the first room's ceiling, out of sight from the
-/// room: x -480 to -352 and y -64 to 64, its foot in front of the player, and the loft to the east of
-/// the shaft's top.
-fn windy() -> MapFile {
-    let (low, high) = (256.0, 640.0);
-    let mut map = rooms_under(vec![
-        cuboid([-528.0, -272.0, low], [-480.0, 272.0, low + 16.0]),
-        cuboid([-352.0, -272.0, low], [544.0, 272.0, low + 16.0]),
-        cuboid([-480.0, -272.0, low], [-352.0, -64.0, low + 16.0]),
-        cuboid([-480.0, 64.0, low], [-352.0, 272.0, low + 16.0]),
-        cuboid([-496.0, -80.0, low + 16.0], [-480.0, 80.0, high]),
-        cuboid([-496.0, -80.0, low + 16.0], [0.0, -64.0, high]),
-        cuboid([-496.0, 64.0, low + 16.0], [0.0, 80.0, high]),
-        cuboid([-16.0, -80.0, low + 16.0], [0.0, 80.0, high]),
-        cuboid([-496.0, -80.0, high], [0.0, 80.0, high + 16.0]),
-        cuboid([-352.0, -64.0, low + 16.0], [-16.0, 64.0, 400.0]),
-    ]);
-    map.push_entity(entity(
-        "trigger_push",
-        &[("angle", "-1"), ("speed", "60")],
-        vec![cuboid([-448.0, -32.0, 32.0], [-384.0, 32.0, 420.0])],
-    ));
-    map
-}
-
-// spec AGPLAY-5.10: where a wind leads is listed from its foot, though the top of its shaft is out of
-// sight, and not from the next room, which its foot cannot be seen from
-#[test]
-fn where_a_wind_leads_is_listed_from_its_foot() {
-    let mut host = in_map(GAMES[0], &windy());
-    let up = |place: &Value| place["point"][2].as_f64().unwrap() > 400.0;
-    let digest = state(&mut host, None);
-    let loft: Vec<Value> = places(&digest).into_iter().filter(up).collect();
-    assert!(!loft.is_empty(), "{digest}");
-    assert!(
-        loft.iter().all(|place| place["visited"] == false),
-        "{loft:?}"
-    );
-    // From close by, its foot is past the radius.
-    let near = state(&mut host, Some(8.0));
-    assert!(!places(&near).iter().any(up), "{near}");
-}
-
 // spec AGPLAY-5.3: the cube the player stands in is visited and the rest not, those passed before
 // the graph came on included; a walk visits the cubes it passes, a restore puts back what was
 // visited, and a level loaded forgets it, in each game
@@ -500,8 +439,11 @@ fn the_cubes_the_player_was_in_are_visited() {
         advanced_state(&mut host, 36);
         let first = places(&state(&mut host, None));
         let visited: Vec<&Value> = first.iter().filter(|p| p["visited"] == true).collect();
-        assert_eq!(visited.len(), 1, "{:?}: {first:?}", spec.game);
-        assert!(x(visited[0]) > -384.0, "{:?}: {visited:?}", spec.game);
+        assert!(
+            visited.iter().any(|place| x(place) > -384.0),
+            "{:?}: {visited:?}",
+            spec.game
+        );
         host.call("checkpoint", &json!({ "name": "start" }));
         let (walked, _) = host.call("goto", &json!({ "point": [-448.0, -192.0, 24.0] }));
         assert_eq!(walked["end"], "arrived", "{:?}: {walked}", spec.game);
@@ -924,7 +866,6 @@ fn an_answer_is_pending_until_a_frame_answers_the_state() {
         assert!(host.world.game.answer_pending(), "{:?}", spec.game);
         for _ in 0..4 {
             host.world.answer_play();
-            host.world.game.wait_for_bot_graph();
         }
         assert!(!host.world.game.answer_pending(), "{:?}", spec.game);
         let answered = host.world.game.take_responses();

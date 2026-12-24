@@ -11,16 +11,14 @@ use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, Rp
 use qs_bsp::{Bsp, BspLoader, ConsolePrint};
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
-use qs_sim::spawn::Inhibit;
 use qs_sim::{
     Arrival, EdictChange, EditError, Hexen2Save, HostCommand, HostState, MapPlace, RestartFrom,
     SaveStamp, SpawnParms, World, WorldError,
 };
 use qs_units::Vec3;
 use serde_json::{Map, Value, json};
-use std::sync::mpsc::{Receiver, TryRecvError};
 
-use qs_bots::{BotError, Bots, Graph, InPlay, Weapons};
+use qs_bots::{BotError, Bots, Weapons};
 use qs_sim::{BotSkill, ClientId};
 
 use qs_sim::ClientCommand;
@@ -46,17 +44,6 @@ use debug::{Breakpoint, Loading, Snapshot, Step, Stopped};
 
 /// A screen fraction's default, the middle.
 const SCREEN_CENTRE: f32 = 0.5;
-
-/// Whether the graph is being made beside the game (AGPLAY-4.31).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GraphMaking {
-    /// It is not: made, or never asked for.
-    Idle,
-    /// It is.
-    Busy,
-    /// It was, and the map gave none.
-    Failed,
-}
 
 /// The commands the game accepts.
 const COMMANDS: [&str; 24] = [
@@ -363,21 +350,11 @@ pub(crate) struct Game {
     progs_path: String,
     /// The `map/swap` waiting for the host to draw its BSP (BRIDGE-4.17).
     swap: Option<swap::PendingSwap>,
-    /// The bots' minds (BOT-9.1), and the graph being made for them beside the game.
+    /// The bots' minds (BOT-9.1).
     bots: Bots,
-    bot_graph: Option<Receiver<Result<Graph, BotError>>>,
-    /// Why the bots' graph of the level's map was not made, once making it failed: it is not
-    /// made again for that map (AGPLAY-5.1).
-    bot_graph_failed: Option<BotError>,
-    /// The compiled map the level runs, which the bots' graph is made of when a game with no
-    /// bots first needs it for an agent's walk (AGPLAY-4.31).
+    /// The compiled map that the level runs, which its areas are made of when a player first goes about
+    /// in it.
     map_bsp: Vec<u8>,
-    /// Where an agent's player has stood on that map off the bots' graph, each a start of the
-    /// graph made since (AGPLAY-4.22).
-    stood: Vec<Vec3>,
-    /// Where it stood there that the graph could not be made from, not asked for again
-    /// (AGPLAY-4.22).
-    unwalkable: Vec<Vec3>,
     /// The last level's bots, waiting for this level's held load to end (WORLD-9.7).
     bots_waiting: Vec<(ClientId, Vec<u8>, BotSkill)>,
     /// The local players after the first, each in its slot (NET-7.13), and the last level's,
@@ -425,11 +402,7 @@ impl Game {
             progs_path: "progs.dat".to_owned(),
             swap: None,
             bots: Bots::default().with_weapons(weapons),
-            bot_graph: None,
-            bot_graph_failed: None,
             map_bsp: Vec::new(),
-            stood: Vec::new(),
-            unwalkable: Vec::new(),
             bots_waiting: Vec::new(),
             local_players: Vec::new(),
             local_players_waiting: Vec::new(),
@@ -438,27 +411,22 @@ impl Game {
     }
 
     /// The compiled map `bsp` the level runs: the bots of a game with room for them go about in it
-    /// (BOT-9.7), and a game whose graph an agent's walk made or is making has that of it made
-    /// (AGPLAY-4.31).
+    /// (BOT-9.7), and in one that an agent plays the player does (AGPLAY-4.33).
     pub(crate) fn set_map_bsp(&mut self, bsp: Vec<u8>) {
         self.map_bsp = bsp;
-        self.stood.clear();
-        self.unwalkable.clear();
-        self.bot_graph_failed = None;
+        let is_played = self.bots.areas().is_some();
         self.agent.map_changed();
-        if self.world.maxplayers().is_multiplayer()
+        if (is_played || self.world.maxplayers().is_multiplayer())
             && let Err(error) = self.enter_level()
         {
             tracing::warn!(%error, "the bots stand where they are");
-        }
-        if self.bots.graph().is_some() || self.bot_graph.is_some() {
-            self.make_bot_graph();
         }
     }
 
     /// The bots, and a mind that plays the player, go about in the level's compiled map from now on
     /// (BOT-9.7).
     fn enter_level(&mut self) -> Result<(), BotError> {
+        self.bots.leave_level();
         let level = Bsp::read_format(
             &self.map_bsp,
             BspLoader::default(),
@@ -469,115 +437,8 @@ impl Game {
         self.bots.enter_level(&level)
     }
 
-    /// Makes the bots' graph of the level's compiled map on a thread of its own, which can take
-    /// seconds on a large map.
-    fn make_bot_graph(&mut self) {
-        let made = self.bot_graph_making();
-        let (send, receive) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            // The game may have gone on to another level, which no longer waits for it.
-            drop(send.send(made.make()));
-        });
-        self.bot_graph = Some(receive);
-    }
-
-    /// [`Game::make_bot_graph`] on this thread, the graph made before it returns, so a walk waits
-    /// no frame for it (AGPLAY-4.30).
-    pub(crate) fn make_bot_graph_now(&mut self) {
-        let (send, receive) = std::sync::mpsc::channel();
-        drop(send.send(self.bot_graph_making().make()));
-        self.bot_graph = Some(receive);
-    }
-
-    /// What the bots' graph is made from: the compiled map and what the running game tells of
-    /// its level.
-    fn bot_graph_making(&mut self) -> BotGraphMaking {
-        let in_play = self
-            .with_progs(|game, progs| {
-                let mut in_play = InPlay::of(&game.world, progs, game.stood.clone());
-                in_play.openings = game.agent.openings(&game.world, progs).to_vec();
-                in_play
-            })
-            .unwrap_or_default();
-        BotGraphMaking {
-            bsp: self.map_bsp.clone(),
-            format: self.world.bsp_format(),
-            inhibit: self.world.inhibit(),
-            in_play,
-        }
-    }
-
-    /// The graph once it is made (AGPLAY-4.31), and whether it is still being
-    /// made.
-    fn take_bot_graph(&mut self) -> GraphMaking {
-        let Some(receive) = &self.bot_graph else {
-            return GraphMaking::Idle;
-        };
-        match receive.try_recv() {
-            Ok(Ok(graph)) => {
-                self.bots.set_graph(graph);
-                self.bot_graph = None;
-                self.agent.graph_made();
-                GraphMaking::Idle
-            }
-            // AGPLAY-4.22: the graph without the last place stood at is kept, and the next is made
-            // without it too.
-            Ok(Err(error)) if !self.stood.is_empty() && self.bots.graph().is_some() => {
-                tracing::warn!(%error, "the bots' graph was not made from where the player is");
-                self.unwalkable.extend(self.stood.pop());
-                self.bot_graph = None;
-                GraphMaking::Idle
-            }
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the map has no graph to walk");
-                self.bot_graph = None;
-                self.bots.drop_graph();
-                self.bot_graph_failed = Some(error);
-                GraphMaking::Failed
-            }
-            Err(TryRecvError::Empty) => GraphMaking::Busy,
-            Err(TryRecvError::Disconnected) => {
-                self.bot_graph = None;
-                GraphMaking::Failed
-            }
-        }
-    }
-
-    /// Where the player stood off the graph that it was made from (AGPLAY-4.22).
-    #[cfg(test)]
-    pub(crate) fn stood(&self) -> &[Vec3] {
-        &self.stood
-    }
-
-    /// The bots' graph of the map, once it is made.
-    pub(crate) const fn bot_graph_made(&self) -> Option<&Graph> {
-        self.bots.graph()
-    }
-
-    /// Blocks until the bots' graph being made is made, so a test's walk starts on the host
-    /// frame after it asked, whatever the thread's speed (AGPLAY-4.31), and a benchmark counts no
-    /// graph half made.
-    pub(crate) fn wait_for_bot_graph(&mut self) {
-        if let Some(receive) = self.bot_graph.take() {
-            match receive.recv() {
-                Ok(Ok(graph)) => {
-                    self.bots.set_graph(graph);
-                    self.agent.graph_made();
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "the map has no graph to walk");
-                    self.bots.drop_graph();
-                    self.bot_graph_failed = Some(error);
-                }
-                Err(_) => {}
-            }
-        }
-    }
-
-    /// Before a server frame (BOT-9.1): the bots' graph once it is made, then each bot's move
-    /// from its mind.
+    /// Before a server frame (BOT-9.1): each bot's move from its mind.
     fn drive_bots(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
-        self.take_bot_graph();
         self.bots.drive(&mut self.world, progs, frametime)
     }
 
@@ -1927,18 +1788,3 @@ fn local_stamp() -> SaveStamp {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// What the bots' graph of a level is made from (BOT-2.4).
-struct BotGraphMaking {
-    bsp: Vec<u8>,
-    format: qs_bsp::BspFormat,
-    inhibit: Inhibit,
-    in_play: InPlay,
-}
-
-impl BotGraphMaking {
-    /// The graph, or why it was not made.
-    fn make(&self) -> Result<Graph, BotError> {
-        Bots::graph_from(&self.bsp, self.format, self.inhibit, &self.in_play)
-    }
-}

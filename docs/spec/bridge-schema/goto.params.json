@@ -14,7 +14,7 @@
       "maxItems": 3
     },
     "edict": {
-      "description": "The edict to walk to, where a player stands on it (AGPLAY-4.31)",
+      "description": "The edict to walk to, where a player touches it (AGPLAY-4.34)",
       "type": "integer",
       "minimum": 0
     },
@@ -24,11 +24,11 @@
       "minimum": 1,
       "maximum": 720
     },
-    "wading": {
-      "description": "Whether the route may go through slime and lava: through (the default) or dry (AGPLAY-4.29)",
+    "foes": {
+      "description": "Whether the walk ends at the foes it meets or goes on past them (AGPLAY-4.24)",
       "enum": [
-        "through",
-        "dry"
+        "stop",
+        "pass"
       ]
     }
   },

@@ -19,7 +19,8 @@ use qs_units::Vec3;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::connection::{Msg, NetAdr, Shown};
+use crate::client::CommandTimes;
+use crate::clients::connection::{Msg, NetAdr, Pace, Shown};
 use crate::clients::{
     ClientId, ClientSlot, Driver, Lifecycle, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
@@ -235,6 +236,7 @@ impl World {
                 .process(&packet, realtime, Shown::default())
                 .map(<[u8]>::to_vec),
             Driver::Outside { .. } => Some(packet),
+            Driver::Tried(_) => None,
         };
         // A bot the host drives has no client to read what it is sent.
         if let Some(read) = read.filter(|_| slot.kind != SlotKind::HostBot) {
@@ -266,6 +268,24 @@ impl World {
                 packets: Vec::new(),
             };
         }
+    }
+
+    /// When a command that client `id` makes now is run, for one outside the world (QW-14.9). `None` for any
+    /// other, whose commands last a frame each.
+    #[must_use]
+    pub fn command_times(&self, id: ClientId) -> Option<CommandTimes> {
+        let slot = self.builtins.messages.clients.get(id)?;
+        let Lifecycle::QuakeWorld(client) = slot.lifecycle() else {
+            return None;
+        };
+        let clock = self.builtins.mock.engine().clock;
+        let lasts = client.lastcmd.lasts();
+        let begins = match client.connection.link()?.pace(client.lastcmd, clock) {
+            Pace::EachFrame => return None,
+            Pace::AsSent { sent: None, .. } => 0.0,
+            Pace::AsSent { sent: Some(_), .. } => lasts,
+        };
+        Some(CommandTimes { begins, lasts })
     }
 
     /// A packet the outside client of slot `id` sent, which the next frame reads (QW-14.9);
@@ -461,6 +481,17 @@ impl World {
                 self.read_client_packet(progs, id, &packet)?;
             }
             return Ok(());
+        }
+        // NAV-3.6: a copy to try moves in.
+        let made = slot.cmd;
+        if let Some(Driver::Tried(pace)) = slot.link_mut().map(|link| &mut link.driver) {
+            let sent = |lasts| MoveCmd::sent(&mut made.clone(), lasts, u32::MAX);
+            let Some(cmd) = pace.runs(frametime, sent) else {
+                return Ok(());
+            };
+            return SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .client_move(id, [cmd; 3], 0)
+                .map_err(WorldError::Frame);
         }
         let commands = core::mem::take(&mut slot.commands);
         if slot.link_mut().is_none() {

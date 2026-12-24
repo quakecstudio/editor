@@ -19,7 +19,7 @@ use qc_project::Loader;
 use qs_engine::{
     Applied, Client, ClientError, EmbeddedHost, EntityTarget, ErrorCode, Flavour, Foes,
     InspectWhat, LaunchError, LaunchSpec, Look, Place, PlayerInput, RunRoot, RunRootError,
-    StepKind, Until, Wading, WindowPlacement, locate_host, prepare_run_root,
+    StepKind, Until, WindowPlacement, locate_host, prepare_run_root,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1291,10 +1291,9 @@ impl Preview {
         &mut self,
         to: Place,
         frames: Option<u32>,
-        wading: Wading,
         foes: Foes,
     ) -> Result<Value, PreviewError> {
-        let answer = self.live_client()?.goto(to, frames, wading, foes)?;
+        let answer = self.live_client()?.goto(to, frames, foes)?;
         // L-147: what the toolbar said of the last action is not this one's.
         self.status = None;
         Ok(answer)

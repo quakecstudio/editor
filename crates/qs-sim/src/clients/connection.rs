@@ -224,7 +224,7 @@ pub(crate) struct Link {
 }
 
 /// Who sends a link's client packets (QW-14.9).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Driver {
     /// The world's own client, [`Link::client`], which plays the oracle's (QW-11.1, QW-13.1):
     /// the differential's routes and the bots the host drives.
@@ -235,6 +235,48 @@ pub(crate) enum Driver {
         /// The packets not yet read.
         packets: Vec<Vec<u8>>,
     },
+    /// No one, in a copy of the game to try moves in (NAV-3.6): the slot's own commands are run as the
+    /// packets that bring them would be, and nothing is sent back.
+    Tried(Pace),
+}
+
+/// When the commands of a client in a copy to try moves in are run (NAV-3.6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Pace {
+    /// Each in the frame that it is made for.
+    EachFrame,
+    /// As a client outside the world sends them: one lasts for several frames, by the `rate` that it keeps
+    /// to, and the server reads it in the frame after.
+    AsSent {
+        /// The command sent and not read yet.
+        sent: Option<MoveCmd>,
+        /// How long ago the last was sent, and how long each lasts, in seconds.
+        ago: f64,
+        lasts: f64,
+    },
+}
+
+impl Pace {
+    /// The command that a frame of `frametime` runs, when `made` is the one that the client asks for in it.
+    pub(crate) fn runs(
+        &mut self,
+        frametime: f64,
+        made: impl Fn(f64) -> MoveCmd,
+    ) -> Option<MoveCmd> {
+        match self {
+            Self::EachFrame => Some(made(frametime)),
+            Self::AsSent { sent, ago, lasts } => {
+                let read = sent.take();
+                *ago += frametime;
+                // Half a frame early or late is the same frame, as a command's time is in whole milliseconds.
+                if *ago + frametime / 2.0 >= *lasts {
+                    *sent = Some(made(*ago));
+                    *ago = 0.0;
+                }
+                read
+            }
+        }
+    }
 }
 
 impl Link {
@@ -409,6 +451,24 @@ impl Link {
         }
         ping /= int_to_float(count);
         float_to_int(ping * MS_PER_SECOND)
+    }
+
+    /// The pace at which the link's commands are run at `sv_time`, when `last` is the one run last
+    /// (NAV-3.6).
+    pub(crate) fn pace(&self, last: MoveCmd, sv_time: f64) -> Pace {
+        match &self.driver {
+            Driver::Modelled => Pace::EachFrame,
+            Driver::Outside { packets } => Pace::AsSent {
+                sent: (!packets.is_empty()).then_some(last),
+                ago: if packets.is_empty() {
+                    sv_time - self.localtime
+                } else {
+                    0.0
+                },
+                lasts: f64::from(last.lasts()),
+            },
+            Driver::Tried(pace) => *pace,
+        }
     }
 
     /// The entities sent with the packet of `sequence`'s frame (QW-13.6).

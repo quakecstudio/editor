@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qs_bots::{BotMinds, Mind, Walk};
+use qs_bots::{BotMinds, Mind};
 use qs_bridge::{ErrorCode, Id, PlayerButton, RpcError};
 use qs_client::Client;
 use qs_sim::World;
@@ -88,8 +88,8 @@ pub(super) struct Checkpoint {
     heard: BTreeMap<usize, Heard>,
     /// How much of what was heard the digests had given (AGPLAY-2.17).
     told: Told,
-    /// The mind that looks for the exit (AGPLAY-6.4).
-    finder: Option<Mind>,
+    /// The mind that plays the player (AGPLAY-4.33, AGPLAY-6.4).
+    mind: Option<Mind>,
     bots: BotMinds,
     local_players: Vec<LocalPlayer>,
     player: PlayerCopy,
@@ -151,7 +151,7 @@ impl Game {
     /// advance running.
     fn require_copyable(&self) -> Result<(), RpcError> {
         self.require_level()?;
-        if self.agent.advance.is_some() || self.agent.routing.is_some() {
+        if self.agent.advance.is_some() || self.agent.asked_walk.is_some() {
             return Err(refused("an advance or a walk is running"));
         }
         Ok(())
@@ -233,7 +233,7 @@ impl Game {
             listed: self.agent.listed.clone(),
             heard: self.agent.heard.clone(),
             told: self.agent.told,
-            finder: self.agent.finder.clone(),
+            mind: self.agent.mind.clone(),
             bots: self.bots.minds(),
             local_players: self.local_players.clone(),
             player: side.copy(),
@@ -298,10 +298,8 @@ impl Game {
         self.agent.listed = checkpoint.listed.clone();
         self.agent.heard = checkpoint.heard.clone();
         self.agent.told = checkpoint.told;
-        self.agent.finder.clone_from(&checkpoint.finder);
+        self.agent.mind.clone_from(&checkpoint.mind);
         self.agent.steers = None;
-        self.agent.avoided.clear();
-        self.agent.walked = Walk::default();
         self.agent.turn = None;
         self.bots.set_minds(checkpoint.bots.clone());
         self.local_players = checkpoint.local_players.clone();

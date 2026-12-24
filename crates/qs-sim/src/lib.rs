@@ -39,7 +39,7 @@ const POINT: Vec3 = Vec3::ZERO;
 const HALF: f32 = 0.5;
 
 pub use builtins::{ModelFiles, SimBuiltins};
-pub use client::{UserCmd, angle_vectors};
+pub use client::{CommandTimes, UserCmd, angle_vectors};
 pub use clients::connection::NetAdr;
 pub use clients::{
     ADDBOT_NO_ROOM, ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,

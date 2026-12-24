@@ -219,8 +219,8 @@ impl Game {
         )
     }
 
-    /// Where the player stands in the graph's heights, which are above its feet (AGPLAY-5.3): Hexen
-    /// II's player has its origin at its feet.
+    /// Where the player stands as a place has it, 24 units above its feet (AGPLAY-5.13): Hexen II's player
+    /// has its origin at its feet.
     pub(super) fn player_place(&self, progs: &Progs<'_>) -> Option<Vec3> {
         let bodies = self.world.bodies(progs);
         let me = bodies.iter().find(|body| body.number == CLIENT_EDICT)?;

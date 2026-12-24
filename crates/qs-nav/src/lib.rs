@@ -16,7 +16,8 @@ mod water;
 
 pub use areas::{AreaId, Areas, Floor, NavError, PlaceId};
 pub use explore::{Goal, Hits, Navigator};
-pub use journey::{Journey, Step};
+pub use journey::{Journey, Level, Step};
 pub use making::{Making, Mover, Trial};
 pub use movers::{Rests, Scene};
 pub use moves::{Lands, Move, Travel};
+pub use water::Harm;
