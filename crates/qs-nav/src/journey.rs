@@ -132,6 +132,13 @@ pub(crate) struct Stand {
     pub(crate) at: Vec3,
 }
 
+/// What a player found out of where a move leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Finding {
+    Way,
+    Nothing,
+}
+
 /// Whether a player makes a move that ends the level (NAV-6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LevelEnd {
@@ -278,9 +285,12 @@ impl Journey {
             }
             return Some(command);
         }
-        // It plans from where it lands, or where it is taken.
+        // It plans from where it lands, or where it is taken. What it was trying in water goes on: by a wall
+        // the game throws it up there and it falls back, again and again.
         if me.carried_by.is_some() || me.is_in_the_air() {
-            self.trying = None;
+            self.trying.take_if(|(_, trying)| !trying.began_in_water());
+            self.goes_on_trying(game);
+            self.notes_failure(game);
             return Some(me.holds_on());
         }
         if self
@@ -347,36 +357,79 @@ impl Journey {
                     .and_then(|making| Trying::new(making, &scene, game.world.clone(), game.id))
                     .map(|trying| (way, Box::new(trying)));
             }
-            let scene = game.scene(&self.rests);
-            let Some((way, trying)) = &mut self.trying else {
+            if self.trying.is_none() {
                 return false;
-            };
-            while trying.came_to.is_none() {
-                if self.left == 0 {
-                    return true;
-                }
-                self.left = self.left.saturating_sub(1);
-                trying.goes_on(&scene);
             }
-            let is_made = match trying.came_to {
-                Some(Trial::LevelEnd) => self.level_end == LevelEnd::Taken,
-                Some(Trial::Missed(_) | Trial::Untried) => false,
-                Some(Trial::Made(_)) | None => true,
-            };
-            if is_made {
+            self.goes_on_trying(game);
+            self.notes_failure(game);
+            if self.trying.is_some() {
                 return true;
             }
-            let way = *way;
-            let trying = self.trying.take();
-            let Some(way) = way else {
-                self.lost = self.lost.saturating_add(1);
-                continue;
-            };
-            self.failed.add(way, game.world.time());
-            if let Some((_, trying)) = trying {
-                self.finds(game, way, &trying);
-            }
         }
+    }
+
+    /// Notes that the trial under way has failed, when it has, and what it found (NAV-4.3, NAV-4.5).
+    fn notes_failure(&mut self, game: &Game<'_>) {
+        let level_end = self.level_end;
+        let failed = self.trying.take_if(|(_, trying)| match trying.came_to {
+            Some(Trial::LevelEnd) => level_end == LevelEnd::KeptOut,
+            Some(Trial::Missed(_) | Trial::Untried) => true,
+            Some(Trial::Made(_)) | None => false,
+        });
+        let Some((way, trying)) = failed else {
+            return;
+        };
+        let Some(way) = way else {
+            self.lost = self.lost.saturating_add(1);
+            return;
+        };
+        self.failed.add(way, game.world.time());
+        self.finds(game, way, &trying);
+    }
+
+    /// Goes on with the trial under way until it is over or this frame's share is used up.
+    fn goes_on_trying(&mut self, game: &Game<'_>) {
+        let scene = game.scene(&self.rests);
+        let Some((_, trying)) = &mut self.trying else {
+            return;
+        };
+        while trying.came_to.is_none() && self.left > 0 {
+            self.left = self.left.saturating_sub(1);
+            trying.goes_on(&scene);
+        }
+    }
+
+    /// Begins to try `made`, a move from the player's place that leads no one knows where, to find out
+    /// (NAV-4.5).
+    pub(crate) fn finds_out(&mut self, game: &Game<'_>, made: Move) {
+        let way = self.moves.len();
+        self.learn(vec![made]);
+        let making = Making::from_floor(made);
+        let scene = game.scene(&self.rests);
+        self.trying = Trying::new(making, &scene, game.world.clone(), game.id)
+            .map(|trying| (Some(way), Box::new(trying)));
+    }
+
+    /// Goes on finding out where that move leads: `None` until it is over, and then whether it leads to
+    /// another place.
+    pub(crate) fn found_out(&mut self, game: &Game<'_>) -> Option<Finding> {
+        self.goes_on_trying(game);
+        if self
+            .trying
+            .as_ref()
+            .is_some_and(|(_, trying)| trying.came_to.is_none())
+        {
+            return None;
+        }
+        let known = self.moves.len();
+        if let Some((Some(way), trying)) = self.trying.take() {
+            self.finds(game, way, &trying);
+        }
+        Some(if self.moves.len() > known {
+            Finding::Way
+        } else {
+            Finding::Nothing
+        })
     }
 
     /// Learns where the move `way` leads when its trial ended in another place than it was to: up on a lift

@@ -9,13 +9,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
-use qs_sim::{Body, ClientId, EdictNumber, QcValue, UserCmd, World};
+use qs_sim::{Body, ClientId, EdictNumber, Motion, QcValue, UserCmd, World};
 use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
-use crate::journey::{Game, Journey, LevelEnd, Route, Stand, Step};
+use crate::journey::{Finding, Game, Journey, LevelEnd, Route, Stand, Step};
 use crate::making::Mover;
 use crate::movers::{Ground, Rests, is_moving};
+use crate::moves::{Lands, Move, Travel};
 
 /// How often, in seconds, a player looks about.
 const LOOKS: f64 = 0.1;
@@ -28,6 +29,10 @@ const SOLID_TRIGGER: f32 = 1.0;
 const SOLID_BSP: f32 = 4.0;
 /// The class of what ends a level, in each of the games.
 const EXIT: &[u8] = b"trigger_changelevel";
+/// The classes of what sends a player elsewhere, in each of the games.
+const SENDS: [&[u8]; 2] = [b"trigger_teleport", b"trigger_push"];
+/// How much higher than it stands a player's box is at the top of a jump, and a little less.
+const JUMPS: f32 = 40.0;
 /// How far to the side of a thing's box a player's origin is as it touches it, and a little more.
 const TOUCHES: f32 = 20.0;
 /// How far to the side of it a player's origin is with its box in it.
@@ -67,6 +72,8 @@ enum Use {
     Stand,
     /// It runs over it to have it, as a key.
     Take,
+    /// It goes or jumps into it to be sent elsewhere, as a teleporter or a wind that blows it up a shaft.
+    Enter,
     /// It shoots at it, as a button that no one reaches.
     Shoot,
     /// It walks over a part of a floor where it has not been.
@@ -85,6 +92,8 @@ impl Use {
         if body.solid.total_cmp(&SOLID_TRIGGER).is_eq() {
             return if body.classname == EXIT {
                 Some(Self::Exit)
+            } else if SENDS.contains(&body.classname.as_slice()) {
+                Some(Self::Enter)
             } else {
                 is_model.then_some(Self::Take)
             };
@@ -111,7 +120,7 @@ impl Use {
         match self {
             Self::Take => is_zero("solid"),
             Self::Shoot => is_zero("takedamage"),
-            Self::Exit | Self::Press | Self::Stand | Self::Cover => false,
+            Self::Exit | Self::Press | Self::Stand | Self::Enter | Self::Cover => false,
         }
     }
 }
@@ -143,12 +152,44 @@ impl Thing {
         !self.is_tried && (self.what != Use::Exit || goal == Goal::Exit)
     }
 
+    /// How far under its box a player's origin may be as it touches it, or as it jumps up into it.
+    const fn under(&self) -> f32 {
+        match self.what {
+            Use::Enter => UNDER + JUMPS,
+            Use::Exit | Use::Press | Use::Stand | Use::Take | Use::Shoot | Use::Cover => UNDER,
+        }
+    }
+
+    /// The move into it of a player that goes to `at` on `place` first, which leads where it sends the
+    /// player (NAV-6.10).
+    fn entered(&self, place: PlaceId, at: Vec3) -> Move {
+        let middle = self.bounds.mins().midpoint(self.bounds.maxs());
+        let jumps = self.bounds.mins().z() > at.z() + UNDER;
+        Move {
+            from: place,
+            to: place,
+            travel: if jumps { Travel::Jump } else { Travel::Walk },
+            start: at,
+            end: middle.with_z(if jumps {
+                self.bounds.maxs().z()
+            } else {
+                at.z()
+            }),
+            edge: 0.0,
+            lands: Lands::Elsewhere,
+        }
+    }
+
     /// Finds where it is touched from on the tops of the things that move, those of `rests` not looked at
     /// yet; `edict` is its own.
     fn touched_on(&mut self, areas: &Areas, rests: &Rests, edict: EdictNumber) {
+        let under = self.under();
         for ground in rests.grounds(areas, edict).skip(self.rests) {
             self.rests = self.rests.saturating_add(1);
-            for (place, at) in ground.into_iter().flat_map(|g| g.touched_from(self.bounds)) {
+            for (place, at) in ground
+                .into_iter()
+                .flat_map(|g| g.touched_from(self.bounds, under))
+            {
                 self.from.entry(place).or_insert(at);
             }
         }
@@ -305,6 +346,11 @@ impl Navigator {
                 Use::Exit | Use::Press => PRESSES,
                 Use::Stand | Use::Cover | Use::Take => STANDS,
                 Use::Shoot => SHOOTS,
+                Use::Enter => {
+                    let at = thing.from.get(&here).copied().unwrap_or(me.at);
+                    self.journey.finds_out(&game, thing.entered(here, at));
+                    f64::INFINITY
+                }
             };
             self.using = Some(Using {
                 edict: Some(edict),
@@ -359,6 +405,17 @@ impl Navigator {
             }
             return Some(command);
         };
+        if using.what == Use::Enter {
+            let Some(finding) = self.journey.found_out(game) else {
+                return Some(UserCmd::default());
+            };
+            if let Some(thing) = self.known.things.get_mut(&edict) {
+                thing.is_tried = true;
+                thing.has_worked |= finding == Finding::Way;
+            }
+            self.using = None;
+            return None;
+        }
         let moves = is_moving(game.world, game.progs, edict);
         let is_touched = using.what == Use::Take && self.known.is_touched(edict, me);
         if is_over || is_touched || (moves && using.what != Use::Exit) {
@@ -466,17 +523,24 @@ impl Known {
     fn sees(&mut self, scene: &crate::Scene<'_>, place: PlaceId) {
         if self.seen.insert(place) {
             let mut points = scene.points_over(place);
-            points.retain(|&point| !self.been.contains(&square(point)) && !self.leaves_at(point));
+            points.retain(|&point| !self.been.contains(&square(point)));
             if !points.is_empty() {
                 self.left.insert(place, points);
             }
         }
     }
 
-    /// Whether a player at `at` touches an exit that it knows: it goes there only to leave (NAV-6.8).
-    fn leaves_at(&self, at: Vec3) -> bool {
-        let mut things = self.things.values();
-        things.any(|thing| thing.what == Use::Exit && thing.is_at(at, TOUCHES))
+    /// Leaves out the points where the player would touch an exit that it knows, or slide on into one, as
+    /// it goes there only to leave (NAV-6.6).
+    fn keeps_off_exits(&mut self, motion: &Motion) {
+        let across = TOUCHES + motion.slide(motion.run_speed(RUNS));
+        let things = self.things.values();
+        for exit in things.filter(|thing| thing.what == Use::Exit) {
+            self.left.retain(|_, points| {
+                points.retain(|&point| !exit.is_at(point, across));
+                !points.is_empty()
+            });
+        }
     }
 
     /// The player has been at `at`, or has tried to come there.
@@ -522,10 +586,13 @@ impl Known {
     /// Has the player try once more what it has tried; false when there is nothing.
     fn try_again(&mut self) -> bool {
         let mut any = false;
-        let mut things = self.things.values_mut();
-        while let Some(thing) = things.find(|thing| thing.what != Use::Take) {
-            any |= thing.is_tried;
-            thing.is_tried = thing.from.is_empty();
+        for thing in self.things.values_mut() {
+            // Where one that sends it leads it knows.
+            let is_known = thing.what == Use::Enter && thing.has_worked;
+            if thing.what != Use::Take && !is_known {
+                any |= thing.is_tried;
+                thing.is_tried = thing.from.is_empty();
+            }
         }
         any
     }
@@ -555,8 +622,9 @@ impl Known {
         for body in game.world.bodies(game.progs) {
             self.look_at(&body, &scene, me.at, &mut looking);
         }
+        self.keeps_off_exits(&me.motion);
         for (&edict, thing) in &mut self.things {
-            if matches!(thing.what, Use::Exit | Use::Press | Use::Take) {
+            if matches!(thing.what, Use::Exit | Use::Press | Use::Take | Use::Enter) {
                 thing.touched_on(game.areas, rests, EdictNumber::new(edict));
             }
         }
@@ -678,23 +746,16 @@ impl Known {
             }
             return;
         }
-        let thing = Thing {
+        let mut thing = Thing {
             what,
             bounds: body.abs,
-            from: Ground::new(scene.areas, Vec::new()).touched_from(body.abs),
+            from: BTreeMap::new(),
             rests: 0,
             is_tried: false,
             has_worked: false,
         };
+        thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
         self.things.insert(body.number, thing);
-        if what == Use::Exit {
-            let mut left = std::mem::take(&mut self.left);
-            left.retain(|_, points| {
-                points.retain(|&point| !self.leaves_at(point));
-                !points.is_empty()
-            });
-            self.left = left;
-        }
     }
 }
 
@@ -766,9 +827,10 @@ impl crate::Scene<'_> {
 }
 
 impl Ground<'_> {
-    /// The places from which a player touches a thing in `bounds`, with a point in each (NAV-6.3).
-    fn touched_from(&self, bounds: Bounds) -> BTreeMap<PlaceId, Vec3> {
-        let low = bounds.mins() - Vec3::new(TOUCHES, TOUCHES, UNDER);
+    /// The places from which a player touches a thing in `bounds`, its origin up to `under` below that,
+    /// with a point in each (NAV-6.3).
+    fn touched_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
+        let low = bounds.mins() - Vec3::new(TOUCHES, TOUCHES, under);
         let high = bounds.maxs() + Vec3::new(TOUCHES, TOUCHES, OVER);
         let along = |low: f32, high: f32| {
             (0..=POINTS)

@@ -214,6 +214,7 @@ can find one.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
     button that no one reaches.
   - The top of a thing that moves is stood on.
+  - A teleporter and a thing that pushes are entered (NAV-6.10).
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
   move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
   at one for 6. It stops sooner when the thing moves, when an item is touched or gone, or when a thing
@@ -221,9 +222,11 @@ can find one.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
-  that goes over all of them, but for those where it would touch an exit that it knows.
-- **NAV-6.7** With nothing left, the player uses each thing but an item again, as what a thing does may
-  depend on the time. It has no way out when it knows no such thing.
+  that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
+  into one.
+- **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
+  time. It does not do so with an item, or with what it knows to send it to a place. It has no way out
+  when it knows no such thing.
 - **NAV-6.8** A player has one of three goals:
   - Out of the level. Its goal is then each exit, a `trigger_changelevel`, that it knows.
   - A point on a floor. It comes to the floor and then runs over it to the point.
@@ -233,3 +236,9 @@ can find one.
 - **NAV-6.9** A player that has several points to choose from asks how long the way to each is. A way's
   length is what the player runs, at 320 units a second, in the time that its moves are taken to take
   (NAV-4.2). A point that it knows no way to has none.
+- **NAV-6.10** A player that comes to a `trigger_teleport` or a `trigger_push` that it knows tries going
+  into it in a copy of the game. When it hangs over the floor by up to 40 units more than the player's
+  height, the player jumps up into it. Once over its top the player lets itself be sent. When the player
+  comes to rest at another place it knows a new move there (NAV-4.5), and goes that way when its route
+  leads there. Quake III has a kind of move for each (`AAS_Reachability_Teleport`,
+  `AAS_Reachability_JumpPad`).

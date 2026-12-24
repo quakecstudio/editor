@@ -155,6 +155,8 @@ pub struct Making {
     holds_jump: bool,
     /// Whether a leap has left the ground.
     leapt: bool,
+    /// Whether what the move goes into has sent the player on its way (NAV-6.10).
+    is_sent: bool,
     /// Whether the player still goes to the move's start.
     stage: Stage,
     round: Round,
@@ -177,6 +179,7 @@ impl Making {
             made,
             holds_jump: false,
             leapt: false,
+            is_sent: false,
             stage: Stage::Making,
             round: Round::NEW,
         }
@@ -240,7 +243,12 @@ impl Making {
         let far = way.length();
         let level = (me.at.z() - end.z()).abs() < STEP_HEIGHT;
         let mut forward = RUN;
-        if !me.on_ground && !me.swims && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
+        let flies = !me.on_ground && !me.swims;
+        // Over the top of a thing that sends it up, it has been sent, and goes no more to that thing.
+        self.is_sent |= self.made.lands == Lands::Elsewhere && flies && me.at.z() > end.z();
+        if self.is_sent {
+            forward = 0.0;
+        } else if flies && me.at.z() > end.z() - STEP_HEIGHT && far > 0.0 {
             // How fast it closes on the end, over how long it falls to it.
             let carried = me.velocity.dot(way) / far * me.falls_for(end.z());
             if carried > far + PAST {
@@ -248,6 +256,7 @@ impl Making {
             }
         }
         let jumps = me.on_ground
+            && !self.is_sent
             && !self.holds_jump
             && match self.made.travel {
                 Travel::Walk | Travel::Fall | Travel::Swim | Travel::ClimbOut | Travel::Ride => {
@@ -297,8 +306,14 @@ impl Making {
 
     /// Whether a player that has come to rest at `place` has made the move.
     fn ends_at(&self, place: Option<PlaceId>) -> bool {
-        (self.stage == Stage::Making || self.made.travel == Travel::Ride)
+        // What sends the player may do so before it is at the move's start.
+        let is_making = self.stage == Stage::Making
+            || self.made.travel == Travel::Ride
+            || self.made.lands == Lands::Elsewhere;
+        is_making
             && place == Some(self.made.to)
+            // One that leads no one knows where is over when the player is elsewhere.
+            && (self.made.lands == Lands::AtEnd || self.made.to != self.made.from)
     }
 
     /// Makes the rest of the move with client `id` in a copy of the game of `scene`, from where the
@@ -370,6 +385,11 @@ impl Trying {
             && (me.velocity - self.began.velocity).length() < SAME_SPEED
     }
 
+    /// Whether the player was swimming as the trial began.
+    pub(crate) const fn began_in_water(&self) -> bool {
+        self.began.swims
+    }
+
     /// How the player is as the trial left it, when it has come to rest or was sent there.
     pub(crate) fn ended(&self) -> Option<&Mover> {
         let is_there = (self.me.on_ground || self.me.swims) && self.me.carried_by.is_none();
@@ -411,8 +431,10 @@ impl Trying {
             world: &self.copy,
             ..*scene
         };
+        let is_sent_up = self.making.made.lands == Lands::Elsewhere && self.me.is_in_the_air();
         let waits = self.waited < WAITS
             && (self.me.carried_by.is_some()
+                || is_sent_up
                 || self.making.waits(&now, &self.me)
                 || (self.still > 0 && now.moves_beside(self.me.at)));
         let command = self.making.command(&now, &self.me);
@@ -441,15 +463,15 @@ impl Trying {
             }
             self.is_sent = true;
         }
-        if self.is_sent && (me.on_ground || me.swims) {
-            return Some(Trial::Missed(me.at));
-        }
         let now = Scene {
             world: &self.copy,
             ..*scene
         };
         if self.making.is_made(&now, &me) {
             return Some(Trial::Made(self.frames / FRAMES_A_SECOND));
+        }
+        if self.is_sent && (me.on_ground || me.swims) {
+            return Some(Trial::Missed(me.at));
         }
         if moved.length() >= STILL {
             self.still = 0;

@@ -114,6 +114,17 @@ void() leaves = {
     other.movetype = 0;
 };
 void() trigger_changelevel = { becomes_trigger(leaves); };
+void() sends = {
+    local entity to;
+    if (other.classname != \"player\")
+        return;
+    to = find(world, classname, \"info_teleport_destination\");
+    setorigin(other, to.origin);
+};
+void() trigger_teleport = { becomes_trigger(sends); };
+void() blows = { if (other.classname == \"player\") other.velocity = '120 0 300'; };
+void() trigger_push = { becomes_trigger(blows); };
+void() info_teleport_destination = {};
 void() plat_falls = {
     self.velocity = '0 0 -160';
     self.think = door_stops;
@@ -912,6 +923,153 @@ fn a_player_that_is_not_to_leave_stays() {
         [510.0, 124.0, 100.0],
     );
     assert!(explored(&progs, &map, 1440, Goal::Exit).left);
-    let stays = explored(&progs, &map, 1440, Goal::Anywhere);
-    assert!(!stays.left && stays.frame == 1440);
+    assert!(!explored(&progs, &map, 1440, Goal::Anywhere).left);
+    // Nor by one that lies across the only way to the other half, though it knows of that half.
+    let mut map = room_map(&[([0.0, 512.0], 16.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [-40.0, -127.0, 0.0],
+        [40.0, 127.0, 100.0],
+    );
+    assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+    assert!(!explored(&progs, &map, 1440, Goal::Anywhere).left);
+}
+
+/// A room with a shelf 160 units up in its east half, which no jump reaches, and the way out on it.
+fn shelf_room() -> MapFile {
+    let mut map = room_map(&[([0.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"trigger_changelevel",
+        [400.0, -120.0, 160.0],
+        [510.0, 120.0, 250.0],
+    );
+    map
+}
+
+// spec NAV-6.10: a player that sees a teleporter finds out where it leads, and goes there by it
+#[test]
+fn a_player_goes_by_a_teleporter() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shelf_room();
+    assert!(!explored(&progs, &map, 1440, Goal::Exit).left, "no way up");
+    put(
+        &mut map,
+        b"trigger_teleport",
+        [-500.0, 108.0, 0.0],
+        [0.0, 127.0, 80.0],
+    );
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"100 0 190").unwrap();
+    map.push_entity(to);
+    let explored = explored(&progs, &map, 480, Goal::Exit);
+    // It does not come there by chance, as it goes all over the room.
+    assert!(explored.left && explored.frame < 300, "{}", explored.frame);
+}
+
+// spec NAV-6.10: a wind that hangs over the floor is jumped up into, and what it blows the player on to is
+// come to by it
+#[test]
+fn a_player_jumps_into_a_wind_that_takes_it_up() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = shelf_room();
+    put(
+        &mut map,
+        b"trigger_push",
+        [-120.0, -60.0, 76.0],
+        [-40.0, 60.0, 180.0],
+    );
+    assert!(explored(&progs, &map, 1440, Goal::Exit).left);
+}
+
+// spec NAV-6.7, NAV-6.10: a player does not find out again where a teleporter leads, and says that it has no
+// way out once it has been everywhere
+#[test]
+fn a_player_that_knows_a_teleporter_does_not_try_it_again() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = room_map(&[([0.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"trigger_teleport",
+        [-500.0, 108.0, 0.0],
+        [-300.0, 127.0, 80.0],
+    );
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"100 0 190").unwrap();
+    map.push_entity(to);
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let mut was_up = false;
+    for _ in 0..8640 {
+        was_up |= Mover::of(&world, &progs, id).unwrap().at.z() > 160.0;
+        let Step::Go(command) = navigator.step(&areas, &world, &progs, id, Goal::Exit) else {
+            assert!(was_up);
+            return;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("it still tries: {:?}", navigator.known());
+}
+
+// spec NAV-3.8, NAV-4.4: a player in water by a wall is thrown up by the game as it stands and thinks, and
+// thinks on until it knows what to do
+#[test]
+fn a_player_thinks_on_as_the_water_throws_it_up() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = room_map(&[([256.0, 512.0], 0.0)], None);
+    let mut group = Entity::new();
+    group.set(b"classname", b"func_group").unwrap();
+    let pool = cuboid([0.0, -128.0, -256.0], [256.0, 128.0, -16.0], "*water1");
+    group.items.push(Item::Brush(pool));
+    map.push_entity(group);
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let by_the_rim = QcValue::Vector([238.0, 0.0, -36.0]);
+    world
+        .set_field_value(&progs, id.edict(), "origin", &by_the_rim)
+        .unwrap();
+    let mut journey = Journey::new(moves);
+    let to = Vec3::new(-300.0, 0.0, 24.0);
+    let mut end = None;
+    for _ in 0..720 {
+        let step = journey.step(&areas, &world, &progs, id, to);
+        let Step::Go(command) = step else {
+            end = Some(step);
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    let at = Mover::of(&world, &progs, id).unwrap().at;
+    assert_eq!(end, Some(Step::Arrived), "{at:?}");
+}
+
+// spec NAV-4.2, NAV-6.9: the way over two floors is as long as the run over both of them
+#[test]
+fn a_way_is_as_long_as_the_run_over_its_floors() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let (mut world, areas, _) = played(&progs, &room(&[([0.0, 512.0], 16.0)]));
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let to = Vec3::new(300.0, 0.0, 40.0);
+    for _ in 0..8 {
+        let _ = navigator.step(&areas, &world, &progs, id, Goal::Place(to));
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    let way = navigator.ways_to(&areas, &world, &progs, id, &[to])[0].unwrap();
+    // 700 straight on, and a little for the step.
+    assert!((695.0..760.0).contains(&way), "{way}");
 }
