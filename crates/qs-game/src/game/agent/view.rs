@@ -24,7 +24,7 @@ use super::digest::Listing;
 use super::until::{box_distance, vector};
 use crate::game::Game;
 
-/// The side of a cube the level is cut into (AGPLAY-5.2, `AGPLAY_VIEW_CELL`).
+/// The side of a cube the level is cut into (AGPLAY-5.14, `AGPLAY_VIEW_CELL`).
 pub(crate) const VIEW_CELL: f32 = 128.0;
 
 /// The side of a cube in a close look (AGPLAY-5.9, `AGPLAY_CLOSE_CELL`).
@@ -42,7 +42,7 @@ const fn side(look: Look) -> f32 {
 /// `AGPLAY_SURFACE_REACH`).
 pub(crate) const SURFACE_REACH: f32 = 8.0;
 
-/// How far a cube's middle is from its lowest corner along each axis, in cubes (AGPLAY-5.2).
+/// How far a cube's middle is from its lowest corner along each axis, in cubes (AGPLAY-5.14).
 const TO_MIDDLE: f32 = 0.5;
 
 /// The first byte of a turbulent texture's name (AGPLAY-5.4).
@@ -118,7 +118,7 @@ impl Shot {
     }
 }
 
-/// A cube of the level, by its place along each axis from the map's origin (AGPLAY-5.2).
+/// A cube of the level, by its place along each axis from the map's origin (AGPLAY-5.14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Cell([i32; 3]);
 
@@ -126,7 +126,7 @@ impl Cell {
     /// The cube, of those of `look`, that `point` is in.
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "AGPLAY-5.2: a floored float saturates into i32, and a level's cubes fit"
+        reason = "AGPLAY-5.14: a floored float saturates into i32, and a level's cubes fit"
     )]
     fn of(point: Vec3, look: Look) -> Self {
         Self(point.get().map(|axis| (axis / side(look)).floor() as i32))
@@ -140,7 +140,7 @@ impl Cell {
     /// Its middle, a cube of `look`.
     #[expect(
         clippy::cast_precision_loss,
-        reason = "AGPLAY-5.2: a level's cubes are numbered far inside f32's whole numbers"
+        reason = "AGPLAY-5.14: a level's cubes are numbered far inside f32's whole numbers"
     )]
     fn middle(self, look: Look) -> Vec3 {
         Vec3::from(self.0.map(|n| (n as f32 + TO_MIDDLE) * side(look)))
@@ -185,8 +185,8 @@ impl SurfaceKind {
     }
 }
 
-/// Whether a place hurts a player standing there (BOT-2.4); a cube is seen by a dry place in it
-/// before one that hurts (AGPLAY-5.2).
+/// Whether a place hurts a player standing there (NAV-4.7); a cube is seen by a dry place in it
+/// before one that hurts (AGPLAY-5.14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Footing {
     Dry,
@@ -201,7 +201,7 @@ struct Seen<K> {
 }
 
 /// The cubes of a level's floors and water and of its turbulent surfaces, each with the point that stands
-/// for it (AGPLAY-5.2, AGPLAY-5.4).
+/// for it (AGPLAY-5.14, AGPLAY-5.4).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sights {
     /// In cube order, the dry place of a cube and then the one that hurts.
@@ -325,7 +325,7 @@ impl Sights {
             (in_a, a.what).cmp(&(in_b, b.what)).then(off)
         });
         free.dedup_by_key(|seen| Cell::of(seen.point, look));
-        // AGPLAY-5.2: a place a thing stands on is none to walk to.
+        // AGPLAY-5.14: a place a thing stands on is none to walk to.
         let is_free = |point: Vec3| {
             let feet = point.with_z(point.z() - PLAYER_FEET);
             !things
@@ -363,7 +363,7 @@ impl Sights {
     }
 }
 
-/// The cubes the player has been in on the level (AGPLAY-5.3).
+/// The cubes the player has been in on the level (AGPLAY-5.13).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Visited {
     wide: BTreeSet<Cell>,
@@ -589,7 +589,7 @@ mod tests {
     use qs_bridge::Look;
     use qs_units::Vec3;
 
-    // spec AGPLAY-5.2, AGPLAY-5.9: a cube's middle is half a cube past its corner on each axis, on either
+    // spec AGPLAY-5.14, AGPLAY-5.9: a cube's middle is half a cube past its corner on each axis, on either
     // side of the origin
     #[test]
     fn a_cube_has_its_middle_half_a_cube_in() {
@@ -607,7 +607,7 @@ mod tests {
         );
     }
 
-    // spec AGPLAY-5.2: places are ordered by their straight distance from the player
+    // spec AGPLAY-5.14: places are ordered by their straight distance from the player
     #[test]
     fn distance_is_straight_along_every_axis() {
         assert_eq!(

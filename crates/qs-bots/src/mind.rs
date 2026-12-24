@@ -225,7 +225,7 @@ pub(crate) fn middle(body: &Body) -> Vec3 {
     body.abs.mins().midpoint(body.abs.maxs())
 }
 
-/// Where `body` stands as `qs-nav` has a player's place (BOT-10.7): its feet, `absmin` and the margin
+/// Where `body` stands as `qs-nav` has a player's place (NAV-3.1): its feet, `absmin` and the margin
 /// `SV_LinkEdict` took off it, and [`PLAYER_FEET`] above them, a Quake player's origin.
 #[must_use]
 pub fn standing(body: &Body) -> Vec3 {

@@ -1972,6 +1972,38 @@ fn an_explorer_waits_for_a_teleporter_to_lead_out() {
     assert!(explored(&progs, &map, 14_400, Goal::Exit).left);
 }
 
+// spec NAV-6.19: a point over a lift is one to go to once the player has seen the lift there, also while
+// the lift is away; one higher up never is
+#[test]
+fn a_point_over_a_lift_is_a_place_though_the_lift_is_away() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let (mut world, areas, _) = played(&progs, &lift_room());
+    let mut navigator = Navigator::new(&areas, &Mover::of(&world, &progs, id).unwrap());
+    let over_the_top = Vec3::new(64.0, 0.0, 184.0);
+    let (mut has_seen_it, mut was_away) = (false, false);
+    for _ in 0..1440 {
+        let level = Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        navigator.look(level);
+        let is_place = navigator.is_place(level, over_the_top);
+        assert!(is_place || !has_seen_it, "forgotten at {}", world.time());
+        assert!(!navigator.is_place(level, over_the_top + Vec3::new(0.0, 0.0, 200.0)));
+        let is_there = navigator
+            .places_on_things(level)
+            .any(|at| (at - over_the_top).length() < 8.0);
+        has_seen_it |= is_there;
+        was_away |= has_seen_it && !is_there;
+        world.frame(&progs, FRAME).unwrap();
+    }
+    assert!(has_seen_it && was_away);
+}
+
 // spec NAV-6.7: a player in a room with nothing in it that leads out says so once it has been all over it
 #[test]
 fn an_explorer_with_no_way_out_says_so() {

@@ -752,7 +752,7 @@ fn a_walk_stops_at_foes_or_passes_them() {
     }
 }
 
-// spec AGPLAY-4.31: a game with no map to make the bots' graph of answers goto with -32603
+// spec AGPLAY-4.35, AGPLAY-5.12: a game whose map has no areas answers goto with -32603
 #[test]
 fn a_walk_with_no_graph_to_make_is_an_internal_error() {
     let (mut game, _session) = game_with("");

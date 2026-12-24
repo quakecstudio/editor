@@ -967,8 +967,8 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 // spec AGPLAY-1.11: the walk's answer is pending from when it is asked until it is answered
-// spec AGPLAY-4.7: no move reaches the game with jump held while FL_JUMPRELEASED is clear
-// spec AGPLAY-4.31, AGPLAY-4.16, AGPLAY-4.18: the player walks the bots' route to a far point
+// spec NAV-3.4: no move reaches the game with jump held while FL_JUMPRELEASED is clear
+// spec AGPLAY-4.33, AGPLAY-4.18: the player walks the bots' route to a far point
 // across a gap it jumps, a pool it swims and a lift it waits on and rides, holding its own
 // buttons, and the walk is answered `arrived` with the frames, the time and the digest, the
 // game paused, in Quake, QuakeWorld and Hexen II
@@ -1081,7 +1081,7 @@ fn random_small_2000() -> (MapFile, [f64; 3], [f64; 3]) {
     (map, around.mins().get(), around.maxs().get())
 }
 
-// spec BOT-4.10, BOT-4.11: on the level of the 2026-12-18 play test (L-246), with its monsters
+// spec NAV-5.5: on the level of the 2026-12-18 play test (L-246), with its monsters
 // gone: once the player has ridden the lift up and stands on its top landing, and the plat has gone
 // back down, a walk to the lower floor past the lift arrives within one walk, in Quake
 #[test]
@@ -1163,7 +1163,7 @@ fn long_lift() -> MapFile {
     file
 }
 
-// spec BOT-4.23: down a lift 224 long that takes a second to go down, a walk arrives within one
+// spec NAV-5.13, NAV-5.5: down a lift 224 long that takes a second to go down, a walk arrives within one
 // walk, though the plat is at its bottom when it starts and the way off is at the far end: to the
 // floor past the lift, from its landing and from the raised lift, in each game. Before, the walker waited a run's slide away, leapt over the plat going down and was
 // carried up again (Hexen II, seed 1798012236)
@@ -1193,7 +1193,7 @@ fn a_walk_goes_down_a_long_lift_in_one_go() {
     }
 }
 
-// spec AGPLAY-4.7: the player jumps three pits in a row, each with a jump of its own as soon as it
+// spec NAV-3.4: the player jumps three pits in a row, each with a jump of its own as soon as it
 // lands, and no move reaches the game with jump held while FL_JUMPRELEASED is clear, though in
 // QuakeWorld the client sends fewer moves than the host runs frames, in Quake and QuakeWorld
 #[test]
@@ -1219,7 +1219,7 @@ fn the_player_jumps_pit_after_pit() {
     }
 }
 
-// spec AGPLAY-4.17, AGPLAY-4.31, AGPLAY-4.10: an edict is walked toward where a player stands on
+// spec AGPLAY-4.17, AGPLAY-4.34, AGPLAY-4.10: an edict is walked toward where a player stands on
 // it until the player touches it, and a second walk takes the graph the first made without
 // waiting, in each game
 #[test]
@@ -1264,7 +1264,7 @@ fn a_walk_to_a_button_presses_it() {
     }
 }
 
-// spec AGPLAY-4.35: a walk to an edict over a pit, which nowhere is touched from, has no route, and does
+// spec NAV-4.12, AGPLAY-4.35: a walk to an edict over a pit, which nowhere is touched from, has no route, and does
 // not go down into the pit, in each game
 #[test]
 fn a_walk_to_a_button_over_a_pit_has_no_route() {
@@ -1283,9 +1283,9 @@ fn a_walk_to_a_button_over_a_pit_has_no_route() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.31: a walk over a bridge that has not been brought in has no route, and
+// spec NAV-5.3, AGPLAY-4.35: a walk over a bridge that has not been brought in has no route, and
 // arrives once it is in, in each game
-// spec AGPLAY-5.2: the places on it are in the view only once it is in
+// spec AGPLAY-5.11: the places on it are in the view only once it is in
 #[test]
 fn a_walk_waits_for_a_bridge_to_be_in() {
     let bridge = || {
@@ -1338,7 +1338,7 @@ fn a_walk_waits_for_a_bridge_to_be_in() {
     }
 }
 
-// spec BOT-2.7, BOT-2.18: a walk crosses a pit too wide to leap over a button in it, which sinks as
+// spec NAV-5.14, NAV-5.5: a walk crosses a pit too wide to leap over a button in it, which sinks as
 // it is stood on; it goes back over one that has come back up by itself, and has no route over one
 // that stays down, out of a jump's reach, in each game
 #[test]
@@ -1368,7 +1368,7 @@ fn a_walk_crosses_a_pit_over_a_button() {
     }
 }
 
-// spec AGPLAY-4.31, BOT-2.7: with a ledge round the pit a walk goes over by it while the bridge is
+// spec NAV-5.5: with a ledge round the pit a walk goes over by it while the bridge is
 // away, and over the bridge once it is in, in each game
 #[test]
 fn a_walk_goes_round_a_bridge_that_is_away() {
@@ -1403,7 +1403,7 @@ fn a_walk_goes_round_a_bridge_that_is_away() {
     }
 }
 
-// spec BOT-2.7, AGPLAY-4.31: a train's deck is walked onto at the stop it is at, and off it only at
+// spec NAV-5.5: a train's deck is walked onto at the stop it is at, and off it only at
 // the stop it has come to: between two there is no route off it, in each game
 #[test]
 fn a_walk_leaves_a_train_only_at_its_stop() {
@@ -1447,7 +1447,7 @@ fn a_walk_leaves_a_train_only_at_its_stop() {
     }
 }
 
-// spec AGPLAY-4.31, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
+// spec AGPLAY-4.34, AGPLAY-4.10: an edict whose middle is farther than AGPLAY_PLACE_REACH from
 // any place, a slab across the corridor, is walked to until the player touches its box
 #[test]
 fn the_player_walks_to_a_wide_edict() {
@@ -1508,7 +1508,7 @@ fn a_walk_goes_only_to_an_edict_the_player_has_seen() {
 /// half widths, 16 each, and the unit each box is widened by, with room for a stride.
 const TOUCHING: f32 = 48.0;
 
-// spec AGPLAY-5.2: the place a thing stands on is not listed, in each game
+// spec AGPLAY-5.14: the place a thing stands on is not listed, in each game
 #[test]
 fn a_place_a_thing_stands_on_is_not_listed() {
     for spec in COURSES {
@@ -1642,7 +1642,7 @@ fn a_walk_out_of_frames_in_the_air_ends_with_the_end_kept() {
     }
 }
 
-// spec AGPLAY-4.16: a player swimming in the pool, 31 above the graph's place under the water,
+// spec NAV-3.8: a player swimming in the pool, 31 above the graph's place under the water,
 // dives to it, holding `movedown`, rather than taking it from where it swims, in each game
 #[test]
 fn a_walk_dives_to_a_place_under_water() {
@@ -1659,7 +1659,7 @@ fn a_walk_dives_to_a_place_under_water() {
     }
 }
 
-// spec AGPLAY-4.15: a player falling into the pit walks from where it lands, the pit's
+// spec NAV-4.1: a player falling into the pit walks from where it lands, the pit's
 // bottom, so a walk back to the start, which no route leads out of the pit to, has none, though
 // the start's floor is nearer the player as it falls than the pit's bottom, in each game
 #[test]
@@ -1800,7 +1800,7 @@ fn a_walk_passes_foes_and_goes_through_damage() {
     }
 }
 
-// spec AGPLAY-4.12: a walk's answer gives its route's length, no shorter than the straight
+// spec AGPLAY-4.37: a walk's answer gives its route's length, no shorter than the straight
 // distance from where it started, and how far from the place it ended: near once arrived, far
 // once stopped by a monster in the way coming near; one with no route gives none, in each game
 #[test]
@@ -1861,7 +1861,7 @@ fn damage_comes_before_a_foe_seen_on_the_same_frame() {
     }
 }
 
-// spec BOT-2.11: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
+// spec NAV-5.2: a lift whose QuakeC takes it to be drawn at its bottom, as Arcane Dimensions'
 // with spawnflags 16, is ridden from there to 128 above, in each game
 #[test]
 fn a_walk_rides_a_lift_drawn_at_its_bottom() {
@@ -1880,7 +1880,7 @@ fn a_walk_rides_a_lift_drawn_at_its_bottom() {
     }
 }
 
-// spec BOT-2.13, BOT-4.8: a lift with a trigger of its own, over the far 32 of its 128 alone, as
+// spec NAV-5.5: a lift with a trigger of its own, over the far 32 of its 128 alone, as
 // Copper's plats may name one, is ridden from where the player touches that, in each game
 #[test]
 fn a_walk_rides_a_lift_from_its_own_trigger() {
@@ -1897,7 +1897,7 @@ fn a_walk_rides_a_lift_from_its_own_trigger() {
     }
 }
 
-// spec BOT-4.11: a walk whose route crosses the top of a lift goes down with the lift when that
+// spec NAV-5.5: a walk whose route crosses the top of a lift goes down with the lift when that
 // leaves on the way, and walks off it unhurt, in each game
 #[test]
 fn a_walk_goes_back_down_a_lift() {
@@ -1923,7 +1923,7 @@ fn a_walk_goes_back_down_a_lift() {
     }
 }
 
-// spec BOT-2.20: a trigger in a lift's shaft, which the player passes through as the lift carries it
+// spec NAV-6.13: a trigger in a lift's shaft, which the player passes through as the lift carries it
 // up, fires: the door it opens leads off the lift's top. From the raised lift a walk to the floor past
 // that door arrives, and a walk to an item there takes it, in each game. The level is e1m1's, whose
 // secret door by the green armour opens so (L-251)
@@ -1967,7 +1967,7 @@ fn a_walk_leaves_a_lift_by_the_door_its_ride_opened() {
     }
 }
 
-// spec BOT-2.27: a gold key door across the corridor, with its key on the start's side, is shut to
+// spec NAV-6.5: a gold key door across the corridor, with its key on the start's side, is shut to
 // a player without the key: a walk past it has no route and stays on the start's side. Once the
 // player holds the key, the walk
 // touches the door open and arrives, in Quake and QuakeWorld (e2m1, e4m1)
@@ -1992,7 +1992,7 @@ fn a_walk_goes_through_a_key_door_only_with_its_key() {
     }
 }
 
-// spec AGPLAY-4.30: a door that only a trigger opens is gone through by a walk that goes to the
+// spec NAV-6.2: a door that only a trigger opens is gone through by a walk that goes to the
 // trigger first: with the trigger across the corridor before the door, or in a dead end behind the
 // start, in each game
 // (L-252)
@@ -2024,7 +2024,7 @@ fn a_walk_goes_through_a_shut_door_by_its_trigger() {
     }
 }
 
-// spec AGPLAY-4.30, BOT-11.1, BOT-11.2, BOT-11.4: a door that only the level's QuakeC opens, from a
+// spec NAV-6.2, NAV-6.3: a door that only the level's QuakeC opens, from a
 // trigger or a lever in a dead end behind the start that names no target, is gone through by a walk
 // that goes to the opener first: one the touch removes, and one it moves away from where it was, in
 // each game
@@ -2174,7 +2174,7 @@ fn cut_corner_to_corner() -> MapFile {
 /// The middle of [`cut_corner_to_corner`]'s room.
 const DIAGONAL_MIDDLE: [f64; 2] = [-598.0, -150.0];
 
-// spec BOT-2.23: a shut door on the diagonal keeps out the moves through its slab, not every
+// spec NAV-4.10: a shut door on the diagonal keeps out the moves through its slab, not every
 // move into its box, so a walk in its box on one side of it goes to another point on that side,
 // in each game (a generated Hexen II level's door across a passage on the diagonal)
 #[test]
@@ -2190,7 +2190,7 @@ fn a_walk_beside_a_diagonal_door_goes_round_in_its_box() {
     }
 }
 
-// spec AGPLAY-4.30, BOT-11.1, BOT-2.7: a walk to the room under a door that a lever sends down
+// spec NAV-6.3, NAV-5.4: a walk to the room under a door that a lever sends down
 // presses the lever, rides the door down and arrives, in each game (L-257, e1m1's lift)
 #[test]
 fn a_walk_rides_down_on_a_door_a_lever_lowers() {
@@ -2206,7 +2206,7 @@ fn a_walk_rides_down_on_a_door_a_lever_lowers() {
     }
 }
 
-// spec AGPLAY-4.31, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
+// spec AGPLAY-4.34, AGPLAY-4.10: a walk to a button on a wall goes to the floor before its face, not
 // to a ledge beside it nearer the button's place but walled off from it, and presses it, in each
 // game (e1m1's three buttons)
 #[test]
@@ -2237,7 +2237,7 @@ fn a_walk_to_a_button_goes_before_its_face() {
     }
 }
 
-// spec AGPLAY-4.32: a walk to a button that opens when shot, high on a wall with no floor within
+// spec AGPLAY-4.36: a walk to a button that opens when shot, high on a wall with no floor within
 // reach of it, goes to a place the player's gun has a clear shot at it from, in each game (e1m4's
 // two buttons that bring its bridge)
 #[test]
@@ -2272,7 +2272,7 @@ fn a_walk_to_a_shot_button_goes_where_it_is_shot_from() {
     }
 }
 
-// spec AGPLAY-4.27: a walk stuck at a door that shut again before it came there plans its route
+// spec NAV-4.13, NAV-6.13: a walk stuck at a door that shut again before it came there plans its route
 // again from where the player is, back by the trigger and through, in each game
 #[test]
 fn a_walk_goes_back_to_a_trigger_once_its_door_has_shut() {
@@ -2316,7 +2316,7 @@ fn a_walk_from_the_foot_of_a_raised_lift_arrives() {
     }
 }
 
-// spec BOT-4.22: from under a lift that was sent up, whose trigger the player touches and so holds
+// spec NAV-6.18: from under a lift that was sent up, whose trigger the player touches and so holds
 // it there, a walk to a place on the same floor and one to the floor above step clear, let the lift
 // come down and arrive, in each game (L-256)
 #[test]
@@ -2373,7 +2373,7 @@ fn a_walk_rides_a_plat_down_from_its_top() {
     }
 }
 
-// spec BOT-2.7: a lift that waits at its top until something fires it is not walked under, so there
+// spec NAV-5.5: a lift that waits at its top until something fires it is not walked under, so there
 // is no route up by it until it is down, in each game
 #[test]
 fn a_walk_waits_for_a_lift_to_be_fired() {
@@ -2397,7 +2397,7 @@ fn a_walk_waits_for_a_lift_to_be_fired() {
     }
 }
 
-// spec BOT-2.7, BOT-4.9: a lift once fired comes back down by itself, so a walk asked for while it
+// spec NAV-5.5: a lift once fired comes back down by itself, so a walk asked for while it
 // rises, or while it waits at its top, waits clear of it and rides it, in each game
 #[test]
 fn a_walk_waits_for_a_fired_lift_to_come_back() {
@@ -2461,7 +2461,7 @@ fn a_walk_stops_where_it_arrives() {
     }
 }
 
-// spec AGPLAY-4.16, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
+// spec AGPLAY-4.33, AGPLAY-4.10: a walk that ends before its first frame, at the place already,
 // runs no frame and lets go the buttons held before it, in each game
 #[test]
 fn a_walk_at_its_place_already_runs_no_frame() {
@@ -2591,7 +2591,7 @@ fn a_place_behind_a_wall_is_not_gone_to() {
     }
 }
 
-// spec BOT-4.8: a walk to a chasm as wide as the graph leaps jumps it from the place at its
+// spec NAV-3.4: a walk to a chasm as wide as the graph leaps jumps it from the place at its
 // edge, not before it, and clears it, in each game
 #[test]
 fn a_wide_chasm_is_leapt_from_its_edge() {
@@ -2608,7 +2608,7 @@ fn a_wide_chasm_is_leapt_from_its_edge() {
     }
 }
 
-// spec BOT-4.8: a walker carried sideways as it jumps, 150 a second across a gap to a floor 64 wide
+// spec NAV-3.3: a walker carried sideways as it jumps, 150 a second across a gap to a floor 64 wide
 // or 320 up to a ledge 32 wide over a pit, takes the drift off in the air and lands on it, in each
 // game
 #[test]
@@ -2640,7 +2640,7 @@ fn a_jump_with_a_drift_lands_on_its_place() {
     }
 }
 
-// spec BOT-4.8: a walker on a floor 48 long with a pit behind it, too slow for the chasm before it,
+// spec NAV-3.7: a walker on a floor 48 long with a pit behind it, too slow for the chasm before it,
 // does not go back off the floor to run up: it runs up from where the floor ends, in each game
 #[test]
 fn a_run_up_keeps_to_the_floor_behind() {
@@ -2657,7 +2657,7 @@ fn a_run_up_keeps_to_the_floor_behind() {
     }
 }
 
-// spec BOT-4.8: a walker going to a point off the end of a beam as wide as a place's footing
+// spec NAV-3.2: a walker going to a point off the end of a beam as wide as a place's footing
 // keeps to the line of the route along it and crosses it without falling, in each game
 #[test]
 fn a_narrow_beam_is_walked_along_its_line() {
@@ -2674,7 +2674,7 @@ fn a_narrow_beam_is_walked_along_its_line() {
     }
 }
 
-// spec BOT-4.13, BOT-4.14, BOT-4.15: a walker that climbs out of water on to a bank 32 wide lands
+// spec NAV-3.4: a walker that climbs out of water on to a bank 32 wide lands
 // on a ledge across a gap at its first jump, straight ahead or on a slant, where its speed would
 // carry it off the bank on its way back to run up, and where it strikes the ledge's side, in each
 // game
@@ -2703,7 +2703,7 @@ fn a_ledge_across_a_gap_from_a_bank_is_leapt_at_once() {
     }
 }
 
-// spec BOT-4.8: a walker that leaps at a full run on to a strip as wide as a player comes down on
+// spec NAV-3.3: a walker that leaps at a full run on to a strip as wide as a player comes down on
 // it and not over it, and walks on along it, in each game
 #[test]
 fn a_leap_comes_down_on_a_short_floor() {
@@ -2720,7 +2720,7 @@ fn a_leap_comes_down_on_a_short_floor() {
     }
 }
 
-// spec BOT-4.8: a walker jumps for a ledge only where the graph's move climbs more than a step:
+// spec NAV-3.4: a walker jumps for a ledge only where the graph's move climbs more than a step:
 // up a ramp, where a place ahead is more than a step above it, it runs on the slope, in each game
 #[test]
 fn a_ramp_is_run_up_not_jumped() {
@@ -2745,7 +2745,7 @@ fn a_ramp_is_run_up_not_jumped() {
     }
 }
 
-// spec BOT-4.8: a walker that leaps from a beam's side to the far floor and lands past the
+// spec NAV-3.5: a walker that leaps from a beam's side to the far floor and lands past the
 // leap's place walks on, rather than turning back for the place into the pit, in each game
 #[test]
 fn a_leap_landed_past_its_place_walks_on() {
@@ -2833,7 +2833,7 @@ fn on_map_with(spec: HostSpec, map: &MapFile, settings: &[(&str, f32)]) -> Host 
     host
 }
 
-// spec BOT-2.40, BOT-4.16, BOT-4.17, BOT-4.18: a walker leaps a gap and comes down on a floor 64 long
+// spec NAV-2.4, NAV-3.4: a walker leaps a gap and comes down on a floor 64 long
 // past it, or on one that goes on, 40 up or level, at a gravity of 100 and 50 and with a run of 200.
 // So it does over a gap a leap clears at a gravity of 1600, and it has no route across a wider one
 // there, in each game

@@ -294,7 +294,7 @@
       }
     },
     "view": {
-      "description": "What the player sees (AGPLAY-5.1): null while the bots' graph of the map is being made or when the map gives none",
+      "description": "What the player sees (AGPLAY-5.12): null when the map has no areas to go about in",
       "oneOf": [
         {
           "type": "null"
@@ -303,7 +303,7 @@
           "type": "object",
           "properties": {
             "places": {
-              "description": "The cubes of the graph's places in sight, nearest first (AGPLAY-5.2, AGPLAY-5.3)",
+              "description": "The cubes of the graph's places in sight, nearest first (AGPLAY-5.14, AGPLAY-5.13)",
               "type": "array",
               "items": {
                 "type": "object",

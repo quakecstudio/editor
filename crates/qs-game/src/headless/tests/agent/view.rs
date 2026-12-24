@@ -332,7 +332,7 @@ fn a_map_with_no_areas_has_no_view() {
     }
 }
 
-// spec AGPLAY-5.2: the places in sight are the first room's while the door is closed and the
+// spec AGPLAY-5.14: the places in sight are the first room's while the door is closed and the
 // second room's once it is gone, nearest first, within the radius, one to a cube, seen from the
 // eye over the curb and not in the pillar's shadow, in each game
 #[test]
@@ -425,7 +425,7 @@ fn a_close_look_lists_what_a_visited_cube_still_holds() {
     }
 }
 
-// spec AGPLAY-5.3: the cube the player stands in is visited and the rest not, those passed before
+// spec AGPLAY-5.13: the cube the player stands in is visited and the rest not, those passed before
 // the graph came on included; a walk visits the cubes it passes, a restore puts back what was
 // visited, and a level loaded forgets it, in each game
 #[test]
@@ -462,7 +462,7 @@ fn the_cubes_the_player_was_in_are_visited() {
     }
 }
 
-// spec AGPLAY-5.3: the cube of a point a walk arrives at is visited, though the player stops short of
+// spec AGPLAY-5.13: the cube of a point a walk arrives at is visited, though the player stops short of
 // the point in the cube before, as Quake's does here, in each game
 #[test]
 fn the_cube_of_a_point_arrived_at_is_visited() {

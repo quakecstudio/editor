@@ -106,8 +106,7 @@ its hands on the keys and the clock in its control.
   a request's answer is pending on a frame. Such a request is:
   - an `advance` running (AGPLAY-1.5);
   - a `state`, `checkpoint` or `restore` answered once the client has read a frame (AGPLAY-2.1,
-    AGPLAY-3.7);
-  - a `goto` waiting for the bots' graph (AGPLAY-4.31).
+    AGPLAY-3.7).
 
   A paused game's frame runs no server frame, so the clock stays stopped; without it, those answers
   would wait for a frame the waiting thread never draws.
@@ -380,8 +379,8 @@ checkpoint keeps the whole game to go back to.
 - **AGPLAY-3.8** The copies are kept, across levels, until the game stops or a `reload` replaces the
   progs, which drops them all, since a copy's world runs the progs it was made with. These are
   answered with `-32602` (invalid params) and nothing changes:
-  - `checkpoint` or `restore` with no level running, while an `advance` or a walk (AGPLAY-4) runs or
-    waits for its graph, while a stop in a spawn function holds the level's load (WORLD-9.7), or
+  - `checkpoint` or `restore` with no level running, while an `advance` or a walk (AGPLAY-4) runs,
+    while a stop in a spawn function holds the level's load (WORLD-9.7), or
     while a demo plays;
   - `restore` of a name not kept;
   - `checkpoint` of a new name with `AGPLAY_MOST_CHECKPOINTS` copies kept or asked for;
@@ -419,8 +418,8 @@ checkpoint keeps the whole game to go back to.
 
 ## AGPLAY-4 Walking to a place
 
-**Source:** this design, over BOT-2 (the bots' graph and routes), BOT-3.2 (what a bot sees),
-BOT-4.8 and BOT-4.27 (how a bot walks its route) and AGPLAY-1 (the player's buttons). The prior
+**Source:** this design, over NAV-4 and NAV-6 (how a player finds its way),
+BOT-3.2 (what a bot sees) and AGPLAY-1 (the player's buttons). The prior
 art is Claude Plays Pokemon's `navigate_to`: code walks the path and the model chooses where.
 
 Steering a level one button at a time costs an agent hundreds of calls a room. `goto` walks the
@@ -760,7 +759,7 @@ the turbulent surfaces it can see, whose look marks slipgates and liquids.
 | Name | Value | Source |
 | --- | --- | --- |
 | `AGPLAY_VIEW_CELL` | 128 | this design: a little over a doorway's width and a room's height apart, so a room is a few places to go to and a corridor's turn is one |
-| `AGPLAY_CLOSE_CELL` | 32 | this design: as far across as a player's box, two places of the graph |
+| `AGPLAY_CLOSE_CELL` | 32 | this design: as far across as a player's box |
 | `AGPLAY_SURFACE_REACH` | 8 | this design: a line that stops on the face itself, which a solid face's texture does, still sees it |
 | `AGPLAY_AIM_SEARCH` | 4 | this design: two of a Quake move's byte steps of 360/256 degrees, and one for the whole degree an angle is cut to first, so the nearest of the steps either side is among them |
 | `AGPLAY_GUN_HEIGHT` | 16 | the rerelease's `weapons.qc`: `launch_spike (self.origin + '0 0 16', dir);`, the height its nails and rockets leave from |

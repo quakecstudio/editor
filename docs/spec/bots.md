@@ -630,7 +630,7 @@ opens them.
 ### Behaviour
 
 - **BOT-4.1** **Withdrawn** 2026-12-23: it had a bot route along a graph of the whole map; replaced by
-  BOT-4.25, and by BOT-4.27 for when a walker is stuck.
+  BOT-4.25.
 - **BOT-4.2** A bot's need of an item that lies where it can be picked up (`solid` is
   `SOLID_TRIGGER`), by its classname: a weapon of the weapon table it does not hold, the
   weapon's value; one it holds, 5. `item_health`, its missing health below 100. `item_armor1`, `item_armor2` and `item_armorInv`, 30, 50
@@ -647,251 +647,26 @@ opens them.
   by BOT-4.26.
 - **BOT-4.6** **Withdrawn** 2026-12-23: it passed an item over by how little the bot had moved; replaced
   by BOT-4.26.
-- **BOT-4.7** A bot's jump (BOT-4.8) is pressed for one place of its route at a time, and only while
-  `flags` has `FL_ONGROUND`, 512; it is held for that place in the air. It is let go in two cases:
-  - the place it jumps for changes, to the next place or to a new route;
-  - the bot lands short of the place.
-
-  So a later stride presses it anew, and a jump that fell short is jumped again. id's `PlayerJump`
-  (`client.qc`) jumps only when the button was let go since the last jump, "`if ( !(self.flags &
-  FL_JUMPRELEASED) ) return; // don't pogo stick`". QuakeWorld's `JumpButton` does not jump while it
-  was held the command before (QW-10.7). So a jump held from one leap into the next is no jump.
-- **BOT-4.8** A bot walks its route a place at a time: it moves toward the next place of its route,
-  and takes the one after once it comes to that place. It comes to a place within 24 units of it
-  across, and no more than these up or down:
-  - 48 below it, or 18 waist deep (`waterlevel` 2) or deeper;
-  - 18, a step, above it, so a swimmer dives to a place under it rather than taking it from the
-    surface.
-
-  Out of water and off the ground it does not come to these places:
-  - one whose move from the place before climbs more than 18, a ledge. So a jump for a ledge comes
-    to its place only once it lands, and not beside the ledge's edge at its height.
-  - the place of a leap, more than 40 across, while the walker's speed carries it past the floor
-    there.
-
-  The place a ledge is jumped from has a closer bound. On the ground, out of water, it is not come
-  to from more than 1 below it, as from the foot of the step it is on, where the ledge may be out of
-  a jump's reach. It is come to from up to 4 below it, as beside it on a slope, where the ledge is
-  at most 40 up from the walker, which a jump reaches in every game (`QW_JUMP`). A walker too low
-  within 24 across of that place runs at the place itself. One that stands so low once it came to it
-  goes back to it. So does one on the ground more than 18 below a ledge whose move is at most 40
-  across, and more than 24 across from that place. A jump that fell short may have slid it along the
-  ledge, whose edge may be higher there. A leap carries a walker past where it lands. So on the
-  ground past the far side of a leap, more than 40 across, the leap's place is come to wherever the
-  walker is past it along the leap's line and within 24 of that line. It jumps when the next place
-  is more than 18 and at most 48 above it and within 64 across, and the move to it from the place
-  before, if any, climbs more than 18. Up a slope, where each move climbs less, it runs. A move more
-  than 40 across may have its far side so far below that running off the edge at 200 units a second
-  crosses it in the time it falls there (`sv_gravity`, 800, `sv_phys.c`). That is no gap: the walker
-  runs off, with no run-up and no jump. A move to the next place from the place before that is more
-  than 40 across is a leap over a gap. The walker jumps once at the place before, across along the
-  move, or past it, where the graph measured the leap from. The walker goes back 64 from the place
-  before along the move and runs up from there when all of these hold:
-  - It is within 24 of the place before or past it, on the ground within 18 of its height, with no
-    jump held.
-  - It runs toward the next place slower than it must, or is more than 8 off the move's line, along
-    which alone the graph knows the leap to be clear.
-
-  It must run 200 units a second, or for a longer leap a share of 320 (`sv_maxspeed`, at which
-  `LEAP`, 240, the widest gap a running jump clears, was measured). The share is what the move
-  across is of 240, over how many times as long a jump (`client.qc`: "`self.velocity_z =
-  self.velocity_z + 270;`") is in the air to the far side's height as to its own, up to 288. The
-  walker gives up going back in three cases, and runs up from where it stands:
-  - It is still on the ground for 4 strides on its way back, as against a wall behind it.
-  - It has gone back for this gap once and comes to it too slow or off the line again, as where a
-    wall beside the way back slid it aside.
-  - It has no floor within 18 under its feet 24 behind it, as the game has the level now, on a
-    bridge or a boat. It goes back no farther, and runs up once it has come on to the line within 8
-    at the place before.
-
-  Such a run-up goes on across the floor there is until it is fast enough. The walker jumps at its
-  end however slow it is, once no floor is within 18 under its feet under its middle nor 16 ahead of
-  it. The walker may be on the ground more than 40 past the place before, on floor the leap goes
-  over within a step of the far side's height. It then runs on across that however fast it is, and
-  jumps at its end the same way. In the air on its way across such a gap or up a ledge, a walker
-  faster than 30 toward the place may drift. It runs square across the line against the drift when
-  its speed carries it more than 8 wide of the move's line by the time it comes down to the place's
-  height. While it is under the place that time is 0.675 seconds, a standing jump's. A player in the
-  air gains speed only up to 30 the way it runs (PHYS-9.4). So running at the place, as fast as it
-  flies there already, takes no drift off. In the air on its way across a move more than 40 across
-  or up a ledge, a walker may be about to overshoot. Its speed carries it past the place by the time
-  it falls to the place's height, farther than its route walks straight on from there. It then runs
-  back along the
-  line, unless going 160 units a second slower from a twentieth of a second on would be enough to
-  end
-  the overshoot. In the air running back takes 160 a second off its speed in a
-  twentieth of a second (`sv_accelerate`, 10, times 320, PHYS-9.4), as long a frame as a game runs
-  at. So a leap onto a short ledge comes down on it, and not over it nor short of the place. Past
-  the far side of a gap and still in the air otherwise it runs on along the line, and does not turn
-  back over the gap. Out of water it waits when the next place is more than 48 above it and within
-  24 across, as on a lift going up. On the ground it first comes within 4 across of it. A player
-  beside the lift's place may not touch the trigger that sends it up, 25 within the lift's edge
-  ("`tmin = self.mins + '25 25 0';`", `plat_spawn_inside_trigger`). The place before may be the
-  lowered top of a plat that comes down to whoever stands under it (BOT-2.5), so the walker stands
-  on the ground more than 2 below that place. The walker then does these in order:
-  - It waits 0.3 seconds, past the tenth of a second the plat does ("`self.plat2GoTime = time +
-    0.1;`").
-  - It goes back along its route to a place 128 across from it, or the route's first.
-  - It waits there, not stuck, for as long as the plat takes to come down at its default speed, 150,
-    and 0.3 seconds more.
-  - It walks on, onto the plat, which rests 1.5 seconds there.
-
-  It calls a plat once for each route. A route chosen meanwhile that rides the same plat goes on
-  with the call, going back the way it came even when it starts under the plat. One chosen once the
-  plat has had its time to come down calls it again. A route may ride a plat before it leads 128
-  across from it, as one that starts under it. It is given the way there over the graph's moves at
-  most 40 across and 18 up or down, none to a place that hurts. The walker goes back along that. A
-  level loaded ends every call. Waist deep (`waterlevel` 2) or deeper it swims up toward a place
-  above it and down toward one below. A place within 24 across is faced along the move to it from
-  the place before, as a swimmer faces the rim it climbs out over (`CheckWaterJump` looks ahead of
-  the view, QW-10.11). Once the walker is past it along the move and above it, as on a lip over
-  where a leap lands, the walker turns back to it. Farther off, unless it jumps a gap, it keeps to
-  the move's line, as along a beam: it runs at the point of the move 32 units past the one beside
-  it, and at most the place. Still on the ground and out of water, slower than 10 units a second for
-  4 strides in a row, it runs 45 degrees aside for 4 strides, as off a corner it is caught on. It
-  runs to the left and the next time to the right.
-- **BOT-4.9** A plat with a `targetname` on its way back down may bear the walker at a place
-  (BOT-2.7) its route has ahead. When that place is within 96 across and neither more than 18 below
-  the walker nor more than 48 above, the walker stands clear of it, so it is not under the plat when
-  it comes. A plat that meets a player turns back ("`plat_go_up ();`", `plats.qc`, `plat_crush`). So
-  a walker that went under would hold it up for good. Nearer than 40 across to such a place it goes
-  back along its route to the last place that is not, and there it waits, not stuck, until the plat
-  is down; then it walks on. One on the plat rides it, and one whose route has no place clear of it
-  walks on.
-- **BOT-4.10** A walker goes down a lift by standing on it. This holds when its next place is more
-  than 48 below it, at the bottom of a plat that is not there yet and will go there by itself (its
-  `nextthink` is above 0).
-  - While the plat is at its top, or goes up, the walker waits, clear of the plat's trigger. One in
-    the trigger goes back to the last place of its route that is clear of it. A player who touches the trigger holds the plat at
-    its top ("`self.nextthink = self.ltime + 1;	// delay going down`", `plats.qc`,
-    `plat_center_touch`).
-  - The walker is not stuck while it waits there. A plat rests at its top for 3 seconds
-    ("`self.nextthink = self.ltime + 3;`", `plats.qc`, `plat_hit_top`). When the plat has stayed at
-    its top for 4 seconds, something else holds it, and the stuck check of BOT-4.27 applies again.
-  - Once the plat goes down, the walker follows its route onto the plat.
-  - Once over the plat it leaves it as soon as it can (BOT-4.23). If it stayed, it would touch the trigger at the
-    bottom, and the plat would carry it up again.
-- **BOT-4.11** A route may cross the top of a plat. If the plat goes down with the walker, the places
-  on its top hang in the air. The walker passes each of them once it is more than 18 below it, and
-  goes on from where it is.
-- **BOT-4.12** When a route goes through a teleporter, the walker walks on into the teleporter until
-  it is sent. The route has no place inside the teleporter: it goes from a place beside it straight
-  to
-  the far end.
-  - The graph keeps, for each move that a teleporter makes, where the player comes to the
-    teleporter.
-    The walker walks to that point as it walks to any place (BOT-4.8). It jumps onto a ledge and
-    swims
-    up or down on the way.
-  - A walker nearer the far end than the teleporter was sent there. It has come to that place,
-    though
-    its speed carries it on past, and goes on along its route.
-  - A walker that passes a teleporter on a move that the teleporter does not make walks past it.
-- **BOT-4.13** A leap whose far side is a ledge needs its speed as any leap does (BOT-4.8). It is a
-  move more than 40 across that climbs more than 18. A walker too slow for it, as one that has just
-  climbed out of water, goes back and runs up. It does not jump at once as it does for a ledge
-  nearer than that. One that came down more than 40 past the near side, at the ledge's foot, jumps
-  for the ledge at once.
-- **BOT-4.14** A walker that turns back for a run-up (BOT-4.8) may still run toward the gap. It then
-  comes on before it stops, by its speed squared over 6400 and 4 times its speed. Running back takes
-  3200 a second off it (`sv_accelerate`, 10, times 320, `sv_user.c`, `SV_Accelerate`). Friction
-  takes off 4 times its speed a second (`sv_friction`, "4", `sv_phys.c`), and its speed halves on
-  average. When no floor is within 18 under its feet 16 short of where it would stop, and there is
-  floor 24 behind it, it would go over the edge. So it gives the run-up up, runs on, and leaps at
-  the gap's near side.
-- **BOT-4.15** A walker in the air on a leap may strike the side of the ledge it leaps for and slide
-  along it. It then runs square across its course, toward the place, when all of these hold:
-  - It goes faster than 30, and nearer to the place.
-  - Its course passes the place more than 8 to one side.
-  - It is not past the place along the leap's line.
-  - BOT-4.8 does not turn it across the leap's line.
-
-  In the air a player gains speed only up to 30 the way it runs (PHYS-9.4). It slides faster than
-  that, so running at the place would not bring it on to the ledge.
-- **BOT-4.16** A walker works its jumps, run-ups and falls out from the numbers the game moves its
-  player by at that moment. BOT-4.8 and BOT-4.14 give them as they are with id's own settings. The
-  numbers are these:
-  - The gravity is `sv_gravity`, 800 as id declares it. The player's own `gravity` field scales it
-    (PHYS-6.4).
-  - The friction is `sv_friction`, 4.
-  - The acceleration is `sv_accelerate`, 10.
-  - The top speed is `sv_maxspeed`, 320, and 640 in Hexen II. A walker asks to run at 400 (BOT-7.1),
-    so it runs at 400 in Hexen II and at 320 in the other games.
-
-  QuakeWorld's server reads its settings once, when the level spawns (QW-7.3), and keeps a gravity
-  scale and a top speed for each client (QW-11.4). There a walker uses what the server keeps, and not
-  a setting changed since. These follow from the numbers:
-  - The speed a leap needs (BOT-4.8) is taken times the gravity over 800. It is still at least 200,
-    and at most nine tenths of the speed the walker runs at, which is the 288 of BOT-4.8 at 320.
-  - Running back takes the acceleration times the speed the walker runs at off its speed in a
-    second, on the ground (BOT-4.14) and in the air. In the air a walker does not go back faster than
-    30 (PHYS-9.4). So it counts on no more than what leaves it going back at 30 when it judges, as
-    BOT-4.8 has it, whether it may run back later.
-  - A standing jump is in the air for twice 270 over the gravity, the 0.675 seconds of BOT-4.8. It is
-    taken to last 10 seconds at most, and 10 where the gravity is 0 or less.
-  - A walker whose top speed is below 200 runs off an edge (BOT-4.8) at that speed and not at 200.
-- **BOT-4.17** A leap may carry a walker far past where the leap's place is, as under a weak gravity.
-  On the ground past the leap's place, the walker has come to each next place of its route that
-  holds all of these, and does not turn back for it:
-  - The route walks to it from the leap's place, with no gap, ledge or drop on the way (BOT-4.8).
-  - It is within 8 of the leap's line, and so is the walker.
-  - The walker is level with it or past it along that line.
-- **BOT-4.18** A walker in the air, out of water, is not stuck (BOT-4.27) until it lands. Under a weak
-  gravity it stays about as high for seconds near the top of its jump. Its two seconds are then up
-  when it lands, or a standing jump's time (BOT-4.16) later if it has not landed by then.
-- **BOT-4.19** A walker comes to the last place of its route only on the ground, in water, or not
-  going down. A walker that runs over a lip toward it passes it in the air. It may then land far
-  below it. So the walk is done only where the walker lands within reach of that place (BOT-4.8). A
-  walker rising there, as a `trigger_push` throws it up, is done there, as it does not land there.
-  So is one standing still on a monster or a player: `SV_FlyMove` sets `FL_ONGROUND` only on a
-  brush ("`if (trace.ent->v.solid == SOLID_BSP)`", `sv_phys.c`), and `ClipVelocity` stops its fall.
-- **BOT-4.20** A walker whose next move goes into a door that is opening (BOT-2.23) waits for it,
-  and is not stuck (BOT-4.27), while the door has moved within the last two seconds. It is measured
-  again once the door no longer opens in its way. A door held back as it opens keeps its speed
-  but does not move, as `door_blocked` turns back only a door whose `wait` is not below 0 ("`if
-  (self.wait >= 0)`", `doors.qc`), so the walker stops waiting for it.
+- **BOT-4.7** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.8** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.9** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.10** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.11** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.12** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.13** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.14** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.15** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.16** **Withdrawn** 2026-12-24: it told how a walker along the graph works out its leaps,
+  too; replaced by BOT-4.29.
+- **BOT-4.17** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.18** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.19** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.20** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
 - **BOT-4.21** **Withdrawn** 2026-12-23: it kept a bot's routes out of shut doors; replaced by BOT-4.25,
   as a bot tries each move in the game as it is now (NAV-3.6).
-- **BOT-4.22** A walker waits at the foot of a plat that is up. This holds when its next place is
-  on the plat's bottom, within 48 of the walker's height, and the plat's top is more than 18 above
-  that place and will move by itself (its `nextthink` is above 0). It holds too when its next move
-  is the ride up from there and the plat's top is more than 18 above the walker: a walker under the
-  plat, whose every route starts with that ride.
-  - While the plat is at its top, goes up or goes down, the walker waits with its box clear of the
-    plat's column, standing up to 4 off its place. So it is clear of the trigger too, which is 25
-    inside the plat's edge (BOT-2.13). A player who touches the trigger holds the plat at its top,
-    and one under any of the plat as it comes down sends it back up
-    ("`plat_go_up ();`", `plats.qc`, `plat_crush`).
-  - The walker is not stuck while the plat goes up or down. While it stays at its top, BOT-4.10's
-    four seconds apply.
-  - Once the plat is down, the walker follows its route onto it, from where it stood clear.
-  - A walker that stands over the plat's column, with no place of its route behind it clear of it,
-    steps out by the way the graph knows to the nearest place that is clear. The graph has a player
-    on the plat's bottom carried up (BOT-2.13), and may have no way off it. The walker then goes
-    straight to a place that is clear and from which the plat's bottom is walked on to, since
-    floors within a step of each other are walked both ways and the plat's bottom is level. That
-    place is as far off as the plat's own size needs, and is not in slime or lava. One straight out
-    from a side of the plat is taken before one round a corner of it.
-- **BOT-4.23** A walker boards a plat that goes down in time to leave it at the bottom (BOT-4.10). A
-  plat 128 high is at its bottom in about a second. A player who touches its trigger there is
-  carried up again ("`if (self.state == STATE_BOTTOM) plat_go_up ();`", `plats.qc`,
-  `plat_center_touch`).
-  - The walker waits close to the plat. It comes toward it as long as it would still stop 4 or more
-    short of where it may not stand, by the slide its speed and `sv_friction` give it. It stops
-    running back from the plat in the same way.
-  - It never leaps onto a plat that goes down, and takes no run-up on a plat that moves. In the air
-    it would come down once the plat is at its bottom.
-  - Over the plat it runs for the last place of its route on the plat, and once within 24 across of
-    that it runs for the way off. A route that ends on the plat ends there.
-  - A walker that a plat carried back up runs on for the way off while the plat rises. At the top it
-    steps clear of the trigger and waits, as before its first ride. The place it steps back to is
-    within 48 of its own height, and so not one at the plat's foot.
-- **BOT-4.24** A walker caught still on the ground (BOT-4.8) below its next place jumps for that place
-  when it is more than a step, 18, and at most 48 above the walker, and within 64 across. It does so
-  though the graph has the move there as a step. The graph has a place both on a door's top where it
-  starts and on its top where firing moves it. A move between two such places may be higher in the
-  game: e2m7's stairs rise out of a pool for 5 seconds, and their first step is then 22 up, where
-  the graph has 16.
+- **BOT-4.22** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.23** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
+- **BOT-4.24** **Withdrawn** 2026-12-24: how a walker follows the bots' graph; replaced by NAV-3 and NAV-4.
 - **BOT-4.25** A bot knows of a level only what it has seen there ([NAV-6](navigation.md)), and goes about
   in it as NAV-4 has it. It chooses where to go again when any of these holds:
   - its goal is over: the item is taken or needed no more, or the friend is dead or near enough;
@@ -916,13 +691,22 @@ opens them.
   Each further time doubles how long it is passed over, up to six times. So what a bot cannot get does
   not hold it there: a weapon it holds in coop, an item behind a window, or id's zombie, which no axe
   kills ("`self.health = 60;`", `zombie_pain` in `zombie.qc`). An item taken and a foe killed count anew.
-- **BOT-4.27** A walker is stuck when it has moved less than 32 units in two seconds while it has a route.
-  Its first check only notes where it stands.
 - **BOT-4.28** A bot that is in a level to leave it may have no way out from where it is
   ([NAV-6.7](navigation.md)), as in a pit whose way out has shut for good. It then sends the console
   command `kill`, which a person that is trapped there types. It begins again where the level puts it,
   and knows the level as before. From then on it goes about as one that has died does (NAV-6.12): id's
   `ClientKill` (`client.qc`) calls `respawn` at once, so no frame shows the bot dead.
+- **BOT-4.29** A player is moved by these numbers, as the game has them at that moment:
+  - The gravity is `sv_gravity`, 800 as id declares it. The player's own `gravity` field scales it
+    (PHYS-6.4).
+  - The friction is `sv_friction`, 4.
+  - The acceleration is `sv_accelerate`, 10.
+  - The top speed is `sv_maxspeed`, 320, and 640 in Hexen II. A bot asks to run at 400 (BOT-7.1), so
+    it runs at 400 in Hexen II and at 320 in the other games.
+
+  QuakeWorld's server reads its settings once, when the level spawns (QW-7.3), and keeps a gravity
+  scale and a top speed for each client (QW-11.4). There the numbers are what the server keeps, and
+  not a setting changed since.
 
 ## BOT-5 Aim
 
@@ -1088,17 +872,10 @@ Hexen II's `FL_CLIENT` 8, `FL_MONSTER` 32, `SOLID_TRIGGER` 1 and `DEAD_NO` 0 are
   second, the impulse's time apart (BOT-6.2), and before a change of weapon. It does not when it is
   held by chains, `flags2` with `FL_CHAINED` 2048, as `UseInventoryItem` refuses it then
   ("`if(self.flags2&FL_CHAINED&&self.inventory!=INV_TELEPORT&&self.inventory!=INV_BLAST) return;`").
-- **BOT-10.6** The graph is read from the map in its game's format (`World::bsp_format`):
-  Hexen II's models have eight hull head nodes (H2-10.1), so a Hexen II map read as Quake's, or
-  a Quake map read as Hexen II's, fails, and its bots would stand where they are (BOT-7.2). Its
-  entities are the ones the world's spawn keeps (`World::inhibit`, BOT-2.4): Hexen II's by its
-  own flags (H2-13.8), Quake's and QuakeWorld's by theirs.
-- **BOT-10.7** A bot measures where it stands against its graph (BOT-4.7, BOT-4.8) from its feet.
-  Its feet are its `absmin` height and the 1 `SV_LinkEdict` takes off it ("`ent->v.absmin[2] -=
-  1;`"). The point it measures from is 24 above them, where a Quake player's origin is and the
-  graph's places are. A Hexen II player's box starts at its origin, "`setsize (self, '-16 -16 0',
-  '16 16 56');`" (`PutClientInServer`), so its origin is 24 below the places it stands on; a Quake
-  player's origin is where it stands.
+- **BOT-10.6** **Withdrawn** 2026-12-24: it read the graph in the format of the map's game. The
+  areas are cut from the hulls that the running game has loaded (NAV-1.1).
+- **BOT-10.7** **Withdrawn** 2026-12-24: it measured where a bot stands against its graph; NAV-3.1
+  has where a player is, for each game.
 
 ## BOT-11 What the level's QuakeC opens
 

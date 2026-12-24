@@ -80,7 +80,7 @@ impl PlayerSide for Client {
 pub(super) struct Checkpoint {
     world: World,
     held: BTreeSet<PlayerButton>,
-    /// The cubes visited on the level (AGPLAY-5.3).
+    /// The cubes visited on the level (AGPLAY-5.13).
     visited: Visited,
     /// The edicts listed on the level (AGPLAY-4.13).
     listed: BTreeSet<usize>,

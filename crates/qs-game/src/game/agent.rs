@@ -66,7 +66,7 @@ pub(crate) struct Advance {
 enum Course {
     /// The buttons that the agent holds (AGPLAY-1.5).
     Held,
-    /// A `goto`'s walk (AGPLAY-4.16).
+    /// A `goto`'s walk (AGPLAY-4.33).
     Walk(Box<Walking>),
     /// A bot's mind that looks for the exit (AGPLAY-6.2).
     FindExit,
@@ -130,9 +130,9 @@ pub(crate) struct AgentPlay {
     /// The levels loaded since the game started (AGPLAY-3.3).
     levels: u32,
     seen: Seen,
-    /// The places and surfaces of the level, made once a view needs them (AGPLAY-5.2).
+    /// The places and surfaces of the level, made once a view needs them (AGPLAY-5.14).
     sights: Option<view::Sights>,
-    /// The cubes the player has been in on the level (AGPLAY-5.3).
+    /// The cubes the player has been in on the level (AGPLAY-5.13).
     visited: view::Visited,
     /// The edicts a digest has listed on the level, which a walk may go to (AGPLAY-4.13).
     listed: BTreeSet<usize>,
@@ -312,7 +312,7 @@ impl Game {
         self.report_console();
     }
 
-    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.16).
+    /// `held` held from now on and every other button let go (AGPLAY-1.2, AGPLAY-4.33).
     fn hold(&mut self, progs: &qc_progs::Progs<'_>, held: &BTreeSet<PlayerButton>) {
         let lines = self.hold_lines(held);
         self.run_lines(progs, lines);
@@ -500,7 +500,7 @@ impl Game {
         if let (AdvanceEnd::Met(at), Some(ended)) = (end, ended.as_object_mut()) {
             ended.insert("met".to_owned(), json!(at));
         }
-        // AGPLAY-4.12.
+        // AGPLAY-4.37.
         if let (Course::Walk(walk), Some(ended)) = (&advance.course, ended.as_object_mut()) {
             let me = self
                 .with_progs(|game, progs| game.world.bodies(progs))
@@ -633,7 +633,7 @@ impl Game {
             .with_progs(|game, progs| {
                 let course = game.agent.advance.as_ref().map(|advance| &advance.course);
                 match course {
-                    // AGPLAY-4.16, AGPLAY-4.10.
+                    // AGPLAY-4.33, AGPLAY-4.10.
                     Some(Course::Walk(_)) => game.walk_frame(progs, side.client(), ran, asked),
                     Some(Course::FindExit) => {
                         game.find_exit_frame(progs, side.client(), ran, asked)

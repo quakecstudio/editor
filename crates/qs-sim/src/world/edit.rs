@@ -396,7 +396,7 @@ impl World {
 
     /// `traceline (start, end, TRUE, player)`: the line from `start` to `end` through the
     /// world and its brush models alone (`MOVE_NOMONSTERS`, WORLD-8.4), the player passed
-    /// through: what an eye at `start` sees, past monsters and items (AGPLAY-5.2). A brush
+    /// through: what an eye at `start` sees, past monsters and items (AGPLAY-5.14). A brush
     /// model with no model drawn, as Hipnotic's `func_togglewall`, is seen through: the line
     /// goes on past it, up to `SIGHT_THROUGH` of them (AGPLAY-2.11).
     ///

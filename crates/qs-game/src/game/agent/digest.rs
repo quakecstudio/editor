@@ -227,7 +227,7 @@ impl Game {
         Some(qs_bots::standing(me))
     }
 
-    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.1), reading `client` as it read the
+    /// The state digest (AGPLAY-2.1 to AGPLAY-2.6, AGPLAY-5.12), reading `client` as it read the
     /// last frame's messages, listing the entities it was sent and the places as `listing` says.
     pub(super) fn digest(&mut self, progs: &Progs<'_>, client: &Client, listing: Listing) -> Value {
         let radius = listing.radius;

@@ -71,12 +71,16 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   these heights over the edge at which it fits: 1, a step, a jump. The move goes to where it comes down
   from there, when that is on another floor and no more than a jump up. The way back between the same
   two places is proposed too, as a narrow floor's edge may lie between the points of a wide one's.
+  A jump ends 8 units further in when the floor goes on there. On the very edge of a ledge a player
+  that has struck its side slips off again.
 - **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more than a step.
   It goes to the nearest of these points of another floor that is no more than 60 degrees aside of
   straight out from the edge: 16 units in from the points along its edges (NAV-2.2), beside its
   corners, and its middle. A player at its top speed gets there before it falls to that height, and
   fits along the way at each tenth of the flight. Those to the 14 nearest floors are proposed from each
   point. Quake III's `AAS_Reachability_Jump` goes between the closest points of two floors' edges.
+  Under a low ceiling a leap rises no higher than a player fits over the start, looked at each 8 units
+  up. Such a leap is shorter.
 - **NAV-2.5** Of the moves of one kind between the same two floors that head the same way, the three
   shortest are proposed whose starts are 16 units or more apart. One may fail where another does not. The
   ways are the four of the compass, each move having the nearest. So a doorway with one floor on both
@@ -96,17 +100,18 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 
 - **NAV-3.1** A move is made from how the player moves now: where it is, taken 24 above its feet
   whatever its game, as a Quake player's origin is; how fast it moves; whether it stands on something;
-  and the numbers the level moves it by (BOT-4.16).
+  and the numbers the level moves it by (BOT-4.29).
 - **NAV-3.2** Each frame the player faces the end of the move and runs.
-- **NAV-3.3** In the air, no more than a step below the end's height, it runs back when its speed
-  would carry it past the end by the time it falls to that height. It asks for no more speed back than
-  takes off what is too much in a frame of a 72nd of a second (PHYS-9.7). At all its speed it would lose
-  so much in one frame that it lands short.
+- **NAV-3.3** In the air a player asks for the speed that it lacks to come down at the end: the way
+  left over the time that it falls to the end's height, less its velocity. It asks for no more than
+  it can gain in one command (PHYS-9.7), since at all its speed it would gain so much in one command
+  that it lands past the end or short of it.
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap is
   pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far along
   the move as the edge. A frame later it may be in the air: QuakeWorld looks for the ground after each
-  move (`PM_CatagorizePosition`, `QW/client/pmove.c`). Neither is
-  pressed in two frames in a row, as id's `PlayerJump` wants the button let go first.
+  move (`PM_CatagorizePosition`, `QW/client/pmove.c`). The button is
+  held until the player is off the ground, and then let go, as id's `PlayerJump` wants it let go before
+  the next jump. While the player still holds it as it lands, it does not press it again.
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it.
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is put
   at its start, at rest, or for a leap at its top speed. The trial says that the player made the move,
@@ -116,10 +121,15 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   datagrams from the copy, as no one plays it: that takes a third of a frame. A player sent in the first frame was
   put in something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was
   not tried.
+  A trial goes at the pace of the player's own client. QuakeWorld's client sends its commands in
+  packets, so there the player's next command begins some frames later and lasts longer than a frame.
+  What a player works out about its next command, as where it leaps, it works out for the place where
+  that begins.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
   start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door
   that the floor runs under. It then makes the move from where it is.
+  A player whose slide would take it past the start in its next command is at the start already.
 
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
@@ -144,7 +154,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   that moment, and no move is tried that no one is about to make. In the air it waits to land. On the
   floor of the place it goes to it runs straight there, and has arrived within 24 units.
 - **NAV-4.2** The route is the quickest over the moves proposed, tried or not. Running from where the
-  player comes to a floor to where the next move starts counts, as it does for Quake III's
+  player comes to a floor to where the next move starts counts, and so does running from there to the
+  point that the player goes to on the last floor, as it does for Quake III's
   `AAS_AreaTravelTime`. A move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
   and 0.9 for a leap, as each is more likely to fail.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
@@ -170,6 +181,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
     within 60 units a second of its velocity then. Otherwise the move is tried again. With one exception:
     a player that stood still as the trial began, and that a blow has given a speed since, goes on with
     the trial, as a blow a second would have it begin for ever anew.
+  Its command to stop takes off no more speed than it has, so it does not run back.
 - **NAV-4.5** A trial may end with the player at rest at another place than the move goes to, as on a lift
   that it did not know or past a teleporter. The player then knows a new move, which leads to that
   place. It makes the new move as it was tried and waits for nothing first. The new move costs 3
@@ -210,6 +222,20 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   When it has not landed for 3 seconds, something holds it up, as the winds of id's `e3m5` do. Then it steers
   one way for 4 seconds, and then the next, 135 degrees round, until it lands. So it does in the trial of a
   move into what sends it elsewhere (NAV-6.10), and as it makes that move.
+- **NAV-4.12** A player keeps out of where it knows no way back from, as a pit. How it does so
+  depends on what it wants there (NAV-6.8):
+  - On the way to its goal such a move costs 60 seconds more, so it goes down when nothing else
+    leads there.
+  - While it looks for a way out of the level the same holds.
+  - While it only looks for a way to a point, or for what there is to see, it makes no such move.
+
+  Whether there is a way back goes by the moves that the player knows as it asks for the route.
+- **NAV-4.13** A run over one floor fails too, as when a shut door stands across the floor. It has
+  failed when the player has come no 8 units nearer for 2 seconds. It is then kept out of the
+  player's way like a move that failed (NAV-4.3), for as long as what stopped it is between the
+  player and the point. When nothing that the player knows of was in the way, that is taken to be a
+  box 64 units wide round where the player was stopped. A run that the player left off for more than
+  0.2 seconds begins anew.
 
 ## NAV-5 Things that move
 
@@ -270,12 +296,20 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   slides away. Where the player may walk straight on from the thing to a floor of the world, a leap is
   proposed too. It begins 224 units before the edge, where the thing still is by then. The player does
   not wait for a thing that sets off under it before such a leap, as it does before other moves
-  (NAV-5.5). The thing may carry it aside, so the leap then begins as soon as the player is level with
-  the start.
+  (NAV-5.5). Nor does it wait before a walk or a jump off a thing that is still within 56 units of
+  where it rested: it runs off. The thing may carry it aside, so the leap then begins as soon as the
+  player is level with the start.
 - **NAV-5.12** Where a step off a thing leads into a liquid (NAV-2.6), a climb out of the liquid on to the
   thing is proposed too, unless its top is more than 64 units over the player that swims there. So a player
   comes on to the lift in the basin of id's `e2m2`, whose top is under the surface, and on to the bridge
   there that sinks.
+- **NAV-5.13** A player that waits for a thing to come stands 32 units back from the move's start,
+  where the floor goes on there. At the edge it may touch what sends the thing off, and so hold it
+  away. When the thing is on its way down to that rest already, the player does not wait: it drops
+  after the thing and stands in its middle.
+- **NAV-5.14** A thing may set off under a player that has come to it, as a button sinks that is
+  stood on. While it is no more than a step, 18, from its rest and on its way out, the player that
+  it carries is still at the place there.
 
 ## NAV-6 Finding the way through a level
 
@@ -292,7 +326,7 @@ can find one.
   time. What it knows, it knows until the level ends.
 - **NAV-6.2** A route goes only through places that the player knows. It may end at one that it does not
   know. The player goes to the first of these that has a route:
-  1. its goal, when it knows it (NAV-6.8);
+  1. its goal, when it knows it (NAV-6.8), though it knows no way back from there (NAV-4.12);
   2. what comes first (NAV-6.14);
   3. the nearest place that it does not know, or thing that it has not used;
   4. the nearest part of a floor where it has not been.
@@ -321,6 +355,8 @@ can find one.
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a player
   that goes over all of them. It leaves out those where it would touch an exit that it knows, or slide
   into one.
+  A player on its way to a point goes over them too, but not within 10 seconds after a thing set off:
+  that may be about to let it by.
 - **NAV-6.7** With nothing left, the player uses each thing again, as what a thing does may depend on the
   time. It does not do so with an item. It goes once into each thing that it knows to send it to a place,
   as it has tried that only in a copy of the game (NAV-6.10): what it touches on the way in may open a
@@ -342,6 +378,9 @@ can find one.
   With either of the last two it does not use an exit, and makes no move whose trial ends the level.
   With the last it has no way once it has seen all that it can and has used each thing once: it does
   neither of what NAV-6.6 and NAV-6.7 say.
+  A player on its way to a point stays where it can come back from while it looks for the way
+  (NAV-4.12). It has no way there once it has done all that a player does with the last goal, and
+  nothing that it waits for may open one (NAV-6.18).
 - **NAV-6.9** A player that has several points to choose from asks how long the way to each is. It first
   looks about, so that one that has just come into a level knows where it stands. A way's
   length is what the player runs, at 320 units a second, in the time that its moves are taken to take
@@ -368,6 +407,10 @@ can find one.
   other one is no longer taken to move it. Twice, as a button may still be in the first time. A move that fails for the third time is given
   up all the same (NAV-4.3). Quake III's bots go back to what opens a door that blocks them
   (`BotAIBlocked` and `BotGetActivateGoal`, `code/game/ai_dmq3.c`).
+  A thing may set off while the player uses nothing, as when the player runs through a trigger that no
+  one sees. The player notes where it was then, a little further on the way that it ran, as it had
+  only come to the edge of what it touched. When the thing has gone back and stops the player, the
+  player goes back to that point, once for each time that it is stopped.
 - **NAV-6.14** A door that a player ran at, and that did not open, has said which key it wants: the bits of
   its `items`. These come before anything else that the player looks for but its goal:
   1. the door, once the player has the key;
@@ -382,6 +425,15 @@ can find one.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to use it once more, as it
   does a thing that it has just seen: the player sees then what it hid.
+- **NAV-6.18** A player with nothing left to try may only have to wait. These come before it says
+  that it has no way:
+  1. It may stand where a thing comes to, and hold it up with its box, as a lift that would come
+     down on it. It goes to the nearest floor where none comes to, whatever its goal is.
+  2. A player on its way to a point stands still while a move is only kept out of its routes for a
+     time (NAV-4.3), and for 10 seconds after a thing set off, as a lift comes back by itself.
+- **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
+  of a thing that the player has seen, though the thing is away. It is no place when no player fits
+  there.
 
 ## Constants
 
@@ -402,16 +454,20 @@ of these:
 | `areas::STEEPEST` | `0.7` | the game: `SV_FlyMove`, PHYS-7.2 | A floor's normal points up by more than this for a player to stand on it (`SV_FlyMove`, PHYS-7.2) |
 | `areas::FAR` | `65536.0` | chosen | How far from the origin a plane's winding reaches before it is cut: past any map's edge |
 | `areas::ON_PLANE` | `0.02` | chosen | How near a plane a corner is taken to be on it, in units |
+| `areas::CORNERS` | `3` | worked out from: a triangle | The corners of the least piece of a plane that has an area |
 | `areas::STANDS_OVER` | `20.0` | worked out from: a step, 18, and a little | How far down a player that stands on a floor may be above it, as on a step's edge |
 | `areas::EDGE` | `1.0` | chosen | How far outside a floor's edge a point is still taken to be over it, in units |
+| `areas::MOST_SQUARES` | `128` | chosen | The most squares along a floor |
 | `areas::MOST_PIECES` | `4000000` | chosen | The most pieces the floors are cut into before the map is refused |
 | `moves::JUMP_RISE` | `45.0` | worked out from: 270 a second under id's gravity, 800 | How high a ledge a player jumps onto: what `JUMP_SPEED` under id's gravity rises, 45.6, less what the game's frames take off it |
+| `moves::ROOM_STEP` | `8.0` | chosen | How far apart the heights are that the room over a jump is looked for at |
 | `moves::EDGE_STEP` | `48.0` | chosen | How far apart the points of an edge that a move is proposed from are |
 | `moves::EDGE_POINTS` | `8` | chosen | The most points of one edge |
 | `moves::PART` | `4.0` | chosen | The length of the parts of an edge of a thing that are looked at for whether a player fits there, and the most of them |
 | `moves::MOST_PARTS` | `256` | chosen | as the one above |
 | `moves::BACK` | `[12.0, 4.0, 1.0]` | chosen | How far back from an edge a move starts, the farthest first that is over the same floor |
 | `moves::OUT` | `[2.0, 8.0, 16.0, 24.0]` | chosen | How far out over an edge a move goes, in the order tried |
+| `moves::FURTHER` | `8.0` | chosen | How much further in a jump ends when the floor goes on there |
 | `moves::RUN` | `[40.0, 24.0, 10.0, 3.0]` | chosen | How far back from an edge a leap starts, to jump at the edge at a run |
 | `moves::BY_EDGE` | `60.0` | chosen | How far below the height it was sought at a floor is taken for the one by an edge |
 | `moves::FALL` | `8192.0` | chosen | How far down a player may fall: the height of a map |
@@ -449,6 +505,7 @@ of these:
 | `making::JUMP` | `2` | the game: `button2`, the bit 2 of a move | The button a jump holds |
 | `making::FRAMES_A_SECOND` | `72.0` | the game: `Host_FilterTime`, `host.c` | The frames of a second of a trial |
 | `making::FRAMES` | `160` | chosen | The most frames of a trial besides those a jump is in the air: over two seconds |
+| `making::FIRST_FRAME` | `1.5` | chosen | Under this many frames a trial has run one |
 | `making::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
 | `making::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `making::SAME_SPEED` | `60.0` | chosen | as the one above |
@@ -456,6 +513,8 @@ of these:
 | `making::STILL` | `0.2` | chosen | How far a player moves in a frame, at least, not to be still |
 | `making::SENT` | `60.0` | chosen | How far a player goes in a frame at most, unless something sends it |
 | `making::AT_START` | `8.0` | chosen | How near a move's start across a player is at it |
+| `making::NOT_FAR` | `56.0` | the game: a player's height | How far a thing has gone at most for a player to run off it all the same |
+| `making::STANDS_BACK` | `32.0` | worked out from: a player's width, 32 | How far back from a move's start a player waits for what it goes on to |
 | `making::AT_END` | `6.0` | chosen | How near its end across a player on the ground stops |
 | `making::STILL_SPEED` | `1.0` | chosen | Under this speed a player that is not on the ground stands on something all the same |
 | `making::NEAR_MIDDLE` | `24.0` | chosen | How near the middle of what carries it a player stands |
@@ -483,12 +542,17 @@ of these:
 | `movers::HEAD` | `32.0` | worked out from: the top of a player's box | as the one above |
 | `movers::EARLY` | `224.0` | worked out from: a running jump under id's gravity | How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as far as a running jump goes with a player's box still on the edge at each end |
 | `movers::ON_WAY` | `16.0` | chosen | How far apart, in units, the points of a thing's way are where a player may get on it |
+| `movers::MOST_ON_WAY` | `256` | chosen | The most points of one way that are looked at |
 | `movers::BESIDE` | `64.0` | chosen | How near a player, in units, a thing that moves may be about to let it by |
 | `journey::KEPT_OUT` | `6.0` | Quake III: `AVOIDREACH_TIME`, `be_ai_move.c` | How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again (NAV-4.3) |
 | `journey::TRIES` | `3` | chosen | How many times a move fails before it is given up |
 | `journey::IN_A_ROW` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
 | `journey::FRAMES_TRIED` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |
 | `journey::LONGER` | `1.0` | chosen | How much longer than its trial a move may take before it has failed |
+| `journey::HELD_OFF` | `2.0` | chosen | How long a player runs over a floor and comes no nearer before the run has failed, in seconds (NAV-4.13) |
+| `journey::LEFT_OFF` | `0.2` | chosen | How long after a player left a run off it begins anew, in seconds |
+| `journey::NEARER` | `8.0` | chosen | How much nearer counts, in units |
+| `journey::AROUND` | `Vec3::splat(32.0)` | worked out from: a player's width, 32 | How far round the point where a run was stopped by nothing known it is stopped again |
 | `journey::THERE` | `24.0` | chosen | How near the place it goes to a player is there, across |
 | `journey::BACK` | `256.0` | chosen | How far a player at no place looks for one, and the most points that it tries in turn |
 | `journey::WAYS_BACK` | `64` | chosen | as the one above |
@@ -499,6 +563,7 @@ of these:
 | `journey::RIDE_COST` | `3000` | chosen | The same for a ride, and for a thing that is to come first |
 | `journey::FAILED_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
 | `journey::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
+| `journey::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12) |
 | `journey::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `journey::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |
 | `journey::LOOKS` | `0.1` | chosen | How often, in seconds, a player looks about, and where the things that move are |
@@ -515,7 +580,6 @@ of these:
 | `explore::STRIKES` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
 | `explore::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
 | `explore::POINTS` | `24` | chosen | The most of those points along one side |
-| `explore::SQUARES` | `128` | chosen | The most squares along a floor |
 | `explore::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
 | `explore::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
 | `explore::STANDS` | `3.0` | chosen | as the one above |
@@ -526,5 +590,7 @@ of these:
 | `explore::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |
 | `explore::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
 | `explore::AT_A_LOSS` | `120.0` | chosen | How long a player goes on trying what it has tried when it learns nothing by that, in seconds |
+| `explore::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
+| `explore::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `explore::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
 | `explore::THERE` | `6.0` | chosen | How near the point that it touches a thing from a player turns to the thing |

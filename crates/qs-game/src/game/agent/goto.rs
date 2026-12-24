@@ -282,7 +282,7 @@ pub(super) struct Walking {
     /// check: a foe ends the walk only as it comes into sight (AGPLAY-4.10).
     in_sight: Option<Vec<usize>>,
     /// Where the player was after the last frame, how far it has gone, and how far the goal was in a
-    /// straight line as the walk started (AGPLAY-4.12).
+    /// straight line as the walk started (AGPLAY-4.37).
     was: Vec3,
     gone: f32,
     straight: f32,
@@ -334,7 +334,7 @@ impl Walking {
         }
     }
 
-    /// Notes that the player is at `at` after a frame (AGPLAY-4.12).
+    /// Notes that the player is at `at` after a frame (AGPLAY-4.37).
     fn goes_on(&mut self, at: Vec3) {
         self.gone += (at - self.was).length();
         self.was = at;
@@ -390,7 +390,7 @@ impl Walking {
     }
 
     /// What the walk's answer says of its route, `me` where the player stands as it ends
-    /// (AGPLAY-4.12).
+    /// (AGPLAY-4.37).
     pub(super) fn answer(&self, me: Option<&Body>) -> Value {
         json!({
             "length": self.gone,
@@ -723,7 +723,7 @@ impl Game {
                 Some(Ok(_)) | None => {}
             }
         }
-        // AGPLAY-5.3: the player may stop beside the point it walked to, in another cube.
+        // AGPLAY-5.13: the player may stop beside the point it walked to, in another cube.
         if let (Goal::Point(_), Some(stand)) = (walking.to, walking.stand) {
             self.agent.visited.stood(stand.at);
         }

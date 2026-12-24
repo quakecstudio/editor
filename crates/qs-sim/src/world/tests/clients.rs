@@ -811,7 +811,7 @@ fn a_host_bot_moves_by_the_hosts_command() {
     );
 }
 
-// spec BOT-4.16: a player is moved by the settings as they are, and its own `gravity`, when it is not
+// spec BOT-4.29: a player is moved by the settings as they are, and its own `gravity`, when it is not
 // 0, scales the level's; what is no player has the level's
 #[test]
 fn a_players_motion_follows_the_settings_and_its_gravity() {

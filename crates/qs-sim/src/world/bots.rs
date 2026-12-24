@@ -165,7 +165,7 @@ pub struct Body {
     pub modelindex: f32,
     /// `waterlevel`: 0 out of water to 3 under it.
     pub waterlevel: f32,
-    /// The numbers its moves are made with, as a player (BOT-4.16).
+    /// The numbers its moves are made with, as a player (BOT-4.29).
     pub motion: Motion,
     /// What its game keeps of it besides (BOT-10.2).
     pub game: GameBody,
@@ -194,7 +194,7 @@ impl Body {
             && self.velocity.is_zero()
     }
 
-    /// Whether a shot is what sets it off (AGPLAY-4.32): it takes damage (`takedamage` above 0),
+    /// Whether a shot is what sets it off (AGPLAY-4.36): it takes damage (`takedamage` above 0),
     /// stops a shot (`solid` neither `SOLID_NOT` nor `SOLID_TRIGGER`), and is neither a client
     /// nor a monster by its `flags`. Such are id's button and door with `health`, and a trigger
     /// with `health`, which `InitTrigger`'s caller makes "`self.solid = SOLID_BBOX;`" with
@@ -224,7 +224,7 @@ impl Body {
                 .all(|piece| player.pieces.contains(piece))
     }
 
-    /// Whether it stops a player that walks (AGPLAY-4.28): a thing or a brush model.
+    /// Whether it stops a player that walks (AGPLAY-4.10): a thing or a brush model.
     #[must_use]
     pub fn stops_walkers(&self) -> bool {
         self.is_thing() || Solid::from_float(self.solid) == Solid::Bsp

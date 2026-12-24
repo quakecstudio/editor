@@ -254,7 +254,7 @@ fn a_bot_out_of_deathmatch_shoots_no_player() {
     assert_eq!(global(&world, &progs, "pickups"), 1.0);
 }
 
-// spec BOT-4.8: a bot put in the game on a floor 48 long, with a pit before it and behind it, does
+// spec NAV-3.7: a bot put in the game on a floor 48 long, with a pit before it and behind it, does
 // not go back off the floor to run up for the leap: it crosses the pit and takes the weapon
 #[test]
 fn a_bot_runs_up_no_farther_back_than_its_floor() {
@@ -265,7 +265,7 @@ fn a_bot_runs_up_no_farther_back_than_its_floor() {
     assert_eq!(global(&world, &progs, "pickups"), 1.0);
 }
 
-// spec BOT-4.8: a bot on a floor 36 long runs across it to its edge before it leaps a pit 196
+// spec NAV-3.7: a bot on a floor 36 long runs across it to its edge before it leaps a pit 196
 // across, more than a jump from where it stands clears
 #[test]
 fn a_bot_runs_up_on_the_floor_it_has() {
