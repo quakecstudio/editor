@@ -145,6 +145,16 @@ impl Mover {
         }
     }
 
+    /// How long it takes to run `length` units, in seconds.
+    fn runs_for(&self, length: f32) -> f32 {
+        length / self.motion.run_speed(RUN).max(SLOWEST)
+    }
+
+    /// How long it takes to run over the floor to `at`, in seconds.
+    pub(crate) fn runs_to(&self, at: Vec3) -> f64 {
+        f64::from(self.runs_for((at - self.at).with_z(0.0).length()))
+    }
+
     /// How long it takes to fall from here to `height`, 0 when it is never there.
     fn falls_for(&self, height: f32) -> f32 {
         let gravity = self.motion.gravity;
@@ -372,7 +382,6 @@ impl Trying {
     ) -> Option<Self> {
         let me = Mover::of(&copy, scene.progs, id)?;
         let way = (making.made.start - me.at).with_z(0.0).length() + making.made.across();
-        let running = way / me.motion.run_speed(RUN).max(SLOWEST);
         Some(Self {
             making,
             copy,
@@ -382,7 +391,7 @@ impl Trying {
             came_to: None,
             frames: 0.0,
             waited: 0.0,
-            most: f32::from(FRAMES) + (me.motion.jump_time() + running) * FRAMES_A_SECOND,
+            most: f32::from(FRAMES) + (me.motion.jump_time() + me.runs_for(way)) * FRAMES_A_SECOND,
             still: 0,
             is_sent: false,
         })

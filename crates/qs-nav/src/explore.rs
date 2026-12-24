@@ -427,15 +427,13 @@ impl Navigator {
                     f64::INFINITY
                 }
             };
+            let from = thing.from(self.known.hits);
+            let at = from.get(&here).copied().unwrap_or(me.at);
             self.using = Some(Using {
                 edict: Some(edict),
                 what: thing.what,
-                at: thing
-                    .from(self.known.hits)
-                    .get(&here)
-                    .copied()
-                    .unwrap_or(me.at),
-                until: world.time() + lasts,
+                at,
+                until: world.time() + me.runs_to(at) + lasts,
             });
             return Step::Go(UserCmd::default());
         }
@@ -451,7 +449,7 @@ impl Navigator {
                 edict: None,
                 what: Use::Cover,
                 at,
-                until: world.time() + STANDS,
+                until: world.time() + me.runs_to(at) + STANDS,
             });
             return Step::Go(UserCmd::default());
         }

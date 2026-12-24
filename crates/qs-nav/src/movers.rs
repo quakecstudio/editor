@@ -13,6 +13,7 @@ use qs_units::{DBounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, Floor, PlaceId, STANDS_OVER, Shape};
 use crate::moves::{Landings, Lands, Move, Proposed, Travel};
+use crate::water::Harm;
 
 /// `SOLID_BSP`.
 const SOLID_BSP: f32 = 4.0;
@@ -466,6 +467,15 @@ impl Scene<'_> {
         let rest = self.rests.of(place)?;
         let (_, at) = rest.stands().find(|(id, _)| *id == place)?;
         rest.is_there(self.world, self.progs).then_some(at)
+    }
+
+    /// What a player that stands at the middle of `place` stands in, on a thing or on the world (NAV-4.7).
+    pub(crate) fn harm(&self, place: PlaceId) -> Harm {
+        let Some(rest) = self.rests.of(place) else {
+            return self.areas.harm(place);
+        };
+        let stand = rest.stands().find(|(id, _)| *id == place);
+        stand.map_or(Harm::None, |(_, at)| self.areas.harm_at(at))
     }
 
     /// The things that are at a rest now and have a top that a player stands on, as they lie over the

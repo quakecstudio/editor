@@ -164,9 +164,10 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.7** No route goes into lava. Going into slime costs 60 seconds more, so a player does that when
   it has nowhere else to go. One that is in slime or lava already goes on through it to get out. So
   does a player that explores, has tried what it can, and has a move from where it is to no place but
-  through lava, as on the stub of a bridge that is drawn in. It comes out or it dies. A place
-  is in a liquid when the player's feet are, 1 unit up, at its middle. Quake III's bots go into neither:
-  its `TFL_DEFAULT` (`code/game/be_aas.h`) has `TFL_WATER` in it and not `TFL_SLIME` or `TFL_LAVA`.
+  through lava, as on the stub of a bridge that is drawn in. It comes out or it dies. A place,
+  on a thing as on the world's floor, is in a liquid when the player's feet are, 1 unit up, at its
+  middle. Quake III's bots go into neither: its `TFL_DEFAULT` (`code/game/be_aas.h`) has `TFL_WATER`
+  in it and not `TFL_SLIME` or `TFL_LAVA`.
 
 ## NAV-5 Things that move
 
@@ -208,10 +209,9 @@ the thing do, so one rule serves a lift, a train, a bridge and a floor that a tr
   while it moves. They are those that NAV-5.4 proposes to the world's floors from where the thing is now,
   the shortest first, when there is a route on from where they lead. The trial says whether the thing is
   near enough by the time that the player jumps. Such a move is made once, and is no part of a route.
-- **NAV-5.9** A thing at a rest may lie over a floor of the world, as a stair that has risen from it. A
-  move that ends in such a thing is in no route while the thing is there. This holds for a thing with a
-  top that a player stands on. A shut door that fills its opening has none, and it opens when the player
-  comes.
+- **NAV-5.9** A thing at a rest may lie over a floor of the world, as a stair that has risen from it or a
+  shut door does. A door may open when the player comes, so the player tries a move that ends in such a
+  thing. Once the move has failed three times it is in no route while the thing is there.
 
 ## NAV-6 Finding the way through a level
 
@@ -243,8 +243,8 @@ can find one.
   uses it in the way of now, and still knows whether it has tried it and whether it did something.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things that
   move are among them. The player runs against a thing for 1.5 seconds, stands on one for 3 and shoots
-  at one for 6. It stops sooner when the thing moves, when an item is touched or gone, or when a thing
-  shot at takes no more damage.
+  at one for 6, besides the time that it takes to run there over the floor. It stops sooner when the
+  thing moves, when an item is touched or gone, or when a thing shot at takes no more damage.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing. So it does when
   it has an item more, as a key that stays where it lies in a game of several players.

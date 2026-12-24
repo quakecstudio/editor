@@ -28,6 +28,9 @@ use crate::water::Harm;
 const KEPT_OUT: f64 = 6.0;
 /// The most times that is doubled.
 const DOUBLED: u32 = 5;
+/// How many times a move that ends in a thing at rest has failed when no more is to be hoped of it, as the
+/// thing has not let the player by (NAV-5.9).
+const SHUT: u32 = 3;
 /// The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in
 /// its next (NAV-4.4).
 const FRAMES_TRIED: u8 = 24;
@@ -129,6 +132,11 @@ impl Failures {
     /// Whether the move `way` is kept out of routes at `now`.
     fn keep_out(&self, way: usize, now: f64) -> bool {
         self.0.get(&way).is_some_and(|failed| failed.until > now)
+    }
+
+    /// Whether the move `way` has failed so often that what it ends in lets no one by.
+    fn is_shut(&self, way: usize) -> bool {
+        self.0.get(&way).is_some_and(|failed| failed.times >= SHUT)
     }
 }
 
@@ -439,7 +447,7 @@ impl Journey {
     /// way (NAV-4.7). `None` when another does, or none does.
     pub(crate) fn breaks_out(&mut self, game: &Game<'_>, me: &Mover) -> Option<UserCmd> {
         let choose = |journey: &Self, scene: &Scene<'_>, here: Stand| {
-            let to_dry = |place| place != here.place && scene.areas.harm(place) != Harm::Kills;
+            let to_dry = |place| place != here.place && scene.harm(place) != Harm::Kills;
             let to_any = |place| place != here.place;
             let route = |lava, is_goal: &dyn Fn(PlaceId) -> bool| {
                 let mut found = None;
@@ -740,13 +748,14 @@ impl Journey {
                 if !is_there && !scene.may_come(made.to) {
                     continue;
                 }
-                let is_covered = made.lands == Lands::AtEnd
+                let is_covered = self.failed.is_shut(way)
+                    && made.lands == Lands::AtEnd
                     && scene.areas.floor(made.to).is_some()
                     && lying.covers(made.end);
                 if is_covered {
                     continue;
                 }
-                let hurts = match (scene.areas.harm(place), scene.areas.harm(made.to)) {
+                let hurts = match (scene.harm(place), scene.harm(made.to)) {
                     (Harm::None | Harm::Hurts, Harm::Kills) if lava == Lava::KeptOutOf => continue,
                     (Harm::None, Harm::Hurts) => SLIME_COST,
                     _ => 0,
