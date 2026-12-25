@@ -922,7 +922,6 @@ magic-number	crates/qs-sim/src/movement.rs	step:360.0
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:3
 magic-number	crates/qs-sim/src/physics.rs	SimCall::fly_move:7
 magic-number	crates/qs-sim/src/physics.rs	SimCall::physics_toss:3
-magic-number	crates/qs-sim/src/physics.rs	SimCall::push_move:4.0
 magic-number	crates/qs-sim/src/spawn.rs	above_space:32
 magic-number	crates/qs-sim/src/spawn.rs	apply_key:4
 magic-number	crates/qs-sim/src/spawn.rs	c_atoi:10

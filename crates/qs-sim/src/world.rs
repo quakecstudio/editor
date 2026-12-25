@@ -78,7 +78,7 @@ const H2_DEATHMATCH_OBJECTIVES: u32 = 0x8000_0000;
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
 const MAP_START_TIME: f64 = 1.0;
 /// `SOLID_BSP` (EDICT-10.3): the world is solid.
-const SOLID_BSP: f32 = 4.0;
+pub(crate) const SOLID_BSP: f32 = 4.0;
 /// The first client's edict, the host's own player (EDICT-5.1).
 pub const CLIENT_EDICT: usize = ClientId::FIRST.edict();
 /// The first client's edict, as the world's own code names it.

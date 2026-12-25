@@ -43,8 +43,8 @@ Quake III is read at `id-Software/Quake-III-Arena@dbe4ddb10315479fc00086f08e25d9
 | Bots, agents and the smoke player share the graph and the walker already | `crates/qs-bots/src/mind.rs`, `crates/qs-game/src/game/agent/goto.rs` | They do. Choosing where to go and opening what is in the way are written twice, and bots cannot open anything |
 | Failures gather in the moves that have rules | A walk of each exit route of id's 32 levels, 3,828 legs | Walking fails 1.5% of its legs, leaps 6.7%, rides 11%, falls 25% and standing jumps 50% |
 | The engine is fast enough to try moves in a running game | A copy of the world and a frame of it, timed on three levels | A copy takes 0.09 to 0.15 ms and a frame 0.05 to 0.33 ms |
-| It is fast enough for the level generator, which tries many levels | Not checked | **Unverified** |
-| Areas made from a Quake map's hulls serve as Quake III's do | Not checked | **Unverified** |
+| It is fast enough for the level generator, which tries many levels | `map.playability` on a generated medium level, timed once built | About 20 seconds for one level, too slow to try many. So `map.generate` no longer checks what it makes, and CI plays generated levels to their exits instead |
+| Areas made from a Quake map's hulls serve as Quake III's do | All 32 levels of id's Quake played to their exits, each three times with other random numbers, once built | 95 of the 96 plays reached the exit within 50 minutes of play. In the other, on e3m2, an ogre stood under the one lift down and the lift turned back each time |
 | A few routines make every move a level needs | A first try with 48 fixed inputs a move, on e1m8 and e1m6 | It made one of the four moves the walker fails, and missed three the walker gets past. Fixed inputs are not enough |
 
 ## Options
@@ -81,8 +81,8 @@ Option A, in these parts:
 - Bots play a deathmatch map worse until they have seen it.
 - `id-Software/Quake-III-Arena` becomes a porting upstream (`docs/porting.md`).
 
-Before any of it is built, a spike answers the unverified premises on one of id's levels and one
-generated level.
+The two premises that a proposal could not answer, the generator's speed and the areas, were checked
+on the system as built, and their rows above say how.
 
 ## Links
 

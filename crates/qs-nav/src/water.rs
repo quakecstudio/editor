@@ -221,6 +221,13 @@ impl Areas {
             .and_then(|(_, n, _)| self.water_id(n))
     }
 
+    /// The places of the water round `point` that a player swims straight to.
+    pub(crate) fn waters_round(&self, point: Vec3) -> impl Iterator<Item = PlaceId> {
+        let near = self.water().near(point);
+        near.filter(move |&(_, place)| self.swims_between(point, place))
+            .filter_map(|(n, _)| self.water_id(n))
+    }
+
     /// Whether a player swims straight from one point to the other.
     fn swims_between(&self, from: Vec3, to: Vec3) -> bool {
         let way = to - from;

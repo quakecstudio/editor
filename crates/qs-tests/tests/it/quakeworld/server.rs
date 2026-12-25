@@ -436,6 +436,23 @@ fn a_pusher_flattens_a_corpse_in_its_way() {
     );
 }
 
+// spec PHYS-3.7: a pusher with no brush model stays SOLID_NOT as it moves
+#[test]
+fn a_pusher_with_no_brush_model_stays_as_solid_as_it_was() {
+    let bsp_bytes = compiled(&room_with_pushers());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let ball =
+        "self.modelindex = 0; self.solid = 0; self.velocity = '0 0 48'; self.nextthink = 10;";
+    let bytes = quake_world(&pusher_source("", ball));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let lift = entity(&global(&world, &progs, "lift"));
+    let before = vector(&field(&world, &progs, lift, "origin"));
+    frames(&mut world, &progs, 3);
+    assert_ne!(vector(&field(&world, &progs, lift, "origin")), before);
+    assert_eq!(float(&field(&world, &progs, lift, "solid")), 0.0);
+}
+
 // spec QW-6.4: an entity standing on a pusher moves with it, by its origin
 #[test]
 fn a_pusher_carries_its_rider() {

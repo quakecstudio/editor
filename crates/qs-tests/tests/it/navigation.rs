@@ -2194,6 +2194,19 @@ fn an_explorer_walks_all_over_a_room() {
     assert!(explored(&progs, &map, 2880, Goal::Exit).left);
 }
 
+// spec NAV-6.6: a player that looks for the way out has been all through a pool of over 100
+// places in 25 seconds, as it does not swim to each
+#[test]
+fn an_explorer_swims_all_through_a_pool() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([384.0, 512.0], 0.0)], None);
+    add_pool(&mut map, 384.0);
+    let path = explored(&progs, &map, 2880, Goal::Exit).path;
+    let swam = path.iter().filter(|at| at.z() < -20.0).count();
+    assert!(swam > 0 && swam < 1800, "{swam} frames in the water");
+}
+
 // spec NAV-4.5, NAV-6.4: a player stands on a plate it has never seen move, is taken up to a floor
 // that nothing else leads to, and leaves by the way out there
 #[test]

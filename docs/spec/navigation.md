@@ -417,7 +417,8 @@ person can find one.
   (NAV-6.17).
 - **NAV-6.6** The parts of a floor are squares of 64 units. A trigger in a large room is crossed by a
   player that goes over all of them. It leaves out those where it would touch an exit that it knows, or
-  slide into one. A player on its way to a point goes over them too, but not within 10 seconds after a
+  slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in its
+  cube and the 26 round it, when it swims straight there (NAV-1.8), so that it does not swim to every one. A player on its way to a point goes over them too, but not within 10 seconds after a
   thing set off: that may be about to let it by.
 - **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
   knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it

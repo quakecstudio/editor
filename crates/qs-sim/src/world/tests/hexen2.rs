@@ -325,6 +325,30 @@ fn hexen2_pushers_turn_on_any_axis() {
     assert_eq!(run.world.vector(2, "angles"), [0.0; 3]);
 }
 
+// spec PHYS-3.7: a turning pusher with no brush model stays SOLID_NOT once it has pushed something
+#[test]
+fn hexen2_pushers_with_no_brush_model_stay_as_solid_as_they_were() {
+    let source = format!(
+        "void() ball = {{ self.movetype = 7; self.avelocity = '0 90 0'; self.nextthink = 100; \
+         setorigin(self, self.origin); }};\n\
+         void() stuck = {{ self.solid = 3; self.movetype = 4; self.flags = 512; {PLAYER_SIZE} \
+         setorigin(self, self.origin); }};\n"
+    );
+    let entities = [
+        entity("ball", "250 0 -10", ""),
+        entity("stuck", "250 0 -10", ""),
+    ]
+    .concat();
+    let mut run = hexen2_on(&hexen2_ledge(), &source, &entities, crate_box());
+    run.frames(3, 0.1).unwrap();
+    assert_ne!(
+        run.world.vector(FIRST + 1, "angles")[1],
+        0.0,
+        "it was pushed"
+    );
+    assert_eq!(run.world.float(FIRST, "solid"), 0.0);
+}
+
 // spec H2-12.8: Hexen II's splash is misc/hith2o.wav
 #[test]
 fn hexen2_splashes_with_its_own_sound() {

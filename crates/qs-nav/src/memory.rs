@@ -793,6 +793,14 @@ impl Memory {
             return Vec::new();
         }
         self.looks = level.world.time() + LOOKS;
+        if me.swims {
+            for place in level.areas.waters_round(me.at) {
+                if self.seen.contains(&place) {
+                    self.entered.insert(place);
+                    self.left.remove(&place);
+                }
+            }
+        }
         let items = level.edicts().items(EdictNumber::new(level.id.edict()));
         self.has(items, me.at);
         let Some((eye, _)) = level.world.player_view(level.id) else {
