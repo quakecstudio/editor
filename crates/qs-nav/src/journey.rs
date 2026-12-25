@@ -267,8 +267,8 @@ impl Journey {
     }
 
     /// Whether a move that is kept out of its routes at `now` comes back into them by itself (NAV-4.3).
-    pub(crate) fn waits_for_a_way(&self, now: f64) -> bool {
-        self.failed.is_waited_for(now)
+    pub(crate) fn waits_for_a_way(&mut self, now: f64) -> bool {
+        self.failed.waits_for_one(now)
     }
 
     /// The things that stopped the player in the moves that it means to make again, by their edicts, with

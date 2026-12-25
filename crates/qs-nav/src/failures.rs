@@ -241,10 +241,17 @@ impl Failures {
         true
     }
 
-    /// Whether it means to make a move again that is kept out of routes at `now`.
-    pub(crate) fn is_waited_for(&self, now: f64) -> bool {
-        let mut failed = self.moves.values();
-        failed.any(|failed| failed.until > now && !failed.is_given_up())
+    /// Whether a player with nothing else to do waits at `now` for a move that is kept out of routes. It does
+    /// so for no longer than `KEPT_OUT` after the move failed (NAV-6.7).
+    pub(crate) fn waits_for_one(&mut self, now: f64) -> bool {
+        let mut any = false;
+        for failed in self.moves.values_mut() {
+            if failed.until > now && !failed.is_given_up() {
+                any = true;
+                failed.until = failed.until.min(failed.last + KEPT_OUT);
+            }
+        }
+        any
     }
 
     /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
@@ -411,20 +418,36 @@ mod tests {
         assert!(failures.keep_out(MoveId::numbered(6), 1000.0));
     }
 
+    // spec NAV-6.7: a player with nothing else to do makes a move again 6 seconds after that failed, though it
+    // had to wait for 48
+    #[test]
+    fn a_player_with_nothing_else_to_do_waits_no_longer_than_six_seconds() {
+        let there = PlaceId::numbered(1).unwrap();
+        let way = MoveId::numbered(3);
+        let mut failures = Failures::default();
+        failures.makes(way);
+        for _ in 0..4 {
+            failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
+        }
+        assert!(failures.keep_out(way, 40.0));
+        assert!(failures.waits_for_one(2.0));
+        assert!(failures.keep_out(way, 6.5) && !failures.keep_out(way, 7.0));
+    }
+
     // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is back in
     // routes or is given up
     #[test]
-    fn a_move_kept_out_for_a_time_is_waited_for() {
+    fn a_move_kept_out_for_a_time_waits_for_one() {
         let mut failures = Failures::default();
-        assert!(!failures.is_waited_for(1.0));
+        assert!(!failures.waits_for_one(1.0));
         failures.add(
             (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
             1.0,
             Vec3::ZERO,
             Vec::new(),
         );
-        assert!(failures.is_waited_for(1.0 + KEPT_OUT / 2.0));
-        assert!(!failures.is_waited_for(1.0 + KEPT_OUT));
+        assert!(failures.waits_for_one(1.0 + KEPT_OUT / 2.0));
+        assert!(!failures.waits_for_one(1.0 + KEPT_OUT));
         failures.add(
             (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
             20.0,
@@ -437,7 +460,7 @@ mod tests {
             Vec3::ZERO,
             Vec::new(),
         );
-        assert!(!failures.is_waited_for(41.0));
+        assert!(!failures.waits_for_one(41.0));
     }
 
     // spec NAV-4.3, NAV-6.13: a move given up is in routes again once what stopped it is found to move, or

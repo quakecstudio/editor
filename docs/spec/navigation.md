@@ -403,7 +403,8 @@ can find one.
     had not worked before.
 
   While a move is only kept out of its routes for a time (NAV-4.3), it waits for that move to come back,
-  though the two minutes are over.
+  though the two minutes are over. With nothing else to do it does not wait longer than 6 seconds after the
+  move failed.
 
   When it dies the two minutes begin anew, as it begins again elsewhere.
 - **NAV-6.8** A player has one of four goals:
@@ -439,10 +440,12 @@ can find one.
 - **NAV-6.13** What sets off while a player uses a thing, or within 3.5 seconds after, was moved by that
   thing. The player uses a thing from when it is at it. So a door that opens as the player runs against it
   was not opened by the item that the player took a second before. One that begins to move less than half a second after it last did has not set off again: it goes on,
-  as a lift that comes down on a player turns back again and again. What is known to move a thing is not replaced by another that the player uses later, as the first
-  of the stairs of id's `e3m4` that it steps on while the others still rise. A move may fail for something that a thing has moved before. Either the player is against it, as
+  as a lift that comes down on a player turns back again and again. A player knows all the things that have
+  moved a thing, as two buttons may move one door. When one of them moves it that another had moved last, it
+  has undone what that did. The player means to use the other again then. So it does with the electrodes of
+  id's `e1m7`, which two buttons set and a third fires. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
-  raises for ten seconds. The player then uses that thing once more, and at once has the move in its routes again
+  raises for ten seconds. The player then uses each thing that moves it once more, and at once has the move in its routes again
   when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
   afar it would be shut again before the player is there. A thing may have set off by chance just as the player
   used another. When the player has used that other one twice in a row and the thing has not set off, the

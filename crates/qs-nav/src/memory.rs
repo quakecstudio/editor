@@ -4,7 +4,6 @@
 //!
 //! Implements NAV-6.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
@@ -121,30 +120,33 @@ impl Opener {
     }
 }
 
-/// Notes in `moved_by` that `used` has moved `thing`, which set off at `at`, and says whether that is news.
-/// What is known to move it still does, whatever else the player has used since (NAV-6.13).
-fn learns_opener(
-    moved_by: &mut BTreeMap<EdictNumber, Opener>,
-    thing: EdictNumber,
-    used: LastUse,
-    at: f64,
-) -> bool {
-    match moved_by.entry(thing) {
-        Entry::Vacant(unknown) => {
-            unknown.insert(Opener {
-                used,
-                moved: at,
-                in_vain: 0,
-            });
-            true
+/// The things that a player has used that each move another, by their edicts (NAV-6.13).
+#[derive(Clone, Debug, Default)]
+struct Openers(BTreeMap<EdictNumber, Opener>);
+
+impl Openers {
+    /// Notes that `used` has moved the thing, which set off at `at`. Gives the one that had moved it last
+    /// when that is another, as `used` has undone what that did.
+    fn learn(&mut self, used: LastUse, at: f64) -> Option<EdictNumber> {
+        let last = self.0.values().max_by(|a, b| a.moved.total_cmp(&b.moved));
+        let last = last.map(|by| by.used.edict);
+        let opener = self.0.entry(used.edict).or_insert(Opener {
+            used,
+            moved: f64::NEG_INFINITY,
+            in_vain: 0,
+        });
+        if opener.moved >= used.began {
+            return None;
         }
-        Entry::Occupied(mut known) => {
-            let opener = known.get_mut();
-            if opener.used.edict == used.edict && opener.moved < used.began {
-                opener.moved = at;
-            }
-            false
-        }
+        opener.moved = at;
+        last.filter(|&last| last != used.edict)
+    }
+
+    /// Whether any is still taken to move the thing that set off last at `set_off`, now that the player has
+    /// used `over`. Those that are not are left out.
+    fn still_move(&mut self, over: &LastUse, set_off: Option<f64>) -> bool {
+        self.0.retain(|_, by| by.still_moves(over, set_off));
+        !self.0.is_empty()
     }
 }
 
@@ -182,7 +184,7 @@ pub(crate) struct Memory {
     /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
     pub(crate) items: Option<u32>,
     /// What moved each of the things that move, by their edicts, and what the player has used last.
-    moved_by: BTreeMap<EdictNumber, Opener>,
+    moved_by: BTreeMap<EdictNumber, Openers>,
     pub(crate) used: Option<LastUse>,
     /// The things that moved when it last looked, and when each that has moved set off last.
     moving: BTreeSet<EdictNumber>,
@@ -275,12 +277,14 @@ impl Memory {
     fn tops_raised(&self, scene: &Scene<'_>) -> BTreeSet<PlaceId> {
         let now = scene.world.time();
         let is_raised = |thing: EdictNumber| {
+            let set_off = self.set_off.get(&thing).map(|set_off| set_off.last);
+            let stood = self.stood_on.get(&thing);
             self.moved_by.get(&thing).is_some_and(|by| {
-                let set_off = self.set_off.get(&thing).map(|set_off| set_off.last);
-                let stood = self.stood_on.get(&thing);
-                by.used.edict != thing
-                    && by.has_put_it_there(set_off, now)
-                    && stood.is_none_or(|&stood| stood < by.moved)
+                by.0.values().any(|by| {
+                    by.used.edict != thing
+                        && by.has_put_it_there(set_off, now)
+                        && stood.is_none_or(|&stood| stood < by.moved)
+                })
             })
         };
         let stops = scene.things.stops.iter();
@@ -516,7 +520,7 @@ impl Memory {
             // What it did not set off this time was set off by something else before.
             let set_off = &self.set_off;
             self.moved_by
-                .retain(|thing, by| by.still_moves(&over, set_off.get(thing).map(|at| at.last)));
+                .retain(|thing, by| by.still_move(&over, set_off.get(thing).map(|at| at.last)));
         }
         if let Some(used) = self.used {
             let set_off = self.set_off.iter();
@@ -524,15 +528,17 @@ impl Memory {
                 let Some(at) = at.first_since(used.began) else {
                     continue;
                 };
-                if learns_opener(&mut self.moved_by, thing, used, at) {
+                if !self.moved_by.contains_key(&thing) {
                     journey.may_pass(thing);
                 }
-                let moves_it = self.moved_by.get(&thing);
-                if moves_it.is_some_and(|by| by.used.edict == used.edict) {
-                    journey.moved_by_use(thing, at);
-                } else {
-                    journey.lets_by(thing, at);
+                let undone = self.moved_by.entry(thing).or_default().learn(used, at);
+                if let Some(other) = undone.and_then(|other| self.things.get_mut(&other))
+                    && matches!(other.what, Use::Press | Use::Shoot)
+                    && other.tried == Tried::Yes
+                {
+                    other.tried = Tried::Again;
                 }
+                journey.moved_by_use(thing, at);
             }
         }
         let scene = level.scene(journey.things());
@@ -555,26 +561,27 @@ impl Memory {
                 }
                 continue;
             };
+            let set_off = self.set_off.get(&stopper).map(|at| at.last);
             // To use that again would only have it stand in the way again.
-            if moves_it.has_put_it_there(self.set_off.get(&stopper).map(|at| at.last), now) {
-                continue;
-            }
-            let opener = moves_it.used;
-            let Some(thing) = self.things.get_mut(&opener.edict) else {
-                continue;
-            };
-            if thing.used > stop.when {
-                continue;
-            }
-            if opener.edict != stopper {
-                thing.tried = Tried::No;
-            } else if opener.what == Use::Shoot
-                && let Some(place) = scene.place_at(stop.at)
-            {
-                // Shot from afar it may be shut again before the player is there.
-                thing.what = Use::Shoot;
-                thing.tried = Tried::No;
-                thing.from = BTreeMap::from([(place, stop.at)]);
+            let others = moves_it.0.values();
+            for by in others.filter(|by| !by.has_put_it_there(set_off, now)) {
+                let opener = by.used;
+                let Some(thing) = self.things.get_mut(&opener.edict) else {
+                    continue;
+                };
+                if thing.used > stop.when {
+                    continue;
+                }
+                if opener.edict != stopper {
+                    thing.tried = Tried::No;
+                } else if opener.what == Use::Shoot
+                    && let Some(place) = scene.place_at(stop.at)
+                {
+                    // Shot from afar it may be shut again before the player is there.
+                    thing.what = Use::Shoot;
+                    thing.tried = Tried::No;
+                    thing.from = BTreeMap::from([(place, stop.at)]);
+                }
             }
         }
     }
@@ -964,48 +971,51 @@ mod tests {
         assert!(!lift.goes_on(2.4));
     }
 
-    // spec NAV-6.13: a stair that a button raised is moved by the button still, though the player stepped on
-    // another stair as it rose
+    // spec NAV-6.13: a player knows all that moves a thing, and finds out once each time that one of them has
+    // undone what another did
     #[test]
-    fn what_moves_a_thing_is_not_replaced_by_what_is_used_later() {
-        let [button, step, stair] = [36, 33, 34].map(EdictNumber::new);
+    fn all_that_moves_a_thing_is_known() {
+        let [sets, fires] = [33, 83].map(EdictNumber::new);
         let used = |edict, began| LastUse {
             edict,
             what: Use::Press,
             began,
             ended: began,
         };
-        let mut moved_by = BTreeMap::new();
-        assert!(learns_opener(&mut moved_by, stair, used(button, 1.0), 1.0));
-        assert!(!learns_opener(&mut moved_by, stair, used(step, 2.0), 2.0));
-        assert_eq!(moved_by[&stair].used.edict, button);
+        let mut openers = Openers::default();
+        assert_eq!(openers.learn(used(sets, 1.0), 1.5), None);
+        assert_eq!(openers.learn(used(fires, 5.0), 6.0), Some(sets));
+        assert_eq!(openers.learn(used(fires, 5.0), 6.0), None);
+        assert_eq!(openers.learn(used(sets, 9.0), 9.5), Some(fires));
+        assert_eq!(openers.learn(used(sets, 19.0), 19.5), None);
+        assert!(openers.0.keys().eq(&[sets, fires]));
     }
 
     // spec NAV-6.13: a stair that a button has raised into the way is not raised again before it has sunk, or
     // has stood there for 30 seconds
     #[test]
     fn what_a_button_has_put_in_the_way_is_left_there() {
-        let [button, stair] = [38, 34].map(EdictNumber::new);
+        let button = EdictNumber::new(38);
         let used = |began| LastUse {
             edict: button,
             what: Use::Press,
             began,
             ended: began + 0.5,
         };
-        let mut moved_by = BTreeMap::new();
-        assert!(learns_opener(&mut moved_by, stair, used(1.0), 1.5));
-        assert!(moved_by[&stair].has_put_it_there(Some(1.5), 11.0));
+        let mut openers = Openers::default();
+        openers.learn(used(1.0), 1.5);
+        assert!(openers.0[&button].has_put_it_there(Some(1.5), 11.0));
         assert!(
-            !moved_by[&stair].has_put_it_there(Some(11.5), 12.0),
+            !openers.0[&button].has_put_it_there(Some(11.5), 12.0),
             "it has sunk"
         );
-        assert!(!moved_by[&stair].has_put_it_there(Some(1.5), 31.6));
+        assert!(!openers.0[&button].has_put_it_there(Some(1.5), 31.6));
 
-        assert!(!learns_opener(&mut moved_by, stair, used(40.0), 40.5));
-        assert!(moved_by[&stair].has_put_it_there(Some(40.5), 50.0));
-        assert!(!learns_opener(&mut moved_by, stair, used(40.0), 43.0));
+        openers.learn(used(40.0), 40.5);
+        assert!(openers.0[&button].has_put_it_there(Some(40.5), 50.0));
+        openers.learn(used(40.0), 43.0);
         assert!(
-            !moved_by[&stair].has_put_it_there(Some(43.0), 44.0),
+            !openers.0[&button].has_put_it_there(Some(43.0), 44.0),
             "it has gone back at once"
         );
     }
