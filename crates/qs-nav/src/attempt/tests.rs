@@ -11,13 +11,13 @@
 
 use std::collections::BTreeMap;
 
-use qs_sim::Motion;
+use qs_sim::{EdictNumber, Motion};
 use qs_units::Vec3;
 
-use super::{Footing, JUMP, Making, Mover};
+use super::{Attempt, Footing, JUMP, Player};
 use crate::areas::tests::{areas, cuboid, slab};
-use crate::making::EACH_FRAME;
 use crate::moves::{Move, Travel};
+use crate::player::EACH_FRAME;
 
 /// A move of `travel` east from the start, up by `rise`, in a level that has such floors.
 fn east(travel: Travel, rise: f32) -> Move {
@@ -32,8 +32,8 @@ fn east(travel: Travel, rise: f32) -> Move {
     }
 }
 
-fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Mover {
-    Mover {
+fn mover(at: [f32; 3], velocity: [f32; 3], on_ground: bool) -> Player {
+    Player {
         at: Vec3::from_array(at),
         velocity: Vec3::from_array(velocity),
         on_ground,
@@ -77,11 +77,11 @@ fn a_player_in_water_faces_away_from_a_wall() {
 // and back when that would carry it past, by no more than takes off what is too much; one that has yet to rise to a ledge runs on
 #[test]
 fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
-    let mut making = Making::new(east(Travel::Leap, 0.0));
+    let mut attempt = Attempt::new(east(Travel::Leap, 0.0));
     // From 64 up it falls for 0.4 seconds.
     let mut runs = |speed: f32, height: f32| {
         let me = mover([0.0, 0.0, height], [speed, 0.0, 0.0], false);
-        making.steer(&me, Footing::Elsewhere).forward
+        attempt.steer(&me, Footing::Elsewhere).forward
     };
     assert!(runs(200.0, 64.0) > 0.0, "80 along of 100");
     // It falls 0.393 seconds, as the first frame takes its whole share of the gravity. So it is 5.6 a
@@ -100,18 +100,18 @@ fn a_player_in_the_air_runs_back_when_it_would_fly_past() {
 // neither in the air nor once up; a leap is pressed in the last frame before the edge, and once
 #[test]
 fn a_jump_is_held_until_the_player_is_off_the_ground() {
-    let pressed = |making: &mut Making, at: [f32; 3], on_ground: bool| {
-        making
+    let pressed = |attempt: &mut Attempt, at: [f32; 3], on_ground: bool| {
+        attempt
             .steer(&mover(at, [0.0; 3], on_ground), Footing::Elsewhere)
             .buttons
             == JUMP
     };
-    let mut jump = Making::new(east(Travel::Jump, 40.0));
+    let mut jump = Attempt::new(east(Travel::Jump, 40.0));
     let under = [90.0, 0.0, 0.0];
     assert!([(); 4].map(|()| pressed(&mut jump, under, true)) == [true; 4]);
     assert!(!pressed(&mut jump, under, false), "in the air");
     assert!(!pressed(&mut jump, [90.0, 0.0, 40.0], true), "up");
-    let mut leap = Making::new(east(Travel::Leap, 0.0));
+    let mut leap = Attempt::new(east(Travel::Leap, 0.0));
     assert!(!pressed(&mut leap, [30.0, 0.0, 0.0], true), "short of it");
     assert!(pressed(&mut leap, [41.0, 0.0, 0.0], true), "at the edge");
     assert!(pressed(&mut leap, [42.0, 0.0, 0.0], true), "not off it yet");
@@ -119,7 +119,7 @@ fn a_jump_is_held_until_the_player_is_off_the_ground() {
     assert!(!pressed(&mut leap, [50.0, 0.0, 0.0], true), "once");
     // At 288 a second it runs 4 in a frame.
     let runs = |x: f32| {
-        let mut leap = Making::new(east(Travel::Leap, 0.0));
+        let mut leap = Attempt::new(east(Travel::Leap, 0.0));
         let me = mover([x, 0.0, 0.0], [288.0, 0.0, 0.0], true);
         leap.steer(&me, Footing::Elsewhere).buttons == JUMP
     };
@@ -133,20 +133,20 @@ fn a_jump_is_held_until_the_player_is_off_the_ground() {
 #[test]
 fn a_move_is_made_on_the_floor_it_goes_to() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
-    let up = |made: &&Move| made.end.z() > made.start.z() + 1.0;
+    let up = |mv: &&Move| mv.end.z() > mv.start.z() + 1.0;
     let step = level.moves(&Motion::DECLARED).iter().find(up).copied();
     let step = step.unwrap();
-    let mut making = Making::from_floor(step);
+    let mut attempt = Attempt::from_floor(step);
     let [x, y, z] = step.start.get();
     let short = mover([x, y - 50.0, z], [0.0; 3], true);
-    let command = making.runs_to_start(&short, || false).unwrap();
+    let command = attempt.runs_to_start(&short, || false).unwrap();
     assert!((command.angles[1] - 90.0).abs() < 0.01, "to the start");
     let there = mover([x, y, z], [0.0; 3], true);
-    assert_eq!(making.runs_to_start(&there, || false), None);
-    let command = making.steer(&there, Footing::Elsewhere);
+    assert_eq!(attempt.runs_to_start(&there, || false), None);
+    let command = attempt.steer(&there, Footing::Elsewhere);
     assert!(command.angles[1].abs() < 0.01 && command.forward > 0.0);
     let end = step.end;
-    let on = |x: f32, z: f32| making.ends_at(level.place_at(Vec3::new(x, y, z)));
+    let on = |x: f32, z: f32| attempt.ends_at(level.place_at(Vec3::new(x, y, z)));
     assert!(on(end.x(), end.z()));
     assert!(on(end.x() + 60.0, end.z()), "anywhere on it");
     assert!(!on(end.x(), end.z() + 30.0), "in the air");
@@ -160,9 +160,9 @@ fn there_are_three_moves_of_each_way_between_two_floors() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(120.0, 256.0, 0.0)]);
     let moves = level.moves(&Motion::DECLARED);
     let mut kinds: BTreeMap<_, Vec<Move>> = BTreeMap::new();
-    for made in moves {
-        let kind = (made.from, made.to, made.travel);
-        kinds.entry(kind).or_default().push(made);
+    for mv in moves {
+        let kind = (mv.from, mv.to, mv.travel);
+        kinds.entry(kind).or_default().push(mv);
     }
     assert!(kinds.values().any(|kind| kind.len() == 3));
     for kind in kinds.values() {
@@ -175,7 +175,7 @@ fn there_are_three_moves_of_each_way_between_two_floors() {
     let leaps = kinds
         .values()
         .flatten()
-        .filter(|made| made.travel == Travel::Leap && (made.end.z() - made.start.z()).abs() < 1.0);
+        .filter(|mv| mv.travel == Travel::Leap && (mv.end.z() - mv.start.z()).abs() < 1.0);
     let shortest = leaps.map(Move::across).reduce(f32::min).unwrap();
     // The pit is 88 across between where the player's middle leaves one floor and comes to the other.
     assert!(shortest > 88.0 && shortest < 180.0, "{shortest}");
@@ -199,7 +199,7 @@ fn a_narrow_way_is_proposed_both_in_and_out() {
     assert_ne!(wide, narrow);
     let moves = level.moves(&Motion::DECLARED);
     let goes = |from, to| {
-        let mut ways = moves.iter().map(|made| (made.from, made.to));
+        let mut ways = moves.iter().map(|mv| (mv.from, mv.to));
         ways.any(|way| way == (from, to))
     };
     assert!(goes(narrow, wide), "out");
@@ -210,9 +210,9 @@ fn a_narrow_way_is_proposed_both_in_and_out() {
 // runs on while it is still on the one it came from
 #[test]
 fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
-    let made = east(Travel::Walk, 0.0);
+    let mv = east(Travel::Walk, 0.0);
     let near = mover([96.0, 0.0, 0.0], [0.0; 3], true);
-    let runs = |footing| Making::new(made).steer(&near, footing).forward;
+    let runs = |footing| Attempt::new(mv).steer(&near, footing).forward;
     assert!(runs(Footing::Elsewhere) > 0.0);
     assert!(runs(Footing::There).abs() < 1.0);
 }
@@ -221,8 +221,8 @@ fn a_player_stops_on_the_floor_it_goes_to_and_not_short_of_it() {
 // nothing carries stands where it is
 #[test]
 fn a_carried_player_goes_to_the_middle_of_what_carries_it() {
-    let carried = |x: f32| Mover {
-        carried_by: Some(5),
+    let carried = |x: f32| Player {
+        carried_by: Some(EdictNumber::new(5)),
         carried_at: Some(Vec3::new(64.0, 0.0, -90.0)),
         ..mover([x, 0.0, 0.0], [0.0; 3], true)
     };

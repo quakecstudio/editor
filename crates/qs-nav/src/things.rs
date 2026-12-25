@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The things of a level that a player goes to for what they do (NAV-6.3).
+//!
+//! Implements NAV-6.3.
+
+use std::collections::BTreeMap;
+
+use qs_sim::{Body, EdictNumber, QcValue};
+use qs_units::{Bounds, Vec3};
+
+use crate::areas::{Areas, PlaceId};
+use crate::ground::{OVER_BOX, UNDER};
+use crate::level::Level;
+use crate::moves::{Lands, Move, Travel};
+use crate::navigator::Goal;
+use crate::scene::Scene;
+use crate::stops::{MovingThings, SOLID_BSP};
+
+/// `SOLID_TRIGGER`.
+const SOLID_TRIGGER: f32 = 1.0;
+/// The class of what ends a level, in each of the games.
+const EXIT: &[u8] = b"trigger_changelevel";
+/// The classes of what sends a player elsewhere, in each of the games.
+const SENDS: [&[u8]; 2] = [b"trigger_teleport", b"trigger_push"];
+/// How much higher than it stands a player's box is at the top of a jump, and a little less.
+const JUMPS: f32 = 40.0;
+/// `FL_CLIENT` and `FL_MONSTER`.
+const FL_CLIENT: f32 = 8.0;
+const FL_MONSTER: f32 = 32.0;
+
+/// How far a player's weapon strikes, and so where it goes to hit a thing (NAV-6.4, BOT-6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// From afar: a shot, a missile or a beam.
+    #[default]
+    Ranged,
+    /// Only what is just in front of its holder: id's `W_FireAxe` traces
+    /// "`source + v_forward*64`", as Hexen II's gauntlets, warhammer, sickle, punch dagger and
+    /// vorpal sword do (`gauntlet_fire`, `warhammer_fire`, `sickle_fire`, `fire_punchdagger`,
+    /// `vorpal_melee`).
+    Melee,
+}
+
+/// Something that a player goes to for what it does (NAV-6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// It leaves the level by it.
+    Exit,
+    /// It runs against it, as a button or a door.
+    Press,
+    /// It stands on it, as a lift.
+    Stand,
+    /// It runs over it to have it, as a key.
+    Take,
+    /// It goes or jumps into it to be sent elsewhere, as a teleporter or a wind that blows it up a shaft.
+    Enter,
+    /// It shoots at it, as a button that no one reaches.
+    Shoot,
+    /// It walks over a part of a floor where it has not been.
+    Cover,
+}
+
+impl Use {
+    /// What a player uses `body` by, `None` when it is nothing to use (NAV-6.3).
+    pub(crate) fn of(body: &Body, scene: &Scene<'_>) -> Option<Self> {
+        let has = |flag: f32| (body.flags / flag).rem_euclid(2.0) >= 1.0;
+        if has(FL_CLIENT) || has(FL_MONSTER) {
+            return None;
+        }
+        let is_model = body.modelindex > 1.0;
+        let is_brush = is_model && body.solid.total_cmp(&SOLID_BSP).is_eq();
+        if body.solid.total_cmp(&SOLID_TRIGGER).is_eq() {
+            return if body.classname == EXIT {
+                Some(Self::Exit)
+            } else if SENDS.contains(&body.classname.as_slice()) {
+                Some(Self::Enter)
+            } else {
+                // One that flies, as a ball of lava does, is there to be kept out of the way of.
+                let is_still = !scene.edicts().is_moving(EdictNumber::new(body.number));
+                (is_model && is_still).then_some(Self::Take)
+            };
+        }
+        // A box that bursts is shot by no one who only looks for a way.
+        if body.takedamage > 0.0 && (is_brush || !is_model) {
+            return Some(Self::Shoot);
+        }
+        let is_touched = matches!(
+            scene.edicts().field(EdictNumber::new(body.number), "touch"),
+            Some(QcValue::Function(name)) if !name.is_empty()
+        );
+        (is_brush && is_touched).then_some(Self::Press)
+    }
+
+    /// Whether the thing `edict` has done what the player uses it for.
+    pub(crate) fn is_done(self, level: &Level<'_>, edict: EdictNumber) -> bool {
+        match self {
+            Self::Take => level.edicts().is_zero(edict, "solid"),
+            Self::Shoot => level.edicts().is_zero(edict, "takedamage"),
+            Self::Exit | Self::Press | Self::Stand | Self::Enter | Self::Cover => false,
+        }
+    }
+}
+
+/// A thing that a player has seen.
+#[derive(Clone, Debug)]
+pub(crate) struct Usable {
+    pub(crate) what: Use,
+    pub(crate) bounds: Bounds,
+    /// Where the player goes to touch it, one point in each place that it is touched from.
+    pub(crate) from: BTreeMap<PlaceId, Vec3>,
+    /// Where it goes to strike it, when it is shot at.
+    pub(crate) beside: BTreeMap<PlaceId, Vec3>,
+    /// How many of the rests of things that move have been looked at for such a point.
+    pub(crate) stops_seen: usize,
+    pub(crate) is_tried: bool,
+    /// Whether it did something when it was tried.
+    pub(crate) has_worked: bool,
+    /// The bits of `items` that a door said it wants when the player ran at it, or that the player had
+    /// from an item (NAV-6.14).
+    pub(crate) keys: u32,
+    /// When the player used it last.
+    pub(crate) used: f64,
+    /// Whether it is elsewhere than where the player saw it first, as a door that stands open.
+    pub(crate) has_moved: bool,
+    /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
+    pub(crate) is_entered: bool,
+}
+
+impl Usable {
+    /// One in `bounds` that no player has tried, touched from nowhere yet.
+    pub(crate) const fn new(what: Use, bounds: Bounds) -> Self {
+        Self {
+            what,
+            bounds,
+            from: BTreeMap::new(),
+            beside: BTreeMap::new(),
+            stops_seen: 0,
+            is_tried: false,
+            has_worked: false,
+            keys: 0,
+            used: 0.0,
+            has_moved: false,
+            is_entered: false,
+        }
+    }
+
+    /// Where a player whose weapon has `reach` goes to use it.
+    pub(crate) const fn from(&self, reach: Reach) -> &BTreeMap<PlaceId, Vec3> {
+        match (self.what, reach) {
+            (Use::Shoot, Reach::Melee) => &self.beside,
+            _ => &self.from,
+        }
+    }
+
+    /// Whether a player at `at` touches it, or is less than `across` from it to the side.
+    pub(crate) fn is_at(&self, at: Vec3, across: f32) -> bool {
+        let nearest = at.max(self.bounds.mins()).min(self.bounds.maxs());
+        let [x, y, z] = (nearest - at).get().map(f32::abs);
+        x < across && y < across && z < OVER_BOX
+    }
+
+    /// Whether a player on its way to `goal` tries it: an exit only to leave by it.
+    pub(crate) fn is_wanted(&self, goal: Goal) -> bool {
+        !self.is_tried && (self.what != Use::Exit || goal == Goal::Exit)
+    }
+
+    /// Whether it is a door that has not opened to the player yet, and wants a key.
+    pub(crate) fn is_locked(&self) -> bool {
+        self.what == Use::Press && !self.has_worked && self.keys != 0
+    }
+
+    /// How far under its box a player's origin may be as it touches it, or as it jumps up into it.
+    pub(crate) const fn under(&self) -> f32 {
+        match self.what {
+            Use::Enter => UNDER + JUMPS,
+            Use::Exit | Use::Press | Use::Stand | Use::Take | Use::Shoot | Use::Cover => UNDER,
+        }
+    }
+
+    /// The move into it of a player that goes to `at` on `place` first, which leads where it sends the
+    /// player (NAV-6.10).
+    pub(crate) fn entered(&self, place: PlaceId, at: Vec3) -> Move {
+        let middle = self.bounds.mins().midpoint(self.bounds.maxs());
+        let jumps = self.bounds.mins().z() > at.z() + UNDER;
+        Move {
+            from: place,
+            to: place,
+            travel: if jumps { Travel::Jump } else { Travel::Walk },
+            start: at,
+            end: middle.with_z(if jumps {
+                self.bounds.maxs().z()
+            } else {
+                at.z()
+            }),
+            edge: 0.0,
+            lands: Lands::Elsewhere,
+        }
+    }
+
+    /// Finds where it is touched from on the tops of the things that move, those of `rests` not looked at
+    /// yet; `edict` is its own.
+    pub(crate) fn touched_on(&mut self, areas: &Areas, things: &MovingThings, edict: EdictNumber) {
+        let under = self.under();
+        for ground in things.grounds(areas, edict).skip(self.stops_seen) {
+            self.stops_seen = self.stops_seen.saturating_add(1);
+            for (place, at) in ground
+                .into_iter()
+                .flat_map(|g| g.touched_from(self.bounds, under))
+            {
+                self.from.entry(place).or_insert(at);
+            }
+        }
+    }
+}

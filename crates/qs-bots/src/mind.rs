@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qs_nav::{Goal as To, Hits, Level, Navigator, Step};
+use qs_nav::{Goal as To, Level, Navigator, Reach, Step};
 use qs_sim::collision::Collision;
 use qs_sim::{
     Body, BotSkill, ClientId, GameBody, PLAYER_FEET, STEP_HEIGHT, UserCmd, World, WorldError,
@@ -17,7 +17,7 @@ use crate::aim::{angle_between, angles_to};
 use crate::fight::Fight;
 use crate::goals::{HELD_WEAPON, choose, follow_need};
 use crate::rng::BotRng;
-use crate::weapons::{Reach, Weapons};
+use crate::weapons::Weapons;
 
 /// The button of a move that fires (PHYS-9.6).
 pub(crate) const ATTACK: u8 = 1;
@@ -476,11 +476,8 @@ impl Mind {
             return self.respawn(view.me);
         }
         self.pressed = false;
-        let reach = weapons.best(view.me).map(|weapon| weapon.reach);
-        navigator.hits(match reach {
-            Some(Reach::Melee) => Hits::Beside,
-            Some(Reach::Ranged) | None => Hits::Afar,
-        });
+        let best = weapons.best(view.me);
+        navigator.set_reach(best.map_or(Reach::Ranged, |weapon| weapon.reach));
         let step = navigator.step(level, to);
         self.has_no_way_on =
             self.purpose != Purpose::Play && to == self.purpose.looks_for() && step == Step::NoWay;
@@ -507,7 +504,10 @@ impl Mind {
             }
         };
         let target = navigator.target();
-        let target = target.and_then(|n| view.bodies.iter().find(|body| body.number == n));
+        let target = target.and_then(|thing| {
+            let mut bodies = view.bodies.iter();
+            bodies.find(|body| body.number == thing.index())
+        });
         self.fight
             .on_the_way(view, weapons, &mut self.rng, going, target)
     }

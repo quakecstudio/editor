@@ -9,7 +9,8 @@
 use qs_sim::UserCmd;
 use qs_units::Vec3;
 
-use crate::making::{Mover, RUN};
+use crate::attempt::RUN;
+use crate::player::Player;
 
 /// Under this speed along its way a player is held up.
 const HELD_UP: f32 = 40.0;
@@ -46,7 +47,7 @@ impl Side {
 
 /// A player's running over a floor, round what holds it up.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Round {
+pub(crate) struct Sidestep {
     side: Side,
     /// How many frames in a row it has been held up.
     blocked: u8,
@@ -56,7 +57,7 @@ pub(crate) struct Round {
     aside: u8,
 }
 
-impl Round {
+impl Sidestep {
     /// Held up by nothing yet.
     pub(crate) const NEW: Self = Self {
         side: Side::Right,
@@ -74,7 +75,7 @@ impl Round {
     /// beside it that moves, as a door that opens.
     pub(crate) fn command(
         &mut self,
-        me: &Mover,
+        me: &Player,
         way: Vec3,
         is_let_by: impl FnOnce() -> bool,
     ) -> UserCmd {
@@ -111,12 +112,12 @@ mod tests {
     use qs_sim::Motion;
 
     use super::*;
-    use crate::making::EACH_FRAME;
+    use crate::player::EACH_FRAME;
 
     /// The ways that a player on the ground at each of `speeds` along east is turned to, in degrees.
     fn turned(speeds: impl IntoIterator<Item = f32>) -> Vec<f32> {
-        let mut round = Round::NEW;
-        let of = |speed| Mover {
+        let mut round = Sidestep::NEW;
+        let of = |speed| Player {
             at: Vec3::ZERO,
             velocity: Vec3::new(speed, 0.0, 0.0),
             on_ground: true,

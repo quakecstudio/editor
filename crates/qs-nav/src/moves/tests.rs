@@ -9,8 +9,8 @@
 
 use qs_units::DVec3;
 
-use crate::areas::Floor;
 use crate::areas::tests::{areas, cuboid, slab};
+use crate::floor::Floor;
 
 // spec NAV-5.2, NAV-5.4: of the top of a thing that goes far into the walls beside a doorway 40 wide, a
 // player gets on and off, and stands, only in the 8 units of the doorway where it fits

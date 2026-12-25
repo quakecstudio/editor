@@ -36,8 +36,9 @@ pub(crate) use goals::follow_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, Purpose, View, standing};
 pub use playthrough::{Ending, PlayError, Playthrough, Seen};
+pub use qs_nav::Reach;
 pub use rng::BotRng;
-pub use weapons::{Ammo, Pickup, Reach, Water, Weapon, Weapons};
+pub use weapons::{Ammo, Pickup, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
 pub(crate) const DEFAULT_SEED: u64 = 1996;

@@ -3,6 +3,7 @@
 //! How a bot fights (BOT-3, BOT-5, BOT-6): the foe it fights, where it aims, when it fires, and the
 //! weapon it holds. It fights as it goes, whichever way that is.
 
+use qs_nav::Reach;
 use qs_sim::{Body, BotSkill, UserCmd, angle_vectors};
 use qs_units::Vec3;
 
@@ -10,7 +11,7 @@ use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
 use crate::menu;
 use crate::mind::{ATTACK, View, distance, drinks, eye, middle};
 use crate::rng::BotRng;
-use crate::weapons::{Reach, Weapons};
+use crate::weapons::Weapons;
 
 /// How long apart a bot draws a fresh aim error, and sends a weapon's impulse, in seconds
 /// (BOT-5.1, BOT-6.2).

@@ -12,7 +12,8 @@ use qs_bsp::{Bsp, Node, Plane};
 use qs_units::Vec3;
 
 use crate::areas::{Areas, CONTENTS_SOLID, NavError, PlaceId};
-use crate::moves::{Lands, Move, OVER, Proposed, Travel};
+use crate::ground::OVER;
+use crate::moves::{Lands, Move, Proposed, Travel};
 
 /// `CONTENTS_LAVA`, `CONTENTS_SLIME` and `CONTENTS_WATER`.
 const LIQUIDS: core::ops::RangeInclusive<i32> = CONTENTS_LAVA..=-3;

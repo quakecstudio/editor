@@ -1,0 +1,683 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a player has seen of a level, and what it wants there next (NAV-6.1, NAV-6.2).
+//!
+//! Implements NAV-6.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use qc_progs::Progs;
+use qs_sim::{Body, EdictNumber, Motion, World};
+use qs_units::Vec3;
+
+use crate::areas::PlaceId;
+use crate::attempt::RUN;
+use crate::failures::Hindrance;
+use crate::ground::{Ground, TOUCHES};
+use crate::journey::{Choice, Journey, LOOKS, Position, Risk};
+use crate::level::Level;
+use crate::navigator::Goal;
+use crate::player::Player;
+use crate::scene::Scene;
+use crate::stops::MovingThings;
+use crate::things::{Reach, Usable, Use};
+
+/// The most places a look is cast at.
+const CASTS: usize = 256;
+/// How far a player sees a place, in units.
+const SIGHT: f32 = 2048.0;
+/// How far to the side of it a player's origin is with its box in it.
+const TOUCHED: f32 = 15.0;
+/// How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that
+/// `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin.
+const STRIKES: f32 = 60.0;
+/// The side of the squares that a player goes over a level by.
+pub(crate) const SQUARE: f32 = 64.0;
+/// How long, in seconds, after a player has used a thing another that sets off is moved by it: a button
+/// does what it does once it is in.
+const SETS_OFF: f64 = 1.5;
+/// How often in a row a player uses a thing to no end before it is not what moves another: a button may
+/// still be in the first time.
+const IN_VAIN: u8 = 2;
+/// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
+const AT_A_LOSS: f64 = 120.0;
+/// How long after a thing set off a player waits for it to open a way, in seconds.
+pub(crate) const COMES_BACK: f64 = 10.0;
+/// How much further on than where a player was as a thing set off it goes to set that off again: its width,
+/// as it had only come to the edge of what it touched.
+const FURTHER_IN: f32 = 32.0;
+/// How far a thing is from where it was seen first when it has moved from there.
+const MOVED: f32 = 1.0;
+
+/// A thing that a player has used, from when until when.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LastUse {
+    pub(crate) edict: EdictNumber,
+    pub(crate) what: Use,
+    pub(crate) began: f64,
+    pub(crate) ended: f64,
+}
+
+/// What is taken to move a thing, and how often in a row it has been used and has not (NAV-6.13).
+#[derive(Clone, Copy, Debug)]
+struct Opener {
+    used: LastUse,
+    in_vain: u8,
+}
+
+impl Opener {
+    /// Whether it is still taken to move the thing that set off last at `set_off`, now that the player has
+    /// used `over`.
+    fn still_moves(&mut self, over: &LastUse, set_off: Option<f64>) -> bool {
+        if self.used.edict == over.edict {
+            let has_moved_it = set_off.is_some_and(|at| at >= over.began);
+            self.in_vain = if has_moved_it {
+                0
+            } else {
+                self.in_vain.saturating_add(1)
+            };
+        }
+        self.in_vain < IN_VAIN
+    }
+}
+
+/// Where a player was as a thing set off by nothing that it used, and when it last meant to go back there.
+#[derive(Clone, Copy, Debug)]
+struct SetOffFrom {
+    at: Vec3,
+    again: f64,
+}
+
+/// What a player has seen of a level (NAV-6.1).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Memory {
+    pub(crate) seen: BTreeSet<PlaceId>,
+    /// The squares of the level that it has been in.
+    pub(crate) been: BTreeSet<[i32; 3]>,
+    /// The points to go to on each place that it has seen to have been all over it, those left.
+    left: BTreeMap<PlaceId, Vec<Vec3>>,
+    pub(crate) things: BTreeMap<EdictNumber, Usable>,
+    pub(crate) reach: Reach,
+    /// The things that the player has stood on.
+    ridden: BTreeSet<EdictNumber>,
+    /// What it had when it last looked, the bits of `items`: `None` until it looks in this life.
+    pub(crate) items: Option<u32>,
+    /// What moved each of the things that move, by their edicts, and what the player has used last.
+    moved_by: BTreeMap<EdictNumber, Opener>,
+    pub(crate) used: Option<LastUse>,
+    /// The things that moved when it last looked, and when each that has moved set off last.
+    moving: BTreeSet<EdictNumber>,
+    set_off: BTreeMap<EdictNumber, f64>,
+    /// Where the player was when each of them set off last by nothing that it used, as over a trigger that
+    /// no one sees.
+    set_off_from: BTreeMap<EdictNumber, SetOffFrom>,
+    /// Where it goes back to so now, to set off again what has come back into its way.
+    back_to: Option<(PlaceId, Vec3)>,
+    /// Whether something has worked since the player last went back to what did not.
+    has_changed: bool,
+    /// Since when the player tries again what it has tried, having learnt nothing since (NAV-6.7).
+    pub(crate) at_a_loss_since: Option<f64>,
+    /// The things that it tries again so, by their edicts.
+    pub(crate) again: BTreeSet<EdictNumber>,
+    /// Where among the level's places the next look begins, and when that is.
+    next: usize,
+    pub(crate) looks: f64,
+}
+
+impl Memory {
+    /// The first move of the way to `goal`, or else to what may show the way there (NAV-6.2).
+    pub(crate) fn choose(
+        &self,
+        journey: &Journey,
+        scene: &Scene<'_>,
+        here: Position,
+        goal: Goal,
+    ) -> Choice {
+        let seen = |place| self.seen.contains(&place);
+        let used = |is_wanted: &dyn Fn(&Usable) -> bool| -> BTreeSet<PlaceId> {
+            let things = self.things.values().filter(|thing| is_wanted(thing));
+            things
+                .flat_map(|thing| thing.from(self.reach).keys().copied())
+                .collect()
+        };
+        let ends = match goal {
+            Goal::Exit => used(&|thing| thing.what == Use::Exit && !thing.is_tried),
+            Goal::Place(to) => scene.place_ever_at(to).into_iter().collect(),
+            Goal::Anywhere | Goal::Everywhere => BTreeSet::new(),
+        };
+        let now = scene.world.time();
+        let is_end = |there: Position| {
+            let is_kept_off = match goal {
+                Goal::Place(to) => journey.is_kept_from(scene, there, to),
+                Goal::Exit | Goal::Anywhere | Goal::Everywhere => false,
+            };
+            ends.contains(&there.place) && !is_kept_off
+        };
+        if is_end(here) {
+            return Choice::Here;
+        }
+        if !ends.is_empty()
+            && let Some(route) = journey.route(scene, here, Risk::NoReturn, is_end, seen)
+        {
+            return Choice::Go(route);
+        }
+        // It looks for a way to a place only where it can come back from.
+        let risk = match goal {
+            Goal::Exit | Goal::Everywhere => Risk::NoReturn,
+            Goal::Place(_) | Goal::Anywhere => Risk::Return,
+        };
+        let first = used(&|thing| thing.is_wanted(goal) && self.comes_first(thing));
+        if first.contains(&here.place) {
+            return Choice::Here;
+        }
+        if !first.is_empty()
+            && let Some(route) = {
+                let is_first = |there: Position| first.contains(&there.place);
+                journey.route(scene, here, risk, is_first, seen)
+            }
+        {
+            return Choice::Go(route);
+        }
+        let wanted = used(&|thing| thing.is_wanted(goal));
+        if wanted.contains(&here.place) {
+            return Choice::Here;
+        }
+        let is_new = |there: Position| !seen(there.place) || wanted.contains(&there.place);
+        if let Some(route) = journey.route(scene, here, risk, is_new, seen) {
+            return Choice::Go(route);
+        }
+        if self.has_changed || !self.covers_more(goal, now) {
+            return Choice::Nowhere;
+        }
+        if let Some((place, _)) = self.back_to {
+            if place == here.place {
+                return Choice::Here;
+            }
+            let is_there = |there: Position| there.place == place;
+            if let Some(route) = journey.route(scene, here, risk, is_there, seen) {
+                return Choice::Go(route);
+            }
+        }
+        // What is left of the floor it is on comes before another's.
+        let is_left = |there: Position| self.left.contains_key(&there.place);
+        if is_left(here) {
+            return Choice::Here;
+        }
+        Choice::of(journey.route(scene, here, risk, is_left, seen))
+    }
+
+    /// Whether a player on its way to `goal` walks over the parts of the floors where it has not been, once
+    /// nothing else is left (NAV-6.6). One that waits for what has set off does not.
+    pub(crate) fn covers_more(&self, goal: Goal, now: f64) -> bool {
+        match goal {
+            _ if self.back_to.is_some() => true,
+            Goal::Exit | Goal::Everywhere => true,
+            Goal::Place(_) => !self.has_set_off_since(now - COMES_BACK),
+            Goal::Anywhere => false,
+        }
+    }
+
+    /// What the player at `at` wants on its way to `goal` that it can use from `here`: an exit before
+    /// anything else, then what comes first, then the nearest.
+    pub(crate) fn wanted_at(
+        &self,
+        here: PlaceId,
+        at: Vec3,
+        goal: Goal,
+    ) -> Option<(&EdictNumber, &Usable)> {
+        let far = |thing: &Usable| {
+            let from = thing.from(self.reach).get(&here);
+            from.map_or(f32::INFINITY, |&from| (from - at).length())
+        };
+        self.things
+            .iter()
+            .filter(|(_, thing)| {
+                thing.is_wanted(goal) && thing.from(self.reach).contains_key(&here)
+            })
+            .min_by(|(_, a), (_, b)| {
+                let rank = |thing: &Usable| (thing.what != Use::Exit, !self.comes_first(thing));
+                rank(a).cmp(&rank(b)).then(far(a).total_cmp(&far(b)))
+            })
+    }
+
+    /// The player has seen `place`.
+    fn sees(&mut self, scene: &Scene<'_>, place: PlaceId) {
+        if self.seen.insert(place) {
+            self.at_a_loss_since = None;
+            let mut points = scene.points_over(place);
+            points.retain(|&point| !self.been.contains(&square(point)));
+            if !points.is_empty() {
+                self.left.insert(place, points);
+            }
+        }
+    }
+
+    /// Leaves out the points where the player would touch an exit that it knows, or slide on into one, as
+    /// it goes there only to leave (NAV-6.6).
+    fn keeps_off_exits(&mut self, motion: &Motion) {
+        let across = TOUCHES + motion.slide(motion.run_speed(RUN));
+        let things = self.things.values();
+        for exit in things.filter(|thing| thing.what == Use::Exit) {
+            self.left.retain(|_, points| {
+                points.retain(|&point| !exit.is_at(point, across));
+                !points.is_empty()
+            });
+        }
+    }
+
+    /// The player has been at `at`, or has tried to come there.
+    pub(crate) fn covers(&mut self, at: Vec3) {
+        self.back_to.take_if(|&mut (_, back)| back == at);
+        let here = square(at);
+        if self.been.insert(here) {
+            self.left.retain(|_, points| {
+                points.retain(|&point| square(point) != here);
+                !points.is_empty()
+            });
+        }
+    }
+
+    /// The point of `here` that the player at `at` goes back to, or the nearest in a square where it has not
+    /// been.
+    pub(crate) fn left_on(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
+        if let Some((_, back)) = self.back_to.filter(|&(place, _)| place == here) {
+            return Some(back);
+        }
+        let far = |point: &Vec3| (*point - at).length();
+        let points = self.left.get(&here)?.iter().copied();
+        points.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Whether the player's box is in that of the thing `edict`.
+    pub(crate) fn is_touched(&self, edict: EdictNumber, me: &Player) -> bool {
+        let thing = self.things.get(&edict);
+        thing.is_some_and(|thing| thing.is_at(me.at, TOUCHED))
+    }
+
+    /// Has the player go back to what did nothing when it tried it, once something else has worked since:
+    /// a door may need the key that it has now (NAV-6.5). False when there is nothing.
+    pub(crate) fn goes_back(&mut self, journey: &mut Journey) -> bool {
+        if !std::mem::take(&mut self.has_changed) {
+            return false;
+        }
+        self.again.clear();
+        let mut any = journey.takes_up();
+        for thing in self.things.values_mut() {
+            if thing.is_tried && !thing.has_worked && !thing.has_moved && thing.what != Use::Take {
+                thing.is_tried = false;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Notes what the thing that the player used last sets off, and has it use a thing again when what that
+    /// moves has stopped it since, as a door that has shut again (NAV-6.13).
+    pub(crate) fn opens(&mut self, level: &Level<'_>, journey: &mut Journey, me: &Player) {
+        let now = level.world.time();
+        let moving: BTreeSet<EdictNumber> = level.scene(journey.things()).moving().collect();
+        for &thing in moving.difference(&self.moving) {
+            // What it kept the player from may be open for a while now.
+            journey.lets_by(thing, now);
+            let before = self.set_off.insert(thing, now);
+            // One that goes back by itself says nothing of what set it off.
+            let goes_back = before.is_some_and(|before| now - before < COMES_BACK);
+            if self.used.is_none() && !goes_back {
+                let (way, _) = me.velocity.with_z(0.0).normalize();
+                let scene = level.scene(journey.things());
+                let at = [FURTHER_IN, FURTHER_IN / 2.0]
+                    .map(|far| me.at + way * far)
+                    .into_iter()
+                    .find(|&on| scene.place_at(on).is_some())
+                    .unwrap_or(me.at);
+                self.set_off_from
+                    .insert(thing, SetOffFrom { at, again: now });
+            }
+            // What the player tried in vain has opened for the first time: it goes to see (NAV-6.17).
+            if before.is_none()
+                && let Some(tried) = self.things.get_mut(&thing)
+                && tried.what == Use::Press
+                && !tried.has_worked
+            {
+                tried.is_tried = false;
+            }
+        }
+        self.moving = moving;
+        if let Some(over) = self.used.take_if(|used| now - used.ended > SETS_OFF) {
+            // What it did not set off this time was set off by something else before.
+            let set_off = &self.set_off;
+            self.moved_by
+                .retain(|thing, by| by.still_moves(&over, set_off.get(thing).copied()));
+        }
+        if let Some(used) = self.used {
+            for (&thing, &at) in self.set_off.iter().filter(|&(_, &at)| at >= used.began) {
+                if self
+                    .moved_by
+                    .insert(thing, Opener { used, in_vain: 0 })
+                    .is_none()
+                {
+                    journey.may_pass(thing);
+                }
+                journey.lets_by(thing, at);
+            }
+        }
+        let scene = level.scene(journey.things());
+        for (stopper, stop) in journey.stopped_by(now) {
+            let still_blocks = match stop.how {
+                Hindrance::InTheWay => scene.against(stop.at).contains(&stopper),
+                Hindrance::Away(place) => !scene.is_there(place),
+            };
+            if !still_blocks || self.moving.contains(&stopper) {
+                continue;
+            }
+            let Some(Opener { used: opener, .. }) = self.moved_by.get(&stopper) else {
+                // It goes back to where it was when that opened.
+                if let Some(from) = self.set_off_from.get_mut(&stopper)
+                    && from.again < stop.when
+                    && let Some(place) = scene.place_at(from.at)
+                {
+                    from.again = now;
+                    self.back_to = Some((place, from.at));
+                }
+                continue;
+            };
+            let Some(thing) = self.things.get_mut(&opener.edict) else {
+                continue;
+            };
+            if thing.used > stop.when {
+                continue;
+            }
+            if opener.edict != stopper {
+                thing.is_tried = false;
+            } else if opener.what == Use::Shoot
+                && let Some(place) = scene.place_at(stop.at)
+            {
+                // Shot from afar it may be shut again before the player is there.
+                thing.what = Use::Shoot;
+                thing.is_tried = false;
+                thing.from = BTreeMap::from([(place, stop.at)]);
+            }
+        }
+    }
+
+    /// Whether one of the things that move has set off since `when`.
+    pub(crate) fn has_set_off_since(&self, when: f64) -> bool {
+        self.set_off.values().any(|&at| at >= when)
+    }
+
+    /// The player has found out that something works.
+    pub(crate) const fn learns(&mut self) {
+        self.has_changed = true;
+        self.at_a_loss_since = None;
+    }
+
+    /// Whether the player has gone on for long with nothing left to do, and learnt nothing.
+    pub(crate) fn gives_up(&mut self, now: f64) -> bool {
+        now - *self.at_a_loss_since.get_or_insert(now) > AT_A_LOSS
+    }
+
+    /// Has the player try once more what it has tried; false when there is nothing, or when it has done so
+    /// for long and learnt nothing.
+    pub(crate) fn try_again(&mut self, journey: &mut Journey, now: f64) -> bool {
+        if self.gives_up(now) {
+            // A move kept out of its routes for a time may yet lead on.
+            return journey.waits_for_a_way(now);
+        }
+        let mut any = journey.takes_up();
+        for (&edict, thing) in &mut self.things {
+            if thing.is_tried && thing.what != Use::Take && !thing.is_entered {
+                any = true;
+                thing.is_tried = thing.from.is_empty();
+                self.again.insert(edict);
+            }
+        }
+        any || journey.waits_for_a_way(now)
+    }
+
+    /// Looks about from where the player is (NAV-6.1).
+    pub(crate) fn look(&mut self, level: &Level<'_>, things: &MovingThings, me: &Player) {
+        let scene = level.scene(things);
+        self.ridden.extend(me.carried_by);
+        if let Some(here) = scene.place_at(me.at).filter(|_| me.on_ground || me.swims) {
+            self.sees(&scene, here);
+            self.covers(me.at);
+        }
+        if level.world.time() < self.looks {
+            return;
+        }
+        self.looks = level.world.time() + LOOKS;
+        let items = level.edicts().items(EdictNumber::new(level.id.edict()));
+        self.has(items, me.at);
+        let Some((eye, _)) = level.world.player_view(level.id) else {
+            return;
+        };
+        let mut looking = Eye {
+            // A line is cast through a game that may change, though this does not.
+            world: level.world.copy_to_try(),
+            progs: level.progs,
+            eye,
+        };
+        self.look_at_places(level, things, &mut looking);
+        for body in level.world.bodies(level.progs) {
+            self.look_at(&body, &scene, me.at, &mut looking);
+        }
+        self.keeps_off_exits(&me.motion);
+        for (&edict, thing) in &mut self.things {
+            if matches!(thing.what, Use::Exit | Use::Press | Use::Take | Use::Enter) {
+                thing.touched_on(level.areas, things, edict);
+            }
+        }
+        let dry = things
+            .places()
+            .filter_map(|(place, _)| Some((things.thing(place)?, place, scene.middle_of(place)?)));
+        for (edict, place, middle) in dry.chain(things.wet()) {
+            if !self.seen.contains(&place) {
+                continue;
+            }
+            let Some(bounds) = level.edicts().bounds(edict) else {
+                continue;
+            };
+            let is_tried = self.ridden.contains(&edict);
+            // A lift's number is its button's too when it is both; standing on it is another use.
+            let thing = self.things.entry(edict).or_insert_with(|| Usable {
+                is_tried,
+                has_worked: is_tried,
+                ..Usable::new(Use::Stand, bounds)
+            });
+            if thing.what == Use::Stand {
+                thing.from.insert(place, middle);
+            }
+        }
+    }
+
+    /// The player at `at` has `items` now (NAV-6.5, NAV-6.14).
+    fn has(&mut self, items: u32, at: Vec3) {
+        // A key that others may need too stays where it lay, so only what the player has shows it.
+        let had = self.items.replace(items);
+        // What it begins with is nothing that it found.
+        let more = items & !had.unwrap_or(items);
+        if more == 0 {
+            return;
+        }
+        self.learns();
+        for thing in self.things.values_mut() {
+            if thing.what == Use::Take && thing.is_at(at, TOUCHES) {
+                thing.keys |= more;
+            } else if thing.is_locked() && thing.keys & more != 0 {
+                thing.is_tried = false;
+            }
+        }
+    }
+
+    /// Whether `thing` comes before all else that a player looks for: a door that it has the key of, or the
+    /// key of a door that is still locked (NAV-6.14).
+    fn comes_first(&self, thing: &Usable) -> bool {
+        let items = self.items.unwrap_or(0);
+        match thing.what {
+            Use::Press => thing.is_locked() && thing.keys & items != 0,
+            Use::Take => {
+                let is_for = |door: &Usable| door.is_locked() && door.keys & thing.keys != 0;
+                thing.keys & !items != 0 && self.things.values().any(is_for)
+            }
+            Use::Exit | Use::Stand | Use::Enter | Use::Shoot | Use::Cover => false,
+        }
+    }
+
+    /// Looks at the next of the places that the player has not seen.
+    fn look_at_places(&mut self, level: &Level<'_>, things: &MovingThings, looking: &mut Eye<'_>) {
+        let scene = level.scene(things);
+        let count = things.end(level.areas);
+        let mut casts = 0..CASTS;
+        for _ in 0..count {
+            let n = self.next;
+            self.next = n.saturating_add(1);
+            if self.next >= count {
+                self.next = 0;
+            }
+            let Some(place) = PlaceId::numbered(n).filter(|place| !self.seen.contains(place))
+            else {
+                continue;
+            };
+            let Some(at) = scene
+                .middle_of(place)
+                .filter(|&at| (at - looking.eye).length() < SIGHT)
+            else {
+                continue;
+            };
+            if looking.sees(at, None) {
+                self.sees(&scene, place);
+            }
+            if casts.next().is_none() {
+                break;
+            }
+        }
+    }
+
+    /// Whether the player knows the thing `edict` as one to use by `what`.
+    fn is(&self, edict: EdictNumber, what: Use) -> bool {
+        self.things
+            .get(&edict)
+            .is_some_and(|thing| thing.what == what)
+    }
+
+    /// Looks at `body`, which may be something to use (NAV-6.3).
+    fn look_at(&mut self, body: &Body, scene: &Scene<'_>, me: Vec3, looking: &mut Eye<'_>) {
+        let edict = EdictNumber::new(body.number);
+        let Some(what) = Use::of(body, scene) else {
+            // What was taken is there no more, and its edict may be another thing's soon. What was shot
+            // has done its work, until it takes damage again.
+            if self.is(edict, Use::Take) {
+                self.things.remove(&edict);
+            } else if self.is(edict, Use::Shoot)
+                && let Some(thing) = self.things.get_mut(&edict)
+            {
+                thing.from.clear();
+                thing.beside.clear();
+                thing.is_tried = true;
+            }
+            return;
+        };
+        // What is shot at is shot from where it was seen.
+        if what != Use::Shoot
+            && let Some(thing) = self.things.get_mut(&edict)
+            && thing.what == what
+        {
+            thing.has_moved = (body.abs.mins() - thing.bounds.mins()).length() > MOVED;
+            return;
+        }
+        let middle = body.abs.mins().midpoint(body.abs.maxs());
+        // The middle of a box around an altar is in the stone.
+        let nearest = looking.eye.max(body.abs.mins()).min(body.abs.maxs());
+        let sees = |at| looking.sees(at, Some(edict));
+        if ![middle, nearest].into_iter().any(sees) {
+            return;
+        }
+        if what == Use::Shoot {
+            let Some(here) = scene.place_at(me) else {
+                return;
+            };
+            let thing = self
+                .things
+                .entry(edict)
+                .or_insert_with(|| Usable::new(what, body.abs));
+            // A secret door is touched as it moves, and shot again once it is shut.
+            if thing.what != what {
+                thing.what = what;
+                thing.from.clear();
+                thing.beside.clear();
+            }
+            if thing.beside.is_empty() {
+                let ground = Ground::new(scene.areas, Vec::new());
+                thing.beside = ground.touched_from(body.abs, STRIKES);
+            }
+            let far = |at: Vec3| (at - middle).length();
+            let best = thing.from.entry(here).or_insert(me);
+            if far(me) < far(*best) {
+                *best = me;
+            }
+            return;
+        }
+        let mut thing = Usable::new(what, body.abs);
+        if let Some(before) = self.things.get(&edict) {
+            thing.is_tried = before.is_tried;
+            thing.has_worked = before.has_worked;
+            thing.keys = before.keys;
+            thing.used = before.used;
+        }
+        thing.from = Ground::new(scene.areas, Vec::new()).touched_from(body.abs, thing.under());
+        self.things.insert(edict, thing);
+    }
+}
+
+/// The square of the level that `point` is in.
+fn square(point: Vec3) -> [i32; 3] {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a map's coordinates are far inside i32's range"
+    )]
+    point.get().map(|part| (part / SQUARE).floor() as i32)
+}
+
+/// A look about from a player's eye.
+struct Eye<'a> {
+    world: World,
+    progs: &'a Progs<'a>,
+    eye: Vec3,
+}
+
+impl Eye<'_> {
+    /// Whether nothing but `edict` is between the eye and `at`.
+    fn sees(&mut self, at: Vec3, edict: Option<EdictNumber>) -> bool {
+        self.world
+            .sight_line(self.progs, self.eye, at)
+            .is_ok_and(|hit| hit.point.is_none() || (edict.is_some() && hit.edict == edict))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec NAV-6.13: what a player has used twice in a row, and that moved nothing by it, does not move the thing
+    #[test]
+    fn what_is_used_in_vain_twice_moves_nothing() {
+        let used = |edict, began| LastUse {
+            edict: EdictNumber::new(edict),
+            what: Use::Press,
+            began,
+            ended: began + 0.5,
+        };
+        let mut opener = Opener {
+            used: used(7, 10.0),
+            in_vain: 0,
+        };
+        assert!(opener.still_moves(&used(7, 10.0), Some(10.2)));
+        // Once may be too soon, and it counts anew when it works again.
+        assert!(opener.still_moves(&used(7, 20.0), Some(10.2)));
+        assert!(opener.still_moves(&used(7, 30.0), Some(30.0)));
+        assert!(opener.still_moves(&used(7, 40.0), Some(30.0)));
+        // The use of another thing says nothing about it.
+        assert!(opener.still_moves(&used(8, 50.0), Some(30.0)));
+        assert!(!opener.still_moves(&used(7, 60.0), Some(30.0)));
+    }
+}

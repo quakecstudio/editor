@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a player knows of a level, and where it goes to find out more (NAV-6). It knows the places and the
+//! things that it has had in sight. It goes to the nearest place that it has not seen, or thing that it
+//! has not tried, until it sees a way out of the level, and then it goes there.
+//!
+//! Implements NAV-6.
+
+use qs_sim::{EdictNumber, UserCmd};
+use qs_units::{Bounds, Vec3};
+
+use crate::areas::Areas;
+use crate::attempt::RUN;
+use crate::ground::{TOUCHES, UNDER};
+use crate::journey::{Choice, Finding, Journey, LevelEnd, Position, Risk, Step};
+use crate::level::Level;
+use crate::memory::{COMES_BACK, LastUse, Memory};
+use crate::player::Player;
+use crate::scene::Scene;
+use crate::things::{Reach, Use};
+
+/// How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along.
+const PRESSES: f64 = 1.5;
+const STANDS: f64 = 3.0;
+/// How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each
+/// time.
+const WATCHES: f64 = 30.0;
+/// How long, in seconds, it shoots at a thing.
+const SHOOTS: f64 = 6.0;
+/// How near the point that it touches a thing from a player turns to the thing.
+const THERE: f32 = 6.0;
+
+/// A thing being used, and until when.
+#[derive(Clone, Copy, Debug)]
+struct CurrentUse {
+    /// The edict of the thing, `None` for a floor.
+    edict: Option<EdictNumber>,
+    what: Use,
+    at: Vec3,
+    /// Whether the player has come to there.
+    is_there: bool,
+    began: f64,
+    until: f64,
+}
+
+/// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    /// Out of the level.
+    Exit,
+    /// To this point on a floor.
+    Place(Vec3),
+    /// To what it has not seen or used yet, but not out of the level.
+    Anywhere,
+    /// As [`Goal::Anywhere`], and also where the player knows no way back from, as a pit.
+    Everywhere,
+}
+
+/// A player that finds its way through a level it has not seen (NAV-6): each frame, what it does next to
+/// come to its [`Goal`].
+#[derive(Clone)]
+pub struct Navigator {
+    journey: Journey,
+    memory: Memory,
+    using: Option<CurrentUse>,
+}
+
+impl core::fmt::Debug for Navigator {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Navigator")
+            .field("known", &self.known())
+            .field("using", &self.using)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Navigator {
+    /// A player that has just come into the level `areas`, in a game that moves it as `me` has it.
+    #[must_use]
+    pub fn new(areas: &Areas, me: &Player) -> Self {
+        Self {
+            journey: Journey::new(areas.moves_for(&me.motion)),
+            memory: Memory::default(),
+            using: None,
+        }
+    }
+
+    /// The player's weapon has `reach` from now on.
+    pub const fn set_reach(&mut self, reach: Reach) {
+        self.memory.reach = reach;
+    }
+
+    /// The player has died, and with it what it was doing and the items that it had: it goes for them again
+    /// where they still are, and knows the level as before (NAV-6.12).
+    pub fn dies(&mut self) {
+        self.journey.dies();
+        self.using = None;
+        self.memory.items = None;
+        self.memory.at_a_loss_since = None;
+        let things = self.memory.things.values_mut();
+        for item in things.filter(|thing| thing.what == Use::Take) {
+            item.is_tried = false;
+        }
+        // It would go back to what it tried again where it was trapped, and be trapped once more.
+        for edict in std::mem::take(&mut self.memory.again) {
+            if let Some(thing) = self.memory.things.get_mut(&edict) {
+                thing.is_tried = true;
+            }
+        }
+    }
+
+    /// The player looks about without going anywhere, as it does at each [`Navigator::step`] (NAV-6.1).
+    pub fn look(&mut self, level: Level<'_>) {
+        if let Some(me) = level.player() {
+            self.looks(&level, &me);
+        }
+    }
+
+    /// The player goes back, before it gives up, to what did nothing when it tried it, as it does when it
+    /// has found out that something works (NAV-6.5).
+    pub const fn tries_again(&mut self) {
+        self.memory.learns();
+        self.memory.looks = 0.0;
+        self.journey.looks_now();
+    }
+
+    /// The points that a player touches what is in `bounds` from, one in each place, on the world's
+    /// floors and on the things that are there now (NAV-6.3).
+    #[must_use]
+    pub fn touches(&self, level: Level<'_>, bounds: Bounds) -> Vec<Vec3> {
+        let scene = level.scene(self.journey.things());
+        let from = scene.ground().touched_from(bounds, UNDER);
+        from.into_values().collect()
+    }
+
+    /// Whether a player may stand or swim at `point`, now or once a thing that it has seen there is back
+    /// (NAV-6.19).
+    #[must_use]
+    pub fn is_place(&self, level: Level<'_>, point: Vec3) -> bool {
+        level
+            .scene(self.journey.things())
+            .place_ever_at(point)
+            .is_some()
+    }
+
+    /// The middles of the places that the player has seen and that are there now.
+    pub fn places_seen<'a>(&'a self, level: Level<'a>) -> impl Iterator<Item = Vec3> + 'a {
+        let scene = level.scene(self.journey.things());
+        let seen = self.memory.seen.iter();
+        seen.filter_map(move |&place| scene.middle_of(place))
+    }
+
+    /// The middles of the places on things that move, those that are there now (NAV-5.3).
+    pub fn places_on_things<'a>(&'a self, level: Level<'a>) -> impl Iterator<Item = Vec3> + 'a {
+        let scene = level.scene(self.journey.things());
+        let places = self.journey.things().places();
+        places.filter_map(move |(place, _)| scene.middle_of(place))
+    }
+
+    /// How many places the player has seen, and how many squares of the level it has been in.
+    #[must_use]
+    pub fn known(&self) -> (usize, usize) {
+        (self.memory.seen.len(), self.memory.been.len())
+    }
+
+    /// The middle of one of the places that the player has seen, the one numbered `n` of them, `None` when
+    /// it has seen fewer or that one is not there now (NAV-6.11).
+    #[must_use]
+    pub fn place_seen(&self, level: Level<'_>, n: usize) -> Option<Vec3> {
+        let &place = self.memory.seen.iter().nth(n)?;
+        level.scene(self.journey.things()).middle_of(place)
+    }
+
+    /// How long the way to each of `points` is that the player of `level` knows, in the units that it runs
+    /// in as long, `None` for one that it knows no way to (NAV-6.9). It looks about first.
+    pub fn ways_to(&mut self, level: Level<'_>, points: &[Vec3]) -> Vec<Option<f32>> {
+        let Some(me) = level.player() else {
+            return vec![None; points.len()];
+        };
+        self.looks(&level, &me);
+        let scene = level.scene(self.journey.things());
+        let Some(place) = scene.place_at(me.at) else {
+            return vec![None; points.len()];
+        };
+        let here = Position { place, at: me.at };
+        let lengths = self
+            .journey
+            .lengths(&scene, here, |place| self.memory.seen.contains(&place));
+        let to = |&point: &Vec3| {
+            let &(length, at) = lengths.get(&scene.place_ever_at(point)?)?;
+            Some(length + (point - at).with_z(0.0).length())
+        };
+        points.iter().map(to).collect()
+    }
+
+    /// What the player of `level` does this frame to come to `goal` (NAV-6.2). It has no way when it has been everywhere that it can and tried all it has seen.
+    pub fn step(&mut self, level: Level<'_>, goal: Goal) -> Step {
+        let Some(me) = level.player() else {
+            return Step::NoWay;
+        };
+        self.journey.on_level_end(match goal {
+            Goal::Exit => LevelEnd::Taken,
+            Goal::Place(_) | Goal::Anywhere | Goal::Everywhere => LevelEnd::KeptOut,
+        });
+        self.looks(&level, &me);
+        let stands = match goal {
+            Goal::Place(at) => {
+                let place = level.scene(self.journey.things()).place_ever_at(at);
+                place.map(|place| (place, at))
+            }
+            Goal::Exit | Goal::Anywhere | Goal::Everywhere => None,
+        };
+        self.journey.goes_to(stands);
+        let was_using = self.using.is_some();
+        if let Some(command) = self.uses(&level, &me) {
+            return Step::Go(command);
+        }
+        if was_using {
+            // What that set off counts before the player chooses where to go (NAV-6.13).
+            self.memory.opens(&level, &mut self.journey, &me);
+        }
+        let memory = &self.memory;
+        let choose =
+            |journey: &Journey, scene: &Scene<'_>, here| memory.choose(journey, scene, here, goal);
+        if let Some(command) = self.journey.advance(&level, &me, &choose) {
+            return Step::Go(command);
+        }
+        // Where it is may be where it wants to be.
+        let scene = level.scene(self.journey.things());
+        let Some(here) = scene.place_at(me.at) else {
+            return if self.memory.gives_up(level.world.time()) {
+                Step::NoWay
+            } else {
+                Step::Go(UserCmd::default())
+            };
+        };
+        if let Goal::Place(to) = goal
+            && scene.place_ever_at(to) == Some(here)
+            && !self.journey.is_kept_from(
+                &scene,
+                Position {
+                    place: here,
+                    at: me.at,
+                },
+                to,
+            )
+        {
+            return match self.journey.over_floor(&level, &me, to) {
+                // It looks for what lets it by next.
+                Step::NoWay => Step::Go(me.stops(level.areas)),
+                step => step,
+            };
+        }
+        if let Some((&edict, thing)) = self.memory.wanted_at(here, me.at, goal) {
+            let lasts = match thing.what {
+                Use::Exit | Use::Press => PRESSES,
+                Use::Stand | Use::Cover | Use::Take => STANDS,
+                Use::Shoot => SHOOTS,
+                Use::Enter => {
+                    let at = thing.from.get(&here).copied().unwrap_or(me.at);
+                    let entered = thing.entered(here, at);
+                    if thing.has_worked && !me.is_at_rest() {
+                        return Step::Go(me.stops(level.areas));
+                    }
+                    if !(thing.has_worked && self.journey.enters(&level, &entered)) {
+                        self.journey.finds_out(&level, entered);
+                    }
+                    WATCHES
+                }
+            };
+            let from = thing.from(self.memory.reach);
+            let at = from.get(&here).copied().unwrap_or(me.at);
+            self.using = Some(CurrentUse {
+                edict: Some(edict),
+                what: thing.what,
+                at,
+                is_there: false,
+                began: level.world.time(),
+                until: level.world.time() + me.runs_to(at) + lasts,
+            });
+            return Step::Go(UserCmd::default());
+        }
+        if self.memory.goes_back(&mut self.journey) {
+            return Step::Go(UserCmd::default());
+        }
+        let now = level.world.time();
+        if self.memory.covers_more(goal, now)
+            && let Some(at) = self.memory.left_on(here, me.at)
+        {
+            self.using = Some(CurrentUse {
+                edict: None,
+                what: Use::Cover,
+                at,
+                is_there: false,
+                began: level.world.time(),
+                until: level.world.time() + me.runs_to(at) + STANDS,
+            });
+            return Step::Go(UserCmd::default());
+        }
+        // It may itself hold up the lift that it is to go by.
+        if let Some(command) = self.stands_clear(&level, &me) {
+            return Step::Go(command);
+        }
+        match goal {
+            Goal::Exit | Goal::Everywhere => {}
+            // It has seen what there is, and may only have to wait for a door or a lift.
+            Goal::Place(_) if self.waits(now) => return Step::Go(me.stops(level.areas)),
+            Goal::Place(_) | Goal::Anywhere => return Step::NoWay,
+        }
+        if let Some(command) = self.journey.breaks_out(&level, &me) {
+            return Step::Go(command);
+        }
+        if self.memory.try_again(&mut self.journey, level.world.time()) {
+            return Step::Go(UserCmd::default());
+        }
+        Step::NoWay
+    }
+
+    /// The command of a player with no way on that is where a thing that moves comes to: it goes where none
+    /// does, as from under a lift that would not come down on it (NAV-6.18). `None` when it is there, or
+    /// has no way there.
+    fn stands_clear(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+        let choose = |journey: &Journey, scene: &Scene<'_>, here: Position| {
+            if !scene.is_in_the_way_of_a_thing(here.at) {
+                return Choice::Here;
+            }
+            let is_clear = |there: Position| {
+                let middle = scene.middle_of(there.place);
+                there.place != here.place
+                    && middle.is_some_and(|at| !scene.is_in_the_way_of_a_thing(at))
+            };
+            Choice::of(journey.route(scene, here, Risk::Return, is_clear, |_| true))
+        };
+        self.journey.advance(level, me, &choose)
+    }
+
+    /// Whether a way may open by itself soon: a move is kept out for a time only, or something that moves
+    /// set off a short time ago, as a lift that comes back (NAV-6.18).
+    fn waits(&mut self, now: f64) -> bool {
+        self.journey.waits_for_a_way(now)
+            || (self.memory.has_set_off_since(now - COMES_BACK) && !self.memory.gives_up(now))
+    }
+
+    /// The player looks about, when it is time to (NAV-5.2, NAV-6.1).
+    fn looks(&mut self, level: &Level<'_>, me: &Player) {
+        self.journey.look(level, me);
+        self.memory.look(level, self.journey.things(), me);
+        self.memory.opens(level, &mut self.journey, me);
+    }
+
+    /// The edict of what the player shoots at now, if anything (NAV-6.4).
+    #[must_use]
+    pub fn target(&self) -> Option<EdictNumber> {
+        self.using
+            .filter(|using| using.what == Use::Shoot && using.is_there)
+            .and_then(|using| using.edict)
+    }
+
+    /// The command that goes on with using a thing, `None` when none is used or that is over
+    /// (NAV-6.4).
+    fn uses(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+        let using = self.using?;
+        let is_done = using.edict.is_some_and(|n| using.what.is_done(level, n));
+        let is_over = is_done || level.world.time() > using.until;
+        let Some(edict) = using.edict else {
+            let Step::Go(command) = self.journey.over_floor(level, me, using.at) else {
+                self.using = None;
+                self.memory.covers(using.at);
+                return None;
+            };
+            if is_over || !me.on_ground {
+                self.using = None;
+                self.memory.covers(using.at);
+                return None;
+            }
+            return Some(command);
+        };
+        if using.what == Use::Enter {
+            let Some(finding) = self.journey.found_out(level) else {
+                return Some(me.stops(level.areas));
+            };
+            let here = level.scene(self.journey.things()).place_at(me.at);
+            let thing = self.memory.things.get_mut(&edict);
+            if let Some((thing, here)) = thing.zip(here) {
+                let is_sent = matches!(finding, Finding::LevelEnd | Finding::Known);
+                // One that led it to a place before, and to another now, may lead out the next time.
+                if thing.has_worked && !is_sent && !is_over {
+                    self.journey.finds_out(level, thing.entered(here, using.at));
+                    return Some(me.stops(level.areas));
+                }
+                thing.is_tried = true;
+                thing.has_worked |= finding == Finding::Way;
+                thing.is_entered |= finding == Finding::Known;
+            }
+            self.using = None;
+            return None;
+        }
+        // It shoots at a thing from where that lets it by at once, and not on its way there.
+        if using.what == Use::Shoot && !using.is_there && level.world.time() <= using.until {
+            if let Step::Go(command) = self.journey.over_floor(level, me, using.at) {
+                return Some(command);
+            }
+            self.using = Some(CurrentUse {
+                is_there: true,
+                ..using
+            });
+        }
+        let moves = level.edicts().is_moving(edict);
+        let is_touched = using.what == Use::Take && self.memory.is_touched(edict, me);
+        if is_over || is_touched || (moves && using.what != Use::Exit) {
+            self.memory.used = Some(LastUse {
+                edict,
+                what: using.what,
+                began: using.began,
+                ended: level.world.time(),
+            });
+            if let Some(thing) = self.memory.things.get_mut(&edict) {
+                thing.is_tried = true;
+                thing.used = level.world.time();
+                // A door that opens each time is news once.
+                let works = !thing.has_worked && (moves || is_done);
+                thing.has_worked |= works;
+                if thing.what == Use::Press && !moves {
+                    thing.keys = level.edicts().items(edict);
+                }
+                if works {
+                    self.memory.learns();
+                }
+            }
+            self.using = None;
+            if is_touched {
+                // What it has now it sees before it chooses what is next.
+                self.memory.looks = 0.0;
+                return Some(UserCmd::default());
+            }
+            return None;
+        }
+        if using.what == Use::Stand {
+            return Some(me.keeps_to(using.at));
+        }
+        // First to where it is touched from, then at it.
+        let thing = self.memory.things.get(&edict)?;
+        if using.what == Use::Shoot {
+            return Some(UserCmd::default());
+        }
+        let nearest = me.at.max(thing.bounds.mins()).min(thing.bounds.maxs());
+        let middle = thing.bounds.mins().midpoint(thing.bounds.maxs());
+        let there = (using.at - me.at).with_z(0.0);
+        let beside = (nearest - me.at).with_z(0.0).length() <= TOUCHES + 1.0;
+        let way = if beside && there.length() < THERE {
+            (middle - me.at).with_z(0.0)
+        } else {
+            there
+        };
+        Some(UserCmd {
+            angles: [0.0, way.y().atan2(way.x()).to_degrees(), 0.0],
+            forward: RUN,
+            ..UserCmd::default()
+        })
+    }
+}

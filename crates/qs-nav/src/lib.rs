@@ -6,18 +6,36 @@
 //! kept once it was made in a copy of the game ([`Move::tried`]).
 
 mod areas;
-mod explore;
+mod attempt;
+mod edicts;
+mod failures;
+mod floor;
+mod ground;
 mod journey;
-mod making;
-mod movers;
+mod known_moves;
+mod leaps;
+mod level;
+mod memory;
 mod moves;
-mod round;
+mod navigator;
+mod player;
+mod scene;
+mod sidestep;
+mod stops;
+mod things;
+mod trial;
 mod water;
 
-pub use areas::{AreaId, Areas, Floor, NavError, PlaceId};
-pub use explore::{Goal, Hits, Navigator};
-pub use journey::{Journey, Level, Step};
-pub use making::{Making, Mover, Trial, has_left_level};
-pub use movers::{Rests, Scene};
+pub use areas::{AreaId, Areas, NavError, PlaceId};
+pub use attempt::Attempt;
+pub use floor::Floor;
+pub use journey::{Journey, Step};
+pub use level::Level;
 pub use moves::{Lands, Move, Travel};
+pub use navigator::{Goal, Navigator};
+pub use player::Player;
+pub use scene::Scene;
+pub use stops::MovingThings;
+pub use things::Reach;
+pub use trial::{Outcome, has_left_level};
 pub use water::Harm;

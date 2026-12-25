@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The moves that have failed a player, and what stopped it (NAV-4.3). Quake III keeps a player off a move
+//! that failed it for a while (`BotAddToAvoidReach`).
+//!
+//! Implements NAV-4.3, NAV-4.9 and NAV-4.10.
+
+use std::collections::BTreeMap;
+
+use qs_sim::EdictNumber;
+use qs_units::{Bounds, Vec3};
+
+use crate::areas::PlaceId;
+use crate::known_moves::{KnownMoves, MoveId};
+use crate::moves::Move;
+use crate::scene::Scene;
+
+/// How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again
+/// (NAV-4.3). Quake III's `AVOIDREACH_TIME` is 6.
+pub(crate) const KEPT_OUT: f64 = 6.0;
+/// How many times a move fails before it is given up. Quake III avoids one from its fifth try in a row on
+/// (`AVOIDREACH_TRIES`).
+pub(crate) const TRIES: u32 = 3;
+/// How far round the point where a run over a floor was stopped by nothing that is known the player is taken to be stopped
+/// again.
+const AROUND: Vec3 = Vec3::splat(32.0);
+/// What each move to a place that has failed since the player was there adds to the cost of going there, in
+/// milliseconds.
+const FAILED_COST: u32 = 3000;
+
+/// A move that failed a player.
+#[derive(Clone, Debug)]
+pub(crate) struct Failed {
+    /// Where the move goes to.
+    to: PlaceId,
+    /// Until when it is kept out of a route.
+    pub(crate) until: f64,
+    times: u32,
+    /// When it failed last.
+    last: f64,
+    /// Where the player was stopped the last time, and the things that did it, by their edicts.
+    at: Vec3,
+    by: Vec<(EdictNumber, Hindrance)>,
+}
+
+impl Failed {
+    /// Whether `thing` kept the player from making the move the last time.
+    pub(crate) fn is_by(&self, thing: EdictNumber) -> bool {
+        self.by.iter().any(|&(by, _)| by == thing)
+    }
+
+    /// Whether what stopped the player then is in the way of `run` in `scene` (NAV-4.13).
+    pub(crate) fn still_stops(&self, run: &Move, scene: &Scene<'_>) -> bool {
+        // What it was stopped by that it does not know of is there still.
+        if self.by.is_empty() {
+            return run.is_through(Bounds::new(self.at - AROUND, self.at + AROUND));
+        }
+        self.by.iter().any(|&(thing, _)| {
+            let bounds = scene.bounds_of(thing);
+            bounds.is_some_and(|bounds| run.is_through(bounds))
+        })
+    }
+}
+
+/// How a thing kept a player from making a move (NAV-6.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hindrance {
+    /// It was in the way.
+    InTheWay,
+    /// It was not there to go on to, at the place on it that the move goes to.
+    Away(PlaceId),
+}
+
+/// Where a thing stopped a player, and when.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Blocked {
+    pub(crate) at: Vec3,
+    pub(crate) when: f64,
+    pub(crate) how: Hindrance,
+}
+
+/// The moves that have failed a player, by their places among those it goes by.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Failures {
+    pub(crate) moves: BTreeMap<MoveId, Failed>,
+    /// How often moves to each place have failed since the player came to it last (NAV-4.9).
+    pub(crate) to: BTreeMap<PlaceId, u32>,
+}
+
+impl Failures {
+    /// The move `way` among `moves` has failed at `now`: the player was stopped at `at`, in `scene`. The
+    /// others through what stands across it have failed with it (NAV-4.10).
+    pub(crate) fn stop(
+        &mut self,
+        moves: &KnownMoves,
+        scene: &Scene<'_>,
+        (way, at): (MoveId, Vec3),
+        now: f64,
+    ) {
+        let Some(mv) = moves.get(way) else {
+            return;
+        };
+        let by = scene.hindrances(at, mv.to);
+        for &(thing, how) in &by {
+            let across = (how == Hindrance::InTheWay)
+                .then(|| scene.bounds_at_rest(thing))
+                .flatten()
+                .filter(|&bounds| mv.is_through(bounds));
+            let Some(bounds) = across else {
+                continue;
+            };
+            for (other, through) in moves.numbered() {
+                if other != way && through.is_through(bounds) {
+                    self.keep((other, through.to), now, at, vec![(thing, how)]);
+                }
+            }
+        }
+        self.add((way, mv.to), now, at, by);
+    }
+
+    /// The move `way` to `to` has failed: it is kept out of routes, and the place put off (NAV-4.9).
+    pub(crate) fn add(
+        &mut self,
+        (way, to): (MoveId, PlaceId),
+        now: f64,
+        at: Vec3,
+        by: Vec<(EdictNumber, Hindrance)>,
+    ) {
+        let times = self.to.entry(to).or_insert(0);
+        *times = times.saturating_add(1);
+        self.keep((way, to), now, at, by);
+    }
+
+    /// Keeps the move `way`, in which the things `by` stopped the player at `at`, out of routes for a while
+    /// from `now`, or gives it up (NAV-4.3). `to` is where it goes to.
+    fn keep(
+        &mut self,
+        (way, to): (MoveId, PlaceId),
+        now: f64,
+        at: Vec3,
+        by: Vec<(EdictNumber, Hindrance)>,
+    ) {
+        let failed = self.moves.entry(way).or_insert(Failed {
+            to,
+            until: now,
+            times: 0,
+            last: now,
+            at,
+            by: Vec::new(),
+        });
+        failed.at = at;
+        failed.by = by;
+        failed.last = now;
+        failed.until = if failed.times.saturating_add(1) < TRIES {
+            now + KEPT_OUT * f64::from(failed.times).exp2()
+        } else {
+            f64::INFINITY
+        };
+        failed.times = failed.times.saturating_add(1);
+    }
+
+    /// Has the moves that were given up in routes again; false when there is none.
+    pub(crate) fn take_up(&mut self) -> bool {
+        self.to.clear();
+        let known = self.moves.len();
+        self.moves.retain(|_, failed| failed.until.is_finite());
+        self.moves.len() < known
+    }
+
+    /// Whether it means to make a move again that is kept out of routes at `now`.
+    pub(crate) fn is_waited_for(&self, now: f64) -> bool {
+        let mut until = self.moves.values().map(|failed| failed.until);
+        until.any(|until| until > now && until.is_finite())
+    }
+
+    /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
+    pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
+        for failed in self.moves.values_mut() {
+            if failed.until.is_finite() && failed.last < opened && failed.is_by(thing) {
+                failed.until = failed.until.min(opened);
+                self.to.remove(&failed.to);
+            }
+        }
+    }
+
+    /// Has all the moves that `thing` stopped in routes again.
+    pub(crate) fn may_pass(&mut self, thing: EdictNumber) {
+        for (_, failed) in self.moves.extract_if(.., |_, failed| failed.is_by(thing)) {
+            self.to.remove(&failed.to);
+        }
+    }
+
+    /// The things that stopped the player in the moves that are kept out at `now` but not given up, by
+    /// their edicts, with the last time that each did.
+    pub(crate) fn stopped_by(&self, now: f64) -> BTreeMap<EdictNumber, Blocked> {
+        let failed = self.moves.values();
+        let mut stops: Vec<(EdictNumber, Blocked)> = failed
+            .filter(|failed| failed.until > now && failed.until.is_finite())
+            .flat_map(|failed| {
+                failed.by.iter().map(|&(thing, how)| {
+                    let stop = Blocked {
+                        at: failed.at,
+                        when: failed.last,
+                        how,
+                    };
+                    (thing, stop)
+                })
+            })
+            .collect();
+        // The latest of each comes last, and is the one kept.
+        stops.sort_by(|a, b| a.1.when.total_cmp(&b.1.when));
+        stops.into_iter().collect()
+    }
+
+    /// What the failed moves to `place` add to the cost of one there, in milliseconds (NAV-4.9).
+    pub(crate) fn puts_off(&self, place: PlaceId) -> u32 {
+        self.to
+            .get(&place)
+            .map_or(0, |&times| times.saturating_mul(FAILED_COST))
+    }
+
+    /// Whether the move `way` is kept out of routes at `now`.
+    pub(crate) fn keep_out(&self, way: MoveId, now: f64) -> bool {
+        self.moves
+            .get(&way)
+            .is_some_and(|failed| failed.until > now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use super::*;
+
+    // spec NAV-4.9: each move to a place that fails makes it dearer to go there, until the player has taken its
+    // failed moves up again
+    #[test]
+    fn a_place_that_moves_fail_to_reach_is_put_off() {
+        let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
+        let mut failures = Failures::default();
+        for (way, cost) in [(3, 3000), (4, 6000), (4, 9000)] {
+            failures.add((MoveId::numbered(way), there), 1.0, Vec3::ZERO, Vec::new());
+            assert_eq!(failures.puts_off(there), cost);
+        }
+        assert_eq!(failures.puts_off(other), 0);
+        failures.take_up();
+        assert_eq!(failures.puts_off(there), 0);
+    }
+
+    // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is back in
+    // routes or is given up
+    #[test]
+    fn a_move_kept_out_for_a_time_is_waited_for() {
+        let mut failures = Failures::default();
+        assert!(!failures.is_waited_for(1.0));
+        failures.add(
+            (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
+            1.0,
+            Vec3::ZERO,
+            Vec::new(),
+        );
+        assert!(failures.is_waited_for(1.0 + KEPT_OUT / 2.0));
+        assert!(!failures.is_waited_for(1.0 + KEPT_OUT));
+        failures.add(
+            (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
+            20.0,
+            Vec3::ZERO,
+            Vec::new(),
+        );
+        failures.add(
+            (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
+            40.0,
+            Vec3::ZERO,
+            Vec::new(),
+        );
+        assert!(!failures.is_waited_for(41.0));
+    }
+
+    // spec NAV-4.3: a move given up is in routes again once what stopped it is found to move
+    #[test]
+    fn a_move_is_taken_up_when_what_stopped_it_moves() {
+        let mut failures = Failures::default();
+        for now in [1.0, 20.0, 40.0] {
+            failures.add(
+                (MoveId::numbered(3), PlaceId::numbered(1).unwrap()),
+                now,
+                Vec3::ZERO,
+                vec![(EdictNumber::new(5), Hindrance::InTheWay)],
+            );
+        }
+        failures.lets_by(EdictNumber::new(5), 50.0);
+        failures.may_pass(EdictNumber::new(6));
+        assert!(failures.keep_out(MoveId::numbered(3), 1000.0));
+        failures.may_pass(EdictNumber::new(5));
+        assert!(!failures.keep_out(MoveId::numbered(3), 51.0));
+    }
+}

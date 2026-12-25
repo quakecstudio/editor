@@ -6,6 +6,7 @@
 
 use qc_progs::Game;
 use qc_vm::convert::float_to_int;
+use qs_nav::Reach;
 use qs_sim::spawn::PlayerClass;
 use qs_sim::{Body, GameBody};
 
@@ -157,17 +158,6 @@ impl Pickup {
     pub fn held(&self, body: &Body) -> bool {
         u32::try_from(float_to_int(body.items)).is_ok_and(|items| items & self.bit != 0)
     }
-}
-
-/// How far a weapon strikes (BOT-6.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
-    /// From afar: a shot, a missile or a beam.
-    Ranged,
-    /// Only what is just in front of its holder: id's `W_FireAxe` traces
-    /// "`source + v_forward*64`", as Hexen II's gauntlets, warhammer, sickle, punch dagger and
-    /// vorpal sword do (`gauntlet_fire`, `warhammer_fire`, `sickle_fire`, `fire_punchdagger`, `vorpal_melee`).
-    Melee,
 }
 
 /// What a weapon does fired with its holder waist deep in water or deeper (BOT-6.3).

@@ -13,9 +13,12 @@ use std::sync::{Arc, OnceLock};
 
 use qs_bsp::{Bsp, ClipNode, Plane};
 use qs_sim::Motion;
-use qs_units::{Axis, Bounds, DVec3, Vec3};
+use qs_units::{Bounds, DVec3, Vec3};
 
-use crate::moves::{Landings, Move, OVER};
+use crate::floor::Floor;
+use crate::ground::OVER;
+use crate::leaps::Landings;
+use crate::moves::Move;
 use crate::water::{Harm, Water};
 
 /// The hull a player moves in (`SV_HullForEntity`, WORLD-1.4).
@@ -28,7 +31,7 @@ const STEEPEST: f64 = 0.7;
 /// How far from the origin a plane's winding reaches before it is cut: past any map's edge.
 const FAR: f64 = 65_536.0;
 /// How near a plane a corner is taken to be on it, in units.
-const ON_PLANE: f64 = 0.02;
+pub(crate) const ON_PLANE: f64 = 0.02;
 /// The corners of the least winding that has an area.
 const CORNERS: usize = 3;
 /// How far down a player that stands on a floor may be above it, as on a step's edge.
@@ -68,50 +71,6 @@ impl PlaceId {
     #[must_use]
     pub fn index(self) -> usize {
         usize::try_from(self.0).unwrap_or(usize::MAX)
-    }
-}
-
-/// A floor of an area, where a player's origin is as it stands on it (NAV-1.3).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Floor {
-    /// The area over it.
-    pub area: AreaId,
-    /// Its corners, in order round it.
-    pub corners: Vec<DVec3>,
-}
-
-impl Floor {
-    /// How far `at` is outside its edges, across, or how far off its plane when that is more; below 0
-    /// inside. A point far under or over it is far off.
-    pub(crate) fn off(&self, at: DVec3) -> f64 {
-        let (Some(&a), Some(&b), Some(&c)) = (
-            self.corners.first(),
-            self.corners.get(1),
-            self.corners.get(2),
-        ) else {
-            return f64::INFINITY;
-        };
-        let (normal, _) = (b - a).cross(c - a).normalize();
-        let turn = if normal.z() < 0.0 { -1.0 } else { 1.0 };
-        let next = self.corners.iter().cycle().skip(1);
-        let outside = self
-            .corners
-            .iter()
-            .zip(next)
-            .filter_map(|(&from, &to)| {
-                let way = (to - from).with(Axis::Z, 0.0);
-                let length = way.length();
-                let past = at - from;
-                (length > ON_PLANE)
-                    .then(|| turn * (way.y() * past.x() - way.x() * past.y()) / length)
-            })
-            .fold(f64::NEG_INFINITY, f64::max);
-        let height = normal.dot(at - a).abs();
-        if height > EDGE {
-            outside.max(height)
-        } else {
-            outside
-        }
     }
 }
 
