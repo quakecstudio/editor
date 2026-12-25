@@ -3342,6 +3342,45 @@ fn a_player_goes_in_at_once_where_a_teleporter_leads_on() {
     assert!(up.is_some_and(|frame| frame < 300), "{up:?}");
 }
 
+// spec NAV-6.16: a player that runs up to a teleporter comes to rest before it finds out where that
+// leads, and so goes in at once, however long the way through is and whatever is near
+#[test]
+fn a_player_that_runs_up_to_a_teleporter_goes_in_at_once() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], -240.0)], None);
+    for (min, max) in [
+        ([-16.0, -128.0, 0.0], [0.0, 128.0, 256.0]),
+        ([-250.0, -128.0, 0.0], [-16.0, 128.0, 16.0]),
+        ([-150.0, -128.0, 16.0], [-16.0, 128.0, 32.0]),
+    ] {
+        map.entities[0]
+            .items
+            .push(Item::Brush(cuboid(min, max, "rock")));
+    }
+    put(
+        &mut map,
+        b"trigger_teleport",
+        [-240.0, -128.0, 84.0],
+        [-190.0, 128.0, 150.0],
+    );
+    for x in [-120.0, -60.0] {
+        put(
+            &mut map,
+            b"func_dull",
+            [x, 115.0, 32.0],
+            [x + 20.0, 127.0, 90.0],
+        );
+    }
+    let mut to = Entity::new();
+    to.set(b"classname", b"info_teleport_destination").unwrap();
+    to.set(b"origin", b"100 0 200").unwrap();
+    map.push_entity(to);
+    let explored = explored(&progs, &map, 2160, Goal::Exit);
+    let there = explored.path.iter().position(|at| at.x() > 50.0);
+    assert!(there.is_some_and(|frame| frame < 200), "{there:?}");
+}
+
 // spec NAV-6.16: a player goes into no teleporter that leads into lava
 #[test]
 fn a_player_goes_into_no_teleporter_that_leads_into_lava() {

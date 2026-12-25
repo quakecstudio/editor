@@ -556,16 +556,17 @@ person can find one.
   has used, and of that what it has used least often.
 - **NAV-6.16** A teleporter's destination may move, as the train that is one in id's `end` does. The
   player finds that out when it is about to go in again (NAV-6.7) and the trial does not come to where
-  the teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again and
-  again where that leads. It goes in at once when a trial takes it out of the level and that is its
-  goal. It does this again each time that it uses again what it has used. A teleporter that has once led
-  out in a trial is not done with while the player looks for the exit: it waits by that one until it
-  leads out again, also when it leads to a place that the player knows. A player on its way to the exit
-  goes in at once where one leads to a place that it has not been on and knows no other way to, as the
-  wind of id's `e3m5` leads to the floor of the exit only now and then. It does not go in while one
-  leads into lava, as the one of id's `end` does for most of the train's way. It stands by until the
-  train is where the teleporter ends the level. One that sends it to no place that it knows has worked
-  too, and may lead on later.
+  the teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again
+  and again where that leads. It goes in at once when a trial takes it out of the level and that is
+  its goal. It does this again each time that it uses again what it has used. A teleporter that has
+  once led out in a trial is not done with while the player looks for the exit: it waits by that one
+  until it leads out again, also when it leads to a place that the player knows. A player on its way
+  to the exit goes in at once where one leads to a place that it has not been on and knows no other
+  way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. It comes to
+  rest before it tries where one leads, as what it finds out while it still runs does not hold for
+  where it stops. It does not go in while one leads into lava, as the one of id's `end` does for most
+  of the train's way. It stands by until the train is where the teleporter ends the level. One that
+  sends it to no place that it knows has worked too, and may lead on later.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to
   see what it hid. That comes after the things that the player has not used and the floors that it has

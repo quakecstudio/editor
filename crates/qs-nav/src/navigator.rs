@@ -256,7 +256,7 @@ impl Navigator {
             let mut until = None;
             if thing.what == Use::Enter {
                 let entered = thing.entered(here, at);
-                if thing.has_worked && !me.is_at_rest() && !me.is_in_the_air() {
+                if !me.is_at_rest() && !me.is_in_the_air() {
                     return Step::Go(me.stops(level.areas));
                 }
                 if !(thing.has_worked && self.journey.enters(&level, &entered)) {
