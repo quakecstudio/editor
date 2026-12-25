@@ -24,6 +24,9 @@ const GOES_IN: f64 = 1.0;
 /// How far to the side of the point that it touches a thing from a player runs straight at the
 /// thing: half its width.
 const ASIDE: f32 = 16.0;
+/// How long a player waits at most to come to rest before it finds out where a thing leads, in
+/// seconds, as a wind may hold it against a wall for good (NAV-6.16).
+const COMES_TO_REST: f64 = 1.0;
 
 /// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
@@ -255,13 +258,8 @@ impl Navigator {
             let at = from.get(&here).copied().unwrap_or(me.at);
             let mut until = None;
             if thing.what == Use::Enter {
-                let entered = thing.entered(here, at);
-                if !me.is_at_rest() && !me.is_in_the_air() {
-                    return Step::Go(me.stops(level.areas));
-                }
-                if !(thing.has_worked && self.journey.enters(&level, &entered)) {
-                    self.journey.finds_out(&level, entered);
-                }
+                // It finds out where the thing leads now, once it is at rest.
+                self.journey.stays();
                 until = Some(now + thing.what.lasts());
             }
             self.using = Some(CurrentUse {
@@ -408,15 +406,30 @@ impl Navigator {
             let goes_on = matches!(goal, Goal::Exit | Goal::Everywhere);
             let entered = &self.memory.entered;
             let is_wanted = |to| goes_on && !entered.contains(&to);
+            // The player may slide on past the place that it goes in from.
+            let here = level.scene(self.journey.things()).place_at(using.at);
+            let thing = self.memory.things.get_mut(&edict);
+            let mut using_it = thing.zip(here);
+            if let Some((thing, here)) = &using_it
+                && !self.journey.is_trying()
+            {
+                let slides = !me.is_at_rest() && !me.is_in_the_air();
+                if slides && now - using.began < COMES_TO_REST {
+                    return Some(me.stops(level.areas));
+                }
+                let entered = thing.entered(*here, using.at);
+                if !(thing.has_worked && self.journey.enters(level, &entered)) {
+                    self.journey.finds_out(level, entered);
+                }
+            }
             let Some(finding) = self.journey.found_out(level, is_wanted) else {
                 return Some(me.stops(level.areas));
             };
-            let here = level.scene(self.journey.things()).place_at(me.at);
-            let thing = self.memory.things.get_mut(&edict);
-            if let Some((thing, here)) = thing.zip(here) {
+            if let Some((thing, here)) = &mut using_it {
                 let entry = thing.entry(finding);
                 if entry == Entry::Waits && !is_over {
-                    self.journey.finds_out(level, thing.entered(here, using.at));
+                    self.journey
+                        .finds_out(level, thing.entered(*here, using.at));
                     return Some(me.stops(level.areas));
                 }
                 if entry != Entry::GoesIn {

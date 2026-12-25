@@ -334,6 +334,8 @@ void() slows = {
             other.velocity_z = -50;
 };
 void() trigger_updraft = { becomes_trigger(slows); };
+void() shoves = { if (other.classname == \"player\") other.velocity = '-300 0 0'; };
+void() trigger_shove = { self.classname = \"trigger_push\"; becomes_trigger(shoves); };
 void() info_teleport_destination = {};
 void() goes_about = {
     self.cnt = self.cnt + 1;
@@ -3379,6 +3381,41 @@ fn a_player_that_runs_up_to_a_teleporter_goes_in_at_once() {
     let explored = explored(&progs, &map, 2160, Goal::Exit);
     let there = explored.path.iter().position(|at| at.x() > 50.0);
     assert!(there.is_some_and(|frame| frame < 200), "{there:?}");
+}
+
+// spec NAV-6.16: a player that a wind holds against a wall never comes to rest, and still finds out
+// where the wind leads, so that it says in the end that it has no way out
+#[test]
+fn a_player_that_a_wind_holds_against_a_wall_has_no_way_out() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let id = ClientId::FIRST;
+    let mut map = room_map(&[([0.0, 512.0], 160.0)], None);
+    put(
+        &mut map,
+        b"trigger_shove",
+        [-510.0, -127.0, 0.0],
+        [-300.0, 127.0, 200.0],
+    );
+    let (mut world, areas, _) = played(&progs, &compiled(&map));
+    let mut navigator = Navigator::new(&areas, &Player::of(&world, &progs, id).unwrap());
+    for _ in 0..14_400 {
+        let Step::Go(command) = navigator.step(
+            Level {
+                areas: &areas,
+                world: &world,
+                progs: &progs,
+                id,
+            },
+            Goal::Exit,
+        ) else {
+            return;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    panic!("it still waits: {:?}", navigator.known());
 }
 
 // spec NAV-6.16: a player goes into no teleporter that leads into lava

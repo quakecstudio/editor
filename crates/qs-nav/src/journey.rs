@@ -778,6 +778,11 @@ impl Journey {
             .map(|trial| (Some(way), Box::new(trial)));
     }
 
+    /// Whether the player tries a move, or has tried one that it has not made yet.
+    pub(crate) const fn is_trying(&self) -> bool {
+        self.trial.is_some()
+    }
+
     /// Does not make the move that it has tried last.
     pub(crate) fn stays(&mut self) {
         self.trial = None;
