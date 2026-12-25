@@ -784,7 +784,8 @@ of these:
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::AWAY` | `16.0` | chosen | How far a thing is from where it was at rest first when it sets off for there: more than it goes in a frame (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |
-| `navigator::COMES_TO_REST` | `72` | chosen | The most frames that a player brakes by a thing before it finds out where that leads: a second (NAV-6.16) |
+| `navigator::COMES_TO_REST` | `1.0` | chosen | How long, in seconds, a player brakes at most by a thing before it finds out where that leads (NAV-6.16) |
 | `navigator::GOES_IN` | `1.0` | chosen | How long, in seconds, a player waits at most for a thing that it has set going to come to rest (NAV-6.4) |
+| `navigator::LONGEST_FRAME` | `0.1` | `Host_FilterTime` in id's `host.c` | The longest frame that the game runs, in seconds. The player did something else in what is longer (NAV-6.16) |
 | `memory::GOES_BACK` | `30.0` | chosen | How long, in seconds, a thing stays at most where another has moved it before it goes back by itself (NAV-6.13) |
 | `navigator::ASIDE` | `16.0` | worked out from: a player's width, 32 | How far to the side of the point that it touches a thing from a player runs straight at the thing |

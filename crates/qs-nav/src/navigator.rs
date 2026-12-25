@@ -24,9 +24,11 @@ const GOES_IN: f64 = 1.0;
 /// How far to the side of the point that it touches a thing from a player runs straight at the
 /// thing: half its width.
 const ASIDE: f32 = 16.0;
-/// The most frames that a player brakes by a thing before it finds out where that leads: a second. A
-/// wind may hold it against a wall for good (NAV-6.16).
-const COMES_TO_REST: u16 = 72;
+/// How long a player brakes at most by a thing before it finds out where that leads, in seconds, as
+/// a wind may hold it against a wall for good (NAV-6.16).
+const COMES_TO_REST: f64 = 1.0;
+/// The longest frame that the game runs, in seconds. The player did something else in what is longer.
+const LONGEST_FRAME: f64 = 0.1;
 
 /// A thing that a player uses, or is on its way to over the floor.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +66,8 @@ pub struct Navigator {
     journey: Journey,
     memory: Memory,
     using: Option<CurrentUse>,
+    /// When it was asked last what to do.
+    last: f64,
 }
 
 impl core::fmt::Debug for Navigator {
@@ -83,6 +87,7 @@ impl Navigator {
             journey: Journey::new(areas.moves_for(&me.motion)),
             memory: Memory::default(),
             using: None,
+            last: 0.0,
         }
     }
 
@@ -96,6 +101,9 @@ impl Navigator {
     pub fn dies(&mut self) {
         self.journey.dies();
         self.using = None;
+        for thing in self.memory.things.values_mut() {
+            thing.braked = 0.0;
+        }
         self.memory.at_a_loss_since = None;
         self.memory.stays = None;
         self.memory.loses_items();
@@ -198,6 +206,7 @@ impl Navigator {
         let Some(me) = level.player() else {
             return Step::NoWay;
         };
+        let last = std::mem::replace(&mut self.last, level.world.time());
         self.journey.on_level_end(match goal {
             Goal::Exit => LevelEnd::Taken,
             Goal::Place(_) | Goal::Anywhere | Goal::Everywhere => LevelEnd::KeptOut,
@@ -262,7 +271,7 @@ impl Navigator {
                 let slides = !me.is_at_rest() && !me.is_in_the_air();
                 if slides && thing.braked < COMES_TO_REST {
                     if let Some(thing) = self.memory.things.get_mut(&edict) {
-                        thing.braked = thing.braked.saturating_add(1);
+                        thing.braked += (now - last).min(LONGEST_FRAME);
                     }
                     return Step::Go(me.stops(level.areas));
                 }
