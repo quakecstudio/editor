@@ -31,8 +31,9 @@ use crate::smoke::{Game, Journey, Named, Project, Run, on_mcp};
 pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(900);
 /// The frames of play on a level that is only checked to play.
 const SHORT_FRAMES: u64 = 2_000;
-/// The frames of play on Hexen II's demo1, with each class.
-const HEXEN2_FRAMES: u64 = 3_000;
+/// The frames of play on Hexen II's demo1, with each class: nearly three minutes, as the player knows nothing
+/// of the level when it begins, and the Crusader comes to no door in the first 42 seconds.
+const HEXEN2_FRAMES: u64 = 12_000;
 /// The frames one wait for a level to load runs, or one press of the button after the
 /// intermission.
 pub(crate) const STEP_FRAMES: u64 = 36;
