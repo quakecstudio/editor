@@ -107,28 +107,29 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   that it lands past the end or short of it.
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap
   is pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far
-  along the move as the edge, or before the floor that it leaps from ends, when it runs beside the
-  move's line and that is sooner. A frame later it may be in the air: QuakeWorld looks for the ground
-  after each move (`PM_CatagorizePosition`, `QW/client/pmove.c`). The button is held until the player
-  is off the ground, and then let go, as id's `PlayerJump` wants it let go before the next jump. While
-  the player still holds it as it lands, it does not press it again.
+  along the move as the edge, or before the floor under it ends, when it runs beside the move's line
+  and that is sooner. Floor that goes on as another floor's does not end. A frame later it may be in
+  the air: QuakeWorld looks for the ground after each move (`PM_CatagorizePosition`,
+  `QW/client/pmove.c`). The button is held until the player is off the ground, and then let go, as
+  id's `PlayerJump` wants it let go before the next jump. While the player still holds it as it lands,
+  it does not press it again.
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it. A ride
   is made once the player stands on any floor of the thing at that rest, as it goes to the middle on the
   way (NAV-5.7).
 - **NAV-3.6** A move is tried in a copy of the game, by the same routine that makes it. The player is
   put at its start, at rest, or for a leap at its top speed. The trial says that the player made the
   move, or where it ended. It ends when the player was sent more than 60 units in a frame and has
-  landed, when the level ended, when the player stood still for more than 40 frames, or after 160
-  frames and as many as a run to its end takes. The frames of a flight after its first 72 are not
-  counted, up to 20 seconds of them in all, as a wind may let the player down slowly. A jump takes
-  fewer than 72, so a player that hops at a ledge too high for it soon gives up. The game it was
-  copied from does not change. No one is sent datagrams from the copy, as no one plays it: that takes
-  a third of a frame. No breakpoint stops it. A player sent in the first frame was put in something
-  solid, as a shut door, and is back where it was before (PHYS-8.7): the move was not tried. A trial
-  goes at the pace of the player's own client. QuakeWorld's client sends its commands in packets, so
-  there the player's next command begins some frames later and lasts longer than a frame. What a
-  player works out about its next command, as where it leaps, it works out for the place where that
-  begins.
+  landed, when the level ended, when the player stood still for more than 40 frames and was not in the
+  air, or after 160 frames and as many as a run to its end takes. The frames of a flight after its
+  first 72 are not counted, up to 20 seconds of them in all, as a wind may let the player down slowly.
+  A jump takes fewer than 72, so a player that hops at a ledge too high for it soon gives up. The game
+  it was copied from does not change. No one is sent datagrams from the copy, as no one plays it: that
+  takes a third of a frame. No breakpoint stops it. A player sent in the first frame was put in
+  something solid, as a shut door, and is back where it was before (PHYS-8.7): the move was not tried.
+  A trial goes at the pace of the player's own client. QuakeWorld's client sends its commands in
+  packets, so there the player's next command begins some frames later and lasts longer than a frame.
+  What a player works out about its next command, as where it leaps, it works out for the place where
+  that begins.
 - **NAV-3.7** A move may be made, and tried, from anywhere on the floor that it starts on and however
   the player moves then. The player first runs straight over the floor to within 8 units of the move's
   start. Something may hold it up (NAV-3.10) no more than 32 units from the start, as a shut door that
@@ -136,8 +137,10 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   past the start in its next command is at the start already. One that is to walk or fall does not
   turn back for a start that it has gone by, no more than 32 units from it. A player at the start of a
   leap that slides more than 60 units a second to a side or back first stops, as it would leave the
-  edge beside its line and too slow. In the air it hardly gains speed: id's `SV_AirAccelerate` has
-  "`if (wishspd > 30)`", "`wishspd = 30;`" (`WinQuake/sv_user.c`).
+  edge beside its line and too slow. It does so only where it has 24 units or more to run before the
+  edge, which bring it back to its speed, and where it does not slide over an edge as it stops. In the
+  air it hardly gains speed: id's `SV_AirAccelerate` has "`if (wishspd > 30)`", "`wishspd = 30;`"
+  (`WinQuake/sv_user.c`).
 
 - **NAV-3.8** A swimmer goes straight to its move's end, and swims up or down until it is within 2 units
   of the end's height. One that climbs out swims up with the jump held until it is out, as id's
@@ -427,15 +430,16 @@ person can find one.
   its cube and the 26 round it, when it swims straight there (NAV-1.8), so that it does not swim to
   every one. A trigger may lie in one that it has only swum by. So a player that looks for the way out
   goes over those too before it says that there is none, once trying again what it has tried has shown
-  it nothing (NAV-6.7). A player on its way to a point goes over them too, but not within 10 seconds
-  after a thing set off: that may be about to let it by.
+  it nothing (NAV-6.7). That gives it two minutes more, as they may show it something. A player on its
+  way to a point goes over them too, but not within 10 seconds after a thing set off: that may be
+  about to let it by.
 - **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that
   it knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
   does may depend on the time. It does not do so with an item, nor with a thing that cannot be shot
-  now, as a secret door that stands open, nor stand once more on a thing that moves. A thing that it
-  has gone into it only tries again in a copy of the game, and goes in when that leads elsewhere now
-  (NAV-6.16). It has no way out in any of these cases:
+  now, as a secret door that stands open, though it waits for that to shut. Nor does it stand once
+  more on a thing that moves. A thing that it has gone into it only tries again in a copy of the game,
+  and goes in when that leads elsewhere now (NAV-6.16). It has no way out in any of these cases:
   - it knows no such thing;
   - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
     floor that goes no more than 64 units from there: it is under a crusher that can neither kill it nor
@@ -683,6 +687,7 @@ of these:
 | `player::LONGEST_FALL` | `3.0` | worked out from: under id's gravity, 800, a fall comes to the game's highest speed, 2000, in 2.5 seconds | How long a player is in the air before something holds it up there, and how long it then steers one way, in seconds (NAV-4.11) |
 | `player::STEERS` | `4.0` | chosen | as the one above |
 | `player::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
+| `attempt::RUNS_UP` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
 | `attempt::BY_START` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
 | `player::AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
 | `player::FACES` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |

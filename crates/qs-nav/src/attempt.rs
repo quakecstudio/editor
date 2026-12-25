@@ -42,6 +42,9 @@ pub(crate) const HOVERS: f32 = 1.0;
 /// from the start: a player's width.
 const BY_START: f32 = 32.0;
 
+/// How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate`.
+const RUNS_UP: f32 = 24.0;
+
 /// A move being made (NAV-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attempt {
@@ -192,7 +195,10 @@ impl Attempt {
             return command;
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
-            .or_else(|| self.slides_aside(me).then(|| me.stops(scene.areas)))
+            .or_else(|| {
+                let stops = self.slides_aside(me) && !scene.is_over_an_edge(me.slides_to());
+                stops.then(|| me.stops(scene.areas))
+            })
             .unwrap_or_else(|| {
                 let footing = self.footing(scene, me);
                 self.steer(me, footing)
@@ -236,7 +242,8 @@ impl Attempt {
     }
 
     /// Whether a player at the start of a leap still slides so that it would leave the edge beside
-    /// its line, or too slow: a player hardly gains speed in the air (NAV-3.7).
+    /// its line, or too slow, and has the run to gain its speed anew once it has stopped: it hardly
+    /// gains any in the air (NAV-3.7).
     fn slides_aside(&self, me: &Player) -> bool {
         let (way, _) = (self.planned.end - self.planned.start)
             .with_z(0.0)
@@ -244,6 +251,7 @@ impl Attempt {
         let across = me.velocity.with_z(0.0);
         self.planned.travel == Travel::Leap
             && self.stage == Stage::ToStart
+            && self.planned.edge >= RUNS_UP
             && me.on_ground
             && (across - way * across.dot(way).max(0.0)).length() > SAME_SPEED
     }
@@ -263,15 +271,13 @@ impl Attempt {
                 .place_at(me.at)
                 .is_none_or(|place| place == self.planned.to)
         };
-        let is_on_from = |at| scene.place_at(at) == Some(self.planned.from);
         if me.carried_by.is_some() && scene.goes_down_to(self.planned.to) {
             Footing::GoingDown
         } else if me.on_ground && !self.is_still_on(scene, me) && is_there() {
             Footing::There
         } else if self.planned.travel == Travel::Leap
             && me.on_ground
-            && is_on_from(me.at)
-            && !is_on_from(me.at_next_command())
+            && scene.is_over_an_edge(me.at_next_command())
         {
             Footing::Edge
         } else {

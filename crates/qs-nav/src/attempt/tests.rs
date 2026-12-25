@@ -156,6 +156,10 @@ fn a_leap_begins_with_no_slide_aside() {
     assert!(slides(Travel::Leap, [-61.0, 0.0, 0.0]));
     assert!(!slides(Travel::Leap, [320.0, 59.0, 0.0]));
     assert!(!slides(Travel::Walk, [0.0, 320.0, 0.0]));
+    let mut short = east(Travel::Leap, 0.0);
+    short.edge = 23.0;
+    let me = mover([0.0; 3], [0.0, 320.0, 0.0], true);
+    assert!(!Attempt::from_floor(short).slides_aside(&me), "no run-up");
     let mut begun = Attempt::from_floor(east(Travel::Leap, 0.0));
     begun.stage = super::Stage::Making;
     assert!(!begun.slides_aside(&mover([0.0; 3], [0.0, 320.0, 0.0], true)));

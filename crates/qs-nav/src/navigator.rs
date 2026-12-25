@@ -391,7 +391,7 @@ impl Navigator {
                 self.memory.covers(using.at);
                 return None;
             };
-            if is_over || !me.on_ground {
+            if is_over || me.is_in_the_air() {
                 self.using = None;
                 self.memory.covers(using.at);
                 return None;

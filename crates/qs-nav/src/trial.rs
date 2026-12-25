@@ -221,7 +221,7 @@ impl Trial {
         }
         if moved.length() >= STILL {
             self.still = 0;
-        } else if !waits {
+        } else if !waits && !me.is_in_the_air() {
             self.still = self.still.saturating_add(1);
         }
         (self.still > STILL_FRAMES).then_some(Outcome::Missed(me.at))

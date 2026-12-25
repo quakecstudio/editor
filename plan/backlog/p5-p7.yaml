@@ -8097,9 +8097,9 @@ groups:
     - AGT-11
     - QA-18
     summary: |
-      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". The smoke test (L-254) plays all 32 to their exits. One after another they take over an hour and a half, so a regression is found late.
+      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". The smoke test (L-254) plays all 32 to their exits. One after another they take over an hour, so a regression is found late.
 
-      This issue was first a walk of the route that the level checker gave. ADR-0036 removed that checker and its routes: a level is checked by a bot that plays it. So the quick check is the same play, a few levels at once, each in a game of its own. Four at a time took 40 minutes for all 32 on 2026-12-24, on a Mac with 10 cores.
+      This issue was first a walk of the route that the level checker gave. ADR-0036 removed that checker and its routes: a level is checked by a bot that plays it. So the quick check is the same play, a few levels at once, each in a game of its own. Four at a time took 18 minutes for all 32 on 2026-12-25, on a Mac with 10 cores.
     depends: []
     deliverable:
     - 'xtask/src/smoke/journeys/id_levels.rs: `cargo xtask smoke --journey id` plays four levels at once, each in its own project and server, with a row for each level'

@@ -207,6 +207,8 @@ pub(crate) struct Memory {
     left: BTreeMap<PlaceId, Vec<Vec3>>,
     /// Those of the water that it has only swum by (NAV-6.6).
     swum_by: BTreeMap<PlaceId, Vec<Vec3>>,
+    /// The places of the water that it goes over after all, or has.
+    swum_last: BTreeSet<PlaceId>,
     pub(crate) things: BTreeMap<EdictNumber, Usable>,
     pub(crate) reach: Reach,
     /// The places that it could still go to where it had no way on (NAV-6.12).
@@ -513,9 +515,13 @@ impl Memory {
             points.retain(|&point| !self.been.contains(&square(point)));
             !points.is_empty()
         });
-        let any = !self.swum_by.is_empty();
+        if self.swum_by.is_empty() {
+            return false;
+        }
+        self.swum_last.extend(self.swum_by.keys());
         self.left.append(&mut self.swum_by);
-        any
+        self.at_a_loss_since = None;
+        true
     }
 
     /// The point of `here` that the player at `at` goes back to, or the nearest in a square where
@@ -737,14 +743,15 @@ impl Memory {
         }
         let mut any = journey.takes_up();
         for (&edict, thing) in &mut self.things {
-            // A secret door that stands open cannot be shot until it has shut.
-            let is_worth_it = !matches!(thing.what, Use::Take | Use::Stand)
-                && !thing.from.is_empty()
-                && !thing.what.is_done(level, edict);
+            let is_worth_it =
+                !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();
             if thing.tried == Tried::Yes && is_worth_it && !thing.has_moved {
                 any = true;
-                thing.tried = Tried::Again;
-                self.again.insert(edict);
+                // A secret door that stands open cannot be shot until it has shut: it waits for that.
+                if !thing.what.is_done(level, edict) {
+                    thing.tried = Tried::Again;
+                    self.again.insert(edict);
+                }
             }
         }
         any || journey.waits_for_a_way(now)
@@ -811,7 +818,8 @@ impl Memory {
         self.looks = level.world.time() + LOOKS;
         if me.swims {
             for place in level.areas.waters_round(me.at) {
-                if self.seen.contains(&place) && self.entered.insert(place) {
+                if self.seen.contains(&place) && !self.swum_last.contains(&place) {
+                    self.entered.insert(place);
                     self.swum_by.extend(self.left.remove_entry(&place));
                 }
             }
