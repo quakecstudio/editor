@@ -127,9 +127,9 @@ impl Player {
         self.velocity.length() < SAME_SPEED
     }
 
-    /// The command of a player that stands while it thinks: it runs against the way that it still slides,
-    /// so as not to slide off a ledge, and asks for no more than stops it. In water it faces away from the walls of the level, as the game
-    /// throws up one that faces a wall there (NAV-4.4).
+    /// The command of a player that stands while it thinks: it runs against the way that it still slides or
+    /// flies, so as not to go over a ledge, and asks for no more than stops it. In water it faces away from the
+    /// walls of the level, as the game throws up one that faces a wall there (NAV-4.4).
     pub(crate) fn stops(&self, areas: &Areas) -> UserCmd {
         if self.swims {
             let is_open = |&yaw: &f32| {
@@ -144,13 +144,13 @@ impl Player {
                 ..UserCmd::default()
             };
         }
-        if !self.on_ground || self.is_at_rest() {
+        if self.is_at_rest() {
             return UserCmd::default();
         }
         let back = (-self.velocity.y()).atan2(-self.velocity.x());
         UserCmd {
             angles: [0.0, back.to_degrees(), 0.0],
-            forward: self.gains(self.velocity.length()),
+            forward: self.gains(self.velocity.with_z(0.0).length()),
             ..UserCmd::default()
         }
     }

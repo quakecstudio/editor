@@ -179,6 +179,12 @@ impl Body {
     /// What `SV_LinkEdict` takes off each side of the box of an edict that is not an item.
     pub const LINK_MARGIN: f32 = 1.0;
 
+    /// Whether it is a player or a monster that is alive, and that others cannot pass through.
+    #[must_use]
+    pub fn is_alive_in_the_way(&self) -> bool {
+        Solid::from_float(self.solid) == Solid::SlideBox && self.health > 0.0
+    }
+
     /// Whether it is a thing that stands in a player's way (BOT-1.11): `solid` 2 or 3 (`SOLID_BBOX`,
     /// `SOLID_SLIDEBOX`), or a brush model that takes damage and is no door or button, not moving,
     /// and neither a client nor a monster by its `flags`.

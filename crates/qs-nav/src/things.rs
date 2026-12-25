@@ -243,7 +243,7 @@ impl Usable {
 
     /// Whether what it does would be news to the player, and so comes before what it uses again (NAV-6.2).
     pub(crate) const fn is_new(&self) -> bool {
-        matches!(self.tried, Tried::No | Tried::Opened)
+        matches!(self.tried, Tried::No)
     }
 
     /// Whether it is a door that has not opened to the player yet, and wants a key.
@@ -303,6 +303,19 @@ mod tests {
     )]
 
     use super::*;
+
+    // spec NAV-6.17: a door that the player tried in vain, and that has opened since, is wanted, but not as
+    // something new
+    #[test]
+    fn what_has_opened_is_wanted_and_not_new() {
+        let mut thing = Usable::new(Use::Press, Bounds::at(Vec3::ZERO));
+        assert!(thing.is_new() && thing.is_wanted(Goal::Exit));
+        thing.has_moved = true;
+        thing.tried = Tried::Opened;
+        assert!(!thing.is_new() && thing.is_wanted(Goal::Exit));
+        thing.tried = Tried::Yes;
+        assert!(!thing.is_wanted(Goal::Exit));
+    }
 
     // spec NAV-6.20: a player that shot at a thing in vain shoots at it again from half as far, whether it has
     // seen it from there before or sees it so later, and not from a little nearer

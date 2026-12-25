@@ -207,13 +207,11 @@ impl Navigator {
             Goal::Exit | Goal::Anywhere | Goal::Everywhere => None,
         };
         self.journey.goes_to(stands);
-        let was_using = self.using.is_some();
-        if let Some(command) = self.uses(&level, &me) {
+        let command = self.uses(&level, &me);
+        // What that set off counts before the player chooses where to go (NAV-6.13).
+        self.memory.opens(&level, &mut self.journey, &me);
+        if let Some(command) = command {
             return Step::Go(command);
-        }
-        if was_using {
-            // What that set off counts before the player chooses where to go (NAV-6.13).
-            self.memory.opens(&level, &mut self.journey, &me);
         }
         let memory = &self.memory;
         let choose =
@@ -314,9 +312,22 @@ impl Navigator {
     }
 
     /// The command of a player with no way on that is where a thing that moves comes to: it goes where none
-    /// does, as from under a lift that would not come down on it (NAV-6.18). `None` when it is there, or
-    /// has no way there.
+    /// does, as from under a lift that would not come down on it, on the floor that it is on or else on
+    /// another (NAV-6.18). `None` when it is there, or has no way there.
     fn stands_clear(&mut self, level: &Level<'_>, me: &Player) -> Option<UserCmd> {
+        let scene = level.scene(self.journey.things());
+        let is_clear = |at: Vec3| !scene.is_in_the_way_of_a_thing(at);
+        let far = |at: &Vec3| (*at - me.at).length();
+        let here = scene.place_at(me.at).filter(|_| !is_clear(me.at));
+        let clear = here.and_then(|here| {
+            let points = scene.points_over(here).into_iter();
+            points
+                .filter(|&at| is_clear(at))
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+        });
+        if let Some(Step::Go(command)) = clear.map(|at| self.journey.over_floor(level, me, at)) {
+            return Some(command);
+        }
         let choose = |journey: &Journey, scene: &Scene<'_>, here: Position| {
             if !scene.is_in_the_way_of_a_thing(here.at) {
                 return Choice::Here;
@@ -341,8 +352,8 @@ impl Navigator {
     /// The player looks about, when it is time to (NAV-5.2, NAV-6.1).
     fn looks(&mut self, level: &Level<'_>, me: &Player) {
         self.journey.look(level, me);
-        self.memory.look(level, self.journey.things(), me);
-        self.memory.opens(level, &mut self.journey, me);
+        let new = self.memory.look(level, self.journey.things(), me);
+        self.journey.goals.has_more_at(&new);
     }
 
     /// The edict of what the player shoots at now, if anything (NAV-6.4).
@@ -407,13 +418,15 @@ impl Navigator {
         }
         let moves = is_moving || using.set_off.is_some();
         let is_touched = using.what == Use::Take && self.memory.is_touched(edict, me);
-        if is_over || is_touched || (moves && using.what != Use::Exit) {
+        if using.until.is_some() || is_touched || moves {
             self.memory.used = Some(LastUse {
                 edict,
                 what: using.what,
                 began: using.began,
                 ended: now,
             });
+        }
+        if is_over || is_touched || (moves && using.what != Use::Exit) {
             if let Some(thing) = self.memory.things.get_mut(&edict) {
                 thing.tried = Tried::Yes;
                 thing.used = now;

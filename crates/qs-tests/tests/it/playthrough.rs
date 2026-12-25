@@ -93,7 +93,7 @@ fn nothing_kills_the_player() {
 }
 
 // spec BOT-12.5: a player that is thrown out of the level as it comes in has left it, but not seen it all,
-// though it begins three times
+// though it begins three times. What throws it does so all the way, as it would brake in the air
 #[test]
 fn a_player_thrown_out_has_not_seen_the_level() {
     let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
@@ -101,7 +101,7 @@ fn a_player_thrown_out_has_not_seen_the_level() {
         &mut map,
         b"trigger_push",
         [-420.0, -20.0, 0.0],
-        [-380.0, 20.0, 60.0],
+        [-340.0, 20.0, 250.0],
     );
     put(
         &mut map,
@@ -111,8 +111,8 @@ fn a_player_thrown_out_has_not_seen_the_level() {
     );
     let (found, _) = played(&map, MOST, 0);
     assert_eq!((found.ending, found.seen), (Ending::Left, Seen::Part));
-    // Each time it is out within a quarter of a second.
-    assert!((0.5..0.75).contains(&found.seconds), "{}", found.seconds);
+    // Each time it is out within a third of a second.
+    assert!((0.75..1.0).contains(&found.seconds), "{}", found.seconds);
 }
 
 // spec BOT-12.3: a player falls into a pit that nothing leads out of, begins again, and leaves by the exit

@@ -10,6 +10,7 @@ mod attempt;
 mod edicts;
 mod failures;
 mod floor;
+mod goals;
 mod ground;
 mod journey;
 mod known_moves;

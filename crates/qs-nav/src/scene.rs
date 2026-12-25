@@ -5,7 +5,7 @@
 //! Implements NAV-5.3 to NAV-5.8.
 
 use qc_progs::Progs;
-use qs_sim::{EdictNumber, Motion, STEP_HEIGHT, World};
+use qs_sim::{Body, EdictNumber, Motion, STEP_HEIGHT, World};
 use qs_units::{Bounds, DVec3, Vec3};
 
 use crate::areas::{Areas, EDGE, PlaceId};
@@ -22,14 +22,14 @@ use crate::water::Harm;
 const AGAINST: f32 = 18.0;
 const FEET: f32 = 6.0;
 const HEAD: f32 = 32.0;
-/// How much larger than its model `SV_LinkEdict` makes a thing's `absmin` and `absmax` on each side.
-const ABS_GROWN: Vec3 = Vec3::splat(1.0);
 /// How far apart, in units, the points of a thing's way are where a player may get on it.
 pub(crate) const ON_WAY: f32 = 16.0;
 /// The most points of one way that are looked at.
 const MOST_ON_WAY: usize = 256;
 /// How near a player, in units, a thing that moves may be about to let it by.
 const BESIDE: f32 = 64.0;
+/// How far off, across, someone may be that has stopped a player: it goes a little to the side and back.
+const OFF_SOMEONE: f32 = 32.0;
 /// How far a player at no place looks for one, and the most points that it tries in turn.
 const BACK: f32 = 256.0;
 const WAYS_BACK: usize = 64;
@@ -224,19 +224,49 @@ impl<'a> Scene<'a> {
             .flatten()
     }
 
-    /// The box of the thing `edict` where it is now.
+    /// The box of the thing `edict` where it is now: that of its model, as Hexen II's `SV_LinkEdict` makes
+    /// `absmin` and `absmax` a cube round a thing that has an angle.
     pub(crate) fn bounds_of(&self, edict: EdictNumber) -> Option<Bounds> {
-        let bounds = self.edicts().bounds(edict)?;
+        let vector = |name| self.edicts().vector(edict, name);
+        let origin = vector("origin")?;
         Some(Bounds::new(
-            bounds.mins() + ABS_GROWN,
-            bounds.maxs() - ABS_GROWN,
+            origin + vector("mins")?,
+            origin + vector("maxs")?,
         ))
+    }
+
+    /// The boxes of the things that stand elsewhere than they did first, as stairs that have risen (NAV-4.2).
+    pub(crate) fn moved_away(&self) -> Vec<Bounds> {
+        let stops = self.things.stops.iter();
+        stops
+            .filter(|stop| {
+                let is_first_rest = self.things.starts_at(stop.edict) == Some(stop.origin);
+                !is_first_rest && stop.is_there(self.edicts())
+            })
+            .filter_map(|stop| self.bounds_of(stop.edict))
+            .collect()
     }
 
     /// The things of the level that move now, by their edicts.
     pub(crate) fn moving(&self) -> impl Iterator<Item = EdictNumber> {
         let things = self.things.edicts.iter().copied();
         things.filter(|&n| self.edicts().is_moving(n))
+    }
+
+    /// Whether what stops a player at `at` goes away by itself: a thing moves there, or someone else that is
+    /// alive is by it (NAV-4.14).
+    pub(crate) fn passes_by(&self, at: Vec3) -> bool {
+        let is_someone = |body: &Body| {
+            let nearest = at.max(body.abs.mins()).min(body.abs.maxs());
+            let away = nearest - at;
+            let [x, y, _] = away.get().map(f32::abs);
+            body.is_alive_in_the_way()
+                && body.origin != at
+                && x < OFF_SOMEONE
+                && y < OFF_SOMEONE
+                && away.length() < BESIDE
+        };
+        self.moves_beside(at) || self.world.bodies(self.progs).iter().any(is_someone)
     }
 
     /// Whether a thing moves so near `at` that it may be about to let a player by (NAV-5.6).

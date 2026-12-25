@@ -18,6 +18,7 @@ use qs_units::Vec3;
 use crate::areas::PlaceId;
 use crate::attempt::{Attempt, RUN};
 use crate::failures::{Blocked, Failures, KEPT_OUT, TRIES};
+use crate::goals::{Goals, Pursuit};
 use crate::known_moves::{KnownMoves, MoveId};
 use crate::level::Level;
 use crate::moves::{Lands, Move, Travel, running};
@@ -47,6 +48,8 @@ const THERE: f32 = 24.0;
 pub(crate) const RUNS: f32 = 320.0;
 /// The same for a ride, and for a thing that is to come first.
 pub(crate) const RIDE_COST: u32 = 3000;
+/// The same for a run that something which has moved there stands across: the way round it, or a try in vain.
+const ROUND_COST: u32 = 3000;
 /// The same for going into slime, so much that a player does it when it has nowhere else to go.
 const SLIME_COST: u32 = 60_000;
 /// The same for going where the player knows no way back from, as down into a pit (NAV-4.12).
@@ -177,8 +180,8 @@ pub struct Journey {
     moves: KnownMoves,
     failed: Failures,
     returns: Option<WaysBack>,
-    /// Where it has set out for (NAV-6.21).
-    sets_out_for: Option<PlaceId>,
+    /// Where it has set out for (NAV-6.21, NAV-6.22).
+    pub(crate) goals: Goals,
     /// Where the player goes to stand, and the place of that.
     stands: Option<(PlaceId, Vec3)>,
     /// The moves that it has made lately, and the one that it made last, until it plans the next.
@@ -222,7 +225,7 @@ impl Journey {
             moves: KnownMoves::of(moves),
             failed: Failures::default(),
             returns: None,
-            sets_out_for: None,
+            goals: Goals::default(),
             stands: None,
             lately: BTreeMap::new(),
             strayed: BTreeMap::new(),
@@ -246,6 +249,7 @@ impl Journey {
 
     /// The player has died, and is about to be somewhere else: it leaves off what it was doing.
     pub(crate) fn dies(&mut self) {
+        self.goals.forgets();
         self.current = None;
         self.last_made = None;
         self.ahead = None;
@@ -411,7 +415,7 @@ impl Journey {
             self.trial.take_if(|(_, trial)| !trial.began_in_water());
             self.goes_on_trying(level);
             self.notes_failure(level);
-            return Some(self.comes_down(me, level.world.time()));
+            return Some(self.comes_down(level, me));
         }
         // At the top of its way up it hardly moves, and is in the air still.
         if me.on_ground || me.swims {
@@ -433,12 +437,13 @@ impl Journey {
 
     /// The command of a player in the air, or on a thing that moves. One that has been in the air for longer
     /// than a fall takes is held up there, as by a wind: it steers one way after another (NAV-4.11).
-    fn comes_down(&mut self, me: &Player, now: f64) -> UserCmd {
+    fn comes_down(&mut self, level: &Level<'_>, me: &Player) -> UserCmd {
         if me.carried_by.is_some() {
             self.air = AirSteering::NEW;
             return me.holds_on();
         }
-        self.air.steers(now).unwrap_or_else(|| me.holds_on())
+        let steers = self.air.steers(level.world.time());
+        steers.unwrap_or_else(|| me.stops(level.areas))
     }
 
     /// How long the thing that carries the player has not moved by `now`, in seconds, as something is in
@@ -463,7 +468,7 @@ impl Journey {
             return;
         };
         if self.moves.get(way).map(|mv| mv.to) == place {
-            self.failed.moves.remove(&way);
+            self.failed.makes(way);
             self.strayed.remove(&way);
             return;
         }
@@ -472,6 +477,7 @@ impl Journey {
         if *times >= TRIES
             && let Some(mv) = self.moves.get(way)
         {
+            self.failed.strays(way);
             self.failed.add((way, mv.to), now, at, Vec::new());
         }
     }
@@ -622,7 +628,11 @@ impl Journey {
                         sets_out_for,
                     })) => {
                         self.lost = 0;
-                        self.sets_out_for = Some(sets_out_for);
+                        // It chooses again, with that left alone.
+                        if self.goals.goes_for(sets_out_for, level.world.time()) == Pursuit::LeftOff
+                        {
+                            continue;
+                        }
                         let mv = self.moves.get(way).copied();
                         let stand = |mv: &Move| {
                             let goal = self.stands.filter(|(place, _)| *place == mv.to);
@@ -974,7 +984,7 @@ impl Journey {
             first,
             sets_out_for: end.place,
         };
-        let Some(kept) = self.sets_out_for.filter(|&kept| kept != end.place) else {
+        let Some(kept) = self.goals.place().filter(|&kept| kept != end.place) else {
             return Some(nearest);
         };
         let Some((first, _, left)) = quickest(here, &|there| there.place == kept && is_goal(there))
@@ -1027,6 +1037,7 @@ impl Journey {
         mut goes_on: impl FnMut(Position, u32, Option<MoveId>) -> bool,
     ) {
         let now = scene.world.time();
+        let moved_away = scene.moved_away();
         let mut done = BTreeSet::new();
         // Each place still to go on from, with the last move of the way there and the first.
         let mut left = BinaryHeap::from([(Reverse(0_u32), here.place, None::<MoveId>, None)]);
@@ -1069,6 +1080,16 @@ impl Journey {
                     true => TRAP_COST,
                     false => 0,
                 };
+                let run = Move {
+                    start: at,
+                    end: mv.start,
+                    travel: Travel::Walk,
+                    ..*mv
+                };
+                let is_blocked = moved_away
+                    .iter()
+                    .any(|&bounds| run.is_through(bounds) || mv.is_through(bounds));
+                let goes_round = if is_blocked { ROUND_COST } else { 0 };
                 let runs_on = stands
                     .filter(|&(place, _)| place == mv.to)
                     .map_or(0, |(_, to)| running((to - mv.end).with_z(0.0).length()));
@@ -1077,6 +1098,7 @@ impl Journey {
                     .saturating_add(running((mv.start - at).with_z(0.0).length()))
                     .saturating_add(mv.cost())
                     .saturating_add(waits)
+                    .saturating_add(goes_round)
                     .saturating_add(self.failed.puts_off(way, mv.to))
                     .saturating_add(hurts)
                     .saturating_add(traps);

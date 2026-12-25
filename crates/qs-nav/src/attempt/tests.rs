@@ -51,10 +51,21 @@ fn a_player_that_thinks_stops() {
     let level = areas(vec![slab(-256.0, 0.0, 0.0), slab(0.0, 256.0, 16.0)]);
     let sliding = mover([0.0; 3], [0.0, 320.0, 0.0], true).stops(&level);
     assert!((sliding.angles[1] + 90.0).abs() < 0.01 && sliding.forward > 0.0);
-    for (speed, on_ground) in [(50.0, true), (320.0, false)] {
-        let me = mover([0.0; 3], [0.0, speed, 0.0], on_ground);
-        assert_eq!(me.stops(&level), qs_sim::UserCmd::default());
-    }
+    let slow = mover([0.0; 3], [0.0, 50.0, 0.0], true).stops(&level);
+    assert_eq!(slow, qs_sim::UserCmd::default());
+}
+
+// spec NAV-4.11: a player that flies runs against the way that it goes across, however fast it falls
+#[test]
+fn a_player_that_flies_goes_against_its_flight() {
+    let level = areas(vec![slab(-256.0, 256.0, 0.0)]);
+    let [slow, fast] = [0.0, -600.0].map(|down| {
+        let me = mover([0.0; 3], [30.0, 0.0, down], false);
+        me.stops(&level)
+    });
+    assert_eq!(slow, qs_sim::UserCmd::default(), "it hardly flies");
+    assert!((fast.angles[1].abs() - 180.0).abs() < 0.01 && fast.forward > 0.0);
+    assert!(fast.forward < 320.0, "{}", fast.forward);
 }
 
 // spec NAV-4.4: a player that thinks in water faces where no wall is near

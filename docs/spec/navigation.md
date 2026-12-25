@@ -159,7 +159,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   player comes to a floor to where the next move starts counts, and so does running from there to the
   point that the player goes to on the last floor, as it does for Quake III's
   `AAS_AreaTravelTime`. A move takes the time to run its length at 320 units a second, and besides 0.02 seconds for a walk or a fall, 0.3 for a jump
-  and 0.9 for a leap, as each is more likely to fail.
+  and 0.9 for a leap, as each is more likely to fail. A run that a thing stands across costs 3 seconds more
+  while that thing stands elsewhere than it did first. So once the stairs of id's `e2m6` have risen the
+  player goes round to their foot, and not through the pit that they fill.
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
   gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself.
@@ -224,7 +226,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   and not from each of the hundreds of places before it. Quake III's bots do the same: they take the areas
   that a shut door stands in out of their routes until they have opened it (`BotEnableActivateGoalAreas`,
   `code/game/ai_dmq3.c`).
-- **NAV-4.11** A player may be in the air with no move under way, as after a blow. It holds on until it lands.
+- **NAV-4.11** A player may be in the air with no move under way, as after a blow, or past the top of a slope
+  that it ran down. It asks to go against the way that it flies until it lands, as it does on the ground
+  (NAV-4.4), so that it does not fly over a ledge.
   When it has not landed for 3 seconds, something holds it up, as the winds of id's `e3m5` do. Then it steers
   one way for 4 seconds, and then the next, 135 degrees round, until it lands. So it does in the trial of a
   move into what sends it elsewhere (NAV-6.10), and as it makes that move.
@@ -242,6 +246,15 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   player and the point. When nothing that the player knows of was in the way, that is taken to be a
   box 64 units wide round where the player was stopped. A run that the player left off for more than
   0.2 seconds begins anew.
+- **NAV-4.14** What stops a player may go away by itself. It does in each of these cases:
+  - a thing moves within 64 units of where the trial ended, as a door that still opens;
+  - a monster or another player that is alive is no further than 32 units across from the player there;
+  - the player has made the move before, so that it can be made.
+
+  A move that fails then is kept out for 6 seconds, for 12 the next time and then for 24. That does not count
+  as a failure (NAV-4.3). Else a knight that stands in a corridor would close the corridor for good. A fourth
+  time the thing has not gone away, as a boss that stands in its pool does not, and the move has failed. But
+  a move that the player has made before is never given up: it is kept out for 48 seconds from then on.
 
 ## NAV-5 Things that move
 
@@ -335,15 +348,19 @@ can find one.
   1. its goal, when it knows it (NAV-6.8), though it knows no way back from there (NAV-4.12);
   2. what comes first (NAV-6.14);
   3. a place that it does not know, or a thing that it has not used;
-  4. a thing that it has used, and means to use again (NAV-6.5, NAV-6.7);
-  5. a part of a floor where it has not been.
+  4. a floor of the world's that it has seen and has not been on, when it looks for the way out or for all
+     there is (NAV-6.8). The top of a thing that moves is no such floor at each of the places where it stops;
+  5. a thing that it has used, and means to use again (NAV-6.5, NAV-6.7);
+  6. a part of a floor where it has not been.
 
   Of several of one kind it goes to the nearest, unless it has set out for another (NAV-6.21).
 - **NAV-6.3** These are the things that a player uses, each in its way:
   - An exit is run over. So is an item, a trigger with a model that does not move.
   - A brush model with a `touch` function is run against, as a door or a button. It is so only where it was
     at rest first. Elsewhere something has set it off already, as a button that is in, a door that stands
-    open or a stair that has risen: the player goes on by it while it may.
+    open or a stair that has risen: the player goes on by it while it may. One that the
+    player means to press, and that moves before it has, counts as pressed, as a door that opens when someone
+    comes near. Else the player would come back to it each time that it had shut.
   - A brush model or a box with no model that takes damage is shot at from where the player saw it, as a
     button that no one reaches. A player whose best weapon strikes only what is before it, as an axe,
     goes up to the thing.
@@ -420,7 +437,9 @@ can find one.
   more (NAV-6.5). It does not go on using again what it
   had used before (NAV-6.7), as that may be where it was trapped.
 - **NAV-6.13** What sets off while a player uses a thing, or within 3.5 seconds after, was moved by that
-  thing. What is known to move a thing is not replaced by another that the player uses later, as the first
+  thing. The player uses a thing from when it is at it. So a door that opens as the player runs against it
+  was not opened by the item that the player took a second before. One that begins to move less than half a second after it last did has not set off again: it goes on,
+  as a lift that comes down on a player turns back again and again. What is known to move a thing is not replaced by another that the player uses later, as the first
   of the stairs of id's `e3m4` that it steps on while the others still rise. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
   raises for ten seconds. The player then uses that thing once more, and at once has the move in its routes again
@@ -442,6 +461,10 @@ can find one.
   its `items`. These come before anything else that the player looks for but its goal:
   1. the door, once the player has the key;
   2. an item that gave the player such a key before, when the player has lost the key.
+
+  With the door and the key comes the top of a thing that the player has set off by what it used, where that
+  stands now: the player goes up on it, once each time. It does so until the thing sets off again, or for 30 seconds. The
+  stairs of id's `e2m6` stand for ten.
 - **NAV-6.15** Of several things that a player can use from the place where it is, it uses the nearest
   first, after an exit that it wants and what comes first (NAV-6.14).
 - **NAV-6.16** A teleporter's destination may move, as the train that is one in id's `end` does. The player
@@ -450,12 +473,15 @@ can find one.
   where that leads. It goes in at once when a trial takes it out of the level and that is its goal. It
   does this again each time that it uses again what it has used.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
-  the player has the key. When it moves for the first time, the player means to use it once more, as it
-  does a thing that it has just seen: the player sees then what it hid.
+  the player has the key. When it moves for the first time, the player means to go there once more, to see what
+  it hid. That comes after the things that the player has not used and the floors that it has not been on
+  (NAV-6.2). The stairs of id's `e2m6` stand for ten seconds, and lead to a button: the player runs up
+  to that, and not to the side of each stair.
 - **NAV-6.18** A player with nothing left to try may only have to wait. These come before it says
   that it has no way:
   1. It may stand where a thing comes to, and hold it up with its box, as a lift that would come
-     down on it. It goes to the nearest floor where none comes to, whatever its goal is.
+     down on it. It goes to the nearest point of its floor where none comes to, or else to the nearest such
+     floor, whatever its goal is.
   2. A player on its way to a point stands still while a move is only kept out of its routes for a
      time (NAV-4.3), and for 10 seconds after a thing set off, as a lift comes back by itself.
 - **NAV-6.19** A point that a player is to go to is at a place of the world, or at one of any rest
@@ -469,6 +495,15 @@ can find one.
   that are each the nearer one in turn. Quake III's bots keep a long-term goal in the same way. They leave
   it for a nearby item only "if the travel back is possible and doesn't take too long", which is
   `t <= ltg_time` (`BotChooseNBGItem`, `code/botlib/be_ai_goal.c`).
+- **NAV-6.22** No place takes up a player's time for ever. A player that goes for one place for more than a
+  minute leaves it off. From when it leaves a place off, or goes for another instead, it leaves that place
+  alone for 30 seconds. Both times are doubled each time that it has set out for the place before. The
+  player goes to such a place all the same when nothing else is left to do, or once it has seen something
+  new to use there. This does not hold for the
+  player's goal, nor for what comes first (NAV-6.14). Quake III's bots do so. They choose a new goal when
+  `ltg_time` is over, which they set to `FloatTime() + 20`, and when there is none to choose they call
+  `trap_BotResetAvoidGoals` (`BotGetItemLongTermGoal`, `code/game/ai_dmnet.c`). "Add the chosen goal to the
+  goals to avoid for a while" is a comment of `BotChooseLTGItem` (`code/botlib/be_ai_goal.c`).
 
 ## Constants
 
@@ -571,15 +606,18 @@ of these:
 | `stops::MOST_RESTS` | `8` | chosen | The most rests of one thing that are kept |
 | `ground::NEAR` | `300.0` | worked out from: a running jump under id's gravity | How far across from a thing the floors lie that moves lead on to it from: a running jump's length |
 | `ground::FAR` | `1500.0` | chosen | How far across from a thing a floor has a corner that may have an edge as near as that |
-| `scene::ABS_GROWN` | `Vec3::splat(1.0)` | the game: `WinQuake/world.c`, `SV_LinkEdict` | How much larger than its model a thing's `absmin` and `absmax` are on each side |
 | `scene::AGAINST` | `18.0` | worked out from: half a player's width, 16 | How far across from a player's origin what its box is against is, and a little more, and how far that box goes under its origin, with a step that stops no one, and over it |
 | `scene::FEET` | `6.0` | worked out from: the bottom of a player's box and a step, 24 and 18 | as the one above |
 | `scene::HEAD` | `32.0` | worked out from: the top of a player's box | as the one above |
 | `ground::EARLY` | `224.0` | worked out from: a running jump under id's gravity | How far before its edge, in units, a player jumps off a thing that may be on its way out from under it: as far as a running jump goes with a player's box still on the edge at each end |
 | `scene::ON_WAY` | `16.0` | chosen | How far apart, in units, the points of a thing's way are where a player may get on it |
 | `scene::MOST_ON_WAY` | `256` | chosen | The most points of one way that are looked at |
+| `scene::OFF_SOMEONE` | `32.0` | worked out from: a player's width, 32 | How far off, across, someone may be that has stopped a player (NAV-4.14) |
 | `scene::BESIDE` | `64.0` | chosen | How near a player, in units, a thing that moves may be about to let it by |
 | `failures::KEPT_OUT` | `6.0` | Quake III: `AVOIDREACH_TIME`, `be_ai_move.c` | How long, in seconds, a move that failed is kept out of a route, doubled each time it fails again (NAV-4.3) |
+| `memory::STOOD` | `0.5` | chosen | How long, in seconds, a thing has to have stood to set off anew (NAV-6.13) |
+| `goals::GOES_FOR` | `60.0` | chosen | How long, in seconds, a player goes for a place before it leaves that alone, doubled each time it has set out for it (NAV-6.22) |
+| `goals::LEFT_ALONE` | `30.0` | Quake III: `AVOID_DEFAULT_TIME`, `be_ai_goal.c` | How long, in seconds, a player leaves a place alone that it has set out for, doubled each time (NAV-6.22) |
 | `failures::TRIES` | `3` | chosen | How many times a move fails before it is given up |
 | `journey::IN_A_ROW` | `4` | Quake III: `AVOIDREACH_TRIES`, `be_ai_move.c` | How many times in a row, each within `KEPT_OUT` of the last, a player makes a move before that counts as a failure: it goes to and fro |
 | `journey::FRAMES_TRIED` | `24` | chosen | The most frames of trials in a frame of the player's: past them it stands, and goes on with the trial in its next (NAV-4.4) |
@@ -599,6 +637,7 @@ of these:
 | `failures::FAILED_COST` | `3000` | chosen | The same for each move to a place that has failed since the player was there |
 | `failures::GIVEN_UP_COST` | `60000` | chosen | The same for a move that was given up before (NAV-4.3) |
 | `journey::SLIME_COST` | `60000` | chosen | The same for going into slime, so much that a player does it when it has nowhere else to go |
+| `journey::ROUND_COST` | `3000` | chosen | The same for a run that something which has moved there stands across: the way round it, or a try in vain (NAV-4.2) |
 | `journey::TRAP_COST` | `60000` | chosen | The same for going where the player knows no way back from (NAV-4.12) |
 | `journey::GETS_OFF_STUCK` | `2.0` | chosen | How long the thing that carries a player is stuck before the player gets off it, and before that has no way on from there, in seconds (NAV-5.9) |
 | `journey::GIVES_UP_STUCK` | `20.0` | chosen | as the one above |

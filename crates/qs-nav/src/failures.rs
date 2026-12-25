@@ -3,9 +3,9 @@
 //! The moves that have failed a player, and what stopped it (NAV-4.3). Quake III keeps a player off a move
 //! that failed it for a while (`BotAddToAvoidReach`).
 //!
-//! Implements NAV-4.3, NAV-4.9 and NAV-4.10.
+//! Implements NAV-4.3, NAV-4.9, NAV-4.10 and NAV-4.14.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qs_sim::EdictNumber;
 use qs_units::{Bounds, Vec3};
@@ -39,6 +39,8 @@ pub(crate) struct Failed {
     /// Until when it is kept out of a route.
     pub(crate) until: f64,
     times: u32,
+    /// How often it has failed for what may go away by itself (NAV-4.14).
+    passing: u32,
     /// How often it has been given up, and how many more times the player takes its moves up without it.
     given_up: u32,
     sits_out: u32,
@@ -96,6 +98,8 @@ pub(crate) struct Failures {
     pub(crate) moves: BTreeMap<MoveId, Failed>,
     /// How often moves to each place have failed since the player came to it last (NAV-4.9).
     pub(crate) to: BTreeMap<PlaceId, u32>,
+    /// The moves that the player has made at some time.
+    made: BTreeSet<MoveId>,
 }
 
 impl Failures {
@@ -112,6 +116,11 @@ impl Failures {
             return;
         };
         let by = scene.hindrances(at, mv.to);
+        let waited = self.moves.get(&way).map_or(0, |failed| failed.passing);
+        if waited < TRIES && scene.passes_by(at) {
+            self.waits((way, mv.to), now, at, by);
+            return;
+        }
         for &(thing, how) in &by {
             let across = (how == Hindrance::InTheWay)
                 .then(|| scene.bounds_at_rest(thing))
@@ -137,9 +146,37 @@ impl Failures {
         at: Vec3,
         by: Vec<(EdictNumber, Hindrance)>,
     ) {
-        let times = self.to.entry(to).or_insert(0);
-        *times = times.saturating_add(1);
+        if !self.made.contains(&way) {
+            let times = self.to.entry(to).or_insert(0);
+            *times = times.saturating_add(1);
+        }
         self.keep((way, to), now, at, by);
+    }
+
+    /// The player has made the move `way`: it has not failed, and may be made again (NAV-4.8, NAV-4.14).
+    pub(crate) fn makes(&mut self, way: MoveId) {
+        self.moves.remove(&way);
+        self.made.insert(way);
+    }
+
+    /// The move `way` has led elsewhere time and again: that it was made once no longer counts (NAV-4.8).
+    pub(crate) fn strays(&mut self, way: MoveId) {
+        self.made.remove(&way);
+    }
+
+    /// Keeps the move `way` to `to` out of routes for a while from `now`, longer each time, as what stopped
+    /// the player at `at` may go away by itself (NAV-4.14).
+    fn waits(
+        &mut self,
+        (way, to): (MoveId, PlaceId),
+        now: f64,
+        at: Vec3,
+        by: Vec<(EdictNumber, Hindrance)>,
+    ) {
+        let failed = self.failed(way, to, now);
+        failed.until = now + KEPT_OUT * f64::from(failed.passing.min(TRIES)).exp2();
+        failed.passing = failed.passing.saturating_add(1);
+        (failed.last, failed.at, failed.by) = (now, at, by);
     }
 
     /// Keeps the move `way`, in which the things `by` stopped the player at `at`, out of routes for a while
@@ -151,20 +188,13 @@ impl Failures {
         at: Vec3,
         by: Vec<(EdictNumber, Hindrance)>,
     ) {
-        let failed = self.moves.entry(way).or_insert(Failed {
-            to,
-            until: now,
-            times: 0,
-            given_up: 0,
-            sits_out: 0,
-            last: now,
-            at,
-            by: Vec::new(),
-        });
-        failed.at = at;
-        failed.by = by;
-        failed.last = now;
+        if self.made.contains(&way) {
+            self.waits((way, to), now, at, by);
+            return;
+        }
         let is_put_off = self.to.get(&to).is_some_and(|&times| times > TRIES);
+        let failed = self.failed(way, to, now);
+        (failed.last, failed.at, failed.by) = (now, at, by);
         failed.until = if failed.times.saturating_add(1) < TRIES && !is_put_off {
             now + KEPT_OUT * f64::from(failed.times).exp2()
         } else {
@@ -173,6 +203,21 @@ impl Failures {
             f64::INFINITY
         };
         failed.times = failed.times.saturating_add(1);
+    }
+
+    /// What is known of how the move `way` to `to` failed, which it does at `now` when that is nothing.
+    fn failed(&mut self, way: MoveId, to: PlaceId, now: f64) -> &mut Failed {
+        self.moves.entry(way).or_insert(Failed {
+            to,
+            until: now,
+            times: 0,
+            passing: 0,
+            given_up: 0,
+            sits_out: 0,
+            last: now,
+            at: Vec3::ZERO,
+            by: Vec::new(),
+        })
     }
 
     /// Has the moves that were given up in routes again; false when there is none. One that has been given up
@@ -296,6 +341,21 @@ mod tests {
         assert_eq!(failures.puts_off(MoveId::numbered(5), other), 0);
         failures.take_up();
         assert_eq!(failures.puts_off(MoveId::numbered(3), there), 9000);
+    }
+
+    // spec NAV-4.14: a move that the player has made is kept out for 6 seconds, then 12, 24 and 48, and never
+    // given up, nor does it put off the place it goes to
+    #[test]
+    fn a_move_that_was_made_is_never_given_up() {
+        let there = PlaceId::numbered(1).unwrap();
+        let way = MoveId::numbered(3);
+        let mut failures = Failures::default();
+        failures.makes(way);
+        for out in [6.0, 12.0, 24.0, 48.0, 48.0] {
+            failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
+            assert!(failures.keep_out(way, out) && !failures.keep_out(way, 1.0 + out));
+        }
+        assert_eq!(failures.puts_off(way, there), 0);
     }
 
     // spec NAV-4.3: a move that the player had given up costs a minute more than another to the same place
