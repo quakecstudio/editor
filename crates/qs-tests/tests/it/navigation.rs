@@ -2911,6 +2911,39 @@ fn a_player_goes_round_a_crate() {
     }
 }
 
+// spec NAV-3.10: a player that runs after another, who walks about behind a crate, goes round it
+#[test]
+fn a_player_goes_round_a_crate_after_one_that_walks() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let mut block = Entity::new();
+    block.set(b"classname", b"misc_crate").unwrap();
+    block.set(b"origin", b"-200 0 0").unwrap();
+    map.push_entity(block);
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let mut journey = Journey::new(moves.into());
+    let is_past = (0..360_u16).any(|frame| {
+        let level = Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let to = Vec3::new(-90.0, f32::from(frame % 16) - 8.0, 24.0);
+        let step = journey.step(level, to);
+        let Step::Go(command) = step else {
+            return step == Step::Arrived;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+        false
+    });
+    assert!(is_past);
+}
+
 // spec NAV-4.6: a player on top of a crate, which is no place, steps off it and goes on its way
 #[test]
 fn a_player_at_no_place_steps_off_to_one() {

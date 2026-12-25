@@ -949,14 +949,16 @@ impl Journey {
         let away = (to - me.at).length();
         let scene = level.scene(&self.things);
         // One that it left off to do something else begins anew.
-        let goes_on = |run: &FloorRun| run.to == to && now - run.last < LEFT_OFF;
-        let mut run = self.floor_run.filter(goes_on).unwrap_or(FloorRun {
+        let going_on = self.floor_run.filter(|run| now - run.last < LEFT_OFF);
+        // One that follows another player runs to somewhere else each frame.
+        let sidestep = going_on.map_or(Sidestep::NEW, |run| run.sidestep);
+        let mut run = going_on.filter(|run| run.to == to).unwrap_or(FloorRun {
             to,
             last: now,
             nearest: f32::INFINITY,
             since: now,
             stopped: me.at,
-            sidestep: Sidestep::NEW,
+            sidestep,
         });
         run.last = now;
         if away < run.nearest - NEARER {

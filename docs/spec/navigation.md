@@ -153,8 +153,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   frames and then goes on. When it is held up on that side too, it runs to the other. It does not do so
   while it gains speed along its way, as it does when it turns round. Nor does it do so beside a thing
   that moves, as a door that opens for it. This is after Quake III's `BotAIBlocked`. While it goes to the
-  side it does not brake, though that may take it away from where it is to go. Each run over a floor
-  begins with none of this.
+  side it does not brake, though that may take it away from where it is to go. One that runs
+  after something that moves goes round a thing all the same.
 
 ## NAV-4 The way from one floor to another
 
