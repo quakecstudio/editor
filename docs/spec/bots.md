@@ -330,7 +330,8 @@ opens them.
   when it saw the foe, unless it was in the air. It leaves off that foe in any of these cases:
   - the foe is dead;
   - the bot came to where it goes for the foe, looked all round, and does not see it: it goes back to
-    that one only when it has seen it again;
+    that one only when it has seen it again. A bot that is moved off before it has looked all round
+    begins to look again;
   - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute
     and one second more for each 160 units of the way, or two minutes in all: it does not go back to
     that one again.

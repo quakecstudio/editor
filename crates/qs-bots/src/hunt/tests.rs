@@ -135,13 +135,15 @@ fn a_foe_is_not_fought_from_the_air() {
 }
 
 // spec BOT-4.30: a bot that came back to a foe looks all round for it, by as much as its view has turned
-// there, and from the start for another foe, once it has seen that one, and when the level begins again
+// there, and from the start once it has moved, for another foe, once it has seen that one, and when the
+// level begins again
 #[test]
 fn a_foe_is_looked_for_all_round() {
     let foe = EdictNumber::new(3);
     let mut hunt = Hunt::default();
-    let begins: [fn(&mut Hunt); 4] = [
+    let begins: [fn(&mut Hunt); 5] = [
         |_| {},
+        Hunt::moves,
         |hunt| assert!(hunt.looks_round(EdictNumber::new(4), 0.0), "another foe"),
         |hunt| assert!(!looks(hunt, 100.0, &[3]), "it is seen"),
         Hunt::level_begins_again,
@@ -151,11 +153,9 @@ fn a_foe_is_looked_for_all_round() {
         assert!(hunt.looks_round(foe, 170.0));
         assert!(hunt.looks_round(foe, 170.0), "it has not turned");
         assert!(hunt.looks_round(foe, -100.0), "90 degrees on");
-        hunt.moves();
-        assert!(hunt.looks_round(foe, 0.0), "it turned as it moved");
-        assert!(hunt.looks_round(foe, 89.0), "179 degrees on");
+        assert!(hunt.looks_round(foe, -11.0), "179 degrees on");
         assert!(
-            !hunt.looks_round(foe, 90.0),
+            !hunt.looks_round(foe, -10.0),
             "it sees half of the circle at once"
         );
     }

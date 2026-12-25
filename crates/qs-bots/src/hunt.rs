@@ -68,14 +68,14 @@ pub(crate) struct Quarry {
     pub(crate) seen_from: Option<Vec3>,
 }
 
-/// How far a bot has looked round for a foe that it came back to.
+/// How far a bot has looked round, from where it is, for a foe that it came back to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Round {
     edict: EdictNumber,
     /// How far its view has turned, in degrees.
     turned: f32,
-    /// Where its view was a frame ago, in degrees, `None` once it has moved.
-    yaw: Option<f32>,
+    /// Where its view was a frame ago, in degrees.
+    yaw: f32,
 }
 
 /// The foes that a bot has met, by their edicts, and how going back to them goes.
@@ -164,23 +164,20 @@ impl Hunt {
         let begins = Round {
             edict,
             turned: 0.0,
-            yaw: None,
+            yaw,
         };
         let round = self.round.filter(|round| round.edict == edict);
         let mut round = round.unwrap_or(begins);
         // What it asked for is not what it turned: the game cuts a view to steps (PHYS-9.6).
-        let turned = round.yaw.map(|last| angle_between(last, yaw).abs());
-        round.turned += turned.unwrap_or(0.0);
-        round.yaw = Some(yaw);
+        round.turned += angle_between(round.yaw, yaw).abs();
+        round.yaw = yaw;
         self.round = Some(round);
         round.turned < LOOKS_ROUND
     }
 
-    /// The bot moves on. How its view turns on the way is no look round.
-    pub(crate) fn moves(&mut self) {
-        if let Some(round) = &mut self.round {
-            round.yaw = None;
-        }
+    /// The bot moves on, and so looks all round from the start where it comes to.
+    pub(crate) const fn moves(&mut self) {
+        self.round = None;
     }
 
     /// The foes that the bot could go back to.
