@@ -126,8 +126,13 @@ struct Openers(BTreeMap<EdictNumber, Opener>);
 
 impl Openers {
     /// Notes that `used` has moved the thing, which set off at `at`. Gives the one that had moved it last
-    /// when that is another, as `used` has undone what that did.
+    /// when that is another, as `used` has undone what that did. What is neither pressed nor shot moves the
+    /// thing only when nothing else is known to.
     fn learn(&mut self, used: LastUse, at: f64) -> Option<EdictNumber> {
+        let is_by_chance = !matches!(used.what, Use::Press | Use::Shoot);
+        if is_by_chance && self.0.keys().any(|&known| known != used.edict) {
+            return None;
+        }
         let last = self.0.values().max_by(|a, b| a.moved.total_cmp(&b.moved));
         let last = last.map(|by| by.used.edict);
         let opener = self.0.entry(used.edict).or_insert(Opener {
@@ -318,10 +323,15 @@ impl Memory {
                 .route(scene, here, risk, is_goal, seen)
                 .map(Choice::Go)
         };
-        let new = self.used_from(|thing| thing.is_wanted(goal) && thing.is_new());
-        if new.contains(&here.place) {
+        let is_left_alone = |thing: &Usable| {
+            leaves == Leaves::WhatItAvoids
+                && thing.is_left_alone(self.reach, |place| journey.goals.avoids(place, now))
+        };
+        let is_new = |thing: &Usable| thing.is_wanted(goal) && thing.is_new();
+        if self.used_from(is_new).contains(&here.place) {
             return Some(Choice::Here);
         }
+        let new = self.used_from(|thing| is_new(thing) && !is_left_alone(thing));
         if let Some(choice) = to(&|place| !self.seen.contains(&place) || new.contains(&place)) {
             return Some(choice);
         }
@@ -335,10 +345,13 @@ impl Memory {
                 return Some(choice);
             }
         }
-        let again = self.used_from(|thing| thing.is_wanted(goal));
-        if again.contains(&here.place) {
+        if self
+            .used_from(|thing| thing.is_wanted(goal))
+            .contains(&here.place)
+        {
             return Some(Choice::Here);
         }
+        let again = self.used_from(|thing| thing.is_wanted(goal) && !is_left_alone(thing));
         if let Some(choice) = to(&|place| again.contains(&place)) {
             return Some(choice);
         }
@@ -988,7 +1001,15 @@ mod tests {
         assert_eq!(openers.learn(used(fires, 5.0), 6.0), None);
         assert_eq!(openers.learn(used(sets, 9.0), 9.5), Some(fires));
         assert_eq!(openers.learn(used(sets, 19.0), 19.5), None);
+        let took = LastUse {
+            what: Use::Take,
+            ..used(EdictNumber::new(90), 29.0)
+        };
+        assert_eq!(openers.learn(took, 29.5), None);
         assert!(openers.0.keys().eq(&[sets, fires]));
+        let mut unknown = Openers::default();
+        unknown.learn(took, 29.5);
+        assert!(unknown.0.contains_key(&took.edict));
     }
 
     // spec NAV-6.13: a stair that a button has raised into the way is not raised again before it has sunk, or

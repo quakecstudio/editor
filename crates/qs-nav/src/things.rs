@@ -223,6 +223,12 @@ impl Usable {
         }
     }
 
+    /// Whether a player that has a weapon of `reach` leaves it alone, as it does while it `avoids` any of the
+    /// places that it would use it from (NAV-6.22).
+    pub(crate) fn is_left_alone(&self, reach: Reach, avoids: impl Fn(PlaceId) -> bool) -> bool {
+        self.from(reach).keys().any(|&place| avoids(place))
+    }
+
     /// Whether a player at `at` touches it, or is less than `across` from it to the side.
     pub(crate) fn is_at(&self, at: Vec3, across: f32) -> bool {
         let nearest = at.max(self.bounds.mins()).min(self.bounds.maxs());
@@ -315,6 +321,18 @@ mod tests {
         assert!(!thing.is_new() && thing.is_wanted(Goal::Exit));
         thing.tried = Tried::Yes;
         assert!(!thing.is_wanted(Goal::Exit));
+    }
+
+    // spec NAV-6.22: a player that leaves one of the places alone that it would use a thing from leaves the
+    // thing alone, and not for a place that it does not use it from
+    #[test]
+    fn a_thing_is_left_alone_as_a_whole() {
+        let [left_off, other, elsewhere] = [1, 2, 3].map(|n| PlaceId::numbered(n).unwrap());
+        let mut button = Usable::new(Use::Press, Bounds::at(Vec3::ZERO));
+        button.see_from(left_off, Vec3::ZERO);
+        button.see_from(other, Vec3::ZERO);
+        assert!(button.is_left_alone(Reach::Ranged, |place| place == left_off));
+        assert!(!button.is_left_alone(Reach::Ranged, |place| place == elsewhere));
     }
 
     // spec NAV-6.20: a player that shot at a thing in vain shoots at it again from half as far, whether it has

@@ -468,7 +468,7 @@ impl Journey {
             return;
         };
         if self.moves.get(way).map(|mv| mv.to) == place {
-            self.failed.makes(way);
+            self.failed.makes(way, now);
             self.strayed.remove(&way);
             return;
         }
@@ -1139,6 +1139,9 @@ mod tests {
             for times in 1..=5 {
                 now += apart;
                 journey.makes(MoveId::numbered(0), now, Vec3::ZERO);
+                // To come there each time does not undo it.
+                journey.last_made = Some(MoveId::numbered(0));
+                journey.has_come(Some(walk().to), Vec3::ZERO, now + 0.5);
                 assert_eq!(
                     journey.failed.keep_out(MoveId::numbered(0), now),
                     is_out && times == 5

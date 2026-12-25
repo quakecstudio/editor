@@ -153,8 +153,13 @@ impl Failures {
         self.keep((way, to), now, at, by);
     }
 
-    /// The player has made the move `way`: it has not failed, and may be made again (NAV-4.8, NAV-4.14).
-    pub(crate) fn makes(&mut self, way: MoveId) {
+    /// The player has made the move `way` by `now`: it has not failed, and may be made again (NAV-4.8,
+    /// NAV-4.14). One that is kept out of routes by then has failed as the player set out, as it goes to and
+    /// fro by it.
+    pub(crate) fn makes(&mut self, way: MoveId, now: f64) {
+        if self.keep_out(way, now) {
+            return;
+        }
         self.moves.remove(&way);
         self.made.insert(way);
     }
@@ -177,6 +182,9 @@ impl Failures {
         failed.until = now + KEPT_OUT * f64::from(failed.passing.min(TRIES)).exp2();
         failed.passing = failed.passing.saturating_add(1);
         (failed.last, failed.at, failed.by) = (now, at, by);
+        if failed.passing > TRIES {
+            self.made.remove(&way);
+        }
     }
 
     /// Keeps the move `way`, in which the things `by` stopped the player at `at`, out of routes for a while
@@ -350,19 +358,24 @@ mod tests {
         assert_eq!(failures.puts_off(MoveId::numbered(3), there), 9000);
     }
 
-    // spec NAV-4.14: a move that the player has made is kept out for 6 seconds, then 12, 24 and 48, and never
-    // given up, nor does it put off the place it goes to
+    // spec NAV-4.14: a move that the player has made is kept out for 6 seconds, then 12, 24 and 48, and does
+    // not put off the place it goes to; from then on it fails as one that was never made
     #[test]
-    fn a_move_that_was_made_is_never_given_up() {
+    fn a_move_that_was_made_is_given_up_later() {
         let there = PlaceId::numbered(1).unwrap();
         let way = MoveId::numbered(3);
         let mut failures = Failures::default();
-        failures.makes(way);
-        for out in [6.0, 12.0, 24.0, 48.0, 48.0] {
+        failures.makes(way, 0.0);
+        for out in [6.0, 12.0, 24.0, 48.0] {
             failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
             assert!(failures.keep_out(way, out) && !failures.keep_out(way, 1.0 + out));
         }
         assert_eq!(failures.puts_off(way, there), 0);
+        for _ in 0..TRIES {
+            assert!(!failures.keep_out(way, 100.0));
+            failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
+        }
+        assert!(failures.keep_out(way, 1000.0));
     }
 
     // spec NAV-4.3: a move that the player had given up costs a minute more than another to the same place
@@ -425,7 +438,7 @@ mod tests {
         let there = PlaceId::numbered(1).unwrap();
         let way = MoveId::numbered(3);
         let mut failures = Failures::default();
-        failures.makes(way);
+        failures.makes(way, 0.0);
         for _ in 0..4 {
             failures.add((way, there), 1.0, Vec3::ZERO, Vec::new());
         }

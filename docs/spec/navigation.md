@@ -210,7 +210,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.8** A move that a player makes more than 4 times, each within 6 seconds of the last, has failed
   as in NAV-4.3, though each was made: the player goes to and fro, as one that comes to the top of a thing
   and slides on to the next. A move has not failed the player any more once the player has made it and is
-  at rest where the move goes to. A player that slides down a slope is not at rest, however slowly. A move that leaves the player elsewhere three times, with none between
+  at rest where the move goes to. To come there the fifth time does not count: else a player that comes to
+  rest on both sides of an edge would go to and fro over it for ever. A player that slides down a slope is not at rest, however slowly. A move that leaves the player elsewhere three times, with none between
   that took it where the move goes to, has failed too, however long it is between them: it slides off a
   narrow rim each time. Quake III counts each use of a move so (`BotAddToAvoidReach`,
   `code/botlib/be_ai_move.c`).
@@ -254,7 +255,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   A move that fails then is kept out for 6 seconds, for 12 the next time and then for 24. That does not count
   as a failure (NAV-4.3). Else a knight that stands in a corridor would close the corridor for good. A fourth
   time the thing has not gone away, as a boss that stands in its pool does not, and the move has failed. But
-  a move that the player has made before is never given up: it is kept out for 48 seconds from then on.
+  a move that the player has made before is kept out for 48 seconds that time. Only from then on does it
+  fail as one that the player has never made. It may have been made by chance: in the lava of id's `e1m7` a
+  player that no jump takes out of the pool is thrown out of it by what the boss throws.
 
 ## NAV-5 Things that move
 
@@ -379,6 +382,10 @@ can find one.
   that it ran against or shot at, and that moves, it waits for until that is at rest, for a second at
   most. A button of id's uses its targets only once it is all the way in (`button_wait`, `buttons.qc`). So
   a player that stands on a lift is still there when the button sends the lift up.
+
+  A player that shoots at a thing leaves its foes alone meanwhile, as Quake III's bots do
+  (`AINode_Seek_ActivateEntity`, `code/game/ai_dmnet.c`, sets `bs->enemy = -1`). It aims at the middle of the
+  thing. With an axe it aims at the nearest point of the thing.
 - **NAV-6.5** A thing may do nothing when the player uses it, as a door that wants a key. When another thing
   has worked for the first time since, the player goes back to each that did nothing. So it does when
   it has an item more, as a key that stays where it lies in a game of several players. It does not go
@@ -441,7 +448,8 @@ can find one.
   thing. The player uses a thing from when it is at it. So a door that opens as the player runs against it
   was not opened by the item that the player took a second before. One that begins to move less than half a second after it last did has not set off again: it goes on,
   as a lift that comes down on a player turns back again and again. A player knows all the things that have
-  moved a thing, as two buttons may move one door. When one of them moves it that another had moved last, it
+  moved a thing, as two buttons may move one door. An item that it took, or the top of a lift that it stood on,
+  counts only when nothing else is known to move the thing. When one of them moves it that another had moved last, it
   has undone what that did. The player means to use the other again then. So it does with the electrodes of
   id's `e1m7`, which two buttons set and a third fires. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
@@ -500,7 +508,9 @@ can find one.
   `t <= ltg_time` (`BotChooseNBGItem`, `code/botlib/be_ai_goal.c`).
 - **NAV-6.22** No place takes up a player's time for ever. A player that goes for one place for more than a
   minute leaves it off. From when it leaves a place off, or goes for another instead, it leaves that place
-  alone for 30 seconds. Both times are doubled each time that it has set out for the place before. The
+  alone for 30 seconds. Both times are doubled each time that it has set out for the place before. A thing
+  that can be used from several places is left alone while any one of them is. Else the player would go for
+  those places in turn and for nothing else. The
   player goes to such a place all the same when nothing else is left to do, or once it has seen something
   new to use there. This does not hold for the
   player's goal, nor for what comes first (NAV-6.14). Quake III's bots do so. They choose a new goal when

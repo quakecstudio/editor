@@ -26,6 +26,8 @@ const ANGLE_STEPS: f32 = 256.0;
 const CIRCLE: f32 = 360.0;
 /// How far off a thing that does not move a bot may look, in degrees, as it shoots at it.
 const ON_TARGET: f32 = 1.0;
+/// How far inside a box the nearest point of it is that a weapon strikes at.
+const INSIDE: f32 = 2.0;
 /// No aim error.
 const NO_ERROR: [f32; 2] = [0.0, 0.0];
 /// Hexen II's impulse that uses the health flask, `Inventory_Quick(self.impulse - 99)` of
@@ -156,8 +158,8 @@ impl Fight {
 
     /// `going` with the foes `view` sees fought on the way: the view is on the foe, and the speeds take
     /// the bot where `going` does. One that swims up looks where it goes, by which the QuakeC finds
-    /// the rim that it climbs over (`CheckWaterJump`). While it sees no foe and stands, it shoots at
-    /// `target`.
+    /// the rim that it climbs over (`CheckWaterJump`). While it stands to shoot at `target`, it leaves
+    /// its foes alone (NAV-6.4).
     pub(crate) fn on_the_way(
         &mut self,
         view: &View<'_>,
@@ -167,10 +169,18 @@ impl Fight {
         target: Option<&Body>,
     ) -> UserCmd {
         self.pick_foe(view);
-        if let Some(target) = target.filter(|_| self.foe.is_none() && is_still(&going)) {
+        if let Some(target) = target.filter(|_| is_still(&going)) {
             // It takes its time over what does not move, and does not miss.
             let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
-            let want = angles_to(gun, middle(target)).map(sent);
+            let strikes = weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(Reach::Melee);
+            let point = if strikes {
+                let inside = Vec3::splat(INSIDE);
+                gun.max(target.abs.mins() + inside)
+                    .min(target.abs.maxs() - inside)
+            } else {
+                middle(target)
+            };
+            let want = angles_to(gun, point).map(sent);
             let [pitch, yaw] = self.turns(view, want);
             let mut cmd = looking(going, [pitch, yaw, 0.0]);
             self.acts(view, weapons, None, &mut cmd);
