@@ -150,11 +150,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   the move goes to. Short of that floor it runs on, as a floor may be narrower than 6 units.
 - **NAV-3.10** A player that runs over a floor may be held up by a thing that stands there, as a crate
   or another player. After 8 frames under 40 units a second along its way, it runs to its right for 20
-  frames and then goes on. When it is held up on that side too, it runs to the other. It does not do so
-  while it gains speed along its way, as it does when it turns round. Nor does it do so beside a thing
-  that moves, as a door that opens for it. This is after Quake III's `BotAIBlocked`. While it goes to the
-  side it does not brake, though that may take it away from where it is to go. One that runs
-  after something that moves goes round a thing all the same.
+  frames and then goes on. When it is held up on that side too, it runs to the other. It does not do
+  so while it gains speed along its way, as it does when it turns round. Nor does it do so beside a
+  thing that moves, as a door that opens for it. This is after Quake III's `BotAIBlocked`. While it
+  goes to the side it does not brake, though that may take it away from where it is to go. One that
+  runs after another player goes on round the thing as that player walks on. One that is to go
+  somewhere else begins with none of this.
 
 ## NAV-4 The way from one floor to another
 
@@ -732,6 +733,7 @@ of these:
 | `journey::LONGER` | `1.0` | chosen | How much longer than its trial a move may take before it has failed |
 | `journey::HELD_OFF` | `2.0` | chosen | How long a player runs over a floor and comes no nearer before the run has failed, in seconds (NAV-4.13) |
 | `journey::LEFT_OFF` | `0.2` | chosen | How long after a player left a run off it begins anew, in seconds |
+| `journey::WALKS_ON` | `32.0` | worked out from: a player's width | How far the point that a player runs to moves in a frame when that is another player who walks (NAV-3.10) |
 | `journey::NEARER` | `8.0` | chosen | How much nearer counts, in units |
 | `failures::AROUND` | `Vec3::splat(32.0)` | worked out from: a player's width, 32 | How far round the point where a run was stopped by nothing known it is stopped again |
 | `journey::THERE` | `24.0` | chosen | How near the place it goes to a player is there, across |

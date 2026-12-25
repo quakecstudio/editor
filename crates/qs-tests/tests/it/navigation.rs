@@ -2944,6 +2944,45 @@ fn a_player_goes_round_a_crate_after_one_that_walks() {
     assert!(is_past);
 }
 
+// spec NAV-3.10: a player that goes round a crate, and is to go back all at once, runs straight there
+#[test]
+fn a_player_with_somewhere_else_to_go_leaves_off_going_round() {
+    let progs_bytes = progs_of(GAME);
+    let progs = Progs::read(&progs_bytes).unwrap();
+    let mut map = room_map(&[([0.0, 512.0], 0.0)], None);
+    let mut block = Entity::new();
+    block.set(b"classname", b"misc_crate").unwrap();
+    block.set(b"origin", b"-200 0 0").unwrap();
+    map.push_entity(block);
+    let (mut world, areas, moves) = played(&progs, &compiled(&map));
+    let id = ClientId::FIRST;
+    let mut journey = Journey::new(moves.into());
+    let mut asides = Vec::new();
+    while asides.len() < 20 && world.time() < 10.0 {
+        let level = Level {
+            areas: &areas,
+            world: &world,
+            progs: &progs,
+            id,
+        };
+        let aside = world.player_view(id).unwrap().0.y().abs();
+        let goes_back = aside > 4.0 || !asides.is_empty();
+        let to = if goes_back { -440.0 } else { -90.0 };
+        if goes_back {
+            asides.push(aside);
+        }
+        let Step::Go(command) = journey.step(level, Vec3::new(to, 0.0, 24.0)) else {
+            break;
+        };
+        world.set_command(id, command);
+        world.frame(&progs, FRAME).unwrap();
+        drop(world.take_messages(id));
+    }
+    // Going round takes it some 90 units to the side.
+    assert_eq!(asides.len(), 20);
+    assert!(asides.iter().all(|&aside| aside < 20.0), "{asides:?}");
+}
+
 // spec NAV-4.6: a player on top of a crate, which is no place, steps off it and goes on its way
 #[test]
 fn a_player_at_no_place_steps_off_to_one() {

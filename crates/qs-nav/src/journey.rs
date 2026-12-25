@@ -43,6 +43,9 @@ const LONGER: f64 = 1.0;
 /// off.
 const HELD_OFF: f64 = 2.0;
 const LEFT_OFF: f64 = 0.2;
+/// How far, in units, the point that it runs to moves in a frame when that is another player who
+/// walks: a player's width. One further off is somewhere else.
+const WALKS_ON: f32 = 32.0;
 const NEARER: f32 = 8.0;
 /// How near the place it goes to a player is there, across.
 const THERE: f32 = 24.0;
@@ -950,8 +953,9 @@ impl Journey {
         let scene = level.scene(&self.things);
         // One that it left off to do something else begins anew.
         let going_on = self.floor_run.filter(|run| now - run.last < LEFT_OFF);
-        // One that follows another player runs to somewhere else each frame.
-        let sidestep = going_on.map_or(Sidestep::NEW, |run| run.sidestep);
+        // One that follows another player goes on round a thing as that walks on.
+        let follows = going_on.filter(|run| (run.to - to).length() <= WALKS_ON);
+        let sidestep = follows.map_or(Sidestep::NEW, |run| run.sidestep);
         let mut run = going_on.filter(|run| run.to == to).unwrap_or(FloorRun {
             to,
             last: now,
