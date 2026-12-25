@@ -113,7 +113,7 @@ fn compiled(map: &[u8]) -> Vec<u8> {
 
 /// A living client's edict `n` on the ground at `origin`, looking east, with the shotgun and
 /// the axe.
-fn body(n: usize, origin: Vec3) -> Body {
+pub(crate) fn body(n: usize, origin: Vec3) -> Body {
     let [x, y, z] = origin.get();
     Body {
         number: n,
@@ -165,7 +165,7 @@ fn bot() -> ClientId {
 const ALONG: fn(Vec3) -> Option<f32> = |at| Some((at.x() + 400.0).abs());
 
 /// What `me` sees among `bodies` at `time`, of `seen`.
-fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> View<'a> {
+pub(crate) fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> View<'a> {
     View {
         me,
         bodies,

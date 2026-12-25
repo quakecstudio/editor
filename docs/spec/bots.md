@@ -323,16 +323,22 @@ opens them.
   not a setting changed since.
 - **BOT-4.30** A way on may open only once some foes are dead, as a gate of a generated level does
   with a `trigger_counter`. So a bot that is in a level to leave it, or to see all of it, keeps in
-  mind where it last saw each foe that it met and that is not dead. When it finds no way on from where
-  it is, it goes back to the foe whose way is the shortest of those that it knows (NAV-6.9), and
-  fights it from there. It leaves off that foe in any of these cases:
+  mind where each foe that it met stood when it last saw it, and where it stood itself then. When it
+  finds no way on from where it is, it goes back to the foe alive that it comes to the soonest by the
+  ways that it knows (NAV-6.9), and fights it. It goes to where the foe stood. With no way there, as
+  to one that flies or stands on a ledge, it goes to where it saw the foe from. It leaves off that foe
+  in any of these cases:
   - the foe is dead;
-  - the bot came to where it last saw the foe, and does not see it;
-  - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute:
-    it does not go back to that one again.
+  - the bot came to where it goes for the foe, and does not see it: it goes back to that one only when
+    it has seen it again;
+  - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute
+    and one second more for each 160 units of the way, or two minutes in all: it does not go back to
+    that one again.
 
-  When it knows a way to none that is left, and has killed one so, it tries again what it has tried
-  (NAV-6.5). Only then has it no way on (BOT-4.28).
+  When five minutes have gone by with none killed, it goes back to no other: id's zombie is never
+  killed by an axe or a shotgun. When it goes back to none and has killed one so, it tries again what
+  it has tried (NAV-6.5). Only then has it no way on (BOT-4.28). One that begins again may go back to
+  each foe that is alive, those among them that the game has put back.
 
 ## BOT-5 Aim
 

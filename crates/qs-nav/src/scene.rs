@@ -170,10 +170,9 @@ impl<'a> Scene<'a> {
     /// Whether the thing of `place` moves now, or the game is to have it think, as a door that is
     /// to shut.
     pub(crate) fn sets_off_by_itself(&self, place: PlaceId) -> bool {
-        self.things.thing(place).is_some_and(|thing| {
-            let thinks = self.edicts().float(thing, "nextthink");
-            self.edicts().is_moving(thing) || thinks.is_some_and(|due| due > 0.0)
-        })
+        self.things
+            .thing(place)
+            .is_some_and(|thing| self.edicts().goes_on(thing))
     }
 
     /// Whether the thing of `place` is on its way down to it now (NAV-5.13).
@@ -296,9 +295,9 @@ impl<'a> Scene<'a> {
             .any(|&n| self.edicts().is_moving(n) && is_beside(n) == Some(true))
     }
 
-    /// Whether there is no floor within a step under a player at `at`, which is in the open.
-    pub(crate) fn is_over_an_edge(&self, at: Vec3) -> bool {
-        self.areas.at(at).is_some() && self.ground().floor_under(at, 2.0 * STEP_HEIGHT).is_none()
+    /// Whether a player at `at`, which is in the open, has no floor within `most` under it.
+    pub(crate) fn is_over_a_drop(&self, at: Vec3, most: f32) -> bool {
+        self.areas.at(at).is_some() && self.ground().floor_under(at, most).is_none()
     }
 
     /// What keeps a player at `at` from a move to `to`, by their edicts (NAV-6.13).

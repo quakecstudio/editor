@@ -45,6 +45,9 @@ const BY_START: f32 = 32.0;
 /// How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate`.
 const RUNS_UP: f32 = 24.0;
 
+/// How deep the floor drops at an edge that a player does not slide over: two steps.
+pub(crate) const SLIDES_OFF: f32 = 2.0 * STEP_HEIGHT;
+
 /// A move being made (NAV-3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attempt {
@@ -196,7 +199,9 @@ impl Attempt {
         }
         self.runs_to_start(me, || scene.moves_beside(me.at))
             .or_else(|| {
-                let stops = self.slides_aside(me) && !scene.is_over_an_edge(me.slides_to());
+                let slides_off =
+                    me.carried_by.is_none() && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
+                let stops = self.slides_aside(me) && !slides_off;
                 stops.then(|| me.stops(scene.areas))
             })
             .unwrap_or_else(|| {
@@ -277,7 +282,9 @@ impl Attempt {
             Footing::There
         } else if self.planned.travel == Travel::Leap
             && me.on_ground
-            && scene.is_over_an_edge(me.at_next_command())
+            // What carries it is no floor of the level's.
+            && me.carried_by.is_none()
+            && scene.is_over_a_drop(me.at_next_command(), STEP_HEIGHT)
         {
             Footing::Edge
         } else {

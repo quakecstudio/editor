@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use qs_install::Title;
 use serde_json::{Value, json};
 
 use super::generated::one_colour_check;
@@ -125,13 +126,20 @@ fn quake(run: &mut Run, surface: &mut dyn Surface, _project: &Path) {
     let Some(install) = run.install(Game::Quake).map(|(dir, _)| dir.to_path_buf()) else {
         return;
     };
+    let rerelease = Title::Quake
+        .examine_folder(&install)
+        .and_then(|found| found.rerelease);
+    let has_folder = |name: &str| {
+        let mut folders = rerelease.iter().flat_map(|base| &base.game_dirs);
+        folders.any(|dir| dir.name.eq_ignore_ascii_case(name))
+    };
     for (folder, map) in [("hipnotic", "hip1m1"), ("mg1", "start")] {
         let name = format!("quake {folder} {map}");
-        if !install.join(folder).is_dir() {
+        if !has_folder(folder) {
             run.not_run(
                 Journey::Real,
                 &name,
-                format!("no {folder} in the install: give the rerelease's, --game quake=<dir>"),
+                format!("the install has no rerelease with {folder}: give one, --game quake=<dir>"),
             );
             continue;
         }

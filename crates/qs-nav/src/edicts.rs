@@ -58,6 +58,12 @@ impl<'a> Edicts<'a> {
             .is_some_and(|velocity| !velocity.is_zero())
     }
 
+    /// Whether `edict` is moving now, or the game is to have it think.
+    pub(crate) fn goes_on(self, edict: EdictNumber) -> bool {
+        let thinks = self.float(edict, "nextthink");
+        self.is_moving(edict) || thinks.is_some_and(|due| due > 0.0)
+    }
+
     /// The box of `edict`, as `SV_LinkEdict` made it.
     pub(crate) fn bounds(self, edict: EdictNumber) -> Option<Bounds> {
         let low = self.vector(edict, "absmin")?;

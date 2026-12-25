@@ -108,11 +108,12 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap
   is pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far
   along the move as the edge, or before the floor under it ends, when it runs beside the move's line
-  and that is sooner. Floor that goes on as another floor's does not end. A frame later it may be in
-  the air: QuakeWorld looks for the ground after each move (`PM_CatagorizePosition`,
-  `QW/client/pmove.c`). The button is held until the player is off the ground, and then let go, as
-  id's `PlayerJump` wants it let go before the next jump. While the player still holds it as it lands,
-  it does not press it again.
+  and that is sooner. It ends where it drops by more than a step, 18, and not where another floor goes
+  on from it. On a thing that carries the player the edge alone counts. A frame later it may be in the
+  air: QuakeWorld looks for the ground after each move (`PM_CatagorizePosition`, `QW/client/pmove.c`).
+  The button is held until the player is off the ground, and then let go, as id's `PlayerJump` wants
+  it let go before the next jump. While the player still holds it as it lands, it does not press it
+  again.
 - **NAV-3.5** A move is made once the player stands on the floor that it goes to, wherever on it. A ride
   is made once the player stands on any floor of the thing at that rest, as it goes to the middle on the
   way (NAV-5.7).
@@ -437,9 +438,10 @@ person can find one.
   it knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it
   touches on the way in may open a door. With nothing left, it uses each thing again, as what a thing
   does may depend on the time. It does not do so with an item, nor with a thing that cannot be shot
-  now, as a secret door that stands open, though it waits for that to shut. Nor does it stand once
-  more on a thing that moves. A thing that it has gone into it only tries again in a copy of the game,
-  and goes in when that leads elsewhere now (NAV-6.16). It has no way out in any of these cases:
+  now, as a secret door that stands open, though it waits for that to shut while it moves or the game
+  is to have it think. Nor does it stand once more on a thing that moves. A thing that it has gone
+  into it only tries again in a copy of the game, and goes in when that leads elsewhere now
+  (NAV-6.16). It has no way out in any of these cases:
   - it knows no such thing;
   - it has used them again, and has come no further than 32 units from where it was for 30 seconds, on a
     floor that goes no more than 64 units from there: it is under a crusher that can neither kill it nor
@@ -688,6 +690,7 @@ of these:
 | `player::STEERS` | `4.0` | chosen | as the one above |
 | `player::TURNS` | `135.0` | chosen | How far round the next way is, in degrees: the eight of the compass in turn, each far from the last |
 | `attempt::RUNS_UP` | `24.0` | chosen | How far a player at rest runs until it is about as fast as it goes, under id's `sv_accelerate` of 10 (NAV-3.7) |
+| `attempt::SLIDES_OFF` | `36.0` | chosen | How deep the floor drops at an edge that a player does not slide over: two steps (NAV-3.7) |
 | `attempt::BY_START` | `32.0` | worked out from: a player's width, 32 | How near the start of its move a player makes the move from where it is, when something keeps it from the start: a player's width |
 | `player::AHEAD` | `9.0` | the game: `CheckWaterJump`, `client.qc` | How far ahead of its middle a player's box is clear when no wall is within the 24 units that the game looks for one to throw it up at: its half width less, and a little |
 | `player::FACES` | `[0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]` | chosen | Where a player in water may face, in degrees |

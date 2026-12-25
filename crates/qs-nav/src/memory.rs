@@ -745,13 +745,16 @@ impl Memory {
         for (&edict, thing) in &mut self.things {
             let is_worth_it =
                 !matches!(thing.what, Use::Take | Use::Stand) && !thing.from.is_empty();
-            if thing.tried == Tried::Yes && is_worth_it && !thing.has_moved {
+            if thing.tried != Tried::Yes || !is_worth_it || thing.has_moved {
+                continue;
+            }
+            if thing.what.is_done(level, edict) {
+                // A secret door that stands open cannot be shot until it has shut.
+                any |= level.edicts().goes_on(edict);
+            } else {
                 any = true;
-                // A secret door that stands open cannot be shot until it has shut: it waits for that.
-                if !thing.what.is_done(level, edict) {
-                    thing.tried = Tried::Again;
-                    self.again.insert(edict);
-                }
+                thing.tried = Tried::Again;
+                self.again.insert(edict);
             }
         }
         any || journey.waits_for_a_way(now)

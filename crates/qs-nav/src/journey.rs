@@ -17,7 +17,7 @@ use qs_sim::{EdictNumber, STEP_HEIGHT, UserCmd, World};
 use qs_units::Vec3;
 
 use crate::areas::PlaceId;
-use crate::attempt::{Attempt, RUN};
+use crate::attempt::{Attempt, RUN, SLIDES_OFF};
 use crate::failures::{Blocked, Failures, KEPT_OUT, Stopped, TRIES};
 use crate::goals::{Goals, Pursuit};
 use crate::known_moves::{KnownMoves, MoveId};
@@ -1034,7 +1034,7 @@ impl Journey {
         // One that slides the other way, as after a jump, stops first, and so does one that would
         // slide over an edge.
         let scene = level.scene(&self.things);
-        let slides_off = me.on_ground && scene.is_over_an_edge(me.slides_to());
+        let slides_off = me.on_ground && scene.is_over_a_drop(me.slides_to(), SLIDES_OFF);
         if (me.velocity.dot(way) < 0.0 || slides_off) && !me.is_at_rest() {
             return Step::Go(me.stops(level.areas));
         }
