@@ -422,8 +422,9 @@ person can find one.
   player that goes over all of them. It leaves out those where it would touch an exit that it knows,
   or slide into one. The parts of a liquid are its places. A swimmer has been at each that it knows in
   its cube and the 26 round it, when it swims straight there (NAV-1.8), so that it does not swim to
-  every one. The places that it has not swum to itself stay among the parts it goes over last, as a
-  trigger may lie there. A player on its way to a point goes over them too, but not within 10 seconds
+  every one. A trigger may lie in one that it has only swum by. So a player that looks for the way out
+  goes over those too before it says that there is none, once trying again what it has tried has shown
+  it nothing (NAV-6.7). A player on its way to a point goes over them too, but not within 10 seconds
   after a thing set off: that may be about to let it by.
 - **NAV-6.7** Before it goes over the parts of the floors, the player goes once into each thing that it
   knows to send it to a place. It has tried that only in a copy of the game (NAV-6.10), and what it

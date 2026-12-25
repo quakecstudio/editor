@@ -309,7 +309,9 @@ impl Navigator {
         if let Some(command) = self.journey.breaks_out(&level, &me) {
             return Step::Go(command);
         }
-        if !is_hemmed_in && self.memory.try_again(&mut self.journey, now) {
+        if !is_hemmed_in
+            && (self.memory.try_again(&mut self.journey, now) || self.memory.goes_over_water())
+        {
             return Step::Go(UserCmd::default());
         }
         let scene = level.scene(self.journey.things());

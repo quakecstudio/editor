@@ -2265,9 +2265,9 @@ fn an_explorer_does_not_swim_to_each_part_of_a_pool() {
 }
 
 // spec NAV-6.6: a trigger in the corner of a pool, which a player only swims by at first, opens the
-// door to the way out once the player goes over the parts of the pool
+// door to the way out once the player has nothing else left to try
 #[test]
-fn an_explorer_goes_over_the_parts_of_a_pool_last() {
+fn an_explorer_goes_over_the_water_it_swam_by_last() {
     let progs_bytes = progs_of(GAME);
     let progs = Progs::read(&progs_bytes).unwrap();
     let mut map = room_map(&[([384.0, 512.0], 0.0)], None);

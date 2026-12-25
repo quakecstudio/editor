@@ -205,6 +205,8 @@ pub(crate) struct Memory {
     pub(crate) been: BTreeSet<[i32; 3]>,
     /// The points to go to on each place that it has seen to have been all over it, those left.
     left: BTreeMap<PlaceId, Vec<Vec3>>,
+    /// Those of the water that it has only swum by (NAV-6.6).
+    swum_by: BTreeMap<PlaceId, Vec<Vec3>>,
     pub(crate) things: BTreeMap<EdictNumber, Usable>,
     pub(crate) reach: Reach,
     /// The places that it could still go to where it had no way on (NAV-6.12).
@@ -505,6 +507,17 @@ impl Memory {
         }
     }
 
+    /// Has the player go over the water that it has only swum by; false when it has none left.
+    pub(crate) fn goes_over_water(&mut self) -> bool {
+        self.swum_by.retain(|_, points| {
+            points.retain(|&point| !self.been.contains(&square(point)));
+            !points.is_empty()
+        });
+        let any = !self.swum_by.is_empty();
+        self.left.append(&mut self.swum_by);
+        any
+    }
+
     /// The point of `here` that the player at `at` goes back to, or the nearest in a square where
     /// it has not been.
     pub(crate) fn left_on(&self, here: PlaceId, at: Vec3) -> Option<Vec3> {
@@ -794,9 +807,11 @@ impl Memory {
         }
         self.looks = level.world.time() + LOOKS;
         if me.swims {
-            let round = level.areas.waters_round(me.at);
-            self.entered
-                .extend(round.filter(|place| self.seen.contains(place)));
+            for place in level.areas.waters_round(me.at) {
+                if self.seen.contains(&place) && self.entered.insert(place) {
+                    self.swum_by.extend(self.left.remove_entry(&place));
+                }
+            }
         }
         let items = level.edicts().items(EdictNumber::new(level.id.edict()));
         self.has(items, me.at);
