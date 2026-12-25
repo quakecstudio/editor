@@ -411,17 +411,18 @@ person can find one.
   at one for 6. Before it shoots it comes to rest, so that it does not slide off a ledge meanwhile. In
   water it swims up as it shoots, so that it does not sink.
 
-  The player runs at a thing from where the thing itself stops it, when there is such a point. Beside
+  The player presses a thing from where the thing itself stops it, when there is such a point. Beside
   a button that is flush with a wall the player's box meets the wall as well. Then the wall may stop
   the player, and the game never tells the button that it was touched (`SV_Impact` is called with what
   stopped the player). Such a button that is 48 wide leaves 16 units to press it from, as in id's
   `e3m3`. A step before the thing is no wall. Of those points the player takes the one nearest to the
-  thing's middle. From there it runs straight at the nearest point of the thing. The middle of a wide door may lie so far along it that a player that ran at that would
-  slide by the door and never touch it. It stops sooner when an item is touched or gone, when a thing
-  shot at takes no more damage, or when the thing moves. A thing that it ran against or shot at, and
-  that moves, it waits for until that is at rest, for a second at most. A button of id's uses its
-  targets only once it is all the way in (`button_wait`, `buttons.qc`). So a player that stands on a
-  lift is still there when the button sends the lift up.
+  thing's middle. From there it runs straight at the nearest point of the thing. The middle of a wide
+  door may lie so far along it that a player that ran at that would slide by the door and never touch
+  it. It stops sooner when an item is touched or gone, when a thing shot at takes no more damage, or
+  when the thing moves. A thing that it ran against or shot at, and that moves, it waits for until
+  that is at rest, for a second at most. A button of id's uses its targets only once it is all the way
+  in (`button_wait`, `buttons.qc`). So a player that stands on a lift is still there when the button
+  sends the lift up.
 
   A player that shoots at a thing leaves its foes alone meanwhile, as Quake III's bots do
   (`AINode_Seek_ActivateEntity`, `code/game/ai_dmnet.c`, sets `bs->enemy = -1`). It aims at the middle
@@ -758,8 +759,10 @@ of these:
 | `ground::UNDER` | `32.0` | worked out from: the top of a player's box | How far under and over a thing's box a player's origin is as it touches it |
 | `ground::OVER_BOX` | `24.0` | worked out from: the bottom of a player's box | as the one above |
 | `memory::STRIKES` | `60.0` | worked out from: `W_FireAxe`, `weapons.qc` | How far under a thing's box a player's origin is as it strikes it from beside it: the 64 units that `W_FireAxe` reaches, less what the thing is off to the side, from 16 over the origin |
-| `ground::APART` | `[12.0, 4.0]` | chosen; the second worked out from: a button 36 wide less a player's width, 32 | How far apart the points round a thing that a player may touch it from are. The second is for a thing that the first finds no point to press it from (NAV-6.4) |
+| `ground::APART` | `12.0` | chosen | How far apart the points round a thing that a player may touch it from are |
+| `ground::APART_CLOSE` | `4.0` | worked out from: a button 36 wide less a player's width, 32 | How far apart they are for a thing that those find no point to press from (NAV-6.4) |
 | `ground::POINTS` | `24` | chosen | The most of those points along one side |
+| `ground::POINTS_CLOSE` | `72` | worked out from: as far along as `POINTS`, 24 * 12 / 4 | The most of the close ones along one side |
 | `memory::SQUARE` | `64.0` | chosen | The side of the squares that a player goes over a level by |
 | `things::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
 | `things::STANDS` | `3.0` | chosen | as the one above |

@@ -9,12 +9,14 @@
     reason = "test code: a failed unwrap or index is a failed test, and heights are exact"
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Entity, Item, MapFile, Surface, TexDef};
 use qs_sim::collision::HullSet;
 use qs_units::{Axis, Bounds, DBounds, DVec3, Vec3};
 
-use super::{Areas, CONTENTS_SOLID, Floor, NavError};
+use super::{Areas, CONTENTS_SOLID, Floor, NavError, PlaceId};
 use crate::ground::{Ground, UNDER};
 
 /// Half a room's length and width, its height, and how thick its walls are.
@@ -277,7 +279,7 @@ fn a_button_flush_with_a_wall_is_pressed_from_before_its_middle() {
         assert!(before(0.0) && before(1.0 - free) && before(free - 1.0));
         assert!(!before(-free - 1.0) && !before(free + 1.0), "{half}");
 
-        let from = Ground::new(&areas, Vec::new()).touched_from(button, UNDER);
+        let from = Ground::new(&areas, Vec::new()).pressed_from(button, UNDER);
         let is_before = |at: &Vec3| at.x().abs() <= free;
         assert!(!from.is_empty() && from.values().all(is_before), "{half}");
     }
@@ -292,4 +294,41 @@ fn a_door_over_a_step_is_pressed_from_before_the_step() {
     ]);
     let door = Bounds::new(Vec3::new(-32.0, 1.0, 16.0), Vec3::new(32.0, 9.0, 128.0));
     assert!(areas.is_open_into(door, Vec3::new(0.0, -17.0, STANDS)));
+}
+
+// spec NAV-6.4: a panel over a sill that no player steps on is pressed as well as may be: from
+// before its middle, though the wall under it stops the player at every point
+#[test]
+fn a_thing_that_the_wall_is_before_everywhere_is_pressed_from_its_middle() {
+    let areas = areas(vec![
+        slab(-LONG, LONG, 0.0),
+        cuboid([-LONG, 0.0, 0.0], [LONG, 32.0, 128.0]),
+    ]);
+    let ground = Ground::new(&areas, Vec::new());
+    let panel = Bounds::new(Vec3::new(-128.0, 0.0, 16.0), Vec3::new(128.0, 16.0, 64.0));
+    let from = ground.pressed_from(panel, UNDER);
+    assert_eq!(from, ground.touched_from(panel, UNDER));
+    assert!(from.values().any(|at| at.x().abs() < 12.0), "{from:?}");
+}
+
+// spec NAV-6.3: an item on a ledge is taken from the floor below too, where its wall stops a player
+#[test]
+fn an_item_on_a_ledge_is_touched_from_below_too() {
+    let areas = areas(vec![
+        slab(-LONG, LONG, 0.0),
+        cuboid([-LONG, 0.0, 0.0], [LONG, LONG, 40.0]),
+    ]);
+    let ground = Ground::new(&areas, Vec::new());
+    let item = Bounds::new(Vec3::new(-16.0, 0.0, 40.0), Vec3::new(16.0, 32.0, 96.0));
+    let heights = |from: BTreeMap<PlaceId, Vec3>| {
+        from.into_values()
+            .map(|at| at.z() > 40.0)
+            .collect::<BTreeSet<_>>()
+    };
+    let both = BTreeSet::from([false, true]);
+    assert_eq!(heights(ground.touched_from(item, UNDER)), both);
+    assert_eq!(
+        heights(ground.pressed_from(item, UNDER)),
+        BTreeSet::from([true])
+    );
 }

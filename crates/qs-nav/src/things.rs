@@ -360,10 +360,12 @@ impl Usable {
             .skip(self.stops_seen)
         {
             self.stops_seen = self.stops_seen.saturating_add(1);
-            for (place, at) in ground
-                .into_iter()
-                .flat_map(|g| g.touched_from(self.bounds, under))
-            {
+            for (place, at) in ground.into_iter().flat_map(|g| match self.what {
+                Use::Press => g.pressed_from(self.bounds, under),
+                Use::Shoot | Use::Take | Use::Stand | Use::Enter | Use::Exit | Use::Cover => {
+                    g.touched_from(self.bounds, under)
+                }
+            }) {
                 self.from.entry(place).or_insert(at);
             }
         }

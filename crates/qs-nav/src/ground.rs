@@ -44,12 +44,40 @@ pub(crate) const TOUCHES: f32 = 20.0;
 /// How far under and over a thing's box that origin is as the player touches it.
 pub(crate) const UNDER: f32 = 32.0;
 pub(crate) const OVER_BOX: f32 = 24.0;
-/// How far apart the points round a thing that a player may touch it from are. The second is for a
-/// thing that the first finds no point to press it from: a button 36 wide that is flush with a wall
-/// leaves 4 units.
-const APART: [f32; 2] = [12.0, 4.0];
-/// The most of those points along one side.
+/// How far apart the points round a thing that a player may touch it from are.
+const APART: f32 = 12.0;
+/// How far apart they are for a thing that those find no point to press from: a button 36 wide that
+/// is flush with a wall leaves 4 units.
+const APART_CLOSE: f32 = 4.0;
+/// The most of those points along one side, and of the close ones: as far along it.
 const POINTS: u16 = 24;
+const POINTS_CLOSE: u16 = 72;
+
+/// How close the points round a thing are looked for.
+#[derive(Clone, Copy, Debug)]
+struct Apart {
+    units: f32,
+    most: u16,
+}
+
+impl Apart {
+    const WIDE: Self = Self {
+        units: APART,
+        most: POINTS,
+    };
+    const CLOSE: Self = Self {
+        units: APART_CLOSE,
+        most: POINTS_CLOSE,
+    };
+
+    /// The points from `low` on, and `high`.
+    fn along(self, low: f32, high: f32) -> impl Iterator<Item = f32> {
+        (0..=self.most)
+            .map(move |n| low + f32::from(n) * self.units)
+            .take_while(move |&at| at < high)
+            .chain([high])
+    }
+}
 
 /// The level with some things in it that move, each at a rest (NAV-5.3): where a player fits and
 /// what it comes down on.
@@ -316,42 +344,40 @@ impl<'a> Ground<'a> {
     }
 
     /// The places from which a player touches a thing in `bounds`, its origin up to `under` below
-    /// that, with the point in each that is nearest to its middle. Where the world would stop the
-    /// player and not the thing is none, unless it is so at each of them (NAV-6.3, NAV-6.4).
+    /// that, with the point in each that is nearest to its middle (NAV-6.3).
     pub(crate) fn touched_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
-        let is_open = |at: Vec3| self.areas.is_open_into(bounds, at);
-        let mut found = BTreeMap::new();
-        for apart in APART {
-            found = self.points_round(bounds, under, apart);
-            if found.values().any(|&at| is_open(at)) {
-                found.retain(|_, at| is_open(*at));
-                break;
-            }
-        }
-        found
+        self.points_round(bounds, under, Apart::WIDE, |_| true)
     }
 
-    /// The points `apart` round a thing in `bounds` that a player touches it from, the best in each
-    /// place: one where the thing stops it, and of those the nearest to its middle.
-    fn points_round(&self, bounds: Bounds, under: f32, apart: f32) -> BTreeMap<PlaceId, Vec3> {
+    /// The same for a thing that is pressed: from where the thing stops the player and not the
+    /// world, when there is such a point (NAV-6.4).
+    pub(crate) fn pressed_from(&self, bounds: Bounds, under: f32) -> BTreeMap<PlaceId, Vec3> {
+        let is_open = |at: Vec3| self.areas.is_open_into(bounds, at);
+        [Apart::WIDE, Apart::CLOSE]
+            .into_iter()
+            .map(|apart| self.points_round(bounds, under, apart, is_open))
+            .find(|found| !found.is_empty())
+            .unwrap_or_else(|| self.touched_from(bounds, under))
+    }
+
+    /// The points round a thing in `bounds` that a player touches it from and that are `wanted`,
+    /// in each place the nearest to its middle.
+    fn points_round(
+        &self,
+        bounds: Bounds,
+        under: f32,
+        apart: Apart,
+        wanted: impl Fn(Vec3) -> bool,
+    ) -> BTreeMap<PlaceId, Vec3> {
         let low = bounds.mins() - Vec3::new(TOUCHES, TOUCHES, under);
         let high = bounds.maxs() + Vec3::new(TOUCHES, TOUCHES, OVER_BOX);
-        let along = |low: f32, high: f32| {
-            (0..=POINTS)
-                .map(move |n| low + f32::from(n) * apart)
-                .take_while(move |&at| at < high)
-                .chain([high])
-        };
         let middle = bounds.mins().midpoint(bounds.maxs());
         // From straight before it, as by its corner a player may miss it.
-        let rank = |at: Vec3| {
-            let across = (at - middle).with_z(0.0).length();
-            (!self.areas.is_open_into(bounds, at), across)
-        };
-        let heights: Vec<f32> = along(low.z(), high.z()).collect();
+        let across = |at: Vec3| (at - middle).with_z(0.0).length();
+        let heights: Vec<f32> = Apart::WIDE.along(low.z(), high.z()).collect();
         let mut found = BTreeMap::new();
-        for x in along(low.x(), high.x()) {
-            for y in along(low.y(), high.y()) {
+        for x in apart.along(low.x(), high.x()) {
+            for y in apart.along(low.y(), high.y()) {
                 // From each height, the highest first, as a thing may have more than one floor
                 // beside it, and a passage may be low. From all those down to a floor the player
                 // falls on to that floor.
@@ -366,11 +392,14 @@ impl<'a> Ground<'a> {
                     };
                     floor = height;
                     let at = over.with_z(height);
+                    if !wanted(at) {
+                        continue;
+                    }
                     let Some(place) = self.place_at(at.with_z(height + OVER)) else {
                         continue;
                     };
                     let best = found.entry(place).or_insert(at);
-                    if rank(at) < rank(*best) {
+                    if across(at) < across(*best) {
                         *best = at;
                     }
                 }
