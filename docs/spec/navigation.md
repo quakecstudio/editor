@@ -395,16 +395,17 @@ person can find one.
   The way of a thing may change, as id's secret door takes damage only while it is shut. Then the player
   uses it in the way of now, and still knows whether it has tried it and whether it did something.
 - **NAV-6.4** A thing is used from the places that a player touches it from. The tops of other things
-  that move are among them. The player runs there over the floor, and round what holds it up (NAV-3.10),
-  until it is there or has failed (NAV-4.13). It is there too once it is against a thing that it is to
-  touch. Then it runs against the thing for 1.5 seconds, stands on one for 3 and shoots at one for 6.
-  Before it shoots it comes to rest, so that it does not slide off a ledge meanwhile. It runs straight
-  at the nearest point of the thing. The middle of a wide door may lie so far along it that a player
-  that ran at that would slide by the door and never touch it. It stops sooner when an item is touched
-  or gone, when a thing shot at takes no more damage, or when the thing moves. A thing that it ran
-  against or shot at, and that moves, it waits for until that is at rest, for a second at most. A button
-  of id's uses its targets only once it is all the way in (`button_wait`, `buttons.qc`). So a player
-  that stands on a lift is still there when the button sends the lift up.
+  that move are among them. The player runs there over the floor, and round what holds it up
+  (NAV-3.10), until it is there or has failed (NAV-4.13). It is there too once it is against a thing
+  that it is to touch. Then it runs against the thing for 1.5 seconds, stands on one for 3 and shoots
+  at one for 6. Before it shoots it comes to rest, so that it does not slide off a ledge meanwhile. In
+  water it swims up as it shoots, so that it does not sink. It runs straight at the nearest point of
+  the thing. The middle of a wide door may lie so far along it that a player that ran at that would
+  slide by the door and never touch it. It stops sooner when an item is touched or gone, when a thing
+  shot at takes no more damage, or when the thing moves. A thing that it ran against or shot at, and
+  that moves, it waits for until that is at rest, for a second at most. A button of id's uses its
+  targets only once it is all the way in (`button_wait`, `buttons.qc`). So a player that stands on a
+  lift is still there when the button sends the lift up.
 
   A player that shoots at a thing leaves its foes alone meanwhile, as Quake III's bots do
   (`AINode_Seek_ActivateEntity`, `code/game/ai_dmnet.c`, sets `bs->enemy = -1`). It aims at the middle

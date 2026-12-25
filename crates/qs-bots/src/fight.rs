@@ -175,7 +175,7 @@ impl Fight {
         target: Option<&Body>,
     ) -> UserCmd {
         self.pick_foe(view);
-        if let Some(target) = target.filter(|_| is_still(&going)) {
+        if let Some(target) = target {
             // It takes its time over what does not move, and does not miss.
             let gun = view.me.origin + Vec3::new(0.0, 0.0, GUN);
             let strikes = weapons.in_hand(view.me).map(|weapon| weapon.reach) == Some(Reach::Melee);
@@ -222,11 +222,6 @@ impl Fight {
 fn sent(angle: f32) -> f32 {
     let step = CIRCLE / ANGLE_STEPS;
     ((angle.abs() / step).round() * step).ceil().copysign(angle)
-}
-
-/// Whether `cmd` leaves a player where it is.
-fn is_still(cmd: &UserCmd) -> bool {
-    cmd.forward.abs() + cmd.side.abs() + cmd.up.abs() < 1.0
 }
 
 /// `cmd` with the view at `angles`, which takes a player the same way as before.

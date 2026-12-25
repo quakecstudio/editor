@@ -697,14 +697,18 @@ fn a_bot_runs_on_as_it_looks_at_its_foe() {
 }
 
 // spec NAV-6.4: a player shoots at the thing that it uses though it sees a foe, at its middle, or
-// with an axe at what is nearest of it
+// with an axe at what is nearest of it; one that swims up meanwhile so as not to sink shoots too
 #[test]
 fn a_bot_shoots_at_a_thing_before_its_foes() {
     let panel = Body {
         abs: Bounds::new(Vec3::new(-90.0, -90.0, -40.0), Vec3::new(10.0, 10.0, -30.0)),
         ..body(4, Vec3::ZERO)
     };
-    for (weapon, pitch, yaw) in [(SHOTGUN, 41.0, -135.0), (AXE, 90.0, 0.0)] {
+    for (weapon, pitch, yaw, up) in [
+        (SHOTGUN, 41.0, -135.0, 0.0),
+        (SHOTGUN, 41.0, -135.0, 60.0),
+        (AXE, 90.0, 0.0, 0.0),
+    ] {
         let me = Body {
             weapon,
             items: weapon,
@@ -716,16 +720,19 @@ fn a_bot_shoots_at_a_thing_before_its_foes() {
             &view(&bodies[0], &bodies, &[3], 0.0),
             &Weapons::id(),
             &mut BotRng::new(1, bot()),
-            UserCmd::default(),
+            UserCmd {
+                up,
+                ..UserCmd::default()
+            },
             Some(&panel),
         );
         let [at_pitch, at_yaw, _] = cmd.angles;
         assert!(
             (at_pitch - pitch).abs() < 1.0 && (at_yaw - yaw).abs() < 1.5,
-            "{weapon}: {:?}",
+            "{weapon} {up}: {:?}",
             cmd.angles
         );
-        assert_eq!(cmd.buttons & 1, 1, "{weapon}: it fires");
+        assert_eq!(cmd.buttons & 1, 1, "{weapon} {up}: it fires");
     }
 }
 
