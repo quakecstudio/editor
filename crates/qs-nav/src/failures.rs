@@ -36,6 +36,9 @@ pub(crate) struct Failed {
     /// Until when it is kept out of a route.
     pub(crate) until: f64,
     times: u32,
+    /// How often it has been given up, and how many more times the player takes its moves up without it.
+    given_up: u32,
+    sits_out: u32,
     /// When it failed last.
     last: f64,
     /// Where the player was stopped the last time, and the things that did it, by their edicts.
@@ -47,6 +50,11 @@ impl Failed {
     /// Whether `thing` kept the player from making the move the last time.
     pub(crate) fn is_by(&self, thing: EdictNumber) -> bool {
         self.by.iter().any(|&(by, _)| by == thing)
+    }
+
+    /// Whether it is in no route until the player takes its moves up again.
+    const fn is_given_up(&self) -> bool {
+        self.until.is_infinite()
     }
 
     /// Whether what stopped the player then is in the way of `run` in `scene` (NAV-4.13).
@@ -144,6 +152,8 @@ impl Failures {
             to,
             until: now,
             times: 0,
+            given_up: 0,
+            sits_out: 0,
             last: now,
             at,
             by: Vec::new(),
@@ -151,32 +161,48 @@ impl Failures {
         failed.at = at;
         failed.by = by;
         failed.last = now;
-        failed.until = if failed.times.saturating_add(1) < TRIES {
+        let is_put_off = self.to.get(&to).is_some_and(|&times| times > TRIES);
+        failed.until = if failed.times.saturating_add(1) < TRIES && !is_put_off {
             now + KEPT_OUT * f64::from(failed.times).exp2()
         } else {
+            failed.sits_out = 2_u32.saturating_pow(failed.given_up).saturating_sub(1);
+            failed.given_up = failed.given_up.saturating_add(1);
             f64::INFINITY
         };
         failed.times = failed.times.saturating_add(1);
     }
 
-    /// Has the moves that were given up in routes again; false when there is none.
+    /// Has the moves that were given up in routes again; false when there is none. One that has been given up
+    /// before sits out one of these, then three, then seven, unless no other is left (NAV-4.3).
     pub(crate) fn take_up(&mut self) -> bool {
-        self.to.clear();
-        let known = self.moves.len();
-        self.moves.retain(|_, failed| failed.until.is_finite());
-        self.moves.len() < known
+        let given_up = || self.moves.values().filter(|failed| failed.is_given_up());
+        let Some(first) = given_up().map(|failed| failed.sits_out).min() else {
+            return false;
+        };
+        for failed in self
+            .moves
+            .values_mut()
+            .filter(|failed| failed.is_given_up())
+        {
+            if failed.sits_out == first {
+                failed.until = failed.last;
+            } else {
+                failed.sits_out = failed.sits_out.saturating_sub(first.max(1));
+            }
+        }
+        true
     }
 
     /// Whether it means to make a move again that is kept out of routes at `now`.
     pub(crate) fn is_waited_for(&self, now: f64) -> bool {
-        let mut until = self.moves.values().map(|failed| failed.until);
-        until.any(|until| until > now && until.is_finite())
+        let mut failed = self.moves.values();
+        failed.any(|failed| failed.until > now && !failed.is_given_up())
     }
 
     /// Has the moves that `thing` stopped before `opened`, and that are not given up, in routes again.
     pub(crate) fn lets_by(&mut self, thing: EdictNumber, opened: f64) {
         for failed in self.moves.values_mut() {
-            if failed.until.is_finite() && failed.last < opened && failed.is_by(thing) {
+            if !failed.is_given_up() && failed.last < opened && failed.is_by(thing) {
                 failed.until = failed.until.min(opened);
                 self.to.remove(&failed.to);
             }
@@ -195,7 +221,7 @@ impl Failures {
     pub(crate) fn stopped_by(&self, now: f64) -> BTreeMap<EdictNumber, Blocked> {
         let failed = self.moves.values();
         let mut stops: Vec<(EdictNumber, Blocked)> = failed
-            .filter(|failed| failed.until > now && failed.until.is_finite())
+            .filter(|failed| failed.until > now && !failed.is_given_up())
             .flat_map(|failed| {
                 failed.by.iter().map(|&(thing, how)| {
                     let stop = Blocked {
@@ -248,7 +274,46 @@ mod tests {
         }
         assert_eq!(failures.puts_off(other), 0);
         failures.take_up();
-        assert_eq!(failures.puts_off(there), 0);
+        assert_eq!(failures.puts_off(there), 9000);
+    }
+
+    // spec NAV-4.3: a move that is given up again sits out one taking up of moves, and then three; with no
+    // other left it sits out none
+    #[test]
+    fn a_move_given_up_again_sits_out_longer_each_time() {
+        let [first, second] = [3, 4].map(MoveId::numbered);
+        let [there, other] = [1, 2].map(|n| PlaceId::numbered(n).unwrap());
+        let fail = |failures: &mut Failures, way, to| {
+            failures.add((way, to), 1.0, Vec3::ZERO, Vec::new());
+        };
+        let mut failures = Failures::default();
+        assert!(!failures.take_up());
+        for _ in 0..=TRIES {
+            fail(&mut failures, first, there);
+        }
+        for _ in 0..TRIES {
+            fail(&mut failures, second, other);
+        }
+        assert!(failures.take_up());
+        assert!(failures.keep_out(first, 2.0) && !failures.keep_out(second, 2.0));
+        assert!(failures.take_up());
+        assert!(!failures.keep_out(first, 2.0));
+        fail(&mut failures, first, there);
+        assert!(failures.keep_out(first, 1000.0));
+        assert!(failures.take_up());
+        assert!(!failures.keep_out(first, 2.0));
+    }
+
+    // spec NAV-4.3: once three moves to a place have failed, another there is given up as it fails first
+    #[test]
+    fn a_move_to_a_place_that_others_failed_to_reach_is_given_up_at_once() {
+        let there = PlaceId::numbered(1).unwrap();
+        let mut failures = Failures::default();
+        for way in [3, 4, 5, 6] {
+            failures.add((MoveId::numbered(way), there), 1.0, Vec3::ZERO, Vec::new());
+        }
+        assert!(!failures.keep_out(MoveId::numbered(5), 1.0 + KEPT_OUT));
+        assert!(failures.keep_out(MoveId::numbered(6), 1000.0));
     }
 
     // spec NAV-6.7: a move is waited for while it is kept out for a time, and no more once it is back in

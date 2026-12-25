@@ -161,8 +161,11 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-4.3** A move whose trial fails, or that takes the player a second longer than its trial, is kept
   out of its routes for 6 seconds, and for 12 when it fails again. When it fails a third time the player
   gives it up, as what is in the way, a shut door or a stair that has risen, does not go by itself.
+  Once three moves to a place have failed, the player gives up each other move there as it fails first.
   A player that explores takes such moves up again when it goes back to the things that did nothing
-  (NAV-6.5) and when it has nothing left (NAV-6.7). It takes up those that a thing stopped as soon as it
+  (NAV-6.5) and when it has nothing left (NAV-6.7). A move that fails again then is given up again at once.
+  It sits out the next time that the player takes its moves up, then three times, then seven, unless no
+  other move is left to take up. The player takes up those that a thing stopped as soon as it
   finds out that the thing moves (NAV-6.13). Quake III keeps a move out for 6 seconds
   (`AVOIDREACH_TIME`), and only once it has been tried more than 4 times (`AVOIDREACH_TRIES`). With no
   route left the player has no way there.
@@ -207,8 +210,7 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   narrow rim each time. Quake III counts each use of a move so (`BotAddToAvoidReach`,
   `code/botlib/be_ai_move.c`).
 - **NAV-4.9** Each failure of a move to a place adds 3 seconds to the cost of every move there, until the
-  player has come to the place, takes its failed moves up again (NAV-4.3), or has moved what stopped it
-  (NAV-6.13). So a player that cannot come
+  player has come to the place, or has moved what stopped it (NAV-6.13). So a player that cannot come
   down on a floor from one edge tries what else it has left before all the other edges. The stairs of id's
   `e1m6` have hundreds over one pit.
 - **NAV-4.10** A move may fail because a thing that does not move stands across it, as a shut gate. Then every
@@ -400,8 +402,9 @@ can find one.
   the items again that are still there, as it has lost what it had. What it begins again with is no item
   more (NAV-6.5). It does not go on using again what it
   had used before (NAV-6.7), as that may be where it was trapped.
-- **NAV-6.13** What sets off while a player uses a thing, or within 1.5 seconds after, was moved by that
-  thing. A move may fail for something that a thing has moved before. Either the player is against it, as
+- **NAV-6.13** What sets off while a player uses a thing, or within 3.5 seconds after, was moved by that
+  thing. What is known to move a thing is not replaced by another that the player uses later, as the first
+  of the stairs of id's `e3m4` that it steps on while the others still rise. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
   raises for ten seconds. The player then uses that thing once more, and at once has the move in its routes again
   when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
@@ -587,7 +590,7 @@ of these:
 | `navigator::PRESSES` | `1.5` | chosen | How long, in seconds, a player runs at a thing to touch it, and stands on one to be taken along |
 | `navigator::STANDS` | `3.0` | chosen | as the one above |
 | `navigator::WATCHES` | `30.0` | chosen | How long, in seconds, a player tries again and again where a teleporter leads that leads elsewhere each time |
-| `memory::SETS_OFF` | `1.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in |
+| `memory::SETS_OFF` | `3.5` | chosen | How long, in seconds, after a player has used a thing another that sets off is moved by it: a button does what it does once it is in, and what it fires may have a `delay`, in id's levels mostly of 1 to 3 |
 | `memory::IN_VAIN` | `2` | chosen | How often in a row a player uses a thing to no end before it is not what moves another: a button may still be in the first time |
 | `navigator::SHOOTS` | `6.0` | chosen | How long, in seconds, it shoots at a thing |
 | `things::FL_CLIENT` | `8.0` | the game: `server.h` | `FL_CLIENT` and `FL_MONSTER` |

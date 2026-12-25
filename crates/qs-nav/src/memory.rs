@@ -4,6 +4,7 @@
 //!
 //! Implements NAV-6.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use qc_progs::Progs;
@@ -34,8 +35,8 @@ const STRIKES: f32 = 60.0;
 /// The side of the squares that a player goes over a level by.
 pub(crate) const SQUARE: f32 = 64.0;
 /// How long, in seconds, after a player has used a thing another that sets off is moved by it: a button
-/// does what it does once it is in.
-const SETS_OFF: f64 = 1.5;
+/// does what it does once it is in, and what it fires may have a `delay`, in id's levels mostly of 1 to 3.
+const SETS_OFF: f64 = 3.5;
 /// How often in a row a player uses a thing to no end before it is not what moves another: a button may
 /// still be in the first time.
 const IN_VAIN: u8 = 2;
@@ -79,6 +80,20 @@ impl Opener {
         }
         self.in_vain < IN_VAIN
     }
+}
+
+/// Notes in `moved_by` that `used` has moved `thing`, whether that is news. What is known to move it still
+/// does, whatever else the player has used since (NAV-6.13).
+fn learns_opener(
+    moved_by: &mut BTreeMap<EdictNumber, Opener>,
+    thing: EdictNumber,
+    used: LastUse,
+) -> bool {
+    let Entry::Vacant(unknown) = moved_by.entry(thing) else {
+        return false;
+    };
+    unknown.insert(Opener { used, in_vain: 0 });
+    true
 }
 
 /// Where a player was as a thing set off by nothing that it used, and when it last meant to go back there.
@@ -350,12 +365,9 @@ impl Memory {
                 .retain(|thing, by| by.still_moves(&over, set_off.get(thing).copied()));
         }
         if let Some(used) = self.used {
-            for (&thing, &at) in self.set_off.iter().filter(|&(_, &at)| at >= used.began) {
-                if self
-                    .moved_by
-                    .insert(thing, Opener { used, in_vain: 0 })
-                    .is_none()
-                {
+            let set_off = self.set_off.iter().map(|(&thing, &at)| (thing, at));
+            for (thing, at) in set_off.filter(|&(_, at)| at >= used.began) {
+                if learns_opener(&mut self.moved_by, thing, used) {
                     journey.may_pass(thing);
                 }
                 journey.lets_by(thing, at);
@@ -656,7 +668,29 @@ impl Eye<'_> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::indexing_slicing,
+        reason = "test code: a missing entry is a failed test"
+    )]
+
     use super::*;
+
+    // spec NAV-6.13: a stair that a button raised is moved by the button still, though the player stepped on
+    // another stair as it rose
+    #[test]
+    fn what_moves_a_thing_is_not_replaced_by_what_is_used_later() {
+        let [button, step, stair] = [36, 33, 34].map(EdictNumber::new);
+        let used = |edict, began| LastUse {
+            edict,
+            what: Use::Press,
+            began,
+            ended: began,
+        };
+        let mut moved_by = BTreeMap::new();
+        assert!(learns_opener(&mut moved_by, stair, used(button, 1.0)));
+        assert!(!learns_opener(&mut moved_by, stair, used(step, 2.0)));
+        assert_eq!(moved_by[&stair].used.edict, button);
+    }
 
     // spec NAV-6.13: what a player has used twice in a row, and that moved nothing by it, does not move the thing
     #[test]

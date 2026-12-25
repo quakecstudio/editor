@@ -7714,7 +7714,7 @@ groups:
 
       `cargo xtask smoke` runs five journeys. Each checks the outcome, not only that a call answered:
 
-      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a discovery player plays to `level_end`. The gating run has `god` and `notarget`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
+      1. Generated levels. For Quake and Hexen II, each size and a fixed list of seeds, plus one fresh seed a run: `map.generate`, `map.compile` with no leak, `map.playability`, `preview.play`, then a bot whose goal is the exit plays to `level_end` (`game.find_exit`, ADR-0036). The gating run has `god`. A second run, at skill 1 with no cheats, is reported and compared with the last run.
       2. Shipped levels, when `--game` names the install: e1m1 and e1m2 of id 1.01 built by our compiler, the rerelease's hip1m1 and mg1 start through `game.play_installed`, Hexen II's demo1 with each class, QuakeWorld's dm3 with three bots, and Quake's dm3 in coop with a bot. With a Quake install, every level of id's Quake too, from the start map through the four episodes and their secret levels to the end map: each played with `god` to its exit, and then the next level loads (Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels").
       3. A mod: a QuakeC edit, a check, a quick fix, a build, and the change read back in the running game with `engine.inspect`; then undo, a checkpoint round trip and a git commit.
       4. A map: rooms and a passage built by hand, edited, undone, saved, reopened, compiled and played with `map.play_from_here`, then walked through.
@@ -7730,13 +7730,7 @@ groups:
 
       After the journeys, a sweep calls every command of the registry once on each surface that offers it. Its parameters are built from the command's JSON Schema. A refusal or a parameter error passes. A panic, a crash, a transport error or no answer in 30 s fails. So a new command is covered without a table to keep. The report lists the commands only the sweep touched.
 
-      The discovery player follows `docs/agents/play-testing.md`. It plays from `game.state` only, never from the map. Each step it does the first of these that applies:
-
-      1. It shoots the nearest foe whose shot is clear, with the best weapon it holds.
-      2. It walks to the nearest item, key, button, door, lift or train not yet taken or touched.
-      3. It walks to the nearest place seen and not visited.
-
-      It keeps checkpoints and restores one after a death. The next play-test rounds use it too.
+      The bot knows only what it has had in sight, never the map. It goes to the nearest place that it has not seen, or thing that it has not tried, until it sees the exit (`docs/spec/navigation.md`, NAV-6). The levels are played as a coop game with one player, so that a death puts it back in the same level.
 
       Premises, each checked on main at ffb669a0c on 2026-12-21:
 
@@ -7749,7 +7743,7 @@ groups:
 
       L-251, L-252 and L-253 may stop the discovery player on e1m1 and mg1. The first full run reports what it finds, and each new defect is filed as its own issue.
     deliverable:
-    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the discovery player (`player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
+    - '`cargo xtask smoke`, in `xtask/src/smoke.rs` and `xtask/src/smoke/`: the five journeys, the level player (`level_player.rs`), the surface drivers, the sweep, the ACP stub agent and the report'
     - '`apps/desktop/src/smoke.rs`: the headless IDE journeys and the menu and palette sweep, run by `cargo nextest run -p quakec-studio smoke`'
     - '`target/smoke/<run>/report.md` and `report.json` for each run, compared with the last run''s, kept in the cache directory'
     - '`docs/releasing.md` runs the smoke test before a tag; `CLAUDE.md` lists the command; `docs/agents/play-testing.md` names the player as a round''s script'
@@ -8093,31 +8087,28 @@ groups:
     verify:
     - ADR link
   - key: L-265
-    title: Walk every level's exit route in the game before a release tag
+    title: Play id's levels side by side in the smoke test
     labels:
     - L4-bridges
     - area:preview
     - type:test
-    size: L
+    size: S
     reqs:
     - AGT-11
     - QA-18
     summary: |
-      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". L-254 plays all 32 to their exits by discovery, which takes up to half an hour a level. This issue is the quick check that comes before it: a walk of each level's exit route in the real game, which takes nine minutes for all 32.
+      Justin, 2026-12-21: "we're going to need to reliably complete all of id's original game levels to be confident we've addressed all the issues". The smoke test (L-254) plays all 32 to their exits. One after another they take over an hour and a half, so a regression is found late.
 
-      That walk is a scratch test. The level checker gives the route to the exit. The test walks it leg by leg with `goto`, the monsters out of the way, and sets off what each place opens. On main at 91aa26e on 2026-12-23:
-
-      - It reached the exit of 29 of the 32 levels. It missed start's, e3m6's and end's.
-      - 110 of about 3,700 legs did not end where the checker said they would. e3m4 has 22 of them, its trains, and e4m2 has 10.
+      This issue was first a walk of the route that the level checker gave. ADR-0036 removed that checker and its routes: a level is checked by a bot that plays it. So the quick check is the same play, a few levels at once, each in a game of its own. Four at a time took 40 minutes for all 32 on 2026-12-24, on a Mac with 10 cores.
     depends: []
     deliverable:
-    - '`cargo xtask smoke --journey routes`: the walk of each level''s exit route in the preview host''s game, for id''s 32 levels with `--game quake=<install>` and for each generated level, with a row for each level that names every leg that ended elsewhere'
-    - 'The checker, the walks and the bots fixed until every leg of the 32 levels ends where the checker says, each fix with its test on a small map and its spec statement'
+    - 'xtask/src/smoke/journeys/id_levels.rs: `cargo xtask smoke --journey id` plays four levels at once, each in its own project and server, with a row for each level'
     acceptance:
-    - 'The routes journey reaches the exit of all 32 levels with no leg that ends elsewhere, or each that does is named in the issue with the reason that no walk to the exit needs it'
-    - 'docs/releasing.md runs it before a tag, ahead of the discovery run'
+    - 'One run of the journey plays all 32 levels, four at once, and reports a row for each'
+    - '`--level` names the levels to play, so that one is played again alone'
+    - 'docs/releasing.md says so'
     verify:
-    - cargo xtask smoke --journey routes --game quake=<install>, its report in the PR
+    - cargo xtask smoke --journey id --game quake=<install>, its report in the PR
     - cargo xtask ci
   - key: L-266
     title: Keep only what a map edit changed in its undo step
