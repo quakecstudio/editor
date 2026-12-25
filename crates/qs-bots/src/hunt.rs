@@ -22,6 +22,8 @@ enum State {
     Alive,
     /// The bot went back to it and did not get it.
     InVain,
+    /// The bot went back to it and did not find it.
+    Lost,
     Dead,
 }
 
@@ -34,11 +36,12 @@ enum Approach {
     InSight,
 }
 
-/// Where a foe stood when a bot saw it, and where the bot stood.
+/// Where a foe stood when a bot saw it, and where the bot stood, unless it was in the air: it could
+/// not stand there to fight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sighting {
     at: Vec3,
-    from: Vec3,
+    from: Option<Vec3>,
 }
 
 /// A foe that a bot has met.
@@ -57,7 +60,7 @@ struct Foe {
 pub(crate) struct Quarry {
     pub(crate) edict: EdictNumber,
     pub(crate) at: Vec3,
-    pub(crate) seen_from: Vec3,
+    pub(crate) seen_from: Option<Vec3>,
 }
 
 /// The foes that a bot has met, by their edicts, and how going back to them goes.
@@ -81,30 +84,30 @@ impl Hunt {
                 has_died = true;
             }
         }
-        let here = standing(view.me);
         let is_in_the_air = !has_flag(view.me, FL_ONGROUND) && view.me.waterlevel <= 0.0;
+        let from = (!is_in_the_air).then(|| standing(view.me));
         for body in view.seen.iter().filter_map(|&n| find(n)) {
-            let met = Sighting {
-                at: standing(body),
-                from: here,
-            };
-            let begins = Foe {
+            let at = standing(body);
+            let met = Sighting { at, from };
+            let foe = self.foes.entry(EdictNumber::new(body.number));
+            let foe = foe.or_insert(Foe {
                 state: State::Alive,
                 last: met,
                 first: met,
                 approach: Approach::There,
-            };
-            let foe = self.foes.entry(EdictNumber::new(body.number));
-            let foe = foe.or_insert(begins);
-            if foe.state == State::Dead {
+            });
+            match foe.state {
+                State::Alive | State::InVain => {}
+                State::Lost => foe.state = State::Alive,
                 // The game has given a dead one's edict to another.
-                *foe = begins;
+                State::Dead => {
+                    foe.state = State::Alive;
+                    foe.last = met;
+                }
             }
-            foe.last.at = met.at;
-            // It could not stand in the air to fight from there.
-            if !is_in_the_air {
-                foe.last.from = here;
-            }
+            foe.last.at = at;
+            foe.last.from = from.or(foe.last.from);
+            foe.first.from = foe.first.from.or(from);
         }
         has_died
     }
@@ -128,10 +131,11 @@ impl Hunt {
     /// Where the bot goes for the foe `edict`, `None` for one that it does not go back to.
     pub(crate) fn way_to(&self, edict: EdictNumber) -> Option<Vec3> {
         let foe = self.foes.get(&edict).filter(|_| !self.is_over())?;
-        (foe.state == State::Alive).then_some(match foe.approach {
-            Approach::There => foe.last.at,
+        let is_alive = foe.state == State::Alive;
+        is_alive.then_some(match foe.approach {
+            Approach::There => Some(foe.last.at),
             Approach::InSight => foe.last.from,
-        })
+        })?
     }
 
     /// Where the bot last saw the foe `edict`.
@@ -169,7 +173,9 @@ impl Hunt {
 
     /// The bot came to where it last saw the foe `edict`, and does not see it.
     pub(crate) fn loses(&mut self, edict: EdictNumber) {
-        self.foes.remove(&edict);
+        if let Some(foe) = self.foes.get_mut(&edict) {
+            foe.state = State::Lost;
+        }
     }
 
     /// The bot could not get the foe `edict`, and does not go back to it.

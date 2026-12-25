@@ -72,9 +72,9 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
   two places is proposed too, as a narrow floor's edge may lie between the points of a wide one's.
   A jump ends 8 units further in when the floor goes on there. On the very edge of a ledge a player
   that has struck its side slips off again.
-- **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more than a step.
-  It goes to the nearest of these points of another floor that is no more than 60 degrees aside of
-  straight out from the edge: 16 units in from the points along its edges (NAV-2.2), beside its
+- **NAV-2.4** A leap is proposed from a point of an edge past which the floor drops by more
+  than a step and a unit, 19. It goes to the nearest of these points of another floor that is no more
+  than 60 degrees aside of straight out from the edge: 16 units in from the points along its edges (NAV-2.2), beside its
   corners, and its middle. A player at its top speed gets there before it falls to that height, and
   fits along the way at each tenth of the flight. Those to the 14 nearest floors are proposed from each
   point. Quake III's `AAS_Reachability_Jump` goes between the closest points of two floors' edges.
@@ -108,8 +108,8 @@ behaviour. The prior art is Quake III Arena's Area Awareness System
 - **NAV-3.4** A jump is pressed on the ground while the end is a step or more above or below. A leap
   is pressed once, on the ground, in the last frame of a 72nd of a second before the player is as far
   along the move as the edge, or before the floor under it ends, when it runs beside the move's line
-  and that is sooner. It ends where it drops by more than a step, 18, and not where another floor goes
-  on from it. On a thing that carries the player the edge alone counts. A frame later it may be in the
+  and that is sooner. It ends where it drops by as much as at the edge that a leap is proposed from
+  (NAV-2.4), and not where another floor goes on from it. On a thing that carries the player the edge alone counts. A frame later it may be in the
   air: QuakeWorld looks for the ground after each move (`PM_CatagorizePosition`, `QW/client/pmove.c`).
   The button is held until the player is off the ground, and then let go, as id's `PlayerJump` wants
   it let go before the next jump. While the player still holds it as it lands, it does not press it
@@ -630,6 +630,7 @@ of these:
 | `moves::BACK` | `[12.0, 4.0, 1.0]` | chosen | How far back from an edge a move starts, the farthest first that is over the same floor |
 | `ground::OUT` | `[2.0, 8.0, 16.0, 24.0]` | chosen | How far out over an edge a move goes, in the order tried |
 | `ground::FURTHER` | `8.0` | chosen | How much further in a jump ends when the floor goes on there |
+| `leaps::DROP` | `19.0` | worked out from: a step, 18, and what a player stands off its floor, 1/32, rounded up | How deep the floor drops at an edge that a player leaps from (NAV-2.4, NAV-3.4) |
 | `leaps::RUN` | `[40.0, 24.0, 10.0, 3.0]` | chosen | How far back from an edge a leap starts, to jump at the edge at a run |
 | `ground::BY_EDGE` | `60.0` | chosen | How far below the height it was sought at a floor is taken for the one by an edge |
 | `ground::FALL` | `8192.0` | chosen | How far down a player may fall: the height of a map |

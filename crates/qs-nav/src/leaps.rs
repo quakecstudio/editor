@@ -14,6 +14,9 @@ use crate::floor::{Edge, Floor};
 use crate::ground::{Ground, OUT, OVER};
 use crate::moves::{Lands, Move, Proposed, Travel};
 
+/// How deep the floor drops at an edge that a player leaps from: more than a step, and what a player
+/// stands off its floor.
+pub(crate) const DROP: f32 = STEP_HEIGHT + 1.0;
 /// How far back from an edge a leap starts, to jump at the edge at a run.
 const RUN: [f64; 4] = [40.0, 24.0, 10.0, 3.0];
 /// How wide a square of the index of the places a leap may land on is.
@@ -66,7 +69,7 @@ impl Landings {
     ) {
         let past = (edge.at + edge.out * OUT.last().copied().unwrap_or(0.0)).to_f32();
         let over = past.with_z(past.z() + 1.0);
-        let drops = ground.fits(over) && ground.floor_under(over, STEP_HEIGHT + 1.0).is_none();
+        let drops = ground.fits(over) && ground.floor_under(over, DROP).is_none();
         if !drops {
             return;
         }

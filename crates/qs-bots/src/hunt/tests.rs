@@ -80,6 +80,9 @@ fn a_foe_given_up_is_left_alone() {
     assert_eq!(quarries(&hunt), [3]);
     hunt.loses(EdictNumber::new(3));
     assert_eq!(quarries(&hunt), [0; 0]);
+    hunt.level_begins_again();
+    assert_eq!(quarries(&hunt), [3], "where it was first");
+    hunt.loses(EdictNumber::new(3));
     let _ = looks(&mut hunt, 100.0, &[3]);
     assert_eq!(quarries(&hunt), [3]);
 }
@@ -112,10 +115,14 @@ fn a_foe_is_not_fought_from_the_air() {
         };
         let bodies = [me, body(3, THERE)];
         hunt.look(&view(&bodies[0], &bodies, &[3], 0.0));
-        let foe = hunt.quarries().first().map(|foe| foe.seen_from.x());
+        let foe = hunt
+            .quarries()
+            .first()
+            .and_then(|foe| Some(foe.seen_from?.x()));
         foe.unwrap_or(f32::NAN).to_bits()
     };
     let on_ground = body(2, Vec3::ZERO).flags;
+    assert_eq!(from(5.0, 0.0), f32::NAN.to_bits(), "not yet");
     assert_eq!(from(10.0, on_ground), 10.0_f32.to_bits());
     assert_eq!(from(20.0, 0.0), 10.0_f32.to_bits());
     assert_eq!(from(30.0, on_ground), 30.0_f32.to_bits());

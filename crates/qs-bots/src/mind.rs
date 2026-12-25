@@ -40,7 +40,8 @@ const DOUBLES: u8 = 6;
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
 const GOES_AT_MOST: f64 = 60.0;
-/// How near to where a foe was, in degrees, a bot looks before it says that the foe is not there.
+/// How near to where a foe was, in degrees, a bot looks before it says that the foe is not there. With
+/// another foe in sight it looks at that one.
 const LOOKS_AT: f32 = 10.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
@@ -588,7 +589,7 @@ impl Mind {
         {
             let edict = EdictNumber::new(n);
             let [_, yaw] = angles_to(eye(view.me), self.hunt.last_seen(edict)?);
-            if angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
+            if view.seen.is_empty() && angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
                 return Some(yaw);
             }
             self.sought.retain(|sought| sought.edict != n);
@@ -613,12 +614,18 @@ impl Mind {
     ) -> bool {
         let quarries = self.hunt.quarries();
         let there: Vec<Vec3> = quarries.iter().map(|foe| foe.at).collect();
-        let in_sight: Vec<Vec3> = quarries.iter().map(|foe| foe.seen_from).collect();
+        // A foe that it saw only from the air has the one way.
+        let in_sight = quarries.iter().map(|foe| foe.seen_from.unwrap_or(foe.at));
+        let in_sight: Vec<Vec3> = in_sight.collect();
         let ways = navigator.ways_to(level, &there).into_iter();
         let ways = ways.zip(navigator.ways_to(level, &in_sight));
         // From where it saw the foe it can only shoot at it.
         let weapon = weapons.against_foes(view.me, self.purpose.keeps());
-        let shoots = weapon.is_some_and(|weapon| weapon.reach == Reach::Ranged);
+        let shoots = weapon.map_or_else(
+            // Of a weapon that the table does not have it is not known.
+            || weapons.in_hand(view.me).is_none(),
+            |weapon| weapon.reach == Reach::Ranged,
+        );
         let quarries = quarries.into_iter().zip(ways);
         let quarries =
             quarries.map(|(foe, (there, in_sight))| (foe, there, in_sight.filter(|_| shoots)));
