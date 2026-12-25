@@ -558,11 +558,15 @@ impl Mind {
                 if goes_back {
                     still
                 } else {
-                    let yaw = self.goes_no_further(view, &step);
-                    UserCmd {
-                        angles: yaw.map_or(still.angles, |yaw| [0.0, yaw, 0.0]),
-                        ..still
+                    // It looks before it fights another: that one would keep its view.
+                    if let Some(yaw) = self.goes_no_further(view, &step) {
+                        let [pitch, yaw] = self.fight.turns(view, [0.0, yaw]);
+                        return UserCmd {
+                            angles: [pitch, yaw, 0.0],
+                            ..still
+                        };
                     }
+                    still
                 }
             }
         };

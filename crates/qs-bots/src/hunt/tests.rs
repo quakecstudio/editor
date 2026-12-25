@@ -130,9 +130,10 @@ fn a_foe_is_not_fought_from_the_air() {
     assert_eq!(from(30.0, on_ground), 30.0_f32.to_bits());
     hunt.level_begins_again();
     let first = hunt.quarries();
+    let first = first.first().and_then(|foe| foe.seen_from);
     assert_eq!(
-        first.first().map(|foe| foe.seen_from),
-        Some(None),
-        "it first saw it from the air"
+        first,
+        Some(Vec3::new(10.0, 0.0, 0.0)),
+        "the first time that it stood"
     );
 }

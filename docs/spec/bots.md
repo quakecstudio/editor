@@ -338,8 +338,8 @@ opens them.
   When five minutes have gone by with none killed, it goes back to no other: id's zombie is never
   killed by an axe or a shotgun. When it goes back to none and has killed one so, it tries again what
   it has tried (NAV-6.5). Only then has it no way on (BOT-4.28). When the game begins the level again,
-  as id's does in single player, each foe is alive again where the bot first saw it, and the five
-  minutes begin anew.
+  as id's does in single player, each foe is alive again where the bot first saw it, from the
+  ground if it has, and the five minutes begin anew.
 
 ## BOT-5 Aim
 

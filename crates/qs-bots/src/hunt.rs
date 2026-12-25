@@ -50,7 +50,8 @@ struct Foe {
     state: State,
     /// Where the bot last saw it.
     last: Sighting,
-    /// Where the bot first saw it, as it stands there again when the level begins again.
+    /// Where the bot first saw it, from the ground if it has: about there it stands again when the
+    /// level begins again.
     first: Sighting,
     approach: Approach,
 }
@@ -107,6 +108,9 @@ impl Hunt {
             }
             foe.last.at = at;
             foe.last.from = from.or(foe.last.from);
+            if foe.first.from.is_none() {
+                foe.first = met;
+            }
         }
         has_died
     }
