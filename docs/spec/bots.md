@@ -329,8 +329,8 @@ opens them.
   to one that flies or stands on a ledge, a bot whose weapon strikes from afar goes to where it stood
   when it saw the foe, unless it was in the air. It leaves off that foe in any of these cases:
   - the foe is dead;
-  - the bot came to where the foe stood, or to where it saw it from and has looked to where it stood,
-    and does not see it: it goes back to that one only when it has seen it again;
+  - the bot came to where it goes for the foe, looked the way that it saw the foe in, and does not see
+    it: it goes back to that one only when it has seen it again;
   - the bot finds no way there and does not see the foe, or has gone for it for longer than a minute
     and one second more for each 160 units of the way, or two minutes in all: it does not go back to
     that one again.

@@ -8,13 +8,12 @@ use std::collections::BTreeMap;
 use qs_sim::EdictNumber;
 use qs_units::Vec3;
 
+use crate::aim::angles_to;
 use crate::mind::{View, alive, has_flag, standing};
 
 /// How long, in seconds, a bot goes back to one foe after the other and kills none, before it goes
 /// to none any more.
 const MOST_IN_VAIN: f64 = 300.0;
-/// How far from where it was first seen, in units, a foe still stands there.
-const STAYS: f32 = 64.0;
 /// `FL_ONGROUND` (`WinQuake/server.h`).
 const FL_ONGROUND: u32 = 512;
 
@@ -52,7 +51,8 @@ struct Foe {
     state: State,
     /// Where the bot last saw it.
     last: Sighting,
-    /// Where the bot first saw it, as it stands there again when the level begins again.
+    /// Where the bot first saw it, as it stands there again when the level begins again, and where the
+    /// bot was when it first saw it from the ground.
     first: Sighting,
     approach: Approach,
 }
@@ -109,10 +109,7 @@ impl Hunt {
             }
             foe.last.at = at;
             foe.last.from = from.or(foe.last.from);
-            // Once it has gone, where the bot stands says nothing of where that foe can be seen from.
-            if (at - foe.first.at).length() < STAYS {
-                foe.first.from = foe.first.from.or(from);
-            }
+            foe.first.from = foe.first.from.or(from);
         }
         has_died
     }
@@ -143,14 +140,12 @@ impl Hunt {
         })?
     }
 
-    /// Where a bot that has come to where it saw the foe `edict` from looks for it, `None` for one
-    /// that has come to where the foe stood.
-    pub(crate) fn looks_to(&self, edict: EdictNumber) -> Option<Vec3> {
-        let foe = self.foes.get(&edict)?;
-        match foe.approach {
-            Approach::There => None,
-            Approach::InSight => Some(foe.last.at),
-        }
+    /// The heading, in degrees, in which the bot last saw the foe `edict`, `None` for one that it saw
+    /// only from the air.
+    pub(crate) fn heading_of(&self, edict: EdictNumber) -> Option<f32> {
+        let seen = self.foes.get(&edict)?.last;
+        let [_, yaw] = angles_to(seen.from?, seen.at);
+        Some(yaw)
     }
 
     /// The foes that the bot could go back to.

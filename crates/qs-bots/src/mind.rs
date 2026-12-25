@@ -40,7 +40,11 @@ const DOUBLES: u8 = 6;
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
 const GOES_AT_MOST: f64 = 60.0;
-/// How near to where a foe was, in degrees, a bot looks before it says that the foe is not there.
+/// How fast, in units a second, a bot that looks for a foe asks to swim up. It does not sink then, and
+/// fights another with its view where it looks ([`Fight::on_the_way`]).
+const STAYS_UP: f32 = 1.0;
+/// How near to the way that it saw a foe in, in degrees, a bot looks before it says that the foe is
+/// not there.
 const LOOKS_AT: f32 = 10.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
@@ -563,8 +567,7 @@ impl Mind {
                         let [pitch, yaw] = self.fight.turns(view, [0.0, yaw]);
                         UserCmd {
                             angles: [pitch, yaw, 0.0],
-                            // It keeps its view from a foe in sight, and in water its height.
-                            up: 1.0,
+                            up: STAYS_UP,
                             ..still
                         }
                     })
@@ -592,11 +595,10 @@ impl Mind {
             && *step == Step::Arrived
         {
             let edict = EdictNumber::new(n);
-            if let Some(there) = self.hunt.looks_to(edict) {
-                let [_, yaw] = angles_to(eye(view.me), there);
-                if angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT {
-                    return Some(yaw);
-                }
+            let yaw = self.hunt.heading_of(edict);
+            let yaw = yaw.filter(|&yaw| angle_between(view.me.v_angle[1], yaw).abs() > LOOKS_AT);
+            if yaw.is_some() {
+                return yaw;
             }
             self.sought.retain(|sought| sought.edict != n);
             self.hunt.loses(edict);

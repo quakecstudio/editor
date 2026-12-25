@@ -106,34 +106,33 @@ fn a_hunt_in_vain_ends() {
     assert!(!hunt.has_slain(), "it has looked since");
 }
 
-// spec BOT-4.30: a bot in the air keeps in mind where it last stood and saw the foe
+// spec BOT-4.30: a bot in the air keeps in mind where it last stood and saw the foe; when the level begins
+// again, the foe is where it was at first, and the bot goes to where it first stood and saw it
 #[test]
 fn a_foe_is_not_fought_from_the_air() {
     let mut hunt = Hunt::default();
-    let mut from = |x: f32, flags: f32| {
+    let foe = EdictNumber::new(3);
+    let on_ground = body(2, Vec3::ZERO).flags;
+    let far = THERE + Vec3::new(0.0, 500.0, 0.0);
+    let mut sees = |from: f32, flags: f32, at: Vec3| {
         let me = Body {
             flags,
-            ..body(2, Vec3::new(x, 0.0, 0.0))
+            ..body(2, Vec3::new(from, 0.0, 0.0))
         };
-        let bodies = [me, body(3, THERE)];
+        let bodies = [me, body(3, at)];
         hunt.look(&view(&bodies[0], &bodies, &[3], 0.0));
-        let foe = hunt
-            .quarries()
-            .first()
-            .and_then(|foe| Some(foe.seen_from?.x()));
-        foe.unwrap_or(f32::NAN).to_bits()
+        let quarry = hunt.quarries().first().copied();
+        quarry.and_then(|quarry| Some(quarry.seen_from?.x().to_bits()))
     };
-    let on_ground = body(2, Vec3::ZERO).flags;
-    assert_eq!(from(5.0, 0.0), f32::NAN.to_bits(), "not yet");
-    assert_eq!(from(10.0, on_ground), 10.0_f32.to_bits());
-    assert_eq!(from(20.0, 0.0), 10.0_f32.to_bits());
-    assert_eq!(from(30.0, on_ground), 30.0_f32.to_bits());
+    assert_eq!(sees(5.0, 0.0, THERE), None, "not yet");
+    assert_eq!(sees(10.0, on_ground, far), Some(10.0_f32.to_bits()));
+    assert_eq!(sees(20.0, 0.0, far), Some(10.0_f32.to_bits()));
+    assert_eq!(sees(200.0, on_ground, far), Some(200.0_f32.to_bits()));
+    let yaw = hunt.heading_of(foe).unwrap_or(f32::NAN);
+    assert!((yaw - 90.0).abs() < 0.1, "it saw it in the north: {yaw}");
     hunt.level_begins_again();
     let first = hunt.quarries();
-    let first = first.first().and_then(|foe| foe.seen_from);
-    assert_eq!(
-        first,
-        Some(Vec3::new(10.0, 0.0, 0.0)),
-        "once it stood, with the foe still there"
-    );
+    let first = first.first().map(|foe| (foe.at, foe.seen_from));
+    let stood = Vec3::new(10.0, 0.0, 0.0);
+    assert_eq!(first, Some((THERE, Some(stood))));
 }
