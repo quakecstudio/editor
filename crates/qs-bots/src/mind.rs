@@ -33,9 +33,11 @@ const RETRY: f64 = 0.5;
 const PASSED_OVER: f64 = 10.0;
 const DOUBLES: u8 = 6;
 /// How long a bot goes for an item or a foe (BOT-4.26): this many seconds, and one more for each so many
-/// units of its way there, half of what it runs in one.
+/// units of its way there, half of what it runs in one, up to a minute. The length counts what the moves that
+/// failed on the way cost too, which has no bound (NAV-4.9).
 const GOES_FOR: f64 = 10.0;
 const GOES_ALONG: f32 = 160.0;
+const GOES_AT_MOST: f64 = 60.0;
 /// How near a foe is, across, that a bot with a blade in hand runs straight at it, twice the
 /// blade's reach of 64 (BOT-6.4).
 const CLOSE_IN: f32 = 128.0;
@@ -574,7 +576,7 @@ impl Mind {
 
     /// It goes for `edict`, whose way is so long.
     fn goes_for(&mut self, edict: usize, length: f32) {
-        let most = GOES_FOR + f64::from(length / GOES_ALONG);
+        let most = (GOES_FOR + f64::from(length / GOES_ALONG)).min(GOES_AT_MOST);
         if let Some(sought) = self.sought.iter_mut().find(|sought| sought.edict == edict) {
             sought.most = sought.most.max(most);
         } else {

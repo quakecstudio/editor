@@ -113,6 +113,8 @@ pub(crate) struct LevelPlayer<'s> {
     surface: &'s mut dyn Surface,
     mode: Mode,
     budget: u64,
+    /// The console commands that give it what it has beyond a new player's, each time that it begins.
+    brings: &'static [&'static str],
     tally: Tally,
     /// The last digest.
     last: Value,
@@ -125,9 +127,16 @@ impl<'s> LevelPlayer<'s> {
             surface,
             mode,
             budget,
+            brings: &[],
             tally: Tally::default(),
             last: Value::Null,
         }
+    }
+
+    /// The same player, that has what the console commands `brings` give.
+    pub(crate) fn with(mut self, brings: &'static [&'static str]) -> Self {
+        self.brings = brings;
+        self
     }
 
     /// Plays the level until it ends, and says how, with what it counted and the last digest.
@@ -141,7 +150,7 @@ impl<'s> LevelPlayer<'s> {
             Mode::Gating => MAX_FALLS,
             Mode::Reported => MAX_DEATHS,
         };
-        self.cannot_die()?;
+        self.equips()?;
         while self.tally.frames < self.budget {
             let end = self.find_exit(FRAMES)?;
             match end.as_str() {
@@ -174,7 +183,7 @@ impl<'s> LevelPlayer<'s> {
                 return Ok(Some(Outcome::LevelEnd));
             }
             if self.last.get("player").and_then(Value::as_str) == Some("alive") {
-                self.cannot_die()?;
+                self.equips()?;
                 return Ok(None);
             }
         }
@@ -183,12 +192,14 @@ impl<'s> LevelPlayer<'s> {
 
     /// Gives the player of a gating run `god`: what stops it is then the level or the engine, not a lost
     /// fight. Never `notarget`: id's `monster_use` (`monsters.qc`) wakes no monster for a player that has
-    /// it, and in e4m8 the door to a key opens once such monsters are dead.
-    fn cannot_die(&mut self) -> Result<(), CallError> {
+    /// it, and in e4m8 the door to a key opens once such monsters are dead. It has what it brings again too.
+    fn equips(&mut self) -> Result<(), CallError> {
         if self.mode == Mode::Gating {
             self.types("god")?;
         }
-        Ok(())
+        self.brings
+            .iter()
+            .try_for_each(|command| self.types(command))
     }
 
     fn types(&mut self, command: &str) -> Result<(), CallError> {
@@ -265,14 +276,16 @@ mod tests {
             ends: ends.into_iter().collect(),
             typed: Vec::new(),
         };
-        let played = LevelPlayer::new(&mut game, mode, 21_600).play();
+        let played = LevelPlayer::new(&mut game, mode, 21_600)
+            .with(&["give 4"])
+            .play();
         (
             played.map(|(outcome, tally, _)| (outcome, tally)),
             game.typed,
         )
     }
 
-    // No spec statement: L-254, a player with no way out types kill and has god again
+    // No spec statement: L-254, a player with no way out types kill, and has god and its weapons again
     #[test]
     fn a_trapped_player_begins_again_with_god() {
         let ends = [
@@ -285,7 +298,7 @@ mod tests {
         let (result, typed) = played(Mode::Gating, ends);
         let (outcome, tally) = result.unwrap();
         assert_eq!((outcome, tally.deaths), (Outcome::LevelEnd, 1));
-        assert_eq!(typed, ["god", "kill", "god"]);
+        assert_eq!(typed, ["god", "give 4", "kill", "god", "give 4"]);
         assert_eq!(tally.frames, 3 * FRAMES + 2 * BEGINS_AGAIN);
     }
 
@@ -296,7 +309,7 @@ mod tests {
         let (result, typed) = played(Mode::Reported, ends);
         let (outcome, tally) = result.unwrap();
         assert_eq!((outcome, tally.deaths), (Outcome::Died, MAX_DEATHS + 1));
-        assert!(typed.is_empty());
+        assert!(typed.iter().all(|command| command == "give 4"));
     }
 
     // No spec statement: L-254, a level not left within its frames, and a game that stops, are failures

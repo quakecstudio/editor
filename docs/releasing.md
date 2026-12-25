@@ -416,7 +416,9 @@ in CI. It builds the release `quakec-ide` and runs these journeys, each over MCP
   II's demo1 with each class.
 - **id's levels**, with a Quake install: every level of id's Quake, from the start map through
   the four episodes and their secret levels to the end map. The same bot plays each with
-  `god` and must reach its exit, and then the next level must load. The end map is the one
+  `god` and must reach its exit, and then the next level must load. In a level that is not the
+  first of its episode the bot has every weapon, as a player that came from the level before may.
+  The end map is the one
   exception: the game ends there, so reaching its end is enough. Four levels play at once, each in
   a game of its own, and the 32 take about 40 minutes. `--level e1m3,e2m6` plays only those named.
 - **A mod**: QuakeC edited, checked, fixed with a quick fix, undone, played (the edit shows in

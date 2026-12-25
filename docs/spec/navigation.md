@@ -451,7 +451,8 @@ can find one.
   moved a thing, as two buttons may move one door. An item that it took, or the top of a lift that it stood on,
   counts only when nothing else is known to move the thing. When one of them moves it that another had moved last, it
   has undone what that did. The player means to use the other again then. So it does with the electrodes of
-  id's `e1m7`, which two buttons set and a third fires. A move may fail for something that a thing has moved before. Either the player is against it, as
+  id's `e1m7`, which two buttons set and a third fires. It does so three times for each of them: two buttons
+  that move one door would else send it to and fro for ever. A move may fail for something that a thing has moved before. Either the player is against it, as
   a door that has shut again, or it is not there to go on to, as the stairs of id's `e2m6` that a button
   raises for ten seconds. The player then uses each thing that moves it once more, and at once has the move in its routes again
   when the door opens or the stairs rise. A door that is itself shot open is shot from where it stopped the player: from
@@ -483,6 +484,8 @@ can find one.
   teleporter led before. It then stands by the teleporter for up to 30 seconds, and tries again and again
   where that leads. It goes in at once when a trial takes it out of the level and that is its goal. It
   does this again each time that it uses again what it has used.
+  A teleporter that has once led out in a trial is not done with while the player looks for the exit: it
+  waits by that one until it leads out again, also when it leads to a place that the player knows.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to see what
   it hid. That comes after the things that the player has not used and the floors that it has not been on
@@ -679,6 +682,7 @@ of these:
 | `things::FL_MONSTER` | `32.0` | the game: `server.h` | as the one above |
 | `memory::HEMMED_IN` | `30.0` | chosen | How long it does so on a floor that is no more than the spot where it stays, in seconds |
 | `memory::AT_A_LOSS` | `120.0` | chosen | How long a player goes on trying what it has tried when it learns nothing by that, in seconds |
+| `memory::REDONE` | `3` | worked out from: the three hits that id's `e1m7` asks for | How often a player uses a thing again because another has undone what it did (NAV-6.13) |
 | `memory::COMES_BACK` | `10.0` | chosen | How long after a thing set off a player waits for it to open a way, in seconds (NAV-6.18) |
 | `memory::FURTHER_IN` | `32.0` | worked out from: a player's width, 32 | How much further on than where a player was as a thing set off it goes to set that off again (NAV-6.13) |
 | `memory::MOVED` | `1.0` | chosen | How far a thing is from where it was seen first when it has moved from there |

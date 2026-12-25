@@ -11,6 +11,7 @@ use qs_units::{Bounds, Vec3};
 
 use crate::areas::{Areas, PlaceId};
 use crate::ground::{OVER_BOX, UNDER};
+use crate::journey::Finding;
 use crate::level::Level;
 use crate::moves::{Lands, Move, Travel};
 use crate::navigator::Goal;
@@ -156,6 +157,8 @@ pub(crate) struct Usable {
     pub(crate) has_moved: bool,
     /// Whether the player has gone into it for what it touches on the way, though it knew where it leads.
     pub(crate) is_entered: bool,
+    /// Whether the player has found that it leads out of the level, though it may lead elsewhere now.
+    pub(crate) leads_out: bool,
     /// From how far the player shot at it last and nothing came of it.
     pub(crate) missed_from: Option<f32>,
 }
@@ -175,6 +178,7 @@ impl Usable {
             used: 0.0,
             has_moved: false,
             is_entered: false,
+            leads_out: false,
             missed_from: None,
         }
     }
@@ -262,6 +266,32 @@ impl Usable {
         match self.what {
             Use::Enter => UNDER + JUMPS,
             Use::Exit | Use::Press | Use::Stand | Use::Take | Use::Shoot | Use::Cover => UNDER,
+        }
+    }
+
+    /// Whether the player goes into it now that it leads where `finding` says: into one that leads out of
+    /// the level now and then only when it does (NAV-6.16).
+    pub(crate) const fn is_to_be_gone_into(&self, finding: Finding) -> bool {
+        match finding {
+            Finding::LevelEnd => true,
+            Finding::Known => !self.leads_out,
+            Finding::Way | Finding::Nothing => false,
+        }
+    }
+
+    /// The player has found out where it leads. One that leads out it leaves by, or tries at once again
+    /// (NAV-6.16).
+    pub(crate) const fn has_been_tried(&mut self, finding: Finding) {
+        self.tried = Tried::Yes;
+        match finding {
+            Finding::Way => self.has_worked = true,
+            Finding::Known => self.is_entered = !self.leads_out,
+            Finding::LevelEnd => {
+                self.tried = Tried::No;
+                self.has_worked = true;
+                self.leads_out = true;
+            }
+            Finding::Nothing => {}
         }
     }
 
@@ -366,5 +396,26 @@ mod tests {
         worked.has_worked = true;
         worked.see_from(place(3), near);
         assert_eq!(worked.tried, Tried::Yes, "it has nothing more to shoot at");
+    }
+
+    // spec NAV-6.16: a teleporter that has led out of the level stays one to try until the player leaves by it,
+    // and is not gone into while it leads to a place that the player knows; another is done with then
+    #[test]
+    fn a_teleporter_that_has_led_out_is_not_done_with() {
+        let mut teleporter = Usable::new(Use::Enter, Bounds::at(Vec3::ZERO));
+        teleporter.has_been_tried(Finding::Way);
+        assert!(teleporter.has_worked && !teleporter.is_wanted(Goal::Exit));
+        assert!(teleporter.is_to_be_gone_into(Finding::Known));
+        let mut known = teleporter;
+        known.has_been_tried(Finding::Known);
+        assert!(known.is_entered);
+
+        let mut leads_out = Usable::new(Use::Enter, Bounds::at(Vec3::ZERO));
+        assert!(leads_out.is_to_be_gone_into(Finding::LevelEnd));
+        leads_out.has_been_tried(Finding::LevelEnd);
+        assert!(leads_out.has_worked && leads_out.is_wanted(Goal::Exit));
+        assert!(!leads_out.is_to_be_gone_into(Finding::Known));
+        leads_out.has_been_tried(Finding::Known);
+        assert!(!leads_out.is_entered, "it may lead out again");
     }
 }

@@ -753,6 +753,7 @@ fn goes_for_all_along(
     bodies: &[Body],
     seen: &[usize],
     spans: &[(std::ops::Range<u16>, bool)],
+    way: f32,
     goal: impl Fn(&Mind) -> Option<usize>,
 ) {
     let mut mind = Mind::new(bot(), BotSkill::Normal, 1);
@@ -765,8 +766,7 @@ fn goes_for_all_along(
             frametime: 0.1,
             ..view(&bodies[0], bodies, seen, f64::from(tenth) / 10.0)
         };
-        // At 160 units to a second the way takes one, besides the ten.
-        mind.picks(&view, &Weapons::id(), &|_| Some(160.0));
+        mind.picks(&view, &Weapons::id(), &|_| Some(way));
         was.push(goal(&mind).is_some());
     }
     for (span, does) in spans {
@@ -791,13 +791,16 @@ fn what_is_not_got_in_time_is_passed_over() {
         (55..63, true),
     ];
     let rocket = [body(2, Vec3::ZERO), item(9, "weapon_rocketlauncher")];
-    goes_for_all_along(&rocket, &[], &spans, Mind::item_goal);
+    // At 160 units to a second the way takes one, besides the ten.
+    goes_for_all_along(&rocket, &[], &spans, 160.0, Mind::item_goal);
+    let long = [(0..59, true), (62..70, false), (73..100, true)];
+    goes_for_all_along(&rocket, &[], &long, 100_000.0, Mind::item_goal);
     let me = Body {
         weapon: AXE,
         ..body(2, Vec3::ZERO)
     };
     let foe = [me, body(3, Vec3::new(100.0, 0.0, 0.0))];
-    goes_for_all_along(&foe, &[3], &spans, Mind::foe_goal);
+    goes_for_all_along(&foe, &[3], &spans, 160.0, Mind::foe_goal);
 }
 
 // spec BOT-4.25: a bot that is there to leave takes only what it is short of, and heads for the exit

@@ -282,8 +282,8 @@ opens them.
 - **BOT-4.26** An item that a bot goes for, and a foe that it chases, is passed over as a goal for ten
   seconds in either of these cases:
   - the bot came to it or found no way there, and it is still its goal;
-  - the bot has gone for it for longer than ten seconds and one more for each 160 units of the way, all
-    the times together that it did since it last passed it over.
+  - the bot has gone for it for longer than ten seconds and one more for each 160 units of the way, or for
+    more than a minute, all the times together that it did since it last passed it over.
 
   Each further time doubles how long it is passed over, up to six times. So what a bot cannot get does
   not hold it there: a weapon it holds in coop, an item behind a window, or id's zombie, which no axe

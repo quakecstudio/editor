@@ -12,7 +12,7 @@ use qs_units::{Bounds, Vec3};
 use crate::areas::Areas;
 use crate::attempt::RUN;
 use crate::ground::{TOUCHES, UNDER};
-use crate::journey::{Choice, Finding, Journey, LevelEnd, Position, Risk, Step};
+use crate::journey::{Choice, Journey, LevelEnd, Position, Risk, Step};
 use crate::level::Level;
 use crate::memory::{COMES_BACK, LastUse, Memory};
 use crate::player::Player;
@@ -391,15 +391,12 @@ impl Navigator {
             let here = level.scene(self.journey.things()).place_at(me.at);
             let thing = self.memory.things.get_mut(&edict);
             if let Some((thing, here)) = thing.zip(here) {
-                let is_sent = matches!(finding, Finding::LevelEnd | Finding::Known);
                 // One that led it to a place before, and to another now, may lead out the next time.
-                if thing.has_worked && !is_sent && !is_over {
+                if thing.has_worked && !thing.is_to_be_gone_into(finding) && !is_over {
                     self.journey.finds_out(level, thing.entered(here, using.at));
                     return Some(me.stops(level.areas));
                 }
-                thing.tried = Tried::Yes;
-                thing.has_worked |= finding == Finding::Way;
-                thing.is_entered |= finding == Finding::Known;
+                thing.has_been_tried(finding);
             }
             self.using = None;
             return None;

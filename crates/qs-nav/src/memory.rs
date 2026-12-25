@@ -42,6 +42,9 @@ const STOOD: f64 = 0.5;
 /// How often in a row a player uses a thing to no end before it is not what moves another: a button may
 /// still be in the first time.
 const IN_VAIN: u8 = 2;
+/// How often a player uses a thing again because another has undone what it did: id's `e1m7` asks for its
+/// buttons three times.
+const REDONE: u8 = 3;
 /// How long a player goes on trying what it has tried when it learns nothing by that, in seconds.
 const AT_A_LOSS: f64 = 120.0;
 /// How long it does so on a floor that is no more than the spot where it stays, in seconds.
@@ -96,6 +99,8 @@ struct Opener {
     /// When the thing set off last as the player used that.
     moved: f64,
     in_vain: u8,
+    /// How often another has undone what it did.
+    undone: u8,
 }
 
 impl Opener {
@@ -126,8 +131,8 @@ struct Openers(BTreeMap<EdictNumber, Opener>);
 
 impl Openers {
     /// Notes that `used` has moved the thing, which set off at `at`. Gives the one that had moved it last
-    /// when that is another, as `used` has undone what that did. What is neither pressed nor shot moves the
-    /// thing only when nothing else is known to.
+    /// when that is another, as `used` has undone what that did, and has not done so too often. What is
+    /// neither pressed nor shot moves the thing only when nothing else is known to.
     fn learn(&mut self, used: LastUse, at: f64) -> Option<EdictNumber> {
         let is_by_chance = !matches!(used.what, Use::Press | Use::Shoot);
         if is_by_chance && self.0.keys().any(|&known| known != used.edict) {
@@ -139,12 +144,16 @@ impl Openers {
             used,
             moved: f64::NEG_INFINITY,
             in_vain: 0,
+            undone: 0,
         });
         if opener.moved >= used.began {
             return None;
         }
         opener.moved = at;
-        last.filter(|&last| last != used.edict)
+        let undone = last.filter(|&last| last != used.edict)?;
+        let other = self.0.get_mut(&undone)?;
+        other.undone = other.undone.saturating_add(1);
+        (other.undone <= REDONE).then_some(undone)
     }
 
     /// Whether any is still taken to move the thing that set off last at `set_off`, now that the player has
@@ -1012,6 +1021,26 @@ mod tests {
         assert!(unknown.0.contains_key(&took.edict));
     }
 
+    // spec NAV-6.13: two buttons that each move the same door do not send a player to and fro for ever
+    #[test]
+    fn what_undoes_each_other_is_used_again_three_times() {
+        let mut openers = Openers::default();
+        let mut presses = (0_u16..20).map(|n| {
+            let began = f64::from(n) * 10.0;
+            let used = LastUse {
+                edict: EdictNumber::new(33 + usize::from(n % 2)),
+                what: Use::Press,
+                began,
+                ended: began,
+            };
+            openers.learn(used, began + 0.5).is_some()
+        });
+        assert!(!presses.next().unwrap(), "nothing had moved it before");
+        let sent_back = usize::from(REDONE) * 2;
+        assert!(presses.by_ref().take(sent_back).all(|is_undone| is_undone));
+        assert!(presses.all(|is_undone| !is_undone));
+    }
+
     // spec NAV-6.13: a stair that a button has raised into the way is not raised again before it has sunk, or
     // has stood there for 30 seconds
     #[test]
@@ -1054,6 +1083,7 @@ mod tests {
             used: used(7, 10.0),
             moved: 10.2,
             in_vain: 0,
+            undone: 0,
         };
         assert!(opener.still_moves(&used(7, 10.0), Some(10.2)));
         // Once may be too soon, and it counts anew when it works again.
