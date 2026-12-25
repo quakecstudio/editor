@@ -39,6 +39,8 @@ struct CurrentUse {
     until: Option<f64>,
     /// When the thing began to move, once it has.
     set_off: Option<f64>,
+    /// Whether it is to go into the thing, once it has come to rest.
+    goes_in: bool,
 }
 
 /// Where a player goes (NAV-6.8). It looks for the way to a goal that it knows no way to.
@@ -269,6 +271,7 @@ impl Navigator {
                 began: now,
                 until,
                 set_off: None,
+                goes_in: false,
             });
             self.memory.sets_out_to_use(edict);
             return Step::Go(UserCmd::default());
@@ -288,6 +291,7 @@ impl Navigator {
                 began: now,
                 until: Some(now + me.runs_to(at) + Use::Cover.lasts()),
                 set_off: None,
+                goes_in: false,
             });
             return Step::Go(UserCmd::default());
         }
@@ -400,6 +404,14 @@ impl Navigator {
             self.using = None;
             return None;
         }
+        if using.goes_in {
+            if !me.is_at_rest() && !me.is_in_the_air() && !is_over {
+                return Some(me.stops(level.areas));
+            }
+            self.journey.tries_again(level, me);
+            self.using = None;
+            return None;
+        }
         if using.what == Use::Enter {
             // It goes in at once where it has not been yet.
             let goes_on = matches!(goal, Goal::Exit | Goal::Everywhere);
@@ -416,16 +428,16 @@ impl Navigator {
                     self.journey.finds_out(level, thing.entered(here, using.at));
                     return Some(me.stops(level.areas));
                 }
+                thing.has_been_tried(finding);
                 if entry != Entry::GoesIn {
                     self.journey.stays();
-                } else if !self.journey.is_ready(me)
-                    && !is_over
-                    && self.journey.enters(level, &thing.entered(here, using.at))
-                {
-                    // It has slid on since, and finds out again from where it stands now.
+                } else if !self.journey.is_ready(me) {
+                    self.using = Some(CurrentUse {
+                        goes_in: true,
+                        ..using
+                    });
                     return Some(me.stops(level.areas));
                 }
-                thing.has_been_tried(finding);
             }
             self.using = None;
             return None;

@@ -785,6 +785,18 @@ impl Journey {
             .is_some_and(|(_, trial)| trial.holds_for(me))
     }
 
+    /// Tries the move that it has tried last once more from where the player has slid to since
+    /// (NAV-6.16), unless it is somewhere else by now, as after a fight.
+    pub(crate) fn tries_again(&mut self, level: &Level<'_>, me: &Player) {
+        let slid = self.trial.take().filter(|(_, trial)| trial.is_near(me));
+        let scene = level.scene(&self.things);
+        self.trial = slid.and_then(|(way, trial)| {
+            let attempt = Attempt::from_floor(*trial.attempt.planned());
+            Trial::new(attempt, &scene, level.world.copy_to_try(), level.id)
+                .map(|trial| (way, Box::new(trial)))
+        });
+    }
+
     /// Does not make the move that it has tried last.
     pub(crate) fn stays(&mut self) {
         self.trial = None;

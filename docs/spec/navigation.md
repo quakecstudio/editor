@@ -563,10 +563,11 @@ person can find one.
   until it leads out again, also when it leads to a place that the player knows. A player on its way
   to the exit goes in at once where one leads to a place that it has not been on and knows no other
   way to, as the wind of id's `e3m5` leads to the floor of the exit only now and then. A player that
-  ran up to one slides on while it finds that out. It then tries the same again from where it stands,
-  for as long as it would stand by. It does not go in while one leads into lava, as the one of id's
-  `end` does for most of the train's way. It stands by until the train is where the teleporter ends
-  the level. One that sends it to no place that it knows has worked too, and may lead on later.
+  ran up to one slides on while it finds that out. When it means to go in, it comes to rest first and
+  tries the same way once more from where it stands. It does not go in while one leads into lava, as
+  the one of id's `end` does for most of the train's way. It stands by until the train is where the
+  teleporter ends the level. One that sends it to no place that it knows has worked too, and may lead
+  on later.
 - **NAV-6.17** A thing that the player tried in vain may move later, as the bars of id's `e1m6` do once
   the player has the key. When it moves for the first time, the player means to go there once more, to
   see what it hid. That comes after the things that the player has not used and the floors that it has
@@ -682,6 +683,7 @@ of these:
 | `trial::FRAMES` | `160` | chosen | The most frames of a trial besides those of a run to its end: over two seconds |
 | `trial::FIRST_FRAME` | `1.5` | chosen | Under this many frames a trial has run one |
 | `trial::STILL_FRAMES` | `40` | chosen | How many frames in a row a player may stand still before the trial has failed |
+| `trial::SLIDES` | `64.0` | chosen | How far, in units, a player slides at most before it comes to rest (NAV-6.16). One that swims glides 41 |
 | `trial::SAME_PLACE` | `24.0` | chosen | How near where a trial began, and how near its speed, a player is for the trial to hold for it |
 | `player::SAME_SPEED` | `60.0` | chosen | as the one above |
 | `trial::WAITS` | `1440.0` | chosen | The most frames of a trial that the player waits in, for a thing to come, to take it along or to let it by: twenty seconds |

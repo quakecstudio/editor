@@ -3344,8 +3344,8 @@ fn a_player_goes_in_at_once_where_a_teleporter_leads_on() {
     assert!(up.is_some_and(|frame| frame < 300), "{up:?}");
 }
 
-// spec NAV-6.16: a player that has slid on while it found out where a teleporter leads finds that out
-// again, and so goes in at once, however long the way through is and whatever is near
+// spec NAV-6.16: a player that has slid on while it found out where a teleporter leads comes to rest
+// and goes in all the same, however long the way through is and whatever is near
 #[test]
 fn a_player_that_runs_up_to_a_teleporter_goes_in_at_once() {
     let progs_bytes = progs_of(GAME);
